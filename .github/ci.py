@@ -12,7 +12,7 @@ a draft, every unit test and the integration and acceptance folders of the compo
     ci.py units                                       unit= and vitest= of every component (CI-05)
     ci.py folders KIND... -- ROOT...                  each ROOT/tests/KIND there is (ROOT . the
                                                       repository's tests/KIND), space-separated
-    ci.py matrix JOB [FOLDER...]                      the parts of JOB (core, plugins, pages) with tests
+    ci.py matrix JOB [FOLDER...]                      the parts of JOB (core, plugins, cross, pages) with tests
                                                       to run, as a JSON matrix: of the push's acceptance
                                                       FOLDERs, else of the pull request's folders
     ci.py share JOB PART [FOLDER...]                  that part's share of them, space-separated
@@ -39,8 +39,8 @@ JOBS = (
 # The jobs split into parts side by side (tests.yml), each part's tests none twice and none left out.
 # core: a part's `components`, shell patterns, and, where its tests share no state within a file, `dist`: how pytest-xdist deals
 # them out ("load": test by test, else file by file); of parts with the same components, each has a `take` too. plugins: a part's `take`, folders or files, each run
-# where the job's folders hold it; the part whose take is empty runs the rest, less what others take. pages: the web job's pages in a browser, as plugins; a part
-# with `dist` "load" has files whose every test brings its own server, so that a file of many tests is not one worker's to run.
+# where the job's folders hold it; the part whose take is empty runs the rest, less what others take. cross, the tests across components, and pages, the web job's
+# pages in a browser: as plugins; a part with `dist` "load" has files whose every test brings a host or a server of its own, so that a file of many tests is not one worker's to run.
 PARTS = {
     "core": [
         {"part": "the orchestrator driver", "components": "drivers/orchestrator"},
@@ -51,7 +51,7 @@ PARTS = {
         {"part": "services' runs and jobs", "components": "src/services", "take": " ".join(f"src/services/tests/acceptance/test_{name}.py" for name in (
             "run_container", "run_networks", "run_jobs", "session_holders", "user_files_jobs"))},
         {"part": "services' prompts and a plugin's reach", "components": "src/services", "dist": "load", "take": " ".join(f"src/services/tests/acceptance/test_{name}.py" for name in (
-            "prompts", "plugin_reach", "tied_containers", "job_executor"))},
+            "prompts", "plugin_reach", "built_images", "tied_containers", "job_executor"))},
         # The runtime port's contract test and the broker's networks, on the runner's own Docker: containers waited for, minutes in
         # one file, each test with names and an address range of its own.
         {"part": "the ports and their backends", "components": "src/broker src/orchestration src/storage", "dist": "load"},
@@ -65,6 +65,18 @@ PARTS = {
         {"part": "github and dev-server", "take": "plugins/github plugins/dev-server"},
         {"part": "the rest", "take": ""},
     ],
+    "cross": [
+        # Each file with a host of its own (tests/acceptance/stack_host.py: systemd, a Docker Engine, the services' stack), which its tests share: one file, one worker.
+        {"part": "the services' stack on a host of its own", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
+            "stack", "stack_whose", "stack_docker_restart"))},
+        {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
+            "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "services_install", "stack_install", "sweep_timer", "units"))])},
+        # What the code and the workflows are to keep to: each check over a copy of the repository, some tens of seconds a file.
+        {"part": "the repository's own checks", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
+            "ci_auto_merge", "ci_lab", "ci_mermaid", "ci_parts", "ci_pull_request", "ci_push", "ci_trace", "code_owners", "core_names_no_plugin", "layers", "logging_code", "logging_container_code",
+            "plugin_web_dependencies", "service_contracts", "service_files", "stack_file", "storage_layers", "unit_commands", "user_files_code"))},
+        {"part": "run.sh, the launch, the chat bridges and the rest", "take": ""},
+    ],
     "pages": [
         {"part": "the pages' integration tests", "take": "web/tests/e2e/integration"},
         {"part": "the pages' session windows", "take": "web/tests/e2e/acceptance/test_session_windows.py", "dist": "load"},
@@ -74,7 +86,7 @@ PARTS = {
     ],
 }
 PAGES = ("web/tests/e2e",)  # integration/ and acceptance/ in it
-ROOTS = {"core": ("drivers/orchestrator", "src/*"), "plugins": ("plugins/*", "agents/*")}
+ROOTS = {"core": ("drivers/orchestrator", "src/*"), "plugins": ("plugins/*", "agents/*"), "cross": ("tests", "drivers/cli")}
 NAMES = ("core", "plugins", "cross", "server", "browser", "image")
 NESTED = ("src", "plugins", "agents", "drivers")
 

@@ -78,6 +78,20 @@ HEADING = ".running .branch h4"  # the heading of a branch sessions run on, in r
 NOBODY = ".board:not(:has(.running)):not(:has(ul.ended))"  # no session left, running or ended
 
 
+def drawn(board, change):
+    """The dashboard drawn from what the JavaScript function `change` makes of its data (window.dashboard), and told nothing by the server from here on:
+    it asks anew every few seconds, and an answer would sweep that away."""
+    unanswered = set()
+    board.route("**/api/**", lambda route: unanswered.add(route.request))
+    before = set(board.asking)
+    for _ in range(600):
+        if not (before - unanswered) & board.asking:
+            break
+        board.wait_for_timeout(50)
+    board.wait_for_timeout(100)  # what was answered last is drawn too
+    board.evaluate(change)
+
+
 def choices(board, name, part=".name"):
     """The choices a start box pick (Project, Role, Branch) offers: the text of each one's part."""
     board.click(f".starter .pick[aria-label='{name}']")

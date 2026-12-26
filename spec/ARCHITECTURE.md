@@ -252,7 +252,7 @@ has a user unit any more but, until part 4.3b2, the sandbox service. A client ne
 **Part 4.3 comes in three pull requests.** The sandbox service is the one service that starts processes for a run: in a container it can
 start none on the host, so it, the holders, the runs' processes, their executors and the networks all of these meet on move in one step (4.3b2), which
 cannot be cut further: a run's container could not reach a sandbox service that listens on the host's loopback, nor would a service in a container find an executor to
-start. What does not need that step comes first, while everything runs where it did (4.3b1). Every other service only answers, and its callers reach it on
+start. What does not need that step comes first, while everything runs where it did (4.3b1, and [the first step of 4.3b2](#the-steps-of-part-43b2)). Every other service only answers, and its callers reach it on
 `127.0.0.1` as before.
 
 | | After 4.3a | After 4.3b1 | After 4.3b2 |
@@ -285,7 +285,7 @@ are on its one network, `services`.
 | **Order** (4.3b2) | the other services `depends_on` the sandbox service's container: whenever the stack is brought up it starts first, so that it can connect the others to the open runs' networks (NET-06) well within the 90 s they keep a run that nobody holds (SVC-37). The stack's unit comes after `claude-sandbox-broker.socket`, whose directory the sandbox service has mounted |
 | **What makes a container anew** (STK-06) | its image's ID, its definition, or one of the two labels `stack.py` fills in: the log level it read from the environment file (`claude-sandbox.log`, SVC-07), and a digest of what the service has mounted, the key file's digest and its directory's inode (`claude-sandbox.mounted`). Compose compares them with those the container was made with. So a new service key or a replaced directory takes effect with the next `up` whichever attempt mounted it, also after one that failed or a `restart` between; the digest gives nothing of the key away |
 | **The host's two units and a new key** | install.sh restarts the user's executor and, until part 4.3b2, the sandbox service where the key file is newer than their start (JOB-03, SVC-06): each read its key, or its token, as it started |
-| **Which container is which service's** (4.3b2) | the label `claude-sandbox.service: <name>`, by which the sandbox service finds and watches them (NET-06); the broker lets no caller give it (SEC-119) |
+| **Which container is which service's** | for root's program Docker Compose's labels and the container's name; for the sandbox service (4.3b2) the label `claude-sandbox.service: <name>`, by which it finds and watches them (NET-06). [Nobody else's container has any of them](#whose-a-container-is) (SEC-119, SEC-121) |
 | **Each container** | the user's uid and gid, no capability, `no-new-privileges`, a read-only root file system with a `/tmp`, an init process, `HOME` the user's (SEC-110); `ip_forward=0` and `rp_filter=1` (SEC-107) |
 | **Network** | `services`: an outbound network with the services of the stack alone, its subnet inside the range of the runs' networks (INST-144), which holds their ports published on `127.0.0.1` (STK-10). The runs' networks are connected later, by the sandbox service. The credential proxy's container has the name `host.docker.internal` for the host (NET-09) |
 | **Diagnostics** | the journal: `sudo journalctl -t claude-sandbox-<name>` (STK-11) |
@@ -304,6 +304,25 @@ own), bind-mounts what it opened under `/run/claude-sandbox-stack/`, and the fil
 (STK-06). After a boot, Docker's own restart of the containers therefore fails until the unit has run;
 the unit then starts them.
 
+<a id="whose-a-container-is"></a>
+**Whose a container is** (SBX-51, SEC-119, SEC-121; from part 4.3b2 on). Docker Compose knows the stack's containers by their labels alone, and a container has its image's labels too, those of each base image included. No request can name
+such a label (the broker takes none but `claude-sandbox.…`), but a recipe or a base image can bring it. What a container labelled `com.docker.compose.project=claude-sandbox` made `stack.py`'s calls do (measured with Compose 5.8.1 on Engine 29.10.2):
+
+| Such a container also has | `up --remove-orphans` | `up --force-recreate <service>` |
+|---|---|---|
+| no `com.docker.compose.config-hash` | Compose leaves it alone; but `stack.py`, which goes by the project's label itself, takes it for the service it names, in `status` and in its look at the ports | the same |
+| a hash, and a service the file does not have | stops and removes it as an orphan | nothing |
+| a hash, and a service whose own container is as the file has it | removes it as one too many | as below |
+| a hash, and a service whose own container is to be made anew: after each update | **removes the service's own container**, puts a new one in the stranger's place, **does not start it, and ends with status 0**: the service is down until the next `up` | the same |
+
+None ran in a service's place, but it takes no intent to keep a service down. A container with a service's *name* makes `up` fail. So it is closed three times, each without trusting the one before:
+
+| Where | What |
+|---|---|
+| the sandbox service (SBX-51, SBX-53, SBX-54) | the label `com.docker.compose.project` with the stack's project as its value is one of those [the sandbox keeps for itself](#what-a-plugin-may-ask). With another value it is no matter: images built by Docker Compose have it, and a plugin may build on one |
+| the broker (SEC-119) | for `sandbox.create` it goes by the labels the container would have: the image's, inherited ones included, and over them the request's. It refuses `claude-sandbox.service`, a `claude-sandbox.kind` of `service` (an agent's image has that label too, `project` or `group`, which is no matter), and Compose's label with the stack's project, and a name `claude-sandbox-<service>-<n>`. It makes the container of the image it looked at, by its ID, whatever the name leads to by then |
+| root's `stack.py` (SEC-121) | before each call that changes something it lists the containers with the project's label, and removes by its ID each whose name is not `claude-sandbox-<the service it says it is>-<n>`. That finds what a broker of before made, and what Compose left half made (`<id>_claude-sandbox-agent-1`). `status`, the look at the ports and install-host.sh's "none but the services'" (INST-15, INST-151) go by the same reading |
+
 **One user of a machine** (STK-18). Before 4.3a a second user could move the ports by hand (`CLAUDE_SANDBOX_SERVICES`) and use the `docker` group. Now root's part is there once: the ports
 of the manifests, the broker's socket and units, `/etc/claude-sandbox/compose.yml`, the project `claude-sandbox`, `/run/claude-sandbox-stack`, the services' block of addresses (the last of the range),
 the journal's identifiers and the image `claude-sandbox-host`, which holds the user's name, IDs and home. Ports made from the uid would lift one of these alone, so part 4.3b2 does not do it:
@@ -311,8 +330,9 @@ the ports go in stage 5, and each of the others needs the user's name or uid in 
 
 **Docker's own restart** (INST-15, INST-49, INST-149..INST-151). `configure-build-cache.sh` resets the start count of Docker's unit before it restarts it, since Sysbox's package has just restarted it too and systemd
 refuses a unit started too often. Where Docker does not come up all the same, install-host.sh says that Docker is down, not that the build cache is not set, and goes on; the next run starts a Docker that systemd
-says has failed, and leaves one that somebody stopped. The services' containers always run, so from part 4.3b2 on they alone hold back neither the build cache nor Sysbox: install-host.sh stops them, does its work and has `stack.py up` bring them back.
-A run's container still holds both back.
+says has failed, and leaves one that somebody stopped. The services' containers always run, so from part 4.3b2 on they alone hold back neither the build cache nor Sysbox: install-host.sh has `stack.py down` remove them, does its work and has `stack.py up` make them anew, also where
+its work failed. Removed, not stopped: Sysbox's package (0.6.7 and 0.7.1 alike) counts `docker ps -a`, and where it has to set Docker's networks, as on its first install, it ends with status 1 beside any container, running or not. Nothing is lost with them: what a service
+keeps is in its directories, and its diagnostics in the journal. A run's container still holds both back.
 
 <a id="what-the-sandbox-service-can-reach"></a>
 **What the sandbox service can reach** (SEC-111; from part 4.3b2 on). It is the one container that can have others started. No plugin or agent code runs in it, and it takes what comes from a run's containers as hostile (SEC-08, SEC-120). Were it
@@ -377,7 +397,7 @@ Two ops of each service that has jobs, the executors' alone:
 | `jobs` | `running?`: the ids of the jobs it kept while the service was away (JOB-08), left out where there are none → a stream, whose events are `{"start": {id, kind, args, input?, env?, tokens, timeout?}}`, `{"say": {id, line}}` and `{"end": <id>}`; `refused` where they name a run's job the service has given up (JOB-14); `conflict` where one of its identity is connected (JOB-10) |
 | `job` | `id`, and any of `out`, `err` (a part of what it printed, in base64), `exit` (its status, an integer; -N: killed by signal N) or `error` (`{kind, message}`: killed at its timeout, `timeout`; past 64 MiB, `too_large`; not started, `bad_request`), and `last` (`true`: the job is over) → nothing |
 
-An executor takes from a service the kinds that the table below gives that service, and answers any other `bad_request` (JOB-09, from part 4.3b1 on): of the user's executor the sandbox service has `user-files` alone.
+An executor takes from a service the kinds that the table below gives that service for that executor, and answers any other `bad_request` (JOB-09): of the user's executor the sandbox service has `user-files` alone.
 
 `args` is a list of texts and `input` a text, the job's standard input; `tokens` is `{identity: token}`; `env` is there for a
 run's job alone; `timeout` is in seconds, left out for what lasts. An executor starts `views.py job KIND ARGS…`. The `job`
@@ -386,7 +406,8 @@ requests go in their order over a second connection.
 | Kind of job and its arguments | For | Executor | As | Lives |
 |---|---|---|---|---|
 | `stage RUN`: the run's job, its hooks (SBX-01) | sandbox | the run's | the job itself as `agent:<name>@<run>`; handed a token for the agent and each plugin | the run; kept when the service goes (JOB-08) |
-| `page-command PLUGIN NAME [ARG]`, `page-server PLUGIN` (SBX-22, SBX-23) | sandbox | the run's | `plugin:<name>@<run>` | 20 s; the run, kept when the service goes |
+| `page-command PLUGIN NAME [ARG]` (SBX-22), in an empty directory of its own under `/tmp`, which goes with it (MIR-07) | sandbox | the run's | `plugin:<name>@<run>` | 20 s |
+| `page-server PLUGIN` (SBX-23) | sandbox | the run's | `plugin:<name>@<run>` | the run, kept when the service goes |
 | `mint plugin\|agent OWNER CREDENTIAL` (CRED-06) | credentials | the run's | `plugin:<name>@<run>`, `agent:<name>@<run>` | its timeout |
 | `provide PLUGIN TYPE WHICH`, `gives PLUGIN TYPE` (CRED-11) | credentials | the run's | `plugin:<name>@<run>` | 30 s |
 | `view-provide PROJECT PLUGIN TYPE WHICH`, and the `catalog` it needs | credentials | the user's | `plugin:<name>` | 30 s |
@@ -396,6 +417,7 @@ requests go in their order over a second connection.
 | `status PROJECT PLUGIN`, the change as JSON its input (POLL-44) | poll | the user's | `plugin:<name>` | 60 s |
 | `suggest PLUGIN GROUP`, the setting's value its input (POLL-45) | poll | the user's | `plugin:<name>` | 60 s |
 | `worker PROJECT PLUGIN SOURCE`: a source's job worker (POLL-10) | poll | the user's | `plugin:<name>` | while a want names the source |
+| `agents`, without arguments: the names of the agents there are, before each agent's `agent-forget` (AGS-12) | agent | the user's | nobody: no token | 60 s |
 | `agent-signed-in AGENT`, `agent-suggest AGENT`, `agent-models AGENT GROUP`, `agent-forget AGENT RUN_ID` (AGS-11, AGS-12) | agent | the user's | `agent:<name>` | 60 s |
 | `user-files`, without arguments: a worker of core code that [watches files and gives entries](#the-user-files-worker) (USR-05, USR-09, UPX-29) | poll, credentials, credproxy, sandbox (USR-13) | the user's | nobody: no token, no environment | as long as the service |
 | `user-tree PATH NAME…`: the path, then the names to leave out: a directory (or a file, or a link) as `cp -a` sees it, less the names (those in the path itself, not deeper), as a tar on its output, up to 4 GiB, passed on as it comes (AGS-03); a link is given as a link, `PATH/.` is the directory it leads to; exit status 4, the path on its standard error, where nothing is there | agent | the user's | nobody: no token, no environment | 600 s |
@@ -421,7 +443,9 @@ connects. Each line either way is one JSON object:
   holds, so that a file has one version at any time, whenever it is looked at. A further write may leave the times as they are, which is what the digest is for; the worker
   reads a file again only where its times changed or are less than 2 s old. A file written again with the same content has other times, so another version, and counts as changed (USR-05): what was
   derived from it is made once more than needed (a project's reused token, say, once its settings are saved unchanged), which is cheaper than two rules of what a change is. `null` where there is no file, which is how a service learns that one is gone. One function of the
-  driver interface makes it, for `catalog` as for the jobs here, and only the executor's jobs make and compare one; a service hands it on as it got it.
+  driver interface (`versions.py`) makes it, for `catalog` as for the jobs here, and only the executor's jobs make and compare one; a service hands it on as it got it.
+- **A version is one reading.** Its times and its digest are of one open file. Where, once that was read, its times are others or the path leads to another file, it is read again, five times at most, so that nobody is told a version that the file never had. Of a file that
+  changes each time the last reading counts; its times are not the file's any more, so the next look tells of it.
 - **No change goes untold between a read and its watch** (USR-09). Whatever job reads a file for a service answers its version as it was
   *before* it was read: `catalog` in its `files`, also where it fails (`{"error": why, "files": {…}}`), a provider in its `files` (from
   `login_lock`), `user-login` with the file. The service hands these on as `seen` when it has the file watched, and drops what it derived once
@@ -627,24 +651,27 @@ holder hang up its process: the run's process then closes the run, which takes t
 holders of the sessions it keeps, and shows those sessions as running meanwhile (SBX-28).
 
 <a id="a-prompt-on-its-way"></a>
-**A prompt on its way to the agent** (SBX-44, SBX-45; part 4.3b1). Until then a service that stops drops what it had queued for a holder. The way has five
-hops (service, holder, the run's process, the service again, the agent's container), so the two ends settle it between them, and no hop in between has to:
+**A prompt on its way to the agent** (SBX-44, SBX-45, SBX-52). The way has five hops (service, holder, the run's process, the service again, the agent's container), so the two ends settle it between them, and no hop in between has to:
 
 | | |
 |---|---|
-| the service numbers | each line it sends a chat's bridge carries `n`, counted from 1 in each session. It keeps the line with the session's conversation, saved before the driver is answered (one that cannot be kept is refused), until the bridge says it has it |
-| the bridge confirms | `{"type": "got", "n": <the last it took>}` for each line, in `commands()` of `chat-wire.mjs`, one place for every agent. It takes only the line after the last it took: one it has already is confirmed again and dropped, one that comes too early is answered with `got` of the last |
-| the service sends again | every line not confirmed, from the first on: as the holder connects anew, as a `got` says that one is missing, and after 10 s without one while the agent is ready |
-| the page is told | a `user` event has `queued` until its line is confirmed, as one written before the agent was ready has it now (WEB-333) |
-| the session ends | what was not confirmed is not delivered, and says so. The run's next session takes it over with the prompts that waited (`carry()`), under numbers of its own |
+| the service numbers | each line it sends a chat's bridge carries `n`, counted from 1 in each session. It keeps the line with the session's conversation (`lines`), saved before the driver is answered and before the line goes, until the bridge says it has it. A prompt that cannot be saved is refused (`failed`) and leaves nothing behind; another command (an interrupt, a model picked) then goes once, without a number, so that an agent can be interrupted though the disk is full |
+| the line carries its digest | the SHA-256 of the rest of the line, in front as a first `"n"`, which the real `n`, last in the line, overrides for any JSON parser: `{"n": "<digest>", "type": "prompt", …, "n": 7}`. The run's process hands input on in pieces, and with one doubled or missing inside a text the line would still be valid JSON: a kill in the middle of a large prompt gave the agent a corrupted one |
+| the bridge confirms | `{"type": "got", "n": <the last it took>}` for each line, in `commands()` of `chat-wire.mjs`, one place for every agent. It takes only the line after the last it took, and only whole: one it has already is confirmed again and dropped, one that comes too early or damaged is answered with `got` of the last |
+| the service sends again | every line not confirmed, from the first on: as the holder connects anew, once as a `got` says that one is missing, and after 10 s without one while the agent is ready. Those 10 s double each time while the agent says nothing at all, so that a frozen one is not sent a big prompt hundreds of times; whatever it says sets them back |
+| the page is told | a `user` event has `queued` until its line is confirmed, as one written before the agent was ready has it. Then whoever listens gets `{"type": "sent", "id"}`, and the event moves behind what came meanwhile; if the session ends first, `{"type": "undelivered", "id"}` before the `exit`, and the event has `undelivered` in place of `queued`. The page says "Waiting" 2 s after it was accepted, and "Not delivered" (WEB-333) |
+| the session ends | what was not confirmed is not delivered. The run's next session takes it over with the prompts that waited (`carry()`), under numbers of its own, and is saved with them before the old one is forgotten; a service that starts and finds both drops the old one. So a kill in between loses none and gives none twice |
 
-- **Which bridge confirms.** A bridge says so in its `hello`, `"confirms": true`, which `chat-wire.mjs` adds for every agent (`ready` may come before a bridge reads its first line). The service numbers the lines of such a one alone. One that does not, in an agent's container started before part 4.3b1, gets them as before: it would never
-  confirm, and get every line again and again.
+- **Who keeps a prompt.** The service alone. A holder and the run's process have in memory what they are handing on, and it goes with them; the service's copy counts until the bridge has confirmed. The holder keeps output, never input (SBX-27).
+- **Which bridge confirms.** A bridge says so in its `hello`, `"confirms": true`, which `chat-wire.mjs` adds for every agent (`ready` may come before a bridge reads its first line). The service numbers the lines of such a one alone. One in an agent's container started before part 4.3b1 gets them as before: it would never
+  confirm, and get every line again and again. The update to part 4.3b2 ends the last such session, and the code for them goes with that part.
 - **A line cut short** by a service that went is one the bridge cannot read, with what follows on it: it drops that, and what is missing is sent again.
-- **The one gap.** Where a run's process is killed, a `got` its agent's container had printed may never come through: the prompt then counts as not delivered though the agent had just taken it, and a resumed session gives it once more.
-  SBX-44 leaves this open ("unless the session ends first"): a prompt twice is better than one lost.
+- **The one gap.** Where a run's process is killed while a confirmation is on its way, the resumed session gets that prompt again: it counts as not delivered though the agent had just taken it. No bridge takes a prompt twice within a session, and none is lost. SBX-44 promises "none twice" for the session, and SBX-45 says what comes after it:
+  a prompt twice is better than one lost.
+- **Resumed in a terminal** (SBX-52; part 4.3b2). A terminal session has no conversation to hand a prompt into, and the old session goes with its conversation as the run is resumed. So the terminal session keeps the undelivered prompts and shows them to nobody; the run's next chat session starts its conversation with them, marked `undelivered`, and does not
+  hand them on: the user went on without them, and can send one again. Until part 4.3b2 they are lost there, as they were before stage 4.
 
-`got` comes with the process's output, which is never lost (SBX-27), so a line is confirmed for good. What is typed into a terminal session has no bridge: a service that stops hands a holder what it has for it before it ends the connection.
+`got` comes with the process's output, which is never lost (SBX-27), so a line is confirmed for good. What is typed into a terminal session has no bridge: a service that stops hands each holder what it has for it, a deleted session's too, for 2 s at most, before it ends the connection. From part 4.3b2 on all that a daemon does as it stops has to fit into the 10 s Docker gives a container, whatever its clients do meanwhile.
 
 **Page commands and servers.** The driver interface asks for them with the names of the run, the plugin and the command
 (SBX-22, SBX-23), never with a command line; the ops are in the table below. The answer to a server's says where the driver
@@ -691,7 +718,8 @@ A refused run owns nothing of that name: neither its end nor a stop of its sessi
 | `go` | `run` → nothing: the run is open on the services its hooks call, which may run now (SBX-01) |
 | `host_stages` | `run`, `wait` → `true` once the job's host stages are done, `null` until then; `failed` with why where a hook stopped the run. The run's process asks for it before the first mints, which come after the host stages and before the image's build (TOK-09) |
 | `run_container` | `run`, `tty` (whether the run's process is on a terminal), `size?` (`[rows, columns]`), `start?` (`{out, err}`: the bytes it has of each output, as `workload.attach` takes them), `known?` (the plan's, INST-136: `{projects, groups, projects_dir, files}`: the names there are, `null` for those that cannot be read, where the projects' files are, and of a project whose file is elsewhere whether it is there; the service goes by the last it was told) → [a stream both ways](#asking-for-the-runs-container) (SBX-03, SBX-10, SBX-31) |
-| `runtime_ready` | `env?` → whether the runtime answers (after a boot it may take a while). From part 4.3b1 on without `env`: the runtime is the service's own to choose (RTM-02) |
+| `runtime_ready` | nothing → whether the runtime answers (after a boot it may take a while); which one is the service's own to choose (RTM-02) |
+| `remove_container` | `container` → whether there was one, removed now, running or not: what stops a run whose process cannot |
 | `page_command` | `run`, `plugin`, `name`, `arg?` → the JSON the command prints (SBX-22) |
 | `page_server` | `run`, `plugin` → where the driver reaches the server, `{"host", "port", "secret"}` (SBX-23); until part 4.4 `{"unix": path}` |
 
@@ -727,21 +755,45 @@ identity, may mount what its hook was handed. `sibling_pass` refuses what the he
 | Who | Mounts |
 |---|---|
 | dev-server's demo | the mirror; what the sibling plugins pass (ca-certs' certificates, the project's data read-only; upstream-proxy's route sockets, a `host_path` until part 4.4); with `agentHome`, the home copy |
-| VS Code's container | the mirror; its volume of its own; its settings, a secret: its hook passes them with `sibling_pass("pass_files", …)`, its page server takes that mount out of `plugin_spec("vs-code")`, and leaves out the project's data, which is in every such answer (WEB-142); its server's program (`/opt/vscode`), a `host_path` until part 4.3b1, then a second secret the hook passes, since from part 4.3b2 on the plugin's directory is in the host image and nowhere on the host; the page server's socket, a `host_path` until part 4.4 |
+| VS Code's container | the mirror; its volume of its own; its settings, a secret: its hook passes them with `sibling_pass("pass_files", …)`, its page server takes that mount out of `plugin_spec("vs-code")`, and leaves out the project's data, which is in every such answer (WEB-142); its server's program (`/opt/vscode`), a second secret the hook passes, since from part 4.3b2 on the plugin's directory is in the host image and nowhere on the host (a run whose hook ran before part 4.3b1 has it on its container's command line; that goes with 4.3b2); the page server's socket, a `host_path` until part 4.4 |
 | gcp-vm, git-workspace, data-mounts, virtualization, the agents | none: they start no container. gcp-vm passes its socket, data-mounts the project's data and an agent its home copy to the run's container (`pass_socket`, `pass_data_dir`, `pass_volume`); git-workspace asks for `workload.exec`, virtualization for `runtime.info` |
 
-Until part 4.4 a mount's source may still be a `host_path`. SBX-42 does not look at it, so one that names a volume's or a secret's place on the host gets past it. That changes nothing while hooks run on the host as the user. Once
-they are in a container it would be a way out of it: to the service key, to the user's home. So part 4.3b1 takes from a plugin only a `host_path` that a service made for that run's sockets (SBX-50): below `sessions/runs/<run>/sockets` and `…/pages`
-(or the short directory in `/tmp` a page server's socket is given until part 4.3b2), `credproxy/runs/<run>/` and `delegation/run-<run>/`, and what `plugin_spec` answered. It goes by the place alone and looks at none: the other services' directories are not in its container. The broker holds the sandbox service to its own directories besides (SEC-118).
+**Paths of the host** (SBX-50). Until part 4.4 a mount's source may still be a `host_path`. SBX-42 does not look at it, so one that names a volume's or a secret's place on the host would get past it. That changes nothing while hooks run on the host as the user, but once
+they are in a container it would be a way out of it: to the service key, to the user's home. So a plugin may name only these, beside what `plugin_spec` answered it, and is told the same words of every other path, whether or not there is anything:
+
+| Place | Which of it | Looked at |
+|---|---|---|
+| `sessions/runs/<run>/sockets` | a directory in it (`pass_socket` makes them), and what lies in that | yes: each folder on the way is opened without following a link, as the path is asked for and once more right before the mount. So a link in there that leads out is refused, and one elsewhere that leads in |
+| `sessions/runs/<run>/pages` | a page server's `socket` directory alone: its log lies beside it | yes |
+| the short directory in `/tmp` of a page server's socket, until part 4.3b2 | all of it | yes |
+| `credproxy/runs/<run>` | a route set's `sandbox` and `siblings` alone: the proxy's `routes.json` lies beside them | until part 4.3b2 |
+| `delegation/run-<run>` | all of it | until part 4.3b2 |
+
+From part 4.3b2 on the last two go by the path as written: the sandbox service's container does not have these directories, and a look would refuse every run that has a route. None is needed: the run's code has them mounted read-only at most, so it can put no link there. What is missing or a link all the same the broker
+refuses as it opens it (SEC-118), as it does with every source, so that nothing swapped after the service's look is followed. Without a broker (a user in the `docker` group) that window stays open.
 Part 4.4 takes `host_path` out of the port's vocabulary (RTM-19), and SVC-88 has the tests fail on host code that names a path of the host as a mount's source.
 
-Three more doors that were none on the host are closed with it (SBX-51, SBX-46): a plugin builds an image from a `recipe` alone, since a `context` is a directory the *service* sees, the service key's among them; under no name of the sandbox's
-(`claude-sandbox-host`, which the services run after the next boot, `claude-agent`); and removes none (INST-135). It gives no container a name or a label by which the sandbox finds its own:
+**Names, labels and images** (SBX-46, SBX-51, SBX-53, SBX-54). A plugin gives no container a name or a label by which the sandbox finds its own, and no image such a label, since each container of the image has it:
 
 | | The sandbox's own |
 |---|---|
 | names of containers | `sandbox-<RUN_ID>` (6 hexadecimal digits, and nothing after them); `claude-sandbox-run-…`, `claude-sandbox-executor-…`, `claude-sandbox-plugin-…`; `claude-sandbox-<service>-<n>` |
-| labels | `claude-sandbox.` followed by `owner`, `kind`, `service`, `session`, `run`, `home`, `container`, `tied`, `log`, `mounted`; on images `inputs`, `agent`, `name`, `file`, `host-image` and `arg.…` |
+| labels | `claude-sandbox.` followed by `owner`, `kind`, `service`, `session`, `run`, `home`, `container`, `tied`, `log`, `mounted`; on images `inputs`, `agent`, `name`, `file`, `host-image` and `arg.…`; from part 4.3b2 on `com.docker.compose.project` where its value is the stack's project, `claude-sandbox` ([why](#whose-a-container-is)) |
+| names of images | `claude-sandbox-host`, which the services run after the next boot, and `claude-agent`, in every spelling Docker takes for them. A plugin's image is called `claude-sandbox-<name>`, with a tag or without, which Docker takes for nothing else |
+
+It builds an image from a `recipe` alone, since a `context` is a directory the *service* sees, the service key's among them, and removes none.
+
+An image's labels are Docker's to say: how a recipe is read may change, and a base image brings its own. Six ways were found past a check that read the recipe as Docker's builder does. So the rule rests on the image that was built:
+
+| Step | What the service does |
+|---|---|
+| the request | refuses what it can tell at once, with Docker asked nothing: a reserved name or label, a `context`, a reader of the recipe other than Docker's own (`# syntax=`, `BUILDKIT_SYNTAX`), a `LABEL` in the text that is reserved, has a name with a variable in it or is followed by `--` (`ONBUILD` too). A courtesy, not the boundary: it may let one through |
+| the build | takes the turn over the image's name, in its memory, from before the build until the labels were looked at. Docker names an image as the build ends, before anyone can look. A container asked for by that name waits for the turn |
+| the image | reads the labels it has, inherited ones included, and its names. With one of the sandbox's among them it removes the image and answers `refused`. The runtime port cannot take a name away, so each name is given to an empty image first, and that is removed |
+| each container of a plugin's or the agent's | looks at its image first, by name or by ID, whoever built it, unless it is one of the sandbox's own images: so what a failed build or a killed service left starts nothing. `claude-sandbox.inputs` alone is no matter there, since no container is found by it |
+
+- **What it costs.** A refused build takes the name from the image that had it before. A recipe cannot build on the agent's own image, whose labels it would inherit.
+- **With a broker of before part 4.3b1** a refused image loses its name and stays on the disk until it is pruned by hand; a newer one removes an image without a name that it built for that user.
 
 From part 4.3a on, when six services are containers of the user's too, a plugin or the agent also reaches its own run's containers alone (SBX-43): the agent's container, `sandbox-<RUN_ID>`, and those tied to the
 session, whichever plugin registered them. The sandbox service knows both by name and compares before it asks the port, so a container's ID in place of its name
@@ -1001,15 +1053,20 @@ The inventory stage 4 was cut from: every host path, socket, port and process of
 **The update to part 4.3b2** (STK-12, STK-19, STK-20, SBX-49). A session of before has its holder, its run's process and its executor in systemd scopes of the host, started by the old service from the checkout: none of it can move into a container. The user decided that
 `./install.sh` ends such sessions itself, at this one update, without a question or a flag, and that what an agent has not pushed from `/workspace` is lost with them, as with every session's end.
 
+**From which version.** The parts of stage 4 meet on an integration branch, so an installation of the default branch comes here in one step from before stages 1 to 3, whose services listen on unix sockets and speak version 1 of the wire, which the service client does not. Of it install.sh needs three requests, each one line of JSON on
+`sessions/daemon.sock`, the driver's without a token: `{"v":1,"op":"hello","args":{}}`, then `list` or `stop` with `{"id"}`. It has them itself, beside the service client for version 2, where `list` and `stop` are as they were. (Tried on the default branch's service: a session was listed, stopped and ended.) That no run is open or ending any more
+it sees by the service's records, `sessions/runs/<run>/run.json`: the last one goes once the run's job has ended.
+
 ```mermaid
 flowchart TD
   check["checks: broker, compose file of this version (STK-09), Docker (STK-15)"] --> build["the host image is built; the old service serves on"]
   build --> say["one line: N sessions end, what is not pushed from /workspace is lost (STK-20)"]
-  say --> stop["the old service stops each, all at once: on_exit hooks, tied containers, agent's container, mirror, networks, plan (STK-19)"]
-  stop -->|"all ended, or 120 s"| unit["the unit stopped, disabled, removed (STK-12)"]
+  say --> stop["the old service stops each, all at once: on_exit hooks, tied containers, agent's container, mirror, networks, plan (STK-19); every other service still runs, for the hooks to ask"]
+  stop -->|"all ended, or 120 s"| unit["the services' user units there are stopped, disabled, removed (STK-12)"]
   unit --> up["stack.up: the sandbox service's container first"]
   up --> left["the new service ends what is left of before (SBX-49)"]
   left --> named["each session named, with its id: it can be resumed (STK-20)"]
+  named --> drivers["the web UI's server and the orchestrator driver restarted (INST-152)"]
 ```
 
 | Of a session that ran | Becomes |
@@ -1017,15 +1074,40 @@ flowchart TD
 | its conversation, its log, the run's record, the agent's home copy, its plugins' data and volumes | kept where they are, and read there by the new service (STO-12): the session is listed as ended and can be resumed |
 | its `on_exit` hooks (a VM deleted, a VPN's session logged out) | run by the version that started it, for at most 60 s |
 | its agent's container, tied containers, networks, mirror, credentials and plan | removed by the old service as at each end; what is left after 120 s by the new one as it starts |
-| its holder, run's process and executor | end with it; one still there finds the new service at the same address, is refused, and ends itself (SBX-29, JOB-13) |
+| a prompt its agent had not confirmed | kept as not delivered, and handed to the session that resumes the run (SBX-45) |
+| its holder, run's process and executor | end with it; one still there finds the new service at the same address, is refused, and ends itself (SBX-29, JOB-13). One of before stage 3 looks for a unix socket that is gone: it ends once the new service has removed its agent's container |
 | `/workspace` as its agent had not pushed it | lost |
 
 It is a stop, so the web UI resumes none by itself (WEB-37 is for a session whose holder went without a word). Where the old service does not answer, or a session starts between its stop and the unit's, the new service alone does it, without the exit hooks: the refused executor still
-gives what the run's job started a SIGTERM and 5 s (JOB-13, JOB-11), in which the gcp-vm broker sends its VM's deletion.
+gives what the run's job started a SIGTERM and 5 s (JOB-13, JOB-11), in which the gcp-vm broker sends its VM's deletion. The new service tells such a session by there being no container of its own, so it asks once the runtime answers, never before: after a boot every session would look like one (SBX-49).
+
+- **Between install-host.sh and `./install.sh`** the sessions that run go on, but the old service meets the new broker: what it starts from a directory that SEC-118 does not list is refused (of the default branch's version a new session's mounts, of part 4.3b1's a page server's short directory in `/tmp`). If the host
+  is started anew in between, the new compose file meets the old image, and the services are down until `./install.sh` has run. install-host.sh ends with the command, so the two are run one after the other.
+- **The drivers** ask with the code they were started with, and the client half refuses an op whose args are others (SVC-49): `start` takes no `cwd` and no `env` any more. So install.sh restarts the web UI's server and the orchestrator driver where what they were started from (their own directory, `src/interfaces`,
+  `src/services/interface`, `src/common`) has changed since (INST-152), as it does the user's executor (JOB-03). Under **Update and restart** the web UI's server restarts itself.
+
+<a id="the-steps-of-part-43b2"></a>
+**The steps of part 4.3b2.** It can be one pull request, and leaves the sandbox working. But a first step stands on its own, with everything still running where it does, and can be a pull request before it, which keeps the second one to the move itself:
+
+| Step | What | Requirements | To update to it |
+|---|---|---|---|
+| 1 | root's side and what part 4.3b1 left open: whose a container is, in the sandbox service, the broker and `stack.py`; the services' containers that hold back neither the build cache nor Sysbox; the warning to a second user; a prompt not delivered to a run resumed in a terminal; the drivers' units restarted | SBX-51 (Compose's label), SBX-52, SEC-119, SEC-121, STK-18, INST-15, INST-39, INST-41, INST-108, INST-151, INST-152 | `install-host.sh`, then `install.sh`; sessions run on |
+| 2 | the move: every other requirement of the part. It cannot be cut further ([why](#host-processes)) | the rest | `install-host.sh`, then `install.sh`, which ends the sessions |
+
+What it costs is one more run of `install-host.sh` for whoever follows the integration branch; an installation of the default branch runs it once either way. The template's version goes up with each step, in the first though nothing else of the file changes, so that `./install.sh` asks for root's new broker and `stack.py` (STK-09).
+
+**To be shown first** in part 4.3b2, on a host with systemd, a journal and a real Docker, before anything is built on it (no experiment under `lab/` has them):
+
+| Rests on | Show | If it does not hold |
+|---|---|---|
+| the journal is the log of a run's own containers (STK-11, SBX-35) | A container made by the broker with the `journald` driver and the tag `claude-sandbox-run`: within 2 s of its end `workload.log` gives its last 20 lines, also of one that ended at once and of a last line without a newline; its lines are there under `journalctl -t claude-sandbox-run` after it was removed; and they are still there when another container prints 100 000 lines at once, since journald limits how much it takes of Docker as a whole (by default 10 000 messages in 30 s, more on a disk with much room) | These containers get Docker's `local` driver, as every other. The sandbox service reads the last lines of one that ended with `workload.log` before it removes it, and writes them to its own diagnostics, naming the run and the session. They are then under `claude-sandbox-sandbox`: STK-11's text is changed with it. If the burst alone fails, the journal stays, and the README names the limit |
+| the services' containers can go for the time Sysbox is installed (INST-151) | On a host whose services run, and no run: `install-host.sh --sysbox-version …` installs it and lists the runtime, Docker is restarted, and every service answers a `ping` within 60 s after it; the same where the package does not install, and the services come back all the same. That stopping them is not enough is known already: the package's own scripts say so | Sysbox is left as it is while the services run, as until now (INST-108 then speaks of every container), and install-host.sh says how to do it by hand: `stack.py down`, itself again, `stack.py up`. The build cache needs none of this: Docker's restart alone |
+
+A Docker without a journal beside it (a test's, in a container) starts no container with the `journald` driver at all: `journald is not enabled on this host`. So the broker takes `local` where there is no `/run/systemd/journal/socket`, for the tests alone: the stack needs systemd.
 
 **Sessions of before part 4.3a** ran on through that update by the rules they were started under, since their records lack what 4.3a added: a container tied by its name alone is looked up once by it, leaving out the stack's; a route set is served again
 in the directory and with the authentications it had, without CPX-09; the login of a run without `agent_files` is refreshed as before, without AGS-14 and AGS-15. A run opened since gets none of this. After the update to 4.3b2 no such session is left, so this code goes with that part, and with it
-what a holder of before left in its session's directory (`pid`, `sock`).
+what a holder of before left in its session's directory (`pid`, `sock`), the lines without a number for a bridge that does not confirm, and VS Code's program on its container's command line.
 
 **Between 4.3b2 and 4.4** two directories of the run on the host are still mounted into its executor's container, by their path and nothing beside them: `sessions/runs/<run>/sockets` and
 `…/pages`, which the sandbox service makes as the run opens. The run's hooks make the socket of `pass_socket` there and a page server its own, for the agent's container, VS Code's and the web UI server to connect to, as now.
@@ -1563,7 +1645,7 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
 
 | Op | Takes | Checked beyond the fields' types and the caller's uid |
 |---|---|---|
-| `sandbox.create` | name, image, env, mounts, features, networks (`[{name, aliases}]`), user, workdir, entrypoint, command, labels, … | the image's tag or id, the mounts' sources, as before. **New**: each network is the caller's (SEC-106); one of the sandbox's own containers (a label `claude-sandbox.kind` of `run`, `executor` or `plugin`) must have the host image, the caller's uid, `drop_capabilities`, a read-only root, no feature, and gets `ip_forward=0`, `rp_filter=1` and the journal for its log (SEC-107, SEC-110, STK-11; part 4.3b2); `kind: service` and `claude-sandbox.service` it takes from nobody (SEC-119). **Gone**: `network` with Docker's shared `bridge`, and in part 4.4 `ports` |
+| `sandbox.create` | name, image, env, mounts, features, networks (`[{name, aliases}]`), user, workdir, entrypoint, command, labels, … | the image's tag or id, the mounts' sources, as before. From part 4.3b2 on it looks at the image itself, and goes by [the labels the container would have](#whose-a-container-is), its image's included, wherever this row names a label (SEC-119). **New**: each network is the caller's (SEC-106); one of the sandbox's own containers (a label `claude-sandbox.kind` of `run`, `executor` or `plugin`) must have the host image, the caller's uid, `drop_capabilities`, a read-only root, no feature, and gets `ip_forward=0`, `rp_filter=1` and the journal for its log (SEC-107, SEC-110, STK-11; part 4.3b2); `kind: service` and `claude-sandbox.service` it takes from nobody (SEC-119). **Gone**: `network` with Docker's shared `bridge`, and in part 4.4 `ports` |
 | `sandbox.start/stop/remove/exec/inspect/logs/list` | your own containers only | as before; from part 4.3b2 on of the stack's containers `inspect`, `list` and `watch` alone, and the two `network` operations (SEC-119): the sandbox service has no command to run in another service |
 | `sandbox.attach` | id, `start` | `start` as the port's, `{out, err}`; your own. Docker's log and its live attach stream, both read through Docker's API, whose frames say which output a piece is of, [joined for each output by its count](#an-attachment-on-docker). Of the client's frames `in`, `resize` and `signal`; `in_eof` stays for a container started attached |
 | `sandbox.watch` | labels | your own alone: Docker's events, each answered from an `inspect` |
@@ -1571,7 +1653,7 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
 | `network.connect`, `network.disconnect`, `network.remove`, `network.list` | `{network, id, aliases}`, `{network, id}`, `{network}`, `{labels}` | both the caller's by their owner's label, which the compose file gives the services' containers too (SEC-106). `remove` disconnects first |
 | `stack.up`, `stack.restart`, `stack.status` | `restart`: `{service}`, a service's name; the other two nothing | root's compose file alone, the name one of its services (SEC-108); the sources opened as a mount's (SEC-109); a port of `127.0.0.1` that another program has is `failed`, naming it (STK-17). `up` and `restart` answer nothing. `status` answers `{template, docker, services: {<name>: {running, since, image}}}`: the version of the file's template (an integer), Docker's version, and of each service's container whether it runs, when it started and its image's ID |
 | `image.build` | tag, build_args, labels, target; the build context as a tar | as before |
-| `image.list`, `image.remove`, `host.info` | — | `host.info` answers `{runtimes, version, tun, kvm}`: `tun` `true` or `false`, `kvm` the ID of the device's group or `false` |
+| `image.list`, `image.remove`, `host.info` | — | `image.remove` removes an image that the sandbox's run built (INST-136), and one without a name that this broker built for the same user (SBX-53); never one a container uses. `host.info` answers `{runtimes, version, tun, kvm}`: `tun` `true` or `false`, `kvm` the ID of the device's group or `false` |
 
 **Where a mount may come from** (SEC-118). Until part 4.3b2 the caller's whole home, `/tmp`, `/var/tmp` and `/run/user/<uid>`. From then on, since the caller is a container that has no business in the rest, only what lies below, in the home the broker's unit was made for:
 
@@ -1579,7 +1661,7 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
 |---|---|
 | `~/.agent-workspaces`, `~/.local/share/claude-sandbox` | mirrors; projects' data and plugins' volumes |
 | `~/.local/state/claude-sandbox/sessions`, `…/agent/homes`, `…/credentials/runs` | the sandbox service's secrets and, until part 4.4, the runs' sockets; home copies; the runs' credentials |
-| `…/credproxy/runs`, `…/delegation` | until part 4.4 the route sets' and the delegation service's sockets |
+| `…/credproxy/runs`, `…/delegation` | until part 4.4 the route sets' and the delegation service's sockets, which the sandbox service [does not see itself](#what-a-plugin-may-ask) |
 
 The tests give a broker of their own more with `--allow-root`, as before. The template's version goes up with this part, so nobody keeps a broker of before (STK-09).
 

@@ -191,7 +191,7 @@ def test_WEB_162_WEB_274_a_pull_request_of_no_run_is_listed_with_start_from_this
     and, as the branch, a new branch cut from fix/by-hand; started so, the run works on a branch of
     its own, not on fix/by-hand."""
     board.wait_for_selector(f"{panel(board, 'proj')} h4:has-text('Pull requests')")
-    board.wait_for_timeout(1500)
+    board.wait_for_selector(f"{panel(board, 'proj')} li:has-text('By hand')")
     shown = board.inner_text(panel(board, "proj"))
     assert "By hand" in shown, f"#4 (fix/by-hand, no run) is not listed on its project's panel: {shown!r}"
     item = board.locator(f"{panel(board, 'proj')} li:has-text('By hand')")
@@ -468,7 +468,7 @@ def page_of(board, url, answers, answering):
     """A page of `url` in the board's browser whose questions (in the page, `answering`) are answered
     `answers` in turn (yes once none are left)."""
     page = board.context.new_page()
-    answering(page, answers)
+    page.asked = answering(page, answers)
     page.goto(url)
     return page
 
@@ -514,8 +514,12 @@ def check_spinner(page, button, hits, declinable=True):
     button.wait_for()
     if declinable:  # the first confirmation is answered no (page_of's answers)
         button.click()
+        for _ in range(100):  # the button is busy until its question is answered
+            if page.asked and not page.locator("[role=alertdialog]").count() and not spins(button):
+                break
+            page.wait_for_timeout(100)
         page.wait_for_timeout(300)
-        assert not hits and not spins(button), "declined at its confirmation: no request, no spinner"
+        assert page.asked and not hits and not spins(button), "declined at its confirmation: no request, no spinner"
     button.click()
     for _ in range(50):
         if hits:
@@ -687,7 +691,13 @@ def resolve(board, role):
     lists = json.loads(board.web_json.read_text())["lists"]
     lists[0]["items"][0]["start"]["role"] = role
     said(board, lists=lists)
-    board.wait_for_timeout(1500)
+    for _ in range(150):  # the server has it from the polling service; the page reads it as it loads, and then every 10 s
+        got = json.load(urllib.request.urlopen(f"{board.base}/api/projects/proj"))
+        if any(i.get("start", {}).get("role") == role for listed_ in got["lists"] for i in listed_["items"]):
+            break
+        board.wait_for_timeout(100)
+    else:
+        raise AssertionError(f"the project's view never had the item with the role {role}: {got['lists']}")
     roles(board)
     board.wait_for_selector(f"{panel(board, 'proj')} :text('A bug')")
     opens_tab(board, lambda: board.click(f"{panel(board, 'proj')} button:text-is('Resolve')"))

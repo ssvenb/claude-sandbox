@@ -18,6 +18,7 @@ def open_group_tokens(board, permissions):
     board.click("button[aria-label='Settings of group work']")
     board.wait_for_selector("dialog[open] form h2:text-is('work')")
     board.click("dialog[open] [data-nav='plugin-token-auth']")
+    board.wait_for_selector("[data-card='plugin-token-auth'] .item", state="attached")
     toggle = board.query_selector("[data-card='plugin-token-auth'] .item .head .toggle")
     if toggle:
         toggle.click()

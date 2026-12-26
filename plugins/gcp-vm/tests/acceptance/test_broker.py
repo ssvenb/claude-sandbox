@@ -37,7 +37,8 @@ def test_VM_61_up_creates_the_vm_and_exits_0_once_it_runs_and_takes_the_brokers_
     time.sleep(2)
     assert up.poll() is None, "vm up ended before the VM was running"
     gcp.gce.instances[NAME]["status"] = "RUNNING"
-    time.sleep(4)
+    assert gcp.until(gcp.logins, 30), "the broker never tried to log in"
+    time.sleep(1)  # that login refused, and what `vm up` makes of it
     assert up.poll() is None, "vm up ended before the broker's SSH login worked"
     gcp.ssh_down(False)
     out, err = up.communicate(timeout=60)
@@ -60,8 +61,9 @@ def test_VM_119_VM_69_a_vm_not_running_within_5_minutes_is_deleted_and_up_exits_
     gcp.start()
     gcp.gce.new_status = "PROVISIONING"
     up = gcp.vm_bg("up")
-    assert gcp.until(lambda: gcp.gce.instances, 30)
-    time.sleep(1)
+    # The 5 minutes run once the broker looks whether the VM runs: the clock is moved on after that
+    looks = ("GET", f"/projects/p/zones/{fake.REGION}-a/instances/{NAME}")
+    assert gcp.until(lambda: looks in gcp.gce.calls, 30), "the broker never looked whether the VM runs"
     gcp.later(301)
     out, err = up.communicate(timeout=60)
     assert up.returncode == 1 and b"running" in err.lower(), err
@@ -76,7 +78,8 @@ def test_VM_119_a_vm_that_stops_before_it_runs_is_deleted_and_up_exits_1(gcp):
     gcp.start()
     gcp.gce.new_status = "PROVISIONING"
     up = gcp.vm_bg("up")
-    assert gcp.until(lambda: gcp.gce.instances, 30)
+    # PROVISIONING is set just after the VM is there: waited for, or it would overwrite TERMINATED
+    assert gcp.until(lambda: gcp.gce.instances.get(NAME, {}).get("status") == "PROVISIONING", 30)
     gcp.gce.instances[NAME]["status"] = "TERMINATED"
     out, err = up.communicate(timeout=60)
     assert up.returncode == 1 and b"TERMINATED" in err, err

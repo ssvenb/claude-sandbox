@@ -523,7 +523,7 @@ def test_RTM_16_a_terminals_size_and_keys_reach_the_workload(port):
         s.send(size=size)
         assert until(lambda: "size %d %d" % tuple(size) in lines(s), 15), f"RTM-16: {size}: {s.said} ({s.error})"
     s.send(**{"in": b"typed\r"})
-    assert until(lambda: "1 typed" in lines(s), 15), s.said
+    assert until(lambda: s.bytes().endswith(b"1 typed\r\n"), 15), s.said  # its line's end too, which a terminal may give after it
     s.close()
     assert s.over.wait(10)
     again = port.stream("workload.attach", name=name)
@@ -868,10 +868,10 @@ def test_RTM_16_a_prompt_without_a_lines_end_comes_at_once_and_no_byte_of_it_twi
 
 @pytest.mark.parametrize("terminal", [False, True], ids=["pipes", "terminal"])
 def test_RTM_16_attaching_while_a_workload_prints_loses_and_doubles_nothing(port, terminal):
-    """RTM-16: a workload that prints small pieces for 3 s, most without a line's end: attached six times meanwhile, from byte 0
+    """RTM-16: a workload that prints small pieces for 6 s, most without a line's end: attached six times meanwhile, from byte 0
     and from the byte the last had reached, as a service that comes back does: each has had exactly what was printed from its byte on."""
     name = port.run("streams", terminal=terminal, args=["-c", "import sys, time\nfor i in range(1500):\n    sys.stdout.write('%05d' % i + ('\\n' if i % 7 == 0 else ' '))\n"
-                                                              "    sys.stdout.flush()\n    time.sleep(0.002)\nprint('end')"])
+                                                              "    sys.stdout.flush()\n    time.sleep(0.004)\nprint('end')"])
     made = []
     for n in range(6):
         start = 0 if n % 2 == 0 else len(made[-1][1].bytes())  # made[-1]: one from byte 0

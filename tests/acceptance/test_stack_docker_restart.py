@@ -1,0 +1,226 @@
+"""install-host.sh on a host whose services run in containers, which always do (REQUIREMENTS.md › install-host.sh: INST-15, INST-108, INST-151; › Docker's build cache: INST-39, INST-41, INST-149; › The services' containers: STK-18), for step 1 of
+part 4.3b2 of stage 4: Sysbox and the build cache, which both restart Docker, are set up all the same, the services gone for that time and back after it, whether or not it succeeded; and a run's container still holds both back.
+
+Before the step already, and to go on holding: any other container holds both back, and nothing is touched where it never comes to installing.
+
+On a host of the test's own (stack_host.py: a real Docker under a real systemd), with Sysbox's real package from its GitHub release, whose scripts want no container there, running or not (ARCHITECTURE.md, To be shown first: this is the
+second of its two rows). What of it is a stand-in: Docker is not a Debian package there, but its programs under a unit of the test's."""
+import json
+import re
+
+import pytest
+
+from acceptance import stack_host
+from acceptance.services import PORTS
+from acceptance.stack_host import COMPOSE, NAME, UID, Up, answering, pings
+from acceptance.stack_stub import IN_THE_STACK
+
+OTTO = "otto"
+DAEMON = "/etc/docker/daemon.json"
+VERSION, SHA256 = "0.7.1", "9d6d5484f980d0a17f86c492c1262015c2afb66280bdb97215b79fde6a0261c5"  # of its .deb for amd64, on GitHub
+PINNED = ("--sysbox-version", VERSION, "--sysbox-sha256", SHA256)
+DOWN = "/etc/systemd/system/docker.service.d/test-does-not-start.conf"
+
+
+@pytest.fixture(scope="module")
+def host():
+    stack_host.needed()
+    h = stack_host.Host()
+    try:
+        prepared = h.install_host()
+        assert prepared.status == 0, prepared.said
+        h.installed = h.install()
+        h.kept = h.sh(f"cat {DAEMON}")
+        yield h
+    finally:
+        h.close()
+
+
+@pytest.fixture
+def stack(host):
+    """The host with its stack up, Sysbox there (its stand-in) and the build cache set, as the file's first run left it; each test takes away what it is about."""
+    up = Up(host)
+    yield up
+    if not up.looked or host.installed.status != 0:
+        return
+    # Docker first, which a test may have left down.
+    if host.sh(f"cat {DAEMON}") != host.kept or host.run("systemctl is-active docker").status != 0 or host.run("test -e /usr/local/bin/sysbox-runc").status != 0:
+        host.sh("ln -sf /usr/local/bin/runc /usr/local/bin/sysbox-runc")
+        docker_with(host, host.kept)
+    for name in host.docker("ps", "--all", "--format", "{{.Names}}").split():
+        if name not in {f"claude-sandbox-{n}-1" for n in IN_THE_STACK}:
+            host.docker("rm", "--force", name)
+    if set(ids(host)) != set(IN_THE_STACK):
+        host.ask("stack.up")
+    host.until(lambda: all(v == "pong" for v in pings(host, *PORTS).values()), 60, 1)
+
+
+def docker_with(host, text: str) -> None:
+    """Docker started anew with that daemon.json; what of the containers runs is back after it, as Docker has it."""
+    host.sh(f"rm -f {DOWN}; cat >{DAEMON} && systemctl daemon-reload && systemctl reset-failed docker.service && systemctl restart docker.service", input=text)
+    host.until(lambda: set(host.ids()) == set(IN_THE_STACK), 30)
+
+
+def ids(host) -> dict:
+    """{service: the ID of its container that runs}."""
+    return host.ids()
+
+
+def small_cache(host) -> None:
+    """The build cache keeps too little: install-host.sh is to set it and restart Docker (INST-39, INST-49)."""
+    docker_with(host, json.dumps({**json.loads(host.kept), "builder": {"gc": {"enabled": True, "defaultKeepStorage": "2GB"}}}))
+
+
+def no_sysbox(host) -> None:
+    """Neither Sysbox nor its runtime in Docker: install-host.sh is to install its package."""
+    host.sh("rm -f /usr/local/bin/sysbox-runc; dpkg --purge sysbox-ce >/dev/null 2>&1; true")
+    text = json.loads(host.sh(f"cat {DAEMON}"))
+    text.pop("runtimes", None)
+    docker_with(host, json.dumps(text))
+    assert "sysbox" not in runtimes(host), "the check itself: Docker lists it still"
+
+
+def runtimes(host) -> str:
+    return host.docker("info", "--format", "{{range $name, $_ := .Runtimes}}{{$name}} {{end}}")
+
+
+def keeps(host) -> str:
+    return json.loads(host.sh(f"cat {DAEMON}")).get("builder", {}).get("gc", {}).get("defaultKeepStorage")
+
+
+def docker_pid(host) -> str:
+    return host.sh("systemctl show -p MainPID --value docker.service").strip()
+
+
+def back(host, before: dict, when: str) -> None:
+    """INST-151: every service answers within 60 s, each in a container made anew: they were removed, not only stopped."""
+    answering(host, 60)
+    now = ids(host)
+    assert set(now) == set(IN_THE_STACK), f"INST-151: {when}: of the services there run {sorted(now)}"
+    assert not set(now.values()) & set(before.values()), f"INST-151: {when}: a service's container is the one of before: it was not removed for what restarts Docker"
+
+
+# --- INST-39, INST-49, INST-151: the build cache ---------------------------------------------------------------------------------------------------------------------------
+
+def test_INST_39_INST_151_the_services_alone_do_not_hold_the_build_cache_back(stack):
+    """INST-39, INST-41, INST-15, INST-151: the services' containers run and no other, and the build cache keeps 2 GB: install-host.sh sets it to 40 GB, restarts Docker and ends with status 0, saying nothing of running containers; the services were removed before it and answer after it. Run
+    again, it changes nothing: Docker and each container are those of before (INST-18)."""
+    small_cache(stack)
+    before, docker = ids(stack), docker_pid(stack)
+    done = stack.install_host()
+    assert done.status == 0 and keeps(stack) == "40GB", f"INST-39: exit status {done.status}, it keeps {keeps(stack)}:\n{done.said[-2000:]}"
+    assert "containers are running" not in done.said and "⚠️" not in done.said, f"INST-41: {done.said[-2000:]}"
+    assert docker_pid(stack) != docker, "INST-49: Docker was not restarted"
+    back(stack, before, "the build cache")
+    now, docker = ids(stack), docker_pid(stack)
+    again = stack.install_host()
+    assert again.status == 0 and ids(stack) == now and docker_pid(stack) == docker, f"INST-18: the second run changed something: {again.said[-1500:]}"
+
+
+# Another container than the services', running: what each is made with.
+OTHERS = {"a run's agent's": ("sandbox-0a1b2c", ("--label", f"claude-sandbox.owner={UID}")),
+          "one with the project's label that is not the stack's": ("claude-sandbox-stranger", ("--label", "com.docker.compose.project=claude-sandbox", "--label", "com.docker.compose.service=agent")),
+          "somebody's": ("somebodys", ())}
+
+
+@pytest.mark.parametrize("whose", OTHERS)
+def test_INST_41_INST_108_any_other_container_holds_both_back_and_nothing_is_touched(stack, whose):
+    """INST-41, INST-108, INST-15: beside the services one other container runs (the last by SEC-121's reading of whose a container is): neither Sysbox nor the build cache is set up, both are said, and the run goes on, with status 0: Docker, its file, the services' containers and that one are as they were."""
+    small_cache(stack)
+    no_sysbox(stack)
+    name, how = OTHERS[whose]
+    cid = stack.docker("run", "--detach", "--name", name, *how, "--entrypoint", "sleep", "claude-sandbox-host", "3600").strip()
+    before, docker, text = ids(stack), docker_pid(stack), stack.sh(f"cat {DAEMON}")
+    done = stack.install_host()
+    assert done.status == 0, done.said[-2000:]
+    assert "Sysbox is left as it is" in done.said, f"INST-108: {done.said[-2000:]}"
+    assert [line for line in done.said.splitlines() if "containers are running" in line and DAEMON in line], f"INST-41: {done.said[-2000:]}"
+    assert (stack.sh(f"cat {DAEMON}"), docker_pid(stack), ids(stack)) == (text, docker, before), "INST-41, INST-108: something was changed"
+    assert cid in stack.docker("ps", "--quiet", "--no-trunc").split(), f"INST-15: the container that is not the services' was ended: {whose}"
+
+
+# --- INST-108, INST-151: Sysbox, its real package --------------------------------------------------------------------------------------------------------------------------------
+
+def test_INST_151_sysbox_installs_on_a_host_whose_services_run(stack):
+    """INST-151, INST-12, INST-108: the services run, no other container does, Sysbox is missing and the build cache too small: `install-host.sh --sysbox-version … --sysbox-sha256 …` installs the package and sets the cache, status 0; Docker lists the runtime; every
+    service answers within 60 s after it, in a container made anew. Run again, it changes nothing."""
+    small_cache(stack)
+    no_sysbox(stack)
+    before = ids(stack)
+    done = stack.install_host(*PINNED)
+    assert done.status == 0, f"INST-151: exit status {done.status}\n{done.said[-3500:]}"
+    assert "Sysbox is left as it is" not in done.said, f"INST-151, INST-108: the services alone held Sysbox back: {done.said[-2000:]}"
+    assert stack.sh("dpkg-query -W -f='${Status} ${Version}' sysbox-ce") == f"install ok installed {VERSION}.linux", f"INST-12: {done.said[-2500:]}"
+    assert "sysbox-runc" in runtimes(stack).split() and keeps(stack) == "40GB", f"INST-12, INST-39: {runtimes(stack)}, {keeps(stack)}"
+    back(stack, before, "Sysbox and the build cache")
+    now = ids(stack)
+    again = stack.install_host(*PINNED)
+    assert again.status == 0 and ids(stack) == now, f"INST-18: {again.said[-1500:]}"
+
+
+@pytest.mark.parametrize("pinned", [True, False], ids=["pinned", "not pinned"])
+def test_INST_151_where_sysboxs_package_does_not_install_the_services_come_back_all_the_same(stack, pinned):
+    """INST-151: beside the services lies a container of somebody's that has ended, which does not hold Sysbox back (nothing but the services runs), but which its package does not install beside: the package's own scripts fail, after the services were removed. The version asked for:
+    install-host.sh stops with exit status 1; none asked for: it warns and goes on, with status 0. Every service answers within 60 s after it, either way, and that container is there still."""
+    no_sysbox(stack)
+    stack.docker("create", "--name", "somebodys", "--entrypoint", "sleep", "claude-sandbox-host", "3600")
+    before = ids(stack)
+    done = stack.install_host(*(PINNED if pinned else ()))
+    assert "Sysbox is left as it is" not in done.said, f"INST-151, INST-108: the services alone held Sysbox back: {done.said[-2000:]}"
+    assert re.search(r"(❌|⚠️ ) install-host\.sh: Sysbox did not install", done.said), f"the check itself: the package installed: {done.said[-2500:]}"
+    assert done.status == (1 if pinned else 0), f"INST-12: exit status {done.status}\n{done.said[-2500:]}"
+    back(stack, before, "a package that does not install")
+    assert "somebodys" in stack.docker("ps", "--all", "--format", "{{.Names}}").split(), "INST-15: the container of somebody's is gone"
+
+
+def test_INST_151_the_services_run_on_where_it_never_comes_to_installing(stack):
+    """INST-151, INST-12: Sysbox's .deb does not match the hash given: install-host.sh stops with exit status 1 before anything is to restart Docker: no service's container was touched."""
+    no_sysbox(stack)
+    before = ids(stack)
+    done = stack.install_host("--sysbox-version", VERSION, "--sysbox-sha256", "0" * 64)
+    assert done.status == 1 and "does not match" in done.said, done.said[-1500:]
+    assert ids(stack) == before, "INST-151: the services were ended for nothing"
+
+
+# --- INST-149 with INST-151: Docker itself does not come back --------------------------------------------------------------------------------------------------------------------
+
+def test_INST_149_INST_151_where_docker_does_not_start_again_it_says_that_the_services_are_down_and_how_to_bring_them_up(stack):
+    """INST-149, INST-151: the build cache is set, and Docker does not start with it: install-host.sh goes on, with status 0, and warns that Docker is down and the services with it, naming root's unit that brings them up. Docker mended and that unit restarted, every service answers."""
+    small_cache(stack)
+    stack.sh(f"mkdir -p $(dirname {DOWN}) && printf '[Service]\\nExecStartPre=/bin/false\\n' >{DOWN} && systemctl daemon-reload")
+    done = stack.install_host()
+    assert done.status == 0 and keeps(stack) == "40GB", f"INST-39, INST-151: the services alone held the build cache back: {done.said[-2000:]}"
+    assert stack.run("systemctl is-active docker").status != 0, "the check itself: Docker started"
+    warned = [line for line in done.said.splitlines() if "install-host.sh" in line or "own" in line]
+    assert [line for line in warned if "Docker" in line and "down" in line], f"INST-149: {done.said[-2000:]}"
+    assert [line for line in warned if "services" in line and "down" in line and "claude-sandbox-stack.service" in line], \
+        f"INST-151: not said that the services are down and that claude-sandbox-stack.service brings them up:\n{done.said[-2000:]}"
+    stack.sh(f"rm {DOWN} && systemctl daemon-reload && systemctl reset-failed docker.service && systemctl restart docker.service claude-sandbox-stack.service")
+    answering(stack)
+
+
+# --- STK-18 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+def warnings(done) -> list:
+    return [line for line in done.said.splitlines() if line.startswith("⚠️")]
+
+
+def test_STK_18_install_host_for_another_user_warns_whose_sandbox_no_longer_works_and_goes_on(stack):
+    """STK-18: the stack is NAME's; `install-host.sh --user otto`: a warning that names both, says that the machine's broker and stack are otto's from now on and that NAME's sandbox no longer works; status 0, and they are. Run again for otto: no such warning. Then for NAME: the same warning the other way round."""
+    def of_two(done) -> list:
+        return [line for line in warnings(done) if NAME in line and OTTO in line]
+    try:
+        done = stack.install_host(user=OTTO)
+        assert done.status == 0, done.said[-2000:]
+        [said] = of_two(done) or [None]
+        assert said and re.search(rf"\b{OTTO}\b.*from now on.*\b{NAME}\b.*no longer works", said), f"STK-18: {done.said[-2500:]}"
+        assert f"{stack.sh(f'id -u {OTTO}').strip()}:" in stack.sh(f"cat {COMPOSE}"), "STK-18: it did not go on"
+        assert "result" in stack.ask("host.info", who=OTTO), f"STK-18: the broker is not {OTTO}'s: {stack.ask('host.info', who=OTTO)}"
+        assert stack.ask("host.info").get("unreached") is True, f"STK-18, SEC-111: {NAME} is answered by the broker that is {OTTO}'s now"
+        assert not of_two(stack.install_host(user=OTTO)), "STK-18: warned though the stack is otto's own"
+    finally:
+        done = stack.install_host()
+    [said] = of_two(done) or [None]
+    assert done.status == 0 and said and re.search(rf"\b{NAME}\b.*from now on.*\b{OTTO}\b.*no longer works", said), f"STK-18: {done.said[-2500:]}"
+    assert not of_two(stack.install_host()), "STK-18: warned though the stack is NAME's own"
+    assert "result" in stack.ask("stack.up")

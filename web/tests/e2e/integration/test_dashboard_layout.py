@@ -1,7 +1,7 @@
 """The web UI in a real browser (the dashboard's layout: its chat bar, sessions, projects and orchestrators, and how each side scrolls), on the dashboard of
 web/tests/e2e/conftest.py (`board`)."""
 
-from support.browser import choose, icon
+from support.browser import choose, drawn, icon
 
 
 def test_the_dashboard_is_a_chat_bar_over_running_sessions_and_projects(board):
@@ -26,7 +26,7 @@ def test_the_dashboard_is_a_chat_bar_over_running_sessions_and_projects(board):
 
 def test_with_nothing_running_each_project_sits_right_under_the_one_before(board):
     board.set_viewport_size({"width": 1280, "height": 800})
-    board.evaluate("""() => {
+    drawn(board, """() => {
         const {state, plugins} = dashboard, p = state.projects[0];
         plugins[p].lists[0].items = Array.from({length: 12}, (_, i) => ({ref: '#' + i, title: 'Issue ' + i, url: location.origin + '/i/' + i}));
         state.projects = [p, ...['/b', '/c', '/d'].map(q => p + q)];
@@ -42,7 +42,7 @@ def test_with_nothing_running_no_project_is_cut_across_columns_and_the_projects_
     # WEB-33: the columns sit under each group's heading, not on the side that scrolls; a panel taller than
     # what is left of the window once cut into strips, one to a column, and the side scrolled sideways.
     board.set_viewport_size({"width": 1280, "height": 600})
-    board.evaluate("""() => {
+    drawn(board, """() => {
         const {state, plugins} = dashboard, p = state.projects[0];
         plugins[p].lists[0].items = Array.from({length: 30}, (_, i) => ({ref: '#' + i, title: 'Issue ' + i, url: location.origin + '/i/' + i}));
         const groups = {[p]: 'work', [p + '/b']: 'work', [p + '/c']: 'home', [p + '/d']: 'home', [p + '/e']: 'play', [p + '/f']: 'play'};
@@ -65,7 +65,7 @@ def test_each_side_of_the_dashboard_scrolls_on_its_own_under_a_chat_bar_that_sta
     board.set_viewport_size({"width": 1280, "height": 500})
     board.resume()
     # More on each side than fits: sessions on the left, a long list on the right.
-    board.evaluate("""() => {
+    drawn(board, """() => {
         const {state, plugins} = dashboard, s = state.sessions[0];
         state.sessions = Array.from({length: 30}, (_, i) => ({...s, id: 'x' + i, run_id: null}));
         const said = plugins[state.projects[0]];
@@ -98,7 +98,7 @@ def test_each_side_of_the_dashboard_scrolls_on_its_own_under_a_chat_bar_that_sta
 def test_the_orchestrators_band_is_one_row_across_the_page_that_scrolls_sideways(board):
     board.set_viewport_size({"width": 1280, "height": 800})
     board.resume()
-    board.evaluate("""() => {
+    drawn(board, """() => {
         const {state} = dashboard, s = state.sessions[0];
         state.groups = ['work'];
         state.sessions = [...state.sessions, ...Array.from({length: 8}, (_, i) =>
@@ -118,7 +118,7 @@ def test_the_orchestrators_band_is_one_row_across_the_page_that_scrolls_sideways
 
 def test_on_a_phone_the_chat_bar_keeps_its_picks_and_button_apart_and_inside_it(board):
     board.set_viewport_size({"width": 375, "height": 700})
-    board.evaluate("""() => {  // every pick there is, with names as long as real ones
+    drawn(board, """() => {  // every pick there is, with names as long as real ones
         const {state} = dashboard, p = state.projects[0], q = p + '-claude-sandbox-with-a-long-name';
         state.projects = [p, q];
         state.project_groups = {...state.project_groups, [q]: state.project_groups[p]};

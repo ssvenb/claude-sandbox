@@ -9,6 +9,7 @@ at this checkout instead of the image's paths.
 """
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import json
 import os
@@ -324,7 +325,8 @@ class FakeDocker:
 
     def calls(self, verb: str = None) -> list[list[str]]:
         log = self.dir / "calls.jsonl"
-        found = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        whole = log.read_text().rpartition("\n")[0] if log.exists() else ""  # a last line that is being written is none yet
+        found = [json.loads(line) for line in whole.splitlines()]
         return [c for c in found if verb is None or c[0] == verb]
 
     def created(self) -> list[dict]:
@@ -334,11 +336,15 @@ class FakeDocker:
     def running(self, name: str, image: str = "sha256:" + "1" * 64) -> None:
         """A container that is there already (the run's sandbox, say), this user's."""
         path = self.dir / "containers.json"
-        containers = json.loads(path.read_text()) if path.exists() else []
-        containers.append({"Id": f"{len(containers) + 1:064x}", "Name": "/" + name, "Image": image, "create": [],
-                           "Config": {"Tty": False, "Labels": {"claude-sandbox.owner": str(os.getuid())}},
-                           "State": {"Status": "running", "Running": True}, "NetworkSettings": {"Ports": {}}})
-        path.write_text(json.dumps(containers))
+        with open(self.dir / "containers.lock", "w") as lock:  # as the stand-in itself changes it, which may run meanwhile
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            containers = json.loads(path.read_text()) if path.exists() else []
+            containers.append({"Id": f"{len(containers) + 1:064x}", "Name": "/" + name, "Image": image, "create": [],
+                               "Config": {"Tty": False, "Labels": {"claude-sandbox.owner": str(os.getuid())}},
+                               "State": {"Status": "running", "Running": True}, "NetworkSettings": {"Ports": {}}})
+            new = path.with_name(f"containers.json.{os.getpid()}.tmp")
+            new.write_text(json.dumps(containers))  # whole, or not at all: a docker may read it now
+            new.replace(path)
 
 
 def stub_agent(sb: Sandbox):

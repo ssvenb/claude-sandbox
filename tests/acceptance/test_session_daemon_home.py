@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from acceptance.services import (ADDRESSES, SANDBOX, SANDBOX_UNIT, Daemon, addresses, drop_block, manifest, new_block, prepare, shown, strays)
+from acceptance.services import (ADDRESSES, SANDBOX, SANDBOX_UNIT, Daemon, addresses, drop_block, manifest, new_block, prepare, shown, strays, until)
 
 FOLDER = ".local/state/claude-sandbox/sessions"
 
@@ -183,7 +183,8 @@ def test_INST_142_processes_of_one_HOME_with_different_XDG_STATE_HOME_reach_the_
     s = user.ask("start", user.home, "0a1b2c", xdg=elsewhere(user, "xdg-a"))
     for xdg in (elsewhere(user, "xdg-b"), None):
         assert s["id"] in [it["id"] for it in user.ask("list", xdg=xdg)], f"INST-142: not listed with XDG_STATE_HOME {xdg}"
-    assert len(session_daemons(user)) == 1, session_daemons(user)
+    # A process the daemon has just forked has its command line until it execs: a second daemon would stay.
+    assert until(lambda: len(session_daemons(user)) == 1, 5), session_daemons(user)
 
 
 def test_INST_142_a_session_started_with_one_XDG_STATE_HOME_is_listed_by_run_sh_with_another(user):

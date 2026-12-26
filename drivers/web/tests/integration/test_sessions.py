@@ -3,6 +3,7 @@ stand-in run.sh under real holders, from boot to their end, stopped and resumed,
 of the server and a machine that went down. The daemon itself, as a process of its own, is the
 sandbox service's to test (src/services/tests/integration/test_sessions.py).
 """
+import contextlib
 import json
 import os
 import signal
@@ -120,7 +121,8 @@ def test_a_chat_killed_with_the_machine_is_resumed_by_the_next_server_and_carrie
     holder = holder_of(s.id)
     [child] = map(int, Path(f"/proc/{holder}/task/{holder}/children").read_text().split())
     os.kill(holder, signal.SIGKILL)  # a reboot: first the holder, so it cannot say how its child ended
-    os.killpg(child, signal.SIGKILL)  # the sandbox: a group of its own
+    with contextlib.suppress(ProcessLookupError):  # it may end by itself, its holder gone
+        os.killpg(child, signal.SIGKILL)  # the sandbox: a group of its own
     monkeypatch.setattr(service, "RESTARTED", 1.0)
     after = service.Sessions(chat.daemon.dir, home=chat.daemon.home, sign=chat.daemon.sign)  # the daemon that comes up with the machine
     after.restore()

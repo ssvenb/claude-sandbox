@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the stand-ins make a u
 # What restarts Docker: its own restart, and Sysbox's package (which restarts it).
 RESTARTS_DOCKER = ("systemctl restart docker", "service docker restart", "apt-get remove -y sysbox-ce")
 # Calls that only read.
-READS = ("systemctl cat", "systemctl is-active", "dpkg-query", "docker info", "docker version", "docker network ls", "docker network inspect",
+READS = ("docker inspect", "docker container inspect", "systemctl cat", "systemctl is-active", "dpkg-query", "docker info", "docker version", "docker network ls", "docker network inspect",
          "getent", "id ", "dpkg ")
 
 
@@ -307,15 +307,15 @@ def test_INST_146_INST_59_a_broken_manifest_stops_it_before_docker_is_looked_at(
 # --- INST-15 ---------------------------------------------------------------------------------------
 
 def restarts_follow_a_check(done):
-    """Each call that restarts Docker comes right after `docker ps -q` found none running: nothing
-    that changes anything between them (reads aside), or the restart's own package steps."""
+    """Each call that restarts Docker comes right after a look at the containers (`docker ps …`) that found none running: nothing
+    that changes anything between them (reads aside), or the restart's own package steps. How it is asked is install-host.sh's own."""
     for i, call in enumerate(done.log):
         if not call.startswith(RESTARTS_DOCKER) and not (call.startswith("apt-get install") and call.endswith("sysbox.deb")):
             continue
         before = [c for c in done.log[:i] if not c.startswith(READS)]
         while before and (before[-1].startswith(RESTARTS_DOCKER) or before[-1].startswith("apt-get remove -y sysbox-ce")):
             before.pop()
-        assert before and before[-1] == "docker ps -q", f"{call} not right after docker ps -q: {done.log[:i + 1]}"
+        assert before and before[-1].startswith(("docker ps", "docker container ls")), f"{call} not right after docker ps: {done.log[:i + 1]}"
 
 
 def test_inst_15_docker_is_restarted_only_right_after_finding_no_container_running(host):
@@ -403,6 +403,39 @@ def test_inst_18_a_second_run_with_the_same_arguments_changes_nothing(host):
     assert again.returncode == 0, again.stdout + again.stderr
     assert changes(again) == [] and calls(again, "curl") == []
     assert file_hosts(host) == before
+
+
+# --- STK-18 ----------------------------------------------------------------------------------------
+
+def users(host, **uids) -> None:
+    """The host's users, each by name and by uid, as `id` and `getent` say them; no other is there but root."""
+    ids = "".join(f"""  "-u {name}"|"-g {name}"|"-u -- {name}"|"-g -- {name}") echo {uid} ;;\n  "-nu {uid}"|"-un {uid}"|"-un -- {uid}") echo {name} ;;\n  {name}|{uid}) echo "uid={uid}({name})" ;;\n""" for name, uid in uids.items())
+    host.stub("id", f'case "$*" in\n  -u|"-u root"|"-g root") echo 0 ;;\n  -un) echo root ;;\n  -nG*) cat "{host.groups}" ;;\n{ids}  *) exit 1 ;;\nesac\n')
+    rows = "".join(f'  "passwd {name}"|"passwd {uid}") echo "{name}:x:{uid}:{uid}::{host.svc_home}:/bin/sh" ;;\n' for name, uid in uids.items())
+    host.stub("getent", f'case "$*" in\n{rows}  *) exit 2 ;;\nesac\n')
+
+
+def replaces(done) -> list:
+    """The lines that warn that somebody's sandbox no longer works."""
+    return [line for line in done.stderr.splitlines() if "install-host.sh:" in line and "no longer works" in line]
+
+
+def test_STK_18_it_warns_where_it_takes_another_users_sandbox_away_and_goes_on(host):
+    """STK-18: the first run on a host, and each more for the same user: no warning. Then one for another user: exit status 0, a warning on standard error that names the user of before and the new one, and the compose file is the new one's; run for that one again: none. Then, the user of before
+    being no more on the host, their stack is replaced all the same, the warning naming the uid."""
+    users(host, nina=1001, otto=1002, uwe=1003)
+    for n in range(2):
+        done = host.install_host(user="nina")
+        assert done.returncode == 0 and replaces(done) == [], f"STK-18: run {n + 1} for the same user: {done.stderr}"
+    done = host.install_host(user="otto")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(said := replaces(done)) == 1 and "nina" in said[0] and "otto" in said[0], f"STK-18: not said that nina's sandbox no longer works: {done.stderr}"
+    assert '"1002:1002"' in (host.compose / "compose.yml").read_text(), "STK-18: it did not go on"
+    assert replaces(host.install_host(user="otto")) == []
+    users(host, uwe=1003)
+    done = host.install_host(user="uwe")
+    assert done.returncode == 0 and '"1003:1003"' in (host.compose / "compose.yml").read_text(), done.stdout + done.stderr
+    assert len(said := replaces(done)) == 1 and "1002" in said[0], f"STK-18: a user that is no more: {done.stderr}"
 
 
 # --- SECURITY.md: INST-13, INST-14 -----------------------------------------------------------------

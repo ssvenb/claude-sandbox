@@ -44,12 +44,17 @@ def there(ref):  # the container made last, unless it was removed since
     except FileNotFoundError:
         return None
 
+def runs(pid):  # said before `start` is over, and in one step: an inspect right after it finds the container running
+    with open(me + ".pid.new", "w") as f:
+        f.write(str(pid))
+    os.replace(me + ".pid.new", me + ".pid")
+
 def serve(made):
     env = dict(e.split("=", 1) for e in made["Env"])
-    open(me + ".pid", "w").write(str(os.getpid()))
     s = socket.socket(socket.AF_UNIX)
-    s.bind(env["WEB_SOCKET"])
+    s.bind(env["WEB_SOCKET"] + ".n")
     s.listen()
+    os.rename(env["WEB_SOCKET"] + ".n", env["WEB_SOCKET"])  # there once it listens: who waits for it connects at once
     while True:
         c, _ = s.accept()
         head = b""
@@ -94,8 +99,12 @@ elif args[0] in ("inspect", "rm", "start", "exec", "logs", "stop"):
         except (OSError, ValueError):
             pass
     elif args[0] == "start" and "--attach" in args:
+        runs(os.getpid())
         serve(made)
-    elif args[0] == "start" and os.fork() == 0:
+    elif args[0] == "start":
+        if pid := os.fork():
+            runs(pid)
+            sys.exit()
         os.setsid()
         null = os.open(os.devnull, os.O_RDWR)
         for fd in (0, 1, 2):

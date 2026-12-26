@@ -18,6 +18,7 @@ ME = os.getuid()
 CID = "c" * 64
 MINE = {"Id": "a" * 64, "Name": "/sandbox-abc123", "Image": "sha256:" + "1" * 64,
         "Config": {"Tty": False, "Labels": {"claude-sandbox.owner": str(ME)}}}
+AGENTS = {"Id": "sha256:" + "9" * 64, "RepoTags": ["claude-agent:claude"], "Config": {"Labels": {"claude-sandbox.kind": "project"}}}  # an image as `docker image inspect` has it
 THEIRS = {"Id": "b" * 64, "Name": "/sandbox-def456", "Image": "sha256:" + "2" * 64, "Config": {"Labels": {"claude-sandbox.owner": str(ME + 1)}}}
 
 
@@ -29,7 +30,7 @@ class Recorded(broker.Connection):
         b = broker.Broker({ME}, broker.Sources(roots, read_only), docker="docker", stage_dir="/nonexistent",
                           binding=False)
         super().__init__(b, None, ME)
-        self.calls, self.streams, self.images, self.bodies = [], [], images or {}, []
+        self.calls, self.streams, self.images, self.bodies = [], [], {"claude-agent:claude": AGENTS, **(images or {})}, []
 
     def run(self, argv):
         self.calls.append(argv)
@@ -41,6 +42,8 @@ class Recorded(broker.Connection):
                 raise api.NoSuchContainer("No such container")
             return json.dumps(found)
         if argv[:2] == api.INSPECT_IMAGES:
+            if argv[2].startswith("claude-agent:"):
+                self.images.setdefault(argv[2], AGENTS)
             if argv[2] not in self.images:
                 raise api.DockerFailed("No such image")
             return json.dumps([self.images[argv[2]]])
@@ -115,15 +118,88 @@ def test_another_users_container_is_no_such_container(tmp_path, op, args):
 # --- which images ----------------------------------------------------------------------------------
 
 def test_an_image_is_claude_sandboxs_by_its_tag_or_an_image_of_the_callers_containers(tmp_path):
-    images = {"d" * 12: {"Id": "sha256:" + "d" * 64, "RepoTags": ["claude-agent:claude-x"]},
+    images = {"d" * 12: {"Id": "sha256:" + "d" * 64, "RepoTags": ["claude-agent:claude-x"]}, "claude-agent:claude-x": {"Id": "sha256:" + "d" * 64}, "claude-sandbox-vscode": {"Id": "sha256:" + "e" * 64},
               MINE["Image"]: {"Id": MINE["Image"], "RepoTags": []},  # dangling, but the run's own
               THEIRS["Image"]: {"Id": THEIRS["Image"], "RepoTags": ["alpine:latest"]}}
     r = Recorded([str(tmp_path)], images)
     for image in ("claude-agent:claude-x", "claude-sandbox-vscode", "d" * 12, MINE["Image"]):
-        r.allow_image(image)
+        assert r.allow_image(image) == r.images[image]
     for image in (THEIRS["Image"], "e" * 12):
         with pytest.raises(broker.Refused):
             r.allow_image(image)
+    with pytest.raises(broker.DockerFailed):  # Docker's own word, as ever: there is none of that name
+        r.allow_image("claude-sandbox-none")
+
+
+# --- the services' containers (SEC-119) --------------------------------------------------------------
+
+def test_SEC_119_a_container_is_made_of_the_image_that_was_looked_at_by_its_id(tmp_path):
+    [(_, body)] = create(tmp_path).bodies
+    assert body["Image"] == AGENTS["Id"]
+
+
+@pytest.mark.parametrize("labels, more, taken", [
+    ({"claude-sandbox.service": "agent"}, {}, True), ({"claude-sandbox.service": ""}, {}, True), ({}, {"claude-sandbox.service": "x"}, True), ({"claude-sandbox.kind": "service"}, {}, True), ({}, {"claude-sandbox.kind": "service"}, True),
+    ({"claude-sandbox.kind": "service"}, {"claude-sandbox.kind": "x"}, False),  # over the image's the request's: what the container would have counts
+    ({"com.docker.compose.project": "claude-sandbox"}, {}, True), ({"com.docker.compose.project": "claude-sandbox-x", "com.docker.compose.service": "agent"}, {}, False), ({"claude-sandbox.kind": "group"}, {"claude-sandbox.services": "x"}, False),
+    (None, {}, False)])
+def test_SEC_119_no_container_has_a_label_by_which_the_services_are_known_whoever_brings_it(tmp_path, labels, more, taken):
+    r = Recorded([str(tmp_path)], {"claude-sandbox-x": {"Id": "sha256:" + "7" * 64, "Config": {"Labels": labels}}})
+    asked = {"name": "claude-sandbox-mine", "image": "claude-sandbox-x", "labels": more, "mounts": [{"source": "/nowhere", "target": "/x"}] if taken else []}
+    if not taken:
+        assert r.execute("sandbox.create", asked) == {"id": CID}
+        return
+    with pytest.raises(broker.Refused, match="^label "):  # before a mount is looked at, or staged
+        r.execute("sandbox.create", asked)
+    assert r.bodies == [] and r.stage_ is None
+
+
+@pytest.mark.parametrize("name, taken", [
+    *((f"claude-sandbox-{service}-1", True) for service in api.SERVICES), ("claude-sandbox-agent-4711", True), ("claude-sandbox-agent-01", True),
+    ("0123456789ab_claude-sandbox-agent-1", True),  # as Compose calls the new one while it makes a service's anew, which fails where another has the name
+    ("claude-sandbox-agent-1x", False), ("claude-sandbox-agents-1", False), ("claude-sandbox-agent", False), ("x-claude-sandbox-agent-1", False), ("claude-sandbox-agent-1-2", False)])
+def test_SEC_119_no_container_has_a_name_of_a_services_and_no_image_is_looked_at_for_it(tmp_path, name, taken):
+    r = Recorded([str(tmp_path)])
+    asked = {"name": name, "image": "claude-agent:claude"}
+    if not taken:
+        assert r.execute("sandbox.create", asked) == {"id": CID}
+        return
+    with pytest.raises(broker.Refused, match="^name "):
+        r.execute("sandbox.create", asked)
+    assert r.calls == [] and r.bodies == []
+
+
+def test_SEC_119_a_name_of_another_form_is_none_to_docker_either():
+    """What Docker would take for a service's name though the rule does not see it: with a slash in front, say."""
+    for name in ("/claude-sandbox-agent-1", "claude-sandbox-agent-1\n", " claude-sandbox-agent-1", "claude-sandbox-agent-\u0661"):
+        with pytest.raises(broker.Refused):
+            api.check("sandbox.create", {"name": name, "image": "claude-agent:claude"})
+
+
+@pytest.mark.parametrize("labels", [{"com.docker.compose.service": "agent"}, {}], ids=["a service's", "one with the project's label alone"])
+def test_SEC_119_a_container_of_the_stack_is_as_none_but_to_be_looked_at_and_put_on_a_network(tmp_path, monkeypatch, labels):
+    """Though it has the caller's label, as the services' have, and whichever way it is named."""
+    its = {"Id": "e" * 64, "Name": "/claude-sandbox-agent-1", "Config": {"Labels": {"claude-sandbox.owner": str(ME), "com.docker.compose.project": "claude-sandbox", **labels}}}
+    monkeypatch.setitem(globals(), "THEIRS", its)
+    for name in ("claude-sandbox-agent-1", "e" * 64, "e" * 12):
+        for op, more in (("sandbox.start", {}), ("sandbox.start", {"attach": True}), ("sandbox.stop", {}), ("sandbox.remove", {"force": True}), ("sandbox.exec", {"command": ["sh"]}), ("sandbox.logs", {}), ("sandbox.attach", {})):
+            r = Recorded([str(tmp_path)])
+            with pytest.raises(broker.NoSuchContainer) as e:
+                r.execute(op, {"id": name, **more})
+            assert str(e.value) == f"no such container: {name}" and r.ran() == [] and r.streams == []
+        r = Recorded([str(tmp_path)])
+        assert r.execute("sandbox.inspect", {"id": name})["id"] == its["Id"]
+        monkeypatch.setattr(r, "network", lambda name: {"Id": "n1"})
+        monkeypatch.setattr(r, "engine", lambda *a, **k: (200, None))
+        r.execute("network.connect", {"network": "n", "id": name})
+        r.execute("network.disconnect", {"network": "n", "id": name})
+        assert r.ran() == [["network", "disconnect", "--force", "n1", its["Id"]]]
+
+
+def test_the_services_are_those_the_wire_and_the_storage_port_name():
+    from orchestration.host import storage
+    from services.interface import wire
+    assert set(api.SERVICES) == set(wire.SERVICES) == set(storage.SERVICES)
 
 
 # --- mounts --------------------------------------------------------------------------------------

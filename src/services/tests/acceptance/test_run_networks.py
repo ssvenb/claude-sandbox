@@ -146,6 +146,9 @@ class Runs:
                 real_docker.docker("rm", "--force", "--volumes", name, check=False)
             for n in self.networks():
                 real_docker.docker("network", "rm", n["Name"], check=False)
+            # What the runs built, the one that got no container too: by its project's file, as the tag may be a project's of the user's.
+            built = f"label=claude-sandbox.file={self.cred.sb.tmp / 'project.json'}"
+            images |= set(real_docker.docker("images", "--quiet", "--no-trunc", "--filter", built, check=False).split())
             for image in images:
                 real_docker.docker("rmi", image, check=False)
             left = [n["Name"] for n in self.networks()]
@@ -204,7 +207,8 @@ def test_NET_05_no_container_of_one_run_connects_to_one_of_another_run(runs):
     for mine, theirs in ((one, two), (two, one)):
         for to in (theirs.agent, theirs.demo):
             addresses = of(to).values()
-            assert addresses and any(real_docker.reach(a, 8000) for a in addresses), f"the check itself: {to} does not listen at {addresses}"
+            # The agent's container is up; one beside it, started before, may be about to listen still.
+            assert addresses and until(lambda: any(real_docker.reach(a, 8000) for a in addresses), 20), f"the check itself: {to} does not listen at {addresses}"
             for name in (mine.agent, mine.demo):
                 for host in (*addresses, to):
                     assert connects(name, host) is None, f"NET-05: {name} reached {to} at {host}"

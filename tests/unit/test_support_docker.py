@@ -2,11 +2,12 @@
 import json
 import os
 import subprocess
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from support.harness import Sandbox, fake_engine
+from support.harness import FakeDocker, Sandbox, fake_engine
 
 
 @pytest.fixture
@@ -37,3 +38,31 @@ def test_containers_removed_made_and_started_at_once_are_each_kept_as_asked(sb):
                                                     for j in ((docker, ("rm", "--force", old)), (make, (new,)))]))
     kept = {c["Name"].lstrip("/"): c["State"]["Status"] for c in json.loads((fake.dir / "containers.json").read_text())}
     assert kept == {name: "running" for name in coming}
+
+
+def test_a_call_that_is_being_written_is_none_yet(tmp_path):
+    (tmp_path / "calls.jsonl").write_text('["ps"]\n["rm", "a"]\n["inspe')
+    assert FakeDocker(tmp_path).calls() == [["ps"], ["rm", "a"]]
+
+
+def test_a_container_that_is_added_is_there_whole_or_not_at_all_and_none_is_lost(tmp_path):
+    """While the stand-in's own processes read them and make others."""
+    docker, over, torn = FakeDocker(tmp_path), threading.Event(), []
+    docker.running("first")
+
+    def read():
+        while not over.is_set():
+            try:
+                json.loads((tmp_path / "containers.json").read_text())
+            except ValueError as e:
+                torn.append(e)
+    reader = threading.Thread(target=read)
+    reader.start()
+    adding = [threading.Thread(target=lambda n=n: [docker.running(f"c{n}-{i}", image="x" * 20000) for i in range(10)]) for n in range(4)]
+    for t in adding:
+        t.start()
+    for t in adding:
+        t.join()
+    over.set()
+    reader.join()
+    assert torn == [] and len(json.loads((tmp_path / "containers.json").read_text())) == 41

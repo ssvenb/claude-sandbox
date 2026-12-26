@@ -104,7 +104,7 @@ def test_SEC_72_host_keys_not_learnt_within_5_minutes_delete_the_vm_and_up_exits
     gcp.start()
     gcp.gce.publish_hostkeys = False
     up = gcp.vm_bg("up")
-    gcp.until(lambda: guest_attribute_calls(gcp), 20)
+    assert gcp.until(lambda: guest_attribute_calls(gcp), 30), "the broker never asked for the host keys"
     gcp.later(301)
     out, err = up.communicate(timeout=60)
     assert up.returncode == 1, (up.returncode, err)

@@ -57,6 +57,7 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
     branch is not known."""
     board.resume()
     file = board.checkout.parents[1] / f".local/state/claude-sandbox/runs/{RUN}.json"
+    board.wait_for_selector(".window.idle")  # its agent is there, and so
     until(lambda: "services" in json.loads(file.read_text()))  # its run has written what it does there
     board.unrecord(RUN)  # no record of its run: its branch not known yet
     board.reload()
@@ -96,6 +97,7 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
 
 def test_deleting_a_session_closes_its_tabs_and_only_its_own(board):
     board.resume()
+    board.wait_for_selector(".window.idle")  # its run is open, whose VS Code is asked for
     session = opens_tab(board, lambda: board.click(".window .open"))
     code = opens_tab(session, lambda: session.click("button[aria-label='VS Code']"))  # from the session's own page
     assert f"/plugins/vs-code/{RUN}/?folder=" in code.url  # its run's own VS Code

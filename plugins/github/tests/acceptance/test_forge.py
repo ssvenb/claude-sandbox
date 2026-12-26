@@ -274,8 +274,8 @@ def test_GH_32_github_not_answering_fails_saying_so_in_one_line(forge, monkeypat
     f = forge
     closed = socket.socket()
     closed.bind(("127.0.0.1", 0))
-    port = closed.getsockname()[1]
-    closed.close()
+    port = closed.getsockname()[1]  # bound, not listening: kept, so that nobody else is given it meanwhile
+    request.addfinalizer(closed.close)
     monkeypatch.setenv("GITHUB_API_URL", f"http://127.0.0.1:{port}")
     daemon = request.getfixturevalue("credentials_service")
     if daemon is not None and daemon.poll is not None:  # HOME's polling service and executor started again with it

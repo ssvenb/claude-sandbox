@@ -9,12 +9,17 @@ the machine the tests run on: neither its Docker, nor its systemd, nor a stack i
       .install_host(*args)   sudo ./install-host.sh --user NAME …; `.install(*args)`  ./install.sh --yes --no-launchers --skip web … as NAME
       .ask(op, **args)       one request on the broker's socket as NAME (or `who=`), on its wire: {"result"} or {"error", "refused"?}
       .service(name)         Docker's own word on the service's container (None: there is none); `.containers()` every one there is, by its name
+      .build(tag, recipe)    an image NAME has the broker build of that recipe, as any program of theirs may: the build's exit status
+      .stray(name, **labels) a container of root's making, as a broker of before may have left it: running, or with `run=False` only made; its ID; .there(id) whether it is there
       .python(code, *args)   a Python program there, as NAME
       .reboot()              systemd shuts down cleanly and boots anew
       .close()               all of it gone, its Docker's images and volumes with it
 
+    pings(host, *names), answering(host)   what each service answers a driver's `ping` with; that every one does; Up(host) the host with its stack up, else the test's first use of it fails
+
 Its Docker has a runtime `sysbox-runc` (runc by that name) and the build cache install-host.sh would set, so that it finds nothing to download or to restart; and
-the image store of an Engine that was updated to 29, where an image that has lost its name stays until it is removed (STK-13)."""
+the image store of an Engine that was updated to 29, where an image that has lost its name stays until it is removed (STK-13). Sysbox's own package can be installed there: what it
+depends on is there, and `docker` where a package's scripts look for it."""
 from __future__ import annotations
 
 import contextlib
@@ -33,6 +38,8 @@ import pytest
 from support.harness import REPO
 
 from acceptance.real_docker import docker, engine
+from acceptance.services import PORTS
+from acceptance.stack_stub import IN_THE_STACK
 
 NAME, UID, GID = "nina", 1234, 1235  # an ordinary user, whose IDs are no image's own
 HOME = f"/home/{NAME}"
@@ -48,12 +55,13 @@ FROM docker:29-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 FROM debian:trixie@sha256:a6a49c76a9f57125e5351d1fabd20e68b6ee5a0d4a2346dc95e793f240f081c9
 RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus dbus-user-session libpam-systemd procps iptables iproute2 \\
-      ca-certificates openssl python3 git jq curl util-linux && rm -rf /var/lib/apt/lists/* \\
+      ca-certificates openssl python3 git jq curl util-linux fuse rsync lsb-release debconf && rm -rf /var/lib/apt/lists/* \\
  && systemctl mask getty.target console-getty.service systemd-firstboot.service systemd-networkd-wait-online.service
 COPY --from=engine /usr/local/bin/ /usr/local/bin/
 COPY --from=engine /usr/local/libexec/docker/ /usr/local/libexec/docker/
 COPY --from=uv /uv /usr/local/bin/uv
-RUN rm -f /usr/local/bin/docker-entrypoint.sh /usr/local/bin/dockerd-entrypoint.sh && ln -s /usr/local/bin/runc /usr/local/bin/sysbox-runc \\
+RUN rm -f /usr/local/bin/docker-entrypoint.sh /usr/local/bin/dockerd-entrypoint.sh /usr/sbin/policy-rc.d && ln -s /usr/local/bin/runc /usr/local/bin/sysbox-runc \\
+ && ln -s /usr/local/bin/docker /usr/local/bin/dockerd /usr/bin/ \\
  && groupadd -r docker && groupadd -g {GID} {NAME} && useradd -u {UID} -g {GID} -m -s /bin/bash {NAME} && chmod 700 {HOME} \\
  && useradd -u 1777 -m -s /bin/bash otto \\
  && mkdir -p /etc/docker /var/lib/systemd/linger && touch /var/lib/systemd/linger/{NAME}
@@ -159,7 +167,9 @@ class Host:
         return self.sh("python3 -I - " + " ".join(shlex.quote(str(a)) for a in args), user=user, input=code, timeout=timeout)
 
     def install_host(self, *args, user: str = NAME) -> Done:
-        return self.run(f"cd / && {shlex.quote(self.checkout)}/install-host.sh --user {user} {shlex.join(args)}", timeout=600)
+        # GitHub's API, asked for Sysbox's latest release, answers a runner that has the job's token beyond what it gives everybody of its address.
+        given = {name: os.environ[name] for name in ("GITHUB_TOKEN",) if os.environ.get(name)}
+        return self.run(f"cd / && {shlex.quote(self.checkout)}/install-host.sh --user {user} {shlex.join(args)}", env=given, timeout=600)
 
     def install(self, *args, env: dict | None = None) -> Done:
         return self.run(f"{shlex.quote(self.checkout)}/install.sh --yes --no-launchers --skip web {shlex.join(args)}", user=NAME, env=env, timeout=1200)
@@ -172,6 +182,18 @@ class Host:
 
     def docker(self, *args: str) -> str:
         return self.sh(shlex.join(["docker", *args]))
+
+    def build(self, tag: str, recipe: str, who: str = NAME) -> int:
+        return json.loads(self.python(BUILD, SOCKET, json.dumps({"v": 1, "op": "image.build", "args": {"tag": tag}}), recipe, user=who, timeout=300))
+
+    def stray(self, name: str, run: bool = True, image: str = "claude-sandbox-host", **labels) -> str:
+        """`labels`: Compose's, without `com.docker.compose.`, of which `config_hash` and `container_number` are written with a dash; `project` is the stack's unless it is given."""
+        its = {f"com.docker.compose.{k.replace('_', '-')}": v for k, v in {"project": PROJECT, **labels}.items()}
+        return self.docker(*(["run", "--detach"] if run else ["create"]), "--name", name, *[x for k, v in its.items() for x in ("--label", f"{k}={v}")], "--label", f"claude-sandbox.owner={UID}",
+                           "--stop-timeout", "1", "--entrypoint", "sleep", image, "3600").strip()
+
+    def there(self, cid: str) -> bool:
+        return cid in self.docker("ps", "--all", "--quiet", "--no-trunc").split()
 
     def service(self, name: str) -> dict | None:
         found = self.docker("ps", "--all", "--quiet", "--filter", f"label=com.docker.compose.project={PROJECT}", "--filter", f"label=com.docker.compose.service={name}").split()
@@ -211,3 +233,65 @@ try:
 except OSError as e:
     print(json.dumps({"error": str(e), "unreached": True}))
 """
+
+BUILD = r"""
+import base64, io, json, socket, sys, tarfile
+out = io.BytesIO()
+with tarfile.open(fileobj=out, mode="w") as tar:
+    recipe = sys.argv[3].encode()
+    entry = tarfile.TarInfo("Dockerfile")
+    entry.size = len(recipe)
+    tar.addfile(entry, io.BytesIO(recipe))
+with socket.socket(socket.AF_UNIX) as s:
+    s.settimeout(240)
+    s.connect(sys.argv[1])
+    for line in (sys.argv[2], json.dumps({"in": base64.b64encode(out.getvalue()).decode()}), json.dumps({"in_eof": True})):
+        s.sendall(line.encode() + b"\n")
+    said = [json.loads(line) for line in s.makefile("rb")]
+print(json.dumps(said[-1].get("exit", said[-1])))
+"""
+
+
+# --- the stack on it, as the tests ask -------------------------------------------------------------------------------------------
+
+# A client as any driver's process is one: the checkout's client half, in the checkout's Python, with the driver's token.
+CLIENT = """import json, sys
+sys.path.insert(0, sys.argv[1] + "/src")
+from interfaces.service.host.client import Client
+said = {}
+for name in sys.argv[2:]:
+    try:
+        said[name] = Client(name, wait=float(3)).call("ping")
+    except Exception as e:
+        said[name] = f"{type(e).__name__}: {e}"
+print(json.dumps(said))
+"""
+
+
+def pings(host, *names) -> dict:
+    """What each service answers a driver's `ping` with."""
+    return json.loads(host.sh(f"{shlex.quote(host.checkout)}/.venv/bin/python - {shlex.quote(host.checkout)} {' '.join(names)}", user=NAME, input=CLIENT))
+
+
+def answering(host, within: float = 60) -> None:
+    said = {}
+    assert host.until(lambda: said.update(pings(host, *PORTS)) or all(v == "pong" for v in said.values()), within, 1), f"SVC-71: not every service answers: {said}"
+
+
+def host_image(host) -> str:
+    return host.docker("image", "inspect", "--format", "{{.Id}}", "claude-sandbox-host").strip()
+
+
+class Up:
+    """The host `h`, whose first use in a test says at once where install.sh has brought no stack up on it: in the test, not in each wait of its."""
+
+    def __init__(self, h):
+        self.h, self.looked = h, False
+
+    def __getattr__(self, name):
+        if not self.looked:
+            self.looked = True
+            done = self.h.installed
+            assert done.status == 0, f"STK-06: install.sh ended with {done.status}:\n{done.said[-3500:]}"
+            assert set(self.h.ids()) == set(IN_THE_STACK), f"STK-06, STK-01: install.sh brought up no stack of the six services: {sorted(self.h.ids())} run"
+        return getattr(self.h, name)

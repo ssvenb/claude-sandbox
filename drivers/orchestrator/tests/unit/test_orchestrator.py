@@ -456,14 +456,28 @@ def quick(monkeypatch):
 
 @pytest.fixture
 def same_message(quick, monkeypatch):
-    """A wait within AGAIN seconds of the last answer is one the agent sent in the same message."""
-    monkeypatch.setattr(main, "AGAIN", 0.5)
+    """A wait within AGAIN seconds of the last answer is one the agent sent in the same message: ten times what it is (ORC-112's number is tested on
+    its own), so that no machine is too slow to be within it."""
+    monkeypatch.setattr(main, "AGAIN", 5.0)
+
+
+def ago(orch, seconds):
+    """The last answer that counts, given that much earlier."""
+    at, entries = orch.answered
+    orch.answered = at - seconds, entries
 
 
 def settled(orch):
     """Its sessions as they are now are what the next wait compares with: as when its socket opened."""
     orch.mark(orch.mine())
     return orch
+
+
+def opens(orch, waiting):
+    """The wait that the thread `waiting` asks for, open: whatever is asked next comes after it."""
+    before = orch.waiting
+    waiting.start()
+    assert until(lambda: orch.waiting is not before), "the wait was never opened"
 
 
 def later(seconds, do):
@@ -572,8 +586,7 @@ def test_a_run_has_one_wait_open_at_a_time_a_new_one_replacing_it(orch, quick):
     settled(orch)
     answers = []
     first = threading.Thread(target=lambda: answers.append(("first", ask(orch, "wait", timeout=30), time.monotonic())))
-    first.start()
-    time.sleep(0.2)
+    opens(orch, first)
     began = time.monotonic()
     second = threading.Thread(target=lambda: answers.append(("second", ask(orch, "wait", timeout=30), time.monotonic())))
     second.start()
@@ -645,9 +658,9 @@ def test_the_half_second_counts_from_the_last_real_answer_not_from_one_given_aga
     settled(orch)
     orch.held.sessions["s1"].update(status="idle", events=2)
     assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s1"]
-    time.sleep(0.3)
+    ago(orch, 2)
     assert [c["id"] for c in ask(orch, "wait", timeout=30)] == ["s1"]  # answered again: the window stays
-    time.sleep(0.3)  # 0.6 s after the real answer, 0.3 s after the one given again
+    ago(orch, 3.5)  # 5.5 s after the real answer, 3.5 s after the one given again
     began = time.monotonic()
     assert ask(orch, "wait", timeout=1) == []
     assert time.monotonic() - began >= 1
@@ -658,8 +671,7 @@ def test_the_half_second_does_not_count_from_the_answer_to_a_replaced_wait(orch,
     orch.held.add("s1", "111111", events=1)
     settled(orch)
     first = threading.Thread(target=lambda: ask(orch, "wait", timeout=30))
-    first.start()
-    time.sleep(0.2)
+    opens(orch, first)
     answers = []
     second = threading.Thread(target=lambda: answers.append(ask(orch, "wait", timeout=1)))
     second.start()
@@ -692,8 +704,7 @@ def test_a_wait_replaced_while_it_answers_a_change_leaves_the_newer_waits_answer
     assert looking.wait(5)
     orch.held.sessions["s1"].update(status="idle", events=2)
     second = threading.Thread(target=lambda: answers.update(second=ask(orch, "wait", ids=["s2"], timeout=1)))
-    second.start()
-    time.sleep(0.2)  # the newer wait is open, replacing the first
+    opens(orch, second)  # replacing the first
     go.set()
     first.join(5)
     assert [c["id"] for c in answers["first"]] == ["s1"]  # it saw the change in the look it was in
@@ -1379,8 +1390,7 @@ def test_end_wait_answers_the_open_wait_with_an_empty_list_and_leaves_its_change
     settled(orch)
     answers = []
     waiting = threading.Thread(target=lambda: answers.append(ask(orch, "wait", timeout=30)))
-    waiting.start()
-    time.sleep(0.2)
+    opens(orch, waiting)
     orch.held.sessions["s1"].update(status="idle", events=2)
     began = time.monotonic()
     orch.end_wait()

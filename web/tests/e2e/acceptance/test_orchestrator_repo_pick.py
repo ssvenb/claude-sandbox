@@ -146,7 +146,7 @@ def test_WEB_207_the_branch_pick_is_offered_only_while_a_project_is_picked_in_th
     assert pick(board, "Branch") is None, "a branch pick is offered with Repo All"
     choose(board, "Repo", "proj")
     assert pick(board, "Branch") is not None, "no branch pick is offered with a project picked in the Repo pick"
-    offered = choices(board, "Branch")
+    offered = listing(board, "fix/by-hand")
     assert "New branch" in offered and "fix/by-hand" in offered, offered
     choose(board, "Repo", "All")
     assert pick(board, "Branch") is None, "the branch pick stays once All is picked again"
@@ -264,7 +264,7 @@ def test_WEB_308_ORC_232_a_group_run_on_a_project_is_in_the_orchestrators_band_w
     (home(board) / "roles.json").write_text(json.dumps(ORCHESTRATING))
     listed(board, session(run_id="fe0031", group="work", project="proj", role="lead", branch=ON_REPO,
                           title="Orchestrating on proj", exit=None, status="idle"))
-    board.wait_for_timeout(1000)
+    board.wait_for_selector(".window:has-text('Orchestrating on proj')")
     window = board.query_selector(".orchestrators .window:has-text('Orchestrating on proj')")
     assert window is not None, "the group's run on proj is not in the orchestrators band"
     shown = window.inner_text()

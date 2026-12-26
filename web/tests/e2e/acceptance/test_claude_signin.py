@@ -29,6 +29,21 @@ def back_into_view(board):
                        "document.dispatchEvent(new Event('visibilitychange'))")
 
 
+def reloaded(board):
+    """The page loaded anew, and its check answered: how long the server's claude takes is no matter."""
+    with board.expect_response(lambda r: r.url.endswith(STATUS)):
+        board.reload()
+
+
+def more(board, seen, than, within=10):
+    """Whether the page asked more than `than` checks within `within` seconds."""
+    for _ in range(within * 20):
+        if len(seen) > than:
+            break
+        board.wait_for_timeout(50)
+    return len(seen) > than
+
+
 def asked(board, wait=1500):
     board.wait_for_timeout(wait)
     return board.locator(ASK).is_visible()
@@ -41,16 +56,13 @@ def test_WEB_47_the_dashboard_checks_on_load_and_each_time_it_comes_back_into_vi
     seen = checks(board)
     board.reload()
     board.wait_for_selector("a .num")
-    board.wait_for_timeout(500)
-    assert len(seen) >= 1, "no check on load"
+    assert more(board, seen, 0), "no check on load"
     loaded = len(seen)
     back_into_view(board)
-    board.wait_for_timeout(500)
-    assert len(seen) > loaded, "no check on coming back into view"
+    assert more(board, seen, loaded), "no check on coming back into view"
     again = len(seen)
     back_into_view(board)
-    board.wait_for_timeout(500)
-    assert len(seen) > again, "no check the second time it came back into view"
+    assert more(board, seen, again), "no check the second time it came back into view"
 
 
 def test_WEB_47_no_check_while_a_sign_in_dialog_is_open(board, tmp_path):
@@ -79,7 +91,7 @@ def test_WEB_48_a_signed_out_claude_is_asked_about_with_sign_in_and_not_now(boar
 def test_WEB_48_a_signed_in_claude_is_not_asked_about(board, tmp_path):
     """WEB-48: the check finds Claude signed in: the dashboard does not ask."""
     claude(tmp_path, 0)
-    board.reload()
+    reloaded(board)
     assert not asked(board)
 
 
@@ -89,12 +101,12 @@ def test_WEB_49_not_now_holds_across_reloads_until_claude_is_seen_signed_in(boar
     claude(tmp_path, 1)
     board.reload()
     board.locator(ASK).get_by_role("button", name="Not now").click()
-    board.reload()
+    reloaded(board)
     assert not asked(board), "asked again after Not now, on a reload"
     back_into_view(board)
     assert not asked(board, 1000), "asked again after Not now, on coming back into view"
     claude(tmp_path, 0)
-    board.reload()  # a check finds Claude signed in
+    reloaded(board)  # a check finds Claude signed in
     assert not asked(board)
     claude(tmp_path, 1)
     board.reload()
@@ -121,7 +133,7 @@ def test_WEB_250_a_check_that_cannot_tell_does_not_ask(board, tmp_path):
     claude(tmp_path, None)
     assert not os.access(tmp_path / "bin/claude", os.X_OK)
     seen = checks(board)
-    board.reload()
+    reloaded(board)
     board.wait_for_selector("a .num")
     assert not asked(board, 2000)
     assert seen, "the page made no check at all"

@@ -37,6 +37,14 @@ def _ports_of_its_own(own_block):  # noqa: F811  the fixture, by name
     test leaves running with its block ends with it."""
 
 
+@pytest.fixture
+def board(board):
+    """web/tests/e2e/conftest.py's. The page asks for /api/state every 3 s to its end: an answer a test's route is still making up as
+    the browser goes would be an error of the test's teardown."""
+    yield board
+    board.unroute_all(behavior="ignoreErrors")
+
+
 ACCEPTED = {  # what the App's installation on each repo of the group has accepted
     "acme/widgets": {"contents": "write", "pull_requests": "write", "issues": "write", "checks": "read",
                      "statuses": "read", "pages": "write", "metadata": "read"},

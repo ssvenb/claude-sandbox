@@ -4,6 +4,7 @@ Every command either touches is stood in for, so nothing here changes the machin
 import json
 import os
 import shutil
+import stat
 import subprocess
 
 import pytest
@@ -93,6 +94,102 @@ def test_install_host_sets_the_host_up_once_and_a_second_run_changes_nothing(hos
                  "systemctl try-restart", "curl") == []
     assert "Docker's build cache keeps 40GB or more" in again.stdout
     assert "(installed" not in again.stdout and "added to" not in again.stdout and "set up" not in again.stdout
+
+
+def socket_of_the_broker(host):
+    """A socket where the broker's is: whose, `stat` stands in for, since whoever runs the tests may have svc's uid (a CI runner's user has)."""
+    at = host.systemd / "../../claude-sandbox/broker.sock"
+    at.parent.mkdir(exist_ok=True)
+    os.mknod(at, stat.S_IFSOCK | 0o600)
+    return at
+
+
+def test_STK_18_a_socket_that_was_made_for_another_user_is_made_anew_though_the_units_say_so_already(host):
+    """A socket that listens keeps its owner, whatever its unit says by now: also after a run that was cut short once it had written the unit."""
+    host.root()
+    assert host.install_host().returncode == 0
+    at = socket_of_the_broker(host)
+    try:
+        host.stub("stat", "echo 4711\n")  # the user's of before
+        done = host.install_host()
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert calls(done, "systemctl daemon-reload", "systemctl restart") == ["systemctl daemon-reload", "systemctl restart claude-sandbox-broker.socket"]
+        host.stub("stat", "echo 1001\n")  # svc's own
+        assert calls(host.install_host(), "systemctl daemon-reload", "systemctl restart") == []
+    finally:
+        at.unlink()
+        at.parent.rmdir()
+
+
+@pytest.mark.parametrize("cut_short", [False, True])
+def test_STK_18_whose_the_stack_was_is_said_before_anything_is_anothers(host, cut_short):
+    """The warning comes before the first file is written: a run that ends in between has said it; the next says it still."""
+    host.root()
+    assert host.install_host().returncode == 0
+    file = host.compose / "compose.yml"
+    file.write_text(file.read_text().replace('"1001:1001"', '"4711:4711"'))
+    if cut_short:
+        (host.broker / "broker.py").write_text("old")
+        host.stub("systemctl", 'exit 1\n')
+    done = host.install_host()
+    assert done.returncode == (1 if cut_short else 0)
+    [said] = [line for line in done.stderr.splitlines() if "no longer works" in line]
+    assert said.startswith("⚠️  install-host.sh: ") and "svc's from now on" in said and "the sandbox of uid 4711" in said
+    if not cut_short:
+        assert "no longer works" not in host.install_host().stderr and '"1001:1001"' in file.read_text()
+
+
+@pytest.mark.parametrize("cut", ["daemon-reload", "enable --now claude-sandbox-broker.socket", "try-restart claude-sandbox-broker.service", "enable claude-sandbox-stack.service"])
+def test_SEC_119_a_broker_whose_install_was_cut_short_runs_the_new_code_after_the_next(host, cut):
+    """Regression: the files written and the broker not restarted, the next run found them as they should be and left the old code running for good."""
+    host.root()
+    assert host.install_host().returncode == 0
+    works = (host.stubs / "systemctl").read_text()
+    (host.broker / "broker.py").write_text("old")
+    (host.units / "claude-sandbox-stack.service").write_text("old")
+    (host.stubs / "systemctl").write_text(works.replace("\n", f'\n[ "$*" != "{cut}" ] || exit 1\n', 2).replace(f'\n[ "$*" != "{cut}" ] || exit 1\n', "\n", 1))
+    assert host.install_host().returncode != 0
+    (host.stubs / "systemctl").write_text(works)
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    asked = calls(done, "systemctl daemon-reload", "systemctl enable", "systemctl try-restart")
+    assert "systemctl try-restart claude-sandbox-broker.service" in asked and "systemctl enable claude-sandbox-stack.service" in asked and "systemctl daemon-reload" in asked
+    assert calls(host.install_host(), "systemctl daemon-reload", "systemctl enable", "systemctl try-restart") == [], "and once"
+
+
+@pytest.mark.parametrize("state, version, again", [("half-configured", "0.7.1.linux", True), ("unpacked", "0.7.1.linux", True), ("installed", "0.7.1.linux", False), ("config-files", "0.6.7.linux", False)])
+@pytest.mark.parametrize("registered", [True, False])
+def test_a_sysbox_package_left_half_installed_is_installed_again(host, state, version, again, registered):
+    """Its programs lie there though its scripts failed: a restart of Docker, which was advised, never lists the runtime."""
+    host.root()
+    host.stub("dpkg-query", f'echo "{version} {state}"\n')
+    host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\nexit 0\n')
+    host.stub("jq", "echo https://x/sysbox.deb\n")
+    if not registered:
+        text = (host.stubs / "docker").read_text()
+        (host.stubs / "docker").write_text(text.replace("\n", '\ncase "$1" in info) echo "runc"; exit 0 ;; esac\n', 1))
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert [c.rsplit("/", 1)[-1] for c in calls(done, "apt-get remove", "apt-get install")] == (["apt-get remove -y sysbox-ce", "sysbox.deb"] if again else [])
+    assert ("restart Docker (systemctl restart docker)" in done.stderr) is (not again and not registered)
+
+
+def test_what_the_services_were_removed_for_is_followed_by_their_return_however_it_ends(host):
+    """INST-151: also where install-host.sh stops in the middle: root's program is asked to bring them back once, after what restarts Docker."""
+    root = host.tmp / "of the user"
+    shutil.copytree(REPO, root, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "node_modules", "tests", "lab", "web", "research"))
+    program = root / "src/broker/stack.py"
+    program.write_text(f"import sys\nwith open({str(host.logfile)!r}, 'a') as f:\n    f.write(f'stack.py {{sys.argv[1]}}\\n')\nsys.exit(sys.argv[1] == 'back' and 'root\\'s unit failed' or 0)\n")
+    host.root()
+    (host.stubs / "sysbox-runc").unlink()
+    host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\nexit 0\n')
+    host.stub("apt-get", "exit 1\n")
+    done = host.install_host("--sysbox-version", "0.7.1", root=root)
+    assert done.returncode == 1 and "Sysbox did not install" in done.stderr
+    asked = [c for c in done.log if c.startswith(("stack.py", "apt-get install -y /"))]
+    assert [c.split("/")[0] for c in asked] == ["stack.py make-way", "apt-get install -y ", "stack.py back"]
+    [said] = [line for line in done.stderr.splitlines() if "services are down" in line]
+    assert "systemctl restart claude-sandbox-stack.service" in said and "root's unit failed" in done.stderr
 
 
 def test_INST_16_install_host_leaves_nothing_in_the_checkout_it_runs_from(host):
@@ -291,7 +388,7 @@ def test_a_pinned_sysbox_replaces_another_version_but_never_under_running_contai
     assert sysbox[0] == "apt-get remove -y sysbox-ce" and sysbox[1].endswith("/sysbox.deb") and len(sysbox) == 2
     # Asked after the download, and nothing but the package's own steps between it and the remove.
     at = done.log.index("apt-get remove -y sysbox-ce")
-    assert done.log[at - 1] == "docker ps -q" and done.log.index("docker ps -q") > max(
+    assert done.log[at - 1].startswith("docker ps ") and next(i for i, c in enumerate(done.log) if c.startswith("docker ps ")) > max(
         i for i, c in enumerate(done.log) if c.startswith("curl -fsSLo"))
     # The pinned one installed, nothing changes.
     host.sysbox.write_text("0.7.1.linux")

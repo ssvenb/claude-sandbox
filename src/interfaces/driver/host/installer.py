@@ -408,12 +408,12 @@ def inside(unit: str) -> bool:
     return own is not None and own[0] == unit
 
 
-def restart(unit: str):
-    """A unit whose command changed runs it, unless this runs in it, where its caller restarts it."""
+def restart(unit: str) -> bool:
+    """A unit whose command or code changed runs it, unless this runs in it, where its caller restarts it: whether it was restarted here."""
     if inside(unit):
         ok(f"{unit}: restarted by what runs this install, in it")
-    else:
-        systemctl("--user", "restart", unit)
+        return False
+    return systemctl("--user", "restart", unit)
 
 
 def unit_started(unit: str) -> float | None:
@@ -473,6 +473,7 @@ EXECUTOR = {"name": "claude-sandbox-jobs.service", "after": [],  # JOB-03: the u
             "description": "claude-sandbox job executor (the services' jobs without a run: plugin and agent code, a process each)"}
 EXECUTOR_COMMAND = "src/interfaces/driver/host/executor.py"
 EXECUTOR_FROM = ["src/interfaces/driver", "src/interfaces/service", "src/services/interface", "src/common"]  # what it loads (SVC-06)
+DRIVER_FROM = ["src/interfaces", "src/services/interface", "src/common"]  # what a driver's process loads beside its own directory (INST-152)
 SWEEP_TIMER = "claude-sandbox-sweep-runs.timer"      # SVC-63
 SWEEP_SERVICE = "claude-sandbox-sweep-runs.service"
 
@@ -532,6 +533,7 @@ class Install:
         if systemd and services:
             step("The sandbox's services answer")
             self.program(ANSWERING, python=self.root / ".venv/bin/python")
+            self.renewed()
 
     # --- the sandbox's services (src/services/<name>/service.json) ---------------------------------
 
@@ -680,6 +682,16 @@ class Install:
                 raise Refused(f"{SWEEP_TIMER} did not start: see journalctl --user -u {SWEEP_TIMER}")
         ok(f"{SWEEP_TIMER} (hourly: {self.root}/run.sh --sweep-runs)")
 
+    def renewed(self):
+        """INST-152: a driver whose code changed since its unit started asks the services with that of before: restarted, now that they answer."""
+        for d in self.drivers:
+            for u in d.get("units"):
+                if self.updated(u["name"], [f"drivers/{d.name}", *DRIVER_FROM]):
+                    if restart(u["name"]):
+                        ok(f"{u['name']} (restarted: its files changed since it started)")
+                    elif not inside(u["name"]):
+                        host.warn(COMPONENT, f"{u['name']} did not start again with its new code: see journalctl --user -u {u['name']}")
+
     def rekeyed(self, unit: str) -> bool:
         """Whether the service key was put there since the unit's daemon started, which has the one of before (its token's, the job executor's): by this
         install or by one that was stopped before it came this far."""
@@ -698,7 +710,7 @@ class Install:
         newest = 0.0
         for folder in (self.root / f for f in loads):
             for f in folder.rglob("*"):
-                if f.is_file() and "__pycache__" not in f.parts and "tests" not in f.parts:
+                if f.is_file() and not {"__pycache__", "tests"} & set(f.relative_to(self.root).parts):
                     newest = max(newest, f.stat().st_mtime)
         return newest > started
 

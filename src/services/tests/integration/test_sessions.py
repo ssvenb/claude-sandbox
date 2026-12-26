@@ -3,6 +3,7 @@ daemon.py, started as its unit starts it: acceptance/services.py's Daemon), its 
 processes under their holders: a stand-in run.sh from boot to its end, through a daemon that stops
 and starts again (a restart of its unit, an update), and a machine that goes down.
 """
+import contextlib
 import json
 import os
 import signal
@@ -217,7 +218,8 @@ def test_a_session_killed_with_the_machine_is_ended_and_lost_for_its_starter_to_
     [child] = map(int, Path(f"/proc/{holder}/task/{holder}/children").read_text().split())
     held.daemon.kill()  # a reboot: the daemon, the holder and the sandbox go at once, without a word
     os.kill(holder, signal.SIGKILL)  # before its child, so it cannot say how that ended
-    os.killpg(child, signal.SIGKILL)
+    with contextlib.suppress(ProcessLookupError):  # it may end by itself, its holder gone
+        os.killpg(child, signal.SIGKILL)
     for _ in range(250):
         try:
             os.kill(child, 0)

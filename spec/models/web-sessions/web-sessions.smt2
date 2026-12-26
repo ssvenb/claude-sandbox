@@ -361,7 +361,7 @@
 
 (not-modelled WEB-86@32dc3cd96549 "when the chat is shown: a standalone fact, cannot conflict")
 (not-modelled WEB-87@a5a374129b6b "what the boot shows: a standalone fact, cannot conflict")
-(not-modelled WEB-333@92e9ece4ed17 "how the chat marks a message that has not reached the agent: a standalone fact; that it reaches it is WEB-88's and the sandbox service's (SBX-44)")
+(not-modelled WEB-333@d5e7042ca6fb "how the chat marks a message the agent has not confirmed: a standalone fact; that it reaches the agent is WEB-88's and the sandbox service's (SBX-44)")
 (clause WEB-88@ae0bfed3493a (and (= event e-early) chat) (early-input reaches-agent))
 
 ; --- › Side chats ------------------------------------------------------------------------------------------

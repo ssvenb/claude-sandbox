@@ -58,8 +58,9 @@ if sys.argv[1:] != ["serve"]:
     print(said)
     sys.exit()
 s = socket.socket(socket.AF_UNIX)
-s.bind(os.environ["WEB_SOCKET"])
+s.bind(os.environ["WEB_SOCKET"] + ".n")
 s.listen()
+os.rename(os.environ["WEB_SOCKET"] + ".n", os.environ["WEB_SOCKET"])  # there once it listens
 while True:
     c, _ = s.accept()
     while b"\\r\\n\\r\\n" not in c.recv(65536):
@@ -225,12 +226,13 @@ def test_MIR_12_a_command_that_cannot_start_or_prints_no_json_answers_no_result(
 
 def test_MIR_12_a_command_running_longer_than_20_s_answers_no_result(pages):
     """MIR-12: the command sleeps 25 s: it is answered with no result, near 20 s."""
+    pages.ask("where")  # its session runs: what that takes is none of the command's time
     started = time.monotonic()
     status, said = pages.ask("slow")
     took = time.monotonic() - started
     assert status == 200 and said["result"] is None, said
     assert 19 <= took < 24.5, f"answered after {took:.1f} s"
-    assert os.path.exists(pages.tmp / "commands.log")
+    assert "slow" in pages.log(), pages.log()
 
 
 # --- SVC-67: the token of the plugin of the run ------------------------------------------------------------

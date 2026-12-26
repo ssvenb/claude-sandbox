@@ -74,11 +74,15 @@ def alive(pid: int) -> bool:
 
 # ---------------------------------------------------------------- serve-oauth.py
 
+SERVER_WROTE = 'while [ ! -s "$REC/server.pid" ]; do sleep 0.05; done\n'  # its last word: "$REC/server" is there by then
+
+
 class OAuth:
     """serve-oauth.py, copied beside a stand-in serve.sh (the checkout's src/ beside them, as a
     checkout has it), with a stand-in oauth2-proxy on its PATH.
     Each writes its argv (a line) and its pid to the record directory; then serve.sh sleeps and
-    oauth2-proxy ends with PROXY_EXIT (both overridable by SERVER_DO / PROXY_DO)."""
+    oauth2-proxy ends with PROXY_EXIT (both overridable by SERVER_DO / PROXY_DO), once serve.sh has
+    written its own: serve-oauth.py stops it as soon as oauth2-proxy has ended."""
 
     def __init__(self, tmp: Path):
         self.tmp, self.rec = tmp, tmp / "rec"
@@ -95,7 +99,7 @@ class OAuth:
         self.bin = tmp / "bin"
         stub(self.bin / "oauth2-proxy", 'printf "%s\\n" "$@" >"$REC/proxy"\n'
                                         'echo $$ >"$REC/proxy.pid"\n'
-                                        'eval "${PROXY_DO:-exit ${PROXY_EXIT:-0}}"\n')
+                                        + SERVER_WROTE + 'eval "${PROXY_DO:-exit ${PROXY_EXIT:-0}}"\n')
         self.tools = tools(tmp / "tools")
 
     def run(self, *args, proxy=True, env=None, secrets=True, timeout=30):

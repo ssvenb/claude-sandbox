@@ -9,7 +9,8 @@ as a session's process. It speaks src/services/sandbox/container/chat-wire.mjs's
 With "confirms" false it is a bridge of before that part: its hello says nothing of confirming, and it takes whatever comes, as it comes.
 
     argv(notes, **how)       its command line. `notes`: the file it says in what became of each line, one JSON object each: {"took": <the command>}, {"again": n}, {"early": n}, {"torn": <text>}, {"plain": <the command>}
-                             (one without `n`); beside it, files the test makes: `<notes>.hold` (it reads nothing for as long as it is there), `<notes>.boot` (it is not ready yet) and `<notes>.end` (it ends, with the status that is in it).
+                             (one without `n`); beside it, files the test makes: `<notes>.hold` (it reads nothing for as long as it is there), `<notes>.boot` (it is not ready yet) `<notes>.mute` (it takes what comes and
+                             confirms nothing, as where its word is lost on the way) and `<notes>.end` (it ends, with the status that is in it).
         confirms=False       see above
     took(notes)              the prompts it took, their texts, in their order; commands(notes) every command
 """
@@ -95,7 +96,8 @@ def main(notes: str, how: str) -> None:
             elif n == last + 1:
                 last = n
                 note(took=command)
-                emit(type="got", n=last)
+                if not there("mute"):
+                    emit(type="got", n=last)
             else:
                 note(**{"again" if n <= last else "early": n})
                 emit(type="got", n=last)

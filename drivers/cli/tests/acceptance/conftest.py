@@ -1,5 +1,6 @@
 """Fixtures of the command line driver's acceptance tests: run.sh itself, in terminals of the test's
 own (a pty) or from a script, against a stand-in docker and a session daemon of the test's own."""
+import contextlib
 import fcntl
 import json
 import os
@@ -59,7 +60,11 @@ class Terminal:
                     self.shown += os.read(self.ours, 65536).decode(errors="replace")
                 except OSError:
                     pass
-        return self.proc.wait(1)
+        code = self.proc.wait(1)
+        with contextlib.suppress(OSError):  # its last words, said between the last look at the terminal and its end
+            while select.select([self.ours], [], [], 0)[0] and (data := os.read(self.ours, 65536)):
+                self.shown += data.decode(errors="replace")
+        return code
 
     def close(self):
         os.close(self.ours)

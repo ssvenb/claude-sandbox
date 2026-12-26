@@ -335,3 +335,128 @@ def test_a_resumed_run_that_cannot_start_leaves_the_session_of_before_with_its_p
     with pytest.raises(OSError):
         start(all_)
     assert list(all_.sessions) == [s.id] and shown(s) == [("never had", "undelivered")] and (s.dir / "state.json").exists()
+
+
+# --- the run resumed in a terminal (SBX-52) -------------------------------------------------------------------------------------------------------------------------
+
+def undelivered(all_, *texts, **more):
+    """A chat of the run that ends with these prompts, which its agent never had."""
+    s = start(all_, **more)
+    for text in texts:
+        s.prompt(text)
+    ended(all_, s)
+    return s
+
+
+def ended(all_, s):
+    with all_.lock:
+        s.ended(1)
+
+
+def kept(all_, key="p/1") -> dict:
+    return all_.left(sessions.run_of(key, ""))
+
+
+def again(all_, tmp_path):
+    """The service started anew after a kill: what is on the disk alone."""
+    fresh = sessions.Sessions(tmp_path / ".local/state/claude-sandbox/sessions")
+    fresh.restore()
+    return fresh
+
+
+def test_SBX_52_what_the_run_keeps_is_shown_by_its_next_chat_alone_and_waits_for_nobody(all_, tmp_path):
+    undelivered(all_, "a", "b")
+    terminal = start(all_, ui="terminal")
+    assert terminal.snapshot()["printed"] == "" and terminal.waiting == [] and [len(v) for v in kept(all_).values()] == [2]
+    ended(all_, terminal)
+    all_.remove(terminal)
+    assert all_.list() == [] and [len(v) for v in kept(again(all_, tmp_path)).values()] == [2]
+    s = start(all_)
+    q = up(s)
+    s.prompt("c")
+    assert shown(s) == [("a", "undelivered"), ("b", "undelivered"), ("c", "queued")] and lines(q) == [(1, "c")] and len({e["id"] for e in s.events if e["type"] == "user"}) == 3
+    assert kept(all_) == {} and s.summary()["waiting"] == 0
+    ended(all_, s)
+    assert [text for text, _ in shown(start(all_))] == ["c"], "what it showed is its own; what it ended without is handed on (SBX-45)"
+
+
+def test_SBX_52_two_chats_two_terminals_and_the_order_stays(all_):
+    undelivered(all_, "a")
+    ended(all_, start(all_, ui="terminal"))
+    ended(all_, start(all_, ui="terminal"))
+    s = start(all_)
+    s.prompt("b")
+    ended(all_, s)
+    ended(all_, start(all_, ui="terminal"))
+    last = start(all_)
+    assert shown(last) == [("b", "undelivered")] and last.waiting == [], "a was shown by the chat before"
+
+
+@pytest.mark.parametrize("killed", ["before the terminal's session is kept", "before the chat of before is forgotten"])
+def test_SBX_52_a_service_killed_as_the_run_goes_to_a_terminal_loses_none_and_shows_none_twice(all_, monkeypatch, tmp_path, killed):
+    undelivered(all_, "a")
+    if killed.startswith("before the terminal"):
+        monkeypatch.setattr(sessions.Session, "_keep", lambda self: (_ for _ in ()).throw(KeyboardInterrupt()))
+    else:
+        monkeypatch.setattr(all_, "drop", lambda s: (_ for _ in ()).throw(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        start(all_, ui="terminal")
+    monkeypatch.undo()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(sessions, "hold", lambda *_, **__: None)
+    fresh = again(all_, tmp_path)
+    for s in fresh.live():
+        ended(fresh, s)
+    s = start(fresh)
+    if killed.startswith("before the terminal"):  # there was no terminal: the chat goes on where the one before ended (SBX-45)
+        assert shown(s) == [("a", "queued")] and len(s.waiting) == 1
+    else:
+        assert shown(s) == [("a", "undelivered")] and s.waiting == []
+    assert kept(fresh) == {}
+
+
+def test_SBX_52_a_service_killed_before_what_a_chat_shows_was_let_go_of_shows_it_once(all_, monkeypatch, tmp_path):
+    undelivered(all_, "a")
+    ended(all_, start(all_, ui="terminal"))
+    monkeypatch.setattr(all_, "_showed", lambda s: (_ for _ in ()).throw(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        start(all_)
+    fresh = again(all_, tmp_path)
+    assert kept(fresh) == {}
+    [s] = fresh.live()
+    assert shown(s) == [("a", "undelivered")]
+    s.prompt("b")
+    ended(fresh, s)
+    ended(fresh, start(fresh, ui="terminal"))
+    assert shown(start(fresh)) == [("b", "undelivered")]
+
+
+def test_SBX_52_what_cannot_be_kept_for_the_run_starts_no_terminal_and_the_chat_keeps_it(all_, monkeypatch):
+    one = undelivered(all_, "a")
+    monkeypatch.setattr(all_, "leave", lambda run, left: (_ for _ in ()).throw(Failed("No space left on device")))
+    with pytest.raises(PortError):
+        start(all_, ui="terminal")
+    assert list(all_.sessions) == [one.id] and shown(one) == [("a", "undelivered")]
+
+
+def test_SBX_52_what_is_kept_and_cannot_be_read_stops_no_chat(all_, caplog):
+    undelivered(all_, "a")
+    ended(all_, start(all_, ui="terminal"))
+    all_.store.ask("blob.put", {"collection": "undelivered", "key": [sessions.run_of("p/1", "")], "data": b"{"})
+    s = start(all_)
+    assert shown(s) == [] and "cannot be read" in caplog.text
+    assert all_.store.ask("blob.get", {"collection": "undelivered", "key": [sessions.run_of("p/1", "")]}) == b"{", "it is there still, for whoever looks"
+
+
+def test_SBX_52_a_run_whose_chat_had_all_of_its_prompts_leaves_nothing(all_, tmp_path):
+    ended(all_, start(all_))
+    ended(all_, start(all_, ui="terminal"))
+    assert not (tmp_path / ".local/state/claude-sandbox/sessions/undelivered").exists()
+
+
+@pytest.mark.parametrize("project, group", [("widget", ""), ("/home/me/a dir", ""), ("", "work"), ("widget", "work")])
+def test_a_runs_id_is_the_one_the_driver_interface_tells_the_service_as_it_is_deleted_for_good(project, group):
+    """What is kept of the run is found by it then (SVC-36)."""
+    from interfaces.driver.host import credentials
+    from interfaces.driver.host import sessions as drivers
+    assert sessions.run_of(drivers.key(project, "0a1b2c", group), "0a1b2c") == credentials.service_run("0a1b2c", f"@{group}" if group else project)

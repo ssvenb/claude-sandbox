@@ -18,7 +18,8 @@ its own when the caller asked for a terminal.
 Beyond what sandbox_api checks of a request's fields, the broker holds:
 
   - Containers are the caller's own: every one it creates is labelled with their uid (OWNER), and
-    an op naming another (by name or id) finds no such container.
+    an op naming another (by name or id) finds no such container. Nor one of the services' stack, but to look at it and to put it
+    on a network; and none is made that would be taken for one, by its name or by a label of its own or of its image's (SEC-119).
   - Networks are the caller's own too (SEC-106), and made of nothing of theirs but a name, labels and the kind
     (SEC-105): an address block of its own from --network-range, no IPv6, and closed to all but its members unless it
     is to be open; read back before the broker answers, and removed where it is not so. No container is made
@@ -305,17 +306,29 @@ class Connection(api.Executor):
                 return
 
     # what the broker holds beyond the request's fields
+    def admit(self, a):
+        """SEC-119: the image, by its ID, as it was looked at: whatever its name leads to by the time the container is made. A container has its
+        image's labels, those of every image that one was built on among them, and over them the request's."""
+        if api.SERVICES_NAME.match(a["name"]):  # the same words whether there is one or not
+            raise Refused(f"name {a['name']!r}: only a container of the sandbox's services is called so")
+        found = self.allow_image(a["image"])
+        if label := api.a_services({**((found.get("Config") or {}).get("Labels") or {}), **a["labels"]}):
+            raise Refused(f"label {label!r}, of the request or of image {a['image']!r}: the containers of the sandbox's services are known by it")
+        return found["Id"]
+
     def allow_image(self, image):
-        if api.IMAGE_TAG.match(image):
-            return
+        """The image, as Docker has it, where the caller may have a container of it."""
+        tagged = api.IMAGE_TAG.match(image)
         try:
             found = json.loads(self.run([*api.INSPECT_IMAGES, image]))[0]
         except DockerFailed:
+            if tagged:
+                raise
             raise Refused(f"image {image!r}: no such image") from None
-        if any(api.IMAGE_TAG.match(t) for t in found.get("RepoTags") or []):
-            return
+        if tagged or any(api.IMAGE_TAG.match(t) for t in found.get("RepoTags") or []):
+            return found
         if found["Id"] in {c["Image"] for c in self.inspected(self.run(api.list_argv(self.owner, {})).split())}:
-            return
+            return found
         raise Refused(f"image {image!r}: neither claude-sandbox's nor one of your containers'")
 
     def stage(self, mounts):

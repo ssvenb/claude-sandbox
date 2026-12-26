@@ -124,6 +124,15 @@ def drawn(page, label, timeout=10_000):
                            timeout=timeout)
 
 
+def titled(page, *parts, within=5):
+    """Whether the tab's title comes to hold each of `parts`: it is set on its own, after what the page draws."""
+    for _ in range(within * 10):
+        if all(part in page.title() for part in parts):
+            return True
+        page.wait_for_timeout(100)
+    return False
+
+
 def open_diagram(tab):
     page = opens_tab(tab, lambda: diagram_button(tab).click())
     page.set_viewport_size({"width": 1200, "height": 800})
@@ -170,7 +179,7 @@ def test_MMD_10_WEB_283_WEB_284_the_button_opens_one_diagram_tab_per_session_dra
     page = open_diagram(tab)
     assert page.url.startswith(f"{mm.base}/page#{s['id']}/mermaid/"), page.url
     drawn(page, "Alpha")
-    assert "Request flow" in page.title() and title in page.title(), (page.title(), title)
+    assert titled(page, "Request flow", title), (page.title(), title)
     head = " ".join(page.locator("header").all_inner_texts())
     assert title in head and "proj" in head, head
     count = len(mm.context.pages)
@@ -189,7 +198,7 @@ def test_MMD_10_a_diagram_without_a_title_is_titled_diagram(mm):
     button_shown(tab)
     page = open_diagram(tab)
     drawn(page, "Alpha")
-    assert "Diagram" in page.title() and title in page.title(), page.title()
+    assert titled(page, "Diagram", title), page.title()
 
 
 # --- MMD-11 ----------------------------------------------------------------------------------------

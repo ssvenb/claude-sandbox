@@ -179,15 +179,18 @@ def test_ORC_285_ORC_96_ORC_98_a_triggered_message_to_the_orchestrators_session_
     lead.settle()
     began = time.monotonic()
     asked = lead.send("wait_sessions", timeout=60)
-    sent_at = []
+    sent_at, over = [], threading.Event()
 
-    def fire():
-        if hub.fire([event(FAILED, branch="integ/l")], lambda: has(hub.sent(mine["id"]), "Wigeon"), within=40):
+    def arrived():
+        if not sent_at and has(hub.sent(mine["id"]), "Wigeon"):
             sent_at.append(time.monotonic())
-    t = threading.Thread(target=fire)
+        return bool(sent_at) and over.is_set()
+    # The event comes again each second until the wait has answered: the first may be there before the wait is open, which it then ends not
+    t = threading.Thread(target=lambda: hub.fire([event(FAILED, branch="integ/l")], arrived, within=40))
     t.start()
     changed, failed = lead.receive(asked)
     answered = time.monotonic()
+    over.set()
     t.join()
     assert sent_at, f"ORC-272: the orchestrator's session was not sent the triggered message: {hub.sent(mine['id'])}"
     assert answered - began < 50, \

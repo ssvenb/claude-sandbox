@@ -2,7 +2,7 @@
 What a plugin may ask): the names and labels by which the sandbox finds its own containers and images, and a path of the host.
 
     taken(name)                a container's name that is the sandbox's own to give (SBX-46)
-    kept(labels)               the first of these labels that the sandbox keeps for itself, or None (SBX-51)
+    kept(labels)               the first of these labels ({name: value}) that the sandbox keeps for itself, or None (SBX-51)
     refused(op, args)          why an operation on images is not theirs, "<field>: <why>", or None (SBX-51): what can be told before the
                                backend is asked. How a recipe is read is Docker's to say, and may change: what no image may have in
                                the end the daemon looks at once it is built (`given`), however the recipe came to it
@@ -24,6 +24,7 @@ from services.interface import wire
 NAMES = re.compile(rf"sandbox-[0-9a-f]{{6}}|claude-sandbox-(?:run|executor|plugin)-.*|claude-sandbox-(?:{'|'.join(wire.SERVICES)})-[0-9]+")
 KEPT = r"claude-sandbox\.(?:owner|kind|service|session|run|home|container|tied|log|mounted|inputs|agent|name|file|host-image|arg\.)"
 LABEL = re.compile(rf"{KEPT}(?:(?<=arg\.).*)?", re.DOTALL)
+COMPOSE = ("com.docker.compose.project", "claude-sandbox")  # by which Docker Compose finds the services' containers; another project's is anybody's
 IMAGES = ("claude-sandbox-host", "claude-agent")
 THEIRS = re.compile(r"claude-sandbox-[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?")  # what a plugin may call an image: a name Docker takes for no other
 OWNER, INPUTS = "claude-sandbox.owner", "claude-sandbox.inputs"  # whose an image is, which its backend says; that the sandbox's run built it
@@ -46,8 +47,8 @@ def taken(name: str) -> bool:
     return NAMES.fullmatch(name) is not None
 
 
-def kept(labels) -> str | None:
-    return next((label for label in labels or () if LABEL.fullmatch(label)), None)
+def kept(labels: dict | None) -> str | None:
+    return next((label for label, value in (labels or {}).items() if LABEL.fullmatch(label) or (label, value) == COMPOSE), None)
 
 
 def image(name: str) -> bool:
@@ -57,7 +58,7 @@ def image(name: str) -> bool:
 
 def given(labels: dict, owner: str, but: tuple = ()) -> str | None:
     """Of an image's labels; the owner's is there on each, `owner`, and those in `but` are no matter."""
-    return kept(label for label, value in labels.items() if label not in but and (label, value) != (OWNER, owner))
+    return kept({label: value for label, value in labels.items() if label not in but and (label, value) != (OWNER, owner)})
 
 
 def joined(recipe: str, escape: str):
@@ -81,7 +82,8 @@ def joined(recipe: str, escape: str):
 
 
 def labelled(recipe: str) -> str | None:
-    """The first label the recipe gives that is not a plugin's to give, or may be none: one whose name is put together from a variable."""
+    """The first label the recipe gives that is not a plugin's to give, or may be none: one whose name is put together from a variable. Compose's
+    counts where its value is written out; one that a variable gives shows on the image."""
     for escape in WORDS:
         for text, begins in joined(recipe, escape):
             if any(FLAGS.match(text, at) for at in begins):
@@ -89,14 +91,15 @@ def labelled(recipe: str) -> str | None:
             found = [m.end() for m in (GIVES.match(text, at) for at in begins) if m]
             if len(found) > 1:  # one within another, or within something else: whatever looks like one counts
                 rest = QUOTES.sub("", text[found[0]:])
-                if m := re.search(rf"{KEPT}|\$", rest):
+                if m := re.search(rf"{KEPT}|\$|{re.escape(COMPOSE[0])}(?=[={SPACE}]+{COMPOSE[1]}(?:[{SPACE}]|\Z))", rest):
                     return m[0]
             elif found:
                 rest = text[found[0]:]
-                names = [word.partition("=")[0] for word in WORDS[escape].findall(rest) if "=" in word]
-                for name in (re.split(r"[\t\v\f\r ]", rest, maxsplit=1)[0], *names):  # `LABEL name value` is the older form
-                    name = QUOTES.sub("", name)
-                    if "$" in name or LABEL.fullmatch(name):
+                pairs = [word.partition("=")[::2] for word in WORDS[escape].findall(rest) if "=" in word]
+                older = [*re.split(r"[\t\v\f\r ]", rest, maxsplit=1), ""][:2]  # `LABEL name value`
+                for name, value in (older, *pairs):
+                    name, value = QUOTES.sub("", name), QUOTES.sub("", value).strip()
+                    if "$" in name or kept({name: value}):
                         return name
     return None
 

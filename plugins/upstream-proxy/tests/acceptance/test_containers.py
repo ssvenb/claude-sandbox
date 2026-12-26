@@ -2,12 +2,13 @@
 proxy the project's runs share (REQUIREMENTS.md › Plugins › upstream-proxy: UPX-03, UPX-05, UPX-06,
 UPX-10, UPX-11, UPX-24, UPX-25; the credential proxy's CPX-01)."""
 import os
-import socket
 import subprocess
 import urllib.request
 
 import pytest
 from support.harness import REPO
+
+from acceptance.services import BLOCKS, PORTS
 
 MOUNT = "/run/credential-proxy/upstream-proxy"
 
@@ -31,19 +32,14 @@ def sibling_mounts(lines) -> dict:
     return out
 
 
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 # --- the sockets, and the loopback port (UPX-03) -----------------------------------------------
 
 def test_upx_03_each_route_is_a_socket_mounted_read_only_and_bridged_to_its_port(proxy_sb, upx, net, short_tmp):
     """UPX-03: each route served on the host as a unix socket, the sockets mounted read-only at
     /run/credential-proxy/upstream-proxy, and there (the container's forwarder, given that mount)
     each bridged to the loopback port its route's `port` names."""
-    ports = free_port(), free_port()
+    # Of the test's own block, past its services': below those the kernel gives out, and in no other test's
+    ports = BLOCKS[-1].first + len(PORTS), BLOCKS[-1].first + len(PORTS) + 1
     got = {}
 
     def container(stage):

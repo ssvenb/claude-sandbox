@@ -36,15 +36,14 @@ class Stand(threading.Thread):
                 continue
             if "start" in said:
                 self.begin(said["start"])
-            elif "say" in said and said["say"]["id"] in self.procs:
-                proc = self.procs[said["say"]["id"]]
+            elif "say" in said and (proc := self.procs.get(said["say"]["id"])):  # one read: relay() takes out a job that is over
                 try:
                     proc.stdin.write(said["say"]["line"].encode() + b"\n")
                     proc.stdin.flush()
                 except OSError:
                     pass
-            elif said.get("end") in self.procs:
-                self.procs[said["end"]].kill()
+            elif proc := self.procs.get(said.get("end")):
+                proc.kill()
         for proc in list(self.procs.values()):
             proc.kill()
 

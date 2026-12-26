@@ -10,6 +10,7 @@ import sys
 
 import pytest
 from support.harness import FakeDocker, load
+from support.poll import write_whole
 
 from interfaces.driver.host import runs
 from acceptance.services import needs_services, settings_of
@@ -369,12 +370,13 @@ def forge(sb, github, short_tmp, monkeypatch, request):
     def write():
         (settings / "projects").mkdir(exist_ok=True)
         (settings / "groups").mkdir(exist_ok=True)
-        (settings / "projects/app.json").write_text(json.dumps(w.project))
-        (settings / "groups/work.json").write_text(json.dumps(w.group))
-        (settings / "roles.json").write_text("{}")
+        # Each in one step: the polling service, which runs already when they are written again, may read them at any moment
+        write_whole(settings / "projects/app.json", json.dumps(w.project))
+        write_whole(settings / "groups/work.json", json.dumps(w.group))
+        write_whole(settings / "roles.json", "{}")
         system = settings / "settings.json"
         known = json.loads(system.read_text()) if system.exists() else {}
-        system.write_text(json.dumps({**known, "groups": ["work"]}))
+        write_whole(system, json.dumps({**known, "groups": ["work"]}))
     w.write = write
     write()
 

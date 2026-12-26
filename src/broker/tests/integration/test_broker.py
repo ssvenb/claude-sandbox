@@ -55,6 +55,8 @@ elif args[:3] == ["inspect", "--type", "container"] or args[:2] == ["inspect", "
     if not found:
         sys.exit("Error response from daemon: No such container: " + args[-1])
     print(json.dumps(found))
+elif args[:2] == ["image", "inspect"]:
+    print(json.dumps([{{"Id": "sha256:" + "2" * 64, "RepoTags": [args[2]], "Config": {{}}}}]))
 elif args[0] == "start" and "--attach" not in args:
     pass
 elif args[0] in ("start", "exec"):
@@ -142,7 +144,7 @@ def test_a_sandbox_is_created_owned_started_and_streams_its_stdio(box):
                                     "mounts": [{"source": f"{box.tmp}/w", "target": "/workspace"}]})["id"]
     [(name, body)] = box.created()
     assert name == "sandbox-abc123" and body["Labels"] == {"claude-sandbox.owner": str(os.getuid())}
-    assert (body["Image"], body["Env"], body["OpenStdin"]) == ("claude-agent:claude", ["A=1"], True)
+    assert (body["Image"], body["Env"], body["OpenStdin"]) == ("sha256:" + "2" * 64, ["A=1"], True)
     assert body["HostConfig"] == {"NetworkMode": "none", "Binds": [f"{box.tmp}/w:/workspace:rw"], "PortBindings": {}, "LogConfig": api.LOG}
     r, w = os.pipe()
     out = box.tmp / "out"
@@ -177,7 +179,7 @@ def test_what_could_reach_the_host_is_refused_and_never_reaches_docker(box):
         answer = json.loads(c.makefile().readline())
         c.close()
         assert answer.get("refused") and answer["error"].startswith("refused"), request
-    assert box.calls() == [] and box.created() == []
+    assert box.calls() == [["image", "inspect", "claude-agent:c"]] and box.created() == [], "but for the look at the image of the one with the mount (SEC-119)"
 
 
 def test_a_workloads_env_is_on_no_command_line_through_the_broker_or_local_docker(box):
@@ -257,12 +259,13 @@ def test_the_port_answers_over_the_broker_and_says_its_refusals(box):
 
 
 def test_the_broker_and_local_docker_send_docker_the_same(box):
-    """The same workload, through the broker and as this user's own docker: one create."""
+    """The same workload, through the broker and as this user's own docker: one create, but that the broker names the image it looked at by its ID (SEC-119)."""
     workload = {"name": "sandbox-abc123", "image": "claude-agent:claude", "features": ["tun", "kvm"],
                 "ports": [{"port": 3000}], "env": {"A": "1"}, "cleanup": True, "host_services": True}
     for runtime in (box.runtime, local(box)):
         runtime.ask("workload.run", workload)
     via_broker, via_local = box.created()
+    assert (via_broker[1].pop("Image"), via_local[1].pop("Image")) == ("sha256:" + "2" * 64, "claude-agent:claude")
     assert via_broker == via_local and via_broker[1]["Env"] == ["A=1"]
 
 

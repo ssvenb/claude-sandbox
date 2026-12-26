@@ -23,10 +23,10 @@ stateDiagram-v2
     Range --> [*]: Docker Engine older than 28.0 / status 1, no more changed (INST-146)
     Range --> [*]: range not allowed or over a route of the host narrower than half the address space, not the sandbox's own / status 1, no more changed (INST-145)
     Range --> Sysbox: the runs' address range set (INST-144)
-    Sysbox --> DockerGroup: Sysbox missing, no containers but the services': those stopped, install, pinned with --sysbox-version, those brought up again (INST-11, INST-12, INST-151) · others running: left as is, said (INST-108)
+    Sysbox --> DockerGroup: Sysbox missing, no containers but the services': those removed, install, pinned with --sysbox-version, those brought up again (INST-11, INST-12, INST-151) · others running: left as is, said (INST-108)
     DockerGroup --> DaemonJson: --remove-from-docker-group, NAME in group: removed (INST-14)
     DaemonJson --> [*]: daemon.json unreadable / error, file unchanged (INST-104)
-    DaemonJson --> Docker: cache under 40 GB, no containers but the services' - set, those stopped, Docker restarted (INST-15, INST-39, INST-49, INST-151)
+    DaemonJson --> Docker: cache under 40 GB, no containers but the services' - set, those removed, Docker restarted (INST-15, INST-39, INST-49, INST-151)
     DaemonJson --> [*]: cache under 40 GB, others running / unchanged, said (INST-41), status 0
     DaemonJson --> Docker: enough or GC off - unchanged (INST-42), Docker's unit has failed - started (INST-150)
     DaemonJson --> [*]: enough or GC off, Docker runs or somebody stopped it / left as it is (INST-42, INST-150), status 0
@@ -57,6 +57,6 @@ stateDiagram-v2
     Drivers --> [*]: a driver's install hook fails / status 1 (INST-67)
     Drivers --> [*]: web skipped / nothing installed, flag ignored (INST-26, INST-54, INST-55), status 0
     Drivers --> Unit: web driver installed (INST-19), launchers linked unless --no-launchers (INST-63, INST-64) · listen on --bind HOST, login off / loopback, login on (INST-29, INST-30, INST-102, INST-109)
-    Unit --> [*]: user unit registered (INST-68) · repointed to this checkout, restarted unless run inside it (INST-70, INST-71) / status 0
+    Unit --> [*]: user unit registered (INST-68) · repointed to this checkout, restarted unless run inside it (INST-70, INST-71) · runs code of before - restarted once the services answer, unless run inside it (INST-152) / status 0
     Unit --> [*]: no user session or refused (INST-74) or systemd not running (INST-75) / not registered, said, status 0
 ```

@@ -281,21 +281,26 @@ def connect(opts, positional, stdin_lines):
     run_script(script, env, "connect")
     record("events.jsonl", {"event": "connected", "cookie": cookie, "tundev": tundev, "pid": os.getpid()})
     print(f"Connected as {env['INTERNAL_IP4_ADDRESS']}, using SSL, with DTLS disabled", file=sys.stderr, flush=True)
+    pidfile = get(opts, "--pid-file")
+
+    def noted(pid: int) -> None:
+        if pidfile:
+            with open(pidfile, "w") as f:
+                f.write(f"{pid}\n")
+        with open(os.path.join(DIR, "pids"), "a") as f:
+            f.write(f"{pid}\n")
     if "-b" in opts or "--background" in opts:
-        if os.fork():
+        if child := os.fork():
+            noted(child)  # by the one that ends, as openconnect's: there once it has, for whoever started it
             os._exit(0)
         os.setsid()
-    pidfile = get(opts, "--pid-file")
-    if pidfile:
-        with open(pidfile, "w") as f:
-            f.write(f"{os.getpid()}\n")
+    else:
+        noted(os.getpid())
     log = os.open(os.path.join(DIR, "openconnect.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND)
     null = os.open(os.devnull, os.O_RDONLY)
     os.dup2(null, 0)
     os.dup2(log, 1)
     os.dup2(log, 2)
-    with open(os.path.join(DIR, "pids"), "a") as f:
-        f.write(f"{os.getpid()}\n")
 
     def stop(signum, frame):
         logoff = signum in (signal.SIGINT, signal.SIGTERM)

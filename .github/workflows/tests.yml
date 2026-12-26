@@ -55,10 +55,11 @@ jobs:
       server_acceptance: ${{ steps.push.outputs.server_acceptance }}
       browser_acceptance: ${{ steps.push.outputs.browser_acceptance }}
       image_acceptance: ${{ steps.push.outputs.image_acceptance }}
-      # The parts of the core's and the plugins' jobs with tests to run (.github/ci.py's PARTS), a
+      # The parts of the core's, the plugins' and the tests across components' jobs with tests to run (.github/ci.py's PARTS), a
       # JSON matrix: a part with none starts no job.
       core_parts: ${{ steps.parts.outputs.core }}
       plugins_parts: ${{ steps.parts.outputs.plugins }}
+      cross_parts: ${{ steps.parts.outputs.cross }}
       pages_parts: ${{ steps.parts.outputs.pages }}  # the web job's pages', without the list's brackets
     steps:
       - uses: actions/checkout@v5
@@ -87,12 +88,14 @@ jobs:
         env:
           CORE: ${{ steps.push.outputs.core_acceptance }}
           PLUGINS: ${{ steps.push.outputs.plugins_acceptance }}
+          CROSS: ${{ steps.push.outputs.cross_acceptance }}
           PAGES: ${{ steps.push.outputs.browser_acceptance }}
           PUSH: ${{ github.event_name == 'push' }}
         run: |
           # On a push, of its acceptance folders (none: no job); on a pull request, of every folder.
           if [ "$PUSH" = true ] && [ -z "$CORE" ]; then echo 'core=[]'; else echo "core=$(python3 -I .github/ci.py matrix core $CORE)"; fi | tee -a "$GITHUB_OUTPUT"
           if [ "$PUSH" = true ] && [ -z "$PLUGINS" ]; then echo 'plugins=[]'; else echo "plugins=$(python3 -I .github/ci.py matrix plugins $PLUGINS)"; fi | tee -a "$GITHUB_OUTPUT"
+          if [ "$PUSH" = true ] && [ -z "$CROSS" ]; then echo 'cross=[]'; else echo "cross=$(python3 -I .github/ci.py matrix cross $CROSS)"; fi | tee -a "$GITHUB_OUTPUT"
           if [ "$PUSH" = true ] && [ -z "$PAGES" ]; then pages='[]'; else pages=$(python3 -I .github/ci.py matrix pages $PAGES); fi
           pages=${pages#[} && echo "pages=${pages%]}" | tee -a "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@v3
@@ -356,15 +359,25 @@ jobs:
           case " $* " in *" plugins/token-auth"*) sudo apt-get update -qq && sudo apt-get install -y -qq faketime ;; esac
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@" $XDIST; fi
 
+  # Parts side by side (.github/ci.py's PARTS["cross"]), the tests of the one job they were split from, none twice and none left
+  # out: the services' stack, each file on a host of its own (systemd and a Docker Engine in a container of the runner's Docker, on
+  # which the installers run as root and as a user; one installs Sysbox's package from GitHub); the installers over stand-ins; what
+  # the code and the workflows are to keep to; and everything else (`take` empty): run.sh and the CLI, the launch, the chat bridges; only the parts with tests to run (cross_parts).
   cross:
-    name: Across components (run.sh, the CLI, the installers, launch, chat bridges)
+    name: Across components (${{ matrix.part }})
     needs: changes
-    if: needs.changes.outputs.cross == 'true' || needs.changes.outputs.cross_acceptance != ''
+    if: >-
+      (needs.changes.outputs.cross == 'true' || needs.changes.outputs.cross_acceptance != '')
+      && needs.changes.outputs.cross_parts != '[]'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.cross_parts) }}
     env:
       # pytest-xdist: four workers, each test file on one of them (its fixtures, its global state
-      # with it). Empty: this job's tests one after another.
-      XDIST: -n 4 --dist loadfile
+      # with it), or test by test where the part says so (`dist`). Empty: this job's tests one after another.
+      XDIST: -n 4 --dist ${{ matrix.dist || 'loadfile' }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
@@ -376,12 +389,15 @@ jobs:
       - run: uv sync --frozen
       # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05):
       # the repository's tests/, and the command line driver's (drivers/cli: run.sh in a terminal), which
-      # no other job runs.
+      # no other job runs. This part's share of them; the slowest shown, to share them out by.
       - env:
           ACCEPTANCE: ${{ needs.changes.outputs.cross_acceptance }}
+          PART: ${{ matrix.part }}
+          GITHUB_TOKEN: ${{ github.token }}  # which reads alone: the Sysbox release lookup of install-host.sh on a test's host, under the API's rate limit
         run: |
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- . drivers/cli)}
-          if [ $# -gt 0 ]; then uv run pytest -q -rs "$@" $XDIST; fi
+          set -- $(python3 -I .github/ci.py share cross "$PART" "$@")
+          if [ $# -gt 0 ]; then uv run pytest -q -rs --durations=60 "$@" $XDIST; fi
 
   # Parts side by side, the tests of the one job they were split from, none twice and none left
   # out: the server's tests, and the pages' in a browser, as .github/ci.py's PARTS["pages"] shares them out. Each part

@@ -70,7 +70,7 @@ def test_a_diagram_page_loads_nothing_from_another_address_named_in_ways_a_url_f
         time.sleep(0.1)
     tab = board.context.new_page()
     tab.goto(f"{board.base}/chat#{s['id']}")
-    tab.wait_for_selector("#input")
+    tab.wait_for_selector("header .state.idle")  # its agent is there: what follows is this turn's time alone
     tab.fill("#input", "diagram")
     tab.keyboard.press("Enter")
     button = tab.locator("header button[aria-label='Diagram']")

@@ -504,6 +504,39 @@ def test_a_new_key_reaches_the_host_units_though_the_install_that_wrote_it_was_s
     assert install() == []
 
 
+TWO = {"units": [{"name": "w.service", "command": "serve.sh"}, {"name": "w-2.service", "command": "serve.sh"}]}
+
+
+def test_INST_152_a_driver_whose_code_changed_is_restarted_once_the_services_answer(stack, tmp_path, monkeypatch, capsys):
+    """Each of its units, after answering.py; the look goes over its own directory and what every driver asks the services with; one that does not come up is said, and one this runs in is its caller's to restart."""
+    stack.drivers = drivers(tmp_path, w=TWO, other={"units": [{"name": "o.service", "command": "serve.sh"}]})
+    monkeypatch.setattr(installer.Install, "register", lambda self, d, u: None)
+    looked, fails = {}, set()
+    monkeypatch.setattr(installer.Install, "updated", lambda self, unit, loads: looked.update({unit: loads}) or unit.startswith("w"))
+    monkeypatch.setattr(installer, "inside", lambda unit: unit in fails and "inside" in fails)
+    monkeypatch.setattr(installer, "restart", lambda unit: stack.calls.append(("restart", unit)) or unit not in fails)
+    stack.run()
+    done = [c for c in stack.calls if c[0] == "program" or c[0] == "restart"]
+    assert done[-3:] == [("program", "answering.py"), ("restart", "w.service"), ("restart", "w-2.service")]
+    assert looked["w.service"] == ["drivers/w", "src/interfaces", "src/services/interface", "src/common"] and looked["o.service"][0] == "drivers/other"
+    assert capsys.readouterr().out.count("its files changed since it started") == 2
+    fails.add("w.service")
+    stack.run()
+    said = capsys.readouterr()
+    assert "w.service did not start again" in said.err and "w-2.service" not in said.err
+    fails.add("inside")
+    stack.run()
+    assert "did not start again" not in capsys.readouterr().err
+
+
+def test_restart_says_whether_it_did(monkeypatch, capsys):
+    asked = []
+    monkeypatch.setattr(installer, "systemctl", lambda *a: asked.append(a) or True)
+    monkeypatch.setattr(installer, "inside", lambda unit: unit == "mine.service")
+    assert installer.restart("mine.service") is False and "by what runs this install" in capsys.readouterr().out and asked == []
+    assert installer.restart("other.service") is True and asked == [("--user", "restart", "other.service")]
+
+
 def test_SVC_05_without_systemd_none_of_the_installs_programs_for_the_stack_runs(stack, capsys):
     stack.runs = False
     stack.run()
@@ -549,6 +582,11 @@ def test_SVC_06_a_running_daemon_is_updated_when_a_file_it_was_started_from_is_n
     monkeypatch.setattr(installer, "unit_started", lambda unit: 2000.0)
     assert not i.updated(unit, loads)
     os.utime(code, (3000, 3000))
+    assert i.updated(unit, loads) is restarts
+    moved = tmp_path / "tests/__pycache__/checkout"  # wherever the checkout itself lies
+    moved.parent.mkdir(parents=True)
+    moved.symlink_to(tmp_path)
+    i.root = moved
     assert i.updated(unit, loads) is restarts
     monkeypatch.setattr(installer, "unit_started", lambda unit: None)
     assert not i.updated(unit, loads)

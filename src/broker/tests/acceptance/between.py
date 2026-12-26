@@ -1,8 +1,9 @@
-"""Docker's API with somebody between it and who asks (for test_broker_networks.py): a unix socket that passes each request on to the real
+"""Docker's API with somebody between it and who asks (for test_broker_networks.py, test_whose_containers.py): a unix socket that passes each request on to the real
 engine, but changes a network's making as the test says (an engine that leaves out what it was asked for, as an older one does
-with a gateway mode it does not know), and lists networks beside those there are.
+with a gateway mode it does not know), and lists networks beside those there are; or does something of its own between two requests.
 
-    with Between(change=…, beside=[…]) as engine:     change(body) alters POST /networks/create's body in place
+    with Between(change=…, beside=[…], before=…) as engine:     change(body) alters POST /networks/create's body in place; before(method, path) is called as each request comes, before it
+                                                      is passed on, the path without the API's version
         engine.path                                   its socket
         engine.docker(folder)                         a `docker` that asks there: its path
         engine.asked                                  each (method, path) it passed on"""
@@ -40,7 +41,8 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 
 class Between:
-    def __init__(self, change=None, beside=()):
+    def __init__(self, change=None, beside=(), before=lambda method, path: None):
+        self.before = before
         self.change, self.beside, self.asked = change, {n["Id"]: n for n in beside}, []
         self.folder = Path(tempfile.mkdtemp(prefix="eng-", dir="/tmp"))
         self.path = str(self.folder / "docker.sock")
@@ -94,6 +96,7 @@ class Between:
     def answer(self, method: str, path: str, body: bytes, headers) -> tuple[int, str | None, bytes]:
         url = urllib.parse.urlsplit(path)
         what = re.sub(r"^/v[0-9.]+", "", url.path)
+        self.before(method, what)
         if method == "POST" and what == "/networks/create" and self.change is not None:
             asked = json.loads(body)
             self.change(asked)

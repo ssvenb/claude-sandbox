@@ -8,7 +8,6 @@ the stand-in in place of run.sh), beside a `docker` that does not answer until t
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -20,7 +19,7 @@ import pytest
 from support.harness import REPO
 from support.web import STUB
 
-from acceptance.services import SANDBOX, drop_block, needs_services, new_block, prepare, service_daemon, until
+from acceptance.services import SANDBOX, drop_block, kill_each, needs_services, new_block, prepare, service_daemon, until
 from interfaces.driver.host import runs, sessions
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -84,8 +83,7 @@ def test_WEB_37_SBX_28_the_server_resumes_a_chat_lost_with_the_machine_as_soon_a
     [stub] = [int(p) for p in subprocess.run(["pgrep", "-f", str(home / "stub/run.sh")], capture_output=True, text=True).stdout.split()
               if b"holder" not in Path(f"/proc/{p}/cmdline").read_bytes()][:1]
     holder = int(Path(f"/proc/{stub}/stat").read_text().rsplit(")", 1)[1].split()[1])
-    for pid in (daemon.proc.pid, holder, stub):  # the machine goes
-        os.kill(pid, signal.SIGKILL)
+    kill_each(daemon.proc.pid, holder, stub)  # the machine goes
     daemon.proc.wait(10)
     began = time.monotonic()
     daemon.start()

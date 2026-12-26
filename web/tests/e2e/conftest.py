@@ -167,6 +167,10 @@ def board(tmp_path, browser, ui_dist):
 
     context = browser.new_context()
     page = context.new_page()
+    page.asking = set()  # its requests to the server's API that are not answered yet
+    page.on("request", lambda r: page.asking.add(r) if "/api/" in r.url else None)
+    for over in ("requestfinished", "requestfailed"):
+        page.on(over, lambda r: page.asking.discard(r))
     answers = page.answers = []  # what to say to the "Close #5 too?" questions, in turn: yes if none left
     picks = page.picks = []  # what to pick in the delete dialogs (WEB-294), in turn: Close Session if none left
     asked = page.asked = []

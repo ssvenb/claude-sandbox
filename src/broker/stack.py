@@ -4,6 +4,9 @@ compose file that install-host.sh wrote for the one user the broker serves.
 
     stack.py up                                      every service's container is there and runs: root's unit, at boot (STK-03)
     stack.py render TEMPLATE UID GID HOME RANGE      that file, of compose.yml beside this one, on standard output (install-host.sh)
+    stack.py make-way                                before Docker is restarted: whether no container runs but the services', which are then removed (INST-15,
+                                                     INST-151); else exit status 1, and nothing is touched
+    stack.py back                                    those that make-way removed, made anew by root's unit; nothing where it removed none
 
     Stack(uid).up() · .restart(service) · .status()  the same for the broker, whose caller `uid` is (STK-08)
 
@@ -12,6 +15,9 @@ root could have written it or put it there, takes nothing of its caller but the 
 no variable, file or directory of the user's. What the file has mounted is the user's, who could put a link in its place: it
 is opened as the broker opens a mount's source (mounts.py), and what was opened is mounted under STAGE, the only places the file
 names (SEC-109). They stay there: Docker finds them as it starts a container again that crashed.
+
+Docker Compose finds the stack's containers by their labels, which another's container may have from its image. So whose one is goes by its name too,
+and what has the project's label alone is removed before Compose changes anything: beside it Compose may end with a service down and status 0 (SEC-121).
 
 Standard library only: root runs its own copy with `python3 -I`."""
 from __future__ import annotations
@@ -27,19 +33,22 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 from types import MappingProxyType
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it
 from mounts import Sources, bind, unbind  # noqa: E402
-from sandbox_api import BLOCK, DockerFailed, Refused  # noqa: E402
+from sandbox_api import BLOCK, OF_PROJECT, PROJECT, DockerFailed, Refused  # noqa: E402
 
 FILE = "/etc/claude-sandbox/compose.yml"
 STAGE = "/run/claude-sandbox-stack"
-PROJECT = "claude-sandbox"
+UNIT = "claude-sandbox-stack.service"  # root's, which brings the stack up (STK-03)
+DOWN = "containers.down"  # under STAGE, and so for as long as the machine runs: make_way() removed them, and back() has not brought them back
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)
 ENVIRONMENT = ".config/claude-sandbox/environment"  # the user's environment file, which says whether debug lines are wanted (SVC-07)
 LOG = "CLAUDE_SANDBOX_LOG"
 WAIT = 200  # seconds Docker Compose has, at most
+TRIES = 10  # times containers that come and go are looked at again
 
 
 # --- the file, as install-host.sh writes it ------------------------------------------------------------
@@ -137,12 +146,53 @@ class Stack:
     def compose(self, *argv, said=MappingProxyType({})):
         return self.run(["compose", "--project-name", PROJECT, "--project-directory", os.path.dirname(self.file), "--file", self.file, *argv], said)
 
+    def found(self, *which):
+        """The containers `docker ps` lists with these options, as Docker gives each; one that goes as they are looked at fails it: they are looked at again."""
+        for left in reversed(range(TRIES)):
+            ids = self.run(["ps", "--quiet", "--no-trunc", *which]).split()
+            try:
+                return json.loads(self.run(["inspect", "--type", "container", *ids])) if ids else []
+            except DockerFailed as e:
+                if "No such container" not in str(e) or not left:
+                    raise
+        return []
+
+    def labelled(self):
+        """Every container with the label by which Compose finds the stack, running or not, a one-off's too."""
+        return self.found("--all", "--filter", f"label={OF_PROJECT}={PROJECT}")
+
     def containers(self):
-        """{service: its container, as Docker gives it}."""
-        ids = self.run(["ps", "--all", "--quiet", "--no-trunc", "--filter", f"label=com.docker.compose.project={PROJECT}",
-                        "--filter", "label=com.docker.compose.oneoff=False"]).split()
-        found = json.loads(self.run(["inspect", "--type", "container", *ids])) if ids else []
-        return {c["Config"]["Labels"].get("com.docker.compose.service"): c for c in found}
+        """SEC-121: ({service: its container}, the others that have the project's label); of two that pass for one service's, which has one alone, the
+        first by its number."""
+        own, others = {}, []
+        for c in sorted(self.labelled(), key=lambda c: (len(c["Name"]), c["Name"])):
+            service = service_of(c)
+            if service is None or service in own:
+                others.append(c)
+            else:
+                own[service] = c
+        return own, others
+
+    def cleared(self):
+        """SEC-121: the stack's own containers, once each other that has the project's label is removed."""
+        self.rid(lambda: self.containers()[1])
+        return self.containers()[0]
+
+    def rid(self, listed):
+        """Every container of `listed()` removed, by its ID; DockerFailed where one stays."""
+        why = ""
+        for n in range(TRIES):
+            if not (left := listed()):
+                return
+            if n:
+                time.sleep(0.5)  # Docker is about to remove it itself, or something holds it
+            for c in left:
+                try:
+                    self.run(["rm", "--force", c["Id"]])
+                except DockerFailed as e:
+                    why = str(e)
+        if left := listed():
+            raise DockerFailed(f"the container {left[0]['Name'].lstrip('/')}, which has the label of the services' stack, could not be removed: {why}")
 
     # the mounts (SEC-109)
     @contextlib.contextmanager
@@ -221,7 +271,7 @@ class Stack:
         with self.alone():
             _, config, user = self.read()
             said = self.mount(config, user, config["services"])
-            running = {name for name, c in self.containers().items() if c["State"]["Running"]}
+            running = {name for name, c in self.cleared().items() if c["State"]["Running"]}
             for service, port in ports(config):
                 if service not in running and in_use(port):
                     raise DockerFailed(taken(port, service))
@@ -233,7 +283,9 @@ class Stack:
             _, config, user = self.read()
             if service not in config["services"]:
                 raise Refused(f"the stack has no service {service!r} (it has: {', '.join(sorted(config['services']))})")
-            self.start(config, self.mount(config, user, [service]), "--no-deps", "--force-recreate", service)
+            said = self.mount(config, user, [service])
+            self.cleared()
+            self.start(config, said, "--no-deps", "--force-recreate", service)
 
     def start(self, config, said, *argv):
         try:
@@ -250,13 +302,66 @@ class Stack:
         """STK-08, STK-09: the file's template version, Docker's own, and of each service whether its container runs, since when
         and from which image."""
         version, config, _ = self.read()
-        found = self.containers()
+        found, _ = self.containers()
         services = {}
         for name in config["services"]:
             c = found.get(name)
             services[name] = {"running": False, "since": None, "image": None} if c is None else \
                 {"running": bool(c["State"]["Running"]), "since": c["State"]["StartedAt"], "image": c["Image"]}
         return {"template": version, "docker": self.run(["version", "--format", "{{.Server.Version}}"]).strip(), "services": services}
+
+
+    # Docker's restart (INST-15, INST-151): root's alone
+    def make_way(self):
+        """Whether no container runs but the services', which are removed then: Sysbox's package installs beside none, stopped or not. Where another
+        runs, nothing is touched. Asked once more at the end, right before what restarts Docker."""
+        try:
+            self.run(["version", "--format", "{{.Server.Version}}"])
+        except DockerFailed:
+            return True  # it does not run, and no container of its
+        if self.strangers():
+            return False
+        if self.labelled():
+            self.systemctl("stop")  # or it would bring them up again as Docker comes back
+            with self.alone():
+                with open(os.path.join(self.stage_dir, DOWN), "w"):
+                    pass  # first: whoever is ended from here on, they are brought back
+                with contextlib.suppress(DockerFailed):  # each is told to end; rid() ends what did not
+                    self.run(["stop", *(c["Id"] for c in self.labelled())])
+                self.rid(self.labelled)
+        return not self.strangers()
+
+    def strangers(self):
+        """The containers that run and are none of the stack's."""
+        return [c for c in self.found() if service_of(c) is None]
+
+    def back(self):
+        """The services' containers brought up as at a boot, where make_way() removed them; DockerFailed where root's unit does not."""
+        mark = os.path.join(self.stage_dir, DOWN)
+        if not os.path.exists(mark):
+            return
+        if why := self.systemctl("start"):
+            raise DockerFailed(why)
+        os.unlink(mark)
+
+    @staticmethod
+    def systemctl(what):
+        """Root's unit started or stopped: why not, or ""."""
+        try:
+            done = subprocess.run(["systemctl", what, UNIT], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", check=False)
+        except OSError as e:
+            return f"systemctl cannot be run: {e.strerror}"
+        return (done.stderr.strip() or f"systemctl {what} {UNIT} failed") if done.returncode else ""
+
+
+def service_of(c):
+    """The service whose container this is: the one its labels name, where it has the name too that Docker Compose gives a container of that
+    service and number; None for every other (SEC-121). One under such a name that lacks what Compose finds its own by, a one-off among them, is
+    none either: Compose passes it over, and then fails at the name."""
+    labels = (c.get("Config") or {}).get("Labels") or {}
+    service, number, oneoff, made = (labels.get(f"com.docker.compose.{k}") or "" for k in ("service", "container-number", "oneoff", "config-hash"))
+    its = labels.get(OF_PROJECT) == PROJECT and oneoff == "False" and made and re.fullmatch("[0-9]+", number)
+    return service if its and service and c["Name"] == f"/{PROJECT}-{service}-{number}" else None
 
 
 def variable(service):
@@ -301,11 +406,15 @@ def main(argv):
     try:
         if argv == ["up"]:
             Stack().up()
+        elif argv == ["make-way"]:
+            sys.exit(0 if Stack().make_way() else 1)
+        elif argv == ["back"]:
+            Stack().back()
         elif argv[:1] == ["render"] and len(argv) == 6:
             with open(argv[1], encoding="utf-8") as f:
                 sys.stdout.write(render(f.read(), *argv[2:]))
         else:
-            sys.exit("usage: stack.py up | render TEMPLATE UID GID HOME RANGE")
+            sys.exit("usage: stack.py up | render TEMPLATE UID GID HOME RANGE | make-way | back")
     except (Refused, DockerFailed, ValueError) as e:
         sys.exit(f"claude-sandbox's stack: {e}")
 

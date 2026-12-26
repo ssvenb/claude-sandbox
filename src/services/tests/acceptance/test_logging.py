@@ -18,7 +18,7 @@ import pytest
 from support.harness import REPO
 
 from acceptance.credproxy import Upstream, request, served
-from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, close_run, data_folder, open_run,
+from acceptance.services import (AGENT, BLOCKS, CREDPROXY, DATA, POLL, SANDBOX, Daemon, close_run, data_folder, open_run,
                                  shown, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -158,21 +158,13 @@ def test_SEC_86_SEC_87_SEC_88_LOG_30_the_credential_proxy_logs_no_secret_query_o
 
 # --- LOG-14: the credential proxy's forwarder in the container ---------------------------------------------
 
-def free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
-
-
 @pytest.mark.parametrize("debug", [False, True], ids=["debug off", "debug on"])
 def test_LOG_14_the_forwarders_lines_are_in_LOG_10s_format_with_LOG_12s_levels(tmp_path, debug):
     """LOG-14: the credential proxy's forwarder (src/services/credproxy/container/forward.py), a
     connection to a route whose socket is not there: what it writes to its log is
     `TIMESTAMP LEVEL COMPONENT: MESSAGE` (LOG-10), no bare `HH:MM:SS` stamp, and at debug only where
     CLAUDE_SANDBOX_LOG=debug (LOG-12)."""
-    log, port = tmp_path / "forward.log", free_port()
+    log, port = tmp_path / "forward.log", BLOCKS[-1].first  # a port of the test's own: no service runs here
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_SANDBOX_LOG", "JOURNAL_STREAM")}
     if debug:
         env["CLAUDE_SANDBOX_LOG"] = "debug"

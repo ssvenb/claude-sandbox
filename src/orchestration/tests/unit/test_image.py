@@ -79,7 +79,7 @@ SCRIPT = REPO / "src/orchestration/host/configure-build-cache.sh"
 
 
 def _configure(tmp_path, content, systemd=True, running="", service=True, stubs=True):
-    """The script over a daemon.json in tmp_path, with Docker (`running`: what `docker ps -q` says)
+    """The script over a daemon.json in tmp_path, with Docker (`running`: the id of a container that runs, none of the services')
     and its restart stood in for (`service`: whether there is one); `stubs` off: by the stand-ins that are there."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -87,7 +87,7 @@ def _configure(tmp_path, content, systemd=True, running="", service=True, stubs=
     if stubs:
         (bin_dir / "systemctl").write_text(f'#!/bin/sh\n[ "$1" = cat ] && exit {0 if systemd else 1}\necho "systemctl $*" >>"{log}"\n')
         (bin_dir / "service").write_text(f'#!/bin/sh\necho "service $*" >>"{log}"\n')
-        (bin_dir / "docker").write_text(f'#!/bin/sh\n[ "$1 $2" = "ps -q" ] && printf "%s" "{running}"\nexit 0\n')
+        (bin_dir / "docker").write_text(f'#!/bin/sh\ncase "$1" in ps) printf "%s" "{running}" ;; inspect) echo \'[{{"Id": "{running}", "Name": "/x", "Config": {{"Labels": {{}}}}}}]\' ;; esac\n')
         for stub in ("systemctl", "service", "docker"):
             (bin_dir / stub).chmod(0o755)
         if not service:

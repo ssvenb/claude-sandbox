@@ -60,15 +60,28 @@ ROLES = [{"name": "reviewer", "label": "Reviewer", "description": REVIEWER_DESCR
 BAND, RUNNING = ".orchestrators .window", ".running .window"
 
 
+def until(board, test, within=10):
+    """What `test` gives once it is true, or as it is after `within` seconds; the page goes on meanwhile."""
+    for _ in range(within * 20):
+        if found := test():
+            return found
+        board.wait_for_timeout(50)
+    return test()
+
+
 def listed(board):
-    """The page's /api/state answers list SESSIONS after the server's own; the page reloaded."""
+    """The page's /api/state answers list SESSIONS after the server's own; the page reloaded. What a test changes of them, or of
+    the roles, it changes in `board.sessions` and `board.roles`, and waits for the page to show it: the page reads them again
+    every 3 s, and what a test put into the page itself would be gone with the next answer."""
+    board.sessions, board.roles = [dict(s) for s in SESSIONS], [dict(r) for r in ROLES]
+
     def answer(route):
         got = route.fetch()
         body = got.json()
         body["groups"] = sorted(set(body.get("groups") or []) | {"work"})
-        body["sessions"] = body["sessions"] + [dict(s) for s in SESSIONS]
-        mine = {r["name"] for r in ROLES}
-        body["roles"] = [r for r in body.get("roles") or [] if r.get("name") not in mine] + [dict(r) for r in ROLES]
+        body["sessions"] = body["sessions"] + board.sessions
+        mine = {r["name"] for r in board.roles}
+        body["roles"] = [r for r in body.get("roles") or [] if r.get("name") not in mine] + board.roles
         route.fulfill(response=got, json=body)
     board.route("**/api/state", answer)
     board.reload()
@@ -80,6 +93,11 @@ def listed(board):
     except Exception:
         raise AssertionError("the listed sessions' windows are not shown in the band and in running now: "
                              f"{board.locator('.window').all_inner_texts()}") from None
+
+
+def of(board, run_id):
+    """The session of the run `run_id`, as the page's next answer lists it."""
+    return next(s for s in board.sessions if s["run_id"] == run_id)
 
 
 def window(board, where, title):
@@ -109,12 +127,8 @@ def test_WEB_317_a_windows_height_does_not_change_with_what_it_shows(board):
     listed(board)
     w = window(board, RUNNING, "Tiny")
     before = w.bounding_box()["height"]
-    board.evaluate(f"""() => {{
-        const s = dashboard.state.sessions.find(s => s.id === 's-fe0096');
-        s.said = {SAID!r} + ' ' + {SAID!r};
-        dashboard.render();
-    }}""")
-    board.wait_for_timeout(300)
+    of(board, "fe0096")["said"] = f"{SAID} {SAID}"
+    assert until(board, lambda: SAID[:60] in w.inner_text()), f"the window does not show what it is doing now: {w.inner_text()!r}"
     assert round(w.bounding_box()["height"]) == round(before), \
         f"the window grew from {before} to {w.bounding_box()['height']} px with what it is doing"
 
@@ -499,8 +513,7 @@ def test_WEB_322_a_window_has_an_info_button_beside_its_buttons_that_toggles_ari
         f"the info button {mine} is not in the button row beside Stop {stop}"
     assert b.get_attribute("aria-expanded") == "false", f"the closed info button's aria-expanded is {b.get_attribute('aria-expanded')!r}"
     b.click()
-    board.wait_for_timeout(300)
-    assert b.get_attribute("aria-expanded") == "true", f"with the extended view open, aria-expanded is {b.get_attribute('aria-expanded')!r}"
+    assert until(board, lambda: b.get_attribute("aria-expanded") == "true"), f"with the extended view open, aria-expanded is {b.get_attribute('aria-expanded')!r}"
     assert card(board, w, title), "a click on the info button opens no extended view with the window's whole title"
 
 
@@ -606,17 +619,15 @@ def test_WEB_323_escape_closes_the_extended_view(board):
     """WEB-323: pressing Escape closes the extended view."""
     w = _opened(board)
     board.keyboard.press("Escape")
-    board.wait_for_timeout(500)
-    assert not card(board, w, BADGED), "Escape does not close the extended view"
-    assert info(w).first.get_attribute("aria-expanded") == "false", "aria-expanded stays true once Escape closed the view"
+    assert until(board, lambda: not card(board, w, BADGED)), "Escape does not close the extended view"
+    assert until(board, lambda: info(w).first.get_attribute("aria-expanded") == "false"), "aria-expanded stays true once Escape closed the view"
 
 
 def test_WEB_323_a_click_outside_closes_the_extended_view(board):
     """WEB-323: a click outside the extended view (on the page's empty corner) closes it."""
     w = _opened(board)
     board.mouse.click(3, board.viewport_size["height"] - 3)
-    board.wait_for_timeout(500)
-    assert not card(board, w, BADGED), "a click outside the extended view does not close it"
+    assert until(board, lambda: not card(board, w, BADGED)), "a click outside the extended view does not close it"
 
 
 def test_WEB_323_a_click_inside_the_extended_view_keeps_it_open(board):
@@ -633,9 +644,8 @@ def test_WEB_323_a_second_click_on_the_info_button_closes_the_extended_view(boar
     """WEB-323: clicking the info button again closes the extended view; aria-expanded is false."""
     w = _opened(board)
     info(w).first.click()
-    board.wait_for_timeout(500)
-    assert not card(board, w, BADGED), "a second click on the info button does not close the extended view"
-    assert info(w).first.get_attribute("aria-expanded") == "false", "aria-expanded stays true once the view closed"
+    assert until(board, lambda: not card(board, w, BADGED)), "a second click on the info button does not close the extended view"
+    assert until(board, lambda: info(w).first.get_attribute("aria-expanded") == "false"), "aria-expanded stays true once the view closed"
 
 
 def test_WEB_323_the_extended_view_stays_open_when_the_pointer_leaves_the_window(board):
@@ -704,9 +714,9 @@ def test_WEB_324_the_role_badges_colour_is_taken_by_the_roles_name_alone(board):
     assert all(f["own"] for f in fills.values()), f"a role badge has no fill of its own: {fills}"
     assert fills[BADGED]["bg"] == fills["Second reviewer"]["bg"], f"two windows of the role reviewer have different colours: {fills}"
     assert len({tuple(f["bg"]) for f in fills.values()}) >= 2, f"every role gets one and the same colour, not one from a palette by name: {fills}"
-    board.evaluate("""() => { for (const r of dashboard.state.roles) if (r.name === 'reviewer') { r.label = 'Zeta checker'; r.description = 'other'; }
-                              dashboard.render(); }""")
-    board.wait_for_timeout(300)
+    next(r for r in board.roles if r["name"] == "reviewer").update(label="Zeta checker", description="other")
+    renamed = lambda: (b := role_badge(window(board, RUNNING, BADGED))) and "Zeta checker" in (b.get_attribute("aria-label") or "")  # noqa: E731
+    assert until(board, renamed), "the role badge does not name the role by its new label"
     b = role_badge(window(board, RUNNING, BADGED))
     assert b and b.evaluate(_FILL)["bg"] == fills[BADGED]["bg"], \
         f"the reviewer badge's colour changed with the role's label: {b and b.evaluate(_FILL)} vs {fills[BADGED]}"
@@ -718,12 +728,9 @@ def test_WEB_324_every_role_badges_monogram_has_a_contrast_of_at_least_4_5(board
     least 4.5:1 against its fill, for many role names (so for every palette colour in use)."""
     board.set_viewport_size({"width": 1400, "height": 900})
     listed(board)
-    board.evaluate("""t => { document.documentElement.dataset.theme = t; document.dispatchEvent(new Event('themechange'));
-        const ss = dashboard.state.sessions.filter(s => s.id === 's-fe0096');
-        const extra = 'abcdefghijklmnopqrstuvwx'.split('').map((c, i) => ({...ss[0], id: 's-ro' + i, run_id: 'ro' + i,
-            title: 'Role ' + c, role: 'role-' + c + i}));
-        dashboard.state.sessions.push(...extra); dashboard.render(); }""", theme)
-    board.wait_for_timeout(500)
+    board.evaluate("t => { document.documentElement.dataset.theme = t; document.dispatchEvent(new Event('themechange')); }", theme)
+    board.sessions += [session(run_id=f"ro{i}", title=f"Role {c}", role=f"role-{c}{i}") for i, c in enumerate("abcdefghijklmnopqrstuvwx")]
+    window(board, RUNNING, "Role x").wait_for(timeout=15_000)
     low = []
     for k in range(24):
         w = window(board, RUNNING, f"Role {'abcdefghijklmnopqrstuvwx'[k]}")
@@ -780,11 +787,10 @@ def test_WEB_325_an_extended_view_taller_than_the_room_scrolls(board):
     page and scrolls."""
     board.set_viewport_size({"width": 1400, "height": 900})
     listed(board)
-    board.evaluate(f"""() => {{ const s = dashboard.state.sessions.find(s => s.id === 's-fe0097');
-        s.said = Array(8).fill({SAID!r}).join(' '); dashboard.render(); }}""")
+    of(board, "fe0097")["said"] = " ".join([SAID] * 8)
     board.set_viewport_size({"width": 1400, "height": 320})
     w = window(board, RUNNING, LONG)
-    assert extended(board, w, LONG), "the info button opens no extended view"
+    assert extended(board, w, f"{SAID} {SAID}", 10_000), "the info button opens no extended view with all that the session is doing now"
     v = views(board, w, LONG)[0]
     got = v.evaluate("""v => { const b = v.getBoundingClientRect();
         const scrolls = [v, ...v.querySelectorAll('*')].some(e => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1);
@@ -813,13 +819,8 @@ def test_VM_72_the_vm_is_an_icon_badge_on_the_window_named_in_its_extended_view_
     got = extended(board, w, BADGED)
     assert got and " ".join(label.split()) in " ".join(got), f"the extended view does not name the VM badge {label!r}: {got}"
     board.keyboard.press("Escape")
-    board.evaluate("""() => {
-        const s = dashboard.state.sessions.find(s => s.id === 's-fe0099');
-        s.items = s.items.filter(i => i.ref !== 'VM');
-        dashboard.render();
-    }""")
-    board.wait_for_timeout(300)
-    assert not vm_badge(w).count(), "the VM badge stays on the window once the VM is gone"
+    of(board, "fe0099")["items"] = [PR]
+    assert until(board, lambda: not vm_badge(w).count()), "the VM badge stays on the window once the VM is gone"
 
 
 def test_VM_102_WEB_319_a_click_on_the_vm_badge_opens_the_cloud_console_not_the_conversation(board):

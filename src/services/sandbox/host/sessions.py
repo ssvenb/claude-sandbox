@@ -40,6 +40,9 @@ HOLDER = Path(__file__).resolve().parent / "holder.py"
 # What is kept of a session, each by its id: who it is, what the daemon knows of it (a chat's conversation
 # folded), what its process printed and how it ended, as its holder said it.
 KEEPS = {"sessions": ("record", 1), "conversations": ("blob", 1), "output": ("log", 1), "exits": ("record", 1)}
+# What is kept of a run, by its id on the services, whichever sessions it has meanwhile: the prompts that its chats ended without, once it was resumed
+# in a terminal (SBX-52): {the chat's id: their events}. The run's next chat shows them, and they are gone with it, or with the run.
+OF_RUNS = {"undelivered": ("blob", 1)}
 WORKING = ("log", "sock", "pid")  # in its directory: what the holder itself says; the others a holder of a version before left
 AWAY = 10.0  # seconds a session's holder may hold no connection before the session has ended (SBX-28)
 RESTARTED = 30.0  # seconds it may after the daemon started
@@ -47,7 +50,7 @@ RESTARTED = 30.0  # seconds it may after the daemon started
 META = ("id", "ui", "run_id", "key", "started", "meta", "locks")
 SAVED = ("exit", "events", "info", "todos", "tasks", "ready", "state", "waiting", "pending", "title", "tool",
          "said", "cost", "context", "sent", "offset", "sides", "sided", "stopped_in", "killed", "resuming",
-         "confirms", "numbered", "lines")  # of a chat
+         "confirms", "numbered", "lines", "showed")  # of a chat
 CONFIRMED = 10.0  # seconds the agent's bridge has to say that it has a line before the line is sent again (SBX-44)
 
 UIS = ("chat", "terminal")  # what a session's stdio is: a chat bridge's wire, or a terminal someone attaches theirs to
@@ -413,6 +416,7 @@ class Session:
         # What it was doing when it stopped (stopped_in: its status as shown, killed: what ran in
         # the background), and what a resumed run carries on from that, once its agent is ready.
         self.stopped_in, self.killed, self.resuming = None, [], None
+        self.showed = []  # the chats whose prompts its conversation began with (show)
 
     def saved(self):
         return {k: getattr(self, k) for k in SAVED}
@@ -794,10 +798,9 @@ class Session:
     def _accept(self, text, images, files, nonce=None):
         """The prompt put in the conversation, and in line for its agent: its event and its command. Caller holds `lock`."""
         self.sent += 1
-        event = {"type": "user", "id": f"u{self.sent}", "text": text, **({"images": images} if images else {}),
-                 **({"files": [f["name"] for f in files]} if files else {}), **({"nonce": nonce} if nonce else {})}
         self.title = self.title or " ".join(text.split()) or ("File" if files and not images else "Image")
         command = {"type": "prompt", "text": text, **({"images": images} if images else {}), **({"files": files} if files else {})}
+        event = {**event_of(command), "id": f"u{self.sent}", **({"nonce": nonce} if nonce else {})}
         if not self.ready or self.confirms:
             event["queued"] = True
         if not self.ready:
@@ -872,6 +875,14 @@ class Session:
         for _, command in old.waiting:
             self._accept(command.get("text", ""), command.get("images"), command.get("files"))
 
+    def show(self, left):
+        """SBX-52: the conversation begins with the prompts of the run's chats before a terminal ({chat: events}), not delivered: its agent is
+        not given them. Caller holds `lock`."""
+        for events in left.values():
+            for event in events:
+                self.sent += 1
+                self.events.append({**event, "id": f"u{self.sent}", "undelivered": True})
+
     def status(self):
         """starting until the agent is ready, then what its bridge says: working, idle, question.
         A terminal's says nothing of itself: it works for as long as it runs."""
@@ -894,6 +905,12 @@ class Session:
                 "title": self.title, "tool": self.tool, "said": self.said, "cost": self.cost,
                 "context": self.context, "waiting": len(self.waiting), "todos": self.todos, "info": self.info,
                 "lost": self.revive, "events": len(self.events)}
+
+
+def event_of(command) -> dict:
+    """A prompt as the conversation has it: of a file its name alone."""
+    return {"type": "user", "text": command.get("text", ""), **({"images": command["images"]} if command.get("images") else {}),
+            **({"files": [f["name"] for f in command["files"]]} if command.get("files") else {})}
 
 
 def line_of(command) -> bytes:
@@ -920,6 +937,13 @@ def carry_on(resuming):
 
 # --- all of them -------------------------------------------------------------------------------------
 
+def run_of(key: str, run_id: str) -> str:
+    """The id on the services of the run that a session's `key` and `run_id` are, as the driver interface makes it (credentials.service_run) and
+    names it as the run is deleted for good."""
+    of = key.removesuffix(f"/{run_id}") if run_id else key
+    return f"{run_id or 'none'}-{hashlib.sha256(of.encode()).hexdigest()[:8]}"
+
+
 def _started(meta) -> float:
     """When a session started, as its record says; 0 where it does not."""
     at = meta.get("started") if isinstance(meta, dict) else None
@@ -934,7 +958,7 @@ class Sessions:
 
     def __init__(self, folder, store=None, home=None, sign=lambda identity: ""):
         self.dir, self.home = Path(folder), Path(home or os.environ.get("HOME") or Path.home())
-        self.store = store or Storage("sandbox", KEEPS, {"HOME": str(self.home)})
+        self.store = store or Storage("sandbox", {**KEEPS, **OF_RUNS}, {"HOME": str(self.home)})
         self.sign = sign
         self.lock = threading.RLock()
         self.sessions = {}
@@ -963,6 +987,9 @@ class Sessions:
                 self.sessions[s.id] = s
                 if s.exit is None and s._exited()[0]:
                     s.lost()
+        with self.lock:
+            for s in self.sessions.values():
+                self._showed(s)  # the daemon went before it had
         self._sweep({found["key"][0] for found in kept})
 
     def _sweep(self, kept):
@@ -973,6 +1000,34 @@ class Sessions:
                     self.store.ask(f"{shape}.remove", {"collection": collection, "key": [sid]})
         except PortError as e:
             LOG.warning(f"what sessions that are no more left could not be removed: {e}; it is tried again when the service starts")
+
+    # --- what a run's chats ended without, while it is in a terminal (SBX-52) --------------------------------
+
+    def left(self, run) -> dict:
+        """What is kept of the run, {chat: its prompts' events}; {} where it cannot be read, which stays as it is."""
+        try:
+            data = self.store.ask("blob.get", {"collection": "undelivered", "key": [run]})
+            return json.loads(data) if data else {}
+        except (PortError, ValueError) as e:
+            LOG.warning(f"run {run}: the messages that were not delivered before it ran in a terminal cannot be read: {e}; its chat does not show them")
+            return {}
+
+    def leave(self, run, left) -> None:
+        """That kept of the run from now on; PortError where it cannot be."""
+        if left:
+            self.store.ask("blob.put", {"collection": "undelivered", "key": [run], "data": json.dumps(left).encode()})
+        else:
+            self.store.ask("blob.remove", {"collection": "undelivered", "key": [run]})
+
+    def _showed(self, s) -> None:
+        """What the chat `s`, which is kept, showed is kept beside it no more. Caller holds `lock`."""
+        run = run_of(s.key, s.run_id)
+        if not s.showed or not (left := self.left(run)):
+            return
+        try:
+            self.leave(run, {chat: events for chat, events in left.items() if chat not in s.showed})
+        except PortError as e:
+            LOG.warning(f"run {run}: the messages that its chat shows as not delivered are still kept beside it: {e}; it is tried again when the service starts")
 
     def look(self):
         """SBX-28: a session whose holder has held no connection for too long has ended."""
@@ -1069,7 +1124,18 @@ class Sessions:
                     return s, False
             self.refuse_held(locks or {})
 
+            run = run_of(key, run_id)
+            # Of the chats that are there still, what they ended without is theirs to hand on (carry), or was shown by one of them already.
+            theirs = {s.id for s in same} | {chat for s in same for chat in s.showed}
+            kept = self.left(run) if key else {}
+            left = {chat: events for chat, events in kept.items() if chat not in theirs}
+
             def begins(s):
+                if ui == "chat":
+                    s.show(left)
+                    s.showed = [*kept]
+                elif key and (now := {**left, **{o.id: [event_of(command) for _, command in o.waiting] for o in same if o.waiting}}) != kept:
+                    self.leave(run, now)  # before the terminal's session is kept, and its chat's goes
                 for ended in same:
                     s.carry(ended)
                 if model is not None:  # over one carried from the ended session: the last pick wins
@@ -1082,6 +1148,7 @@ class Sessions:
                     s._accept(*first, [])
             s = Session(self, ui=ui, run_id=run_id, key=key, argv=argv, cwd=cwd, env=env, meta=meta, info=info,
                         title=" ".join(title.split()), size=tuple(size) if size else None, locks=locks, plan=plan, begins=begins)
+            self._showed(s)
             for ended in same:  # once the new one is kept with all it took over: a daemon killed in between loses no prompt (restore)
                 self.drop(ended)
             self.sessions[s.id] = s

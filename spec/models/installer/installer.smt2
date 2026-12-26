@@ -87,6 +87,7 @@
 (declare-const user-unit-file Bool)  ; the web unit has a user unit file
 (declare-const other-checkout Bool)  ; that user unit file's command runs in another checkout
 (declare-const inside Bool)          ; install.sh runs in that unit (the web UI's Update and restart)
+(declare-const unit-old Bool)        ; that unit runs, and the checkout's files it was started from have changed since (INST-152)
 (declare-const rerun Bool)           ; INST-25's re-run: same arguments, checkout, environment, unchanged host since a run with status 0
 
 (assert (=> bind web-flag))
@@ -96,6 +97,7 @@
 (assert (=> user-session systemd-runs))
 (assert (=> systemd-runs systemctl))
 (assert (=> (not user-session) (not refuses)))
+(assert (=> unit-old (and user-unit-file user-session)))
 (assert (=> (not project) (not project-file)))
 
 ; --- install-host.sh: where its steps are reached ----------------------------------------------------------
@@ -154,6 +156,7 @@
   env-current
   (=> (not no-launchers) launchers-linked)
   (not other-checkout)
+  (not (and unit-old (not web-skipped)))
   (=> (and user-session (not web-skipped)) user-unit-file))))
 (assert (=> (not is) (not rerun)))
 (assert (=> (not ih) (not ih-rerun)))
@@ -169,7 +172,7 @@
 (outcome daemon-said (unchanged-containers) false)
 (outcome docker-restart (yes no) false)       ; Docker started or restarted by the run
 (outcome docker-said (is-down) false)
-(outcome stack (brought-up) false)            ; the services' containers stopped before, and up again after
+(outcome stack (brought-up) false)            ; the services' containers removed before, and up again after
 (outcome docker-group (removed as-was) (and ih-checks-pass remove-group in-group))
 (outcome ih-changes (none some) false)
 (outcome ih-stops (yes no) false)
@@ -278,6 +281,8 @@
   (user-unit-command this-checkout) (is-changes some))
 (clause INST-71@01f6418dab67 (and repoints (not inside)) (unit-restart yes))
 (clause INST-71@01f6418dab67 (and repoints inside) (unit-restart no))
+(clause INST-152@7ce43257910a (and installs-web systemd-runs unit-old (not inside)) (unit-restart yes) (is-changes some))
+(clause INST-152@7ce43257910a (and installs-web systemd-runs unit-old inside) (unit-restart no))
 (clause INST-74@f2e985d717aa (and installs-web systemd-runs (or (not user-session) refuses))
   (user-unit none) (said-not-registered yes))
 (clause INST-75@bb532c547a99 (and installs-web (not systemd-runs) (not repoints)) (user-unit none) (said-not-registered yes))
@@ -304,7 +309,7 @@
 (clause INST-149@b4f1ecdb54aa (and ih-checks-pass (= cache low) (not containers) start-fails) (daemon set) (docker-said is-down))
 (clause INST-150@2f2ed2e24375 ih-starts-docker (docker-restart yes) (ih-changes some))
 (clause INST-150@2f2ed2e24375 (and ih-checks-pass (= docker d-stopped) (or (= cache enough) (= cache gc-off))) (docker-restart no))
-(clause INST-151@2de5d38b3ff2 (and ih-checks-pass services-run (not containers) (not start-fails) (or (= cache low) (not sysbox-ok))) (stack brought-up))
+(clause INST-151@65a29b1801dd (and ih-checks-pass services-run (not containers) (not start-fails) (or (= cache low) (not sysbox-ok))) (stack brought-up))
 (clause INST-104@498d0dfb063a (and ih daemon-bad) (daemon as-was))
 (clause INST-41@2c0507c6f0bf (and ih-checks-pass (= cache low) containers) (daemon as-was) (daemon-said unchanged-containers))
 (clause INST-42@82e99c9dc4c3 (and ih (or (= cache enough) (= cache gc-off))) (daemon as-was))

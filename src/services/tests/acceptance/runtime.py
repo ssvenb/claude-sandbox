@@ -151,7 +151,9 @@ class Port:
         known[-1]["State"] = {"Status": status, "Running": status == "running", "StartedAt": "2026-12-23T10:00:00Z"}
         known[-1]["Config"]["Labels"].update(labels or {})
         known[-1].update(more)
-        file.write_text(json.dumps(known))
+        new = file.with_name("containers.json.new")
+        new.write_text(json.dumps(known))
+        new.replace(file)  # in one step: the service may have docker read it now
 
     def close(self) -> None:
         self.daemon.stop()

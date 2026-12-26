@@ -1,4 +1,4 @@
-"""Acceptance tests of a prompt on its way to the agent (REQUIREMENTS.md › Services › The sandbox service, SBX-44, SBX-45), for part 4.3b1 of stage 4: accepted, it reaches the session's agent exactly once and in order, whatever goes on the
+"""Acceptance tests of a prompt on its way to the agent (REQUIREMENTS.md › Services › The sandbox service, SBX-44, SBX-45), for part 4.3b1 of stage 4, and of one not delivered to a run that is resumed in a terminal (SBX-52), for step 1 of part 4.3b2: accepted, it reaches the session's agent exactly once and in order, whatever goes on the
 way (the service stopped, killed or started again; a connection cut at each hop: driver to service, service to holder, the run's process to the service, which has the agent's container's input), or it is marked as not delivered and handed
 to the resumed run. The faults are made to fall where a prompt could be lost, and over and over, not waited for.
 
@@ -26,7 +26,7 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance import bridge, sealed
-from acceptance.services import ADDRESSES, BLOCKS, ENVIRONMENT, SANDBOX, STATE, Block, Daemon, address_of, addresses, alive, ask, end_strays, greeted, needs_services, strays, token, until, value_of
+from acceptance.services import ADDRESSES, BLOCKS, ENVIRONMENT, SANDBOX, STATE, Block, Daemon, address_of, addresses, alive, ask, end_strays, greeted, kill_each, needs_services, strays, token, until, value_of
 
 holders = load("src/services/tests/acceptance/test_session_holders.py")
 
@@ -84,6 +84,18 @@ class Chat:
         time.sleep(steady)
         assert self.took == texts, f"SBX-44: the agent has {self.took}, not {texts}; its bridge heard {bridge.said(self.notes)[-12:]}"
 
+    def terminal(self) -> dict:
+        """The run resumed in a terminal, as run.sh --resume starts one: the new session's summary; its process says each line it is given, into `<notes>.typed`."""
+        file = f"{self.notes}.typed"
+        said = self.ask("start", argv=[sys.executable, "-uc", f"import sys\nprint('up')\nfor line in sys.stdin:\n    open({file!r}, 'a').write(line)\n    if line.strip() == 'bye': break"],
+                        cwd=str(self.folder), ui="terminal", run_id=self.run_id, key=f"p/{self.name}", size=[24, 80])
+        assert "ok" in said and said["ok"]["new"], said
+        return said["ok"]["session"]
+
+    def typed(self) -> str:
+        file = Path(f"{self.notes}.typed")
+        return file.read_text() if file.exists() else ""
+
     def ended(self, within: float = 40) -> dict:
         assert until(lambda: self.ask("get", id=self.id)["ok"]["exit"] is not None, within, 0.1), "the session goes on"
         return self.snapshot()
@@ -103,14 +115,20 @@ def chat(sandbox, tmp_path):
         with contextlib.suppress(OSError, AssertionError):
             one.ask("remove", id=one.id)
     for pid in strays(os.environ[ADDRESSES]):
-        if b"holder.py" in Path(f"/proc/{pid}/cmdline").read_bytes() if Path(f"/proc/{pid}/cmdline").exists() else False:
-            with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError):  # one that ends meanwhile
+            if b"holder.py" in Path(f"/proc/{pid}/cmdline").read_bytes():
                 os.kill(pid, signal.SIGCONT)
 
 
 def holder_of(session: str) -> int:
-    """The process ID of the session's holder: the one with the session's id on its command line, and holder.py. A process that has just started has an empty command line for a moment: it is looked for until it is there."""
-    found = until(lambda: [int(p.parent.name) for p in Path("/proc").glob("[0-9]*/cmdline") if p.parent.name != str(os.getpid()) and _is_holder(p, session)], 10, 0.02)
+    """The process ID of the session's holder: the one with the session's id on its command line, and holder.py. A process that has just started has an empty command line for a moment, and
+    the one it holds has the holder's until its own program runs: it is looked for until it is there, and alone."""
+    found = []
+
+    def alone() -> bool:
+        found[:] = [int(p.parent.name) for p in Path("/proc").glob("[0-9]*/cmdline") if p.parent.name != str(os.getpid()) and _is_holder(p, session)]
+        return len(found) == 1
+    until(alone, 10, 0.02)
     assert len(found) == 1, f"the holder of {session}: {found}"
     return found[0]
 
@@ -157,9 +175,9 @@ def hand(sandbox, tmp_path):
     def start(confirms=True, ready=True):
         one = Chat(sandbox.home, tmp_path, f"h{len(made)}", argv=[sys.executable, "-c", "import time; time.sleep(600)"])
         pid = holder_of(one.id)
-        [child] = [int(p) for p in Path(f"/proc/{pid}/task/{pid}/children").read_text().split()] if until(lambda: Path(f"/proc/{pid}/task/{pid}/children").read_text().split(), 10, 0.02) else [0]
-        for p in (pid, child):
-            os.kill(p, signal.SIGKILL)
+        children = until(lambda: Path(f"/proc/{pid}/task/{pid}/children").read_text().split(), 10, 0.02)
+        assert children and len(children) == 1, f"the check itself: the holder's processes: {children}"
+        kill_each(pid, int(children[0]))
 
         def connect() -> Hand:
             made.append(Hand(sandbox, one.id, made[-1].sent if made and made[-1].of is one else 0))
@@ -280,7 +298,7 @@ def test_SBX_44_no_number_is_given_twice_though_the_service_is_killed_right_afte
     for n in range(10):
         one.ask("tell", id=one.id, command={"type": "interrupt"} if n % 2 else {"type": "model", "id": "two"})
         sandbox.kill()
-        time.sleep(0.2)  # what it had sent by then is read
+        assert it.gone.wait(20), "the check itself: the killed service's connection goes on"  # what it had sent by then is read
         assert all(isinstance(line.get("n"), int) for line in it.lines), f"SBX-44: a line without a number: {it.lines}"
         highest = max([given, *(line["n"] for line in it.lines)])
         it.wire.close()
@@ -400,7 +418,7 @@ def test_SBX_44_accepted_while_the_holder_is_away_a_prompt_outlives_the_service(
         one.prompt(f"{n}.then")
         texts.append(f"{n}.then")
     one.has(texts)
-    assert not [e for e in one.users() if e.get("queued")] and len(one.users()) == len(texts), one.users()[-4:]
+    assert until(lambda: not [e for e in one.users() if e.get("queued")], 10, 0.05) and len(one.users()) == len(texts), one.users()[-4:]
 
 
 @pytest.mark.parametrize("confirms", [True, False], ids=["a bridge that confirms", "one that does not"])
@@ -490,7 +508,7 @@ def test_SBX_44_a_frozen_agent_takes_what_was_accepted_meanwhile_once_it_goes_on
     one.goes_on("hold")
     one.has(texts)
     assert [s for s in bridge.said(one.notes) if "again" in s], "the check itself: no line came a second time"
-    assert not [e for e in one.users() if e.get("queued")], one.users()
+    assert until(lambda: not [e for e in one.users() if e.get("queued")], 10, 0.05), one.users()
 
 
 # --- a connection cut at each hop ----------------------------------------------------------------------------------------------------------------------
@@ -715,7 +733,8 @@ def test_SBX_45_what_did_not_reach_the_agent_before_the_session_ended_is_marked_
     [second] = [c for c in bridge.commands(again.notes) if c.get("text") == "not had 2"]
     assert (second["images"], second["files"]) == (more["images"], more["files"]), f"SBX-45: {second}"
     assert [c["n"] for c in bridge.commands(again.notes)][0] == 1, "SBX-44: its numbers are not the new session's own"
-    assert [row for row in shown(again.snapshot()["events"]) if row[0].startswith("not had")] == [(f"not had {n}", False, False) for n in (1, 2, 3)]
+    delivered = [(f"not had {n}", False, False) for n in (1, 2, 3)]
+    assert until(lambda: [row for row in shown(again.snapshot()["events"]) if row[0].startswith("not had")] == delivered, 10, 0.05), shown(again.snapshot()["events"])
 
 
 def test_SBX_45_WEB_88_what_waited_for_an_agent_that_never_got_ready_goes_from_session_to_session(chat):
@@ -732,6 +751,87 @@ def test_SBX_45_WEB_88_what_waited_for_an_agent_that_never_got_ready_goes_from_s
     last = chat("w").ready()
     last.prompt("and now")
     last.has([*texts, "and now"])
+
+
+def test_SBX_45_a_prompt_the_agent_took_whose_confirmation_never_came_is_handed_to_the_resumed_run_again(chat, sandbox):
+    """SBX-45, the one gap (ARCHITECTURE.md): the agent has taken a prompt, and its run's process is killed while the confirmation is on its way: the prompt is in the conversation as not delivered, and the resumed run's agent gets it again, once, with what was typed after it: twice is better than lost."""
+    one = chat("g").ready()
+    one.says("mute")
+    one.prompt("taken, and not said so")
+    one.has(["taken, and not said so"], steady=0.5)
+    one.says("hold")
+    one.prompt("not taken")
+    os.kill(holder_of(one.id), signal.SIGKILL)
+    one.says("end", "0")
+    texts = ["taken, and not said so", "not taken"]
+    assert shown(one.ended()["events"]) == [(text, False, True) for text in texts], f"SBX-45: {shown(one.snapshot()['events'])}"
+    again = chat("g").ready()
+    until(lambda: len(again.prompts()) >= 2, 40, 0.05)
+    time.sleep(1)
+    assert again.prompts() == texts, f"SBX-45: the resumed run's agent has {again.took}"
+
+
+# --- SBX-52: the run resumed in a terminal ------------------------------------------------------------------------------------------------------------------------
+
+def gone(one: Chat, session: str) -> None:
+    """The terminal session's agent told to end, and ended."""
+    with contextlib.closing(greeted(address_of(one.home, SANDBOX[1]), token(one.home, "driver"))) as w:
+        assert "ok" in w.call("attach", {"id": session}), "the check itself: the terminal is not attached"
+        w.sock.sendall(json.dumps({"in": base64.b64encode(b"bye\n").decode()}).encode() + b"\n")
+        assert until(lambda: one.ask("get", id=session)["ok"]["exit"] is not None, 20, 0.05), "the check itself: the terminal session goes on"
+
+
+# Each terminal session the run is resumed as: whether the service is killed as it starts and again once it ended, and whether it is forgotten then, as run.sh does with one whose end it showed.
+TERMINALS = {"once": [(False, False)], "twice": [(False, False)] * 2, "once, forgotten": [(False, True)], "twice, each forgotten": [(False, True)] * 2, "once, the service killed": [(True, False)],
+             "twice, each forgotten, the service killed": [(True, True)] * 2}
+
+
+@pytest.mark.parametrize("how", TERMINALS)
+def test_SBX_52_what_was_not_delivered_waits_through_a_terminal_for_the_next_chat_and_is_handed_to_nobody(chat, sandbox, how):
+    """SBX-52: a chat ends with three prompts that its agent has not confirmed, one with an image and a file. The run is resumed in a terminal, once or twice, whose agent is given nothing of them; the ended terminal session stays in the list or is forgotten, as run.sh does with one whose end it showed; the
+    service is killed meanwhile. Then the run is resumed as a chat: its conversation begins with the three, in order, marked as not delivered and not as waiting, the image and the file's name with them; its agent is given none of them, but what is said there. That one ends with a prompt of its own not
+    delivered: the next chat's agent is given this one alone."""
+    one = chat("t").ready()
+    one.prompt("had")
+    one.has(["had"], steady=0.2)
+    one.says("hold")
+    one.prompt("not had 1")
+    one.prompt("not had 2", images=[{"type": "image/png", "data": PNG}], files=[{"name": "notes.txt", "data": "aGk="}])
+    one.prompt("not had 3")
+    one.ask("stop", id=one.id)
+    wanted = [(f"not had {n}", False, True) for n in (1, 2, 3)]
+    assert shown(one.ended()["events"]) == [("had", False, False), *wanted]
+
+    def restart():
+        sandbox.kill()
+        sandbox.start()
+    for killed, forgotten in TERMINALS[how]:
+        s = one.terminal()
+        if killed:
+            restart()
+        gone(one, s["id"])
+        if forgotten:
+            one.ask("remove", id=s["id"])
+        if killed:
+            restart()
+    assert "not had" not in one.typed(), f"SBX-52: the terminal's agent was given {one.typed()!r}"
+    again = chat("t").ready()
+    again.prompt("and now")
+    again.has(["and now"])
+    until(lambda: not [e for e in again.users() if e.get("queued")], 10, 0.05)
+    events = again.snapshot()["events"]
+    assert shown(events) == [*wanted, ("and now", False, False)], f"SBX-52: the chat's conversation has {shown(events)}, not first the prompts that were not delivered, so marked"
+    [second] = [e for e in events if e.get("text") == "not had 2"]
+    assert [i["data"] for i in second.get("images", [])] == [PNG] and second.get("files") == ["notes.txt"], f"SBX-52: {second}"
+    assert len({e["id"] for e in events if e["type"] == "user"}) == 4, "SBX-52: two of them have one id, by which the page is told of each"
+    again.says("hold")
+    again.prompt("not had 4")
+    again.ask("stop", id=again.id)
+    again.ended()
+    last = chat("t").ready()
+    until(lambda: last.prompts(), 40, 0.05)
+    time.sleep(1)
+    assert last.prompts() == ["not had 4"], f"SBX-52, SBX-45: the chat after that one's agent has {last.took}"
 
 
 def test_SBX_45_what_a_bridge_that_does_not_confirm_was_sent_is_not_handed_on_again(chat):

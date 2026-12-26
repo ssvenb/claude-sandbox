@@ -23,7 +23,7 @@ from support.harness import REPO, checkout, load
 from support.web import vscode_engine
 
 from acceptance.delegation_service import DELEGATION
-from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, STATE, Daemon, data_folder, drop_block,
+from acceptance.services import (AGENT, BLOCKS, CREDPROXY, DATA, POLL, PORTS, SANDBOX, STATE, Block, Daemon, data_folder, drop_block, free,
                                  host_environment, manifest, needs_services, new_block, open_run, service_daemon,
                                  until)
 
@@ -115,9 +115,10 @@ def server(home):
 
 
 def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port of the test's own block (services.py) that is no service's: one the kernel picked, let go again, it may give another process meanwhile."""
+    port = BLOCKS[-1].first + len(PORTS)
+    assert port < BLOCKS[-1].first + Block.SIZE and free(port), f"the check itself: {port} is taken"
+    return port
 
 
 def ask(port, path="/api/projects", host=None, origin=None, method="GET", body=None, address="127.0.0.1", **headers):
@@ -145,6 +146,12 @@ def ipv4_addresses() -> list[str]:
     except OSError:
         return []
     return [a for a in out.split() if ":" not in a and not a.startswith("127.")]
+
+
+def still_there(before: list[str]) -> list[str]:
+    """Those of `before`, taken before the server started, that the machine still has: a Docker network of another test's comes and goes, its address with it."""
+    now = ipv4_addresses()
+    return [a for a in before if a in now]
 
 
 # --- Installation and launch: where it listens -----------------------------------------------------
@@ -192,7 +199,11 @@ def test_WEB_255_WEB_14_bind_0_0_0_0_listens_on_every_IPv4_interface(server):
     assert started.port, started.said
     assert ask(started.port)[0] == 200
     for address in addresses:
-        status, said, _ = ask(started.port, host=f"{address}:{started.port}", address=address)
+        try:
+            status, said, _ = ask(started.port, host=f"{address}:{started.port}", address=address)
+        except OSError as e:
+            assert not still_there([address]), (address, e)
+            continue
         assert status == 200, (address, said)
 
 
@@ -276,10 +287,11 @@ def test_WEB_242_SEC_75_on_loopback_the_machines_host_name_is_not_accepted(loopb
 def test_WEB_242_off_loopback_the_machines_names_and_addresses_are_accepted(server):
     """WEB-242: --bind 0.0.0.0: the machine's host name, <host name>.local and each IPv4 address of
     the machine are accepted, besides 127.0.0.1 and localhost."""
+    addresses = ipv4_addresses()
     started = server("--port", 0, "--bind", "0.0.0.0", "--insecure-no-login")
     assert started.port, started.said
     name = socket.gethostname()
-    for host in ("127.0.0.1", "localhost", name, f"{name}.local", f"{name}:{started.port}", *ipv4_addresses()):
+    for host in ("127.0.0.1", "localhost", name, f"{name}.local", f"{name}:{started.port}", *still_there(addresses)):
         status, said, _ = ask(started.port, host=host)
         assert status == 200, (host, said)
     assert ask(started.port, host="evil.example")[0] == 403

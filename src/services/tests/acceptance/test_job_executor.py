@@ -50,8 +50,9 @@ class Service(StandIn):
         if request["op"] == "jobs":
             if self.refusing:
                 return None if self.refusing == "hang up" else {"error": {"kind": self.refusing, "message": self.reason}}
+            mine = self.events = queue.Queue()  # there before the stream counts as taken: a job handed out from then on goes to it
             self.taken.append(request)
-            return self.stream()
+            return self.stream(mine)
         if request["op"] != "job":
             self.gone.wait()
             return None
@@ -69,14 +70,14 @@ class Service(StandIn):
         self.gone.set()
         super().__exit__(*a)
 
-    def stream(self):
-        mine = self.events = queue.Queue()
+    def stream(self, mine: queue.Queue):
         yield {"ok": {}}
         while (event := mine.get()) is not None:
             yield {"event": event}
 
     def connected(self, times: int = 1, within: float = 30) -> bool:
-        return bool(until(lambda: len(self.asked("jobs")) >= times, within, 0.05))
+        """`jobs` asked for so many times, and taken as often, unless this refuses them: a request is heard before it is answered."""
+        return bool(until(lambda: len(self.asked("jobs") if self.refusing else self.taken) >= times, within, 0.05))
 
     def send(self, event: dict) -> None:
         self.events.put(event)
@@ -277,8 +278,7 @@ def test_JOB_10_refused_as_a_second_executor_it_takes_no_job_and_tries_again(hom
     try:
         assert poll.connected(3), f"JOB-05: it does not try again:\n{ex.said()}"
         poll.refusing = None
-        before = len(poll.asked("jobs"))
-        assert poll.connected(before + 1)
+        assert poll.connected()
         assert poll.over(act(poll)).get("exit") == 0
     finally:
         ex.stop()
@@ -375,13 +375,13 @@ def test_JOB_09_a_runs_executor_takes_from_each_service_the_kinds_that_are_its_a
 # --- SVC-42, JOB-11, SVC-43: ended with everything it started ----------------------------------------------------------
 
 def test_SVC_42_a_job_past_its_timeout_is_killed_with_a_process_that_left_its_parent_group_and_session(executor, poll, marks):
-    """SVC-42: a job held to 3 s that has started a child, and a process that double-forked into a session of its own, let
+    """SVC-42: a job held to 8 s (time enough for a slow machine to start it) that has started a child, and a process that double-forked into a session of its own, let
     go of every descriptor and ignores SIGTERM, runs on: the service is told `timeout`, and not one of the three lives on."""
     began = time.monotonic()
-    said = poll.over(act(poll, timeout=3, sleep=600, escape=True))
+    said = poll.over(act(poll, timeout=8, sleep=600, escape=True))
     took = time.monotonic() - began
     assert (said.get("error") or {}).get("kind") == "timeout", f"SVC-42: {said}"
-    assert 3 <= took < 40, f"SVC-42: ended after {took:.1f} s"
+    assert 8 <= took < 45, f"SVC-42: ended after {took:.1f} s"
     assert all_gone(marks / "job", marks / "escaped"), "SVC-42: a process the job started outlives its timeout"
 
 

@@ -419,9 +419,9 @@ def test_SBX_04_SVC_34_the_runs_process_killed_the_job_runs_its_on_exit_hooks_al
         assert until(lambda: (cred.sb.tmp / "up").exists() or proc.poll() is not None, 90), "the run never started"
         [start] = entries(cred.log(), "start")
         assert start["pid"] != proc.pid, "SBX-01: the hooks ran in the run's own process"
+        killed = time.time()
         os.killpg(proc.pid, signal.SIGKILL)
         proc.communicate(timeout=30)
-        killed = time.time()
         assert until(lambda: entries(cred.log(), "exit"), 40), "SBX-04: no on_exit hook ran once the run's process was killed"
         [ended] = entries(cred.log(), "exit")
         assert ended["pid"] == start["pid"] and 8 <= ended["time"] - killed + 0.5 and ended["time"] - killed < 25, ended

@@ -325,10 +325,12 @@ def test_DATA_10_the_demos_log_is_a_runs_entry_of_the_plugin_data_service_no_fil
     assert not (sb.home / STATE / "dev-server").exists(), \
         f"DATA-10: dev-server keeps a directory of its own: {sorted(map(str, (sb.home / STATE / 'dev-server').rglob('*')))}"
     assert own_files() == [], "DATA-10: dev-server wrote files of its own on the host"
-    logs = {key: text for (r, key), text in run_entries(sb.home, "dev-server").items()
-            if r.startswith("abc123-") and key != "items"}
-    assert any(item["url"] in text for text in logs.values()), \
-        f"DATA-10: the demo's log (its link said) is no entry of the run's in the plugin data service: {logs}"
+
+    def logs():
+        return {key: text for (r, key), text in run_entries(sb.home, "dev-server").items() if r.startswith("abc123-") and key != "items"}
+    # The link is said in the log after it is published
+    until(lambda: any(item["url"] in text for text in logs().values()), "DATA-10: the demo's link in an entry of the run's (its log)")
+    assert own_files() == [], "DATA-10: dev-server wrote files of its own on the host"
     stage.finish()
     assert own_files() == [], "DATA-10: dev-server wrote files of its own on the host"
 

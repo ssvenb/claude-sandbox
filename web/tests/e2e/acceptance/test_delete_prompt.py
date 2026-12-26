@@ -38,9 +38,10 @@ def ended(board, s):
     call(board, "POST", f"/api/sessions/{s['id']}/stop")
     for _ in range(100):
         st = json.load(urllib.request.urlopen(board.base + "/api/state"))
-        if any(x["id"] == s["id"] and x.get("status") not in ("running", "starting") for x in st["sessions"]):
+        if any(x["id"] == s["id"] and x["exit"] is not None for x in st["sessions"]):  # ended, not merely idle
             return
         time.sleep(0.1)
+    raise AssertionError(f"session {s['id']} did not end")
 
 
 def test_WEB_104_deleting_an_ended_session_answers_promptly(board):

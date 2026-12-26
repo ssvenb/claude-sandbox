@@ -1,5 +1,5 @@
 """One request, or a WebSocket, to another server and its answer back: a plugin's, on its unix
-socket, or a run's published port."""
+socket, or a run's demo, in its container."""
 import asyncio
 import os
 
@@ -21,7 +21,7 @@ def _target(scope):
 async def relay(scope, receive, send, open_socket, uds=None, drop_cookies=False):
     """One request (or a WebSocket) to another server, and its answer back: a plugin's on its unix
     socket (`uds`, reached as connect() reaches it, never through a link planted there), or a run's
-    published port. Its headers go as they came, Host too, but for those of this hop alone."""
+    demo. Its headers go as they came, Host too, but for those of this hop alone."""
     headers = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in scope["headers"]
                if k.decode("latin-1").lower() not in HOP]
     if drop_cookies:  # our sign-in's: the demo would sign in as you with them

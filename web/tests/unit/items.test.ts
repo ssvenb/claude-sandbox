@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { here, liveItems, openPulls, runItems, sections, tip } from '@ui/lib/items';
 import { item, project, session } from './fixtures';
 
 describe('items', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('gives the open pull requests a session can be started on: listed with a branch, merged ones and doubles left out', () => {
     const open = item({ url: 'https://gh/pull/1', branch: 'fix/a', section: 'Pull requests' });
     const run = item({ url: 'https://gh/pull/2', branch: 'claude-code/20261204-abc123', run_id: 'abc123', section: 'Pull requests' });
@@ -17,12 +19,31 @@ describe('items', () => {
   it("tips an item with its ref, note and title, then what its status means", () => {
     expect(tip(item({ ref: '#12', note: 'Draft', title: 'Fix it', status_text: 'Checks failed' }))).toBe('#12 Draft: Fix it\nChecks failed');
     expect(tip(item({ title: 'Fix it' }))).toBe('Fix it');
+    expect(tip(item({ title: 'Its demo', unavailable: 'no port' }))).toBe('Its demo\nUnavailable: no port');
   });
 
   it("links a published port from this page's own host", () => {
     location.hash = '';
     const url = here(item({ url: 'http://{host}:3000/ and http://{hostport}/x' })).url;
     expect(url).toBe(`http://${location.hostname}:3000/ and http://${location.host}/x`);
+  });
+
+  it('links a demo by where the page was opened: a name under localhost on this machine, else as the server has it (WEB-332)', () => {
+    const demo = item({ url: '//0a1b2c-5173.{hostport}/', run_id: '0a1b2c', port: 5173, demo: true });
+    const own = { ...demo, url: 'http://{host}:40001/' }, none = { ...demo, url: '', unavailable: 'no port' };
+    const at = (page: string, i = demo) => {
+      vi.stubGlobal('location', new URL(page));
+      return here(i);
+    };
+    for (const page of ['http://localhost:8787/', 'http://127.0.0.1:8787/chat', 'http://127.0.1.1:8787/', 'http://[::1]:8787/']) {
+      for (const i of [demo, own, none]) expect(at(page, i)).toMatchObject({ url: 'http://0a1b2c-5173.localhost:8787/', unavailable: null });
+    }
+    expect(at('http://localhost/').url).toBe('http://0a1b2c-5173.localhost/');
+    expect(at('https://box.test:8443/').url).toBe('//0a1b2c-5173.box.test:8443/');
+    expect(at('http://127.0.0.1.box.test/').url).toBe('//0a1b2c-5173.127.0.0.1.box.test/');  // no loopback address
+    expect(at('http://box.test:8787/', own).url).toBe('http://box.test:40001/');
+    expect(at('http://box.test:8787/', none)).toMatchObject({ url: '', unavailable: 'no port' });
+    expect(at('http://localhost:8787/', item({ url: 'http://{host}:1/', port: 1 })).url).toBe('http://localhost:1/');  // a server that is no demo
   });
 
   it('gives the items a session carries, linked from here', () => {

@@ -6,7 +6,7 @@ from fastapi.routing import APIRoute
 
 
 class Conf:
-    """What one server is: the names it answers to, whether it relays demo subdomains, where its
+    """What one server is: the names it answers to, whether it is behind serve-oauth.py's sign-in, where its
     projects are, where it listens. Several can run in one process."""
 
     def __init__(self, hosts, subdomains, projects_file, bind):

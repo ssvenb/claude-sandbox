@@ -222,8 +222,7 @@ _up, _up_lock = {}, threading.Lock()  # (host, port) → (when it was asked, it 
 
 
 def _ask(where):
-    """Whether a server answers HTTP at all, its status whatever: Docker publishes the port (and
-    takes the connection) before the demo in the container listens, which then closes it unanswered."""
+    """Whether a server answers HTTP at all, its status whatever."""
     try:
         with socket.create_connection(where, timeout=1) as c:
             c.settimeout(2)
@@ -236,27 +235,17 @@ def _ask(where):
 
 
 def answering(item):
-    """A live item with the upstream it is relayed to (dev-server's demo), told whether that answers
+    """A live item with the address its port is reached at (dev-server's demo), told whether that answers
     yet (`up`): as last asked, and asked again in the background once that is old."""
-    if not isinstance(item.get("upstream"), list) or len(item["upstream"]) != 2:
+    if not item.get("address") or not item.get("port"):
         return item
-    where = tuple(item["upstream"])
+    where = item["address"], item["port"]
     with _up_lock:
         when, up = _up.get(where, (None, False))
         if when is None or (when != -1 and time.monotonic() - when > UP_EVERY):
             _up[where] = (-1, up)  # being asked: one question at a time
             threading.Thread(target=_ask, args=(where,), daemon=True).start()
     return {**item, "up": up}
-
-
-def published(run_id, port):
-    """Where a run's port is published on this machine (a live item's `upstream`: dev-server's demo)."""
-    for project in list(state.described):
-        for item in live_items(project, run_id):
-            if item.get("port") == port and isinstance(item.get("upstream"), list):
-                host, host_port = item["upstream"]
-                return host, host_port
-    raise ValueError(f"port {port} of {run_id} is not published")
 
 
 def checkout(project, run_id):

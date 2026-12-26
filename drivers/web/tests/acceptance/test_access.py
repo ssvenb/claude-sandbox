@@ -1,7 +1,6 @@
-"""Acceptance tests of REQUIREMENTS.md's Web UI › Installation and launch, › Demo servers behind sign-in
-and › VS Code, and SECURITY.md's Web UI › Network exposure, › Demo servers behind sign-in: where the
-web UI server listens, which Host and Origin it answers (SEC-75), the pages unbuilt, a demo's
-subdomain, and a run's VS Code under /plugins/vs-code/. Each through the server's own interface: the
+"""Acceptance tests of REQUIREMENTS.md's Web UI › Installation and launch and › VS Code, and SECURITY.md's
+Web UI › Network exposure: where the web UI server listens, which Host and Origin it answers (SEC-75), the
+pages unbuilt, and a run's VS Code under /plugins/vs-code/ (a session's demo: test_demos.py). Each through the server's own interface: the
 server started as a process (drivers/web/main.py), asked over HTTP with the Host and Origin a browser
 would send; a run's VS Code through a session that runs and a stand-in docker (vscode_run.py)."""
 import http.client
@@ -13,9 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -23,7 +20,7 @@ from support.harness import REPO, checkout, load
 
 from acceptance.delegation_service import DELEGATION
 from acceptance.services import (AGENT, BLOCKS, CREDPROXY, DATA, POLL, PORTS, SANDBOX, STATE, Block, Daemon, data_folder, drop_block, free,
-                                 host_environment, manifest, needs_services, new_block, open_run, service_daemon,
+                                 host_environment, manifest, needs_services, new_block, service_daemon,
                                  until)
 
 vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
@@ -323,22 +320,18 @@ def test_WEB_05_each_allow_host_name_is_accepted_with_or_without_a_port(loopback
 
 def test_WEB_122_allow_host_dot_domain_accepts_any_name_under_it(loopback):
     """WEB-122: --allow-host .example.com: any Host that, without its port, ends in .example.com is
-    accepted; one that merely contains it, or ends in it without the dot, is not."""
+    accepted, but one of a demo's form, which is answered as a demo's (WEB-249) and never with the web UI's
+    own; one that merely contains it, or ends in it without the dot, is not."""
     for host in ("a.example.com", "x.y.example.com:8443", "box.example.com"):
         status, said, _ = ask(loopback, host=host)
         assert status == 200, (host, said)
     for host in ("example.com.evil.example", "evilexample.com", "example.com.", "evil.example"):
         assert ask(loopback, host=host)[0] == 403, host
-
-
-def test_WEB_25_a_demo_subdomain_of_each_accepted_name_is_accepted(loopback):
-    """WEB-25: a Host <RUN_ID>-<port>.<name> is accepted for each name the server accepts (its own,
-    WEB-242; --allow-host's, WEB-05), not for another name."""
-    for host in ("0a1b2c-3000.localhost", "0a1b2c-3000.127.0.0.1", "0a1b2c-5173.a.test:8443", "abc123-80.b.test"):
-        status, said, _ = ask(loopback, host=host)
-        assert status == 200, (host, said)
-    for host in ("0a1b2c-3000.evil.example", "0a1b2c-3000.a.test.evil.example"):
-        assert ask(loopback, host=host)[0] == 403, host
+    status, said, _ = ask(loopback, host="0a1b2c-3000.box.example.com:8443")
+    assert status == 502, f"WEB-122, WEB-249: a demo's name under it is answered {status}: {said[:300]}"
+    # Under .example.com itself, which is no name the server accepts: 502 or SEC-75's 403, not said which.
+    status, said, _ = ask(loopback, host="0a1b2c-3000.example.com")
+    assert status in (403, 502), f"WEB-122: a demo's name is answered {status}: {said[:300]}"
 
 
 @pytest.mark.parametrize("host", ["evil.example", "evil.example:8787", "127.0.0.1.evil.example", ""])
@@ -419,129 +412,6 @@ def test_WEB_11_panel_and_page_are_answered_with_the_pages_as_chat_is(server, tm
     for path in ("/", "/chat", "/panel", "/page"):
         status, said, _ = ask(started.port, path)
         assert (status, said) == (200, "<!doctype html><title>the pages</title><div id=root></div>"), (path, status, said[:300])
-
-
-# --- Demo servers behind sign-in -------------------------------------------------------------------
-
-class Demo(BaseHTTPRequestHandler):
-    """A demo server: answers each request with the Cookie header it got, as JSON."""
-
-    def do_GET(self):  # noqa: N802 - http.server's name
-        body = json.dumps({"cookie": self.headers.get("Cookie"), "host": self.headers.get("Host")}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *_):
-        pass
-
-
-@pytest.fixture
-def demo(home):
-    """A demo of run 0a1b2c's port 3000, published on this machine at 127.0.0.1:<its port>, as the
-    dev-server plugin says it is (DATA-09: its `live` item in the run's entry `items` of the plugin data
-    service, JSON text of the run's items, put as plugin:dev-server@<run> while the run is open, its
-    daemon answering in `home`): the project has dev-server on."""
-    from acceptance.services import ask as ask_service, data_daemon
-    served = ThreadingHTTPServer(("127.0.0.1", 0), Demo)
-    threading.Thread(target=served.serve_forever, daemon=True).start()
-    (home / ".config/claude-sandbox/projects/proj.json").write_text(
-        json.dumps({"group": "work", "plugins": {"dev-server": {"enabled": True}}}))
-    data = data_daemon(home, {**os.environ, "HOME": str(home), "PATH": os.environ["PATH"]})
-    port = served.server_address[1]
-    run = "0a1b2c-00000000"
-    try:
-        opened = open_run(home, run, {"HOME": str(home), "PATH": os.environ["PATH"]}, DATA)
-        assert "ok" in opened, f"open_run: {opened}"
-        put = ask_service(home, "put", {"scope": "run", "key": "items", "data": json.dumps([{
-            "run_id": "0a1b2c", "ref": "demo", "demo": True, "url": "//0a1b2c-3000.{hostport}/", "port": 3000,
-            "upstream": ["127.0.0.1", port], "title": "The run's checkout"}])}, f"plugin:dev-server@{run}")
-        assert "ok" in put, f"DATA-09: dev-server's item not kept: {put}"
-        yield port
-    finally:
-        served.shutdown()
-        if data is not None:
-            data.stop()
-
-
-@pytest.fixture
-def behind_sign_in(server):
-    """The server as serve-oauth.py starts it: on 127.0.0.1, its public name allowed, relaying demos."""
-    started = server("--port", 0, "--bind", "127.0.0.1", "--allow-host", "box.example.com",
-                     env={"SANDBOX_WEB_SUBDOMAINS": "1"})
-    assert started.port, started.said
-    return started.port
-
-
-def relayed(port, within=30, **kw):
-    """The demo's answer through the server, once the project's view has the demo (it comes with the
-    polling service's first look)."""
-    for _ in range(within * 5):
-        status, said, headers = ask(port, "/", host="0a1b2c-3000.box.example.com", **kw)
-        if status != 502:
-            return status, said
-        time.sleep(0.2)
-    raise AssertionError(f"never relayed: {status} {said}")
-
-
-def test_WEB_22_SEC_75_a_demo_gets_its_request_without_the_sign_ins_cookies(demo, behind_sign_in):
-    """WEB-22: behind serve-oauth.py, a request for a demo's subdomain is relayed to that demo after
-    removing every cookie whose name begins with _oauth2_proxy (the sign-in's, its split parts, its
-    CSRF cookie); the others reach it. SEC-75: the guard does not stand in its way (the demo's page
-    is on an origin of its own)."""
-    cookies = "_oauth2_proxy=signed; theirs=1; _oauth2_proxy_1=part; _oauth2_proxy_csrf=c; _oauth2_proxy_0=p; other=2"
-    status, said = relayed(behind_sign_in, Cookie=cookies, origin="https://0a1b2c-3000.box.example.com")
-    assert status == 200, said
-    got = json.loads(said)
-    assert got["host"] == "0a1b2c-3000.box.example.com"  # WEB-24: the Host as it came
-    kept = [c.strip() for c in (got["cookie"] or "").split(";") if c.strip()]
-    assert sorted(kept) == ["other=2", "theirs=1"], got
-    # Only the sign-in's cookies: no cookie at all reaches the demo as none.
-    status, said = relayed(behind_sign_in, Cookie="_oauth2_proxy=signed")
-    assert status == 200 and not json.loads(said)["cookie"], said
-
-
-def test_WEB_249_a_demo_subdomain_no_session_publishes_is_answered_502(home, behind_sign_in):
-    """WEB-249: behind serve-oauth.py, a request for a demo's subdomain naming a run and port that no
-    live session publishes is answered 502, saying so."""
-    status, said, _ = ask(behind_sign_in, "/", host="0a1b2c-3000.box.example.com")
-    assert status == 502, said
-    assert "0a1b2c" in said and "3000" in said and "not published" in said, said
-
-
-def test_WEB_23_behind_sign_in_a_demo_is_published_on_loopback_alone(sb, hosted):
-    """WEB-23 (with DEV-59): behind serve-oauth.py (SANDBOX_WEB_SUBDOMAINS, the web UI server on
-    127.0.0.1), a run's demo is published on 127.0.0.1 only, whatever address the web UI's runs were
-    given, and linked as its subdomain: the dev-server plugin's host stage, as a run of the web UI's
-    starts it, asked of the Docker it creates the demo container with."""
-    sb.env["SANDBOX_DEMO"] = "1"
-    docker = sb.docker(ports={"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]})
-    docker.running("sandbox-abc123", image="sha256:" + "a" * 64)
-    sb.config({"plugins": {"dev-server": {"command": "npm run dev -- --host 0.0.0.0 --port 5173", "port": 5173}}})
-    from acceptance.services import data_daemon, run_entries
-
-    def items():  # DATA-09: the runs' entries `items` of dev-server in the plugin data service
-        return [i for (_, key), text in run_entries(sb.home, "dev-server").items() if key == "items"
-                for i in json.loads(text)]
-    data = data_daemon(sb.home, sb._env({}))
-    try:
-        for bind in ("127.0.0.1", "0.0.0.0"):
-            s = hosted("dev-server", SANDBOX_WEB_BIND=bind, SANDBOX_WEB_SUBDOMAINS="1")
-            for _ in range(200):
-                if [i for i in items() if i.get("run_id") == "abc123"]:
-                    break
-                time.sleep(0.1)
-            [item] = items()
-            s.finish()
-            assert item["url"] == "//abc123-5173.{hostport}/" and item["upstream"][0] == "127.0.0.1"
-    finally:
-        if data is not None:
-            data.stop()
-    for create in docker.created():
-        assert create["HostConfig"]["PortBindings"] == {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": ""}]}
-    assert len(docker.created()) == 2
 
 
 # --- VS Code ---------------------------------------------------------------------------------------

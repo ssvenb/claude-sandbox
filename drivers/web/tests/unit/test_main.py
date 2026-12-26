@@ -63,7 +63,8 @@ def uvicorn(monkeypatch):
 
 
 def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path, monkeypatch):
-    monkeypatch.delenv("SANDBOX_WEB_SUBDOMAINS", raising=False)
+    for name in ("SANDBOX_WEB_SUBDOMAINS", "SANDBOX_DEMO_NAME"):
+        monkeypatch.delenv(name, raising=False)
     server = main.serve(0, tmp_path / "projects", "127.0.0.1", ["box.vpn.example"])
     try:
         assert "SANDBOX_PROJECTS_DIR" not in os.environ  # every run.sh it starts finds them in SANDBOX_SETTINGS_DIR (SET-31)
@@ -81,6 +82,15 @@ def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path,
     server = main.serve(0, tmp_path / "projects")
     server.server_close()
     assert server.uvicorn.config.app.c.subdomains is True
+
+
+def test_a_server_that_is_a_runs_demo_itself_answers_to_its_own_names_too(uvicorn, tmp_path, monkeypatch):
+    """WEB-25: for each name of WEB-242 and WEB-05, none for one under a .domain (WEB-122)."""
+    monkeypatch.setenv("SANDBOX_DEMO_NAME", "0a1b2c-5173")
+    server = main.serve(0, tmp_path / "projects", "127.0.0.1", ["a.test", ".example.com"])
+    server.server_close()
+    names = {"127.0.0.1", "localhost", "[::1]", "a.test"}
+    assert server.uvicorn.config.app.c.hosts == names | {".example.com"} | {f"0a1b2c-5173.{n}" for n in names}
 
 
 def test_the_server_listens_on_ipv6_loopback(uvicorn, tmp_path):

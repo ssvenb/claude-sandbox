@@ -10,7 +10,7 @@ import secrets
 import threading
 import time
 
-from domain import errors, messages, plugins, projects, recorded, state
+from domain import demos, errors, messages, plugins, projects, recorded, state
 
 from interfaces.driver.host import BRANCH, Die, Repeated, config, get_logger, records, runs
 from interfaces.driver.host import sessions as held
@@ -122,7 +122,7 @@ class Session:
                 "status": self.shown(), "workspace": plugins.checkout(project, self.run_id) if project else None,
                 "plugins": state.described.get(project, {}).get("plugins", []) if project else [],
                 "run_plugins": self.enabled(),
-                "items": [plugins.answering(i) for i in plugins.live_items(project, self.run_id) if plugins.fits(i)] if live else [],
+                "items": [plugins.answering(i) for i in map(demos.linked, plugins.live_items(project, self.run_id)) if plugins.fits(i)] if live else [],
                 "title": self.title, "activity": self.activity, "said": self.said,
                 "agent": self.info.get("agent"), "model": self.info.get("model"), "cost": self.cost,
                 "context": self.context, "waiting": self.waiting, "todos": self.todos}

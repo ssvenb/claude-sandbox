@@ -1,9 +1,9 @@
-"""What comes before the API: the guard, a plugin's server for a run under /plugins/<name>/<run id>/, a run's demo
-subdomain, and what a page loads."""
+"""What comes before the API: a demo's name relayed to it, the guard, a plugin's server for a run under
+/plugins/<name>/<run id>/, and what a page loads."""
 import re
 import socket
 
-from domain import plugins, state
+from domain import demos, plugins, state
 from fastapi.responses import FileResponse, JSONResponse
 from infra import paths, processes
 from interfaces.driver.host import get_logger
@@ -29,8 +29,8 @@ def guard(c, headers):
 
 
 class Front:
-    """What comes before the API, as ASGI: a demo subdomain relayed (behind whatever sign-in is in
-    front of us, serve-oauth.py, not our guard: the page is the sandbox's, on an origin of its own),
+    """What comes before the API, as ASGI: a demo's name, <RUN_ID>-<port>.<a name of ours>, relayed to it (behind
+    whatever sign-in is in front of us, not our guard: the page is the sandbox's, on an origin of its own),
     then our guard, a plugin's server for a run under /plugins/<name>/<run id>/, and what a page loads."""
 
     def __init__(self, app, c):
@@ -41,13 +41,18 @@ class Front:
             return await self.app(scope, receive, send)
         scope["sandbox"] = self.c
         h = Headers(scope=scope)
-        # Only the server serve-oauth.py starts relays subdomains: any other (this server as a run's
-        # demo, behind that one's relay, which passes the Host header through) serves them itself.
-        if self.c.subdomains and (sub := PORT_HOST.fullmatch(without_port(h.get("host", "")))) and sub[3] in self.c.hosts:
-            def open_port(ws=False, run_id=sub[1], port=int(sub[2])):
-                where = plugins.published(run_id, port)
+        name = without_port(h.get("host", ""))
+        # A name listed whole is ours first: this server's own as a run's demo itself (main.py, WEB-25).
+        if name not in self.c.hosts and (sub := PORT_HOST.fullmatch(name)) and allowed(self.c.hosts, sub[3]):
+            where = demos.live().get((sub[1], int(sub[2])))
+
+            def open_port(ws=False):
+                if where is None:
+                    raise ValueError(f"no live session's demo has port {sub[2]} of run {sub[1]}")
                 return socket.create_connection(where, timeout=10) if ws else where
-            return await relay(scope, receive, send, open_port, drop_cookies=True)
+            # Under a listed `.domain` (WEB-122) no demo is relayed (WEB-330): a live one's is the guard's to refuse.
+            if where is None or sub[3] in self.c.hosts:
+                return await relay(scope, receive, send, open_port, drop_cookies=self.c.subdomains)
         if not guard(self.c, h):
             log.debug(f"forbidden: Host={h.get('host')!r} Origin={h.get('origin')!r} {scope.get('method', 'WS')} {scope['path']}")
             if scope["type"] == "websocket":
@@ -78,12 +83,8 @@ def without_port(host):
 
 
 def allowed(hosts, name):
-    """A name of ours: listed, under a listed `.domain`, or a demo subdomain <RUN_ID>-<port>.<a listed
-    name> (this server as a run's demo, behind another's relay, which passes the Host header through:
-    whoever owns the listed name owns that one too, so it stops DNS rebinding as well)."""
-    if (sub := PORT_HOST.fullmatch(name)) and sub[3] in hosts:
-        return True
-    return name in hosts or any(h.startswith(".") and name.endswith(h) for h in hosts)
+    """A name of ours: listed, or under a listed `.domain` and none of a demo's form (WEB-122)."""
+    return name in hosts or not PORT_HOST.fullmatch(name) and any(h.startswith(".") and name.endswith(h) for h in hosts)
 
 
 STATIC = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".map": "application/json",

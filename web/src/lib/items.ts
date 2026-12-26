@@ -1,18 +1,21 @@
 // What a project's plugins list, and which of it belongs to a run's session.
 import type { Item, ItemList, ProjectInfo, Session } from '../api/types';
 
-/** An item's tooltip: its ref, note and title, then what its status mark means. */
+/** An item's tooltip: its ref, note and title, then what its status mark means, and why it cannot be opened. */
 export const tip = (i: Item): string =>
-  [(i.ref ? i.ref + ' ' : '') + (i.note ? i.note + ': ' : '') + i.title, i.status_text]
+  [(i.ref ? i.ref + ' ' : '') + (i.note ? i.note + ': ' : '') + i.title, i.status_text, i.unavailable && `Unavailable: ${i.unavailable}`]
     .filter(Boolean)
     .join('\n');
 
+const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/;
+
 /** What a plugin publishes for a running session (its servers' ports) links from wherever this
- *  page was opened: `{host}` in its url is this page's own host name, `{hostport}` that with its port. */
-export const here = (i: Item): Item => ({
-  ...i,
-  url: i.url.replaceAll('{hostport}', location.host).replaceAll('{host}', location.hostname),
-});
+ *  page was opened: `{host}` in its url is this page's own host name, `{hostport}` that with its port.
+ *  Its demo is a name under localhost where the page was opened on this machine (WEB-332), whether or
+ *  not it has a port of its own. */
+export const here = (i: Item): Item => i.demo && LOOPBACK.test(location.hostname)
+  ? { ...i, url: `http://${i.run_id}-${i.port}.localhost${location.port && ':' + location.port}/`, unavailable: null }
+  : { ...i, url: i.url.replaceAll('{hostport}', location.host).replaceAll('{host}', location.hostname) };
 
 /** The items a session carries itself, while it runs. */
 export const liveItems = (s: Session): Item[] => (s.items ?? []).map(here);

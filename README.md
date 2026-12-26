@@ -77,6 +77,11 @@ authentications; default `~/.config/claude-sandbox`) and `CLAUDE_SANDBOX_SERVICE
 whoever starts them, and refuse to start without it (the services in containers take of it only whether they write debug lines): run `./install.sh` again after changing them.
 `run.sh` in a terminal reads no such file: its runs take that terminal's environment.
 
+Every local user of this machine can open connections to what an agent's container, a demo's container and a VS Code container
+listen on, at the container's own address: no firewall rule of the sandbox's keeps them out. What an agent or a demo serves there
+answers them, without a sign-in; VS Code answers the web UI alone. So let a project's server show nothing there that another user
+of the machine must not see. No token, key or secret of the sandbox rests on their being kept out.
+
 How it works, how to configure it, its plugins, agents, web UI and security model:
 [ARCHITECTURE.md](spec/ARCHITECTURE.md).
 
@@ -109,6 +114,10 @@ missing secret, and without the write permission its `Merge` job fails.
 
 ## Release notes
 
+- **Demos are reached through the web UI alone**: run `./install.sh` after updating. No port of a demo's container is published on this machine
+  any more. Opened at `localhost`, the web UI links a demo at `http://<RUN_ID>-<port>.localhost:<the web UI's port>/`; behind `serve-oauth.py`
+  as before. Started with `--bind HOST --insecure-no-login`, it opens a free port of that address for each demo while it is live: a firewall
+  of this machine's has to let those through. Behind a proxy of your own, a demo is `<RUN_ID>-<port>.` before the web UI's name, which the proxy has to pass on.
 - **The sandbox's services, and the runs' own processes, run in containers**: run `sudo ./install-host.sh --user NAME` and then `./install.sh` after updating.
   The first sets up the services' compose file and a system unit; the second builds their image and brings them up in place of their systemd user units, which it removes.
   - **`./install.sh` ends the running sessions**, says which, and stops them in order, their exit hooks included. Each can be resumed; what is only in its

@@ -68,7 +68,7 @@ PARTS = {
     "cross": [
         # Each file with a host of its own (tests/acceptance/stack_host.py: systemd, a Docker Engine, the services' stack), which its tests share: one file, one worker.
         {"part": "the services' stack on a host of its own", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
-            "stack", "stack_whose", "stack_broker"))},
+            "stack", "stack_whose", "stack_broker", "stack_demo"))},
         # The same, but tests of half a minute and more, any of which may run on any host: each worker brings one, and takes the next test.
         {"part": "the stack's host: Docker's restart and Sysbox", "dist": "load", "take": "tests/acceptance/test_stack_docker_restart.py"},
         {"part": "the stack's host: runs in containers", "dist": "load", "take": "tests/acceptance/test_stack_runs.py tests/acceptance/test_stack_runs_end.py"},
@@ -78,12 +78,13 @@ PARTS = {
         # What the code and the workflows are to keep to: each check over a copy of the repository, some tens of seconds a file.
         {"part": "the repository's own checks", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
             "ci_auto_merge", "ci_lab", "ci_mermaid", "ci_parts", "ci_pull_request", "ci_push", "ci_trace", "code_owners", "core_names_no_plugin", "layers", "logging_code", "logging_container_code",
-            "plugin_web_dependencies", "service_contracts", "service_files", "stack_file", "storage_layers", "unit_commands", "user_files_code"))},
+            "documented", "plugin_web_dependencies", "service_contracts", "service_files", "stack_file", "storage_layers", "unit_commands", "user_files_code"))},
         {"part": "run.sh, the launch, the chat bridges and the rest", "take": ""},
     ],
     "pages": [
         {"part": "the pages' integration tests", "take": "web/tests/e2e/integration"},
-        {"part": "the pages' session windows", "take": "web/tests/e2e/acceptance/test_session_windows.py", "dist": "load"},
+        # test_demo_links.py runs in Firefox and WebKit too, which tests.yml installs where it is among a part's.
+        {"part": "the pages' session windows and demos", "take": "web/tests/e2e/acceptance/test_session_windows.py web/tests/e2e/acceptance/test_demo_links.py", "dist": "load"},
         {"part": "the pages' sessions and settings", "dist": "load", "take": " ".join(f"web/tests/e2e/acceptance/test_{name}.py" for name in (
             "web_sessions", "web_settings", "delete_dialog", "delete_prompt", "pr_resume"))},
         {"part": "the pages' other tests", "take": ""},

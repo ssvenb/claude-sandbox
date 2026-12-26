@@ -1,0 +1,173 @@
+"""drivers/web/domain/demos.py: the live sessions' demos, their links, and the port of its own each has off loopback."""
+import asyncio
+import errno
+import os
+import socket
+from types import SimpleNamespace as NS
+
+import pytest
+from domain import demos, state
+
+DEMO = {"run_id": "0a1b2c", "demo": True, "port": 5173, "address": "198.18.0.2", "title": "Its demo"}
+
+
+@pytest.fixture(autouse=True)
+def nothing_kept(monkeypatch):
+    monkeypatch.setattr(state, "sessions", {})
+    monkeypatch.setattr(state, "described", {})
+    monkeypatch.setattr(demos, "own", None)
+
+
+def session(run_id="0a1b2c", project="p", exit=None):
+    s = NS(run_id=run_id, project=project, exit=exit)
+    state.sessions[f"{run_id}-{len(state.sessions)}"] = s
+    return s
+
+
+def test_a_demo_is_live_while_a_session_of_its_run_runs():
+    """WEB-249, WEB-330: its item alone, left behind by a session that ended, makes none; nor does another item with a port."""
+    state.described["p"] = {"live": [DEMO, {**DEMO, "port": 1, "demo": False}, {**DEMO, "port": 2, "address": None}, {**DEMO, "port": None},
+                                     {**DEMO, "run_id": "ffffff"}]}
+    assert demos.live() == {}
+    session(exit=0)
+    session("", project="")
+    assert demos.live() == {}
+    s = session()
+    assert demos.live() == {("0a1b2c", 5173): ("198.18.0.2", 5173)}
+    s.exit = 0
+    assert demos.live() == {}
+
+
+def test_a_demos_link_is_its_name_or_the_port_of_its_own_or_why_it_has_none(monkeypatch):
+    """WEB-332, WEB-331: what the page fills in is where it was opened."""
+    assert demos.linked(DEMO) == {**DEMO, "url": "//0a1b2c-5173.{hostport}/"}
+    monkeypatch.setattr(demos, "own", {("0a1b2c", 5173): 40001})
+    assert demos.linked(DEMO) == {**DEMO, "url": "http://{host}:40001/"}
+    demos.own[("0a1b2c", 5173)] = "no port to be had"
+    assert demos.linked(DEMO) == {**DEMO, "url": "", "unavailable": "no port to be had"}
+    demos.own.clear()
+    assert demos.linked(DEMO)["unavailable"] == "its port is not open yet"
+    other = {"run_id": "0a1b2c", "url": "https://console", "title": "VM"}
+    assert demos.linked(other) == other
+
+
+async def echo(reader, writer):
+    """A demo: says each line again, and ends with the connection."""
+    async for line in reader:
+        writer.write(b"demo: " + line)
+    writer.close()
+
+
+def ports(monkeypatch, body):
+    """Runs body(look, live): `live` which demos there are, to change; `look()` a look of the server's at them."""
+    async def go():
+        servers, there = {}, {}
+        monkeypatch.setattr(demos, "live", lambda: dict(there))
+        monkeypatch.setattr(demos, "own", {})
+        try:
+            await asyncio.wait_for(body(lambda: demos._look("127.0.0.1", servers), there), 60)
+        finally:
+            for server in servers.values():
+                server.close()
+    asyncio.run(go())
+
+
+def test_each_live_demo_has_a_port_every_connection_to_which_is_passed_on_for_as_long_as_it_is_live(monkeypatch):
+    """WEB-331."""
+    async def body(look, live):
+        served = await asyncio.start_server(echo, "127.0.0.1", 0)
+        one, two = ("0a1b2c", 5173), ("ffffff", 3000)
+        live[one] = live[two] = served.sockets[0].getsockname()
+        await look()
+        at = dict(demos.own)
+        assert at.keys() == {one, two} and len(set(at.values())) == 2
+        await look()
+        assert demos.own == at  # its port stays its own
+        reader, writer = await asyncio.open_connection("127.0.0.1", at[one])
+        writer.write(b"hello\n")
+        assert await reader.readline() == b"demo: hello\n"
+        writer.write(b"bye\n")
+        writer.write_eof()  # its half closed: the demo's answer still comes
+        assert await reader.read() == b"demo: bye\n"
+        writer.close()
+        del live[one]
+        await look()
+        assert demos.own == {two: at[two]}
+        with pytest.raises(OSError):
+            await asyncio.open_connection("127.0.0.1", at[one])
+        served.close()
+    ports(monkeypatch, body)
+
+
+def test_a_connection_to_a_demo_that_does_not_listen_or_is_over_is_closed(monkeypatch):
+    async def body(look, live):
+        demo = ("0a1b2c", 5173)
+        with socket.create_server(("127.0.0.1", 0)) as s:
+            live[demo] = s.getsockname()
+        await look()  # nothing listens at its address
+        for _ in range(2):
+            reader, writer = await asyncio.open_connection("127.0.0.1", demos.own[demo])
+            assert await reader.read() == b""
+            writer.close()
+            live.clear()  # and over, before the next look
+    ports(monkeypatch, body)
+
+
+def test_a_connection_the_browser_breaks_off_ends_the_demos_too(monkeypatch):
+    async def body(look, live):
+        ended = asyncio.Event()
+
+        async def waits(reader, writer):
+            writer.write(b"hello")
+            try:
+                await reader.read()
+            except OSError:
+                pass
+            writer.close()
+            ended.set()
+        served = await asyncio.start_server(waits, "127.0.0.1", 0)
+        live[("0a1b2c", 5173)] = served.sockets[0].getsockname()
+        await look()
+        reader, writer = await asyncio.open_connection("127.0.0.1", demos.own[("0a1b2c", 5173)])
+        assert await reader.readexactly(5) == b"hello"
+        writer.transport.abort()
+        await ended.wait()
+        served.close()
+    ports(monkeypatch, body)
+
+
+def test_where_no_port_can_be_opened_why_is_kept_and_said_once_and_it_is_tried_again(monkeypatch, capsys):
+    """WEB-331."""
+    async def body(look, live):
+        demo = ("0a1b2c", 5173)
+        live[demo] = ("127.0.0.1", 1)
+
+        def none(*_, **__):
+            raise OSError(errno.EADDRNOTAVAIL, os.strerror(errno.EADDRNOTAVAIL))
+        with monkeypatch.context() as m:
+            m.setattr(demos.socket, "create_server", none)
+            await look()
+            await look()
+        assert demos.own[demo].startswith("no port could be opened for it: ") and os.strerror(errno.EADDRNOTAVAIL) in demos.own[demo]
+        assert capsys.readouterr().err.count("run 0a1b2c: no port could be opened for its demo") == 1
+        await look()
+        assert isinstance(demos.own[demo], int)
+        live.clear()
+        await look()
+        assert demos.own == {}
+    ports(monkeypatch, body)
+
+
+def test_a_server_that_keeps_ports_looks_on(monkeypatch):
+    """keep_ports(): own from the start, a look every EVERY seconds until its loop ends."""
+    looks = []
+
+    async def look(address, servers):
+        looks.append((address, demos.own))
+        if len(looks) == 3:
+            raise KeyboardInterrupt
+    monkeypatch.setattr(demos, "EVERY", 0)
+    monkeypatch.setattr(demos, "_look", look)
+    with pytest.raises(KeyboardInterrupt):
+        demos.keep_ports("192.0.2.1")
+    assert looks == [("192.0.2.1", {})] * 3

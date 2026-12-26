@@ -85,13 +85,13 @@ describe('Dashboard', () => {
     const heading = container.querySelector('.running .branch h4')!;
     expect([...heading.querySelectorAll('a.chip')].map(a => a.textContent)).toEqual(['✓#3', 'demo']);
     const tag = heading.querySelectorAll<HTMLAnchorElement>('a.chip')[1]!;
-    expect(tag.getAttribute('href')).toBe(`//aaaaaa-5173.${location.host}/`);  // the chat's demo button's address (WEB-230)
+    expect(tag.getAttribute('href')).toBe(`http://aaaaaa-5173.${location.host}/`);  // the chat's demo button's address (WEB-230)
     // Never on a window (WEB-32); what else a session publishes stays on its own, its branch known or not.
     expect([...container.querySelectorAll('.running .window a.badge')].map(a => a.getAttribute('aria-label'))).toEqual(['Server :3000, starting', 'Server :3000, starting']);
     expect(container.querySelector('.running .branch.none')!.textContent).not.toContain('demo');  // branch not known (WEB-231)
     expect([...container.querySelectorAll('.running a.chip.live')].filter(a => a.textContent === 'demo')).toHaveLength(1);
     fireEvent.click(tag, { button: 0 });
-    expect(opened.location.replace).toHaveBeenCalledWith(`//aaaaaa-5173.${location.host}/`);
+    expect(opened.location.replace).toHaveBeenCalledWith(`http://aaaaaa-5173.${location.host}/`);
   });
 
   it("leaves out the running-now side while only a project group's run is running, letting the projects take the width (WEB-33)", async () => {

@@ -1,5 +1,5 @@
 """How a run's own containers end and what outlives what, on the services' stack (stack_host.py, stack_runs.py: a real Docker under a real systemd, runs started as every driver starts them), for step 2 of part 4.3b2 of stage 4: REQUIREMENTS.md › The sandbox service: SBX-04,
-SBX-28, SBX-32 to SBX-35, SBX-49; › The runs' networks: NET-06, NET-07; › Service daemons: SVC-37, SVC-38; › The services' containers: STK-04, STK-11; › Jobs: JOB-02, JOB-12; › Web UI: WEB-37; SECURITY.md: SEC-120. What they are: test_stack_runs.py.
+SBX-28, SBX-32 to SBX-35, SBX-49; › The runs' networks: NET-06, NET-07; › Service daemons: SVC-37, SVC-38; › The services' containers: STK-04, STK-11; › Jobs: JOB-02, JOB-12; › Web UI: WEB-37. What they are: test_stack_runs.py.
 
 What is a matter of time in a requirement ("within 5 s") is told here by what only the quick way knows, the container's exit status in the message, and not by a clock: a slow machine makes nothing false."""
 import json
@@ -253,37 +253,4 @@ def asked(who, op, **args):
     except Error as e:
         return e.kind
 print(json.dumps({"holder": asked("holder@" + session, "hold_session", session=session, end=0), "executor": asked("executor@" + run, "jobs")}))
-"""
-
-
-# --- SEC-120: what a run's code puts in a socket's place -----------------------------------------------------------------------------------------------------------------------------------------------
-
-@pytest.mark.parametrize("what", ["a link to the broker's socket", "a file"])
-def test_SEC_120_a_page_server_whose_socket_is_something_else_is_not_taken_as_listening(stack, what):
-    """SEC-120, SBX-23: a plugin's page server puts, in its socket's place, a link to the Docker broker's socket, which the sandbox service has and could connect to, or a file, and ends some seconds later: the driver is told `failed` with the server's last line, not where a server listens."""
-    place = f"{shlex.quote(stack.checkout)}/plugins/probe"
-    server = {"a link to the broker's socket": "os.symlink('/run/claude-sandbox/broker.sock', at)", "a file": "open(at, 'w').write('x')"}[what]
-    kept = stack.sh(f"cat {place}/plugin.py", user=NAME)
-    try:
-        stack.sh(f"cat >{place}/page.py && chmod 755 {place}/page.py", user=NAME, input=f"#!/usr/bin/env python3\nimport os, sys, time\nat = os.environ['WEB_SOCKET']\n{server}\ntime.sleep(5)\nsys.exit('it never listened')\n")
-        stack.sh(f"cat >{place}/plugin.py", user=NAME, input=kept.replace("    api.on_exit(left)\n", "    api.on_exit(left)\n    api.server(['./page.py'])\n"))
-        stack.committed("a page server that puts something else there")
-        assert stack.install().status == 0
-        s = stack.runs.start().up()
-        run = container(stack, s.own)["Config"]["Labels"]["claude-sandbox.run"]
-        said = json.loads(stack.sh(f"{shlex.quote(stack.checkout)}/.venv/bin/python - {shlex.quote(stack.checkout)} {shlex.quote(run)}", user=NAME, input=PAGE))
-        assert said.get("kind") == "failed" and "it never listened" in said["message"], f"SEC-120: with {what} in its socket's place: {said}"
-    finally:
-        stack.sh(f"cat >{place}/plugin.py && rm -f {place}/page.py", user=NAME, input=kept)
-        stack.committed("the plugin of before")
-        assert stack.install().status == 0
-
-
-PAGE = """import json, sys
-sys.path.insert(0, sys.argv[1] + "/src")
-from interfaces.service.host.client import Client, Error
-try:
-    print(json.dumps({"ok": Client("sandbox").call("page_server", run=sys.argv[2], plugin="probe")}))
-except Error as e:
-    print(json.dumps({"kind": e.kind, "message": e.message}))
 """

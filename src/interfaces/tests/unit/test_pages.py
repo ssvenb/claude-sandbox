@@ -32,9 +32,10 @@ def test_a_page_command_is_asked_of_the_run_as_it_was_last_opened_and_its_json_a
     assert {who for who, _ in service.asked_by("page_command")} == {"driver"}
 
 
-def test_a_page_server_is_the_path_of_the_socket_it_listens_on(service):
-    service.said["page_server"] = {"unix": "/s/runs/abc123-11111111/pages/vs-code/socket/socket"}
-    assert pages.server("abc123", "vs-code", env=service.env) == "/s/runs/abc123-11111111/pages/vs-code/socket/socket"
+def test_a_page_server_is_where_it_is_reached_and_its_secret(service):
+    where = {"host": "10.0.0.2", "port": 10000, "secret": "s"}
+    service.said["page_server"] = where
+    assert pages.server("abc123", "vs-code", env=service.env) == where
     assert service.asked("page_server")[0]["args"] == {"run": "abc123-11111111", "plugin": "vs-code"}
 
 

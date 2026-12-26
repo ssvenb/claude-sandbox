@@ -301,16 +301,17 @@ def declared_server(project, plugin, wait=None):
 
 
 servers_lock = threading.Lock()
-servers = {}  # (plugin, run_id) → (the path of the unix socket the plugin's server for the run listens on, when that was asked)
+servers = {}  # (plugin, run_id) → (where the plugin's server for the run is reached, when that was asked)
 ASKED = 5  # seconds an answer is taken for: a page asks for hundreds of files, and the service knows at once of a server that ended
 
 
 def plugin_server(plugin, run_id):
-    """The socket of a plugin's own HTTP server for a run (api.server), which the sandbox service has the run's executor
+    """Where a plugin's own HTTP server for a run is reached, {"host", "port", "secret"} (api.server), which the sandbox service has the run's executor
     start on first use (SBX-23): one for each run, its paths under /plugins/<plugin>/<run_id>, which outlives this server. One
     that is there is the run's, whatever the view says meanwhile; one to start waits for the view to
     declare it (declared_server). ValueError for a run none of whose sessions runs (WEB-252): what a server starts
-    goes with the session (SBX-14). The only way in for a browser is front.py's relay, behind the same guard as the chats."""
+    goes with the session (SBX-14). The only way in for a browser is front.py's relay, behind the same guard as the chats, which
+    alone has the secret each request there is to carry (SEC-114)."""
     with state.lock:
         of_run = [s for s in state.sessions.values() if s.run_id == run_id]
         project = next((s.project for s in of_run if s.exit is None), None)
@@ -318,18 +319,18 @@ def plugin_server(plugin, run_id):
         raise ValueError(f"the session of run {run_id} has ended" if of_run
                          else f"no session of run {run_id} here has a server of the plugin {plugin}")
     with servers_lock:
-        path, asked = servers.get((plugin, run_id), (None, 0))
-    if path is None:
+        where, asked = servers.get((plugin, run_id), (None, 0))
+    if where is None:
         declared_server(project, plugin)
     elif time.monotonic() - asked < ASKED:
-        return path
+        return where
     try:
-        path = pages.server(run_id, plugin)
+        where = pages.server(run_id, plugin)
     except pages.Failed as e:
         raise ValueError(str(e)) from None
     with servers_lock:
-        servers[(plugin, run_id)] = path, time.monotonic()
-    return path
+        servers[(plugin, run_id)] = where, time.monotonic()
+    return where
 
 
 def end_servers(run_id):

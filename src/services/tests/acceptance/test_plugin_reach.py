@@ -5,8 +5,6 @@ wants past it would: by `..`, a link, another spelling, a second field, two call
 import json
 import os
 import re
-import shutil
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -15,7 +13,7 @@ import pytest
 
 from support.harness import load
 
-from acceptance.services import KEY, PORTS, SANDBOX, STATE, Executor, Hold, address_of, ask, close_run, greeted, open_run, token, until
+from acceptance.services import KEY, PORTS, SANDBOX, STATE, Hold, address_of, close_run, greeted, open_run, token, until
 
 rt = load("src/services/tests/acceptance/runtime.py")
 
@@ -237,37 +235,6 @@ def test_SBX_50_a_route_sets_directories_go_by_the_path_as_written_alone(port):
         said = started(port, "register_container", {"name": "claude-sandbox-written", "image": IMAGE, "mounts": [{"source": {"host_path": str(state / path) if ".." not in path else f"{state}/{path}"}, "target": "/m", "readonly": True}]})
         assert refused(said, path), f"SBX-50: {path}: {said}"
     untouched(port, before, "SBX-50")
-
-
-@pytest.mark.parametrize("home", ["a short HOME", "a long HOME"])
-def test_SBX_50_SBX_23_a_page_server_mounts_its_sockets_directory_and_not_what_holds_it(tmp_path, home):
-    """SBX-50, SBX-23: a page server's socket lies in the run's `…/pages`, also where that path is too long for a socket's address, and never in /tmp, which another container has not (ARCHITECTURE.md, Between 4.3b2 and 4.4): its plugin registers a container with
-    the directory mounted, as VS Code's does, and is refused the directory above, and another in /tmp."""
-    folder = Path(tempfile.mkdtemp(prefix="ph-", dir="/tmp")) if home == "a short HOME" else made(tmp_path / ("a-long-way-" * 9))
-    port = rt.Port(folder)
-    try:
-        with Executor(port.sb.home, SANDBOX[1], f"executor@{rt.RUN}") as executor:
-            answers = []
-            asking = threading.Thread(target=lambda: answers.append(ask(port.sb.home, "page_server", {"run": rt.RUN, "plugin": "p"}, None, SANDBOX[1])), daemon=True)
-            asking.start()
-            job = executor.job()
-            assert job["kind"] == "page-server", job
-            directory = os.path.dirname(json.loads(job["input"])["socket"])
-            assert os.path.isdir(directory) and Path(directory).is_relative_to(port.sb.home / STATE / "sessions/runs" / rt.RUN / "pages"), f"SBX-50: with {home} the socket lies in {directory}"
-
-            def asked(source: str):
-                return started(port, "register_container", {"name": "claude-sandbox-page", "image": IMAGE, "mounts": [{"source": {"host_path": source}, "target": source, "readonly": False}]})
-            assert asked(directory) == {"ok": "claude-sandbox-page"}, "SBX-50: a page server's own directory is refused"
-            before = port.asked()
-            for other in (f"{directory}/../..", "/tmp", str(made(tmp_path / "sandbox-page-other"))):
-                assert refused(said := asked(other), other), f"SBX-50: {other}: {said}"
-            untouched(port, before, "SBX-50")
-            executor.tell(job, exit=1, last=True)
-            asking.join(30)
-    finally:
-        port.close()
-        if home == "a short HOME":
-            shutil.rmtree(folder, ignore_errors=True)
 
 
 # --- SBX-51: images and labels -------------------------------------------------------------------------------------------------------------------

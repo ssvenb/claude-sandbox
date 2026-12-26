@@ -25,6 +25,7 @@ from domain import (
 from interfaces.driver.host import config
 from interfaces.driver.host import sessions as held
 from acceptance.services import AGENT, SANDBOX, close_run, host_environment, service_daemon, until
+from acceptance import real_docker
 from support import plans
 from support.harness import REPO, checkout
 from support.harness import load
@@ -67,6 +68,7 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     vscode = "/plugins/vs-code/0a1b2c/"  # vs-code serves VS Code, one for each run
     ui.viewed()  # the project's plugins listed: vs-code's server declared then, or a moment later
     docker = ui.tmp / "bin/docker"
+    real_docker.needed()  # VS Code's container is a small real one
     env = {"PATH": f"{ui.tmp}/bin:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
     # A run that runs, open on the sandbox service: what a plugin's server starts is tied to its session (SBX-13).
     run = vscode_run.Running(ui.tmp, env, wait=lambda sid: vscode_run.listed(lambda path: json.load(ui(path)), sid))
@@ -89,7 +91,8 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     assert ui(vscode, b"body").read().startswith(b"POST /plugins/vs-code/0a1b2c/ ")  # the same server again
     assert ui("/plugins/vs-code/0a1b2c").read().startswith(b"GET /plugins/vs-code/0a1b2c ")
     created = json.loads(Path(f"{docker}.create").read_text())
-    assert created["HostConfig"]["NetworkMode"] == "none"
+    networks = {n["Name"]: n for n in json.loads(Path(f"{docker}.own/networks.json").read_text()).values()}
+    assert networks[created["HostConfig"]["NetworkMode"]]["Internal"] is True  # one that leads nowhere (WEB-111)
     volumes = created["HostConfig"]["Binds"]
     store = ui.tmp / ".local/share/claude-sandbox/plugins/vs-code/0a1b2c"  # the plugin's volumes for the run (SBX-37)
     assert f"{mirror}:/workspace:rw" in volumes and not any("ffffff" in v or v.startswith(f"{mirror.parent}:") for v in volumes)
@@ -116,22 +119,22 @@ def test_a_plugins_websocket_passes_the_tunnel_as_it_came(tmp_path, monkeypatch)
     with the browser's Host, path and subprotocol, both ways; another site's page is refused."""
     from websockets.exceptions import InvalidStatus
     from websockets.sync.client import connect as ws
-    from websockets.sync.server import unix_serve
+    from websockets.sync.server import serve
 
     def echo(conn):
-        conn.send(json.dumps({"host": conn.request.headers["Host"], "path": conn.request.path}))
+        conn.send(json.dumps({"host": conn.request.headers["Host"], "path": conn.request.path, "secret": conn.request.headers["X-Claude-Sandbox-Page"]}))
         for message in conn:
             conn.send(message)
-    path = str(tmp_path / "socket")
-    plugin = unix_serve(echo, path, subprotocols=["vscode"])
+    plugin = serve(echo, "127.0.0.1", 0, subprotocols=["vscode"])
+    host, at = plugin.socket.getsockname()
     threading.Thread(target=plugin.serve_forever, daemon=True).start()
-    monkeypatch.setattr(plugins, "plugin_server", lambda name, run_id: path)
+    monkeypatch.setattr(plugins, "plugin_server", lambda name, run_id: {"host": host, "port": at, "secret": "s3cret"})
     call = api_server(tmp_path, monkeypatch)
     port = call.server.server_address[1]
     try:
         with ws(f"ws://127.0.0.1:{port}/plugins/vs-code/0a1b2c/ws?t=1", subprotocols=["vscode"],
                 origin=f"http://127.0.0.1:{port}") as c:
-            assert json.loads(c.recv(timeout=5)) == {"host": f"127.0.0.1:{port}", "path": "/plugins/vs-code/0a1b2c/ws?t=1"}
+            assert json.loads(c.recv(timeout=5)) == {"host": f"127.0.0.1:{port}", "path": "/plugins/vs-code/0a1b2c/ws?t=1", "secret": "s3cret"}
             assert c.subprotocol == "vscode"
             c.send("text")
             c.send(b"\x00bytes")

@@ -52,8 +52,8 @@ def polling(monkeypatch):
 
 @pytest.fixture
 def asked(monkeypatch):
-    """The driver interface's pages stood in for: each call, in `asked`; what a command, a server (its path, else a path of
-    its run and plugin) answer, in `.command`, `.server`, an exception raised."""
+    """The driver interface's pages stood in for: each call, in `asked`; what a command, a server (where it is reached, else a place of
+    its run and plugin's) answer, in `.command`, `.server`, an exception raised."""
     class Asked(list):
         command, server = None, None
     asked = Asked()
@@ -64,9 +64,14 @@ def asked(monkeypatch):
             raise said
         return said
     monkeypatch.setattr(plugins.pages, "command", lambda *args: answer("command", asked.command, *args))
-    monkeypatch.setattr(plugins.pages, "server", lambda run_id, plugin: answer("server", asked.server or f"/s/{run_id}/{plugin}/socket", run_id, plugin))
+    monkeypatch.setattr(plugins.pages, "server", lambda run_id, plugin: answer("server", asked.server or at(run_id, plugin), run_id, plugin))
     monkeypatch.setattr(plugins, "servers", {})
     return asked
+
+
+def at(run_id, plugin="p"):
+    """Where a stood-in server of the run's is reached."""
+    return {"host": "10.0.0.2", "port": 10000, "secret": f"{run_id} {plugin}"}
 
 
 class Now:
@@ -427,25 +432,25 @@ def test_a_plugin_no_project_of_the_run_serves_has_no_server():
 def test_WEB_252_a_run_whose_sessions_have_all_ended_gets_no_server(asked):
     """WEB-252: nothing asked for it, whether or not one runs still; one of its sessions running is enough."""
     state.described["/p"] = {"servers": {"p": ["serve"]}}
-    plugins.servers[("p", "a0a0a0")] = "/x/socket/socket", time.monotonic()
+    plugins.servers[("p", "a0a0a0")] = at("x"), time.monotonic()
     state.sessions.update(old=NS(project="/p", run_id="a0a0a0", exit=0), older=NS(project="/p", run_id="a0a0a0", exit=1))
     with pytest.raises(ValueError, match="the session of run a0a0a0 has ended"):
         plugins.plugin_server("p", "a0a0a0")
     state.sessions["now"] = NS(project="/p", run_id="a0a0a0", exit=None)
-    assert plugins.plugin_server("p", "a0a0a0") == "/x/socket/socket" and asked == []
+    assert plugins.plugin_server("p", "a0a0a0") == at("x") and asked == []
 
 
 def test_a_plugins_server_is_asked_for_each_run_and_taken_for_a_while(asked, monkeypatch):
     """SBX-23: the service starts it where none runs, and says where it listens; a page's hundreds of requests ask once in ASKED
-    seconds, after which one that ended is started again, on whatever path it then has."""
+    seconds, after which one that ended is started again, wherever it then is."""
     state.described["/p"] = {"servers": {"p": ["serve"]}}
     runs(a0a0a0="/p", b1b1b1="/p")
-    assert plugins.plugin_server("p", "a0a0a0") == "/s/a0a0a0/p/socket" == plugins.plugin_server("p", "a0a0a0")
-    assert plugins.plugin_server("p", "b1b1b1") == "/s/b1b1b1/p/socket"
+    assert plugins.plugin_server("p", "a0a0a0") == at("a0a0a0") == plugins.plugin_server("p", "a0a0a0")
+    assert plugins.plugin_server("p", "b1b1b1") == at("b1b1b1")
     assert asked == [("server", "a0a0a0", "p"), ("server", "b1b1b1", "p")]
     monkeypatch.setattr(plugins, "ASKED", 0)
-    asked.server = "/s/a0a0a0/p/another"
-    assert plugins.plugin_server("p", "a0a0a0") == "/s/a0a0a0/p/another" and len(asked) == 3
+    asked.server = at("another")
+    assert plugins.plugin_server("p", "a0a0a0") == at("another") and len(asked) == 3
 
 
 def test_a_click_before_the_plugins_part_of_the_view_came_waits_for_it(asked):
@@ -455,7 +460,7 @@ def test_a_click_before_the_plugins_part_of_the_view_came_waits_for_it(asked):
     runs(a0a0a0="/p")
     threading.Timer(0.3, lambda: state.described.update({"/p": {**state.described["/p"], "servers": {"p": ["serve"]}}})).start()
     started = time.monotonic()
-    assert plugins.plugin_server("p", "a0a0a0") == "/s/a0a0a0/p/socket" and time.monotonic() - started > 0.2
+    assert plugins.plugin_server("p", "a0a0a0") == at("a0a0a0") and time.monotonic() - started > 0.2
 
 
 @pytest.mark.parametrize("said", [None, {"lists": [], "described": False}, {"plugins": ["p"], "described": True}])
@@ -477,9 +482,9 @@ def test_a_running_server_is_reused_whatever_the_view_says_meanwhile(asked, monk
     monkeypatch.setattr(plugins, "ASKED", 0)  # asked for each time
     state.described["/p"] = {"servers": {"p": ["serve"]}, "plugins": ["p"]}
     runs(a0a0a0="/p")
-    path = plugins.plugin_server("p", "a0a0a0")
+    where = plugins.plugin_server("p", "a0a0a0")
     state.described["/p"] = {"plugins": ["p"], "lists": []}
-    assert plugins.plugin_server("p", "a0a0a0") == path and len(asked) == 2
+    assert plugins.plugin_server("p", "a0a0a0") == where and len(asked) == 2
 
 
 def test_a_plugins_server_that_will_not_start_says_why_and_is_asked_for_again(asked):
@@ -495,6 +500,6 @@ def test_a_plugins_server_that_will_not_start_says_why_and_is_asked_for_again(as
 
 def test_a_runs_servers_are_known_no_more_once_it_is_over_and_another_runs_still(asked):
     for key in (("p", "a0a0a0"), ("q", "a0a0a0"), ("p", "b1b1b1")):
-        plugins.servers[key] = "/x", time.monotonic()
+        plugins.servers[key] = at("x"), time.monotonic()
     plugins.end_servers("a0a0a0")
     assert asked == [] and list(plugins.servers) == [("p", "b1b1b1")]

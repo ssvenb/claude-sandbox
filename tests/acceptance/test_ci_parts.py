@@ -38,8 +38,8 @@ def tree(tmp_path, *files):
 
 def test_the_core_parts_together_cover_their_roots_and_each_takes_its_own_components(tmp_path):
     root = tree(tmp_path, "src/broker/tests/acceptance/test_a.py", "src/broker/tests/integration/test_b.py",
-                "src/services/tests/acceptance/test_d.py", "src/services/tests/acceptance/test_run_jobs.py", "src/services/tests/acceptance/test_prompts.py", "src/common/tests/acceptance/test_e.py", "drivers/orchestrator/tests/acceptance/test_c.py")
-    driver, services, runs, prompts, backends, layers = ci.PARTS["core"]
+                "src/services/tests/acceptance/test_d.py", "src/services/tests/acceptance/test_run_jobs.py", "src/services/tests/acceptance/test_prompts.py", "src/common/tests/acceptance/test_e.py", "src/interfaces/tests/acceptance/test_agents.py", "src/interfaces/tests/acceptance/test_run_plan.py", "drivers/orchestrator/tests/acceptance/test_c.py")
+    driver, services, runs, prompts, backends, layers, plans = ci.PARTS["core"]
     assert ci.share("core", driver, [], root) == ["drivers/orchestrator/tests/acceptance"]
     for pushed in ([], ["src/services/tests/acceptance", "src/common/tests/acceptance"]):
         folder, *left_out = ci.share("core", services, pushed, root)
@@ -47,8 +47,16 @@ def test_the_core_parts_together_cover_their_roots_and_each_takes_its_own_compon
         assert ci.share("core", runs, pushed, root) == ["src/services/tests/acceptance/test_run_jobs.py"]
         assert ci.share("core", prompts, pushed, root) == ["src/services/tests/acceptance/test_prompts.py"]
     assert ci.share("core", backends, [], root) == ["src/broker/tests/integration", "src/broker/tests/acceptance"]
-    assert ci.share("core", layers, [], root) == ["src/common/tests/acceptance"]
+    for pushed in ([], ["src/common/tests/acceptance", "src/interfaces/tests/acceptance"]):
+        assert ci.share("core", layers, pushed, root) == ["src/common/tests/acceptance", "src/interfaces/tests/acceptance", *(f"--ignore={f}" for f in plans["take"].split())]
+        assert ci.share("core", plans, pushed, root) == ["src/interfaces/tests/acceptance/test_run_plan.py"]
     assert ci.share("core", driver, ["src/broker/tests/acceptance"], root) == []
+
+
+def test_the_part_of_a_runs_plan_takes_files_there_are():
+    """One renamed would run with the other layers' tests again, whose length it would add to."""
+    [plans] = [p for p in ci.PARTS["core"] if p["part"] == "a run's plan"]
+    assert plans["take"].split() and all((REPO / file).is_file() for file in plans["take"].split()), plans
 
 
 def test_the_services_parts_take_files_there_are_and_the_rest():
@@ -62,12 +70,12 @@ def test_the_services_parts_take_files_there_are_and_the_rest():
 
 
 def test_every_component_of_the_core_job_is_in_one_of_its_parts_and_in_no_other():
-    """Each src/<layer> there is and the orchestrator driver, the services' in three that share its tests out: a layer that comes next is named in no part until
+    """Each src/<layer> there is and the orchestrator driver, the services' in three that share its tests out, the interfaces' and the common code's in two: a layer that comes next is named in no part until
     ci.py names it, and would run nowhere."""
     from pathlib import Path
     for component in ci.expand(ci.ROOTS["core"], REPO):
         taking = [p["part"] for p in ci.PARTS["core"] if component in ci.expand(p["components"].split(), Path(REPO))]
-        assert len(taking) == (3 if component == "src/services" else 1), f"{component} is in the parts {taking}"
+        assert len(taking) == {"src/services": 3, "src/interfaces": 2, "src/common": 2}.get(component, 1), f"{component} is in the parts {taking}"
 
 
 def test_the_plugins_parts_run_each_test_once(tmp_path):
@@ -176,8 +184,8 @@ def test_the_jobs_pytest_runs_in_four_workers_each_file_on_one(job):
 
 
 def test_the_tests_on_a_real_docker_are_dealt_out_one_by_one_and_those_with_global_state_file_by_file():
-    """The part of the ports and their backends, whose containers' waiting is in one file, and that of the services' prompts and a plugin's reach, each of whose tests has services of its own; the services' other files keep their state each."""
-    assert {p["part"]: p["dist"] for p in ci.PARTS["core"] if "dist" in p} == {"the ports and their backends": "load", "services' prompts and a plugin's reach": "load"}
+    """The part of the ports and their backends, whose containers' waiting is in one file, and those of the services' prompts and a plugin's reach and of a run's plan, each of whose tests has services of its own; the services' other files keep their state each."""
+    assert {p["part"]: p["dist"] for p in ci.PARTS["core"] if "dist" in p} == {"the ports and their backends": "load", "services' prompts and a plugin's reach": "load", "a run's plan": "load"}
 
 
 @pytest.mark.parametrize("job", ("image", "spec"))

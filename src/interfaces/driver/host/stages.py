@@ -97,10 +97,10 @@ def host_stages(stage, agent, agent_api, enabled: list, loaded: dict, root: Path
 def _take_signals() -> None:
     """A SIGHUP, SIGINT or SIGTERM ends what the job does and brings it to its exit hooks (PLG-41). A process that a hook forked has the same
     handler, and gets such a signal once the job has ended (JOB-11): it is not the job, and ends at once, with none of the run's code run in it."""
-    own = os.getpid()
+    mine = os.getpid()
 
     def take(signum, _frame):
-        if os.getpid() != own:
+        if os.getpid() != mine:
             os._exit(128 + signum)
         raise KeyboardInterrupt if signum == signal.SIGINT else SystemExit(128 + signum)
     for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):

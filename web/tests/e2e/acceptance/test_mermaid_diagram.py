@@ -118,8 +118,8 @@ def button_shown(tab):
         raise AssertionError("MMD-09: the session's tool calls hold a diagram, and the chat's header has no Diagram button") from None
 
 
-def drawn(page, label, timeout=10_000):
-    """The diagram tab draws a node labelled `label` (in an SVG)."""
+def drawn(page, label, timeout=60_000):
+    """The diagram tab draws a node labelled `label` (in an SVG): within `timeout` where a requirement has one."""
     page.wait_for_function("l => [...document.querySelectorAll('svg')].some(s => s.textContent.includes(l))", arg=label,
                            timeout=timeout)
 

@@ -47,6 +47,11 @@ ROLES = {"lead": orchestrating("work"), "coder": {}, "reviewer": {}, "boss": orc
          "homelead": orchestrating("home"), "plugged": plugged("work")}
 
 
+def done(read) -> bool:
+    """Whether a new session is done with its task: idle, having said something. It is idle for a moment before as well, once it has started and has not taken its task yet."""
+    return read["session"]["status"] == "idle" and bool(read["session"]["said"])
+
+
 class Agent:
     """The orchestrator's agent: its MCP server on a run's socket."""
 
@@ -255,7 +260,7 @@ def test_ORC_57_read_session_returns_status_events_open_question_and_next(world)
     assert read["events"][0] == {"type": "user", "text": "ask which database"}  # from the first
     assert read["question"]["questions"][0]["options"] == ["SQLite", "Postgres"]
     agent.tool("answer_question", id=sid, question=read["question"]["id"], answers={"Which database?": "SQLite"})
-    idle = agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    idle = agent.until(sid, done)
     assert idle["question"] is None
     later, _ = agent.tool("read_session", id=sid, after=read["next"])
     assert later["events"] and later["events"][-1] == idle["events"][-1]  # from `after` on
@@ -307,7 +312,7 @@ def test_ORC_65_ORC_73_resume_session_refuses_a_session_whose_role_now_orchestra
     work: its resume is refused, `roles` listing coder, and it stays ended."""
     agent = world.open(roles=["coder", "reviewer"])
     started, _ = agent.tool("start_session", project="app", role="coder", task="hi")
-    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(started["id"], done)
     ended(agent, started["id"])
     (world.tmp / "roles.json").write_text(json.dumps({**ROLES, "coder": orchestrating("work")}))
     refusal, failed = agent.tool("resume_session", id=started["run_id"])
@@ -340,7 +345,7 @@ def test_ORC_65_start_and_resume_beyond_max_sessions_are_refused(world):
     """ORC-65: no more than maxSessions of its sessions running at once, by a start or a resume."""
     agent = world.open(max_sessions=1)
     first, _ = agent.tool("start_session", project="app", role="coder", task="one")
-    agent.until(first["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(first["id"], done)
     assert agent.tool("start_session", project="app", role="coder", task="two")[1]
     ended(agent, first["id"])
     second, failed = agent.tool("start_session", project="app", role="coder", task="two")
@@ -406,7 +411,7 @@ def test_ORC_71_the_sessions_it_started_keep_running_when_the_orchestrator_run_e
     exited, it failed); the sessions run on."""
     agent = world.open()
     started, _ = agent.tool("start_session", project="app", role="coder", task="hi")
-    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(started["id"], done)
     world.close()
     time.sleep(1)
     assert world.held.get(started["id"])["exit"] is None
@@ -418,10 +423,10 @@ def test_ORC_72_ORC_80_a_resumed_orchestrator_lists_its_sessions_and_resumes_an_
     still runs is left as it is."""
     agent = world.open()
     gone, _ = agent.tool("start_session", project="app", role="coder", task="one")
-    agent.until(gone["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(gone["id"], done)
     ended(agent, gone["id"])
     running, _ = agent.tool("start_session", project="app", role="reviewer", task="two")
-    agent.until(running["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(running["id"], done)
     world.close()
 
     again = world.open()  # the same run, resumed
@@ -475,7 +480,7 @@ def answered(agent):
     """A new session's id, and a wait's answer that it changed (it is idle, and stays so): the next
     call is the first after that answer (ORC-112)."""
     sid = agent.tool("start_session", project="app", role="coder", task="look around")[0]["id"]
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     entries, failed = agent.tool("wait_sessions", ids=[sid], timeout=5)
     assert not failed and [(e["id"], e["status"]) for e in entries] == [(sid, "idle")], entries
     return sid, entries
@@ -571,14 +576,14 @@ def test_ORC_217_ORC_97_a_session_turning_working_after_send_message_is_no_chang
     not end a wait; the change after it (to `idle`, once interrupted) still does (ORC-97)."""
     agent = world.open()
     sid = agent.tool("start_session", project="app", role="coder", task="look around")[0]["id"]
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     settled(agent, sid)
     assert not agent.tool("send_message", id=sid, text="long work")[1]
     agent.until(sid, lambda r: r["session"]["status"] == "working")  # its "long" turn: working until interrupted
     changed, failed = agent.tool("wait_sessions", ids=[sid], timeout=2)
     assert (changed, failed) == ([], False), f"ORC-217: the working after send_message counted: {changed}"
     agent.tool("interrupt_session", id=sid)
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     changed, _ = agent.tool("wait_sessions", ids=[sid], timeout=5)
     assert [(c["id"], c["status"]) for c in changed] == [(sid, "idle")], \
         f"ORC-217: the change after the working must still count: {changed}"
@@ -599,7 +604,7 @@ def test_ORC_217_a_session_turning_working_after_answer_question_is_no_change_bu
     still = agent.tool("read_session", id=sid)[0]["session"]["status"]
     assert still == "working", "the reply ended before the wait: nothing tested"
     assert (changed, failed) == ([], False), f"ORC-217: the working after answer_question counted: {changed}"
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     changed, _ = agent.tool("wait_sessions", ids=[sid], timeout=5)
     assert [(c["id"], c["status"]) for c in changed] == [(sid, "idle")], changed
 
@@ -610,7 +615,7 @@ def test_ORC_217_a_session_starting_after_resume_session_is_no_change_but_its_ne
     agent = world.open()
     started = agent.tool("start_session", project="app", role="coder", task="look around")[0]
     sid = started["id"]
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     ended(agent, sid)
     settled(agent, sid)
     (world.tmp / "hold").touch()
@@ -660,7 +665,7 @@ def during(agent, ids, timeout, change):
 
 def idle(agent, *sids):
     for s in sids:
-        agent.until(s, lambda r: r["session"]["status"] == "idle")
+        agent.until(s, done)
         settled(agent, s)
 
 
@@ -687,7 +692,7 @@ def test_ORC_98_ORC_217_an_answer_names_no_pull_request_nor_its_ci(world, ci):
     assert not agent.tool("send_message", id=sid, text="long work")[1]
     agent.until(sid, lambda r: r["session"]["status"] == "working")
     agent.tool("interrupt_session", id=sid)
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     changed, _ = agent.tool("wait_sessions", ids=[sid], timeout=5)
     assert [(c["id"], c["status"]) for c in changed] == [(sid, "idle")], changed
     assert set(changed[0]) == {"id", "run_id", "status", "next"}, \
@@ -921,7 +926,7 @@ def test_ORC_179_a_resumed_session_runs_with_its_base_and_target_again(world, ar
     agent = world.open()
     started, failed = agent.tool("start_session", project="app", role="coder", task="hi", base="dev", target="lead/x")
     assert not failed, started
-    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(started["id"], done)
     ended(agent, started["id"])
     resumed, failed = agent.tool("resume_session", id=started["run_id"])
     assert not failed, resumed
@@ -939,7 +944,7 @@ def test_ORC_179_a_resumed_session_started_with_a_target_on_a_branch_keeps_its_t
     agent = world.open()
     started, failed = agent.tool("start_session", project="app", role="coder", task="hi", branch="fix/x", target="lead/x")
     assert not failed, started
-    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(started["id"], done)
     ended(agent, started["id"])
     resumed, failed = agent.tool("resume_session", id=started["run_id"])
     assert not failed, resumed

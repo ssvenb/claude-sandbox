@@ -262,3 +262,11 @@ def test_the_place_of_a_mount_inside_another_is_made_as_the_user_and_goes_with_t
         adapter._mounts({"mounts": [{"source": {"volume": "plugin/p/0a1b2c/a"}, "target": "/data"},
                                     {"source": {"volume": "plugin/p/0a1b2c/b"}, "target": "/data/planted/x"}]})
     assert adapter.secrets.remove("sandbox/x") is True
+
+
+def test_a_mount_of_a_secret_of_a_service_whose_directory_is_not_there_is_of_its_place_and_makes_nothing(secrets, tmp_path):
+    """In a service's container the other services' directories are not there: whoever mounts it finds it on the host. Of some of its keys there has to be a folder of their own."""
+    (tmp_path / STATE).mkdir(parents=True)
+    secrets.put("sandbox/0a1b2c3d-run", "token", b"x")
+    assert secrets.mounted("credproxy/x") == str(tmp_path / STATE / "credproxy/secrets/x")
+    assert [p.name for p in (tmp_path / STATE).iterdir()] == ["sessions"]

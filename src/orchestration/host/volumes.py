@@ -347,7 +347,7 @@ class Secrets:
         """The folder a mount of the secret, or of those `keys` of it, is of; made where no value was put yet. Of a service whose directory this
         process's container has not (ARCHITECTURE.md, A service without the broker): its place, which whoever mounts it finds on the host or refuses."""
         parts, own = self._place(name)
-        if keys is None and not os.path.lexists(self.state.joinpath(*parts[:2])):
+        if keys is None and os.path.lexists(self.state / parts[0]) and not os.path.lexists(self.state.joinpath(*parts[:2])):
             return str(self.state.joinpath(*parts, own))
         with self._held(name, make=True) as (parent, _):
             whole = self._folder(parent, own, make=True)

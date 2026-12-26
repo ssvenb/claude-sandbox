@@ -244,8 +244,7 @@ def uses(path: str, text: str, patterns, functions) -> dict[str, str]:
 
 # --- the rules -----------------------------------------------------------------------------------
 
-# The one path past a layer: install.sh's part for the services restarts a daemon whose code changed since it
-# started (SVC-06), and compares the times of the files a service's daemon loads, in whichever layer they are; and it has the
+# The one path past a layer: install.sh's part for the services reads the files a service's daemon loads, in whichever layer they are; and it has the
 # runtime port's own program for the services' stack run, a process of its own (STK-05, STK-06). It loads none of them, so only a
 # path is excepted here, never an import; and it has them from nowhere else, as it runs before there is any service to ask.
 COMPARES_FILE_TIMES_OF = {"src/interfaces/driver/host/installer.py": {SERVICE_INTERFACE, "orchestration", "broker", "storage"}}
@@ -1233,8 +1232,9 @@ SERVICE_PLACES = {
     "src/services/sandbox/": r"claude-sandbox/sessions\b|claude-sandbox/data\b|claude-sandbox/plugins\b",
 }
 # A function of a host/ program that writes no file on the host, for it runs in a container alone, by file: vscode.py is mounted into
-# VS Code's container too, where `data` puts VS Code's settings into its /data, a volume of the plugin's (SBX-37).
-WRITES_IN_A_CONTAINER = {"plugins/vs-code/host/vscode.py": {"data"}}
+# VS Code's container too, where `data` puts VS Code's settings into its /data, a volume of the plugin's (SBX-37); gcp-vm's broker runs in the
+# container of its run's job executor, and `path` puts a key into that one's /tmp for ssh.
+WRITES_IN_A_CONTAINER = {"plugins/vs-code/host/vscode.py": {"data"}, "plugins/gcp-vm/host/broker.py": {"path"}}
 
 
 def is_host_program(path: str) -> bool:
@@ -1427,6 +1427,7 @@ STATE_PLACE = re.compile(r"(?:^|/)\.local/state/claude-sandbox(?:/+(.*))?$", re.
 # all below. The directories on the way to them are too.
 WORKING = {
     "sandbox": ("sessions/*/log", "sessions/runs/*/sockets/**", "sessions/runs/*/pages/**", "sessions/runs/*/plan/**", "sessions/runs/*/plan.next/**",
+                "sessions/runs/*/page-logs/**",
                 "sessions/*/sock", "sessions/*/pid"),  # what a session's holder of a version before left, removed with the session
     "agent": ("agent/homes/**",),
     "credentials": ("credentials/runs/*/credentials/**", "credentials/runs/*/.put-*"),  # a credential, as it is put in place
@@ -2020,6 +2021,10 @@ MAY_CONNECT = {"src/interfaces/service/host/client.py": "the client half", "src/
 ADDRESS_VARIABLE = "CLAUDE_SANDBOX_SERVICES"
 
 
+# install.sh's part that asks a sandbox service of before stage 3, on its socket, which sessions it is to end at the update (STK-19).
+ASKS_THE_ONE_OF_BEFORE = ("src/interfaces/driver/host/ending.py", "daemon.sock")
+
+
 def names_an_address(path: str, text: str, ports: set[int]) -> list[str]:
     """SVC-84: each line of host code outside the service interface that names a service's port, the variable that says where
     the services are or a daemon.sock, or opens a connection to a service itself: "path:line what it does"."""
@@ -2029,7 +2034,7 @@ def names_an_address(path: str, text: str, ports: set[int]) -> list[str]:
         if m := number.search(value):
             found.add((line, f"names a service's port ({m[0]})"))
         for word in (ADDRESS_VARIABLE, "daemon.sock"):
-            if word in value:
+            if word in value and (path, word) != ASKS_THE_ONE_OF_BEFORE:
                 found.add((line, f"names {word}"))
     found |= {(n.lineno, f"names a service's port ({n.value})") for n in ast.walk(tree)
               if isinstance(n, ast.Constant) and type(n.value) is int and n.value in ports}

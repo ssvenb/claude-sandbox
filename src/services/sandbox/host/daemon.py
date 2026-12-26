@@ -802,8 +802,8 @@ class Sandbox(Service):
                              go=None, volumes={}, files=[], container=None, session=sid)
             if kept and kept["follow"]:  # what of its plan is renewed with the user's files (USR-13)
                 run.state["follow"] = {"files": kept["follow"], "user": kept["user"], "held": kept["files"]}
-            for name in (SOCKETS, PAGES, LOGS):
-                (run.dir / name).mkdir(mode=0o700, exist_ok=True)
+            for folder in (SOCKETS, PAGES, LOGS):
+                (run.dir / folder).mkdir(mode=0o700, exist_ok=True)
         self.staged[run.id] = threading.Event()
         self.loaded[run.id] = threading.Event()
         self.going[run.id] = threading.Event()

@@ -1,12 +1,14 @@
-"""Layer 3, the sandbox service, on YOUR machine: every session, and a run's sandbox, from what its hooks
-hand it to its container.
+"""Layer 3, the sandbox service: every session, and a run's sandbox, from what its hooks hand it to its
+containers.
 
-    daemon.py    the service's daemon (its unit's command: service.json), the session daemon: its ops, every
+    daemon.py    the service's daemon (its container's command: service.json), the session daemon: its ops, every
                  run's spec and job (SBX-01..SBX-09), the runtime port for a run's plugins and agent, the
                  containers tied to a session (SBX-11..SBX-16), what the driver interface keeps (SBX-17..SBX-19)
-    sessions.py  the sessions, each under its holder.py
+    contained.py the two containers of a run's own processes, its session's and its executor's (SBX-32..SBX-35),
+                 and every service on the runs' networks (NET-01, NET-06)
+    sessions.py  the sessions, each under its holder.py, the program of the run's container
     spec.py      a run's one spec, and what a hook may pass it
-    planned.py   the files of a run's plan, laid out for its jobs
+    planned.py   a run's plan, taken apart for the two containers that are handed it
     sandbox.py   the run's image built, its container started and carried to who asks for it (SBX-03, SBX-10)
 
 What a caller of the service uses is the service client's (src/interfaces/service/host/sandbox.py,

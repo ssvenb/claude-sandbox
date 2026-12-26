@@ -14,7 +14,7 @@ from support.harness import REPO
 from support.imposter import ODD, Imposter
 from support.poll import until
 
-from acceptance.services import ADDRESSES, StandIn, prepare, token
+from acceptance.services import StandIn, prepare, token
 from services.interface import wire
 
 HOLDER = REPO / "src/services/sandbox/host/holder.py"
@@ -64,12 +64,12 @@ class Service:
 @pytest.fixture
 def holder(tmp_path):
     """`holder(*argv, pty=None)` starts one, its service there: the Service, with `.proc` and `.folder` (the session's, which the holder leaves
-    alone). `there=False`: no service answers until `.there` is entered. `plan`: what is on its standard input.
+    alone). `there=False`: no service answers until `.there` is entered.
     With `prelude`, that Python code runs in the holder's process before the holder does."""
     prepare(tmp_path, {"PATH": os.environ["PATH"]})
     started = []
 
-    def hold(*argv, pty=None, prelude=None, there=True, plan=None):
+    def hold(*argv, pty=None, prelude=None, there=True):
         service = Service(tmp_path)
         service.folder = folder = tmp_path / ".local/state/claude-sandbox/sessions/s0"
         folder.mkdir(parents=True)
@@ -77,9 +77,12 @@ def holder(tmp_path):
             service.there.__enter__()
         then = "import runpy, sys\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
         python = [sys.executable, *(["-c", f"{prelude}\n{then}"] if prelude else [])]
-        env = {**os.environ, "SANDBOX_SERVICE_TOKEN": token(tmp_path, f"holder@{folder.name}")}
-        service.proc = subprocess.Popen([*python, HOLDER, os.environ[ADDRESSES], folder.name, *(["--pty", pty] if pty else []),
-                                         "--", *argv], cwd=tmp_path, env=env, stdin=plan or subprocess.DEVNULL)
+        handed = tmp_path / "handed"  # the secret its container has (SEC-116)
+        handed.mkdir(mode=0o700)
+        (handed / "holder").write_text(token(tmp_path, f"holder@{folder.name}"))
+        (handed / "holder").chmod(0o600)
+        service.proc = subprocess.Popen([*python, HOLDER, folder.name, *(["--pty", pty] if pty else []), "--", *argv], cwd=tmp_path,
+                                        env={**os.environ, wire.HANDED: str(handed)}, stdin=subprocess.DEVNULL)
         started.append(service)
         return service
     yield hold
@@ -105,17 +108,6 @@ def test_a_process_on_pipes_is_fed_and_heard_and_its_end_said(holder):
     assert list(h.folder.iterdir()) == []  # what is kept of a session is the service's to write (SBX-27)
 
 
-def test_USR_02_the_process_finds_what_the_holder_was_handed_on_a_descriptor_and_the_holder_has_it_no_more(holder, tmp_path):
-    (tmp_path / "plan").write_text("the plan")
-    with open(tmp_path / "plan", "rb") as plan:
-        h = holder("sh", "-c", 'eval "cat <&$SANDBOX_PLAN_FD"; echo; read line; echo done', plan=plan)
-    h.until("the plan")
-    held = {os.path.realpath(f"/proc/{h.proc.pid}/fd/{fd}") for fd in os.listdir(f"/proc/{h.proc.pid}/fd")}
-    assert str((tmp_path / "plan").resolve()) not in held
-    h.send(typed(b"\n"))
-    assert h.ended() == 0
-
-
 def test_SBX_27_what_the_service_has_is_kept_no_more(holder):
     """What it said it has is not sent again, though it asks for it from the start: it is gone here."""
     h = holder("sh", "-c", "head -c 3000000 /dev/zero; echo; echo all; read line")
@@ -129,9 +121,12 @@ def test_SBX_27_what_the_service_has_is_kept_no_more(holder):
     assert h.ended() == 0 and h.out.endswith(b"\nall\nall\n")
 
 
-def test_SVC_32_the_process_it_holds_has_none_of_its_token(holder):
-    h = holder("sh", "-c", 'echo "[${SANDBOX_SERVICE_TOKEN-none}]"')
-    assert "[none]" in h.until("]") and h.ended() == 0
+def test_SVC_32_the_token_is_on_no_command_line_and_in_no_environment_of_what_it_holds(holder, tmp_path):
+    h = holder("sh", "-c", "env; echo that was all; read line")
+    said, handed = h.until("that was all"), (tmp_path / "handed/holder").read_text()
+    assert handed not in said and handed.encode() not in Path(f"/proc/{h.proc.pid}/cmdline").read_bytes() + Path(f"/proc/{h.proc.pid}/environ").read_bytes()
+    h.send(typed(b"\n"))
+    assert h.ended() == 0
 
 
 def test_a_process_on_a_terminal_has_one_of_the_size_asked_for_which_follows_what_it_is_told(holder):

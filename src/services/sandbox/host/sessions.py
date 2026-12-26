@@ -14,13 +14,13 @@ changes (watch). Nothing here knows an agent, a plugin or a project.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
 import queue
 import re
 import secrets
-import shutil
 import threading
 import time
 from pathlib import Path
@@ -36,6 +36,7 @@ KEEPS = {"sessions": ("record", 1), "conversations": ("blob", 1), "output": ("lo
 # What is kept of a run, by its id on the services, whichever sessions it has meanwhile: the prompts that its chats ended without, once it was resumed
 # in a terminal (SBX-52): {the chat's id: their events}. The run's next chat shows them, and they are gone with it, or with the run.
 OF_RUNS = {"undelivered": ("blob", 1)}
+OF_BEFORE = ("log", "sock", "pid")  # in its directory: what a holder of a version before left
 AWAY = 10.0  # seconds a session's holder may hold no connection before the session has ended (SBX-28)
 RESTARTED = 30.0  # seconds it may after the daemon started, and has for its first one from its container's start on (SBX-35)
 NEVER = float("inf")
@@ -209,8 +210,11 @@ class Session:
                 self._ask(f"{shape}.remove", collection)
             except PortError as e:
                 LOG.warning(f"session {self.id}: not everything kept of it could be removed: {e}; it is gone from the list all the same")
-        shutil.rmtree(self.dir, ignore_errors=True)  # with what a holder of an earlier version left there
-        self.all.over(self.id)
+        with contextlib.suppress(OSError):  # gone with its last item
+            for name in OF_BEFORE:
+                (self.dir / name).unlink(missing_ok=True)
+            self.dir.rmdir()
+        self.all.tidy(self.id)
 
     # --- its holder's connection (SBX-27) -----------------------------------------------------------------
 
@@ -490,7 +494,7 @@ class Session:
         self._tell({"type": "exit", "code": code}, keep=True)
         for q in self.listeners:
             q.put(None)
-        self.all.over(self.id)
+        self.all.tidy(self.id)
 
     def _tell(self, event, keep=False):
         """To every open page, and into the log when a page opened later needs it too."""
@@ -955,7 +959,7 @@ class Sessions:
     def __init__(self, folder, store=None, home=None, starts=lambda s, argv, size: None, absent=None, over=lambda sid: None):
         self.dir, self.home = Path(folder), Path(home or os.environ.get("HOME") or Path.home())
         self.store = store or Storage("sandbox", {**KEEPS, **OF_RUNS}, {"HOME": str(self.home)})
-        self.starts, self.over = starts, over
+        self.starts, self.tidy = starts, over
         self.absent = absent or (lambda s: s.failed("its process never connected"))
         self.lock = threading.RLock()
         self.sessions = {}

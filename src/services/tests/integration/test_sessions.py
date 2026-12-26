@@ -1,23 +1,25 @@
 """The session daemon as a process of its own (the sandbox service's daemon, src/services/sandbox/host/
-daemon.py, started as its unit starts it: acceptance/services.py's Daemon), its sessions real
-processes under their holders: a stand-in run.sh from boot to its end, through a daemon that stops
-and starts again (a restart of its unit, an update), and a machine that goes down.
+daemon.py: acceptance/services.py's Daemon), its sessions real processes under their holders in containers of a stand-in
+Docker (stubs/own_containers.py): a stand-in run.sh from boot to its end, through a daemon that stops
+and starts again (a restart of its container, an update), and a machine that goes down.
 """
 import contextlib
 import json
 import os
+import shutil
 import signal
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 import pytest
-from support.harness import REPO
+from support.harness import REPO, Sandbox
 
 from support.locks import Watched
 
-from acceptance.services import SANDBOX, Daemon, own_block, prepare  # noqa: F401
+from acceptance.services import SANDBOX, Daemon, prepare
 from interfaces.service.host import sandbox as client
 from services.interface import wire
 from services.sandbox.host import daemon, sessions
@@ -26,31 +28,34 @@ STUB = REPO / "tests/stubs/chat_run.py"  # a sandbox that boots, then an agent s
 
 
 @pytest.fixture
-def held(tmp_path, monkeypatch):
+def docker():
+    """A stand-in Docker: `.fake` its FakeDocker, `.env` what a service needs to use it."""
+    folder = Path(tempfile.mkdtemp(prefix="sbd-", dir="/tmp"))
+    sb = Sandbox(folder)
+    sb.fake = sb.docker()
+    sb.given = {n: sb.env[n] for n in ("PATH", "FAKE_DOCKER", "DOCKER_HOST", "CLAUDE_SANDBOX_BROKER", "CLAUDE_SANDBOX_NETWORK_RANGE")}
+    yield sb
+    sb.close()
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def stub(where, *argv, **env) -> list[str]:
+    """The stand-in run's command, in the folder `where` and with `env`: its container's environment has nothing of a test's."""
+    return ["/usr/bin/env", "-C", str(where), f"STUB_DIR={where}", *(f"{k}={v}" for k, v in env.items()), sys.executable, str(STUB), *argv, "--chat"]
+
+
+@pytest.fixture
+def held(tmp_path, docker):
     """A client of the sandbox service's daemon of this test's own HOME (a short path, as install.sh
     leaves it), and sessions on the stub: `held.start_run(run_id)`, `held.until(id, test)` (asked of
-    the session's snapshot), `held.daemon` (stop() and start() it: a restart of its unit)."""
-    import shutil
-    import tempfile
-    from acceptance.services import SANDBOX, Daemon, prepare
-    docker = tmp_path / "bin/docker"
-    docker.parent.mkdir()
-    # It waits for as long as a file `docker-hold` lies in the test's folder: a Docker slow to answer.
-    docker.write_text('#!/bin/sh\n[ "$1" != inspect ] || { echo \'[{"Id": "\'$4\'", "Name": "/\'$4\'", "Config": {"Labels": {"claude-sandbox.owner": "\'$(id -u)\'"}}}]\'; exit; }\n[ "$1" != context ] || exit 1\n'
-                      f'while [ -e "{tmp_path}/docker-hold" ]; do sleep 0.02; done\necho "$*" >>"{tmp_path}/docker-calls"\n')
-    docker.chmod(0o755)
-    path = f"{tmp_path}/bin:/usr/bin:/bin"
-    monkeypatch.setenv("PATH", path)
-    monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")  # the stand-in docker, never a host's broker
+    the session's snapshot), `held.daemon` (stop() and start() it: a restart of its container)."""
     home = Path(tempfile.mkdtemp(prefix="ss-", dir="/tmp"))
-    prepare(home, {"PATH": path})
-    service = Daemon(home, {**os.environ, "HOME": str(home)}, name=SANDBOX[1], folder=SANDBOX[0]).start()
+    prepare(home, {"PATH": docker.env["PATH"]})
+    service = Daemon(home, {**os.environ, **docker.given, "HOME": str(home)}, name=SANDBOX[1], folder=SANDBOX[0]).start()
     c = client.Client(env={**os.environ, "HOME": str(home)})
-    env = {**os.environ, "STUB_BOOT": "0.05", "STUB_DIR": str(tmp_path)}
 
     def start(run_id="0a1b2c", kind="--run-id", **more):
-        return c.start(argv=[sys.executable, str(STUB), kind, run_id, "--chat"], cwd=tmp_path, env={**env, **more},
-                       run_id=run_id, key=f"p/{run_id}", meta={"project": "p"})
+        return c.start(argv=stub(tmp_path, kind, run_id, **{"STUB_BOOT": "0.05", **more}), run_id=run_id, key=f"p/{run_id}", meta={"project": "p"})
 
     def until(sid, test, within=10):
         for _ in range(within * 50):
@@ -71,7 +76,6 @@ def held(tmp_path, monkeypatch):
                 break
             time.sleep(0.02)
     finally:
-        (tmp_path / "docker-hold").unlink(missing_ok=True)
         (tmp_path / "hold").unlink(missing_ok=True)
         service.stop()
         shutil.rmtree(home, ignore_errors=True)
@@ -166,13 +170,13 @@ def test_a_session_runs_on_through_a_daemon_that_leaves_and_one_that_takes_its_p
     assert held.snapshot(s["id"])["events"][-1]["type"] == "exit"
 
 
-def test_a_stopped_session_is_hung_up_and_a_removed_one_leaves_nothing(held):
+def test_a_stopped_session_is_hung_up_and_a_removed_one_leaves_nothing(held, docker):
     s = held.start_run()["session"]
     held.prompt(s["id"], "long")
     held.until(s["id"], lambda snap: snap["status"] == "working")
     held.stop(s["id"])
     ended = held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)
-    assert not (held.tmp / "docker-calls").exists()  # no container is removed by its name: a run's go as it closes (SBX-14, INST-147)
+    assert not [c for c in docker.fake.calls("rm") if any(w.startswith("sandbox-") for w in c)]  # its agent's container is not removed by its name: a run's go as it closes (SBX-14, INST-147)
     assert ended["status"] is None
     again = held.start_run(kind="--resume")  # resumed: it takes the ended one's place, and carries on
     assert again["new"] and [x["id"] for x in held.list()] == [again["session"]["id"]]
@@ -239,7 +243,7 @@ def test_a_session_killed_with_the_machine_is_ended_and_lost_for_its_starter_to_
 def test_SBX_27_what_a_session_prints_while_no_daemon_listens_is_all_there_with_the_next(held):
     """Its holder looks for one again and again, and starts where the one before left off: nothing twice, nothing lost."""
     said = [sys.executable, "-uc", "import time\nfor n in range(40): print(f'line {n}'); time.sleep(0.05)\ninput()"]
-    sid = held.start(argv=said, cwd=held.tmp)["session"]["id"]
+    sid = held.start(argv=said)["session"]["id"]
     held.until(sid, lambda snap: "line 3" in str(snap["events"]))
     held.daemon.kill()  # without a word: it saved nothing as it went
     time.sleep(0.5)
@@ -271,28 +275,21 @@ DEMO = {"demo app branch fix/x": "The demo of branch fix/x of app"}
 
 
 @pytest.fixture
-def served(tmp_path, monkeypatch):
+def served(tmp_path, docker, monkeypatch):
     """The daemon in this process (to hold its first start in the making), in a HOME of its own, its
     sessions real processes under their holders, asked at its address by clients of their own, as
     different drivers ask it."""
-    import shutil
-    import tempfile
-    path = f"{tmp_path}/bin:/usr/bin:/bin"
-    monkeypatch.setenv("PATH", path)
-    (tmp_path / "bin").mkdir()
-    (tmp_path / "bin/docker").write_text("#!/bin/sh\n")
-    (tmp_path / "bin/docker").chmod(0o755)
-    monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
+    for name, value in docker.given.items():
+        monkeypatch.setenv(name, str(value))
     home = Path(tempfile.mkdtemp(prefix="sv-", dir="/tmp"))
-    prepare(home, {"PATH": path})
+    prepare(home, {"PATH": docker.env["PATH"]})
     held = daemon.Sandbox()
     held.address = wire.address("sandbox")  # the test's own port, not its manifest's (SVC-71)
-    held.start({"HOME": str(home), "PATH": path})
+    held.start({**os.environ, "HOME": str(home)})
     threading.Thread(target=held.serve, daemon=True).start()
-    env = {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
 
     def start(c, run_id):
-        return c.start(argv=[sys.executable, str(STUB), "--run-id", run_id, "--chat"], cwd=tmp_path, env=env, run_id=run_id,
+        return c.start(argv=stub(tmp_path, "--run-id", run_id, STUB_BOOT="0.01"), run_id=run_id,
                        key=f"app/{run_id}", meta={"project": "app", "role": "coder"}, locks=DEMO,
                        prompt={"text": f"build it, {run_id}"})
     held.start_run, held.client = start, lambda: client.Client(env={**os.environ, "HOME": str(home)})
@@ -310,11 +307,11 @@ def served(tmp_path, monkeypatch):
 
 def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_branch_is_free_once_it_ended(served, monkeypatch):
     """DEV-88 across drivers: each start a client of its own, at the daemon's address. The first is held
-    as it starts its holder, until the second has found the sessions' lock held (or got past the check
-    to start a holder of its own, as it would if the check and the start were apart). Then DEV-90."""
+    as it starts its container, until the second has found the sessions' lock held (or got past the check
+    to start one of its own, as it would if the check and the start were apart). Then DEV-90."""
     entered, arrived, go = threading.Event(), threading.Event(), threading.Event()
     served.sessions.lock = Watched(served.sessions.lock, arrived)
-    hold = sessions.hold
+    starts = served.sessions.starts
 
     def holding(*a, **kw):
         if entered.is_set():
@@ -322,8 +319,8 @@ def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_b
         else:
             entered.set()
             assert go.wait(10)
-        return hold(*a, **kw)
-    monkeypatch.setattr(sessions, "hold", holding)
+        return starts(*a, **kw)
+    monkeypatch.setattr(served.sessions, "starts", holding)
     results = {}
 
     def one(run_id):
@@ -353,17 +350,3 @@ def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_b
         time.sleep(0.02)
     assert served.start_run(served.client(), "cccccc")["new"]  # the holder ended: the branch is free
 
-
-@pytest.mark.parametrize("spoil, message", [
-    (lambda f: f.unlink(), "environment is missing: run ./install.sh"),               # INST-91
-    (lambda f: f.chmod(0o666), "environment is writable by others \\(mode 0666\\)"),  # INST-94
-])
-def test_without_a_safe_environment_file_the_sandbox_service_does_not_start(short_tmp, own_block, spoil, message):  # noqa: F811  the fixture, by name
-    """It is a process of the host, whose environment the file gives (until stage 4's part 4.3b2); the services in containers take none of theirs from it."""
-    import re
-    prepare(short_tmp, {"PATH": os.environ["PATH"]})
-    spoil(short_tmp / ".config/claude-sandbox/environment")
-    d = Daemon(short_tmp, name=SANDBOX[1], folder=SANDBOX[0])
-    d.start(wait=False)
-    assert d.proc.wait(30) == 1
-    assert re.search("ERROR sandbox service: cannot start: .*" + message, d.said()), d.said()  # LOG-17

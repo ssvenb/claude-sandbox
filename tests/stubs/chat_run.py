@@ -140,7 +140,7 @@ if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run
     record, _ = ask("records", {"op": "record.get", "args": at})
     if record:  # its id on the services, kept with the run's record as run.sh keeps it
         ask("records", {"op": "record.put", "args": {**at, "value": {**record["value"], "services": [RUN]}, "expect": record["version"]}})
-emit(type="hello", agent="claude")
+emit(type="hello", agent="claude", confirms=True)
 time.sleep(BOOT)
 if resumed:
     emit(type="user", text="What was said before the resume")
@@ -260,11 +260,18 @@ def aside(sid, text):
 prompts = queue.Queue()
 threading.Thread(target=lambda: [turn(text) for text in iter(prompts.get, None)], daemon=True).start()
 
+had = 0  # the number of the last line it took (SBX-44)
 for line in sys.stdin:
     try:
         command = json.loads(line)
     except ValueError:
         continue
+    if "n" in command:
+        new = command.pop("n") == had + 1
+        had += new
+        emit(type="got", n=had)
+        if not new:  # sent again: it has it
+            continue
     with open(HERE / "commands", "a") as f:
         f.write(json.dumps(command) + "\n")
     if command["type"] == "prompt":

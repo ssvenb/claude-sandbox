@@ -3,7 +3,7 @@
     anyconnect(host)       ocserv, on port 4443 of the host: a split tunnel for all of 10.0.0.0/8, in which the runs' networks lie (INST-144), and the DNS server CORP_DNS for the domain corp.test alone
       session(host, image) a login there as the vpn plugin's host side does it (AC-03): what is in /run/credentials/anyconnect-session
     netbird(host)          NetBird's management and signal servers, of the version the plugin installs, with an account of the test's; the one who signs in there is anybody with a token of the test's own key
-      setup_key(host, dns=False)   a setup key of it, single-use (NB-03); with `dns` its peers are in a group whose DNS server, CORP_DNS's address on the host, is to be asked for every name (a "primary" nameserver group)
+      setup_key(host, dns=False)   a setup key of it, single-use (NB-03); with `dns` its peers are in a group whose DNS server, one on the host, is to be asked for every name (a "primary" nameserver group)
 
 Everything on the host's own addresses, which a container reaches over its way out."""
 from __future__ import annotations
@@ -50,8 +50,13 @@ def address(host) -> str:
     return host.sh("hostname -I").split()[0]
 
 
+def packages(host, *names: str) -> None:
+    host.sh(f"dpkg -s {' '.join(names)} >/dev/null 2>&1 || {{ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends {' '.join(names)} >/dev/null; }}", timeout=600)
+
+
 def anyconnect(host) -> None:
-    host.sh("apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ocserv dnsmasq-base >/dev/null && (systemctl disable --now ocserv.service ocserv.socket 2>/dev/null; true)", timeout=600)
+    packages(host, "ocserv", "dnsmasq-base")
+    host.sh("systemctl disable --now ocserv.service ocserv.socket 2>/dev/null; true")
     host.sh("mkdir -p /etc/ocserv && cat >/etc/ocserv/test.conf", input=OCSERV)
     host.sh(f"cd /etc/ocserv && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout test.key -out test.pem -days 3 -subj /CN={address(host)} -addext subjectAltName=IP:{address(host)} 2>/dev/null")
     host.sh("printf 'of-the-vpn\\nof-the-vpn\\n' | ocpasswd -c /etc/ocserv/test.passwd nina")
@@ -129,7 +134,7 @@ def setup_key(host, dns: bool = False) -> str:
     group = api(host, "POST", "groups", {"name": f"sandboxes-{secrets.token_hex(3)}"})
     assert group, "the check itself: NetBird made no group"
     if dns:
-        resolver(host)
+        packages(host, "dnsmasq-base")
         asked = {"name": f"every name of {group['name']}", "description": "", "nameservers": [{"ip": address(host), "ns_type": "udp", "port": 5353}], "enabled": True, "groups": [group["id"]], "primary": True, "domains": [], "search_domains_enabled": False}
         if host.run("systemctl is-active --quiet cs-test-dns-of-all").status != 0:
             host.sh(f"systemd-run --quiet --unit cs-test-dns-of-all dnsmasq --keep-in-foreground --conf-file=/dev/null --no-hosts --port=5353 --listen-address={address(host)} --bind-interfaces")

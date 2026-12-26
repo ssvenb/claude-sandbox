@@ -54,7 +54,7 @@ from support.harness import REPO, load
 from acceptance.services import (SANDBOX, Daemon, drop_block, drop_holds, host_environment, needs_services, new_block,
                                  prepare, service_daemon, shown)
 from acceptance.services import settings_of, until as waiting
-from acceptance.delegation_service import DELEGATION, Delegating, Driver, OrchestratorDriver, run_env, split
+from acceptance.delegation_service import DELEGATION, Delegating, Driver, OrchestratorDriver, reaching, run_env, split
 
 
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
@@ -395,6 +395,8 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
         where the MCP server offers the tool (ORC-55): no "no such tool" passes for a refusal."""
         if not offered:
             offered.extend(t["name"] for t in rpc("tools/list")["result"]["tools"])
+            reaching(tool)
+            w.answers.clear()
         assert name in offered, f"the orchestrator's MCP server offers no tool {name!r} (ORC-55): {offered}"
         reply = rpc("tools/call", name=name, arguments=arguments)
         if "error" in reply:  # refused by the MCP server itself (an unknown tool, arguments not of its schema)

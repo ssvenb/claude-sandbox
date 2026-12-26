@@ -64,7 +64,8 @@ def test_ORC_59_its_directory_is_HOMEs_whatever_the_environment_says(delegation_
     d.driver.open("abc123", run_env(delegation_home.env))
     kept = [p for p in own.rglob("*") if p.is_file() and "abc123" in str(p)]
     assert kept, f"ORC-59, SVC-10: nothing of the run is kept in {own}: {list(own.rglob('*'))}"
-    assert not list(elsewhere.rglob("*delegation*")) and not [p for p in delegation_home.path.rglob("*") if p.is_socket() and own in p.parents], f"ORC-59: {list(elsewhere.rglob('*'))}"
+    assert not list(elsewhere.rglob("*delegation*")), f"ORC-59: it keeps something in {variable}'s {list(elsewhere.rglob('*'))}"
+    assert not (sockets := [p for p in own.rglob("*") if p.is_socket()]), f"ORC-56: the service has a socket for the run: {sockets}"
 
 
 def test_ORC_59_no_directory_in_tmp(delegation_home):

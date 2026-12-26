@@ -108,6 +108,7 @@ def netbird(host) -> None:
               "DeviceAuthorizationFlow": {"Provider": "none", "ProviderConfig": {}}}
     host.sh("mkdir -p /root/netbird/www /root/netbird/etc && cat >/root/netbird/etc/management.json", input=json.dumps(config))
     host.sh("bash", input=SIGNED.replace("@ISSUER@", issuer))
+    host.run("systemctl stop cs-test-keys; docker rm --force cs-test-signal cs-test-management")  # made anew after Sysbox's installation, which wants no container there
     host.sh(f"systemd-run --quiet --unit cs-test-keys python3 -I -m http.server {KEYS} --bind 0.0.0.0 --directory /root/netbird/www")
     for image in ("management", "signal"):
         host.sh(f"docker pull --quiet netbirdio/{image}:{version()}", timeout=600)

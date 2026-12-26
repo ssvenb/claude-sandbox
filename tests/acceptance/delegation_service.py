@@ -174,6 +174,13 @@ class Asked(threading.Thread):
         return said["error"]["message"]
 
 
+def reaching(tool) -> None:
+    """`tool(name)`, an agent's, reaches the delegation service and is answered: asked before a test's first use of the tools, so that no refusal a test
+    waits for is that of a client which never got there."""
+    said, failed = tool("group")
+    assert not failed and "group" in said, f"ORC-56, SBX-36: the orchestrator's tools, with the container's token and the service's address, do not reach the delegation service: {said}"
+
+
 RUNS_OWN = ("SANDBOX_GROUP", "SANDBOX_ROLE")  # what of a run's environment its sessions never get (ORC-67)
 
 

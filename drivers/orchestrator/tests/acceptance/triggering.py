@@ -21,7 +21,7 @@ import time
 import pytest
 from support.harness import REPO
 
-from acceptance.delegation_service import Delegating, run_env
+from acceptance.delegation_service import Delegating, reaching, run_env
 from acceptance.polling import Served
 from acceptance.services import host_environment, SANDBOX, STATE, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
 from interfaces.driver.host import sessions
@@ -204,9 +204,10 @@ class Agent:
     """An orchestrator's agent: its MCP server in its run's container."""
 
     def __init__(self, container):
+        self.container = container  # its token's file is there as long as this is
         self.proc = subprocess.Popen([sys.executable, str(MCP)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                                      env=container.env())
-        self.calls = iter(range(1, 10**6))
+        self.calls, self.reached = iter(range(1, 10**6)), False
 
     def send(self, name, **arguments):
         mine = next(self.calls)
@@ -223,6 +224,9 @@ class Agent:
         return (text if result.get("isError") else json.loads(text)), bool(result.get("isError"))
 
     def tool(self, name, **arguments):
+        if not self.reached:
+            self.reached = True
+            reaching(self.tool)
         return self.receive(self.send(name, **arguments))
 
     def settle(self):

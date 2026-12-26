@@ -21,7 +21,7 @@ import time
 import pytest
 from support.harness import REPO
 
-from acceptance.delegation_service import DELEGATION, Container, Delegating, run_env
+from acceptance.delegation_service import DELEGATION, Container, Delegating, reaching, run_env
 from acceptance.polling import Served
 from acceptance.services import (POLL, SANDBOX, Hold, host_environment, let_go, needs_services, open_run, prepare,
                                  service_daemon)
@@ -59,7 +59,7 @@ class Agent:
         self.container = container
         self.proc = subprocess.Popen([sys.executable, str(MCP), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      text=True, env=container.env())
-        self.calls = iter(range(1, 10**6))
+        self.calls, self.reached = iter(range(1, 10**6)), False
 
     def send(self, method, **params):
         mine = next(self.calls)
@@ -77,6 +77,9 @@ class Agent:
 
     def tool(self, name, **arguments):
         """(its answer, whether it is an error)."""
+        if not self.reached:
+            self.reached = True
+            reaching(self.tool)
         result = self.rpc("tools/call", name=name, arguments=arguments)["result"]
         text = result["content"][0]["text"]
         return (text if result.get("isError") else json.loads(text)), bool(result.get("isError"))

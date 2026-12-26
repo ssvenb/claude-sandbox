@@ -69,6 +69,8 @@ def tun(host) -> None:
 
 def sysbox(host) -> None:
     """Its real package, where the test's host has a stand-in, and that it runs a container here."""
+    host.run("docker rm --force cs-test-signal cs-test-management")  # NetBird's servers: the package installs beside no container
+    host.has.pop("netbird", None)
     no_sysbox(host)
     done = host.install_host(*PINNED)
     assert done.status == 0, f"the check itself: Sysbox did not install: {done.said[-2500:]}"
@@ -80,13 +82,13 @@ def sysbox(host) -> None:
 
 KINDS = {
     "no plugin of the two": lambda host: {},
+    "Sysbox, with a Docker of its own": lambda host: {"ENABLED_PLUGINS": "virtualization", "VIRTUALIZATION_DOCKER": "1"},
     "the vpn plugin's AnyConnect service": lambda host: {
         "ENABLED_PLUGINS": "vpn", "VPN_SERVICES": "anyconnect", "VPN_AC_SERVER": vpn_servers.address(host), "FILE": "anyconnect-session", "HOLDS": vpn_servers.session(host, IMAGE)},
     "the vpn plugin's NetBird service": lambda host: {
         "ENABLED_PLUGINS": "vpn", "VPN_SERVICES": "netbird", "NB_MANAGEMENT_URL": f"http://{vpn_servers.address(host)}:{vpn_servers.MANAGEMENT}", "FILE": "netbird-setup-key", "HOLDS": vpn_servers.setup_key(host)},
     "a NetBird whose own DNS server is to be asked for every name": lambda host: {
         "ENABLED_PLUGINS": "vpn", "VPN_SERVICES": "netbird", "NB_MANAGEMENT_URL": f"http://{vpn_servers.address(host)}:{vpn_servers.MANAGEMENT}", "FILE": "netbird-setup-key", "HOLDS": vpn_servers.setup_key(host, dns=True)},
-    "Sysbox, with a Docker of its own": lambda host: {"ENABLED_PLUGINS": "virtualization", "VIRTUALIZATION_DOCKER": "1"},
 }
 FEATURES = {"vpn": ["tun"], "virtualization": ["sysbox"]}
 # What each says as it boots once its service is up.

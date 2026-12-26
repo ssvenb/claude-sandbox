@@ -1,7 +1,7 @@
 """A run's VS Code with everything real but VS Code itself, on the services' stack (stack_host.py, stack_runs.py: a real Docker under a real systemd, the session started as every driver starts it), for step 5 of part 4.4 of stage 4:
 REQUIREMENTS.md › Web UI › VS Code: WEB-108, WEB-110 to WEB-112, WEB-116, WEB-142; › The sandbox service: SBX-13, SBX-14, SBX-23; › The runs' networks: NET-05, NET-07; SECURITY.md: SEC-113, SEC-114, WEB-114. The vs-code plugin is this
 checkout's, but for its image: a small one, in which `code` is a stand-in (vscode_code.py). The web UI server is this checkout's, as NAME, on loopback. What a browser does with it: web/tests/e2e/acceptance/test_vscode_tab.py;
-each way to ask at the container's port: drivers/web/tests/acceptance/test_vscode.py."""
+each way to ask at the container's port: drivers/web/tests/acceptance/test_vscode.py; with the real VS Code: test_stack_vscode_real.py, which has its host and its session from here."""
 import json
 import re
 import shlex
@@ -52,16 +52,17 @@ print(json.dumps({"reached": reached, "routes": [line.split()[1] for line in ope
 WS = {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
 
 
-@pytest.fixture(scope="module")
-def host():
+def with_vscode(recipe: str | None = None):
+    """A host with the stack and a project with VS Code, for a file's `host`; `recipe` in the place of the plugin's own Dockerfile."""
     stack_host.needed()
     h = stack_host.Host()
     try:
         prepared = h.install_host()
         assert prepared.status == 0, prepared.said
         lay_out(h)
-        h.sh(f"cat >{shlex.quote(h.checkout)}/plugins/vs-code/vscode.Dockerfile", user=NAME, input=vscode_code.RECIPE)
-        h.committed("a small image in the place of VS Code's")
+        if recipe is not None:
+            h.sh(f"cat >{shlex.quote(h.checkout)}/plugins/vs-code/vscode.Dockerfile", user=NAME, input=recipe)
+            h.committed("a small image in the place of VS Code's")
         stack_runs.project(h, stack_runs.PROJECT, {"vs-code": {"enabled": True}})
         h.installed = h.install()
         h.runs, h.one = Runs(h), None
@@ -70,9 +71,15 @@ def host():
         h.close()
 
 
+@pytest.fixture(scope="module")
+def host():
+    yield from with_vscode(vscode_code.RECIPE)
+
+
 @pytest.fixture
 def vscode(host):
-    """`vscode()`: the file's session, up, with its VS Code, asked for through the web UI server; its first use brings both up. `.name` the container's, `.where` what a driver is told."""
+    """`vscode()`: the file's session, up, with its VS Code, asked for through the web UI server; its first use brings both up. `.name` the container's, `.where` what a driver is told, `.first` what the first request ever
+    made there was answered, right after that."""
     up = Up(host)
 
     def go():
@@ -86,6 +93,8 @@ def vscode(host):
         said = where(host, s)
         assert set(said.get("ok") or ()) == {"host", "port", "secret"}, f"SBX-23: a driver that asks for the run's VS Code is answered {said}"
         s.where, last = said["ok"], []
+        if not hasattr(s, "first"):
+            s.first = direct(host, s, s.page, {PAGE: s.where["secret"]})
         assert host.until(lambda: last.__setitem__(slice(None), through(host, s.page)) or last[0] == 200, 180, 1), f"WEB-108: the run's VS Code is not answered: {last}\n{log(host)}"
         return s
     return go
@@ -118,6 +127,7 @@ def test_WEB_108_WEB_110_WEB_111_vs_code_is_served_through_the_web_ui_from_a_con
     """WEB-108, WEB-110, WEB-111, SBX-13, SBX-23: VS Code in the run's container answers a request and a WebSocket made to the web UI server under /plugins/vs-code/<RUN_ID>/. The container runs as the user, without a
     capability, on one network, which leads nowhere outside and has no other member; a driver is told the address it has there; Docker publishes no port of it."""
     s = vscode()
+    assert s.first[0] == 200, f"SBX-23: a driver was told where it is before it answers: {s.first}"
     status, said = through(host, f"{s.page}?folder=/workspace")
     assert status == 200 and said.startswith(f"GET {s.page}?folder=/workspace "), f"WEB-108: {status} {said[:300]}"
     assert through(host, f"{s.page}ws", ws=True) == [101, vscode_code.WS]

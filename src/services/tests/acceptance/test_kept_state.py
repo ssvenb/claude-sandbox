@@ -25,13 +25,13 @@ KEEPING = {"sandbox": SANDBOX, "agent": AGENT, "credentials": ("credentials", "c
 
 
 @pytest.fixture
-def serve(home):
+def serve(home, docker_env):
     """`serve(name)`: that service's daemon in `home`, answering."""
     daemons = []
 
     def go(name):
         folder, directory = KEEPING[name]
-        daemons.append(Daemon(home, name=directory, folder=folder).start())
+        daemons.append(Daemon(home, {**os.environ, "HOME": str(home), **docker_env}, name=directory, folder=folder).start())
         return daemons[-1]
     yield go
     for d in daemons:

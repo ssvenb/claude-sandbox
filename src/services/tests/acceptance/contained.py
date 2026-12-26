@@ -112,7 +112,8 @@ waits() {
   touch "{tmp}/start-came"
   while [ ! -e "{tmp}/start-goes-on" ]; do sleep 0.05; done
 }
-if [ "$1" = start ]; then
+for last do :; done
+if [ "$1" = start ] && case "$("{docker}" inspect --format '{{.Name}}' "$last")" in /sandbox-*) true ;; *) false ;; esac; then  # the agent's container, not the run's own (SBX-32)
   waits before
   "{docker}" "$@"
   status=$?

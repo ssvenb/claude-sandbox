@@ -196,10 +196,17 @@ def stand_in_docker():
     stand_in = Sandbox(folder)
     stand_in.docker()
     try:
-        yield {n: stand_in.env[n] for n in ("PATH", "FAKE_DOCKER", "DOCKER_HOST", "CLAUDE_SANDBOX_BROKER")}
+        yield {n: stand_in.env[n] for n in ("PATH", "FAKE_DOCKER", "DOCKER_HOST", "CLAUDE_SANDBOX_BROKER", "CLAUDE_SANDBOX_NETWORK_RANGE")}
     finally:
         stand_in.close()
         shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.fixture
+def docker_env():
+    """stand_in_docker()'s, for a fixture that starts a service itself."""
+    with stand_in_docker() as env:
+        yield env
 
 
 @pytest.fixture

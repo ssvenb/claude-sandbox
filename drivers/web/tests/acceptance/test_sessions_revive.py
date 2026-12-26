@@ -58,7 +58,7 @@ def machine():
     (settings / "projects/proj.json").write_text(json.dumps({"group": "work"}))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SANDBOX_", "XDG_")) and k != "INVOCATION_ID"}
     env.update(HOME=str(home), PATH=f"{home}/bin:{Path(sys.executable).parent}:/usr/bin:/bin", CLAUDE_SANDBOX_BROKER="",
-               STUB_BOOT="0.05", STUB_DIR=str(home / "stub"), **{n: stand_in.env[n] for n in ("FAKE_DOCKER", "DOCKER_HOST")})
+               STUB_BOOT="0.05", STUB_DIR=str(home / "stub"), **{n: stand_in.env[n] for n in ("FAKE_DOCKER", "DOCKER_HOST", "CLAUDE_SANDBOX_NETWORK_RANGE")})
     prepare(home, env)
     yield home, env
     drop_block(block)

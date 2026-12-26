@@ -34,7 +34,7 @@ def host(request):
 @pytest.mark.parametrize("host, answers", [(name, answers) for name, (_, answers) in UPDATES.items()], ids=list(UPDATES), indirect=["host"])
 def test_STK_12_STK_19_STK_20_SBX_49_the_update_ends_the_sessions_of_before_which_can_be_resumed(host, answers):
     """STK-19, STK-20, STK-12, SBX-49, STO-12, SVC-01: a chat and a terminal session of the earlier version run. install-host.sh leaves them running; then install.sh, asked nothing and answering nothing, ends with status 0. It said, before it ended them, how many sessions end and that what is not pushed from /workspace
-    is lost, and then named each, by its id, project and title, as one to resume. Both are over, listed, not lost; the `on_exit` hook of each run ran once (where the old service did not answer, at most once: the new service has none run, but the job of before runs its own as it hears that its run is not open, unless its executor has killed it by then); no process, unit, agent's container, credential or plan of before is left; the seven services run in the
+    is lost, and then named each, by its id, project and title, as one to resume. Both are over, listed, not lost; the `on_exit` hook of each run ran once, unless the old service did not answer: then none did; no process, unit, agent's container, credential or plan of before is left; the seven services run in the
     stack; and each run is resumed with its conversation."""
     prepared = host.install_host()
     assert prepared.status == 0, f"the check itself: the earlier version's install-host.sh: {prepared.said[-2500:]}"
@@ -88,7 +88,7 @@ def test_STK_12_STK_19_STK_20_SBX_49_the_update_ends_the_sessions_of_before_whic
         summary = kept.get(s.id)
         hold(summary is not None, f"STK-12, STO-12: the session {s.id} is not listed any more: {kept}")
         hold(summary and summary["exit"] is not None and summary["lost"] is False, f"STK-19, SBX-49, WEB-37: the session {s.id} is {summary}")
-        hold(s.left() == 1 or not answers and s.left() == 0, f"STK-19: the on_exit hook of {s.run} ran {s.left()} times")
+        hold(s.left() == (1 if answers else 0), f"STK-19: the on_exit hook of {s.run} ran {s.left()} times")
     of_a_run = "holder\\.py|driver/host/(__main__|executor|run_job)\\.py|views\\.py job stage"
     # A holder hangs up its process and gives it 75 s (SBX-29).
     once(lambda: not processes(host, of_a_run), 120)

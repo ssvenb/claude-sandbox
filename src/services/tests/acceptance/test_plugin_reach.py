@@ -520,7 +520,7 @@ def test_SBX_46_a_hook_that_asks_for_its_agents_name_is_refused_and_the_run_star
     name = f"sandbox-{cred.sb.env['RUN_ID']}"
     assert len(done.log) == 2 and all(e.get("kind") == "refused" and name in e["text"] for e in done.log), f"SBX-46: {done.log}\n{done.said[-1500:]}"
     assert done.returncode == 0, f"SBX-46: the run failed for it: exit {done.returncode}\n{done.said[-2500:]}"
-    created = [b["name"] for b in rt.FakeDocker(cred.sb.tmp / "fake-docker").created()]
+    created = [b["name"] for b in rt.FakeDocker(cred.sb.tmp / "fake-docker").created() if not b["name"].startswith("claude-sandbox-executor-")]
     assert created == [name], f"SBX-46: {created}"
 
 

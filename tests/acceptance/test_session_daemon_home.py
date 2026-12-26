@@ -57,7 +57,7 @@ def user(short_tmp):
     (short_tmp / "stand-in").mkdir()
     stand_in = Sandbox(short_tmp / "stand-in")  # the Docker in whose containers its sessions' processes run (SBX-32)
     stand_in.docker()
-    base.update(HOME=str(home), SANDBOX_SESSIONS_IDLE="30", LANG="C.UTF-8", **{n: stand_in.env[n] for n in ("PATH", "FAKE_DOCKER", "DOCKER_HOST", "CLAUDE_SANDBOX_BROKER")})
+    base.update(HOME=str(home), SANDBOX_SESSIONS_IDLE="30", LANG="C.UTF-8", **{n: stand_in.env[n] for n in ("PATH", "FAKE_DOCKER", "DOCKER_HOST", "CLAUDE_SANDBOX_BROKER", "CLAUDE_SANDBOX_NETWORK_RANGE")})
     prepare(home, base)
 
     class User:

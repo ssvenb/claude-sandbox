@@ -406,7 +406,7 @@ def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_w
     said = done.stdout + done.stderr
     assert done.returncode == 1, f"SVC-09: exit {done.returncode}\n{said}"
     assert "container started" not in said and not [c for c in (sb.tmp / "fake-docker").glob("containers.json")
-                                                     if json.loads(c.read_text())], said
+                                                     if [one for one in json.loads(c.read_text()) if one["Name"].startswith("/sandbox-")]], said
     assert all(command in said for command in where_to_look("credentials")) and "systemctl --user" not in said, f"SVC-08: {said}"
     where = address_of(sb.home, "credentials")
     assert shown(where) in said, f"SVC-08: the address is not named: {said}"

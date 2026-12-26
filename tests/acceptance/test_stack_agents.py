@@ -16,7 +16,7 @@ from acceptance.test_stack_runs import REACHES, everywhere, members
 
 SECRET = "/run/claude-sandbox"  # SBX-36
 ALWAYS = {"credproxy"}  # NET-02: of the services, on the network of every agent's container
-RUNS = {"a project's run": ({"role": CODER}, ALWAYS), "an orchestrator's run": ({"group": GROUP, "role": LEAD}, {*ALWAYS, "delegation"}), "a run with the plugin that orchestrates nothing": ({"group": GROUP, "role": HELPER}, ALWAYS)}
+RUNS = {"a project's run": (lambda runs: runs.start(role=CODER), ALWAYS), "an orchestrator's run": (lambda runs: runs.group(LEAD), {*ALWAYS, "delegation"}), "a run with the plugin that orchestrates nothing": (lambda runs: runs.group(HELPER), ALWAYS)}
 ORCHESTRATOR = "an orchestrator's run"
 
 
@@ -44,7 +44,7 @@ def run(host):
     def go(which: str):
         assert stack.installed.status == 0
         if which not in host.up:
-            s = host.runs.start(**RUNS[which][0])
+            s = RUNS[which][0](host.runs)
             s.up()
             host.up[which] = s
         s = host.up[which]
@@ -199,7 +199,7 @@ def test_NET_06_ORC_64_a_service_made_anew_is_on_the_agents_networks_again_and_t
 
 def test_NET_07_SBX_36_of_an_orchestrators_run_that_is_over_no_network_and_no_token_is_left(host, run):
     """NET-07, SBX-33, ORC-62: an orchestrator's run is stopped: its agent's own network is gone, though the services were on it, with the rest of the session's; its token lies nowhere in the services' state; the services and another run go on."""
-    other, s = run("a project's run"), host.runs.start(group=GROUP, role=LEAD, run="0d0e0f").up()
+    other, s = run("a project's run"), host.runs.group(LEAD).up()
     own, _ = nets(host, s)
     token = secret_of(host, s.agent)["token"].strip()
     assert host.run(f"grep -rqs {token} {STATE}").status == 0, "the check itself: the token is not found while the run is up"

@@ -1,6 +1,7 @@
 """Acceptance: REQUIREMENTS.md › Web UI › Session lifecycle, WEB-37: when the web UI server starts, it
 resumes each chat session whose holder went without saying how it ended (a reboot), as soon as
-Docker answers (or once it has waited 300 s for it), and the session carries on as it was.
+Docker answers (or once it has waited 300 s for it), and the session carries on as it was. And WEB-36: a restart of the
+server alone ends no session.
 
 The machine is HOME's sandbox service, a process of its own as its container starts it, and a chat on the stand-in run.sh
 (tests/stubs/chat_run.py), all killed at once mid-turn, Docker's daemon with them; the service comes up again, and the web UI server after it (its main.py), beside a `docker` that does not answer until the test lets it. The same with a real machine that boots: tests/acceptance/test_stack_runs_end.py."""
@@ -103,6 +104,55 @@ def test_WEB_37_SBX_34_the_server_resumes_a_chat_lost_with_the_machine_as_soon_a
         proc.terminate()
         proc.wait(20)
         proc.stdout.close()
+        for s in held.list():
+            held.remove(s["id"])
+        daemon.stop()
+
+
+def test_WEB_36_a_restart_of_the_server_cuts_no_session_off(own_services, machine):
+    """WEB-36: a chat started through the web UI server is in the middle of a turn as the server is stopped, as systemd stops it
+    (an update): the session goes on without it, and the server started next has it, running, in the same turn, takes its turn's
+    interrupt and hands the agent, still the same one, the next prompt."""
+    home, env = machine
+    daemon = service_daemon(home, SANDBOX, env)
+    held, servers = sessions.connect(env=env), []
+
+    def serve():
+        proc = subprocess.Popen([sys.executable, "-c", SERVER, str(REPO / "drivers/web/main.py"), str(home / "stub/run.sh"), str(REPO / "src")],
+                                stdout=subprocess.PIPE, text=True, env=env, cwd=home)
+        servers.append(proc)
+        base = proc.stdout.readline().split()[1].rstrip("/")
+
+        def ask(path, body=None):
+            data = None if body is None else json.dumps(body).encode()
+            with urllib.request.urlopen(urllib.request.Request(base + path, data, {"Content-Type": "application/json"}), timeout=60) as said:
+                return json.load(said)
+        return proc, ask
+
+    def one(ask):
+        [session] = ask("/api/state")["sessions"]
+        return session
+    try:
+        first, ask = serve()
+        sid = ask("/api/sessions", {"project": "proj", "kind": "run", "task": "long"})["id"]
+        assert until(lambda: one(ask)["status"] == "working" and len(prompts(home)) == 1, 60), f"the check itself: {one(ask)}"
+        first.terminate()
+        first.wait(30)
+        there = [(s["id"], s["exit"], s["status"]) for s in held.list()]
+        assert there == [(sid, None, "working")], f"WEB-36: the server's end ended the session: {there}"
+        _, ask = serve()
+        now = one(ask)
+        assert (now["id"], now["exit"], now["status"]) == (sid, None, "working"), f"WEB-36: {now}"
+        ask(f"/api/sessions/{sid}/interrupt", {})
+        assert until(lambda: one(ask)["status"] != "working", 60), f"WEB-36: the turn goes on: {one(ask)}"
+        ask(f"/api/sessions/{sid}/messages", {"text": "and now this"})
+        assert until(lambda: len(prompts(home)) == 2, 60), f"WEB-36: the agent got no prompt from the new server: {prompts(home)}"
+        assert "and now this" in prompts(home)[1] and one(ask)["id"] == sid and one(ask)["exit"] is None
+    finally:
+        for proc in servers:
+            proc.terminate()
+            proc.wait(20)
+            proc.stdout.close()
         for s in held.list():
             held.remove(s["id"])
         daemon.stop()

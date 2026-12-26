@@ -1,5 +1,5 @@
 ; The CI model (SPEC-47): one CI run of the repository, a push's or a pull request event's, and which
-; tests and checks it runs, as clauses "condition over situation variables → outcome values".
+; tests and checks it runs, and whether it pushes the host image, as clauses "condition over situation variables → outcome values".
 ; FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is one event (a push to a branch, the default branch included, or a pull request being
@@ -42,6 +42,14 @@
 (declare-const mermaid-wf Bool)     ; it changes the Mermaid check's workflow
 (declare-const m-bad Bool)          ; a Mermaid block of m does not parse or has a `;` in a transition label
 
+; The host image CI pushes to the container registry (CI-32 to CI-37, CI-40 to CI-42).
+(declare-datatype Inputs ((i-same) (i-changed) (i-unknown)))
+(declare-const inputs Inputs)       ; what it is built from, against the image `main` names (CI-41); unknown: its label cannot be read (CI-42)
+(declare-const to-trunk Bool)       ; the push is to the default branch
+(declare-const checks-ok Bool)      ; no test, lint, trace or model check of the event failed or was cut short
+(declare-const image-fails Bool)    ; building the image, pushing it or moving its tag `main` fails, where CI comes to it
+(declare-const still-head Bool)     ; the pushed commit is still the default branch's head once its image is pushed
+
 ; The pull request p the auto-merge looks at.
 (declare-const p-into-trunk Bool)         ; its base is the default branch
 (declare-const p-ready Bool)              ; it is open and not a draft
@@ -68,6 +76,9 @@
 
 (assert (=> draft pr))
 (assert (=> into-trunk pr))
+(assert (=> to-trunk push))
+(define-fun image-due () Bool (and to-trunk checks-ok (not (= inputs i-same))))  ; CI comes to build it
+(assert (=> checks-ok (and (not lint-finding) (not trace-broken))))
 (assert (=> pas (or c-code a-kept acc-other o-code)))   ; files of a plugin, an agent or the services layer
 (assert (=> dep (or o-code t-code harness acc-other)))   ; another component it changes
 
@@ -84,6 +95,9 @@
 (outcome trace-check (failed passed) true)
 (outcome m-parse (runs none) (or m-checked draft))                  ; m's Mermaid blocks parsed
 (outcome mermaid-check (failed) (and m-checked m-bad))
+(outcome image (pushed none) (not (and image-due image-fails)))  ; the host image under its commit; open where a step fails: the push may be done by then
+(outcome main-tag (moved stays) true)              ; the registry's tag `main`
+(outcome image-check (failed) (and image-due image-fails))
 (outcome auto-merge (merged left) true)            ; what CI does with p
 
 ; --- REQUIREMENTS.md: Tests in CI ---------------------------------------------------------------------
@@ -126,6 +140,18 @@
 (clause CI-16@98bb4df7c301 (and (not draft) mermaid-wf m-readme) (m-parse runs))
 (clause CI-16@98bb4df7c301 (and (not draft) mermaid-wf m-readme m-bad) (mermaid-check failed))
 (not-modelled CI-19@9dff16a5b402 "which of two runs goes on: the model is one run, its event's outcomes hold for the run left going")
+
+; The host image for the container registry.
+(clause CI-32@ff57f05155dc (and to-trunk checks-ok (= inputs i-changed) (not image-fails)) (image pushed))
+(not-modelled CI-40@d66bd3315385 "what the digest is made of: the situation's inputs, no outcome")
+(clause CI-41@254c91425401 (and to-trunk (= inputs i-same)) (image none) (main-tag stays))
+(clause CI-42@a3b162f9214f (and to-trunk checks-ok (= inputs i-unknown) (not image-fails)) (image pushed))
+(clause CI-33@c4b1ac41693f (and image-due (not image-fails) still-head) (main-tag moved))
+(clause CI-33@c4b1ac41693f (and image-due (not image-fails) (not still-head)) (main-tag stays))
+(clause CI-34@4f8cdcc8fcf4 (and to-trunk (not checks-ok)) (image none) (main-tag stays))
+(clause CI-35@1e8dc2ec0662 (and image-due image-fails) (main-tag stays) (image-check failed))
+(clause CI-36@701a9ea77556 (not to-trunk) (image none) (main-tag stays))
+(not-modelled CI-37@4fb29325a8b6 "which images are never pushed: a standalone fact, the model's image is the host image alone")
 
 ; The auto-merge.
 (clause CI-24@4c3ceff2213d (and p-qualifies (not p-refused)) (auto-merge merged))

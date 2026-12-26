@@ -3,14 +3,13 @@ import { saveAuth, saveConfig, saveGroup, saveMachine, saveRole } from '../../ap
 import type { AuthConfig, Group, JsonObject, ProjectConfig, RoleInfo } from '../../api/types';
 import { projectName } from '../../lib/session';
 import { Notices } from '../common/Notices';
-import { SyncRow } from '../common/SyncButton';
 import { AGENTS } from '../../plugins';
 import { AUTH_TITLE, AuthCards } from './AuthCards';
-import { Card } from './Card';
 import { SheetHead, type Crumb } from './SheetHead';
 import { Loading } from '../common/Spinner';
 import { ProjectGroups } from './ProjectGroups';
 import { RolesList } from './RolesList';
+import { ServerCard } from './ServerCard';
 import { actionRow, SettingsCards } from './SettingsCards';
 import { fileOf, SettingsForm } from './SettingsForm';
 import { isObject } from './slots';
@@ -123,9 +122,7 @@ function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProje
               extras={[
                 { entry: { key: 'auth', title: AUTH_TITLE, search: names.join(' ').toLowerCase() },
                   node: <AuthCards auth={auth} draft={part(draft, 'auth')} query={query} /> },
-                { entry: { key: 'server', title: 'Server', search: 'update restart' }, last: true,
-                  node: <Card query={query} card={{ key: 'server', title: 'Server', more: ' update restart',
-                    description: 'The web UI itself, on this machine.', fields: [actionRow('server.sync', 'Update and restart', <SyncRow />)] }} /> },
+                { entry: { key: 'server', title: 'Server', search: 'version update' }, last: true, node: <ServerCard query={query} /> },
               ]} />
           );
         }}

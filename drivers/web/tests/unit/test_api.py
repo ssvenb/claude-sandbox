@@ -83,7 +83,7 @@ def api(tmp_path, monkeypatch):
     listing = tmp_path / "projects"
     listing.mkdir()
     (listing / "proj.json").write_text("{}")
-    c = Conf({"testserver"}, False, listing, "127.0.0.1")
+    c = Conf({"testserver"}, False, listing)
 
     async def app(scope, receive, send):
         scope["sandbox"] = c
@@ -409,16 +409,9 @@ def test_this_machines_settings_are_read_and_written(api, monkeypatch):
     assert api.put("/api/settings", json={"groups": []}).json() == shown and done == [({"groups": []}, ["proj"])]
 
 
-def test_sync_updates_the_server_where_it_listens(api, monkeypatch):
-    monkeypatch.setattr(system, "sync", lambda bind: {"restarting": bind == "127.0.0.1", "failed": []})
-    assert api.post("/api/server/sync").json() == {"restarting": True, "failed": []}
-
-
-def test_sync_says_which_units_did_not_restart(api, monkeypatch):
-    """WEB-238: each unit whose restart was refused or failed, with what systemd said."""
-    failed = [{"unit": "a.service", "message": "Access denied"}]
-    monkeypatch.setattr(system, "sync", lambda bind: {"restarting": True, "failed": failed})
-    assert api.post("/api/server/sync").json() == {"restarting": True, "failed": failed}
+def test_WEB_335_the_server_says_the_commit_it_runs_and_the_commands_that_update_it(api, monkeypatch):
+    monkeypatch.setattr(system, "RUNS", "0123456789ab")
+    assert api.get("/api/server").json() == {"commit": "0123456789ab", "update": ["git pull", "./install.sh"]}
 
 
 def test_a_projects_view_is_what_the_page_draws_of_it(api, monkeypatch):

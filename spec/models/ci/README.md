@@ -1,7 +1,7 @@
 # The CI model
 
 `ci.smt2` models REQUIREMENTS.md's Tests in CI (SPEC-47): one CI run, a push's or a pull request
-event's, and which tests and checks it runs. What the run changes is taken as CI-06 and CI-07 say for the
+event's, which tests and checks it runs and whether it pushes the host image. What the run changes is taken as CI-06 and CI-07 say for the
 tests and as CI-15 says for the Mermaid check. The tests' layout (CI-01, CI-02) is not drawn.
 
 The diagram shows one run, and beside it the auto-merge of one pull request. Each transition is labelled with its condition and the requirements whose
@@ -46,8 +46,19 @@ stateDiagram-v2
     Lint --> Passed : no lint finding, no broken trace (CI-13, CI-23)
     Checks --> Failed : a lint finding (CI-13), a broken trace (CI-23), or a changed Markdown file's Mermaid block that does not parse or has a semicolon in a transition label (CI-14, CI-16)
     Checks --> Passed : no lint finding, no broken trace, every checked Mermaid block parses (CI-13, CI-23, CI-14, CI-16)
+    state "Host image built and pushed under its commit" as Pushed
+    state "Tag main on the pushed image" as Moved
+    state "Tag main left where it was" as Stays
+    Passed --> Pushed : a push to the default branch, its tests and its lint, trace and model checks passed, and what the image is built from changed (CI-32) or not to be compared (CI-42)
+    Passed --> Stays : a push to the default branch, what the image is built from unchanged, nothing built (CI-41)
+    Pushed --> Moved : the commit still the default branch's head (CI-33)
+    Pushed --> Stays : no longer its head (CI-33)
+    Passed --> Stays : building, pushing or moving the tag fails, and with it the run's check (CI-35)
+    Passed --> Stays : any other event, nothing built for the registry (CI-36)
+    Failed --> Stays : no image pushed, where a test or the lint, trace or model check failed (CI-34)
+    Moved --> [*]
+    Stays --> [*]
     Failed --> [*]
-    Passed --> [*]
 
     state "A pull request the auto-merge looks at" as Look
     state "Merged with a merge commit" as Merged
@@ -84,6 +95,11 @@ On a pull request into another branch than the default one, the image's tests do
 across components not on a plugin's or an agent's tests (CI-20). On a pull request into the default branch
 a change to a plugin's, an agent's or a service's files, their tests included, runs the image's tests and
 the tests across components (CI-21).
+
+The host image is pushed on a push to the default branch alone, once that push's tests and its lint, trace and
+model checks have passed, and only where the digest of what it is built from (CI-40, not drawn) is not that of the
+image the tag `main` names (CI-41) or that one cannot be read (CI-42); the Mermaid check does not hold it up (CI-34). No other image is pushed (CI-37, not
+drawn). What the pushing job may reach and what the image may not hold (CI-38, CI-39) are SECURITY.md's.
 
 The auto-merge is modelled apart from the event: one pull request as it is when CI looks at it, and whether
 CI merges it (CI-24) or leaves it to a person (CI-27). What counts as an approval (CI-28) and a fork

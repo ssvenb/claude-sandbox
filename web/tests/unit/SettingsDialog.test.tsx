@@ -11,7 +11,8 @@ const declared: ProjectConfig = { file: '/c/demo.json', exists: true, config: {}
 const project = (opening: number): OpenSettings => ({ opening, project: '/p/demo', declared: { ...declared, config: { group: 'work' } }, groups: ['work'] });
 const path = () => [...document.querySelectorAll('.path .crumb, .path h2')].map(e => e.textContent);
 vi.mock('@ui/api/sessions', async real => ({ ...await real(), saveAuth: vi.fn(async () => ({})), saveMachine: vi.fn(async () => ({})),
-  saveGroup: vi.fn(async () => ({})) }));
+  saveGroup: vi.fn(async () => ({})),
+  getServer: vi.fn(() => new Promise(() => {})) }));  // the General sheet's section Server: ServerCard.test.tsx
 
 const machine: ProjectConfig = { ...declared, file: '/c/settings.json', config: { groups: ['work'], plugins: { 'ca-certs': { dir: '/certs' } }, agents: { claude: { homeDir: '/h' } } },
   kernel: { sections: [{ key: 'general', title: 'General' }, { key: 'agents', title: 'Agents' }], settings: [] },
@@ -56,7 +57,6 @@ describe('SettingsDialog', () => {
     expect(container.querySelector("[data-card='auth'] .head h3")!.textContent).toBe('Authentications');
     expect(cards(container)).toEqual(['auth', 'plugin-ca-certs', 'server']);  // the projects and the agents are the menu's own
     expect([...container.querySelectorAll('.nav button')].map(b => b.textContent)).toEqual(['Authentications', 'ca-certs', 'Server']);
-    expect(screen.getByRole('button', { name: 'Update and restart', hidden: true })).toBeTruthy();  // the server's update: a row of its section
   });
 
   it("shows the role Resolve runs as on the General sheet: a dropdown of the roles by label, 'Ask each time' while unset (GH-19, WEB-184)", () => {

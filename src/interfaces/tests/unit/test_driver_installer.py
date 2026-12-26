@@ -206,35 +206,21 @@ def test_a_word_of_a_units_command_is_taken_literally_by_systemd(word, quoted):
     assert installer.systemd_quote(word) == quoted
 
 
-# --- the unit this process runs in (INST-71, WEB-236) -----------------------------------------------
+# --- the unit this process runs in (INST-71) --------------------------------------------------------
 
 @pytest.mark.parametrize("cgroup, own", [
-    ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/claude-sandbox-web.service\n",
-     ("claude-sandbox-web.service", ["--user"])),
-    ("0::/system.slice/claude-sandbox-web.service\n", ("claude-sandbox-web.service", [])),
-    ("0::/system.slice/x.service/worker\n", ("x.service", [])),  # a subgroup of the service's own
-    ("12:cpu:/\n1:name=systemd:/user.slice/user-1000.slice/user@1000.service/app.slice/a.service\n",
-     ("a.service", ["--user"])),  # cgroup v1
+    ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/a.service\n", "a.service"),
+    ("0::/system.slice/a.service\n", "a.service"),
+    ("0::/system.slice/a.service/worker\n", "a.service"),  # a subgroup of the service's own
+    ("12:cpu:/\n1:name=systemd:/user.slice/user-1000.slice/user@1000.service/app.slice/a.service\n", "a.service"),  # cgroup v1
     ("0::/user.slice/user-1000.slice/session-1.scope\n", None),  # a login shell: in no service
+    (None, None),  # not to be read
 ])
-def test_own_unit_is_read_from_the_cgroup(tmp_path, monkeypatch, cgroup, own):
-    (tmp_path / "cgroup").write_text(cgroup)
+def test_INST_71_a_process_is_inside_the_unit_of_its_cgroup_and_no_other(tmp_path, monkeypatch, cgroup, own):
+    if cgroup is not None:
+        (tmp_path / "cgroup").write_text(cgroup)
     monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))
-    assert installer.own_unit() == own
-
-
-def test_an_unreadable_cgroup_is_an_error_and_inside_no_unit(tmp_path, monkeypatch):
-    monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "none"))
-    with pytest.raises(OSError):
-        installer.own_unit()
-    assert installer.inside("a.service") is False
-
-
-def test_inside_the_unit_of_the_cgroup_and_no_other(tmp_path, monkeypatch):
-    """INST-71: install.sh run by the web UI's Update and restart is in its unit."""
-    (tmp_path / "cgroup").write_text("0::/system.slice/a.service\n")
-    monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))
-    assert installer.inside("a.service") and not installer.inside("b.service")
+    assert [u for u in ("a.service", "b.service", "user@1000.service") if installer.inside(u)] == ([own] if own else [])
 
 
 # --- the sandbox's services (SVC-02..SVC-06, SVC-29) ---------------------------------------------------
@@ -553,7 +539,7 @@ TWO = {"units": [{"name": "w.service", "command": "serve.sh"}, {"name": "w-2.ser
 
 
 def test_INST_152_a_driver_whose_code_changed_is_restarted_once_the_services_answer(stack, tmp_path, monkeypatch, capsys):
-    """Each of its units, after answering.py; the look goes over its own directory and what every driver asks the services with; one that does not come up is said, and one this runs in is its caller's to restart."""
+    """Each of its units, after answering.py; the look goes over its own directory and what every driver asks the services with; one that does not come up is said, and of one this runs in restart() says why."""
     stack.drivers = drivers(tmp_path, w=TWO, other={"units": [{"name": "o.service", "command": "serve.sh"}]})
     monkeypatch.setattr(installer.Install, "register", lambda self, d, u: None)
     looked, fails = {}, set()
@@ -578,7 +564,7 @@ def test_restart_says_whether_it_did(monkeypatch, capsys):
     asked = []
     monkeypatch.setattr(installer, "systemctl", lambda *a: asked.append(a) or True)
     monkeypatch.setattr(installer, "inside", lambda unit: unit == "mine.service")
-    assert installer.restart("mine.service") is False and "by what runs this install" in capsys.readouterr().out and asked == []
+    assert installer.restart("mine.service") is False and "mine.service not restarted: this install runs in it" in capsys.readouterr().err and asked == []
     assert installer.restart("other.service") is True and asked == [("--user", "restart", "other.service")]
 
 

@@ -97,6 +97,8 @@ if argv[0] == "push":
     given, [ref] = options(argv[1:], {"--quiet"})
     if not signed_in:
         end(1, "denied")
+    if ref not in read("local.json"):
+        end(1, f"An image does not exist locally with the tag: {ref}")
     write("registry.json", {**read("registry.json"), ref: read("local.json")[ref]})
     end()
 end(1, f"{tool}: unexpected call: {line}")

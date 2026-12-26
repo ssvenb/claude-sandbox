@@ -2,7 +2,8 @@
 REQUIREMENTS.md › install.sh: INST-152 with real units, for step 1 of part 4.3b2 of stage 4.
 
 Tried as whoever it is to hold off would: NAME, who may ask the broker and have it build images, and wants a container that Docker Compose takes for a service's; and with what a broker of before this step let through and Docker Compose itself
-left half made, put there by root. The rule in every case: a service's own container runs, and no other has its place."""
+left half made, put there by root. What holds before the step already, and is to go on holding: what a service may ask of a services' container, that
+a stranger hides no taken port, that no container without the stack's label is touched, and that install.sh does not restart the unit it runs in. The rule in every case: a service's own container runs, and no other has its place."""
 import json
 import re
 import shlex

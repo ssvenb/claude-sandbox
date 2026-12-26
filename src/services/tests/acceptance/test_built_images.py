@@ -2,6 +2,8 @@
 what an image carries is Docker's to say, whatever the recipe looks like. Asked at the service's address as a plugin and as the agent of a run, the service's daemon a process of its own over this machine's Docker without a broker. What the service refuses by
 the request alone, with Docker asked nothing, is test_plugin_reach.py's.
 
+With a label of the sandbox's own ("the sandbox's") they hold since part 4.3b1, as does what is the plugin's to have; with Docker Compose's from step 1 of part 4.3b2 on.
+
 Each test's images have names and labels of its own and go with it; a container is started here of an image that the service took alone."""
 import json
 import os

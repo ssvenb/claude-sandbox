@@ -1,6 +1,8 @@
 """install-host.sh on a host whose services run in containers, which always do (REQUIREMENTS.md › install-host.sh: INST-15, INST-108, INST-151; › Docker's build cache: INST-39, INST-41, INST-149; › The services' containers: STK-18), for step 1 of
 part 4.3b2 of stage 4: Sysbox and the build cache, which both restart Docker, are set up all the same, the services gone for that time and back after it, whether or not it succeeded; and a run's container still holds both back.
 
+Before the step already, and to go on holding: any other container holds both back, and nothing is touched where it never comes to installing.
+
 On a host of the test's own (stack_host.py: a real Docker under a real systemd), with Sysbox's real package from its GitHub release, whose scripts want no container there, running or not (ARCHITECTURE.md, To be shown first: this is the
 second of its two rows). What of it is a stand-in: Docker is not a Debian package there, but its programs under a unit of the test's."""
 import json
@@ -41,12 +43,13 @@ def stack(host):
     yield up
     if not up.looked or host.installed.status != 0:
         return
-    for name in host.docker("ps", "--all", "--format", "{{.Names}}").split():
-        if name not in {f"claude-sandbox-{n}-1" for n in IN_THE_STACK}:
-            host.docker("rm", "--force", name)
+    # Docker first, which a test may have left down.
     if host.sh(f"cat {DAEMON}") != host.kept or host.run("systemctl is-active docker").status != 0 or host.run("test -e /usr/local/bin/sysbox-runc").status != 0:
         host.sh("ln -sf /usr/local/bin/runc /usr/local/bin/sysbox-runc")
         docker_with(host, host.kept)
+    for name in host.docker("ps", "--all", "--format", "{{.Names}}").split():
+        if name not in {f"claude-sandbox-{n}-1" for n in IN_THE_STACK}:
+            host.docker("rm", "--force", name)
     if set(ids(host)) != set(IN_THE_STACK):
         host.ask("stack.up")
     host.until(lambda: all(v == "pong" for v in pings(host, *PORTS).values()), 60, 1)

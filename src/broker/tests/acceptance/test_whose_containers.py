@@ -2,6 +2,8 @@
 user's, would ask, on the broker's socket and past every check of the sandbox service's (SBX-51, SBX-53), over a real Docker. What makes a container the services' in the eyes of the sandbox service, of Docker Compose and of root's stack.py is
 a label or a name: the broker makes none with either, whether the request or the image brings it. The stack's own containers, on a host that has one: tests/acceptance/test_stack_whose.py.
 
+Two hold before the step already and are to go on holding: Compose's label named in a request (the broker takes no label but the sandbox's), and what only looks like the services'.
+
 No container is started here, and none has the number of a service's own: a stack that runs on this machine goes on undisturbed."""
 import secrets
 

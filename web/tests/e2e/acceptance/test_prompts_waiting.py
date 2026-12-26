@@ -1,4 +1,4 @@
-"""Acceptance: REQUIREMENTS.md › Web UI › Session chat, WEB-333 (with SBX-44, SBX-45): a message that has not reached the session's agent 2 s after it was accepted is shown as waiting, and, once the session has ended without it, as not delivered; in a real
+"""Acceptance: REQUIREMENTS.md › Web UI › Session chat, WEB-333 (with SBX-44, SBX-45, and SBX-52 from step 1 of part 4.3b2 on): a message that has not reached the session's agent 2 s after it was accepted is shown as waiting, and, once the session has ended without it, as not delivered; in a real
 browser, on the dashboard of web/tests/e2e/conftest.py (`board`), the run's process the stand-in bridge that confirms what it takes (tests/acceptance/bridge.py) and takes nothing while the test holds it.
 
 Pinned here, beside what the chat has for a message on its way and one that could not be sent: the element after the message's own, `.sent-state`, with `role="status"`, says "Waiting" or "Not delivered"."""

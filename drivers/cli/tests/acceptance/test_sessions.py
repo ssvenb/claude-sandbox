@@ -377,7 +377,7 @@ def test_INST_113_a_run_whose_running_session_the_web_ui_started_is_refused_nami
 
 @pytest.mark.parametrize("times", [1, 2], ids=["once", "twice"])
 def test_SBX_52_run_sh_resume_in_a_terminal_loses_no_prompt_that_was_not_delivered(cli, tmp_path, times):
-    """SBX-52: a run's chat, as the web UI has one, ends with a prompt its agent has not had; `run.sh --resume` takes the run up in this terminal, once or twice, whose agent is told nothing of it, and forgets each session as its end was seen; resumed as a chat, the run's conversation has the prompt first, marked as not
+    """SBX-52: a run's chat, as the web UI has one, ends with a prompt its agent has not had; `run.sh --resume` takes the run up in this terminal, once or twice, whose agent is told nothing of it, and forgets each session as its end was seen (so what the service keeps of the prompt has to outlive the terminal's session); resumed as a chat, the run's conversation has the prompt first, marked as not
     delivered, and its agent is not given it."""
     from acceptance import bridge
     first = cli.terminal("--run-id", "0a1b2c")

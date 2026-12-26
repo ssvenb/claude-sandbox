@@ -124,8 +124,7 @@ def start(run):
     {logging(log, "run.agent_auth_provided()")}
     run.pass_env("FROM_ENV")
     run.pass_value("V", "1")
-    run.pass_mount(run.env["HOME"], "/h", "ro")
-    run.pass_port(80)
+    run.pass_volume("home/a/abc123", "/h", True)
     run.pass_build_arg("A", "2")
     {logging(log, "run.plugin_siblings()")}
     {logging(log, "run.name + ' ' + str(run.dir) + ' ' + run.who")}
@@ -137,7 +136,7 @@ def register(api):
     staged(agent_py, {"brings": provider}, enabled="brings", RUN_ID="abc124")
     assert log.read_text().splitlines()[0::3] == ["False", "True"]
     stage = staged(agent_py, FROM_ENV="e", RUN_ID="abc125")
-    assert stage.spec.entries == ["env:FROM_ENV=e", "env:V=1", f"mount:ro:/h:{sb.home}", "port:80::127.0.0.1"]
+    assert stage.spec.entries == ["env:FROM_ENV=e", "env:V=1", "volume:ro:/h:home/a/abc123"]
     assert stage.spec.build == ["--build-arg", "A=2"]
     assert log.read_text().splitlines()[1:3] == ["[]", f"a {sb.tmp / 'agents/a'} Agent 'a'"]
     # Every helper of a plugin's run (its token interface among them) is the agent's too.

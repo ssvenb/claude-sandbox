@@ -233,27 +233,22 @@ def start(run):
     run.pass_env("SET", "EMPTY", "UNSET")
     run.pass_value("COMPUTED", "a b\\nc")
     run.pass_feature("tun")
-    run.pass_mount(run.env["MOUNTED"], "/data", "ro")
-    run.pass_mount(run.env["MOUNTED"], "/rw")
-    run.pass_port(3000)
-    run.pass_port(8080, 18080, "0.0.0.0")
+    run.pass_volume("plugin/a/abc123/d", "/data", True)
+    run.pass_volume("plugin/a/abc123/d", "/rw")
     run.pass_build_arg("EXTRA", "x y")
     run.sibling_pass(run.pass_value, "ONLY_SIBLINGS", "1")
     run.sibling_pass("pass_env", "SET")
 '''
-def test_a_plugin_pys_helpers_hand_the_sandbox_and_a_sibling_what_they_say(host, sb):
+def test_a_plugin_pys_helpers_hand_the_sandbox_and_a_sibling_what_they_say(host):
     """PLG-21: one spec, whose entries are their owner's as a sibling takes them (plugin_spec,
     plugin_siblings)."""
     take = ('import os\ndef register(api):\n    api.on_start(lambda run: open(os.environ["LOG"], "a").write(\n'
             '        " ".join(run.plugin_siblings()) + "\\n" + "|".join(run.plugin_spec("a")) + "\\n"))\n')
-    mounted = sb.tmp / "data"
-    mounted.mkdir()
     s = host({"a": {"json": {"priority": 10, "sibling": True}, "py": PY_HELPERS},
               "b-take": {"json": {"priority": 30}, "py": take}},
-             SET="value", EMPTY="", MOUNTED=mounted)
+             SET="value", EMPTY="")
     assert s.spec.entries == [
-        "env:SET=value", "env:COMPUTED=a b\nc", "feature:tun", f"mount:ro:/data:{mounted}", f"mount:rw:/rw:{mounted}",
-        "port:3000::127.0.0.1", "port:8080:18080:0.0.0.0"]
+        "env:SET=value", "env:COMPUTED=a b\nc", "feature:tun", "volume:ro:/data:plugin/a/abc123/d", "volume:rw:/rw:plugin/a/abc123/d"]
     assert s.spec.build == ["--build-arg", "EXTRA=x y"]
     assert lines(host.log) == ["a", "env:ONLY_SIBLINGS=1|env:SET=value"]
     s.finish()
@@ -261,7 +256,7 @@ def test_a_plugin_pys_helpers_hand_the_sandbox_and_a_sibling_what_they_say(host,
 
 HOME_PY = """
 def home(run):
-    run.pass_mount(run.env["HOME_DIR"], "/home/node/.claude")
+    run.pass_volume("home/a/abc123", "/home/node/.claude")
     run.pass_value("AGENT_HOME_SET", 1)
 def register(api):
     api.on_home(home)
@@ -270,17 +265,15 @@ def register(api):
 
 
 @pytest.mark.parametrize("home_py, spec", [
-    (HOME_PY, ["mount:rw:/home/node/.claude:{home}", "env:AGENT_HOME_SET=1"]),
+    (HOME_PY, ["volume:rw:/home/node/.claude:home/a/abc123", "env:AGENT_HOME_SET=1"]),
     (None, []),  # an agent without a home stage hands a sibling nothing of it
 ])
-def test_a_plugin_pys_agent_home_spec_is_what_the_agents_home_stage_handed_the_sandbox(host, sb, home_py, spec):
+def test_a_plugin_pys_agent_home_spec_is_what_the_agents_home_stage_handed_the_sandbox(host, home_py, spec):
     """PLG-21: the agent service's home spec, for a container of the run's beside the sandbox
     (dev-server's demo, DEV-66): through the run's context; the agent's host stage's is not its home."""
-    home = sb.tmp / "agent-home"
-    home.mkdir()
     py = 'import json, os\ndef register(api):\n    api.on_start(lambda run: open(os.environ["LOG"], "a").write(json.dumps(run.agent_home_spec())))\n'
-    s = host({"p": {"py": py}}, agent_py=home_py, HOME_DIR=home)
-    assert json.loads(host.log.read_text()) == [e.replace("{home}", str(home)) for e in spec]
+    s = host({"p": {"py": py}}, agent_py=home_py)
+    assert json.loads(host.log.read_text()) == spec
     s.finish()
 
 

@@ -1,4 +1,4 @@
-"""src/services/sandbox/host/reach.py: what a plugin or the agent of a run may not ask of the runtime port (SBX-46, SBX-50, SBX-51), told from what was asked alone. That the service refuses it so, whoever asks and however, is the
+"""src/services/sandbox/host/reach.py: what a plugin or the agent of a run may not ask of the runtime port (SBX-46, SBX-51), told from what was asked alone. That the service refuses it so, whoever asks and however, is the
 acceptance tests' (test_plugin_reach.py)."""
 import time
 

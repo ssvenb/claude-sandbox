@@ -17,34 +17,36 @@ def helpers(env=None, who="Plugin 'demo'", spec=None):
     return Helpers(spec or Spec(), who, {"PATH": os.environ["PATH"], **(env or {})})
 
 
-def test_pass_helpers_fill_the_sandboxs_spec_with_typed_entries(tmp_path):
+def test_pass_helpers_fill_the_sandboxs_spec_with_typed_entries():
     h = helpers({"SET": "value", "EMPTY": ""})
     h.pass_env("SET", "EMPTY", "UNSET")
     h.pass_value("COMPUTED", "a b")
     h.pass_feature("tun")
-    h.pass_mount(tmp_path, "/data", "ro")
-    h.pass_mount(tmp_path, "/rw")
-    h.pass_port(3000)
-    h.pass_port(8080, 18080, "0.0.0.0")
+    h.pass_volume("plugin/demo/abc123/d", "/data", True)
+    h.pass_volume("plugin/demo/abc123/d", "/rw")
     h.pass_build_arg("EXTRA", "x y")
-    assert h.spec.entries == ["env:SET=value", "env:COMPUTED=a b", "feature:tun", f"mount:ro:/data:{tmp_path}",
-                              f"mount:rw:/rw:{tmp_path}", "port:3000::127.0.0.1", "port:8080:18080:0.0.0.0"]
+    assert h.spec.entries == ["env:SET=value", "env:COMPUTED=a b", "feature:tun", "volume:ro:/data:plugin/demo/abc123/d",
+                              "volume:rw:/rw:plugin/demo/abc123/d"]
     assert h.spec.build == ["--build-arg", "EXTRA=x y"]
 
 
-def test_the_spec_is_a_workloads_fields(tmp_path):
+def test_SBX_08_PLG_21_no_helper_hands_the_sandbox_a_path_or_a_port_of_the_host():
+    assert not any(hasattr(helpers(), name) for name in ("pass_mount", "pass_port"))
+    for entry in ("mount:ro:/data:/etc", "port:80::127.0.0.1"):
+        with pytest.raises(Refused, match="not an entry"):
+            workload([entry])
+
+
+def test_the_spec_is_a_workloads_fields():
     """The entries as the runtime port takes them (ARCHITECTURE.md), a value with colons, equals signs or
     newlines included."""
     h = helpers()
     h.pass_value("TOKEN", "a:b=c\nd")
     h.pass_feature("sysbox")
-    h.pass_mount(tmp_path, "/data", "ro")
-    h.pass_port(5173)
-    h.pass_port(80, 8080, "0.0.0.0")
+    h.pass_volume("plugin/demo/abc123/d", "/data", True)
     assert workload(h.spec.entries) == {
         "env": {"TOKEN": "a:b=c\nd"}, "features": ["nested_containers"],
-        "mounts": [{"source": {"host_path": str(tmp_path)}, "target": "/data", "readonly": True}],
-        "ports": [{"port": 5173, "host_ip": "127.0.0.1"}, {"port": 80, "host_ip": "0.0.0.0", "host_port": 8080}]}
+        "mounts": [{"source": {"volume": "plugin/demo/abc123/d"}, "target": "/data", "readonly": True}]}
     with pytest.raises(Refused, match="not an entry"):
         workload(["bind:x"])
 
@@ -103,11 +105,8 @@ def test_PLG_70_files_of_no_name_no_text_or_too_large_are_refused_before_they_ar
 
 @pytest.mark.parametrize("call, message", [
     (lambda h: h.pass_feature("privileged"), "Plugin 'demo' wants the feature 'privileged': there are tun, net_admin, kvm and sysbox"),
-    (lambda h: h.pass_port("80x"), "Plugin 'demo': pass_port takes port numbers"),
-    (lambda h: h.pass_port(80, "x"), "Plugin 'demo': pass_port takes port numbers"),
-    (lambda h: h.pass_mount(os.environ["HOME"], "/data", "shared"), "Plugin 'demo': pass_mount's mode is ro or rw, not 'shared'"),
-    (lambda h: h.pass_mount(os.environ["HOME"], "data"), "'data' is not an absolute path without ':'"),
-    (lambda h: h.pass_mount(os.environ["HOME"], "/a:b"), "'/a:b' is not an absolute path without ':'"),
+    (lambda h: h.pass_volume("plugin/demo/abc123/d", "data"), "'data' is not an absolute path without ':'"),
+    (lambda h: h.pass_volume("plugin/demo/abc123/d", "/a:b"), "'/a:b' is not an absolute path without ':'"),
     (lambda h: h.pass_value("X", "a\0b"), "Plugin 'demo': a value handed the sandbox holds no NUL"),
     (lambda h: h.after_host_stages("nope"), "Plugin 'demo': after_host_stages takes a function"),
     (lambda h: h.on_exit(None), "Plugin 'demo': on_exit takes a function"),
@@ -147,7 +146,7 @@ def test_nothing_later_by_default():
 
 @pytest.mark.parametrize("call, message", [
     (lambda h: h.sibling_pass("echo", "hi"),
-     "sibling_pass takes a pass_ helper (pass_env, pass_value, pass_volume, pass_files, pass_mount, pass_feature, pass_port), not 'echo'"),
+     "sibling_pass takes a pass_ helper (pass_env, pass_value, pass_volume, pass_files, pass_feature), not 'echo'"),
     (lambda h: h.sibling_pass("pass_build_arg", "X", "1"), "not 'pass_build_arg'"),
     (lambda h: h.sibling_pass("pass_feature", "bogus"), "wants the feature 'bogus'"),
 ])
@@ -241,22 +240,22 @@ class Hook(Helpers):
         return "plugin:demo@r"
 
 
-def test_a_jobs_helpers_hand_the_sandbox_service_what_they_hand_and_whose_turn_it_is(tmp_path):
+def test_a_jobs_helpers_hand_the_sandbox_service_what_they_hand_and_whose_turn_it_is():
     from interfaces.service.host.helpers import RemoteSpec
     calls = []
     spec = RemoteSpec(lambda identity: FakeService(calls, identity or "agent:a@r"))
     h = Hook(spec, "Plugin 'demo'", {"PATH": os.environ["PATH"], "SET": "v"})
     with spec.own("demo", "Plugin 'demo'"):
         h.pass_env("SET", "UNSET")
-        h.pass_mount(tmp_path, "/data", "ro")
+        h.pass_feature("tun")
         h.sibling_pass("pass_value", "S", 1)
         h.pass_build_arg("B", 2)
     assert h.runtime("workload.inspect", {"name": "x"}) == h.register_container({"name": "y"}) == "answered"  # SBX-11, SBX-13
-    assert spec.entries == ["env:SET=v", f"mount:ro:/data:{tmp_path}"] and spec.siblings == ["env:S=1"]  # its own copy
+    assert spec.entries == ["env:SET=v", "feature:tun"] and spec.siblings == ["env:S=1"]  # its own copy
     assert calls == [
         ["agent:a@r", "turn", {"owner": "demo", "label": "Plugin 'demo'", "siblings": True}],
         ["plugin:demo@r", "pass_env", {"values": {"SET": "v"}}],
-        ["plugin:demo@r", "pass_mount", {"host_path": str(tmp_path), "container_path": "/data", "mode": "ro"}],
+        ["plugin:demo@r", "pass_feature", {"name": "tun"}],
         ["plugin:demo@r", "sibling_pass", {"helper": "pass_value", "args": ["S", "1"]}],
         ["plugin:demo@r", "pass_build_arg", {"name": "B", "value": "2"}],
         ["agent:a@r", "turn", {}],

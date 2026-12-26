@@ -145,7 +145,7 @@ def test_a_sandbox_is_created_owned_started_and_streams_its_stdio(box):
     [(name, body)] = box.created()
     assert name == "sandbox-abc123" and body["Labels"] == {"claude-sandbox.owner": str(os.getuid())}
     assert (body["Image"], body["Env"], body["OpenStdin"]) == ("sha256:" + "2" * 64, ["A=1"], True)
-    assert body["HostConfig"] == {"NetworkMode": "none", "Binds": [f"{box.tmp}/w:/workspace:rw"], "PortBindings": {}, "LogConfig": api.LOG}
+    assert body["HostConfig"] == {"NetworkMode": "none", "Binds": [f"{box.tmp}/w:/workspace:rw"], "LogConfig": api.LOG}
     r, w = os.pipe()
     out = box.tmp / "out"
     with open(out, "wb") as f:
@@ -253,15 +253,14 @@ def test_the_port_answers_over_the_broker_and_says_its_refusals(box):
     assert box.runtime.ask("runtime.info")["nested_containers"] is True
     with pytest.raises(NotFound, match="no such container"):
         box.runtime.ask("workload.inspect", {"name": "nobody"})
-    with pytest.raises(Refused, match="outside the directories"):  # the broker's own refusal
-        box.runtime.ask("workload.run", {"name": "x", "image": "claude-agent:c",
-                                         "mounts": [{"source": {"host_path": "/etc"}, "target": "/h"}]})
+    with pytest.raises(Refused, match="claude-sandbox.service"):  # the broker's own refusal
+        box.runtime.ask("workload.run", {"name": "x", "image": "claude-agent:c", "labels": {"claude-sandbox.service": "agent"}})
 
 
 def test_the_broker_and_local_docker_send_docker_the_same(box):
     """The same workload, through the broker and as this user's own docker: one create, but that the broker names the image it looked at by its ID (SEC-119)."""
     workload = {"name": "sandbox-abc123", "image": "claude-agent:claude", "features": ["tun", "kvm"],
-                "ports": [{"port": 3000}], "env": {"A": "1"}, "cleanup": True, "host_services": True}
+                "env": {"A": "1"}, "cleanup": True, "host_services": True}
     for runtime in (box.runtime, local(box)):
         runtime.ask("workload.run", workload)
     via_broker, via_local = box.created()

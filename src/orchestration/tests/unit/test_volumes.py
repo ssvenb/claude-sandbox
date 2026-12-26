@@ -253,9 +253,9 @@ def test_the_place_of_a_mount_inside_another_is_made_as_the_user_and_goes_with_t
         adapter.volume_create({"name": f"plugin/p/0a1b2c/{name}"})
     found = adapter._mounts({"mounts": [
         {"source": {"volume": "plugin/p/0a1b2c/b"}, "target": "/data/User/deep/er"}, {"source": {"secret": "sandbox/x"}, "target": "/data/User"},
-        {"source": {"volume": "plugin/p/0a1b2c/a"}, "target": "/data/"}, {"source": {"host_path": "/etc"}, "target": "/etc"},
+        {"source": {"volume": "plugin/p/0a1b2c/a"}, "target": "/data/"},
         {"source": {"volume": "plugin/p/0a1b2c/b"}, "target": "/etc/x"}]})
-    assert [m["readonly"] for m in found] == [False, True, False, False, False]
+    assert [m["readonly"] for m in found] == [False, True, False, False]
     assert os.path.isdir(f"{found[1]['source']}/deep/er") and os.path.isdir(f"{found[2]['source']}/User") and not os.path.exists("/etc/x")
     os.symlink("/etc", f"{found[2]['source']}/planted")
     with pytest.raises(Refused, match="symbolic link"):

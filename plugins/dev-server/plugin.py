@@ -128,7 +128,6 @@ def start(run):
     request = {**base, "name": name, "cleanup": True, "command": "/opt/plugins/dev-server/bin/demo-server",
                "mounts": base["mounts"] + [{"source": {"volume": mirror}, "target": "/workspace", "readonly": False}],
                "outbound": True,  # what it serves may fetch what it needs, over a network of its own (NET-04)
-               "ports": [],  # none on the host (WEB-23)
                "env": {**base["env"], "SANDBOX_DEMO_NAME": f"{run_id}-{port}",  # whose demo it is, for a web UI in there (WEB-25)
                        "DEMO_SERVER_PLUGINS": " ".join(siblings), "HOST_UID": str(os.getuid()),
                        "DEMO_SERVER_COMMAND": command, "DEMO_SERVER_IGNORE": json.dumps(ignore),

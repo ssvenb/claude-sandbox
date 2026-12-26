@@ -285,14 +285,8 @@ class RunSandbox:
     def plugin_volume(self, name: str) -> str:
         return self.client.call("plugin_volume", name=name)
 
-    def pass_mount(self, host_path: str, container_path: str, mode: str = "rw") -> None:
-        self.client.call("pass_mount", host_path=host_path, container_path=container_path, mode=mode)
-
     def pass_feature(self, name: str) -> None:
         self.client.call("pass_feature", name=name)
-
-    def pass_port(self, container_port: str, host_port: str = "", host_ip: str = "") -> None:
-        self.client.call("pass_port", container_port=container_port, host_port=host_port, host_ip=host_ip)
 
     def pass_build_arg(self, name: str, value: str) -> None:
         self.client.call("pass_build_arg", name=name, value=value)

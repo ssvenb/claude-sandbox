@@ -271,7 +271,7 @@ def test_SEC_118_a_mount_comes_from_below_the_sandboxs_own_directories_also_one_
         assert repr(f"{tmp_path}/{path}".rstrip("/")) in str(e.value)
 
 
-@pytest.mark.parametrize("path", ["", ".ssh", ".config/claude-sandbox", STATE, f"{STATE}/service.key", f"{STATE}/agent", f"{STATE}/credentials", f"{STATE}/credproxy", f"{STATE}/plugin-data"])
+@pytest.mark.parametrize("path", ["", ".ssh", ".config/claude-sandbox", STATE, f"{STATE}/service.key", f"{STATE}/agent", f"{STATE}/credentials", f"{STATE}/credproxy", f"{STATE}/credproxy/runs/r/s/sandbox", f"{STATE}/delegation/run-r", f"{STATE}/plugin-data"])
 def test_SEC_118_nothing_else_of_the_home_directory_is_mounted(tmp_path, path):
     (tmp_path / path).mkdir(parents=True, exist_ok=True)
     with pytest.raises(broker.Refused, match="outside the directories"):

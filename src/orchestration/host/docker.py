@@ -557,16 +557,14 @@ class Adapter:
         """The directory a mount's source is on this machine (volumes.py)."""
         if "volume" in source:
             return self.volumes.within(source["volume"], source.get("path"))
-        if "secret" in source:
-            return self.secrets.mounted(source["secret"], source.get("keys"))
-        return source["host_path"]
+        return self.secrets.mounted(source["secret"], source.get("keys"))
 
     def _mounts(self, w: dict) -> list:
-        """The workload's mounts as the sandbox API takes them. The place of one inside another that is a volume or a secret is
-        made there first, as the user: Docker would make it as root, and cannot in what is mounted read-only."""
+        """The workload's mounts as the sandbox API takes them. The place of one inside another is made there
+        first, as the user: Docker would make it as root, and cannot in what is mounted read-only."""
         found = [{"source": self._source(m["source"]), "target": m["target"], "readonly": m.get("readonly", False) or "secret" in m["source"]}
                  for m in w.get("mounts") or []]
-        ours = {posixpath.normpath(m["target"]): made["source"] for m, made in zip(w.get("mounts") or [], found) if "host_path" not in m["source"]}
+        ours = {posixpath.normpath(m["target"]): m["source"] for m in found}
         for m in found:
             target = posixpath.normpath(m["target"])
             outer = max((o for o in ours if o != "/" and target.startswith(o + "/")), key=len, default=None)
@@ -585,8 +583,6 @@ class Adapter:
                 "mounts": self._mounts(w),
                 "features": [FEATURES.get(f, f) for f in w.get("features") or []],
                 "networks": [{"name": n["name"], "aliases": n.get("aliases") or []} for n in w.get("networks") or []],
-                "ports": [{"container": p["port"], **{k: p[k] for k in ("host_ip", "host_port") if k in p}}
-                          for p in w.get("ports") or []],
                 "tty": w.get("terminal", False), "interactive": w.get("input", False), "keep_input": not attached, "init": w.get("reaper", False),
                 "drop_capabilities": w.get("unprivileged", False), "remove": w.get("cleanup", False),
                 "host_gateway": w.get("host_services", False)}
@@ -863,5 +859,4 @@ def _workload(c: dict) -> dict:
     return {"id": c["id"], "name": c["name"], "image": c["image"],
             "state": STATES.get(c["state"], "running" if c["running"] else "ended"),
             "exit": c["exit"], "started": c["started"], "labels": c["labels"], "networks": c["networks"],
-            "ports": [{"port": p["container"], "host_ip": p["host_ip"], "host_port": p["host_port"]} for p in c["ports"]],
             "mounts": c["mounts"]}

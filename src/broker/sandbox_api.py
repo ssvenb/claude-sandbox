@@ -43,7 +43,6 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 USER = re.compile(r"[A-Za-z0-9_.-]{1,64}(:[A-Za-z0-9_.-]{1,64})?\Z")
 LABEL_KEY = re.compile(r"claude-sandbox\.[a-z0-9_.-]{1,64}\Z")
-HOST_IP = re.compile(r"(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f:]{2,39})\Z")
 
 # Whose a container is (SEC-119, SEC-121): the services' are one project of Docker Compose's, which finds them by a label and names them
 # claude-sandbox-<service>-<n>; as it makes one anew, for a moment, with the first 12 characters of the old one's id in front.
@@ -238,9 +237,6 @@ def _image(v):
 
 MOUNT = _record({"source": (_path, REQUIRED), "target": (_path, REQUIRED), "readonly": (_bool, False)}, "mount")
 NETWORK = _record({"name": (_str(NAME, "network"), REQUIRED), "aliases": (_list(_str(NAME, "alias")), list)}, "network")
-PORT = _record({"container": (_int(1, 65535, "container port"), REQUIRED),
-                "host_ip": (_str(HOST_IP, "host address"), "127.0.0.1"),
-                "host_port": (_optional(_int(1024, 65535, "host port")), None)}, "port")
 ID = (_str(NAME, "container"), REQUIRED)
 NET = (_str(NAME, "network"), REQUIRED)
 
@@ -251,7 +247,6 @@ OPS = {
         "env": (_env, dict),
         "mounts": (_list(MOUNT), list),
         "features": (_list(_feature), list),
-        "ports": (_list(PORT), list),
         "networks": (_list(NETWORK), list),  # the caller's own (SEC-106); none: Docker's `none`, never its shared bridge
         "user": (_optional(_str(USER, "user")), None),
         "workdir": (_optional(_path), None),
@@ -344,17 +339,11 @@ def create_body(a, owner, sources=None):
     first = a["networks"][0] if a["networks"] else None
     on = docker_name(owner, first["name"]) if first else "none"
     own = a["labels"].get(KIND) in OWN_KINDS
-    host = {"NetworkMode": on, "Binds": [], "PortBindings": {}, "LogConfig": RUNS_LOG if own and os.path.exists(JOURNAL) else LOG,
+    host = {"NetworkMode": on, "Binds": [], "LogConfig": RUNS_LOG if own and os.path.exists(JOURNAL) else LOG,
             **(CONFINED if own else {})}
     for n, m in enumerate(a["mounts"]):
         source = sources[n] if sources is not None else m["source"]
         host["Binds"].append(f"{source}:{m['target']}:{'ro' if m['readonly'] else 'rw'}")
-    exposed = {}
-    for p in a["ports"]:
-        key = f"{p['container']}/tcp"
-        exposed[key] = {}
-        host["PortBindings"].setdefault(key, []).append(
-            {"HostIp": p["host_ip"], "HostPort": str(p["host_port"]) if p["host_port"] else ""})
     caps, devices = [], []
     for feature in dict.fromkeys(a["features"]):
         f = FEATURES[feature]
@@ -378,7 +367,7 @@ def create_body(a, owner, sources=None):
             "Labels": {OWNER: str(owner), **a["labels"]}, "Tty": a["tty"],
             "OpenStdin": a["interactive"], "StdinOnce": a["interactive"] and not a["keep_input"], "AttachStdin": a["interactive"],
             "AttachStdout": True, "AttachStderr": True,
-            "ExposedPorts": exposed, "HostConfig": host}
+            "HostConfig": host}
     if first:
         body["NetworkingConfig"] = {"EndpointsConfig": {on: {"Aliases": first["aliases"]}}}
     for field, key in (("User", "user"), ("WorkingDir", "workdir")):
@@ -536,12 +525,6 @@ ENDED = ("exited", "dead", "removing")  # the states of a container that has run
 def container(c, owner):
     """A container of `owner`'s as sandbox.inspect and sandbox.list answer it, from `docker inspect`'s JSON; `networks`
     by the names they were made with, `exit` its status once it has ended."""
-    ports = []
-    for spec, bound in ((c.get("NetworkSettings") or {}).get("Ports") or {}).items():
-        port, _, proto = spec.partition("/")
-        for b in bound or []:
-            ports.append({"container": int(port), "proto": proto or "tcp", "host_ip": b.get("HostIp", ""),
-                          "host_port": int(b["HostPort"]) if b.get("HostPort") else None})
     state, mine = c.get("State") or {}, docker_name(owner, "")
     on = (c.get("NetworkSettings") or {}).get("Networks") or {}
     return {"id": c.get("Id", ""), "name": (c.get("Name") or "").lstrip("/"), "image": c.get("Image", ""),
@@ -549,7 +532,7 @@ def container(c, owner):
             "exit": state.get("ExitCode") if state.get("Status") in ENDED else None,
             "networks": {n.removeprefix(mine): (e or {}).get("IPAddress", "") for n, e in on.items() if n.startswith(mine)},
             "started": state.get("StartedAt", ""), "labels": (c.get("Config") or {}).get("Labels") or {},
-            "ports": ports, "mounts": [m.get("Destination", "") for m in c.get("Mounts") or []]}
+            "mounts": [m.get("Destination", "") for m in c.get("Mounts") or []]}
 
 
 def image(i):
@@ -1168,7 +1151,7 @@ class Watch:
         try:
             return container(self.docker.docker_inspect(cid), self.docker.owner)
         except NoSuchContainer:
-            return {"networks": {}, "ports": [], "mounts": [], "id": cid, "name": said.get("name", ""), "image": said.get("image", ""),
+            return {"networks": {}, "mounts": [], "id": cid, "name": said.get("name", ""), "image": said.get("image", ""),
                     "labels": {k: v for k, v in said.items() if LABEL_KEY.match(k)}, "state": "exited", "running": False, "exit": None,
                     **(before or {}), "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(when))}
 

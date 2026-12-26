@@ -89,7 +89,7 @@ def test_vscode_runs_in_a_container_of_its_own_with_only_its_runs_mirror(monkeyp
         "/data/data/User/workspaceStorage": (f"{own}/workspace-storage", False),
         "/data/data/User/History": (f"{own}/history", False),
         "/workspace": ("workspace/0a1b2c", False),  # this run's mirror alone
-        "/opt/vscode": ("sandbox/r-2", True)}  # its program, no directory of the checkout's (SBX-50), and not the project's data (WEB-142)
+        "/opt/vscode": ("sandbox/r-2", True)}  # its program, no directory of the checkout's, and not the project's data (WEB-142)
     assert len(request["mounts"]) == len(mounts)
     assert request["name"] == f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"  # one for each run
     assert request.pop("host_access") is True and "networks" not in request and "outbound" not in request  # reached by this machine alone (WEB-111)

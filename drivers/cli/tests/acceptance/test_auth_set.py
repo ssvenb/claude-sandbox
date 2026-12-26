@@ -42,7 +42,7 @@ CONFIG = {**BASE, "plugins": {"widget": {"enabled": True, "auth": "w1"}}}
 
 
 @pytest.fixture
-def runsh(sb, short_tmp):
+def runsh(sb, short_tmp, credentials_service):
     """`runsh(*args, **env)`: the copy's run.sh, done: (process, the widget's host stage's
     environment or None, whether a sandbox was created)."""
     root = sb.tmp / "checkout"
@@ -58,6 +58,8 @@ def runsh(sb, short_tmp):
     (root / "plugins/widget").mkdir()
     (root / "plugins/widget/plugin.json").write_text(json.dumps(WIDGET))
     (root / "plugins/widget/plugin.py").write_text(RECORDER)
+    if credentials_service is not None:  # the run's job is of the sandbox service's checkout: the copy, as an installed sandbox's is
+        credentials_service.root = root
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     (sb.home / ".config").mkdir()

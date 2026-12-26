@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 import pytest
-from acceptance.services import needs_services, settings_of
+from acceptance.services import agents_creates, needs_services, settings_of
 from support.harness import REPO, FakeDocker
 
 from interfaces.driver.host import runs
@@ -88,7 +88,7 @@ class Docker:
         return [c for c in self.calls() if c[0] == "build" or c[:2] in (["image", "build"], ["buildx", "build"])]
 
     def creates(self) -> list[dict]:
-        return [c[2] for c in self.calls() if c[0] == "create"]
+        return [c[2] for c in agents_creates(self.calls())]
 
     def hook(self, name: str, body: str) -> None:
         (self.dir / name).write_text(body)
@@ -260,7 +260,7 @@ def test_inst31_no_image_with_the_tag_builds_it_then_starts_the_container_on_it(
     ok(session.of("app"))
     calls = session.docker.calls()
     build = calls.index(session.docker.builds()[0])
-    create = next(i for i, c in enumerate(calls) if c[0] == "create")
+    create = calls.index(agents_creates(calls)[0])
     assert build < create
     assert started_on(session, last_tag(session))
 
@@ -360,7 +360,7 @@ def test_inst130_a_failed_build_starts_nothing_keeps_the_tag_and_is_the_runs_sta
 @pytest.fixture
 def checkout(session, tmp_path, credentials_service):
     """A copy of the sandbox's checkout, to change its files, which the run and the services run from, as
-    install.sh sets them up (SVC-03): the sandbox service's container program builds the image (SBX-03),
+    install.sh sets them up (STK-05): the sandbox service's container program builds the image (SBX-03),
     from the checkout the service runs from."""
     root = tmp_path / "checkout"
     files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=REPO, capture_output=True,

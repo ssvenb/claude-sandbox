@@ -14,7 +14,7 @@ from pathlib import Path
 
 from support.harness import REPO
 
-from acceptance.services import BLOCKS, SANDBOX_UNIT
+from acceptance.services import BLOCKS
 from acceptance.stack_stub import Stack
 
 # What the tests stand in for or take away; every other command is the system's.
@@ -266,8 +266,8 @@ class Host:
 
 
 def service_units(root=REPO) -> set:
-    """The user units install.sh registers of its own: the sandbox service's (until stage 4's part 4.3b2) and the user's job executor's (JOB-03)."""
-    return {SANDBOX_UNIT, EXECUTOR_UNIT}
+    """The user units install.sh registers of its own: the user's job executor's (JOB-03); no service has one (STK-01)."""
+    return {EXECUTOR_UNIT}
 
 
 # The sweep of kept runs' timer and its service, which install.sh registers beside the services' units

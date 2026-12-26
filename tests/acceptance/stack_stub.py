@@ -40,7 +40,7 @@ from support.harness import REPO
 
 from acceptance.services import ADDRESSES, CALLERS, KEY, PORTS, StandIn
 
-IN_THE_STACK = [n for n in PORTS if n != "sandbox"]  # until stage 4's part 4.3b2
+IN_THE_STACK = list(PORTS)  # STK-01, SVC-01: every service of layer 3
 TEMPLATE = "src/broker/compose.yml"  # ARCHITECTURE.md, The stack
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)  # the template's own line, which the file rendered from it keeps
 HOST_IMAGE = "claude-sandbox-host"

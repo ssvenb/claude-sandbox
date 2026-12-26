@@ -7,21 +7,26 @@ runs only from the checkout the server and the executors run from) with a plugin
 the repo's, its projects those of the settings directory (~/.config/claude-sandbox/projects, SET-31); a session of project "proj" runs run 0a1b2c, open on the sandbox service with its executor (vscode_run.py: page commands
 run under it, SBX-22), whose mirror is ~/.agent-workspaces/proj-20261112-0a1b2c, of which a command is told nothing. Each of the plugin's commands logs that it
 ran."""
+import contextlib
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 import pytest
 from support.harness import REPO, load
 
 from acceptance.checkout import checkout
-from acceptance.services import POLL, SANDBOX, host_environment, needs_services, service_daemon, token
+from acceptance.services import POLL, SANDBOX, ask as ask_service, host_environment, needs_services, service_daemon, token
 from support.poll import leave
 from support.web import vscode_engine
 
@@ -58,7 +63,8 @@ if sys.argv[1:] != ["serve"]:
     print(said)
     sys.exit()
 s = socket.socket(socket.AF_UNIX)
-s.bind(os.environ["WEB_SOCKET"] + ".n")
+at, name = os.path.split(os.environ["WEB_SOCKET"])
+s.bind(f"/proc/self/fd/{{os.open(at, os.O_RDONLY | os.O_DIRECTORY)}}/{{name}}.n")  # a socket's address has room for 107 bytes
 s.listen()
 os.rename(os.environ["WEB_SOCKET"] + ".n", os.environ["WEB_SOCKET"])  # there once it listens
 while True:
@@ -255,3 +261,44 @@ def test_SVC_67_SVC_32_a_page_command_and_a_server_are_handed_the_token_of_their
     mine = token(pages.tmp, f"plugin:pages@{run.service_run}")
     assert said["tokens"] == [mine], f"SVC-67: the tokens the {how} was handed: {[t.rsplit('.', 1)[0] for t in said['tokens']]}"
     assert mine not in " ".join(said["argv"]), "SVC-32: the token is on the command line"
+
+
+@pytest.mark.parametrize("what", ["the socket itself", "the directory it lies in"])
+def test_SEC_120_the_web_ui_server_follows_no_link_that_a_runs_code_puts_in_its_page_servers_sockets_place(pages, what):
+    """SEC-120: a plugin's page server listens and is reached; then the run's code, which can write there, puts a link in its socket's place, or in the place of the directory it lies in, to another server's socket of the host's that only the user can reach: a request under the plugin's path is answered 502, as where
+    nothing listens, and nothing of it comes to that other server."""
+    pages.ask("where")  # its session runs
+    with pages.call("/plugins/pages/0a1b2c/") as got:
+        assert got.status == 200, f"the check itself: {got.read()}"
+    said = ask_service(pages.tmp, "page_server", {"run": pages.running["0a1b2c"].service_run, "plugin": "pages"}, None, SANDBOX[1])
+    assert "ok" in said, said
+    sock = Path(said["ok"]["unix"])
+    with tempfile.TemporaryDirectory(prefix="oth-", dir="/tmp") as folder, socket.socket(socket.AF_UNIX) as other:
+        other.bind(f"{folder}/{sock.name}")
+        other.listen()
+        other.settimeout(0.2)
+        came, over = [], threading.Event()
+
+        def serve():
+            while not over.is_set():
+                with contextlib.suppress(OSError):
+                    conn, _ = other.accept()
+                    came.append(conn.recv(1000))
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nof-another-server")
+                    conn.close()
+        serving = threading.Thread(target=serve)
+        serving.start()
+        try:
+            if what == "the socket itself":
+                (sock.parent / "link").symlink_to(f"{folder}/{sock.name}")
+                (sock.parent / "link").replace(sock)
+            else:
+                sock.parent.rename(sock.parent.with_name("aside"))
+                sock.parent.symlink_to(folder)
+            got = pages.call("/plugins/pages/0a1b2c/")
+            body = got.read()
+        finally:
+            over.set()
+            serving.join()
+    assert not came and b"of-another-server" not in body, f"SEC-120: with a link in the place of {what} the request went to another server: {body[:200]}"
+    assert got.status == 502, f"SEC-120: {got.status} {body[:300]}"

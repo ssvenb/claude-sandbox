@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from support.harness import FakeDocker
-from acceptance.services import StandIn, host_environment, needs_services, settings_of, shown, where_to_look
+from acceptance.services import agents_creates, StandIn, host_environment, needs_services, settings_of, shown, where_to_look
 
 from acceptance.delegation_service import DRIVER_UNIT, Delegating, needs_split
 
@@ -53,7 +53,7 @@ def run_sh(sb, short_tmp):
         sb.config(config)
         done = subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
                               timeout=90, check=False)
-        done.created = [c for c in FakeDocker(sb.tmp / "fake-docker").calls() if c[0] in ("create", "start")]
+        done.created = agents_creates(FakeDocker(sb.tmp / "fake-docker").calls())
         return done
     return run
 

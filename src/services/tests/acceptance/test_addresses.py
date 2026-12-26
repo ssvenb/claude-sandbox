@@ -87,10 +87,9 @@ def listening(pid: int) -> tuple[set, set]:
 # --- SVC-71, SVC-12 ----------------------------------------------------------------------------------
 
 EVERY = {"0.0.0.0", "::"}  # every address of the machine, or the container, it runs in
-IN_THE_STACK = [n for n in SERVICES if n != "sandbox"]  # until stage 4's part 4.3b2 the sandbox service is a systemd user unit
 
 
-@pytest.mark.parametrize("name", IN_THE_STACK)
+@pytest.mark.parametrize("name", SERVICES)
 def test_SVC_71_SVC_12_a_daemon_listens_at_its_manifests_port_on_every_address_of_its_container_and_nowhere_else(home, name):
     """SVC-71: each service has one name (its hello says it), and its daemon listens at the port its manifest declares; SVC-12: on every address
     there is, since a name leads callers to whichever of its container's networks they share with it (ARCHITECTURE.md, Finding a service), on
@@ -107,18 +106,6 @@ def test_SVC_71_SVC_12_a_daemon_listens_at_its_manifests_port_on_every_address_o
         assert not list(home.rglob("daemon.sock")), "SVC-12: a daemon.sock"
         with socket.create_connection((reachable(), address_of(home, name)[1]), timeout=5):
             pass  # as a container of one of its networks reaches it
-    finally:
-        d.stop()
-
-
-def test_SVC_71_SEC_96_the_sandbox_service_a_unit_on_the_host_listens_on_loopback_alone(home):
-    """SVC-71, SEC-96, for part 4.3a (its row in "Stage 4 of the restructuring"): the sandbox service is a process of the host still, so it listens on 127.0.0.1
-    itself, at its manifest's port, and there alone."""
-    d = service(home, "sandbox")
-    try:
-        d.start()
-        tcp, unix = listening(d.proc.pid)
-        assert tcp == {("127.0.0.1", address_of(home, "sandbox")[1])} and not unix, f"SEC-96: it listens on {tcp}, {unix}"
     finally:
         d.stop()
 

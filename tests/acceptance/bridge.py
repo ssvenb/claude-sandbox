@@ -6,12 +6,9 @@ as a session's process. It speaks src/services/sandbox/container/chat-wire.mjs's
     got           {"type": "got", "n": <the last it took>}, for each numbered line: one it has already is confirmed again and dropped, one that comes too early is answered with the last it took and dropped too
     a line cut short is no JSON, and dropped without a word
 
-With "confirms" false it is a bridge of before that part: its hello says nothing of confirming, and it takes whatever comes, as it comes.
-
-    argv(notes, **how)       its command line. `notes`: the file it says in what became of each line, one JSON object each: {"took": <the command>}, {"again": n}, {"early": n}, {"torn": <text>}, {"plain": <the command>}
+    argv(notes)              its command line. `notes`: the file it says in what became of each line, one JSON object each: {"took": <the command>}, {"again": n}, {"early": n}, {"torn": <text>}, {"plain": <the command>}
                              (one without `n`); beside it, files the test makes: `<notes>.hold` (it reads nothing for as long as it is there), `<notes>.boot` (it is not ready yet) `<notes>.mute` (it takes what comes and
                              confirms nothing, as where its word is lost on the way) and `<notes>.end` (it ends, with the status that is in it).
-        confirms=False       see above
     took(notes)              the prompts it took, their texts, in their order; commands(notes) every command
 """
 import json
@@ -24,8 +21,8 @@ import time
 RS = "\x1e"
 
 
-def argv(notes, **how) -> list:
-    return [sys.executable, "-I", os.path.abspath(__file__), str(notes), json.dumps(how)]
+def argv(notes) -> list:
+    return [sys.executable, "-I", os.path.abspath(__file__), str(notes)]
 
 
 def said(notes) -> list:
@@ -44,8 +41,7 @@ def took(notes) -> list:
     return [c["text"] for c in commands(notes) if c.get("type") == "prompt"]
 
 
-def main(notes: str, how: str) -> None:
-    how = {"confirms": True, **json.loads(how)}
+def main(notes: str) -> None:
     writing = threading.Lock()
 
     def note(**what):
@@ -66,7 +62,7 @@ def main(notes: str, how: str) -> None:
             os._exit(int(f.read() or 0))
     threading.Thread(target=ending, daemon=True).start()
     print("the sandbox boots", flush=True)
-    emit(type="hello", agent="stand-in", **({"confirms": True} if how["confirms"] else {}))
+    emit(type="hello", agent="stand-in", confirms=True)
     while there("boot"):
         time.sleep(0.02)
     emit(type="ready", agent="stand-in", version="1", model="one", models=[{"id": "one", "name": "One"}, {"id": "two", "name": "Two"}], efforts=["low", "high"], effort="low", commands=[])
@@ -91,7 +87,7 @@ def main(notes: str, how: str) -> None:
                 note(torn=line[:200].decode(errors="replace"))
                 continue
             n = command.get("n")
-            if n is None or not how["confirms"]:
+            if n is None:
                 note(plain=command)
             elif n == last + 1:
                 last = n

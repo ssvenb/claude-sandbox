@@ -10,14 +10,13 @@ import base64
 import json
 import os
 import re
-import stat
 import threading
 import time
 
 import pytest
 
-from acceptance.services import (ADDRESSES, AGENT, CREDPROXY, EXECUTOR_UNIT, POLL, SANDBOX, STATE, Daemon, Executor, ask,
-                                 close_run, holds, let_go, open_run, token, until)
+from acceptance.services import (ADDRESSES, AGENT, CREDPROXY, EXECUTOR_UNIT, POLL, SANDBOX, Daemon, Executor, ask,
+                                 close_run, let_go, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -270,49 +269,6 @@ def with_its_job(home):
 def closing_run(home) -> Asked:
     """close_run, which is answered once the run's job has ended (SBX-04)."""
     return Asked(home, "close_run", {"run": RUN}, None, SANDBOX[1])
-
-
-def test_USR_03_SEC_91_the_plans_files_lie_in_a_directory_of_the_users_alone_until_the_runs_job_has_ended(sandbox):
-    """USR-03, SEC-91 (ARCHITECTURE.md, A run's plan: until part 4.3): `open_run` takes the plan's `files` and `paths`, writes the files under `sessions/runs/<run>/plan`, each directory
-    0700 and each file 0600, and answers that directory as `plan`; the run's job gets each variable of `paths` with the path there, in place of what the run's
-    environment held for it; the files are there while the job runs, its exit hooks among it, and gone once it has ended. What is in them the service says nothing of."""
-    home, secret = sandbox.home, f"secret-{os.urandom(12).hex()}"
-    files = {"settings/auth.json": json.dumps({"k": secret}), "settings/auth-files/k/key": secret, "host/DIR/a/b": "deep", "host/FILE": bytes(range(256)).decode("latin-1")}
-    plan = {"files": [{"path": path, "data": base64.b64encode(text.encode("latin-1")).decode()} for path, text in files.items()],
-            "paths": {"SANDBOX_SETTINGS_DIR": "settings", "KEY_FILE": "settings/auth-files/k/key", "DIR": "host/DIR"}}
-    said = open_run(home, RUN, {**ENV, "HOME": str(home), "RUN_ID": RUN[:6], "RUN_DATE": "20261225", "AGENT": "claude", "ENABLED_PLUGINS": "",
-                                "SANDBOX_SETTINGS_DIR": "/the/users/own"}, SANDBOX[1], agent="claude", plugins=[], executor=IDLE, plan=plan)
-    assert "ok" in said, said
-    folder = home / STATE / "sessions/runs" / RUN / "plan"
-    assert said["ok"].get("plan") == str(folder), f"USR-03: open_run answers {said['ok']}"
-
-    def found() -> dict:
-        return {str(p.relative_to(folder)): p for p in folder.rglob("*")} if folder.exists() else {}
-    assert {n: p.read_bytes().decode("latin-1") for n, p in found().items() if p.is_file()} == files
-    modes = {n: oct(stat.S_IMODE(p.stat().st_mode)) for n, p in {".": folder, **found()}.items()}
-    assert modes == {n: "0o600" if n in files else "0o700" for n in modes}, f"SEC-91: {modes}"
-    with Executor(home, SANDBOX[1], f"executor@{RUN}") as executor:
-        job = executor.job()
-        assert job["kind"] == "stage" and {n: job["env"].get(n) for n in plan["paths"]} == {n: str(folder / path) for n, path in plan["paths"].items()}, \
-            f"USR-03: the job's variables: { {n: job['env'].get(n) for n in plan['paths']} }"
-        assert not [n for n, v in job["env"].items() if secret in v] and secret not in json.dumps([job["args"], job["tokens"]]), "SEC-91"
-        closing = closing_run(home)
-        time.sleep(1)
-        assert closing.said is None and set(files) <= set(found()), "USR-03: the plan's files went before the run's job had ended"
-        executor.tell(job, exit=0, last=True)
-        assert "ok" in closing.answer(), closing.said
-    assert until(lambda: not folder.exists(), 10, 0.05), f"SEC-91: the run over, its plan is still there: {sorted(found())}"
-    assert not holds(sandbox.said(), secret), "SEC-91: what the plan's files hold is in the service's log"
-
-
-def test_USR_03_SEC_91_a_plan_a_crash_left_goes_as_the_service_starts(sandbox):
-    """SEC-91: the service was killed once a run was over and before its plan's directory was gone: started again, it removes it."""
-    left = sandbox.home / STATE / "sessions/runs" / OTHER / "plan"
-    sandbox.kill()
-    (left / "settings").mkdir(parents=True)
-    (left / "settings/auth.json").write_text("{}")
-    sandbox.start()
-    assert until(lambda: not left.exists(), 15, 0.1), "SEC-91: a plan that a crash left stays"
 
 
 def back_with(home, *jobs) -> Executor:

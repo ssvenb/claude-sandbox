@@ -433,7 +433,7 @@ def test_POLL_10_a_worker_takes_lines_and_is_killed_with_what_its_calls_started_
 # --- a run's executor --------------------------------------------------------------------------------------------------
 
 def test_JOB_01_SVC_44_a_runs_job_has_the_runs_environment_and_nothing_of_the_executors(home, tree, marks):
-    """JOB-01, JOB-02: the same program with the token of executor@<run> in its environment is the run's executor: it shows
+    """JOB-01, JOB-02: the same program with the token of executor@<run>, handed in its environment here, is the run's executor: it shows
     the credentials service that token; SVC-44: a job sent with an environment has that alone, nothing of the executor's
     own or of another run's, its token among it."""
     code = PLUGIN.format(marks=str(marks)) + '''

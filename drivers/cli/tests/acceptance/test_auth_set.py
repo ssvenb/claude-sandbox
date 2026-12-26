@@ -15,7 +15,7 @@ import subprocess
 import pytest
 from support.harness import REPO, FakeDocker
 
-from acceptance.services import settings_of
+from acceptance.services import agents_creates, settings_of
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 PARTS = ("src", "plugins", "agents", "drivers/cli", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
@@ -75,7 +75,7 @@ def runsh(sb, short_tmp):
         done = subprocess.run([str(root / "run.sh"), "--chat", *args], cwd=sb.cwd, env=sb._env({"LOG": str(log), **env}),
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         seen = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-        created = any(c[0] == "create" for c in FakeDocker(sb.tmp / "fake-docker").calls())
+        created = bool(agents_creates(FakeDocker(sb.tmp / "fake-docker").calls()))
         return done, (seen[0] if seen else None), created
     run.project = sb.tmp / "project.json"
     return run

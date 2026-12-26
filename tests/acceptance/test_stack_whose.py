@@ -1,5 +1,5 @@
 """Whose a container is, on a host of the test's own with the services' stack up (stack_host.py: a real Docker under a real systemd): SECURITY.md SEC-119 (the broker) and SEC-121 (root's stack.py); ARCHITECTURE.md › Whose a container is; and
-REQUIREMENTS.md › install.sh: INST-152 with real units, for step 1 of part 4.3b2 of stage 4.
+REQUIREMENTS.md › install.sh: INST-152 with real units, for part 4.3b2 of stage 4: its step 1, and of SEC-121 what step 2 adds: a number counts from 1 up.
 
 Tried as whoever it is to hold off would: NAME, who may ask the broker and have it build images, and wants a container that Docker Compose takes for a service's; and with what a broker of before this step let through and Docker Compose itself
 left half made, put there by root. What holds before the step already, and is to go on holding: what a service may ask of a services' container, that
@@ -14,7 +14,6 @@ import pytest
 from acceptance import stack_host
 from acceptance.services import PORTS
 from acceptance.stack_host import HOME, NAME, STATE, UID, Up, answering, pings
-from acceptance.stack_stub import IN_THE_STACK
 
 STACK_UNIT = "claude-sandbox-stack.service"
 HASH = "0" * 64
@@ -40,11 +39,11 @@ def stack(host):
     up = Up(host)
     yield up
     if up.looked and host.installed.status == 0:
-        own = {f"claude-sandbox-{n}-1" for n in IN_THE_STACK}
+        own = {f"claude-sandbox-{n}-1" for n in host.services}
         names = dict(reversed(line.split()) for line in host.docker("ps", "--all", "--no-trunc", "--format", "{{.ID}} {{.Names}}").splitlines())
         for cid in (cid for name, cid in names.items() if name not in own):
             host.docker("rm", "--force", cid)
-        if set(running(host)) != set(IN_THE_STACK):
+        if set(running(host)) != set(host.services):
             host.ask("stack.up")
         host.until(lambda: all(v == "pong" for v in pings(host, *PORTS).values()), 60, 1)
 
@@ -58,7 +57,7 @@ def running(host) -> dict:
 def sound(host, *strays, when: str) -> dict:
     """Every service's own container runs and answers, and none of the strays is there: running()."""
     now = running(host)
-    assert set(now) == set(IN_THE_STACK), f"SEC-121: {when}: of the services' own containers there run {sorted(now)}:\n{host.docker('ps', '--all')}"
+    assert set(now) == set(host.services), f"SEC-121: {when}: of the services' own containers there run {sorted(now)}:\n{host.docker('ps', '--all')}"
     left = [cid for cid in strays if host.there(cid)]
     assert not left, f"SEC-121: {when}: the container that is not the stack's is there still:\n{host.docker('ps', '--all')}"
     answering(host)
@@ -149,6 +148,8 @@ STRAYS = {
     "a one-off's labels": ("claude-sandbox-stranger", {**AGENTS, "oneoff": "True"}),
     "what Compose left half made": ("0123456789ab_claude-sandbox-agent-1", AGENTS),
     "another service's name": ("claude-sandbox-agent-11", {**AGENTS, "service": "poll"}),
+    "the number 0": ("claude-sandbox-agent-0", {**AGENTS, "container_number": "0"}),
+    "a number with a zero in front": ("claude-sandbox-agent-01", {**AGENTS, "container_number": "01"}),
 }
 
 
@@ -202,10 +203,25 @@ def test_SEC_121_status_counts_the_stacks_own_containers_alone(stack):
     stack.stray("claude-sandbox-stranger", **AGENTS)
     stack.stray("claude-sandbox-stranger-2", service="nosuch")
     said = stack.ask("stack.status")["result"]["services"]
-    assert set(said) == set(IN_THE_STACK) and said["agent"]["running"] is True and said["agent"]["since"] == since, f"SEC-121: {said['agent']}, the agent service's own runs since {since}"
+    assert set(said) == set(stack.services) and said["agent"]["running"] is True and said["agent"]["since"] == since, f"SEC-121: {said['agent']}, the agent service's own runs since {since}"
     stack.docker("rm", "--force", "claude-sandbox-agent-1")
     said = stack.ask("stack.status")["result"]["services"]
     assert said["agent"]["running"] is False, f"SEC-121: a stranger is counted as the agent service's container: {said['agent']}"
+
+
+@pytest.mark.parametrize("number", ["0", "01", "00"])
+def test_SEC_121_only_a_number_from_1_up_is_a_services(stack, number):
+    """SEC-121: a container that has all of the agent service's but its number, `0` or one with a zero in front, in its label and its name alike, which would be the first by its number: with the service's own there `stack.status` gives that one's start; with that one gone it says that the service
+    does not run; and `stack.restart` leaves the service with a container of its own, numbered 1, and no other."""
+    since = stack.service("agent")["State"]["StartedAt"]
+    cid = stack.stray(f"claude-sandbox-agent-{number}", **{**AGENTS, "container_number": number})
+    said = stack.ask("stack.status")["result"]["services"]["agent"]
+    assert (said["running"], said["since"]) == (True, since), f"SEC-121: the container numbered {number} is taken for the agent service's: {said}, whose own runs since {since}"
+    stack.docker("rm", "--force", "claude-sandbox-agent-1")
+    said = stack.ask("stack.status")["result"]["services"]["agent"]
+    assert said["running"] is False, f"SEC-121: the container numbered {number} stands in for the agent service: {said}"
+    assert "result" in stack.ask("stack.restart", service="agent")
+    sound(stack, cid, when=f"stack.restart beside a container numbered {number}")
 
 
 def test_SEC_121_STK_17_a_stranger_does_not_hide_that_a_services_port_is_taken(stack):

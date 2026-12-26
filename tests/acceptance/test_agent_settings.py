@@ -27,11 +27,11 @@ from support.harness import REPO, FakeDocker
 
 from interfaces.driver.host import runs
 from acceptance.checkout import checkout
-from acceptance.services import settings_of
+from acceptance.services import agents_creates, reachable, settings_of
 
 HERE = Path(__file__).resolve().parent
 SHIPPED = sorted(p.parent.name for p in (REPO / "agents").glob("*/agent.json"))
-NOWHERE = "http://127.0.0.1:9"  # a proxy nobody listens on: the registry, GitHub's API, unreachable
+NOWHERE = f"http://{reachable()}:9"  # a proxy nobody listens on, and not on loopback, at which no run is started (USR-15): the registry, GitHub's API, unreachable
 PLACEHOLDERS = ("ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "COPILOT_GITHUB_TOKEN", "COPILOT_API_URL",
                 "COPILOT_DEBUG_GITHUB_API_URL")
 
@@ -46,7 +46,7 @@ class Done:
 
     @property
     def creates(self):
-        return [c[2] for c in self.calls if c[0] == "create"]
+        return [c[2] for c in agents_creates(self.calls)]
 
     @property
     def builds(self):
@@ -225,9 +225,9 @@ class Registry:
     def __init__(self, hang=False):
         self.asked, self.hang = [], hang
         self.server = socket.socket()
-        self.server.bind(("127.0.0.1", 0))
+        self.server.bind((reachable(), 0))
         self.server.listen(16)
-        self.url = f"http://127.0.0.1:{self.server.getsockname()[1]}"
+        self.url = f"http://{reachable()}:{self.server.getsockname()[1]}"
         self.held = []
         threading.Thread(target=self._serve, daemon=True).start()
 

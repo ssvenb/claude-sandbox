@@ -12,7 +12,7 @@ import pytest
 
 from support.harness import load
 
-from acceptance.services import AGENT, CREDPROXY, DATA, SANDBOX, STATE, Daemon, ask, data_folder, open_run, until
+from acceptance.services import AGENT, CREDPROXY, DATA, SANDBOX, STATE, Daemon, ask, data_folder, open_run, started_in, until
 
 storing = load("src/orchestration/tests/acceptance/storing.py")
 
@@ -84,7 +84,7 @@ def test_STO_01_a_session_is_four_items_of_the_sandbox_services_namespace(home, 
     (SVC-82), and none left once it is removed."""
     d = serve("sandbox")
     argv = [sys.executable, "-c", "import sys; print('printed-7'); sys.exit(3)"]
-    sid = ok(ask(home, "start", {"argv": argv, "cwd": str(home), "ui": "chat", "run_id": "0a1b2c", "key": "k"}, name=SANDBOX[1]))["session"]["id"]
+    sid = ok(ask(home, "start", {"argv": argv, **started_in(home, home), "ui": "chat", "run_id": "0a1b2c", "key": "k"}, name=SANDBOX[1]))["session"]["id"]
     assert until(lambda: ok(ask(home, "get", {"id": sid}, name=SANDBOX[1]))["exit"] == 3, 30), d.said()
     store = storing.Store(home, "sandbox", {"sessions": ("record", 1), "conversations": ("blob", 1), "output": ("log", 1),
                                             "exits": ("record", 1)})

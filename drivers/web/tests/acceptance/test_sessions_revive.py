@@ -2,9 +2,9 @@
 resumes each chat session whose holder went without saying how it ended (a reboot), as soon as
 Docker answers (or once it has waited 300 s for it), and the session carries on as it was.
 
-The machine is HOME's sandbox service, a process of its own as its unit starts it, and a chat on the stand-in run.sh
-(tests/stubs/chat_run.py), all killed at once mid-turn; the service comes up again, and the web UI server after it (its main.py,
-the stand-in in place of run.sh), beside a `docker` that does not answer until the test lets it."""
+The machine is HOME's sandbox service, a process of its own as its container starts it, and a chat on the stand-in run.sh
+(tests/stubs/chat_run.py), all killed at once mid-turn, Docker's daemon with them; the service comes up again, and the web UI server after it (its main.py,
+the stand-in in place of run.sh), beside a `docker` that does not answer until the test lets it. The same with a real machine that boots: tests/acceptance/test_stack_runs_end.py."""
 import json
 import os
 import shutil
@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-from support.harness import REPO
+from support.harness import REPO, Sandbox
 from support.web import STUB
 
 from acceptance.services import SANDBOX, drop_block, kill_each, needs_services, new_block, prepare, service_daemon, until
@@ -24,7 +24,7 @@ from interfaces.driver.host import runs, sessions
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
-DOCKER_LATE = '#!/bin/sh\n[ "$1" != info ] && exit 0\n[ -e "{ready}" ] || exit 1\necho \'{{"Runtimes": {{}}}}\'\n'
+DOCKER_LATE = '#!/bin/sh\n[ -e "{ready}" ] || {{ echo "Cannot connect to the Docker daemon" >&2; exit 1; }}\nexec "{docker}" "$@"\n'
 SERVER = """
 import runpy, sys
 main, stub = sys.argv[1:3]
@@ -46,7 +46,11 @@ def machine():
     (home / "stub").mkdir()
     shutil.copy(STUB, home / "stub/run.sh")
     (home / "stub/run.sh").chmod(0o755)
-    (home / "bin/docker").write_text(DOCKER_LATE.format(ready=home / "docker-ready"))
+    (home / "stand-in").mkdir()
+    stand_in = Sandbox(home / "stand-in")
+    stand_in.docker()
+    (home / "docker-ready").touch()
+    (home / "bin/docker").write_text(DOCKER_LATE.format(ready=home / "docker-ready", docker=stand_in.bin / "docker"))
     (home / "bin/docker").chmod(0o755)
     settings = home / ".config/claude-sandbox"
     (settings / "projects").mkdir(parents=True)
@@ -54,10 +58,11 @@ def machine():
     (settings / "projects/proj.json").write_text(json.dumps({"group": "work"}))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SANDBOX_", "XDG_")) and k != "INVOCATION_ID"}
     env.update(HOME=str(home), PATH=f"{home}/bin:{Path(sys.executable).parent}:/usr/bin:/bin", CLAUDE_SANDBOX_BROKER="",
-               STUB_BOOT="0.05", STUB_DIR=str(home / "stub"))
+               STUB_BOOT="0.05", STUB_DIR=str(home / "stub"), **{n: stand_in.env[n] for n in ("FAKE_DOCKER", "DOCKER_HOST")})
     prepare(home, env)
     yield home, env
     drop_block(block)
+    stand_in.close()
     shutil.rmtree(home, ignore_errors=True)
 
 
@@ -68,10 +73,9 @@ def prompts(home) -> list[str]:
     return [c["text"] for c in said if c.get("type") == "prompt"]
 
 
-def test_WEB_37_SBX_28_the_server_resumes_a_chat_lost_with_the_machine_as_soon_as_docker_answers(machine, monkeypatch):
-    """WEB-37, SBX-28: a chat killed with the machine mid-turn, its holder and the sandbox service with it; the services come up
-    again, while Docker does not answer yet: the service says 30 s after its start that the session was lost, and nothing is
-    resumed then; once Docker answers, the chat is resumed within seconds (not after the 300 s wait), in the ended one's
+def test_WEB_37_SBX_34_the_server_resumes_a_chat_lost_with_the_machine_as_soon_as_docker_answers(machine, monkeypatch):
+    """WEB-37, SBX-34: a chat killed with the machine mid-turn, its holder and the sandbox service with it; the services come up
+    again, while Docker does not answer yet: nothing is resumed then; once Docker answers, the session was lost and the chat is resumed (not after the 300 s wait), in the ended one's
     place, and carries on its turn."""
     home, env = machine
     daemon = service_daemon(home, SANDBOX, env)
@@ -83,9 +87,9 @@ def test_WEB_37_SBX_28_the_server_resumes_a_chat_lost_with_the_machine_as_soon_a
     [stub] = [int(p) for p in subprocess.run(["pgrep", "-f", str(home / "stub/run.sh")], capture_output=True, text=True).stdout.split()
               if b"holder" not in Path(f"/proc/{p}/cmdline").read_bytes()][:1]
     holder = int(Path(f"/proc/{stub}/stat").read_text().rsplit(")", 1)[1].split()[1])
+    (home / "docker-ready").unlink()
     kill_each(daemon.proc.pid, holder, stub)  # the machine goes
     daemon.proc.wait(10)
-    began = time.monotonic()
     daemon.start()
     proc = subprocess.Popen([sys.executable, "-c", SERVER, str(REPO / "drivers/web/main.py"), str(home / "stub/run.sh"), str(REPO / "src")],
                             stdout=subprocess.PIPE, text=True, env=env, cwd=home)
@@ -96,13 +100,11 @@ def test_WEB_37_SBX_28_the_server_resumes_a_chat_lost_with_the_machine_as_soon_a
             with urllib.request.urlopen(base + "/api/state", timeout=30) as said:
                 return [s for s in json.load(said)["sessions"] if s["run_id"] == "0a1b2c"]
         assert [s["exit"] for s in listed()] == [None], f"SBX-28: not shown as running meanwhile: {listed()}"
-        assert until(lambda: (s := held.get(chat["id"]))["exit"] is not None and s["lost"], 60, 0.5), held.get(chat["id"])
-        assert time.monotonic() - began >= 29.9, "SBX-28: taken as lost before its 30 s"
         time.sleep(3)
-        assert len(prompts(home)) == 1 and not [s for s in listed() if s["exit"] is None], "resumed before Docker answered"
+        assert len(prompts(home)) == 1 and [s["id"] for s in listed()] == [chat["id"]], "resumed before Docker answered"
         (home / "docker-ready").touch()
-        back = until(lambda: [s for s in listed() if s["exit"] is None], 20)
-        assert back, "WEB-37: not resumed within 20 s of Docker answering"
+        back = until(lambda: [s for s in listed() if s["exit"] is None and s["id"] != chat["id"]], 60)
+        assert back, "WEB-37: not resumed within 60 s of Docker answering"
         assert back[0]["kind"] == "resume" and len(listed()) == 1, listed()
         assert until(lambda: len(prompts(home)) == 2, 20), "WEB-37: the resumed chat is told nothing"
         assert "while you were working on your turn" in prompts(home)[1]  # it carries on as it was

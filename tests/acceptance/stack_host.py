@@ -4,7 +4,8 @@ and its install.sh as an ordinary user, as they are. What root's unit, root's co
 the machine the tests run on: neither its Docker, nor its systemd, nor a stack its user really runs (as lab/035 did it).
 
     needed()                 skips the test where this machine has no Docker that can run such a container; in CI, whose runners can, fails instead
-    Host()                   one, booted: a user NAME with lingering on, this checkout at `.checkout`, a git repository with one commit (`.commit`)
+    Host()                   one, booted: a user NAME with lingering on, this checkout at `.checkout`, a git repository with one commit (`.commit`); with `of=<commit>` an earlier
+                             version's (EARLIER), as this repository's history has it, until `.updated()` puts this checkout in its place
       .sh(command, user=)    a shell command there, as root unless `user` says who: its output; `.run(…)` the same with its exit status, `.said`
       .install_host(*args)   sudo ./install-host.sh --user NAME …; `.install(*args)`  ./install.sh --yes --no-launchers --skip web … as NAME
       .ask(op, **args)       one request on the broker's socket as NAME (or `who=`), on its wire: {"result"} or {"error", "refused"?}
@@ -19,12 +20,15 @@ the machine the tests run on: neither its Docker, nor its systemd, nor a stack i
 
 Its Docker has a runtime `sysbox-runc` (runc by that name) and the build cache install-host.sh would set, so that it finds nothing to download or to restart; and
 the image store of an Engine that was updated to 29, where an image that has lost its name stays until it is removed (STK-13). Sysbox's own package can be installed there: what it
-depends on is there, and `docker` where a package's scripts look for it."""
+depends on is there, and `docker` where a package's scripts look for it.
+
+    confined(host, name)     what the process of a container finds of itself: its uid, capabilities, where it can write, whether it forwards (CONFINED)"""
 from __future__ import annotations
 
 import contextlib
 import json
 import os
+import re
 import secrets
 import shlex
 import subprocess
@@ -39,7 +43,6 @@ from support.harness import REPO
 
 from acceptance.real_docker import docker, engine
 from acceptance.services import PORTS
-from acceptance.stack_stub import IN_THE_STACK
 
 NAME, UID, GID = "nina", 1234, 1235  # an ordinary user, whose IDs are no image's own
 HOME = f"/home/{NAME}"
@@ -95,6 +98,22 @@ def image() -> str:
     return IMAGE
 
 
+# Versions of the sandbox whose sessions the update to part 4.3b2 ends (ARCHITECTURE.md, The update to part 4.3b2): their commits, both in the history of what is merged.
+EARLIER = {"the first step of part 4.3b2": "56ba011b7928c5e5580da1b4f1e607094c2791e8",  # the sandbox service a user unit, the others in the stack; version 2 of the wire
+           "the default branch, before stage 4": "4aba9d06efb2cc1c0b965d5d6a5262fe61cdf2b8"}  # every service a user unit on a unix socket; version 1
+
+
+def earlier(commit: str) -> bytes:
+    """What the sandbox was at that commit, as a tar, fetched where this clone's history does not reach it (a pull request's in CI has one commit)."""
+    git = ["git", "-C", str(REPO)]
+    if subprocess.run([*git, "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True).returncode:
+        done = subprocess.run([*git, "fetch", "--quiet", "--no-tags", "--depth", "1", "origin", commit], capture_output=True, text=True, timeout=300)
+        if done.returncode:
+            assert not os.environ.get("CI"), f"the earlier version {commit} could not be fetched: {done.stderr}"
+            pytest.skip(f"the earlier version {commit} is not in this clone, and could not be fetched: {done.stderr.strip()}")
+    return subprocess.run([*git, "archive", commit, "--", ".", ":(exclude)lab", ":(exclude)research", ":(exclude)web"], capture_output=True, check=True).stdout
+
+
 def cleared() -> None:
     """What a test process that is no more (killed) left behind."""
     for cid, pid in (line.split() for line in docker("ps", "--all", "--filter", f"label={LABEL}", "--format", "{{.ID}} {{.Label \"" + LABEL + "\"}}").splitlines()):
@@ -111,14 +130,15 @@ class Done:
 class Host:
     checkout = f"{HOME}/sandbox checkout"  # a space in it, as a user's may have
 
-    def __init__(self):
+    def __init__(self, of: str | None = None):
+        tar = earlier(of) if of else None
         cleared()
         self.id = f"cs-test-host-{secrets.token_hex(4)}"
         docker("run", "--detach", "--privileged", "--cgroupns", "private", "--name", self.id, "--hostname", "box", "--label", f"{LABEL}={os.getpid()}",
                "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp:exec", "--volume", "/var/lib/docker", image())
         try:
             self._booted()
-            self._checkout()
+            self._checkout(tar)
         except BaseException:
             self.close()
             raise
@@ -131,15 +151,21 @@ class Host:
             time.sleep(0.5)
         raise AssertionError(f"the test's host did not boot: {self.run('systemctl --failed; journalctl -b --no-pager | tail -40').said}")
 
-    def _checkout(self) -> None:
-        listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=REPO, capture_output=True, check=True).stdout
-        there = b"\0".join(f for f in listed.split(b"\0") if f and os.path.lexists(REPO / os.fsdecode(f)) and not f.startswith((b"lab/", b"research/", b"web/", b".venv")))
-        tar = subprocess.run(["tar", "--create", "--null", "--files-from=-", "--file=-", f"--owner={UID}", f"--group={GID}", "--numeric-owner"], cwd=REPO, input=there,
-                             capture_output=True, check=True).stdout
+    def _checkout(self, tar: bytes | None = None) -> None:
+        if tar is None:
+            listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=REPO, capture_output=True, check=True).stdout
+            there = b"\0".join(f for f in listed.split(b"\0") if f and os.path.lexists(REPO / os.fsdecode(f)) and not f.startswith((b"lab/", b"research/", b"web/", b".venv")))
+            tar = subprocess.run(["tar", "--create", "--null", "--files-from=-", "--file=-", f"--owner={UID}", f"--group={GID}", "--numeric-owner"], cwd=REPO, input=there,
+                                 capture_output=True, check=True).stdout
         self.sh(f"mkdir -p {shlex.quote(self.checkout)}", user=NAME)
         done = subprocess.run(["docker", "exec", "-i", "-u", NAME, self.id, "tar", "-xf", "-", "-C", self.checkout], input=tar, capture_output=True)
         assert done.returncode == 0, done.stderr
         self.committed("the checkout")
+
+    def updated(self) -> None:
+        """This checkout in the place of an earlier version's, as `git pull` leaves it: what the earlier one had and this one has not is gone, what git does not know (.venv) stays."""
+        self.sh(f"cd {shlex.quote(self.checkout)} && git ls-files -z | xargs -0 rm -f", user=NAME)
+        self._checkout()
 
     def committed(self, message: str) -> str:
         """What the checkout holds now, committed: `.commit`."""
@@ -198,6 +224,12 @@ class Host:
     def service(self, name: str) -> dict | None:
         found = self.docker("ps", "--all", "--quiet", "--filter", f"label=com.docker.compose.project={PROJECT}", "--filter", f"label=com.docker.compose.service={name}").split()
         return json.loads(self.docker("inspect", found[0]))[0] if found else None
+
+    @property
+    def services(self) -> list[str]:
+        """The services of the compose file that root has there, by which a test that is about none of them in particular knows whether the stack is up; which it has to have is STK-01's (test_stack.py)."""
+        text = self.sh(f"cat {COMPOSE}")
+        return re.findall(r"^  ([a-z-]+):$", text.partition("\nservices:\n")[2].partition("\nnetworks:\n")[0], re.M)
 
     def ids(self) -> dict:
         """{service: its container's id} of the stack."""
@@ -293,5 +325,40 @@ class Up:
             self.looked = True
             done = self.h.installed
             assert done.status == 0, f"STK-06: install.sh ended with {done.status}:\n{done.said[-3500:]}"
-            assert set(self.h.ids()) == set(IN_THE_STACK), f"STK-06, STK-01: install.sh brought up no stack of the six services: {sorted(self.h.ids())} run"
+            assert self.h.ids() and set(self.h.ids()) == set(self.h.services), f"STK-06: install.sh brought up {sorted(self.h.ids())} of the compose file's {self.h.services}"
         return getattr(self.h, name)
+
+
+# What a container's process finds of itself, for SEC-110 and SEC-107.
+CONFINED = """if True:
+    import json, os
+    status = dict(l.split(":", 1) for l in open("/proc/1/status").read().splitlines())
+    def writable(at):
+        try:
+            with open(os.path.join(at, ".probe"), "w"):
+                pass
+            os.unlink(os.path.join(at, ".probe"))
+            return True
+        except OSError:
+            return False
+    places = [at for at, dirs, _ in os.walk("/") if not at.startswith(("/proc", "/sys", "/dev")) and writable(at)]
+    flag = lambda f: open("/proc/sys/net/ipv4/" + f).read().strip()
+    ways = [n for n in os.listdir("/proc/sys/net/ipv4/conf") if n not in ("all", "default", "lo")]
+    print(json.dumps({"caps": {k: status[k].strip() for k in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")}, "new": status["NoNewPrivs"].strip(), "uid": status["Uid"].split(),
+                      "places": places, "forward": flag("ip_forward"), "filter": {n: max(flag("conf/all/rp_filter"), flag("conf/" + n + "/rp_filter")) for n in ways}}))"""
+
+
+def confined(host, name: str, writes: list) -> dict:
+    """SEC-110, SEC-107: the container, as Docker has it and as its process finds itself, is NAME's with nothing to gain, and writes to /tmp and `writes` alone; Docker's word on it."""
+    c = json.loads(host.docker("inspect", "--type", "container", name))[0]
+    how = c["HostConfig"]
+    assert c["Config"]["User"] == f"{UID}:{GID}" and not how["Privileged"] and how["ReadonlyRootfs"], f"SEC-110: {name}: {c['Config']['User']}, {how['Privileged']}, {how['ReadonlyRootfs']}"
+    assert how["CapDrop"] == ["ALL"] and not how["CapAdd"] and not how["Devices"], f"SEC-110: {name}: {how['CapDrop']} {how['CapAdd']} {how['Devices']}"
+    assert any(o.startswith("no-new-privileges") and not o.endswith("false") for o in how["SecurityOpt"]) and not any("unconfined" in o for o in how["SecurityOpt"]), f"{name}: {how['SecurityOpt']}"
+    assert "host" not in (how["NetworkMode"], how["PidMode"], how["IpcMode"], how["UTSMode"], how["CgroupnsMode"]), f"SEC-110: {name}: a namespace of the host's"
+    said = json.loads(host.docker("exec", name, "python3", "-I", "-c", CONFINED))
+    assert set(said["caps"].values()) == {"0" * 16} and said["new"] == "1" and set(said["uid"]) == {str(UID)}, f"SEC-110: {name}: {said}"
+    assert all(any(p == at or p.startswith(at + "/") for at in ["/tmp", *writes]) for p in said["places"]), f"SEC-110: {name} can write to {said['places']}"
+    assert all(at in said["places"] for at in ["/tmp", *writes]), f"SEC-110: {name} cannot write to all of {writes} and /tmp: {said['places']}"
+    assert said["forward"] == "0" and said["filter"] and set(said["filter"].values()) == {"1"}, f"SEC-107: {name}: {said}"
+    return c

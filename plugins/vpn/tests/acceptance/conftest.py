@@ -44,7 +44,7 @@ import pytest
 from support.harness import REPO, FakeDocker, load
 
 from acceptance.broker_stub import broker  # noqa: F401
-from acceptance.services import run_credentials, settings_of
+from acceptance.services import agents_creates, run_credentials, settings_of
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -374,7 +374,7 @@ def driven(sb, short_tmp):
         sb.config({**BASE, **config})
         done = subprocess.run(runs.command(), cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
                               timeout=180, check=False)
-        creates = [c[2] for c in FakeDocker(sb.tmp / "fake-docker").calls() if c[0] == "create"]
+        creates = [c[2] for c in agents_creates(FakeDocker(sb.tmp / "fake-docker").calls())]
         created = dict(e.split("=", 1) for e in creates[-1]["Env"]) if creates else None
         return types.SimpleNamespace(returncode=done.returncode, said=done.stdout + done.stderr, created=created,
                                      plugins=(created or {}).get("ENABLED_PLUGINS", "").split())

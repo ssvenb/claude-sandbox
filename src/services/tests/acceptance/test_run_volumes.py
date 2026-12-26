@@ -344,10 +344,10 @@ def test_MIR_04_the_mirror_goes_though_the_runs_process_and_its_job_were_killed(
 
 
 def of_the_run(run: str) -> list[int]:
-    """The processes that were handed a token of a caller of the run (its executor, its job and what they started)."""
+    """The processes that have a token of a caller of the run in their environment, or say of whose session they are: its executor, its job and what they started."""
     found = []
     for file in Path("/proc").glob("[0-9]*/environ"):
         with contextlib.suppress(OSError):
-            if f"@{run}.".encode() in file.read_bytes():
+            if f"@{run}.".encode() in (its := file.read_bytes()) or f"RUN_ID={run.partition('-')[0]}\0".encode() in its and b"/executor.py" in (file.parent / "cmdline").read_bytes():
                 found.append(int(file.parent.name))
     return found

@@ -24,7 +24,7 @@ from pathlib import Path
 from support.harness import REPO
 
 from acceptance.checkout import checkout
-from acceptance.services import AGENT, SANDBOX, STATE, ask, close_run, executor_command, let_go, open_run, service_daemon, until
+from acceptance.services import started_in, AGENT, SANDBOX, STATE, ask, close_run, executor_command, let_go, open_run, service_daemon, until
 from interfaces.driver.host import records, sessions
 
 RUN = "0a1b2c"
@@ -51,10 +51,13 @@ def runs(pid):  # said before `start` is over, and in one step: an inspect right
 
 def serve(made):
     env = dict(e.split("=", 1) for e in made["Env"])
+    # Where the container's directory of its socket is on the host; a socket's address has room for 107 bytes.
+    place, name = os.path.split(env["WEB_SOCKET"])
+    place = next((b.split(":")[0] for b in made["HostConfig"]["Binds"] if b.split(":")[1] == place), place)
     s = socket.socket(socket.AF_UNIX)
-    s.bind(env["WEB_SOCKET"] + ".n")
+    s.bind("/proc/self/fd/%d/%s.n" % (os.open(place, os.O_RDONLY | os.O_DIRECTORY), name))
     s.listen()
-    os.rename(env["WEB_SOCKET"] + ".n", env["WEB_SOCKET"])  # there once it listens: who waits for it connects at once
+    os.rename(os.path.join(place, name + ".n"), os.path.join(place, name))  # there once it listens: who waits for it connects at once
     while True:
         c, _ = s.accept()
         head = b""
@@ -159,7 +162,7 @@ class Running:
         pid = self.home / f"session-{run_id}.pid"
         pid.unlink(missing_ok=True)
         argv = [sys.executable, "-c", f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(600)"]
-        got = self.held.start(argv=argv, cwd=str(self.home), ui="chat", run_id=run_id, key=f"{project}:{run_id}",
+        got = self.held.start(argv=argv, **started_in(self.home, self.home), ui="chat", run_id=run_id, key=f"{project}:{run_id}",
                               meta={"project": project, "kind": "resume", "role": "", "branch": "", "cwd": str(self.home)})
         self.id = got["session"]["id"]
         assert until(lambda: pid.exists() and pid.read_text(), 20), "the session's process never started"

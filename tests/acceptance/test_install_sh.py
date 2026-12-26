@@ -60,7 +60,7 @@ def test_inst_19_install_sh_installs_the_environment_and_every_driver(host):
     assert [c for c in calls(done, "uv sync") if f"--project {REPO}" in c]
     assert sorted(p.name for p in host.bin().iterdir()) == ["claude-sandbox", "claude-sandbox-web"]
     assert [n for n in drivers_units(host.user_units()) if n.endswith(".service")] == [
-        "claude-sandbox-orchestrator.service", WEB]  # beside the services' (SVC-03)
+        "claude-sandbox-orchestrator.service", WEB]  # beside the user's executor's (JOB-03)
     assert "npm run build" in done.log  # the web driver's hook
 
 
@@ -138,7 +138,7 @@ def test_inst_26_a_skipped_driver_gets_nothing(host):
     done = host.install("--skip", "web", "--skip", "orchestrator")
     assert done.returncode == 0, done.stdout + done.stderr
     assert sorted(p.name for p in host.bin().iterdir()) == ["claude-sandbox"]
-    assert drivers_units(host.user_units()) == []  # the services' units aside (SVC-03)
+    assert drivers_units(host.user_units()) == []  # the user's executor's aside (JOB-03)
     assert [c for c in done.log if c.startswith("npm") or WEB in c or "orchestrator" in c] == []
 
 

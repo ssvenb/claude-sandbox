@@ -123,10 +123,10 @@ class Https:
                     pass
                 self.close_connection = True
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+        self.server = ThreadingHTTPServer((reachable(), 0), Proxy)  # not on loopback, at which no run is started (USR-15)
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.url = f"http://{reachable()}:{self.server.server_address[1]}"
 
     @property
     def env(self) -> dict:

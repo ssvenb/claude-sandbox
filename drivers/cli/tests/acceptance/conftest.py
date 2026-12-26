@@ -15,7 +15,7 @@ import pytest
 from support.harness import REPO
 
 from interfaces.driver.host import sessions
-from acceptance.services import needs_services, settings_of
+from acceptance.services import agents_creates, needs_services, settings_of
 
 # The agent in its container, stood in for: it says it is up, says back what it is told, and leaves
 # with status 5 when told "bye".
@@ -106,6 +106,7 @@ def cli(sb, state):
         held = sessions.connect(env=sb._env({}))
         docker = fake
         cwd = sb.cwd
+        home = sb.home
 
         @staticmethod
         def env(**more):
@@ -129,7 +130,8 @@ def cli(sb, state):
 
         @staticmethod
         def starts():
-            return [c[0] for c in fake.calls()].count("start")
+            """How many agents' containers were made to be started."""
+            return len(agents_creates(fake.calls()))
     yield Cli
     for t in opened:
         if t.proc.poll() is None:

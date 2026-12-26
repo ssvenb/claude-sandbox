@@ -14,7 +14,7 @@ import sys
 
 import pytest
 from support.harness import REPO, FakeDocker
-from acceptance.services import host_environment
+from acceptance.services import agents_creates, host_environment
 
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
@@ -221,12 +221,14 @@ def register(api):
 # does): `start CWD RUN_ID` a chat session of that run that runs on; `stop` its sessions
 # removed.
 HELD = r"""
-import json, sys
+import inspect, json, sys
 sys.path.insert(0, sys.argv[1])
 from interfaces.driver.host import sessions
 if sys.argv[2] == "start":
     cwd, run_id = sys.argv[3], sys.argv[4]
-    s = sessions.connect().start(argv=[sys.executable, "-c", "import time; time.sleep(300)"], cwd=cwd, ui="chat",
+    held = sessions.connect()
+    where = {"cwd": cwd} if "cwd" in inspect.signature(held.start).parameters else {}
+    s = held.start(argv=[sys.executable, "-c", "import time; time.sleep(300)"], **where, ui="chat",
                                  run_id=run_id, key=f"{cwd}/{run_id}", meta={"project": "", "role": "coder"})["session"]
     print(json.dumps(s))
 else:
@@ -265,8 +267,8 @@ def test_MIR_11_a_mirror_of_a_run_live_in_the_same_HOMEs_session_daemon_is_kept_
 # --- PLG-16, PLG-22, PLG-24, PLG-26, PLG-39 -------------------------------------------------------------
 
 def stopped(done):
-    """The run stopped: an exit status not 0, nothing started of the container."""
-    return done.returncode != 0 and not any(c[:1] in (["start"], ["run"]) for c in done.calls)
+    """The run stopped: an exit status not 0, nothing started of the agent's container."""
+    return done.returncode != 0 and not agents_creates(done.calls)
 
 
 def test_PLG_16_a_register_that_raises_stops_the_run_naming_the_plugin_and_the_message(run):

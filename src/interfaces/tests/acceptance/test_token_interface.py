@@ -3,6 +3,8 @@
 of a provider plugin it does not name; answered none, or that the provider failed, and why."""
 import json
 
+from acceptance.services import agents_creates
+
 # Asks for a token of each type in $ASK, in its run (into $LOG) and in the project's view (a note each).
 CONSUMER = '''
 import json, os
@@ -51,7 +53,7 @@ def on(*names):
 
 
 def env_of(done):
-    create = [c[2] for c in done.calls if c[0] == "create"][-1]
+    create = [c[2] for c in agents_creates(done.calls)][-1]
     return dict(e.split("=", 1) for e in create["Env"])
 
 

@@ -9,9 +9,7 @@ it has the output in the session's log. It is tried from both ends: the test in 
 The limits (10 s, 30 s) are measured from before the event to after what was seen, which can only be longer than the service's
 own; an upper bound leaves a slow machine 20 s."""
 import base64
-import json
 import os
-import shutil
 import signal
 import sys
 import threading
@@ -20,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import SANDBOX, STATE, StandIn, address_of, alive, ask, greeted, kill_each, token, until
+from acceptance.services import SANDBOX, STATE, StandIn, address_of, alive, ask, greeted, kill_each, started_in, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -58,7 +56,7 @@ class Session:
 
     def __init__(self, d, tmp: Path, name="s", *args, ui="terminal"):
         self.d, self.file = d, tmp / f"{name}.txt"
-        said = ask(d.home, "start", {"argv": [sys.executable, "-c", PROCESS, str(self.file), *args], "cwd": str(tmp), "ui": ui,
+        said = ask(d.home, "start", {"argv": [sys.executable, "-c", PROCESS, str(self.file), *args], **started_in(d.home, tmp), "ui": ui,
                                      "run_id": "0a1b2c", "key": f"p/{name}", "size": [24, 80]}, name=SANDBOX[1])
         assert "ok" in said, said
         self.id = said["ok"]["session"]["id"]
@@ -128,14 +126,12 @@ def whole(text: str) -> bool:
 
 def test_SBX_27_SVC_32_a_holder_connects_to_the_service_as_itself_and_its_process_has_no_token(sandbox, session):
     """SBX-27: the holder has a connection to the sandbox service's address, and listens nowhere: no socket and no process
-    ID in the session's directory (SVC-82); SVC-32: it was started with the token of holder@<session> in its environment, not on
-    its command line; the process it holds finds none in its own."""
+    ID in the session's directory (SVC-82); SVC-32: the token of holder@<session> it connects with is not on
+    its command line (where it has it from: SBX-32, SEC-116, tests/acceptance/test_stack_runs.py); the process it holds finds none in its own."""
     from support.harness import load
     addresses = load("src/services/tests/acceptance/test_addresses.py")
     s = session()
     mine = token(sandbox.home, f"holder@{s.id}")
-    environ = Path(f"/proc/{s.holder}/environ").read_bytes().decode().split("\0")
-    assert f"SANDBOX_SERVICE_TOKEN={mine}" in environ, "SBX-27: the holder was not handed the token of holder@<session>"
     assert mine.rpartition(".")[2] not in Path(f"/proc/{s.holder}/cmdline").read_bytes().decode(), "SVC-32"
     assert until(lambda: s.notes("token"), 20) == [["token", "none"]], "SVC-32: the session's process has the holder's token"
     tcp, unix = addresses.listening(s.holder)
@@ -189,7 +185,7 @@ def test_SBX_27_the_holder_writes_nothing_of_the_sessions_itself_while_the_servi
     sandbox.kill()
 
     def files():
-        return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file() and p.name != "log"}  # its own words
+        return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file() and p.name != "log"}  # its own words, until part 4.3b2 has them in the journal (STK-11)
     before, printed = files(), output(s)
     time.sleep(2)
     os.kill(s.pid, signal.SIGTERM)
@@ -246,10 +242,13 @@ class Played:
 
 @pytest.fixture
 def played(sandbox, session):
-    """A session whose holder and process are gone, the test in the holder's place: `(the session, connect(end))`."""
+    """A session whose holder and process are stopped and whose holder has no connection any more, the test in the holder's place: `(the session, connect(end))`. Neither is killed: that would end their container, and with it the session (SBX-34)."""
     s = session()
     assert until(lambda: b"line 0" in output(s), 20)
-    kill_each(s.holder, s.pid)
+    for pid in (s.holder, s.pid):
+        os.kill(pid, signal.SIGSTOP)
+    sandbox.kill()  # the kernel answers for the holder on the connection it had; a new one it does not make
+    sandbox.start()
     made = []
 
     def connect(end: int) -> Played:
@@ -401,30 +400,37 @@ def test_SVC_31_a_holder_may_ask_nothing_of_another_session(sandbox, session):
 
 # --- SBX-28 ----------------------------------------------------------------------------------------------------------
 
-def test_SBX_28_WEB_37_a_session_whose_holder_is_gone_is_ended_and_lost_10_s_later(sandbox, session):
-    """SBX-28: the holder and the session's process killed at once, without a word (the machine rebooted): 10 s later, not
-    sooner, the session is ended, and `lost`, for its starter to resume (WEB-37); one whose process ended by itself, its
-    holder saying how, is ended at once and not lost."""
+def test_SBX_34_WEB_37_a_session_whose_holder_is_killed_is_ended_and_lost(sandbox, session):
+    """SBX-34, SBX-28, WEB-37: the holder and the session's process killed at once, without a word (their container killed): the session is ended, and `lost`, for its starter to resume; one whose process ended by itself, its
+    holder saying how, is ended and not lost."""
     s, sound = session("gone"), session("sound")
     os.kill(sound.pid, signal.SIGTERM)
-    assert until(lambda: sound.summary()["exit"] is not None, 8, 0.05), f"SBX-27: how it ended is not told: {sound.summary()}"
+    assert until(lambda: sound.summary()["exit"] is not None, 8 + SLOW, 0.05), f"SBX-27: how it ended is not told: {sound.summary()}"
     assert not sound.summary()["lost"], sound.summary()
-    before = time.monotonic()
     kill_each(s.holder, s.pid)
+    assert until(lambda: s.summary()["exit"] is not None, 10 + SLOW, 0.1), "SBX-34: the session still counts as running"
+    assert s.summary()["lost"] is True, f"WEB-37: {s.summary()}"
+
+
+def test_SBX_28_a_session_whose_holder_holds_no_connection_for_10_s_is_ended_and_lost(sandbox, played):
+    """SBX-28: a holder that has been connected holds no connection any more, while its container runs on: 10 s later, not sooner, the session is ended, and `lost`."""
+    s, connect = played
+    holder = connect(len(output(s)))
+    before = time.monotonic()
+    holder.wire.close()
     after = time.monotonic()
     assert until(lambda: s.summary()["exit"] is not None, 10 + SLOW, 0.1), "SBX-28: the session still counts as running"
-    took = time.monotonic() - before
-    assert took >= 9.9, f"SBX-28: taken as ended after {took:.1f} s"
-    assert time.monotonic() - after <= 10 + SLOW
+    assert time.monotonic() - before >= 9.9, f"SBX-28: taken as ended after {time.monotonic() - after:.1f} s"
     assert s.summary()["lost"] is True, f"WEB-37: {s.summary()}"
 
 
 def test_SBX_28_a_service_that_starts_again_waits_30_s_for_the_holders_and_shows_the_sessions_as_running(sandbox, session):
-    """SBX-28: a holder goes while the service is down: started again, the service shows the session as running for 30 s, not
+    """SBX-28: a holder is stopped while the service is down, its container running on: started again, the service shows the session as running for 30 s, not
     less, then as ended and lost; the session whose holder connected again runs on."""
     s, living = session("gone"), session("living")
     sandbox.kill()
-    kill_each(s.holder, s.pid)
+    for pid in (s.holder, s.pid):
+        os.kill(pid, signal.SIGSTOP)
     before = time.monotonic()
     sandbox.start()
     assert s.summary()["exit"] is None, f"SBX-28: not shown as running: {s.summary()}"
@@ -437,22 +443,30 @@ def test_SBX_28_a_service_that_starts_again_waits_30_s_for_the_holders_and_shows
 
 # --- SBX-29 ----------------------------------------------------------------------------------------------------------
 
+class Refusing(Keeping):
+    """The test in the sandbox service's place, one that keeps no session."""
+
+    def answered(self, request):
+        if request.get("op") == "hold_session":
+            self.sessions.append((time.monotonic(), request["args"]))
+            return {"error": {"kind": "refused", "message": "no such session"}}
+        return super().answered(request)
+
+
 def test_SBX_29_a_holder_of_a_session_the_service_does_not_keep_ends_it_and_itself(sandbox, session):
-    """SBX-29: two sessions' records gone while the service is down (its state lost): their holders are refused, and end them:
-    each process gets a SIGHUP; the one that ignores it is killed 75 s later, not sooner; and both holders are gone."""
+    """SBX-29: two sessions' holders are refused by a service that keeps neither (the test's, in its place: the real one, as it starts, removes the containers of a session it does not keep, SBX-33, and may be there first): each ends its
+    session: the process gets a SIGHUP; the one that ignores it is killed 75 s later, not sooner; and both holders are gone."""
     willing, stubborn = session("willing"), session("stubborn", "stubborn")
+    with sandbox.wire() as w:
+        ops = w.call("hello")["ok"]["ops"]
     sandbox.kill()
-    for s in (willing, stubborn):
-        shutil.rmtree(sandbox.home / STATE / "sessions" / s.id)
-    sandbox.start()
-    listed = ask(sandbox.home, "list", name=SANDBOX[1])["ok"]
-    assert listed == [], f"SBX-29: {json.dumps(listed)[:500]}"
-    assert until(lambda: willing.notes("SIGHUP") and stubborn.notes("SIGHUP"), 30), "SBX-29: the processes got no SIGHUP"
-    assert until(lambda: not alive(willing.pid) and not alive(willing.holder), 20), "SBX-29: the willing one, or its holder, lives on"
-    hup = float(stubborn.notes("SIGHUP")[0][1])
-    assert until(lambda: not alive(stubborn.pid), 75 + SLOW, 0.2), "SBX-29: the one that ignores SIGHUP lives on"
-    assert time.time() - hup >= 74.5, f"SBX-29: killed {time.time() - hup:.1f} s after its SIGHUP"
-    assert until(lambda: not alive(stubborn.holder), 20), "SBX-29: its holder lives on"
+    with Refusing(sandbox.home, ops, 0):
+        assert until(lambda: willing.notes("SIGHUP") and stubborn.notes("SIGHUP"), 30), "SBX-29: the processes got no SIGHUP"
+        assert until(lambda: not alive(willing.pid) and not alive(willing.holder), 20), "SBX-29: the willing one, or its holder, lives on"
+        hup = float(stubborn.notes("SIGHUP")[0][1])
+        assert until(lambda: not alive(stubborn.pid), 75 + SLOW, 0.2), "SBX-29: the one that ignores SIGHUP lives on"
+        assert time.time() - hup >= 74.5, f"SBX-29: killed {time.time() - hup:.1f} s after its SIGHUP"
+        assert until(lambda: not alive(stubborn.holder), 20), "SBX-29: its holder lives on"
 
 
 def test_SBX_29_a_holder_of_no_session_is_refused(sandbox):

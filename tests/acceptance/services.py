@@ -37,7 +37,7 @@ conftest.py) has the test's block, and the credentials service's daemon, the plu
 service's, the agent service's, the polling service's and the credential proxy's where the checkout
 has them (DATA_FOLDERS, SANDBOX, AGENT, POLL, CREDPROXY), and the user's job executor (JOB-01), answer
 in the HOME of a test that uses `sb`, as
-install.sh and systemd have it answer on a user's machine (SVC-03, JOB-03): its environment file, service
+install.sh, the stack and systemd have it answer on a user's machine (STK-06, JOB-03): its environment file, service
 key and tokens written where install.sh writes them (INST-88, SVC-29, SEC-99), the daemon started just before the test's
 body runs (with the test's environment as its fixtures left it), answering by then, and stopped after it, with
 every process the test left behind that was handed its block (a run's executor, a session's holder). A checkout without
@@ -55,6 +55,7 @@ import json
 import os
 import queue
 import random
+import re
 import secrets
 import shlex
 import shutil
@@ -88,14 +89,12 @@ POLL = ("poll", "poll")  # the polling service (part 4): its folder in src/servi
 CREDPROXY = ("credproxy", "credproxy")  # the credential proxy (part 4): its folder, its directory (CPX-01)
 EXECUTOR = "src/interfaces/driver/host/executor.py"  # the job executor (JOB-01): the user's, or the run's its token names
 EXECUTOR_UNIT = "claude-sandbox-jobs.service"  # JOB-03
-SANDBOX_UNIT = "claude-sandbox-sandbox.service"  # the one service that is a systemd user unit still, until stage 4's part 4.3b2
+SANDBOX_UNIT = "claude-sandbox-sandbox.service"  # the sandbox service's of before stage 4's part 4.3b2, a systemd user unit, which install.sh ends and removes (STK-12, STK-19)
 
 
 def where_to_look(name: str) -> list[str]:
-    """The commands an error message names that say more of the service `name` (SVC-08): the stack's unit and the service's own lines in the host's journal
-    (STK-11); of the sandbox service, until part 4.3b2, its user unit's."""
-    return [f"systemctl --user status {SANDBOX_UNIT}"] if name == "sandbox" else \
-        ["systemctl status claude-sandbox-stack.service", f"sudo journalctl -t claude-sandbox-{name}"]
+    """The commands an error message names that say more of the service `name` (SVC-08): the stack's unit and the service's own lines in the host's journal (STK-11)."""
+    return ["systemctl status claude-sandbox-stack.service", f"sudo journalctl -t claude-sandbox-{name}"]
 
 
 # --- the services' addresses -------------------------------------------------------------------------
@@ -720,6 +719,21 @@ def takes(home, name: str, op: str, arg: str) -> bool:
     """Whether the service's op takes that arg, as its hello says (SVC-15)."""
     with greeted(address_of(home, name), token(home, "driver")) as w:
         return arg in w.call("hello")["ok"]["ops"][op]["args"]
+
+
+def started_in(home, folder) -> dict:
+    """The directory a driver's `start` names its session's process: {} where the service takes none, since from stage 4's part 4.3b2 on that process starts in a container of its own (ARCHITECTURE.md, What a run's containers are handed)."""
+    return {"cwd": str(folder)} if takes(home, SANDBOX[1], "start", "cwd") else {}
+
+
+def agents_creates(calls) -> list:
+    """Of a stand-in docker's calls (support.harness's FakeDocker) the creates of a run's agent's container, `sandbox-<RUN_ID>`: ["create", NAME, BODY] each. The run's own container, its executor's and those of its plugins are none of them (SBX-32)."""
+    return [c for c in calls if c[0] == "create" and re.fullmatch(r"sandbox-[0-9a-f]{6}", c[1])]
+
+
+def agents_container(run_id: str) -> str:
+    """The name of a run's agent's container, by which a test tells it from the run's own and its executor's (SBX-32), which are there before any hook of the run's has run."""
+    return f"sandbox-{run_id}"
 
 
 def agent_files(home, *more: tuple) -> dict:

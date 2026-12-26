@@ -3,7 +3,7 @@ way (the service stopped, killed or started again; a connection cut at each hop:
 to the resumed run. The faults are made to fall where a prompt could be lost, and over and over, not waited for.
 
 The two ends settle it between them (ARCHITECTURE.md, A prompt on its way to the agent): what the service sends and takes for confirmed is tried with the test in the holder's place (Hand); the whole way with real holders, runs and
-stand-in bridges (acceptance/bridge.py), one that confirms and one of before this part, which gets what it got then: each line once, without a number, and never again. What these tests pin beside that text:
+stand-in bridges (acceptance/bridge.py). What these tests pin beside that text:
 
     a `user` event           {"type": "user", "id", "text", …, "queued": true}: not confirmed yet; {"type": "sent", "id"} to whoever listens once it is
     not delivered            the event keeps "undelivered": true in place of `queued`; {"type": "undelivered", "id"} to whoever listens, before the `exit`
@@ -26,7 +26,7 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance import bridge, sealed
-from acceptance.services import ADDRESSES, BLOCKS, ENVIRONMENT, SANDBOX, STATE, Block, Daemon, address_of, addresses, alive, ask, end_strays, greeted, kill_each, needs_services, strays, token, until, value_of
+from acceptance.services import ADDRESSES, BLOCKS, ENVIRONMENT, SANDBOX, STATE, Block, Daemon, address_of, addresses, alive, ask, end_strays, greeted, kill_each, needs_services, started_in, strays, takes, token, until, value_of
 
 holders = load("src/services/tests/acceptance/test_session_holders.py")
 
@@ -35,14 +35,14 @@ PNG = "iVBORw0KGgo="
 
 
 class Chat:
-    """A chat session of the service in `home`, started by the driver: its process a stand-in bridge (`how` as bridge.argv has it), or `argv`."""
+    """A chat session of the service in `home`, started by the driver: its process a stand-in bridge, or `argv`."""
 
-    def __init__(self, home, folder: Path, name: str = "c", argv=None, env=None, run_id="0a1b2c", held: tuple = (), **how):
+    def __init__(self, home, folder: Path, name: str = "c", argv=None, env=None, run_id="0a1b2c", held: tuple = ()):
         self.home, self.name, self.folder, self.run_id = home, name, folder, run_id
         self.notes = folder / f"{name}-{time.monotonic_ns()}.notes"
         for what in held:
             Path(f"{self.notes}.{what}").touch()
-        said = self.ask("start", argv=argv or bridge.argv(self.notes, **how), cwd=str(folder), ui="chat", run_id=run_id, key=f"p/{name}", **({"env": env} if env else {}))
+        said = self.ask("start", argv=argv or bridge.argv(self.notes), **started_in(home, folder), ui="chat", run_id=run_id, key=f"p/{name}", **({"env": env} if env and takes(home, SANDBOX[1], "start", "env") else {}))
         assert "ok" in said and said["ok"]["new"], said
         self.id = said["ok"]["session"]["id"]
 
@@ -88,7 +88,7 @@ class Chat:
         """The run resumed in a terminal, as run.sh --resume starts one: the new session's summary; its process says each line it is given, into `<notes>.typed`."""
         file = f"{self.notes}.typed"
         said = self.ask("start", argv=[sys.executable, "-uc", f"import sys\nprint('up')\nfor line in sys.stdin:\n    open({file!r}, 'a').write(line)\n    if line.strip() == 'bye': break"],
-                        cwd=str(self.folder), ui="terminal", run_id=self.run_id, key=f"p/{self.name}", size=[24, 80])
+                        **started_in(self.home, self.folder), ui="terminal", run_id=self.run_id, key=f"p/{self.name}", size=[24, 80])
         assert "ok" in said and said["ok"]["new"], said
         return said["ok"]["session"]
 
@@ -169,22 +169,26 @@ class Hand(holders.Played):
 
 @pytest.fixture
 def hand(sandbox, tmp_path):
-    """`hand(confirms)`: a chat session whose holder and process are gone and the test in their place, its bridge's hello and ready said: (the chat, connect(); the first Hand)."""
-    made = []
+    """`hand()`: a chat session whose holder and process are stopped, with no connection any more, and the test in their place, its bridge's hello and ready said: (the chat, connect(); the first Hand). Neither is killed: that would end their container, and the session with it (SBX-34)."""
+    made, stopped = [], []
 
-    def start(confirms=True, ready=True):
+    def start(ready=True):
         one = Chat(sandbox.home, tmp_path, f"h{len(made)}", argv=[sys.executable, "-c", "import time; time.sleep(600)"])
         pid = holder_of(one.id)
         children = until(lambda: Path(f"/proc/{pid}/task/{pid}/children").read_text().split(), 10, 0.02)
         assert children and len(children) == 1, f"the check itself: the holder's processes: {children}"
-        kill_each(pid, int(children[0]))
+        for one_of in (pid, int(children[0])):
+            os.kill(one_of, signal.SIGSTOP)
+            stopped.append(one_of)
+        sandbox.kill()  # the kernel answers for the holder on the connection it had
+        sandbox.start()
 
         def connect() -> Hand:
             made.append(Hand(sandbox, one.id, made[-1].sent if made and made[-1].of is one else 0))
             made[-1].of = one
             return made[-1]
         first = connect()
-        first.emit(type="hello", agent="stand-in", **({"confirms": True} if confirms else {}))
+        first.emit(type="hello", agent="stand-in", confirms=True)
         if ready:
             first.emit(type="ready", agent="stand-in", commands=[])
             one.ready()
@@ -192,6 +196,7 @@ def hand(sandbox, tmp_path):
     yield start
     for p in made:
         p.wire.close()
+    kill_each(*stopped)
 
 
 def event_of(said: dict) -> dict:
@@ -328,73 +333,22 @@ def unwritable(home, session: str):
         kept.rename(file)
 
 
-@pytest.mark.parametrize("confirms", [True, False], ids=["a bridge that confirms", "one that does not"])
-def test_SBX_44_a_prompt_that_cannot_be_kept_is_not_accepted_and_goes_nowhere(hand, confirms):
+def test_SBX_44_a_prompt_that_cannot_be_kept_is_not_accepted_and_goes_nowhere(hand):
     """SBX-44: the service's state cannot be written (a full disk): the driver's `prompt` is answered with an error, and the agent gets nothing of it, nor does the conversation show it; once it can be written again the next is accepted and is the
     one after the last."""
-    one, _, it = hand(confirms)
+    one, _, it = hand()
     one.prompt("a")
     it.given(1)
-    if confirms:
-        it.emit(type="got", n=1)
-        assert until(lambda: not one.users()[0].get("queued"), 10, 0.05)
+    it.emit(type="got", n=1)
+    assert until(lambda: not one.users()[0].get("queued"), 10, 0.05)
     with unwritable(one.home, one.id):
         said = one.ask("prompt", id=one.id, text="lost?")
         assert said.get("error", {}).get("kind") == "failed", f"SBX-44: accepted though it could not be kept: {said}"
     time.sleep(1)
     one.prompt("b")
     assert [line["text"] for line in it.given(2)] == ["a", "b"], f"SBX-44: {it.lines}"
-    assert [line.get("n") for line in it.lines] == ([1, 2] if confirms else [None, None]), it.lines
+    assert [line.get("n") for line in it.lines] == [1, 2], it.lines
     assert [e["text"] for e in one.users()] == ["a", "b"], one.users()
-
-
-def test_SBX_44_a_bridge_that_does_not_confirm_gets_each_line_as_before_without_a_number_and_never_again(hand, sandbox):
-    """SBX-44, for a session whose agent's container was started before part 4.3b1: its hello says nothing of confirming: its lines carry no `n`, are not shown as waiting once it is ready, and are not sent again, neither 12 s later nor as its
-    holder connects anew, also after a restart of the service, which it would take for new ones."""
-    one, connect, it = hand(confirms=False)
-    one.prompt("a")
-    one.ask("tell", id=one.id, command={"type": "interrupt"})
-    assert it.given(2) == [{"type": "prompt", "text": "a"}, {"type": "interrupt"}], f"SBX-44: {it.lines}"
-    assert not [e for e in one.users() if e.get("queued")], f"WEB-333: shown as waiting for ever: {one.users()}"
-    time.sleep(12)
-    assert len(it.lines) == 2, f"SBX-44: sent again: {it.lines}"
-    for how in ("cut", "killed"):
-        it.wire.close()
-        if how == "killed":
-            sandbox.kill()
-            sandbox.start()
-        it = connect()
-        one.prompt(f"b, {how}")
-        assert it.given(1) == [{"type": "prompt", "text": f"b, {how}"}], f"SBX-44: {how}: {it.lines}"
-        time.sleep(1)
-        assert len(it.lines) == 1, f"SBX-44: {how}: {it.lines}"
-
-
-OF_4_3A = {"exit", "events", "info", "todos", "tasks", "ready", "state", "waiting", "pending", "title", "tool", "said", "cost", "context", "sent", "offset", "sides", "sided", "stopped_in", "killed", "resuming"}
-
-
-@pytest.mark.parametrize("ready", [True, False], ids=["ready", "still starting"])
-def test_SBX_44_a_session_that_a_service_of_before_kept_goes_on_through_the_update(chat, sandbox, ready):
-    """SBX-44, SVC-37, for the update to part 4.3b1, which needs `./install.sh` alone: a session whose bridge does not confirm, and what is kept of it only what a service of part 4.3a kept (its conversation's file without a word of numbers): the service started on it, what waited for
-    `ready` and what is typed after it reach the agent once each, in order, without a number, and nothing is shown as waiting."""
-    one = chat("u", confirms=False, held=() if ready else ("boot",))
-    if ready:
-        one.ready()
-    one.prompt("before")
-    if ready:
-        one.has(["before"], steady=0.2)
-    sandbox.kill()
-    file = one.home / STATE / "sessions" / one.id / "state.json"
-    kept = json.loads(file.read_text())
-    file.write_text(json.dumps({k: v for k, v in kept.items() if k in OF_4_3A}))
-    sandbox.start()
-    if not ready:
-        one.goes_on("boot")
-        one.ready()
-    one.prompt("after")
-    one.has(["before", "after"])
-    assert not [c for c in bridge.commands(one.notes) if "n" in c], bridge.commands(one.notes)
-    assert not [e for e in one.users() if e.get("queued")], one.users()
 
 
 # --- the whole way, with real holders ------------------------------------------------------------------------------------------------------------------
@@ -421,23 +375,16 @@ def test_SBX_44_accepted_while_the_holder_is_away_a_prompt_outlives_the_service(
     assert until(lambda: not [e for e in one.users() if e.get("queued")], 10, 0.05) and len(one.users()) == len(texts), one.users()[-4:]
 
 
-@pytest.mark.parametrize("confirms", [True, False], ids=["a bridge that confirms", "one that does not"])
-def test_SBX_44_killed_right_after_it_answered_the_service_has_lost_and_doubled_nothing(chat, sandbox, confirms):
-    """SBX-44: the service is killed the moment it has answered a `prompt`, or up to 30 ms later, 15 times: the agent whose bridge confirms has each prompt once, in order. One of before this part, which cannot say what it has, gets none twice and
-    none out of its order."""
-    one, texts, dice = chat(confirms=confirms).ready(), [], random.Random(44)
+def test_SBX_44_killed_right_after_it_answered_the_service_has_lost_and_doubled_nothing(chat, sandbox):
+    """SBX-44: the service is killed the moment it has answered a `prompt`, or up to 30 ms later, 15 times: the agent has each prompt once, in order."""
+    one, texts, dice = chat().ready(), [], random.Random(44)
     for n in range(15):
         one.prompt(f"p{n}")
         texts.append(f"p{n}")
         time.sleep(dice.choice([0, 0, 0.002, 0.01, 0.03]))
         sandbox.kill()
         sandbox.start()
-    if confirms:
-        one.has(texts)
-        return
-    time.sleep(3)
-    took = one.took
-    assert took == [t for t in texts if t in took] and took, f"SBX-44: doubled or out of order: {took}"
+    one.has(texts)
 
 
 class Typing(threading.Thread):
@@ -834,18 +781,6 @@ def test_SBX_52_what_was_not_delivered_waits_through_a_terminal_for_the_next_cha
     assert last.prompts() == ["not had 4"], f"SBX-52, SBX-45: the chat after that one's agent has {last.took}"
 
 
-def test_SBX_45_what_a_bridge_that_does_not_confirm_was_sent_is_not_handed_on_again(chat):
-    """SBX-45, for a session of before part 4.3b1: what went to its agent counts as delivered, as ever: the session ended, nothing is marked, and the resumed run is not given it a second time; what waited for `ready` is."""
-    one = chat("o", confirms=False).ready()
-    one.prompt("had")
-    one.has(["had"], steady=0.2)
-    one.says("end", "0")
-    assert shown(one.ended()["events"]) == [("had", False, False)]
-    again = chat("o").ready()
-    again.prompt("new")
-    again.has(["new"])
-
-
 def test_SBX_45_a_prompt_to_a_session_that_has_ended_is_refused(chat):
     """SBX-44, SBX-45: what comes after the end is not accepted, so that nothing is promised for it: `conflict`."""
     one = chat().ready()
@@ -890,7 +825,7 @@ CAME = {  # what comes, the prompts handed on, the numbers confirmed
 @pytest.mark.parametrize("what", CAME)
 def test_SBX_44_the_bridges_library_takes_each_line_once_and_in_order_and_says_up_to_which_it_has_them(what):
     """SBX-44 (ARCHITECTURE.md: the bridge confirms, in `commands()` of chat-wire.mjs, one place for every agent): it says in its hello that it confirms; the line after the last it took it takes and confirms, `{"type": "got", "n"}`; one it has already it
-    confirms again and drops; one that comes too early it answers with the last it took, and drops; a line cut short it drops, with what follows on it. A service of before this part sends lines without a number: taken as they come, and not confirmed."""
+    confirms again and drops; one that comes too early it answers with the last it took, and drops; a line cut short it drops, with what follows on it. What the service could not keep, an interrupt that goes once though the disk is full, comes without a number: taken as it comes, and not confirmed."""
     stdin, texts, got = CAME[what]
     taken, events = heard(stdin)
     assert [c["text"] for c in taken] == texts, f"SBX-44: {what}: taken {taken}"

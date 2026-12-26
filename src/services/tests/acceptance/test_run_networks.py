@@ -5,8 +5,8 @@ listens on a port and says who it is.
 
 Pinned here: a plugin asks for its container's way out with `outbound: true` in what it registers (`run.register_container({…,
 "outbound": True})`), a field of the registration beside the workload's, and names no network (`networks` there is refused): the service makes it. Without a
-broker the networks' addresses are of the range CLAUDE_SANDBOX_NETWORK_RANGE (acceptance's running.py). NET-01 to NET-03 and NET-06, the executors' of NET-04 among them,
-are stage 4's parts 4.3 and 4.4."""
+broker the networks' addresses are of the range CLAUDE_SANDBOX_NETWORK_RANGE (acceptance's running.py). NET-01, NET-06 and the executors' of NET-04 need the services in containers: tests/acceptance/test_stack_runs.py, test_stack_runs_end.py; NET-02 and NET-03
+are stage 4's part 4.4."""
 import ipaddress
 import os
 import shutil
@@ -279,9 +279,9 @@ def test_NET_07_a_service_of_another_home_leaves_this_ones_networks(runs, tmp_pa
 
 # --- NET-08 ---------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("free", [0, 1])
+@pytest.mark.parametrize("free", [0, 1, 2])
 def test_NET_08_a_run_whose_network_cannot_be_made_stops_with_the_ports_message_and_leaves_none(runs, free):
-    """NET-08, RTM-09: the address range has no block left, or one where the run and the container beside it need two:
+    """NET-08, RTM-09: the address range has no block left, or fewer than the run needs, whose own network, its executor's way out, its agent's container and the container beside it want one each (NET-01, NET-04):
     the run stops with an error message, the runtime port's (which names the range), before its agent's container
     starts; what it made is removed."""
     runs.cred.sb.env[running.RANGE] = runs.held.first(28 - free)

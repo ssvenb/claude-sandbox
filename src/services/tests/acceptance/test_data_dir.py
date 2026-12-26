@@ -14,6 +14,8 @@ from pathlib import Path
 import pytest
 from support.harness import FakeDocker
 
+from acceptance.services import agents_container
+
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -59,7 +61,7 @@ def binds_at(container: dict, target: str) -> list[list[str]]:
 
 
 def the_runs_container(cred, done) -> dict:
-    found = created(cred)
+    found = [c for c in created(cred) if c["name"] == agents_container(cred.sb.env["RUN_ID"])]
     assert found, f"the run created no container:\n{done.said}"
     return found[0]
 

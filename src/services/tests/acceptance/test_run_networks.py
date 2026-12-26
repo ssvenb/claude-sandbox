@@ -146,6 +146,9 @@ class Runs:
                 real_docker.docker("rm", "--force", "--volumes", name, check=False)
             for n in self.networks():
                 real_docker.docker("network", "rm", n["Name"], check=False)
+            # What the runs built, the one that got no container too: by its project's file, as the tag may be a project's of the user's.
+            built = f"label=claude-sandbox.file={self.cred.sb.tmp / 'project.json'}"
+            images |= set(real_docker.docker("images", "--quiet", "--no-trunc", "--filter", built, check=False).split())
             for image in images:
                 real_docker.docker("rmi", image, check=False)
             left = [n["Name"] for n in self.networks()]

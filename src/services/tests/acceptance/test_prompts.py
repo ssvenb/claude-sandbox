@@ -26,7 +26,7 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance import bridge, sealed
-from acceptance.services import ADDRESSES, BLOCKS, ENVIRONMENT, SANDBOX, STATE, Block, Daemon, address_of, addresses, alive, ask, end_strays, greeted, needs_services, strays, token, until, value_of
+from acceptance.services import ADDRESSES, BLOCKS, ENVIRONMENT, SANDBOX, STATE, Block, Daemon, address_of, addresses, alive, ask, end_strays, greeted, kill_each, needs_services, strays, token, until, value_of
 
 holders = load("src/services/tests/acceptance/test_session_holders.py")
 
@@ -169,9 +169,9 @@ def hand(sandbox, tmp_path):
     def start(confirms=True, ready=True):
         one = Chat(sandbox.home, tmp_path, f"h{len(made)}", argv=[sys.executable, "-c", "import time; time.sleep(600)"])
         pid = holder_of(one.id)
-        [child] = [int(p) for p in Path(f"/proc/{pid}/task/{pid}/children").read_text().split()] if until(lambda: Path(f"/proc/{pid}/task/{pid}/children").read_text().split(), 10, 0.02) else [0]
-        for p in (pid, child):
-            os.kill(p, signal.SIGKILL)
+        children = until(lambda: Path(f"/proc/{pid}/task/{pid}/children").read_text().split(), 10, 0.02)
+        assert children and len(children) == 1, f"the check itself: the holder's processes: {children}"
+        kill_each(pid, int(children[0]))
 
         def connect() -> Hand:
             made.append(Hand(sandbox, one.id, made[-1].sent if made and made[-1].of is one else 0))

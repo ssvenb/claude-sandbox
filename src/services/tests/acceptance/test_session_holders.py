@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import SANDBOX, STATE, StandIn, address_of, alive, ask, greeted, token, until
+from acceptance.services import SANDBOX, STATE, StandIn, address_of, alive, ask, greeted, kill_each, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -72,11 +72,7 @@ class Session:
         return said.get("ok")
 
     def close(self) -> None:
-        for pid in (self.holder, self.pid):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
+        kill_each(self.holder, self.pid)
 
 
 @pytest.fixture
@@ -245,8 +241,7 @@ def played(sandbox, session):
     """A session whose holder and process are gone, the test in the holder's place: `(the session, connect(end))`."""
     s = session()
     assert until(lambda: b"line 0" in output(s), 20)
-    os.kill(s.holder, signal.SIGKILL)
-    os.kill(s.pid, signal.SIGKILL)
+    kill_each(s.holder, s.pid)
     made = []
 
     def connect(end: int) -> Played:
@@ -372,7 +367,8 @@ def test_SBX_27_stopped_while_its_holder_is_away_the_session_is_hung_up_once_it_
                 time.sleep(3)
                 assert alive(s.pid) and not s.notes("SIGHUP")
         finally:
-            os.kill(s.holder, signal.SIGCONT)
+            if away:  # one that was not stopped may have ended with its session by now
+                os.kill(s.holder, signal.SIGCONT)
         assert until(lambda: not alive(s.pid), 30), "SBX-27: the session's process was not hung up"
         assert s.notes("SIGHUP"), "SBX-27: it ended without a SIGHUP"
         assert until(lambda: s.summary()["exit"] is not None, 20), s.summary()
@@ -406,8 +402,7 @@ def test_SBX_28_WEB_37_a_session_whose_holder_is_gone_is_ended_and_lost_10_s_lat
     assert until(lambda: sound.summary()["exit"] is not None, 8, 0.05), f"SBX-27: how it ended is not told: {sound.summary()}"
     assert not sound.summary()["lost"], sound.summary()
     before = time.monotonic()
-    os.kill(s.holder, signal.SIGKILL)
-    os.kill(s.pid, signal.SIGKILL)
+    kill_each(s.holder, s.pid)
     after = time.monotonic()
     assert until(lambda: s.summary()["exit"] is not None, 10 + SLOW, 0.1), "SBX-28: the session still counts as running"
     took = time.monotonic() - before
@@ -421,8 +416,7 @@ def test_SBX_28_a_service_that_starts_again_waits_30_s_for_the_holders_and_shows
     less, then as ended and lost; the session whose holder connected again runs on."""
     s, living = session("gone"), session("living")
     sandbox.kill()
-    os.kill(s.holder, signal.SIGKILL)
-    os.kill(s.pid, signal.SIGKILL)
+    kill_each(s.holder, s.pid)
     before = time.monotonic()
     sandbox.start()
     assert s.summary()["exit"] is None, f"SBX-28: not shown as running: {s.summary()}"

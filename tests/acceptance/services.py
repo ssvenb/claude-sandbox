@@ -403,6 +403,14 @@ def proof(tok: str, service: str, nonce: str) -> str:
     return hmac.new(tok.rpartition(".")[2].encode(), f"{service}.{nonce}".encode(), hashlib.sha256).hexdigest()
 
 
+def kill_each(*pids: int) -> None:
+    """Each killed at once (SIGKILL), in the order given. One that is gone by then is as it should be: a session's or a run's
+    processes end by themselves once another of them is gone."""
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
+
+
 def alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)

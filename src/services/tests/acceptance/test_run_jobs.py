@@ -14,7 +14,7 @@ import pytest
 
 from support.harness import FakeDocker
 
-from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, Daemon, StandIn, alive, hand_docker, needs_services, token, until
+from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, Daemon, StandIn, alive, hand_docker, kill_each, needs_services, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -224,20 +224,10 @@ def test_JOB_12_a_run_whose_executor_is_gone_for_10_s_before_its_container_stops
         assert took >= 9, f"JOB-12: taken as ended after {took:.1f} s"
     finally:
         over(proc)
-        for e in entries(cred, "start"):
-            if alive(e["pid"]):
-                os.kill(e["pid"], signal.SIGKILL)
+        kill_each(*(e["pid"] for e in entries(cred, "start")))
 
 
 # --- JOB-13 ----------------------------------------------------------------------------------------------------------
-
-def killed(*found) -> None:
-    for pid in found:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-
 
 def test_JOB_13_JOB_12_an_executor_let_go_on_after_its_job_was_taken_as_ended_ends_with_its_job(cred):
     """JOB-13, JOB-12, JOB-14: the run's executor stopped (SIGSTOP, as a machine that sleeps) while a host stage runs, and the
@@ -262,7 +252,7 @@ def test_JOB_13_JOB_12_an_executor_let_go_on_after_its_job_was_taken_as_ended_en
         assert until(lambda: not alive(start["pid"]), 20), "JOB-13: the run's job outlives its executor"
     finally:
         over(proc)
-        killed(*filter(None, [executor]), *(e["pid"] for e in entries(cred, "start")))
+        kill_each(*filter(None, [executor]), *(e["pid"] for e in entries(cred, "start")))
 
 
 def test_JOB_13_the_on_exit_hooks_of_a_run_whose_executor_is_refused_do_not_run(cred):
@@ -302,7 +292,7 @@ def test_JOB_13_the_on_exit_hooks_of_a_run_whose_executor_is_refused_do_not_run(
     finally:
         silent.set()
         over(proc)
-        killed(*left)
+        kill_each(*left)
 
 
 def test_SEC_98_JOB_13_an_impostor_in_the_sandbox_services_place_ends_no_run(cred):
@@ -328,7 +318,7 @@ def test_SEC_98_JOB_13_an_impostor_in_the_sandbox_services_place_ends_no_run(cre
         assert entries(cred, "exit"), "SEC-98: its on_exit hook did not run"
     finally:
         over(proc)
-        killed(*filter(None, [executor]), *(e["pid"] for e in entries(cred, "start")))
+        kill_each(*filter(None, [executor]), *(e["pid"] for e in entries(cred, "start")))
 
 
 # --- SBX-20 ----------------------------------------------------------------------------------------------------------

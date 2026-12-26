@@ -883,6 +883,7 @@ def test_WEB_253_vs_code_while_its_part_of_the_view_has_not_come_is_held_then_50
     docker.write_text(DOCKER)
     docker.chmod(0o755)
     env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_run.engine(docker)}
+    (home / "engine.sock").symlink_to(env["DOCKER_HOST"].removeprefix("unix://"))
     over = Running(home, env, run_id="0e0e0e", wait=lambda sid: listed(state, sid))
     over.stop()
     assert until(lambda: listed(state, over.id, ended=True), 20)

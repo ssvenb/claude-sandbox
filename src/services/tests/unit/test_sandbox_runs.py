@@ -541,6 +541,7 @@ def test_a_page_server_goes_on_over_a_restart_and_with_the_run(paged, said):
     if said == "before":
         where = listens(paged.e, job)
         assert asking.get() == where
+    until(lambda: (paged.record()["state"].get("pages") or {}).get("p", {}).get("job") == job["id"])  # kept only once it was handed out: a service that goes before that has it no more
     paged.svc.stop()
     paged.e.close()
     paged.start()

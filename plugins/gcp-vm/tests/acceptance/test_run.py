@@ -144,6 +144,13 @@ def test_VM_116_VM_117_compute_engine_out_of_reach_stops_the_run(gcp, capfd):
     assert "reach" in err.lower() and "Traceback" not in err
 
 
+def stopped(capfd) -> str:
+    """The error message a run was stopped with, all of it: what was said before that is no matter."""
+    said = capfd.readouterr().err
+    assert "❌ Plugin 'gcp-vm'" in said, said
+    return said[said.index("❌ Plugin 'gcp-vm'"):]
+
+
 def test_VM_117_a_broker_that_does_not_answer_on_its_port_after_30_s_stops_the_run_with_its_log(gcp, capfd):
     """VM-117: the broker hangs on Compute Engine and never answers on its port: 30 s on, not before, the run stops with a message that says so and holds the broker's log."""
     gcp.gce.hold_listing = threading.Event()
@@ -151,7 +158,7 @@ def test_VM_117_a_broker_that_does_not_answer_on_its_port_after_30_s_stops_the_r
     with pytest.raises(Die):
         gcp.start()
     took = time.monotonic() - began
-    err = capfd.readouterr().err
+    err = stopped(capfd)
     assert took > 25, f"VM-117: stopped after {took:.0f} s"
     assert "broker" in err and "port" in err and "30 s" in err and "Traceback" not in err, err
 
@@ -169,7 +176,7 @@ def test_VM_117_a_broker_that_ends_during_its_start_stops_the_run_at_once(gcp, c
     with pytest.raises(Die):
         gcp.start()
     killing.join(10)
-    err = capfd.readouterr().err
+    err = stopped(capfd)
     assert "exited" in err and "30 s" not in err, f"VM-117: {err}"
 
 

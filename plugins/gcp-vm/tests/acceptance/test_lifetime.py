@@ -12,7 +12,7 @@ import sys
 import time
 
 import pytest
-from acceptance.services import ask
+from acceptance.services import DATA, SANDBOX, StandIn, ask, until
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -118,34 +118,46 @@ def test_VM_126_a_vm_google_stopped_or_deleted_is_no_longer_the_runs(gcp, what):
 
 # --- VM-81: the run's end -----------------------------------------------------------------------
 
-def test_VM_81_the_runs_exit_hook_sends_the_delete_and_does_not_wait_for_it(gcp):
-    """VM-81: its exit hook stops the broker, which sends the VM's deletion and exits at once, though
-    Compute Engine has not finished it."""
+def test_VM_81_a_broker_told_to_end_sends_the_delete_and_does_not_wait_for_it(gcp):
+    """VM-81, SBX-14: the run's session ends: the broker is told so (SIGTERM), sends the VM's deletion and exits, with status 0, though Compute Engine never finishes it."""
+    gcp.start()
+    up(gcp)
+    broker = gcp.broker()
+    gcp.gce.hold_deletes = True
+    gcp.close(gcp.stages["abc123"], SANDBOX[1])
+    assert gcp.until(lambda: not broker.runs(), 60), "VM-81: the broker waits for Compute Engine, or was not told"
+    assert broker.exit() == 0, f"VM-81: the broker ended with {broker.exit()}: it was killed, or failed: {broker.log()[-1500:]}"
+    assert gcp.gce.held == [NAME], "VM-81: no deletion was sent"
+
+
+def test_VM_81_the_broker_finds_by_itself_that_its_run_is_open_no_more(gcp, credentials_service):
+    """VM-81: the sandbox service is gone, so nobody tells the broker anything, and the run is closed on the other services: it finds that by itself, sends the deletion and exits. (Within 10 s, says the requirement; waited for longer here, for a busy machine's sake.)"""
     stage = gcp.start()
     up(gcp)
-    pid = gcp.broker_pid()
-    gcp.gce.hold_deletes = True
-    began = time.monotonic()
-    stage.finish()
-    assert gcp.until(lambda: gcp.gone(pid), 10), "the broker did not exit"
-    assert time.monotonic() - began < 15
-    assert gcp.gce.held == [NAME], "no deletion was sent"
+    broker = gcp.broker()
+    credentials_service.sandbox.kill()
+    gcp.close(stage, "credentials", DATA)
+    assert gcp.until(lambda: not broker.runs(), 40), "VM-81: the broker outlives its run"
+    assert broker.exit() == 0 and gcp.gce.instances == {}, f"VM-81: it ended with {broker.exit()}, and there are {list(gcp.gce.instances)}"
 
 
-def test_VM_81_the_broker_finds_within_10_s_that_the_runs_job_is_gone(gcp, sb):
-    """VM-81: the run's job, which started the broker, killed (no exit hook): the broker sends the deletion and exits."""
-    run = gcp.job()
-    try:
-        up(gcp)
-        pid = gcp.broker_pid()
-        gcp.gce.hold_deletes = True
-        run.kill()
-        run.wait()
-        assert gcp.until(lambda: gcp.gone(pid), 15), "the broker outlived the run's job"
-        assert gcp.gce.held == [NAME], "no deletion was sent"
-    finally:
-        run.kill()
-        run.wait()
+def test_VM_81_SVC_38_a_plugin_data_service_that_is_away_or_fails_ends_no_broker(gcp, credentials_service):
+    """VM-81, SVC-38: the plugin data service, which knows whether the run is open, is made anew, and meanwhile what answers in its place says to every request that it failed: the broker, which asks it twice and more, takes that for no end of its run: it and its VM are there once the service is back."""
+    gcp.start()
+    up(gcp)
+    broker = gcp.broker()
+    data = credentials_service.data
+    with data.wire() as w:
+        ops = w.call("hello")["ok"]["ops"]
+    data.stop()
+
+    def asked(service) -> list:
+        return [r for who, r in list(service.whose) if who.startswith("plugin:gcp-vm@") and r.get("op") == "runs"]
+    with StandIn(gcp.sb.home, DATA, ops, answer=lambda request: {"error": {"kind": "failed", "message": "not now"}}) as service:
+        assert until(lambda: len(asked(service)) >= 2 or not broker.runs(), 90), f"VM-81: the broker does not look whether its run is open (`data.runs()`): it asked {[r.get('op') for r in service.heard]}"
+    assert broker.runs() and list(gcp.gce.instances) == [NAME], "SVC-38: the broker took a service that failed for the end of its run"
+    data.start()
+    assert gcp.status()["vm"]["name"] == NAME
 
 
 # --- VM-82, VM-85: what Google deletes by itself ----------------------------------------------

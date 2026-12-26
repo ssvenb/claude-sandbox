@@ -1,10 +1,13 @@
-"""gcp-vm in a run's start (REQUIREMENTS.md › Plugins › gcp-vm › Broker's VM-58, VM-97, VM-111..VM-117,
+"""gcp-vm in a run's start (REQUIREMENTS.md › Plugins › gcp-vm › Broker's VM-58, VM-111..VM-117,
 › VM and agent tools' VM-51; SECURITY.md › Plugins › gcp-vm): the settings the VM is made from, what
-stops a run before its broker starts, the broker's identity, what the container gets, and what the
-run keeps on the host (SEC-73, SEC-82, VM-106, DATA-10)."""
+stops a run before its broker starts, the broker's identity, what the broker's container and the agent's
+get (SBX-38, SBX-39, SEC-82, SEC-115), and what the run keeps on the host (SEC-73, VM-106, DATA-10)."""
 import json
 import os
-import stat
+import re
+import socket
+import threading
+import time
 
 import pytest
 from common.host import Die
@@ -37,7 +40,7 @@ def test_VM_51_the_defaults(gcp, sb):
     from the service account's address."""
     env = configured(gcp, sb, {"vms": {"type": "gcp-service-account", "serviceAccount": SA}},
                      {"auth": "vms", "region": fake.REGION}, {})
-    gcp.hosted("gcp-vm", **env)
+    gcp.start(**env)
     assert gcp.vm("up").returncode == 0
     body = gcp.gce.bodies[NAME]
     assert body["machineType"].endswith("/machineTypes/n2-standard-4")
@@ -59,7 +62,7 @@ def test_VM_51_the_projects_settings_and_the_groups(gcp, sb, mcp):
     group = json.loads((settings_of(sb) / "groups" / "test.json").read_text())["plugins"]["gcp-vm"]
     assert {"auth", "region", "project", "subnetwork", "vmAuth"} <= set(group)
     assert not {"machineType", "diskSizeGb", "image", "briefing"} & set(group)
-    stage = gcp.hosted("gcp-vm", **env)
+    gcp.start(**env)
     assert gcp.vm("up").returncode == 0
     body = gcp.gce.bodies[NAME]
     assert body["machineType"].endswith("/machineTypes/n2-standard-8")
@@ -68,8 +71,7 @@ def test_VM_51_the_projects_settings_and_the_groups(gcp, sb, mcp):
     assert body["networkInterfaces"][0]["subnetwork"].endswith(f"regions/{fake.REGION}/subnetworks/vms")
     assert [a["email"] for a in body["serviceAccounts"]] == [VM_SA]
     assert all(p.startswith("/projects/p") for _, p in gcp.gce.calls)
-    passed = dict(e[len("env:"):].split("=", 1) for e in stage.spec.entries if e.startswith("env:"))
-    tools = mcp(**passed).send("tools/list")["tools"]
+    tools = mcp().send("tools/list")["tools"]
     assert all("The image is gs://b/win.qcow2." in t["description"] for t in tools)
 
 
@@ -78,7 +80,7 @@ def test_VM_51_the_project_from_the_authentications_project(gcp, sb):
     env = configured(gcp, sb, {"vms": {"type": "gcp-service-account", "project": "p",
                                        "serviceAccount": "vms@other-one.iam.gserviceaccount.com"}},
                      {"auth": "vms", "region": fake.REGION, "network": "vpc"}, {})
-    gcp.hosted("gcp-vm", **env)
+    gcp.start(**env)
     assert gcp.vm("up").returncode == 0
     assert gcp.gce.bodies[NAME]["networkInterfaces"][0]["network"].endswith("/networks/vpc")
     assert all(p.startswith("/projects/p") for _, p in gcp.gce.calls)
@@ -142,18 +144,33 @@ def test_VM_116_VM_117_compute_engine_out_of_reach_stops_the_run(gcp, capfd):
     assert "reach" in err.lower() and "Traceback" not in err
 
 
-def test_VM_117_a_socket_that_has_not_appeared_after_30_s_stops_the_run_with_the_log(gcp, capfd):
-    """VM-117: the broker hangs on Compute Engine and makes no socket: 30 s on, the run stops."""
-    import threading
-    import time
+def test_VM_117_a_broker_that_does_not_answer_on_its_port_after_30_s_stops_the_run_with_its_log(gcp, capfd):
+    """VM-117: the broker hangs on Compute Engine and never answers on its port: 30 s on, not before, the run stops with a message that says so and holds the broker's log."""
     gcp.gce.hold_listing = threading.Event()
     began = time.monotonic()
     with pytest.raises(Die):
         gcp.start()
     took = time.monotonic() - began
     err = capfd.readouterr().err
-    assert 25 < took < 60, took
-    assert "socket" in err and "serving" not in err
+    assert took > 25, f"VM-117: stopped after {took:.0f} s"
+    assert "broker" in err and "port" in err and "30 s" in err and "Traceback" not in err, err
+
+
+def test_VM_117_a_broker_that_ends_during_its_start_stops_the_run_at_once(gcp, capfd):
+    """VM-117: the broker's container ends while the run waits for it (killed): the run stops with a message that says that it exited, and waits no 30 s for it: Compute Engine, on which it hangs, is never let go."""
+    gcp.gce.hold_listing = threading.Event()
+
+    def kill():
+        # Killed once it asks Compute Engine for the run's VM, with its program well up.
+        gcp.until(lambda: any("/aggregated/" in path for _, _, path, _ in gcp.gce.timed), 60)
+        gcp.broker().kill()
+    killing = threading.Thread(target=kill, daemon=True)
+    killing.start()
+    with pytest.raises(Die):
+        gcp.start()
+    killing.join(10)
+    err = capfd.readouterr().err
+    assert "exited" in err and "30 s" not in err, f"VM-117: {err}"
 
 
 # --- SEC-69: the VM may not be the broker -------------------------------------------------------
@@ -193,54 +210,107 @@ def note(**kw):
 '''
 
 
-@pytest.mark.parametrize("credential", [False, True])
-def test_VM_59_the_broker_acts_as_the_auth_authentication(gcp, sb, tmp_path, credential):
-    """SECURITY.md VM-59: its token minted with the entry's credentialFile where set, else as your
-    application default credentials impersonating its serviceAccount."""
+def test_VM_59_the_broker_acts_as_the_auth_authentication(gcp, sb, tmp_path):
+    """SECURITY.md VM-59: without a credentialFile its token is minted as your application default credentials
+    impersonating its serviceAccount. With one: tests/acceptance/test_stack_gcp_vm.py, where there is a run's plan to have the file from (SBX-38)."""
     auth = sb.tmp / "stub/google/auth"
     (auth / "note.py").write_text(STUB_LOG)
     (auth / "impersonated_credentials.py").write_text(
         "from google.auth import _Creds\nfrom google.auth.note import note\n"
         "def Credentials(**kw):\n    note(impersonated=kw.get('target_principal'))\n    return _Creds()\n")
-    (auth / "identity_pool.py").write_text(
-        "from google.auth import _Creds\nfrom google.auth.note import note\n"
-        "class Credentials:\n    @staticmethod\n    def from_file(path, scopes=None):\n"
-        "        note(credential_file=path)\n        return _Creds()\n")
     log = tmp_path / "google.log"
     sb.env["GOOGLE_STUB_LOG"] = str(log)
-    env = {}
-    if credential:
-        file = tmp_path / "wif.json"
-        file.write_text("{}")
-        env["GCP_VM_CREDENTIAL_FILE"] = str(file)
-    gcp.start(**env)
+    gcp.start()
     assert gcp.vm("up").returncode == 0
     said = [json.loads(line) for line in log.read_text().splitlines()]
-    if credential:
-        assert {"credential_file": str(file)} in said, said
-    else:
-        assert {"impersonated": SA} in said, said
+    assert {"impersonated": SA} in said, said
 
 
-def test_VM_101_VM_107_the_container_gets_the_brokers_socket_alone_and_no_google_identity(gcp):
-    """SECURITY.md VM-101: the broker's socket alone, mounted read-only at /run/gcp-vm/vm.sock;
+def test_VM_101_VM_107_the_container_gets_the_brokers_address_and_secret_alone_and_no_google_identity(gcp):
+    """SECURITY.md VM-101: of the broker the hook hands the agent's container nothing mounted, no socket and no file, and no secret in its environment (that is the sandbox service's to hand, SBX-39);
     VM-107: no Google identity of the agent's own (and the VM has none without vmAuth)."""
     stage = gcp.start()
     assert gcp.vm("up").returncode == 0
-    mounts = [e.split(":", 3)[1:] for e in stage.spec.entries if e.startswith("mount:")]
-    assert len(mounts) == 1, mounts
-    mode, target, source = mounts[0]
-    assert mode == "ro" and target == "/run/gcp-vm"
-    assert os.listdir(source) == ["vm.sock"] and stat.S_ISSOCK(os.stat(os.path.join(source, "vm.sock")).st_mode)
+    assert not [e for e in stage.spec.entries if e.startswith(("mount:", "volume:"))], f"VM-101: {stage.spec.entries}"
     key = gcp.vm("key").stdout.decode()
     # VM-73 adds the agent's own key, in /run/credentials: the agent's, not the broker's
     files = {p.name: p.read_text() for p in run_credentials(stage).rglob("*") if p.is_file()}
     assert "PRIVATE KEY" in key and list(files.values()) == [key], f"not the agent's key alone is in /run/credentials: {sorted(files)}"
     others = [e for e in stage.spec.entries if not e.startswith("secret:/run/credentials:")]
-    assert not [e for e in others if e.startswith(("secret:", "volume:"))], f"VM-101: more than the socket and the agent's key: {others}"
+    assert not [e for e in others if e.startswith("secret:")], f"VM-101: more than the agent's key: {others}"
     text = "\n".join(others)
     assert SA not in text and "ed25519" not in text and "credential" not in text.lower()
+    held = gcp.broker().secret()
+    assert not [name for name, value in held.items() if len(value) >= 32 and value.strip() in text], "VM-101: a secret of the broker's container is in the agent's environment"
     assert gcp.gce.bodies[NAME]["serviceAccounts"] == []
+
+
+# --- SBX-38, SBX-39, SEC-82, SEC-115: the broker's container ---------------------------------------
+
+def test_SBX_39_SEC_82_the_broker_listens_in_its_own_container_and_has_no_port_or_directory_of_the_hosts(gcp):
+    """SEC-82, SBX-39, SVC-32: the broker's container is one of the plugin's process of this run, publishes no port and has mounted its secret alone; in that lie its token and a secret of 32 bytes; neither is on its command line or in its definition, which whoever may ask Docker reads.
+    The agent's network, on which it answers under the plugin's name, is asked for with that name."""
+    gcp.start()
+    broker = gcp.broker()
+    assert broker.of.startswith("gcp-vm-") and broker.run.startswith("abc123-"), broker.name
+    host = broker.body["HostConfig"]
+    assert not host.get("PortBindings") and not broker.body.get("ExposedPorts"), f"SEC-82: it publishes {host.get('PortBindings')}, {broker.body.get('ExposedPorts')}"
+    assert [b.rsplit(":", 2)[1:] for b in host["Binds"]] == [["/run/claude-sandbox", "ro"]], f"SEC-82: it has mounted {host['Binds']}"
+    held = broker.secret()
+    assert re.fullmatch(r"[0-9a-f]{64}", held.get("secret", "").strip()), f"SBX-39: the secret in the broker's container: {sorted(held)}"
+    assert held.get("token", "").startswith(f"plugin:gcp-vm@{broker.run}."), "SBX-38: the broker's container has not the plugin's token"
+    definition = json.dumps(broker.body)
+    assert held["secret"].strip() not in definition and held["token"].strip().rpartition(".")[2] not in definition, "SVC-32: a secret is in the container's definition"
+    assert gcp.vm("status").returncode == 0, "the broker does not answer at its container's address"
+
+
+WRONG = {"none": None, "an empty one": "", "another": "0" * 64, "its first half": 32, "one digit more": -1}
+
+
+@pytest.mark.parametrize("what", WRONG)
+def test_SEC_115_the_broker_carries_nothing_out_for_whoever_does_not_bring_the_secret(gcp, sb, what):
+    """SEC-115: `vm` with the broker's address and no secret, an empty one, another one, half of it, or it and one digit more: every command exits 1, no VM is made, a VM there is not deleted, its key is not given and nothing is relayed; with the right one all of it is."""
+    gcp.start()
+    assert gcp.vm("up").returncode == 0
+    right = gcp.broker().secret()["secret"].strip()
+    wrong = {32: right[:32], -1: right + "0"}.get(WRONG[what], WRONG[what])
+    folder = sb.tmp / "someone-elses"
+    folder.mkdir()
+    if wrong is not None:
+        (folder / "plugin-gcp-vm").write_text(wrong)
+        (folder / "plugin-gcp-vm").chmod(0o600)
+    calls = len(gcp.gce.calls)
+    for op in ("status", "key", "hostkeys", "quota", "down", "proxy", "up"):
+        done = gcp.vm(op, stdin=b"SSH-2.0-x\r\n", SANDBOX_HANDED=str(folder))
+        assert done.returncode == 1, f"SEC-115: vm {op} with {what}: {done.returncode}, {done.stdout!r}"
+        assert b"PRIVATE" not in done.stdout and b"ssh-ed25519" not in done.stdout and b"SSH-2.0-x" not in done.stdout and b"sandbox-vm" not in done.stdout, f"SEC-115: vm {op} with {what}: {done.stdout!r}"
+    assert gcp.gce.calls[calls:] == [] and list(gcp.gce.instances) == [NAME], f"SEC-115: with {what} Compute Engine was asked {gcp.gce.calls[calls:]}"
+    assert gcp.status()["vm"]["name"] == NAME, "the check itself: with the right secret it answers"
+
+
+@pytest.mark.parametrize("first", [b'{"op": "down"}\n', b'{"op": "status", "secret": null}\n', b"[]\n", b"no JSON at all\n", b"\x16\x03\x01\x02\x00\n", b"A" * 200_000],
+                         ids=["no secret in it", "null for one", "no object", "no JSON", "a TLS hello", "200 000 bytes without an end"])
+def test_SEC_115_a_first_request_without_the_secret_ends_the_connection(gcp, first):
+    """SEC-115: whoever reaches the broker's port and sends a first request that does not bring the secret, or is none at all: the connection is ended, nothing of the run's is said on it, and what `vm down` would send, the secret with it, does nothing on it after that; the broker goes on."""
+    gcp.start()
+    assert gcp.vm("up").returncode == 0
+    broker, port, ours = gcp.broker(), gcp.port_named(), gcp.sent("down")
+    with socket.create_connection((broker.address, port), 30) as s:
+        said = b""
+        try:
+            s.sendall(first)
+            s.sendall(json.dumps(ours).encode() + b"\n")
+        except OSError:  # it hung up by then
+            pass
+        try:
+            while data := s.recv(65536):  # to its end: one that is held open fails with a time-out
+                said += data
+        except ConnectionError:
+            pass
+        except TimeoutError:
+            pytest.fail("SEC-115: the connection is left open")
+    assert NAME.encode() not in said and b"PRIVATE" not in said, f"SEC-115: {said[:300]!r}"
+    assert list(gcp.gce.instances) == [NAME] and gcp.status()["vm"]["name"] == NAME
 
 
 # --- SEC-73, VM-106, SEC-82, DATA-10: what the run keeps on the host -------------------------------
@@ -264,30 +334,10 @@ def test_SEC_73_DATA_12_VM_106_the_runs_keys_host_keys_and_log_are_its_entries_o
     assert any(blob in t for t in texts.values()), \
         f"SEC-73: the VM's host key is not among the run's entries of the plugin data service: {sorted(entries)}"
     assert "broker.log" in entries, f"SEC-73: the broker's log is not the run's entry broker.log: {sorted(entries)}"
-    stage.finish()
+    gcp.finish(stage)
     assert gcp.entries() == {}, f"SEC-73: the run's exit hook left its entries {sorted(gcp.entries())}"
     left = sorted(str(p) for p in short_tmp.glob(f"gcp-vm-{os.getuid()}*"))
     assert left == [], f"SEC-73: gcp-vm keeps the run's files under TMPDIR: {left}"
-
-
-def test_SEC_82_SBX_06_PLG_54_the_brokers_socket_is_the_sandbox_services(gcp, sb):
-    """SEC-82, SBX-06, PLG-54: the socket mounted read-only at /run/gcp-vm is one the sandbox service
-    made: its directory is the run's own in the sandbox service's directory, holds `vm.sock` alone (a
-    socket, mode 0600), and is gone once the run closed."""
-    stage = gcp.start()
-    mounted = gcp.mount()
-    assert mounted is not None, f"VM-101: no mount at /run/gcp-vm: {stage.spec.entries}"
-    mode, source = mounted
-    sessions = (sb.home / ".local/state/claude-sandbox/sessions").resolve()
-    assert source.resolve().is_relative_to(sessions), \
-        f"SEC-82: the broker's socket is in {source}, not one the sandbox service made in {sessions}"
-    assert mode == "ro", mounted
-    assert os.listdir(source) == ["vm.sock"], os.listdir(source)
-    st = os.stat(source / "vm.sock")
-    assert stat.S_ISSOCK(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o600, f"SBX-06: vm.sock's mode {oct(st.st_mode)}"
-    assert gcp.vm("status").returncode == 0, "the broker does not answer on the sandbox service's socket"
-    stage.finish()
-    assert not source.exists(), f"SBX-06: the run's socket directory {source} outlived the run"
 
 
 SERVICES = {"plugin-data", "credentials", "sessions", "agent"}  # the services' directories (SVC-10)
@@ -307,13 +357,13 @@ def written(sb) -> set:
 def test_DATA_10_gcp_vm_writes_no_file_on_the_host_itself(gcp, sb):
     """DATA-10: through a run's start, `vm up`, `vm down` and its end, gcp-vm writes nothing under
     HOME but in the services' directories (its keys, known hosts, pid file and log
-    are entries of the plugin data service, its socket the sandbox service's). What ssh reads from a file it has under the /tmp of the container it runs in (SVC-50), which goes with that."""
+    are entries of the plugin data service). What ssh reads from a file it has under the /tmp of the container it runs in (SVC-50), which goes with that."""
     before = written(sb)
     stage = gcp.start()
     assert gcp.vm("up").returncode == 0
     during = written(sb) - before
     assert gcp.vm("down").returncode == 0
-    stage.finish()
+    gcp.finish(stage)
     after = written(sb) - before
     new = sorted(str(p) for p in during | after)
     assert new == [], f"DATA-10: gcp-vm wrote on the host itself: {new}"

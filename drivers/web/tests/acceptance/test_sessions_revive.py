@@ -147,8 +147,8 @@ def test_WEB_36_a_restart_of_the_server_cuts_no_session_off(own_services, machin
         assert until(lambda: one(ask)["status"] == "working" and len(prompts(home)) == 1, 60), f"the check itself: {one(ask)}"
         first.terminate()
         first.wait(30)
-        there = held.get(sid)
-        assert there["exit"] is None and there["status"] == "working", f"WEB-36: the server's end ended the session: {there}"
+        there = [(s["id"], s["exit"], s["status"]) for s in held.list()]
+        assert there == [(sid, None, "working")], f"WEB-36: the server's end ended the session: {there}"
         _, ask = serve()
         now = one(ask)
         assert (now["id"], now["exit"], now["status"]) == (sid, None, "working"), f"WEB-36: {now}"

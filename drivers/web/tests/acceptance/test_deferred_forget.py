@@ -21,8 +21,9 @@ from acceptance.services import host_environment, needs_services
 from support.web import STUB
 
 from acceptance.checkout import checkout
+from acceptance.planning import runs_as
 from domain import sessions, state
-from interfaces.driver.host import runs, views
+from interfaces.driver.host import views
 
 BRANCH = "feature/zz9"
 PROJECT = "p"
@@ -83,7 +84,7 @@ class Machine:
         stub.parent.mkdir()
         shutil.copy(STUB, stub)
         stub.chmod(0o755)
-        monkeypatch.setattr(runs, "command", lambda: [str(stub)])
+        runs_as([stub], self.copy.root)
         monkeypatch.setattr(views, "JOB", self.copy.job)
         monkeypatch.setenv("HOME", str(sb.home))
         monkeypatch.delenv("SANDBOX_SETTINGS_DIR", raising=False)

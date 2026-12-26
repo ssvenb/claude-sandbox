@@ -1,12 +1,11 @@
 """The orchestrator driver (drivers/orchestrator/main.py, ORC-76) with a test's stand-ins, run as a
 process of its own by acceptance/delegation_service.py's OrchestratorDriver:
 
-    orchestrator_driver.py STAND_INS     a JSON file: {"command": the argv of a session's run (what
-                                         tests/stubs stand in for run.sh with), read again at each start
-                                         of a session; null: run.sh's own; "set": {name: value} of the
-                                         driver's module (how often it looks), where it has that name}
+    orchestrator_driver.py STAND_INS     a JSON file: {"set": {name: value} of the driver's module (how often
+                                         it looks), where it has that name}
 
-Everything else is the driver as its unit starts it: its main(), without arguments."""
+Everything else is the driver as its unit starts it: its main(), without arguments. What a session's run is
+stood in for with is none of the driver's: planning.py's runs_as."""
 import importlib.util
 import json
 import sys
@@ -17,12 +16,6 @@ REPO = Path(__file__).resolve().parents[2]
 
 def main(stand_ins: Path) -> int:
     sys.path[0] = str(REPO / "src")  # in place of this folder, whose services.py is no package `services`
-    from interfaces.driver.host import runs
-    own = runs.command
-
-    def command():
-        return json.loads(stand_ins.read_text()).get("command") or own()
-    runs.command = command
     path = REPO / "drivers/orchestrator/main.py"
     spec = importlib.util.spec_from_file_location("orchestrator_main", path)
     driver = importlib.util.module_from_spec(spec)

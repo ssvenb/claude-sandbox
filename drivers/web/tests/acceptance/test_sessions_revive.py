@@ -3,8 +3,7 @@ resumes each chat session whose holder went without saying how it ended (a reboo
 Docker answers (or once it has waited 300 s for it), and the session carries on as it was.
 
 The machine is HOME's sandbox service, a process of its own as its container starts it, and a chat on the stand-in run.sh
-(tests/stubs/chat_run.py), all killed at once mid-turn, Docker's daemon with them; the service comes up again, and the web UI server after it (its main.py,
-the stand-in in place of run.sh), beside a `docker` that does not answer until the test lets it. The same with a real machine that boots: tests/acceptance/test_stack_runs_end.py."""
+(tests/stubs/chat_run.py), all killed at once mid-turn, Docker's daemon with them; the service comes up again, and the web UI server after it (its main.py), beside a `docker` that does not answer until the test lets it. The same with a real machine that boots: tests/acceptance/test_stack_runs_end.py."""
 import json
 import os
 import shutil
@@ -19,21 +18,13 @@ import pytest
 from support.harness import REPO, Sandbox
 from support.web import STUB
 
+from acceptance.planning import runs_as
 from acceptance.services import SANDBOX, drop_block, kill_each, needs_services, new_block, prepare, service_daemon, until
-from interfaces.driver.host import runs, sessions
+from interfaces.driver.host import sessions
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
 DOCKER_LATE = '#!/bin/sh\n[ -e "{ready}" ] || {{ echo "Cannot connect to the Docker daemon" >&2; exit 1; }}\nexec "{docker}" "$@"\n'
-SERVER = """
-import runpy, sys
-main, stub = sys.argv[1:3]
-sys.path[0:0] = [main.rpartition("/")[0], sys.argv[3]]  # main.py's own folder first, as running it puts it
-from interfaces.driver.host import runs
-runs.command = lambda: [stub]
-sys.argv = [main, "--port", "0"]
-runpy.run_path(main, run_name="__main__")
-"""
 
 
 @pytest.fixture
@@ -73,13 +64,13 @@ def prompts(home) -> list[str]:
     return [c["text"] for c in said if c.get("type") == "prompt"]
 
 
-def test_WEB_37_SBX_34_the_server_resumes_a_chat_lost_with_the_machine_as_soon_as_docker_answers(machine, monkeypatch):
+def test_WEB_37_SBX_34_the_server_resumes_a_chat_lost_with_the_machine_as_soon_as_docker_answers(machine):
     """WEB-37, SBX-34: a chat killed with the machine mid-turn, its holder and the sandbox service with it; the services come up
     again, while Docker does not answer yet: nothing is resumed then; once Docker answers, the session was lost and the chat is resumed (not after the 300 s wait), in the ended one's
     place, and carries on its turn."""
     home, env = machine
     daemon = service_daemon(home, SANDBOX, env)
-    monkeypatch.setattr(runs, "command", lambda: [str(home / "stub/run.sh")])
+    runs_as([home / "stub/run.sh"])
     held = sessions.connect(env=env)
     chat = held.run("proj", "run", "0a1b2c", task="long", env=env)["session"]
     assert until(lambda: held.get(chat["id"])["status"] == "working", 30), held.get(chat["id"])
@@ -91,7 +82,7 @@ def test_WEB_37_SBX_34_the_server_resumes_a_chat_lost_with_the_machine_as_soon_a
     kill_each(daemon.proc.pid, holder, stub)  # the machine goes
     daemon.proc.wait(10)
     daemon.start()
-    proc = subprocess.Popen([sys.executable, "-c", SERVER, str(REPO / "drivers/web/main.py"), str(home / "stub/run.sh"), str(REPO / "src")],
+    proc = subprocess.Popen([sys.executable, str(REPO / "drivers/web/main.py"), "--port", "0"],
                             stdout=subprocess.PIPE, text=True, env=env, cwd=home)
     try:
         base = proc.stdout.readline().split()[1].rstrip("/")

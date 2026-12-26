@@ -35,14 +35,17 @@ PNG = "iVBORw0KGgo="
 
 
 class Chat:
-    """A chat session of the service in `home`, started by the driver: its process a stand-in bridge, or `argv`."""
+    """A chat session of the service in `home`, started by the driver: its process a stand-in bridge, or `argv`; or one that is there, `session`."""
 
-    def __init__(self, home, folder: Path, name: str = "c", argv=None, plan=None, run_id="0a1b2c", held: tuple = ()):
+    def __init__(self, home, folder: Path, name: str = "c", argv=None, run_id="0a1b2c", held: tuple = (), session: dict | None = None):
         self.home, self.name, self.folder, self.run_id = home, name, folder, run_id
+        if session is not None:
+            self.id, self.run_id = session["id"], session["run_id"]
+            return
         self.notes = folder / f"{name}-{time.monotonic_ns()}.notes"
         for what in held:
             Path(f"{self.notes}.{what}").touch()
-        said = self.ask("start", argv=argv or bridge.argv(self.notes), **started_in(home, folder), ui="chat", run_id=run_id, key=f"p/{name}", **({"plan": plan} if plan else {}))
+        said = self.ask("start", argv=argv or bridge.argv(self.notes), **started_in(home, folder), ui="chat", run_id=run_id, key=f"p/{name}")
         assert "ok" in said and said["ok"]["new"], said
         self.id = said["ok"]["session"]["id"]
 
@@ -568,12 +571,12 @@ def sealed_wire(between: Cutting, home):
     return Wire(Address(addresses(between.value)["sandbox"], "sandbox"), token(home, "driver"))
 
 
-# What a driver of the checkout hands the sandbox service's `start` for the run its arguments ask for: the command in the run's own container, and its plan (SBX-32, USR-02).
+# A driver of the checkout, which starts the run its arguments ask for as a chat session, as run.sh --chat does (USR-02): the session, printed.
 STARTS = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from interfaces.driver.host import runs
-print(json.dumps({"argv": runs.in_the_image([*runs.command(), *sys.argv[2:]]), "plan": runs.plan_of(runs.parse(sys.argv[2:]))}))
+from interfaces.driver.host import sessions
+print(json.dumps(sessions.connect().chat(["--run-id", sys.argv[2], "--chat"], run_id=sys.argv[2])["session"]))
 """
 
 
@@ -591,9 +594,9 @@ def whole(cred, tmp_path):
         needs_services(cred.copy.root)
         cred.sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {}})
         run_id = cred.sb.env["RUN_ID"]
-        done = subprocess.run([sys.executable, "-c", STARTS, str(cred.copy.root / "src"), "--run-id", run_id, "--chat"], cwd=cred.sb.cwd, env=cred.sb._env({}), capture_output=True, text=True, timeout=60, check=False)
+        done = subprocess.run([sys.executable, "-c", STARTS, str(cred.copy.root / "src"), run_id], cwd=cred.sb.cwd, env=cred.sb._env({}), capture_output=True, text=True, timeout=60, check=False)
         assert done.returncode == 0, done.stderr
-        one = Chat(home, tmp_path, "whole", run_id=run_id, **json.loads(done.stdout.splitlines()[-1]))
+        one = Chat(home, tmp_path, "whole", session=json.loads(done.stdout.splitlines()[-1]))
         one.notes = notes
         made.append(one)
         return one.ready(120)

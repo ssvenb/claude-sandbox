@@ -128,12 +128,12 @@ def test_SBX_08_SVC_27_a_caller_not_of_a_run_calling_a_run_helper_is_refused(san
 
 # --- what a session and a run are started with (part 4.3b2) ---------------------------------------------
 
-def test_SBX_32_SVC_15_a_driver_names_no_place_of_the_host_and_hands_no_environment_or_plan_file(sandbox):
-    """SBX-32, SVC-15 (ARCHITECTURE.md, What a run's containers are handed): a session's process starts in a container, so `start` takes no `cwd` and no `env` beside the run's plan, whose files are the service's to put into the executor's secret; `open_run`, which the run's process asks from in there, takes no
-    `plan`, and takes the `session` by which the service knows the run's containers."""
+def test_USR_02_SBX_32_SVC_15_neither_a_driver_nor_a_runs_process_hands_the_service_a_plan(sandbox):
+    """USR-02, SBX-32, SVC-15 (ARCHITECTURE.md, A run's plan, What a run's containers are handed): a driver hands `start` no plan, which is the user's executor's to work out; `open_run`, which the run's process asks from in its container, takes no
+    `plan` either, and takes the `session` by which the service knows the run's containers."""
     ops = hello(sandbox)["ops"]
     start, opened = ops["start"]["args"], ops["open_run"]["args"]
-    assert not {"cwd", "env"} & set(start) and "plan" in start, f"SBX-32: `start` takes {sorted(start)}"
+    assert "plan" not in start, f"USR-02: `start` takes {sorted(start)}"
     assert "plan" not in opened and "session" in opened, f"SBX-32: `open_run` takes {sorted(opened)}"
 
 

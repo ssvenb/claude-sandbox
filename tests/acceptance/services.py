@@ -513,7 +513,9 @@ class Daemon:
         at_an_address(self.folder, self.root)
 
     def start(self, wait: bool = True, **extra) -> "Daemon":
+        beside, self.beside = self.beside, None  # one that is started again leaves the user's executor as it is, which connects anew (JOB-05)
         self.stop()
+        self.beside = beside
         self.ready()
         with open(self.out, "w") as out:
             self.proc = subprocess.Popen(self.argv(), env={**self.env, **extra}, cwd="/",
@@ -1442,11 +1444,12 @@ def data_daemon(home, env: dict | None = None, root: Path = REPO) -> Daemon | No
     return Daemon(home, env, name=DATA, root=root, folder=data_folder(root)).start()
 
 
-def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REPO) -> Daemon | None:
+def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REPO, executor: bool = True) -> Daemon | None:
     """The service `which` (SANDBOX, AGENT, POLL or CREDPROXY: its folder in src/services/, its directory) started in
     `home` (prepared as install.sh leaves it), where none answers there yet and the checkout has it:
-    the Daemon to stop, or None. Beside a service whose jobs are the user's (the polling service's, the agent service's)
-    the user's job executor (JOB-03) is started too, where none of this process's runs in `home`, and stopped with it."""
+    the Daemon to stop, or None. Beside a service whose jobs are the user's (the polling service's, the agent service's, the sandbox
+    service's: a run's plan, USR-02) the user's job executor (JOB-03) is started too, where none of this process's runs in `home`, and
+    stopped with it; not with `executor` false: the test has another in its place, for a service each (planning.py's Planner, polling.py's Stand)."""
     folder, name = which
     if manifest(folder, root) is None:
         return None
@@ -1460,7 +1463,7 @@ def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REP
     env = dict(env if env is not None else {**os.environ, "HOME": str(home)})
     prepare(home, env)
     d = Daemon(home, env, name=name, root=root, folder=folder).start()
-    if which in (POLL, AGENT) and has_executor(root) and not executors_of(home):
+    if executor and which in (POLL, AGENT, SANDBOX) and has_executor(root) and not executors_of(home):
         d.beside = UsersExecutor(home, env, root=root).start()
     return d
 

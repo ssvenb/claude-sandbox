@@ -266,6 +266,26 @@ def test_SBX_33_a_removal_the_runtime_does_not_do_is_tried_again(sb):
     until(lambda: not sb.fake.workloads)
 
 
+def test_JOB_11_the_executors_container_is_removed_once_it_has_ended_by_itself(sb, monkeypatch):
+    """Regression: it was removed as soon as the run's job had ended, and with it what the job had left, which has 5 s after its SIGTERM."""
+    monkeypatch.setattr(contained, "LEAVES", 60.0)
+    sid = sb.session()
+    h, hold = sb.hold(sid), sb.open(sid)
+    job = (e := sb.executes()).job()
+    closing = sandbox_daemon.threading.Thread(target=sb.driver.close_run, args=(RUN,), daemon=True)
+    closing.start()
+    e.said()
+    e.tell(job, exit=0, last=True)
+    closing.join(10)
+    h.send({"exit": 0})
+    sb.over(sid)
+    until(lambda: len([a for a in sb.fake.of("workload.inspect") if a["name"] == sb.executor(sid)]) > 3)
+    assert set(sb.fake.workloads) == {sb.own(sid), sb.executor(sid)} and not sb.fake.of("workload.remove") and not closing.is_alive()
+    sb.fake.ends(sb.executor(sid), 0)
+    until(lambda: not sb.fake.workloads and not sb.fake.networks and not sb.secrets())
+    hold.let_go()
+
+
 def test_a_session_deleted_while_its_container_is_being_started_leaves_none(sb):
     going, go = sandbox_daemon.threading.Event(), sandbox_daemon.threading.Event()
     sb.fake.fails["network.create"] = lambda args: (going.set(), go.wait(10), None)[-1]

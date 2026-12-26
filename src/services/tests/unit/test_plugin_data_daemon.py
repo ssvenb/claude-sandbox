@@ -3,9 +3,7 @@ and its typed wrappers (client.py, SVC-48): entries per plugin in the scopes run
 DATA-05), the key rules and the size limit (DATA-06, DATA-07), a run's entries kept past its close
 until forget_run (DATA-08), the files' modes (DATA-12)."""
 import stat
-import threading
 import types
-from pathlib import Path
 
 import pytest
 

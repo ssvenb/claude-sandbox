@@ -55,7 +55,7 @@ def opened(s, credentials=(), providers=()):
 def test_put_replaces_and_remove_removes_in_the_runs_directory(svc):
     said = opened(svc)
     directory = Path(said["credentials"])
-    assert directory == svc.service.dir / "runs" / RUN / "credentials"
+    assert directory == svc.service.dir / "runs" / RUN / "credentials" and list(directory.iterdir()) == []  # there, whoever puts something in it or not (CRED-01)
     p = svc.as_(f"plugin:p@{RUN}")
     p.put("a", "1")
     p.put("a", "2")

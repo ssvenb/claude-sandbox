@@ -7,7 +7,6 @@ import re
 import signal
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest

@@ -117,6 +117,16 @@ def test_vscode_of_a_run_whose_hook_passed_no_program_gets_it_on_its_command_lin
     assert done.returncode == 1 and re.search(r"PermissionError.*'/data'", done.stderr), done.stderr
 
 
+def test_the_directory_of_its_socket_is_mounted_where_it_lies_though_it_was_handed_over_by_a_link(monkeypatch, vscode, tmp_path):
+    from interfaces.service.host.helpers import workload
+    (tmp_path / "long/socket").mkdir(parents=True)
+    (tmp_path / "s").symlink_to(tmp_path / "long/socket")
+    monkeypatch.setenv("WEB_SOCKET", f"{tmp_path}/s/socket")
+    monkeypatch.setenv("WEB_BASE", "/b")
+    mounts = vscode.run(Handing(), "0a1b2c", workload)["mounts"]
+    assert [m["source"]["host_path"] for m in mounts if "host_path" in m["source"]] == [f"{tmp_path.resolve()}/long/socket"]
+
+
 @pytest.mark.parametrize("spec", [[], ["volume:ro:/data:data/proj"], ["volume:rw:/data/data/User:plugin/vs-code/0a1b2c/x"]])
 def test_vscode_never_starts_without_the_settings_that_keep_trust_on(monkeypatch, vscode, spec):
     from interfaces.service.host.helpers import workload

@@ -8,7 +8,6 @@ import pytest
 
 from acceptance.services import Executor
 from interfaces.service.host.sandbox import RunSandbox
-from services.interface.wire import Error
 from services.sandbox.host import daemon as sandbox_daemon, planned, renewing
 from support.poll import until
 

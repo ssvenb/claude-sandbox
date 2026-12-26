@@ -20,6 +20,7 @@ import hashlib
 import os
 import socket
 import threading
+import time
 
 from common.host import DEBUG_ENV, Repeated, debug_on
 from orchestration.host.runtime import PortError
@@ -32,6 +33,8 @@ SERVICE, SERVICES = "claude-sandbox.service", {KIND: "service"}  # a service's c
 AT = "/run/claude-sandbox"  # where its secret is mounted
 IMAGE = "claude-sandbox-host"  # the host image, where this service is itself in no container of it (a test's)
 LAST = 20  # lines of what a container said that are shown of one that did not come up
+LEAVES = 17.0  # seconds an executor's container has to end by itself: what the run's job left has 5 s after its SIGTERM (JOB-11), 10 more to die, and 2 to say so
+LOOK = 0.1  # seconds between two looks at whether it has
 AGAIN = 1.0  # seconds between two tries to reach the runtime
 
 
@@ -92,7 +95,9 @@ class Contained:
         return ""
 
     def clear(self, sid: str) -> None:
-        """Each tried, whatever becomes of the others; Error, once each was, where one is left."""
+        """Each tried, whatever becomes of the others; Error, once each was, where one is left. The executor's container ends by itself once its run's job has: it
+        is given the time that what the job left has for it (JOB-11)."""
+        self._leaves(container(EXECUTOR, sid))
         steps = [lambda k=kind: self.ask("workload.remove", {"name": container(k, sid)}) for kind in (RUN, EXECUTOR)]
         steps += [lambda k=kind: self.ask("secret.remove", {"name": secret(k, sid)}) for kind in (RUN, EXECUTOR)]
         steps.append(lambda: [self.ask("network.remove", {"name": n["name"]}) for n in self.ask("network.list", {"labels": {SESSION: sid, HOME: self.home()}})])
@@ -104,6 +109,18 @@ class Contained:
                 left.append(e.message)
         if left:
             raise Error("failed", "; ".join(left))
+
+    def _leaves(self, name: str) -> None:
+        """Back once the container does not run, or LEAVES s are over; Error where this service stops first: the next one goes on with it."""
+        until = time.monotonic() + LEAVES
+        while time.monotonic() < until:
+            try:
+                if self.ask("workload.inspect", {"name": name})["state"] != "running":
+                    return
+            except Error:  # there is none, or nobody says: its removal does
+                return
+            if self.service.stopping.wait(LOOK):
+                raise Error("failed", f"the service stops while {name} ends")
 
     # --- the networks ------------------------------------------------------------------------------------------------
 

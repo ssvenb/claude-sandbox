@@ -14,7 +14,7 @@ import pytest
 from acceptance.services import ADDRESSES, Executor, drop_block, drop_holds, new_block, prepare
 from services.interface import server, wire
 from services.interface.wire import Error
-from services.sandbox.host import daemon
+from services.sandbox.host import contained, daemon
 from support.runtime import Fake
 
 RUNTIME = daemon.Runtime
@@ -57,6 +57,7 @@ def serve(env, monkeypatch):
     """serve(service, **more): the daemon started as its container starts it, but in this process, with `env` and `more`, until
     the test's end; the sandbox service on a runtime of the test's, its `.fake` (support/runtime.py). A run it has open stays so though nothing holds it: a test of the lapse sets UNHELD itself."""
     monkeypatch.setattr(server, "UNHELD", 600.0)
+    monkeypatch.setattr(contained, "LEAVES", 0.0)  # no executor runs in the containers here, to end them
     started = []
 
     def start(service, fake=None, **more):

@@ -72,6 +72,7 @@ def run(sandbox, run_id, workload):
     """The run's VS Code container, a workload of the runtime port. The mirror is its /workspace, as it is the agent's, and the
     folder it opens; the directory of its socket is at SOCKETS there: `code` takes a path alone, and a socket's address has room for 107 bytes."""
     sockets, name_ = os.path.split(os.environ["WEB_SOCKET"])
+    sockets = os.path.realpath(sockets)  # as the host has it: a long one is handed over as a link of this container's
     # Of what the plugin passed for it, its settings and its program alone: the project's data, in there too, is none of its business (WEB-142).
     passed = {m["target"]: m for m in workload(sandbox.plugin_spec(["vs-code"]))["mounts"] if m["target"] in (USER_DIR, PROGRAM_DIR) and m["readonly"]}
     if len(passed) < 2:  # never without the settings: VS Code would ask to trust the folder

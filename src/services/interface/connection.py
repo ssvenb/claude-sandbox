@@ -81,6 +81,7 @@ class Connection:
             raise Error("failed", f"the {self.service} service has no tunnel {op}: it is of another version")
         self.send(op, args)
         self.answer(op)
+        wire.unhurried(self.sock.sock)
         self.sock.settimeout(None)  # from here on it may be silent for as long as it likes (SVC-81)
         return sealed.Tunnel(self.sock, self.lines)
 

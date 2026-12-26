@@ -728,7 +728,7 @@ def test_a_client_that_went_ends_its_tunnel(forwards):
     assert forwards.opened[0][2].far.recv(100) == b""
 
 
-def test_a_tunnel_is_asked_for_with_the_containers_token(monkeypatch, tmp_path):
+def test_SVC_81_a_tunnel_is_asked_for_with_the_containers_token_and_its_answer_waited_for_600_s(monkeypatch, tmp_path):
     (tmp_path / "token").write_text("container@r.0123\n")
     monkeypatch.setenv("SANDBOX_HANDED", str(tmp_path))
     asked = []
@@ -740,10 +740,10 @@ def test_a_tunnel_is_asked_for_with_the_containers_token(monkeypatch, tmp_path):
 
         def close(self):
             asked.append("closed")
-    monkeypatch.setattr(forward, "greet", lambda service, token: asked.append((service, token)) or Conn())
+    monkeypatch.setattr(forward, "greet", lambda service, token, timeout: asked.append((service, token, timeout)) or Conn())
     with pytest.raises(forward.wire.Error, match="no such route"):
         forward.opened("up", "api")
-    assert asked == [("credproxy", "container@r.0123"), ("tunnel", {"name": "up", "route": "api"}), "closed"]
+    assert asked == [("credproxy", "container@r.0123", 600), ("tunnel", {"name": "up", "route": "api"}), "closed"]
 
 
 @pytest.mark.parametrize("argv", [["--log", "x"], ["1=s"]], ids=["no routes", "no log"])

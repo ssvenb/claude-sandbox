@@ -147,6 +147,11 @@ def kept_alive(conn: socket.socket) -> socket.socket:
     return conn
 
 
+def unhurried(conn: socket.socket) -> None:
+    """`conn` carries a tunnel from now on: its other end may leave what it is sent unread for as long as it likes, which TCP_USER_TIMEOUT would take for gone."""
+    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, 0)
+
+
 def named(services=SERVICES) -> str:
     """The value of ADDRESSES in a container of a run's that is on a network with these services: each by its name there, at its manifest's port (NET-01, NET-02, NET-03, SVC-71)."""
     return ",".join(f"{name}={name}:{default(name).port}" for name in services)

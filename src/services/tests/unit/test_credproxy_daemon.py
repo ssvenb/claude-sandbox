@@ -205,6 +205,15 @@ def test_a_route_set_that_goes_ends_the_tunnels_to_it_and_no_others(svc, upstrea
         end.hang_up()
 
 
+def test_a_tunnel_that_opens_just_as_its_route_set_goes_serves_nothing():
+    """CPX-01, SVC-35: the set was found while it was served, and closed before the tunnel was carried."""
+    found, served = proxy_daemon.RouteSet([], "plugin:up@r"), []
+    found.close()
+    with pytest.raises(OSError):
+        found.carry(lambda *connection: served.append(connection), object())
+    assert served == [] and found.tunnels == set()
+
+
 def test_a_route_set_that_is_served_as_its_run_closes_is_not_left(svc, upstream):
     """Its closing has been there already: nobody would let go of it, and the run opened again would have it."""
     svc.open()

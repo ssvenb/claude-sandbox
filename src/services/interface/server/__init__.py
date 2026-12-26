@@ -732,36 +732,31 @@ class Service:
             events.close()
 
     def _tunnel(self, conn, reader, op: Op, carries) -> None:
-        """SVC-87: the connection handed to what the op opened. Once that is done, its client is told so, and what it still sends read away; where
-        it broke off, the connection just stops, by which the client knows that what it got may be cut."""
+        """SVC-87: the connection handed to what the op opened. Once that is done, its client is told so, and the connection lasts until the client is done
+        too; where it broke off, the connection just stops, by which the client knows that what it got may be cut."""
+        wire.unhurried(conn.sock)
         self._send(conn, {"ok": None})
+        tunnel = sealed.Tunnel(conn, reader)
         try:
-            carries(sealed.Tunnel(conn, reader))
-            conn.end()
+            carries(tunnel)
+            tunnel.end()
+            while tunnel.recv():
+                pass
         except OSError:  # either is gone
             return
         except Exception:  # noqa: BLE001 - nothing of it may go into the tunnel
             self.log.debug(f"{op.name} broke off", exc_info=True)
-            return
-        self._read_away(conn, reader)
 
     @staticmethod
     def _send(conn, value) -> None:
         conn.sendall(wire.encode(value))
 
-    @classmethod
-    def _end(cls, conn, reader) -> None:
-        """SVC-22: the connection ended: nothing more sent."""
+    @staticmethod
+    def _end(conn, reader) -> None:
+        """SVC-22: the connection ended: nothing more sent, what the client still sends read away
+        (a little while) so that the answer reaches it."""
         try:
             conn.shutdown(socket.SHUT_WR)
-        except OSError:
-            return
-        cls._read_away(conn, reader)
-
-    @staticmethod
-    def _read_away(conn, reader) -> None:
-        """What the client still sends read (a little while), so that what it was sent last reaches it."""
-        try:
             conn.settimeout(2)
             budget = 64 * wire.MAX_LINE
             while budget > 0:

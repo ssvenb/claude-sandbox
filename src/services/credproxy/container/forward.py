@@ -31,6 +31,7 @@ from services.interface import wire  # noqa: E402
 from services.interface.connection import greet  # noqa: E402
 
 SERVICE = "credproxy"  # its name (SVC-71)
+TIMEOUT = 600  # seconds it has to answer whether there is such a route (SVC-81)
 LOOPBACK = "127.0.0.1"
 COMPONENT = "credential proxy"
 DEBUG = os.environ.get("CLAUDE_SANDBOX_LOG") == "debug"  # LOG-12: debug lines only then
@@ -69,7 +70,7 @@ class Failing:
 def opened(routes: str, name: str):
     """A tunnel to the route `name` of the route set `routes`: on a connection of its own, made with this container's token (CPX-07)."""
     token = Path(os.environ.get(wire.HANDED) or wire.AT, "token").read_text().strip()
-    conn = greet(SERVICE, token)
+    conn = greet(SERVICE, token, timeout=TIMEOUT)
     try:
         return conn.tunnel("tunnel", {"name": routes, "route": name})
     except BaseException:

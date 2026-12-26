@@ -16,7 +16,7 @@ from support.poll import until
 
 from acceptance import sealed
 from acceptance.services import KEY, Wire, address_of, token
-from services.interface import server, wire
+from services.interface import sealed as sealed_, server, wire
 from services.interface.connection import greet
 from interfaces.service.host.client import Client
 from orchestration.host.storage import Storage
@@ -536,6 +536,39 @@ def test_SVC_87_what_breaks_off_in_a_tunnel_ends_it_without_a_word_or_a_goodbye(
     there.sendall(b"break")
     with pytest.raises(ConnectionResetError):  # not b"", which would say that all was said
         there.recv()
+
+
+def test_SVC_87_a_tunnels_client_that_pauses_is_not_taken_for_gone_on_either_end(served, monkeypatch):
+    """Regression: TCP_USER_TIMEOUT, by which a hold's peer that is gone is noticed (SVC-79), also ends a connection whose other end is there and has no room."""
+    ends, made = [], sealed_.Tunnel.__init__
+
+    def noted(self, conn, lines):
+        made(self, conn, lines)
+        ends.append(conn.sock)
+    monkeypatch.setattr(sealed_.Tunnel, "__init__", noted)
+    there = tunnel(served)
+    until(lambda: len(ends) == 2)
+    assert [end.getsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT) for end in ends] == [0, 0]
+    assert all(end.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) for end in ends)  # one whose machine is gone is still noticed
+    there.hang_up()
+
+
+def test_SVC_87_a_tunnel_whose_service_has_ended_lasts_until_its_client_has(served, monkeypatch):
+    """Regression: it was closed 2 s after, whatever its client still had to read and to say."""
+    go, waits = threading.Event(), []
+
+    def carries(tunnel):
+        go.wait(30)
+        tunnel.sendall(b"all of it")
+    served.op("brief", callers=("driver",), tunnel=True)(lambda call: carries)
+    there = greet(NAME, signed(served, "driver"), served.env).tunnel("brief", {})
+    monkeypatch.setattr(sealed_.Sealed, "settimeout", lambda self, seconds, real=sealed_.Sealed.settimeout: waits.append(seconds) or real(self, seconds))
+    go.set()
+    assert rest(there) == b"all of it"
+    there.sendall(b"still here" * 1000)
+    there.end()
+    until(lambda: there.conn.sock.recv(1) == b"")  # and then closed
+    assert waits == []  # nobody waited for no more than a time
 
 
 def test_SVC_49_a_tunnel_that_hello_does_not_list_as_one_is_not_asked_for(served):

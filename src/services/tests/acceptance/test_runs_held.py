@@ -64,7 +64,7 @@ def test_SVC_76_SVC_82_hold_run_is_a_stream_of_the_drivers_and_open_run_takes_no
     process ID: one handed is an arg it does not take (SVC-19)."""
     with data.wire() as w:
         ops = w.call("hello")["ok"]["ops"]
-    assert ops.get("hold_run") == {"args": {"run": {"type": "string", "required": True}}, "stream": True, "callers": ["driver"]}, \
+    assert ops.get("hold_run") == {"args": {"run": {"type": "string", "required": True}}, "stream": True, "tunnel": False, "callers": ["driver"]}, \
         f"SVC-76: {ops.get('hold_run')}"
     assert "pid" not in ops["open_run"]["args"], f"SVC-82: {ops['open_run']}"
     said = ask(data.home, "open_run", {"run": HELD, "pid": os.getpid(), "env": {}}, name=DATA)

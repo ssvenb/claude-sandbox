@@ -72,8 +72,8 @@ def test_SBX_17_SBX_19_hello_lists_records_and_the_sweep_as_the_drivers_alone(re
         ops = w.call("hello")["ok"]["ops"]
     assert {"records", "sweep"} <= set(ops), f"SBX-17, SBX-19: the sandbox service has no {sorted({'records', 'sweep'} - set(ops))}"
     assert ops["records"] == {"args": {"op": {"type": "string", "required": True}, "args": {"type": "object", "required": False}},
-                              "stream": False, "callers": ["driver"]}
-    assert ops["sweep"] == {"args": {}, "stream": True, "callers": ["driver"]}
+                              "stream": False, "tunnel": False, "callers": ["driver"]}
+    assert ops["sweep"] == {"args": {}, "stream": True, "tunnel": False, "callers": ["driver"]}
 
 
 def test_SBX_17_a_runs_record_is_put_read_listed_and_removed_its_content_as_given(records):
@@ -265,7 +265,7 @@ def test_WEB_305_hello_lists_run_plugins_as_the_drivers_alone(records):
     """WEB-305, SVC-15: `run_plugins` takes the run's id on the services (`run`), is no stream, and is the driver's alone."""
     with records.d.wire() as w:
         ops = w.call("hello")["ok"]["ops"]
-    assert ops.get("run_plugins") == {"args": {"run": {"type": "string", "required": True}}, "stream": False, "callers": ["driver"]}, \
+    assert ops.get("run_plugins") == {"args": {"run": {"type": "string", "required": True}}, "stream": False, "tunnel": False, "callers": ["driver"]}, \
         f"WEB-305: the sandbox service lists run_plugins as {ops.get('run_plugins')}"
 
 

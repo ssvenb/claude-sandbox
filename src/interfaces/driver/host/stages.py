@@ -94,8 +94,17 @@ def host_stages(stage, agent, agent_api, enabled: list, loaded: dict, root: Path
 
 # --- the run's job ---------------------------------------------------------------------------------
 
-def _terminate(signum, _frame):
-    raise SystemExit(128 + signum)
+def _take_signals() -> None:
+    """A SIGHUP, SIGINT or SIGTERM ends what the job does and brings it to its exit hooks (PLG-41). A process that a hook forked has the same
+    handler, and gets such a signal once the job has ended (JOB-11): it is not the job, and ends at once, with none of the run's code run in it."""
+    own = os.getpid()
+
+    def take(signum, _frame):
+        if os.getpid() != own:
+            os._exit(128 + signum)
+        raise KeyboardInterrupt if signum == signal.SIGINT else SystemExit(128 + signum)
+    for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, take)
 
 
 def job(run_id: str) -> int:
@@ -114,9 +123,7 @@ def job(run_id: str) -> int:
         return own if identity is None else RunSandbox(token_of(identity), env)
     stage = Stage(env, RemoteSpec(connect))
     stage.spec.state[plugin_api.SERVICE_RUN] = run_id
-    for sig in (signal.SIGHUP, signal.SIGTERM):
-        signal.signal(sig, _terminate)
-    signal.signal(signal.SIGINT, signal.default_int_handler)
+    _take_signals()
     threading.Thread(target=_told_to_end, args=(own,), daemon=True, name="exit").start()
     try:
         try:  # the run's code, loaded here alone (SEC-28): what it declares for the credentials service said first

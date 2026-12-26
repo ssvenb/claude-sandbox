@@ -51,6 +51,7 @@ class Stage:
         self.env = dict(env)
         self.spec = spec if spec is not None else HookSpec()
         self._finished = False
+        self._process = os.getpid()
 
     def after_host_stages(self) -> None:
         """What the hooks left for after every host stage, in the order registered, those it adds
@@ -63,13 +64,14 @@ class Stage:
     def finish(self) -> None:
         """The exit hooks, each once, in the order registered (those one adds meanwhile too): the run
         is over. A signal meanwhile waits for them, then acts; one that came before signals were held
-        (as finish() began) is raised once they are done."""
+        (as finish() began) is raised once they are done. They are the run's process's alone: one that a hook forked, and
+        that comes here as it leaves the hook, runs none."""
         early = None
         while not self._finished:
             try:
                 with signals_deferred():
                     self._finished = True  # only once signals are held: until then, a signal brings it back here
-                    while self.spec.exits:
+                    while self.spec.exits and os.getpid() == self._process:
                         self.spec.exits.pop(0)()
             except BaseException as e:
                 if self._finished:

@@ -103,7 +103,7 @@ class Jobs:
             if job.identity in self.executors:
                 self._hand(job, self.executors[job.identity])
             elif kept:
-                self.away[job.identity] = time.monotonic() + connect
+                self.away[job.identity] = max(self.away.get(job.identity, 0.0), time.monotonic() + connect)  # never less than it has for another
         return job
 
     def expect(self, job_id: str, kind: str, run, sink=None) -> Job:

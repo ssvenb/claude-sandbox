@@ -302,9 +302,13 @@ def test_a_jobs_xdist_set_empty_runs_its_tests_one_after_another(tmp_path):
     assert _run_cross_step(tmp_path / "serial", "") == ["run", "pytest", "-q", "-rs", "--durations=60", *files]
 
 
-def test_a_file_whose_tests_share_a_host_is_one_workers_to_run():
-    """The stack's tests bring up one host a file, for a minute and more: they are in the part that deals them out file by file, and in none that deals them out test by test."""
-    [stack] = [p for p in ci.PARTS["cross"] if "tests/acceptance/test_stack.py" in p["take"].split()]
-    assert "dist" not in stack, stack
+SPREAD = {f"tests/acceptance/test_{name}.py" for name in ("stack_docker_restart", "stack_runs", "stack_runs_end", "stack_update")}
+
+
+def test_a_file_whose_tests_share_a_host_is_one_workers_to_run_but_those_whose_every_test_is_worth_one():
+    """The stack's tests bring up one host a file, for a minute and more: they are in parts of their own, which take no other test, and in those that deal them out file by file. But for SPREAD: the tests of these take half a minute and more each (an installation of Sysbox, a run brought up and
+    ended, an update), so that a worker's own host is made up for by the tests that then run side by side; one worker alone would take 8 minutes and more."""
     on_a_host = {f"tests/acceptance/{f.name}" for f in (REPO / "tests/acceptance").glob("test_*.py") if re.search(r"^from acceptance import .*\bstack_host\b", f.read_text(), re.M)}
-    assert on_a_host == set(stack["take"].split()), sorted(on_a_host ^ set(stack["take"].split()))
+    taking = [(set(p["take"].split()), p.get("dist")) for p in ci.PARTS["cross"] if on_a_host & set(p["take"].split())]
+    assert sorted(file for files, _ in taking for file in files) == sorted(on_a_host), "a part with a host's file has another's too, or a host's file is in none"
+    assert {file for files, dist in taking if dist == "load" for file in files} == SPREAD <= on_a_host, taking

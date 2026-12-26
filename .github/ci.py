@@ -68,7 +68,11 @@ PARTS = {
     "cross": [
         # Each file with a host of its own (tests/acceptance/stack_host.py: systemd, a Docker Engine, the services' stack), which its tests share: one file, one worker.
         {"part": "the services' stack on a host of its own", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
-            "stack", "stack_whose", "stack_docker_restart"))},
+            "stack", "stack_whose", "stack_broker"))},
+        # The same, but tests of half a minute and more, any of which may run on any host: each worker brings one, and takes the next test.
+        {"part": "the stack's host: Docker's restart and Sysbox", "dist": "load", "take": "tests/acceptance/test_stack_docker_restart.py"},
+        {"part": "the stack's host: runs in containers", "dist": "load", "take": "tests/acceptance/test_stack_runs.py tests/acceptance/test_stack_runs_end.py"},
+        {"part": "the stack's host: the update from earlier versions", "dist": "load", "take": "tests/acceptance/test_stack_update.py"},
         {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
             "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "services_install", "stack_install", "sweep_timer", "units"))])},
         # What the code and the workflows are to keep to: each check over a copy of the repository, some tens of seconds a file.

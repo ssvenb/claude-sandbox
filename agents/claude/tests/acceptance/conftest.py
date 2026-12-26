@@ -145,8 +145,10 @@ class Https:
 
 
 @pytest.fixture
-def https(tmp_path):
+def https(tmp_path, credentials_service):  # noqa: F811  the fixture, by name
     made = Https(tmp_path / "https")
+    if credentials_service is not None:  # a run's own containers have their certificates from the host image, whose variables the stand-in docker takes from the services' own (USR-16, STK-16)
+        credentials_service.extra["SSL_CERT_FILE"] = str(made.ca)
     yield made
     made.close()
 

@@ -123,6 +123,15 @@ def test_a_second_process_of_a_name_and_a_second_that_serves_the_agent_are_refus
     assert sb.p.start_process("work", ["/p/work.py"], serves=7001) == name and sb.fake.workloads[name]["id"] != first
 
 
+def test_one_that_served_the_agent_and_has_ended_keeps_no_other_from_it(sb):
+    """Regression: its entry alone counted, which stays until the run closes."""
+    first = sb.p.start_process("a", ["/p/a.py"], serves=7001)
+    sb.fake.ends(first, 1)
+    second = sb.p.start_process("b", ["/p/b.py"], serves=7001)
+    assert (sb.home / wire.STATE / "sessions/secrets" / f"{sb.sid}-agent" / "plugin-p").read_text() == sb.secret(second)["secret"]
+    assert "serves the agent already" in refused(lambda: sb.p.start_process("a", ["/p/a.py"], serves=7001), "conflict")
+
+
 @pytest.mark.parametrize("args, says", [(("../x", ["/w"]), "no process's name"), (("w", []), "command is"), (("w", ["/w", 7]), "command is"), (("w", ["/w"], None, 0), "is no port"),
                                         (("w", ["/w"], {"../x": b""}), "files holds"), (("w", ["/w"], {"/etc/x": b""}), "files holds")])
 def test_what_is_no_request_for_one_is_refused_and_starts_nothing(sb, args, says):
@@ -199,6 +208,36 @@ def test_SBX_38_SBX_26_NET_07_one_that_does_not_end_holds_up_no_hook_but_the_net
     assert sb.fake.signalled == [(name, 15)]
 
 
+def test_SBX_26_a_run_opened_again_that_closes_meanwhile_leaves_the_process_of_the_session_before_alone(sb):
+    """It has its time, is told once, and its networks wait for it, whatever becomes of the run opened again."""
+    name = sb.p.start_process("work", ["/w"])
+    sb.fake.deaf.add(name)
+    asking, first = sb.close(), sb.sid
+    sb.over()
+    asking.join(10)
+    sb.open()
+    sb.driver.close_run(RUN)
+    assert until(lambda: sb.svc.claims.get(RUN[:6]) == [sb.svc.ending[RUN]], 5)  # the second is over, and the first still ends
+    assert until(lambda: len([t for t in threading.enumerate() if t.name == f"untie {RUN}"]) == 1, 5)  # nor does the second look after it
+    assert sb.fake.signalled == [(name, 15)] and name in sb.fake.workloads and name in sb.svc._tied(RUN) and f"{first}-own" in sb.fake.networks
+    sb.fake.ends(name, 0)
+    assert until(lambda: not sb.fake.workloads and not sb.fake.networks and not sb.left(), 10) and sb.svc._tied(RUN) == {} and sb.fake.signalled == [(name, 15)]
+
+
+def test_SBX_46_a_containers_name_is_free_once_it_is_gone_though_a_process_beside_it_still_ends(sb):
+    """Regression: another run that asked for the name waited for the closed run's slowest process, and was refused after 30 s."""
+    name = sb.p.start_process("work", ["/w"])
+    sb.fake.deaf.add(name)
+    spec = {"name": "demo", "image": "claude-sandbox-host-not", "command": "x"}
+    assert sb.p.register_container(spec) == "demo"
+    sb.close()
+    assert until(lambda: "demo" not in sb.fake.workloads, 5) and name in sb.fake.workloads
+    assert until(lambda: set(sb.svc._tied(RUN)) == {name}, 5)
+    other = "0d1e2f-5e6f7a8b"
+    sb.driver.open_run(other, {**sb.env, "RUN_ID": other[:6]}, plugins=[{"name": "p"}], agent="a")
+    assert RunSandbox(token(sb.home, f"plugin:p@{other}"), sb.env).register_container(spec) == "demo" and name in sb.fake.workloads
+
+
 def test_SBX_38_one_that_does_not_end_is_removed_once_its_time_is_over(sb, monkeypatch):
     monkeypatch.setattr(contained, "ENDS", 0.5)
     name = sb.p.start_process("work", ["/w"])
@@ -212,6 +251,20 @@ def test_SBX_16_none_is_started_once_the_run_has_closed(sb):
     before = set(sb.fake.workloads)
     assert "its run's session has ended" in refused(lambda: sb.p.start_process("late", ["/w"]), "refused")
     assert set(sb.fake.workloads) == before
+
+
+@pytest.mark.parametrize("ended", [False, True], ids=["the earlier one still ends", "the earlier one has ended by itself"])
+def test_SBX_16_nor_by_a_name_or_as_a_server_that_the_closed_run_has_already(sb, ended):
+    """Regression: a conflict was answered, and the container of one that had ended removed, before the run was looked at."""
+    name = sb.p.start_process("work", ["/w"], serves=7001)
+    sb.fake.deaf.add(name)
+    sb.svc._untie = lambda run_id, done, gone, **_: done.set()  # its container is there yet, as while the service gets to it
+    if ended:
+        sb.fake.ends(name, 3)
+    sb.close()
+    for args in (("work", ["/w"]), ("work", ["/w"], None, 7001), ("more", ["/w"], None, 7001)):
+        assert "its run's session has ended" in refused(lambda: sb.p.start_process(*args), "refused")  # noqa: B023
+    assert name in sb.fake.workloads
 
 
 def test_SBX_16_nor_one_whose_run_closes_as_it_starts(sb):

@@ -286,6 +286,7 @@ class Sandbox(Service):
         self.sweeping = False  # whether a driver holds the sweep of the kept runs (SBX-19)
         self.plans: dict[str, tuple] = {}  # by the id of a session that is none: what is kept of the plan handed for it, and until when (hand_plan)
         self.starting: set[str] = set()  # the runs whose executor's container is being started
+        self.untying = threading.Lock()  # over the record of what is tied to a run that has closed, from which each of its containers goes by itself
         self.told: set[str] = set()  # the sessions of which a plugin's process still ends (SBX-38)
         self.coming: dict[str, float] = {}  # by run: when its executor, whose container was started, is to be connected (SBX-35)
         session = dict(callers=("driver",))
@@ -1580,11 +1581,16 @@ class Sandbox(Service):
         keys = {path: renewed[path][0] if path in renewed else f"own-{n}" for n, path in enumerate(plan)}  # as the executor's: what is put anew is put by its key
         entry = {"by": who_, "session": sid, "secret": value, "keys": [k for path, k in keys.items() if path in renewed and path.startswith(f"{planned.FURTHER}/")], **({"serves": its} if serves else {})}
         with self.turn_of(f"{run.id} {PROCESS}"):  # one after the other
-            before = self._tied(run.id).get(at)
+            tied = self._tied(run.id)
+            before, why = tied.get(at), None
             if before is not None and (before["by"] != who_ or self._running(before)):
-                raise Error("conflict", f"start_process: the process {name} runs already")
-            if serves and any(e.get("serves") == its and n != at for n, e in self._tied(run.id).items()):
-                raise Error("conflict", f"start_process: another process of {its}'s serves the agent already, by the one name it has there")
+                why = f"the process {name} runs already"
+            elif serves and any(e.get("serves") == its and n != at and self._running(e) for n, e in tied.items()):
+                why = f"another process of {its}'s serves the agent already, by the one name it has there"
+            if run.closed.is_set():  # whatever there is of its name: that is the end's to see to
+                raise over
+            if why:
+                raise Error("conflict", f"start_process: {why}")
             if before is not None:
                 self._removed(before)
             with run.lock:  # a file renewed meanwhile is put before this, or in here too
@@ -1687,8 +1693,8 @@ class Sandbox(Service):
     def _untie(self, run_id: str, done: threading.Event, gone: threading.Event, processes: bool = True) -> None:
         """SBX-14, SBX-15: every container tied to the run's session removed, at once and side by side, a plugin's process's (left alone without `processes`)
         once it was told to end and has, or has had its time (SBX-38), tried
-        again where the runtime does not answer; the record of them gone once they are. `done` is set
-        then, or after UNTIE seconds; `gone` once nothing more is done."""
+        again where the runtime does not answer; each out of the record once it is gone, its name free for another run (SBX-46). `done` is set
+        once all are, or after UNTIE seconds; `gone` once nothing more is done."""
         try:
             found = self._tied(run_id)
             tied = {name: entry for name, entry in found.items() if processes or "secret" not in entry}
@@ -1713,19 +1719,17 @@ class Sandbox(Service):
                         for cid in self._ids(tied[name]):
                             self.contained.end(cid)
                     self._removed(tied[name])
+                    self._untied(run_id, name, tied[name])
                     return
                 except Error as e:
                     self.log.debug(f"run {run_id}: removing its container {name} failed: {e.message}")
                     why = e.message
                 time.sleep(UNTIE)
                 if run_id in self.runs and not process:  # open again: the containers of its record are its own to remove now
-                    left.append(name)
                     return
             self.log.warning(f"run {run_id}: its container {name} could not be removed in {UNTIES} attempts: {why}; "
                              "it is tried again when the service starts")
-            left.append(name)
 
-        left: list = []
         removing = [threading.Thread(target=remove, args=(name,), daemon=True) for name in tied]
 
         def untie():
@@ -1738,16 +1742,6 @@ class Sandbox(Service):
                 done.set()
             for t in removing:
                 t.join()
-            again = self.runs.get(run_id)  # opened again meanwhile: what it has by now stays
-            try:
-                with again.lock if again is not None else contextlib.nullcontext():
-                    if rest := {name: entry for name, entry in self._tied(run_id).items() if name in left or entry != tied.get(name)}:
-                        self._tie(run_id, rest)
-                    else:
-                        self.kept("record.remove", collection="tied", key=[run_id])
-            except Error as e:
-                self.log.warning(f"run {run_id}: its containers are gone, but not the record of them: {e}; "
-                                 "they are looked for again when the service starts")
             with self.lock:
                 self.told -= ending
             gone.set()
@@ -1755,6 +1749,15 @@ class Sandbox(Service):
             for sid in ending:  # of a run that nothing else ends any more
                 self._over(sid)
         threading.Thread(target=untie, daemon=True, name=f"untie {run_id}").start()
+
+    def _untied(self, run_id: str, name: str, entry: dict) -> None:
+        """The container `entry` was of is gone: out of the record, unless the run, opened again, has another of that name by now."""
+        again = self.runs.get(run_id)
+        with again.lock if again is not None else contextlib.nullcontext(), self.untying:
+            if rest := {n: e for n, e in self._tied(run_id).items() if n != name or e != entry}:
+                self._tie(run_id, rest)
+            else:
+                self.kept("record.remove", collection="tied", key=[run_id])
 
     # --- what it keeps for the driver interface (SBX-17..SBX-19) --------------------------------------
 

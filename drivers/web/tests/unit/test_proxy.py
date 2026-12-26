@@ -1,6 +1,5 @@
 """drivers/web/proxy.py: one request, or a WebSocket, relayed to another server and its answer back."""
 import asyncio
-import os
 import re
 import socket
 import threading
@@ -8,7 +7,6 @@ import threading
 import proxy
 import pytest
 from websockets.sync.server import serve as ws_serve
-from websockets.sync.server import unix_serve
 
 
 def upstream(listener, answer=b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\nKeep-Alive: x\r\n\r\n%s"):
@@ -43,7 +41,7 @@ def scope(path="/x", query=b"", headers=(), method="GET", kind="http"):
             "headers": [(k.lower().encode(), v.encode()) for k, v in headers]}
 
 
-def ask(s, open_socket, uds=None, drop_cookies=False, body=(b"",)):
+def ask(s, open_socket, secret=None, drop_cookies=False, body=(b"",)):
     """What relay() answers a request of scope `s` with body chunks `body`: its status, headers and body."""
     sent, chunks = [], list(body)
 
@@ -57,7 +55,7 @@ def ask(s, open_socket, uds=None, drop_cookies=False, body=(b"",)):
 
     async def send(message):
         sent.append(message)
-    asyncio.run(proxy.relay(s, receive, send, open_socket, uds=uds, drop_cookies=drop_cookies))
+    asyncio.run(proxy.relay(s, receive, send, open_socket, secret=secret, drop_cookies=drop_cookies))
     start = sent[0]
     return start["status"], {k.decode().lower(): v.decode() for k, v in start["headers"]}, b"".join(m.get("body", b"") for m in sent[1:])
 
@@ -126,7 +124,7 @@ def test_a_demos_request_goes_without_our_sign_ins_cookies(tcp):
     assert "Cookie: a=1; b=2" in got[0][0] and "me" not in got[0][0] and "cookie" not in got[1][0].lower()
 
 
-def test_a_server_that_cannot_be_reached_is_a_bad_gateway(tmp_path):
+def test_a_server_that_cannot_be_reached_is_a_bad_gateway():
     def unpublished(ws=False):
         raise ValueError("port 3001 of 0a1b2c is not published")
     status, _, body = ask(scope(), unpublished)
@@ -136,24 +134,34 @@ def test_a_server_that_cannot_be_reached_is_a_bad_gateway(tmp_path):
     closed.close()
     status, _, body = ask(scope(), lambda: where)
     assert status == 502 and b"error" in body
-    assert ask(scope(), None, uds=str(tmp_path / "none"))[0] == 502
 
 
-def test_a_plugins_server_is_reached_on_its_socket_never_through_a_link_planted_there(tmp_path):
-    path = str(tmp_path / "socket")
-    listener = socket.socket(socket.AF_UNIX)
-    listener.bind(path)
-    listener.listen()
-    got = upstream(listener)
-    status, _, _ = ask(scope("/plugins/p/", headers=[("Host", "127.0.0.1:8787")]), None, uds=path)
-    assert status == 200 and got[0][0].startswith("GET /plugins/p/ HTTP/1.1") and "host: 127.0.0.1:8787" in got[0][0].lower()
-    os.rename(path, path + ".real")
-    os.symlink(path + ".real", path)  # this machine's docker.sock, say
-    assert ask(scope(), None, uds=path)[0] == 502 and len(got) == 1
-    listener.close()
+@pytest.mark.parametrize("sent", [[], ["forged"], ["forged", ""]])
+def test_SEC_114_a_plugins_server_gets_its_secret_once_and_none_a_browser_sent(sent):
+    """In a request and as a WebSocket opens; a demo, which has none, gets what the browser sent."""
+    seen = []
+
+    def carried(headers):
+        return [v for k, v in headers if k.lower() == "x-claude-sandbox-page"]
+    given = [("Host", "127.0.0.1:8787"), *((name, value) for name, value in zip(("X-Claude-Sandbox-Page", "x-claude-sandbox-page"), sent))]
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        got = upstream(listener)
+        for secret in ("s3cret", None):
+            assert ask(scope("/plugins/p/", headers=given), listener.getsockname, secret=secret)[0] == 200
+        assert [carried(line.split(": ", 1) for line in head.split("\r\n")[1:]) for head, _ in got] == [["s3cret"], sent]
+        assert got[0][0].startswith("GET /plugins/p/ HTTP/1.1") and "host: 127.0.0.1:8787" in got[0][0].lower()
+
+    def note(conn):
+        seen.append(carried(conn.request.headers.raw_items()))
+        conn.send("x")
+    with ws_serve(note, "127.0.0.1", 0) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        talk(scope("/plugins/p/ws", headers=given, kind="websocket"), lambda ws=False: socket.create_connection(server.socket.getsockname()), [], secret="s3cret")
+        server.shutdown()
+    assert seen == [["s3cret"]]
 
 
-def talk(s, open_socket, messages):
+def talk(s, open_socket, messages, secret=None):
     """A WebSocket relayed: what the browser is sent while it sends `messages`, then hangs up once
     it has its answers."""
     sent, heard = [], asyncio.Event()
@@ -169,23 +177,20 @@ def talk(s, open_socket, messages):
         sent.append(message)
         if sum(m["type"] == "websocket.send" for m in sent) > len(messages) or message["type"] == "websocket.close":
             heard.set()
-    asyncio.run(proxy.relay(s, receive, send, open_socket))
+    asyncio.run(proxy.relay(s, receive, send, open_socket, secret=secret))
     return sent
 
 
-def test_a_websocket_passes_as_it_came_both_ways(tmp_path):
+def test_a_websocket_passes_as_it_came_both_ways():
     def echo(conn):
         conn.send(f"{conn.request.headers['Host']} {conn.request.path} {conn.request.headers.get('X-Mine')}")
         for message in conn:
             conn.send(message)
-    path = str(tmp_path / "socket")
-    server = unix_serve(echo, path, subprotocols=["vscode"])
+    server = ws_serve(echo, "127.0.0.1", 0, subprotocols=["vscode"])
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def open_socket(ws=False):
-        c = socket.socket(socket.AF_UNIX)
-        c.connect(path)
-        return c
+        return socket.create_connection(server.socket.getsockname())
     s = {**scope("/plugins/p/ws", b"t=1", [("Host", "127.0.0.1:8787"), ("X-Mine", "1"), ("Sec-WebSocket-Key", "x")], kind="websocket"),
          "subprotocols": ["vscode"]}
     sent = talk(s, open_socket, [{"type": "websocket.receive", "text": "text"}, {"type": "websocket.receive", "bytes": b"\x00bytes"}])

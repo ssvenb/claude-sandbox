@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md › Workspace mirror, the web UI server's part (MIR-07, MIR-09,
-MIR-12, MIR-13): a plugin's page commands (api.command), as its page asks for them, through the
+MIR-12, MIR-13), and of how it reaches a plugin's page server (SECURITY.md: SEC-114): a plugin's page commands (api.command), as its page asks for them, through the
 server's HTTP API (GET /api/sessions/<id>/plugins/<plugin>/commands/<name>[?arg=…]).
 
 The server runs on its own, as `ui` does, from a checkout of the test's own (SEC-28: plugin code
@@ -7,15 +7,12 @@ runs only from the checkout the server and the executors run from) with a plugin
 the repo's, its projects those of the settings directory (~/.config/claude-sandbox/projects, SET-31); a session of project "proj" runs run 0a1b2c, open on the sandbox service with its executor (vscode_run.py: page commands
 run under it, SBX-22), whose mirror is ~/.agent-workspaces/proj-20261112-0a1b2c, of which a command is told nothing. Each of the plugin's commands logs that it
 ran."""
-import contextlib
+import http.client
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
-import tempfile
-import threading
 import time
 import urllib.error
 import urllib.parse
@@ -26,7 +23,7 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance.checkout import checkout
-from acceptance.services import POLL, SANDBOX, ask as ask_service, host_environment, needs_services, service_daemon, token
+from acceptance.services import POLL, SANDBOX, host_environment, needs_services, service_daemon, token
 from support.poll import leave
 
 vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
@@ -44,9 +41,10 @@ def register(api):
 
 # SVC-67, SVC-32: the token it was handed, as a process a plugin starts is: in SANDBOX_SERVICE_TOKEN, or on
 # a descriptor it inherits; and its own command line. As a page command, printed; as the plugin's server
-# (`serve`), answered to each request.
+# (`serve`), answered to each request that carries its secret (SEC-114), which it is handed on its standard input with the port it is to listen on, on a loopback
+# address of its own, so that the port is no other test's; and of the request what it got, but the secret: how often the header came, and whether each time with it.
 WHO = '''#!{python}
-import json, os, socket, stat, sys
+import base64, hashlib, json, os, re, socket, stat, sys
 tokens = [os.environ["SANDBOX_SERVICE_TOKEN"]] if os.environ.get("SANDBOX_SERVICE_TOKEN") else []
 for fd in range(3, 64):
     try:
@@ -60,16 +58,34 @@ said = json.dumps({{"tokens": tokens, "argv": open("/proc/self/cmdline").read().
 if sys.argv[1:] != ["serve"]:
     print(said)
     sys.exit()
-s = socket.socket(socket.AF_UNIX)
-at, name = os.path.split(os.environ["WEB_SOCKET"])
-s.bind(f"/proc/self/fd/{{os.open(at, os.O_RDONLY | os.O_DIRECTORY)}}/{{name}}.n")  # a socket's address has room for 107 bytes
-s.listen()
-os.rename(os.environ["WEB_SOCKET"] + ".n", os.environ["WEB_SOCKET"])  # there once it listens
+job = json.loads(sys.stdin.read() or sys.exit("it was handed no port and no secret on its standard input"))
+pid = os.getpid()
+here = f"127.{{192 + (pid >> 16 & 31)}}.{{pid >> 8 & 255}}.{{pid & 255}}"
+s = socket.create_server((here, job["port"]))
+print(json.dumps({{"host": here, "port": job["port"]}}), flush=True)
 while True:
     c, _ = s.accept()
-    while b"\\r\\n\\r\\n" not in c.recv(65536):
-        pass
-    c.sendall(b"HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n" + said.encode())
+    got = b""
+    while b"\\r\\n\\r\\n" not in got and (more := c.recv(65536)):
+        got += more
+    head, _, body = got.partition(b"\\r\\n\\r\\n")
+    first, *lines = head.decode("latin-1").split("\\r\\n")
+    headers = [(k.strip().lower(), v.strip()) for k, _, v in (line.partition(":") for line in lines)]
+    of = dict(headers)
+    while len(body) < int(of.get("content-length", 0)):
+        body += c.recv(65536)
+    carried = [v == job["secret"] for k, v in headers if k == "x-claude-sandbox-page"]
+    answer = json.dumps({{**json.loads(said), "request": first, "body": body.decode(), "carried": carried, "headers": sorted(k for k, _ in headers)}}).encode()
+    with open("{log}.served", "a") as f:
+        f.write(answer.decode() + "\\n")
+    if True not in carried:
+        c.sendall(b"HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\nContent-Length: 0\\r\\n\\r\\n")
+    elif of.get("upgrade", "").lower() == "websocket":
+        accept = base64.b64encode(hashlib.sha1((of["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
+        c.sendall(b"HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: " + accept + b"\\r\\n\\r\\n" + b"\\x81\\x02{{}}")
+        c.recv(1)
+    else:
+        c.sendall(b"HTTP/1.1 200 OK\\r\\nConnection: close\\r\\nContent-Length: " + str(len(answer)).encode() + b"\\r\\n\\r\\n" + answer)
     c.close()
 '''
 
@@ -100,7 +116,7 @@ def pages(tmp_path, ui_dist):
     for name, body in SCRIPTS.items():
         (root / "pages" / name).write_text("#!/bin/sh\n" + body.format(log=log))
         (root / "pages" / name).chmod(0o755)
-    (root / "pages/who.py").write_text(WHO.format(python=sys.executable))
+    (root / "pages/who.py").write_text(WHO.format(python=sys.executable, log=log))
     (root / "pages/who.py").chmod(0o755)
     listing = tmp_path / ".config/claude-sandbox/projects"  # the settings directory's (SET-31)
     listing.mkdir(parents=True)
@@ -127,8 +143,8 @@ def pages(tmp_path, ui_dist):
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1].rstrip("/")
 
-    def call(path, body=None, method=None, timeout=60):
-        req = urllib.request.Request(base + path, data=body, headers={"Content-Type": "application/json"}, method=method)
+    def call(path, body=None, method=None, timeout=60, **headers):
+        req = urllib.request.Request(base + path, data=body, headers={"Content-Type": "application/json", **headers}, method=method)
         try:
             return urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.HTTPError as e:
@@ -162,7 +178,7 @@ def pages(tmp_path, ui_dist):
         time.sleep(0.1)
     Pages.ask, Pages.log, Pages.tmp = staticmethod(ask), staticmethod(ran), tmp_path
     Pages.mirror, Pages.running = tmp_path / ".agent-workspaces/proj-20261112-0a1b2c", running
-    Pages.call, Pages.env = staticmethod(call), env
+    Pages.call, Pages.env, Pages.base = staticmethod(call), env, base
     yield Pages
     # The runs' records go, so that their sessions' delete tells no other service of them (SVC-36): none answers here, and each
     # would be waited for (SVC-08).
@@ -264,42 +280,56 @@ def test_SVC_67_SVC_32_a_page_command_and_a_server_are_handed_the_token_of_their
     assert mine not in " ".join(said["argv"]), "SVC-32: the token is on the command line"
 
 
-@pytest.mark.parametrize("what", ["the socket itself", "the directory it lies in"])
-def test_SEC_120_the_web_ui_server_follows_no_link_that_a_runs_code_puts_in_its_page_servers_sockets_place(pages, what):
-    """SEC-120: a plugin's page server listens and is reached; then the run's code, which can write there, puts a link in its socket's place, or in the place of the directory it lies in, to another server's socket of the host's that only the user can reach: a request under the plugin's path is answered 502, as where
-    nothing listens, and nothing of it comes to that other server."""
-    pages.ask("where")  # its session runs
-    with pages.call("/plugins/pages/0a1b2c/") as got:
-        assert got.status == 200, f"the check itself: {got.read()}"
-    said = ask_service(pages.tmp, "page_server", {"run": pages.running["0a1b2c"].service_run, "plugin": "pages"}, None, SANDBOX[1])
-    assert "ok" in said, said
-    sock = Path(said["ok"]["unix"])
-    with tempfile.TemporaryDirectory(prefix="oth-", dir="/tmp") as folder, socket.socket(socket.AF_UNIX) as other:
-        other.bind(f"{folder}/{sock.name}")
-        other.listen()
-        other.settimeout(0.2)
-        came, over = [], threading.Event()
+# --- SEC-114: a page server's secret -----------------------------------------------------------------------
 
-        def serve():
-            while not over.is_set():
-                with contextlib.suppress(OSError):
-                    conn, _ = other.accept()
-                    came.append(conn.recv(1000))
-                    conn.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nof-another-server")
-                    conn.close()
-        serving = threading.Thread(target=serve)
-        serving.start()
-        try:
-            if what == "the socket itself":
-                (sock.parent / "link").symlink_to(f"{folder}/{sock.name}")
-                (sock.parent / "link").replace(sock)
-            else:
-                sock.parent.rename(sock.parent.with_name("aside"))
-                sock.parent.symlink_to(folder)
-            got = pages.call("/plugins/pages/0a1b2c/")
-            body = got.read()
-        finally:
-            over.set()
-            serving.join()
-    assert not came and b"of-another-server" not in body, f"SEC-120: with a link in the place of {what} the request went to another server: {body[:200]}"
-    assert got.status == 502, f"SEC-120: {got.status} {body[:300]}"
+PAGE = "X-Claude-Sandbox-Page"
+SENT = {"none": [], "one of its own": [(PAGE, "forged")], "written otherwise": [(PAGE.lower(), "forged")], "two": [(PAGE, "forged"), (PAGE.upper(), "forged too")], "an empty one": [(PAGE, "")]}
+
+
+def asked(pages, method: str, path: str, headers, body=None):
+    """A request as a browser sends it, a header as often as it is in `headers`: (status, headers, body)."""
+    c = http.client.HTTPConnection(pages.base.removeprefix("http://"), timeout=60)
+    try:
+        c.putrequest(method, path)
+        for name, value in [*headers, *([("Content-Length", str(len(body)))] if body is not None else [])]:
+            c.putheader(name, value)
+        c.endheaders(body)
+        r = c.getresponse()
+        return r.status, str(r.headers), r.read().decode()
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("sent", SENT.values(), ids=SENT)
+def test_SEC_114_each_request_the_web_ui_server_relays_carries_the_secret_and_none_the_browser_sent(pages, sent):
+    """SEC-114: a GET, a POST with its body and a WebSocket for the plugin's page server reach it with its secret in the header X-Claude-Sandbox-Page, once, whatever a browser sent in that header, which is taken
+    out; all else of the request comes as it was sent."""
+    from websockets.sync.client import connect
+    pages.ask("where")  # its session runs
+    at = "/plugins/pages/0a1b2c/deep/page?q=1"
+    for method, body in (("GET", None), ("POST", b"what the page says")):
+        status, _, said = asked(pages, method, at, [("X-Of-The-Page", "kept"), *sent], body)
+        assert status == 200, f"SEC-114: {method}: {status} {said[:500]}"
+        got = json.loads(said)
+        assert got["carried"] == [True], f"SEC-114: {method}: the header came {len(got['carried'])} times, with the secret: {got['carried']}"
+        assert got["request"].startswith(f"{method} {at} ") and got["body"] == (body or b"").decode() and "x-of-the-page" in got["headers"], got
+    with connect(f"ws{pages.base.removeprefix('http')}{at}", origin=pages.base, additional_headers=sent, open_timeout=60) as ws:
+        assert ws.recv(timeout=60) == "{}"
+    last = json.loads(Path(f"{pages.tmp}/commands.log.served").read_text().splitlines()[-1])
+    assert "upgrade" in last["headers"] and last["carried"] == [True], f"SEC-114: the WebSocket: {last['carried']}"
+
+
+def test_SEC_114_the_secret_never_comes_to_the_page(pages):
+    """SEC-114: neither in what a page server's answer brings, its headers among them, nor in what the web UI server says of the session and its project, nor in its answer where the page server is gone."""
+    pages.ask("where")  # its session runs
+    status, headers, said = asked(pages, "GET", "/plugins/pages/0a1b2c/", [])
+    assert status == 200, f"{status} {said[:500]}"
+    where = vscode_run.reached_at(pages.running["0a1b2c"], "pages")
+    seen = {"its page": headers + said}
+    for path in ("/api/state", "/api/projects", "/api/projects/proj", f"/api/sessions/{pages.running['0a1b2c'].id}"):
+        seen[path] = "".join(map(str, asked(pages, "GET", path, [])))
+    pages.running["0a1b2c"].stop()
+    status, headers, said = asked(pages, "GET", "/plugins/pages/0a1b2c/", [])
+    assert status == 502, f"WEB-252: {status}"
+    seen["its answer once the run is over"] = headers + said
+    assert not [what for what, text in seen.items() if where["secret"] in text], "SEC-114: the secret came to the page"

@@ -1,4 +1,4 @@
-"""Acceptance: REQUIREMENTS.md › Web UI › VS Code (WEB-108, WEB-251, WEB-254, WEB-328), in a real browser: the
+"""Acceptance: REQUIREMENTS.md › Web UI › VS Code (WEB-108, WEB-251, WEB-254, WEB-328, WEB-334), in a real browser: the
 VS Code button among a session's buttons, on the dashboard of web/tests/e2e/conftest.py (`board`, as it
 is: the vs-code plugin enabled, the run's mirror there, and a stand-in VS Code server that answers
 each request with its head)."""
@@ -32,6 +32,28 @@ def test_WEB_108_the_vs_code_button_opens_the_runs_own_tab_showing_vs_code_on_it
     page.wait_for_timeout(1500)
     assert len(board.context.pages) == tabs, "a second click opened another tab"
     assert not code.is_closed() and f"/plugins/vs-code/{ui.RUN}/" in code.url
+
+
+def test_WEB_334_no_vs_code_button_is_shown_until_the_sessions_agent_is_ready(board):
+    """WEB-334: while the session's run still boots, its page shows the session's other buttons and no VS Code button, nor does the page opened anew meanwhile, nor the dashboard; once the agent is ready, the
+    button is there on each of the session's pages, without a reload."""
+    board.hold.touch()
+    try:
+        board.resume()
+        first = ui.opens_tab(board, lambda: board.click(".window .open"))
+        again = board.context.new_page()
+        again.goto(first.url)
+        for page in (first, again):
+            page.wait_for_selector(".boot .step:has-text('Starting the sandbox')")
+            page.wait_for_selector("button[aria-label='Stop session']")
+            page.wait_for_function("window.__asked = (window.__asked || 0) + 1, window.__asked > 60")  # some frames on: what comes with the session is drawn
+            assert page.locator(BUTTON).count() == 0, "WEB-334: the VS Code button is shown while the run still boots"
+        assert board.locator(BUTTON).count() == 0, "WEB-334: the dashboard shows the VS Code button while the run still boots"
+    finally:
+        board.hold.unlink()
+    for page in (first, again):
+        page.wait_for_selector(BUTTON, timeout=60_000)
+        assert page.locator(".boot .step:has-text('Starting')").count() == 0, "WEB-334: the button came before the agent was ready"
 
 
 def test_WEB_251_an_error_answer_closes_the_tab_and_shows_the_error(board, tmp_path):

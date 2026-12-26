@@ -135,10 +135,11 @@ class Contained:
 
     # --- the networks ------------------------------------------------------------------------------------------------
 
-    def network(self, sid: str, run: str, kind: str, outbound: bool = False, labels: dict | None = None, services=()) -> str:
+    def network(self, sid: str, run: str, kind: str, outbound: bool = False, host_access: bool = False, labels: dict | None = None, services=()) -> str:
         """The session's network of that kind; on it is each of `services` that runs, under its name (NET-01, NET-02)."""
         name = f"{sid}-{kind}"
-        self.ask("network.create", {"name": name, "outbound": outbound, "labels": {**self.labels(sid, run), **(labels or {}), **({ON: ",".join(services)} if services else {})}})
+        self.ask("network.create", {"name": name, "outbound": outbound, "host_access": host_access,
+                                    "labels": {**self.labels(sid, run), **(labels or {}), **({ON: ",".join(services)} if services else {})}})
         if services:
             self.connect({name: services}, self.services())  # after it is there: a service that starts from now on finds it (_started)
         return name

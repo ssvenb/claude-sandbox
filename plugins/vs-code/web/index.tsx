@@ -23,8 +23,8 @@ export default {
       return () => removeEventListener(LEAVE, close);
     }, []);
     const mirrored = session?.workspace;
-    // Its container goes with the session (WEB-328): an ended one has none.
-    if (!mirrored || !session.run_id || session.exit !== null) return {};
+    // Its container goes with the session (WEB-328): an ended one has none. Nor can a run start one that still boots (WEB-334).
+    if (!mirrored || !session.run_id || session.exit !== null || session.status === 'starting') return {};
     const url = `/plugins/vs-code/${session.run_id}/?folder=` + encodeURIComponent('/workspace');  // where its container has the mirror
     // The tab opens at once, or a popup blocker would stop it; VS Code goes in once it answers.
     const open = async () => {

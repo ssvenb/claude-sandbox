@@ -246,9 +246,10 @@ attempt(run, "server own", handed["own"])
 attempt(run, "server given", list(handed["given"].values()))
 attempt(run, "server data made writable", [{**handed["given"]["/data"], "readonly": False}])
 attempt(run, "server not passed on", [{"source": {"volume": f"plugin/giver/{os.environ['WEB_RUN_ID']}/kept"}, "target": "/x", "readonly": True}])
-s = socket.socket(socket.AF_UNIX)
-s.bind(os.environ["WEB_SOCKET"])
-s.listen()
+port = json.load(sys.stdin)["port"]
+here = "127.%d.%d.%d" % (128 + (os.getpid() >> 16 & 63), os.getpid() >> 8 & 255, os.getpid() & 255)  # a loopback address of its own, whichever port it is given
+s = socket.create_server((here, port))
+print(json.dumps({"host": here, "port": port}), flush=True)
 while True:
     s.accept()[0].close()
 '''

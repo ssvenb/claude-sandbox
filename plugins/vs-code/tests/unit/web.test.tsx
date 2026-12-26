@@ -41,6 +41,12 @@ describe('vs-code', () => {
     expect(button(session({ ...s, exit: null }))).not.toEqual({});
   });
 
+  it("offers nothing until the session's agent is ready", () => {  // WEB-334
+    const s = { workspace: '/home/me/mirror', run_id: '0a1b2c' };
+    expect(button(session({ ...s, status: 'starting' }))).toEqual({});
+    expect(button(session({ ...s, status: 'question' }))).not.toEqual({});
+  });
+
   it('opens VS Code on the mirrored checkout in a tab of its own, once it answers', async () => {
     const server = serve({ [`GET ${URL}`]: {} });
     vi.stubGlobal('fetch', server.fetch);

@@ -1,15 +1,13 @@
-"""One request, or a WebSocket, to another server and its answer back: a plugin's, on its unix
-socket, or a run's demo, in its container."""
+"""One request, or a WebSocket, to another server and its answer back: a plugin's for a run, or a run's demo, in its container."""
 import asyncio
-import os
 
 import httpx
 from fastapi.responses import JSONResponse
-from infra import processes
 from starlette.concurrency import run_in_threadpool
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import WebSocketException
 
+PAGE = "X-Claude-Sandbox-Page"  # the header a plugin's server for a run has its secret in (SEC-114)
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
 
 
@@ -18,12 +16,13 @@ def _target(scope):
     return (path + (b"?" + scope["query_string"] if scope.get("query_string") else b"")).decode("latin-1")
 
 
-async def relay(scope, receive, send, open_socket, uds=None, drop_cookies=False):
-    """One request (or a WebSocket) to another server, and its answer back: a plugin's on its unix
-    socket (`uds`, reached as connect() reaches it, never through a link planted there), or a run's
-    demo. Its headers go as they came, Host too, but for those of this hop alone."""
+async def relay(scope, receive, send, open_socket, secret=None, drop_cookies=False):
+    """One request (or a WebSocket) to another server, and its answer back: a plugin's, which answers those alone that carry its
+    `secret` (SEC-114), or a run's demo. Its headers go as they came, Host too, but for those of this hop alone and one of the secret's name."""
     headers = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in scope["headers"]
                if k.decode("latin-1").lower() not in HOP]
+    if secret is not None:
+        headers = [(k, v) for k, v in headers if k.lower() != PAGE.lower()] + [(PAGE, secret)]
     if drop_cookies:  # our sign-in's: the demo would sign in as you with them
         kept = "; ".join(c.strip() for k, v in headers if k.lower() == "cookie" for c in v.split(";")
                          if c.strip() and not c.strip().startswith(AUTH_COOKIE))
@@ -45,33 +44,23 @@ async def relay(scope, receive, send, open_socket, uds=None, drop_cookies=False)
     sent = {k.decode("latin-1").lower() for k, _ in scope["headers"]}
     body = upload() if sent & {"content-length", "transfer-encoding"} else b""
     try:
-        if uds:  # a descriptor of the socket file itself, so the path is never followed again
-            fd = await run_in_threadpool(processes._socket_fd, uds)
-            transport = httpx.AsyncHTTPTransport(uds=f"/proc/self/fd/{fd}")
-            base = "http://plugin"
-        else:
-            fd, (h, p) = None, await run_in_threadpool(open_socket)
-            transport, base = httpx.AsyncHTTPTransport(), f"http://{h}:{p}"
+        h, p = await run_in_threadpool(open_socket)
     except (ValueError, OSError) as e:
         return await JSONResponse({"error": str(e)}, 502)(scope, receive, send)
-    try:
-        async with httpx.AsyncClient(transport=transport, timeout=None) as client:
-            try:
-                resp = await client.send(client.build_request(scope["method"], base + _target(scope), headers=headers,
-                                                              content=body), stream=True)
-            except httpx.HTTPError as e:
-                return await JSONResponse({"error": str(e) or type(e).__name__}, 502)(scope, receive, send)
-            try:
-                await send({"type": "http.response.start", "status": resp.status_code,
-                            "headers": [(k, v) for k, v in resp.headers.raw if k.decode("latin-1").lower() not in HOP]})
-                async for chunk in resp.aiter_raw():
-                    await send({"type": "http.response.body", "body": chunk, "more_body": True})
-                await send({"type": "http.response.body", "body": b""})
-            finally:
-                await resp.aclose()
-    finally:
-        if fd is not None:
-            os.close(fd)
+    async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(), timeout=None) as client:
+        try:
+            resp = await client.send(client.build_request(scope["method"], f"http://{h}:{p}{_target(scope)}", headers=headers,
+                                                          content=body), stream=True)
+        except httpx.HTTPError as e:
+            return await JSONResponse({"error": str(e) or type(e).__name__}, 502)(scope, receive, send)
+        try:
+            await send({"type": "http.response.start", "status": resp.status_code,
+                        "headers": [(k, v) for k, v in resp.headers.raw if k.decode("latin-1").lower() not in HOP]})
+            async for chunk in resp.aiter_raw():
+                await send({"type": "http.response.body", "body": chunk, "more_body": True})
+            await send({"type": "http.response.body", "body": b""})
+        finally:
+            await resp.aclose()
 
 
 async def _relay_ws(scope, receive, send, open_socket, host, headers):

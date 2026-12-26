@@ -5,7 +5,7 @@ import socket
 
 from domain import demos, plugins, state
 from fastapi.responses import FileResponse, JSONResponse
-from infra import paths, processes
+from infra import paths
 from interfaces.driver.host import get_logger
 from proxy import relay
 from starlette.concurrency import run_in_threadpool
@@ -62,7 +62,7 @@ class Front:
             try:
                 if not (run := re.match(r"/plugins/[\w-]+/([0-9a-f]{6})(?:/|$)", scope["path"])):
                     raise ValueError("a plugin's server is a run's: /plugins/<plugin>/<run id>/")
-                path = await run_in_threadpool(plugins.plugin_server, m[1], run[1])
+                server = await run_in_threadpool(plugins.plugin_server, m[1], run[1])
             except plugins.NotReady as e:  # its part of the view has not come yet: a moment later it may have
                 if scope["type"] == "websocket":
                     return await send({"type": "websocket.close", "code": 1013})
@@ -71,7 +71,8 @@ class Front:
                 if scope["type"] == "websocket":
                     return await send({"type": "websocket.close", "code": 1011})
                 return await JSONResponse({"error": str(e)}, 502)(scope, receive, send)
-            return await relay(scope, receive, send, lambda ws=False: processes.connect(path), uds=path)
+            where = server["host"], server["port"]
+            return await relay(scope, receive, send, lambda ws=False: socket.create_connection(where, timeout=10) if ws else where, secret=server["secret"])
         if scope["type"] == "http" and scope["method"] in ("GET", "HEAD") and (asset := static(scope["path"])):
             return await FileResponse(asset, media_type=STATIC[asset.suffix])(scope, receive, send)
         await self.app(scope, receive, send)

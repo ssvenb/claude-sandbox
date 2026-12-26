@@ -39,8 +39,8 @@ only then (SBX-26).
                                         that asks (MIR-01, MIR-08), gone once the run is over (MIR-04)
     runtime(op, args?)                  an operation of the runtime port (layer 2) on the user's own
                                         containers and images (SBX-11, SBX-12), those of PORT
-    register_container(spec)            a container started and tied to the run's session (SBX-13), with `outbound` on
-                                        a network of its own (NET-04): its name; removed as the run closes (SBX-14), before its job runs its
+    register_container(spec)            a container started and tied to the run's session (SBX-13), with `outbound` or
+                                        `host_access` on a network of its own (NET-04, WEB-111): its name; removed as the run closes (SBX-14), before its job runs its
                                         on_exit hooks, or as the daemon starts again (SBX-15)
     pass_socket(name, container_dir)    {dir}: runs/<run>/sockets/<n>/, made (0700) for the listening socket the
                                         plugin interface's helper makes in it, mounted read-only (SBX-06)
@@ -51,8 +51,8 @@ only then (SBX-26).
     page_command(run, plugin, name, arg?)   the driver's: the JSON a plugin's page command prints for the run,
                                         a job of its executor's (SBX-22)
     hand_plan(plan)                     the driver's: {session}: the plan of a run whose process is no session's, for its open_run to name
-    page_server(run, plugin)            the driver's: where the plugin's page server for the run listens ({unix: path}),
-                                        a job of its executor's, started where none runs (SBX-23)
+    page_server(run, plugin)            the driver's: where the plugin's page server for the run is reached ({host, port, secret}),
+                                        a job of its executor's, started where none runs (SBX-23, SEC-114)
     host_stages(run, wait)              the driver's: true once they are done; None until then (within
                                         `wait` s), failed with why where a hook stopped it
     run_container(run, tty, size?, start?, known?)   the driver's, a stream both ways: the run's image built and its container started, once
@@ -85,7 +85,6 @@ import re
 import shutil
 import socket
 import secrets
-import stat
 import sys
 import threading
 import time
@@ -112,8 +111,7 @@ EXIT_HOOKS = 60  # seconds a run's on_exit hooks have before its executor kills 
 LEFT = 15  # seconds more it has to end what the job left and to say so (JOB-11)
 WAIT = 60  # seconds stage and exit_wait wait at most, per call
 LIVE = 1.0  # seconds between two looks of a stream at whether its client is still there
-SOCKETS = "sockets"  # in a run's directory: the directories of its sockets (SBX-06)
-PAGES = "pages"  # in a run's directory: a directory for each plugin's page server, with its socket's (SBX-23). Both are the run's code's to write to too (SEC-120)
+SOCKETS = "sockets"  # in a run's directory: the directories of its sockets (SBX-06), the run's code's to write to too (SEC-120)
 LOGS = "page-logs"  # in a run's directory: what each page server prints
 PLANS = ("plan", "plan.next")  # in a run's directory: the plan of a run of before stage 4's part 4.3b2 (SBX-49)
 HOLDER = Path(__file__).resolve().parent / "holder.py"
@@ -121,6 +119,7 @@ WORD = 2.0  # seconds a container's end waits for what its process says of it ov
 ABANDONED = 60.0  # seconds a plan handed waits for its run to be opened
 PAGE_COMMAND = 20  # seconds a page command has (SBX-22)
 PAGE_SERVER = 900  # seconds a page server has to listen: its first start may build an image
+PAGE_PORTS = range(10000, 32768)  # what a page server is given one of: below those Linux gives a connection of its own accord
 KEPT = 1 << 20  # bytes of what a run's job printed that are kept while no connection holds the run (SBX-20)
 TOLD = 5.0  # seconds close_run waits for what the job printed last to be told
 SOCKET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -245,12 +244,15 @@ def _ended(c: dict | None) -> str:
     return GONE if c is None else f"ended with exit status {c['exit']}"
 
 
-def _gone(name: str, at: int) -> None:
-    """What the run's code had in the directory open as `at` under that name, gone: no link in it is followed."""
-    if stat.S_ISDIR(os.stat(name, dir_fd=at, follow_symlinks=False).st_mode):
-        shutil.rmtree(name, dir_fd=at)
-    else:
-        os.unlink(name, dir_fd=at)
+def _listens(line: bytes) -> dict | None:
+    """Where a page server says it listens, {"host", "port"}; None for any other line it prints."""
+    try:
+        said = json.loads(line)
+    except ValueError:
+        return None
+    if isinstance(said, dict) and isinstance(said.get("host"), str) and type(said.get("port")) is int:
+        return {"host": said["host"], "port": said["port"]}
+    return None
 
 
 class Sandbox(Service):
@@ -360,7 +362,7 @@ class Sandbox(Service):
         return Storage("sandbox", {**RUNS, **held.KEEPS, **held.OF_RUNS, **DRIVERS, "tied": ("record", 1)}, env)
 
     def working(self, run_id):
-        return [SOCKETS, PAGES, LOGS, *PLANS]
+        return [SOCKETS, LOGS, *PLANS]
 
     def _ending_again(self, run, state: dict) -> threading.Event:
         """A run that had closed as the daemon before this one went, its job not ended yet, or something of it still to
@@ -814,7 +816,7 @@ class Sandbox(Service):
                              go=None, volumes={}, files=[], container=None, session=sid)
             if kept and kept["follow"]:  # what of its plan is renewed with the user's files (USR-13)
                 run.state["follow"] = {"files": kept["follow"], "user": kept["user"], "held": kept["files"]}
-            for folder in (SOCKETS, PAGES, LOGS):
+            for folder in (SOCKETS, LOGS):
                 (run.dir / folder).mkdir(mode=0o700, exist_ok=True)
         self.staged[run.id] = threading.Event()
         self.loaded[run.id] = threading.Event()
@@ -832,7 +834,7 @@ class Sandbox(Service):
             if run.state.get("job"):
                 self.stages[run.id] = run.stage = self.jobs.expect(run.state["job"], "stage", run, self.printed[run.id].add)
             for plugin, page in (run.state.get("pages") or {}).items():
-                self.pages[(run.id, plugin)] = self.jobs.expect(page["job"], "page-server", run, self._page_log(run, plugin))
+                self.pages[(run.id, plugin)] = self.jobs.expect(page["job"], "page-server", run, self._page_said(run, plugin, page))
         before = self.ended.get(run.id)
         if restored and before is None and run.state.get("before"):  # its earlier job was still ending as the daemon went
             before = self._ending_again(run, run.state["before"] if isinstance(run.state["before"], dict) else {"job": run.state["before"]})
@@ -896,7 +898,7 @@ class Sandbox(Service):
                     event[run.id].set()
 
     def _start_job(self, run) -> None:
-        """The run's executor started (JOB-02) in a container of its own, handed its token (SEC-116) and the two directories of sockets, at their places on the
+        """The run's executor started (JOB-02) in a container of its own, handed its token (SEC-116) and the directory of its sockets, at its place on the
         host (ARCHITECTURE.md, Between 4.3b2 and 4.4); and the run's job for it, with the tokens of the run's agent and of each of its plugins (SVC-45)."""
         sid = run.state["session"]
         callers = [f"agent:{run.args.get('agent') or 'agent'}@{run.id}", *(f"plugin:{name}@{run.id}" for name in self.plugins_of(run))]
@@ -907,7 +909,7 @@ class Sandbox(Service):
         try:
             self.contained.hand(EXECUTOR, sid, {"token": self.sign(f"executor@{run.id}").encode()})
             self.contained.start(EXECUTOR, sid, run.id, run.args["executor"], outbound=True,
-                                 mounts=[{"source": {"host_path": str(run.dir / name)}, "target": str(run.dir / name)} for name in (SOCKETS, PAGES)])
+                                 mounts=[{"source": {"host_path": str(run.dir / SOCKETS)}, "target": str(run.dir / SOCKETS)}])
         except Error as e:
             why = f"the container of the run's job executor, {container(EXECUTOR, sid)}, does not start: {e.message}"
             self.jobs.ended(job, why)
@@ -1077,51 +1079,54 @@ class Sandbox(Service):
             raise Error("not_found", f"page_command: {said.get('not_found') if isinstance(said, dict) else said}")
         return said["ok"]
 
-    def _page_log(self, run, plugin):
-        def add(_which, data):
+    def _page_said(self, run, plugin, page: dict):
+        """What the plugin's page server prints goes to its log; a line {"host", "port"} of its output says where it listens, which `page`, the run's record
+        of it, then has: the server may outlive this daemon (JOB-08)."""
+        begun = bytearray()  # a line whose end has not come yet
+
+        def add(which, data):
             try:
                 with open(run.dir / LOGS / plugin, "ab") as log:
                     log.write(data)
             except OSError:
                 pass  # the run closed, and its directory went
+            if which != "out" or "host" in page:
+                return
+            begun.extend(data)
+            *lines, begun[:] = begun.split(b"\n")
+            if where := next(filter(None, map(_listens, lines)), None):
+                with run.lock:
+                    page.update(where)
+                    self.save(run)
         return add
 
     def page_server(self, call, run, plugin):
         found = self._of_run(run, plugin, "page_server")
-        # The socket in a directory of its own, which the server may hand a container (VS Code's is one). What the run's code puts there, or in its place, is
-        # neither followed nor read (SEC-120).
-        way = [PAGES, plugin, "socket", "socket"]
-        path, log = found.dir.joinpath(*way), found.dir / LOGS / plugin
+        log = found.dir / LOGS / plugin
         with self.lock:
             turn = self.paging.setdefault((run, plugin), threading.Lock())
         with turn:
             job = self.pages.get((run, plugin))
             if job is None or job.done:
                 log.unlink(missing_ok=True)
-                try:
-                    with reach.entered(found.dir, [PAGES]) as at:
-                        with contextlib.suppress(FileNotFoundError):
-                            _gone(plugin, at)
-                        os.mkdir(plugin, 0o700, dir_fd=at)
-                    with reach.entered(found.dir, [PAGES, plugin]) as at:
-                        os.mkdir("socket", 0o700, dir_fd=at)
-                except OSError as e:
-                    raise Error("failed", f"page_server: no place for {plugin}'s socket: {e.strerror}") from None
+                page = {"port": secrets.choice(PAGE_PORTS), "secret": secrets.token_hex(32)}  # SEC-114
                 with found.lock:
                     if found.closed.is_set():
                         raise Error("not_found", f"page_server: run {run} is not open on the sandbox service")
                     job = self.jobs.begin("page-server", [plugin], callers=[f"plugin:{plugin}@{run}"], run=found, kept=True,
-                                          input=json.dumps({"socket": str(path)}), sink=self._page_log(found, plugin))
+                                          input=json.dumps(page), sink=self._page_said(found, plugin, page))
                     self.pages[(run, plugin)] = job
-                    found.state.setdefault("pages", {})[plugin] = {"job": job.id}
+                    page["job"] = job.id
+                    found.state.setdefault("pages", {})[plugin] = page
                     self.save(found)
+            page = found.state["pages"][plugin]
             until = time.monotonic() + PAGE_SERVER
-            while not reach.leads(found.dir, way, (stat.S_ISSOCK,)):
+            while "host" not in page:
                 if self.jobs.ended_within(job, 0.05):
                     raise Error("failed", f"{plugin}'s server exited before it listened: {self._last_line(log) or job.error or f'exit status {job.exit}'}")
                 if time.monotonic() >= until or hung_up(call.conn):
                     raise Error("timeout", f"{plugin}'s server did not start listening")
-        return {"unix": str(path)}
+            return {k: page[k] for k in ("host", "port", "secret")}
 
     @staticmethod
     def _last_line(log: Path) -> str:
@@ -1486,7 +1491,7 @@ class Sandbox(Service):
             raise Error("refused", f"{what}: labels: '{label}' is a label the sandbox keeps for itself")
         if workload.get("networks"):  # an empty list names none
             raise Error("refused", f"{what}: networks: a container's networks are the sandbox service's to give: ask for a way out "
-                                   "with register_container's outbound")
+                                   "with register_container's outbound, or for the host's processes to reach it with host_access")
         for mount in workload.get("mounts") or []:
             source = mount["source"]
             if self.own.mounts(call.run, call.caller, source, "secret" in source or mount.get("readonly") is True):
@@ -1513,14 +1518,17 @@ class Sandbox(Service):
         """SBX-13: the container started, tied to the run's session first, so that whatever becomes of this
         daemon meanwhile it is removed with it; the one of its name the caller registered before removed
         before. SBX-16: none for a session that has ended, or ends as it starts. With `outbound` it is on a network of its
-        own that leads out (NET-04), else on none."""
+        own that leads out (NET-04), with `host_access` on one that only the host's processes reach it on (WEB-111, RTM-08), else on none."""
         run, who_ = call.run, call.caller.identity
         if run is None:
             raise Error("refused", f"{who_} may not call register_container: it is no run's")
-        outbound = spec.get("outbound", False)
-        spec = {k: v for k, v in spec.items() if k != "outbound"}
-        if not isinstance(outbound, bool):
-            raise Error("refused", "register_container: outbound: true or false")
+        ways = {way: spec.get(way, False) for way in ("outbound", "host_access")}
+        spec = {k: v for k, v in spec.items() if k not in ways}
+        for way, asked in ways.items():
+            if not isinstance(asked, bool):
+                raise Error("refused", f"register_container: {way}: true or false")
+        if all(ways.values()):
+            raise Error("refused", "register_container: outbound or host_access: one of the two at most")
         try:
             name = check("workload.run", spec)["name"]
         except PortError as e:
@@ -1539,18 +1547,18 @@ class Sandbox(Service):
             else:
                 self._name(run, name, who_, self._not_theirs("register_container", name), over)
             networks = {}
-            if outbound:
+            if any(ways.values()):
                 try:
-                    networks = {"networks": [{"name": self.own.network(run, name)}]}
+                    networks = {"networks": [{"name": self.own.network(run, name, **ways)}]}
                 except Error:
                     self._unname(run, name)
                     raise
             try:
                 self._start(run, name, who_, {**spec, **networks}, over)
             except Error:
-                if outbound:
+                if networks:
                     with contextlib.suppress(Error):
-                        self.own.drop_network(run, name)
+                        self._ask("network.remove", networks["networks"][0])
                 raise
         return name
 

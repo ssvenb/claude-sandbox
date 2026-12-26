@@ -2,7 +2,7 @@
 service has the run's job executor run them (SBX-22..SBX-24), and no driver starts any (SVC-83).
 
     command(run_id, plugin, name, arg)   the JSON the command prints; Failed where there is none
-    server(run_id, plugin)               where the plugin's server for the run listens, started where it does not run
+    server(run_id, plugin)               where the plugin's server for the run is reached, started where it does not run: {host, port, secret}
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def command(run_id: str, plugin: str, name: str, arg: str | None = None, env=Non
     return _of_run("page_command", run_id, plugin, name, arg, env=env)
 
 
-def server(run_id: str, plugin: str, env=None) -> str:
-    """The path of the unix socket it listens on."""
-    return _of_run("page_server", run_id, plugin, env=env)["unix"]
+def server(run_id: str, plugin: str, env=None) -> dict:
+    """{"host", "port", "secret"}: each request there carries the secret (SEC-114)."""
+    return _of_run("page_server", run_id, plugin, env=env)
 

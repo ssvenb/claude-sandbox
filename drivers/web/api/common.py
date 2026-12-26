@@ -7,10 +7,10 @@ from fastapi.routing import APIRoute
 
 class Conf:
     """What one server is: the names it answers to, whether it is behind serve-oauth.py's sign-in, where its
-    projects are, where it listens. Several can run in one process."""
+    projects are. Several can run in one process."""
 
-    def __init__(self, hosts, subdomains, projects_file, bind):
-        self.hosts, self.subdomains, self.projects_file, self.bind = hosts, subdomains, projects_file, bind
+    def __init__(self, hosts, subdomains, projects_file):
+        self.hosts, self.subdomains, self.projects_file = hosts, subdomains, projects_file
 
 
 def conf(request: Request) -> Conf:

@@ -1,4 +1,4 @@
-"""The dashboard's one-call view, and the server's own update."""
+"""The dashboard's one-call view, and what the server says of itself."""
 from domain import projects, recorded, roles, state, system
 from fastapi import APIRouter, Depends
 
@@ -20,6 +20,6 @@ def get_state(c: Conf = Depends(conf)):
             "sessions": live, "runs": recorded.listed(recs)}
 
 
-@router.post("/api/server/sync", response_model=m.Synced)
-def post_sync(c: Conf = Depends(conf)):
-    return system.sync(c.bind)
+@router.get("/api/server", response_model=m.ServerInfo)
+def get_server():
+    return {"commit": system.RUNS, "update": system.UPDATE}

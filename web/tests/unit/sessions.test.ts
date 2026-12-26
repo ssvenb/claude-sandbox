@@ -106,13 +106,13 @@ describe('sessions', () => {
     ]);
   });
 
-  it("updates the server, and signs an agent in on it", async () => {
-    await server.syncServer();
+  it("asks the server what it runs, and signs an agent in on it", async () => {
+    await server.getServer();
     await server.startSignIn('claude');
     await server.sendSignInCode('claude', '1234');
     await server.getSignInStatus('claude');
     expect(calls).toEqual([
-      ['POST', '/api/server/sync', undefined],
+      ['GET', '/api/server', undefined],
       ['POST', '/api/agents/claude/sign-in/start', undefined],
       ['POST', '/api/agents/claude/sign-in', { code: '1234' }],
       ['GET', '/api/agents/claude/sign-in-status', undefined],

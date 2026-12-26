@@ -4,14 +4,13 @@
 ; server, as clauses "condition over situation variables → outcome values". FORMAL_MODEL.md says how
 ; it is read.
 ;
-; A situation is one event (`ev`) and what it meets: the install hook's run, a build in web/, a start
+; A situation is one event (`ev`) and what it meets: the host image's build, a build in web/, a start
 ; of serve.sh, one request to the running server, a start of serve-oauth.py or the end of one of its
 ; two children, one sign-in check of the dashboard, a sign-in on the dashboard that succeeded, a
-; click on the VS Code button, a session's page going away, a run's last session deleted, a run's VS Code server started, and one request to the
-; development server. The server's own start (its flags and checks) stays in the situation of a
+; click on the VS Code button, a session's page going away, a run's last session deleted, a run's VS Code server started, a connection over a
+; network of a run's (SEC-127), and one request to the development server. The server's own start (its flags and checks) stays in the situation of a
 ; request, as the start that succeeded. Where a server "listens" on what, the model decides only for a
-; start that went on (WEB-02, WEB-03, WEB-144, WEB-255 against the stops of WEB-08, WEB-245, WEB-13,
-; WEB-235), as different outcomes, so a stop never meets them.
+; start that went on (WEB-02, WEB-03, WEB-144, WEB-255 against the stops of WEB-08, WEB-245, WEB-13), as different outcomes, so a stop never meets them.
 
 (sections
   "REQUIREMENTS.md: Web UI › Installation and launch"
@@ -29,14 +28,9 @@
 
 ; --- the situation ---------------------------------------------------------------------------------------
 
-(declare-datatype Ev ((e-install) (e-build) (e-serve) (e-request) (e-oauth) (e-oauth-end) (e-check) (e-signed-in)
-                      (e-click) (e-leave) (e-delete) (e-vsc-start) (e-dev)))
+(declare-datatype Ev ((e-image) (e-build) (e-serve) (e-request) (e-oauth) (e-oauth-end) (e-check) (e-signed-in)
+                      (e-click) (e-leave) (e-delete) (e-vsc-start) (e-dev) (e-run-net)))
 (declare-const ev Ev)
-
-; The web driver's install hook (WEB-212, WEB-243, WEB-244, SEC-78).
-(declare-const node-ok Bool)      ; Node 20.19 or later with npm is there when the hook starts
-(declare-const consent Bool)      ; install.sh was given --yes, or the user agrees when asked
-(declare-const sum-ok Bool)       ; the downloaded tarball matches its SHA-256 in SHASUMS256.txt
 
 ; A start of serve.sh and the server's own checks; for a request, the start that succeeded.
 (declare-const uv Bool)           ; uv is installed
@@ -47,8 +41,6 @@
 (declare-const off-lo Bool)       ; HOST is not loopback (or a name that resolves to no address)
 (declare-const bind-other Bool)   ; HOST is none of 127.0.0.1, ::1 and localhost (WEB-242: ::1 counts as loopback)
 (declare-const insecure Bool)     ; --insecure-no-login
-(declare-const projects-given Bool) ; --projects DIR
-(declare-const projects-other Bool) ; DIR resolves to another directory than the environment file's
 (declare-const allow-given Bool)  ; some --allow-host NAME
 (declare-const allow-dot Bool)    ; some --allow-host .<host>
 (declare-const built Bool)        ; web/dist holds the built pages
@@ -68,9 +60,9 @@
 (declare-datatype Path ((p-page) (p-vscode) (p-other)))   ; /, /chat, /panel, /page; under /plugins/vs-code/; the rest
 (declare-const path Path)
 (declare-const self-demo Bool)    ; the server is itself, as a session's demo, the run and port the Host names (WEB-25)
-(declare-const port-free Bool)    ; the server can open a port of its own for a demo (WEB-331)
+(declare-const port-free Bool)    ; one of the 32 ports published for the demos is free (WEB-331)
 (declare-const published Bool)    ; a live session publishes the demo's run and port
-(declare-const left-over Bool)    ; none does yet, but the run was resumed after a crash and its demo of before is still listed (WEB-249's window)
+(declare-const left-over Bool)    ; none does, but the run was resumed after a crash and its demo of before is still listed (WEB-249)
 (declare-const demo-under Bool)   ; the name after <RUN_ID>-<port>. is one that --allow-host .<host> alone allows (WEB-122)
 ; What the server finds for a request for a run's VS Code: its server answers; the project's view has
 ; not declared it within 20 s; no run named, the plugin not enabled, or its server exits before it
@@ -111,7 +103,7 @@
 (declare-const proxied Bool)      ; for /api or /plugins
 (declare-const dev-origin-bad Bool) ; an Origin other than the development server's own
 
-(define-fun install () Bool (= ev e-install))
+(define-fun builds () Bool (or (= ev e-image) (= ev e-build)))   ; WEB-10's two
 (define-fun serve () Bool (= ev e-serve))
 (define-fun request () Bool (= ev e-request))
 (define-fun oauth () Bool (= ev e-oauth))
@@ -124,24 +116,20 @@
 (assert (=> vsc-start session-runs))        ; WEB-110's trigger; SBX-16 refuses its container otherwise
 (assert (=> (= vsc v-ok) session-runs))     ; its container went with the session (SBX-14)
 
-(define-fun avail () Bool (or node-ok (and consent sum-ok)))   ; Node there, or installed by WEB-243
-
 ; serve.sh stops before the server runs (WEB-08: "first"); the server's own checks then.
 (define-fun sh-stops () Bool (or (and uv sync-fails) (and (not uv) (not venv))))
 (define-fun server-runs () Bool (and serve (not sh-stops)))
 (define-fun bind-refused () Bool (and off-lo (not insecure)))
-(define-fun serving () Bool (and server-runs (not bind-refused) (not projects-other)))
+(define-fun serving () Bool (and server-runs (not bind-refused)))
 
 (assert (=> off-lo bind-other))      ; 127.0.0.1, ::1 and localhost are loopback
 (assert (=> bind-other bind-given))
-(assert (=> projects-other projects-given))
 (assert (=> (not uv) (not sync-fails)))
-(assert (=> (= ev e-build) node-ok))   ; a build by hand, with the Node WEB-10 names
 (assert (=> (= hk hk-listed) allow-given))
 (assert (=> (= hk hk-under) allow-dot))
 (assert (=> allow-dot allow-given))
 ; A request meets a server that started: serve.sh and the server's checks passed.
-(assert (=> request (and (not sh-stops) (not bind-refused) (not projects-other))))
+(assert (=> request (and (not sh-stops) (not bind-refused))))
 ; serve-oauth.py's server: on 127.0.0.1, with --allow-host NAME.
 (assert (=> subdomains (and (not off-lo) (not bind-given) allow-given)))
 (assert (not (and tls tls-half)))
@@ -164,26 +152,24 @@
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
 
-(outcome hook (builds stops) install)                                ; the install hook's run
-(outcome node (installed untouched) (and install (not node-ok) consent)) ; ~/.local/node
 (outcome pages (built none) false)                                   ; web/dist produced, or none (WEB-291)
 (outcome build-exit (b1) false)                                      ; the build's exit status where it stops
 (outcome start (stops) false)                                        ; serve.sh or the server stops at its start
 (outcome serve-exit (s1 s2) (and serve (not serving)))               ; its exit status then
 (outcome sync (synced) false)                                        ; the uv environment synced
 (outcome bind-check (passes refuses) (and server-runs off-lo))       ; a --bind off loopback
-(outcome projects-from (dir) false)                                  ; the projects read from --projects DIR
 (outcome listen-port (p8787 given) serving)
 (outcome listen-host (loopback given) serving)
 (outcome login (none) false)                                         ; the server's own login
 (outcome host-name (accepted refused) (and request (not relayed)))   ; the request's Host
 (outcome answer (r403 r502 r503 vscode) (and request (not relayed) (= path p-vscode))) ; the server's answer
-(outcome demo (relayed old-address r502) relayed)                                ; a demo subdomain's request
+(outcome demo (relayed r502) relayed)                                ; a demo subdomain's request
 (outcome demo-signin (same) false)                                  ; the demo's sign-in: the web UI's
 (outcome demo-cookies (signin-removed) false)                        ; the sign-in's cookies, for the demo
 (outcome demo-host-header (unchanged) false)
 (outcome demo-published (none) false)                                ; which ports of the demos are published on the host
 (outcome demo-own (never) false)                                     ; the server's own page or API at a demo's name
+(outcome run-net (refused) (= ev e-run-net))                         ; a connection to the web UI's container over a network of a run's
 (outcome demo-port (opened none) false)                              ; a port of the server's own for a demo
 (outcome signin-cookie (domain-wide) false)                          ; the sign-in proxy's cookie
 (outcome accounts (domain-only) false)                               ; who gets through the sign-in
@@ -211,6 +197,7 @@
 (outcome vsc-user (user) false)
 (outcome vsc-caps (none) false)
 (outcome vsc-net (own-closed) false)
+(outcome vsc-host (unreachable) false)                               ; the host, for a process in VS Code's container
 (outcome vsc-mounts (run-only) false)
 (outcome vsc-checkout-code (in-container) false)                     ; tasks, debug configs, .git/config, terminal
 (outcome vsc-trust (restricted) false)
@@ -223,35 +210,29 @@
 
 ; --- REQUIREMENTS.md: Web UI › Installation and launch --------------------------------------------------
 
-(not-modelled WEB-209@e50e29831f09 "a declaration in the driver's manifest, a standalone fact: the installer's model takes it up")
-(not-modelled WEB-210@bfc59565eea3 "a declaration in the driver's manifest, a standalone fact: the installer's model takes it up")
-(clause WEB-212@2859fcf2f33c (and install avail) (hook builds))
-(clause WEB-243@0179c50b28b9 (and install (not node-ok) consent sum-ok) (node installed))
-(clause WEB-244@3eff8ea31421 (and install (not node-ok) (not consent)) (hook stops))
-(clause WEB-02@02154b509e53 (and serve (not port-given)) (listen-port p8787))
+(clause WEB-02@612913c79ea8 (and serve (not port-given)) (listen-port p8787))
 (clause WEB-03@49f96500300b (and serve port-given) (listen-port given))
 (clause WEB-255@766798bce966 (and serve bind-given (not bind-refused)) (listen-host given))
-(clause WEB-04@3788be3d3a57 (and serving projects-given) (projects-from dir))
-(clause WEB-235@032a629a2c21 (and server-runs projects-other) (start stops) (serve-exit s2))
+(not-modelled WEB-336@fb1051653c45 "where the flags of a server in its container come from and that the stack publishes it there: the model takes its --bind and --port as given")
 (clause WEB-05@8718c100a9ed (and request (= hk hk-listed)) (host-name accepted))
-(clause WEB-242@e21cde0380ec (and request (or (= hk hk-local) (and (= hk hk-machine) bind-other))) (host-name accepted))
+(clause WEB-242@7d90f27aef67 (and request (or (= hk hk-local) (and (= hk hk-machine) bind-other))) (host-name accepted))
 (not-modelled WEB-06@61eaba9f1c1e "which files are projects, a standalone fact: no outcome of the model")
-(not-modelled WEB-07@1db765855e12 "what the host needs, a standalone fact: no outcome of the model")
+(not-modelled WEB-07@7fb8fb36a83d "what the host needs, a standalone fact: no outcome of the model")
 (clause WEB-08@a515e3f69e57 (and serve uv (not sync-fails)) (sync synced))
 (clause WEB-08@a515e3f69e57 (and serve uv sync-fails) (start stops) (serve-exit s1))
 (clause WEB-245@b1c8675b8e26 (and serve (not uv) (not venv)) (start stops) (serve-exit s1))
 (clause WEB-09@febea51f96de (and passes (= path p-page) (not built)) (answer r503))
-(clause WEB-10@f64296ab4078 (and (or (and install avail) (= ev e-build)) deps-ok) (pages built))
+(clause WEB-10@1dd18a91cbfb (and builds deps-ok) (pages built))
 (not-modelled WEB-289@b456657df3b7 "what the build installs and bundles: a standalone fact, cannot conflict")
 (not-modelled WEB-290@8f35e1d90e49 "what the core's package files name: a standalone fact, cannot conflict")
-(clause WEB-291@7e1d833487c9 (and (or (and install avail) (= ev e-build)) (not deps-ok)) (pages none) (build-exit b1))
+(clause WEB-291@7e1d833487c9 (and builds (not deps-ok)) (pages none) (build-exit b1))
 (not-modelled WEB-11@d763930d3e7d "which page the browser shows for an address, decided in the page: no outcome of the server")
 
 ; --- REQUIREMENTS.md: Web UI › Google sign-in ------------------------------------------------------------
 
-(clause WEB-15@4d415c6e6fcc oauth-runs (oauth-servers started))
-(clause WEB-15@4d415c6e6fcc (and oauth-runs (not upstream-env)) (upstream-port p8786))
-(clause WEB-15@4d415c6e6fcc (and oauth-runs upstream-env) (upstream-port env))
+(clause WEB-15@7b7b11c5ccc1 oauth-runs (oauth-servers started))
+(clause WEB-15@7b7b11c5ccc1 (and oauth-runs (not upstream-env)) (upstream-port p8786))
+(clause WEB-15@7b7b11c5ccc1 (and oauth-runs upstream-env) (upstream-port env))
 (clause WEB-16@eb9cee243383 (and oauth-runs (not oport-given)) (proxy-port p4180))
 (clause WEB-16@eb9cee243383 (and oauth-runs oport-given) (proxy-port given))
 (clause WEB-120@97a83b5a68e4 (and oauth-runs extra-args) (passed-on passed))
@@ -260,6 +241,8 @@
 (clause WEB-247@843fc3e1ce0a (and oauth stop247) (oauth-servers none) (oauth-exit s2))
 (clause WEB-248@9bffdffc6c9c (and oauth stop248) (oauth-servers none) (oauth-exit s1))
 (clause WEB-256@7bd798bd0187 (and oauth stop256) (oauth-servers none) (oauth-exit s2))
+(not-modelled WEB-337@c761619d0219 "what install.sh hands serve-oauth.py in the web UI's container: the model takes its arguments as given")
+(not-modelled WEB-338@09c5dd713685 "where the sign-in's secrets come from, and what install.sh refuses before: no outcome of serve-oauth.py")
 (clause WEB-246@127b0b083d24 (and (= ev e-oauth-end) (not by-signal)) (oauth-end other-stopped) (oauth-end-exit childs))
 (clause WEB-246@127b0b083d24 (and (= ev e-oauth-end) by-signal) (oauth-end other-stopped) (oauth-end-exit signal128))
 (clause WEB-17@be1cb6bce6fc behind (accounts domain-only))
@@ -275,11 +258,10 @@
 (clause WEB-24@4dbc7065a00a (and relayed published) (demo-host-header unchanged))
 (clause WEB-25@c223470b64b7 (and request (= hk hk-demo) self-demo) (host-name accepted))
 (clause WEB-122@2523f43db0c8 (and request (= hk hk-under)) (host-name accepted))
-(clause WEB-249@1f9fbec1c689 (and relayed (not published) (not left-over)) (demo r502))
-(clause WEB-249@1f9fbec1c689 (and relayed left-over) (demo old-address))
+(clause WEB-249@273a45415bd4 (and relayed (not published)) (demo r502))
 (clause WEB-330@8d9ae3b1cfea (and relayed (not subdomains) published) (demo relayed))   ; under WEB-122's names none: `relayed`, and SEC-75 refuses
-(clause WEB-331@a89a14df275b (and serving off-lo published port-free) (demo-port opened))
-(clause WEB-331@a89a14df275b (and serving off-lo published (not port-free)) (demo-port none))
+(clause WEB-331@b4995ffc48e1 (and serving off-lo published port-free) (demo-port opened))
+(clause WEB-331@b4995ffc48e1 (and serving off-lo published (not port-free)) (demo-port none))
 (not-modelled WEB-332@8d4784b2dbfd "which address the page links a demo at, decided in the page: no outcome of the server")
 (not-modelled WEB-26@8ea897ef5582 "where oauth2-proxy sends the user after signing in: oauth2-proxy's redirect, no outcome of the model")
 
@@ -300,7 +282,7 @@
 (clause WEB-109@3bf6d3d9a9c2 vsc-start (vsc-runs-in container))
 (clause WEB-110@e6a0ff25eae9 vsc-start (vsc-server started))
 (clause WEB-110@e6a0ff25eae9 (and vsc-start stale) (image built))
-(clause WEB-111@14a0a2e20fbe vsc-start (vsc-user user) (vsc-caps none) (vsc-net own-closed))
+(clause WEB-111@219cd66956ce vsc-start (vsc-user user) (vsc-caps none) (vsc-net own-closed))
 (clause WEB-142@3232d2ecb2da vsc-start (vsc-mounts run-only))
 (clause WEB-112@33c4e549a9da (and (= ev e-delete) server-up) (cleanup removed))
 (clause WEB-113@d9586993c8a5 vsc-start (vsc-checkout-code in-container))
@@ -311,7 +293,6 @@
 (clause WEB-253@960364c37a2a (and passes (= path p-vscode) session-runs (= vsc v-late)) (answer r503))
 (clause WEB-251@50b29cf7d317 (and (= ev e-click) vsc-error) (tab closed))
 (clause WEB-254@9a62cee4096f (and (= ev e-leave) tab-open) (tab closed))
-(not-modelled WEB-117@f0815da23810 "what the plugin's description says, a text: no outcome of the model")
 
 ; --- REQUIREMENTS.md: Web UI › Development server --------------------------------------------------------
 
@@ -320,15 +301,16 @@
 
 ; --- SECURITY.md: Web UI › Installation and launch -------------------------------------------------------
 
-(clause SEC-78@1c208c0d87b6 (and install (not node-ok) consent (not sum-ok)) (node untouched) (hook stops))
 (not-modelled SEC-85@255dc06358cf "where the pages load plugin dependencies from: a standalone fact, cannot conflict")
 
 ; --- SECURITY.md: Web UI › Network exposure --------------------------------------------------------------
 
 (clause WEB-12@6924e300ed02 serve (login none))
-(clause WEB-144@65a27060edcc (and serve (not bind-given)) (listen-host loopback))
+(clause WEB-144@d950331eadfe (and serve (not bind-given)) (listen-host loopback))
 (clause WEB-13@06bafb44de68 (and server-runs bind-refused) (bind-check refuses) (start stops) (serve-exit s2))
 (clause WEB-14@6bb06da9a8f6 (and server-runs off-lo insecure) (bind-check passes))
+(clause SEC-127@68d0dae50b3d (= ev e-run-net) (run-net refused))
+(not-modelled SEC-130@3e3eed7b816c "what the documentation says of the published ports: a standalone fact, cannot conflict")
 (clause SEC-75@defb79fddf2f (and request (not relayed) (not accepted)) (host-name refused) (answer r403))
 (clause SEC-75@defb79fddf2f (and request (not relayed) origin-bad) (answer r403))
 
@@ -338,12 +320,13 @@
 
 ; --- SECURITY.md: Web UI › Demo servers behind sign-in ---------------------------------------------------
 
-(clause SEC-112@e2144d414ebe (and relayed (not published)) (demo-own never))
+(clause SEC-112@159f7d4a1a6d (and relayed (not published)) (demo-own never))
 (clause WEB-22@185d366303bd (and relayed subdomains published) (demo relayed) (demo-cookies signin-removed))
 
 ; --- SECURITY.md: Web UI › VS Code -----------------------------------------------------------------------
 
 (clause WEB-114@fa4e103442ec vsc-start (vsc-trust restricted))
+(clause SEC-131@1ce39bb3dd3c vsc-start (vsc-host unreachable))
 
 ; --- SECURITY.md: Web UI › Development server ------------------------------------------------------------
 

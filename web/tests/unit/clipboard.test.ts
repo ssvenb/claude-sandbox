@@ -20,4 +20,18 @@ describe('clipboard', () => {
     expect(selected).toBe('over plain http');
     expect(document.querySelector('textarea')).toBeNull();
   });
+
+  it('copies from inside the open dialog, as a modal one makes the page outside it inert, and says whether it copied', async () => {
+    vi.stubGlobal('navigator', {});
+    const dialog = document.createElement('dialog');
+    dialog.open = true;
+    document.body.append(dialog);
+    let inside = false;
+    document.execCommand = vi.fn(() => { inside = !!dialog.querySelector('textarea'); return true; });
+    expect(await copy('x')).toBe(true);
+    expect(inside).toBe(true);
+    document.execCommand = vi.fn(() => false);
+    expect(await copy('x')).toBe(false);
+    dialog.remove();
+  });
 });

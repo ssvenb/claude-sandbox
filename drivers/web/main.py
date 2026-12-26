@@ -47,7 +47,7 @@ from front import Front
 
 
 
-LOOPBACK = ("127.0.0.1", "::1", "localhost")  # a --bind on loopback (WEB-241, WEB-242)
+LOOPBACK = ("127.0.0.1", "::1", "localhost")  # a --bind on loopback (WEB-242)
 
 
 def local_names(bind):
@@ -90,11 +90,11 @@ class Server:
         self.sock = socket.create_server((bind or "0.0.0.0", port), family=family)
         self.server_address = self.sock.getsockname()[:2]
         self.hosts = local_names(bind) | set(allow_hosts)
-        self.projects_file, self.bind = projects_file, bind
+        self.projects_file = projects_file
         # Where this server is a run's demo itself, <RUN_ID>-<port>, its own names behind another's relay, which passes the Host on (WEB-25).
         demo = os.environ.get("SANDBOX_DEMO_NAME")
         own = {f"{demo}.{h}" for h in self.hosts if not h.startswith(".")} if demo else set()
-        c = Conf(self.hosts | own, bool(os.environ.get("SANDBOX_WEB_SUBDOMAINS")), projects_file, bind)  # serve-oauth.py's
+        c = Conf(self.hosts | own, bool(os.environ.get("SANDBOX_WEB_SUBDOMAINS")), projects_file)  # serve-oauth.py's
         # A page's open event stream holds a shutdown up no longer than this.
         self.uvicorn = uvicorn.Server(uvicorn.Config(Front(app, c), log_level="warning", lifespan="off",
                                                      timeout_graceful_shutdown=1, ws="websockets-sansio"))

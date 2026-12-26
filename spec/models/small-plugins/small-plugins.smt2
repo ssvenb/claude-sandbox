@@ -256,7 +256,8 @@
 
 (clause DM-01@ed955fea3243 (and dm up) (data mounted))
 (clause DM-02@98e0423613ff (and dm up read-only) (data-mode read-only))
-(clause DM-03@5451e1973243 (and dm up (not read-only)) (data-mode read-write-as-user))
+(clause DM-03@089ea3f68e52 (and dm up (not read-only)) (data-mode read-write-as-user))
+(not-modelled DM-05@2faaa6c8532e "what the documentation says of where a project's data lies: a standalone fact, cannot conflict")
 
 ; --- REQUIREMENTS.md: Plugins › virtualization ------------------------------------------------------------------
 

@@ -146,7 +146,7 @@
 ; --- REQUIREMENTS.md: Plugins › vs-code ------------------------------------------------------------------
 
 (not-modelled VSC-01@aa607115bc5b "availability for every agent: no requiredAgent, PLG-08 in the configuration's model")
-(clause VSC-02@ef7761338499 vsc (mirror on-host))
+(clause VSC-02@39a251df951c vsc (mirror on-host))
 
 ; --- REQUIREMENTS.md: Plugins › project-setup ------------------------------------------------------------
 

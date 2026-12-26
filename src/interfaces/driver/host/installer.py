@@ -366,36 +366,25 @@ def systemctl(*args) -> bool:
         return False
 
 
-def own_unit() -> tuple[str, list[str]] | None:
-    """The service this process runs in, from its cgroup, and its scope (["--user"] or []): None
-    outside one. Asks no systemctl, so it cannot hang; OSError where the cgroup cannot be read.
-    CLAUDE_SANDBOX_CGROUP stands in for /proc/self/cgroup (tests)."""
-    text = Path(os.environ.get("CLAUDE_SANDBOX_CGROUP") or "/proc/self/cgroup").read_text()
+def inside(unit: str) -> bool:
+    """Whether install.sh runs in that unit, whose restart would end it (INST-71): read from this process's
+    cgroup, so it asks no systemctl; where that cannot be read, it does not. CLAUDE_SANDBOX_CGROUP stands in
+    for /proc/self/cgroup (tests)."""
+    try:
+        text = Path(os.environ.get("CLAUDE_SANDBOX_CGROUP") or "/proc/self/cgroup").read_text()
+    except OSError:
+        return False
     # cgroup v2's one line "0::/path", or v1's systemd hierarchy "N:name=systemd:/path"
     path = next((line.split(":", 2)[2] for line in text.splitlines()
                  if line.startswith("0::") or ":name=systemd:" in line), "")
-    parts = path.strip().split("/")
-    services = [i for i, p in enumerate(parts) if p.endswith(".service")]
-    if not services:
-        return None
-    unit = parts[services[-1]]
-    return unit, ["--user"] if any(p.startswith("user@") for p in parts[:services[-1]]) else []
-
-
-def inside(unit: str) -> bool:
-    """Whether install.sh runs in that unit (the web UI's Update and restart, which restarts it
-    itself, INST-71): where its cgroup cannot be read, it does not."""
-    try:
-        own = own_unit()
-    except OSError:
-        return False
-    return own is not None and own[0] == unit
+    services = [p for p in path.strip().split("/") if p.endswith(".service")]
+    return services[-1:] == [unit]
 
 
 def restart(unit: str) -> bool:
-    """A unit whose command or code changed runs it, unless this runs in it, where its caller restarts it: whether it was restarted here."""
+    """A unit whose command or code changed runs it, unless this runs in it, which is said: whether it was restarted here."""
     if inside(unit):
-        ok(f"{unit}: restarted by what runs this install, in it")
+        host.warn(COMPONENT, f"{unit} not restarted: this install runs in it; restart it yourself.")
         return False
     return systemctl("--user", "restart", unit)
 

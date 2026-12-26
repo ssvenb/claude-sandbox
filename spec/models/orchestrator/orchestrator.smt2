@@ -349,7 +349,7 @@
 
 (clause ORC-58@f2a6a4bfcb86 (and svc-start (not svc-dir-bad) (not another)) (service serves))
 (clause ORC-161@a4fa6b8b8f1b (and svc-start another) (service stops))
-(not-modelled ORC-76@c4d2177b8eb6 "the orchestrator driver's user unit declaration, which the installer's model (SPEC-09) registers, and that it uses the driver interface alone: a standalone fact")
+(not-modelled ORC-76@915ed811015d "that the orchestrator driver runs in a container of the stack and uses the driver interface alone: a standalone fact")
 (not-modelled ORC-59@555706288f3f "where the service keeps which runs' requests it takes, a standalone fact")
 (not-modelled ORC-60@f9605f40da3c "that no run starts the service: a standalone fact, no outcome of a run's start")
 (clause ORC-61@e252d71b5e8b goes-on (asks yes))
@@ -390,17 +390,17 @@
 (not-modelled ORC-216@78d4b9607972 "which callers may call the service's ops and the kind a refusal carries: every request of the model is the run's container's, whose refusals are ORC-159's")
 
 (clause ORC-295@2d2a8bde2a02 (and req shape-ok driver-up (not let-go)) (handed yes))
-(clause ORC-296@82c6c57e2040 (and goes-on answers (not driver-up)) (startup stops) (plugin-stop yes))
-(clause ORC-297@6fa11302995b (and req shape-ok (not driver-up) (not let-go)) (request refused))
-(clause ORC-297@6fa11302995b (and (or start resume delete) shape-ok (not driver-up) (not let-go)) (effect none))
-(clause ORC-297@6fa11302995b (and create shape-ok (not driver-up) (not let-go)) (branch-op none))
-(clause ORC-297@6fa11302995b (and merge shape-ok (not driver-up) (not let-go)) (merge-op none))
+(clause ORC-296@a4f71e6df908 (and goes-on answers (not driver-up)) (startup stops) (plugin-stop yes))
+(clause ORC-297@1f9af1fc8c79 (and req shape-ok (not driver-up) (not let-go)) (request refused))
+(clause ORC-297@1f9af1fc8c79 (and (or start resume delete) shape-ok (not driver-up) (not let-go)) (effect none))
+(clause ORC-297@1f9af1fc8c79 (and create shape-ok (not driver-up) (not let-go)) (branch-op none))
+(clause ORC-297@1f9af1fc8c79 (and merge shape-ok (not driver-up) (not let-go)) (merge-op none))
 ; What a lost driver had done of the request already is open: ORC-298's answer says so, and no outcome of it is decided.
 (clause ORC-298@4fbb094f9180 (and req shape-ok driver-lost) (request refused) (handed-again no))
 (clause ORC-299@6e1acb749d0e (and drv-start (not drv-env-bad) drv-other) (driver stops))
 (clause ORC-300@da87c3ad257f (and drv-start (not drv-env-bad) drv-svc (not drv-other)) (driver connected))
 (clause ORC-300@da87c3ad257f (and drv-start (not drv-env-bad) (not drv-svc)) (driver retries))
-(clause ORC-301@5ac71a6c4e82 (and drv-start drv-env-bad) (driver stops))
+(clause ORC-301@22118b6cd84f (and drv-start drv-env-bad) (driver stops))
 
 ; --- › Sessions it starts -----------------------------------------------------------------------------
 

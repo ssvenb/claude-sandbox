@@ -1,17 +1,17 @@
 """Acceptance tests: REQUIREMENTS.md › Web UI › Project settings form (WEB-52, WEB-54, WEB-56, WEB-60,
-WEB-130, WEB-146, WEB-184), › Settings menu › General (WEB-64, WEB-270, WEB-271, WEB-280: what the
-page says), › Agents (WEB-72, WEB-134) and › Roles (WEB-74, WEB-191, WEB-275), in a real browser: conftest.py's
+WEB-130, WEB-146, WEB-184), › Settings menu › General (WEB-335), › Agents (WEB-72, WEB-134) and › Roles (WEB-74, WEB-191, WEB-275), in a real browser: conftest.py's
 `settings` (the web UI's server on a home of the test's own: project group work of projects proj
 and other, role coder) and `board` (web/tests/e2e/conftest.py's dashboard, its server a copy of the
 checkout's with the stand-in run.sh)."""
 import http.server
 import json
-import os
 import re
 import shutil
+import subprocess
 import threading
 
 import pytest
+from support.harness import REPO
 
 FADED = """e => { let o = 1, f = false;
     for (let n = e; n && n.nodeType === 1; n = n.parentElement) {
@@ -379,49 +379,79 @@ def test_WEB_134_an_agent_without_a_chat_bridge_is_not_offered(board):
     assert "termonly" not in offered, f"an agent without chat.mjs is offered: {offered}"
 
 
-# --- WEB-270, WEB-271: what the page says ------------------------------------------------------------
+# --- WEB-335: the version and the commands that update it, and no button ---------------------------------
 
-def update(page, answer=None):
-    """Clicks General › Server › Update and restart (its question, in the page, answered Update by the
-    `settings` fixture); `answer` (status, body) stands in for the server's where given. The messages
-    the page then shows (the browser's own popups, after the update: CLAUDE.md's one exception)."""
-    said = []
-    page.on("dialog", lambda d: (said.append(d.message), d.accept()))
-    asked = len(page.asked)
-    if answer:
-        page.route("**/api/server/sync", lambda route: route.fulfill(status=answer[0], content_type="application/json",
-                                                                      body=json.dumps(answer[1])))
+# What a user reads in the General sheet's section Server: its text that shows (not that behind an ⓘ) and what a field of it holds.
+_SHOWN = """() => { const card = document.querySelector("dialog[open] [data-card='server']");
+    return card ? [card.innerText, ...[...card.querySelectorAll('input, textarea')].map(i => i.value)].join('\\n') : ''; }"""
+# Each piece of text of the section with a command in it: whether it shows, and can be selected (text of a button cannot).
+_COMMANDS = """() => { const card = document.querySelector("dialog[open] [data-card='server']"), found = [];
+    for (const f of card.querySelectorAll('input, textarea')) if (/git pull|install\\.sh/.test(f.value))
+        found.push({text: f.value, copied: f.checkVisibility() && !f.disabled});
+    const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) { const e = walk.currentNode.parentElement;
+        if (/git pull|install\\.sh/.test(walk.currentNode.data) && e.checkVisibility()) found.push({text: walk.currentNode.data,
+            copied: getComputedStyle(e).userSelect !== 'none' && !e.closest('button, [role=button]')}); }
+    return found; }"""
+# The names of what can be clicked in the sheet, in every section of it, but for a section's ⓘ ("About …") and a button that copies.
+_BUTTONS = """() => [...document.querySelectorAll("dialog[open] :is(button, a, summary, [role=button], input[type=button], input[type=submit])")]
+    .map(b => [b.getAttribute('aria-label'), b.title, b.textContent, b.value].filter(Boolean).join(' | '))
+    .filter(n => !/^(about|copy)\\b/i.test(n))"""
+
+
+def open_server(page):
+    """The General sheet, its section Server picked."""
     page.click("button[aria-label='General settings']")
     page.wait_for_selector("dialog[open] form h2:text-is('General')")
-    page.click("[data-nav='server']")
-    page.click("[data-card='server'] button[aria-label='Update and restart']")
-    for _ in range(100):
-        if said:
-            break
-        page.wait_for_timeout(100)
-    assert [q for q in page.asked[asked:] if "Update" in q], f"Update and restart asked nothing first: {page.asked}"
-    return said
+    page.click("dialog[open] [data-nav='server']")
 
 
-def test_WEB_270_a_failed_pull_shows_the_failing_command_and_its_output(settings, tmp_path):
-    """WEB-270: the server's `git pull` fails (a stand-in git on its PATH, before install.sh): the
-    page shows the failing command and the end of its output."""
-    git = tmp_path / "bin/git"
-    git.write_text("#!/bin/sh\ncase \"$*\" in *pull*) echo 'fatal: the remote end hung up unexpectedly' >&2; exit 1 ;; esac\n"
-                   "exec /usr/bin/git \"$@\"\n")
-    git.chmod(0o755)
-    shown = " ".join(update(settings))
-    assert "fatal: the remote end hung up unexpectedly" in shown, shown
-    assert "git" in shown and "pull" in shown, shown
+def server_shows(page, pattern):
+    """What the section Server shows, once `pattern` (of JavaScript's and Python's both) is in it."""
+    try:
+        page.wait_for_function(f"p => new RegExp(p).test(({_SHOWN})())", arg=pattern)
+    except playwright_timeout():
+        pytest.fail(f"WEB-335: the General sheet shows no {pattern} under Server: {page.evaluate(_SHOWN)!r}")
+    return page.evaluate(_SHOWN)
 
 
-def test_WEB_271_not_under_systemd_the_page_says_the_server_is_updated_and_to_restart_it_by_hand(settings):
-    """WEB-271: the server answers that it updated and is not restarting (not under systemd, its
-    own part: drivers/web/tests/acceptance/test_update_restart.py): the page says the server is
-    updated and is to be restarted by hand."""
-    shown = " ".join(update(settings, (200, {"restarting": False, "failed": []}))).lower()
-    assert "updated" in shown, shown
-    assert "restart" in shown and ("yourself" in shown or "by hand" in shown), shown
+def playwright_timeout():
+    from playwright.sync_api import TimeoutError as Late
+    return Late
+
+
+def updating(page):
+    """The buttons of the open sheet that say they update or restart something."""
+    return [n for n in page.evaluate(_BUTTONS) if re.search(r"\b(updat|upgrad|restart|install|pull|sync)", n, re.IGNORECASE)]
+
+
+def test_WEB_335_the_general_sheet_shows_the_commit_the_web_ui_runs(settings):
+    """WEB-335: the server is run from this repository's checkout: under Server the General sheet shows its commit, in full or
+    by 7 digits and more of it."""
+    commit = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    open_server(settings)
+    shown = server_shows(settings, r"\b[0-9a-f]{7,40}\b")
+    assert any(commit.startswith(found) for found in re.findall(r"\b[0-9a-f]{7,40}\b", shown)), f"WEB-335: the web UI runs {commit}: {shown}"
+
+
+def test_WEB_335_the_general_sheet_shows_the_commands_that_update_it_as_text_to_copy(settings):
+    """WEB-335: under Server the General sheet shows `git pull` and `./install.sh`, in that order, as text that a user can
+    select and copy: not the label of a button, nor text kept from being selected."""
+    open_server(settings)
+    server_shows(settings, r"git pull[\s\S]*\./install\.sh")
+    commands = settings.evaluate(_COMMANDS)
+    for command in ("git pull", "./install.sh"):
+        assert any(c["copied"] for c in commands if command in c["text"]), f"WEB-335: {command} is no text to copy: {commands}"
+
+
+def test_WEB_335_the_general_sheet_has_no_button_that_updates_or_restarts_anything(settings):
+    """WEB-335: no button of the General sheet, in any of its sections, says that it updates or restarts something: not as the
+    sheet opens, nor once it shows the commands."""
+    open_server(settings)
+    assert settings.evaluate(_BUTTONS), "the check itself: the sheet's buttons were not found"
+    assert not updating(settings), f"WEB-335: {updating(settings)}"
+    server_shows(settings, r"\./install\.sh")
+    assert not updating(settings), f"WEB-335: {updating(settings)}"
 
 
 # --- WEB-146, WEB-184: a role no longer in roles.json ------------------------------------------------
@@ -471,54 +501,3 @@ def test_WEB_184_a_role_setting_naming_a_role_roles_json_lacks_shows_it_picked_a
     settings.select_option(select, "coder")
     save(settings)
     assert json.loads(machine.read_text())["plugins"]["github"]["resolveRole"] == "coder"
-
-
-# --- WEB-280: what the page says when the server cannot tell which unit it runs in ---------------------
-
-def sync_answer_without_cgroup(tmp_path, monkeypatch):
-    """What the web UI server answers Update and restart (POST /api/server/sync) under systemd, its
-    own cgroup unreadable: the server in this process on a checkout of the test's own, with a
-    driver's a.service and the server's web.service running (a stand-in systemctl), and a git and an
-    install.sh that do nothing. (status, JSON)."""
-    from infra import paths
-    from support.web import api_server
-    root, bin_dir = tmp_path / "checkout", tmp_path / "sync-bin"
-    for name, unit in (("a", "a.service"), ("web", "web.service")):
-        (root / "drivers" / name).mkdir(parents=True)
-        (root / "drivers" / name / "driver.json").write_text(json.dumps({"name": name, "units": [{"name": unit, "command": "x.sh"}]}))
-    bin_dir.mkdir()
-    for path, text in {bin_dir / "git": "exit 0", root / "install.sh": "exit 0",
-                       bin_dir / "systemctl": 'case "$*" in *"is-active --quiet a.service"|*"is-active --quiet web.service") exit 0 ;; '
-                                              '*is-active*) exit 3 ;; esac'}.items():
-        path.write_text("#!/bin/sh\n" + text + "\n")
-        path.chmod(0o755)
-    monkeypatch.setattr(paths, "ROOT", root)
-    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
-    monkeypatch.setenv("INVOCATION_ID", "x")
-    monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "no-such-cgroup"))
-    call = api_server(tmp_path / "sync-home", monkeypatch)
-    try:
-        status, body, _ = call("POST", "/api/server/sync")
-    finally:
-        call.server.shutdown()
-    return status, body
-
-
-def test_WEB_280_its_cgroup_unreadable_the_general_sheet_says_the_server_and_units_are_to_be_restarted_by_hand(
-        settings, tmp_path, monkeypatch):
-    """WEB-280: the server's answer when, under systemd, it cannot read its own cgroup (a.service
-    and its own unit running) is what the page gets: the General sheet, where WEB-238's report
-    appears, says the update was not applied in full, that the web UI server and the drivers' other
-    running units (a.service) were not restarted, and that they are to be restarted by hand."""
-    (tmp_path / "sync-home").mkdir()
-    answer = sync_answer_without_cgroup(tmp_path, monkeypatch)
-    said = update(settings, answer)
-    shown = " ".join(said + [settings.inner_text("dialog[open] [data-card='server']")])
-    low = shown.lower()
-    assert "not applied in full" in low, shown
-    assert "a.service" in shown, shown
-    assert "server" in low, shown
-    # What it asks of the user covers the units too, not the server alone ("restart it yourself").
-    asks = [s for s in re.split(r"[.\n]", low) if "by hand" in s or "yourself" in s]
-    assert any("units" in s or "them" in s for s in asks), \
-        f"not said that the server and the drivers' units are to be restarted by hand: {shown}"

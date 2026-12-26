@@ -150,6 +150,7 @@ def wrapper(sb, creds):
 import hashlib  # noqa: E402
 import http.server  # noqa: E402
 import re  # noqa: E402
+import socket  # noqa: E402
 import threading  # noqa: E402
 import types  # noqa: E402
 
@@ -173,9 +174,10 @@ def lineage(pid):
     return found
 
 
-def peer_pid(port: int):
-    """The process holding the TCP connection whose local port is `port`, on this machine: None where
-    it cannot be told."""
+def peer_pid(client, server):
+    """The process whose end of the TCP connection from `client` to `server`, both (address, port) over IPv4, is `client`, on this
+    machine (/proc): None where it cannot be told. By both ends: another connection may have the same port number at another address or to another peer."""
+    ends = [f"{int.from_bytes(socket.inet_aton(ip), sys.byteorder):08X}:{port:04X}" for ip, port in (client, server)]
     inodes = set()
     for table in ("/proc/net/tcp", "/proc/net/tcp6"):
         try:
@@ -184,7 +186,7 @@ def peer_pid(port: int):
             continue
         for row in lines:
             fields = row.split()
-            if int(fields[1].rsplit(":", 1)[1], 16) == port:
+            if fields[1].endswith(ends[0]) and fields[2].endswith(ends[1]):  # a client's IPv6 socket ends with them too
                 inodes.add(fields[9])
     wanted = {f"socket:[{i}]" for i in inodes}
     for pid in os.listdir("/proc"):
@@ -224,7 +226,7 @@ class RestGitHub:
                     body = raw.decode(errors="replace")
                 token = (self.headers.get("Authorization") or "").split()[-1:] or [""]
                 path = self.path.split("?", 1)[0]
-                fake.requests.append((self.command, path, token[0], body, lineage(peer_pid(self.client_address[1]))))
+                fake.requests.append((self.command, path, token[0], body, lineage(peer_pid(self.client_address, self.connection.getsockname()))))
                 status, out, *more = fake.route(self.command, path, body, **fake.takes(self.path))
                 if status is None:  # no answer at all: the connection ends
                     fake.log.append(types.SimpleNamespace(method=self.command, path=path, asked=None, status=None, out=None))

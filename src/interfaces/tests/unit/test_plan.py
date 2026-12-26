@@ -271,7 +271,8 @@ LOOPBACK = "http://127.0.0.1:8181/token?key=hunter2"
     json.dumps({"type": "external_account", "token_url": "http://localhost:8181/x", "credential_source": {"url": "https://idp.example"}}),
     json.dumps({"type": "service_account", "token_uri": "https://[::1]:8181/"}),
     json.dumps({"type": "impersonated_service_account", "source_credentials": {"type": "authorized_user", "more": ["x", {"at": "http://idp.localhost./"}]}}),
-], ids=["its-subject-tokens", "the-token-service", "a-keys", "deep-down"])
+    json.dumps({"type": "external_account", "credential_source": {"url": LOOPBACK.replace("http", "HTTP")}}),
+], ids=["its-subject-tokens", "the-token-service", "a-keys", "deep-down", "its-scheme-in-capitals"])
 @pytest.mark.parametrize("own", [True, False], ids=["of-an-entry", "the-default-login"])
 def test_USR_14_a_credential_that_names_an_address_on_the_hosts_loopback_stops_the_start_naming_whose_and_which(planned, gcloud, text, own):
     """Of whichever type: no container reaches it. What follows the address is not said (SEC-87)."""

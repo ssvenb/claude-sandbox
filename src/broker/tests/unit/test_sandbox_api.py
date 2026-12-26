@@ -114,6 +114,65 @@ def test_a_plain_create_leaves_dockers_defaults_be():
     assert body["HostConfig"] == {"NetworkMode": "none", "Binds": [], "PortBindings": {}, "LogConfig": log} and "NetworkingConfig" not in body
 
 
+OWN = {"name": "claude-sandbox-run-x", "image": "claude-sandbox-host", "user": "7:8", "drop_capabilities": True, "init": True}
+
+
+@pytest.mark.parametrize("kind", api.OWN_KINDS)
+@pytest.mark.parametrize("journal", [True, False])
+def test_SEC_110_SEC_107_STK_11_a_runs_own_container_is_confined_and_logs_to_the_journal_where_there_is_one(monkeypatch, tmp_path, kind, journal):
+    monkeypatch.setattr(api, "JOURNAL", str(tmp_path if journal else tmp_path / "none"))
+    host = api.create_body(api.check("sandbox.create", {**OWN, "labels": {api.KIND: kind}}), 7)["HostConfig"]
+    assert host["ReadonlyRootfs"] is True and host["Tmpfs"] == {"/tmp": ""} and host["CapDrop"] == ["ALL"] and host["SecurityOpt"] == ["no-new-privileges"]
+    assert host["Sysctls"] == {"net.ipv4.ip_forward": "0", "net.ipv4.conf.all.rp_filter": "1", "net.ipv4.conf.default.rp_filter": "1"}
+    assert host["LogConfig"] == ({"Type": "journald", "Config": {"tag": "claude-sandbox-run"}} if journal else api.LOG)
+
+
+def test_the_runs_own_containers_and_the_services_have_the_same_of_the_kernel():
+    import yaml
+    service = yaml.safe_load(Path(api.__file__).with_name("compose.yml").read_text())["x-service"]
+    assert service["sysctls"] == api.CONFINED["Sysctls"] and service["tmpfs"] == list(api.CONFINED["Tmpfs"]) and service["read_only"] is api.CONFINED["ReadonlyRootfs"]
+
+
+@pytest.mark.parametrize("wrong, said", [({"user": "0:0"}, "runs as you, uid 7"), ({"user": "70"}, "runs as you"), ({"user": "root"}, "runs as you"), ({"user": None}, "runs as you"),
+                                         ({"drop_capabilities": False}, "has none"), *(({"features": [f]}, "has none") for f in api.FEATURES)])
+@pytest.mark.parametrize("kind", [*api.OWN_KINDS, "project", None])
+def test_SEC_110_a_runs_own_container_that_asks_for_more_is_refused_without_a_broker_too_before_docker_is_asked(wrong, said, kind):
+    made = []
+
+    class Local(api.Executor):
+        owner = 7
+
+        def engine_create(self, name, body):
+            made.append(body)
+            return "c"
+    asked = {**OWN, "labels": {api.KIND: kind} if kind else {}, **wrong}
+    if kind in api.OWN_KINDS:
+        with pytest.raises(api.Refused, match=said):
+            Local().execute("sandbox.create", asked)
+        assert made == []
+    else:
+        Local().execute("sandbox.create", asked)
+        assert "ReadonlyRootfs" not in made[0]["HostConfig"]
+
+
+@pytest.mark.parametrize("kind, recorded", [("run", False), ("executor", False), ("plugin", False), ("project", True), (None, True)])
+def test_nobody_attaches_to_a_runs_own_container_so_what_it_prints_is_not_kept(monkeypatch, kind, recorded):
+    ran, kept = [], []
+
+    class Local(api.Executor):
+        def resolve(self, name, services=False):
+            return name
+
+        def docker_inspect(self, cid):
+            return {"Config": {"Tty": False, "Labels": {api.KIND: kind} if kind else None}}
+
+        def run(self, argv):
+            ran.append(argv)
+    monkeypatch.setattr(api, "record", lambda docker, cid, tty, from_start: kept.append((cid, tty, from_start)))
+    Local().execute("sandbox.start", {"id": "c"})
+    assert ran == [["start", "c"]] and kept == ([("c", False, True)] if recorded else [])
+
+
 def test_an_inputs_end_is_its_first_clients_but_where_it_is_to_outlast_it():
     for keep in (False, True):
         body = api.create_body(api.check("sandbox.create", {"name": "x", "image": "claude-agent:c", "interactive": True, "keep_input": keep}), 1)

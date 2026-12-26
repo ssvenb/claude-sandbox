@@ -59,13 +59,17 @@ async def echo(reader, writer):
 
 
 def ports(monkeypatch, body):
-    """Runs body(look, live): `live` which demos there are, to change; `look()` a look of the server's at them."""
+    """Runs body(look, live): `live` which demos there are, to change; `look()` a look of the server's at them, `look.servers` what listens for each then."""
     async def go():
         servers, there = {}, {}
+
+        def look():
+            return demos._look("127.0.0.1", servers)
+        look.servers = servers
         monkeypatch.setattr(demos, "live", lambda: dict(there))
         monkeypatch.setattr(demos, "own", {})
         try:
-            await asyncio.wait_for(body(lambda: demos._look("127.0.0.1", servers), there), 60)
+            await asyncio.wait_for(body(look, there), 60)
         finally:
             for server in servers.values():
                 server.close()
@@ -90,11 +94,20 @@ def test_each_live_demo_has_a_port_every_connection_to_which_is_passed_on_for_as
         writer.write_eof()  # its half closed: the demo's answer still comes
         assert await reader.read() == b"demo: bye\n"
         writer.close()
+        its = look.servers[one]
+        assert its.is_serving()
         del live[one]
         await look()
         assert demos.own == {two: at[two]}
-        with pytest.raises(OSError):
-            await asyncio.open_connection("127.0.0.1", at[one])
+        assert not its.is_serving() and its.sockets == ()
+        try:  # and nothing goes to the demo any more; whether anybody answers there says nothing, since the port may be another program's by now
+            reader, writer = await asyncio.open_connection("127.0.0.1", at[one])
+            writer.write(b"hello\n")
+            assert await asyncio.wait_for(reader.readline(), 1) != b"demo: hello\n"
+        except (OSError, TimeoutError):
+            pass
+        else:
+            writer.close()
         served.close()
     ports(monkeypatch, body)
 

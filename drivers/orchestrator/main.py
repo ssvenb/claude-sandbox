@@ -4,12 +4,12 @@ sessions, one process per user, through the driver interface alone. Its systemd 
 claude-sandbox-orchestrator.service (install.sh registers it) starts it; it takes its environment from
 the environment file (ORC-301).
 
-The delegation service (layer 3) keeps the orchestrator runs' sockets, checks the shape of what comes on
+The delegation service (layer 3) takes the orchestrator runs' requests, checks the shape of what comes in
 them and hands it to this driver, one at a time connected to it (ORC-299), which does it and answers
 (ORC-295): Connection. While it is not connected it tries again every AGAIN_IN seconds and delivers no
 event (ORC-300).
 
-On a run's socket, its agent starts sessions on the projects of its project group, as any role but
+With these, a run's agent starts sessions on the projects of its project group, as any role but
 its own, and talks to them: reads them, sends them messages, answers their questions, interrupts
 them, stops, resumes and deletes them, and waits for them to change (a long poll, `wait`). They are sessions of the session daemon like any other: the dashboard
 and `run.sh --list` show them, marked with their parent, and a person may answer a question there
@@ -22,14 +22,14 @@ It watches every session of the sandbox service, whether or not an orchestrator 
 delivers the polling service's events to them as their roles' `triggers` say (Triggers, ORC-269..ORC-276,
 ORC-283).
 
-Nothing a run's socket carries is trusted. For every request it checks that the project is one of
+Nothing a run's request says is trusted. For every request it checks that the project is one of
 the group's, that the role is not the orchestrator's own nor one that orchestrates the group (and one
 of its roles, when it was given some), that a session it is asked about is one this orchestrator started (its `parent`, which the
 session daemon keeps), and that no more than its limit of them run at once. A resumed orchestrator
 (the same run id) finds the sessions it started before, running or stopped, and may resume those.
 
 An orchestrator's integration branch on a project (its run's own branch's name, as the sandbox kept it
-with the run, from the run's record here, never from its socket: ORC-180, ORC-190) is created, and pull
+with the run, from the run's record here, never from its request: ORC-180, ORC-190) is created, and pull
 requests merged into it, by the forge operations the core declares (forge.create-branch, forge.merge),
 asked for through the driver interface (views.provided), which has the polling service run the one
 enabled provider's function on the project in its configuration without a role: this runs no plugin
@@ -83,7 +83,7 @@ class Orchestrator:
         self.env = env  # its run's starter's: what the sessions it starts run with, and whose configuration it checks
         self.lock = threading.Lock()  # one start at a time: the limit holds
         self.polling = polling  # the polling service, for the forge's operations (ORC-183)
-        self.seen = {}  # run id: how its session was when a wait last answered (before the first: when the socket opened)
+        self.seen = {}  # run id: how its session was when a wait last answered (before the first: when its requests began to be taken)
         self.seen_lock = threading.Lock()
         # Its one open wait (SEC-08: a wait holds a thread here and looks at the daemon every LOOK
         # seconds, so a run has one at a time): a new one ends it, answered [] at once.
@@ -271,7 +271,7 @@ class Orchestrator:
 
     def integration(self, project=""):
         """Its integration branch on `project`: its run's branch (RUN_BRANCH, the sandbox's handing to
-        the run's stages), from its run's record here, never from its socket (ORC-180, ORC-190); where
+        the run's stages), from its run's record here, never from its request (ORC-180, ORC-190); where
         its run was started on a project (ORC-231), that on that project alone, and its own branch's
         name as the sandbox kept it on every other."""
         if self.started_on and project != self.started_on:
@@ -697,7 +697,7 @@ class Triggers:
                 self.sent(run_id)  # an orchestrator's own session: its open wait ends (ORC-285)
 
 
-# The tools of ORC-55, each an op of the service's on a run's socket (ORC-216), and the Orchestrator's
+# The tools of ORC-55, each an op of the service's for a run's container (ORC-216), and the Orchestrator's
 # method each is.
 TOOLS = {"group": "group", "start_session": "start", "list_sessions": "list", "read_session": "read",
          "send_message": "send", "answer_question": "answer", "interrupt_session": "interrupt", "stop_session": "stop",
@@ -787,7 +787,7 @@ class Connection:
             log.warning("the connection to the delegation service ended; it is made again, and no event is delivered meanwhile")
 
     def opened(self, runs: list, every: bool = False) -> None:
-        """Runs whose socket is open (`every`: these alone); one opened as it was before keeps what its
+        """Runs whose requests are taken (`every`: these alone); one opened as it was before keeps what its
         orchestrator saw (a restart of the service)."""
         made = {}
         for run in runs:
@@ -823,7 +823,7 @@ class Connection:
             with self.lock:
                 _, orchestrator = self.orchestrators.get(request["run"], (None, None))
             if orchestrator is None:
-                raise delegation.Refused("the run's socket is closed", "refused")
+                raise delegation.Refused("the run's requests are not taken any more", "refused")
             answer = {"ok": orchestrator.handle(TOOLS[request["op"]], request["args"], gone=gone.is_set)}
         except delegation.Refused as e:
             answer = {"error": {"kind": e.kind, "message": str(e)}}

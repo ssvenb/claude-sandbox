@@ -462,7 +462,7 @@ def _run_staged(planned: dict, agent, enabled: list, env: dict) -> int:
         # And on the credential proxy: its plugins' and agent's route sets (CPX-01), their providers as jobs (CPX-03).
         proxy_service = RunCredentialProxy(stage, run, {k: v for k, v in planned["user"].items() if k != "agent_files"})
         proxy_service.open()
-        # And on the delegation service where it answers (ORC-61, ORC-216): its plugins may ask it for the run's socket.
+        # And on the delegation service where it answers (ORC-61, ORC-216): its plugins may ask it to take the run's requests.
         delegating = RunDelegation(stage.env, run, mine["starter"])
         delegating.open()
         staged.go()  # its hooks, in its job

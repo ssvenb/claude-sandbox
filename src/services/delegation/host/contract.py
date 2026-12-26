@@ -5,13 +5,12 @@ the projects of its project group and talks to them.
 
 The service is on the service interface (ORC-216). The driver opens the run on it (open_run, with
 the environment the run's sessions run with: its starter's, ORC-67); the run's host stage asks it,
-as the plugin of the run, for a socket of the run's own (`delegation_serve`: the service client's
-delegation.py), and mounts the directory it answers with read-only at /run/delegation in the container; it
-asks it to close that socket once the run is over (`delegation_serve` with `close`).
+as the plugin of the run, to take the requests of its container (`delegation_serve`: the service client's
+delegation.py), and to take them no longer once the run is over (`delegation_serve` with `close`).
 
-A run's socket, in the container, speaks the service interface's wire (hello first; then
-{"v": 2, "op": <tool>, "args": {…}}, answered {"ok": …} or {"error": {"kind", "message"}}), every
-request on it the run's container's (container@<run>, SVC-26). Nothing it sends is trusted: every
+The container calls the service as any caller does, by its name on the network the two share (NET-02) and
+with the token it was handed (SBX-36), whose identity, container@<run>, says which run asks (SVC-26, ORC-302): each tool is
+an op of its name. Nothing it sends is trusted: every
 name and text is data, checked here for its shape (a request of another shape: the kind
 bad_request; one naming no tool: unknown_op, ORC-159) and by the driver for what it may reach
 (refused, not_found, conflict, failed). The tools (ORC-55):
@@ -40,7 +39,7 @@ bad_request; one naming no tool: unknown_op, ORC-159) and by the driver for what
                                             its branch and pull request left as they are: {id, run_id}
     wait_sessions {ids?, timeout?}          a long poll: answered once one of those sessions (else every
                                             one it started) has changed since the previous answer to a
-                                            wait (before the first: since the socket opened), or once
+                                            wait (before the first: since the run's requests are taken), or once
                                             `timeout` seconds (0 to WAIT, WAIT when left out) have passed:
                                             [{id, run_id, status, next, pull?}] of the changed ones, []
                                             when none did. Changed: new events, another status (a new
@@ -63,8 +62,6 @@ import re
 
 VERSION = 2
 DRIVER_UNIT = "claude-sandbox-orchestrator.service"  # whose unit ORC-296 and ORC-297 have a refusal name
-SOCKET = "sessions.sock"           # its name in the directory mounted into the container
-CONTAINER_DIR = "/run/delegation"  # where that directory is in the container
 TEXT = 100_000                     # characters of a task or a message
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")  # a project's or a role's name
 SID = re.compile(r"[A-Za-z0-9_-]{1,64}")                  # a session's id, a question's

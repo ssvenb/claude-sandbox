@@ -138,7 +138,7 @@ def refused(op: str, args: dict) -> str | None:
 
 class Sockets:
     """The directories that hold the sockets made for the run `run` (a Run, services/interface): those of pass_socket and of its page servers,
-    this service's, and those the credential proxy and the delegation service make under the state directory `state`: these go by the path as it is
+    this service's, and those the credential proxy makes under the state directory `state`: these go by the path as it is
     written, since this service's container has them not, and what the broker finds there it opens as it does every source."""
 
     def __init__(self, state: Path, run):
@@ -148,8 +148,7 @@ class Sockets:
         self.places = [
             (state, (*own, "sockets"), (None,), True),
             (state, (*own, "pages"), (None, ("socket",)), True),
-            (state, (wire.DIRECTORIES["credproxy"], "runs", run.id), (None, ("sandbox", "siblings")), False),
-            (state, (wire.DIRECTORIES["delegation"], f"run-{run.id}"), (), False)]
+            (state, (wire.DIRECTORIES["credproxy"], "runs", run.id), (None, ("sandbox", "siblings")), False)]
 
     def has(self, path: str) -> bool | None:
         if os.path.normpath(path) != path or "\0" in path:  # up by .., a doubled or a last slash

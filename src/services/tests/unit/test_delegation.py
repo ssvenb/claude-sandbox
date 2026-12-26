@@ -1,9 +1,8 @@
 """src/services/delegation: the contract between an orchestrator's container and what serves it on the
 host (host/contract.py), and the service client's side of it (src/interfaces/service): the stage helper
-that asks for a run's socket (host/delegation.py) and the container's client (container/delegation.py)."""
+that has a run's requests taken (host/delegation.py) and the container's client (container/delegation.py)."""
 import functools
 import json
-import socket
 import threading
 
 import pytest
@@ -71,7 +70,7 @@ def test_a_branch_names_a_project_and_a_merge_a_project_and_a_pull_requests_numb
             contract.check("merge_pull_request", {"project": "app", "number": bad})
     with pytest.raises(contract.Refused, match="needs number"):
         contract.check("merge_pull_request", {"project": "app"})
-    with pytest.raises(contract.Refused, match="takes"):  # the base is the service's, never the socket's (ORC-190)
+    with pytest.raises(contract.Refused, match="takes"):  # the base is the service's, never the request's (ORC-190)
         contract.check("merge_pull_request", {"project": "app", "number": 5, "base": "main"})
 
 
@@ -127,52 +126,32 @@ def test_a_request_naming_no_tool_is_an_unknown_op(op):
 # --- the container's client --------------------------------------------------------------------
 
 @pytest.fixture
-def served(short_tmp, monkeypatch):
-    """A socket at short_tmp/sessions.sock that answers each request with `served.answer(request)`;
-    the container's client pointed at it."""
-    path = short_tmp / "sessions.sock"
-    server = socket.socket(socket.AF_UNIX)
-    server.bind(str(path))
-    server.listen()
-    served = type("Served", (), {})()
-    served.asked, served.hellos = [], []
-    served.answer = lambda request: {"ok": request["op"]}
-
-    def loop():
-        while True:
-            try:
-                conn, _ = server.accept()
-            except OSError:
-                return
-            with conn, conn.makefile("rb") as f:
-                hello = json.loads(f.readline())
-                served.hellos.append(hello)
-                conn.sendall(json.dumps({"ok": {"service": "delegation"}}).encode() + b"\n")
-                request = json.loads(f.readline())
-                served.asked.append(request)
-                answer = served.answer(request)
-                if answer is not None:
-                    conn.sendall(json.dumps(answer).encode() + b"\n")
-    threading.Thread(target=loop, daemon=True).start()
-    monkeypatch.setenv("DELEGATION_DIR", str(short_tmp))
-    served.client = load("src/interfaces/service/container/delegation.py")
-    yield served
-    server.close()
+def served(home, env, tmp_path, monkeypatch):
+    """The delegation service, stood in for at its address, answers each request with `served.answer(request)`; the container's client,
+    `served.client`, with a container's token where SANDBOX_HANDED says, as the run's (`served.who`)."""
+    who = "container@abc123"
+    (tmp_path / "token").write_text(token(home, who))
+    monkeypatch.setenv("SANDBOX_HANDED", str(tmp_path))
+    monkeypatch.setenv("CLAUDE_SANDBOX_SERVICES", env["CLAUDE_SANDBOX_SERVICES"])
+    with StandIn(home, "delegation", {"group": {"args": {}, "stream": False, "callers": ["container"]}}, answer=lambda r: served.answer(r)) as served:
+        served.who, served.answer = who, lambda request: {"ok": request["op"]}
+        served.client = load("src/interfaces/service/container/delegation.py")
+        yield served
 
 
-def test_the_client_asks_a_request_a_connection_hello_first_and_hands_back_its_value(served):
-    """ORC-216, SVC-15: the service interface's wire, the tool its op."""
+def test_the_client_asks_a_request_a_connection_with_the_containers_key_and_hands_back_its_value(served):
+    """ORC-56, ORC-216, SBX-36: hello first, the tool its op."""
     assert served.client.available()
     assert served.client.ask("read_session", id="s1", after=None) == "read_session"
-    assert served.hellos == [{"v": 2, "op": "hello", "args": {}}]
-    assert served.asked == [{"v": 2, "op": "read_session", "args": {"id": "s1"}}]  # what was left out is not sent
+    assert served.heard == [{"v": 2, "op": "hello", "args": {}}, {"v": 2, "op": "read_session", "args": {"id": "s1"}}]  # what was left out is not sent
+    assert served.callers == [served.who]
 
 
 def test_the_client_waits_on_a_wait_for_as_long_as_it_may_last(served, monkeypatch):
     """ORC-102: a wait of 600 s is not cut short by the client's own timeout, which other ops keep."""
     timeouts = []
-    real = socket.socket.settimeout
-    monkeypatch.setattr(socket.socket, "settimeout", lambda self, t: timeouts.append(t) or real(self, t))
+    real = served.client.greet
+    monkeypatch.setattr(served.client, "greet", lambda *a, timeout: timeouts.append(timeout) or real(*a, timeout=timeout))
     served.client.ask("wait_sessions", timeout=600)
     served.client.ask("wait_sessions")
     served.client.ask("group")
@@ -181,54 +160,51 @@ def test_the_client_waits_on_a_wait_for_as_long_as_it_may_last(served, monkeypat
 
 def test_the_client_says_a_refusal_as_the_server_did(served):
     served.answer = lambda request: {"error": {"kind": "refused", "message": "not one of the group's"}}
-    with pytest.raises(served.client.Refused, match="not one of the group's") as e:
+    with pytest.raises(served.client.Refused, match="^not one of the group's$") as e:
         served.client.ask("start_session", project="x", role="y", task="z")
     assert e.value.kind == "refused"
     served.answer = lambda request: None  # hangs up without a word
-    with pytest.raises(served.client.Refused, match="hung up") as e:
+    with pytest.raises(served.client.Refused, match="may have been carried out") as e:
         served.client.ask("group")
-    assert e.value.kind == "unreachable"
+    assert e.value.kind == "failed"
 
 
-def test_a_request_given_up_on_hangs_up_so_the_host_ends_what_it_does_for_it(short_tmp, monkeypatch):
-    """ORC-108: once the call it asks for is over before its answer came (the agent cancelled it),
-    the client hangs up: the service sees that on its socket and ends the wait unanswered. One
-    answered first is left as it was."""
-    server = socket.socket(socket.AF_UNIX)
-    server.bind(str(short_tmp / "sessions.sock"))
-    server.listen()
-    asked, heard = threading.Event(), []
+def test_a_request_given_up_on_hangs_up_so_the_host_ends_what_it_does_for_it(served):
+    """ORC-108: once the call it asks for is over before its answer came (the agent cancelled it), the client hangs up: the service sees
+    that on its connection and ends the wait unanswered."""
+    asked, over, failed = threading.Event(), threading.Event(), []
 
-    def hold():  # a wait that is never answered: what the service hears on its connection
-        conn, _ = server.accept()
-        with conn, conn.makefile("rb") as f:
-            f.readline()
-            conn.sendall(b'{"ok":{}}\n')  # hello
-            f.readline()
-            asked.set()
-            heard.append(conn.recv(1))
-    holding = threading.Thread(target=hold, daemon=True)
-    holding.start()
-    monkeypatch.setenv("DELEGATION_DIR", str(short_tmp))
-    client = load("src/interfaces/service/container/delegation.py")
-    over, failed = threading.Event(), []
-    asking = threading.Thread(target=lambda: failed.append(pytest.raises(client.Refused, client.ask, "wait_sessions", over=over, timeout=600)))
+    def held(request):  # a wait that is never answered: the stand-in goes on once its connection has ended
+        asked.set()
+        return iter(threading.Event().wait, True)
+    served.answer = held
+    asking = threading.Thread(target=lambda: failed.append(pytest.raises(served.client.Refused, served.client.ask, "wait_sessions", over=over, timeout=600)), daemon=True)
     asking.start()
-    assert asked.wait(5)
+    assert asked.wait(10)
     over.set()
-    asking.join(5)
-    holding.join(5)  # the asker gone, what the service heard is in once `hold` has recorded it
-    server.close()
-    assert not holding.is_alive() and heard == [b""] and not asking.is_alive() and failed[0].value.kind == "cancelled"
+    asking.join(10)
+    assert not asking.is_alive() and failed[0].value.kind == "cancelled"
 
 
-def test_without_the_socket_the_client_says_nothing_answers(tmp_path, monkeypatch):
-    monkeypatch.setenv("DELEGATION_DIR", str(tmp_path))
+def test_a_container_that_was_handed_no_address_has_no_service(monkeypatch):
+    """ORC-02: the credential proxy's address alone, or none at all."""
     client = load("src/interfaces/service/container/delegation.py")
-    assert not client.available()
-    with pytest.raises(client.Refused, match="does not answer") as e:
+    for where in ("credproxy=credproxy:17814", ""):
+        monkeypatch.setenv("CLAUDE_SANDBOX_SERVICES", where)
+        assert not client.available()
+        with pytest.raises(client.Refused, match="no delegation service"):
+            client.ask("group")
+
+
+def test_a_service_that_is_away_is_named_with_where_to_look(home, env, tmp_path, monkeypatch):
+    """SVC-08."""
+    client = load("src/interfaces/service/container/delegation.py")
+    (tmp_path / "token").write_text(token(home, "container@abc123"))
+    monkeypatch.setenv("SANDBOX_HANDED", str(tmp_path))
+    monkeypatch.setenv("CLAUDE_SANDBOX_SERVICES", env["CLAUDE_SANDBOX_SERVICES"])
+    monkeypatch.setattr(client, "greet", functools.partial(client.greet, wait=0))
+    with pytest.raises(client.Refused, match="the delegation service does not answer at .*sudo journalctl -t claude-sandbox-delegation"):
         client.ask("group")
-    assert e.value.kind == "unreachable"
 
 
 # --- the stage helper ------------------------------------------------------------------------------
@@ -239,8 +215,7 @@ class Service:
 
     def __init__(self, root):
         self.asked, self.root = [], root
-        (root / "run-abc123").mkdir()
-        self.answer = lambda args: {} if args.get("close") else {"dir": str(root / "run-abc123")}
+        self.answer = lambda args: None
         service = self
 
         class Delegation:
@@ -283,11 +258,11 @@ def serving(env, **kwargs):
     return stage.spec
 
 
-def test_delegation_serve_asks_for_the_runs_socket_as_the_plugin_mounts_it_and_closes_it_with_the_run(service, tmp_path):
-    """ORC-61, ORC-62, ORC-216: as plugin:<name>@<run>, with its limits; the directory answered mounted
-    read-only at /run/delegation; closed (close: true) by an exit hook."""
+def test_delegation_serve_has_the_runs_requests_taken_as_the_plugin_and_no_longer_once_it_is_over(service, tmp_path):
+    """ORC-61, ORC-62, ORC-216: as plugin:<name>@<run>, with its limits; no longer (close: true) by an
+    exit hook; nothing of it is mounted (SVC-13)."""
     spec = serving({"HOME": str(tmp_path)}, max_sessions=2, roles="coder,reviewer")
-    assert spec.entries == [f"mount:ro:/run/delegation:{tmp_path}/run-abc123"]
+    assert spec.entries == []
     assert service.asked == [("plugin:orchestrator@abc123.sig", {"max_sessions": 2, "roles": ["coder", "reviewer"]}),
                              ("plugin:orchestrator@abc123.sig", {"close": True})]
 
@@ -310,12 +285,12 @@ def test_delegation_serve_refuses_without_a_group_or_with_limits_that_are_none(s
     assert service.asked == []
 
 
-def test_a_run_opens_its_socket_once(service, tmp_path):
+def test_a_run_has_its_requests_taken_once(service, tmp_path):
     stage = Stage({"RUN_ID": "abc123", "SANDBOX_GROUP": "work", "HOME": str(tmp_path)})
     h = Hooks(stage.spec, "Plugin 'demo'", stage.env)
     try:
         client.delegation_serve(h)
-        with pytest.raises(Refused, match="the run's delegation socket is open already"):
+        with pytest.raises(Refused, match="takes the run's requests already"):
             client.delegation_serve(h)
     finally:
         stage.finish()
@@ -352,7 +327,7 @@ def test_what_the_service_refuses_refuses_the_run(service, tmp_path):
 
 
 def test_a_close_the_service_refuses_is_no_failure_of_the_run(service, tmp_path):
-    answers = iter([{"dir": str(tmp_path / "run-abc123")}, client.Error("not_found", "no such run")])
+    answers = iter([None, client.Error("not_found", "no such run")])
     service.answer = lambda args: next(answers)
     serving({"HOME": str(tmp_path)})
     assert [a for _, a in service.asked] == [{"max_sessions": 3, "roles": []}, {"close": True}]

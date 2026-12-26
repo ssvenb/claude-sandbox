@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The orchestrator's tools (agent-init.sh gives the agent them): each a request of the delegation
-contract, an op of the delegation service of its name (ORC-216), asked through the delegation
-service's container side, on the run's socket. What answers
+contract, an op of the delegation service of its name (ORC-216), asked through the service
+client's container side. What answers
 it on the host, and what it checks there, this knows nothing of."""
 import json
 import os

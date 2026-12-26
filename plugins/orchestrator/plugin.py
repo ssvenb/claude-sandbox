@@ -1,8 +1,7 @@
-"""orchestrator's host side: this run's socket, which the delegation service's delegation_serve asks
-the user's delegation service for (it runs on its own, in the services' stack),
-read-only at /run/delegation in the container (ORC-56). The limits are the role's for the run's
-project group. Only a run whose role orchestrates its group (the core's ORCHESTRATES=1, ORC-222)
-gets one (ORC-223)."""
+"""orchestrator's host side: has the user's delegation service (it runs on its own, in the services' stack)
+take the requests of this run's container (ORC-56, ORC-61). The limits are the role's for the run's
+project group. Only of a run whose role orchestrates its group (the core's ORCHESTRATES=1, ORC-222)
+(ORC-223)."""
 import json
 import re
 

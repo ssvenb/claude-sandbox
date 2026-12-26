@@ -421,26 +421,67 @@ def test_no_netbird_service_no_netbird_briefing(sb):
 
 # --- the root stage -----------------------------------------------------------------------------
 
-def test_NB_14_the_root_stage_enrols_with_the_key_in_run_credentials_not_a_variable(sb, short_tmp):
-    """NB-14: root-init.sh takes the setup key from /run/credentials/netbird-setup-key; a
-    NB_SETUP_KEY in its environment is not used."""
+@pytest.fixture
+def root_stage(sb, short_tmp):
+    """`root_stage(resolv, **env)`: netbird-root.sh run with a resolv.conf that says `resolv`, its programs stood in for: (the words of `netbird up`, what the
+    dnsmasq it starts was told, what it said)."""
     import socket
     from support.harness import REPO
-    creds = sb.tmp / "credentials"
+    creds, resolv_conf, conf, argv, sock_path = sb.tmp / "credentials", sb.tmp / "resolv.conf", sb.tmp / "dns.conf", sb.tmp / "up.argv", short_tmp / "nb.sock"
     creds.mkdir()
     (creds / "netbird-setup-key").write_text("KEY-FROM-FILE")
-    sock_path = short_tmp / "nb.sock"
+    script = (REPO / "plugins/vpn/container/netbird-root.sh").read_text()
+    for path, instead in (("/run/credentials", creds), ("/var/run/netbird.sock", sock_path), ("/var/log/netbird.log", sb.tmp / "nb.log"),
+                          ("/etc/dnsmasq-netbird.conf", conf), ("/etc/resolv.conf", resolv_conf)):
+        assert path in script
+        script = script.replace(path, str(instead))
+    (sb.tmp / "root-init.sh").write_text(script)
+    sb.stub("netbird", f'[ "$1" = up ] && printf "%s\\n" "$@" >"{argv}"\nexit 0\n')
     sock = socket.socket(socket.AF_UNIX)
     sock.bind(str(sock_path))
-    argv = sb.tmp / "up.argv"
-    sb.stub("netbird", f'[ "$1" = up ] && printf "%s\\n" "$@" >"{argv}"\nexit 0\n')
-    script = (REPO / "plugins/vpn/container/netbird-root.sh").read_text().replace("/run/credentials", str(creds)) \
-        .replace("/var/run/netbird.sock", str(sock_path)).replace("/var/log/netbird.log", str(sb.tmp / "nb.log"))
-    copy = sb.tmp / "root-init.sh"
-    copy.write_text(script)
-    try:
-        sb.sh(f". {copy}", NB_SETUP_KEY="KEY-FROM-VARIABLE", NB_HOSTNAME="peer").ok()
-    finally:
-        sock.close()
-    up = argv.read_text().splitlines()
+
+    def run(resolv="nameserver 127.0.0.11\n", dnsmasq=0, **env):
+        sb.stub("dnsmasq", f"exit {dnsmasq}\n")
+        resolv_conf.write_text(resolv)
+        said = sb.sh(f". {sb.tmp / 'root-init.sh'}", NB_HOSTNAME="peer", **env).ok()
+        return argv.read_text().splitlines(), conf.read_text().splitlines(), said
+    yield run
+    sock.close()
+
+
+def test_NB_14_the_root_stage_enrols_with_the_key_in_run_credentials_not_a_variable(root_stage):
+    """NB-14: root-init.sh takes the setup key from /run/credentials/netbird-setup-key; a
+    NB_SETUP_KEY in its environment is not used."""
+    up, _, _ = root_stage(NB_SETUP_KEY="KEY-FROM-VARIABLE")
     assert up[up.index("--setup-key") + 1] == "KEY-FROM-FILE"
+
+
+def test_NET_02_names_without_a_dot_go_to_the_containers_own_resolvers_and_every_other_to_netbirds(root_stage):
+    """An account's DNS server for every name would hide the services': a dnsmasq is asked in the place of NetBird's resolver, which listens beside it."""
+    up, told, _ = root_stage("# Docker's\nnameserver 127.0.0.11\n  nameserver\t10.0.0.2 # another\nsearch corp.example\noptions ndots:0\n")
+    assert up[up.index("--dns-resolver-address") + 1] == "127.0.0.2:5053"
+    assert told == ["listen-address=127.0.0.2", "bind-interfaces", "no-resolv", "no-hosts", "server=127.0.0.2#5053", "server=//127.0.0.11", "server=//10.0.0.2"]
+
+
+def test_without_that_dnsmasq_netbird_keeps_its_own_resolver_and_it_is_said(root_stage):
+    up, _, said = root_stage(dnsmasq=1)
+    assert "--dns-resolver-address" not in up and "may not be found by their names" in said.err
+
+
+def test_NET_02_the_containers_own_networks_are_looked_up_before_whatever_a_vpn_routes(sb):
+    """Each network the container is on, in a table asked first; where that fails it is said, and the boot goes on."""
+    from support.harness import REPO
+    asked = sb.tmp / "asked"
+    stage = f'set -e; . "{REPO}/plugins/vpn/root-init.sh"; echo BOOTED'
+    routes = '10.213.0.0/28 dev eth0 src 10.213.0.2 \n10.213.0.16/28 dev eth1 src 10.213.0.18 \n'
+    sb.stub("ip", f'echo "$*" >>"{asked}"\n[ "$3" != show ] || printf "{routes}"\n[ "$2$3" != "${{FAILS:-}}" ]\n')
+    assert "BOOTED" in sb.sh(stage, VPN_SERVICES="none-of-the-two").ok().out
+    assert asked.read_text().splitlines() == [
+        "-4 route show proto kernel scope link", "-4 route replace 10.213.0.0/28 dev eth0 src 10.213.0.2 table 4213",
+        "-4 route replace 10.213.0.16/28 dev eth1 src 10.213.0.18 table 4213", "-4 rule add priority 90 lookup 4213"]
+    for fails in ("routereplace", "ruleadd"):
+        said = sb.sh(stage, VPN_SERVICES="none-of-the-two", FAILS=fails).ok()
+        assert "BOOTED" in said.out and "could not be kept out of the VPN's routes" in said.err
+    asked.unlink()
+    sb.sh(stage, VPN_SERVICES="").ok()
+    assert not asked.exists()  # no VPN: nothing is changed

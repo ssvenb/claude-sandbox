@@ -1,9 +1,9 @@
-"""The orchestrator as a whole on this machine: the delegation service on its socket and the driver
-(drivers/orchestrator) that does what it is asked, asked
-for a run's own as a run's host stage asks it, a session daemon of the test's own holding real
+"""The orchestrator as a whole on this machine: the delegation service and the driver
+(drivers/orchestrator) that does what it is asked, told to
+take a run's requests as a run's host stage tells it, a session daemon of the test's own holding real
 processes (tests/stubs/chat_run.py stands in for a run), and the agent's side as the container has it:
-the plugin's MCP server (plugins/orchestrator/bin/orchestrator-mcp) asking through the delegation
-service's client, on the run's socket."""
+the plugin's MCP server (plugins/orchestrator/bin/orchestrator-mcp) asking through the service
+client's container side, with the run's container's token."""
 import json
 import os
 import subprocess
@@ -12,7 +12,7 @@ import threading
 import time
 
 import pytest
-from acceptance.delegation_service import DELEGATION
+from acceptance.delegation_service import DELEGATION, Container
 from acceptance.services import AGENT, SANDBOX, host_environment, service_daemon
 from support import plans
 from support.harness import REPO, load
@@ -28,7 +28,7 @@ STUB = REPO / "tests/stubs/chat_run.py"
 @pytest.fixture
 def world(tmp_path, short_tmp, monkeypatch):
     """Projects app (group work) and blog (group home), roles lead, coder; a daemon; the service in
-    short_tmp, and the socket it opened for orchestrator run abc123 (role lead, group work, 1 session
+    short_tmp, which takes the requests of orchestrator run abc123 (role lead, group work, 1 session
     at once), with the environment its starter had."""
     (tmp_path / "projects").mkdir()
     for name, group in (("app", "work"), ("blog", "home")):
@@ -39,7 +39,7 @@ def world(tmp_path, short_tmp, monkeypatch):
     docker = standing.__enter__()
     for name, value in docker.named.items():
         monkeypatch.setenv(name, value)
-    home = short_tmp / "h"  # short: the run's socket is under it
+    home = short_tmp / "h"
     monkeypatch.setenv("HOME", str(home))  # the session daemon's and the delegation service's, with its environment file
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     host_environment(home, os.environ)
@@ -51,7 +51,7 @@ def world(tmp_path, short_tmp, monkeypatch):
     held = sessions.connect()
     env = {**os.environ, "SANDBOX_SETTINGS_DIR": str(tmp_path)}  # projects/, roles.json, settings.json, groups/ (SET-31)
     # HOME's delegation service, a process of its own, and the driver on it in this one (the stand-in
-    # run's command holds in it); the run opened and its socket served (ORC-61, ORC-216, ORC-295).
+    # run's command holds in it); the run opened and its requests taken (ORC-61, ORC-216, ORC-295).
     service = service_daemon(home, DELEGATION, dict(os.environ))
     connection = main.Connection(held)
     serving = threading.Thread(target=connection.serve, daemon=True)
@@ -59,10 +59,10 @@ def world(tmp_path, short_tmp, monkeypatch):
     driver = delegation.Delegation(None, dict(os.environ))
     driver.open_run("abc123", {**env, "SANDBOX_GROUP": "work", "SANDBOX_ROLE": "lead"}, starter=env)
     hold = Hold(driver.client, "abc123")  # as the run's process holds it (SVC-76)
-    opened = driver.delegation_serve(run="abc123", max_sessions=1, roles=[])
+    driver.delegation_serve(run="abc123", max_sessions=1, roles=[])
+    container = Container(home, "abc123")  # what its programs find there: its token, and where the service is (SBX-36)
     mcp = subprocess.Popen([sys.executable, str(REPO / "plugins/orchestrator/bin/orchestrator-mcp")], stdin=subprocess.PIPE,
-                           stdout=subprocess.PIPE, text=True, env={**os.environ, "SANDBOX_LIB": str(REPO / "src"),
-                                                                    "DELEGATION_DIR": opened["dir"]})
+                           stdout=subprocess.PIPE, text=True, env=container.env())
     calls = iter(range(1, 10**6))
 
     def rpc(method, **params):
@@ -87,7 +87,7 @@ def world(tmp_path, short_tmp, monkeypatch):
             time.sleep(0.05)
         raise AssertionError(f"still: {read}")
     world = type("World", (), {})()
-    world.held, world.rpc, world.tool, world.until, world.tmp, world.dir = held, rpc, tool, until, tmp_path, opened["dir"]
+    world.held, world.rpc, world.tool, world.until, world.tmp, world.container = held, rpc, tool, until, tmp_path, container
     world.env, world.mcp, world.executor = env, mcp, agents.beside
     yield world
     mcp.stdin.close()
@@ -280,8 +280,7 @@ def test_for_an_agent_that_gives_a_tool_call_little_time_a_wait_is_answered_with
     """ORC-102: an agent that calls a tool for at most 16 s (--agent-limit, its $AGENT_MCP_TOOL_TIMEOUT)
     has even a wait of 600 s answered by the service well before that."""
     mcp = subprocess.Popen([sys.executable, str(REPO / "plugins/orchestrator/bin/orchestrator-mcp"), "--agent-limit", "16"],
-                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                           env={**os.environ, "SANDBOX_LIB": str(REPO / "src"), "DELEGATION_DIR": world.dir})
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=world.container.env())
     began = time.monotonic()
     mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                 "params": {"name": "wait_sessions", "arguments": {"timeout": 600}}}) + "\n")

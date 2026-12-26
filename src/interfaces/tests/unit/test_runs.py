@@ -71,6 +71,8 @@ def orchestrate(sb, monkeypatch):
         .codes["build"], the container with .codes["run"]."""
         log = get_logger("sandbox service")
         own = types.SimpleNamespace(network=lambda run_, name: name)
+        contained = types.SimpleNamespace(agents=lambda sid, run_, env: {
+            "network": {"name": "own"}, "env": {}, "mount": {"source": {"secret": "sandbox/s-agent"}, "target": "/run/claude-sandbox", "readonly": True}})
         run_id_of = staticmethod(lambda run_: run.stages[-1].env["RUN_ID"])
 
         def __init__(self, known):
@@ -187,7 +189,7 @@ def orchestrate(sb, monkeypatch):
         """The run's container as its process has it, stood in for: the service's own Carried in this process."""
 
         def __init__(self, job, tty, known):
-            of = types.SimpleNamespace(id=job.stage.record.job.run, args={"env": job.env}, state={}, lock=threading.RLock())
+            of = types.SimpleNamespace(id=job.stage.record.job.run, args={"env": job.env}, state={"session": "s"}, lock=threading.RLock())
             spec = types.SimpleNamespace(entries=job.stage.spec.entries, build=job.stage.spec.build)
             self.carried = sandbox.Carried(Sandbox(known), of, spec, tty, None, {}, lambda: False)
 
@@ -337,7 +339,7 @@ def test_a_run_is_opened_on_the_credentials_service_minted_and_closed_and_gets_r
     [create] = asked(orchestrate, "workload.run")
     assert opened.run == service_run(create["env"]["RUN_ID"], str(sb.cwd))  # no --project: its directory
     assert opened.opened and opened.minted and opened.closed
-    assert create["mounts"] == [{"source": {"secret": f"credentials/{opened.run}"}, "target": "/run/credentials", "readonly": True}]
+    assert create["mounts"][1:] == [{"source": {"secret": f"credentials/{opened.run}"}, "target": "/run/credentials", "readonly": True}]
 
 
 def test_a_run_is_opened_and_closed_on_the_plugin_data_service_under_its_id_kept_with_its_record(sb, orchestrate):

@@ -133,18 +133,21 @@ RUN chown -R root:root /opt/plugins \
 
 # The core's container half: each component's container/ directory, under the path it has in the
 # checkout (src/<component>/container), so what sources what reads the same here and there. No
-# host/ directory ever enters the image. Root-owned and read-only, like the plugins: guardrails.
+# host/ directory ever enters the image, and of the service interface, which has no sides, the client
+# half's files alone (the wire, a sealed connection), never the server half's. Root-owned and read-only, like the plugins: guardrails.
 #   orchestration   layer 2: the entrypoint and the part of the boot that runs as 'node'
 #   services        layer 3: the agent service (the briefing, the managed policy, how a chat bridge
 #                   finds its agent), the sandbox service (the chat bridges' wire), the credential
-#                   proxy's forwarder
-#   interfaces      layer 4: the service client (the delegation contract's), what runs the plugins' and the agent's stages; layer 5: which of them
+#                   proxy's forwarder; the service interface's client half
+#   interfaces      layer 4: the service client (what asks the delegation service), what runs the plugins' and the agent's stages; layer 5: which of them
 #                   run, in which order
 COPY src/common/container /usr/local/lib/sandbox/common/container
 COPY src/orchestration/container /usr/local/lib/sandbox/orchestration/container
 COPY src/services/agent/container /usr/local/lib/sandbox/services/agent/container
 COPY src/services/credproxy/container /usr/local/lib/sandbox/services/credproxy/container
 COPY src/services/sandbox/container /usr/local/lib/sandbox/services/sandbox/container
+COPY src/services/interface/__init__.py src/services/interface/wire.py src/services/interface/sealed.py src/services/interface/connection.py \
+     /usr/local/lib/sandbox/services/interface/
 COPY src/interfaces/service/container /usr/local/lib/sandbox/interfaces/service/container
 COPY src/interfaces/plugin/container /usr/local/lib/sandbox/interfaces/plugin/container
 COPY src/interfaces/agent/container /usr/local/lib/sandbox/interfaces/agent/container

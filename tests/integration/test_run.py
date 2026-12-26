@@ -99,8 +99,8 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     assert re.fullmatch(r"[0-9a-f]{6}", env["RUN_ID"]) and env["ENABLED_PLUGINS"] == plugins
     assert run["Image"] == image and "Cmd" not in run
     assert [c for c in calls(done, "start") if c[-1] == plans.agents_id(done.calls)] == [["start", plans.agents_id(done.calls)]]  # detached: what it prints is its log's (SBX-10, RTM-17)
-    # A network of its own, not Docker's shared bridge (NET-04), and publishes nothing.
-    assert re.fullmatch(rf"cs-{os.getuid()}-\S+-out", run["HostConfig"]["NetworkMode"]) and run["HostConfig"]["PortBindings"] == {}
+    # Networks of its own, not Docker's shared bridge: the one it is made on has the services it may call (NET-02), its way out is connected after (NET-04). It publishes nothing.
+    assert re.fullmatch(rf"cs-{os.getuid()}-\S+-agent", run["HostConfig"]["NetworkMode"]) and run["HostConfig"]["PortBindings"] == {}
     # Claude's token stays with the host's credential proxy: the container gets its address and a placeholder.
     assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["ANTHROPIC_BASE_URL"]) == ("proxied-on-the-host", "http://127.0.0.1:47920")
     assert (env["CLAUDE_EFFORT"], env["CLAUDE_MODEL"]) == ("high", "claude-fable-5-2")  # the role's for the group (SET-57, SET-77)
@@ -292,10 +292,10 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
 
 
 
-def test_an_orchestrator_is_a_project_groups_run_with_a_socket_the_users_service_opens_for_it(sb, run_sh, short_tmp):
+def test_an_orchestrator_is_a_project_groups_run_whose_requests_the_users_service_takes(sb, run_sh, short_tmp):
     """run.sh --group, the role orchestrating the group (ORC-222) with the orchestrator plugin switched on: the user's
     delegation service and orchestrator driver (each started as its systemd unit starts it, in HOME's
-    directory: ORC-59) open the run's socket, which the container gets read-only, and close it with the run."""
+    directory: ORC-59) take the requests of its container, which has the service's address and a token, and nothing of it mounted (SBX-36, SVC-13)."""
     from acceptance.delegation_service import Delegating
     host_environment(sb.home, os.environ)  # install.sh's, which the service reads at its start (INST-90)
     root = sb.home / ".local/state/claude-sandbox/delegation"
@@ -308,10 +308,10 @@ def test_an_orchestrator_is_a_project_groups_run_with_a_socket_the_users_service
         [run] = calls(done, "run")
         env = env_of(run)
         assert env["ENABLED_PLUGINS"] == "orchestrator"  # the project's plugins are not a group's run's
-        [source] = [b.split(":")[0] for b in run["HostConfig"]["Binds"] if b.split(":")[1:] == ["/run/delegation", "ro"]]
-        assert os.path.dirname(source) == str(root) and os.path.basename(source).startswith(f"run-{env['RUN_ID']}-")
+        assert [entry.partition("=")[0] for entry in env[ADDRESSES].split(",")] == ["credproxy", "delegation"]
+        assert [b for b in run["HostConfig"]["Binds"] if b.endswith(":/run/claude-sandbox:ro")] and not [b for b in run["HostConfig"]["Binds"] if str(root) in b]
         assert "🗂️  Project group: test" in done.stdout and "🎼 orchestrator: up to 2 sessions at once in the project group test" in done.stdout
-        assert not os.path.exists(source) and list((root / "runs").iterdir()) == []  # closed with the run
+        assert list((root / "runs").iterdir()) == []  # closed with the run
         assert list(short_tmp.glob("claude-sandbox-starter-*")) == []  # and its starter's environment gone
     finally:
         both.stop()
@@ -705,9 +705,9 @@ Path(out).write_text(json.dumps(found))
 
 def test_POLL_24_a_runs_container_is_handed_no_address_of_the_polling_service_and_no_socket_of_it(sb, run_sh):
     """Neither in what it is made with, its environment among it, nor in a file mounted into it, though run.sh has the
-    addresses in its own; nor any other service's, nor the variable that names them all."""
+    addresses in its own; nor any other service's: it is handed the credential proxy's name on its own network alone (SBX-36)."""
     where = sb._env({})[ADDRESSES]
-    texts = [ADDRESSES, *(entry.partition("=")[2] for entry in where.split(","))]
+    texts = ["poll=", *(entry.partition("=")[2] for entry in where.split(","))]
     assert "poll=" in where and len(texts) == 8
     (sb.tmp / "mounted.py").write_text(MOUNTED)
     (sb.tmp / "fake-docker/on-start").write_text(f'"{sys.executable}" -I "{sb.tmp}/mounted.py" "{sb.tmp}/mounted.json" {" ".join(texts)}\n')
@@ -715,7 +715,7 @@ def test_POLL_24_a_runs_container_is_handed_no_address_of_the_polling_service_an
     done = run_sh(config={**BASE, "agents": {"claude": {"homeMount": True, "auth": "tok"}}})
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
-    assert run["Env"] and not [t for t in texts if t in json.dumps(run)]
+    assert re.fullmatch(r"credproxy=credproxy:\d+", env_of(run)[ADDRESSES]) and not [t for t in texts if t in json.dumps(run)]
     mounted = json.loads((sb.tmp / "mounted.json").read_text())
     assert mounted["files"] and mounted["naming it"] == []
     assert not [s for s in mounted["sockets"] if "poll" in s.removeprefix(str(sb.tmp))], mounted["sockets"]

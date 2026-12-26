@@ -1,4 +1,4 @@
-"""plugins/orchestrator: its host stage (the run's socket, which it asks the delegation service for,
+"""plugins/orchestrator: its host stage (the run's requests, which it asks the delegation service to take,
 with the role's limits for the group), its agent stage (the MCP server registered with the agent, and the briefing) and the MCP
 server itself (bin/orchestrator-mcp)."""
 import importlib.machinery
@@ -8,11 +8,13 @@ import json
 import pytest
 from support.harness import REPO
 
+WHERE = "credproxy=credproxy:17814,delegation=delegation:17815"  # as an orchestrator's container is handed it (SBX-36)
+
 
 @pytest.fixture
-def served(sb, short_tmp, monkeypatch):
+def served(sb, monkeypatch):
     """A stand-in for the delegation service (its client's Delegation): it keeps each delegation_serve's
-    arguments and the caller's identity (served.opened) and answers with a directory of the run's."""
+    arguments and the caller's identity (served.opened)."""
     from interfaces.service.host import delegation as client
     sb.opened = []
 
@@ -23,8 +25,6 @@ def served(sb, short_tmp, monkeypatch):
         def delegation_serve(self, **args):
             if not args.get("close"):
                 sb.opened.append({"caller": self.token, **{k: v for k, v in args.items() if v is not None}})
-            (short_tmp / "run-abc123").mkdir(exist_ok=True)
-            return {} if args.get("close") else {"dir": str(short_tmp / "run-abc123")}
     monkeypatch.setattr(client, "Delegation", Delegation)
     monkeypatch.setattr(client, "token_of", lambda identity, env=None: identity)
     sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test", ORCHESTRATES="1",  # the role orchestrates the group (ORC-222)
@@ -32,12 +32,12 @@ def served(sb, short_tmp, monkeypatch):
     yield sb
 
 
-def test_it_is_switched_on_by_a_role_for_a_group_and_opens_the_runs_socket_with_its_limits(served):
+def test_it_is_switched_on_by_a_role_for_a_group_and_has_the_runs_requests_taken_with_its_limits(served):
     served.config({"plugins": {"orchestrator": {"enabled": True, "maxSessions": 2, "roles": ["coder", "reviewer"]}}})
     roles = json.loads((served.tmp / "roles.json").read_text())
     assert roles["test"]["groupSettings"]["test"]["plugins"]["orchestrator"]["enabled"] is True  # the role's, for the group
     run = served.plugin("orchestrator", group="test").ok()
-    assert [m.split(":")[1:] for m in run.mounts] == [["/run/delegation", "ro"]]
+    assert run.mounts == []  # nothing of the service's (SVC-13)
     [opened] = served.opened
     assert opened["caller"].startswith("plugin:orchestrator@")  # ORC-216: as the plugin of the run
     assert (opened["max_sessions"], opened["roles"]) == (2, ["coder", "reviewer"])
@@ -59,7 +59,7 @@ def test_limits_that_are_none_are_refused(served, setting, message):
 
 @pytest.mark.parametrize("orchestrates", [None, "", "0"], ids=["unset", "empty", "zero"])
 def test_a_run_whose_role_does_not_orchestrate_its_group_asks_and_refuses_nothing(served, orchestrates):
-    """ORC-223: no ORCHESTRATES=1: no socket asked for, nothing mounted, its limits not even read."""
+    """ORC-223: no ORCHESTRATES=1: nothing asked for, nothing mounted, its limits not even read."""
     served.env.pop("ORCHESTRATES")
     if orchestrates is not None:
         served.env["ORCHESTRATES"] = orchestrates
@@ -79,15 +79,12 @@ def test_ORC_63_without_the_service_the_run_is_refused_saying_where_to_look(sb, 
     run.dies("sudo journalctl -t claude-sandbox-delegation")
 
 
-def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_socket_is_there(sb, short_tmp):
-    import socket
-    s = socket.socket(socket.AF_UNIX)
-    s.bind(str(short_tmp / "sessions.sock"))
+def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_service_is_there(sb):
     run = sb.sh('ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf %s "$AGENT_MCP_SERVERS"',
-                DELEGATION_DIR=str(short_tmp), ORCHESTRATES="1").ok()
+                CLAUDE_SANDBOX_SERVICES=WHERE, ORCHESTRATES="1").ok()
     servers = json.loads(run.out.splitlines()[-1])
     # ORC-102: the agent waits longer for a tool call than wait_sessions may take (600 s)
-    assert servers == {"orchestrator": {"command": "python3", "args": [str(REPO / "plugins/orchestrator/bin/orchestrator-mcp")],
+    assert servers == {"orchestrator": {"command": "env", "args": [f"CLAUDE_SANDBOX_SERVICES={WHERE}", "python3", str(REPO / "plugins/orchestrator/bin/orchestrator-mcp")],
                                         "timeout": 900_000}}
     assert "## You are an orchestrator" in run.prompt and "list_sessions" in run.prompt
     assert "`wait_sessions`" in run.prompt and "`delete_session`" in run.prompt
@@ -99,43 +96,34 @@ def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_socket_is_there
     assert "A message of your own triggers ends an open wait at once with an empty list ([])" in briefed
     # ORC-226: an open question is answered with answer_question, not send_message
     assert "with an open question (status `question`) with `answer_question`, not with `send_message`" in briefed
-    s.close()
 
 
-def test_an_agent_that_gives_a_tool_call_less_time_has_the_server_wait_within_it(sb, short_tmp):
+def test_an_agent_that_gives_a_tool_call_less_time_has_the_server_wait_within_it(sb):
     """ORC-102: the agent's agent_mcp_tool_limit (deepseek's 60 s, which no server config raises) goes to the server."""
-    import socket
-    s = socket.socket(socket.AF_UNIX)
-    s.bind(str(short_tmp / "sessions.sock"))
     run = sb.sh('agent_mcp_tool_limit 60; ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf %s "$AGENT_MCP_SERVERS"',
-                DELEGATION_DIR=str(short_tmp), ORCHESTRATES="1").ok()
-    assert json.loads(run.out.splitlines()[-1])["orchestrator"]["args"][1:] == ["--agent-limit", "60"]
-    s.close()
+                CLAUDE_SANDBOX_SERVICES=WHERE, ORCHESTRATES="1").ok()
+    assert json.loads(run.out.splitlines()[-1])["orchestrator"]["args"][3:] == ["--agent-limit", "60"]
 
 
-def test_without_the_socket_the_agent_gets_nothing_of_it(sb, tmp_path):
+def test_without_the_services_address_the_agent_gets_nothing_of_it(sb):
     run = sb.sh('ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf "[%s]" "${AGENT_MCP_SERVERS:-}"',
-                DELEGATION_DIR=str(tmp_path), ORCHESTRATES="1").ok()
-    assert run.out.endswith("[]") and run.prompt == "" and "no delegation socket" in run.err
+                CLAUDE_SANDBOX_SERVICES="credproxy=credproxy:17814", ORCHESTRATES="1").ok()
+    assert run.out.endswith("[]") and run.prompt == "" and "no address of the delegation service" in run.err
 
 
-def test_a_run_not_orchestrating_its_group_gets_no_tools_and_no_briefing_even_with_the_socket(sb, short_tmp):
-    """ORC-223: the socket there, but no ORCHESTRATES=1: no MCP server, no briefing, no word."""
-    import socket
-    s = socket.socket(socket.AF_UNIX)
-    s.bind(str(short_tmp / "sessions.sock"))
+def test_a_run_not_orchestrating_its_group_gets_no_tools_and_no_briefing_even_with_the_address(sb):
+    """ORC-223: the address there, but no ORCHESTRATES=1: no MCP server, no briefing, no word."""
     sb.env.pop("ORCHESTRATES", None)
     run = sb.sh('ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf "[%s]" "${AGENT_MCP_SERVERS:-}"',
-                DELEGATION_DIR=str(short_tmp)).ok()
-    s.close()
+                CLAUDE_SANDBOX_SERVICES=WHERE).ok()
     assert run.out.endswith("[]") and run.prompt == "" and "orchestrator" not in run.err
 
 
 # --- the MCP server -------------------------------------------------------------------------------
 
 @pytest.fixture
-def mcp(monkeypatch, tmp_path):
-    monkeypatch.setenv("DELEGATION_DIR", str(tmp_path))
+def mcp(monkeypatch):
+    monkeypatch.delenv("CLAUDE_SANDBOX_SERVICES", raising=False)
     monkeypatch.setenv("SANDBOX_LIB", str(REPO / "src"))
     loader = importlib.machinery.SourceFileLoader("orchestrator_mcp", str(REPO / "plugins/orchestrator/bin/orchestrator-mcp"))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
@@ -242,7 +230,7 @@ def test_the_agents_limit_is_its_argument(mcp, argv, limit):
 
 def test_without_its_server_a_tool_says_so(mcp):
     result = ask(mcp, "tools/call", name="group", arguments={})["result"]
-    assert result["isError"] and "does not answer" in result["content"][0]["text"]
+    assert result["isError"] and "no delegation service" in result["content"][0]["text"]
 
 
 @pytest.mark.parametrize("setting, most, roles", [({"maxSessions": "2"}, 2, []), ({"maxSessions": ""}, 3, []),

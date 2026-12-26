@@ -20,7 +20,6 @@ from pathlib import Path
 
 import pytest
 from support.harness import REPO, checkout, load
-from support.web import vscode_engine
 
 from acceptance.delegation_service import DELEGATION
 from acceptance.services import (AGENT, BLOCKS, CREDPROXY, DATA, POLL, PORTS, SANDBOX, STATE, Block, Daemon, data_folder, drop_block, free,
@@ -569,7 +568,7 @@ def ui(ui):  # noqa: F811  the shared one, with the other services beside it
 def ui_env(ui, docker) -> dict:
     """The environment of a run on the machine `ui` runs on: its stand-in docker, never a host's broker."""
     return {"PATH": f"{ui.tmp}/bin:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": "",
-            "DOCKER_HOST": vscode_engine(docker)}
+            "DOCKER_HOST": vscode_run.engine(docker)}
 
 
 def a_run(ui, run_id="0a1b2c", project="proj", docker=None, plugins=()):
@@ -733,7 +732,7 @@ def test_WEB_110_PLG_32_a_runs_vs_code_outlives_a_restart_of_the_web_ui_server(h
     docker.chmod(0o755)
     (home / ".config/claude-sandbox/projects/proj.json").write_text(
         json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"vs-code": {"enabled": True}}}))
-    env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
+    env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_run.engine(docker)}
     (home / "engine.sock").symlink_to(env["DOCKER_HOST"].removeprefix("unix://"))
 
     def state(started):
@@ -845,7 +844,7 @@ def test_WEB_252_a_vs_code_server_that_exits_before_it_listens_is_answered_502_w
     """WEB-252: the run's VS Code server exits before it listens (its image does not build): 502,
     with what it said."""
     ui.viewed()
-    stand_in_docker(ui, "#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
+    stand_in_docker(ui, DOCKER.replace('if args[0] == "ps":', 'if args[0] == "build":\n    sys.exit("cannot build")\nif args[0] == "ps":', 1))
     a_run(ui)
     got = ui("/plugins/vs-code/0a1b2c/")
     assert got.status == 502
@@ -883,7 +882,7 @@ def test_WEB_253_vs_code_while_its_part_of_the_view_has_not_come_is_held_then_50
     docker.parent.mkdir()
     docker.write_text(DOCKER)
     docker.chmod(0o755)
-    env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
+    env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_run.engine(docker)}
     over = Running(home, env, run_id="0e0e0e", wait=lambda sid: listed(state, sid))
     over.stop()
     assert until(lambda: listed(state, over.id, ended=True), 20)

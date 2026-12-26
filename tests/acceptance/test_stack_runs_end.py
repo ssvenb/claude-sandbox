@@ -133,7 +133,7 @@ BROKEN = """import os, sys, time
 if os.path.exists("/run/claude-sandbox/{key}"):
     for i in range(40):
         print("a line of its", i, flush=True)
-    sys.stdout.write("{word}")
+    sys.stdout.write("{word}{end}")
     sys.stdout.flush()
     {then}
 """
@@ -142,7 +142,7 @@ if os.path.exists("/run/claude-sandbox/{key}"):
 @pytest.mark.parametrize("then", ["sys.exit(3)", "time.sleep(3600)"], ids=["ends at once", "never connects"])
 @pytest.mark.parametrize("which", PROGRAMS, ids=["the run's executor", "the run's own"])
 def test_SBX_35_STK_11_a_run_one_of_whose_containers_does_not_come_up_ends_with_its_last_lines(stack, which, then):
-    """SBX-35, SBX-33, STK-11: the program of the run's container, or of its executor's, prints 40 lines and one without a newline, and ends, or stays without ever connecting: the session ends with a message that names the container and has its last 20 lines, not the first; nothing that was started for the run is
+    """SBX-35, SBX-33, STK-11: the program of the run's container, or of its executor's, prints 40 lines and one more, which has no newline where it then ends (of one that runs on, what has none yet is in no log of Docker's), and ends, or stays without ever connecting: the session ends with a message that names the container and has its last 20 lines, not the first; nothing that was started for the run is
     left; and its lines are in the host's journal under claude-sandbox-run after that."""
     path, key = PROGRAMS[which]
     program, word = f"{shlex.quote(stack.checkout)}/{path}", f"the end of {which} by {then.split('(')[0]}"
@@ -150,7 +150,7 @@ def test_SBX_35_STK_11_a_run_one_of_whose_containers_does_not_come_up_ends_with_
     lines = kept.splitlines(keepends=True)
     at = next(i for i, line in enumerate(lines) if line.startswith("import "))
     try:
-        stack.sh(f"cat >{program}", user=NAME, input="".join([*lines[:at], BROKEN.replace("{word}", word).replace("{then}", then).replace("{key}", key), *lines[at:]]))
+        stack.sh(f"cat >{program}", user=NAME, input="".join([*lines[:at], BROKEN.replace("{word}", word).replace("{end}", "" if "exit" in then else "\\n").replace("{then}", then).replace("{key}", key), *lines[at:]]))
         stack.committed(f"a program that does not come up: {path}")
         assert stack.install().status == 0
         s = stack.runs.start()

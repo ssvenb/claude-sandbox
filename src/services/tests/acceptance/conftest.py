@@ -10,6 +10,7 @@
 The credentials service is the one service part 1 of the services' redesign moves onto the service
 interface: the interface's wire, callers, runs and jobs are seen through it.
 """
+import contextlib
 import json
 import os
 import shutil
@@ -180,17 +181,25 @@ def _service(home, which, env=None):
 def sandbox(home):
     """The sandbox service's daemon in `home`, answering (src/services/sandbox, its directory
     `sessions`), over a stand-in docker of its own, in whose containers its sessions' processes run (SBX-32); not started where the checkout has no service.json: the test's first call fails on it."""
-    from support.harness import Sandbox
-
     from acceptance.services import SANDBOX
+    with stand_in_docker() as env:
+        d = _service(home, SANDBOX, {**os.environ, "HOME": str(home), **env})
+        yield d
+        d.stop()
+
+
+@contextlib.contextmanager
+def stand_in_docker():
+    """A stand-in docker for a service that a test starts itself: what the service's environment has of it."""
+    from support.harness import Sandbox
     folder = Path(tempfile.mkdtemp(prefix="sbd-", dir="/tmp"))
     stand_in = Sandbox(folder)
     stand_in.docker()
-    d = _service(home, SANDBOX, {**os.environ, "HOME": str(home), **{n: stand_in.env[n] for n in ("PATH", "FAKE_DOCKER", "DOCKER_HOST", "CLAUDE_SANDBOX_BROKER")}})
-    yield d
-    d.stop()
-    stand_in.close()
-    shutil.rmtree(folder, ignore_errors=True)
+    try:
+        yield {n: stand_in.env[n] for n in ("PATH", "FAKE_DOCKER", "DOCKER_HOST", "CLAUDE_SANDBOX_BROKER")}
+    finally:
+        stand_in.close()
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.fixture

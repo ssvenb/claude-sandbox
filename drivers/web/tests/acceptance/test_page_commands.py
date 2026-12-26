@@ -28,8 +28,6 @@ from support.harness import REPO, load
 from acceptance.checkout import checkout
 from acceptance.services import POLL, SANDBOX, ask as ask_service, host_environment, needs_services, service_daemon, token
 from support.poll import leave
-from support.web import vscode_engine
-
 
 vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
 
@@ -112,9 +110,12 @@ def pages(tmp_path, ui_dist):
     (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({}))
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
+    (tmp_path / "bin").mkdir()  # the Docker in whose containers its runs' processes and executors are (SBX-32)
+    (tmp_path / "bin/docker").write_text(vscode_run.DOCKER)
+    (tmp_path / "bin/docker").chmod(0o755)
     env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
            "CLAUDE_SANDBOX_BROKER": "",
-           "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")}
+           "DOCKER_HOST": vscode_run.engine(tmp_path / "bin/docker")}
     host_environment(tmp_path, env)
     # The sandbox service's daemon (the session daemon) of this HOME, of the server's checkout, as its
     # unit has it answer (INST-142: no process of the sandbox starts one).

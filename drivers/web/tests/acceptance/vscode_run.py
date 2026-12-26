@@ -8,9 +8,10 @@ mirror there; and a stand-in docker for the run's VS Code container.
                              another driver deletes it (SVC-53); `.service_run` the run's id on the services; `.root` the checkout
                              whose plugins it runs: `root`, else a copy of this one of its own
     listed(ask_json, id)     whether the web UI server lists the session (`ended`: as an ended one)
-    DOCKER                   the stand-in: started attached or detached, the container serves on the
-                             WEB_SOCKET it was made with, answering each request with its head, until it is
-                             removed; each call's argv in <docker>.log, each name removed in <docker>.rm
+    DOCKER, engine(docker)   the stand-in, a program at the path `docker`, and Docker's API for it: its DOCKER_HOST. The VS Code container, the one whose program is told `--serve`, serves on the
+                             WEB_SOCKET it was made with once it is started, answering each request with its head, until it is
+                             removed; each call's argv in <docker>.log, its definition in <docker>.create, each time it is removed its name in <docker>.rm. Everything else, the runs' own containers
+                             among it (SBX-32), is the tests' stand-in Docker's (tests/stubs/fake_docker.py), whose state is in <docker>.others
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from support.harness import REPO
+from support.harness import REPO, fake_engine
 
 from acceptance.checkout import checkout
 from acceptance.services import started_in, AGENT, SANDBOX, STATE, ask, close_run, executor_command, let_go, open_run, service_daemon, until
@@ -31,10 +32,13 @@ RUN = "0a1b2c"
 STILL = "still"  # the runs' agent: claude's but for its host side, which does nothing
 
 DOCKER = r"""#!/usr/bin/env python3
-import json, os, signal, socket, sys, time
+import json, os, signal, socket, subprocess, sys, time
 me, args = os.path.realpath(__file__), sys.argv[1:]
 with open(me + ".log", "a") as f:
     f.write(json.dumps(args) + "\n")
+OTHERS = [sys.executable, "%(stub)s"]
+env = {**os.environ, "FAKE_DOCKER": me + ".others"}
+os.makedirs(me + ".others", exist_ok=True)
 
 def there(ref):  # the container made last, unless it was removed since
     try:
@@ -80,13 +84,28 @@ def described(made):
     return {"Id": "c" * 64, "Name": "/" + made["name"], "Image": made["Image"], "Config": {"Tty": False, "Labels": made["Labels"]},
             "State": {"Status": "running" if alive() else "exited", "Running": alive()}, "NetworkSettings": {"Ports": {}}, "Mounts": []}
 
-if args[0] == "info":
-    print(json.dumps({"Runtimes": {"runc": {}}, "ServerVersion": "27.0"}))
-elif args[0] == "build":
-    sys.stdin.buffer.read()
-elif args[0] == "ps":
-    print("c" * 64 if there("c" * 64) else "")
-elif args[0] in ("inspect", "rm", "start", "exec", "logs", "stop"):
+def ours(ref):
+    if ref == "c" * 64:
+        return True
+    try:
+        return json.load(open(me + ".create"))["name"] == ref
+    except FileNotFoundError:
+        return False
+
+if args[0] == "ps":
+    made, wanted = there("c" * 64), [args[i + 1].split("=", 1)[1].split("=", 1) for i, a in enumerate(args) if a == "--filter"]
+    if made and all(made["Labels"].get(w[0]) == w[-1] for w in wanted):
+        print("c" * 64)
+    sys.exit(subprocess.run([*OTHERS, *args], env=env).returncode)
+if args[0] == "inspect" and "c" * 64 in args[:-1] or not (args[0] in ("inspect", "rm", "start", "exec", "logs", "stop", "kill") and ours(args[-1])):
+    rest = [a for a in args if args[0] != "inspect" or not ours(a)]
+    if len(rest) == len(args) or there("c" * 64) is None:
+        os.execve(sys.executable, [*OTHERS, *args], env)
+    done = subprocess.run([*OTHERS, *rest], env=env, stdout=subprocess.PIPE)
+    if done.returncode:
+        sys.exit(done.returncode)
+    print(json.dumps([described(there("c" * 64)), *json.loads(done.stdout)]))
+else:
     made = there(args[-1])
     if made is None:
         sys.exit("Error response from daemon: No such container: " + args[-1])
@@ -113,7 +132,22 @@ elif args[0] in ("inspect", "rm", "start", "exec", "logs", "stop"):
         for fd in (0, 1, 2):
             os.dup2(null, fd)
         serve(made)
-"""
+""".replace("%(stub)s", str(REPO / "tests/stubs/fake_docker.py"))
+
+
+def engine(docker) -> str:
+    """Docker's API for the stand-in at the path `docker`."""
+    me = os.path.realpath(docker)
+    os.makedirs(f"{me}.others", exist_ok=True)
+
+    def create(name, body):
+        if (body.get("Cmd") or [""])[-1] != "--serve":
+            return fake_engine.fake_docker_create(f"{me}.others", name, body)
+        assert any(e.startswith("WEB_SOCKET=") for e in body["Env"])
+        with open(f"{me}.create", "w") as f:
+            json.dump({**body, "name": name}, f)
+        return "c" * 64
+    return fake_engine.serve(create, f"{me}.others")
 
 
 def mirror_of(home: Path, project="proj", run_id=RUN) -> Path:
@@ -178,7 +212,7 @@ class Running:
         if mirror:  # the agent service, which the host stages tell what the agent's home hook handed
             service_daemon(self.home, AGENT, env)
             assert "ok" in (said := open_run(self.home, self.service_run, env, AGENT[1])), f"open_run: {said}"
-        said = open_run(self.home, self.service_run, env, SANDBOX[1], agent=STILL, executor=executor_command(self.root),
+        said = open_run(self.home, self.service_run, env, SANDBOX[1], agent=STILL, session=self.id, executor=executor_command(self.root),
                         plugins=[{"name": name, "sibling": False} for name in enabled])
         assert "ok" in said, f"open_run: {said}"
         if mirror:  # its host stages (vs-code's hook asks for the mirror, MIR-08), done once the agent's, the last, has said so

@@ -26,9 +26,9 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance import bridge, sealed
-from acceptance.services import ADDRESSES, BLOCKS, ENVIRONMENT, SANDBOX, STATE, Block, Daemon, address_of, addresses, alive, ask, end_strays, greeted, kill_each, needs_services, started_in, strays, takes, token, until, value_of
+from acceptance.services import ADDRESSES, SANDBOX, STATE, Block, Daemon, address_of, addresses, alive, ask, end_strays, greeted, kill_each, needs_services, started_in, strays, token, until, value_of
 
-holders = load("src/services/tests/acceptance/test_session_holders.py")
+holders, fixtures = load("src/services/tests/acceptance/test_session_holders.py"), load("src/services/tests/acceptance/conftest.py")
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 PNG = "iVBORw0KGgo="
@@ -37,12 +37,12 @@ PNG = "iVBORw0KGgo="
 class Chat:
     """A chat session of the service in `home`, started by the driver: its process a stand-in bridge, or `argv`."""
 
-    def __init__(self, home, folder: Path, name: str = "c", argv=None, env=None, run_id="0a1b2c", held: tuple = ()):
+    def __init__(self, home, folder: Path, name: str = "c", argv=None, plan=None, run_id="0a1b2c", held: tuple = ()):
         self.home, self.name, self.folder, self.run_id = home, name, folder, run_id
         self.notes = folder / f"{name}-{time.monotonic_ns()}.notes"
         for what in held:
             Path(f"{self.notes}.{what}").touch()
-        said = self.ask("start", argv=argv or bridge.argv(self.notes), **started_in(home, folder), ui="chat", run_id=run_id, key=f"p/{name}", **({"env": env} if env and takes(home, SANDBOX[1], "start", "env") else {}))
+        said = self.ask("start", argv=argv or bridge.argv(self.notes), **started_in(home, folder), ui="chat", run_id=run_id, key=f"p/{name}", **({"plan": plan} if plan else {}))
         assert "ok" in said and said["ok"]["new"], said
         self.id = said["ok"]["session"]["id"]
 
@@ -504,16 +504,12 @@ class Cutting:
 @pytest.fixture
 def cutting(home):
     """A sandbox service whose holders reach it through a Cutting: (the daemon, the Cutting)."""
-    between, real = Cutting(home), os.environ[ADDRESSES]
-    d = Daemon(home, name=SANDBOX[1], folder=SANDBOX[0])
-    d.place = BLOCKS[-1].tree  # it listens at its own port; what it tells its holders, from HOME's environment file as it starts (INST-90), is the Cutting's
-    file = home / ENVIRONMENT
-    text = file.read_text()
-    file.write_text(text.replace(real, between.value))
-    d.start()
-    file.write_text(text)
-    yield d, between
-    d.stop()
+    between = Cutting(home)
+    with fixtures.stand_in_docker() as docker:
+        # Where the runs' own containers find the services is the stand-in docker's to say, as a network of theirs would (tests/stubs/own_containers.py).
+        d = Daemon(home, {**os.environ, "HOME": str(home), **docker, "FAKE_DOCKER_SERVICES": between.value}, name=SANDBOX[1], folder=SANDBOX[0])
+        yield d.start(), between
+        d.stop()
     end_strays(between.value)  # what a failed test left: its addresses are the Cutting's, not the test's block's, whose strays are ended anyway
     between.close()
 
@@ -572,20 +568,32 @@ def sealed_wire(between: Cutting, home):
     return Wire(Address(addresses(between.value)["sandbox"], "sandbox"), token(home, "driver"))
 
 
+# What a driver of the checkout hands the sandbox service's `start` for the run its arguments ask for: the command in the run's own container, and its plan (SBX-32, USR-02).
+STARTS = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from interfaces.driver.host import runs
+print(json.dumps({"argv": runs.in_the_image([*runs.command(), *sys.argv[2:]]), "plan": runs.plan_of(runs.parse(sys.argv[2:]))}))
+"""
+
+
 @pytest.fixture
 def whole(cred, tmp_path):
-    """A chat session as the web UI starts one: a run's process under its holder, the agent's container a stand-in docker's, whose program is the stand-in bridge; `whole(**how)` the Chat; `.between` a Cutting that the run's process
+    """A chat session as the web UI starts one: a run's process under its holder, in the run's own container, the agent's container a stand-in docker's, whose program is the stand-in bridge; `whole(**how)` the Chat; `.between` a Cutting that the run's process
     reaches the sandbox service through."""
     home = cred.sb.home
     between, made = Cutting(home), []
     notes = tmp_path / "in-the-container.notes"
     cred.sb.docker(on_start="exec " + " ".join(f"'{word}'" for word in bridge.argv(notes)) + "\n")
+    cred.service.extra["FAKE_DOCKER_SERVICES"] = between.value
 
     def start() -> Chat:
         needs_services(cred.copy.root)
         cred.sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {}})
-        env = cred.sb._env({ADDRESSES: between.value})
-        one = Chat(home, tmp_path, "whole", argv=[*cred.copy.command, "--run-id", env["RUN_ID"], "--chat"], env=env, run_id=env["RUN_ID"])
+        run_id = cred.sb.env["RUN_ID"]
+        done = subprocess.run([sys.executable, "-c", STARTS, str(cred.copy.root / "src"), "--run-id", run_id, "--chat"], cwd=cred.sb.cwd, env=cred.sb._env({}), capture_output=True, text=True, timeout=60, check=False)
+        assert done.returncode == 0, done.stderr
+        one = Chat(home, tmp_path, "whole", run_id=run_id, **json.loads(done.stdout.splitlines()[-1]))
         one.notes = notes
         made.append(one)
         return one.ready(120)

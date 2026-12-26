@@ -194,7 +194,7 @@ def container(host, name: str) -> dict:
 def networks(host, *labels: str) -> list[dict]:
     """Every network of the sandbox's, or those with these labels (`name=value`)."""
     found = host.docker("network", "ls", "--quiet", "--no-trunc", *[x for label in labels or ("claude-sandbox.owner",) for x in ("--filter", f"label={label}")]).split()
-    return json.loads(host.docker("network", "inspect", *found)) if found else []
+    return json.loads(host.sh(f"docker network inspect {' '.join(found)} 2>/dev/null; true")) if found else []  # but one that went meanwhile
 
 
 def secret_of(host, name: str) -> dict:

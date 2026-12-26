@@ -1,4 +1,4 @@
-"""Acceptance tests of a prompt on its way to the agent (REQUIREMENTS.md › Services › The sandbox service, SBX-44, SBX-45), for part 4.3b1 of stage 4: accepted, it reaches the session's agent exactly once and in order, whatever goes on the
+"""Acceptance tests of a prompt on its way to the agent (REQUIREMENTS.md › Services › The sandbox service, SBX-44, SBX-45), for part 4.3b1 of stage 4, and of one not delivered to a run that is resumed in a terminal (SBX-52), for step 1 of part 4.3b2: accepted, it reaches the session's agent exactly once and in order, whatever goes on the
 way (the service stopped, killed or started again; a connection cut at each hop: driver to service, service to holder, the run's process to the service, which has the agent's container's input), or it is marked as not delivered and handed
 to the resumed run. The faults are made to fall where a prompt could be lost, and over and over, not waited for.
 
@@ -83,6 +83,18 @@ class Chat:
         until(lambda: len(self.took) >= len(texts), within, 0.05)
         time.sleep(steady)
         assert self.took == texts, f"SBX-44: the agent has {self.took}, not {texts}; its bridge heard {bridge.said(self.notes)[-12:]}"
+
+    def terminal(self) -> dict:
+        """The run resumed in a terminal, as run.sh --resume starts one: the new session's summary; its process says each line it is given, into `<notes>.typed`."""
+        file = f"{self.notes}.typed"
+        said = self.ask("start", argv=[sys.executable, "-uc", f"import sys\nprint('up')\nfor line in sys.stdin:\n    open({file!r}, 'a').write(line)\n    if line.strip() == 'bye': break"],
+                        cwd=str(self.folder), ui="terminal", run_id=self.run_id, key=f"p/{self.name}", size=[24, 80])
+        assert "ok" in said and said["ok"]["new"], said
+        return said["ok"]["session"]
+
+    def typed(self) -> str:
+        file = Path(f"{self.notes}.typed")
+        return file.read_text() if file.exists() else ""
 
     def ended(self, within: float = 40) -> dict:
         assert until(lambda: self.ask("get", id=self.id)["ok"]["exit"] is not None, within, 0.1), "the session goes on"
@@ -732,6 +744,86 @@ def test_SBX_45_WEB_88_what_waited_for_an_agent_that_never_got_ready_goes_from_s
     last = chat("w").ready()
     last.prompt("and now")
     last.has([*texts, "and now"])
+
+
+def test_SBX_45_a_prompt_the_agent_took_whose_confirmation_never_came_is_handed_to_the_resumed_run_again(chat, sandbox):
+    """SBX-45, the one gap (ARCHITECTURE.md): the agent has taken a prompt, and its run's process is killed while the confirmation is on its way: the prompt is in the conversation as not delivered, and the resumed run's agent gets it again, once, with what was typed after it: twice is better than lost."""
+    one = chat("g").ready()
+    one.says("mute")
+    one.prompt("taken, and not said so")
+    one.has(["taken, and not said so"], steady=0.5)
+    one.says("hold")
+    one.prompt("not taken")
+    os.kill(holder_of(one.id), signal.SIGKILL)
+    one.says("end", "0")
+    texts = ["taken, and not said so", "not taken"]
+    assert shown(one.ended()["events"]) == [(text, False, True) for text in texts], f"SBX-45: {shown(one.snapshot()['events'])}"
+    again = chat("g").ready()
+    until(lambda: len(again.prompts()) >= 2, 40, 0.05)
+    time.sleep(1)
+    assert again.prompts() == texts, f"SBX-45: the resumed run's agent has {again.took}"
+
+
+# --- SBX-52: the run resumed in a terminal ------------------------------------------------------------------------------------------------------------------------
+
+def gone(one: Chat, session: str) -> None:
+    """The terminal session's agent told to end, and ended."""
+    with contextlib.closing(greeted(address_of(one.home, SANDBOX[1]), token(one.home, "driver"))) as w:
+        assert "ok" in w.call("attach", {"id": session}), "the check itself: the terminal is not attached"
+        w.sock.sendall(json.dumps({"in": base64.b64encode(b"bye\n").decode()}).encode() + b"\n")
+        assert until(lambda: one.ask("get", id=session)["ok"]["exit"] is not None, 20, 0.05), "the check itself: the terminal session goes on"
+
+
+# Each terminal session the run is resumed as: whether the service is killed as it starts and again once it ended, and whether it is forgotten then, as run.sh does with one whose end it showed.
+TERMINALS = {"once": [(False, False)], "twice": [(False, False)] * 2, "once, forgotten": [(False, True)], "twice, each forgotten": [(False, True)] * 2, "once, the service killed": [(True, False)],
+             "twice, each forgotten, the service killed": [(True, True)] * 2}
+
+
+@pytest.mark.parametrize("how", TERMINALS)
+def test_SBX_52_what_was_not_delivered_waits_through_a_terminal_for_the_next_chat_and_is_handed_to_nobody(chat, sandbox, how):
+    """SBX-52: a chat ends with three prompts that its agent has not confirmed, one with an image and a file. The run is resumed in a terminal, once or twice, whose agent is given nothing of them; the ended terminal session stays in the list or is forgotten, as run.sh does with one whose end it showed; the
+    service is killed meanwhile. Then the run is resumed as a chat: its conversation begins with the three, in order, marked as not delivered and not as waiting, the image and the file's name with them; its agent is given none of them, but what is said there. That one ends with a prompt of its own not
+    delivered: the next chat's agent is given this one alone."""
+    one = chat("t").ready()
+    one.prompt("had")
+    one.has(["had"], steady=0.2)
+    one.says("hold")
+    one.prompt("not had 1")
+    one.prompt("not had 2", images=[{"type": "image/png", "data": PNG}], files=[{"name": "notes.txt", "data": "aGk="}])
+    one.prompt("not had 3")
+    one.ask("stop", id=one.id)
+    wanted = [(f"not had {n}", False, True) for n in (1, 2, 3)]
+    assert shown(one.ended()["events"]) == [("had", False, False), *wanted]
+
+    def restart():
+        sandbox.kill()
+        sandbox.start()
+    for killed, forgotten in TERMINALS[how]:
+        s = one.terminal()
+        if killed:
+            restart()
+        gone(one, s["id"])
+        if forgotten:
+            one.ask("remove", id=s["id"])
+        if killed:
+            restart()
+    assert "not had" not in one.typed(), f"SBX-52: the terminal's agent was given {one.typed()!r}"
+    again = chat("t").ready()
+    again.prompt("and now")
+    again.has(["and now"])
+    events = again.snapshot()["events"]
+    assert shown(events) == [*wanted, ("and now", False, False)], f"SBX-52: the chat's conversation has {shown(events)}, not first the prompts that were not delivered, so marked"
+    [second] = [e for e in events if e.get("text") == "not had 2"]
+    assert [i["data"] for i in second.get("images", [])] == [PNG] and second.get("files") == ["notes.txt"], f"SBX-52: {second}"
+    assert len({e["id"] for e in events if e["type"] == "user"}) == 4, "SBX-52: two of them have one id, by which the page is told of each"
+    again.says("hold")
+    again.prompt("not had 4")
+    again.ask("stop", id=again.id)
+    again.ended()
+    last = chat("t").ready()
+    until(lambda: last.prompts(), 40, 0.05)
+    time.sleep(1)
+    assert last.prompts() == ["not had 4"], f"SBX-52, SBX-45: the chat after that one's agent has {last.took}"
 
 
 def test_SBX_45_what_a_bridge_that_does_not_confirm_was_sent_is_not_handed_on_again(chat):

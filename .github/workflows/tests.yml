@@ -361,8 +361,8 @@ jobs:
 
   # Parts side by side (.github/ci.py's PARTS["cross"]), the tests of the one job they were split from, none twice and none left
   # out: the services' stack, each file on a host of its own (systemd and a Docker Engine in a container of the runner's Docker, on
-  # which the installers run as root and as a user; one installs Sysbox's package from GitHub); the installers over stand-ins; and
-  # everything else (`take` empty): run.sh and the CLI, the launch, the chat bridges, CI's own; only the parts with tests to run (cross_parts).
+  # which the installers run as root and as a user; one installs Sysbox's package from GitHub); the installers over stand-ins; what
+  # the code and the workflows are to keep to; and everything else (`take` empty): run.sh and the CLI, the launch, the chat bridges; only the parts with tests to run (cross_parts).
   cross:
     name: Across components (${{ matrix.part }})
     needs: changes

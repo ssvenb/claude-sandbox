@@ -51,7 +51,7 @@ PARTS = {
         {"part": "services' runs and jobs", "components": "src/services", "take": " ".join(f"src/services/tests/acceptance/test_{name}.py" for name in (
             "run_container", "run_networks", "run_jobs", "session_holders", "user_files_jobs"))},
         {"part": "services' prompts and a plugin's reach", "components": "src/services", "dist": "load", "take": " ".join(f"src/services/tests/acceptance/test_{name}.py" for name in (
-            "prompts", "plugin_reach", "tied_containers", "job_executor"))},
+            "prompts", "plugin_reach", "built_images", "tied_containers", "job_executor"))},
         # The runtime port's contract test and the broker's networks, on the runner's own Docker: containers waited for, minutes in
         # one file, each test with names and an address range of its own.
         {"part": "the ports and their backends", "components": "src/broker src/orchestration src/storage", "dist": "load"},
@@ -71,6 +71,10 @@ PARTS = {
             "stack", "stack_whose", "stack_docker_restart"))},
         {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
             "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "services_install", "stack_install", "sweep_timer", "units"))])},
+        # What the code and the workflows are to keep to: each check over a copy of the repository, some tens of seconds a file.
+        {"part": "the repository's own checks", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
+            "ci_auto_merge", "ci_lab", "ci_mermaid", "ci_parts", "ci_pull_request", "ci_push", "ci_trace", "code_owners", "core_names_no_plugin", "layers", "logging_code", "logging_container_code",
+            "plugin_web_dependencies", "service_contracts", "service_files", "stack_file", "storage_layers", "unit_commands", "user_files_code"))},
         {"part": "run.sh, the launch, the chat bridges and the rest", "take": ""},
     ],
     "pages": [

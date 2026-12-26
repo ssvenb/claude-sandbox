@@ -371,3 +371,46 @@ def test_INST_113_a_run_whose_running_session_the_web_ui_started_is_refused_nami
     assert t.ended() == 1
     assert "web UI" in t.shown
     assert cli.starts() == 0 and len(cli.listed()) == 1
+
+
+# --- SBX-52: a run whose chat ended with a prompt not delivered ----------------------------------------------------
+
+@pytest.mark.parametrize("times", [1, 2], ids=["once", "twice"])
+def test_SBX_52_run_sh_resume_in_a_terminal_loses_no_prompt_that_was_not_delivered(cli, tmp_path, times):
+    """SBX-52: a run's chat, as the web UI has one, ends with a prompt its agent has not had; `run.sh --resume` takes the run up in this terminal, once or twice, whose agent is told nothing of it, and forgets each session as its end was seen; resumed as a chat, the run's conversation has the prompt first, marked as not
+    delivered, and its agent is not given it."""
+    from acceptance import bridge
+    first = cli.terminal("--run-id", "0a1b2c")
+    first.until("agent up")
+    first.type(b"bye\n")
+    assert first.ended() == 5
+
+    def chat(name):
+        """A chat of the run, its process the stand-in bridge: (its session's id, its notes)."""
+        notes = tmp_path / f"{name}.notes"
+        said = cli.held.start(argv=bridge.argv(notes), cwd=cli.cwd, ui="chat", run_id="0a1b2c", key=f"{cli.cwd}/0a1b2c", meta={"project": "", "role": ""})
+        assert said["new"], said
+        wait(lambda: cli.held.snapshot(said["session"]["id"])["ready"], "the chat's agent is ready")
+        return said["session"]["id"], notes
+
+    def wait(test, what, within=30):
+        end = time.monotonic() + within
+        while not test():
+            assert time.monotonic() < end, f"not within {within} s: {what}"
+            time.sleep(0.05)
+    sid, notes = chat("one")
+    (tmp_path / "one.notes.hold").touch()
+    cli.held.prompt(sid, "please do this")
+    cli.held.stop(sid)
+    wait(lambda: cli.held.get(sid)["exit"] is not None, "the chat ended")
+    for _ in range(times):
+        t = cli.terminal("--resume", "0a1b2c")
+        t.until("agent up")
+        t.type(b"bye\n")
+        assert t.ended() == 5 and "please do this" not in t.shown, f"SBX-52: the terminal's agent, or its user, is shown it:\n{t.shown}"
+        assert cli.listed() == [], "the check itself: run.sh forgets a session whose end it saw"
+    sid, notes = chat("two")
+    time.sleep(1)
+    users = [(e["text"], bool(e.get("undelivered")), bool(e.get("queued"))) for e in cli.held.snapshot(sid)["events"] if e["type"] == "user"]
+    assert users == [("please do this", True, False)], f"SBX-52: the chat's conversation has {users}"
+    assert bridge.took(notes) == [], f"SBX-52: its agent was given {bridge.took(notes)}"

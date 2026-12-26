@@ -2,7 +2,7 @@
 """The runtime port on a real Docker, through the broker install-host.sh set up (tests.yml, "Docker
 through the broker"): asked as a plugin of a run asks it, at the address of the user's sandbox service, which
 install.sh started (REQUIREMENTS.md › Runtime port; SBX-11): a build from a recipe, a container, a volume of a plugin's (SBX-37) and a container with a way out (NET-04), the broker as root, its mounts staged,
-what is refused (a path of the host's, SBX-50; the names, the labels and the images of the sandbox's own, SBX-46, SBX-51), and that no container but the run's own is reached,
+what is refused (a path of the host's, SBX-50; the names, the labels and the images of the sandbox's own, SBX-46, SBX-51, SBX-53), what the broker itself refuses its user of a service's container (SEC-119), and that no container but the run's own is reached,
 a service's least of all (SBX-43); before it, that every service install.sh started answers at its address, six of them in the containers of the stack (STK-01, STK-06, STK-08) and the sandbox
 service as a systemd user unit (until stage 4's part 4.3b2), and the user's job executor runs. The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
 interface's (SVC-14), in its TLS 1.3 connection with the key of the caller's token (SEC-97).
@@ -174,6 +174,8 @@ def not_a_plugins(context: str) -> None:
         "a build under the services' image's name": ("image.build", {"name": "claude-sandbox-host", "recipe": recipe}, "name"),
         "one with a tag": ("image.build", {"name": "docker.io/library/claude-sandbox-host:latest", "recipe": recipe}, "name"),
         "a label of the sandbox's": ("image.build", {"name": IMAGE, "recipe": recipe, "labels": {"claude-sandbox.service": "agent"}}, "labels"),
+        "Docker Compose's label of the stack": ("image.build", {"name": IMAGE, "recipe": f"{recipe}LABEL com.docker.compose.project=claude-sandbox\n"}, "recipe"),
+        "the same, from a build argument": ("image.build", {"name": IMAGE, "recipe": f"{recipe}ARG OF\nLABEL com.docker.compose.project=$OF\n", "args": {"OF": "claude-sandbox"}}, "com.docker.compose.project"),
         "the removal of an image": ("image.remove", {"ids": [i for i, _ in before]}, "image.remove"),
         "a mount of a path of the host's": ("workload.run", {"name": "claude-sandbox-ci-6", "image": IMAGE, "mounts": [path]}, context),
         "a service's container's name": ("workload.run", {"name": "claude-sandbox-agent-1", "image": IMAGE}, "claude-sandbox-agent-1"),
@@ -184,6 +186,23 @@ def not_a_plugins(context: str) -> None:
         print(f"{what}: {said}", flush=True)
         assert said.get("error", {}).get("kind") == "refused" and named in said["error"]["message"], f"{what} was not refused, naming {named}: {said}"
     assert images() == before and there() == there_before, "SBX-51, SBX-46: an image or a container is another after what was refused"
+
+
+def not_the_brokers_users() -> None:
+    """SEC-119, asked of the broker itself, past the sandbox service: a service's container is to its user as one that never was, and none is made with a label or under a name of a service's; each service's container is the one of before."""
+    def stack():
+        return broker("stack.status")["result"]["services"]
+    before, there_before = stack(), there()
+    for op, args in (("sandbox.exec", {"command": ["true"]}), ("sandbox.stop", {"timeout": 0}), ("sandbox.remove", {"force": True}), ("sandbox.logs", {})):
+        said, never = (json.dumps(broker(op, id=name, **args)).replace(name, "<name>") for name in ("claude-sandbox-agent-1", "claude-sandbox-ci-never"))
+        print(f"the broker, {op} of a service's container: {said[:300]}", flush=True)
+        assert said == never and json.loads(said).get("missing") is True, f"SEC-119: {op} of a service's container is answered {said[:300]}, and of one that never was {never}"
+    for what, args in (("a service's label", {"name": "claude-sandbox-ci-7", "labels": {"claude-sandbox.service": "agent"}}), ("a service's kind", {"name": "claude-sandbox-ci-7", "labels": {"claude-sandbox.kind": "service"}}),
+                       ("a service's name", {"name": "claude-sandbox-agent-2"})):
+        said = broker("sandbox.create", image=IMAGE, **args)
+        print(f"the broker, a container with {what}: {said}", flush=True)
+        assert said.get("refused") is True, f"SEC-119: a container with {what} was not refused: {said}"
+    assert stack() == before and there() == there_before, f"SEC-119: the stack or a container is another after what was refused: {stack()}, {there()}"
 
 
 def main(context: str) -> None:
@@ -199,6 +218,8 @@ def main(context: str) -> None:
         assert built["exit"] == 0, built["output"]
         assert printed("claude-sandbox-ci-1", "cat", "/seen") == "hello\n"
         not_a_plugins(context)
+        assert ok("image.build", name=IMAGE, recipe="FROM alpine\n")["exit"] == 0  # the refused build took the name from the image that had it
+        not_the_brokers_users()
         etc = {"source": {"host_path": "/etc"}, "target": "/h", "readonly": True}
         for what, args in (("a mount of /etc", {"image": IMAGE, "mounts": [etc]}), ("an image not the sandbox's", {"image": "alpine"})):
             refused = runtime("workload.run", name="claude-sandbox-ci-3", **args)

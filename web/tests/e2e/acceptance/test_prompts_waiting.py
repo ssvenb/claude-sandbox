@@ -101,3 +101,31 @@ def test_WEB_333_SBX_45_a_message_the_session_ended_without_is_shown_as_not_deli
         assert not WAITING.search(state_of(chat, "the second")) and state_of(chat, "the first") == "", when
         chat.reload()
         chat.wait_for_selector(".you:has-text('the second')")
+
+
+def test_SBX_52_WEB_333_a_message_not_delivered_is_shown_so_in_the_chat_after_a_terminal(chat, board, tmp_path):
+    """SBX-52, WEB-333: a session ends without a message; its run is resumed in a terminal (run.sh --resume), which has no conversation, and that session ends and is forgotten, as run.sh does; resumed on the dashboard, the run's chat has the message, shown as not delivered and not as waiting, and its agent is not given it."""
+    from acceptance.services import SANDBOX, ask
+    home = tmp_path  # the board's machine
+
+    def asked(op, **args):
+        said = ask(home, op, args, name=SANDBOX[1])
+        assert "ok" in said, f"the check itself: {op}: {said}"
+        return said["ok"]
+    chat.says("hold")
+    chat.write("please do this")
+    assert until(lambda: WAITING.search(state_of(chat, "please do this")), 15), "WEB-333: not shown as waiting"
+    chat.says("end", "0")
+    chat.wait_for_selector("text=Session ended", timeout=30_000)
+    [before] = [s for s in asked("list") if s["ui"] == "chat"]
+    terminal = asked("start", argv=[sys.executable, "-c", "print('up')"], cwd=str(home), ui="terminal", run_id=before["run_id"], key=before["key"], meta=before["meta"], size=[24, 80])["session"]
+    assert until(lambda: asked("get", id=terminal["id"])["exit"] is not None, 20), "the check itself: the terminal session goes on"
+    asked("remove", id=terminal["id"])
+    chat.goes_on("hold")
+    chat.goes_on("end")
+    s = board.resume()
+    tab = board.context.new_page()
+    tab.goto(f"{board.base.rstrip('/')}/chat#{s['id']}")
+    tab.wait_for_selector("#input:not([disabled])")
+    assert until(lambda: UNDELIVERED.search(state_of(tab, "please do this")), 20), f"SBX-52: not shown as not delivered: {tab.inner_text('#log')[-300:]!r}"
+    assert not WAITING.search(state_of(tab, "please do this")) and chat.took() == [], f"SBX-52: {state_of(tab, 'please do this')!r}, its agent has {chat.took()}"

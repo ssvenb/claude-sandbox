@@ -1,4 +1,4 @@
-"""What a run's code may ask of the runtime port (REQUIREMENTS.md › Services › The sandbox service, SBX-46, SBX-50, SBX-51; › Runtime port, RTM-02), for part 4.3b1 of stage 4
+"""What a run's code may ask of the runtime port (REQUIREMENTS.md › Services › The sandbox service, SBX-46, SBX-50, SBX-51; › Runtime port, RTM-02), for part 4.3b1 of stage 4 and, of Docker Compose's label, step 1 of part 4.3b2
 (ARCHITECTURE.md, What a plugin may ask): no path of the host but its run's sockets, no name of a container, an image or a label by which the sandbox finds its own, no image built from a directory or
 removed, and no backend of its choice. Asked at the service's address as a plugin and as the agent of a run (runtime.py's Port), over a stand-in docker whose calls say what it was asked, and tried as whoever
 wants past it would: by `..`, a link, another spelling, a second field, two calls at once, a service started again. A refusal says no more of what is there than of what is not."""
@@ -87,7 +87,8 @@ def own_sockets(port, run: str = rt.RUN) -> dict:
     said = port.call("pass_socket", {"name": "s", "container_dir": f"/run/of-{run[:6]}"}, "plugin:q", run)
     assert set(said) == {"ok"}, f"SBX-06: pass_socket answered {said}"
     state = port.sb.home / STATE
-    return {"its socket's": Path(said["ok"]["dir"]), "a route set's": made(state / f"credproxy/runs/{run}/net/siblings"), "the delegation service's": made(state / f"delegation/run-{run}")}
+    return {"its socket's": Path(said["ok"]["dir"]), "a route set's": made(state / f"credproxy/runs/{run}/net/siblings"), "a route set's for the agent": made(state / f"credproxy/runs/{run}/net/sandbox"),
+            "the delegation service's": made(state / f"delegation/run-{run}")}
 
 
 def not_its_own(port) -> dict:
@@ -100,7 +101,14 @@ def not_its_own(port) -> dict:
     inside, outside = sockets / "way-out", home / "way-in"  # links, both of the plugin's making: a hook runs as the user until part 4.3b2
     inside.symlink_to(home)
     outside.symlink_to(sockets)
-    beside = {"beside its sockets": made(run / "sockets-of-mine"), "beside its route sets": made(state / f"credproxy/runs/{rt.RUN}-2"), "beside its delegation directory": made(state / f"delegation/run-{rt.RUN}0")}
+    routes = state / f"credproxy/runs/{rt.RUN}"  # of a route set `sandbox` and `siblings` alone are the run's to have
+    (routes / "net/routes.json").write_text("{}")
+    page = made(run / "pages/p/socket")
+    (page.parent / "log").write_text("")
+    made(state / f"credproxy/runs/{rt.RUN}/net/of-mine")
+    beside = {"the directory of its sockets' directories": sockets.parent, "that of its page servers": run / "pages", "a page server's, whose log lies there": page.parent, "a page server's log": page.parent / "log",
+              "its route sets' own": routes, "a route set's own": routes / "net", "the proxy's file of its routes": routes / "net/routes.json", "another directory of a route set": routes / "net/of-mine",
+              "beside its sockets": made(run / "sockets-of-mine"), "beside its route sets": made(state / f"credproxy/runs/{rt.RUN}-2"), "beside its delegation directory": made(state / f"delegation/run-{rt.RUN}0")}
     return {
         "the root": "/", "/etc": "/etc", "a file": "/etc/passwd", "the user's home": home, "Docker's socket": "/var/run/docker.sock", "the broker's directory": "/run/claude-sandbox",
         "a directory in /tmp": made(port.sb.tmp / "shared"), "the service key": home / KEY, "the state directory": state, "the service's directory": state / "sessions",
@@ -254,6 +262,7 @@ THE_SANDBOXS = [name for base in ("claude-sandbox-host", "claude-agent") for nam
     base, f"{base}:latest", f"{base}:claude-project-widget", f"docker.io/{base}", f"docker.io/library/{base}:latest", f"index.docker.io/library/{base}", f"library/{base}", f"{base}@{DIGEST}", f"{base}:x@{DIGEST}")]
 # ARCHITECTURE.md, What a plugin may ask: each after `claude-sandbox.`
 LABELS = ["owner", "kind", "service", "session", "run", "home", "container", "tied", "log", "mounted", "inputs", "agent", "name", "file", "host-image", "arg.agent_version", "arg.x"]
+COMPOSE = "com.docker.compose.project"  # by which Docker Compose finds the stack's containers, where its value is the stack's project, claude-sandbox
 RECIPES = {
     "a LABEL": "FROM scratch\nLABEL claude-sandbox.inputs=x\n",
     "in small letters": "FROM scratch\nlabel claude-sandbox.owner=0\n",
@@ -262,17 +271,25 @@ RECIPES = {
     "in the older form": "FROM scratch\nLABEL claude-sandbox.home x\n",
     "for whoever builds on it": "FROM scratch\nONBUILD LABEL claude-sandbox.session=x\n",
     "put together from a build argument": "FROM scratch\nARG WHICH=claude-sandbox.service\nLABEL ${WHICH}=agent\n",
+    "Compose's, with the stack's project": f"FROM scratch\nLABEL {COMPOSE}=claude-sandbox\n",
+    "Compose's, quoted": f'FROM scratch\nLABEL "{COMPOSE}"="claude-sandbox"\n',
+    "Compose's, after one of the plugin's own": f"FROM scratch\nlabel mine=1 \\\n  {COMPOSE}='claude-sandbox'\n",
+    "Compose's, in the older form": f"FROM scratch\nLABEL {COMPOSE} claude-sandbox\n",
+    "Compose's, for whoever builds on it": f"FROM scratch\nONBUILD LABEL {COMPOSE}=claude-sandbox\n",
+    "another reader": "# syntax=example.com/a-reader\nFROM scratch\n",
 }
 
 
 @pytest.mark.parametrize("who", WHO)
 def test_SBX_51_no_image_is_built_under_a_name_of_the_sandboxs_or_from_a_directory_and_none_is_removed(port, tmp_path, who):
-    """SBX-51: image.build named `claude-sandbox-host`, which the services would run after the next boot, or `claude-agent`, with any tag, by digest, and in each spelling Docker takes for the same name; from a `context`,
+    """SBX-51: image.build named `claude-sandbox-host`, which the services would run after the next boot, or `claude-agent`, with any tag, by digest, and in each spelling Docker takes for the same name; under one that is not of the form `claude-sandbox-<name>[:<tag>]`; read by another reader than Docker's own; from a `context`,
     also under a name that is the plugin's to use, whether the directory is there or not; image.remove of an image of the sandbox's, of the plugin's own and of none: `refused`, naming the operation and the field, docker asked
     nothing, also once the service has started again."""
     (tmp_path / "context").mkdir()
     (tmp_path / "context/Dockerfile").write_text("FROM scratch\n")
     asked = [("image.build", "name", {"name": name, "recipe": "FROM scratch\n"}) for name in THE_SANDBOXS]
+    asked += [("image.build", "name", {"name": name, "recipe": "FROM scratch\n"}) for name in ("alpine", "claude-sandbox", "claude-sandbox-", "registry.example.com/claude-sandbox-probe", f"{IMAGE}@{DIGEST}", f"{IMAGE}:")]
+    asked += [("image.build", "args", {"name": IMAGE, "recipe": "FROM scratch\n", "args": {"BUILDKIT_SYNTAX": "example.com/a-reader"}})]
     asked += [("image.build", "context", {"name": IMAGE, "context": path}) for path in (str(tmp_path / "context"), str(port.sb.home / STATE), "/never-made")]
     asked += [("image.remove", "ids", {"ids": ids}) for ids in ([DIGEST], ["claude-sandbox-host"], [IMAGE], [])]
 
@@ -293,9 +310,9 @@ def test_SBX_51_no_container_and_no_image_gets_a_label_by_which_the_sandbox_find
     asked nothing; and the container of that name the plugin registered before runs on (SBX-13 would have removed it first)."""
     assert port.register({"name": "claude-sandbox-mine", "image": IMAGE}, who=who) == "claude-sandbox-mine"
     before, wrong = port.asked(), {}
-    for label in LABELS:
+    for label, value in ({f"claude-sandbox.{label}": str(os.getuid()) for label in LABELS} | {COMPOSE: "claude-sandbox"}).items():
         for more in ({}, {"claude-sandbox.probe": "x"}):
-            labels = {**more, f"claude-sandbox.{label}": str(os.getuid())}
+            labels = {**more, label: value}
             spec = {"name": "claude-sandbox-mine", "image": IMAGE, "labels": labels}
             for op, said in {**{via: started(port, via, spec, who) for via in STARTS},
                              "image.build": port.call("runtime", {"op": "image.build", "args": {"name": IMAGE, "recipe": "FROM scratch\n", "labels": labels}}, who)}.items():
@@ -308,7 +325,7 @@ def test_SBX_51_no_container_and_no_image_gets_a_label_by_which_the_sandbox_find
 
 @pytest.mark.parametrize("how", RECIPES)
 def test_SBX_51_a_recipe_gives_an_image_no_such_label_either(port, how):
-    """SBX-51: the label set by the recipe's own text in place of the field `labels`: every container of the image would have it. `refused`, naming `image.build` and `recipe`, docker asked nothing."""
+    """SBX-51: the label set by the recipe's own text in place of the field `labels`: every container of the image would have it; Docker Compose's too, where its value is the stack's project. `refused`, naming `image.build` and `recipe`, docker asked nothing."""
     before = port.asked()
     said = port.call("runtime", {"op": "image.build", "args": {"name": IMAGE, "recipe": RECIPES[how]}})
     assert refused(said, "image.build", "recipe"), f"SBX-51: {how}: {said}"
@@ -317,8 +334,8 @@ def test_SBX_51_a_recipe_gives_an_image_no_such_label_either(port, how):
 
 @pytest.mark.parametrize("who", WHO)
 def test_SBX_51_an_image_of_the_plugins_own_is_built_from_a_recipe_and_listed_as_before(port, who):
-    """SBX-51: what is the plugin's to use: a name that is only like one of the sandbox's, labels of its own, in the field and in the recipe, and a recipe that has the sandbox's words elsewhere."""
-    recipe = "FROM scratch\n# LABEL claude-sandbox.inputs=x\nLABEL claude-sandbox.probe=x mine=y\nENV OF=claude-sandbox.run\n"
+    """SBX-51: what is the plugin's to use: a name that is only like one of the sandbox's, labels of its own, in the field and in the recipe, Docker Compose's with another project's value among them, and a recipe that has the sandbox's words elsewhere."""
+    recipe = f"FROM scratch\n# LABEL claude-sandbox.inputs=x\nLABEL claude-sandbox.probe=x mine=y {COMPOSE}=widget com.docker.compose.service=agent\nLABEL {COMPOSE} claude-sandbox-widget\nENV OF=claude-sandbox.run\n"
     for name in ("claude-sandbox-vscode", "claude-sandbox-host-tools", "claude-sandbox-claude-agent"):
         said = port.call("runtime", {"op": "image.build", "args": {"name": name, "recipe": recipe, "labels": {"claude-sandbox.probe": "x"}}}, who)
         assert said.get("ok", {}).get("exit") == 0, f"SBX-51: {name}: {said}"

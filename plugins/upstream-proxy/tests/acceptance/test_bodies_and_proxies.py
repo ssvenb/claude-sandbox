@@ -1,11 +1,9 @@
 """upstream-proxy: the request's body the host proxy relays, or refuses as cut short or framed wrong,
 and the host's own HTTP(S) proxy it relays through (REQUIREMENTS.md › Plugins › upstream-proxy:
-UPX-39, UPX-40, UPX-41). Through the socket the sandbox is handed and the hosts the proxy then
+UPX-39, UPX-40, UPX-41). Over a tunnel of the sandbox's and the hosts the proxy then
 reaches (conftest.py's stand-in network)."""
-import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
 import pytest
 
@@ -43,7 +41,7 @@ def test_upx_39_a_chunked_body_of_many_chunks_with_extensions_and_trailers_is_re
     got = {}
 
     def during(stage):
-        got["answer"] = send_raw(upx.mounted(stage) / "api.sock",
+        got["answer"] = send_raw(upx.door(stage),
                                  b"POST /v1/x HTTP/1.1\r\nHost: 127.0.0.1:18080\r\nContent-Type: application/octet-stream\r\n"
                                  b"Transfer-Encoding: chunked\r\n\r\n" + raw)
     upx.serve(proxy_sb, upx.route(), during=during)
@@ -54,31 +52,21 @@ def test_upx_39_a_chunked_body_of_many_chunks_with_extensions_and_trailers_is_re
 
 # --- a body cut short or framed wrong (UPX-40) ------------------------------------------------------
 
-def send_raw(sock, data: bytes, timeout: float = 10) -> bytes:
-    """`data` sent over the route's socket as it is, the socket's sending side shut after it (the
-    client has nothing more to send); what comes back until the proxy closes or `timeout`."""
-    import tempfile
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(timeout)
-        # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and the
-        # credential proxy's run directories lie deep in HOME (CPX-01).
-        link = Path(tempfile.mkdtemp(prefix="ux-", dir="/tmp")) / "d"
-        link.symlink_to(Path(sock).parent)
+def send_raw(door, data: bytes, timeout: float = 10) -> bytes:
+    """`data` sent over a tunnel to the route as it is, the client's sending ended after it (it
+    has nothing more to send, SVC-87); what comes back until the proxy closes or `timeout`."""
+    with door.tunnel(60) as tunnel:
         try:
-            s.connect(str(link / Path(sock).name))
-        finally:
-            link.unlink()
-            link.parent.rmdir()
-        try:
-            s.sendall(data)
-            s.shutdown(socket.SHUT_WR)
+            tunnel.sendall(data)
+            tunnel.end()
         except (BrokenPipeError, ConnectionResetError):
             pass  # answered (and closed) before it was all sent: the answer is still there to read
+        tunnel.settimeout(timeout)
         out = b""
         try:
-            while chunk := s.recv(65536):
+            while chunk := tunnel.recv(65536):
                 out += chunk
-        except (socket.timeout, ConnectionResetError):
+        except (TimeoutError, ConnectionResetError):
             pass
         return out
 
@@ -117,7 +105,7 @@ def test_upx_40_a_body_cut_short_or_framed_wrong_is_a_400_and_nothing_is_relayed
     got = {}
 
     def during(stage):
-        got["answer"] = send_raw(upx.mounted(stage) / "api.sock", CUT[case])
+        got["answer"] = send_raw(upx.door(stage), CUT[case])
     upx.serve(proxy_sb, upx.route(maxBodyBytes=1000), during=during)
     assert status_of(got["answer"]) == 400, got["answer"][:300]
     assert net.seen == [], f"relayed: {[(s.method, s.target, s.body[:40]) for s in net.seen]}"
@@ -128,7 +116,7 @@ def test_upx_40_a_body_sent_whole_with_its_length_is_relayed(proxy_sb, upx, net)
     got = {}
 
     def during(stage):
-        got["answer"] = send_raw(upx.mounted(stage) / "api.sock", HEAD + b"Content-Length: 100\r\n\r\n" + b"x" * 100)
+        got["answer"] = send_raw(upx.door(stage), HEAD + b"Content-Length: 100\r\n\r\n" + b"x" * 100)
     upx.serve(proxy_sb, upx.route(maxBodyBytes=1000), during=during)
     assert status_of(got["answer"]) == 200, got["answer"][:300]
     [seen] = net.to("upstream.test")

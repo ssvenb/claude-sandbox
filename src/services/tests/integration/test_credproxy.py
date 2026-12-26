@@ -1,20 +1,21 @@
-"""The core credential proxy running: a client's request through forward.py's port, to proxy.py's
-socket, to a fake upstream. What each does to a request is in ../unit/test_credproxy.py."""
+"""The credential proxy running: a client's request at a route's port in a container (forward.py, started by credential-proxy.sh), over
+a tunnel to the service's daemon, which adds what the user's executor reads of the user's authentications, to a fake
+upstream. What each does to a request is in ../unit/test_credproxy.py."""
 import http.client
 import json
 import os
-import socket
-import subprocess
-import sys
+import shutil
+import tempfile
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
-from support.harness import REPO, load
 
-PROXY = REPO / "src/services/credproxy/host/proxy.py"
-forward = load("src/services/credproxy/container/forward.py")
+from acceptance.credproxy import NAME, Forwarding, open_run, served
+from acceptance.services import CREDPROXY, PORTS, Daemon, own_block, prepare, reachable, user_executor  # noqa: F401
+
+RUN = "0a1b2c-1a2b3c4d"
 
 
 # --- the running proxy ---------------------------------------------------------------------
@@ -26,11 +27,11 @@ class Upstream(ThreadingHTTPServer):
 
     def __init__(self):
         self.seen, self.redirects = [], {}
-        super().__init__(("127.0.0.1", 0), self.Handler)
+        super().__init__((reachable(), 0), self.Handler)  # which the proxy may relay to (CPX-10)
 
     @property
     def url(self):
-        return f"http://127.0.0.1:{self.server_address[1]}"
+        return "http://%s:%s" % self.server_address[:2]
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -84,37 +85,25 @@ def elsewhere():
     up.shutdown()
 
 
-AUTH = {"api": {"type": "api-key", "key": "k"}}
-
-
 class Proxy:
-    def __init__(self, dirpath, routes, auth=None):
-        self.dir = dirpath
-        (dirpath / "routes.json").write_text(json.dumps(routes))
-        self.auth = dirpath / "auth.json"
-        self.auth.write_text(json.dumps(AUTH if auth is None else auth))
-        self.auth.chmod(0o600)
-        args = [sys.executable, PROXY, "--auth-file", self.auth, dirpath / "routes.json", dirpath]
-        self.proc = subprocess.Popen(args, env={"PATH": os.environ["PATH"]},
-                                     stderr=subprocess.PIPE, text=True)
-        names = [r["name"] for r in routes]
-        deadline = time.time() + 10
-        while not all((dirpath / f"sandbox/{n}.sock").exists() for n in names):
-            if self.proc.poll() is not None:
-                raise AssertionError(f"proxy exited: {self.proc.stderr.read()}")
-            assert time.time() < deadline, "proxy sockets never appeared"
-            time.sleep(0.05)
-        # forward.py's bridge to the api route, as the container's credential-proxy.sh starts it
-        lsock = socket.socket()
-        lsock.bind(("127.0.0.1", 0))
-        lsock.listen()
-        self.port = lsock.getsockname()[1]
-        threading.Thread(target=forward.serve, args=({lsock: (self.port, str(dirpath / "sandbox/api.sock"))},),
-                         daemon=True).start()
+    """The service, the run's route set served, and the forwarder of the run's agent's container."""
+
+    def __init__(self, home, port, routes, auth):
+        file = home / ".config/claude-sandbox/auth.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(auth))
+        file.chmod(0o600)
+        env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+        self.port, self.running = port, []
+        self.running.append(Daemon(home, env, name=NAME, folder=CREDPROXY[0]).start())
+        self.running.append(user_executor(home, env))
+        open_run(home, RUN, env, entries=list(auth))
+        served(home, f"plugin:up@{RUN}", "up", routes, env)
+        self.forwarding = Forwarding(home, RUN, {"up": f"{port} api 1\n"}).ok()
 
     def request(self, method, path, body=None, headers=None):
         """To forward.py's port, as the agent's HTTP client in the container sends it."""
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         conn.request(method, path, body=body, headers=headers or {})
         resp = conn.getresponse()
         data = resp.read()
@@ -122,25 +111,29 @@ class Proxy:
         return resp, data
 
     def stop(self):
-        self.proc.kill()
-        self.proc.wait()
+        self.forwarding.__exit__()
+        for one in reversed(self.running):
+            one.stop()
 
 
 @pytest.fixture
-def start(short_tmp):
+def start(own_block):  # noqa: F811
+    home = Path(tempfile.mkdtemp(prefix="cpi-", dir="/tmp"))
+    prepare(home, {"PATH": os.environ["PATH"]})
     started = []
 
-    def make(routes, **kw):
-        p = Proxy(short_tmp, routes, **kw)
-        started.append(p)
-        return p
+    def make(routes, auth=None):
+        started.append(Proxy(home, own_block.first + len(PORTS), routes, auth or {"api": {"type": "api-key", "key": "k"}}))
+        return started[-1]
     yield make
     for p in started:
         p.stop()
+    shutil.rmtree(home, ignore_errors=True)
 
 
 def api_route(upstream, **cfg):
-    return {"name": "api", "upstream": upstream.url, "port": 18080,
+    """What the container knows the upstream by is the route's port, whichever its forwarder listens on here."""
+    return {"name": "api", "upstream": upstream.url, "port": 18080, "containers": "sandbox",
             "auth": {"credential": "api"}, **cfg}
 
 
@@ -171,7 +164,7 @@ def test_urls_are_rewritten_both_ways(start, upstream):
 
 
 def test_a_redirect_to_another_host_is_handed_back_not_followed_with_the_credential(start, upstream, elsewhere):
-    other_host = elsewhere.url.replace("127.0.0.1", "localhost") + "/secret"  # 127.0.0.1 is the upstream's
+    other_host = elsewhere.url + "/secret"
     upstream.redirects["/login"] = other_host
     p = start([api_route(upstream)])
     resp, _ = p.request("GET", "/login")

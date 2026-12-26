@@ -97,9 +97,9 @@ READ = "target.exists()"
 ELSEWHERE = '{op}(os.path.expanduser("~/.local/state/claude-sandbox/{place}"){args})'
 SERVICES = {
     # id: (the service's module the write is appended to, the file it writes, one it may write: none of the polling
-    # service's, which keeps no directory, SVC-10)
+    # service's, which keeps no directory, SVC-10, and none of the credential proxy's, which keeps nothing but its state, STO-14)
     "poll-in-agent": ("src/services/poll/host/daemon.py", "agent/stand-in", None),
-    "credproxy-in-sessions": ("src/services/credproxy/host/daemon.py", "sessions/stand-in", "credproxy/runs/a/0/routes"),
+    "credproxy-in-sessions": ("src/services/credproxy/host/daemon.py", "sessions/stand-in", None),
     "plugin-data-in-delegation": ("src/services/plugin_data/host/daemon.py", "delegation/stand-in", "plugin-data/files/keeper/stand-in"),
     "credentials-in-credproxy": ("src/services/credentials/host/daemon.py", "credproxy/stand-in", "credentials/runs/a/credentials/stand-in"),
     "agent-in-credentials": ("src/services/agent/host/daemon.py", "credentials/stand-in", "agent/homes/claude/0a1b2c/stand-in"),
@@ -216,7 +216,7 @@ def test_SVC_51_a_plugins_host_module_or_program_writing_a_file_fails_the_check(
 def test_SVC_51_a_service_writing_in_another_owners_place_fails_the_check(key, benign, writing):
     """SVC-50, SVC-51: each service alone writes its directory (SVC-10), and the agent service the user's
     agent login file; a service's module writing in another's fails the check, naming the file and the
-    line. The same write of a working file of its own (BENIGN) passes it."""
+    line. The same write of a working file of its own (BENIGN), where it has any, passes it."""
     _passes(benign)
     _named(writing, key)
 

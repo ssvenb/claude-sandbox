@@ -1,7 +1,6 @@
 """src/interfaces/driver/host/run_job.py: a run on the sandbox service, as the run's process has it: its job's
 executor started, what the job prints relayed, its spec waited for, and which runs still have a session."""
 import base64
-import os
 import sys
 import threading
 import types
@@ -200,8 +199,7 @@ def test_a_run_job_leaves_no_descriptor_open_opened_or_not(sandbox_home, tmp_pat
     monkeypatch.setattr(run_job, "EXECUTOR", None)
     env = sandbox_home.env_of_runs
 
-    def fds():
-        return len(os.listdir("/proc/self/fd"))
+    fds = sandbox_home.descriptors
     before = fds()
     for i in range(5):
         job = run_job.RunJob(env, f"0a1b2c-0000000{i}", [], AGENT)

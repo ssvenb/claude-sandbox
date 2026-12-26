@@ -383,8 +383,7 @@ def test_the_tests_in_process_stage_leaves_no_descriptor_open_per_run(sandbox_ho
                 stage.spec.state[key]()
             stage.spec.state[helpers.SANDBOX](f"plugin:p@{services.run}")
             support_stages.finished(stage, services)
-        def fds():
-            return len(os.listdir("/proc/self/fd"))
+        fds = sandbox_home.descriptors
         once(0)
         before = fds()
         for i in range(1, 3):

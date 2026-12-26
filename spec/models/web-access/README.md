@@ -65,6 +65,7 @@ stateDiagram-v2
     state "Request arrives" as Request
     state "Relayed to the demo, sign-in cookies removed" as Demo
     state "Answered 502" as Demo502
+    state "Relayed to the demo's old address, perhaps another container's" as OldDemo
     state "Guard" as Guard
     state "Refused with 403" as R403
     state "Page" as Page
@@ -79,6 +80,8 @@ stateDiagram-v2
     Request --> Demo : behind serve-oauth.py, a live demo's subdomain (WEB-20, WEB-22, WEB-24)
     Request --> Demo : not behind it, a live demo's name under localhost or another accepted name (WEB-330)
     Request --> Demo502 : a demo's name with no live demo, never a page of the server's own (WEB-249, SEC-112)
+    Request --> OldDemo : a resumed run's demo of before a crash, until the dev-server plugin's hook clears it (WEB-249, SEC-112)
+    Request --> Guard : a live demo's name under a name of WEB-122 alone (WEB-330), which it refuses (SEC-75)
     Request --> Guard : the name of the demo this server itself is (WEB-25)
     Request --> Guard : any other
     Guard --> R403 : Host not accepted, or a foreign Origin (SEC-75)
@@ -91,6 +94,7 @@ stateDiagram-v2
     Vsc --> Vsc503 : a session of the run runs, view not come within 20 s (WEB-253)
     Demo --> [*]
     Demo502 --> [*]
+    OldDemo --> [*]
     R403 --> [*]
     Page --> [*]
     Unbuilt --> [*]

@@ -98,7 +98,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Web UI › Demo servers behind sign-in
 
-- **SEC-112** If a request's Host is of the form `<RUN_ID>-<port>.<name>` and names no live demo of a session, then the web UI server shall answer it with 502 (WEB-249), never with a page or the API of its own, so that a demo's page still open in a browser after its demo has ended is no page of the web UI's own; a web UI server that is itself that demo (WEB-25) aside.
+- **SEC-112** If a request's Host is of the form `<RUN_ID>-<port>.<name>` and names no live demo of a session, then the web UI server shall answer it with 502 (WEB-249), never with a page or the API of its own, so that a demo's page still open in a browser after its demo has ended is no page of the web UI's own; a web UI server that is itself that demo (WEB-25) aside, and but for the window of WEB-249, which the sandbox accepts: after a crash or a reboot the name of a resumed run's old demo may lead to another container that has its address by then, until the dev-server plugin's hook clears it, never to a page or the API of the web UI server's own.
 - **WEB-22** While behind `serve-oauth.py`, when a request arrives for a demo's subdomain, the web UI server shall relay it to that demo after removing every cookie whose name begins with `_oauth2_proxy` (the sign-in's, its split parts and its CSRF cookie), so the demo cannot sign in as the user with them.
 
 ## Web UI › VS Code
@@ -181,7 +181,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Services › The runs' networks
 
 - **SEC-107** While a container of SEC-110 is on more than one network, it shall forward no packet from one to another, and drop a packet whose source address is not one of the network it came in on.
-- **SEC-113** The sandbox shall document that every local user of the machine can open connections to what an agent's container, a demo's container and a VS Code container listen on, at the container's own address, as no firewall rule of the sandbox's keeps them out: what an agent or a demo serves there answers them, VS Code's port refuses them (SEC-114), and no token, key or secret of the sandbox shall rest on their being kept out.
+- **SEC-113** The sandbox shall document that every local user of the machine can open connections to what an agent's container, a demo's container and a VS Code container listen on, at the container's own address, as no firewall rule of the sandbox's keeps them out: what an agent or a demo serves there answers them, VS Code's port refuses them (SEC-114), and no token, key or secret of the sandbox shall rest on their being kept out; the sandbox accepts besides that in the window of WEB-249 whoever reaches the web UI server's relay may reach one of them, on the old demo's port (SEC-112).
 
 ## Services › The credentials service
 

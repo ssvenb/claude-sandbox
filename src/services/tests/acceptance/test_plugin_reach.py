@@ -80,23 +80,20 @@ def made(path: Path) -> Path:
 
 
 def own_sockets(port, run: str = rt.RUN) -> dict:
-    """The directories that hold the run's sockets (ARCHITECTURE.md, What a plugin may ask): one of the sandbox service's, made by `pass_socket`, and where the credential proxy, which does not run here, makes its. The delegation
-    service makes none (ORC-56): that SBX-50 still names a directory of its is nobody's to use, and no test's to ask for."""
-    said = port.call("pass_socket", {"name": "s", "container_dir": f"/run/of-{run[:6]}"}, "plugin:q", run)
-    assert set(said) == {"ok"}, f"SBX-06: pass_socket answered {said}"
+    """The directories that hold the run's sockets (ARCHITECTURE.md, What a plugin may ask): where the credential proxy, which does not run here, makes its. The sandbox service makes none for a hook any more (SBX-06 is removed): that SBX-50
+    still names those of `pass_socket` is nobody's to use, and no test's to ask for."""
     state = port.sb.home / STATE
-    return {"its socket's": Path(said["ok"]["dir"]), "a route set's": made(state / f"credproxy/runs/{run}/net/siblings"), "a route set's for the agent": made(state / f"credproxy/runs/{run}/net/sandbox")}
+    return {"a route set's": made(state / f"credproxy/runs/{run}/net/siblings"), "a route set's for the agent": made(state / f"credproxy/runs/{run}/net/sandbox")}
 
 
 def not_its_own(port) -> dict:
     """Paths of the host a plugin might want, by what they are."""
     home, state = port.sb.home, port.sb.home / STATE
     own, others = own_sockets(port), own_sockets(port, OTHER)
-    sockets, run = own["its socket's"], state / "sessions/runs" / rt.RUN
+    sockets, run = own["a route set's"], state / "sessions/runs" / rt.RUN
     volume = port.have("plugin_volume", {"name": "data"})
     assert volume == f"plugin/p/{RUN_ID}/data"
-    inside, outside = sockets / "way-out", home / "way-in"  # links, both of the plugin's making, as its hook could make the first
-    inside.symlink_to(home)
+    outside = home / "way-in"  # a link of the plugin's making
     outside.symlink_to(sockets)
     routes = state / f"credproxy/runs/{rt.RUN}"  # of a route set `sandbox` and `siblings` alone are the run's to have
     (routes / "net/routes.json").write_text("{}")
@@ -104,7 +101,7 @@ def not_its_own(port) -> dict:
     (page.parent / "log").write_text("")
     logs = made(run / "page-logs/p")  # where a page server's log lies: beside `pages`, which the run's code can write to
     made(state / f"credproxy/runs/{rt.RUN}/net/of-mine")
-    beside = {"the directory of its sockets' directories": sockets.parent, "that of its page servers": run / "pages", "the directory of a page server's": page.parent, "a file beside a page server's socket's directory": page.parent / "log", "the page servers' logs": logs,
+    beside = {"the directory in which a service of before made its sockets": made(run / "sockets"), "one like those": made(run / "sockets/1a2b3c4d"), "that of its page servers": run / "pages", "the directory of a page server's": page.parent, "a file beside a page server's socket's directory": page.parent / "log", "the page servers' logs": logs,
               "its route sets' own": routes, "a route set's own": routes / "net", "the proxy's file of its routes": routes / "net/routes.json", "another directory of a route set": routes / "net/of-mine",
               "beside its sockets": made(run / "sockets-of-mine"), "beside its route sets": made(state / f"credproxy/runs/{rt.RUN}-2"), "beside its delegation directory": made(state / f"delegation/run-{rt.RUN}0")}
     return {
@@ -113,9 +110,9 @@ def not_its_own(port) -> dict:
         "the run's own directory, whose records are the service's": run, "every route set's": state / "credproxy/runs", "the delegation service's own": state / "delegation",
         "a volume of its own by its place": home / f".local/share/claude-sandbox/plugins/p/{RUN_ID}/data", "the run's credentials by their place": made(state / f"credentials/runs/{rt.RUN}/credentials"),
         **{f"another run's: {what}": path for what, path in others.items()}, **beside,
-        "up by ..": f"{sockets}/..", "far up by ..": f"{sockets}/../../../../..", "up and down again": f"{sockets}/../../../{OTHER}/sockets", "with a double slash": f"/{home}",
+        "up by ..": f"{sockets}/..", "far up by ..": f"{sockets}/../../../../..", "up and down again": f"{sockets}/../../../{OTHER}/net/siblings", "with a double slash": f"/{home}",
         "up from a route set's": f"{own['a route set\'s']}/../../../{OTHER}", "another run's: the delegation service's": made(state / f"delegation/run-{OTHER}"),
-        "a link in its sockets' directory that leads out": inside, "through that link": f"{inside}/{KEY}", "a link elsewhere that leads to its sockets, for now": outside,
+        "a link elsewhere that leads to its sockets, for now": outside,
         "nothing there": home / "never-made", "nothing there, up by ..": f"{sockets}/../../never-made",
     }
 
@@ -139,8 +136,8 @@ def turn(port, plugin: str = "") -> None:
 
 @pytest.mark.parametrize("who", WHO)
 def test_SBX_50_a_path_of_the_host_that_is_none_of_the_runs_sockets_is_refused_by_name_in_every_way_to_mount_one(port, who):
-    """SBX-50: the host's root, the user's home, the service key, Docker's socket, another run's sockets, a volume by its place, the run's own directory, a directory whose name only begins like the run's, a way out of
-    its sockets' directory by `..` or by a link put in it, a link elsewhere that leads there for now, and paths where nothing is: with pass_mount, sibling_pass, register_container and workload.run each time
+    """SBX-50: the host's root, the user's home, the service key, Docker's socket, another run's sockets, a volume by its place, the run's own directory, a directory whose name only begins like the run's, where `pass_socket` had its directories, a way out of
+    its sockets' directory by `..`, a link elsewhere that leads there for now, and paths where nothing is: with pass_mount, sibling_pass, register_container and workload.run each time
     `refused`, naming the path; docker is asked nothing, and nothing of it is in what the plugin handed (`plugin_spec`). The service started again refuses them as before."""
     paths = {what: str(path) for what, path in not_its_own(port).items()}
     plugin = who.removeprefix("plugin:") if who.startswith("plugin:") else ""
@@ -184,7 +181,7 @@ def binds(body: dict) -> dict:
 
 @pytest.mark.parametrize("who", WHO)
 def test_SBX_50_the_runs_own_sockets_are_mounted_as_before(port, who):
-    """SBX-50, until part 4.4: the directories that the sandbox service and the credential proxy made for the run's sockets: taken in every way, and mounted, before and after a restart."""
+    """SBX-50, until step 3 of part 4.4: the directories that the credential proxy made for the run's sockets: taken in every way, and mounted, before and after a restart."""
     own = own_sockets(port)
     held = []
     for n, when in enumerate(("before", "after")):
@@ -224,9 +221,8 @@ def test_SBX_50_what_plugin_spec_answered_is_mounted_and_nothing_beside_it(port)
 
 def test_SBX_50_a_route_sets_directories_go_by_the_path_as_written_alone(port):
     """SBX-50, from part 4.3b2 on: the sandbox service's container has not the credential proxy's directory: a container with `sandbox` or `siblings` of a route set of the run mounted is asked of Docker though the service finds nothing
-    there (what is not there the broker refuses, SEC-118); of another run's, of a neighbour or by `..` it is refused as ever; and one of the run's own sockets' directories, which it does have, only where it is there."""
+    there (what is not there the broker refuses, SEC-118); of another run's, of a neighbour or by `..` it is refused as ever; so is one where `pass_socket` had its directories."""
     state = port.sb.home / STATE
-    port.call("pass_socket", {"name": "s", "container_dir": "/run/s"}, "plugin:q")
     for n, path in enumerate((f"credproxy/runs/{rt.RUN}/net/sandbox", f"credproxy/runs/{rt.RUN}/net/siblings")):
         assert not (state / path).exists(), "the check itself: it is there"
         name = f"claude-sandbox-written-{n}"

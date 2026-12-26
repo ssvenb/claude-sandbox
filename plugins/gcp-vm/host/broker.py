@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """One Google Compute Engine VM for one sandbox, and the only way into it.
 
-Runs on the HOST, one per run: its host stage (plugin.py) starts it, and it ends with the run. It acts as a
+Runs in a container of its own beside the sandbox (SBX-38), one per run: its host stage (plugin.py) starts it, and it ends with the run. It acts as a
 gcp-service-account authentication, which never enters the container, so the agent cannot make
 a second VM or get past the quota check.
 
-Usage: broker.py --socket-fd N --token-fd N --run-id ID --project P --region R [options, see main()]
+Usage: broker.py --port N --run-id ID --project P --region R [options, see main()]
 
 `up` tries the region's zones that are UP, in name order, and creates the VM in the first with room
 for the machine type; it answers "capacity" only when none has. The VM's zone is in `status`.
 
 What it keeps is the run's entries in the plugin data service (DATA-10, SEC-73), put as the run's
-gcp-vm plugin (its token on --token-fd, SVC-32), which the plugin's exit hook removes: two SSH keys,
+gcp-vm plugin (its container's token, SVC-32), which the plugin's exit hook removes: two SSH keys,
 broker_ed25519, the broker's own (made on first start, kept for a resumed run), which the agent never
 sees, and agent_ed25519, the agent's, made anew for each VM it creates (VM-73); known_hosts, the VM's
 SSH host keys, learnt from its guest attributes before any login to it, which the broker's logins and
@@ -20,9 +20,9 @@ in, DATA-04); its log, broker.log (VM-106); and broker.json, which says that the
 as the plugin's own entry brokers/<RUN_ID> says to the brokers of other runs (VM-83). It writes no file on
 the host itself.
 
-Its socket is the sandbox service's (SEC-82, SBX-06): the listening socket the plugin's host stage
-asked for (run.pass_socket), inherited on --socket-fd; the container gets it at /run/gcp-vm/vm.sock.
-It takes one JSON request per connection, {"op": ...}, and answers one JSON line:
+It listens on --port in its own container alone (SEC-82), which the agent's reaches at the name `gcp-vm`. Everybody on this machine may reach it there too
+(SEC-113), so it takes one JSON request per connection, {"op": ..., "secret": ...}, and ends one that does not bring the secret the two containers were handed
+(SBX-39), unanswered (SEC-115). It answers one JSON line:
 
   up      the run's VM, created if there is none, once its SSH answers: {"vm": {...}}; or
           {"error": "quota" | "capacity" | "gce", "message": ..., "blocking": [...]}
@@ -38,19 +38,17 @@ The VM is deleted
   - when idle: no relayed connection open and no process of the agent's left in the VM (a
     detached test, tmux) for IDLE seconds. The broker checks for processes over its own SSH
     login, once a minute while nothing is connected;
-  - when the run ends (SIGTERM, or the run's job, which started it, gone: its standard input, which that
-    job holds open, at its end);
+  - when the run ends (SIGTERM; or the plugin data service says that the run is open no more, VM-81);
   - by Google itself after MAX_RUN (scheduling.maxRunDuration with instanceTerminationAction
     DELETE), whatever happens to this host;
   - by a later broker on this host, which deletes this host's VMs whose run has no broker left
     (by the plugin's own entries brokers/<RUN_ID>, and which of its runs are open: DATA-13).
 
-With --token-fd (the descriptor its run's plugin.py hands it the plugin's token on: SVC-32), the
-agent's key is put with the credentials service (put_credential, CRED-02) as /run/credentials/
+The agent's key is put with the credentials service (put_credential, CRED-02) as /run/credentials/
 gcp-vm-agent-key from the VM's creation, and removed (CRED-03) at its deletion; nowhere else in the
 sandbox (VM-73). `ssh vm` logs in with it.
 
-With --token-fd too, the VM is a chip on the run's session in the web UI while it exists: the run's
+The VM is a chip on the run's session in the web UI while it exists: the run's
 entry `items` in the plugin data service (DATA-09), put as the plugin of the run, which its source
 `vms` reads back every 2 s.
 """
@@ -81,12 +79,18 @@ import urllib.request
 # The checkout's src/ (common.host, the services' clients): this runs as a script of its own.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "src"))
 from common.host import Repeated, debug_on, get_logger, stamped  # noqa: E402
+from interfaces.service.host.client import Error, own_token  # noqa: E402
+from interfaces.service.host.credentials import Credentials  # noqa: E402
+from interfaces.service.host.plugin_data import PluginData  # noqa: E402
+from interfaces.service.host.sandbox import handed  # noqa: E402
 
 API = "https://compute.googleapis.com/compute/v1"
 IDLE = 5 * 60          # seconds with nothing connected and nothing running before the VM goes
 MAX_RUN = 5 * 3600     # Google deletes the VM this long after it started
 PROBE_EVERY = 60       # how often the VM is asked for the agent's processes while nothing is connected
 TICK = 10              # the idle watch's beat
+OPEN = 4               # and that of the look at whether the run is still open, which it finds within 10 s (VM-81)
+FIRST = 10             # seconds a connection has to send its request
 HOSTKEYS_SETTLE = 5    # seconds after the first host key, for the guest agent to publish the rest
 READY_TIMEOUT = 300    # for a new VM's SSH to take the broker's key
 TAG = "claude-sandbox-vm"  # the network tag a firewall rule lets the host's SSH in by
@@ -540,10 +544,11 @@ class Broker:
         with self.busy:
             if not self.vm:
                 return
+            if not wait:  # its deletion first: the run may be ending, and with it the services that are told the rest
+                self._send_delete()
             log.info(f"deleting {self.name} in {self.zone}, run {self.run_id}: {why}")  # LOG-23
             if not wait:
                 self.vm = None
-                self._delete_quietly()
                 return
             try:
                 self.compute.wait(self.compute.call("DELETE", f"zones/{self.zone}/instances/{self.name}"), self.zone)
@@ -730,6 +735,9 @@ class Broker:
     def _delete_quietly(self) -> None:
         """The VM's deletion sent, its host keys forgotten; a failure logged."""
         self._forget_hostkeys()
+        self._send_delete()
+
+    def _send_delete(self) -> None:
         try:
             self.compute.call("DELETE", f"zones/{self.zone}/instances/{self.name}")
         except GceError as e:
@@ -863,7 +871,7 @@ def _blocking_text(b: dict) -> str:
     return f"{b['metric']} in {b['scope']}: {b['usage']:g} of {b['limit']:g} used, {b['needed']:g} needed"
 
 
-# --- the socket ------------------------------------------------------------------------------
+# --- its port --------------------------------------------------------------------------------
 
 def relay(a: socket.socket, b: socket.socket) -> None:
     """Copy both ways until both sides are done: one side's end of input is passed on as the
@@ -884,18 +892,25 @@ def relay(a: socket.socket, b: socket.socket) -> None:
     t.join()
 
 
-def serve(broker: Broker, listening: socket.socket) -> socketserver.ThreadingUnixStreamServer:
-    """The broker's server on `listening`, a socket listening already (the sandbox service's, SEC-82):
-    it binds none itself."""
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+    request_queue_size = 64
+
+
+def serve(broker: Broker, port: int, secret: str) -> Server:
+    """The broker's server on `port` of its own container, for whoever brings `secret` (SEC-115)."""
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
-            line = self.rfile.readline(65536)
+            self.connection.settimeout(FIRST)
             try:
-                request = json.loads(line)
-                if not isinstance(request, dict):
-                    raise ValueError
-            except ValueError:
-                return self._answer({"error": "request", "message": "one JSON object per connection"})
+                request = json.loads(self.rfile.readline(65536))
+                brought = request.get("secret")
+                if not isinstance(brought, str) or not hmac.compare_digest(brought.encode(), secret.encode()):
+                    return
+            except (ValueError, AttributeError, OSError, RecursionError):
+                return
+            self.connection.settimeout(None)
             if request.get("op") == "ssh":
                 return self._ssh()
             self._answer(broker.handle(request))
@@ -921,31 +936,21 @@ def serve(broker: Broker, listening: socket.socket) -> socketserver.ThreadingUni
                 upstream.close()
                 broker.closed()
 
-    server = socketserver.ThreadingUnixStreamServer(None, Handler, bind_and_activate=False)
-    server.socket.close()
-    server.socket = listening
-    server.server_address = listening.getsockname()
-    server.daemon_threads = True
-    return server
+    return Server(("", port), Handler)
 
 
-def services_of(fd: int):
-    """The credentials service and the plugin data service as the plugin of the run, its token read
-    from descriptor `fd` (SVC-32), through the service interface's client half (this checkout's):
-    (credentials, data), (None, None) without one."""
-    if fd < 0:
-        return None, None
-    with os.fdopen(fd, "rb") as f:
-        token = f.read().decode().strip()
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "src"))
-    from interfaces.service.host.credentials import Credentials
-    from interfaces.service.host.plugin_data import PluginData
-    return Credentials(token), PluginData(token)
+def closed(data) -> bool:
+    """Whether the run is open no more, as the plugin data service says: it refuses the run's plugin then (SVC-31). One that is away, or fails, says nothing of it."""
+    try:
+        data.runs()
+    except Error as e:
+        return e.kind == "refused"
+    return False
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--socket-fd", type=int, required=True, help="the listening socket the sandbox service made (SBX-06)")
+    p.add_argument("--port", type=int, required=True, help="where it serves the agent, in its own container")
     p.add_argument("--run-id", required=True)
     p.add_argument("--project", required=True)
     p.add_argument("--region", required=True, help="the VM goes in the first of its zones with room")
@@ -958,17 +963,16 @@ def main(argv=None) -> int:
     p.add_argument("--service-account", default="")
     p.add_argument("--credential-file", default="")
     p.add_argument("--vm-service-account", default="", help="attached to the VM (default: none)")
-    p.add_argument("--token-fd", type=int, required=True, help="a descriptor the plugin's token is on: the agent's key goes to "
-                                                               "the credentials service with it (/run/credentials); its keys, "
-                                                               "known_hosts, log and chip to the plugin data service (the run's entries)")
     p.add_argument("--api", default=os.environ.get("GCP_VM_API", API), help=argparse.SUPPRESS)
     p.add_argument("--ssh-port", type=int, default=int(os.environ.get("GCP_VM_SSH_PORT", 22)), help=argparse.SUPPRESS)
     args = p.parse_args(argv)
 
-    listening = socket.socket(fileno=args.socket_fd)
-    credentials, data = services_of(args.token_fd)
-    if data is not None:
-        log.to.append(data)
+    own, secret = own_token(), handed("secret")
+    if own is None or secret is None:
+        log.error("no token or no secret: this is the gcp-vm plugin's to start, in a container of its own")
+        return 2
+    credentials, data = Credentials(own), PluginData(own)
+    log.to.append(data)
     try:
         token = google_token(args.service_account, args.credential_file)
         token()
@@ -993,7 +997,7 @@ def main(argv=None) -> int:
         log.error(f"{e.message if e.reason == 'unreachable' else 'Compute Engine refused: ' + e.message}")
         return 2
 
-    server = serve(broker, listening)
+    server = serve(broker, args.port, secret.decode().strip())
     stop = threading.Event()
 
     def end(why: str):
@@ -1009,13 +1013,12 @@ def main(argv=None) -> int:
         while not stop.wait(TICK):
             _quietly(broker.tick)
 
-    def owned():
-        """Its standard input is the run's job's to hold open: its end is the job's (VM-81)."""
-        while os.read(0, 1 << 10):
-            pass
-        end("the run's job is gone")
+    def follow():
+        while not stop.wait(OPEN):
+            if closed(data):
+                end("the run is open no more")
 
-    for work in (watch, owned):
+    for work in (watch, follow):
         threading.Thread(target=work, daemon=True).start()
     log.info(f"serving {args.run_id}'s VM ({args.machine_type} in {args.region}, project {args.project})")
     server.serve_forever()

@@ -1,9 +1,10 @@
 # shellcheck shell=sh
-# Agent stage: `ssh vm` into this sandbox's VM, through the broker's socket (bin/vm proxy), with the
+# Agent stage: `ssh vm` into this sandbox's VM, through the broker (bin/vm proxy), with the
 # key the broker hands over in /run/credentials while the VM exists, new for each VM (VM-73), never
 # copied to ~/.ssh; and the agent's tools for its VM.
 
-[ -S "${GCP_VM_SOCKET:-/run/gcp-vm/vm.sock}" ] || return 0
+# The secret by which this container is the broker's (SBX-39): none, no broker.
+[ -e "${SANDBOX_HANDED:-/run/claude-sandbox}/plugin-gcp-vm" ] || return 0
 
 # install.sh builds it in; an image from before that has no `ssh vm`, and should say so.
 command -v ssh >/dev/null 2>&1 || warn "gcp-vm: no ssh in this image; rebuild it (run.sh does) for \`ssh vm\`"

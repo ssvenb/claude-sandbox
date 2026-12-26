@@ -1,6 +1,6 @@
 """Acceptance tests of REQUIREMENTS.md › Services › The sandbox service (SBX-01..SBX-08; SBX-10..SBX-16 in
 test_run_container.py, test_runtime_port.py and test_tied_containers.py), PLG-41, PLG-42
-and PLG-54, AGT-89 (the run's container with an init process), SECURITY.md's SEC-29, and the
+and AGT-89 (the run's container with an init process), SECURITY.md's SEC-29, and the
 service-wide requirements as they hold of the sandbox service (SVC-02, SVC-10, SVC-15, SVC-27, SVC-37, SVC-38).
 
 Its daemon started as its container starts it (src/services/sandbox/service.json's command, its directory
@@ -13,18 +13,14 @@ test started (`proc.pid`)."""
 import json
 import os
 import signal
-import socket
-import stat
 import subprocess
 import sys
-import tempfile
 import time
-from pathlib import Path
 
 import pytest
 from support.harness import REPO
 
-from acceptance.services import SANDBOX, STATE, alive, ask, manifest_file, until
+from acceptance.services import SANDBOX, alive, ask, manifest_file, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -32,7 +28,7 @@ KINDS = {"bad_request", "unknown_op", "refused", "not_found", "conflict", "too_l
 RUN = "0a1b2c-1a2b3c4d"
 SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
 # SBX-08: the helpers of a run's hooks, each an op of the sandbox service.
-HELPERS = ("pass_env", "pass_value", "pass_mount", "pass_feature", "pass_port", "pass_build_arg", "pass_socket",
+HELPERS = ("pass_env", "pass_value", "pass_mount", "pass_feature", "pass_port", "pass_build_arg", "start_process",
            "sibling_pass", "plugin_siblings", "plugin_spec", "workspace_mirror", "runtime", "register_container")
 # SBX-07: the sessions' ops (start, attach, prompt, stop and the rest), the driver's alone.
 SESSIONS = ("start", "attach", "prompt", "stop")
@@ -96,13 +92,14 @@ def test_SBX_03_SBX_10_the_run_asks_for_its_container_by_one_op_of_the_drivers(s
 
 
 def test_SBX_08_the_run_helpers_are_ops_a_plugin_or_the_agent_of_the_run_may_call(sandbox):
-    """SBX-08: pass_env, pass_value, pass_mount, pass_feature, pass_port, pass_build_arg, pass_socket,
+    """SBX-08: pass_env, pass_value, pass_mount, pass_feature, pass_port, pass_build_arg, start_process,
     sibling_pass, plugin_siblings, plugin_spec, workspace_mirror, runtime and register_container are ops,
     callable by a plugin and the agent of the run, never by a polling job, a run's container, an executor or a holder; and no op
-    hands a plugin Docker itself (`sandbox_docker`, before the runtime port)."""
+    hands a plugin Docker itself (`sandbox_docker`, before the runtime port), or a socket of the host's (`pass_socket`, before SBX-38: SBX-06 is removed)."""
     ops = hello(sandbox)["ops"]
     assert set(HELPERS) <= set(ops), f"SBX-08: missing {sorted(set(HELPERS) - set(ops))}"
     assert "sandbox_docker" not in ops, "SBX-08: sandbox_docker is still an op"
+    assert "pass_socket" not in ops, "SBX-06 (removed): pass_socket is still an op"
     for name in HELPERS:
         callers = set(ops[name]["callers"])
         assert {"plugin", "agent"} <= callers and not {"poll", "container", "executor", "holder"} & callers, (name, ops[name])
@@ -119,10 +116,10 @@ def test_SBX_07_SVC_27_a_runs_plugin_calling_a_sessions_op_is_refused_naming_cal
 
 @pytest.mark.parametrize("identity", ["plugin:p", "agent:mine"])
 def test_SBX_08_SVC_27_a_caller_not_of_a_run_calling_a_run_helper_is_refused(sandbox, identity):
-    """SBX-08, SVC-27: a polling job's token (plugin:p) calling pass_env or pass_socket: refused,
+    """SBX-08, SVC-27: a polling job's token (plugin:p) calling pass_env or start_process: refused,
     naming the caller and the op; and the driver's sessions are none of its business."""
     ops = hello(sandbox)["ops"]
-    for op in ("pass_env", "pass_socket"):
+    for op in ("pass_env", "start_process"):
         assert op in ops, f"SBX-08: no op {op}"
         said = ask(sandbox.home, op, args_for(ops[op]), identity, name=SANDBOX[1])
         err = error(said, "refused")
@@ -494,79 +491,6 @@ def test_PLG_41_PLG_42_a_signal_to_the_runs_process_runs_the_on_exit_hooks_in_it
                 os.kill(e["pid"], signal.SIGKILL)
             except ProcessLookupError:
                 pass
-
-
-# --- SBX-06, PLG-54: pass_socket --------------------------------------------------------------------
-
-SOCKETS = COMMON + '''
-SERVER = "import os, socket, sys\\ns = socket.socket(fileno=int(sys.argv[1]))\\nwhile True:\\n    c, _ = s.accept()\\n    c.sendall(b'served by ' + str(os.getpid()).encode())\\n    c.close()\\n"
-
-def register(api):
-    api.on_start(start)
-
-def start(run):
-    got = tried(lambda: run.pass_socket("probe.sock", "/run/probe"))
-    if "ok" not in got:
-        log(what="socket", **got)
-        return
-    handed = got["ok"]
-    fd = handed if isinstance(handed, int) else handed.fileno()
-    import socket as so
-    s = so.socket(fileno=os.dup(fd))
-    listening = s.getsockopt(so.SOL_SOCKET, so.SO_ACCEPTCONN)
-    s.detach()
-    child = subprocess.Popen([sys.executable, "-c", SERVER, str(fd)], pass_fds=(fd,), start_new_session=True)
-    log(what="socket", ok=True, listening=listening, server=child.pid)
-'''
-
-
-def connect(path: Path) -> bytes:
-    link = Path(tempfile.mkdtemp(prefix="s-", dir="/tmp")) / "d"
-    link.symlink_to(path.parent)
-    try:
-        with socket.socket(socket.AF_UNIX) as s:
-            s.settimeout(10)
-            s.connect(str(link / path.name))
-            return s.recv(100)
-    finally:
-        link.unlink()
-        link.parent.rmdir()
-
-
-def test_SBX_06_PLG_54_pass_socket_hands_the_hook_a_listening_socket_in_a_directory_the_sandbox_service_makes_and_mounts(cred):
-    """PLG-54, SBX-06, SEC-82: run.pass_socket(name, container_dir) hands the hook a listening unix socket (a
-    descriptor a process it starts inherits and serves on); the socket `name` (mode 0600), which the plugin interface's
-    helper made, is in a directory of the run's own (0700) the sandbox service made in its own (sessions/), mounted read-only at
-    container_dir in the run's container; once the run is over, the directory is gone."""
-    cred.plugin("sockets", SOCKETS, priority=10)
-    hold = cred.sb.tmp / "hold"
-    proc = cred("sockets", popen=True, HOLD=str(hold))
-    server = None
-    try:
-        assert until(lambda: (cred.sb.tmp / "up").exists() or proc.poll() is not None, 90), "the run never started"
-        [said] = entries(cred.log(), "socket") or [None]
-        assert said is not None, f"the hook never ran: {proc.poll()}"
-        assert said.get("ok") is True, f"PLG-54: run.pass_socket failed: {said}"
-        server = said["server"]
-        assert said["listening"] == 1, "SBX-06: the socket handed is not listening"
-        seen = json.loads((cred.sb.tmp / "seen.json").read_text())
-        mounts = [b.split(":") for b in seen["binds"] if b.split(":")[1:2] == ["/run/probe"]]
-        assert len(mounts) == 1 and mounts[0][2:] == ["ro"], f"SBX-06: /run/probe not mounted read-only: {seen['binds']}"
-        source = Path(mounts[0][0])
-        assert (cred.sb.home / STATE / "sessions") in source.parents, f"SBX-06: {source} is not in the sandbox service's directory"
-        assert stat.S_IMODE(source.stat().st_mode) == 0o700, f"SBX-06: {source} is {oct(source.stat().st_mode)}"
-        sock = source / "probe.sock"
-        assert stat.S_ISSOCK(sock.lstat().st_mode) and stat.S_IMODE(sock.lstat().st_mode) == 0o600, oct(sock.lstat().st_mode)
-        assert connect(sock) == f"served by {server}".encode(), "SBX-06: the hook's process does not serve the socket"
-    finally:
-        hold.touch()
-        proc.communicate(timeout=120)
-        if server:
-            try:
-                os.kill(server, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-    assert until(lambda: not source.exists(), 15), f"SBX-06: {source} is still there after the run"
 
 
 # --- SVC-37, SVC-38: a run's job outlives the daemon ---------------------------------------------------

@@ -29,7 +29,7 @@ from pathlib import Path
 
 from common.host import Die
 from interfaces.plugin.host.plugins import host_files
-from interfaces.service.host.sandbox import FURTHER, HANDED
+from interfaces.service.host.sandbox import FURTHER, PLACE, laid_out  # noqa: F401  laid_out: the executor's, of what this process was handed
 from interfaces.service.host.sandbox import handed as value_handed
 
 from . import auth, config, federated, scopes
@@ -37,35 +37,11 @@ from . import auth, config, federated, scopes
 MOST = 640 << 10  # bytes of the files together (USR-06)
 SETTINGS, HOST = "settings", "host"  # in the plan: the settings directory the run's jobs find, and the host files
 CREDENTIAL = "credential"  # the file of a credentialFile (AUTH-03)
-# Where a run's jobs find the plan's files, in the container of its executor. The tests, whose containers are processes of one machine, have another.
-PLACE = os.environ.get("CLAUDE_SANDBOX_PLAN_PLACE") or "/tmp/plan"
 
 
 def handed() -> dict | None:
     found = value_handed("plan")
     return json.loads(found) if found else None
-
-
-def laid_out(planned: dict, place: str = PLACE) -> None:
-    """Each file a link to its value in the secret, so that one put anew (USR-13) is what the next reader finds, in directories of the user's alone; a
-    path of the plan that holds nothing is a directory."""
-    os.makedirs(place, mode=0o700, exist_ok=True)
-
-    def folder(parts) -> str:
-        at = place
-        for part in parts:
-            at = os.path.join(at, part)
-            if not os.path.isdir(at):
-                os.mkdir(at, 0o700)
-        return at
-    for file in planned["files"]:
-        *way, name = file["path"].split("/")
-        link = os.path.join(folder(way), name)
-        os.symlink(os.path.join(os.environ[HANDED], file["key"]), f"{link}.new")
-        os.replace(f"{link}.new", link)
-    for path in planned["paths"].values():
-        if not os.path.exists(os.path.join(place, path)):
-            folder(path.split("/"))
 
 
 class Gathered:

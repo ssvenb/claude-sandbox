@@ -67,7 +67,7 @@ def test_JOB_02_opening_a_run_starts_its_executor_with_its_token_and_has_the_run
     [asked] = sb.svc.fake.of("workload.run")
     sid = sb.record()["state"]["session"]
     assert (asked["name"], asked["command"], asked["args"]) == (f"claude-sandbox-executor-{sid}", "/executor", ["-I"])
-    assert [m["source"] for m in asked["mounts"]] == [{"secret": f"sandbox/{sid}-executor"}, {"host_path": str(sb.svc.run_dir(RUN) / "sockets")}]
+    assert [m["source"] for m in asked["mounts"]] == [{"secret": f"sandbox/{sid}-executor"}]
     assert (sb.svc.dir / "secrets" / f"{sid}-executor" / "token").read_text() == token(sb.home, f"executor@{RUN}") and token(sb.home, f"executor@{RUN}") not in json.dumps(asked)
     job = sb.executor().ok().job()
     assert (job["kind"], job["args"], job["env"]) == ("stage", [RUN], {"RUN_ID": "0a1b2c", "X": "1"})

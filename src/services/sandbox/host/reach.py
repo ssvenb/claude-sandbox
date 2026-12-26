@@ -7,17 +7,14 @@ What a plugin may ask): the names and labels by which the sandbox finds its own 
                                backend is asked. How a recipe is read is Docker's to say, and may change: what no image may have in
                                the end the daemon looks at once it is built (`given`), however the recipe came to it
     given(labels, …)           the first label of an image there is that the sandbox keeps for itself, or None
-    Sockets(state, run).has(path)    whether a path of the host leads to one of the run's directories of sockets (SBX-50):
-                               True or False, None where by its words alone it is a place elsewhere
+    Sockets(state, run).has(path)    whether a path of the host leads to one of the run's directories of sockets (SBX-50)
 
-All goes by what was asked alone, but `has`, which looks at what is there and tells who asks nothing of it.
+All goes by what was asked alone.
 """
 from __future__ import annotations
 
-import contextlib
 import os
 import re
-import stat
 from pathlib import Path
 
 from services.interface import wire
@@ -137,51 +134,14 @@ def refused(op: str, args: dict) -> str | None:
 
 
 class Sockets:
-    """The directories that hold the sockets made for the run `run` (a Run, services/interface): those of pass_socket,
-    this service's, and those the credential proxy makes under the state directory `state`: these go by the path as it is
-    written, since this service's container has them not, and what the broker finds there it opens as it does every source."""
+    """The directories that hold the sockets made for the run `run` (a Run, services/interface): those the credential proxy makes under the state
+    directory `state`, by the path as it is written, since this service's container has them not, and what the broker finds there it opens as it does every
+    source."""
 
     def __init__(self, state: Path, run):
-        own = run.dir.relative_to(state).parts
-        # Where each lies: from which directory on no link is followed, the folders on the way, those after them that a path is to name, and whether
-        # it is looked at.
-        self.places = [
-            (state, (*own, "sockets"), (None,), True),
-            (state, (wire.DIRECTORIES["credproxy"], "runs", run.id), (None, ("sandbox", "siblings")), False)]
+        self.at = os.path.join(state, wire.DIRECTORIES["credproxy"], "runs", run.id)
 
-    def has(self, path: str) -> bool | None:
-        if os.path.normpath(path) != path or "\0" in path:  # up by .., a doubled or a last slash
-            return None
-        for base, way, named, looked in self.places:
-            if path != (at := os.path.join(base, *way)) and not path.startswith(at + "/"):
-                continue
-            rest = path[len(at) + 1:].split("/") if path != at else []
-            if len(rest) < len(named) or any(want is not None and part not in want for part, want in zip(rest, named)):
-                return None
-            return not looked or leads(base, [*way, *rest])
-        return None
-
-
-@contextlib.contextmanager
-def entered(base: Path, parts):
-    """A descriptor of the directory `parts` under `base`, each on the way opened without following a link (SEC-120): OSError where one is no
-    directory."""
-    at = os.open(base, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
-    try:
-        for part in parts:
-            inner = os.open(part, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=at)
-            os.close(at)
-            at = inner
-        yield at
-    finally:
-        os.close(at)
-
-
-def leads(base: Path, parts: list, kinds=(stat.S_ISDIR, stat.S_ISSOCK)) -> bool:
-    """Whether `parts` under `base` is a directory or a socket (of `kinds`), reached through directories alone and no link."""
-    try:
-        with entered(base, parts[:-1]) as at:
-            mode = os.stat(parts[-1], dir_fd=at, follow_symlinks=False).st_mode
-            return any(kind(mode) for kind in kinds)
-    except OSError:
-        return False
+    def has(self, path: str) -> bool:
+        if os.path.normpath(path) != path or "\0" in path or not path.startswith(self.at + "/"):  # up by .., a doubled or a last slash; or elsewhere
+            return False
+        return path[len(self.at) + 1:].split("/")[1:2] in (["sandbox"], ["siblings"])

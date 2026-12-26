@@ -1,8 +1,5 @@
 """src/services/sandbox/host/reach.py: what a plugin or the agent of a run may not ask of the runtime port (SBX-46, SBX-50, SBX-51), told from what was asked alone. That the service refuses it so, whoever asks and however, is the
 acceptance tests' (test_plugin_reach.py)."""
-import os
-import shutil
-import socket
 import time
 import types
 
@@ -118,50 +115,13 @@ def test_a_recipe_made_to_take_long_does_not(recipe):
 
 # --- SBX-50 ---------------------------------------------------------------------------------------------------------------------
 
-@pytest.fixture
-def places(tmp_path):
-    """A run's directories of sockets, there: (`has(path)`, the state directory, the run)."""
+def test_the_directories_of_a_runs_route_sockets_and_nothing_beside_them(tmp_path):
+    """By the path as it is written: the service's container has them not, and the broker looks (SEC-118)."""
     state = tmp_path / "state"
-    run = types.SimpleNamespace(id=RUN, dir=state / "sessions/runs" / RUN, state={})
-    for folder in ("sessions/runs/{}/sockets/0", "sessions/runs/{}/page-logs", "credproxy/runs/{}/net-1/siblings", "credproxy/runs/{}/net-1/sandbox"):
-        (state / folder.format(RUN)).mkdir(parents=True)
-    return lambda path: reach.Sockets(state, run).has(str(path)), state, run
-
-
-def test_the_directories_of_a_runs_sockets_and_a_socket_in_one(places):
-    has, state, run = places
-    with socket.socket(socket.AF_UNIX) as s:
-        here = os.getcwd()
-        os.chdir(run.dir / "sockets/0")  # its address has room for 107 bytes
-        try:
-            s.bind("s")
-        finally:
-            os.chdir(here)
-    for path in (run.dir / "sockets/0", run.dir / "sockets/0/s", state / f"credproxy/runs/{RUN}/net-1/siblings", state / f"credproxy/runs/{RUN}/net-1/sandbox"):
+    has = reach.Sockets(state, types.SimpleNamespace(id=RUN)).has
+    routes = f"{state}/credproxy/runs/{RUN}"
+    for path in (f"{routes}/net-1/siblings", f"{routes}/net-1/sandbox", f"{routes}/net-1/sandbox/a.sock"):
         assert has(path) is True, path
-    shutil.rmtree(state / "credproxy")  # which the service's container has not: the broker looks (SEC-118)
-    assert has(state / f"credproxy/runs/{RUN}/net-1/sandbox") and has(state / f"delegation/run-{RUN}") is None and has(run.dir / "sockets/1") is False
-
-
-def test_what_lies_beside_them_is_none(places):
-    """The log of a page server, what the credential proxy keeps of a route set, the directory of all; and a file or a link in a socket's place."""
-    has, state, run = places
-    (run.dir / "sockets/0/file").write_text("x")
-    (run.dir / "sockets/0/link").symlink_to(run.dir / "sockets/0")
-    for path in (run.dir, run.dir / "sockets", run.dir / "page-logs", run.dir / "page-logs/p", state / f"credproxy/runs/{RUN}", state / f"credproxy/runs/{RUN}/net-1", state / f"credproxy/runs/{RUN}/net-1/routes.json",
-                 state.parent, f"{run.dir}/sockets/0/", f"{run.dir}/./sockets/0", f"{run.dir}/sockets/0\0", "", "sockets/0"):
-        assert has(path) is None, path
-    for path in (run.dir / "sockets/0/file", run.dir / "sockets/0/link", run.dir / "sockets/0/none", run.dir / "sockets/none"):
+    for path in (routes, f"{routes}/net-1", f"{routes}/net-1/routes.json", f"{routes}-2/net-1/sandbox", f"{routes}/net-1/sandbox/", f"{routes}/./net-1/sandbox", f"{routes}/net-1/sandbox\0",
+                 f"{routes}/net-1/sandbox/../../../x", f"{state}/sessions/runs/{RUN}/sockets/0", f"{state}/delegation/run-{RUN}", str(state), "", "net-1/sandbox"):
         assert has(path) is False, path
-
-
-def test_one_whose_directory_was_swapped_for_a_link_is_none_any_more(places, tmp_path):
-    has, state, run = places
-    (tmp_path / "elsewhere/0").mkdir(parents=True)
-    path = run.dir / "sockets/0"
-    path.rmdir()
-    path.symlink_to(tmp_path / "elsewhere/0")
-    assert has(path) is False
-    (run.dir / "sockets").rename(run.dir / "away")
-    (run.dir / "sockets").symlink_to(tmp_path / "elsewhere")  # a real directory at its end, a link on the way
-    assert has(path) is False

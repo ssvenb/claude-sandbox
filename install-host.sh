@@ -242,6 +242,16 @@ else
     whose=$(id -nu "$before" 2>/dev/null) || whose="uid $before"
     warn "this machine's Docker broker and the services' stack are $USER_NAME's from now on, one user's at a time: the sandbox of $whose no longer works."
   fi
+  # The sessions of a broker of before the services' stack hang on their connection to it: they end as it is restarted below (INST-155).
+  if [ -e "$broker_dir/broker.py" ] && [ ! -e "$broker_dir/stack.py" ]; then
+    lost="the running sessions end now, as Docker's broker is restarted, and what their agents have not pushed from /workspace is lost"
+    if names=$(docker ps --filter label=claude-sandbox.owner --format '{{.Names}}' 2>/dev/null); then
+      runs=$(sed -nE 's/^sandbox-([0-9a-f]{6})$/\1/p' <<<"$names" | paste -sd ' ')
+      [ -z "$runs" ] || warn "$lost: $runs. Each can be resumed once ./install.sh is through."
+    else
+      warn "$lost. Docker does not say which containers run, so which sessions run cannot be told."
+    fi
+  fi
   mkdir -p "$broker_dir" && chmod 755 "$broker_dir"
   # There from the first file that changes until systemd has all of it: what a run that was cut short in between wrote is as good as new to the next.
   unfinished="$broker_dir/.unfinished"

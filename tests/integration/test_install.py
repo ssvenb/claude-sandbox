@@ -271,6 +271,42 @@ def test_a_new_broker_is_restarted_onto(host):
     assert (host.broker / "broker.py").read_bytes() == (REPO / "src/broker/broker.py").read_bytes()
 
 
+def of_before_the_stack(host, ps: str) -> None:
+    """Root's copy of the broker of a version before the services' stack, and a docker whose `ps` does that, which notes in `late` that a file of the broker had changed by then."""
+    host.root()
+    assert host.install_host().returncode == 0
+    (host.broker / "stack.py").unlink()
+    (host.broker / "broker.py").write_text("old")
+    docker = (host.stubs / "docker").read_text()
+    says, _, rest = docker.partition("\n")
+    (host.stubs / "docker").write_text(f'{says}\ncase "$*" in "ps --filter label=claude-sandbox.owner "*) [ "$(cat "{host.broker}/broker.py")" = old ] || touch "{host.tmp}/late"; {ps}; exit ;; esac\n{rest}')
+
+
+@pytest.mark.parametrize("ps, says", [
+    ("printf 'sandbox-0a1b2c\\nclaude-sandbox-vscode-1001-0a1b2c\\nsandbox-ffffff\\nmy-sandbox-aaaaaa\\n'", "is lost: 0a1b2c ffffff."),
+    ("exit 1", "cannot be told"),
+    ("true", None),
+    ("echo claude-sandbox-vscode-1001-0a1b2c", None),
+])
+def test_INST_155_the_sessions_that_the_new_broker_ends_are_named_and_it_goes_on(host, ps, says):
+    of_before_the_stack(host, ps)
+    done = host.install_host()
+    assert done.returncode == 0 and "try-restart claude-sandbox-broker.service" in "\n".join(done.log), done.stdout + done.stderr
+    said = [line for line in done.stderr.splitlines() if "/workspace" in line]
+    assert len(said) == (says is not None) and all(line.startswith("⚠️  install-host.sh: the running sessions end now") and says in line for line in said), done.stderr
+    assert (host.broker / "stack.py").is_file() and not (host.tmp / "late").exists()
+    again = host.install_host()
+    assert again.returncode == 0 and "/workspace" not in again.stderr
+
+
+def test_INST_155_a_first_broker_and_one_of_the_stacks_versions_end_no_session(host):
+    host.root()
+    host.docker(running="abc123")
+    assert "/workspace" not in host.install_host().stderr
+    (host.broker / "broker.py").write_text("old")
+    assert "/workspace" not in host.install_host().stderr
+
+
 def test_install_host_never_restarts_docker_under_running_containers(host):
     """INST-15, INST-41."""
     host.root()

@@ -112,7 +112,8 @@ missing secret, and without the write permission its `Merge` job fails.
 - **The sandbox's services, and the runs' own processes, run in containers**: run `sudo ./install-host.sh --user NAME` and then `./install.sh` after updating.
   The first sets up the services' compose file and a system unit; the second builds their image and brings them up in place of their systemd user units, which it removes.
   - **`./install.sh` ends the running sessions**, says which, and stops them in order, their exit hooks included. Each can be resumed; what is only in its
-    `/workspace` is lost: **push your work first**.
+    `/workspace` is lost: **push your work first**. Coming from a version whose services did not run in containers yet, `sudo ./install-host.sh` already
+    ends them, as it restarts Docker's broker: it warns, and names them by their run ids.
   - The credential proxy's container does not reach the host's loopback: a route (`upstream-proxy`) or a `tokenUrl` at `localhost` or `127.0.0.1`
     stops the run. Have that service listen on an address of Docker's bridge too, and name it as `host.docker.internal`.
   - The proxy checks upstreams against the certificates of the host's system store as `./install.sh` last found it, whatever `SSL_CERT_FILE` says in the shell a run is started in.

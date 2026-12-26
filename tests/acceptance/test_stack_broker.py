@@ -181,10 +181,9 @@ def test_SEC_110_the_broker_refuses_one_of_the_runs_own_kinds_that_is_more_than_
 
 # --- SEC-118: where a mount may come from ------------------------------------------------------------------------------------------------------------------------------------
 
-FROM = [f"{HOME}/.agent-workspaces/of-a-run", f"{HOME}/.local/share/claude-sandbox/projects/p", f"{STATE}/sessions/runs/r/sockets/0", f"{STATE}/agent/homes/claude", f"{STATE}/credentials/runs/r",
-        f"{STATE}/credproxy/runs/r/s/sandbox", f"{STATE}/delegation/run-r"]  # ARCHITECTURE.md, Where a mount may come from
+FROM = [f"{HOME}/.agent-workspaces/of-a-run", f"{HOME}/.local/share/claude-sandbox/projects/p", f"{STATE}/sessions/secrets/s", f"{STATE}/agent/homes/claude", f"{STATE}/credentials/runs/r"]  # ARCHITECTURE.md, Where a mount may come from
 NOT = [HOME, f"{HOME}/.ssh", f"{HOME}/.config/claude-sandbox", f"{HOME}/sandbox checkout", f"{HOME}/.local/share", STATE, f"{STATE}/service.key", f"{STATE}/driver.token", f"{STATE}/executor.token", f"{STATE}/plugin-data",
-       f"{STATE}/agent", f"{STATE}/credentials", f"{STATE}/credproxy", "/tmp/of-nina", "/var/tmp/of-nina", f"/run/user/{UID}", f"{HOME}/.agent-workspaces-too/x", f"{STATE}/sessions-too/x", "/run/claude-sandbox", "/etc", "/"]
+       f"{STATE}/agent", f"{STATE}/credentials", f"{STATE}/credproxy", f"{STATE}/credproxy/runs/r/s/sandbox", f"{STATE}/delegation/run-r", "/tmp/of-nina", "/var/tmp/of-nina", f"/run/user/{UID}", f"{HOME}/.agent-workspaces-too/x", f"{STATE}/sessions-too/x", "/run/claude-sandbox", "/etc", "/"]
 
 
 @pytest.fixture(scope="module")
@@ -195,7 +194,7 @@ def places(host):
 
 def test_SEC_118_a_mount_comes_from_the_sandboxs_own_directories_alone(broker, places):
     """SEC-118: NAME asks for a container with one mount: from each directory of ARCHITECTURE.md's table it is made; from NAME's home, the settings, the checkout, the directories above those of the table, the service key, the tokens, another service's
-    directory, /tmp, NAME's runtime directory, a neighbour whose name only begins alike, the directory of the broker's socket and the host's own: refused, naming the path, read-only or not, and none is there."""
+    directory (the places of the credential proxy's and the delegation service's sockets, before part 4.4, among them), /tmp, NAME's runtime directory, a neighbour whose name only begins alike, the directory of the broker's socket and the host's own: refused, naming the path, read-only or not, and none is there."""
     wrong = {}
     for path in [*FROM, *NOT]:
         for readonly in (True, False):

@@ -15,8 +15,8 @@ import time
 
 import pytest
 
-from acceptance.services import (ADDRESSES, AGENT, CREDPROXY, EXECUTOR_UNIT, POLL, SANDBOX, Daemon, Executor, ask,
-                                 close_run, let_go, open_run, token, until)
+from acceptance.services import (ADDRESSES, AGENT, CREDPROXY, EXECUTOR_UNIT, POLL, SANDBOX, Daemon, Executor, address_of, ask,
+                                 close_run, greeted, let_go, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -246,6 +246,39 @@ def test_SVC_35_a_run_that_closes_ends_its_jobs(daemon):
         ended = executor.said(20)
         assert ended is None and executor.ended.is_set() or ended == {"end": job["id"]}, f"SVC-35: the executor was told {ended}"
         assert "error" in minting.answer(), "SVC-35: a mint of a closed run was answered as done"
+
+
+def test_SVC_35_SVC_31_a_closed_runs_callers_have_1_s_more_and_its_executor_may_still_report_on_its_job(daemon):
+    """SVC-35: the run closes while a plugin of it asks one thing after the other over its connection: each is answered until the service ends the connection, no sooner than 1 s after it was asked to close the run (a slow machine makes it later, never sooner). The executor's connection on which it says how
+    a job goes is left alone all the while. SVC-31: over that one, and over a new one, what it says of the job it took is not refused; its `jobs`, by which it would take a new one, are, naming the caller and the op, and so is a plugin's request."""
+    home, me = daemon.home, f"executor@{RUN}"
+    opened(home)
+    with Executor(home, "credentials", me) as executor, greeted(address_of(home, "credentials"), token(home, f"plugin:p@{RUN}")) as plugins:
+        minting = Asked(home, "mint", {"run": RUN})
+        job, part = executor.job(), base64.b64encode(b'"the-').decode()
+        assert "ok" in executor.tell(job, out=part)
+        assert plugins.call("ping") == {"ok": "pong"}
+        began = time.monotonic()
+        assert "ok" in close_run(home, RUN)
+
+        def over() -> bool:
+            try:
+                said = plugins.call("ping")
+            except OSError:
+                return True
+            assert said in ({"ok": "pong"}, None), f"SVC-35: {said}"
+            return said is None
+        assert until(over, 30, 0.05), "SVC-35: a closed run's plugin has its connection still"
+        took = time.monotonic() - began
+        assert took >= 1, f"SVC-35: ended {took:.2f} s after the run was to close: a request on its way had no time"
+        assert "error" in minting.answer(), "SVC-35: a mint of a closed run was answered as done"
+        on_its_own = executor.tell(job, out=part)
+        assert on_its_own is not None, "SVC-35: the executor's connection was ended with the others"
+        with greeted(address_of(home, "credentials"), token(home, me)) as anew:
+            for said in (on_its_own, anew.call("job", {"id": job["id"], "exit": 0, "last": True})):
+                assert said.get("error", {}).get("kind") != "refused", f"SVC-31: what the executor says of its job is refused: {said}"
+            failed(anew.call("jobs"), "refused", me, "jobs")
+        failed(ask(home, "mint", {"run": RUN}, f"plugin:p@{RUN}", "credentials"), "refused", f"plugin:p@{RUN}", "mint")
 
 
 # --- SVC-31, SBX-04, JOB-14: the run's own job, on the sandbox service ----------------------------------------------

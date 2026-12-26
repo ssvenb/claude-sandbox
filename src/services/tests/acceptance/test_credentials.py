@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import STATE, alive, token, until
+from acceptance.services import STATE, Daemon, alive, ask, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -192,7 +192,7 @@ def test_CRED_05_a_credential_another_plugin_put_or_declared_is_refused_as_a_con
 
 # --- PLG-21 ----------------------------------------------------------------------------------------
 
-HELPERS = ("pass_env", "pass_value", "pass_mount", "pass_feature", "pass_port", "pass_build_arg", "sibling_pass",
+HELPERS = ("pass_env", "pass_value", "pass_volume", "pass_files", "pass_feature", "pass_build_arg", "pass_data_dir", "plugin_volume", "start_process", "sibling_pass",
            "plugin_siblings", "plugin_spec", "workspace_mirror", "runtime", "register_container", "put_credential",
            "remove_credential", "credential_proxy_serve", "delegation_serve", "agent_auth_provide",
            "plugin_config", "die")
@@ -203,15 +203,62 @@ def register(api):
 '''
 
 
-def test_PLG_21_a_hook_has_put_and_remove_credential_and_no_register_credential_or_credentials_dir(cred):
-    """PLG-21: the host stage's helpers, put_credential, remove_credential, runtime and register_container
-    among them; no register_credential and no credentials_dir, and no sandbox_docker (what runtime
-    replaces)."""
+# What there was before the credentials service, the runtime port, and part 4.4 of stage 4.
+GONE = {"register_credential", "credentials_dir", "sandbox_docker", "pass_socket", "pass_mount", "pass_port"}
+
+
+def test_PLG_21_SBX_08_a_hook_has_the_helpers_and_none_for_a_path_a_port_or_a_credential_of_the_hosts(cred):
+    """PLG-21, SBX-08: the host stage's helpers, put_credential, remove_credential, runtime and register_container
+    among them; no pass_mount and no pass_port, no register_credential and no credentials_dir, and no sandbox_docker (what runtime
+    replaces) and no pass_socket (what start_process does)."""
     cred.plugin("looker", LOOKER)
     done = cred.ok(cred("looker"))
     [seen] = entries(done, "helpers")
     assert set(HELPERS) <= set(seen["has"]), f"PLG-21: missing {sorted(set(HELPERS) - set(seen['has']))}"
-    assert not {"register_credential", "credentials_dir", "sandbox_docker"} & set(seen["has"]), seen["has"]
+    assert not GONE & set(seen["has"]), f"PLG-21: still there: {sorted(GONE & set(seen['has']))}"
+
+
+AGENTS = COMMON + '''
+def register(api):
+    api.on_home(lambda run: looked(run, "home"))
+    api.on_start(lambda run: looked(run, "start"))
+
+def looked(run, hook):
+    said = {}
+    for name, call in {"plugin_volume": lambda: run.plugin_volume("data"), "agent_auth_provide": lambda: run.agent_auth_provide()}.items():
+        try:
+            call()
+        except Exception as e:
+            said[name] = [getattr(e, "kind", type(e).__name__), str(e)]
+    log(what="helpers", hook=hook, has=sorted(n for n in dir(run) if not n.startswith("_")), refused=said)
+'''
+
+
+def test_AGT_77_SBX_08_the_agents_hooks_have_a_plugins_helpers_and_are_refused_those_that_are_a_plugins_alone(cred, mine):
+    """AGT-77, SBX-08: the agent's home hook and its host hook have the `run` of a plugin's host hooks, each helper of PLG-21's, and agent_auth_provided; no pass_mount and no pass_port; plugin_volume and
+    agent_auth_provide, a plugin's alone, are refused them, with the kind `refused` (delegation_serve, whose service runs in no such test: the next one)."""
+    mine(AGENTS)
+    done = cred.ok(cred(config=mine.config))
+    seen = {e["hook"]: e for e in entries(done, "helpers")}
+    assert set(seen) == {"home", "start"}, seen
+    for hook, its in seen.items():
+        assert {*HELPERS, "agent_auth_provided"} <= set(its["has"]), f"AGT-77: {hook}: missing {sorted({*HELPERS, 'agent_auth_provided'} - set(its['has']))}"
+        assert not GONE & set(its["has"]), f"AGT-77: {hook}: still there: {sorted(GONE & set(its['has']))}"
+        assert {n: kind for n, (kind, _) in its["refused"].items()} == dict.fromkeys(("plugin_volume", "agent_auth_provide"), "refused"), f"AGT-77: {hook}: {its['refused']}"
+
+
+def test_AGT_77_SVC_27_the_delegation_service_refuses_a_runs_agent_delegation_serve(home):
+    """AGT-77, SVC-27: `delegation_serve`, which run.delegation_serve() asks for, is a plugin's and the driver's: the delegation service refuses it to a run's agent, naming the caller and the op."""
+    who = "agent:mine@0a1b2c-1a2b3c4d"
+    d = Daemon(home, name="delegation", folder="delegation").start()
+    try:
+        with d.wire() as w:
+            callers = w.call("hello")["ok"]["ops"]["delegation_serve"]["callers"]
+        assert "plugin" in callers and "agent" not in callers, f"AGT-77: {callers}"
+        said = ask(home, "delegation_serve", {}, who, "delegation")
+    finally:
+        d.stop()
+    assert said.get("error", {}).get("kind") == "refused" and who in said["error"]["message"] and "delegation_serve" in said["error"]["message"], f"AGT-77: {said}"
 
 
 # --- PLG-52, CRED-06, SVC-41, SVC-44, SVC-45, SVC-32, TOK-09 -------------------------------------------

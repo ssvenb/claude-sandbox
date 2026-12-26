@@ -4,6 +4,8 @@ fails on, naming the file and the line, and `tests/unit/test_manifests.py`, nami
     SVC-82   a process ID that crosses from one component to another, or is looked up or signalled by one it was given
     SVC-83   a driver, or what of the driver interface it imports, that loads or starts plugin or agent code, or a service
     SVC-84   a service's port, CLAUDE_SANDBOX_SERVICES or a daemon.sock named outside the service interface
+    SVC-88   a path of the host as a mount's source, a unix socket with a path or a name, `systemd-run`, and a process that outlives
+             the call of a plugin's or an agent's that started it
     SEC-101  the service key's file named, or a token made, by anyone but the services and install.sh
     SVC-73   a service's manifest without a port of its own from 1024 to 32767
 
@@ -53,8 +55,8 @@ STAND_INS = {
                            CLIENT + '"records", op="record.put", args={"value": {"owner": os.getuid()}})'),
     "SVC-82-in-an-entry": ("plugin", 'run.data.put("run", "broker", str(os.getpid()))', 'run.data.put("run", "broker", str(os.getuid()))'),
     "SVC-82-in-a-file": ("src/services/agent/host/stand_in_b.py", FILE % "str(os.getpid())", FILE % "str(os.getuid())"),
-    "SVC-82-in-an-argument": ("plugin", 'subprocess.Popen([sys.executable, "tidy.py", "--owner", str(os.getpid())])',
-                              'subprocess.Popen([sys.executable, "tidy.py", "--owner", str(os.getuid())])'),
+    "SVC-82-in-an-argument": ("plugin", 'subprocess.run([sys.executable, "tidy.py", "--owner", str(os.getpid())])',
+                              'subprocess.run([sys.executable, "tidy.py", "--owner", str(os.getuid())])'),
     "SVC-82-in-a-variable": ("drivers/web/infra/stand_in_a.py", 'subprocess.Popen(["true"], env={"OWNER": str(os.getpid())})',
                              'subprocess.Popen(["true"], env={"OWNER": str(os.getuid())})'),
     "SVC-82-proc-by-an-id-given": ("plugin", 'open(f"/proc/{os.environ[\'OWNER\']}/stat").read()', 'open("/proc/self/stat").read()'),
@@ -112,34 +114,79 @@ STAND_INS = {
                                                    'from services.interface import wire; wire.sign("driver", b"k")',
                                                    'from services.interface import wire; wire.encode("driver")'),
 }
+
+VOLUME, OF_THE_HOST = '{"source": {"volume": "plugin/p/0a1b2c/data"}, "target": "/m"}', '{"source": {"host_path": "/etc"}, "target": "/m"}'
+PAIR = "import socket; socket.socketpair()"  # between a process and its own child: it has neither a path nor a name
+WAITED = 'subprocess.run(["sleep", "9"])'
+# SVC-88, as STAND_INS; "agent": an agent's own agent.py start(run); "plugins/<name>/…": a module of that plugin's host code.
+NO_WAY_PAST = {
+    # a path of the host as a mount's source, by the port's field of before and as the broker takes it
+    "SVC-88-a-path-mounted-by-a-service": ("src/services/sandbox/host/stand_in_mount.py", f"print([{OF_THE_HOST}])", f"print([{VOLUME}])"),
+    "SVC-88-a-path-mounted-beside-the-adapter": ("src/orchestration/host/stand_in_mount.py", f"print([{OF_THE_HOST}])", f"print([{VOLUME}])"),
+    "SVC-88-a-path-mounted-by-the-driver-interface": ("src/interfaces/driver/host/stand_in_mount.py", f"print([{OF_THE_HOST}])", f"print([{VOLUME}])"),
+    "SVC-88-a-path-mounted-by-a-plugin": ("plugin", f'run.register_container({{"name": "x", "image": "y", "mounts": [{OF_THE_HOST}]}})',
+                                          f'run.register_container({{"name": "x", "image": "y", "mounts": [{VOLUME}]}})'),
+    "SVC-88-a-path-as-it-is-mounted-by-a-plugin": ("plugin", 'run.register_container({"name": "x", "image": "y", "mounts": [{"source": "/etc", "target": "/m"}]})',
+                                                   'run.register_container({"name": "x", "image": "y", "mounts": [{"source": {"secret": "sandbox/x"}, "target": "/m"}]})'),
+    "SVC-88-a-path-mounted-by-an-agent": ("agent", f'run.runtime("workload.run", {{"name": "x", "image": "y", "mounts": [{OF_THE_HOST}]}})',
+                                          f'run.runtime("workload.run", {{"name": "x", "image": "y", "mounts": [{VOLUME}]}})'),
+    # a unix socket that has a path or a name
+    "SVC-88-a-socket-bound-by-a-service": ("src/services/sandbox/host/stand_in_socket.py", "import socket; socket.socket(socket.AF_UNIX).bind(str(target))", PAIR),
+    "SVC-88-a-socket-that-has-a-name-alone": ("src/services/agent/host/stand_in_socket.py", 'import socket; socket.socket(socket.AF_UNIX).bind("\\0of-the-sandbox")', PAIR),
+    "SVC-88-a-socket-connected-to-by-a-driver": ("drivers/web/infra/stand_in_socket.py", "import socket; socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).connect(str(target))", PAIR),
+    "SVC-88-a-socket-connected-to-by-the-driver-interface": ("src/interfaces/driver/host/stand_in_socket.py", "from socket import AF_UNIX, socket; socket(AF_UNIX).connect(str(target))", PAIR),
+    "SVC-88-a-server-on-a-socket-of-a-plugins": ("plugin", "import socketserver; socketserver.UnixStreamServer(str(target), None)", PAIR),
+    "SVC-88-a-server-on-a-socket-of-an-agents": ("agent", 'import asyncio; asyncio.start_unix_server(print, str(target))', PAIR),
+    # systemd-run
+    "SVC-88-systemd-run-by-a-service": ("src/services/sandbox/host/stand_in_unit.py", 'subprocess.run(["systemd-run", "--user", "true"])', 'subprocess.run(["true"])'),
+    "SVC-88-systemd-run-by-its-path-in-the-driver-interface": ("src/interfaces/driver/host/stand_in_unit.py", 'subprocess.run(["/usr/bin/systemd-run", "--user", "--scope", "true"])', 'subprocess.run(["true"])'),
+    "SVC-88-systemd-run-in-a-drivers-place": ("drivers/orchestrator/stand_in_unit.py", 'os.execvp("systemd-run", ["systemd-run", "--user", "true"])', 'os.execvp("true", ["true"])'),
+    "SVC-88-systemd-run-by-a-plugin": ("plugin", 'subprocess.run(["systemd-run", "--user", "true"])', 'subprocess.run(["true"])'),
+    # a plugin's or an agent's process that the function that starts it does not wait for
+    "SVC-88-a-process-a-plugin-leaves-behind": ("plugin", 'subprocess.Popen(["sleep", "9"], start_new_session=True)', 'subprocess.Popen(["sleep", "9"], start_new_session=True).wait()'),
+    "SVC-88-a-process-that-has-a-name-and-is-left": ("plugin", 'left = subprocess.Popen(["sleep", "9"]); print(left.args)', 'left = subprocess.Popen(["sleep", "9"]); left.wait()'),
+    "SVC-88-a-process-left-by-a-plugins-module": ("plugins/svc88-module/host/work.py", 'subprocess.Popen(["sleep", "9"])', 'subprocess.Popen(["sleep", "9"]).communicate()'),
+    "SVC-88-a-process-an-agent-leaves-behind": ("agent", 'import subprocess; subprocess.Popen(["sleep", "9"])', f"import subprocess; {WAITED}"),
+    "SVC-88-a-process-spawned-and-left": ("plugin", 'os.spawnlp(os.P_NOWAIT, "sleep", "sleep", "9")', 'run.start_process("work", ["./work.py"])'),
+}
+assert not set(NO_WAY_PAST) & set(STAND_INS)
 # What makes a driver import the driver interface's stand-ins, in both copies: SVC-83 holds what a driver imports.
 DRAGGED = ("load", "through", "start", "command")
 THROUGH = '"""A stand-in that imports another (SVC-83)."""\nfrom . import stand_in_deeper  # noqa: F401\n'
 
-UNCHECKED = '''"""At 127.0.0.1:17810 by CLAUDE_SANDBOX_SERVICES, once a daemon.sock; its token under service.key, its pid no more."""
+UNCHECKED = '''"""At 127.0.0.1:17810 by CLAUDE_SANDBOX_SERVICES, once a daemon.sock; its token under service.key, its pid no more. {"source": {"host_path": "/etc"}}."""
 
 
 def main():
-    """os.kill(int(os.environ["OWNER"]), 15), wire.sign("driver", b"k"), plugin.py"""
-    # 17816, CLAUDE_SANDBOX_SERVICES, daemon.sock, service.key, os.getpid()
+    """os.kill(int(os.environ["OWNER"]), 15), wire.sign("driver", b"k"), plugin.py, systemd-run --user true, socket.AF_UNIX"""
+    # 17816, CLAUDE_SANDBOX_SERVICES, daemon.sock, service.key, os.getpid(); socket.socket(socket.AF_UNIX).bind("/x"); systemd-run; subprocess.Popen(["sleep", "9"])
     return None
 '''
 TEST_CODE = '''import os
+import socket
+import subprocess
 from pathlib import Path
 
 
 def test_x():
     os.kill(int(os.environ.get("OWNER") or os.getpid()), 0)
     assert not Path("/proc/17810/daemon.sock").exists() and os.environ.get("CLAUDE_SANDBOX_SERVICES") != "service.key"
+
+
+def test_y(tmp_path):
+    subprocess.Popen(["systemd-run", "--user", "true"])
+    socket.socket(socket.AF_UNIX).bind(str(tmp_path / "s"))
+    assert {"source": {"host_path": "/etc"}, "target": "/m"}
 '''
 
 
 def build(root, breaking: bool) -> dict[str, arch.Placed]:
     """The stand-ins in the copy at `root`: {id: where its line is}."""
     placed = {}
-    for key, (rel, line, instead) in STAND_INS.items():
+    arch.plugin(root, "svc88-module", "pass")
+    for key, (rel, line, instead) in {**STAND_INS, **NO_WAY_PAST}.items():
         said = line if breaking else instead
-        placed[key] = arch.plugin(root, f"stage3-{key.lower()}", said) if rel == "plugin" else \
+        placed[key] = arch.plugin(root, f"stage3-{key.lower()}", said) if rel == "plugin" else arch.agent(root, f"stage4-{key.lower()}", said) if rel == "agent" else \
             arch.append(root, rel[1:], said) if rel.startswith("+") else arch.module(root, rel, said)
     arch.write(root / "src/interfaces/driver/host/stand_in_through.py", THROUGH)
     arch.write(root / "drivers/web/infra/stand_in_imports.py", '"""A stand-in of a driver that imports them (SVC-83)."""\n' + "".join(
@@ -162,9 +209,9 @@ def breaking(tmp_path_factory):
     return build(root, breaking=True), arch.run_check(root)
 
 
-def test_SVC_82_SVC_83_SVC_84_SEC_101_the_check_passes_on_the_like_that_may_and_on_comments_and_tests(allowed):
-    """SVC-82, SVC-83, SVC-84, SEC-101: a process its own starter ends, its own entry of /proc, a manifest read, another
-    address, the driver's own token, and comments, docstrings and test code that name all the rest, pass the check."""
+def test_SVC_82_SVC_83_SVC_84_SVC_88_SEC_101_the_check_passes_on_the_like_that_may_and_on_comments_and_tests(allowed):
+    """SVC-82, SVC-83, SVC-84, SVC-88, SEC-101: a process its own starter ends, its own entry of /proc, a manifest read, another
+    address, the driver's own token, a volume mounted, a pair of sockets, a process waited for, run.start_process, and comments, docstrings and test code that name all the rest, pass the check."""
     _, verdict = allowed
     assert verdict.code == 0, verdict.out[-6000:]
 
@@ -184,6 +231,17 @@ def test_SVC_82_SVC_83_SVC_84_SEC_101_the_check_fails_naming_the_file_and_the_li
     assert verdict.names(where.path, where.line), (
         f"{key}: the check does not name {where.path}:{where.line} (`{line}`):\n"
         + "\n".join(s for s in verdict.out.splitlines() if where.path in s)[-3000:])
+
+
+@pytest.mark.parametrize("key", NO_WAY_PAST)
+def test_SVC_88_the_check_fails_on_what_would_cross_a_containers_boundary_naming_the_file_and_the_line(key, breaking):
+    """SVC-88: a path of the host as a mount's source, a unix socket made, bound or connected to that has a path or a name, or `systemd-run`, in a service, layer 2 beside the Docker adapter, the driver interface, a driver, a plugin or an
+    agent; and a process that a plugin's or an agent's function starts and does not wait for: the check fails, naming the file and the line."""
+    placed, verdict = breaking
+    where, line = placed[key], NO_WAY_PAST[key][1]
+    assert verdict.code != 0, f"{key}: the check passes, though {where.path}:{where.line} has `{line}`"
+    assert verdict.names(where.path, where.line), (
+        f"{key}: the check does not name {where.path}:{where.line} (`{line}`):\n" + "\n".join(s for s in verdict.out.splitlines() if where.path in s)[-3000:])
 
 
 # --- SVC-73 ----------------------------------------------------------------------------------------------------

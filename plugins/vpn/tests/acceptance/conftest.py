@@ -198,11 +198,17 @@ esac
 exit 0
 """
 
+# The container's own networks, as NET-02 and NET-04 have it on two: {network: its device}. The stand-in `ip` shows them and the default route as the real one does: asked for the
+# routes the kernel made (`proto kernel scope link`), the networks alone, without the words it was asked by.
+OWN_NETWORKS = {"172.17.0.0/16": "eth0", "10.213.0.0/28": "eth1"}
 IP_STUB = r"""#!/bin/sh
 printf '%s\n' "$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@")" >>"@LOG@"
 case "$*" in
   *"route get"*) echo "$4 via 172.17.0.1 dev eth0 src 172.17.0.2 uid 0" ;;
-  *"route show"*|*"route list"*|"route"|"-4 route"|"-6 route") echo "default via 172.17.0.1 dev eth0"; echo "172.17.0.0/16 dev eth0 proto kernel scope link src 172.17.0.2" ;;
+  "-6 route"*) ;;
+  *"route show proto kernel scope link"|*"route list proto kernel scope link") echo "10.213.0.0/28 dev eth1 src 10.213.0.2 "; echo "172.17.0.0/16 dev eth0 src 172.17.0.2 " ;;
+  *"route show"|*"route list"|"route"|"-4 route") echo "default via 172.17.0.1 dev eth0 "; echo "10.213.0.0/28 dev eth1 proto kernel scope link src 10.213.0.2 "; echo "172.17.0.0/16 dev eth0 proto kernel scope link src 172.17.0.2 " ;;
+  *"route show"*|*"route list"*) echo "the stand-in ip does not know: $*" >&2; exit 2 ;;
 esac
 exit 0
 """

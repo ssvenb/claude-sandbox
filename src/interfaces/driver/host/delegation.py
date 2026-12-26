@@ -18,7 +18,7 @@ driver asks the driver interface's `sessions` for.
                             ORC-67), and the run held; nothing where the service does not answer, or what
                             answers is not the user's (SEC-98): a run that delegates is refused then by its
                             plugin (ORC-63, ORC-87)
-    service.close()         close_run (SVC-35): the run's socket closed with it
+    service.close()         close_run (SVC-35): its requests taken no longer
 
 What a session the driver starts runs with is the environment the run's open handed the service: the
 run's starter's, as the driver interface had it before it added anything of the run.
@@ -29,7 +29,7 @@ import json
 
 from interfaces.service.host.client import Error
 from interfaces.service.host.delegation import (  # noqa: F401  the contract's names, as a driver speaks it
-    BRANCH, CONTAINER_DIR, OPS, SOCKET, Delegation, Refused, check)
+    BRANCH, OPS, Delegation, Refused, check)
 
 from . import config, scopes
 from .holds import Hold
@@ -89,7 +89,7 @@ def orchestrators(env: dict, group: str) -> set[str]:
 class RunDelegation:
     """The run on the delegation service (ORC-61, ORC-216), where the service answers: an optional
     service, which only an orchestrator's run needs. The driver interface opens every run on it, so
-    that a run's plugin may ask it for the run's socket (delegation_serve)."""
+    that a run's plugin may ask it to take the run's requests (delegation_serve)."""
 
     def __init__(self, env: dict, run: str, starter: dict | None = None):
         """`starter`: the environment of the run's starter, what its sessions run with, never the run's own (ORC-67)."""
@@ -108,7 +108,7 @@ class RunDelegation:
         return self.opened
 
     def close(self) -> None:
-        """close_run: the run's socket gone; where the service cannot be reached, it closes the run once
+        """close_run: its requests taken no longer; where the service cannot be reached, it closes the run once
         nothing holds it any more (SVC-34)."""
         if self.opened is None:
             return

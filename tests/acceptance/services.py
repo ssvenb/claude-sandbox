@@ -4,7 +4,7 @@ process straight from the test: what a service answers needs no container, and h
 each; what needs its container is checked in one (tests/acceptance/stack_host.py);
 and the service interface's wire spoken as any client would (SVC-14, SVC-23): one JSON line a request,
 over TCP to the service's address (SVC-71), inside a TLS 1.3 connection whose key both make from the caller's
-token (SEC-97: sealed.py). A run's container speaks it on its run socket without (SVC-26, until stage 4's part 4.4).
+token (SEC-97: sealed.py). A run's containers speak it to the credential proxy on a run socket without (SVC-39, until step 3 of stage 4's part 4.4).
 
     service.json        {"name": "<the service's name: sandbox, agent, …, SVC-71>", "description": "…", "command": "<path in src/services/<name>/>",
                         "port": <its port where CLAUDE_SANDBOX_SERVICES gives no address, SVC-73>}

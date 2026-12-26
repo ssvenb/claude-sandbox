@@ -5,8 +5,8 @@ listens on a port and says who it is.
 
 Pinned here: a plugin asks for its container's way out with `outbound: true` in what it registers (`run.register_container({…,
 "outbound": True})`), a field of the registration beside the workload's, and names no network (`networks` there is refused): the service makes it. Without a
-broker the networks' addresses are of the range CLAUDE_SANDBOX_NETWORK_RANGE (acceptance's running.py). NET-01, NET-06 and the executors' of NET-04 need the services in containers: tests/acceptance/test_stack_runs.py, test_stack_runs_end.py; NET-02 and NET-03
-are stage 4's part 4.4."""
+broker the networks' addresses are of the range CLAUDE_SANDBOX_NETWORK_RANGE (acceptance's running.py). NET-01, NET-06 and the executors' of NET-04 need the services in containers: tests/acceptance/test_stack_runs.py, test_stack_runs_end.py; so does NET-02, but for
+what it takes of the range: test_stack_agents.py. NET-03 is step 3 of stage 4's part 4.4."""
 import ipaddress
 import os
 import shutil
@@ -304,17 +304,20 @@ def test_NET_07_a_service_of_another_home_leaves_this_ones_networks(runs, tmp_pa
 
 # --- NET-08 ---------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("free", [0, 1, 2])
+@pytest.mark.parametrize("free", [0, 1, 3, 4])
 def test_NET_08_a_run_whose_network_cannot_be_made_stops_with_the_ports_message_and_leaves_none(runs, free):
-    """NET-08, RTM-09: the address range has no block left, or fewer than the run needs, whose own network, its executor's way out, its agent's container and the container beside it want one each (NET-01, NET-04):
+    """NET-08, RTM-09: the address range has no block left, or fewer than the run needs, whose own network, its executor's way out, the way out of the container beside it, and its agent's own network and way out want one each (NET-01, NET-02, NET-04):
     the run stops with an error message, the runtime port's (which names the range), before its agent's container
     starts; what it made is removed."""
-    runs.cred.sb.env[running.RANGE] = runs.held.first(28 - free)
+    prefix = next(p for p in range(28, 24, -1) if 1 << (28 - p) > free)  # the smallest range of blocks of 16 addresses that holds more than are to be free
+    runs.cred.sb.env[running.RANGE] = runs.held.first(prefix)
     service = runs.cred.service.sandbox
-    service.env[running.RANGE] = runs.held.first(28 - free)  # the range is the service's to know, whatever the run's environment says (RTM-02)
+    service.env[running.RANGE] = runs.held.first(prefix)  # the range is the service's to know, whatever the run's environment says (RTM-02)
     service.start()
-    taken = f"nt-taken-{os.urandom(3).hex()}"
-    real_docker.docker("network", "create", "--subnet", runs.held.first(28), taken)
+    blocks = list(ipaddress.ip_network(runs.held.first(prefix)).subnets(new_prefix=28))
+    taken = [f"nt-taken-{os.urandom(3).hex()}" for _ in blocks[free:]]
+    for name, block in zip(taken, blocks, strict=False):
+        real_docker.docker("network", "create", "--subnet", str(block), name)
     try:
         runs.ids.append(run_id := os.urandom(3).hex())
         runs.cred.sb.env["RUN_ID"] = run_id
@@ -327,7 +330,7 @@ def test_NET_08_a_run_whose_network_cannot_be_made_stops_with_the_ports_message_
         assert proc.returncode != 0, f"NET-08: exit 0\n{out}\n{err}"
         assert "range" in err and "❌" in err, f"NET-08: no error message giving the port's: {err[-1500:]}"
         assert real_docker.container(f"sandbox-{run_id}") is None, "NET-08: the agent's container was started"
-        left = until(lambda: (n := [n["Name"] for n in runs.networks()]) == [taken] and n, 20)
-        assert left == [taken], f"NET-08: left: {[n['Name'] for n in runs.networks()]}"
+        until(lambda: {n["Name"] for n in runs.networks()} == set(taken), 20)
+        assert {n["Name"] for n in runs.networks()} == set(taken), f"NET-08: left: {[n['Name'] for n in runs.networks()]}"
     finally:
-        real_docker.docker("network", "rm", taken, check=False)
+        real_docker.docker("network", "rm", *taken, check=False)

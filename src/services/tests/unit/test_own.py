@@ -418,9 +418,9 @@ def test_NET_04_the_agents_container_and_one_that_asks_get_an_outbound_network_e
     agent.staged()
     assert carried(world)[-1] == {"exit": 0}
     demo, shut, too, own = world.docker.ran
-    [mine], [its] = own["networks"], demo["networks"]
-    assert "networks" not in shut and "networks" not in too and mine != its and set(world.docker.networks) == {mine["name"], its["name"]}
-    assert all(n["outbound"] is True and n["labels"]["claude-sandbox.run"] == RUN for n in world.docker.networks.values())
+    [services, mine], [its] = own["networks"], demo["networks"]  # the first: with the services it may call (NET-02)
+    assert "networks" not in shut and "networks" not in too and mine != its and set(world.docker.networks) == {services["name"], mine["name"], its["name"]}
+    assert all(n["outbound"] is (n["name"] != services["name"]) and n["labels"]["claude-sandbox.run"] == RUN for n in world.docker.networks.values())
     world.driver.close_run(RUN)
     until(lambda: world.docker.networks == {})
 
@@ -470,8 +470,8 @@ def test_NET_07_a_daemon_that_starts_removes_the_networks_of_its_own_runs_that_a
     world.open()
     world.of(f"agent:a@{RUN}").staged()
     carried(world)
-    [open_] = world.docker.ran[-1]["networks"]
-    labels = world.docker.networks[open_["name"]]["labels"]
+    open_ = {n["name"] for n in world.docker.ran[-1]["networks"]}
+    labels = world.docker.networks[max(open_)]["labels"]
     world.docker.networks["over"] = {"name": "over", "labels": {**labels, "claude-sandbox.session": "deadbeef"}, "outbound": True}
     world.docker.networks["of-before"] = {"name": "of-before", "labels": {k: v for k, v in {**labels, "claude-sandbox.run": "ffffff-0"}.items() if k != "claude-sandbox.session"}, "outbound": True}
     world.docker.networks["theirs"] = {"name": "theirs", "labels": {**labels, "claude-sandbox.run": "ffffff-0", "claude-sandbox.home": "other"}, "outbound": True}
@@ -482,4 +482,4 @@ def test_NET_07_a_daemon_that_starts_removes_the_networks_of_its_own_runs_that_a
     assert "over" in world.docker.networks
     del world.docker.fails["network.list"]
     until(lambda: not {"over", "of-before"} & set(world.docker.networks))
-    assert set(world.docker.networks) == {open_["name"], "theirs"}
+    assert set(world.docker.networks) == {*open_, "theirs"}

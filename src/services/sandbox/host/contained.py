@@ -1,12 +1,13 @@
 """Layer 3, the sandbox service, host side: the runs' own containers (SBX-32), which no code of the agent's runs in: the run's, in which its session's
 holder and under it the run's process are, and its executor's, in which the run's job and its other jobs are; the secret each is handed, the
-networks they are on, and the services beside them there. All of it is one session's, named and labelled by it, so that nothing of a resumed run is
+networks they are on, and the services beside them there; and of the agent's container its own network and its token. All of it is one session's, named and labelled by it, so that nothing of a resumed run is
 of the session before.
 
     contained = Contained(service)             the daemon (daemon.py): its `_ask` is the port's
     contained.hand(kind, sid, values)          values ({key: bytes}) put in the secret of the session's container of that kind
     contained.start(kind, sid, run, argv, …)   that container started, on the run's own network; an executor's with a way out besides (NET-01, NET-04)
-    contained.network(sid, run, …)             a network of the session's, made where it is not there
+    contained.agents(sid, run, env)            what the agent's container has of the session: its own network and its token (NET-02, SBX-36)
+    contained.network(sid, run, …)             a network of the session's, made where it is not there, the services on it that belong there
     contained.said(name)                       the container's last lines (SBX-35)
     contained.clear(sid)                       every container, network and secret of the session gone (SBX-33, NET-07)
     contained.follow()                         as long as the service: the containers there are and what becomes of them (SBX-34), told the service
@@ -28,9 +29,11 @@ from services.interface import wire
 from services.interface.wire import Error
 
 RUN, EXECUTOR = "run", "executor"  # the kinds of container
+AGENT = "agent"  # and what of a session's is the agent's container's: its secret, its network
 KIND, SESSION, OF, HOME = "claude-sandbox.kind", "claude-sandbox.session", "claude-sandbox.run", "claude-sandbox.home"  # labels: what it is, whose
 SERVICE, SERVICES = "claude-sandbox.service", {KIND: "service"}  # a service's container's, which the compose file gives it: which service's it is, and that it is one's
-AT = "/run/claude-sandbox"  # where its secret is mounted
+ON = "claude-sandbox.services"  # a network's label: the services that are on it, by their names, a comma between two
+AT = wire.AT  # where its secret is mounted
 IMAGE = "claude-sandbox-host"  # the host image, where this service is itself in no container of it (a test's)
 LAST = 20  # lines of what a container said that are shown of one that did not come up
 LEAVES = 17.0  # seconds an executor's container has to end by itself: what the run's job left has 5 s after its SIGTERM (JOB-11), 10 more to die, and 2 to say so
@@ -77,7 +80,7 @@ class Contained:
 
     def start(self, kind: str, sid: str, run: str, argv: list, mounts=(), outbound: bool = False) -> str:
         """The container of that kind started, its program `argv`: its name. Its environment is the image's and what is this service's to say (USR-16)."""
-        networks = [{"name": self.network(sid, run, kind="own")},
+        networks = [{"name": self.network(sid, run, kind="own", services=wire.SERVICES)},
                     *([{"name": self.network(sid, run, kind="own-out", outbound=True)}] if outbound else [])]
         name = container(kind, sid)
         self.ask("workload.run", {
@@ -86,6 +89,14 @@ class Contained:
             "user": f"{os.getuid()}:{os.getgid()}", "unprivileged": True, "reaper": True, "networks": networks, "host_services": outbound,
             "mounts": [{"source": {"secret": secret(kind, sid)}, "target": AT, "readonly": True}, *mounts]})
         return name
+
+    def agents(self, sid: str, run: str, env: dict) -> dict:
+        """What the agent's container is started with, of a run with the environment `env`: a network of its own with the services it may call, the
+        delegation service where the run orchestrates its group (NET-02), their addresses there and its token (SBX-36)."""
+        services = ("credproxy", *(("delegation",) if env.get("ORCHESTRATES") == "1" else ()))
+        self.hand(AGENT, sid, {"token": self.service.sign(f"container@{run}").encode()})
+        return {"network": {"name": self.network(sid, run, kind=AGENT, services=services)}, "env": {wire.ADDRESSES: wire.named(services)},
+                "mount": {"source": {"secret": secret(AGENT, sid)}, "target": AT, "readonly": True}}
 
     def said(self, name: str) -> str:
         """Its last LAST lines, to be put behind a message; "" where there are none to be had."""
@@ -99,7 +110,7 @@ class Contained:
         is given the time that what the job left has for it (JOB-11)."""
         self._leaves(container(EXECUTOR, sid))
         steps = [lambda k=kind: self.ask("workload.remove", {"name": container(k, sid)}) for kind in (RUN, EXECUTOR)]
-        steps += [lambda k=kind: self.ask("secret.remove", {"name": secret(k, sid)}) for kind in (RUN, EXECUTOR)]
+        steps += [lambda k=kind: self.ask("secret.remove", {"name": secret(k, sid)}) for kind in (RUN, EXECUTOR, AGENT)]
         steps.append(lambda: [self.ask("network.remove", {"name": n["name"]}) for n in self.ask("network.list", {"labels": {SESSION: sid, HOME: self.home()}})])
         left = []
         for step in steps:
@@ -124,20 +135,22 @@ class Contained:
 
     # --- the networks ------------------------------------------------------------------------------------------------
 
-    def network(self, sid: str, run: str, kind: str, outbound: bool = False, host_access: bool = False, labels: dict | None = None) -> str:
-        """The session's network of that kind; on its own, `own`, is each service that runs, under its name (NET-01)."""
+    def network(self, sid: str, run: str, kind: str, outbound: bool = False, host_access: bool = False, labels: dict | None = None, services=()) -> str:
+        """The session's network of that kind; on it is each of `services` that runs, under its name (NET-01, NET-02)."""
         name = f"{sid}-{kind}"
-        self.ask("network.create", {"name": name, "outbound": outbound, "host_access": host_access, "labels": {**self.labels(sid, run), **(labels or {})}})
-        if kind == "own":
-            self.connect([name], self.services())  # after it is there: a service that starts from now on finds it (_started)
+        self.ask("network.create", {"name": name, "outbound": outbound, "host_access": host_access,
+                                    "labels": {**self.labels(sid, run), **(labels or {}), **({ON: ",".join(services)} if services else {})}})
+        if services:
+            self.connect({name: services}, self.services())  # after it is there: a service that starts from now on finds it (_started)
         return name
 
     def services(self) -> list[dict]:
         """The services' containers that run."""
         return [c for c in self.ask("workload.list", {"labels": SERVICES}) if c["state"] == "running" and c["labels"].get(SERVICE)]
 
-    def connect(self, networks: list[str], services: list[dict]) -> None:
-        """Each of the services' containers on each of the networks, side by side; Error where one is not."""
+    def connect(self, networks: dict, services: list[dict]) -> None:
+        """Each of the services' containers on each of the networks ({name: the services that belong on it}) that it belongs on, side by side; Error
+        where one is not."""
         failed = []
 
         def one(network: str, c: dict) -> None:
@@ -150,7 +163,8 @@ class Contained:
                 except Error:
                     return  # it is gone: the one that comes in its place is connected as it starts
                 failed.append(f"the {c['labels'][SERVICE]} service could not be put on the run's network: {e.message}")
-        doing = [threading.Thread(target=one, args=(n, c), daemon=True) for c in services for n in networks if n not in c["networks"]]
+        doing = [threading.Thread(target=one, args=(n, c), daemon=True) for c in services for n, on in networks.items()
+                 if c["labels"][SERVICE] in on and n not in c["networks"]]
         for t in doing:
             t.start()
         for t in doing:
@@ -158,10 +172,10 @@ class Contained:
         if failed:
             raise Error("failed", failed[0])
 
-    def own_networks(self) -> list[str]:
-        """The runs' own, of every session that is still wanted."""
-        return [n["name"] for n in self.ask("network.list", {"labels": {HOME: self.home()}})
-                if n["name"].endswith("-own") and self.service.wanted(n["labels"].get(SESSION, ""))]
+    def with_services(self) -> dict:
+        """The networks that services are on, {name: which}, of every session that is still wanted."""
+        return {n["name"]: n["labels"][ON].split(",") for n in self.ask("network.list", {"labels": {HOME: self.home()}})
+                if ON in n["labels"] and self.service.wanted(n["labels"].get(SESSION, ""))}
 
     # --- what becomes of them ------------------------------------------------------------------------------------------
 
@@ -192,7 +206,7 @@ class Contained:
     def _services_there(self, containers: list[dict]) -> None:
         """This service's own first, on the runs' networks once this is over; the others beside that."""
         services = [c for c in containers if c["state"] == "running" and c["labels"].get(SERVICE)]
-        self.connect(self.own_networks(), [c for c in services if c["labels"][SERVICE] == self.service.name])
+        self.connect(self.with_services(), [c for c in services if c["labels"][SERVICE] == self.service.name])
         self.reached.set()
         for c in services:
             if c["labels"][SERVICE] != self.service.name:
@@ -219,7 +233,7 @@ class Contained:
             try:
                 now = self.ask("workload.inspect", {"name": c["name"]})
                 if now["id"] == c["id"] and now["state"] == "running":
-                    self.connect(self.own_networks(), [now])
+                    self.connect(self.with_services(), [now])
                 failing.succeeded()
                 return
             except Error as e:

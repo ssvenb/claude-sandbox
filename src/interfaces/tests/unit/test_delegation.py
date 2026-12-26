@@ -11,7 +11,6 @@ from services.delegation.host import contract
 
 def test_a_driver_speaks_the_services_contract_through_its_interface():
     assert (delegation.check, delegation.Refused, delegation.OPS) == (contract.check, contract.Refused, contract.OPS)
-    assert delegation.SOCKET == "sessions.sock"
     assert not hasattr(delegation, "starter_env")  # what a session starts with is what its run's open handed over
 
 

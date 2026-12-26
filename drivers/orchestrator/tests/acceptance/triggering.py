@@ -21,7 +21,7 @@ import time
 import pytest
 from support.harness import REPO
 
-from acceptance.delegation_service import Delegating, run_env
+from acceptance.delegation_service import Delegating, reaching, run_env
 from acceptance.polling import Served
 from acceptance.services import host_environment, SANDBOX, STATE, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
 from interfaces.driver.host import sessions
@@ -65,7 +65,7 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
     (settings / "groups/work.json").write_text("{}")
     (settings / "settings.json").write_text(json.dumps({"groups": ["work"]}))
     (settings / "roles.json").write_text("{}")
-    home = short_tmp / "home"  # short: the services' sockets under it
+    home = short_tmp / "home"
     for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:/usr/bin:/bin")
@@ -201,12 +201,13 @@ def note_of(text):
 
 
 class Agent:
-    """An orchestrator's agent: its MCP server on its run's socket."""
+    """An orchestrator's agent: its MCP server in its run's container."""
 
-    def __init__(self, directory):
+    def __init__(self, container):
+        self.container = container  # its token's file is there as long as this is
         self.proc = subprocess.Popen([sys.executable, str(MCP)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                                     env={**os.environ, "SANDBOX_LIB": str(REPO / "src"), "DELEGATION_DIR": directory})
-        self.calls = iter(range(1, 10**6))
+                                     env=container.env())
+        self.calls, self.reached = iter(range(1, 10**6)), False
 
     def send(self, name, **arguments):
         mine = next(self.calls)
@@ -223,6 +224,9 @@ class Agent:
         return (text if result.get("isError") else json.loads(text)), bool(result.get("isError"))
 
     def tool(self, name, **arguments):
+        if not self.reached:
+            self.reached = True
+            reaching(self.tool)
         return self.receive(self.send(name, **arguments))
 
     def settle(self):
@@ -243,8 +247,7 @@ class Agent:
 def lead(hub, request):
     """An orchestrator run LEAD (role lead, orchestrating group work) opened on the delegation service,
     and its agent."""
-    directory = hub.service.driver.open(LEAD, run_env(hub.env, role="lead"))
-    agent = Agent(directory)
+    agent = Agent(hub.service.driver.open(LEAD, run_env(hub.env, role="lead")))
     request.addfinalizer(agent.close)
     return agent
 

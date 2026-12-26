@@ -17,7 +17,9 @@ import os
 import signal
 
 import pytest
-from support.harness import REPO
+from support.harness import REPO, load
+
+OWN_NETWORKS = load("plugins/vpn/tests/acceptance/conftest.py").OWN_NETWORKS
 
 needs_tun = pytest.mark.skipif(not os.path.exists("/dev/net/tun"), reason="no /dev/net/tun on this host (VPN-06)")
 pytestmark = needs_tun
@@ -364,7 +366,9 @@ def test_AC_13_a_full_tunnel_and_no_routes_disconnects_and_stops_the_run_naming_
                                                                                    pushed):
     """AC-13: the server declares no split-include network but a default route, and the service's
     `routes` is empty: the service is disconnected, having routed nothing through it, and the run
-    stops before the agent starts, saying the server pushes a full tunnel and naming routes."""
+    stops before the agent starts, saying the server pushes a full tunnel and naming routes. What
+    routes were added all the same lead to the container's own networks, each on its own device
+    (NET-02: they are kept out of whatever a VPN routes), and none anywhere else."""
     ac.split_include, ac.split_include6 = pushed, []
     ac_pass()
     services(make_anyconnect(ac))
@@ -374,8 +378,9 @@ def test_AC_13_a_full_tunnel_and_no_routes_disconnects_and_stops_the_run_naming_
     assert boot.run.code != 0 and "BOOT-GOES-ON" not in boot.run.out, said
     assert "full tunnel" in said and "routes" in said, said
     assert not boot.routes(), boot.ip
-    added = [argv for argv in boot.ip if "route" in argv and any(v in argv for v in ("add", "replace", "append"))]
-    assert not added, added
+    added = [argv for argv in boot.ip if "route" in argv and any(v in argv for v in ("add", "replace", "append", "change", "prepend"))]
+    elsewhere = [argv for argv in added if not any(net in argv and argv[argv.index("dev") + 1:][:1] == [dev] for net, dev in OWN_NETWORKS.items() if "dev" in argv)]
+    assert not elsewhere, elsewhere
     assert not boot.alive(), "openconnect is still connected"
 
 

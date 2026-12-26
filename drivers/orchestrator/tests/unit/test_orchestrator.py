@@ -1,5 +1,5 @@
 """drivers/orchestrator/main.py: the user's orchestrator service, opening and closing each orchestrator
-run's socket, and the delegation contract served there, every request checked against the run's
+run's requests, and the delegation contract they follow, every request checked against the run's
 project group, its role, its limit and the sessions it started."""
 import json
 import os
@@ -140,7 +140,7 @@ TOOL = {method: tool for tool, method in main.TOOLS.items()}  # an Orchestrator'
 
 
 def ask(orch, op, **args):
-    """A request as the run's socket brings it (its tool, ORC-216): checked for its shape, then served."""
+    """A request as the run's container sends it (its tool, ORC-216): checked for its shape, then served."""
     return orch.handle(op, delegation.check(TOOL[op], args))
 
 
@@ -195,7 +195,7 @@ def test_a_start_with_a_base_and_a_target_hands_both_to_its_run(orch):
 
 
 def test_a_start_with_a_branch_and_a_base_is_refused(orch):
-    """ORC-178: before anything starts, whether the socket's shape check or the start says it."""
+    """ORC-178: before anything starts, whether the service's shape check or the start says it."""
     refused(orch, "start", "bad_request", "not both", project="api", role="coder", task="x", branch="fix/x", base="dev")
     with pytest.raises(delegation.Refused, match="not both"):
         orch.start("api", "coder", "x", branch="fix/x", base="dev")
@@ -468,7 +468,7 @@ def ago(orch, seconds):
 
 
 def settled(orch):
-    """Its sessions as they are now are what the next wait compares with: as when its socket opened."""
+    """Its sessions as they are now are what the next wait compares with: as when its requests began to be taken."""
     orch.mark(orch.mine())
     return orch
 
@@ -547,8 +547,8 @@ def test_a_change_since_the_previous_answer_is_answered_at_once_and_only_once(or
     assert ask(orch, "wait", timeout=0) == []
 
 
-def test_a_change_since_the_socket_opened_answers_the_first_wait(orch, quick):
-    """ORC-99: before the first answer, since the run's socket opened (a session started since counts)."""
+def test_a_change_since_its_requests_are_taken_answers_the_first_wait(orch, quick):
+    """ORC-99: before the first answer, since the run's requests are taken (a session started since counts)."""
     orch.held.add("s1", "111111")
     orch.held.add("s0", "000000", parent="ffffff")  # not its own
     fresh = main.Orchestrator(orch.held, run_id="abc123", group="work", role="lead", env=orch.env, polling=lambda e: Polling())
@@ -903,8 +903,8 @@ def test_ORC_295_a_request_is_answered_with_its_result_or_its_errors_kind_and_me
     assert c.service.said("r1")["ok"]["group"] == "work"
     c.service.ask("r2", "read_session", id="s9")
     assert c.service.said("r2")["error"]["kind"] == "not_found"
-    c.service.ask("r3", "group", run="def456")  # its socket closed meanwhile
-    assert c.service.said("r3") == {"error": {"kind": "refused", "message": "the run's socket is closed"}}
+    c.service.ask("r3", "group", run="def456")  # its requests taken no longer meanwhile
+    assert c.service.said("r3") == {"error": {"kind": "refused", "message": "the run's requests are not taken any more"}}
     c.service.say(open=opened("def456", max_sessions=5))
     c.service.ask("r4", "group", run="def456")
     assert c.service.said("r4")["ok"]["max"] == 5
@@ -1030,7 +1030,7 @@ def test_create_branch_answered_created_false_says_it_existed_already(acting):
 
 
 def test_merge_asks_for_the_forge_operation_into_its_integration_branch(acting):
-    """ORC-186, ORC-190: the base is its run's record's, never the socket's."""
+    """ORC-186, ORC-190: the base is its run's record's, never the request's."""
     acting.forge.answer = {"merge_commit": "d" * 40, "message": "merged"}
     assert ask(acting, "merge", project="app", number=5) == {"project": "app", "number": 5, "base": "lead/20261210-abc123",
                                                              "merge_commit": "d" * 40, "message": "merged"}

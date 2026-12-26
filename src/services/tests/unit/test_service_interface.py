@@ -19,7 +19,7 @@ from acceptance.services import KEY, Wire, address_of, token
 from services.interface import server, wire
 from interfaces.service.host.client import Client
 from orchestration.host.storage import Storage
-from services.interface.server import (RUNS, Ending, Error, Op, Refused, Service, caller_of, check_args, debug_asked, hung_up, prepare_directories,
+from services.interface.server import (RUNS, Ending, Error, Op, Refused, Service, caller_of, check_args, debug_asked, prepare_directories,
                                        read_key)
 
 NAME = "credentials"  # whose name, address and namespace the test's service has
@@ -320,43 +320,16 @@ def test_a_run_opened_and_closed_is_one_info_line_each_and_an_abandoned_start_on
         "ERROR service: run 0a1b2c: its start is abandoned: its first mint failed: 502"], said
 
 
-def test_a_run_socket_takes_each_request_as_the_runs_container_and_goes_with_the_run(served):
-    """SVC-26, SVC-39, SVC-35: a run socket (0600) in a directory of the run's own (0700): every request on
-    it is container@<run>'s, and one that carries a token is none; the service's address is no container's; the run's
-    close closes it and takes its file."""
+def test_a_runs_container_is_who_its_key_says_and_calls_what_is_its_own_alone(served):
+    """SVC-26, SVC-27, SVC-31: at the service's address, with the token of container@<run>; nothing once its run is closed."""
+    me = "container@0a1b2c"
     lines(served, HELLO, req("open_run", {"run": "0a1b2c", "env": {}}))
-    run = served.runs["0a1b2c"]
-    path = served.listen(run, served.dir / "run-0a1b2c", "s.sock")
-    assert path == served.dir / "run-0a1b2c/s.sock" and stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
-    sock = socket.socket(socket.AF_UNIX)
-    sock.connect(str(path))
-    with sock, sock.makefile("rb") as f:
-        said = []
-        for _, r in (HELLO, req("mine"), req("echo", {"text": "x"}), req("open_run", {"run": "x", "env": {}}),
-                     (None, {**req("mine")[1], "token": signed(served, "plugin:p@0a1b2c")})):
-            sock.sendall(wire.encode(r))
-            said.append(json.loads(f.readline()))
-    assert said[1] == {"ok": {"caller": "container@0a1b2c", "run": "0a1b2c"}}
-    assert [s["error"]["kind"] for s in said[2:]] == ["refused", "refused", "bad_request"] and "container@0a1b2c" in said[2]["error"]["message"]
-    assert lines(served, HELLO, req("mine"))[1]["error"]["kind"] == "refused"  # the driver, at its address: no container
-    assert served.listen(run, served.dir / "run-0a1b2c", "s.sock") == path  # made anew where it was
+    mine, *others = lines(served, req("mine", who=me), req("echo", {"text": "x"}, me), req("open_run", {"run": "x", "env": {}}, me))
+    assert mine == {"ok": {"caller": "container@0a1b2c", "run": "0a1b2c"}}
+    assert [s["error"]["kind"] for s in others] == ["refused", "refused"] and "container@0a1b2c" in others[0]["error"]["message"]
+    assert lines(served, HELLO, req("mine"))[1]["error"]["kind"] == "refused"  # the driver: no container
     lines(served, HELLO, req("close_run", {"run": "0a1b2c"}))
-    assert not path.exists() and run.sockets == {}
-    with pytest.raises(Error, match="closed"):
-        served.listen(run, served.dir / "run-0a1b2c", "s.sock")
-    assert not path.exists()
-
-
-def test_unlisten_closes_a_run_socket_and_takes_its_file(served):
-    lines(served, HELLO, req("open_run", {"run": "0a1b2c", "env": {}}))
-    run = served.runs["0a1b2c"]
-    path = served.listen(run, served.dir / "run-0a1b2c", "s.sock")
-    served.unlisten(run, path)
-    served.unlisten(run, path)  # gone already: nothing to do
-    assert not path.exists() and run.sockets == {}
-    with socket.socket(socket.AF_UNIX) as probe, pytest.raises(OSError):
-        probe.connect(str(path))
+    assert lines(served, req("mine", who=me))[0]["error"]["kind"] == "refused"
 
 
 def test_open_run_refuses_what_is_no_run_and_takes_no_process_id(served):
@@ -510,37 +483,3 @@ def test_a_daemon_ends_on_a_sigterm_its_main_thread_is_not_the_one_given(home):
         proc.kill()
         said = proc.communicate()[0].decode(errors="replace")
     assert "serving (version" in said and "stops on SIGTERM" in said, said
-
-
-# --- whether a request's asker hung up -------------------------------------------------------------------
-
-def test_a_connection_past_descriptor_1024_is_not_taken_for_hung_up():
-    """A daemon with many connections: select() cannot look at a descriptor past 1024, poll() can."""
-    import fcntl
-    import resource
-    import socket
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    if hard != resource.RLIM_INFINITY and hard <= 1100:
-        pytest.skip("this process may not open a descriptor past 1024")
-    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 1100), hard))
-    try:
-        a, b = socket.socketpair(socket.AF_UNIX)
-        high = socket.socket(fileno=fcntl.fcntl(a.fileno(), fcntl.F_DUPFD, 1050))
-        a.close()
-        try:
-            assert high.fileno() >= 1024 and not hung_up(high)
-            b.close()
-            assert hung_up(high)
-        finally:
-            high.close()
-    finally:
-        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
-
-
-def test_a_connection_is_hung_up_once_its_other_end_closed_it():
-    import socket
-    a, b = socket.socketpair(socket.AF_UNIX)
-    assert not hung_up(a)
-    b.close()
-    assert hung_up(a)
-    a.close()

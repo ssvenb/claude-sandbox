@@ -159,6 +159,29 @@ def test_NET_01_NET_06_each_service_is_on_a_runs_network_under_its_name_now_or_a
     assert f"{sid}-own-out" not in anew["networks"] and len(anew["networks"]) == 1
 
 
+@pytest.mark.parametrize("orchestrates, there", [("1", ["credproxy", "delegation"]), ("0", ["credproxy"]), (None, ["credproxy"])])
+def test_NET_02_NET_06_SBX_36_the_agents_container_is_on_a_network_of_its_own_with_the_services_it_may_call_alone(sb, orchestrates, there):
+    """Each now or as it starts anew; their addresses are the ones it is handed, beside its token, which goes with the session."""
+    every = {n: service(sb, n) for n in wire.SERVICES}
+    sid = sb.session()
+    own = sb.svc.contained.agents(sid, RUN, {"ORCHESTRATES": orchestrates} if orchestrates else {})
+    net = f"{sid}-agent"
+    assert own["network"] == {"name": net} and sb.fake.networks[net]["outbound"] is False
+    assert [n for n, c in every.items() if net in c["networks"]] == there
+    assert own["env"] == {wire.ADDRESSES: ",".join(f"{n}={n}:{wire.default(n).port}" for n in there)}
+    assert own["mount"] == {"source": {"secret": f"sandbox/{sid}-agent"}, "target": "/run/claude-sandbox", "readonly": True}
+    folder = sb.home / wire.STATE / f"sessions/secrets/{sid}-agent"
+    assert {f.name: f.read_text() for f in folder.iterdir()} == {"token": token(sb.home, f"container@{RUN}")}
+    for name in wire.SERVICES:
+        sb.fake.workload_remove(f"claude-sandbox-{name}-1")
+        with sb.fake.lock:
+            sb.fake.workload_run(f"claude-sandbox-{name}-1", image="x", labels={**contained.SERVICES, contained.SERVICE: name})
+    now = {n: sb.fake.workloads[f"claude-sandbox-{n}-1"] for n in wire.SERVICES}
+    until(lambda: all(f"{sid}-own" in c["networks"] for c in now.values()) and [n for n, c in now.items() if net in c["networks"]] == there)
+    sb.svc.contained.clear(sid)
+    assert net not in sb.fake.networks and not folder.exists()
+
+
 def test_NET_06_a_service_that_starts_again_is_on_the_runs_networks_before_anything_is_missed(sb):
     """What is held against a session, a run and a job for want of a connection counts from then on (SBX-28, SVC-37, JOB-12)."""
     sid = sb.session()

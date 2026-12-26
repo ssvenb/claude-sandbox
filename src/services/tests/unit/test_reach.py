@@ -123,7 +123,7 @@ def places(tmp_path):
     """A run's directories of sockets, there: (`has(path)`, the state directory, the run)."""
     state = tmp_path / "state"
     run = types.SimpleNamespace(id=RUN, dir=state / "sessions/runs" / RUN, state={})
-    for folder in ("sessions/runs/{}/sockets/0", "sessions/runs/{}/page-logs", "credproxy/runs/{}/net-1/siblings", "credproxy/runs/{}/net-1/sandbox", "delegation/run-{}"):
+    for folder in ("sessions/runs/{}/sockets/0", "sessions/runs/{}/page-logs", "credproxy/runs/{}/net-1/siblings", "credproxy/runs/{}/net-1/sandbox"):
         (state / folder.format(RUN)).mkdir(parents=True)
     return lambda path: reach.Sockets(state, run).has(str(path)), state, run
 
@@ -137,11 +137,10 @@ def test_the_directories_of_a_runs_sockets_and_a_socket_in_one(places):
             s.bind("s")
         finally:
             os.chdir(here)
-    for path in (run.dir / "sockets/0", run.dir / "sockets/0/s", state / f"credproxy/runs/{RUN}/net-1/siblings", state / f"credproxy/runs/{RUN}/net-1/sandbox",
-                 state / f"delegation/run-{RUN}"):
+    for path in (run.dir / "sockets/0", run.dir / "sockets/0/s", state / f"credproxy/runs/{RUN}/net-1/siblings", state / f"credproxy/runs/{RUN}/net-1/sandbox"):
         assert has(path) is True, path
-    shutil.rmtree(state / "credproxy"), shutil.rmtree(state / "delegation")  # which the service's container has not: the broker looks (SEC-118)
-    assert has(state / f"credproxy/runs/{RUN}/net-1/sandbox") and has(state / f"delegation/run-{RUN}") and has(run.dir / "sockets/1") is False
+    shutil.rmtree(state / "credproxy")  # which the service's container has not: the broker looks (SEC-118)
+    assert has(state / f"credproxy/runs/{RUN}/net-1/sandbox") and has(state / f"delegation/run-{RUN}") is None and has(run.dir / "sockets/1") is False
 
 
 def test_what_lies_beside_them_is_none(places):

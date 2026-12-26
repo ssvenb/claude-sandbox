@@ -1,6 +1,6 @@
 """Layer 3, the sandbox service, host side: what a run has of the runtime port (layer 2) beside its containers, which the
 service names, makes and removes: its mirror of /workspace, its plugins' volumes, the secrets of the files its hooks passed, and
-a network for its agent's container and for each beside it that asks for one (those of its own containers: contained.py).
+the way out of its agent's container and a network for each beside it that asks for one (the other networks: contained.py).
 
     own = Own(service)                 the daemon (daemon.py): its `_ask` is the port's, in the service's HOME
     own.hand(run, who, volume)         `volume` is one the caller `who` was handed; own.holds(run, caller, volume)

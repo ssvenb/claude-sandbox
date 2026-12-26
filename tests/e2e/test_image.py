@@ -155,7 +155,8 @@ rm -f {MANAGED} 2>/dev/null; [ -f {MANAGED} ] || echo policy removed
 def test_NB_14_netbird_enrols_with_the_setup_key_in_run_credentials(image):
     b = boot(image, "vpn", "cat /var/log/netbird-up.args", VPN_SERVICES="netbird", NB_MANAGEMENT_URL="https://nb.example")
     assert not any("e2e-setup-key" in v for v in b.env.values())
-    assert b.out.strip() == ("up --setup-key e2e-setup-key --hostname sandbox-abc123 "
+    # Its resolver beside the plugin's dnsmasq, which answers names without a dot from Docker's (NET-02): said only once that one runs.
+    assert b.out.strip() == ("up --setup-key e2e-setup-key --hostname sandbox-abc123 --dns-resolver-address 127.0.0.2:5053 "
                              "--management-url https://nb.example")
     assert b.env["NB_ENROLLED"] == "1" and "NetBird peer named sandbox-abc123" in b.briefing
 

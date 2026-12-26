@@ -112,13 +112,13 @@ def test_SEC_111_what_a_runs_containers_have_mounted_is_their_secret_and_the_exe
 
 
 def everywhere(host, name: str) -> str:
-    """All a container's processes may read that could hold a secret: the environment of each, the files in /run and /tmp."""
-    return host.docker("exec", name, "sh", "-c", "cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n'; find /run /tmp -type f -size -1000k -exec cat {} + 2>/dev/null; find /run /tmp -type l -exec cat {} + 2>/dev/null; true")
+    """All a container's processes may read that could hold a secret: the environment of each, the files in /run and /tmp, each from a line of its own: a token that began at another file's last word would not be told for one."""
+    return host.docker("exec", name, "sh", "-c", "cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n'; find /run /tmp '(' -type f -size -1000k -o -type l ')' -exec sh -c 'for f; do cat \"$f\"; echo; done' _ {} + 2>/dev/null; true")
 
 
 def test_SEC_116_the_drivers_token_is_in_the_runs_container_alone(host, one):
     """SEC-116, SBX-32: the secret of the run's container holds the driver's token (`driver`) and the holder's of this session (`holder`), the executor's its own (`token`); of the driver's, the holder's and the user's executor's tokens neither the executor's container nor the agent's has one, in
-    a file or in a process's environment; no container's definition has any, which whoever may ask Docker reads."""
+    a file or in a process's environment; the agent's has that of `container@<run>` and no other (SBX-36), which neither of the other two has; no container's definition has any, which whoever may ask Docker reads."""
     s = one()
     driver, holder = host.sh(f"cat {STATE}/driver.token", user=NAME).strip(), f"holder@{s.id}"
     run, executor = secret_of(host, s.own), secret_of(host, s.executor)
@@ -129,8 +129,10 @@ def test_SEC_116_the_drivers_token_is_in_the_runs_container_alone(host, one):
     assert has[s.executor] >= {mine}, "the check itself: the executor's own token is not found"
     for name, tokens in has.items():
         wrong = {t for t in tokens if t in ("driver", "executor") or t.startswith("holder@") or "@" in t and not t.partition("@")[2].startswith(s.run)}
+        wrong |= {t for t in tokens if t.startswith("container@")} if name != s.agent else set()
         assert not wrong, f"SEC-116: {name} has the tokens of {wrong}"
-    assert not has[s.agent], f"SEC-116: the agent's container has the tokens of {has[s.agent]}"
+    of = container(host, s.own)["Config"]["Labels"]["claude-sandbox.run"]
+    assert has[s.agent] == {f"container@{of}"}, f"SEC-116, SBX-36: the agent's container has the tokens of {has[s.agent]}"
     for name in names(host):
         assert not (found := token_of(json.dumps(container(host, name)))), f"SEC-116: the definition of {name} has the tokens of {found}"
 

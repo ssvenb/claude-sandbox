@@ -306,18 +306,19 @@ class Carried:
             return status
         if self.gone():
             raise Gone()
-        network = self.service.own.network(self.run, self.name)
+        own = self.service.contained.agents(self.run.state["session"], self.run.id, env)
+        way_out = self.service.own.network(self.run, self.name)
         # What the plugins handed the sandbox (env, mounts, features) over the core's own, the run's credentials, and the host's own
-        # services at host.docker.internal from inside: the container has a network of its
-        # own (NET-05), and nothing it serves is published (dev-server's demo container shows you the checkout).
+        # services at host.docker.internal from inside: the container has a way out of its
+        # own (NET-05) beside its network with the services it may call (NET-02), and nothing it serves is published (dev-server's demo container shows you the checkout).
         # Detached, and there until the run is over: what it prints and how it ends are its log's (RTM-17).
         core = {"HOST_UID": str(os.getuid()),  # whose the host's mounts are (Claude's ~/.claude): the agent's user takes that uid
                 **{name: env[name] for name in CORE if env.get(name)}, "ENABLED_PLUGINS": env.get("ENABLED_PLUGINS", "")}
         self._kept("starting")
         self.service.start_agents(self.run, {
-            **handed, "name": self.name, "image": image_tag(*owner_of(env)[:3]), "env": {**core, **handed["env"]},
-            "mounts": [*handed["mounts"], {"source": {"secret": f"credentials/{self.run.id}"}, "target": CREDENTIALS, "readonly": True}],
-            "networks": [{"name": network}], "input": True, "terminal": self.tty, "host_services": True,
+            **handed, "name": self.name, "image": image_tag(*owner_of(env)[:3]), "env": {**core, **handed["env"], **own["env"]},
+            "mounts": [*handed["mounts"], own["mount"], {"source": {"secret": f"credentials/{self.run.id}"}, "target": CREDENTIALS, "readonly": True}],
+            "networks": [own["network"], {"name": way_out}], "input": True, "terminal": self.tty, "host_services": True,
             "reaper": True})  # an init process as its PID 1 reaps orphans (AGT-89)
         self._kept("started")
         return 0

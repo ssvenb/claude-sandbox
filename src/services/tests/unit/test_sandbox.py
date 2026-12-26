@@ -54,6 +54,8 @@ class Service:
     known = {"projects": ["app"], "groups": ["team"], "projects_dir": "/settings/projects"}
     log = get_logger("sandbox service")
     own = NS(network=lambda run, name: f"net-of-{name}")
+    contained = NS(agents=lambda sid, run, env: {
+        "network": {"name": f"own-of-{sid}"}, "env": {"CLAUDE_SANDBOX_SERVICES": "the-agents"}, "mount": {"source": {"secret": f"sandbox/{sid}-agent"}, "target": "/run/claude-sandbox", "readonly": True}})
     run_id_of = staticmethod(lambda run: "0a1b2c")
     elsewhere = False  # whether the container's name is another run's
 
@@ -115,7 +117,7 @@ def service(monkeypatch):
 
 
 def a_run(env=None, spec=(), build=()):
-    run = NS(id="0a1b2c-1a2b3c4d", args={"env": {**ENV, **(env or {})}}, state={}, lock=threading.RLock())
+    run = NS(id="0a1b2c-1a2b3c4d", args={"env": {**ENV, **(env or {})}}, state={"session": "5e55"}, lock=threading.RLock())
     made = Spec()
     made.entries += spec
     made.build += build
@@ -180,16 +182,19 @@ def test_the_image_is_built_and_the_container_started_from_it_detached(service):
         "labels": {sandbox.INPUTS_LABEL: sandbox.image_inputs(REPO, args), sandbox.AGENT_LABEL: "claude", sandbox.KIND_LABEL: "project",
                    sandbox.NAME_LABEL: "app", sandbox.FILE_LABEL: "/settings/projects/app.json", sandbox.arg_label("AGENT_VERSION"): "1.2"}}
     assert service.of("run") == {
-        "name": "sandbox-0a1b2c", "image": TAG, "features": ["tun"], "ports": [], "networks": [{"name": "net-of-sandbox-0a1b2c"}], "input": True,
+        "name": "sandbox-0a1b2c", "image": TAG, "features": ["tun"], "ports": [], "networks": [{"name": "own-of-5e55"}, {"name": "net-of-sandbox-0a1b2c"}], "input": True,
         "terminal": True, "host_services": True, "reaper": True,  # AGT-89: an init process as PID 1
-        "env": {"HOST_UID": str(os.getuid()), "AGENT": "claude", "ENABLED_PLUGINS": "demo", "RUN_ID": "0a1b2c", "RUN_DATE": "20260102", "RESUME": "0", "FROM_STAGE": "1"},
+        "env": {"HOST_UID": str(os.getuid()), "AGENT": "claude", "ENABLED_PLUGINS": "demo", "RUN_ID": "0a1b2c", "RUN_DATE": "20260102", "RESUME": "0", "FROM_STAGE": "1", "CLAUDE_SANDBOX_SERVICES": "the-agents"},
         "mounts": [{"source": {"secret": "sandbox/s"}, "target": "/x", "readonly": True},
+                   {"source": {"secret": "sandbox/5e55-agent"}, "target": "/run/claude-sandbox", "readonly": True},
                    {"source": {"secret": "credentials/0a1b2c-1a2b3c4d"}, "target": "/run/credentials", "readonly": True}]}
     assert [next(iter(e)) for e in asked.events if "build" not in e] == ["started", "exit"]
 
 
 def test_what_the_stage_hands_over_wins_over_the_cores_own_environment(service):
-    ended(service, a_run({"AGENT_UI": "chat"}, spec=["env:AGENT_UI=terminal"]))
+    """But over what the sandbox service says itself: where the services are (SBX-36)."""
+    ended(service, a_run({"AGENT_UI": "chat"}, spec=["env:AGENT_UI=terminal", "env:CLAUDE_SANDBOX_SERVICES=credproxy=elsewhere:1"]))
+    assert service.of("run")["env"]["CLAUDE_SANDBOX_SERVICES"] == "the-agents"
     assert service.of("run")["env"]["AGENT_UI"] == "terminal" and service.of("run")["terminal"] is False
 
 

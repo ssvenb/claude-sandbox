@@ -4,6 +4,7 @@ image: a small one whose program does nothing and ends with SIGTERM; the project
 
     lay_out(host)               before install.sh: that image's recipe, the plugin `probe` (PROBE) and the agent's login in place, the checkout committed
     project(host, name, …)      a project of that name; `plugins` beside the probe
+    roles(host)                 the roles CODER, a project's run's, LEAD, which orchestrates the group with the orchestrator plugin, and HELPER, which has the plugin and orchestrates nothing (ORC-222, ORC-223)
     Runs(host)                  what a driver does, with the checkout's driver interface, as NAME:
       .start(run=None, …)       a chat session of a new run: a Session; `ui="terminal"`; `resume=True` the run `run` again; `env` what the driver's environment has besides; `project`; `role`, a chat's
       .refused(**env)           why the driver interface starts none
@@ -26,6 +27,7 @@ import shlex
 from acceptance.stack_host import HOME, NAME, STATE
 
 GROUP, PROJECT, TOKEN = "g", "p", "of-the-agents-login"
+CODER, LEAD, HELPER = "coder", "lead", "helper"
 RECIPE = 'FROM python:3.13-alpine\nENTRYPOINT ["python3", "-u", "-c", "import signal, sys, time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); print(\'the agent runs\'); [time.sleep(3600) for _ in iter(int, 1)]"]\n'
 PLUGIN = {"name": "probe", "title": "probe", "scope": "project", "priority": 50, "settings": [{"key": "host", "env": "PROBE_HOST", "type": "string", "label": "host", "description": "host"}]}
 PROBE = r'''
@@ -95,6 +97,12 @@ def project(host, name: str, plugins: dict | None = None, **more) -> None:
         "group": GROUP, "repo": "https://github.com/o/widget.git", "plugins": {"probe": {"enabled": True}, **(plugins or {})}, **more}))
 
 
+def roles(host) -> None:
+    plugin = {"plugins": {"orchestrator": {"enabled": True}}}
+    host.sh(f"cat >{HOME}/.config/claude-sandbox/roles.json", user=NAME, input=json.dumps({
+        CODER: {}, LEAD: {"groupSettings": {GROUP: {"orchestrates": True, **plugin}}}, HELPER: {"groupSettings": {GROUP: plugin}}}))
+
+
 def inside(host, container: str, code: str, *args):
     done = host.run(shlex.join(["docker", "exec", "-i", container, "python3", "-I", "-", *map(str, args)]), input=code)
     assert done.status == 0, f"in {container}: exit status {done.status}: {done.said[-1500:]}"
@@ -157,6 +165,13 @@ class Runs:
         assert "error" in said, f"a run was started with {env}"
         return said["error"]
 
+    def group(self, role: str, run: str | None = None) -> Session:
+        """A chat session of a new run of the group's, of no project, as `role`."""
+        said = self.ask("start", run=run or secrets.token_hex(3), resume=False, ui="chat", project="", env=None, role=role, group=GROUP)
+        assert "ok" in said, f"the driver interface starts no run of the group's: {said}"
+        self.started.append(Session(self, said["ok"]))
+        return self.started[-1]
+
     def sessions(self) -> dict:
         said = self.ask("list")
         assert "ok" in said, f"SVC-08: the sandbox service does not say its sessions: {said}"
@@ -205,4 +220,4 @@ def secret_of(host, name: str) -> dict:
 
 def token_of(text: str) -> list[str]:
     """The identities of the tokens in a text."""
-    return re.findall(r"\b((?:driver|executor|holder|plugin:[\w-]+|agent:[\w-]+)(?:@[\w-]+)?)\.[0-9a-f]{64}\b", text)
+    return re.findall(r"\b((?:driver|executor|holder|container|sibling|plugin:[\w-]+|agent:[\w-]+)(?:@[\w-]+)?)\.[0-9a-f]{64}\b", text)

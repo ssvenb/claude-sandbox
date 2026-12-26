@@ -124,7 +124,7 @@ def reachable(data: bytes) -> None:
         for one in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
             yield from [one] if isinstance(one, str) else texts(one)
     for text in texts(_object(data)):
-        if text.startswith(("http://", "https://")) and on_loopback(text):
+        if text.lstrip().lower().startswith(("http://", "https://")) and on_loopback(text):
             raise Unusable(f"it names {'/'.join(bare_url(text).split('/')[:3])}, an address on this machine's loopback, which no container reaches: have what "
                            "listens there listen on an address of Docker's bridge too, and name it as host.docker.internal")
 

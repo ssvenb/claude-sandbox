@@ -10,7 +10,6 @@
 The credentials service is the one service part 1 of the services' redesign moves onto the service
 interface: the interface's wire, callers, runs and jobs are seen through it.
 """
-import contextlib
 import json
 import os
 import shutil
@@ -19,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import Daemon, credentials_service, own_block, prepare, pytest_runtest_call  # noqa: F401
+from acceptance.services import Daemon, credentials_service, docker_env, own_block, prepare, pytest_runtest_call, stand_in_docker  # noqa: F401
 from acceptance.services import hand_docker, handed_to_docker, needs_services
 from acceptance.services import agents_container, settings_of
 
@@ -186,27 +185,6 @@ def sandbox(home):
         d = _service(home, SANDBOX, {**os.environ, "HOME": str(home), **env})
         yield d
         d.stop()
-
-
-@contextlib.contextmanager
-def stand_in_docker():
-    """A stand-in docker for a service that a test starts itself: what the service's environment has of it."""
-    from support.harness import Sandbox
-    folder = Path(tempfile.mkdtemp(prefix="sbd-", dir="/tmp"))
-    stand_in = Sandbox(folder)
-    stand_in.docker()
-    try:
-        yield {n: stand_in.env[n] for n in ("PATH", "FAKE_DOCKER", "DOCKER_HOST", "CLAUDE_SANDBOX_BROKER", "CLAUDE_SANDBOX_NETWORK_RANGE")}
-    finally:
-        stand_in.close()
-        shutil.rmtree(folder, ignore_errors=True)
-
-
-@pytest.fixture
-def docker_env():
-    """stand_in_docker()'s, for a fixture that starts a service itself."""
-    with stand_in_docker() as env:
-        yield env
 
 
 @pytest.fixture

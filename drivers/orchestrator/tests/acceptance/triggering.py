@@ -49,7 +49,7 @@ def trig(name, message):
 
 
 @pytest.fixture
-def hub(tmp_path, short_tmp, monkeypatch, request):
+def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
     """`hub.roles(roles)`: roles.json; `hub.start(run_id, role, branch=…, project=…, task=…)`: a session
     of a new run (its record written first, as run.sh writes it); `hub.fire(events, until)`: app's
     source emitting `events` on each call, called again every second until `until()` holds;
@@ -65,13 +65,10 @@ def hub(tmp_path, short_tmp, monkeypatch, request):
     (settings / "groups/work.json").write_text("{}")
     (settings / "settings.json").write_text(json.dumps({"groups": ["work"]}))
     (settings / "roles.json").write_text("{}")
-    docker = tmp_path / "bin/docker"
-    docker.parent.mkdir()
-    docker.write_text("#!/bin/sh\n")
-    docker.chmod(0o755)
     home = short_tmp / "home"  # short: the services' sockets under it
-    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
-    monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
+    for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:/usr/bin:/bin")
     monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(settings))
@@ -80,7 +77,7 @@ def hub(tmp_path, short_tmp, monkeypatch, request):
     host_environment(home, os.environ)
     prepare(home, dict(os.environ))  # the service key (SVC-29)
     monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])
-    daemon = service_daemon(home, SANDBOX, dict(os.environ))
+    daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)})  # what the stand-in run goes by is in its container's environment
     if daemon is not None:
         request.addfinalizer(daemon.stop)
     (tmp_path / "poll").mkdir()

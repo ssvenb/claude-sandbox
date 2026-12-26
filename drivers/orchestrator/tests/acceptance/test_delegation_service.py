@@ -91,7 +91,7 @@ class Agent:
 
 
 @pytest.fixture
-def world(tmp_path, short_tmp, monkeypatch, request):
+def world(tmp_path, short_tmp, monkeypatch, request, docker_env):
     """`world.open(run_id=…, role=…, roles=…, max_sessions=…)`: a run (group work) opened on HOME's
     delegation service by the driver and its socket served (ORC-61, ORC-216), and its agent (an
     Agent) on it; `world.close(run_id)` closes the socket as a run's host stage does at its end
@@ -105,13 +105,10 @@ def world(tmp_path, short_tmp, monkeypatch, request):
     (tmp_path / "groups").mkdir()
     for g in ("work", "home"):
         (tmp_path / f"groups/{g}.json").write_text("{}")
-    docker = tmp_path / "bin/docker"
-    docker.parent.mkdir()
-    docker.write_text("#!/bin/sh\n")
-    docker.chmod(0o755)
     home = short_tmp / "home"  # short: a run's socket under it (ORC-59) is a path the MCP server connects to
-    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
-    monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
+    for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:/usr/bin:/bin")
     monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
@@ -121,7 +118,7 @@ def world(tmp_path, short_tmp, monkeypatch, request):
     monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])
     # HOME's session daemon (INST-141): the sandbox service's, started as its unit would (INST-142: no
     # process of the sandbox starts one) where the checkout declares it.
-    daemon = service_daemon(home, SANDBOX, dict(os.environ))
+    daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)})  # what the stand-in run goes by is in its container's environment
     if daemon is not None:
         request.addfinalizer(daemon.stop)
     # HOME's polling service, which a wait reads its projects' views from (ORC-97), as its unit has it
@@ -187,7 +184,7 @@ def raw(directory, line: bytes) -> dict:
 
 
 @pytest.fixture
-def served(short_tmp):
+def served(short_tmp, docker_env):
     """HOME's delegation service as its container starts it and orchestrator driver as its user unit does, each a
     process of its own (acceptance/delegation_service.py's Delegating); `served.home` their HOME."""
     needs_services()
@@ -195,7 +192,7 @@ def served(short_tmp):
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME", "SANDBOX_DELEGATION_DIR",
                                                              "XDG_STATE_HOME")}
-    env.update(HOME=str(home), CLAUDE_SANDBOX_BROKER="")
+    env.update(docker_env, HOME=str(home))
     host_environment(home, env)
     prepare(home, env)  # the service key (SVC-29)
     # HOME's session daemon, which the orchestrator driver uses (INST-142: it starts none): the sandbox
@@ -533,11 +530,18 @@ def test_ORC_112_waits_sent_straight_after_one_another_get_the_previous_answer_a
     raise AssertionError("ORC-112: not the previous answer's entries at once: " + "; ".join(tries))
 
 
+def paced(world, seconds) -> None:
+    """The stand-in run takes `seconds` for each word it says. Its container has no variable of the run's (USR-02), so its program sets it."""
+    program = world.tmp / "paced.py"
+    program.write_text(f"import os, sys\nos.environ['STUB_PACE'] = '{seconds}'\nos.execv(sys.executable, [sys.executable, {str(STUB)!r}, *sys.argv[1:]])\n")
+    world.service.orchestrator.command([sys.executable, str(program)])
+
+
 def test_ORC_97_new_events_alone_do_not_end_a_wait(world):
     """ORC-97: a session that only has new events (tool calls, results, text) while its status stays
     `working`, with no new question and no pull request, does not count as changed: the wait runs to
     its timeout and answers []."""
-    world.env["STUB_PACE"] = "0.4"  # the stub's turn streams its events slowly, staying `working`
+    paced(world, 0.4)  # the stub's turn streams its events slowly, staying `working`
     agent = world.open()
     sid = agent.tool("start_session", project="app", role="coder", task="long work")[0]["id"]
     agent.until(sid, lambda r: r["session"]["status"] == "working")
@@ -583,7 +587,7 @@ def test_ORC_217_ORC_97_a_session_turning_working_after_send_message_is_no_chang
 def test_ORC_217_a_session_turning_working_after_answer_question_is_no_change_but_its_next_change_is(world):
     """ORC-217: after the orchestrator's answer_question, the session's change to `working` (while it
     says its reply) does not end a wait; its change to `idle` after does."""
-    world.env["STUB_PACE"] = "1"  # its reply to the answer streams over 3 s: working meanwhile
+    paced(world, 1)  # its reply to the answer streams over 3 s: working meanwhile
     agent = world.open()
     sid = agent.tool("start_session", project="app", role="coder", task="ask which database")[0]["id"]
     read = agent.until(sid, lambda r: r["session"]["status"] == "question" and r.get("question"), within=40)
@@ -784,7 +788,7 @@ def test_ORC_67_a_run_opened_without_its_starters_environment_is_served_no_socke
 def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_closes_the_others(served, tmp_path):
     """ORC-64, SVC-37: two runs opened; the service goes, one run's process ends meanwhile; started again,
     the service answers again on the socket of the run still going, whose process takes hold of it, in the directory its
-    container has mounted, and closes the other's, which nothing has held for 30 s."""
+    container has mounted, and closes the other's, which nothing has held within 90 s of the start (SVC-37)."""
     kept, lost = (served.driver.open(run, opening(tmp_path), max_sessions=1) for run in ("aaa111", "bbb222"))
     served.halt()
     for run in ("aaa111", "bbb222"):
@@ -794,7 +798,7 @@ def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_
     try:
         answer = raw(kept, line("group"))
         assert answer.get("ok", {}).get("group") == "work", answer
-        assert waiting(lambda: not os.path.exists(os.path.join(lost, delegation.SOCKET)), 60, 0.5), \
+        assert waiting(lambda: not os.path.exists(os.path.join(lost, delegation.SOCKET)), 130, 0.5), \
             "ORC-64: the socket of the run whose process ended is still there"
         assert os.path.exists(os.path.join(kept, delegation.SOCKET)), "ORC-64: the socket of the run still going went too"
     finally:
@@ -805,9 +809,9 @@ def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_
 
 RECORDER = """
 import json, os, sys
-with open(os.environ["ARGV_LOG"], "a") as log:
+with open({log!r}, "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
-os.execv(sys.executable, [sys.executable, os.environ["ARGV_STUB"], *sys.argv[1:]])
+os.execv(sys.executable, [sys.executable, {stub!r}, *sys.argv[1:]])
 """
 
 
@@ -816,9 +820,8 @@ def argv(world):
     """The command line each session's run is started with (what run.sh is given), in order: a run
     is the stand-in still, which records its arguments first."""
     recorder = world.tmp / "recorder.py"
-    recorder.write_text(RECORDER)
     log = world.tmp / "argv.jsonl"
-    world.env.update(ARGV_LOG=str(log), ARGV_STUB=str(STUB))
+    recorder.write_text(RECORDER.format(log=str(log), stub=str(STUB)))
     world.service.orchestrator.command([sys.executable, str(recorder)])
 
     def lines():

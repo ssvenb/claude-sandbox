@@ -820,6 +820,27 @@ class ServicesDocker:
 
 # --- where a secret must not be --------------------------------------------------------------------------------
 
+@contextlib.contextmanager
+def stand_in_docker():
+    """A stand-in docker for a service that a test starts itself: what the service's environment has of it."""
+    from support.harness import Sandbox
+    folder = Path(tempfile.mkdtemp(prefix="sbd-", dir="/tmp"))
+    stand_in = Sandbox(folder)
+    stand_in.docker()
+    try:
+        yield {n: stand_in.env[n] for n in ("PATH", "FAKE_DOCKER", "DOCKER_HOST", "CLAUDE_SANDBOX_BROKER", "CLAUDE_SANDBOX_NETWORK_RANGE")}
+    finally:
+        stand_in.close()
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.fixture
+def docker_env():
+    """stand_in_docker()'s, for a fixture that starts a service itself."""
+    with stand_in_docker() as env:
+        yield env
+
+
 def holds(text: str, secret: str) -> bool:
     """Whether `text` holds `secret`, as it is or in base64, wherever in the encoded text it begins."""
     if secret in text:

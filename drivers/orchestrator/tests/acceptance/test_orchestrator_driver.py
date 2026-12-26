@@ -73,7 +73,7 @@ class OneProcess:
 
 
 @pytest.fixture
-def apart(tmp_path, short_tmp, monkeypatch, request):
+def apart(tmp_path, short_tmp, monkeypatch, request, docker_env):
     """`apart.service` and `apart.orchestrator`, neither started; `apart.open(run, group, role)` a run
     opened on the service and its socket served: its directory; `apart.held` the sessions."""
     needs_services()
@@ -90,12 +90,13 @@ def apart(tmp_path, short_tmp, monkeypatch, request):
         {"lead": orchestrating("work"), "boss": orchestrating("home"), "coder": {}}))
     home = short_tmp / "home"  # short: a run's socket under it (ORC-59)
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
+    for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
+        monkeypatch.setenv(name, value)
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(settings))
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     host_environment(home, os.environ)
     prepare(home, dict(os.environ))
-    daemon = service_daemon(home, SANDBOX, dict(os.environ))
+    daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)})  # what the stand-in run goes by is in its container's environment
     both = Delegating(home, command=[sys.executable, str(STUB)], begin=False)
     both.held = sessions.connect()
     env = {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}

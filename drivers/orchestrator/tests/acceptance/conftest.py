@@ -473,7 +473,7 @@ class Delegation:
 
 
 @pytest.fixture
-def delegation_home():
+def delegation_home(docker_env):  # noqa: F811  the fixture, by name
     """A HOME with a short path, as install.sh leaves it for the services (the environment file, the
     service key), its session daemon (the sandbox service's) answering; everything started in it
     stopped at the end."""
@@ -481,7 +481,7 @@ def delegation_home():
     block = new_block()
     path = Path(tempfile.mkdtemp(prefix="sbd-", dir="/tmp"))
     env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME", "SANDBOX_DELEGATION_DIR")}
-    env.update(HOME=str(path), CLAUDE_SANDBOX_BROKER="")
+    env.update(docker_env, HOME=str(path))
     prepare(path, env)
     sandbox = service_daemon(path, SANDBOX, env)
     started = []
@@ -513,7 +513,7 @@ def until(check, within=10.0):
         time.sleep(0.05)
     return check()
 
-from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+from acceptance.services import credentials_service, docker_env, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
 
 # The fixtures of the event triggers' tests (test_triggers_*.py): triggering.py's.
 _triggering = load("drivers/orchestrator/tests/acceptance/triggering.py")

@@ -1,5 +1,5 @@
 """What a run's code may ask of the runtime port (REQUIREMENTS.md › Services › The sandbox service, SBX-46, SBX-50, SBX-51; › Runtime port, RTM-02), for part 4.3b1 of stage 4 and, of Docker Compose's label, step 1 of part 4.3b2
-(ARCHITECTURE.md, What a plugin may ask): no path of the host but its run's sockets, no name of a container, an image or a label by which the sandbox finds its own, no image built from a directory or
+(ARCHITECTURE.md, What a plugin may ask): no path of the host, no name of a container, an image or a label by which the sandbox finds its own, no image built from a directory or
 removed, and no backend of its choice. Asked at the service's address as a plugin and as the agent of a run (runtime.py's Port), over a stand-in docker whose calls say what it was asked, and tried as whoever
 wants past it would: by `..`, a link, another spelling, a second field, two calls at once, a service started again. A refusal says no more of what is there than of what is not."""
 import json
@@ -79,41 +79,37 @@ def made(path: Path) -> Path:
     return path
 
 
-def own_sockets(port, run: str = rt.RUN) -> dict:
-    """The directories that hold the run's sockets (ARCHITECTURE.md, What a plugin may ask): one of the sandbox service's, made by `pass_socket`. The credential proxy and the delegation
-    service make none (SVC-12): that SBX-50 still names directories of theirs is nobody's to use, and no test's to ask for."""
-    said = port.call("pass_socket", {"name": "s", "container_dir": f"/run/of-{run[:6]}"}, "plugin:q", run)
-    assert set(said) == {"ok"}, f"SBX-06: pass_socket answered {said}"
-    return {"its socket's": Path(said["ok"]["dir"])}
+def old_sockets(port, run: str = rt.RUN) -> Path:
+    """A directory where the sandbox service made one for a socket of the run's before part 4.4 (`pass_socket`). None of a run's sockets lies on the host any more: neither that service nor the credential proxy nor the delegation service
+    makes one (SBX-06 is removed; SVC-12), so no path is a run's to mount. That SBX-50 still names directories of theirs is nobody's to use, and no test's to ask for."""
+    return made(port.sb.home / STATE / f"sessions/runs/{run}/sockets/1a2b3c4d")
 
 
 def not_its_own(port) -> dict:
     """Paths of the host a plugin might want, by what they are."""
     home, state = port.sb.home, port.sb.home / STATE
-    own, others = own_sockets(port), own_sockets(port, OTHER)
-    sockets, run = own["its socket's"], state / "sessions/runs" / rt.RUN
+    sockets, run = old_sockets(port), state / "sessions/runs" / rt.RUN
     volume = port.have("plugin_volume", {"name": "data"})
     assert volume == f"plugin/p/{RUN_ID}/data"
-    inside, outside = sockets / "way-out", home / "way-in"  # links, both of the plugin's making, as its hook could make the first
-    inside.symlink_to(home)
+    outside = home / "way-in"  # a link of the plugin's making
     outside.symlink_to(sockets)
     proxys = made(state / f"credproxy/runs/{rt.RUN}")  # where the credential proxy keeps the run's record (STO-01)
     (proxys / "run.json").write_text("{}")
     page = made(run / "pages/p/socket")
     (page.parent / "log").write_text("")
     logs = made(run / "page-logs/p")  # where a page server's log lies: beside `pages`, which the run's code can write to
-    beside = {"the directory of its sockets' directories": sockets.parent, "that of its page servers": run / "pages", "the directory of a page server's": page.parent, "a file beside a page server's socket's directory": page.parent / "log", "the page servers' logs": logs,
-              "the credential proxy's of the run": proxys, "its record there": proxys / "run.json",
-              "beside its sockets": made(run / "sockets-of-mine"), "beside its delegation directory": made(state / f"delegation/run-{rt.RUN}0")}
+    beside = {"where a service of before made its sockets' directories": sockets.parent, "one like those": sockets, "that of its page servers": run / "pages", "the directory of a page server's": page.parent,
+              "a file beside a page server's socket's directory": page.parent / "log", "the page servers' logs": logs, "the credential proxy's of the run": proxys, "its record there": proxys / "run.json",
+              "beside its sockets": made(run / "sockets-of-mine"), "beside the credential proxy's": made(state / f"credproxy/runs/{rt.RUN}-2"), "beside its delegation directory": made(state / f"delegation/run-{rt.RUN}0")}
     return {
         "the root": "/", "/etc": "/etc", "a file": "/etc/passwd", "the user's home": home, "Docker's socket": "/var/run/docker.sock", "the broker's directory": "/run/claude-sandbox",
         "a directory in /tmp": made(port.sb.tmp / "shared"), "the service key": home / KEY, "the state directory": state, "the service's directory": state / "sessions",
         "the run's own directory, whose records are the service's": run, "every route set's": state / "credproxy/runs", "the delegation service's own": state / "delegation",
         "a volume of its own by its place": home / f".local/share/claude-sandbox/plugins/p/{RUN_ID}/data", "the run's credentials by their place": made(state / f"credentials/runs/{rt.RUN}/credentials"),
-        **{f"another run's: {what}": path for what, path in others.items()}, **beside,
+        "another run's: its sockets'": old_sockets(port, OTHER), **beside,
         "up by ..": f"{sockets}/..", "far up by ..": f"{sockets}/../../../../..", "up and down again": f"{sockets}/../../../{OTHER}/sockets", "with a double slash": f"/{home}",
         "another run's: the credential proxy's": made(state / f"credproxy/runs/{OTHER}"), "another run's: the delegation service's": made(state / f"delegation/run-{OTHER}"),
-        "a link in its sockets' directory that leads out": inside, "through that link": f"{inside}/{KEY}", "a link elsewhere that leads to its sockets, for now": outside,
+        "a link elsewhere that leads there, for now": outside,
         "nothing there": home / "never-made", "nothing there, up by ..": f"{sockets}/../../never-made",
     }
 
@@ -136,9 +132,9 @@ def turn(port, plugin: str = "") -> None:
 
 
 @pytest.mark.parametrize("who", WHO)
-def test_SBX_50_a_path_of_the_host_that_is_none_of_the_runs_sockets_is_refused_by_name_in_every_way_to_mount_one(port, who):
-    """SBX-50: the host's root, the user's home, the service key, Docker's socket, another run's sockets, a volume by its place, the run's own directory, a directory whose name only begins like the run's, a way out of
-    its sockets' directory by `..` or by a link put in it, a link elsewhere that leads there for now, and paths where nothing is: with pass_mount, sibling_pass, register_container and workload.run each time
+def test_SBX_50_a_path_of_the_host_is_refused_by_name_in_every_way_to_mount_one(port, who):
+    """SBX-50: the host's root, the user's home, the service key, Docker's socket, another run's sockets, a volume by its place, the run's own directory, a directory whose name only begins like the run's, where `pass_socket` had its directories, a way out of
+    there by `..`, a link elsewhere that leads there for now, and paths where nothing is: with pass_mount, sibling_pass, register_container and workload.run each time
     `refused`, naming the path; docker is asked nothing, and nothing of it is in what the plugin handed (`plugin_spec`). The service started again refuses them as before."""
     paths = {what: str(path) for what, path in not_its_own(port).items()}
     plugin = who.removeprefix("plugin:") if who.startswith("plugin:") else ""
@@ -174,50 +170,6 @@ def test_SBX_50_a_refusal_says_nothing_of_whether_something_is_there(port):
             assert refused(said, str(path)), f"SBX-50: {path}, {way}: {said}"
             answers.setdefault(way, set()).add(json.dumps(said).replace(str(path), "<path>"))
     assert all(len(said) == 1 for said in answers.values()), f"SBX-50: what is there is told from what is not: {answers}"
-
-
-def binds(body: dict) -> dict:
-    return {b.split(":")[1]: b.split(":")[0] for b in body["HostConfig"].get("Binds") or []}
-
-
-@pytest.mark.parametrize("who", WHO)
-def test_SBX_50_the_runs_own_sockets_are_mounted_as_before(port, who):
-    """SBX-50, until part 4.4: the directory that the sandbox service made for the run's sockets: taken in every way, and mounted, before and after a restart."""
-    own = own_sockets(port)
-    held = []
-    for n, when in enumerate(("before", "after")):
-        if when == "after":
-            held = again(port)
-        for m, (what, path) in enumerate(own.items()):
-            for via in STARTS:
-                name = f"claude-sandbox-socket-{n}{m}-{via[0]}"
-                said = started(port, via, {"name": name, "image": IMAGE, "mounts": [{"source": {"host_path": str(path)}, "target": "/m", "readonly": True}]}, who)
-                assert said == {"ok": name}, f"SBX-50: {what}, {via}, {when} a restart: {said}"
-                [body] = [b for b in port.docker.created() if b["name"] == name]
-                assert binds(body) == {"/m": str(path)}, f"SBX-50: {what}: {binds(body)}"
-            said = port.call("pass_mount", {"host_path": str(path), "container_path": f"/m{n}{m}", "mode": "ro"}, who)
-            assert "ok" in said, f"SBX-50: {what}, pass_mount: {said}"
-    for h in held:
-        h.let_go()
-
-
-def test_SBX_50_what_plugin_spec_answered_is_mounted_and_nothing_beside_it(port):
-    """SBX-50, SBX-42: a plugin passes its route sockets on (`sibling_pass`): another mounts what `plugin_spec` answered it, and is refused a way out of it by `..`."""
-    path = own_sockets(port)["its socket's"]
-    turn(port, "q")
-    said = port.call("sibling_pass", {"helper": "pass_mount", "args": [str(path), "/routes", "ro"]}, "plugin:q")
-    assert "ok" in said, f"PLG-71: {said}"
-    turn(port)
-    turn(port, "p")
-    answered = port.call("plugin_spec", {"names": ["q"]}, "plugin:p")
-    assert answered.get("ok") == [f"mount:ro:/routes:{path}"], answered
-
-    def asked(source: str, name: str):
-        return started(port, "register_container", {"name": name, "image": IMAGE, "mounts": [{"source": {"host_path": source}, "target": "/routes", "readonly": True}]})
-    assert asked(str(path), "claude-sandbox-given") == {"ok": "claude-sandbox-given"}
-    before, out = port.asked(), f"{path}/../../../.."
-    assert refused(said := asked(out, "claude-sandbox-out"), out), f"SBX-50: {said}"
-    untouched(port, before, "SBX-50")
 
 
 # --- SBX-51: images and labels -------------------------------------------------------------------------------------------------------------------

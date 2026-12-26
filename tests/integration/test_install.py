@@ -712,7 +712,7 @@ def drivers(host, a=A, b=B, a_hook=None, name="checkout"):
 
 
 def drivers_calls(made: list, root=REPO) -> list:
-    """The calls of `made` that name none of the services' units (SVC-03) nor the sweep's timer (SVC-63):
+    """The calls of `made` that name neither the user's executor's unit (JOB-03) nor the sweep's timer (SVC-63):
     the drivers' alone."""
     services = service_units(root) | {"claude-sandbox-sweep-runs.timer", "claude-sandbox-sweep-runs.service"}
     return [c for c in made if not services & set(c.split())]
@@ -731,7 +731,7 @@ def test_each_driver_gets_what_its_manifest_declares_and_nothing_else(host):
     assert done.returncode == 0, done.stdout + done.stderr
     assert {p.name: os.readlink(p) for p in host.bin().iterdir()} == {
         "a-cmd": f"{root}/drivers/a/run.sh", "b-cmd": f"{root}/drivers/b/b.sh"}
-    assert drivers_units(host.user_units(), root) == ["a.service", "b.service"]  # the services' aside (SVC-03)
+    assert drivers_units(host.user_units(), root) == ["a.service", "b.service"]  # the core's own aside (JOB-03)
     assert f"ExecStart={root}/drivers/a/serve.sh" in (host.user_units() / "a.service").read_text().splitlines()
     assert "Description=a's service" in (host.user_units() / "a.service").read_text().splitlines()
     assert drivers_calls(calls(done, "systemctl --user enable"), root) == ["systemctl --user enable --now a.service",

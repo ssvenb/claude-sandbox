@@ -289,13 +289,6 @@ def test_the_services_manifests_are_read_and_checked(tmp_path, monkeypatch):
         assert says in str(e.value)
 
 
-def test_a_services_unit_runs_its_command_and_nothing_after_it(tmp_path):
-    """SVC-03, SVC-41: no job command is handed a service: its jobs are its executor's to start."""
-    command = installer.service_command(tmp_path, "poll", SERVICE)
-    assert command == str(tmp_path / "src/services/poll/host/daemon.py")
-    assert f"ExecStart={command}\n" in installer.user_unit({**SERVICE, "name": installer.service_unit("poll"), "after": []}, command, "/bin")
-
-
 def token(identity, key):
     return f"{identity}.{hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()}"
 
@@ -351,16 +344,16 @@ def test_a_key_that_cannot_be_read_is_warned_of_and_no_token_is_written(tmp_path
     assert "service.key cannot be read" in capsys.readouterr().err and not list(state.glob("*.token"))
 
 
-# --- the services' units, and the user's job executor's (SVC-03, SVC-05, SVC-06, JOB-03) -------------------
+# --- the unit of the user's job executor (JOB-03, SVC-05) -------------------------------------------------
 
 @pytest.fixture
 def units(tmp_path, monkeypatch):
-    """An install over one service, systemctl stood in for: `.calls`, `.active` the units that run, `.updated` those a
-    file of which changed."""
+    """An install over two services, systemctl stood in for: `.calls`, `.active` the units that run, `.changed` those a
+    file of which changed, `.new_key` whether the key is."""
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # the units in the test's HOME, never a shared one
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     i = install_of(tmp_path, monkeypatch, {"sandbox": SERVICE, "poll": {**SERVICE, "name": "poll"}})
-    i.register_services = lambda systemd: i.service_units(systemd, i.service_manifests())
+    i.register_executor = lambda systemd: i.executor_unit(systemd, i.service_manifests())
     i.calls, i.active, i.changed, i.new_key = [], set(), set(), False
     monkeypatch.setattr(installer.Install, "rekeyed", lambda self, unit: i.new_key)
 
@@ -382,50 +375,53 @@ def restarted(i) -> list:
     return [c[-1] for c in i.calls if c[0] == "restart"]
 
 
-def test_JOB_03_the_users_job_executor_has_a_unit_beside_the_sandbox_services_and_no_other_service_has(units, tmp_path):
-    """JOB-03, SVC-03: each enabled and started; written once: the next install changes nothing and restarts none."""
-    units.register_services(True)
+def test_JOB_03_STK_01_the_users_job_executor_has_a_unit_and_no_service_has(units, tmp_path):
+    """Enabled and started; written once: the next install changes nothing and restarts nothing."""
+    units.register_executor(True)
     text = (units.units / JOBS).read_text()
     assert f"ExecStart={tmp_path}/src/interfaces/driver/host/executor.py\n" in text and "Restart=on-failure" in text
     assert 'Environment="PATH=/usr/bin:/bin"' in text and "TOKEN" not in text  # its token its own file's (SEC-99)
-    assert sorted(p.name for p in units.units.iterdir()) == [JOBS, UNIT] and units.active == {UNIT, JOBS} and restarted(units) == []
+    assert [p.name for p in units.units.iterdir()] == [JOBS] and units.active == {JOBS} and restarted(units) == []
     units.calls.clear()
-    units.register_services(True)
+    units.register_executor(True)
     assert {c[0] for c in units.calls} == {"is-active"}
 
 
-def test_SVC_06_the_executor_is_restarted_as_a_service_is_where_its_files_changed_or_the_key_is_new(units, capsys):
-    """SVC-06, SEC-99: a daemon that runs with the key before would take no token, and an executor's would hold no more."""
-    units.register_services(True)
+def test_JOB_03_the_executor_is_restarted_where_its_files_changed_or_the_key_is_new(units, capsys):
+    """JOB-03, SEC-99: with the token of the key before no service would take it."""
+    units.register_executor(True)
     units.changed = {JOBS}
-    units.register_services(True)
+    units.register_executor(True)
     assert restarted(units) == [JOBS] and f"{JOBS} (restarted: its files changed since it started)" in capsys.readouterr().out
     units.calls.clear()
     units.changed, units.new_key = set(), True
-    units.register_services(True)
-    assert restarted(units) == [UNIT, JOBS] and "restarted: the services have a new key" in capsys.readouterr().out
+    units.register_executor(True)
+    assert restarted(units) == [JOBS] and "restarted: the services have a new key" in capsys.readouterr().out
     units.calls.clear()
-    units.active.clear()  # none runs: each is started, and needs no restart
-    units.register_services(True)
-    assert restarted(units) == [] and units.active == {UNIT, JOBS}
+    units.active.clear()  # it does not run: it is started, and needs no restart
+    units.register_executor(True)
+    assert restarted(units) == [] and units.active == {JOBS}
 
 
 def test_SVC_05_without_systemd_no_unit_is_written_and_the_executors_is_named_with_the_services(units, capsys):
-    units.register_services(False)
+    units.register_executor(False)
     assert units.calls == [] and not units.units.exists() and f"without them: poll, sandbox, and the job executor {JOBS}" in capsys.readouterr().err
 
 
 # --- the services' containers (STK-06, STK-09, STK-12) ---------------------------------------------------
 
 @pytest.fixture
-def stack(units, monkeypatch):
-    """`units` with the install's own programs stood in for: `.ran` the last part of each one's path and its arguments, among the systemctl calls; `.fails` those that fail."""
-    units.ran, units.fails = [], set()
+def stack(units, monkeypatch, tmp_path):
+    """`units` with the install's own programs stood in for, each a call of `.calls`, the last part of its path and its arguments, among systemctl's; `.fails` those that
+    fail; `.running` what ending.py says of the sessions of before."""
+    units.fails, units.running = set(), None
 
     def run(argv, **how):
         units.calls.append(("program", Path(argv[2]).name, *argv[3:-1]))
         assert argv[-1] == str(units.root) and argv[1] == "-I"
-        return Completed(returncode=1 if units.calls[-1][1:] in units.fails else 0)
+        assert Path(argv[0]) == (tmp_path / ".venv/bin/python" if units.calls[-1][1] in ("ending.py", "answering.py") else Path(sys.executable))  # SVC-86
+        assert ("stdout" in how and how["stdout"] == subprocess.PIPE) is (units.calls[-1][1:] == ("ending.py", "running"))
+        return Completed(json.dumps(units.running), returncode=1 if units.calls[-1][1:] in units.fails else 0)
     monkeypatch.setattr(installer.subprocess, "run", run)
     monkeypatch.setattr(installer.Install, "lingering", lambda self: None)
     monkeypatch.setattr(installer.Install, "systemd", lambda self: units.runs)
@@ -437,9 +433,9 @@ def stack(units, monkeypatch):
 OLD = "claude-sandbox-poll.service"
 
 
-def test_STK_12_an_earlier_versions_unit_goes_between_the_images_build_and_the_stack_and_the_sandbox_services_stays(stack):
-    for name in (OLD, UNIT):
-        installer.write(stack.units / name, "[Service]\n")
+def test_STK_12_an_earlier_versions_units_go_between_the_images_build_and_the_stack(stack):
+    """The files, their links and their drop-ins; none of the sandbox service's being there, no session is looked for."""
+    installer.write(stack.units / OLD, "[Service]\n")
     wants = stack.units / "default.target.wants"
     wants.mkdir()
     (wants / OLD).symlink_to(stack.units / OLD)
@@ -448,21 +444,70 @@ def test_STK_12_an_earlier_versions_unit_goes_between_the_images_build_and_the_s
     done = [c for c in stack.calls if c[0] == "program" or OLD in c]
     assert done == [("program", "stack.py", "check"), ("program", "stack.py", "build"), ("disable", "--now", OLD), ("reset-failed", OLD),
                     ("program", "stack.py", "up"), ("program", "answering.py")]
-    assert not [p for p in stack.units.rglob("*") if OLD in p.name] and (stack.units / UNIT).is_file()
-    assert not [c for c in stack.calls if c[0] in ("disable", "stop") and UNIT in c]
+    assert not [p for p in stack.units.rglob("*") if OLD in p.name]
+
+
+RUNNING = [{"id": "0a", "project": "app", "title": "Fix\x1b[2J it\nnow"}, {"id": "0b", "project": "@team", "title": ""}]
+LOST = "what their agents have not pushed from /workspace is lost"
+
+
+def of_before(stack) -> list:
+    """What was done of the sessions, the units and the stack."""
+    return [c[1:] if c[0] == "program" else c for c in stack.calls if c[0] in ("program", "disable")]
+
+
+def test_STK_19_STK_20_the_sessions_of_before_end_before_any_unit_does_and_are_named_once_the_stack_is_up(stack, capsys, monkeypatch):
+    for name in (OLD, UNIT):
+        installer.write(stack.units / name, "[Service]\n")
+    stack.running, said = RUNNING, {}
+    ran = installer.subprocess.run
+
+    def run(argv, **how):
+        said[tuple(argv[3:-1])] = capsys.readouterr().out
+        return ran(argv, **how)
+    monkeypatch.setattr(installer.subprocess, "run", run)
+    stack.run()
+    assert of_before(stack)[:8] == [("stack.py", "check"), ("stack.py", "build"), ("ending.py", "running"), ("ending.py", "stop", "0a", "0b"), ("disable", "--now", OLD), ("disable", "--now", UNIT),
+                                    ("stack.py", "up"), ("answering.py",)]
+    assert said["stop", "0a", "0b"] == f"  This update ends 2 running sessions: {LOST}\n"
+    assert "0a" not in said["up",]
+    assert "  Each session that ended can be resumed, with its conversation:\n    0a  app  Fix [2J it now\n    0b  @team\n" in said[()]
+    assert [p.name for p in stack.units.iterdir() if p.name in (OLD, UNIT)] == []
+
+
+@pytest.mark.parametrize("running, then", [([], [("ending.py", "stop")]), (None, [])], ids=["none runs", "it does not answer"])
+def test_STK_20_with_no_session_to_end_nothing_is_said_of_any(stack, capsys, running, then):
+    """A run may be ending still, its session over: that is waited for; where nobody answers there is nobody to wait for."""
+    installer.write(stack.units / UNIT, "[Service]\n")
+    stack.running = running
+    stack.run()
+    assert [c for c in of_before(stack) if c[0] == "ending.py"] == [("ending.py", "running"), *then]
+    assert "resumed" not in (said := capsys.readouterr().out) and "/workspace" not in said and not (stack.units / UNIT).exists()
+
+
+def test_STK_20_the_sessions_that_ended_are_named_also_where_the_stack_does_not_come_up(stack, capsys):
+    """The next install finds none of them running, and could not say it."""
+    installer.write(stack.units / UNIT, "[Service]\n")
+    stack.running, stack.fails = RUNNING[:1], {("stack.py", "up")}
+    with pytest.raises(installer.Stopped):
+        stack.run()
+    said = capsys.readouterr().out
+    assert f"This update ends 1 running session: {LOST}" in said and "0a  app  Fix" in said
 
 
 @pytest.mark.parametrize("failing, left", [(("stack.py", "check"), True), (("stack.py", "build"), True), (("stack.py", "up"), False)])
 def test_STK_09_a_step_that_fails_ends_the_install_and_the_units_of_before_serve_until_there_is_an_image(stack, failing, left):
-    installer.write(stack.units / OLD, "[Service]\n")
-    stack.fails = {failing}
+    for name in (OLD, UNIT):
+        installer.write(stack.units / name, "[Service]\n")
+    stack.running, stack.fails = RUNNING, {failing}
     with pytest.raises(installer.Stopped):
         stack.run()
-    assert stack.calls[-1] == ("program", *failing) and (stack.units / OLD).exists() is left and not (stack.units / UNIT).exists()
+    assert stack.calls[-1] == ("program", *failing) and {(stack.units / n).exists() for n in (OLD, UNIT)} == {left} and not (stack.units / JOBS).exists()
+    assert left is not (("ending.py", "stop", "0a", "0b") in of_before(stack))
 
 
-def test_a_new_key_reaches_the_host_units_though_the_install_that_wrote_it_was_stopped(stack, monkeypatch, tmp_path):
-    """Regression: that the key is new was known to the install that wrote it alone; the next found one there, and left both on the key of before for good."""
+def test_a_new_key_reaches_the_executors_unit_though_the_install_that_wrote_it_was_stopped(stack, monkeypatch, tmp_path):
+    """Regression: that the key is new was known to the install that wrote it alone; the next found one there, and left it on the key of before for good."""
     key = tmp_path / "home/.local/state/claude-sandbox/service.key"
     monkeypatch.undo()  # but for what this test needs: the key is written as it is
     for name, value in {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin:/bin"}.items():
@@ -490,7 +535,7 @@ def test_a_new_key_reaches_the_host_units_though_the_install_that_wrote_it_was_s
         calls.clear()
         installer.Install(tmp_path, [], installer.parse([], [])).run()
         return [c[-1] for c in calls if c[0] == "restart"]
-    assert install() == [] and active == {UNIT, JOBS, installer.SWEEP_TIMER}
+    assert install() == [] and active == {JOBS, installer.SWEEP_TIMER}
     installer.time.sleep(0.05)
     assert install() == []  # nothing is new
     key.unlink()
@@ -500,7 +545,7 @@ def test_a_new_key_reaches_the_host_units_though_the_install_that_wrote_it_was_s
     assert key.is_file()
     installer.time.sleep(0.05)
     fails.clear()
-    assert install() == [UNIT, JOBS]
+    assert install() == [JOBS]
     assert install() == []
 
 
@@ -556,40 +601,29 @@ def test_lingering_off_stops_the_install_naming_enable_linger(tmp_path, monkeypa
             i.lingering()
 
 
-@pytest.mark.parametrize("changed, ports, restarts", [
-    ("src/services/credentials/host/daemon.py", (), True), ("src/services/interface/wire.py", (), True),
-    ("src/common/host/__init__.py", (), True),
-    ("src/orchestration/host/docker.py", ("runtime",), True), ("src/broker/sandbox_api.py", ("runtime",), True),
-    ("src/orchestration/host/docker.py", (), False), ("src/broker/sandbox_api.py", (), False),
-    ("src/orchestration/host/storage.py", ("storage",), True), ("src/storage/files.py", ("storage",), True),
-    ("src/storage/files.py", ("runtime",), False), ("src/broker/sandbox_api.py", ("storage",), False),
-    ("src/services/poll/host/daemon.py", ("runtime", "storage"), False),  # another service's
-    ("src/services/credentials/tests/unit/test_x.py", ("runtime", "storage"), False),
+@pytest.mark.parametrize("changed, restarts", [
+    ("src/interfaces/driver/host/executor.py", True), ("src/interfaces/service/host/client.py", True), ("src/services/interface/wire.py", True), ("src/common/host/__init__.py", True),
+    ("src/interfaces/plugin/host/x.py", False), ("src/services/poll/host/daemon.py", False), ("src/interfaces/driver/tests/unit/test_x.py", False),
 ])
-def test_SVC_06_a_running_daemon_is_updated_when_a_file_it_was_started_from_is_newer_than_its_start(
-        tmp_path, monkeypatch, changed, ports, restarts):
-    """SVC-06: its own files, the service interface's, the common ones, and of a service whose manifest
-    says `runtime` or `storage` that port's and its backend's, which its daemon loads too."""
+def test_JOB_03_a_running_daemon_is_updated_when_a_file_it_was_started_from_is_newer_than_its_start(tmp_path, monkeypatch, changed, restarts):
+    """JOB-03, INST-152: of the folders it loads its code from, and no other, nor a test."""
     import os
-    i = install_of(tmp_path, monkeypatch, {"credentials": {**SERVICE, **dict.fromkeys(ports, True)}})
-    [(name, data)] = i.service_manifests()
-    unit, loads = installer.service_unit(data["name"]), installer.started_from(name, data)
+    i = install_of(tmp_path, monkeypatch, {})
     code = tmp_path / changed
     code.parent.mkdir(parents=True, exist_ok=True)
     code.write_text("")
-    for f in (tmp_path / "src").rglob("*"):
-        os.utime(f, (1000, 1000))
+    os.utime(code, (1000, 1000))
     monkeypatch.setattr(installer, "unit_started", lambda unit: 2000.0)
-    assert not i.updated(unit, loads)
+    assert not i.updated(JOBS, installer.EXECUTOR_FROM)
     os.utime(code, (3000, 3000))
-    assert i.updated(unit, loads) is restarts
+    assert i.updated(JOBS, installer.EXECUTOR_FROM) is restarts
     moved = tmp_path / "tests/__pycache__/checkout"  # wherever the checkout itself lies
     moved.parent.mkdir(parents=True)
     moved.symlink_to(tmp_path)
     i.root = moved
-    assert i.updated(unit, loads) is restarts
+    assert i.updated(JOBS, installer.EXECUTOR_FROM) is restarts
     monkeypatch.setattr(installer, "unit_started", lambda unit: None)
-    assert not i.updated(unit, loads)
+    assert not i.updated(JOBS, installer.EXECUTOR_FROM)
 
 
 LOADED = """
@@ -604,19 +638,16 @@ print(json.dumps(sorted({str(Path(m.__file__).relative_to(src.parent)) for m in 
 
 
 @pytest.mark.parametrize("service", sorted(p.parent.name for p in (REPO / "src/services").glob("*/service.json")))
-def test_SVC_06_what_a_services_daemon_loads_is_what_an_update_restarts_it_for(service):
-    """The manifests held to the daemons: a layer one starts to load is one its manifest says."""
+def test_the_ports_a_services_daemon_loads_are_those_its_manifest_says(service):
+    """SVC-02: `runtime` and `storage`, held to the daemons."""
     data = json.loads((REPO / "src/services" / service / "service.json").read_text())
     done = subprocess.run([sys.executable, "-I", "-c", LOADED, str(REPO / "src"), f"services.{service}.host.daemon"], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
-    folders = installer.started_from(service, data)
-    left = [f for f in json.loads(done.stdout) if not (f.endswith("/__init__.py") and f.count("/") == 2) and not any(f.startswith(folder + "/") for folder in folders)]
-    assert not left, f"{service}'s daemon loads files no update restarts it for: {left}"
     for key, port in (("runtime", "src/orchestration/host/runtime.py"), ("storage", "src/orchestration/host/storage.py")):
         assert data.get(key, False) is (port in json.loads(done.stdout)), key
 
 
-def test_SVC_06_what_the_job_executor_loads_is_what_an_update_restarts_it_for():
+def test_JOB_03_what_the_job_executor_loads_is_what_an_update_restarts_it_for():
     """JOB-03: its unit's restart after an update is told by the folders it loads its own code from (not its jobs': each is a
     process that loads what is there as it starts)."""
     done = subprocess.run([sys.executable, "-I", "-c", LOADED, str(REPO / "src"), "interfaces.driver.host.executor"], capture_output=True,

@@ -74,11 +74,12 @@ def start(run):
     os.replace("/tmp/keeper.new", "/tmp/keeper.json")
 
 def left(run):
-    ran = time.time()
-    try:
-        late = {"started": run.start_process("late", ["./keep.py", asked(run)[0]["mark"] + "-late", "ends", "0", "0"])}
-    except Exception as e:
-        late = {"kind": getattr(e, "kind", None), "text": str(e)}
+    ran, late = time.time(), {}
+    for name in ("late", *(one["name"] for one in asked(run))):
+        try:
+            late[name] = {"started": run.start_process(name, ["./keep.py", asked(run)[0]["mark"] + "-late", "ends", "0", "0"])}
+        except Exception as e:
+            late[name] = {"kind": getattr(e, "kind", None), "text": str(e)}
     for mark in STARTED:
         tell(mark, ran=ran, late=late)
 '''
@@ -463,7 +464,7 @@ ENDS = {"stopped": lambda stack, s: s.stop(), "its agent ended": lambda stack, s
 
 @pytest.mark.parametrize("how", [*ENDS, "stopped after the sandbox service was made anew"])
 def test_SBX_14_SBX_38_SBX_16_a_sessions_end_tells_each_process_to_end_and_the_exit_hooks_do_not_wait_for_its_end(stack, how):
-    """SBX-14, SBX-38, SBX-16, NET-07, SVC-38: a session ends, by whatever way: each process gets SIGTERM, once; the one that ends by it has ended by itself, its last line said; the exit hook runs while the other, which waits to hear from it, still ends: neither is killed before it is done. A process started by the exit hook is refused with the kind `refused`, and none is there. Then nothing of
+    """SBX-14, SBX-38, SBX-16, NET-07, SVC-38: a session ends, by whatever way: each process gets SIGTERM, once; the one that ends by it has ended by itself, its last line said; the exit hook runs while the other, which waits to hear from it, still ends: neither is killed before it is done. A process started by the exit hook is refused with the kind `refused`, whether its name is new, that of one that has ended or that of the one that still ends, and none is there. Then nothing of
     the session is left. The sandbox service made anew in between ends no process (they are those of before), and knows them still."""
     s = start(stack, asks("ends", "quick"), asks("hook", "slow"))
     at = {n: container(stack, of(s, n))["State"]["StartedAt"] for n in ("quick", "slow")}
@@ -480,7 +481,7 @@ def test_SBX_14_SBX_38_SBX_16_a_sessions_end_tells_each_process_to_end_and_the_e
     [said] = told(stack, s, "slow", "the hook")
     for name in ("quick", "slow"):
         assert told(stack, s, name, "told")[0]["at"] <= said["ran"], "SBX-14: the exit hook ran before the process was told"
-    assert said["late"].get("kind") == "refused", f"SBX-16: a process started as the session ends: {said['late']}"
+    assert {name: late.get("kind") for name, late in said["late"].items()} == dict.fromkeys(("late", "quick", "slow"), "refused"), f"SBX-16: a process started as the session ends: {said['late']}"
     assert not stack.sh(f"journalctl --no-pager -o cat -t claude-sandbox-run | grep -F {s.processes['quick']['mark']}-late; true"), "SBX-16: it ran all the same"
 
 

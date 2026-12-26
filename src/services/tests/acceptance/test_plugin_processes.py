@@ -31,10 +31,13 @@ def start(run):
 
 def tidy(run):
     log(what="exit", who=run.name)
-    try:
-        log(what="late", who=run.name, name=run.start_process("late", ["./work.py", "late", "x"]))
-    except Exception as e:
-        log(what="late", who=run.name, kind=getattr(e, "kind", None), text=str(e))
+    kinds = {}
+    for name in ("late", "work"):
+        try:
+            kinds[name] = run.start_process(name, ["./work.py", "late", "x"])
+        except Exception as e:
+            kinds[name] = getattr(e, "kind", None)
+    log(what="late", who=run.name, kinds=kinds)
 '''
 WORK = '''#!/usr/bin/env python3
 import json, os, signal, sys, time
@@ -118,14 +121,14 @@ def test_SBX_38_SBX_39_SEC_116_each_plugins_process_is_a_container_of_its_own_wi
 
 
 def test_SBX_14_SBX_16_whichever_plugin_started_it_a_process_ends_with_the_session_and_none_is_started_after(cred, run):
-    """SBX-14, SBX-16: the run's agent ends: both plugins' processes have been told to end, and have, before any plugin's exit hook runs (each ends at once, so well within the 3 s that the hooks wait); a process that an exit hook starts is refused with the kind `refused`, and Docker is asked for none; no container of a process is left."""
+    """SBX-14, SBX-16: the run's agent ends: both plugins' processes have been told to end, and have, before any plugin's exit hook runs (each ends at once, so well within the 3 s that the hooks wait); a process that an exit hook starts, under a new name or that of the one before, is refused with the kind `refused`, and Docker is asked for none; no container of a process is left."""
     proc = run()
     run.let_go()
     out, err = proc.communicate(timeout=120)
     assert proc.returncode == 0, f"exit {proc.returncode}\n{out}\n{err}"
     for who in BOTH:
         assert one(cred, "told", who)["time"] <= min(e["time"] for e in logged(cred, "exit")), f"SBX-14: {who}'s process was told after an exit hook ran: {cred.log()}"
-        assert one(cred, "late", who).get("kind") == "refused", f"SBX-16: {one(cred, 'late', who)}"
+        assert one(cred, "late", who)["kinds"] == {"late": "refused", "work": "refused"}, f"SBX-16: {one(cred, 'late', who)}"
     assert len(run.containers.started()) == 2 and not [c for c in FakeDocker(cred.sb.tmp / "fake-docker").calls("create") if "late" in c[1]], "SBX-16: a process was started as the session ended"
     assert until(lambda: not [c.name for c in run.containers.started() if c.there()], 60), "SBX-38: a process's container is left"
     assert [c.exit() for c in run.containers.started()] == [0, 0], "SBX-38: a process was killed, and not told to end"

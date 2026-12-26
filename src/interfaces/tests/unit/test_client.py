@@ -6,6 +6,7 @@ import pytest
 from acceptance.services import StandIn, address_of, token
 from interfaces.service.host import client
 from interfaces.service.host.client import Client, Error, Gone, Unreachable
+from services.interface import wire
 
 OPS = {"put": {"args": {"name": {"type": "string", "required": True}, "size": {"type": "integer", "required": False},
                         "deep": {"type": "object", "required": False}, "on": {"type": "boolean", "required": False}},
@@ -57,6 +58,44 @@ def test_SEC_100_a_token_file_that_is_not_the_users_alone_is_not_taken(services_
     with pytest.raises(Error, match=why) as e:
         client.file_token("driver", services_home.env)
     assert str(file) in e.value.message and "install.sh" in e.value.message and e.value.kind == "failed"
+
+
+@pytest.fixture
+def handed(tmp_path, monkeypatch):
+    """The secret this process's container was handed (SBX-32): handed(name, value, mode) puts one there."""
+    folder = tmp_path / "handed"
+    folder.mkdir(mode=0o700)
+    monkeypatch.setenv(wire.HANDED, str(folder))
+
+    def put(name, value, mode=0o600):
+        (folder / name).write_text(value)
+        (folder / name).chmod(mode)
+        return folder / name
+    return put
+
+
+def test_SEC_116_a_process_of_a_runs_own_containers_has_its_tokens_of_their_secret(services_home, handed):
+    """The run's process the driver's, before any file of a HOME's (its container has none); its executor its own (SVC-32), after one in the
+    environment, which a job has; none, none of another's."""
+    assert client.own_token({}) is None  # handed none of that name
+    handed("token", "executor@r-1.mac\n")
+    assert client.own_token({}) == "executor@r-1.mac" and client.own_token({client.TOKEN_VARIABLE: "plugin:p@r-1.mac"}) == "plugin:p@r-1.mac"
+    assert client.file_token("driver", services_home.env) == token(services_home.path, "driver")  # no driver's among them: its file's
+    handed("driver", "driver.handed\n")
+    assert client.file_token("driver", {"HOME": "/nowhere"}) == "driver.handed" == client.file_token("driver", services_home.env)
+    assert client.file_token("executor", services_home.env) == token(services_home.path, "executor")
+
+
+@pytest.mark.parametrize("mode, why", [(0o640, "open to its group or others"), (0o604, "open to its group or others"), (None, "is a link")])
+def test_SEC_100_a_token_of_that_secret_that_is_not_the_users_alone_is_not_taken(services_home, handed, tmp_path, mode, why):
+    """Nor is the file's in its place."""
+    file = handed("driver", "driver.handed", mode or 0o600)
+    if mode is None:
+        file.rename(tmp_path / "elsewhere")
+        file.symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(Error, match=why) as e:
+        client.file_token("driver", services_home.env)
+    assert str(file) in e.value.message and e.value.kind == "failed" and "driver.handed" not in e.value.message
 
 
 # --- a call ----------------------------------------------------------------------------------------------------------

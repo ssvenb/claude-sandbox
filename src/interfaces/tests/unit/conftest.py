@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from acceptance.services import ADDRESSES, SANDBOX, Daemon, StandIn, own_block, prepare  # noqa: F401
 from interfaces.service.host import client
+from support import plans
 
 
 @pytest.fixture(autouse=True)
@@ -43,12 +44,13 @@ def services_home(own_block):  # noqa: F811
 
 @pytest.fixture
 def sandbox_home(services_home):
-    """The sandbox service's daemon in such a HOME, a process of its own as its unit runs it (stop() and start(): a
-    restart of the unit, its runs taken back); `.env_of_runs`: the environment of a run there."""
-    d = Daemon(services_home.path, {**os.environ, **services_home.env}, name=SANDBOX[1], folder=SANDBOX[0]).start()
-    d.env_of_runs = dict(services_home.env)
-    yield d
-    d.stop()
+    """The sandbox service's daemon in such a HOME, a process of its own on a stand-in Docker, `.docker` (stop() and start(): its
+    container made anew, its runs taken back); `.env_of_runs`: the environment of a run there."""
+    with plans.docker() as docker:
+        d = Daemon(services_home.path, {**os.environ, **services_home.env, **docker.named}, name=SANDBOX[1], folder=SANDBOX[0]).start()
+        d.env_of_runs, d.docker = dict(services_home.env), docker
+        yield d
+        d.stop()
 
 
 def declared(name: str) -> dict:

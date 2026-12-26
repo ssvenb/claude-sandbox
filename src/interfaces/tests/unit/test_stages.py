@@ -208,8 +208,10 @@ def test_every_hook_of_a_run_runs_in_the_runs_own_process(sb, staged):
     assert len(pids) == 9 and set(pids) == {str(os.getpid())}
 
 
-@pytest.mark.parametrize("going", [True, False])
-def test_a_run_over_before_its_hooks_may_run_has_none_run(sb, staged, monkeypatch, going):
+@pytest.fixture
+def the_job(sb, staged, monkeypatch):
+    """the_job(host_stages, going=True, **env): the run's job (stages.job) of a run of the agent "a" and no plugin, in this process, its host stages the
+    function given: (its exit status, what it told the sandbox service, [what, …] each)."""
     staged(None)  # the agent "a"
     said = []
 
@@ -220,27 +222,51 @@ def test_a_run_over_before_its_hooks_may_run_has_none_run(sb, staged, monkeypatc
         def declared(self, credentials=None, providers=None, error=None):
             said.append(("declared", credentials, error))
 
+        def pass_build_arg(self, name, value):
+            said.append(("pass_build_arg", name, value))
+
         def staged(self, error=None):
             said.append(("staged", error))
-    monkeypatch.setattr(stages, "RunSandbox", Own)
-    monkeypatch.setattr(stages, "taken_tokens", lambda: {"agent:a@abc123-0": "its token"})
-    monkeypatch.setattr(stages, "_told_to_end", lambda own: None)
-    monkeypatch.setattr(stages, "_wait_to_go", lambda own: going)
+            if error is None:  # the job goes on until the run is over, which it is told by a signal
+                raise SystemExit(143)
 
+    def run(host_stages, going=True, **env):
+        monkeypatch.setattr(stages, "RunSandbox", Own)
+        monkeypatch.setattr(stages, "taken_tokens", lambda: {"agent:a@abc123-0": "its token"})
+        monkeypatch.setattr(stages, "_told_to_end", lambda own: None)
+        monkeypatch.setattr(stages, "_wait_to_go", lambda own: going)
+        monkeypatch.setattr(stages, "host_stages", host_stages)
+        for name, value in sb._env({"AGENT": "a", "ENABLED_PLUGINS": "", **env}).items():
+            monkeypatch.setenv(name, value)
+        for stream in ("stdout", "stderr"):
+            monkeypatch.setattr(sys, stream, getattr(sys, stream))  # which the job makes its own
+        handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)}
+        try:
+            return stages.job("abc123-0"), said
+        except SystemExit as e:
+            return e.code, said
+        finally:
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
+    return run
+
+
+@pytest.mark.parametrize("going", [True, False])
+def test_a_run_over_before_its_hooks_may_run_has_none_run(the_job, going):
     def refusing(*_):
-        raise Die("no more")  # the job would wait for the run's end
-    monkeypatch.setattr(stages, "host_stages", refusing)
-    for name, value in sb._env({"AGENT": "a", "ENABLED_PLUGINS": ""}).items():
-        monkeypatch.setenv(name, value)
-    for stream in ("stdout", "stderr"):
-        monkeypatch.setattr(sys, stream, getattr(sys, stream))  # which the job makes its own
-    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)}
-    try:
-        assert stages.job("abc123-0") == 1
-    finally:
-        for sig, handler in handlers.items():
-            signal.signal(sig, handler)
-    assert said == [("declared", [], None), *([("staged", "no more")] if going else [])]
+        raise Die("no more")
+    assert the_job(refusing, going) == (1, [("declared", [], None), *([("staged", "no more")] if going else [])])
+
+
+@pytest.mark.parametrize("version", ["9.9.9", ""])
+def test_the_runs_job_names_the_agents_version_as_a_build_arg_before_it_says_that_its_stages_are_done(the_job, monkeypatch, version):
+    """SET-72: the npm registry is asked from here, once the hooks have run, the run's own container having no way out (NET-04), so the image is built with
+    it. One the registry did not name is not passed: the image there is keeps its own."""
+    monkeypatch.setattr(agents, "resolve_version", lambda agent, env: version if (agent.name, env["AGENT"]) == ("a", "a") else "another's")
+    hooks = []
+    assert the_job(lambda *_: hooks.append("run")) == (143, [
+        ("declared", [], None), *([("pass_build_arg", "AGENT_VERSION", "9.9.9")] if version else []), ("staged", None)])
+    assert hooks == ["run"]
 
 
 def test_the_runs_job_takes_its_tokens_from_its_descriptor_and_leaves_no_trace_of_it(monkeypatch):
@@ -319,10 +345,10 @@ def test_the_jobs_word_is_said_again_to_a_service_that_restarts_and_given_up_whe
     assert len(said) == 1
 
 
-# --- SVC-38: a restart of the sandbox service's unit while the run's job waits on it -------------------
+# --- SVC-38: the sandbox service's container made anew while the run's job waits on it -------------------
 
 def test_a_restart_of_the_sandbox_service_while_the_job_waits_to_go_ends_no_job(sandbox_home, monkeypatch):
-    """SVC-38: the run's job waits to run its hooks (go_wait) as the unit is restarted: it asks the next
+    """SVC-38: the run's job waits to run its hooks (go_wait) as the service's container is made anew: it asks the next
     daemon, and goes once the run's process says so; a run no longer open ends the wait (False)."""
     monkeypatch.setattr(stages, "WAIT", 2)
     env, run = sandbox_home.env_of_runs, "0a1b2c-00000000"
@@ -334,7 +360,7 @@ def test_a_restart_of_the_sandbox_service_while_the_job_waits_to_go_ends_no_job(
     waiting = threading.Thread(target=lambda: got.update(go=stages._wait_to_go(own)), daemon=True)
     waiting.start()
     assert asked.wait(30)
-    sandbox_home.stop()  # the unit restarted
+    sandbox_home.stop()  # its container made anew
     sandbox_home.start()
     driver.go(run)
     waiting.join(30)

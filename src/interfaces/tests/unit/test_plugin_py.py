@@ -522,7 +522,7 @@ class FakeData:
 
 
 def test_a_hooks_run_data_is_the_plugin_data_service_as_its_plugin_the_run_opened_there_first(host, monkeypatch):
-    """PLG-53, DATA-13: run.data's put, get, list, remove, append, path and runs ask the plugin data service as
+    """PLG-53, DATA-13: run.data's put, get, list, remove, append and runs ask the plugin data service as
     `plugin:<name>@<run>`, the run opened there first (api.DATA_OPEN); token_fd opens it too, for
     the process it starts (the gcp-vm broker's items)."""
     FakeData.asked = []
@@ -536,7 +536,7 @@ def test_a_hooks_run_data_is_the_plugin_data_service_as_its_plugin_the_run_opene
         def start(run):
             d = run.data
             said = [d.put("run", "k", "v"), d.get("plugin", "k"), d.list("run", "p/"), d.remove("run", "k"),
-                    d.append("run", "log", "l"), d.path("run", "k"), d.get("run", "k", run="other"), d.runs()]
+                    d.append("run", "log", "l"), d.get("run", "k", run="other"), d.runs()]
             os.close(run.token_fd())
             open(os.environ["LOG"], "a").write(json.dumps(said) + "\\n")
         """
@@ -551,11 +551,10 @@ def test_a_hooks_run_data_is_the_plugin_data_service_as_its_plugin_the_run_opene
     monkeypatch.setattr(stages, "host_stages", with_opener)
     host({"p": {"py": py}}).finish()
     me = f"plugin:p@{runs[0]}"
-    assert lines(host.log) == [json.dumps([None, "get-said", "list-said", None, None, "path-said", "get-said", "runs-said"])]
+    assert lines(host.log) == [json.dumps([None, "get-said", "list-said", None, None, "get-said", "runs-said"])]
     assert FakeData.asked == [[me, "put", "run", "k", "v", None], [me, "get", "plugin", "k", None],
                               [me, "list", "run", "p/", None], [me, "remove", "run", "k", None],
-                              [me, "append", "run", "log", "l", None], [me, "path", "run", "k", None],
-                              [me, "get", "run", "k", "other"], [me, "runs"]]
+                              [me, "append", "run", "log", "l", None], [me, "get", "run", "k", "other"], [me, "runs"]]
     assert len(opened) == len(FakeData.asked) + 1  # before each call, token_fd's too
 
 

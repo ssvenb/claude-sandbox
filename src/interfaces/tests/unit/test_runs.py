@@ -18,12 +18,12 @@ from common.host import Die, get_logger
 from support.harness import REPO, git
 
 from interfaces.agent.host import agents
-from interfaces.driver.host import config, kept, runs, views
+from interfaces.driver.host import config, kept, plan, runs, views
 from interfaces.plugin.host.api import load as api_load, providers_of as api_providers
 from services.sandbox.host import planned, sandbox
 from services.sandbox.host.spec import Refused
 from interfaces.driver.host import stage
-from services.interface.wire import Error
+from services.interface.wire import HANDED, Error
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"auth": "tok"}}, "plugins": {"demo": {"enabled": True}}}
 NEEDY = {**BASE, "plugins": {"demo": {"enabled": True}, "needy": {"enabled": True}}}  # a plugin is off until switched on
@@ -63,7 +63,7 @@ def orchestrate(sb, monkeypatch):
         if run.refuse:
             raise Refused(run.refuse)
         st.spec.entries.append("env:FROM_STAGE=1")
-        st.spec.build += ["--build-arg", "B=1"]
+        st.spec.build += ["--build-arg", "B=1", "--build-arg", f"AGENT_VERSION={st.env.get('AGENT_VERSION', '')}"]  # stages.job's, the last
 
     class Sandbox:
         """The sandbox service as the run's container has it (sandbox.Carried), stood in for: each thing asked of the runtime port
@@ -141,11 +141,17 @@ def orchestrate(sb, monkeypatch):
         Stage (as the job runs them: stages.host_stages, the agent and plugins loaded anew), its exit
         hooks once the run closes it."""
 
-        def __init__(self, env, run_, enabled, agent, files):
+        def __init__(self, env, run_, enabled, agent, planned_):
             self.stage, self.enabled, self.agent = run.made[-1], enabled, agent
-            (laid := sb.tmp / f"laid-{len(list(sb.tmp.glob('laid-*')))}").mkdir()  # its plan's files, as the service lays them out (USR-03)
-            self.env = self.stage.record.env = {**env, **planned.lay(laid, files)[1]}
-            self.stage.record.job = types.SimpleNamespace(run=run_, opened=False, closed=False, files=files)
+            (secret := sb.tmp / f"secret-{len(list(sb.tmp.glob('secret-*')))}").mkdir()  # its plan's files, as its executor is handed them and lays them out (USR-03)
+            laid, values = f"{secret}-laid", planned.apart(planned_)[1]
+            for key, data in values.items():
+                (secret / key).write_bytes(data)
+            with monkeypatch.context() as handed:
+                handed.setenv(HANDED, str(secret))
+                plan.laid_out(json.loads(values["plan"]), laid)
+            self.env = self.stage.record.env = {**env, **{var: f"{laid}/{path}" for var, path in planned_["paths"].items()}}
+            self.stage.record.job = types.SimpleNamespace(run=run_, opened=False, closed=False, planned=planned_)
 
         def open(self):
             if run.taken:
@@ -222,7 +228,6 @@ def orchestrate(sb, monkeypatch):
     monkeypatch.setattr(runs, "RunCredentialProxy", Proxy)
     monkeypatch.setattr(runs.run_job, "RunJob", Job)
     monkeypatch.setattr(runs.plugin_data, "ready", lambda env, run_: run.ready.append(run_))
-    monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
     def run(*argv, config=BASE, prog="run.sh", **env):
         run.stages, run.asked, run.credentials, run.data, run.made, run.agents, run.ready = [], [], [], [], [], [], []
@@ -272,7 +277,7 @@ def asked(orchestrate, op):
 ])
 def test_parse_reads_the_options(argv, opts):
     default = {"resume": False, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
-               "group": None, "role": "", "branch": "", "base": "", "target": "", "parent": "", "planned": False}
+               "group": None, "role": "", "branch": "", "base": "", "target": "", "parent": ""}
     assert runs.parse(argv) == {**default, **opts}
 
 
@@ -1208,3 +1213,115 @@ def test_SVC_60_SVC_70_a_sweep_that_marks_the_run_as_it_is_resumed_wins(sb, orch
     assert "is being deleted for good" in capsys.readouterr().err
     [opened] = orchestrate.stages  # on the sandbox service alone (INST-147), and closed again: no hook has run
     assert opened.job.closed and not hasattr(opened, "host") and orchestrate.credentials == []
+
+
+# --- a run's own containers (SBX-32): what its process there is, has and is handed ----------------------------
+
+HOST_IMAGES = ["/opt/venv/bin/python", "/opt/claude-sandbox/src/interfaces/driver/host/__main__.py"]
+
+
+def test_STK_07_a_command_of_this_checkouts_is_the_host_images_in_the_runs_container_and_any_other_is_as_it_is(monkeypatch):
+    """Whichever checkout a driver runs from: a container has neither it nor its Python. The arguments are the run's (a path among them stays one)."""
+    assert runs.in_the_image([*runs.command(), "--project", "app", "--task", runs.command()[1]]) == [*HOST_IMAGES, "--project", "app", "--task", runs.command()[1]]
+    assert runs.in_the_image(runs.command()) == HOST_IMAGES
+    for other in (["/tmp/stand-in", "--project", "app"], runs.command()[:1], [*runs.command()[::-1]], []):
+        assert runs.in_the_image(other) == other
+    own = runs.command()
+    monkeypatch.setattr(runs, "command", lambda: ["/tmp/stand-in"])  # a test's, or a driver's of another checkout
+    assert runs.in_the_image([*own, "--chat"]) == [*HOST_IMAGES, "--chat"] and runs.in_the_image(["/tmp/stand-in"]) == ["/tmp/stand-in"]
+
+
+@pytest.mark.parametrize("certificates", [{"SSL_CERT_FILE": "/image/ca.pem", "SSL_CERT_DIR": ""}, {}])
+def test_USR_16_the_runs_containers_have_the_images_own_and_the_rest_of_the_runs(monkeypatch, certificates):
+    """PATH, HOME, the services' addresses, the certificates' variables (one the image does not set, none) and the agent's directory are not the plan's."""
+    for name in (*runs.CERTIFICATES, "OTHER"):
+        monkeypatch.delenv(name, raising=False)
+    image = {"PATH": "/opt/venv/bin:/usr/bin", "HOME": "/home/user", "CLAUDE_SANDBOX_SERVICES": "sandbox=sandbox:17810", **certificates}
+    for name, value in {**image, "OF_THE_IMAGE": "1", "TZ": "UTC"}.items():
+        monkeypatch.setenv(name, value)
+    planned_ = {"PATH": "/usr/local/bin", "HOME": "/elsewhere", "CLAUDE_SANDBOX_SERVICES": "sandbox=127.0.0.1:1", "SSL_CERT_FILE": "/u/ca.pem",
+                "SSL_CERT_DIR": "/u/certs", "REQUESTS_CA_BUNDLE": "/u/bundle.pem", "AGENT_DIR": "/u/checkout/agents/copilot", "AGENT": "copilot", "TZ": "CET", "OTHER": "x"}
+    kept_ = dict(planned_)
+    assert runs.of_the_container(planned_) == {**image, "AGENT": "copilot", "AGENT_DIR": str(REPO / "agents/copilot"), "TZ": "CET", "OTHER": "x"}
+    assert planned_ == kept_  # the plan's stays as it is: the delegation service's starter, say
+
+
+@pytest.fixture
+def carried_out(orchestrate, sb, monkeypatch):
+    """carried_out(plan, *argv, **env): a run whose process, `argv` its command line, was handed that plan in its container's secret, with that environment; as `orchestrate`."""
+    def run(plan_, *argv, **env):
+        folder = sb.tmp / "handed"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        (folder / "plan").write_text(json.dumps(plan_))
+        (folder / "plan").chmod(0o600)
+        return orchestrate(*argv, config=None, **{HANDED: str(folder), **env})
+    return run
+
+
+def test_USR_02_a_runs_process_does_the_plan_it_was_handed_whatever_its_command_line_and_the_users_files_say_by_now(sb, orchestrate, carried_out, monkeypatch, capsys):
+    """And USR-16: with the container's own places. Its command line names a run that could not be planned."""
+    sb.config(BASE)
+    made = runs.plan_of(runs.parse(["--run-id", "0a1b2c", "--set", "AGENT_EFFORT=low"]), sb._env({"PATH": f"/of/the/starter:{sb._env({})['PATH']}", "OTHER": "kept"}))
+    job = runs.run_job.RunJob
+    monkeypatch.setattr(runs.run_job, "RunJob", lambda env, run_, enabled, agent, planned_: job(env, run_, enabled, agent, {**planned_, "files": made["files"]}))
+    shutil.rmtree(sb.tmp / "auth-files", ignore_errors=True)
+    (sb.tmp / "auth.json").unlink()
+    (sb.tmp / "project.json").unlink()
+    monkeypatch.setattr(runs, "plan_of", lambda *a, **k: pytest.fail("a run that was handed its plan read the user's files again"))
+    assert carried_out({k: v for k, v in made.items() if k != "files"}, "--project", "gone") == 0
+    [stage_] = orchestrate.stages
+    assert (stage_.env["RUN_ID"], stage_.env["AGENT_EFFORT"], stage_.env["OTHER"]) == ("0a1b2c", "low", "kept")
+    assert stage_.env["PATH"] == sb._env({})["PATH"] and stage_.job.run == made["run"]["id"] and stage_.finished
+    assert asked(orchestrate, "workload.run")[0]["env"]["RUN_ID"] == "0a1b2c" and "🤖 Agent: claude" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["debug", None])
+def test_LOG_13_a_run_that_logs_debug_lines_does_so_in_its_own_process(orchestrate, monkeypatch, value):
+    monkeypatch.delenv("CLAUDE_SANDBOX_LOG", raising=False)
+    monkeypatch.setattr(runs, "_run_staged", lambda *a: 0)
+    assert runs.carry_out({"run": {"env": {"AGENT": "claude", **({"CLAUDE_SANDBOX_LOG": value} if value else {})}, "said": [], "plugins": []}}) == 0
+    assert os.environ.get("CLAUDE_SANDBOX_LOG") == value
+
+
+def test_what_a_containers_process_is_told_of_itself_is_never_a_runs_of_its_starter():
+    """An orchestrator run's process starts others: its token, its secret and its session are its own."""
+    env = {"SANDBOX_SERVICE_TOKEN": "driver.mac", HANDED: "/run/claude-sandbox", "SANDBOX_SESSION": "0badcafe", "AGENT_TASK": "x", "HOME": "/h"}
+    assert runs.starters(env) == {"HOME": "/h"}
+
+
+# --- the driver's environment: its proxies (USR-15) and its certificates (USR-18) -------------------------------
+
+@pytest.mark.parametrize("name", ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"])
+@pytest.mark.parametrize("url, address", [
+    ("http://127.0.0.1:3128", "127.0.0.1:3128"), ("http://localhost:3128/", "localhost:3128"), ("https://proxy.localhost", "proxy.localhost"), ("socks5h://[::1]:1080", "[::1]:1080"),
+    ("127.8.9.1:3128", "127.8.9.1:3128"), ("localhost", "localhost"), ("http://me:hunter2@LOCALHOST.:3128/x", "LOCALHOST.:3128"), ("http://me:hun@ter/2@127.1:3128", "127.1:3128"),
+    ("me:hunter2@localhost:3128", "localhost:3128")])
+def test_USR_15_a_proxy_on_the_hosts_loopback_stops_the_start_naming_the_variable_and_the_address(name, url, address):
+    """No container reaches it. A password in it is never said."""
+    with pytest.raises(Die, match=rf"^{name} names a proxy at ") as e:
+        runs.check_proxies({"HOME": "/h", name: url})
+    assert f" {address}, " in str(e.value) and "listen on an address of Docker's bridge too, and name it as host.docker.internal" in str(e.value)
+    assert "hun" not in str(e.value) and "me:" not in str(e.value)
+
+
+@pytest.mark.parametrize("url", ["", "http://proxy.example:3128", "http://localhost.example:3128", "http://localhosts:3128", "http://notlocalhost:3128", "http://128.0.0.1:3128",
+                                 "http://host.docker.internal:3128", "http://172.17.0.1:3128", "http://localhost:x@proxy.example:3128", "http://[bad"])
+def test_USR_15_any_other_proxy_is_no_matter(url):
+    """One that only begins like localhost, or whose user name does; one that is no URL is its reader's to refuse."""
+    env = {name: url for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")}
+    assert runs.check_proxies({**env, "NO_PROXY": "localhost,127.0.0.1", "FTP_PROXY": "http://localhost:1"}) is None
+
+
+def test_USR_15_the_run_is_refused_before_anything_of_it_is_asked_or_started(orchestrate, capsys):
+    assert orchestrate(HTTPS_PROXY="http://me:hunter2@localhost:3128") == 1
+    said = capsys.readouterr()
+    assert "❌ sandbox: HTTPS_PROXY names a proxy at localhost:3128, " in said.err and "hunter2" not in said.out + said.err
+    assert (orchestrate.stages, orchestrate.asked) == ([], [])
+
+
+def test_USR_18_a_variable_of_the_users_that_names_certificates_is_warned_of_and_the_run_goes_on(orchestrate, capsys):
+    assert orchestrate(SSL_CERT_FILE="/u/ca.pem", REQUESTS_CA_BUNDLE="/u/bundle.pem", SSL_CERT_DIR="") == 0
+    said = [line for line in capsys.readouterr().err.splitlines() if "USR-18" in line]
+    assert [line.split()[2] for line in said] == ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"], said
+    assert all(line.startswith("⚠️  sandbox: ") and "./install.sh last found" in line for line in said)
+    assert orchestrate() == 0 and "USR-18" not in capsys.readouterr().err

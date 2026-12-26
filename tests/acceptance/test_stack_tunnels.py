@@ -121,6 +121,13 @@ def nets(host, name: str) -> tuple[list, list]:
     return [n for n in on if n["Internal"]], [n for n in on if not n["Internal"]]
 
 
+def own_of(host, s) -> str:
+    """The demo's own network (NET-03), by its name."""
+    own, _ = nets(host, demo_of(s))
+    assert len(own) == 1, f"NET-03: the demo's container, which takes routes, is on {len(own)} isolated networks, not on one of its own with the credential proxy"
+    return own[0]["Name"]
+
+
 def answers(host, name: str, *ports, at: str = "127.0.0.1") -> dict:
     """What is answered at the ports in the container, {port: the path the upstream was asked, or what went wrong}; `at` "": at the container's own address."""
     return {int(p): v for p, v in inside(host, name, ASK, at, *ports).items()}
@@ -231,9 +238,8 @@ def test_NET_06_SVC_38_a_service_made_anew_is_on_the_demos_network_again_and_the
     """NET-06, NET-03, CPX-08, SVC-38: the container of the credential proxy, of the sandbox service or of every service is made anew: the credential proxy, and no other, is on the demo's own network again; the agent's and the demo's containers are those of before; and the routes' loopback ports in both answer
     as they did, with nothing started anew in them. The run without routes gets no such network by it."""
     s, plain = run(ROUTED), run(PLAIN)
-    [own], _ = nets(host, demo_of(s))
-    both = {demo_of(s), "claude-sandbox-credproxy-1"}
-    assert members(host, own["Name"]) == both and host.until(lambda: not has_routes(host, s), 60, 1), "the check itself: the routes are not there before"
+    own, both = own_of(host, s), {demo_of(s), "claude-sandbox-credproxy-1"}
+    assert members(host, own) == both and host.until(lambda: not has_routes(host, s), 60, 1), "the check itself: the routes are not there before"
     before = [container(host, name) for name in (s.agent, demo_of(s), demo_of(plain))]
     ids = host.ids()
     if which == "every service":
@@ -244,7 +250,7 @@ def test_NET_06_SVC_38_a_service_made_anew_is_on_the_demos_network_again_and_the
     answering(host)
     now = host.ids()
     assert all(now[n] != ids[n] for n in ([which] if which in ids else ids)), "the check itself: the container is the one of before"
-    assert host.until(lambda: members(host, own["Name"]) == both, 60, 1), f"NET-06: after {which} was made anew there are on the demo's network {members(host, own['Name'])}"
+    assert host.until(lambda: members(host, own) == both, 60, 1), f"NET-06: after {which} was made anew there are on the demo's network {members(host, own)}"
     assert host.until(lambda: not has_routes(host, s), 90, 1), f"CPX-08: after {which} was made anew: {has_routes(host, s)}"
     after = [container(host, name) for name in (s.agent, demo_of(s), demo_of(plain))]
     assert [(c["Id"], c["State"]["StartedAt"]) for c in after] == [(c["Id"], c["State"]["StartedAt"]) for c in before], "SVC-38: a container of the run is another"
@@ -259,14 +265,14 @@ def test_NET_07_SBX_33_CPX_01_of_a_run_that_is_over_no_network_no_token_and_no_r
     first = run(ROUTED)
     s = with_demo(host, host.runs.start(role=ROLE, project=ROUTED))
     assert host.until(lambda: not has_routes(host, s), 60, 1), f"CPX-08: {has_routes(host, s)}"
-    [own], _ = nets(host, demo_of(s))
-    assert not {n["Name"] for n in nets(host, demo_of(first))[0]} & {own["Name"]}, "NET-03: two runs' demos share a network"
+    own = own_of(host, s)
+    assert own != own_of(host, first), "NET-03: two runs' demos share a network"
     tokens = [secret_of(host, name)["token"].strip() for name in (s.agent, demo_of(s))]
     for token in tokens:
         assert host.run(f"grep -rqs {token} {STATE}").status == 0, "the check itself: the token is not found while the run is up"
     s.stop()
     s.over()
-    assert host.until(lambda: not ended(host, s) and own["Name"] not in {n["Name"] for n in networks(host)}, 60), f"NET-07: there is left {ended(host, s)}"
+    assert host.until(lambda: not ended(host, s) and own not in {n["Name"] for n in networks(host)}, 60), f"NET-07: there is left {ended(host, s)}"
     assert host.until(lambda: demo_of(s) not in names(host), 60), "SBX-14: the demo's container is there still"
     for token in tokens:
         assert host.run(f"grep -rls {token} {STATE}").status != 0, "SBX-33: a token of a run that is over lies in the services' state"

@@ -560,6 +560,7 @@ def mine(home, upstream, tmp_path):
                 runs_own.start()
             self.door = served(home, f"agent:mine@{RUN}", "mine", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox", "auth": {
                 "provider": str(folder / "provider.py"), "options": {"log": str(self.log), "token": str(self.given), **options}}}], env)["api"]
+            assert "ok" in (said := self.door.ask()), f"CPX-07: {said}"  # before a request of a thread of its own, whose failure would be told as a job that never came
             return self
 
         def request(self, timeout: float = 60) -> tuple:

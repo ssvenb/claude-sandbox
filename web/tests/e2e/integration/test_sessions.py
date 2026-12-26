@@ -46,6 +46,7 @@ def test_the_first_message_is_a_card_with_its_project_and_start_button_under_the
 
 def test_a_running_session_is_a_window_with_its_stop_button_top_right(board):
     board.resume()
+    board.wait_for_selector(".window.idle")  # its window is there before its agent has said how it is doing
     # How it is doing is the colour along its top, and nothing else: no dot, no word for it (WEB-320).
     assert board.query_selector(".window > .dot, .window > .lamp, .window .spin, .window .state") is None and "Idle" not in board.inner_text(".window")
     # A strip cut to the card's own rounded shape: a layer as large as the card, painted 4px deep.

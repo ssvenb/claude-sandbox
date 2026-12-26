@@ -143,6 +143,9 @@ class Runs:
             names = {f"sandbox-{run_id}" for run_id in self.ids}
             names |= {f"claude-sandbox-{w}-{run_id}" for w in ("demo", "closed", "page", "names") for run_id in self.ids}
             names |= {c["Name"] for n in self.networks() for c in n["Containers"].values()}
+            # Those that have ended are on no network any more: a run's executor, which the service was stopped before it removed.
+            listed = real_docker.docker("ps", "--all", "--filter", "label=claude-sandbox.run", "--format", '{{.Names}} {{.Label "claude-sandbox.run"}}', check=False)
+            names |= {name for name, run in map(str.split, listed.splitlines()) if run.partition("-")[0] in self.ids}
             for name in names:
                 if name.startswith("sandbox-") and (found := real_docker.container(name)):
                     images.add(found["Image"])

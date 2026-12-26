@@ -16,6 +16,7 @@ the way out of its agent's container and of each beside it that has one (the oth
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -184,15 +185,19 @@ class Own:
     # --- networks ------------------------------------------------------------------------------------------------------
 
     @staticmethod
-    def _way_out(container: str) -> str:
-        return f"{hashlib.sha256(container.encode()).hexdigest()[:8]}-out"
+    def kind(container: str) -> str:
+        """What the networks of that container's own are called among the session's."""
+        return hashlib.sha256(container.encode()).hexdigest()[:8]
 
     def network(self, run, container: str) -> str:
         """The outbound network of the run's container `container`, made where it is not there."""
-        return self.service.contained.network(run.state["session"], run.id, self._way_out(container), outbound=True, labels={"claude-sandbox.container": container})
+        return self.service.contained.network(run.state["session"], run.id, f"{self.kind(container)}-out", outbound=True, labels={"claude-sandbox.container": container})
 
-    def drop_network(self, run, container: str) -> None:
-        self.ask("network.remove", {"name": f"{run.state['session']}-{self._way_out(container)}"})
+    def drop_networks(self, run, container: str) -> None:
+        """Those of a container that did not start."""
+        for kind in (self.kind(container), f"{self.kind(container)}-out"):
+            with contextlib.suppress(Error):  # the session's end removes it (contained.clear)
+                self.ask("network.remove", {"name": f"{run.state['session']}-{kind}"})
 
     # --- the run is over -------------------------------------------------------------------------------------------
 

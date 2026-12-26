@@ -7,6 +7,7 @@ ever tried in another way.
     conn = greet("sandbox", token)     conn.sock, conn.lines, conn.hello (its answer: the ops)
     conn.send(op, args)                a request
     conn.answer(op)                    the next answer's result, or Error
+    conn.tunnel(op, args)              the tunnel that op opens (SVC-87), or Error, where the connection is as it was
 
 A service that is not there, or does no handshake, is tried again for `wait` seconds (SVC-08): by default WAIT, or, from a run's
 container, NAMED. The standard library alone.
@@ -74,6 +75,14 @@ class Connection:
         if not line.endswith(b"\n"):
             raise self.gone(op)
         return result(line, f"the {self.service} service's {op}")
+
+    def tunnel(self, op: str, args: dict) -> sealed.Tunnel:
+        if (self.hello.get("ops") or {}).get(op, {}).get("tunnel") is not True:  # SVC-49
+            raise Error("failed", f"the {self.service} service has no tunnel {op}: it is of another version")
+        self.send(op, args)
+        self.answer(op)
+        self.sock.settimeout(None)  # from here on it may be silent for as long as it likes (SVC-81)
+        return sealed.Tunnel(self.sock, self.lines)
 
     def gone(self, op: str, e: OSError | None = None) -> Gone:
         return Gone("failed", f"the {self.service} service went before it answered {op}{f' ({e.strerror or e})' if e else ''}: "

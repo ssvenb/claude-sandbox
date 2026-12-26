@@ -5,7 +5,8 @@ that key, and in which everything goes from then on. The token itself never cros
     client(sock, service, token, until)      `sock`, connected, sealed as the caller whose token it is
     server(sock, key_of, until)              `sock`, accepted, sealed as a service: (the Sealed, the caller's identity);
                                              `key_of(identity)` is the key's bytes, or None for what is no caller
-    Sealed    in the socket's place: sendall, recv, settimeout, shutdown, close, hung_up
+    Sealed    in the socket's place: sendall, recv, settimeout, shutdown, close, hung_up; end(): it sends no more, and reads on
+    Tunnel    one from a tunnel op's answer on (SVC-87): the bytes as they are, both ways
 
 Both raise an OSError (ssl.SSLError and TimeoutError are) where the handshake is not done by `until` (time.monotonic()),
 however the other end spends that time; nothing of a request has been sent then. The key of an identity at a service is
@@ -16,6 +17,7 @@ The standard library alone, whose ssl has TLS 1.3 with external pre-shared keys 
 from __future__ import annotations
 
 import contextlib
+import io
 import socket
 import ssl
 import threading
@@ -44,7 +46,8 @@ class Sealed:
         self.lock, self.sending, self.reading = threading.Lock(), threading.Lock(), threading.Lock()
         self.into, self.out = ssl.MemoryBIO(), ssl.MemoryBIO()
         self.ahead = bytearray()  # opened, and not asked for yet (hung_up)
-        self.over = False  # the other end sends no more
+        self.over = False  # the other end sends no more...
+        self.goodbye = False  # ...and has said so, as TLS does: nobody on the way cut it short (SEC-104)
         self.tls = context.wrap_bio(self.into, self.out, server_side=server_side)
         while True:
             try:
@@ -83,17 +86,23 @@ class Sealed:
                     sealed = self.out.read()
                 self.sock.sendall(sealed)
 
+    def end(self) -> None:
+        """Nothing more is sent, which the other end is told; what that one still sends is there to read."""
+        with self.sending:
+            with self.lock:
+                while data := self._read(1 << 16):  # first: OpenSSL drops what has come and was not read as it looks for the other end's goodbye
+                    self.ahead += data
+                with contextlib.suppress(ssl.SSLError):  # that goodbye is not there yet
+                    self.tls.unwrap()
+                sealed = self.out.read()
+            self.sock.sendall(sealed)
+            self.sock.shutdown(socket.SHUT_WR)
+
     def recv(self, size: int = 1 << 16) -> bytes:
         """What came, once something did: b"" at the end. What was changed on its way is an OSError, not data."""
         with self.reading:
-            while not self.ahead and not self.over:
-                data = self._opened(size)
-                if data:
-                    return data
-                if not self.over:
-                    self._feed(self.sock.recv(1 << 16))
-            data = bytes(self.ahead[:size])
-            del self.ahead[:size]
+            while not (data := self._opened(size)) and not self.over:
+                self._feed(self.sock.recv(1 << 16))
             return data
 
     def _feed(self, data: bytes) -> None:
@@ -106,16 +115,25 @@ class Sealed:
                 self.over = True
 
     def _opened(self, size: int) -> bytes:
-        """What there is to open now, or b"": more has to come, or nothing will (`over`)."""
+        """What there is to read now, or b"": more has to come, or nothing will (`over`)."""
         with self.lock:
-            try:
-                data = self.tls.read(size)
-            except ssl.SSLWantReadError:
-                return b""
-            except ssl.SSLZeroReturnError:  # it said goodbye
-                data = b""
-            self.over = self.over or not data
+            if not self.ahead:
+                return self._read(size)
+            data = bytes(self.ahead[:size])
+            del self.ahead[:size]
             return data
+
+    def _read(self, size: int) -> bytes:
+        """What TLS has to open now; called under `lock`."""
+        try:
+            data = self.tls.read(size)
+        except ssl.SSLWantReadError:
+            return b""
+        except ssl.SSLZeroReturnError:
+            data = b""
+        if not data:
+            self.over = self.goodbye = True
+        return data
 
     def hung_up(self) -> bool:
         """Whether the other end closed the connection, without waiting; while another thread reads, that one hears of it."""
@@ -123,10 +141,10 @@ class Sealed:
             return False
         try:
             while not self.over and len(self.ahead) < AHEAD:
-                data = self._opened(1 << 16)
-                if data:
+                with self.lock:
+                    data = self._read(1 << 16)
                     self.ahead += data
-                elif not self.over:
+                if not data and not self.over:
                     self._feed(self.sock.recv(1 << 16, socket.MSG_DONTWAIT))
             return self.over
         except BlockingIOError:
@@ -144,6 +162,37 @@ class Sealed:
 
     def close(self) -> None:
         self.sock.close()
+
+
+class Tunnel(io.RawIOBase):
+    """A sealed connection from a tunnel op's answer on, in a socket's place; `lines`: what that answer, or its request, was read with, which may hold
+    what came behind it. Its other end is over where it said so (b""), and gone, an OSError, where the connection just stops: what it had to say may be cut."""
+
+    def __init__(self, conn: Sealed, lines: wire.Lines):
+        self.conn, self.lines = conn, lines
+        self.sendall, self.end = conn.sendall, conn.end
+
+    def recv(self, size: int = 1 << 16) -> bytes:
+        data = self.lines.read1(size)
+        if not data and not self.conn.goodbye:
+            raise ConnectionResetError("the other end went")
+        return data
+
+    def makefile(self, mode: str = "rb", buffering: int = -1) -> io.BufferedReader:
+        return io.BufferedReader(self)
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, into) -> int:
+        data = self.recv(len(into))
+        into[:len(data)] = data
+        return len(data)
+
+    def hang_up(self) -> None:
+        """Over at once, both ways, from any thread."""
+        with contextlib.suppress(OSError):
+            self.conn.shutdown(socket.SHUT_RDWR)
 
 
 def _context(protocol) -> ssl.SSLContext:

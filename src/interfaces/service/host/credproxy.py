@@ -1,16 +1,16 @@
 """Layer 4, the credential proxy's typed wrappers on the service interface's client half (SVC-48:
 CredentialProxy, a function per op of its daemon), and what any agent's or plugin's host hook declares routes
-with. It hands the sandbox the sockets through the stage helpers (helpers.py).
+with. It hands the containers what they reach the routes by through the stage helpers (helpers.py).
 
     credential_proxy_serve(helpers, instance, routes)      # helpers: the hook's (helpers.py's Helpers)
 
 asks the credential proxy's daemon (daemon.py, one per user, on the service interface) to serve those
 routes as a route set of the run's own (`serve`, as the hook's plugin or agent of the run: CPX-01,
 UPX-24), with the run's environment (its `${VAR}`s and proxy variables: CPX-02), and hands the
-container nothing but the unix sockets it listens on, the routes' containerEnv, and their
+container nothing but the list of its routes, their containerEnv, and their
 credentialEnv set to a placeholder: the keys, tokens and logins stay on the host. `instance` names it
-(upstream-proxy, claude): the sockets are mounted read-only at /run/credential-proxy/<instance>, where
-the container's forwarder (src/services/credproxy/container/credential-proxy.sh) bridges each to its
+(upstream-proxy, claude): the list is the file /run/credential-proxy/<instance>/routes, "<port> <route> <brief>" a line, by which
+the container's forwarder (src/services/credproxy/container/credential-proxy.sh) has each route at its
 loopback port. The route set is served until the run's exit hooks stop it, or the run closes.
 
 A route (proxy.py says all it holds): {name, port, upstream, containers, containerEnv,
@@ -37,13 +37,13 @@ import sys
 from pathlib import Path
 
 from common.host import say
+from services.interface import wire
 
 from .client import TOKEN_VARIABLE, Client, Error, token_of
 from .provider import auth_file_in
 
 SERVICE = "credproxy"  # its name, and its directory's (SVC-10)
 CHECK = Path(__file__).resolve().parent / "provider.py"
-MOUNT = "/run/credential-proxy"
 PLACEHOLDER = "proxied-on-the-host"
 INSTANCE = re.compile(r"[a-z0-9][a-z0-9-]*")
 OPEN = "credproxy.open"  # in a run's spec's state: what opens the run on the credential proxy, where it is not yet
@@ -89,10 +89,10 @@ def service(helpers) -> CredentialProxy:
         helpers.die(e.message)
 
 
-def credential_proxy_serve(helpers, instance: str, routes) -> str:
-    """The route set `instance` of `routes` (a list of them, or its JSON) served for the run, and its
-    sockets and their containerEnv and credentialEnv handed the sandbox, and a sibling where the owner
-    may hand one anything: the route set's directory (its routes.json, sandbox/, siblings/)."""
+def credential_proxy_serve(helpers, instance: str, routes) -> None:
+    """The route set `instance` of `routes` (a list of them, or its JSON) served for the run, and which
+    they are, their containerEnv and credentialEnv handed the sandbox, and a sibling where the owner
+    may hand one anything."""
     if not isinstance(instance, str) or not INSTANCE.fullmatch(instance):
         helpers.die(f"'{instance}' is not a credential proxy's name (lowercase letters, digits and '-').")
     text = routes if isinstance(routes, str) else json.dumps(routes)
@@ -142,7 +142,6 @@ def credential_proxy_serve(helpers, instance: str, routes) -> str:
 
     names = [r.get("name") + ("" if _containers(r) == "both" else f" ({_containers(r)})") for r in parsed]
     say(f"🔒 {instance}: {', '.join(names)} proxied from the host")
-    return str(served.get("dir") or "")
 
 
 def _token(helpers) -> dict:
@@ -164,13 +163,12 @@ def _containers(route: dict) -> str:
     return route.get("containers") or "both"
 
 
-def _hand(helpers, kind: str, instance: str, directory, routes: list, sibling: bool) -> None:
+def _hand(helpers, kind: str, instance: str, served: list | None, routes: list, sibling: bool) -> None:
     """What the routes for those containers (`kind`: their .containers, both by default) hand them,
     through the pass_ helpers, or for siblings through sibling_pass so the sandbox never sees them.
-    Each gets a socket directory of its own: a sandbox that could connect to a route meant for the
-    demo alone would have that route's access too."""
+    `served`: those routes, as the credential proxy has them."""
     mine = [r for r in routes if _containers(r) in (kind, "both")]
-    if not mine or not directory:
+    if not mine or not served:
         return
 
     def hand(helper, *args):
@@ -178,10 +176,8 @@ def _hand(helpers, kind: str, instance: str, directory, routes: list, sibling: b
             helpers.sibling_pass(helper, *args)
         else:
             getattr(helpers, helper)(*args)
-    # Read-only: connecting needs no write, and a container that could swap a socket there would sit
-    # between its own agent and the proxy. The routes file in it tells the forwarder which port is
-    # which socket.
-    hand("pass_mount", directory, f"{MOUNT}/{instance}", "ro")
+    # A route without a port has none in the container either.
+    hand("pass_files", f"{wire.ROUTES}/{instance}", {"routes": "".join(f"{r['port']} {r['name']} {int(r['brief'])}\n" for r in served if r["port"])})
     # Each route declares the env the container should see: endpoints pointed at loopback, and
     # placeholder credentials for SDKs that insist on one. The real values never leave this host.
     for route in mine:

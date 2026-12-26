@@ -23,7 +23,7 @@ stateDiagram-v2
     Range --> [*]: Docker Engine older than 28.0 / status 1, no more changed (INST-146)
     Range --> [*]: range not allowed or over a route of the host narrower than half the address space, not the sandbox's own / status 1, no more changed (INST-145)
     Range --> Sysbox: the runs' address range set (INST-144)
-    Sysbox --> DockerGroup: Sysbox missing, no containers but the services': those removed, install, pinned with --sysbox-version, those brought up again (INST-11, INST-12, INST-151) · others running: left as is, said (INST-108)
+    Sysbox --> DockerGroup: Sysbox missing or only begun (INST-153), no containers but the services': those removed, install, pinned with --sysbox-version, those brought up again (INST-11, INST-12, INST-151) · others running: left as is, said (INST-108)
     DockerGroup --> DaemonJson: --remove-from-docker-group, NAME in group: removed (INST-14)
     DaemonJson --> [*]: daemon.json unreadable / error, file unchanged (INST-104)
     DaemonJson --> Docker: cache under 40 GB, no containers but the services' - set, those removed, Docker restarted (INST-15, INST-39, INST-49, INST-151)
@@ -31,6 +31,7 @@ stateDiagram-v2
     DaemonJson --> Docker: enough or GC off - unchanged (INST-42), Docker's unit has failed - started (INST-150)
     DaemonJson --> [*]: enough or GC off, Docker runs or somebody stopped it / left as it is (INST-42, INST-150), status 0
     Docker --> [*]: Docker runs, the services' containers brought up again (INST-151), status 0
+    Docker --> [*]: Docker runs, the services' containers a run cut short had removed brought up, the broker on this run's code (INST-154), status 0
     Docker --> [*]: Docker did not start / said that it is down (INST-149), status 0
 ```
 

@@ -149,7 +149,7 @@
 (not-modelled DEV-62@0ca228d8d4ee "where the demo's output goes, a standalone fact")
 (not-modelled DEV-63@069e4628e5fe "what the project's command must do to be reachable: a demand on the project, not the sandbox's behaviour")
 (clause DEV-64@cef0ac610c81 demo (agent-code demo-only))
-(clause DEV-65@a8d4f5c21bbe demo (demo-gets siblings))
+(clause DEV-65@a4323921546c demo (demo-gets siblings))
 (clause DEV-66@1ede15c151ef (and demo (= home-setting sw-true)) (agent-home mounted))
 (clause DEV-95@dc3d515bcf69 (and enabled (not refused) (= home-setting sw-bad)) (startup stops))
 (clause DEV-103@0e15fddd21a7 (and demo dm-on) (demo-data read-only))

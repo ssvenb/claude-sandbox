@@ -335,6 +335,8 @@ class Session:
                 self._stopping()
                 self._say(why)
                 self.ended(-1)
+                if self.holder is not None:  # it may be back already: it is refused as it connects again, and ends its process (SBX-29)
+                    self.holder.put(None)
 
     def _say(self, text):
         """The service's own word as its session ends, after all its process printed. Caller holds `lock`."""

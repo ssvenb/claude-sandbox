@@ -367,6 +367,21 @@ def test_SBX_49_nothing_is_said_to_be_of_before_until_the_runtime_answers(sb):
     assert sb.get(sid)["lost"] is True
 
 
+def test_SBX_49_a_holder_of_before_that_connected_first_is_let_go_of_and_refused_from_then_on(sb):
+    """Regression: it was back before the runtime had answered, held a session that then was over, and waited on that connection for good."""
+    sid = sb.session()
+    sb.hold(sid)
+    sb.svc.stop()
+    sb.fake.workload_remove(sb.own(sid))
+    sb.start(answers=False)
+    h = sb.hold(sid)
+    sb.fake.up.set()
+    sb.over(sid)
+    until(lambda: h.recv() is None)
+    with pytest.raises(AssertionError):
+        sb.hold(sid)
+
+
 def test_SBX_49_what_a_service_of_before_laid_out_of_a_plan_goes(sb):
     left = sb.svc.run_dir("ffffff-00000000") / "plan/settings"
     left.mkdir(parents=True)

@@ -276,7 +276,12 @@ class Forwarding:
     def ok(self) -> "Forwarding":
         assert self.done.returncode == 0, f"CPX-08: credential_proxy_forward ended with {self.done.returncode}: {self.done.stdout}{self.done.stderr}"
         # Looked up, not connected to: a connection would come to the credential proxy as a tunnel of nobody's.
-        there = {int(w[1].rpartition(":")[2], 16) for w in map(str.split, Path("/proc/net/tcp").read_text().splitlines()[1:]) if w[3] == "0A"}
+        # And only what its own programs listen at: another program of the machine may have the same port number.
+        held = set()
+        for fd in (fd for pid in self.processes() for fd in Path(f"/proc/{pid}/fd").glob("*")):
+            with contextlib.suppress(OSError):
+                held.add(os.readlink(fd))
+        there = {int(w[1].rpartition(":")[2], 16) for w in map(str.split, Path("/proc/net/tcp").read_text().splitlines()[1:]) if w[3] == "0A" and f"socket:[{w[9]}]" in held}
         for port, name, _ in self.routes:
             assert port in there, f"CPX-08: with a token, the credential proxy's address and the routes' file, nothing listens at port {port} for the route {name}: {self.done.stdout}{self.done.stderr}"
         return self

@@ -217,7 +217,7 @@ write_if_changed() {
   local tmp
   tmp=$(mktemp)
   cat >"$tmp"
-  if [ ! -L "$1" ] && cmp -s "$tmp" "$1"; then rm -f "$tmp"; else mv "$tmp" "$1" && chmod 644 "$1" && CHANGED=1; fi
+  if [ ! -L "$1" ] && cmp -s "$tmp" "$1"; then rm -f "$tmp"; else : >"$unfinished" && mv "$tmp" "$1" && chmod 644 "$1" && CHANGED=1; fi
 }
 if ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
   warn "No systemd here, so no Docker broker: $USER_NAME needs the docker group, which is root on this host."
@@ -233,8 +233,12 @@ else
     whose=$(id -nu "$before" 2>/dev/null) || whose="uid $before"
     warn "this machine's Docker broker and the services' stack are $USER_NAME's from now on, one user's at a time: the sandbox of $whose no longer works."
   fi
-  CHANGED=0
   mkdir -p "$broker_dir" && chmod 755 "$broker_dir"
+  # There from the first file that changes until systemd has all of it: what a run that was cut short in between wrote is as good as new to the next.
+  unfinished="$broker_dir/.unfinished"
+  AGAIN=0
+  [ ! -e "$unfinished" ] || AGAIN=1
+  CHANGED=$AGAIN
   for file in broker.py sandbox_api.py mounts.py stack.py; do write_if_changed "$broker_dir/$file" <"$here/src/broker/$file"; done
   write_if_changed "$unit_dir/claude-sandbox-broker.socket" <<UNIT
 # install-host.sh's: claude-sandbox's Docker broker, which only $USER_NAME may reach.
@@ -289,7 +293,7 @@ UNIT
     die "the compose file of the services' stack could not be made (see above)."
   mkdir -p "$compose_dir" && chmod 755 "$compose_dir"
   write_if_changed "$compose_dir/compose.yml" <<<"$compose"
-  COMPOSE_CHANGED=$CHANGED CHANGED=0
+  COMPOSE_CHANGED=$CHANGED CHANGED=$AGAIN
   write_if_changed "$unit_dir/claude-sandbox-stack.service" <<UNIT
 # install-host.sh's: claude-sandbox's services (src/broker/stack.py), in containers, for $USER_NAME.
 [Unit]
@@ -311,6 +315,7 @@ UNIT
   else
     systemctl is-enabled --quiet claude-sandbox-stack.service || systemctl enable claude-sandbox-stack.service
   fi
+  rm -f "$unfinished"
   if [ "$CHANGED$COMPOSE_CHANGED" = 00 ]; then ok "The services' stack for $USER_NAME ($compose_dir/compose.yml)"
   else ok "The services' stack for $USER_NAME (set up: $compose_dir/compose.yml; ./install.sh brings it up)"
   fi

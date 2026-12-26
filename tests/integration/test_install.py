@@ -138,6 +138,24 @@ def test_STK_18_whose_the_stack_was_is_said_before_anything_is_anothers(host, cu
         assert "no longer works" not in host.install_host().stderr and '"1001:1001"' in file.read_text()
 
 
+@pytest.mark.parametrize("cut", ["daemon-reload", "enable --now claude-sandbox-broker.socket", "try-restart claude-sandbox-broker.service", "enable claude-sandbox-stack.service"])
+def test_SEC_119_a_broker_whose_install_was_cut_short_runs_the_new_code_after_the_next(host, cut):
+    """Regression: the files written and the broker not restarted, the next run found them as they should be and left the old code running for good."""
+    host.root()
+    assert host.install_host().returncode == 0
+    works = (host.stubs / "systemctl").read_text()
+    (host.broker / "broker.py").write_text("old")
+    (host.units / "claude-sandbox-stack.service").write_text("old")
+    (host.stubs / "systemctl").write_text(works.replace("\n", f'\n[ "$*" != "{cut}" ] || exit 1\n', 2).replace(f'\n[ "$*" != "{cut}" ] || exit 1\n', "\n", 1))
+    assert host.install_host().returncode != 0
+    (host.stubs / "systemctl").write_text(works)
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    asked = calls(done, "systemctl daemon-reload", "systemctl enable", "systemctl try-restart")
+    assert "systemctl try-restart claude-sandbox-broker.service" in asked and "systemctl enable claude-sandbox-stack.service" in asked and "systemctl daemon-reload" in asked
+    assert calls(host.install_host(), "systemctl daemon-reload", "systemctl enable", "systemctl try-restart") == [], "and once"
+
+
 @pytest.mark.parametrize("state, version, again", [("half-configured", "0.7.1.linux", True), ("unpacked", "0.7.1.linux", True), ("installed", "0.7.1.linux", False), ("config-files", "0.6.7.linux", False)])
 @pytest.mark.parametrize("registered", [True, False])
 def test_a_sysbox_package_left_half_installed_is_installed_again(host, state, version, again, registered):

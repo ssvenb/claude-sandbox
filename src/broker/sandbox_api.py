@@ -45,6 +45,13 @@ USER = re.compile(r"[A-Za-z0-9_.-]{1,64}(:[A-Za-z0-9_.-]{1,64})?\Z")
 LABEL_KEY = re.compile(r"claude-sandbox\.[a-z0-9_.-]{1,64}\Z")
 HOST_IP = re.compile(r"(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f:]{2,39})\Z")
 
+# Whose a container is (SEC-119, SEC-121): the services' are one project of Docker Compose's, which finds them by a label and names them
+# claude-sandbox-<service>-<n>; as it makes one anew, for a moment, with the first 12 characters of the old one's id in front.
+PROJECT = "claude-sandbox"
+OF_PROJECT = "com.docker.compose.project"
+SERVICES = ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "delegation", "poll")
+SERVICES_NAME = re.compile(rf"([0-9a-f]{{12}}_)?{PROJECT}-({'|'.join(SERVICES)})-[0-9]+\Z")
+
 # What a plugin may add to a container, by name, and the HostConfig each one is.
 FEATURES = {
     "tun": {"CapAdd": ["NET_ADMIN"], "Devices": ["/dev/net/tun"]},  # the vpn plugin's tunnels, in its own netns
@@ -154,6 +161,12 @@ def _labels(v):
             raise Refused(f"label {k!r}: the broker's own")
         _str(what=f"label {k}'s value")(val)
     return dict(v)
+
+
+def a_services(labels):
+    """The first of a container's labels by which the sandbox service or Docker Compose would take it for a service's (SEC-119), or None. An
+    agent's image has a claude-sandbox.kind too, of another value, and what Compose built elsewhere has another project."""
+    return next((k for k, v in labels.items() if k == "claude-sandbox.service" or (k, v) in (("claude-sandbox.kind", "service"), (OF_PROJECT, PROJECT))), None)
 
 
 def _record(fields, what):
@@ -1141,7 +1154,7 @@ class Watch:
 class Executor:
     """What each op runs, once checked: the one place an op becomes `docker` argv. The broker and
     LocalDocker differ only in the hooks: how docker is run (`run`, `stream`), and what the broker
-    checks beyond a request's own fields (`resolve`, `allow_image`, `stage`, `started`, `removed`)."""
+    checks beyond a request's own fields (`resolve`, `admit`, `stage`, `started`, `removed`)."""
 
     owner = 0
 
@@ -1164,9 +1177,10 @@ class Executor:
         # `started`: a container this starts, whose staged mounts go once it runs (started())
         raise NotImplementedError
 
-    def resolve(self, name):
+    def resolve(self, name, services=False):
         """The id of the caller's container `name` (its name, its id or the first 12 characters of it, at least); what is
-        not there and what is not the caller's are the same to them: NoSuchContainer (SEC-106)."""
+        not there and what is not the caller's are the same to them: NoSuchContainer (SEC-106). So is a container of the services'
+        stack, though it has the caller's label, but for what asks for `services` too (SEC-119)."""
         missing = NoSuchContainer(f"no such container: {name}")
         try:
             found = self.docker_inspect(name)
@@ -1174,7 +1188,8 @@ class Executor:
             raise missing from None
         cid = found.get("Id") or ""
         named = (found.get("Name") or "").lstrip("/") == name or len(name) >= 12 and cid.startswith(name)
-        if not named or ((found.get("Config") or {}).get("Labels") or {}).get(OWNER) != str(self.owner):
+        labels = (found.get("Config") or {}).get("Labels") or {}
+        if not named or labels.get(OWNER) != str(self.owner) or labels.get(OF_PROJECT) == PROJECT and not services:
             raise missing
         return cid
 
@@ -1188,8 +1203,8 @@ class Executor:
             raise NoSuchNetwork(f"no such network: {name}")
         return found
 
-    def allow_image(self, image):
-        pass
+    def admit(self, a):  # what container is asked for (sandbox.create): the image to make it of
+        return a["image"]
 
     def stage(self, mounts):  # what docker is handed for each mount's source
         return None
@@ -1320,7 +1335,7 @@ class Executor:
     def _execute(self, op, args):
         a = check(op, args)
         if op == "sandbox.create":
-            self.allow_image(a["image"])
+            a = {**a, "image": self.admit(a)}
             networks = self.on_networks(a)
             sources = self.stage(a["mounts"])
             try:
@@ -1366,7 +1381,7 @@ class Executor:
         if op == "sandbox.watch":
             return Watch(self, a["labels"])
         if op == "sandbox.inspect":
-            return container(self.docker_inspect(self.resolve(a["id"])), self.owner)
+            return container(self.docker_inspect(self.resolve(a["id"], services=True)), self.owner)
         if op == "sandbox.list":
             return self.listed(a)
         if op == "network.create":
@@ -1374,11 +1389,11 @@ class Executor:
             return {}
         if op == "network.connect":
             network = self.network(a["network"])
-            self.join(network, self.resolve(a["id"]), a["aliases"])
+            self.join(network, self.resolve(a["id"], services=True), a["aliases"])
             return {}
         if op == "network.disconnect":
             network = self.network(a["network"])
-            self.run(disconnect_argv(network["Id"], self.resolve(a["id"])))
+            self.run(disconnect_argv(network["Id"], self.resolve(a["id"], services=True)))
             return {}
         if op == "network.remove":
             network = self.network(a["network"])

@@ -333,9 +333,9 @@ class Sandbox(Service):
     # --- the daemon ---------------------------------------------------------------------------------
 
     def namespace(self, env):
-        """Its open runs, its sessions (sessions.py), the driver interface's records, and `tied`, by run: the
+        """Its open runs, its sessions and what outlives them (sessions.py), the driver interface's records, and `tied`, by run: the
         containers tied to its session, {name: {"by": who registered it, "id": its own}} (_start; before stage 4's part 4.3a who registered it alone)."""
-        return Storage("sandbox", {**RUNS, **held.KEEPS, **DRIVERS, "tied": ("record", 1)}, env)
+        return Storage("sandbox", {**RUNS, **held.KEEPS, **held.OF_RUNS, **DRIVERS, "tied": ("record", 1)}, env)
 
     def working(self, run_id):
         return [SOCKETS, PAGES]
@@ -905,6 +905,7 @@ class Sandbox(Service):
             self.renewing.connected()
 
     def forgetting(self, run_id: str) -> None:
+        self.kept("blob.remove", collection="undelivered", key=[run_id])
         self.own.forget(run_id)
 
     # --- the run's job's own --------------------------------------------------------------------------

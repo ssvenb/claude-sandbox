@@ -5,8 +5,9 @@
 # plugin layer alone, so each build evicted the last one's layers (#146). When DAEMON_JSON
 # (default /etc/docker/daemon.json) keeps less than 40GB, this sets builder.gc to 40GB, keeps what
 # else the file says (the old file as DAEMON_JSON.bak), and restarts Docker: a one-off, the next
-# run finds it set. Never under running containers: then it changes nothing and says so.
-# install-host.sh runs it, as root. Its status: 0 set (or set already); 1 containers run, nothing
+# run finds it set. Never under running containers but the services': then it changes nothing and says so.
+# The services' make way for it (src/broker/stack.py), and install-host.sh, which runs it, as root, has them
+# brought back. Its status: 0 set (or set already); 1 other containers run, nothing
 # changed (INST-41); 2 the file is no JSON object, nothing changed (INST-104); 3 set, but Docker
 # not restarted (no way to found, or it did not start: the next run starts it).
 set -euo pipefail
@@ -40,8 +41,8 @@ if [ -z "$new" ]; then
   exit 0
 fi
 reset_starts
-# Its restart right after finding no container running (INST-15, INST-41).
-if command -v docker >/dev/null 2>&1 && [ -n "$(docker ps -q 2>/dev/null)" ]; then
+# Its restart right after finding no container running but the services' (INST-15, INST-41, INST-151).
+if ! "$python" -I -B "$here/../../broker/stack.py" make-way; then
   echo "Setting Docker's build cache restarts Docker, and containers are running: $file left unchanged; stop them (docker ps) and run this again." >&2
   exit 1
 fi

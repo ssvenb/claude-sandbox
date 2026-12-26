@@ -19,8 +19,10 @@
 # through it rather than the docker group. It writes the compose file of the services' stack for NAME
 # (/etc/claude-sandbox/compose.yml) and a system unit that brings the stack up at each boot; ./install.sh builds the
 # image the stack runs. A Docker Engine older than 28.0 stops it.
-# It restarts Docker only right after finding no container running: with some, Sysbox and the build
-# cache are left as they are, and said.
+# It restarts Docker only right after finding no container running but the services': these it removes for
+# that time, and brings up again whatever comes of it. With others running, Sysbox and the build cache are
+# left as they are, and said.
+# The broker and the stack are one user's: run for another NAME, it says whose sandbox no longer works.
 # A daemon.json that is no JSON object stops it, unchanged. It touches no home directory and needs
 # nothing from ./install.sh (no venv), so root can run it from a copy it owns rather than from the
 # service user's checkout. Safe to run again: a second run with the same arguments changes nothing.
@@ -29,7 +31,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 USER_NAME="" SYSBOX_VERSION="" SYSBOX_SHA256="" REMOVE_FROM_DOCKER_GROUP=0
 
-usage() { sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) [ $# -ge 2 ] || { echo "--user needs a name." >&2; usage 1 >&2; }
@@ -118,6 +120,15 @@ unit_dir=${SYSTEMD_UNIT_DIR:-/etc/systemd/system}
 range=$(python3 -I -B "$here/src/broker/network_range.py" "$unit_dir/claude-sandbox-broker.service" ${NETWORK_RANGE+"$NETWORK_RANGE"}) || exit 1
 ok "$range"
 
+# Docker is restarted, or Sysbox's package installed, only where nothing runs but the services' containers, which are removed for it
+# and brought back however it ends (INST-15, INST-151).
+make_way() { python3 -I -B "$here/src/broker/stack.py" make-way; }
+services_back() {
+  python3 -I -B "$here/src/broker/stack.py" back ||
+    warn "the sandbox's services are down: they were removed for Docker's restart and did not come up again (see above). Once Docker runs, bring them up: systemctl restart claude-sandbox-stack.service"
+}
+trap services_back EXIT
+
 # The permissions plugin's docker option (off by default) runs its sandboxes under Sysbox, for a Docker
 # daemon of its own. The same check as plugins/virtualization/plugin.py: the binary alone is not enough, Docker must list the runtime.
 step "Sysbox"
@@ -125,13 +136,18 @@ sysbox_registered() { docker info --format '{{range $name, $_ := .Runtimes}}{{$n
 # A pinned version the caller asked for is a failure where it does not install, not a warning.
 sysbox_failed() { if [ -n "$SYSBOX_VERSION" ]; then die "$1"; else warn "$1"; fi; }
 # dpkg calls 0.7.1 "0.7.1.linux"; with no pin, any Sysbox will do.
-sysbox_installed=$(dpkg-query -W -f='${Version}' sysbox-ce 2>/dev/null || true)
+sysbox_state=
+read -r sysbox_installed sysbox_state < <(dpkg-query -W -f='${Version} ${db:Status-Status}\n' sysbox-ce 2>/dev/null) || true
+case $sysbox_state in not-installed|config-files) sysbox_installed='' sysbox_state='' ;; esac
+# Unpacked and not configured, as a package whose scripts fail is left: its programs are there, and Docker is not told of them.
+sysbox_whole() { [ -z "$sysbox_state" ] || [ "$sysbox_state" = installed ]; }
 sysbox_pinned() { [ -z "$SYSBOX_VERSION" ] || [ "$sysbox_installed" = "$SYSBOX_VERSION.linux" ]; }
-if have sysbox-runc && sysbox_pinned && sysbox_registered; then ok sysbox-runc
-elif have sysbox-runc && sysbox_pinned; then
+if have sysbox-runc && sysbox_whole && sysbox_pinned && sysbox_registered; then ok sysbox-runc
+elif have sysbox-runc && sysbox_whole && sysbox_pinned; then
   warn "sysbox-runc is installed but Docker does not list it as a runtime: restart Docker (systemctl restart docker) once no containers run."
 else
-  if have sysbox-runc; then why="Sysbox ${sysbox_installed:-of an unknown version} is installed, not the pinned $SYSBOX_VERSION"
+  if ! sysbox_whole; then why="Sysbox $sysbox_installed is only half installed (dpkg: $sysbox_state), as an attempt that failed left it"
+  elif have sysbox-runc; then why="Sysbox ${sysbox_installed:-of an unknown version} is installed, not the pinned $SYSBOX_VERSION"
   else why="sysbox-runc is missing"; fi
   if ! have dpkg; then
     warn "$why, and this is no .deb host: install Sysbox (https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md), or switch the permissions plugin's docker option off in your projects."
@@ -153,9 +169,9 @@ else
       actual=$(sha256sum "$tmp/sysbox.deb" | cut -d' ' -f1)
       rm -rf "$tmp"
       die "Sysbox $SYSBOX_VERSION's .deb does not match --sysbox-sha256 $SYSBOX_SHA256 (it is $actual): not installed."
-    # Its package restarts Docker: only right after finding no container running (INST-15); with
-    # some, Sysbox is left as it is, and said (INST-108), pinned or not.
-    elif [ -n "$(docker ps -q 2>/dev/null)" ]; then
+    # Its package restarts Docker, and installs beside no container: only right after finding none running but the services'
+    # (INST-15), which make way; with others, Sysbox is left as it is, and said (INST-108), pinned or not.
+    elif ! make_way; then
       rm -rf "$tmp"
       warn "$why, and installing it restarts Docker: containers are running, so Sysbox is left as it is; stop them (docker ps) and run this again."
     # Sysbox upgrades by removing the old package first (its install-package.md).
@@ -165,7 +181,7 @@ else
       ok "sysbox-runc (installed${SYSBOX_VERSION:+ $SYSBOX_VERSION})"
     else
       rm -rf "$tmp"
-      sysbox_failed "Sysbox did not install (see above): sandboxes with the permissions plugin's docker option on will not start until it does."
+      sysbox_failed "Sysbox did not install (see above): sandboxes with the permissions plugin's docker option on will not start until it does. Its package installs beside no container, not even one that has ended (docker ps --all): remove those there are and run this again."
     fi
   fi
 fi
@@ -183,6 +199,8 @@ case $status in
   3) warn "Docker's build cache is set ($daemon_json), but Docker was not restarted (see above): it takes the setting once restarted." ;;
   *) warn "Docker's build cache is not set (see above): the image may be rebuilt from scratch on most session starts." ;;
 esac
+services_back
+trap - EXIT
 
 # The docker group is root on this host (`docker run --privileged -v /:/host …`): NAME goes through
 # the broker instead, a root service that runs only what claude-sandbox needs (src/broker/broker.py).
@@ -208,6 +226,13 @@ if ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; t
   else usermod -aG docker "$USER_NAME" && ok "$USER_NAME added to the docker group (it applies at their next login)"
   fi
 else
+  # Both are there once on a machine: whose they were is said before they are another's (STK-18).
+  compose_dir=${SANDBOX_COMPOSE_DIR:-/etc/claude-sandbox}
+  before=$(sed -n '/^ *user: *"[0-9]*:/{s/^ *user: *"\([0-9]*\):.*/\1/p;q}' "$compose_dir/compose.yml" 2>/dev/null) || before=
+  if [ -n "$before" ] && [ "$before" != "$(id -u "$USER_NAME")" ]; then
+    whose=$(id -nu "$before" 2>/dev/null) || whose="uid $before"
+    warn "this machine's Docker broker and the services' stack are $USER_NAME's from now on, one user's at a time: the sandbox of $whose no longer works."
+  fi
   CHANGED=0
   mkdir -p "$broker_dir" && chmod 755 "$broker_dir"
   for file in broker.py sandbox_api.py mounts.py stack.py; do write_if_changed "$broker_dir/$file" <"$here/src/broker/$file"; done
@@ -247,11 +272,18 @@ UNIT
     systemctl is-active --quiet claude-sandbox-broker.socket || systemctl enable --now claude-sandbox-broker.socket
     ok "Docker broker for $USER_NAME"
   fi
+  # A socket that listens stays the user's it was made for, whatever its unit says by now: made anew for NAME, and the broker with it (STK-18).
+  # Asked of the socket itself: a run that was cut short may have written the unit alone.
+  broker_socket=${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}/../../claude-sandbox/broker.sock
+  if [ -S "$broker_socket" ] && [ "$(stat -c %u "$broker_socket")" != "$(id -u "$USER_NAME")" ]; then
+    systemctl daemon-reload
+    systemctl restart claude-sandbox-broker.socket
+    ok "Docker broker's socket (made anew: it was another user's)"
+  fi
 
   # The services' stack (ARCHITECTURE.md, The stack): root's compose file for NAME, written anew from this copy's template,
   # and the unit that brings it up at each boot (STK-02, STK-03). It is not brought up here: ./install.sh builds its image.
   CHANGED=0
-  compose_dir=${SANDBOX_COMPOSE_DIR:-/etc/claude-sandbox}
   user_home=$(getent passwd "$USER_NAME" | cut -d: -f6)
   compose=$(python3 -I -B "$here/src/broker/stack.py" render "$here/src/broker/compose.yml" "$(id -u "$USER_NAME")" "$(id -g "$USER_NAME")" "$user_home" "$range") ||
     die "the compose file of the services' stack could not be made (see above)."

@@ -22,6 +22,26 @@ here = os.path.dirname(os.path.abspath(__file__))
 with open(here + "/calls", "a") as f:
     f.write(json.dumps([sys.argv[1:], dict(os.environ), os.getcwd()]) + "\n")
 words = sys.argv[1:]
+there = json.load(open(here + "/containers"))
+if words[0] == "ps":  # the containers there are: those that run, or with --all each; by a label
+    wanted = [w[len("label="):].split("=", 1) for w in words if w.startswith("label=")]
+    print("\n".join(c["Id"] for c in there if ("--all" in words or c["State"]["Running"]) and all(c["Config"]["Labels"].get(k) == v for k, v in wanted)))
+    sys.exit(0)
+if words[0] in ("inspect", "rm", "stop"):
+    ids = [w for w in words[1:] if not w.startswith("-") and w != "container"]
+    for cid in ids:
+        if cid not in [c["Id"] for c in there]:
+            sys.exit(f"Error response from daemon: No such container: {cid}")
+        if cid.startswith("stuck") and words[0] == "rm":
+            sys.exit("Error response from daemon: device or resource busy")
+    if words[0] == "inspect":
+        print(json.dumps([c for c in there if c["Id"] in ids]))
+    else:
+        left = [c for c in there if words[0] == "stop" or c["Id"] not in ids]
+        for c in left:
+            c["State"]["Running"] = c["State"]["Running"] and c["Id"] not in ids
+        json.dump(left, open(here + "/containers", "w"))
+    sys.exit(0)
 said = json.load(open(here + "/says"))
 for key, (status, out, err) in said.items():
     if key in words:
@@ -62,14 +82,26 @@ class World:
 
     def stack(self, uid=ME, **how):
         (self.docker.parent / "says").write_text(json.dumps({
-            **self.says, "config": (0, json.dumps(self.config).replace("$", "$$"), ""), "ps": (0, "\n".join(c["Id"] for c in self.containers), ""),
-            "inspect": (0, json.dumps(self.containers), ""), "version": (0, "28.0.4\n", "")}))
+            "version": (0, "28.0.4\n", ""), **self.says, "config": (0, json.dumps(self.config).replace("$", "$$"), "")}))
+        (self.docker.parent / "containers").write_text(json.dumps(self.containers))
         return stack.Stack(uid, **{"file": str(self.file), "stage": str(self.tmp / "stage"), "docker": str(self.docker), "owner": ME, "top": str(self.tmp), "binding": False, **how})
+
+    def there(self) -> list:
+        """The containers there are after what was done, by name."""
+        return [c["Name"][1:] for c in json.loads((self.docker.parent / "containers").read_text())]
 
     def calls(self, word="up"):
         """(arguments, environment, directory) of each docker command with that word."""
         file = self.docker.parent / "calls"
         return [c for line in (file.read_text().splitlines() if file.exists() else []) if word in (c := json.loads(line))[0]]
+
+
+def container(name, running=True, cid=None, **labels):
+    """A container as Docker gives it, with Compose's labels: the service's own of that name, unless they are given otherwise (None: without it)."""
+    service, _, number = name.removeprefix("claude-sandbox-").rpartition("-")
+    its = {"project": "claude-sandbox", "service": service, "container-number": number, "oneoff": "False", "config-hash": "0f", **{k.replace("_", "-"): v for k, v in labels.items()}}
+    return {"Id": cid or f"id-of-{name}", "Name": f"/{name}", "Image": "sha256:1", "State": {"Running": running, "StartedAt": "2026-12-25T10:00:00Z"},
+            "Config": {"Labels": {f"com.docker.compose.{k}": v for k, v in its.items() if v is not None}}}
 
 
 def free() -> int:
@@ -164,7 +196,7 @@ def test_STK_08_restart_is_of_one_service_of_the_file(world):
 
 
 def test_STK_08_status_says_of_each_service_what_docker_does(world):
-    world.containers = [{"Id": "c1", "Image": "sha256:1", "State": {"Running": True, "StartedAt": "2026-12-25T10:00:00Z"}, "Config": {"Labels": {"com.docker.compose.service": "agent"}}}]
+    world.containers = [container("claude-sandbox-agent-1")]
     assert world.stack().status() == {"template": 7, "docker": "28.0.4", "services": {
         "agent": {"running": True, "since": "2026-12-25T10:00:00Z", "image": "sha256:1"}, "poll": {"running": False, "since": None, "image": None}}}
 
@@ -174,8 +206,164 @@ def test_STK_17_a_port_that_is_taken_is_named_before_anything_is_changed(world):
     with socket.create_server(("127.0.0.1", port)):
         said = refused(world.stack().up, api.DockerFailed)
         assert f"port {port} of 127.0.0.1, the poll service's, is taken" in said and world.calls() == []
-        world.containers = [{"Id": "c1", "State": {"Running": True}, "Config": {"Labels": {"com.docker.compose.service": "poll"}}}]
+        world.containers = [container("claude-sandbox-poll-1")]
         world.stack().up()  # it is its own container that has it
+
+
+# --- whose a container is (SEC-121) -------------------------------------------------------------------------
+
+# What has the project's label and is none of the stack's. Measured with Compose 5.8.1: beside the first two it leaves the agent service's own container made and not started, with status 0; at the next two `up` fails for good.
+STRANGERS = {"another number than its name's": container("claude-sandbox-agent-2", container_number="1"), "number 0": container("claude-sandbox-agent-2", container_number="0"),
+             "a one-off under a service's name": container("claude-sandbox-agent-1", oneoff="True"), "without a hash": container("claude-sandbox-agent-1", config_hash=None),
+             "another name": container("mine", service="agent", container_number="1"), "another service's name": container("claude-sandbox-poll-1", service="agent"),
+             "half made": container("0123456789ab_claude-sandbox-agent-1", service="agent"), "the project's label alone": container("claude-sandbox-agent-1", service=None, container_number=None, oneoff=None, config_hash=None),
+             "a name with a letter more": container("claude-sandbox-agent-1x", service="agent", container_number="1"), "no number": container("claude-sandbox-agent-", container_number="")}
+
+
+@pytest.mark.parametrize("which", STRANGERS)
+@pytest.mark.parametrize("running", [True, False])
+def test_SEC_121_what_has_the_projects_label_alone_is_removed_before_compose_is_asked_and_never_counted(world, which, running):
+    stranger = {**STRANGERS[which], "Id": "stranger", "State": {**STRANGERS[which]["State"], "Running": running}}
+    own = [container(f"claude-sandbox-{n}-1") for n in ("agent", "poll") if f"/claude-sandbox-{n}-1" != stranger["Name"]]
+    others = [container("widget-agent-1", project="widget"), container("claude-sandbox-agent-3", project=None)]
+    world.containers = [stranger, *own, *others]
+    assert {n: s["running"] for n, s in world.stack().status()["services"].items()} == {n: f"/claude-sandbox-{n}-1" != stranger["Name"] for n in ("agent", "poll")}
+    assert world.calls("rm") == [], "it is asked about, and nothing is changed"
+    for op in (lambda s: s.up(), lambda s: s.restart("poll")):
+        op(world.stack())
+        assert world.there() == [c["Name"][1:] for c in (*own, *others)]
+    done = [c[0][0] if c[0][0] != "compose" else c[0][-1] if "config" not in c[0] else "" for c in world.calls("rm") + world.calls("up")]
+    assert done == ["rm", "rm", "--remove-orphans", "poll"] and [c[0] for c in world.calls("rm")] == [["rm", "--force", "stranger"]] * 2
+    every = [json.loads(line)[0] for line in (world.docker.parent / "calls").read_text().splitlines()]
+    assert every.index(["rm", "--force", "stranger"]) < next(n for n, c in enumerate(every) if "up" in c)
+
+
+def test_SEC_121_of_two_that_pass_for_one_services_the_first_stays(world):
+    """A service has one container: as Compose is to make it anew, a second that is as the new file has it already would stay in its place."""
+    world.containers = [container("claude-sandbox-agent-10"), container("claude-sandbox-agent-2"), container("claude-sandbox-agent-1", running=False)]
+    assert world.stack().status()["services"]["agent"]["running"] is False
+    world.stack().up()
+    assert world.there() == ["claude-sandbox-agent-1"]
+
+
+def test_SEC_121_one_that_cannot_be_removed_stops_it_before_compose_changes_anything(world, monkeypatch):
+    monkeypatch.setattr(stack.time, "sleep", lambda s: None)
+    world.containers = [container("mine", cid="stuck1"), container("claude-sandbox-poll-1")]
+    for op in (lambda s: s.up(), lambda s: s.restart("agent")):
+        said = refused(lambda: op(world.stack()), api.DockerFailed)
+        assert "the container mine, which has the label of the services' stack, could not be removed: Error response" in said
+    assert world.calls() == [] and "claude-sandbox-poll-1" in world.there()
+
+
+def test_a_container_that_goes_while_it_is_looked_at_fails_nothing(world, monkeypatch):
+    """A one-off's, say: Docker lists it, and has none of that id a moment later."""
+    world.containers = [container("claude-sandbox-agent-1"), container("mine")]
+    s, real = world.stack(), stack.Stack.run
+
+    def run(self, argv, *more):
+        if argv[0] == "inspect" and "id-of-mine" in argv:
+            real(self, ["rm", "--force", "id-of-mine"])
+        return real(self, argv, *more)
+    monkeypatch.setattr(stack.Stack, "run", run)
+    assert s.status()["services"]["agent"]["running"] is True
+
+
+# --- Docker's restart (INST-15, INST-151) ----------------------------------------------------------------------
+
+@pytest.fixture
+def unit(world, monkeypatch):
+    """Root's unit: `.did`, each (what systemctl was asked, the containers there then); `.fails` why it does not."""
+    class Unit:
+        did, fails = [], ""
+
+        def __call__(self, what):
+            self.did.append((what, world.there()))
+            return self.fails
+    unit = Unit()
+    unit.did = []
+    monkeypatch.setattr(stack.Stack, "systemctl", staticmethod(unit))
+    return unit
+
+
+OWN = [container("claude-sandbox-agent-1"), container("claude-sandbox-poll-1", running=False)]
+
+
+def test_INST_151_the_services_make_way_and_are_brought_back_by_roots_unit(world, unit):
+    """Each told to end and removed, its unit stopped first, so that Docker's coming back brings none up; what has the project's label and has ended goes too, since the package counts it; somebody's that has ended stays."""
+    world.containers = [*OWN, container("mine", running=False), container("somebodys", running=False, project=None)]
+    names = [c["Name"][1:] for c in world.containers]
+    s = world.stack()
+    assert s.make_way() is True and world.there() == ["somebodys"]
+    assert unit.did == [("stop", names)] and len(world.calls("stop")) == 1
+    s.back()
+    assert unit.did[1:] == [("start", ["somebodys"])]
+    s.back()
+    assert len(unit.did) == 2, "once"
+
+
+@pytest.mark.parametrize("other", [container("sandbox-0a1b2c", project=None), STRANGERS["another name"]], ids=["a run's", "one with the project's label alone"])
+def test_INST_15_beside_any_other_container_that_runs_nothing_is_touched(world, unit, other):
+    world.containers = [*OWN, other]
+    s = world.stack()
+    assert s.make_way() is False
+    s.back()
+    assert unit.did == [] and len(world.there()) == 3 and world.calls("rm") + world.calls("stop") == []
+
+
+def test_INST_15_one_that_was_started_while_the_services_made_way_holds_it_back_and_they_are_brought_back(world, unit, monkeypatch):
+    world.containers = OWN
+    s, real = world.stack(), stack.Stack.rid
+
+    def rid(self, listed):
+        real(self, listed)
+        (world.docker.parent / "containers").write_text(json.dumps([container("sandbox-0a1b2c", project=None)]))
+    monkeypatch.setattr(stack.Stack, "rid", rid)
+    assert s.make_way() is False
+    s.back()
+    assert [what for what, _ in unit.did] == ["stop", "start"]
+
+
+def test_INST_151_what_did_not_come_back_is_brought_back_by_the_next_run(world, unit):
+    """Docker down after its restart, or a run that was ended: the note of it outlives the process."""
+    world.containers = OWN
+    assert world.stack().make_way() is True
+    unit.fails = "Job for claude-sandbox-stack.service failed."
+    world.containers = []
+    assert unit.fails in refused(world.stack().back, api.DockerFailed)
+    unit.fails = ""
+    world.stack().back()
+    assert [what for what, _ in unit.did] == ["stop", "start", "start"]
+
+
+def test_INST_151_the_note_is_made_before_the_first_is_ended(world, unit, monkeypatch):
+    monkeypatch.setattr(stack.time, "sleep", lambda s: None)
+    world.containers = [container("claude-sandbox-agent-1", cid="stuck1")]
+    refused(world.stack().make_way, api.DockerFailed)
+    world.stack().back()
+    assert [what for what, _ in unit.did] == ["stop", "start"]
+
+
+def test_INST_150_a_docker_that_does_not_run_has_no_container_that_holds_back(world, unit):
+    world.says["version"] = (1, "", "Cannot connect to the Docker daemon")
+    assert world.stack().make_way() is True and unit.did == []
+
+
+def test_INST_15_with_no_container_at_all_the_look_at_them_is_the_last_thing_asked(world, unit):
+    assert world.stack().make_way() is True and unit.did == []
+    assert [json.loads(line)[0][0] for line in (world.docker.parent / "calls").read_text().splitlines()][-1] == "ps"
+
+
+def test_what_the_programs_words_do(world, monkeypatch):
+    """make-way's answer is its exit status; what goes wrong is said, with status 1, so that nothing is restarted."""
+    for answer, status in ((True, 0), (False, 1), (api.DockerFailed("no"), "claude-sandbox's stack: no")):
+        def make_way(self, answer=answer):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        monkeypatch.setattr(stack.Stack, "make_way", make_way)
+        with pytest.raises(SystemExit) as e:
+            stack.main(["make-way"])
+        assert e.value.code == status
 
 
 @pytest.mark.parametrize("err, said", [

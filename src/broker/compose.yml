@@ -1,7 +1,7 @@
 # The services' stack (ARCHITECTURE.md › The stack): the template of /etc/claude-sandbox/compose.yml, which install-host.sh
 # writes for the one user its broker serves (stack.py render: @UID@, @GID@, @HOME@, @SUBNET@) and which root's stack.py alone
 # brings up. A change of this file counts its version up: ./install.sh then asks for install-host.sh to be run again (STK-09).
-x-claude-sandbox-version: 1
+x-claude-sandbox-version: 2
 name: claude-sandbox
 
 # What each service's container is: the user's own, with nothing to gain (SEC-110), and no way from one of its networks to

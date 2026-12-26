@@ -7,6 +7,8 @@ import types
 
 import pytest
 
+from support.harness import load
+
 from orchestration.host import image as images
 from services.sandbox.host import own, reach, sandbox
 
@@ -35,7 +37,15 @@ def test_an_images_name_whatever_its_registry_tag_or_digest(name, his):
     assert reach.image(name) is his
 
 
+def test_composes_label_is_kept_with_the_stacks_project_alone():
+    """The one by which root's stack program and the broker know the services' containers."""
+    api = load("src/broker/sandbox_api.py")
+    assert reach.COMPOSE == (api.OF_PROJECT, api.PROJECT) and reach.kept({"a": "b", api.OF_PROJECT: api.PROJECT}) == api.OF_PROJECT
+    assert reach.kept({api.OF_PROJECT: "widget"}) is None and reach.given({api.OF_PROJECT: api.PROJECT}, "0", (reach.INPUTS,)) == api.OF_PROJECT
+
+
 L = "claude-sandbox.service"
+C = "com.docker.compose.project"
 GIVEN = {
     "split within the word LABEL": f"LAB\\\nEL {L}=x",
     "on the next line, after its spaces": f"LABEL\\\n   {L}=x",
@@ -63,6 +73,11 @@ GIVEN = {
     "after what ends an instruction's flags": f"LABEL -- {L} x",
     "from a variable after that": f"ARG A={L}\nLABEL -- $A x",
     "after that in ONBUILD": f"ONBUILD -- LABEL {L}=x",
+    "Compose's": f"LABEL a=b {C}=claude-sandbox",
+    "Compose's, quoted in parts": f'LABEL "{C}"=claude"-sandbox"',
+    "Compose's, over two lines": f"LABEL {C}=claude-\\\nsandbox",
+    "Compose's, in the older form with spaces": f"LABEL  {C}   claude-sandbox  ",
+    "Compose's, one instruction in another": f"LABEL a=b \\\nLABEL {C}=claude-sandbox",
     "on one with a mark that is not the file's first": f"LABEL a=b \\\n\ufeff#=1 {L}=x",
 }
 
@@ -76,6 +91,8 @@ def test_a_label_the_recipe_gives_is_found_however_it_is_written(how):
 @pytest.mark.parametrize("recipe", [
     "FROM debian\nLABEL maintainer=me version=$V\nRUN echo claude-sandbox.run=1 \\\n  && true\n", "FROM x\nCOPY LABEL claude-sandbox.run\nENV LABEL=claude-sandbox.run\n", "# syntax=docker/dockerfile:1\nFROM x\n",
     "# syntax = docker.io/docker/dockerfile:1.7-labs\nFROM x\n", "FROM x\nLABEL description costs $5\n",
+    "FROM x\nLABEL com.docker.compose.project=widget\nLABEL com.docker.compose.project claude-sandbox-2\nLABEL a=b com.docker.compose.project=$P\nLABEL x=com.docker.compose.project=claude-sandbox\n",
+    "FROM x\nLABEL a=b \\\nLABEL com.docker.compose.project=claude-sandbox-2\n",
     'FROM x\nARG REV\nLABEL description="Built from $REV, not claude-sandbox.run=1" mine=\'$5 a=b\'\n', "\ufeff# syntax=docker/dockerfile:1\nFROM x\n", "#!/usr/bin/env docker\nFROM x\n"])
 def test_a_recipe_that_gives_none_is_built(recipe):
     assert reach.refused("image.build", {"name": "claude-sandbox-x", "recipe": recipe, "args": {"V": "1"}}) is None

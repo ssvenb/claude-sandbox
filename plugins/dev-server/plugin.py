@@ -67,6 +67,8 @@ def publish(run, item: dict | None = None) -> None:
 # --- the run ---------------------------------------------------------------------------------------
 
 def start(run):
+    # What an earlier session of the run left listed (its exit hook never ran): its address may be another container's by now.
+    publish(run)
     # As JSON, so that a string "false" (or "true") is refused, not taken for the switch (DEV-94).
     on = run.config(".run", True)
     if not isinstance(on, bool):

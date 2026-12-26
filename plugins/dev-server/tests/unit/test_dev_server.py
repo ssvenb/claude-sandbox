@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 from common.host import Die
+from interfaces.plugin.host.api import plugin_config
 from support.harness import REPO, container_lib, git, load
 
 @pytest.fixture(autouse=True)
@@ -186,6 +187,7 @@ def test_dev_server_starts_no_demo_for_a_run_whose_role_has_none(sb, hosted, cap
     assert passed(s) == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]}
     assert "no demo container (the role <none> has no demo)" in capfd.readouterr().out
     assert docker.created() == []
+    s.finish()
     sb.config({"plugins": {"dev-server": {"command": "make serve", "port": "web"}}})
     dies(hosted, capfd, "port must be a whole number from 1 to 65535", SANDBOX_DEMO=demo)  # still checked
 
@@ -379,6 +381,43 @@ def test_dev_server_keeps_a_runs_demo_as_its_entry_items_and_shows_every_runs():
     plugin.publish(mine)
     assert mine.data.entries == {}
     assert plugin.demos(SimpleNamespace(data=FakeData())) == {"live": []}
+
+
+@pytest.mark.parametrize("role, settings", [("1", {}), ("0", {}), ("1", {"port": None}), ("1", {"run": False}), ("1", {"command": ""}), ("1", {"port": "80"})],
+                         ids=["a demo", "the role has none", "no port", "not run", "no command", "refused"])
+def test_dev_server_lists_no_demo_an_earlier_session_of_the_run_left_behind(role, settings):
+    """WEB-249, WEB-330: the item of a session whose exit hook never ran (a power cut) names an address that may be another
+    container's by now: it goes as the run starts again, with a demo this time or without; a new one is listed once it is up."""
+    plugin = load("plugins/dev-server/plugin.py")
+    config = {k: v for k, v in {"command": "serve", "port": 5173, **settings}.items() if v is not None}
+    data, exits, up = FakeData(run="abc123-00000000"), [], []
+
+    def runtime(op, args):
+        if not up:
+            raise RuntimeError("not there yet")
+        return {"image": "sha256:" + "a" * 64, "state": "running", "networks": {"0a1b2c3d-out": "198.18.0.9"}}
+
+    def die(message):
+        raise Die(message)
+    run = SimpleNamespace(data=data, env={"RUN_ID": "abc123", "SANDBOX_DEMO": role}, runtime=runtime, die=die, on_exit=exits.append, name="dev-server",
+                          config=lambda filter=".", default=None: plugin_config({"PROJECT_CONFIG_JSON": json.dumps({"plugins": {"dev-server": config}})}, "dev-server", filter, default),
+                          pass_value=lambda *_: None, plugin_siblings=lambda: [], plugin_spec=lambda *_: [], workspace_mirror=lambda: "mirror", register_container=lambda spec: spec["name"])
+    plugin.publish(run, {"run_id": "abc123", "demo": True, "port": 5173, "address": "198.18.0.2"})
+    view = SimpleNamespace(data=data)
+    try:
+        if settings.get("port") == "80":
+            with pytest.raises(Die):
+                plugin.start(run)
+        else:
+            plugin.start(run)
+        assert plugin.demos(view) == {"live": []}
+        up.append(True)
+        if role == "1" and not settings:
+            until(lambda: plugin.demos(view)["live"], "the new demo")
+            assert [i["address"] for i in plugin.demos(view)["live"]] == ["198.18.0.9"]
+    finally:
+        for fn in exits:
+            fn()
 
 
 def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_changes(sb, short_tmp):

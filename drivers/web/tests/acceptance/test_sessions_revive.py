@@ -115,10 +115,11 @@ def test_WEB_36_a_restart_of_the_server_cuts_no_session_off(own_services, machin
     interrupt and hands the agent, still the same one, the next prompt."""
     home, env = machine
     daemon = service_daemon(home, SANDBOX, env)
+    runs_as([home / "stub/run.sh"])
     held, servers = sessions.connect(env=env), []
 
     def serve():
-        proc = subprocess.Popen([sys.executable, "-c", SERVER, str(REPO / "drivers/web/main.py"), str(home / "stub/run.sh"), str(REPO / "src")],
+        proc = subprocess.Popen([sys.executable, str(REPO / "drivers/web/main.py"), "--port", "0"],
                                 stdout=subprocess.PIPE, text=True, env=env, cwd=home)
         servers.append(proc)
         base = proc.stdout.readline().split()[1].rstrip("/")

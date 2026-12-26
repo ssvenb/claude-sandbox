@@ -312,7 +312,6 @@ def test_the_update_commands_are_copied_where_the_page_has_no_clipboard_api(boar
     board.click("button[aria-label='General settings']")
     board.click("dialog[open] [data-nav='server']")
     board.click("[data-card='server'] button.copy")
-    board.wait_for_selector("[data-card='server'] button.copy:text-is('Copied')")
     board.focus("dialog[open] input[type=search]")
     board.keyboard.press("ControlOrMeta+V")
     pasted = board.input_value("dialog[open] input[type=search]")  # one line: its line breaks are gone

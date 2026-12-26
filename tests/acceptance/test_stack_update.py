@@ -1,8 +1,8 @@
 """The update to step 2 of part 4.3b2 of stage 4, as a user makes it: `git pull`, `sudo ./install-host.sh --user NAME`, `./install.sh`, on a host of the test's own (stack_host.py) that has an earlier version installed, that version's own code and installers from this
-repository's history, with sessions that run (REQUIREMENTS.md › The services' containers: STK-12, STK-19, STK-20; › The sandbox service: SBX-49; › Web UI: WEB-37; › Storage: STO-12; ARCHITECTURE.md › The update to part 4.3b2).
+repository's history, with sessions that run (REQUIREMENTS.md › install-host.sh: INST-155; › The services' containers: STK-12, STK-19, STK-20; › The sandbox service: SBX-49; › Web UI: WEB-37; › Storage: STO-12; ARCHITECTURE.md › The update to part 4.3b2).
 
-From each version the update may come from (stack_host.EARLIER): the first step of the part, whose sandbox service is a user unit that speaks version 2 of the wire; and the default branch's of before stage 4, whose services listen on unix sockets and speak version 1. And from the
-first with its sandbox service not answering, where the new service alone ends the sessions (SBX-49).
+From each version the update may come from (stack_host.EARLIER): the first step of the part, whose sandbox service is a user unit that speaks version 2 of the wire; and the default branch's of before stage 4, whose services listen on unix sockets and speak version 1, and whose sessions hang on the Docker
+broker: they end as install-host.sh restarts it, which it warns of (INST-155). And from the first with its sandbox service not answering, where the new service alone ends the sessions (SBX-49).
 
 Each update is one test on a host of its own, which says all that is wrong with it at once. What install.sh does in which order, and what it does when a session does not end: test_stack_install.py."""
 import json
@@ -31,9 +31,9 @@ def host(request):
         h.close()
 
 
-@pytest.mark.parametrize("host, answers", [(name, answers) for name, (_, answers) in UPDATES.items()], ids=list(UPDATES), indirect=["host"])
-def test_STK_12_STK_19_STK_20_SBX_49_the_update_ends_the_sessions_of_before_which_can_be_resumed(host, answers):
-    """STK-19, STK-20, STK-12, SBX-49, STO-12, SVC-01: a chat and a terminal session of the earlier version run. install-host.sh leaves them running; then install.sh, asked nothing and answering nothing, ends with status 0. It said, before it ended them, how many sessions end and that what is not pushed from /workspace
+@pytest.mark.parametrize("host, answers, hang_on_the_broker", [(name, answers, version == DEFAULT) for name, (version, answers) in UPDATES.items()], ids=list(UPDATES), indirect=["host"])
+def test_STK_12_STK_19_STK_20_SBX_49_INST_155_the_update_ends_the_sessions_of_before_which_can_be_resumed(host, answers, hang_on_the_broker):
+    """INST-155, STK-19, STK-20, STK-12, SBX-49, STO-12, SVC-01: a chat and a terminal session of the earlier version run. install-host.sh leaves them running and warns of nothing; but those of the default branch's version end then, by themselves, and it warned of it, naming each run: of these install.sh has nothing to say. Then install.sh, asked nothing and answering nothing, ends with status 0. It said, before it ended them, how many sessions end and that what is not pushed from /workspace
     is lost, and then named each, by its id, project and title, as one to resume. Both are over, listed, not lost; the `on_exit` hook of each run ran once, unless the old service did not answer: then none did; no process, unit, agent's container, credential or plan of before is left; the seven services run in the
     stack; and each run is resumed with its conversation."""
     prepared = host.install_host()
@@ -49,7 +49,14 @@ def test_STK_12_STK_19_STK_20_SBX_49_the_update_ends_the_sessions_of_before_whic
     lay_out(host)
     prepared = host.install_host()
     assert prepared.status == 0, f"install-host.sh: {prepared.said[-2500:]}"
-    assert all(host.there(cid) for cid in of_before.values()), "ARCHITECTURE.md: between install-host.sh and ./install.sh the sessions that run go on"
+    warned = [line for line in prepared.said.splitlines() if "⚠️" in line and "sessions" in line and "/workspace" in line]
+    if hang_on_the_broker:
+        assert len(warned) == 1 and all(s.run in warned[0] for s in sessions), f"INST-155: not warned that the sessions of {[s.run for s in sessions]} end: {prepared.said[-2500:]}"
+        # Each run's record goes last, once its exit hooks have run (ARCHITECTURE.md, From which version).
+        assert host.until(lambda: not host.sh(f"find {STATE}/sessions/runs -name run.json"), 120, 1), "the check itself: the sessions go on without the broker they hang on"
+    else:
+        assert not warned, f"INST-155: warned of sessions that go on: {warned}"
+        assert all(host.there(cid) for cid in of_before.values()), "ARCHITECTURE.md: between install-host.sh and ./install.sh the sessions of an installation of step 1 go on"
     if not answers:
         host.sh(f"systemctl --user stop {SANDBOX_UNIT}", user=NAME)
     done = host.install()
@@ -62,11 +69,13 @@ def test_STK_12_STK_19_STK_20_SBX_49_the_update_ends_the_sessions_of_before_whic
     hold(done.status == 0, f"STK-19: install.sh ended with status {done.status}:\n{done.said[-2500:]}")
     lines = done.said.splitlines()
     before = [i for i, line in enumerate(lines) if "/workspace" in line and re.search(r"\b2\b", line)]
-    hold(len(before) == 1 or not answers, f"STK-20: not one line that says that 2 sessions end and that what is not pushed from /workspace is lost: {[lines[i] for i in before]}")
+    announced = answers and not hang_on_the_broker
+    hold(len(before) == 1 or not announced, f"STK-20: not one line that says that 2 sessions end and that what is not pushed from /workspace is lost: {[lines[i] for i in before]}")
     for s in sessions:
         after = [i for i, line in enumerate(lines) if s.id in line and PROJECT in line]
-        hold(not answers or after and before and min(after) > before[0], f"STK-20: the session {s.id} of {PROJECT} is not named after that")
-    hold(not answers or "resume" in done.said, "STK-20: it is not said that the sessions can be resumed")
+        hold(not announced or after and before and min(after) > before[0], f"STK-20: the session {s.id} of {PROJECT} is not named after that")
+    hold(not announced or "resume" in done.said, "STK-20: it is not said that the sessions can be resumed")
+    hold(not hang_on_the_broker or not [line for line in lines if "/workspace" in line], "STK-19, STK-20: it speaks of sessions that it ends, and none ran any more")
     hold(set(host.ids()) == set(IN_THE_STACK), f"STK-01, SVC-01: in the stack there run {sorted(host.ids())}")
     units = host.run(f"systemctl --user list-units --all --no-legend --plain 'claude-sandbox-*'; systemctl --user list-unit-files --no-legend 'claude-sandbox-*'; find {HOME}/.config/systemd/user", user=NAME).said
     hold(not [n for n in IN_THE_STACK if f"claude-sandbox-{n}.service" in units], f"STK-12: a service's user unit is there still:\n{units}")

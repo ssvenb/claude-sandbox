@@ -2,13 +2,12 @@
 Web UI › Network exposure: where the web UI server listens, which Host and Origin it answers (SEC-75), the
 pages unbuilt, and a run's VS Code under /plugins/vs-code/ (a session's demo: test_demos.py). Each through the server's own interface: the
 server started as a process (drivers/web/main.py), asked over HTTP with the Host and Origin a browser
-would send; a run's VS Code through a session that runs and a stand-in docker (vscode_run.py)."""
+would send; a run's VS Code through a session that runs and a stand-in docker, whose VS Code container is a real one (vscode_run.py). Who gets past that container's port: test_vscode.py."""
 import http.client
 import json
 import os
 import shutil
 import socket
-import stat
 import subprocess
 import sys
 import tempfile
@@ -18,6 +17,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO, checkout, load
 
+from acceptance import real_docker
 from acceptance.delegation_service import DELEGATION
 from acceptance.services import (AGENT, BLOCKS, CREDPROXY, DATA, POLL, PORTS, SANDBOX, STATE, Block, Daemon, data_folder, drop_block, free,
                                  host_environment, manifest, needs_services, new_block, service_daemon,
@@ -517,18 +517,19 @@ CONTAINER = f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"
 
 
 @pytest.mark.parametrize("deleted_by", ["the web UI", "another driver"])
-def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by):
+def test_WEB_110_WEB_111_WEB_142_WEB_112_a_runs_vs_code_container(ui, deleted_by):
     """WEB-110: the run's VS Code server, started on the first request for it while its session runs: its
     image claude-sandbox-vscode built, and the container started. WEB-142, SBX-42: the container sees only the
-    run's mirror, its volume of its own, its settings, its socket's directory and, read-only, its own program at /opt/vscode, a secret too
-    (SBX-50: no directory of the checkout's is mounted). WEB-114, PLG-70: the
+    run's mirror, its volumes of its own, its settings and, read-only, its own program at /opt/vscode, a secret too: no directory of the checkout's or of the
+    run's on the host. WEB-111: it runs as the user without capabilities, on a network of its own alone, that leads nowhere outside and that the host reaches (test_tied_containers.py), with no port published; WEB-142, SEC-114: its server's
+    secret, by which the driver reaches it, is in its environment and on no command line, and nothing of the services' is there. WEB-114, PLG-70: the
     settings, which keep workspace trust locked, are a secret its hook handed over, mounted read-only, that nothing mounted writable
-    reaches (where in the container VS Code reads them from is not said here). WEB-116: its
-    socket in a directory only the user may enter (0700). WEB-112: the container is tied to the run's
+    reaches (where in the container VS Code reads them from is not said here). WEB-112: the container is tied to the run's
     session (SBX-13): the session ended (stopped, not deleted), it is gone (SBX-14), its data directory
     kept for a resumed run; the run's last session deleted, by the web UI or by another driver (which removes
     the session and has the driver interface delete the run, SVC-53, as an orchestrator's delete_session does), the
     data directory goes too (SBX-37), and no server is left."""
+    real_docker.needed()
     ui.viewed()
     docker = stand_in_docker(ui)
     run = a_run(ui)
@@ -543,13 +544,9 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert created["name"] == CONTAINER
     assert created["Image"] == "claude-sandbox-vscode"
     store = ui.tmp / ".local/share/claude-sandbox/plugins/vs-code/0a1b2c"  # the plugin's volumes for the run (SBX-37, RTM-13)
-    sock = dict(e.split("=", 1) for e in created["Env"])["WEB_SOCKET"]
     opt = run.root / "plugins/vs-code/host"
     binds = [b.split(":") for b in created["HostConfig"]["Binds"]]  # source, target, mode
     sources = {b[0]: ":".join(b) for b in binds}
-    # The socket's directory on the host, which the container has at a place of its own, short enough for a socket's address (ARCHITECTURE.md, Between 4.3b2 and 4.4).
-    [sockets] = [b[0] for b in binds if b[1] == os.path.dirname(sock)]
-    sock = os.path.join(sockets, os.path.basename(sock))
     assert len({b[1] for b in binds}) == len(binds), f"two mounts at one place: {binds}"
     ours = {b[0] for b in binds if store in Path(b[0]).parents}
     assert [b for b in binds if b[1] == "/data" and b[0] in ours and b[2:] != ["ro"]], f"SBX-37: /data is no volume of the plugin's: {binds}"
@@ -558,7 +555,8 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert not [b for b in binds if Path(b[0]).is_relative_to(run.root)], f"SBX-50: a directory of the checkout's is mounted: {binds}"
     assert list(secrets.values()) == [["ro"]] * 2, f"WEB-114, PLG-70: its settings and its program are no secrets mounted once each, read-only: {binds}"
     [program] = [b[0] for b in binds if b[1] == "/opt/vscode"]
-    assert (Path(program) / "vscode.py").read_bytes() == (opt / "vscode.py").read_bytes(), "WEB-110: what is at /opt/vscode is not the plugin's program"
+    own = {f.name: f.read_bytes() for f in Path(program).iterdir() if f.is_file()}
+    assert own and all((opt / name).read_bytes() == text for name, text in own.items()), f"WEB-110: what is at /opt/vscode is not the plugin's program: {sorted(own)}"
     [settings] = set(secrets) - {program}
     locked = trust_locked(Path(settings))
     assert locked, f"WEB-114: no settings that lock workspace trust in {[p.name for p in Path(settings).iterdir()]}"
@@ -567,16 +565,24 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     [at] = [b[1] for b in binds if b[0] == settings]
     replaced = {name: ways for name in locked if (ways := ways_to_replace(os.path.normpath(f"{at}/{name}"), binds))}
     assert not replaced, f"WEB-114: the settings can be replaced from inside: {replaced}: {binds}"
-    assert set(sources) - ours - set(secrets) == {str(mirror), sockets} and len([b for b in binds if b[0] not in ours]) == 4, f"SBX-42: {binds}"
-    assert created["HostConfig"]["NetworkMode"] == "none", f"NET-04: VS Code has a way out: {created['HostConfig']['NetworkMode']}"
+    assert set(sources) - ours - set(secrets) == {str(mirror)} and len([b for b in binds if b[0] not in ours]) == 3, f"WEB-142: {binds}"
+    host, net = created["HostConfig"], created["HostConfig"]["NetworkMode"]
+    assert created["User"] == f"{os.getuid()}:{os.getgid()}" and host["CapDrop"] == ["ALL"] and not host.get("CapAdd") and not host.get("Privileged"), f"WEB-111: {created}"
+    kept = next(p.parent for p in (Path(f"{docker}.own/networks.json"), Path(f"{docker}.others/networks.json")) if p.exists())  # the stand-in Docker's that the service goes by
+    made = {n["Name"]: n for n in json.loads((kept / "networks.json").read_text()).values()}
+    assert net in made and list(created["NetworkingConfig"]["EndpointsConfig"]) == [net] and not made[net]["Containers"], f"WEB-111: on {net}, of {sorted(made)}"
+    assert made[net]["Internal"] is True and "isolated" not in (made[net].get("Options") or {}).values(), f"WEB-111, RTM-08: {made[net]}"
+    others = json.loads((kept / "containers.json").read_text())
+    assert not [c["Name"] for c in others if net in json.dumps(c)], f"WEB-111: another container is on {net}"
+    assert not host.get("PortBindings") and not host.get("PublishAllPorts"), f"WEB-111: a port is published: {host}"
+    where, real = vscode_run.reached_at(run), Path(f"{docker}.real").read_text()
+    given = dict(e.split("=", 1) for e in created["Env"])
+    assert where["secret"] in given.values(), f"SEC-114: its server's secret is not in its environment: {sorted(given)}"
+    assert where["secret"] not in json.dumps([created["Cmd"], created.get("Entrypoint"), created["Labels"]]), "SEC-114: the secret is on the command line"
+    assert "CLAUDE_SANDBOX_SERVICES" not in given and "SANDBOX_SERVICE_TOKEN" not in given, f"WEB-142: it was handed what is a service's: {sorted(given)}"
     assert sources[str(mirror)].endswith(":rw")
-    assert Path(sockets).is_relative_to(ui.tmp / STATE / "sessions/runs"), f"SBX-50: the socket lies in {sockets}"
     # WEB-142, SBX-09: the project has no data-mounts, so no project data directory at /project-data.
     assert not [b for b in sources.values() if b.split(":")[1:2] == ["/project-data"]], sources
-    # WEB-116: on the socket's way, a directory of the user's that only the user may enter.
-    guarded = [p for p in Path(sock).parents if p.stat().st_uid == os.getuid() and stat.S_IMODE(p.stat().st_mode) == 0o700]
-    assert guarded and all(p != Path("/tmp") for p in guarded), [(str(p), oct(p.stat().st_mode)) for p in Path(sock).parents]
-    assert stat.S_ISSOCK(os.stat(sock).st_mode)
 
     before = lines(f"{docker}.rm")  # one of that name from before, removed as it started
     run.stop()
@@ -588,7 +594,7 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     else:
         run.remove()
     assert until(lambda: not store.exists(), 30), "WEB-112: its data directory is left"
-    assert until(lambda: not os.path.exists(sock), 10), "its server's socket is left: the server was not stopped"
+    assert real_docker.container(real) is None, "its server is left"
     assert ui("/plugins/vs-code/0a1b2c/").status == 502  # not started again for a run that is gone
 
 
@@ -596,6 +602,7 @@ def test_WEB_110_PLG_32_a_runs_vs_code_outlives_a_restart_of_the_web_ui_server(h
     """WEB-110, PLG-32, SBX-23: VS Code open for a run; the web UI server stopped (an update): the run's VS Code server and its
     container run on, for they are the sandbox service's; the server started again reaches the same one on the first
     request for it: no image built and no container started a second time."""
+    real_docker.needed()
     docker = home / "bin/docker"
     docker.parent.mkdir()
     docker.write_text(DOCKER)
@@ -612,7 +619,7 @@ def test_WEB_110_PLG_32_a_runs_vs_code_outlives_a_restart_of_the_web_ui_server(h
     run = Running(home, env, wait=lambda sid: listed(state(first), sid))
     try:
         assert until(lambda: ask(first.port, "/plugins/vs-code/0a1b2c/")[0] == 200, 60, 1), ask(first.port, "/plugins/vs-code/0a1b2c/")
-        serving = Path(f"{docker}.pid").read_text()
+        serving = Path(f"{docker}.real").read_text()
         first.proc.terminate()
         first.proc.wait(20)
         again = server("--port", 0, env=env)
@@ -620,7 +627,7 @@ def test_WEB_110_PLG_32_a_runs_vs_code_outlives_a_restart_of_the_web_ui_server(h
         assert until(lambda: listed(state(again), run.id), 20), "the server started again does not list the session"
         status, said, _ = ask(again.port, "/plugins/vs-code/0a1b2c/")
         assert status == 200, f"WEB-110: {status} {said}"
-        assert Path(f"{docker}.pid").read_text() == serving, "WEB-110: the run's VS Code container is another one"
+        assert Path(f"{docker}.real").read_text() == serving, "WEB-110: the run's VS Code container is another one"
         asked = [call[0] for call in map(json.loads, lines(f"{docker}.log")) if call[0] == "build" or call[-1] in (CONTAINER, "c" * 64)]  # of VS Code's container: the stand-in's one
         assert asked.count("start") == 1, f"WEB-110: started again: {asked}"
     finally:
@@ -655,6 +662,7 @@ def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_no_project_data_direct
     `plugin_spec` answers for every container beside the sandbox), and a project data directory (~/.local/share/claude-sandbox/data/<project>, there from an earlier run, another
     project's beside it), the run's VS Code container gets no bind at /project-data and no bind of
     anything under data/ (its /data stays its own data directory)."""
+    real_docker.needed()
     listing = ui.tmp / ".config/claude-sandbox/projects/proj.json"
     config = json.loads(listing.read_text())
     config.setdefault("plugins", {})["data-mounts"] = {"enabled": True}

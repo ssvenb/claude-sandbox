@@ -7,23 +7,30 @@ mirror there; and a stand-in docker for the run's VS Code container.
     running(home, env, …)    a Running: `.id` the session's, `.mirror`; `.stop()`; `.remove()`, its run's last, as
                              another driver deletes it (SVC-53); `.service_run` the run's id on the services; `.root` the checkout
                              whose plugins it runs: `root`, else a copy of this one of its own
+    reached_at(running, plugin)   where the sandbox service says a driver reaches the run's page server, VS Code's by default: {"host", "port", "secret"} (SBX-23)
     listed(ask_json, id)     whether the web UI server lists the session (`ended`: as an ended one)
-    DOCKER, engine(docker)   the stand-in, a program at the path `docker`, and Docker's API for it: its DOCKER_HOST. The VS Code container, the one whose program is told `--serve`, serves on the
-                             WEB_SOCKET it was made with once it is started, answering each request with its head, until it is
-                             removed; each call's argv in <docker>.log, its definition in <docker>.create, each time it is removed its name in <docker>.rm. Everything else, the runs' own containers
+    DOCKER, engine(docker)   the stand-in, a program at the path `docker`, and Docker's API for it: its DOCKER_HOST. The VS Code container, the one whose program is told `--serve`, is a real one of this machine's
+                             Docker (real_docker.needed()), since the plugin's own program in it, which it was made with, is what guards its port (WEB-116): of a small image in which `code` is a stand-in that
+                             answers each request with its head (acceptance/vscode_code.py), under a name of its own, on Docker's shared bridge in place of its network (how that one is: test_tied_containers.py,
+                             test_run_networks.py, and tests/acceptance/test_stack_vscode.py for all of it as it is); until it is removed. Each call's argv in <docker>.log, its definition in <docker>.create, the real
+                             container's ID in <docker>.real, each time it is removed its name in <docker>.rm. Everything else, the runs' own containers
                              among it (SBX-32), is the tests' stand-in Docker's (tests/stubs/fake_docker.py), whose state is in <docker>.others
+    code_got(docker)         what `code` in the container was asked: [{"method", "path", "secret"}]
 """
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 from support.harness import REPO, fake_engine
 
+from acceptance import real_docker, vscode_code
 from acceptance.checkout import checkout
 from acceptance.services import started_in, AGENT, SANDBOX, STATE, ask, close_run, executor_command, let_go, open_run, service_daemon, until
 from interfaces.driver.host import records, sessions
@@ -31,8 +38,10 @@ from interfaces.driver.host import records, sessions
 RUN = "0a1b2c"
 STILL = "still"  # the runs' agent: claude's but for its host side, which does nothing
 
+LABEL = "claude-sandbox-test-vscode"  # of the real containers, with the process ID of the tests that had them made
+
 DOCKER = r"""#!/usr/bin/env python3
-import json, os, signal, socket, subprocess, sys, time
+import json, os, subprocess, sys
 me, args = os.path.realpath(__file__), sys.argv[1:]
 with open(me + ".log", "a") as f:
     f.write(json.dumps(args) + "\n")
@@ -48,41 +57,38 @@ def there(ref):  # the container made last, unless it was removed since
     except FileNotFoundError:
         return None
 
-def runs(pid):  # said before `start` is over, and in one step: an inspect right after it finds the container running
-    with open(me + ".pid.new", "w") as f:
-        f.write(str(pid))
-    os.replace(me + ".pid.new", me + ".pid")
+def real(*words, **how):  # this machine's Docker
+    env = {k: v for k, v in os.environ.items() if k not in ("DOCKER_HOST", "DOCKER_CONTEXT")}
+    return subprocess.run(["%(docker)s" or "docker", *words], env=env, **how)
 
-def serve(made):
-    env = dict(e.split("=", 1) for e in made["Env"])
-    # Where the container's directory of its socket is on the host; a socket's address has room for 107 bytes.
-    place, name = os.path.split(env["WEB_SOCKET"])
-    place = next((b.split(":")[0] for b in (made.get("HostConfig") or {}).get("Binds") or () if b.split(":")[1] == place), place)
-    s = socket.socket(socket.AF_UNIX)
-    s.bind("/proc/self/fd/%d/%s.n" % (os.open(place, os.O_RDONLY | os.O_DIRECTORY), name))
-    s.listen()
-    os.rename(os.path.join(place, name + ".n"), os.path.join(place, name))  # there once it listens: who waits for it connects at once
-    while True:
-        c, _ = s.accept()
-        head = b""
-        while b"\r\n\r\n" not in head:
-            head += c.recv(65536)
-        c.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + head)
-        c.shutdown(socket.SHUT_WR)
-        while c.recv(65536):
-            pass
-        c.close()
-
-def alive():
+def container():  # the real one's ID, None before it is started
     try:
-        os.kill(int(open(me + ".pid").read()), 0)
-        return True
-    except (OSError, ValueError):
-        return False
+        return open(me + ".real").read()
+    except FileNotFoundError:
+        return None
+
+def start(made):
+    host, code = made["HostConfig"], me + ".code"
+    with open(code, "w") as f:
+        f.write(%(code)r)
+    os.chmod(code, 0o755)
+    entry, words = made.get("Entrypoint") or [], []
+    for flag, values in (("--env", ["VSCODE_COMMIT=0", *(made.get("Env") or [])]), ("--volume", [*(host.get("Binds") or []), code + ":/usr/local/bin/code:ro"]), ("--user", [made["User"]] if made.get("User") else []),
+                         ("--workdir", [made["WorkingDir"]] if made.get("WorkingDir") else []), ("--cap-drop", host.get("CapDrop") or []), ("--security-opt", host.get("SecurityOpt") or []), ("--entrypoint", entry[:1])):
+        words += [w for v in values for w in (flag, v)]
+    done = real("run", "--detach", "--init", "--label", "%(label)s=%(pid)s", *words, "%(base)s", *entry[1:], *(made.get("Cmd") or []), stdout=subprocess.PIPE, text=True)
+    if done.returncode:
+        sys.exit(done.returncode)
+    with open(me + ".real.new", "w") as f:
+        f.write(done.stdout.strip())
+    os.replace(me + ".real.new", me + ".real")
 
 def described(made):
+    found = json.loads(real("inspect", container(), stdout=subprocess.PIPE, text=True).stdout or "[]") if container() else []
+    state = found[0]["State"] if found else {"Status": "exited" if container() else "created", "Running": False, "ExitCode": 0}
+    on, address = made["HostConfig"].get("NetworkMode") or "none", found[0]["NetworkSettings"]["Networks"]["bridge"]["IPAddress"] if found else ""
     return {"Id": "c" * 64, "Name": "/" + made["name"], "Image": made["Image"], "Config": {"Tty": False, "Labels": made["Labels"]},
-            "State": {"Status": "running" if alive() else "exited", "Running": alive()}, "NetworkSettings": {"Ports": {}}, "Mounts": []}
+            "State": state, "NetworkSettings": {"Ports": {}, "Networks": {} if on == "none" else {on: {"IPAddress": address}}}, "Mounts": []}
 
 def ours(ref):
     if ref == "c" * 64:
@@ -114,25 +120,36 @@ else:
     elif args[0] == "rm":
         with open(me + ".rm", "a") as f:
             f.write(made["name"] + "\n")
-        time.sleep(0.01)
         open(me + ".gone", "w").close()
-        try:
-            os.kill(int(open(me + ".pid").read()), signal.SIGKILL)
-        except (OSError, ValueError):
-            pass
-    elif args[0] == "start" and "--attach" in args:
-        runs(os.getpid())
-        serve(made)
+        if container():
+            real("rm", "--force", "--volumes", container(), stdout=subprocess.DEVNULL)
+            os.unlink(me + ".real")
     elif args[0] == "start":
-        if pid := os.fork():
-            runs(pid)
-            sys.exit()
-        os.setsid()
-        null = os.open(os.devnull, os.O_RDWR)
-        for fd in (0, 1, 2):
-            os.dup2(null, fd)
-        serve(made)
-""".replace("%(stub)s", str(REPO / "tests/stubs/fake_docker.py"))
+        start(made)
+    elif args[0] in ("logs", "kill", "stop") and container():
+        sys.exit(real(*args[:-1], container()).returncode)
+"""
+for _name, _value in {"%(stub)s": str(REPO / "tests/stubs/fake_docker.py"), "%(docker)s": shutil.which("docker") or "", "%(code)r": repr(vscode_code.CODE), "%(label)s": LABEL, "%(pid)s": str(os.getpid()),
+                      "%(base)s": vscode_code.BASE}.items():
+    DOCKER = DOCKER.replace(_name, _value)
+
+
+def cleared() -> None:
+    """The real containers of this process's tests, which has ended with them, and of one that is no more (killed)."""
+    for cid, pid in (line.split() for line in real_docker.docker("ps", "--all", "--filter", f"label={LABEL}", "--format", "{{.ID}} {{.Label \"" + LABEL + "\"}}", check=False).splitlines()):
+        if int(pid) == os.getpid() or not Path(f"/proc/{pid}").exists():
+            real_docker.docker("rm", "--force", "--volumes", cid, check=False)
+
+
+if shutil.which("docker"):
+    atexit.register(cleared)
+
+
+def code_got(docker) -> list[dict]:
+    cid = Path(f"{docker}.real").read_text()
+    said = subprocess.run([shutil.which("docker"), "exec", cid, "cat", vscode_code.LOG], capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k not in ("DOCKER_HOST", "DOCKER_CONTEXT")})
+    assert said.returncode == 0 or "No such file" in said.stderr, said.stderr
+    return [json.loads(line) for line in said.stdout.splitlines()]
 
 
 def engine(docker) -> str:
@@ -143,7 +160,6 @@ def engine(docker) -> str:
     def create(name, body):
         if (body.get("Cmd") or [""])[-1] != "--serve":
             return fake_engine.fake_docker_create(f"{me}.others", name, body)
-        assert any(e.startswith("WEB_SOCKET=") for e in body["Env"])
         with open(f"{me}.create", "w") as f:
             json.dump({**body, "name": name}, f)
         return "c" * 64
@@ -242,3 +258,9 @@ def listed(ask_json, sid: str, ended=False) -> bool:
     found = [s for s in ask_json("/api/state")["sessions"] if s["id"] == sid]
     return bool(found) and (not ended or found[0]["exit"] is not None)
 
+
+
+def reached_at(running: Running, plugin="vs-code") -> dict:
+    said = ask(running.home, "page_server", {"run": running.service_run, "plugin": plugin}, None, SANDBOX[1])
+    assert set(said) == {"ok"} and set(said["ok"]) == {"host", "port", "secret"}, f"SBX-23: page_server answers {said}"
+    return said["ok"]

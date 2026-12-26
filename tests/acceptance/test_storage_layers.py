@@ -54,10 +54,12 @@ STAND_INS = {
     "service-renames": ("src/services/plugin_data/host/stand_in_b.py", f"os.replace({HOME % 'plugin-data/plugins/keeper/a'}, {HOME % 'plugin-data/plugins/keeper/b'})",
                         f"os.replace({HOME % 'plugin-data/files/keeper/a'}, {HOME % 'plugin-data/files/keeper/b'})"),
     "service-removes": ("src/services/sandbox/host/stand_in_d.py", f"os.unlink({HOME % 'sessions/runs/a/tied.json'})",
-                        f"os.unlink({HOME % 'sessions/runs/a/pages/x/socket'})"),
-    "service-reads-by-its-directory": ("src/services/credproxy/host/stand_in_a.py",
-                                       WIRE + '(wire.directory("credproxy") / "runs" / "a" / "run.json").read_text()',
-                                       WIRE + '(wire.directory("credproxy") / "runs" / "a" / "0" / "routes").read_text()'),
+                        f"os.unlink({HOME % 'sessions/runs/a/sockets/x/socket'})"),
+    "service-reads-by-its-directory": ("src/services/credentials/host/stand_in_c.py",
+                                       WIRE + '(wire.directory("credentials") / "runs" / "a" / "run.json").read_text()',
+                                       WIRE + '(wire.directory("credentials") / "runs" / "a" / "credentials" / "token").read_text()'),
+    # the credential proxy has no working file (SVC-12: its routes are reached over tunnels, and it makes no directory for them): its own directory is no other than any here
+    "service-without-working-files-writes": ("src/services/credproxy/host/stand_in_a.py", WIRE + '(wire.directory("credproxy") / "runs" / "a" / "0" / "routes").write_text("x")', HARMLESS),
     # a driver, the driver interface, a plugin or an agent that names a place there; in its place, a token of
     # the driver's or the user's executor's (SEC-99), or nothing there
     "driver-interface-names-the-records": ("src/interfaces/driver/host/stand_in_c.py", PLACE % "runs/0a1b2c.json", PLACE % "driver.token"),

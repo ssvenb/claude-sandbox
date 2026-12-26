@@ -46,11 +46,14 @@ def test_a_project_already_watched_is_not_asked_again_and_a_new_one_is(served):
     served.world.project("q")
     w = watched(served)
     w.want(["p"])
-    held = w.held
+    held, asked = w.held, []
+    subscribe = held.subscribe
+    held.subscribe = lambda project: asked.append(project) or subscribe(project)
     w.want(["p"])
-    assert w.held is held and [p for p, _ in w.told] == ["p"]
+    assert w.held is held and asked == []
     w.want(["p", "q"])
-    assert w.held is held and [p for p, _ in w.told][:2] == ["p", "q"] and w.asked == {"p", "q"}
+    assert w.held is held and asked == ["q"] and w.asked == {"p", "q"}
+    until(lambda: "q" in [p for p, _ in w.told])  # p may be told again before it: its view is pushed as it changes
     w.close()
 
 

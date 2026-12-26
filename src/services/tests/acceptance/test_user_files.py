@@ -446,12 +446,12 @@ class Routed:
         auth_file(tmp / "plan", {"k": {"type": "api-key", "key": stale}})
         env = {"HOME": str(home), "PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp / "plan")}
         open_run(home, RUN, env, entries=["k"])
-        self.sock = served(home, f"plugin:p@{RUN}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
+        self.door = served(home, f"plugin:p@{RUN}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
                                                                       "auth": {"credential": "k"}}], env)["api"]
 
     def ask(self):
         before = len(self.upstream.seen)
-        got = request(self.sock, "GET", "/v1", timeout=60)
+        got = request(self.door, "GET", "/v1", timeout=60)
         seen = self.upstream.seen[before:]
         return got.status, seen[0]["headers"].get("authorization", "").removeprefix("Bearer ") if seen else None, got.body.decode()
 
@@ -558,14 +558,15 @@ def mine(home, upstream, tmp_path):
             open_run(home, RUN, env, entries=[options["credential"]] if "credential" in options else [])
             if run:
                 runs_own.start()
-            self.sock = served(home, f"agent:mine@{RUN}", "mine", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox", "auth": {
+            self.door = served(home, f"agent:mine@{RUN}", "mine", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox", "auth": {
                 "provider": str(folder / "provider.py"), "options": {"log": str(self.log), "token": str(self.given), **options}}}], env)["api"]
+            assert "ok" in (said := self.door.ask()), f"CPX-07: {said}"  # before a request of a thread of its own, whose failure would be told as a job that never came
             return self
 
         def request(self, timeout: float = 60) -> tuple:
             """(status, the credential it reached the upstream with, or None)."""
             before = len(upstream.seen)
-            status = request(self.sock, "GET", "/v1", timeout=timeout).status
+            status = request(self.door, "GET", "/v1", timeout=timeout).status
             seen = upstream.seen[before:]
             return status, seen[0]["headers"].get("authorization", "").removeprefix("Bearer ") if seen else None
 
@@ -725,10 +726,10 @@ def test_USR_04_the_proxy_asks_for_an_entry_where_the_runs_driver_had_it(home, p
         users.files.gives = lambda name: {"get": name, "entry": {"type": "api-key", "key": "the-drivers"}, "files": {}, "host_files": {}}
         for run, theirs in ((RUN, user), ("0d1e2f-5e6f7a8b", {})):
             ok(services.open_run(home, run, env, CREDPROXY[1], user={**theirs, "entries": ["k"]}), "open_run")
-            sock = served(home, f"plugin:p@{run}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
+            door = served(home, f"plugin:p@{run}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
                                                                       "auth": {"credential": "k"}}], env)["api"]
             before = len(users.files.asked)
-            assert request(sock, "GET", "/v1").status == 200 and upstream.seen[-1]["headers"].get("authorization") == "Bearer the-drivers"
+            assert request(door, "GET", "/v1").status == 200 and upstream.seen[-1]["headers"].get("authorization") == "Bearer the-drivers"
             asked = [said for said in users.files.asked[before:] if "get" in said]
             assert asked and all(said == {"get": "k", **theirs} for said in asked), f"USR-04: asked for with {asked}"
 
@@ -787,14 +788,14 @@ def test_USR_11_USR_01_a_google_routes_login_is_what_the_users_executor_gave_and
             users.files.gives = lambda name: {"get": name, "entry": entry, "files": {},
                                               "host_files": {ADC: base64.b64encode(key.encode()).decode()} if given else {}}
             open_run(home, RUN, env, entries=["g"])
-            sock = served(home, f"plugin:p@{RUN}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
+            door = served(home, f"plugin:p@{RUN}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
                                                                       "auth": {"credential": "g"}}], env)["api"]
             if given:
                 lying.unlink()
-                assert request(sock, "GET", "/v1").status == 200, d.said()[-1500:]
+                assert request(door, "GET", "/v1").status == 200, d.said()[-1500:]
                 assert upstream.seen[-1]["headers"].get("authorization") == "Bearer ya29.of-the-login" and google.asked >= 1
             else:
-                status = request(sock, "GET", "/v1", timeout=120).status
+                status = request(door, "GET", "/v1", timeout=120).status
                 assert google.asked == 0, "USR-01: the proxy found the user's Google login by itself"
                 assert status == 502 and not upstream.seen, f"UPX-34: answered {status}"
             assert users.files.gets, "USR-04: the entry was not asked of the user's executor"
@@ -816,7 +817,7 @@ def federal():
 
 
 def on_google(home, upstream, **env) -> Path:
-    """A run whose route is on the entry `g`: the route's socket."""
+    """A run whose route is on the entry `g`: the route, as its agent's container has it."""
     env = {"HOME": str(home), "PATH": os.environ["PATH"], **env}
     open_run(home, RUN, env, entries=["g"])
     return served(home, f"plugin:p@{RUN}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox", "auth": {"credential": "g"}}], env)["api"]
@@ -840,9 +841,9 @@ def test_USR_12_UPX_13_the_proxy_mints_with_a_federated_credential_by_the_furthe
     d = Daemon(home, {**env, "TMPDIR": str(own)}, name=CREDPROXY[1], folder=CREDPROXY[0]).start()
     executor = UsersExecutor(home, {**env, "CLOUDSDK_CONFIG": str(tmp_path / "gcloud")}).start()
     try:
-        sock, secrets = on_google(home, upstream), []
+        door, secrets = on_google(home, upstream), []
         for times in ("first", "renewed"):
-            assert until(lambda: request(sock, "GET", "/v1", timeout=60).status == 200, 30, 0.5), f"USR-12: no token, the {times} time: {d.said()[-1500:]}"
+            assert until(lambda: request(door, "GET", "/v1", timeout=60).status == 200, 30, 0.5), f"USR-12: no token, the {times} time: {d.said()[-1500:]}"
             went = upstream.seen[-1]["headers"].get("authorization")
             assert went == f"Bearer {google_stub.token_of(fed.subject())}", f"USR-12: the {times} time minted by another subject than the files hold: {federal.subjects[-1][:80]}"
             secrets.append(fed.secret)
@@ -869,12 +870,12 @@ def test_USR_12_USR_01_the_proxy_opens_none_of_the_further_files_itself(home, up
         with Executor(home, CREDPROXY[1]) as users:
             users.files.gives = lambda name: {"get": name, "entry": {"type": "gcp-service-account"}, "files": {"credential": google_stub.b64(given[now][0])}, "host_files": {},
                                               **({"more": given[now][1]} if given[now][1] else {})}
-            sock = on_google(home, upstream)
-            assert request(sock, "GET", "/v1").status == 200, f"USR-12: {d.said()[-1500:]}"
+            door = on_google(home, upstream)
+            assert request(door, "GET", "/v1").status == 200, f"USR-12: {d.said()[-1500:]}"
             assert upstream.seen[-1]["headers"]["authorization"] == f"Bearer {google_stub.token_of('subject-given')}"
             now = "there"
             before = len(upstream.seen)
-            assert request(sock, "GET", "/v1").status == 502 and len(upstream.seen) == before, "USR-01: the proxy read the user's own file"
+            assert request(door, "GET", "/v1").status == 502 and len(upstream.seen) == before, "USR-01: the proxy read the user's own file"
             assert fed.subject() not in federal.subjects
     finally:
         d.stop()

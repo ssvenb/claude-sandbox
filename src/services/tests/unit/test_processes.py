@@ -11,10 +11,10 @@ import types
 import pytest
 from support.poll import until
 
-from acceptance.services import Executor, token
+from acceptance.services import Executor, address_of, greeted, token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
-from services.interface import wire
+from services.interface import server, wire
 from services.sandbox.host import contained, daemon as sandbox_daemon, planned, process
 
 RUN = "0a1b2c-1a2b3c4d"
@@ -112,6 +112,38 @@ def test_SBX_39_NET_02_one_that_serves_the_agent_is_on_its_network_by_the_plugin
     assert agents["network"]["name"] == f"{sb.sid}-agent" and sb.fake.networks[f"{sb.sid}-agent"]["labels"][contained.ON] == "credproxy"
     at = sb.home / wire.STATE / "sessions/secrets" / f"{sb.sid}-agent"
     assert {f.name for f in at.iterdir()} == {"token", "plugin-p"} and (at / "plugin-p").read_text() == secret
+
+
+def test_SEC_16_NET_03_one_beside_the_agent_that_takes_routes_has_its_own_token_alone_and_nothing_of_the_process(sb, monkeypatch):
+    """Tunnels and plugins' processes in one run: three networks and three secrets, the agent's of both."""
+    monkeypatch.setattr(sb.svc.own, "mounts", lambda *args: True)
+    process_, demo = sb.p.start_process("work", ["/p/work.py"], serves=7001), "demo"
+    sb.p.register_container({"name": demo, "image": "x", "mounts": [{"source": {"secret": "sandbox/of-p"}, "target": "/run/credential-proxy/up", "readonly": True}]})
+    agents = sb.svc.contained.agents(sb.sid, RUN, sb.svc.runs[RUN].args["env"])
+    secrets = {n: {f.name for f in (sb.home / wire.STATE / "sessions/secrets" / f"{sb.sid}-{n}").iterdir()} for n in ("agent", "sibling")}
+    assert secrets == {"agent": {"token", "plugin-p"}, "sibling": {"token"}}
+    [own] = [n["name"] for n in sb.fake.workloads[demo]["asked"]["networks"]]
+    assert own not in {n["name"] for n in (*sb.fake.workloads[process_]["asked"]["networks"], agents["network"])}
+    assert sb.fake.networks[own]["labels"][contained.ON] == sb.fake.networks[agents["network"]["name"]]["labels"][contained.ON] == "credproxy"
+
+
+def test_SVC_35_a_process_keeps_its_connection_here_until_it_is_gone(sb, monkeypatch):
+    """Its run has closed and its job has ended, and it may still ask what it needs to end (SBX-38)."""
+    ending = threading.Event()
+    monkeypatch.setattr(sb.svc.contained, "end", lambda cid: ending.wait(30))
+    monkeypatch.setattr(server, "ASKING", 0.0)
+    sb.p.start_process("work", ["/p/work.py"])
+    with greeted(address_of(sb.home, "sandbox"), token(sb.home, f"plugin:p@{RUN}")) as its:
+        asking = sb.close()
+        sb.over()
+        asking.join(30)  # who closes the run does not wait for it
+        assert its.call("runtime", {"op": "workload.list"}).keys() == {"ok"} and its.call("ping") == {"ok": "pong"}
+        ending.set()
+        its.sock.settimeout(30)
+        try:
+            assert its.recv() is None
+        except ConnectionError:
+            pass
 
 
 def test_a_second_process_of_a_name_and_a_second_that_serves_the_agent_are_refused_while_there_is_one(sb):

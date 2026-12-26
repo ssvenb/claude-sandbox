@@ -5,16 +5,18 @@ import os
 import shlex
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from common.host import Die
 from interfaces.plugin.host.api import plugin_config
+from services.interface import wire
 from support.harness import REPO, container_lib, git, load
+from support.stages import handed
 
 @pytest.fixture(autouse=True)
 def demo_role(sb):
@@ -259,20 +261,20 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
     docker.running("sandbox-abc123")
     s = hosted("upstream-proxy dev-server", TMPDIR=str(short_tmp))
     until(lambda: published(sb), "the demo")
-    # The run's route set in the credential proxy (CPX-01).
-    [proxy_dir] = (sb.home / ".local/state/claude-sandbox/credproxy/runs").glob("*/upstream-proxy-*")
-    routes = [(proxy_dir / f"{side}/routes").read_text() for side in ("sandbox", "siblings")]
-    s.finish()
     [create] = docker.created()
+    # What each finds of the routes, a file in a secret of its own (PLG-70): which port is which of its routes.
+    at = "/run/credential-proxy/upstream-proxy"
+    demos = {target: source for source, target, _ in (b.split(":") for b in binds(create))}
+    routes = [handed(s.spec.entries, s.env)[at]["routes"].decode(), (Path(demos[at]) / "routes").read_text()]
+    s.finish()
     assert (passed(s)["API_URL"], env_of(create)["API_URL"]) == ("agent", "demo")
     # The sandbox's /workspace mirrored on this machine, which the demo serves: the core's, no other plugin's.
     mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"
-    assert mounts(s) == [f"mount:ro:/run/credential-proxy/upstream-proxy:{proxy_dir}/sandbox", "volume:rw:/workspace:workspace/abc123"]
+    assert mounts(s) == ["volume:rw:/workspace:workspace/abc123"]
     assert f"{mirror}:/workspace:rw" in binds(create)
-    assert f"{proxy_dir}/siblings:/run/credential-proxy/upstream-proxy:ro" in binds(create)
-    # Which port is which socket: the routes file beside them, each side its own.
     assert routes == ["18080 agent 1\n", "18080 demo 1\n"]
-    assert not any(f"{proxy_dir}/sandbox" in a for a in binds(create))
+    # What it reaches them with (SBX-36): its own token, and the credential proxy's address alone.
+    assert "/run/claude-sandbox" in demos and re.fullmatch(r"credproxy=credproxy:\d+", env_of(create)[wire.ADDRESSES])
     assert env_of(create)["DEMO_SERVER_PLUGINS"] == "upstream-proxy"
 
 
@@ -427,12 +429,10 @@ def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_chang
     shared = sb.tmp / "plugins/a-proxy"  # a plugin whose host stage shared with the demo container
     shared.mkdir(parents=True)
     (shared / "agent-init.sh").write_text(f'echo "$ENABLED_PLUGINS" >{sb.tmp}/stage; [ ! -e {work}/.token ]\n')
-    # The routes its host stage shared with it: the credential proxy's sockets, bridged by its forwarder.
+    # The routes its host stage shared with it: which port is which, had by the credential proxy's forwarder.
     mounted = short_tmp / "upstream-proxy"
     mounted.mkdir()
     (mounted / "routes").write_text("18080 demo 1\n")
-    sock = socket.socket(socket.AF_UNIX)
-    sock.bind(str(mounted / "demo.sock"))
     forward = sb.tmp / "forward.py"
     forward.write_text(f'#!/bin/sh\necho "$*" >{sb.tmp}/forwarded\n')
     forward.chmod(0o755)
@@ -454,7 +454,7 @@ def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_chang
         assert count(1)
         assert (work / ".token").read_text() == "set-up\n"  # before the command, in the checkout
         assert (sb.tmp / "stage").read_text() == "a-proxy\n"  # the shared plugins' agent stage, before the setup
-        assert (sb.tmp / "forwarded").read_text() == f"--log {sb.home}/.cache/credential-proxy.log 18080={mounted}/demo.sock\n"
+        assert (sb.tmp / "forwarded").read_text() == f"--log {sb.home}/.cache/credential-proxy.log 18080=upstream-proxy/demo\n"
         time.sleep(1.1)  # past the start's mtime
         (work / "node_modules/dep.js").write_text("x")
         time.sleep(3)
@@ -463,7 +463,6 @@ def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_chang
         assert count(2)
     finally:
         os.killpg(proc.pid, signal.SIGKILL)
-        sock.close()
 
 
 # --- which changes restart the demo: bin/demo-changed ---------------------------------------

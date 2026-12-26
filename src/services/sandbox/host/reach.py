@@ -1,5 +1,5 @@
 """Layer 3, the sandbox service, host side: what a run's plugins and its agent may not ask of the runtime port (ARCHITECTURE.md,
-What a plugin may ask): the names and labels by which the sandbox finds its own containers and images, and a path of the host.
+What a plugin may ask): the names and labels by which the sandbox finds its own containers and images.
 
     taken(name)                a container's name that is the sandbox's own to give (SBX-46)
     kept(labels)               the first of these labels ({name: value}) that the sandbox keeps for itself, or None (SBX-51)
@@ -7,15 +7,12 @@ What a plugin may ask): the names and labels by which the sandbox finds its own 
                                backend is asked. How a recipe is read is Docker's to say, and may change: what no image may have in
                                the end the daemon looks at once it is built (`given`), however the recipe came to it
     given(labels, …)           the first label of an image there is that the sandbox keeps for itself, or None
-    Sockets(state, run).has(path)    whether a path of the host leads to one of the run's directories of sockets (SBX-50)
 
 All goes by what was asked alone.
 """
 from __future__ import annotations
 
-import os
 import re
-from pathlib import Path
 
 from services.interface import wire
 
@@ -131,17 +128,3 @@ def refused(op: str, args: dict) -> str | None:
     if label := labelled(recipe.removeprefix(MARK)):
         return f"recipe: it gives an image the label '{label}', which {'may be one' if '$' in label or label == '--' else 'is one'} the sandbox keeps for itself"
     return None
-
-
-class Sockets:
-    """The directories that hold the sockets made for the run `run` (a Run, services/interface): those the credential proxy makes under the state
-    directory `state`, by the path as it is written, since this service's container has them not, and what the broker finds there it opens as it does every
-    source."""
-
-    def __init__(self, state: Path, run):
-        self.at = os.path.join(state, wire.DIRECTORIES["credproxy"], "runs", run.id)
-
-    def has(self, path: str) -> bool:
-        if os.path.normpath(path) != path or "\0" in path or not path.startswith(self.at + "/"):  # up by .., a doubled or a last slash; or elsewhere
-            return False
-        return path[len(self.at) + 1:].split("/")[1:2] in (["sandbox"], ["siblings"])

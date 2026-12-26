@@ -1,6 +1,6 @@
 """upstream-proxy's host side: the project's routes, served by the core credential proxy
 (credential_proxy_serve, src/interfaces/service/host/credproxy.py): one credential-injecting
-reverse proxy on YOUR machine, the container handed nothing but the unix sockets it listens on — the
+reverse proxy on YOUR machine, the container handed nothing but which port is which route — the
 API keys stay with the proxy and never reach the container (UPX-07, UPX-30).
 
 Routes are the project's, from its file: what its code calls, on which port, with which credential

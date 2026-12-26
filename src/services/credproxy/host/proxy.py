@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
-"""The core credential proxy: credential-injecting reverse proxies, one per route, each on its own
-unix socket. Any agent or plugin declares routes for it (the service client's
+"""The core credential proxy: credential-injecting reverse proxies, one per route, each an HTTP handler (_handler_for) for the connections a
+container of a run has to the route (the daemon's tunnels, daemon.py). Any agent or plugin declares routes for it (the service client's
 credential_proxy_serve, src/interfaces/service/host/credproxy.py): upstream-proxy the project's, the claude agent Anthropic's.
 
-Runs on the HOST, where the long-lived secrets live. The container gets only the sockets, so the
+Runs on the HOST, where the long-lived secrets live. The container gets only its tunnels to the routes, so the
 agent can *use* an upstream API without ever holding the key that authenticates to it.
 
-Usage: proxy.py [--auth-file FILE] <routes.json> <socket-dir>
-       proxy.py [--auth-file FILE] --check <routes.json>   (the routes taken as a start would, then exit)
-
-One proxy serves every sandbox of a project at once: run.sh starts it for the first and stops it
-after the last, and it outlives the terminal of the run that started it.
+Usage: proxy.py [--auth-file FILE] --check <routes.json>   (the routes taken as a start would, then exit)
 
 --auth-file is your authentications (~/.config/claude-sandbox/auth.json), where a route's
 `auth.credential` is looked up. It is read by THIS process alone, so a key never enters run.sh's
@@ -18,11 +14,9 @@ environment, where a later plugin's pass_env could forward it into the container
 request (a new key takes effect at once); and refused unless only its owner can read it.
 
 Each route in routes.json:
-  name           socket basename (<socket-dir>/<container>/<name>.sock)
+  name           what a container asks for it by
   containers     which containers reach it: sandbox (the agent's), siblings (the run's other
-                 containers beside it, dev-server's demo) or both (default). Each gets a socket in
-                 <socket-dir>/sandbox or <socket-dir>/siblings, and only its own directory is
-                 mounted into each kind of container.
+                 containers beside it, dev-server's demo) or both (default)
   upstream       scheme://host[:port] every request is forwarded to
   allowMethods   HTTP methods the proxy will relay (default: every method)
   allowPaths     path prefixes the proxy will relay, matched on whole segments; a path with a
@@ -37,10 +31,6 @@ Each route in routes.json:
                  false): server-sent events, an API's streamed answers; never rewritten
   brief          whether the agent's briefing lists the route (default true)
 
-Each <socket-dir>/<container>/ holds, beside the sockets, a `routes` file: a line "<port> <name>
-<brief 1|0>" per route of a port, which the container's forwarder
-(src/services/credproxy/container/credential-proxy.sh) reads — it is mounted read-only.
-
 The rewrite keeps the real endpoint, not just the credential, on the host: the container knows only
 the dummy localUrl, which is swapped for the upstream on the way out and swapped back on the way
 in. Anything outside the method/path allowlists is refused with 403 without touching the upstream,
@@ -51,14 +41,12 @@ from __future__ import annotations
 
 import argparse
 import base64
-import contextlib
 import datetime
 import hashlib
 import importlib.util
 import json
 import os
 import re
-import socketserver
 import sys
 import tempfile
 import threading
@@ -71,7 +59,7 @@ from http.server import BaseHTTPRequestHandler
 DEFAULT_MAX_BODY = 8 * 1024 * 1024
 TIMEOUT = 120
 STREAM_TIMEOUT = 600  # a streamed answer may idle between events far longer than a plain one takes
-NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")  # its socket's name, bound through its directory's descriptor
+NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 # Where a provider may be: an agent's or a plugin's own code, in this checkout. A provider is code run
 # in this process; a route's file names one, and only the stages, never a project's file, write it.
 SANDBOX = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))))
@@ -491,7 +479,7 @@ class _Route:
 
     def __init__(self, cfg: dict, env=None, auth_file: str | None = None, provider=None, given=None):
         self.name = cfg["name"]
-        # It names a socket file, and a line of the container's routes file.
+        # A word of the container's routes file.
         if not isinstance(self.name, str) or not NAME.fullmatch(self.name):
             raise ValueError(f"route {self.name!r}: a name takes 1 to 64 letters, digits, '_', '-' and '.'")
         containers = cfg.get("containers", "both")
@@ -600,6 +588,7 @@ class _Unframed(ValueError):
 
 
 def _handler_for(route: _Route):
+    """What answers the requests on a connection to the route: _handler_for(route)(connection, address, None), until its client ends."""
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "credential-proxy"
@@ -770,32 +759,6 @@ def _handler_for(route: _Route):
     return Handler
 
 
-class _UnixServer(socketserver.ThreadingUnixStreamServer):
-    daemon_threads = True
-    # BaseHTTPRequestHandler expects a (host, port) client address; AF_UNIX gives it "".
-    def get_request(self):
-        request, _ = super().get_request()
-        return request, ("local", 0)
-
-
-def bind(directory: str, name: str, handler) -> _UnixServer:
-    """`handler`'s server, listening on `name` in `directory` (one there before replaced), bound
-    through the directory's descriptor: an AF_UNIX address holds at most 108 bytes, a directory deep
-    in HOME more. The container's forwarder connects as the agent, whose uid need not be yours."""
-    folder = os.open(directory, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        path = f"/proc/self/fd/{folder}/{name}"
-        try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
-        server = _UnixServer(path, handler)
-        os.chmod(path, 0o666)
-    finally:
-        os.close(folder)
-    return server
-
-
 def _routes(routes_file: str, provider=None) -> list[_Route] | None:
     """The routes in `routes_file` (a provider's as _Route takes it); None, once what is wrong with one is logged."""
     with open(routes_file, encoding="utf-8") as fh:
@@ -815,67 +778,14 @@ def main(provider=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--auth-file", metavar="FILE",
                         help="your authentications, where a route's auth.credential is looked up")
-    parser.add_argument("--check", action="store_true",
-                        help="only take the routes as a start would (their credentials read, a GCP token "
-                             "minted), and exit: what a run sharing a running proxy checks (UPX-08, UPX-23)")
+    parser.add_argument("--check", action="store_true", required=True,
+                        help="take the routes as a start would (their credentials read, a GCP token "
+                             "minted), and exit (UPX-08, UPX-23)")
     parser.add_argument("routes_file")
-    parser.add_argument("sock_dir", nargs="?")
     args = parser.parse_args()
-    routes_file, sock_dir = args.routes_file, args.sock_dir
-    if not args.check and not sock_dir:
-        parser.error("the socket directory is needed, but with --check")
     global AUTH_FILE
     AUTH_FILE = args.auth_file
-
-    if args.check:
-        return 0 if _routes(routes_file, provider) is not None else 1
-
-    # Every sandbox of the project uses this one process, so it must not die with the terminal of
-    # the run that happened to start it (a SIGHUP to that run's process group).
-    with contextlib.suppress(OSError):
-        os.setsid()
-
-    routes = _routes(routes_file, provider)
-    if routes is None:
-        return 1
-
-    # Each container's routes file, before any socket: the stage waits for the sockets, and the
-    # container's forwarder reads the file.
-    for containers in ("sandbox", "siblings"):
-        mine = [r for r in routes if containers in r.containers]
-        if not mine:
-            continue
-        directory = os.path.join(sock_dir, containers)
-        os.makedirs(directory, exist_ok=True)
-        os.chmod(directory, 0o755)  # whatever the umask: the agent's uid need not be yours
-        listing = "".join(f"{r.port} {r.name} {int(r.brief)}\n" for r in mine if r.port)
-        tmp = os.path.join(directory, ".routes.tmp")
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(listing)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, os.path.join(directory, "routes"))
-
-    servers = []
-    for route in routes:
-        handler = _handler_for(route)
-        for containers in route.containers:
-            servers.append(bind(os.path.join(sock_dir, containers), f"{route.name}.sock", handler))
-        rewrite = f", rewriting {route.local_url} ↔ upstream" if route.rewrites else ""
-        log(f"{route.name} ({'/'.join(route.containers)}) → {route.upstream} "
-            f"({'/'.join(sorted(route.methods)) if route.methods else 'any method'} "
-            f"{' '.join(route.paths)}{rewrite})")
-
-    for server in servers:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-
-    # The last run.sh of the project to exit kills us; until then just park.
-    try:
-        threading.Event().wait()
-    except KeyboardInterrupt:
-        pass
-    for server in servers:
-        server.shutdown()
-    return 0
+    return 0 if _routes(args.routes_file, provider) is not None else 1
 
 
 if __name__ == "__main__":

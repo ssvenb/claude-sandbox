@@ -14,6 +14,7 @@ import sys
 import time
 
 import pytest
+from support import routes
 from support import plans
 from support.harness import REPO, FakeDocker, host_environment
 from support.plugins import job, view_env, view_of
@@ -231,11 +232,10 @@ def test_a_hangup_cleans_up_though_the_container_goes_on(sb, run_sh, short_tmp):
             time.sleep(0.1)
         else:
             raise AssertionError((sb.tmp / "err").read_text())
-        route_sets = glob.glob(f"{sb.home}/.local/state/claude-sandbox/credproxy/runs/*/*/routes.json")
-        assert route_sets  # the run's route sets, served (CPX-01)
+        assert {name for _, name in routes.served(sb.home)} == {"claude", "upstream-proxy"}  # the run's route sets (CPX-01)
         os.killpg(proc.pid, signal.SIGHUP)
         assert proc.wait(timeout=30) == 128 + signal.SIGHUP, (sb.tmp / "err").read_text()
-        assert not any(os.path.exists(f) for f in route_sets)  # the stage's exit hooks stopped them
+        assert routes.served(sb.home) == {}  # the stage's exit hooks stopped them
         did = FakeDocker(sb.tmp / "fake-docker").calls()
         assert ["rm", "--force", plans.agents_id(did)] in did
     finally:

@@ -5,7 +5,7 @@ ARCHITECTURE.md › The handshake) as any client or service in any language has 
                                  hexadecimal digits, as text, that end the token; its identity: the token's (identity_of)
     client(sock, token, service) `sock`, connected, sealed as a client: a Sealed
     server(sock, keys)           `sock`, accepted, sealed as a service: `keys(identity)` the key's bytes, or None
-    Sealed                       what stands in for the socket then: sendall, recv, makefile("rb"), settimeout, shutdown, close
+    Sealed                       what stands in for the socket then: sendall, recv, makefile("rb"), settimeout, shutdown, close; end(): it sends no more, and may read on
     Rogue                        a server that takes a service's address and does as the test says
     Relay                        one that takes it and passes everything on to the real service, or changes it
 
@@ -60,7 +60,7 @@ class Sealed:
 
     def __init__(self, sock, context: ssl.SSLContext, server_side: bool = False):
         self.sock, self.lock, self.reading = sock, threading.RLock(), threading.Lock()
-        self.into, self.out = ssl.MemoryBIO(), ssl.MemoryBIO()
+        self.into, self.out, self.ahead = ssl.MemoryBIO(), ssl.MemoryBIO(), bytearray()  # `ahead`: read by end()
         self.tls = context.wrap_bio(self.into, self.out, server_side=server_side)
         while True:
             try:
@@ -96,6 +96,10 @@ class Sealed:
         with self.reading:
             while True:
                 with self.lock:
+                    if self.ahead:
+                        found = bytes(self.ahead[:size])
+                        del self.ahead[:size]
+                        return found
                     try:
                         found = self.tls.read(size)
                         self._flush()
@@ -107,6 +111,17 @@ class Sealed:
                     except ssl.SSLEOFError:  # the connection ended without TLS's own goodbye, as at a process's end
                         return b""
                 self._more()
+
+    def end(self) -> None:
+        """This side sends no more, and says so as TLS does (its goodbye, which nobody on the way can put in its place) and as TCP does; what the other side still sends is there to read."""
+        with self.lock:
+            with contextlib.suppress(ssl.SSLError):  # what has come already, first: OpenSSL would drop it as it looks for the other side's goodbye
+                while data := self.tls.read(1 << 16):
+                    self.ahead += data
+            with contextlib.suppress(ssl.SSLError):  # it wants the other side's goodbye, which comes when that has ended too
+                self.tls.unwrap()
+            self._flush()
+        self.sock.shutdown(socket.SHUT_WR)
 
     def makefile(self, mode: str = "rb"):
         outer = self

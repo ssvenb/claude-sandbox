@@ -137,29 +137,17 @@ def refused(op: str, args: dict) -> str | None:
 
 
 class Sockets:
-    """The directories that hold the sockets made for the run `run` (a Run, services/interface): those of pass_socket,
-    this service's, and those the credential proxy makes under the state directory `state`: these go by the path as it is
-    written, since this service's container has them not, and what the broker finds there it opens as it does every source."""
+    """The directories that hold the sockets made for the run `run` (a Run, services/interface), one each: those of pass_socket, this service's, under the
+    state directory `state`, from which on no link is followed."""
 
     def __init__(self, state: Path, run):
-        own = run.dir.relative_to(state).parts
-        # Where each lies: from which directory on no link is followed, the folders on the way, those after them that a path is to name, and whether
-        # it is looked at.
-        self.places = [
-            (state, (*own, "sockets"), (None,), True),
-            (state, (wire.DIRECTORIES["credproxy"], "runs", run.id), (None, ("sandbox", "siblings")), False)]
+        self.state, self.way = state, [*run.dir.relative_to(state).parts, "sockets"]
 
     def has(self, path: str) -> bool | None:
-        if os.path.normpath(path) != path or "\0" in path:  # up by .., a doubled or a last slash
+        at = os.path.join(self.state, *self.way)
+        if os.path.normpath(path) != path or "\0" in path or not path.startswith(at + "/"):  # up by .., a doubled or a last slash; or elsewhere
             return None
-        for base, way, named, looked in self.places:
-            if path != (at := os.path.join(base, *way)) and not path.startswith(at + "/"):
-                continue
-            rest = path[len(at) + 1:].split("/") if path != at else []
-            if len(rest) < len(named) or any(want is not None and part not in want for part, want in zip(rest, named)):
-                return None
-            return not looked or leads(base, [*way, *rest])
-        return None
+        return leads(self.state, [*self.way, *path[len(at) + 1:].split("/")])
 
 
 @contextlib.contextmanager

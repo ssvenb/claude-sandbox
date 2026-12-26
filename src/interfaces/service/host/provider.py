@@ -16,7 +16,6 @@ never in the proxy's daemon. `core` is this module:
 
     provider.py [--auth-file FILE] --check <routes.json>    the routes taken as the proxy would take them,
                                          their providers loaded here (credproxy.py's credential_proxy_serve)
-    provider.py [--auth-file FILE] <routes.json> <dir>      the same, served by this process alone
 """
 from __future__ import annotations
 

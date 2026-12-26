@@ -2,12 +2,12 @@
 (seeding, launch, resume)."""
 import glob
 import json
-import re
 import os
 import shutil
 import signal
 
 import pytest
+from support.routes import served
 from support.harness import stub_agent
 
 # --- agents --------------------------------------------------------------------------------
@@ -134,8 +134,7 @@ class Routes:
         self.routes = None
 
     def __call__(self, stage):
-        [found] = glob.glob(f"{stage.env['HOME']}/.local/state/claude-sandbox/credproxy/runs/*/*/routes.json")  # the run's route set (CPX-01)
-        self.routes = json.loads(open(found).read())
+        [self.routes] = served(stage.env["HOME"]).values()  # the run's one route set (CPX-01)
 
 
 def proxy_routes(sb, run):
@@ -168,7 +167,7 @@ def test_claude_token_stays_on_the_host_behind_the_proxy(proxied):
     file = auth_file(sb, {"max": {"type": "claude-token", "token": "oat-secret"}})
     run = claude(sb, routes=True, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="max", SANDBOX_SETTINGS_DIR=file.parent).ok()
     assert run.env == PLACEHOLDER
-    assert [m.split(":")[1] for m in run.mounts] == ["/run/credential-proxy/claude"]
+    assert run.mounts == [] and run.files == {"/run/credential-proxy/claude": {"routes": b"47920 anthropic 0\n"}}
     assert not any("oat-secret" in e for e in run.spec)
     [anthropic] = proxy_routes(sb, run)
     assert anthropic["upstream"] == "https://api.anthropic.com" and anthropic["containers"] == "sandbox"
@@ -280,7 +279,7 @@ def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
     run = claude(sb, routes=True).ok()
     copy = sb.home / COPY
     assert run.volumes == ["home/claude/abc123:/home/node/.claude"] and copy.is_dir()
-    assert re.search(r"/claude-[0-9a-f]{8}/sandbox:/run/credential-proxy/claude:ro$", run.mounts[0]), run.mounts[0]  # its route set's (CPX-01)
+    assert run.mounts == [] and "/run/credential-proxy/claude" in run.files  # which port is which of its routes (CPX-08)
     assert run.env == PLACEHOLDER  # your login, through the proxy
     [anthropic] = proxy_routes(sb, run)
     assert anthropic["auth"]["options"] == {"source": "login", "credentials": str(claude_home / ".credentials.json")}

@@ -108,7 +108,7 @@ def start(run):
         say(f"⏭️  dev-server: no demo container (the role {run.env.get('SANDBOX_ROLE') or '<none>'} has no demo)")
         return
 
-    # What the sibling plugins hand the sandbox (plugin_siblings: a proxy's sockets, certificates,
+    # What the sibling plugins hand the sandbox (plugin_siblings: a proxy's routes, certificates,
     # Sysbox and its Docker daemon): the demo container takes their spec entries and runs their
     # container stages (bin/demo-server). And, with .agentHome true, the agent's home
     # (AGENT_HOME_SPEC: Claude's copy of your ~/.claude, without your login: DEV-66).

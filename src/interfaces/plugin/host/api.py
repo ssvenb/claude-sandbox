@@ -541,9 +541,9 @@ class Run(Helpers):
         plugin's (dev-server's demo with agentHome, DEV-66)."""
         return agent_service.agent_home_spec(self)
 
-    def credential_proxy_serve(self, instance: str, routes) -> str:
-        """The core credential proxy for these routes (a list, or its JSON): its directory."""
-        return credproxy.credential_proxy_serve(self, instance, routes)
+    def credential_proxy_serve(self, instance: str, routes) -> None:
+        """The core credential proxy for these routes (a list, or its JSON)."""
+        credproxy.credential_proxy_serve(self, instance, routes)
 
     def delegation_serve(self, max_sessions=None, roles=None) -> None:
         """The delegation contract for the run's agent (the delegation service's)."""

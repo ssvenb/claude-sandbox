@@ -1,12 +1,13 @@
 """Layer 3, the sandbox service, host side: the runs' own containers (SBX-32), which no code of the agent's runs in: the run's, in which its session's
 holder and under it the run's process are, and its executor's, in which the run's job and its other jobs are; the secret each is handed, the
-networks they are on, and the services beside them there; and of the agent's container its own network and its token. All of it is one session's, named and labelled by it, so that nothing of a resumed run is
+networks they are on, and the services beside them there; and of the agent's container, and of each beside it that takes routes, its own network and its token. All of it is one session's, named and labelled by it, so that nothing of a resumed run is
 of the session before.
 
     contained = Contained(service)             the daemon (daemon.py): its `_ask` is the port's
     contained.hand(kind, sid, values)          values ({key: bytes}) put in the secret of the session's container of that kind
     contained.start(kind, sid, run, argv, …)   that container started, on the run's own network; an executor's with a way out besides (NET-01, NET-04)
     contained.agents(sid, run, env)            what the agent's container has of the session: its own network and its token (NET-02, SBX-36)
+    contained.siblings(sid, run, kind)         and what one beside it has that takes routes, on its own network of that kind (NET-03, SBX-36)
     contained.network(sid, run, …)             a network of the session's, made where it is not there, the services on it that belong there
     contained.said(name)                       the container's last lines (SBX-35)
     contained.clear(sid)                       every container, network and secret of the session gone (SBX-33, NET-07)
@@ -30,6 +31,7 @@ from services.interface.wire import Error
 
 RUN, EXECUTOR = "run", "executor"  # the kinds of container
 AGENT = "agent"  # and what of a session's is the agent's container's: its secret, its network
+SIBLING = "sibling"  # the secret of those beside it that take routes
 KIND, SESSION, OF, HOME = "claude-sandbox.kind", "claude-sandbox.session", "claude-sandbox.run", "claude-sandbox.home"  # labels: what it is, whose
 SERVICE, SERVICES = "claude-sandbox.service", {KIND: "service"}  # a service's container's, which the compose file gives it: which service's it is, and that it is one's
 ON = "claude-sandbox.services"  # a network's label: the services that are on it, by their names, a comma between two
@@ -94,9 +96,18 @@ class Contained:
         """What the agent's container is started with, of a run with the environment `env`: a network of its own with the services it may call, the
         delegation service where the run orchestrates its group (NET-02), their addresses there and its token (SBX-36)."""
         services = ("credproxy", *(("delegation",) if env.get("ORCHESTRATES") == "1" else ()))
-        self.hand(AGENT, sid, {"token": self.service.sign(f"container@{run}").encode()})
-        return {"network": {"name": self.network(sid, run, kind=AGENT, services=services)}, "env": {wire.ADDRESSES: wire.named(services)},
-                "mount": {"source": {"secret": secret(AGENT, sid)}, "target": AT, "readonly": True}}
+        return self._caller(sid, run, AGENT, "container", AGENT, services)
+
+    def siblings(self, sid: str, run: str, kind: str) -> dict:
+        """What a container beside the agent's that takes routes is started with: a network of its own, of that kind, with the credential proxy alone on
+        it (NET-03), its address there and the token of such a container, which the agent's never has (SBX-36, SEC-16)."""
+        return self._caller(sid, run, SIBLING, "sibling", kind, ("credproxy",))
+
+    def _caller(self, sid: str, run: str, handed: str, who: str, kind: str, services: tuple) -> dict:
+        """A container of the run that calls these services as `who`@<run>: its token in the session's secret `handed`."""
+        self.hand(handed, sid, {"token": self.service.sign(f"{who}@{run}").encode()})
+        return {"network": {"name": self.network(sid, run, kind=kind, services=services)}, "env": {wire.ADDRESSES: wire.named(services)},
+                "mount": {"source": {"secret": secret(handed, sid)}, "target": AT, "readonly": True}}
 
     def said(self, name: str) -> str:
         """Its last LAST lines, to be put behind a message; "" where there are none to be had."""
@@ -110,7 +121,7 @@ class Contained:
         is given the time that what the job left has for it (JOB-11)."""
         self._leaves(container(EXECUTOR, sid))
         steps = [lambda k=kind: self.ask("workload.remove", {"name": container(k, sid)}) for kind in (RUN, EXECUTOR)]
-        steps += [lambda k=kind: self.ask("secret.remove", {"name": secret(k, sid)}) for kind in (RUN, EXECUTOR, AGENT)]
+        steps += [lambda k=kind: self.ask("secret.remove", {"name": secret(k, sid)}) for kind in (RUN, EXECUTOR, AGENT, SIBLING)]
         steps.append(lambda: [self.ask("network.remove", {"name": n["name"]}) for n in self.ask("network.list", {"labels": {SESSION: sid, HOME: self.home()}})])
         left = []
         for step in steps:
@@ -136,7 +147,7 @@ class Contained:
     # --- the networks ------------------------------------------------------------------------------------------------
 
     def network(self, sid: str, run: str, kind: str, outbound: bool = False, host_access: bool = False, labels: dict | None = None, services=()) -> str:
-        """The session's network of that kind; on it is each of `services` that runs, under its name (NET-01, NET-02)."""
+        """The session's network of that kind; on it is each of `services` that runs, under its name (NET-01, NET-02, NET-03)."""
         name = f"{sid}-{kind}"
         self.ask("network.create", {"name": name, "outbound": outbound, "host_access": host_access,
                                     "labels": {**self.labels(sid, run), **(labels or {}), **({ON: ",".join(services)} if services else {})}})

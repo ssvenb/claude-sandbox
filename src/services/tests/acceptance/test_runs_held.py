@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from acceptance.services import DATA, SANDBOX, Executor, Hold, address_of, ask, close_run, let_go, open_run, until
+from acceptance.services import DATA, SANDBOX, Executor, Hold, Wire, address_of, ask, close_run, let_go, open_run, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -21,13 +21,26 @@ CREDENTIALS = "credentials"
 SLOW = 15  # seconds a slow machine has beyond a limit
 
 
+def told(home, op: str, args: dict, identity: str, name: str) -> dict:
+    """What a caller of a run is answered. As a run closes the service ends its callers' connections (SVC-35), also one that was just made and has no answer yet: then it is asked once more, on a
+    connection of its own, which no close is left to end."""
+    for _ in range(3):
+        try:
+            with Wire(address_of(home, name), token(home, identity)) as w:
+                if "ok" in (w.call("hello") or {}) and (said := w.call(op, args)) is not None:
+                    return said
+        except OSError:
+            pass
+    raise AssertionError(f"SVC-31: {identity}'s {op} is not answered: its connection ends each time")
+
+
 def is_open(home, run, name=DATA) -> bool:
     """Whether the run is open: its plugin's request is refused where it is not (SVC-31); the sandbox service says it of the plugins the run started with (WEB-305)."""
     if name == SANDBOX[1]:
         said = ask(home, "run_plugins", {"run": run}, name=name)
         assert "ok" in said, said
         return said["ok"] is not None
-    said = ask(home, "list", {"scope": "run"}, f"plugin:p@{run}", name)
+    said = told(home, "list", {"scope": "run"}, f"plugin:p@{run}", name)
     assert "ok" in said or said["error"]["kind"] == "refused", said
     return "ok" in said
 
@@ -64,7 +77,7 @@ def test_SVC_76_SVC_82_hold_run_is_a_stream_of_the_drivers_and_open_run_takes_no
     process ID: one handed is an arg it does not take (SVC-19)."""
     with data.wire() as w:
         ops = w.call("hello")["ok"]["ops"]
-    assert ops.get("hold_run") == {"args": {"run": {"type": "string", "required": True}}, "stream": True, "callers": ["driver"]}, \
+    assert ops.get("hold_run") == {"args": {"run": {"type": "string", "required": True}}, "stream": True, "tunnel": False, "callers": ["driver"]}, \
         f"SVC-76: {ops.get('hold_run')}"
     assert "pid" not in ops["open_run"]["args"], f"SVC-82: {ops['open_run']}"
     said = ask(data.home, "open_run", {"run": HELD, "pid": os.getpid(), "env": {}}, name=DATA)
@@ -214,7 +227,7 @@ def test_SVC_79_a_peer_whose_network_is_gone_is_taken_as_gone_within_10_s(home):
                 other.close()
                 return "ok" in other.first
             assert until(taken, 10 + SLOW, 0.5), f"SVC-79: the executor's connection still counts {time.monotonic() - cut:.0f} s on"
-            assert until(lambda: ask(home, "put", {"name": "x", "data": "y"}, f"plugin:p@{HELD}", CREDENTIALS).get("error"), 20 + SLOW, 0.5), \
+            assert until(lambda: told(home, "put", {"name": "x", "data": "y"}, f"plugin:p@{HELD}", CREDENTIALS).get("error"), 20 + SLOW, 0.5), \
                 "SVC-79, SVC-34: the run whose process is cut off is still open"
     finally:
         d.stop()

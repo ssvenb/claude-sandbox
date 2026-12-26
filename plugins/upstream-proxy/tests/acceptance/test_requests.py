@@ -145,11 +145,9 @@ def test_upx_35_an_upstream_silent_for_120_seconds_is_a_502_but_a_streams_waits_
     results = {}
 
     def during(stage):
-        sockets = upx.mounted(stage)
-
         def go(name):
             started = time.monotonic()
-            answer = upx.ask(sockets / f"{name}.sock", target="/v1", timeout=300)
+            answer = upx.ask(upx.door(stage, name), target="/v1", timeout=300)
             results[name] = (answer.status, time.monotonic() - started)
         threads = [threading.Thread(target=go, args=(n,)) for n in ("plain", "streamed")]
         for t in threads:
@@ -158,6 +156,7 @@ def test_upx_35_an_upstream_silent_for_120_seconds_is_a_502_but_a_streams_waits_
             t.join()
     upx.serve(proxy_sb, upx.route(name="plain", upstream="http://silent.test"),
               upx.route(name="streamed", port=18081, upstream="http://stream.test", stream=True), during=during)[0].ok()
+    assert set(results) == {"plain", "streamed"}, f"CPX-07: a request on a route came to nothing: {results}"
     status, took = results["plain"]
     assert status == 502 and 115 <= took <= 180, results
     assert results["streamed"][0] == 200, results

@@ -19,7 +19,7 @@ What it does for every service:
     within 10 s (SEC-102), begins none (SVC-75) or has a key that is not that caller's (SVC-28), unanswered;
   - answers a connection's requests in their order, hello first (SVC-14, SVC-15), ping (SVC-16), a request that
     is not of the wire's form (SVC-19), an op it has not (SVC-20) or a line longer than 1 MiB (SVC-22) with
-    the error's kind;
+    the error's kind; and hands what a tunnel op opens the connection from its answer on (SVC-87);
   - takes each as the caller the connection was made as (SVC-24, SVC-25), whatever address it comes from
     (SEC-103), and refuses a caller its op does not declare (SVC-27) and a run's or a session's caller that asks
     about another, or whose run is not open (SVC-31);
@@ -27,12 +27,13 @@ What it does for every service:
     `runs` of the service's namespace of the storage port (`namespace`, which the service opens itself,
     naming its own collections), closing one that no connection holds open any more, and taking back, when it
     starts again, those a run's process takes hold of again. The working files it has of a run (`working`) are in a
-    directory of the run's own (runs/<id>), and go as it closes.
+    directory of the run's own (runs/<id>), and go as it closes, and its callers' connections end (SVC-35).
 
 Plugin or agent code it starts none of: jobs.py hands each such call to a job executor (SVC-41..SVC-46).
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -57,6 +58,7 @@ WATCH = 0.25  # seconds between two looks at whether each open run is still held
 UNHELD = 9.0  # seconds a run stays open that no connection holds (SVC-34: 8 to 10)
 RESTARTED = 90.0  # seconds it does after the daemon started (SVC-37): the run may reach it only once the sandbox service is back too, and has connected it
 KNOWN = 10.0  # seconds a connection has to do its handshake (SEC-102)
+ASKING = 1.0  # seconds a closing run's callers have for a request that is on its way: it is answered that the run is not open
 IN_USE = 5.0  # seconds a port that is in use is tried for (SVC-74)
 EVERY = "0.0.0.0"  # every address of the container a service runs in: a name leads its callers to one of its networks (SVC-12)
 LOOK = 0.2  # seconds between two looks of a stream at whether its client or its run is gone
@@ -112,10 +114,11 @@ class Op:
     args: dict  # name: (JSON type, required)
     callers: tuple
     stream: bool = False
+    tunnel: bool = False
 
     def describe(self) -> dict:
         return {"args": {a: {"type": t, "required": r} for a, (t, r) in self.args.items()},
-                "stream": self.stream, "callers": list(self.callers)}
+                "stream": self.stream, "tunnel": self.tunnel, "callers": list(self.callers)}
 
 
 @dataclass
@@ -272,6 +275,7 @@ class Service:
         self.runs: dict[str, Run] = {}
         self.lock = threading.RLock()
         self.leaving: dict[str, Run] = {}  # the runs nobody holds any more, until they are closed
+        self.connections: dict[str, set] = {}  # by run: those of its callers, but its executor's
         self.turns: dict[str, threading.RLock] = {}  # by run: held as it is opened, closed or forgotten, one after the other
         self.key = b""
         self.home = wire.home()
@@ -291,9 +295,10 @@ class Service:
 
     # --- declaring ops ----------------------------------------------------------------------------
 
-    def op(self, name: str, args: dict | None = None, callers=("driver",), stream: bool = False):
+    def op(self, name: str, args: dict | None = None, callers=("driver",), stream: bool = False, tunnel: bool = False):
         """Declares op `name`: its args ({name: "type"} required, or {name: ("type", False)} not),
-        the callers that may call it (of CALLERS), whether it streams. `fn(call, **args)` answers it."""
+        the callers that may call it (of CALLERS), whether it streams, whether it is a tunnel. `fn(call, **args)` answers it: a tunnel's
+        with what is then handed the connection (a sealed.Tunnel), and is done with it as it returns."""
         declared = {}
         for arg, kind in (args or {}).items():
             kind, required = (kind, True) if isinstance(kind, str) else kind
@@ -304,7 +309,7 @@ class Service:
             raise ValueError(f"{name}: callers are of {CALLERS}, not {callers}")
 
         def register(fn):
-            self.ops[name] = Op(name, fn, declared, tuple(c for c in CALLERS if c in callers), stream)
+            self.ops[name] = Op(name, fn, declared, tuple(c for c in CALLERS if c in callers), stream, tunnel)
             return fn
         return register
 
@@ -486,7 +491,7 @@ class Service:
                 for of in (self.runs, self.leaving):
                     if of.get(run.id) is run:
                         del of[run.id]
-            for step in (lambda: self.end_jobs(run), lambda: self.closing(run), lambda: self._clear(run.id), lambda: self._leave(run.id)):
+            for step in (lambda: self.end_jobs(run), lambda: self.hang_up(run), lambda: self.closing(run), lambda: self._clear(run.id), lambda: self._leave(run.id)):
                 try:
                     step()
                 except Exception as e:  # noqa: BLE001 - logged, and the run closed all the same
@@ -499,6 +504,23 @@ class Service:
     def end_jobs(self, run: Run) -> None:
         if self.jobs is not None:
             self.jobs.close(run)
+
+    def hang_up(self, run: Run) -> None:
+        """SVC-35: the connections of the run's callers there are ended, ASKING seconds from now: cut at once, a request that comes just then would be left
+        without an answer. Nothing more is read of them then, so that one that waits for its answer still gets it, a long op and a stream hear that their
+        client is gone, and every other is over. What a tunnel leads to the service ends itself (closing), at once. The run's
+        executor's are not among them: its stream has yet to tell it which jobs are to end, and ends then (jobs.py); on the other it says how they did."""
+        with self.lock:
+            open_ = list(self.connections.get(run.id, ()))
+
+        def cut() -> None:
+            for conn in open_:
+                with contextlib.suppress(OSError):  # it ended meanwhile
+                    conn.shutdown(socket.SHUT_RD)
+        if open_:
+            cutting = threading.Timer(ASKING, cut)
+            cutting.daemon = True
+            cutting.start()
 
     def restore(self) -> None:
         """SVC-37: each run open when the daemon went, taken back, for its process to hold it again within RESTARTED s."""
@@ -612,6 +634,10 @@ class Service:
         helloed = False
         closing: list = []  # what the ops asked to be called once the connection ends (Call.closing)
         client: dict = {}
+        runs = caller.run if caller.kind != "executor" else None
+        if runs is not None:
+            with self.lock:
+                self.connections.setdefault(runs, set()).add(conn)
         try:
             while not self.stopping.is_set():
                 line = reader.readline(wire.MAX_LINE + 2)
@@ -634,6 +660,9 @@ class Service:
                         self._stream(conn, reader, op, call, args)
                         return
                     result = op.fn(call, **args)
+                    if op.tunnel:
+                        self._tunnel(conn, reader, op, result)
+                        return
                     if op.name == "hello":
                         helloed = True
                     answer = {"ok": result}
@@ -648,6 +677,11 @@ class Service:
         except OSError:
             return
         finally:
+            if runs is not None:
+                with self.lock:
+                    self.connections[runs].discard(conn)
+                    if not self.connections[runs]:
+                        del self.connections[runs]
             for fn in closing:
                 try:
                     fn()
@@ -697,16 +731,37 @@ class Service:
         finally:
             events.close()
 
+    def _tunnel(self, conn, reader, op: Op, carries) -> None:
+        """SVC-87: the connection handed to what the op opened. Once that is done, its client is told so, and what it still sends read away; where
+        it broke off, the connection just stops, by which the client knows that what it got may be cut."""
+        self._send(conn, {"ok": None})
+        try:
+            carries(sealed.Tunnel(conn, reader))
+            conn.end()
+        except OSError:  # either is gone
+            return
+        except Exception:  # noqa: BLE001 - nothing of it may go into the tunnel
+            self.log.debug(f"{op.name} broke off", exc_info=True)
+            return
+        self._read_away(conn, reader)
+
     @staticmethod
     def _send(conn, value) -> None:
         conn.sendall(wire.encode(value))
 
-    @staticmethod
-    def _end(conn, reader) -> None:
-        """SVC-22: the connection ended: nothing more sent, what the client still sends read away
-        (a little while) so that the answer reaches it."""
+    @classmethod
+    def _end(cls, conn, reader) -> None:
+        """SVC-22: the connection ended: nothing more sent."""
         try:
             conn.shutdown(socket.SHUT_WR)
+        except OSError:
+            return
+        cls._read_away(conn, reader)
+
+    @staticmethod
+    def _read_away(conn, reader) -> None:
+        """What the client still sends read (a little while), so that what it was sent last reaches it."""
+        try:
             conn.settimeout(2)
             budget = 64 * wire.MAX_LINE
             while budget > 0:

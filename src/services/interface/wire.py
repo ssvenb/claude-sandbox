@@ -1,13 +1,14 @@
 """The service interface's wire (REQUIREMENTS.md › Services › The service interface's wire): what a
 client and a service daemon say to each other inside a sealed connection over TCP (sealed.py), in JSON alone, one value a
-line, in UTF-8 (SVC-23):
+line, in UTF-8, but for what a tunnel carries (SVC-23):
 
     request     {"v": 2, "op": <name>, "args": {…}}
     answer      {"ok": <result>}  |  {"error": {"kind": <kind>, "message": <text>}}
     a stream    {"ok": <snapshot>}, then {"event": <change>}…, then {"end": true}  (SVC-17)
+    a tunnel    {"ok": <result>}, then bytes as they are, both ways (SVC-87: sealed.py's Tunnel)
 
 A connection's first request is `hello` (SVC-15), which names the service, the wire's version and
-its ops: {"service", "v", "ops": {<op>: {"args": {<arg>: {"type", "required"}}, "stream", "callers"}}}. No request
+its ops: {"service", "v", "ops": {<op>: {"args": {<arg>: {"type", "required"}}, "stream", "tunnel", "callers"}}}. No request
 says whose it is: the connection does, by the key it was made with (SEC-97, SVC-25).
 
 Where a service is (SVC-71): `address(name)`: the entry of CLAUDE_SANDBOX_SERVICES for its name, else
@@ -42,7 +43,8 @@ TOKENS = {"driver": "driver.token", "executor": "executor.token"}  # whose own t
 TOKEN_VARIABLE = "SANDBOX_SERVICE_TOKEN"  # where a job or a process a plugin starts finds its token (SVC-32)
 SESSION = "SANDBOX_SESSION"  # in a run's container: its session's id
 HANDED = "SANDBOX_HANDED"  # in a run's container and its executor's: where the secret is mounted that the sandbox service hands it (SBX-32)
-AT = "/run/claude-sandbox"  # which is there, in the agent's container too (SBX-36)
+AT = "/run/claude-sandbox"  # which is there, in the agent's container and in one beside it that takes routes too (SBX-36)
+ROUTES = "/run/credential-proxy"  # in a container that takes routes: a directory for each route set, with the file that says which port is which route (CPX-08)
 ADDRESSES = "CLAUDE_SANDBOX_SERVICES"  # the services' addresses: <name>=<host>:<port>, separated by commas (SVC-71)
 SERVICES = ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "delegation", "poll")  # their names (SVC-71)
 HOST = "127.0.0.1"  # where a service is that ADDRESSES names no address for
@@ -146,7 +148,7 @@ def kept_alive(conn: socket.socket) -> socket.socket:
 
 
 def named(services=SERVICES) -> str:
-    """The value of ADDRESSES in a container of a run's that is on a network with these services: each by its name there, at its manifest's port (NET-01, NET-02, SVC-71)."""
+    """The value of ADDRESSES in a container of a run's that is on a network with these services: each by its name there, at its manifest's port (NET-01, NET-02, NET-03, SVC-71)."""
     return ",".join(f"{name}={name}:{default(name).port}" for name in services)
 
 

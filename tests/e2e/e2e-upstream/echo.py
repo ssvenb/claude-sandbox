@@ -13,4 +13,4 @@ class Echo(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-HTTPServer(("127.0.0.1", 9000), Echo).serve_forever()
+HTTPServer(("0.0.0.0", 9000), Echo).serve_forever()

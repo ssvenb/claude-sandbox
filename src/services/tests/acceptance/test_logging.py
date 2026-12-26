@@ -10,16 +10,15 @@ import os
 import re
 import socket
 import subprocess
-import sys
 import time
 from pathlib import Path
 
 import pytest
 from support.harness import REPO
 
-from acceptance.credproxy import Upstream, request, served
-from acceptance.services import (AGENT, BLOCKS, CREDPROXY, DATA, POLL, SANDBOX, Daemon, close_run, data_folder, open_run,
-                                 shown, until)
+from acceptance.credproxy import Forwarding, Upstream, request, served
+from acceptance.services import (AGENT, BLOCKS, CREDPROXY, DATA, POLL, PORTS, SANDBOX, Daemon, close_run, data_folder, open_run,
+                                 shown, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -133,16 +132,16 @@ def test_SEC_86_SEC_87_SEC_88_LOG_30_the_credential_proxy_logs_no_secret_query_o
     upstream = Upstream(b'{"answer": "RESPONSEBODYSECRET"}')
     try:
         assert "ok" in open_run(home, RUN, {"HOME": str(home), "PATH": os.environ["PATH"]}, CREDPROXY[1])
-        sock = served(home, f"plugin:upstream-proxy@{RUN}", "upstream-proxy",
+        door = served(home, f"plugin:upstream-proxy@{RUN}", "upstream-proxy",
                       [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox"}],
                       {"HOME": str(home), "PATH": os.environ["PATH"]})["api"]
         before = len([i for i in lines(d.said()) if i[1] != "DEBUG"])
-        assert request(sock, "POST", "/v1/x?sig=QUERYSECRET#FRAGSECRET", b'{"prompt": "REQUESTBODYSECRET"}',
+        assert request(door, "POST", "/v1/x?sig=QUERYSECRET#FRAGSECRET", b'{"prompt": "REQUESTBODYSECRET"}',
                        headers=SECRETS).status == 200
         time.sleep(1)
         one = len([i for i in lines(d.said()) if i[1] != "DEBUG"]) - before
         for _ in range(9):
-            assert request(sock, "POST", "/v1/x?sig=QUERYSECRET", b'{"prompt": "REQUESTBODYSECRET"}',
+            assert request(door, "POST", "/v1/x?sig=QUERYSECRET", b'{"prompt": "REQUESTBODYSECRET"}',
                            headers=SECRETS).status == 200
         time.sleep(1)
         ten = len([i for i in lines(d.said()) if i[1] != "DEBUG"]) - before
@@ -159,32 +158,25 @@ def test_SEC_86_SEC_87_SEC_88_LOG_30_the_credential_proxy_logs_no_secret_query_o
 # --- LOG-14: the credential proxy's forwarder in the container ---------------------------------------------
 
 @pytest.mark.parametrize("debug", [False, True], ids=["debug off", "debug on"])
-def test_LOG_14_the_forwarders_lines_are_in_LOG_10s_format_with_LOG_12s_levels(tmp_path, debug):
-    """LOG-14: the credential proxy's forwarder (src/services/credproxy/container/forward.py), a
-    connection to a route whose socket is not there: what it writes to its log is
+def test_LOG_14_the_forwarders_lines_are_in_LOG_10s_format_with_LOG_12s_levels(home, started, debug):
+    """LOG-14: the credential proxy's forwarder as a container has it (credproxy.py's Forwarding), two
+    connections to a route that the credential proxy refuses, since the run serves none: what it writes to its log is
     `TIMESTAMP LEVEL COMPONENT: MESSAGE` (LOG-10), no bare `HH:MM:SS` stamp, and at debug only where
-    CLAUDE_SANDBOX_LOG=debug (LOG-12)."""
-    log, port = tmp_path / "forward.log", BLOCKS[-1].first  # a port of the test's own: no service runs here
-    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_SANDBOX_LOG", "JOURNAL_STREAM")}
-    if debug:
-        env["CLAUDE_SANDBOX_LOG"] = "debug"
-    done = subprocess.run([sys.executable, "-I", str(REPO / "src/services/credproxy/container/forward.py"), "--log", str(log),
-                           f"{port}={tmp_path / 'no-such.sock'}"], env=env, capture_output=True, text=True, timeout=30)
-    assert done.returncode == 0, done.stderr
-    try:
+    CLAUDE_SANDBOX_LOG=debug (LOG-12); none of it holds the container's token (SEC-86)."""
+    started(daemon_of(home, CREDPROXY))
+    assert "ok" in open_run(home, RUN, {"HOME": str(home), "PATH": os.environ["PATH"]}, CREDPROXY[1])
+    port = BLOCKS[-1].first + len(PORTS)  # a port of the test's own: no service runs here
+    with Forwarding(home, RUN, {"upstream-proxy": f"{port} api 1\n"}, **({"CLAUDE_SANDBOX_LOG": "debug"} if debug else {})).ok() as there:
         for _ in range(2):
-            with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
-                c.settimeout(5)
+            with socket.create_connection(("127.0.0.1", port), timeout=60) as c:
                 try:
-                    c.recv(1)
-                except OSError:
+                    assert c.recv(1) == b"", "CPX-08: a refused tunnel said something to the client"
+                except ConnectionResetError:
                     pass
-        logged = until(lambda: log.exists() and log.read_text().strip(), 5)
-        assert logged or not debug, "LOG-33: debug on, the forwarder logged nothing of the route it could not reach"
-    finally:
-        subprocess.run(["pkill", "-f", f"--log {log}"], check=False)
-    written = log.read_text().splitlines() if log.exists() else []
-    stray = [line for line in written if not STAMPED.match(line)]
+        assert until(there.log, 30), "LOG-14: the forwarder logged nothing of the route it could not reach"
+        log = there.log()
+    assert token(home, f"container@{RUN}").rpartition(".")[2] not in log, "SEC-86: the token is in the log"
+    stray = [line for line in log.splitlines() if not STAMPED.match(line)]
     assert not stray, "LOG-14: not LOG-10's format:\n" + "\n".join(stray)
     if not debug:
-        assert not [i for i in lines(log.read_text()) if i[1] == "DEBUG"], "LOG-14, LOG-12: debug lines with debug off"
+        assert not [i for i in lines(log) if i[1] == "DEBUG"], "LOG-14, LOG-12: debug lines with debug off"

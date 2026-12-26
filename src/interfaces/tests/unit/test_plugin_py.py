@@ -328,22 +328,20 @@ def test_a_plugin_pys_services_are_the_services_own(host, monkeypatch):
     what the agent's host hooks then hear (agent_auth_provided)."""
     asked = []
     monkeypatch.setattr(api.credproxy, "credential_proxy_serve",
-                        lambda helpers, *a: asked.append(("proxy", helpers.who, *a)) or "/tmp/p")
+                        lambda helpers, *a: asked.append(("proxy", helpers.who, *a)))
     monkeypatch.setattr(api.delegation, "delegation_serve", lambda helpers, *a: asked.append(("delegation", helpers.who, *a)))
     py = '''
-        import os
         def register(api):
             api.on_start(start)
         def start(run):
-            d = run.credential_proxy_serve("mine", [{"name": "r", "port": 1}])
+            run.credential_proxy_serve("mine", [{"name": "r", "port": 1}])
             run.delegation_serve(max_sessions=2, roles=["a", "b"])
             run.delegation_serve()
             run.agent_auth_provide()
-            open(os.environ["LOG"], "a").write(d + "\\n")
         '''
     agent_py = 'import os\ndef register(api):\n    api.on_start(lambda run: open(os.environ["LOG"], "a").write(str(run.agent_auth_provided())))\n'
     host({"p": {"py": py}}, agent_py=agent_py).finish()
-    assert lines(host.log) == ["/tmp/p", "True"]
+    assert lines(host.log) == ["True"]
     assert asked == [("proxy", "Plugin 'p'", "mine", [{"name": "r", "port": 1}]),
                      ("delegation", "Plugin 'p'", 2, ["a", "b"]), ("delegation", "Plugin 'p'", None, None)]
 

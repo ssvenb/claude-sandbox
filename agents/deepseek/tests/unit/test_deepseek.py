@@ -7,6 +7,7 @@ import shutil
 import signal
 
 import pytest
+from support.routes import served
 from support.harness import REPO
 
 V4_PRO = '["deepseek-official","deepseek-v4-pro"]'
@@ -46,8 +47,7 @@ def deepseek(sb, routes=False, **env):
 
     def meanwhile(stage):
         if routes:
-            [found] = glob.glob(f"{stage.env['HOME']}/.local/state/claude-sandbox/credproxy/runs/*/*/routes.json")  # the run's route set (CPX-01)
-            seen.append(json.loads(open(found).read()))
+            seen.extend(served(stage.env["HOME"]).values())  # the run's one route set (CPX-01)
     run = sb.agent(meanwhile, AGENT="deepseek", **env)
     run.routes = seen[0] if seen else None
     return run
@@ -75,7 +75,7 @@ def auth_file(sb, entries):
 def test_deepseek_needs_an_api_key(proxied):
     sb = proxied
     deepseek(sb).dies("DeepSeek needs an API key")
-    assert not any(":/run/credential-proxy" in m for m in deepseek(sb, AGENT_AUTH_PROVIDED=1).ok().mounts)
+    assert deepseek(sb, AGENT_AUTH_PROVIDED=1).ok().files == {}
 
 
 def test_deepseeks_key_stays_on_the_host_behind_the_proxy(proxied):

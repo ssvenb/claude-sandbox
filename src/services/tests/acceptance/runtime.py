@@ -143,6 +143,12 @@ class Port:
                 count, since = now, time.monotonic()
         return count
 
+    def since(self, before: int) -> list:
+        """The calls docker has had since there were `before` (asked()), but for the service's own looks at the containers of the services and of this HOME's runs, which
+        it takes as it starts and again whenever it likes: they come when they come, on a busy machine after asked()'s half second, and are nobody's request."""
+        own = ("label=claude-sandbox.kind=service", "label=claude-sandbox.home=")
+        return [c for c in self.docker.calls()[before:] if not (c[0] == "ps" and any(word.startswith(own) for word in c))]
+
     def add(self, name: str, status: str = "running", labels: dict | None = None, **more) -> None:
         """A container of the user's that is there already, in Docker's `status`."""
         self.docker.running(name)

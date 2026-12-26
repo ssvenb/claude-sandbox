@@ -23,6 +23,7 @@ from pathlib import Path
 
 from services.interface import wire
 from services.interface.connection import Connection, Gone, TimedOut, Unreachable, greet, look, result  # noqa: F401  what a caller tells one that does not answer by
+from services.interface.sealed import Tunnel  # noqa: F401  what a caller names a tunnel's connection by
 from services.interface.wire import ADDRESSES, RUN_ID, SERVICES, TOKEN_VARIABLE, Error  # noqa: F401  the services' names, the variable the services' addresses are in, what a
 # caller checks a run's id with, and what it finds its token in
 
@@ -113,6 +114,16 @@ class Client:
             line.close()
             raise
         return Stream(line.conn, first)
+
+    def tunnel(self, op: str, /, **args) -> Tunnel:
+        """Tunnel op `op` (SVC-87): once it is answered (Error where it was refused), the connection itself, for as long as it takes (SVC-81)."""
+        line = self.line()
+        try:
+            self.check(line.conn.hello, op, args)
+            return line.conn.tunnel(op, args)
+        except BaseException:
+            line.close()
+            raise
 
     def check(self, hello, op: str, args: dict) -> None:
         """SVC-49: the op is among those hello lists, with these args (each it takes, of its type;

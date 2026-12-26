@@ -3,7 +3,7 @@
 `web-access.smt2` models REQUIREMENTS.md's Web UI › Installation and launch, › Google sign-in, › Demo
 servers behind sign-in, › Claude sign-in state, › VS Code and › Development server, and SECURITY.md's
 Web UI › Installation and launch, › Network exposure, › Google sign-in, › Demo servers behind sign-in,
-› VS Code and › Development server (SPEC-39). It covers how the web driver's install hook builds the
+› VS Code and › Development server (SPEC-39). It covers how the host image's build builds the
 pages, how `serve.sh` and the server start or refuse to, which requests the server lets through and
 what it answers them, how `serve-oauth.py` puts Google sign-in in front of it and relays the demo
 subdomains, how the dashboard checks Claude's sign-in and warns of a failed after-sign-in hook, how a
@@ -13,9 +13,10 @@ Each situation is one event, and the diagrams show one event each. Each transiti
 its condition and the requirements whose clauses give it. Some facts hold wherever their event
 happens, and are not drawn: the server has no login (WEB-12), and the sign-in proxy's cookie is the
 whole domain's (WEB-21). Under that proxy, only accounts of the one domain get through (WEB-17). No
-port of a demo is published on the host (WEB-23); off loopback without a login the server opens a port of
-its own for each live demo (WEB-331). A started VS Code runs in a container of the run's own, as the user,
-with no capabilities, on a network of its own that leads nowhere outside. It sees only the run's mirror,
+port of a demo is published on the host (WEB-23); off loopback without a login the server has one of
+32 published ports for each live demo (WEB-331). Its container takes no connection over a network of a run's (SEC-127). A started VS Code runs in a container of the run's own, as the user,
+with no capabilities, on a network of its own that leads nowhere outside, with the web UI's container alone, and cannot open a connection
+to the host (SEC-131). It sees only the run's mirror,
 its own data and what the plugin hands it (WEB-109, WEB-111, WEB-142, WEB-113), opens in restricted mode (WEB-114), has its AI chat off (WEB-115) and listens on
 a port that answers only with the web UI server's secret (WEB-116). The development server listens on loopback with no login
 (WEB-119, WEB-145).
@@ -24,36 +25,25 @@ a port that answers only with the web UI server's secret (WEB-116). The developm
 
 ```mermaid
 stateDiagram-v2
-    state "Install hook runs" as Hook
-    state "Node 22 downloaded" as Downloaded
-    state "Hook stopped with an error message" as HookStopped
     state "Pages built in web/dist" as Built
+    state "Build stopped, no pages, exit status 1" as BuildStopped
     state "serve.sh started" as Sh
     state "Server checks its flags" as Flags
     state "Stopped, exit status 1" as Exit1
     state "Refused to start, exit status 2" as Exit2
     state "Serving" as Serving
 
-    [*] --> Hook : ./install.sh
-    [*] --> Built : npm ci and npm run build in web, plugin web parts' own dependencies bundled (WEB-10, WEB-289)
-    Hook --> Built : Node 20.19 or later with npm there (WEB-212, WEB-10)
-    Hook --> Downloaded : Node missing, --yes or the user agrees (WEB-243)
-    Hook --> HookStopped : Node missing, no consent (WEB-244)
-    Downloaded --> Built : SHA-256 matches, installed in ~/.local/node (WEB-243, WEB-212)
-    Downloaded --> HookStopped : SHA-256 does not match, nothing left (SEC-78)
-    state "Build stopped, no pages, exit status 1" as BuildStopped
-    Hook --> BuildStopped : a plugin web part's dependencies not installable as its lock file pins them (WEB-291)
-    [*] --> BuildStopped : npm ci and npm run build in web, the same (WEB-291)
-    [*] --> Sh : claude-sandbox-web
+    [*] --> Built : the host image's build, or npm ci and npm run build in web, plugin web parts' own dependencies bundled (WEB-10, WEB-289)
+    [*] --> BuildStopped : the same, a plugin web part's dependencies not installable as its lock file pins them (WEB-291)
+    [*] --> Sh : serve.sh, in a checkout
     Sh --> Exit1 : uv sync fails (WEB-08)
     Sh --> Exit1 : no uv and no uv environment (WEB-245)
     Sh --> Flags : environment synced (WEB-08)
     Flags --> Exit2 : --bind off loopback without --insecure-no-login (WEB-13)
-    Flags --> Exit2 : --projects is not the environment file's (WEB-235)
-    Flags --> Serving : checks passed (WEB-14, WEB-04)
+    Flags --> Serving : checks passed (WEB-14)
     Serving --> [*] : port 8787 or --port (WEB-02, WEB-03), loopback or --bind (WEB-144, WEB-255)
     Built --> [*]
-    HookStopped --> [*]
+    BuildStopped --> [*]
     Exit1 --> [*]
     Exit2 --> [*]
 ```
@@ -65,7 +55,6 @@ stateDiagram-v2
     state "Request arrives" as Request
     state "Relayed to the demo, sign-in cookies removed" as Demo
     state "Answered 502" as Demo502
-    state "Relayed to the demo's old address, perhaps another container's" as OldDemo
     state "Guard" as Guard
     state "Refused with 403" as R403
     state "Page" as Page
@@ -79,8 +68,7 @@ stateDiagram-v2
     [*] --> Request
     Request --> Demo : behind serve-oauth.py, a live demo's subdomain (WEB-20, WEB-22, WEB-24)
     Request --> Demo : not behind it, a live demo's name under localhost or another accepted name (WEB-330)
-    Request --> Demo502 : a demo's name with no live demo, never a page of the server's own (WEB-249, SEC-112)
-    Request --> OldDemo : a resumed run's demo of before a crash, until the dev-server plugin's hook clears it (WEB-249, SEC-112)
+    Request --> Demo502 : a demo's name with no live demo, one still listed after a crash included, never a page of the server's own or another container's answer (WEB-249, SEC-112)
     Request --> Guard : a live demo's name under a name of WEB-122 alone (WEB-330), which it refuses (SEC-75)
     Request --> Guard : the name of the demo this server itself is (WEB-25)
     Request --> Guard : any other
@@ -94,7 +82,6 @@ stateDiagram-v2
     Vsc --> Vsc503 : a session of the run runs, view not come within 20 s (WEB-253)
     Demo --> [*]
     Demo502 --> [*]
-    OldDemo --> [*]
     R403 --> [*]
     Page --> [*]
     Unbuilt --> [*]

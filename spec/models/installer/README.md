@@ -49,16 +49,19 @@ stateDiagram-v2
     Checks --> [*]: --project without --group / error, nothing changed (INST-51)
     Checks --> [*]: --skip names no driver / error, nothing changed (INST-53)
     Checks --> [*]: manifest invalid / error, nothing changed (INST-59)
-    Checks --> [*]: duplicate launcher, unit or flag / error, nothing changed (INST-60)
-    Checks --> [*]: unknown argument / status 1, nothing changed (INST-61)
+    Checks --> [*]: duplicate launcher or flag / error, nothing changed (INST-60)
+    Checks --> [*]: unknown argument, --bind beside --sign-in, or --env with a variable not set / status 1, nothing changed (INST-61)
     Checks --> EnvFile: checks pass
     EnvFile --> [*]: a value has a line break / status 1, file unchanged (INST-140)
-    EnvFile --> Setup: environment file written (INST-88)
+    EnvFile --> Setup: the stack's environment file worked out, handed over with the stack's options (INST-88)
     Setup --> Drivers: --dev: test tools (INST-27) · --project/--group: project file (INST-28, INST-45), group added (INST-50) · daemon cache low: hint (INST-43)
     Drivers --> [*]: run as root / web driver not installed
     Drivers --> [*]: a driver's install hook fails / status 1 (INST-67)
-    Drivers --> [*]: web skipped / nothing installed, flag ignored (INST-26, INST-54, INST-55), status 0
-    Drivers --> Unit: web driver installed (INST-19), launchers linked unless --no-launchers (INST-63, INST-64) · listen on --bind HOST, login off / loopback, login on (INST-29, INST-30, INST-102, INST-109)
-    Unit --> [*]: user unit registered (INST-68) · repointed to this checkout, restarted unless run inside it (INST-70, INST-71) · runs code of before - restarted once the services answer, unless run inside it (INST-152) / status 0
-    Unit --> [*]: no user session or refused (INST-74) or systemd not running (INST-75) / not registered, said, status 0
+    Drivers --> [*]: web skipped / nothing installed, no container of its in the stack, an earlier run's launchers left (INST-26, INST-54), flag ignored (INST-55), status 0
+    Drivers --> Stack: web driver installed (INST-19), launchers linked unless --no-launchers (INST-63, INST-64), an earlier version's claude-sandbox-web link removed (INST-160)
+    Stack --> Stack: user units of an earlier version there / none left, lingering as it was and said to be needed no longer (INST-158, INST-159)
+    Stack --> Published: a flag the last run had is left out / said (INST-161) · none left out
+    Published --> [*]: --bind HOST / the web UI at HOST, login off (INST-29, INST-30), status 0
+    Published --> [*]: --sign-in HOST / the sign-in's port alone (INST-157, INST-102), status 0
+    Published --> [*]: neither / the web UI on loopback, login on (INST-109, INST-102), status 0
 ```

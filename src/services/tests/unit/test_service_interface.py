@@ -565,7 +565,7 @@ def over(conn) -> bool:
 
 
 def test_SVC_35_the_connections_of_a_closing_runs_callers_end_but_its_executors_and_nobody_elses(served):
-    """An idle one and one in a tunnel at once, one that waits for its answer behind that; what is kept of them goes too."""
+    """An idle one and one in a tunnel, one that waits for its answer behind that; what is kept of them goes too."""
     free, waiting = threading.Event(), threading.Event()
     served.op("wait", callers=("plugin",))(lambda call: waiting.set() or free.wait(30) and server.hung_up(call.conn))
     client = Client(NAME, None, served.env)
@@ -587,3 +587,19 @@ def test_SVC_35_the_connections_of_a_closing_runs_callers_end_but_its_executors_
         for conn in conns.values():
             conn.close()
     assert until(lambda: not served.connections)
+
+
+def test_SVC_35_a_request_on_its_way_as_its_run_closes_is_answered(served, monkeypatch):
+    """Regression: its connection was cut in the moment the run closed, and its caller told nothing: not that the run is closed, but that the request may have been carried out."""
+    client = Client(NAME, None, served.env)
+    client.call("open_run", run="r1", env={})
+    cut = []
+    monkeypatch.setattr(server.threading, "Timer", lambda after, fn: cut.append((after, fn)) or threading.Thread(target=lambda: None))  # the test says when the time is over
+    with Wire(address_of(served.home, NAME), signed(served, "plugin:p@r1")) as late:
+        client.call("close_run", run="r1")
+        assert "ok" in late.call("hello")
+        assert late.call("echo", {"text": "x"})["error"]["kind"] == "refused"
+        [(after, fn)] = cut
+        assert after == server.ASKING
+        fn()
+        assert over(late)

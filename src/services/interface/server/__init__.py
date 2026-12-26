@@ -58,6 +58,7 @@ WATCH = 0.25  # seconds between two looks at whether each open run is still held
 UNHELD = 9.0  # seconds a run stays open that no connection holds (SVC-34: 8 to 10)
 RESTARTED = 90.0  # seconds it does after the daemon started (SVC-37): the run may reach it only once the sandbox service is back too, and has connected it
 KNOWN = 10.0  # seconds a connection has to do its handshake (SEC-102)
+ASKING = 1.0  # seconds a closing run's callers have for a request that is on its way: it is answered that the run is not open
 IN_USE = 5.0  # seconds a port that is in use is tried for (SVC-74)
 EVERY = "0.0.0.0"  # every address of the container a service runs in: a name leads its callers to one of its networks (SVC-12)
 LOOK = 0.2  # seconds between two looks of a stream at whether its client or its run is gone
@@ -505,14 +506,21 @@ class Service:
             self.jobs.close(run)
 
     def hang_up(self, run: Run) -> None:
-        """SVC-35: the connections of the run's callers ended: nothing more is read of them, so that one that waits for its answer still gets it, a long
-        op and a stream hear that their client is gone, and every other is over at once. What a tunnel leads to the service ends itself (closing). The run's
+        """SVC-35: the connections of the run's callers there are ended, ASKING seconds from now: cut at once, a request that comes just then would be left
+        without an answer. Nothing more is read of them then, so that one that waits for its answer still gets it, a long op and a stream hear that their
+        client is gone, and every other is over. What a tunnel leads to the service ends itself (closing), at once. The run's
         executor's are not among them: its stream has yet to tell it which jobs are to end, and ends then (jobs.py); on the other it says how they did."""
         with self.lock:
             open_ = list(self.connections.get(run.id, ()))
-        for conn in open_:
-            with contextlib.suppress(OSError):  # it ended meanwhile
-                conn.shutdown(socket.SHUT_RD)
+
+        def cut() -> None:
+            for conn in open_:
+                with contextlib.suppress(OSError):  # it ended meanwhile
+                    conn.shutdown(socket.SHUT_RD)
+        if open_:
+            cutting = threading.Timer(ASKING, cut)
+            cutting.daemon = True
+            cutting.start()
 
     def restore(self) -> None:
         """SVC-37: each run open when the daemon went, taken back, for its process to hold it again within RESTARTED s."""

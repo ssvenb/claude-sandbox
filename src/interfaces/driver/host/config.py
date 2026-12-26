@@ -234,10 +234,10 @@ def taken_settings(owners) -> list[dict]:
 def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: bool = True) -> None:
     """A resumed run's model and effort as it last ran with them (SET-75): those it started with
     (none: the agent's default), over what the role sets by now (one the orchestrator started at an
-    effort gets that effort again from sessions.py, ORC-86). What was picked in its composer since wins.
+    effort gets that effort again from plan_job.py, ORC-86). What was picked in its composer since wins.
 
     Behind the chat bridge the model it last ran with (picked, else started on: last_model) reaches
-    the agent as a command (sessions.py), which warns of a model no longer offered and leaves the
+    the agent as a command (plan_job.py), which warns of a model no longer offered and leaves the
     agent on the one it started on — so a chat starts on the role's current model here, else the
     agent's default (WEB-219). On a terminal (not `chat`) there is no such command: a pick the agent
     `takes` is laid here, one that is no value of the setting left out."""

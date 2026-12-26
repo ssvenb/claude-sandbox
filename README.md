@@ -75,7 +75,8 @@ job executor and the drivers' own services (the web UI's, the orchestrator drive
 in: its `PATH`, and `SANDBOX_SETTINGS_DIR` (the directory of the sandbox's settings, projects and
 authentications; default `~/.config/claude-sandbox`) and `CLAUDE_SANDBOX_SERVICES` (the services' addresses) where set. The web UI's server, the orchestrator driver and the job executor take those from it
 whoever starts them, and refuse to start without it (the services in containers take of it only whether they write debug lines): run `./install.sh` again after changing them.
-`run.sh` in a terminal reads no such file: its runs take that terminal's environment.
+`run.sh` in a terminal reads no such file: its runs take that terminal's environment. A run whose environment names another
+`SANDBOX_SETTINGS_DIR` than the job executor's is refused, with a message that names both.
 
 Every local user of this machine can open connections to what an agent's container, a demo's container and a VS Code container
 listen on, at the container's own address: no firewall rule of the sandbox's keeps them out. What an agent or a demo serves there

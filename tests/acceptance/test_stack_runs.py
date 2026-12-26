@@ -81,7 +81,7 @@ def test_SBX_32_nothing_of_a_run_is_a_process_of_the_host_beside_its_containers(
     holding = {line.split(None, 1)[0]: line for line in host.sh("ps -eo pid,args --no-headers").splitlines() if s.id in line or "holder.py" in line or "driver/host/__main__.py" in line}
     outside = {line for pid, line in holding.items() if pid not in inner and "ps -eo" not in line}
     assert not outside, f"SBX-32: on the host itself: {outside}"
-    running = " ".join(host.sh(f"docker top {s.own} -eo args").splitlines()[1:])
+    running = " ".join(host.sh(f"docker top {s.own} -eo pid,args").splitlines()[1:])
     assert f"{CODE}/src/interfaces/driver/host/__main__.py" in running, f"SBX-32: the run's process is not in the run's container: {running}"
 
 

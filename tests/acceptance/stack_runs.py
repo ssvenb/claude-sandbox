@@ -39,7 +39,8 @@ def start(run):
     run.pass_socket("probe", "/run/probe")
     seen = {}
     for name, value in run.env.items():
-        for path in glob.glob(value) if value.startswith("/") else ():
+        below = [os.path.join(at, f) for at, _, files in os.walk(value) for f in files] if value.startswith("/tmp/plan") and os.path.isdir(value) else []
+        for path in below or (glob.glob(value) if value.startswith("/") else ()):
             if os.path.isfile(path) and os.path.getsize(path) < 1 << 16:
                 seen[path] = open(path, errors="replace").read()
     said = {"env": dict(run.env), "own": dict(os.environ), "files": seen, "uid": os.getuid(), "pid": os.getpid()}

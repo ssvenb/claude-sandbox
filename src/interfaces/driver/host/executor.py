@@ -195,7 +195,7 @@ if __name__ == "__main__":  # as its unit, or its container, runs it: the core's
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import SANDBOX, Repeated, get_logger  # noqa: E402
-from interfaces.driver.host import environment, plan  # noqa: E402
+from interfaces.driver.host import environment  # noqa: E402
 from interfaces.service.host import jobs  # noqa: E402
 from interfaces.service.host.client import TOKEN_VARIABLE, Client, Error, Unreachable, file_token, own_token  # noqa: E402
 
@@ -614,8 +614,10 @@ def main() -> int:
         except Error as e:  # SEC-100
             log.error(f"cannot start: {e.message}")
             return 1
-    elif (planned := plan.handed()) is not None:
-        plan.laid_out(planned)
+    else:
+        from interfaces.driver.host import plan  # a run's alone: the user's executor is restarted for what it loads itself (JOB-03)
+        if (planned := plan.handed()) is not None:
+            plan.laid_out(planned)
     executor = Executor(own, dict(os.environ))
 
     def told(_signum, _frame):

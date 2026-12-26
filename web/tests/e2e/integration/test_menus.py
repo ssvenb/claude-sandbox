@@ -262,8 +262,8 @@ def test_the_menus_settings_and_agents_hold_this_machines_own(board):
     # GH-19: the role an issue's Resolve runs as, this machine's (github's): unset, asked each time.
     board.click("[data-nav='plugin-github']")
     assert board.eval_on_selector("[data-card='plugin-github'] select", "s => s.options[s.selectedIndex].textContent") == "Ask each time"
-    board.click("[data-nav='server']")  # updating the server: an action of its section
-    assert board.is_visible("[data-card='server'] button[aria-label='Update and restart']")
+    board.click("[data-nav='server']")
+    board.wait_for_selector("[data-card='server'] pre:has-text('./install.sh')")  # what updates the server
     board.click("[data-nav='plugin-ca-certs']")
     assert board.query_selector("[data-card='plugin-ca-certs']") and not board.query_selector("[data-card='plugin-permissions']")
     assert not board.query_selector("[data-card='plugin-agent-status']")  # a project's

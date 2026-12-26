@@ -625,8 +625,8 @@ def test_bind_has_the_web_service_listen_there_without_a_login_until_a_run_witho
 
 
 def test_a_flag_not_given_removes_its_drop_in_but_does_not_restart_the_unit_install_sh_runs_in(host):
-    """INST-102, INST-109, INST-71: the web UI's Update and restart runs install.sh in its unit and
-    restarts it itself."""
+    """INST-102, INST-109, INST-71: a restart of the unit would end the install.sh
+    that runs in it, which says so instead."""
     session(host)
     root = drivers(host)
     assert host.run(root / "install.sh", "--yes", "--a-opt", "v").returncode == 0
@@ -636,7 +636,7 @@ def test_a_flag_not_given_removes_its_drop_in_but_does_not_restart_the_unit_inst
     done = host.run(root / "install.sh", "--yes", env={"INVOCATION_ID": "inv-1", "CLAUDE_SANDBOX_CGROUP": str(cgroup)})
     assert done.returncode == 0, done.stdout + done.stderr
     assert not dropin.exists() and calls(done, "systemctl --user restart") == []
-    assert "a.service: restarted by what runs this install, in it" in done.stdout
+    assert "a.service not restarted: this install runs in it; restart it yourself." in done.stderr
 
 
 def test_the_orchestrator_service_is_a_user_service_of_this_checkout_web_ui_or_not(host):

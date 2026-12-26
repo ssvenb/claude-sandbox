@@ -333,6 +333,13 @@ export interface Section {
   description?: string;
 }
 
+export interface ServerInfo {
+  /** The commit the server runs; "unknown" where nothing says */
+  commit: string;
+  /** The commands that update it, run in the checkout in this order */
+  update: string[];
+}
+
 export interface Session {
   id: string;
   /** Its project; "" for a project group's */
@@ -482,13 +489,6 @@ export interface SuggestionsAsked {
   value?: Json;
 }
 
-export interface Synced {
-  /** Under systemd: the server restarts itself */
-  restarting: boolean;
-  /** The drivers' units whose restart was refused or failed, or that were not restarted: the update is not applied in full */
-  failed: UnitRestartFailed[];
-}
-
 export interface Text {
   text: string;
 }
@@ -496,13 +496,6 @@ export interface Text {
 export interface Tidy {
   /** The urls of the run's items to tidy up too (cleanup-offers) */
   tidy?: string[];
-}
-
-export interface UnitRestartFailed {
-  /** A unit a driver declares, other than the server's own */
-  unit: string;
-  /** What systemd said when it refused or failed to restart it */
-  message: string;
 }
 
 /** A file attached to a message that is not a picture: saved in the sandbox for the agent to read. */

@@ -296,6 +296,29 @@ def test_the_menus_settings_and_agents_hold_this_machines_own(board):
                                             "agents": {"claude": {"homeDir": "/h", "profiles": [{"name": "team", "agentVersion": "2.1.0"}]}}}
 
 
+
+def test_the_update_commands_are_copied_where_the_page_has_no_clipboard_api(board):
+    """WEB-335 regression (#553's review): over plain http off localhost the browser has no Clipboard API, and what the page copied
+    through lay outside the General sheet, a modal dialog: "Copied" was said and the clipboard kept what it had. The page is
+    this board's, at a name that is not localhost; what was copied is what pasting gives."""
+    here = board.url.rstrip("/")
+
+    def serve(route):  # by the board's server, which knows itself by its own name alone
+        headers = {k: v for k, v in route.request.headers.items() if k not in ("host", "origin", "referer")}
+        route.fulfill(response=route.fetch(url=route.request.url.replace("http://box.test", here), headers=headers))
+    board.context.route("http://box.test/**", serve)
+    board.goto("http://box.test/")
+    assert board.evaluate("navigator.clipboard === undefined"), "the check itself: the page has the Clipboard API"
+    board.click("button[aria-label='General settings']")
+    board.click("dialog[open] [data-nav='server']")
+    board.click("[data-card='server'] button.copy")
+    board.wait_for_selector("[data-card='server'] button.copy:text-is('Copied')")
+    board.focus("dialog[open] input[type=search]")
+    board.keyboard.press("ControlOrMeta+V")
+    pasted = board.input_value("dialog[open] input[type=search]")  # one line: its line breaks are gone
+    assert "git pull" in pasted and "./install.sh" in pasted, pasted
+    board.context.unroute_all(behavior="ignoreErrors")
+
 def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_groups_settings(board):
     board.click("button[aria-label='Projects']")
     board.wait_for_selector("dialog[open] form h2:text-is('Projects')")

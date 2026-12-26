@@ -5,7 +5,7 @@ import { copy } from '../../lib/clipboard';
 export function CodeBlock({ text, lang }: { text: string; lang: string }) {
   const [copied, setCopied] = useState(false);
   const click = async () => {
-    await copy(text);
+    if (!await copy(text)) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
   };

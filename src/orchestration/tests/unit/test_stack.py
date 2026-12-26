@@ -170,7 +170,7 @@ def test_STK_06_each_directory_the_stack_mounts_is_made_before_it_comes_up_and_o
     (state / "credproxy").symlink_to("/nonexistent/elsewhere")  # root's program is to say what is wrong with it
     port.fails = Failed("Docker is busy")
     stack.up(root)
-    assert sorted(p.name for p in state.iterdir()) == ["agent", "credentials", "credproxy", "delegation", "plugin-data"] and broker.ops == ["up"]
+    assert sorted(p.name for p in state.iterdir()) == ["agent", "credentials", "credproxy", "delegation", "plugin-data", "runs", "sessions", "volumes"] and broker.ops == ["up"]
     assert (state / "credentials").stat().st_mode & 0o777 == 0o700 and (state / "agent/kept").exists() and (state / "credproxy").is_symlink()
     assert "earlier host images not removed: Docker is busy" in capsys.readouterr().err
 

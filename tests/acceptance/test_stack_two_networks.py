@@ -72,6 +72,8 @@ def sysbox(host) -> None:
     host.run("docker rm --force cs-test-signal cs-test-management")  # NetBird's servers: the package installs beside no container
     host.has.pop("netbird", None)
     no_sysbox(host)
+    # Sysbox keeps its data on no overlayfs, which the root of this host is, itself a container: on its Docker's volume then, as a disk's.
+    host.sh("mkdir -p /var/lib/sysbox /var/lib/docker/test-sysbox && (mountpoint -q /var/lib/sysbox || mount --bind /var/lib/docker/test-sysbox /var/lib/sysbox)")
     done = host.install_host(*PINNED)
     assert done.status == 0, f"the check itself: Sysbox did not install: {done.said[-2500:]}"
     answering(host)

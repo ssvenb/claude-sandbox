@@ -65,7 +65,9 @@ def main(path: str, args: list) -> None:
     if not os.path.exists(other) or args[0] == "network" or args[0] != "inspect" and own & set(args):
         os.execve(fake[0], [*fake, *args], env)
     if args[0] == "ps":
-        subprocess.run([*fake, *args], env=env)
+        code = subprocess.run([*fake, *args], env=env).returncode
+        subprocess.run([*theirs, *args], stderr=subprocess.DEVNULL)  # one that fails, whatever it is asked, has none to tell of
+        sys.exit(code)
     elif args[0] == "inspect" and own & set(args):  # some of them, or all
         head, refs = args[:3], args[3:]
         found = json.loads(subprocess.run([*fake, *head, *(r for r in refs if r in own)], env=env, stdout=subprocess.PIPE, check=True).stdout)

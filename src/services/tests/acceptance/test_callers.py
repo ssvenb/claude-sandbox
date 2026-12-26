@@ -1,5 +1,5 @@
 """Acceptance tests of who a request at a service's address is from (REQUIREMENTS.md › Services › Callers: SVC-14,
-SVC-24, SVC-25, SVC-27, SVC-31) and of SECURITY.md's SEC-103, on each service that has
+SVC-24, SVC-25, SVC-26, SVC-27, SVC-31) and of SECURITY.md's SEC-103, on each service that has
 the ops for it. The connection itself, its key and who has none (SEC-97, SEC-102, SEC-104, SVC-28, SVC-75) are in
 test_sealed_connections.py; a wrong op of a run's plugin in test_service_interface.py."""
 import os
@@ -78,6 +78,24 @@ def test_SVC_25_SVC_27_every_identitys_key_is_taken_and_refused_the_drivers_ops_
     with daemon.wire(daemon.token(identity)) as w:
         assert "ok" in w.call("hello")
         refused(w.call("forget_run", {"run": RUN}), identity, "forget_run")
+
+
+# What a run's container, and one beside it, may call (SVC-26): of the delegation service its tools (ORC-55), of the credential proxy its tunnel (CPX-07, from step 3 of part 4.4 on), of the others nothing.
+TOOLS = {"group", "start_session", "list_sessions", "read_session", "send_message", "answer_question", "interrupt_session", "stop_session", "resume_session", "delete_session", "wait_sessions", "create_branch", "merge_pull_request"}
+MAY = {"delegation": (TOOLS, set()), "credproxy": ({"tunnel"}, {"tunnel"})}
+
+
+def test_SVC_26_a_runs_container_and_one_beside_it_may_call_the_delegation_tools_and_the_tunnel_alone(each):
+    """SVC-26, SVC-27: of each service, the ops that name a run's container among their callers, and those that name a container beside it; each other op, but `hello` and `ping`, whose key makes no difference, is refused both with the kind `refused`, naming the caller and the op."""
+    ops = {n: op for n, op in ops_of(each).items() if n not in ("hello", "ping")}
+    service = "sandbox" if each.name == SANDBOX[1] else each.name
+    for caller, may in zip(("container", "sibling"), MAY.get(service, (set(), set())), strict=True):
+        declared = {n for n, op in ops.items() if caller in op["callers"]}
+        assert declared <= may and (service != "delegation" or declared == may), f"SVC-26: of the {service} service {caller} may call {declared}"
+        with each.wire(each.token(f"{caller}@{RUN}")) as w:
+            assert "ok" in w.call("hello")
+            for name in sorted(set(ops) - declared):
+                refused(w.call(name, args_for(ops[name])), f"{caller}@{RUN}", name)
 
 
 def test_SVC_27_the_job_executors_and_the_holders_ops_are_theirs_alone(home):

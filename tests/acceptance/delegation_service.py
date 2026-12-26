@@ -7,13 +7,17 @@ their own (Delegating), as its container and its unit start them.
     open_run {run, env, starter}                   the driver's: the run's group, role, day and agent from
                                                    env (SANDBOX_GROUP, SANDBOX_ROLE, RUN_CREATED or RUN_DATE,
                                                    AGENT); `starter` the environment its sessions get (ORC-67):
-                                                   a run opened without it is served no socket
+                                                   no request of a run opened without it is taken
     delegation_serve {run?, max_sessions?, roles?, close?}
-                                                   {dir}: the run's socket (delegation.SOCKET) in it, which the
-                                                   container has at /run/delegation; close: true closes it
+                                                   nothing: the run's requests are taken from now on (ORC-61);
+                                                   close: true, no longer (ORC-62)
     close_run {run}                                the driver's
-    the run's socket                               hello, then the tools of ORC-55 by name, as container@<run>,
-                                                   without a handshake (SVC-26, SVC-39: until part 4.4)
+    the tools of ORC-55 by name                    the run's container's, at the same address as the others', by
+                                                   the key of container@<run> (ORC-56, SVC-26)
+
+The container (Container) has the token at /run/claude-sandbox/token and the service's address in CLAUDE_SANDBOX_SERVICES (SBX-36). A test
+runs the container's programs on this machine, where that path is not a test's to write: it names another directory in SANDBOX_HANDED, as the
+containers of a run's own are told theirs (services/interface/wire.py's HANDED); without that variable the programs look at the path.
 """
 from __future__ import annotations
 
@@ -23,11 +27,13 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from support.harness import REPO
 
-from acceptance.services import (STATE, Daemon, Wire, address_of, close_run, driver_token, greeted, manifest, manifest_file,
+from acceptance.services import (ADDRESSES, STATE, Daemon, Wire, address_of, close_run, driver_token, greeted, manifest, manifest_file,
                                  open_run, prepare, shown, token)
 from acceptance.services import until as waiting
 
@@ -71,17 +77,18 @@ class Driver:
         except (OSError, ValueError):
             return False
 
-    def open(self, run: str, env: dict, max_sessions: int = 3, roles=()) -> str:
-        """The run opened on the service (once), held open as its process holds it (SVC-76), and its socket served
-        (ORC-61): the directory answered."""
+    def open(self, run: str, env: dict, max_sessions: int = 3, roles=()) -> "Container":
+        """The run opened on the service (once), held open as its process holds it (SVC-76), and its requests taken
+        (ORC-61): its container."""
         if run not in self.opened:
             said = open_run(self.home, run, env, DELEGATION[1], starter=starter_of(env))
             assert isinstance(said, dict) and "ok" in said, f"ORC-216: the driver's open_run {run} answered {said}"
             self.opened.append(run)
-        return self.call("delegation_serve", {"run": run, "max_sessions": max_sessions, "roles": list(roles)})["dir"]
+        self.call("delegation_serve", {"run": run, "max_sessions": max_sessions, "roles": list(roles)})
+        return Container(self.home, run)
 
     def close(self, run: str) -> None:
-        """The run's socket closed, as its host stage closes it at the run's end (ORC-62); the run stays open."""
+        """The run's requests taken no longer, as its host stage asks at the run's end (ORC-62); the run stays open."""
         self.call("delegation_serve", {"run": run, "close": True})
 
     def close_all(self) -> None:
@@ -91,6 +98,80 @@ class Driver:
             except (AssertionError, OSError):
                 pass
         self.opened.clear()
+
+
+class Container:
+    """The agent's container of the run `run`, as the delegation service of HOME `home` meets it: what it was handed (SBX-36), and
+    whatever a program in it may send."""
+
+    def __init__(self, home, run: str):
+        self.home, self.run, self.identity = Path(home), run, f"container@{run}"
+        self.token = token(home, self.identity)
+        self.folder = tempfile.TemporaryDirectory(prefix="handed-")  # gone with this object
+        file = Path(self.folder.name) / "token"
+        file.write_text(self.token)
+        file.chmod(0o600)
+
+    @property
+    def address(self) -> tuple[str, int]:
+        return address_of(self.home, DELEGATION[1])
+
+    def env(self) -> dict:
+        """The environment of its programs: the services it may call and no other (SBX-36), and where its token is."""
+        where = ",".join(f"{name}={shown(address_of(self.home, name))}" for name in ("credproxy", DELEGATION[1]))
+        env = {k: v for k, v in os.environ.items() if k not in ("DELEGATION_DIR", "SANDBOX_SERVICE_TOKEN")}
+        return {**env, "SANDBOX_LIB": str(REPO / "src"), ADDRESSES: where, "SANDBOX_HANDED": self.folder.name}
+
+    def wire(self, timeout: float = 30) -> Wire:
+        """A connection of its own to the service, hello said."""
+        return greeted(self.address, self.token, timeout)
+
+    def raw(self, line: bytes) -> dict:
+        """The service's answer to that line, past every check of the container's own programs."""
+        with self.wire() as w:
+            w.send(line)
+            return w.recv()
+
+    def ask(self, op: str, **args) -> dict:
+        """The service's answer to one request: {"ok"} or {"error"}."""
+        with self.wire(90) as w:
+            return w.call(op, args)
+
+    def taken(self) -> bool:
+        """Whether its requests are taken (ORC-61): one of a good shape is answered with its result."""
+        return "ok" in (self.ask("group") or {})
+
+
+class Asked(threading.Thread):
+    """One request of a run's container, on a connection of its own, after hello: `.answer()` waits for its
+    answer; `.took` the seconds until it came. `beside`: what the request says beside its op and args."""
+
+    def __init__(self, container: Container, op: str, beside: dict | None = None, **args):
+        super().__init__(daemon=True)
+        self.op, self.args, self.beside, self.said, self.took = op, args, beside or {}, None, None
+        self.wire = container.wire(90)
+        self.start()
+
+    def run(self):
+        began = time.monotonic()
+        try:
+            self.said = self.wire.call(self.op, self.args, **self.beside)
+        except (OSError, ValueError) as e:
+            self.said = f"{type(e).__name__}: {e}"
+        self.took = time.monotonic() - began
+        self.wire.close()
+
+    def answer(self, within: float = 30):
+        self.join(within)
+        assert not self.is_alive(), f"{self.op}: no answer within {within} s"
+        return self.said
+
+    def failed(self, within: float = 30) -> str:
+        """Its answer is an error of the kind `failed`: its message."""
+        said = self.answer(within)
+        assert isinstance(said, dict) and isinstance(said.get("error"), dict), f"{self.op} answered {said}"
+        assert said["error"].get("kind") == "failed", f"{self.op}: not the kind failed: {said}"
+        return said["error"]["message"]
 
 
 RUNS_OWN = ("SANDBOX_GROUP", "SANDBOX_ROLE")  # what of a run's environment its sessions never get (ORC-67)

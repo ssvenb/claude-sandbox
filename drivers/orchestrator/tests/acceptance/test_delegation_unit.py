@@ -16,7 +16,7 @@ from acceptance.services import STATE, command, manifest
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
-# ORC-55: the orchestrator's tools, each an op of the service on a run's socket (ORC-216).
+# ORC-55: the orchestrator's tools, each an op of the service for a run's container (ORC-216).
 TOOLS = ["group", "start_session", "list_sessions", "read_session", "send_message", "answer_question",
          "interrupt_session", "stop_session", "resume_session", "delete_session", "wait_sessions", "create_branch",
          "merge_pull_request"]
@@ -45,7 +45,7 @@ def test_ORC_58_ORC_76_the_orchestrator_drivers_manifest_declares_its_own_unit_a
 
 def test_ORC_58_ORC_59_the_service_answers_at_its_address_and_keeps_HOMEs_delegation_directory(delegation_home):
     """ORC-58, ORC-59, SVC-10, SVC-71: started as its container starts it, the delegation service answers at its address, and
-    $HOME/.local/state/claude-sandbox/delegation (0700) is its directory, for its runs' sockets."""
+    $HOME/.local/state/claude-sandbox/delegation (0700) is its directory, with no socket in it."""
     d = delegation_home.delegation()
     assert d.running(), f"ORC-59: nothing answers at {d.address}:\n{d.said()}"
     own = delegation_home.path / STATE / DELEGATION[1]
@@ -55,15 +55,16 @@ def test_ORC_58_ORC_59_the_service_answers_at_its_address_and_keeps_HOMEs_delega
 @pytest.mark.parametrize("variable", ["XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMPDIR", "SANDBOX_DELEGATION_DIR"])
 def test_ORC_59_its_directory_is_HOMEs_whatever_the_environment_says(delegation_home, variable):
     """ORC-59: whatever XDG_STATE_HOME, XDG_RUNTIME_DIR, TMPDIR or SANDBOX_DELEGATION_DIR say (a
-    systemd unit, a login shell), a run's socket is in HOME's delegation directory, and nowhere they name."""
+    systemd unit, a login shell), what it keeps is in HOME's delegation directory, and nothing of it where they name."""
     elsewhere = delegation_home.path / "elsewhere"
     elsewhere.mkdir(mode=0o700)
     d = delegation_home.delegation(**{variable: str(elsewhere)})
     own = delegation_home.path / STATE / DELEGATION[1]
     assert d.running(), f"ORC-59: nothing answers at {d.address} with {variable}={elsewhere}:\n{d.said()}"
-    served = Path(d.driver.open("abc123", run_env(delegation_home.env)))
-    assert own in served.parents, f"ORC-59: the run's socket is in {served}, not in {own}"
-    assert not [p for p in elsewhere.rglob("*") if p.is_socket()], f"ORC-59: it listens in {variable}'s {elsewhere}"
+    d.driver.open("abc123", run_env(delegation_home.env))
+    kept = [p for p in own.rglob("*") if p.is_file() and "abc123" in str(p)]
+    assert kept, f"ORC-59, SVC-10: nothing of the run is kept in {own}: {list(own.rglob('*'))}"
+    assert not list(elsewhere.rglob("*delegation*")) and not [p for p in delegation_home.path.rglob("*") if p.is_socket() and own in p.parents], f"ORC-59: {list(elsewhere.rglob('*'))}"
 
 
 def test_ORC_59_no_directory_in_tmp(delegation_home):
@@ -92,8 +93,7 @@ def test_ORC_216_its_ops_are_service_interface_ops_delegation_serve_for_a_runs_p
 
 
 def test_ORC_216_the_tools_are_ops_of_the_runs_container_alone(delegation_home):
-    """ORC-216, ORC-55, SVC-26: each of the orchestrator's tools is an op only `container@<run>` (a
-    request on the run's socket) may call."""
+    """ORC-216, ORC-55, SVC-26: each of the orchestrator's tools is an op only `container@<run>` may call."""
     d = delegation_home.delegation()
     assert d.running(), f"ORC-216: nothing answers at {d.address}:\n{d.said()}"
     ops = hello(d)

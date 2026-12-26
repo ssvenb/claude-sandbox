@@ -1,7 +1,7 @@
 """Fixtures of the delegation service's acceptance tests of an orchestrator's integration branch
 (ORC-180..ORC-192): the whole way an orchestrator's `create_branch` and `merge_pull_request` go. The
-orchestrator's agent (its MCP server, plugins/orchestrator/bin/orchestrator-mcp) on its run's socket,
-which the delegation service opened as the run's host stage asks it; the forge operations the
+orchestrator's agent (its MCP server, plugins/orchestrator/bin/orchestrator-mcp) with its container's token,
+whose requests the delegation service takes as the run's host stage asks it; the forge operations the
 orchestrator driver (drivers/orchestrator) asks for through the driver interface (`views.provided`,
 PLG-58), which the polling service of this user runs from a checkout of the test's own as the one enabled provider's action:
 either the github plugin's (GH-26), with token-auth's github-app minter answering with HOST_TOKEN (the
@@ -297,7 +297,7 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     forge_log, answers = sb.tmp / "forge-calls.jsonl", sb.tmp / "forge-answers.json"
     add_providers(sb.tmp / "plugins", forge_log, answers)
     settings = settings_of(sb)  # the settings directory (SET-31), auth.json's "coder" there (the github fixture's)
-    home = short_tmp / "orch-home"  # short: the run's socket under it (ORC-59) is a path the MCP server connects to
+    home = short_tmp / "orch-home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(settings))
@@ -375,9 +375,9 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
         env = run_env(os.environ, RUN_ID=RUN_ID, RUN_DATE=RUN_DATE, AGENT="claude", RUN_BRANCH=started_on["branch"],
                       PROJECT_CONFIG_FILE=str(settings / f"projects/{on}.json"), SANDBOX_PROJECT=on,
                       REPO_URL=json.loads((settings / f"projects/{on}.json").read_text())["repo"])
-    opened = {"dir": service.driver.open(RUN_ID, env)}
+    w.container = service.driver.open(RUN_ID, env)
     proc = subprocess.Popen([sys.executable, str(MCP)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                            env={**os.environ, "SANDBOX_LIB": str(REPO / "src"), "DELEGATION_DIR": opened["dir"]})
+                            env=w.container.env())
     calls = iter(range(1, 10**6))
 
     def rpc(method, **params):
@@ -409,7 +409,7 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
             return json.loads(text), False
         except ValueError:
             return text, False
-    w.agent = types.SimpleNamespace(tool=tool, rpc=rpc, dir=opened["dir"])
+    w.agent = types.SimpleNamespace(tool=tool, rpc=rpc)
     w.integration, w.main_head, w.host_token, w.run_id, w.run_date = INTEGRATION, MAIN_HEAD, HOST_TOKEN, RUN_ID, RUN_DATE
     w.said, w.until = said, until
 
@@ -419,7 +419,6 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
         if daemon is not None and daemon.poll is not None:
             daemon.polling_again(dict(os.environ))
     w.restart_polling = restart_polling
-    w.dir = opened["dir"]
     w.env = env
     yield w
     proc.stdin.close()

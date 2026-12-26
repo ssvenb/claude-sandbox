@@ -1,21 +1,19 @@
 """REQUIREMENTS.md › Plugins › orchestrator › Delegation service (ORC-76, ORC-295, ORC-297..ORC-300) and
 SECURITY.md › Plugins › orchestrator (ORC-302): the delegation service (layer 3: the orchestrator runs'
-sockets, the shape of what comes on them) and the orchestrator driver (drivers/orchestrator: what the
+requests, taken by the key of each run's container, and their shape) and the orchestrator driver (drivers/orchestrator: what the
 tools do, the events' delivery) as two processes, each started as its unit starts it, stopped, killed
-and started again under an orchestrator's open requests. Requests are sent on the run's socket as
-anything in its container may send them (acceptance/services.py's Wire)."""
+and started again under an orchestrator's open requests. Requests are sent with the key of the run's
+container as anything in it may send them (acceptance/delegation_service.py's Asked)."""
 import json
 import os
 import sys
-import threading
 import time
-from pathlib import Path
 
 import pytest
 from support.harness import REPO, load
 
-from acceptance.delegation_service import (DRIVER_UNIT, Delegating, OrchestratorDriver, needs_split, run_env, split)
-from acceptance.services import ADDRESSES, SANDBOX, Wire, host_environment, needs_services, prepare, service_daemon
+from acceptance.delegation_service import (DRIVER_UNIT, Asked, Delegating, OrchestratorDriver, needs_split, run_env, split)
+from acceptance.services import ADDRESSES, SANDBOX, host_environment, needs_services, prepare, service_daemon
 from acceptance.services import until as waiting
 from interfaces.driver.host import sessions
 
@@ -30,41 +28,6 @@ def orchestrating(*groups):
     return {"groupSettings": {g: {"orchestrates": True} for g in groups}}
 
 
-class Asked(threading.Thread):
-    """One request on a run's socket, on a connection of its own, after hello: `.answer()` waits for its
-    answer; `.took` the seconds until it came. `beside`: what the request says beside its op and args."""
-
-    def __init__(self, directory: str, op: str, beside: dict | None = None, **args):
-        super().__init__(daemon=True)
-        self.op, self.args, self.beside, self.said, self.took = op, args, beside or {}, None, None
-        [sock] = [p for p in Path(directory).iterdir() if p.is_socket()]
-        self.wire = Wire(sock, timeout=90)
-        hello = self.wire.call("hello")
-        assert isinstance(hello, dict) and "ok" in hello, f"SVC-15: hello on the run's socket answered {hello}"
-        self.start()
-
-    def run(self):
-        began = time.monotonic()
-        try:
-            self.said = self.wire.call(self.op, self.args, **self.beside)
-        except (OSError, ValueError) as e:
-            self.said = f"{type(e).__name__}: {e}"
-        self.took = time.monotonic() - began
-        self.wire.close()
-
-    def answer(self, within: float = 30):
-        self.join(within)
-        assert not self.is_alive(), f"{self.op}: no answer within {within} s"
-        return self.said
-
-    def failed(self, within: float = 30) -> str:
-        """Its answer is an error of the kind `failed`: its message."""
-        said = self.answer(within)
-        assert isinstance(said, dict) and isinstance(said.get("error"), dict), f"{self.op} answered {said}"
-        assert said["error"].get("kind") == "failed", f"{self.op}: not the kind failed: {said}"
-        return said["error"]["message"]
-
-
 class OneProcess:
     """`apart` in a checkout where the two are one process still: a test's first use of it fails saying so."""
 
@@ -75,7 +38,7 @@ class OneProcess:
 @pytest.fixture
 def apart(tmp_path, short_tmp, monkeypatch, request, docker_env):
     """`apart.service` and `apart.orchestrator`, neither started; `apart.open(run, group, role)` a run
-    opened on the service and its socket served: its directory; `apart.held` the sessions."""
+    opened on the service and its requests taken: its container; `apart.held` the sessions."""
     needs_services()
     if not split():
         return OneProcess()
@@ -88,7 +51,7 @@ def apart(tmp_path, short_tmp, monkeypatch, request, docker_env):
     (settings / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
     (settings / "roles.json").write_text(json.dumps(
         {"lead": orchestrating("work"), "boss": orchestrating("home"), "coder": {}}))
-    home = short_tmp / "home"  # short: a run's socket under it (ORC-59)
+    home = short_tmp / "home"
     monkeypatch.setenv("HOME", str(home))
     for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
         monkeypatch.setenv(name, value)
@@ -115,17 +78,17 @@ def apart(tmp_path, short_tmp, monkeypatch, request, docker_env):
 # --- ORC-295, ORC-297: a request handed to the driver, or to none ------------------------------------
 
 def test_ORC_295_a_request_is_answered_with_the_drivers_result_or_its_errors_kind_and_message(apart):
-    """ORC-295: a tool on the run's socket is answered with what the orchestrator driver answers: its
+    """ORC-295: a tool the run's container asks for is answered with what the orchestrator driver answers: its
     result (`group`), or its error's kind and message (a project of another group: refused, naming it;
     a session it did not start: not_found)."""
     apart.service.start()
     apart.orchestrator.start()
-    directory = apart.open()
-    group = Asked(directory, "group").answer()
+    container = apart.open()
+    group = Asked(container, "group").answer()
     assert isinstance(group, dict) and group.get("ok", {}).get("group") == "work", f"ORC-295: {group}"
-    refused = Asked(directory, "start_session", project="blog", role="coder", task="x").answer()
+    refused = Asked(container, "start_session", project="blog", role="coder", task="x").answer()
     assert refused.get("error", {}).get("kind") == "refused" and "blog" in refused["error"]["message"], f"ORC-295: {refused}"
-    unknown = Asked(directory, "read_session", id="nosuch").answer()
+    unknown = Asked(container, "read_session", id="nosuch").answer()
     assert unknown.get("error", {}).get("kind") == "not_found", f"ORC-295: {unknown}"
 
 
@@ -135,10 +98,10 @@ def test_ORC_297_ORC_159_without_a_driver_a_request_fails_after_10_s_naming_its_
     after it came, naming claude-sandbox-orchestrator.service; ORC-159: one of a bad shape, never handed
     to a driver, is refused at once all the same."""
     apart.service.start()
-    directory = apart.open()
-    asked = [Asked(directory, "list_sessions"), Asked(directory, "start_session", project="app", role="coder", task="x"),
-             Asked(directory, "wait_sessions", timeout=0)]
-    bad = Asked(directory, "start_session", project="app", role="coder")
+    container = apart.open()
+    asked = [Asked(container, "list_sessions"), Asked(container, "start_session", project="app", role="coder", task="x"),
+             Asked(container, "wait_sessions", timeout=0)]
+    bad = Asked(container, "start_session", project="app", role="coder")
     assert bad.answer(5).get("error", {}).get("kind") == "bad_request", f"ORC-159: {bad.said}"
     for a in asked:
         message = a.failed(25)
@@ -170,9 +133,9 @@ def test_ORC_298_a_request_whose_driver_is_gone_fails_at_once_saying_it_may_have
     once (not at its timeout, nor after ORC-297's 10 s), saying that it may have been carried out."""
     apart.service.start()
     apart.orchestrator.start()
-    directory = apart.open()
-    assert "ok" in Asked(directory, "group").answer()  # the driver is connected
-    asked = Asked(directory, "wait_sessions", timeout=60)
+    container = apart.open()
+    assert "ok" in Asked(container, "group").answer()  # the driver is connected
+    asked = Asked(container, "wait_sessions", timeout=60)
     time.sleep(2)
     assert asked.said is None, f"the wait did not stay open: {asked.said}"
     killed = time.monotonic()
@@ -190,13 +153,13 @@ def test_ORC_298_a_request_its_driver_took_is_handed_to_no_driver_again(orchestr
     o = orchestrator
     o.provider("forger")
     o.forge_answer("forge.create-branch", {"seconds": 6, "created": True, "message": "made it"})
-    asked = Asked(o.dir, "create_branch", project="app")
+    asked = Asked(o.container, "create_branch", project="app")
     assert waiting(lambda: len(o.forge_calls()) == 1 or asked.said is not None, 30), "the provider was never asked"
     assert asked.said is None, asked.said
     o.service.orchestrator.kill()
     assert carried_out(asked.failed(10)), f"ORC-298: {asked.said}"
     o.service.orchestrator.start()
-    assert "ok" in Asked(o.dir, "group").answer(), "the driver started again takes no request"
+    assert "ok" in Asked(o.container, "group").answer(), "the driver started again takes no request"
     time.sleep(3)
     assert len(o.forge_calls()) == 1, f"ORC-298: the request was handed out again: {o.forge_calls()}"
 
@@ -208,8 +171,8 @@ def test_ORC_299_a_second_driver_stops_with_status_1_leaving_the_first(apart):
     exit status 1; the first runs on and answers the runs' requests."""
     apart.service.start()
     apart.orchestrator.start()
-    directory = apart.open()
-    assert "ok" in Asked(directory, "group").answer()  # the first is connected
+    container = apart.open()
+    assert "ok" in Asked(container, "group").answer()  # the first is connected
     second = OrchestratorDriver(apart.driver.home, apart.orchestrator.env)
     second.start()
     try:
@@ -218,12 +181,12 @@ def test_ORC_299_a_second_driver_stops_with_status_1_leaving_the_first(apart):
     finally:
         second.stop()
     assert apart.orchestrator.running(), f"ORC-299: the first driver stopped too:\n{apart.orchestrator.said()}"
-    assert Asked(directory, "group").answer().get("ok", {}).get("group") == "work"
+    assert Asked(container, "group").answer().get("ok", {}).get("group") == "work"
 
 
 # --- ORC-76, ORC-300: the driver connects, and again ----------------------------------------------------
 
-def test_ORC_76_ORC_300_a_driver_started_first_serves_no_socket_and_connects_once_the_service_answers(apart):
+def test_ORC_76_ORC_300_a_driver_started_first_serves_no_address_and_connects_once_the_service_answers(apart):
     """ORC-300: started while no delegation service answers, the driver goes on trying (past the 10 s a
     client gives a service, SVC-08) and is connected within about 2 s of the service's start; ORC-76: it
     serves the delegation service's address itself at no time."""
@@ -238,16 +201,16 @@ def test_ORC_76_ORC_300_a_driver_started_first_serves_no_socket_and_connects_onc
 
 def test_ORC_300_ORC_64_the_driver_connects_again_after_the_service_restarted(apart):
     """ORC-300, ORC-64: the delegation service stopped and started again: the driver runs on, connects
-    again within about 2 s, and a request on the run's socket, opened again, is answered."""
+    again within about 2 s, and a request of the run's container, whose requests are taken again, is answered."""
     apart.service.start()
     apart.orchestrator.start()
-    directory = apart.open()
-    assert "ok" in Asked(directory, "group").answer()
+    container = apart.open()
+    assert "ok" in Asked(container, "group").answer()
     apart.service.stop()
     time.sleep(3)
     assert apart.orchestrator.running(), f"ORC-300: the driver stopped with the service:\n{apart.orchestrator.said()}"
     apart.service.start()
-    asked = Asked(directory, "group")
+    asked = Asked(container, "group")
     assert asked.answer(15).get("ok", {}).get("group") == "work", f"ORC-300: {asked.said}"
     assert asked.took < 5, f"ORC-300: the driver connected again only after {asked.took:.1f} s"
 
@@ -303,26 +266,26 @@ def test_ORC_301_INST_90_the_driver_takes_its_settings_directory_from_the_enviro
 
 def test_ORC_302_the_requests_and_their_answers_are_ops_of_the_driver_alone(apart):
     """ORC-302, SVC-27: `requests` (the stream the driver takes the requests from) and `answer` are ops
-    the driver alone may call; a run's container on its socket and a run's plugin by its token are
+    the driver alone may call; a run's container and a run's plugin, each by its key, are
     refused both."""
     apart.service.start()
-    directory = apart.open()
+    container = apart.open()
     with apart.service.wire() as w:
         ops = w.call("hello")["ok"]["ops"]
     assert {"requests", "answer"} <= set(ops), f"ORC-302: no ops requests and answer: {sorted(ops)}"
     assert ops["requests"]["stream"] is True, ops["requests"]
     for op in ("requests", "answer"):
         assert ops[op]["callers"] == ["driver"], f"ORC-302: {op} callable by {ops[op]['callers']}"
-        said = Asked(directory, op).answer(5)
-        assert said.get("error", {}).get("kind") == "refused", f"ORC-302: {op} on the run's socket: {said}"
+        said = Asked(container, op).answer(5)
+        assert said.get("error", {}).get("kind") == "refused", f"ORC-302: {op} by the run's container: {said}"
         with apart.service.wire(apart.service.token(f"plugin:orchestrator@{WORK}")) as w:
             w.call("hello")
             said = w.call(op)
         assert said.get("error", {}).get("kind") == "refused", f"ORC-302: {op} by the run's plugin: {said}"
 
 
-def test_ORC_302_a_request_is_the_runs_whose_socket_it_came_on_whatever_it_says(apart):
-    """ORC-302, SVC-26: two orchestrator runs, of groups work and home. A request on the first's socket
+def test_ORC_302_ORC_56_a_request_is_the_runs_whose_key_its_connection_was_made_with_whatever_it_says(apart):
+    """ORC-302, ORC-56, SVC-25: two orchestrator runs, of groups work and home. A request by the key of the first's container
     is the first's: `group` answers work, and a session it starts is the first run's (its parent); one that carries a token, the
     other run's, is no request of the wire's (SVC-14, SVC-19), and is refused, never taken as the other run's; an argument naming the other run is refused (ORC-159)."""
     apart.service.start()
@@ -332,7 +295,7 @@ def test_ORC_302_a_request_is_the_runs_whose_socket_it_came_on_whatever_it_says(
     assert Asked(theirs, "group").answer().get("ok", {}).get("group") == "home"
     assert Asked(mine, "group").answer().get("ok", {}).get("group") == "work"
     said = Asked(mine, "group", beside={"token": forged}).answer()
-    assert said.get("error", {}).get("kind") == "bad_request", f"SVC-19: a request with a token on the run's socket: {said}"
+    assert said.get("error", {}).get("kind") == "bad_request", f"SVC-19: a request with a token in it: {said}"
     started = Asked(mine, "start_session", project="app", role="coder", task="look around").answer()
     assert "ok" in started, f"ORC-302: {started}"
     [s] = apart.held.list()

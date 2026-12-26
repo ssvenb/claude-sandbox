@@ -118,7 +118,7 @@ def everywhere(host, name: str) -> str:
 
 def test_SEC_116_the_drivers_token_is_in_the_runs_container_alone(host, one):
     """SEC-116, SBX-32: the secret of the run's container holds the driver's token (`driver`) and the holder's of this session (`holder`), the executor's its own (`token`); of the driver's, the holder's and the user's executor's tokens neither the executor's container nor the agent's has one, in
-    a file or in a process's environment; no container's definition has any, which whoever may ask Docker reads."""
+    a file or in a process's environment; the agent's has that of `container@<run>` and no other (SBX-36), which neither of the other two has; no container's definition has any, which whoever may ask Docker reads."""
     s = one()
     driver, holder = host.sh(f"cat {STATE}/driver.token", user=NAME).strip(), f"holder@{s.id}"
     run, executor = secret_of(host, s.own), secret_of(host, s.executor)
@@ -129,8 +129,10 @@ def test_SEC_116_the_drivers_token_is_in_the_runs_container_alone(host, one):
     assert has[s.executor] >= {mine}, "the check itself: the executor's own token is not found"
     for name, tokens in has.items():
         wrong = {t for t in tokens if t in ("driver", "executor") or t.startswith("holder@") or "@" in t and not t.partition("@")[2].startswith(s.run)}
+        wrong |= {t for t in tokens if t.startswith("container@")} if name != s.agent else set()
         assert not wrong, f"SEC-116: {name} has the tokens of {wrong}"
-    assert not has[s.agent], f"SEC-116: the agent's container has the tokens of {has[s.agent]}"
+    of = container(host, s.own)["Config"]["Labels"]["claude-sandbox.run"]
+    assert has[s.agent] == {f"container@{of}"}, f"SEC-116, SBX-36: the agent's container has the tokens of {has[s.agent]}"
     for name in names(host):
         assert not (found := token_of(json.dumps(container(host, name)))), f"SEC-116: the definition of {name} has the tokens of {found}"
 

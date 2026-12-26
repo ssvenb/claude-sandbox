@@ -4,8 +4,9 @@ image: a small one whose program does nothing and ends with SIGTERM; the project
 
     lay_out(host)               before install.sh: that image's recipe, the plugin `probe` (PROBE) and the agent's login in place, the checkout committed
     project(host, name, …)      a project of that name; `plugins` beside the probe
+    roles(host)                 the roles CODER, a project's run's, LEAD, which orchestrates the group with the orchestrator plugin, and HELPER, which has the plugin and orchestrates nothing (ORC-222, ORC-223)
     Runs(host)                  what a driver does, with the checkout's driver interface, as NAME:
-      .start(run=None, …)       a chat session of a new run: a Session; `ui="terminal"`; `resume=True` the run `run` again; `env` what the driver's environment has besides; `project`
+      .start(run=None, …)       a chat session of a new run: a Session; `ui="terminal"`; `resume=True` the run `run` again; `env` what the driver's environment has besides; `project`; `role`, and `group`: that group's run, of no project
       .refused(**env)           why the driver interface starts none
       .sessions()               {id: its summary}; .end() every session the test started, ended and deleted, and nothing of them left
     Session                     .id, .run (its RUN_ID), .own, .executor, .agent: its containers' names (SBX-32)
@@ -26,6 +27,7 @@ import shlex
 from acceptance.stack_host import HOME, NAME, STATE
 
 GROUP, PROJECT, TOKEN = "g", "p", "of-the-agents-login"
+CODER, LEAD, HELPER = "coder", "lead", "helper"
 RECIPE = 'FROM python:3.13-alpine\nENTRYPOINT ["python3", "-u", "-c", "import signal, sys, time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); print(\'the agent runs\'); [time.sleep(3600) for _ in iter(int, 1)]"]\n'
 PLUGIN = {"name": "probe", "title": "probe", "scope": "project", "priority": 50, "settings": [{"key": "host", "env": "PROBE_HOST", "type": "string", "label": "host", "description": "host"}]}
 PROBE = r'''
@@ -60,7 +62,7 @@ os.environ.update(asked.get("env") or {})
 held, what = sessions.connect(), asked["what"]
 try:
     if what == "start" and asked["ui"] == "chat":
-        said = held.run(asked["project"], "resume" if asked["resume"] else "run", asked["run"], group=asked.get("group", ""))["session"]
+        said = held.run(asked["project"], "resume" if asked["resume"] else "run", asked["run"], role=asked.get("role", ""), group=asked.get("group", ""))["session"]
     elif what == "start":
         said = held.terminal(["--project", asked["project"], "--resume" if asked["resume"] else "--run-id", asked["run"]], project=asked["project"], run_id=asked["run"],
                              kind="resume" if asked["resume"] else "run", size=[24, 80])["session"]
@@ -93,6 +95,12 @@ def lay_out(host) -> None:
 def project(host, name: str, plugins: dict | None = None, **more) -> None:
     host.sh(f"cat >{HOME}/.config/claude-sandbox/projects/{name}.json", user=NAME, input=json.dumps({
         "group": GROUP, "repo": "https://github.com/o/widget.git", "plugins": {"probe": {"enabled": True}, **(plugins or {})}, **more}))
+
+
+def roles(host) -> None:
+    plugin = {"plugins": {"orchestrator": {"enabled": True}}}
+    host.sh(f"cat >{HOME}/.config/claude-sandbox/roles.json", user=NAME, input=json.dumps({
+        CODER: {}, LEAD: {"groupSettings": {GROUP: {"orchestrates": True, **plugin}}}, HELPER: {"groupSettings": {GROUP: plugin}}}))
 
 
 def inside(host, container: str, code: str, *args):
@@ -139,8 +147,8 @@ class Runs:
         place = shlex.quote(self.host.checkout)
         return json.loads(self.host.sh(f"{place}/.venv/bin/python - {place} {shlex.quote(json.dumps({'what': what, **asked}))}", user=NAME, input=DRIVER).splitlines()[-1])
 
-    def asked(self, run=None, resume: bool = False, ui: str = "chat", project: str = PROJECT, env: dict | None = None) -> dict:
-        return self.ask("start", run=run or secrets.token_hex(3), resume=resume, ui=ui, project=project, env=env)
+    def asked(self, run=None, resume: bool = False, ui: str = "chat", project: str = PROJECT, env: dict | None = None, role: str = "", group: str = "") -> dict:
+        return self.ask("start", run=run or secrets.token_hex(3), resume=resume, ui=ui, project="" if group else project, env=env, role=role, group=group)
 
     def start(self, run=None, **how) -> Session:
         said = self.asked(run, **how)
@@ -205,4 +213,4 @@ def secret_of(host, name: str) -> dict:
 
 def token_of(text: str) -> list[str]:
     """The identities of the tokens in a text."""
-    return re.findall(r"\b((?:driver|executor|holder|plugin:[\w-]+|agent:[\w-]+)(?:@[\w-]+)?)\.[0-9a-f]{64}\b", text)
+    return re.findall(r"\b((?:driver|executor|holder|container|sibling|plugin:[\w-]+|agent:[\w-]+)(?:@[\w-]+)?)\.[0-9a-f]{64}\b", text)

@@ -130,7 +130,7 @@ def test_SBX_35_the_last_lines_are_there_though_another_container_prints_100000_
     wanted = [f"{mark} {i}" for i in range(11, 31)]
     broker.until(lambda: last(broker, quiet) == wanted, 30)
     assert last(broker, quiet) == wanted, f"SBX-35: beside a burst: {last(broker, quiet)}"
-    assert last(broker, burst, 1) == ["burst 99999"], f"SBX-35: of the burst itself: {last(broker, burst, 1)}"
+    # Nothing is asked of the burst's own last lines: "a burst can also cost the last lines that SBX-35 shows" (ARCHITECTURE.md, To be shown first, part 4.3b2: the journal is the log of a run's own containers).
     text = (REPO / "README.md").read_text()
     assert RUN in text and "RateLimitBurst" in text, f"ARCHITECTURE.md, To be shown first: the README does not say that the journal may lack lines of {RUN}, and what sets the limit (RateLimitBurst)"
 

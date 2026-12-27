@@ -5,7 +5,7 @@ FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd
 COPY checkout/ /checkout/
 WORKDIR /checkout/web
 # The host's authorities, by which npm reaches its registry behind a proxy that opens TLS, are mounted for this one step: no layer has them, of this stage either.
-RUN --mount=type=cache,target=/root/.npm --mount=type=bind,source=certificates,target=/certificates \
+RUN --mount=type=bind,source=certificates,target=/certificates --mount=type=cache,target=/root/.npm \
     if [ -s /certificates/host.crt ]; then export NODE_EXTRA_CA_CERTS=/certificates/host.crt; fi; \
     npm ci --no-audit --no-fund && npm run build
 

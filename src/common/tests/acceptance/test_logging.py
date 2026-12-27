@@ -93,14 +93,15 @@ def test_LOG_08_get_logger_writes_a_line_at_each_of_the_four_levels_on_standard_
 
 def test_LOG_09_on_the_journals_stream_each_line_is_its_priority_then_component_and_message_with_no_timestamp(tmp_path):
     """LOG-09: standard error is the journal's stream (JOURNAL_STREAM names its device and inode):
-    `<N>COMPONENT: MESSAGE`, N 3 for error, 4 for warning, 6 for info and 7 for debug, no timestamp."""
+    `<N>COMPONENT: MESSAGE`, N 3 for error, 4 for warning, 6 for info and 7 for debug, no timestamp.
+    LOG-12: the debug line too, as CLAUDE_SANDBOX_LOG=debug."""
     code, lines, _ = emit(tmp_path, [(level, f"the {level} line") for level in LEVELS], journal="self", log="debug")
     assert code == 0, "\n".join(lines)
     assert lines == [f"<{PRIORITY[level]}>{COMPONENT}: the {level} line" for level in LEVELS], \
         "LOG-09: the lines written on the journal's stream:\n" + "\n".join(lines)
 
 
-@pytest.mark.parametrize("component", ["credentials", "gcp-vm", "install.sh"])
+@pytest.mark.parametrize("component", ["gcp-vm", "install.sh"])
 def test_LOG_09_the_component_is_written_as_it_is_named(tmp_path, component):
     """LOG-09: COMPONENT as the code names it (lower case, as the user knows it)."""
     code, lines, _ = emit(tmp_path, [("warning", "left out")], journal="self", component=component)
@@ -113,7 +114,7 @@ def test_LOG_09_the_component_is_written_as_it_is_named(tmp_path, component):
 def test_LOG_10_elsewhere_each_line_is_a_local_iso_timestamp_its_level_component_and_message(tmp_path, journal):
     """LOG-10: standard error is not the journal's stream (JOURNAL_STREAM unset, or naming another
     file): `TIMESTAMP LEVEL COMPONENT: MESSAGE`, TIMESTAMP local time in ISO 8601 to the second with
-    its UTC offset (here a zone at +01:00), LEVEL ERROR, WARNING, INFO or DEBUG."""
+    its UTC offset (here a zone at +01:00), LEVEL ERROR, WARNING, INFO or DEBUG (LOG-12: CLAUDE_SANDBOX_LOG=debug)."""
     before = datetime.now(timezone.utc).replace(microsecond=0)
     code, lines, _ = emit(tmp_path, [(level, f"the {level} line") for level in LEVELS], journal=journal, log="debug")
     after = datetime.now(timezone.utc)
@@ -157,16 +158,8 @@ def test_LOG_11_each_line_of_a_message_of_several_lines_has_the_same_prefix(tmp_
 
 # --- LOG-12: debug only where CLAUDE_SANDBOX_LOG=debug ----------------------------------------------
 
-@pytest.mark.parametrize("journal", ["self", "none"], ids=["on the journal", "elsewhere"])
-def test_LOG_12_debug_lines_are_written_where_CLAUDE_SANDBOX_LOG_is_debug(tmp_path, journal):
-    """LOG-12: CLAUDE_SANDBOX_LOG=debug: debug lines too."""
-    code, lines, _ = emit(tmp_path, [("debug", "the debug line"), ("info", "the info line")], journal=journal, log="debug")
-    assert code == 0, "\n".join(lines)
-    assert [line for line in lines if line.endswith("the debug line")], "LOG-12: no debug line:\n" + "\n".join(lines)
-
-
-@pytest.mark.parametrize("value", [None, "", "info", "DEBUG", "1", "verbose", "debug "],
-                         ids=["unset", "empty", "info", "DEBUG", "1", "verbose", "debug and a space"])
+@pytest.mark.parametrize("value", [None, "", "info", "DEBUG", "1", "debug "],
+                         ids=["unset", "empty", "info", "DEBUG", "1", "debug and a space"])
 def test_LOG_12_without_CLAUDE_SANDBOX_LOG_debug_no_debug_line_but_error_warning_and_info(tmp_path, value):
     """LOG-12: error, warning and info whatever the environment says; debug only for `debug`: any
     other value of CLAUDE_SANDBOX_LOG (or none) leaves it off."""

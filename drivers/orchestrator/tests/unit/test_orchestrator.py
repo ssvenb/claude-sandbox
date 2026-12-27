@@ -119,7 +119,8 @@ class PollHeld:
 
 
 @pytest.fixture
-def orch(tmp_path):
+def orch(tmp_path, monkeypatch):
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # the driver's own, by which it asks for the settings (USR-19)
     (tmp_path / "projects").mkdir()
     for name, group in (("app", "work"), ("api", "work"), ("blog", "home")):
         (tmp_path / f"projects/{name}.json").write_text(json.dumps({"group": group}))
@@ -134,6 +135,18 @@ def orch(tmp_path):
     orch.polling_, orch.polling_asked = polling, asked
     return orch
 
+
+
+def test_USR_19_the_settings_are_asked_for_with_the_drivers_own_environment_whatever_the_runs_starters_is(orch, monkeypatch, tmp_path):
+    """The starter's may have another HOME, whose token proves nothing to this one's services; what the sessions run with stays the starter's."""
+    asked = []
+    monkeypatch.setattr(main.settings, "Settings", lambda env, made=main.settings.Settings: asked.append(env) or made(env))
+    orch.env = {"HOME": str(tmp_path / "another"), "SANDBOX_SETTINGS_DIR": str(tmp_path / "another/settings")}
+    assert orch.group_()["projects"] == ["api", "app"] and [r["name"] for r in orch.group_()["roles"]] == ["coder", "reviewer"]
+    with pytest.raises(delegation.Refused, match="has no repo"):
+        orch._provided("app", "forge.merge", {})
+    orch.start("app", "coder", "x")
+    assert orch.held.asked[-1][4]["env"] == orch.env and asked and all(env is None or env["HOME"] != orch.env["HOME"] for env in asked)
 
 
 TOOL = {method: tool for tool, method in main.TOOLS.items()}  # an Orchestrator's method: its tool (ORC-55)

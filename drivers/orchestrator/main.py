@@ -80,7 +80,7 @@ class Orchestrator:
         # kept it (SET-78) is its integration branch on every other project (ORC-180).
         self.started_on, self.own_branch = started_on, own_branch
         self.max, self.allowed = max_sessions, tuple(allowed)
-        self.env = env  # its run's starter's: what the sessions it starts run with, and whose configuration it checks
+        self.env = env  # its run's starter's: what the sessions it starts run with; the settings are asked for with this process's own (USR-19)
         self.lock = threading.Lock()  # one start at a time: the limit holds
         self.polling = polling  # the polling service, for the forge's operations (ORC-183)
         self.seen = {}  # run id: how its session was when a wait last answered (before the first: when its requests began to be taken)
@@ -99,13 +99,13 @@ class Orchestrator:
     # --- what it may start ---------------------------------------------------------------------
 
     def projects(self):
-        return delegation.projects(self.env, self.group)
+        return delegation.projects(os.environ, self.group)
 
     def roles(self):
         """The roles it may hand out: any but its own and those that orchestrate its group, of
         --roles when given (ORC-65, ORC-73)."""
-        orchestrators = delegation.orchestrators(self.env, self.group)
-        return {name: r for name, r in delegation.roles(self.env).items()
+        orchestrators = delegation.orchestrators(os.environ, self.group)
+        return {name: r for name, r in delegation.roles(os.environ).items()
                 if name != self.role and name not in orchestrators and (not self.allowed or name in self.allowed)}
 
     def _may(self, project, role):
@@ -113,7 +113,7 @@ class Orchestrator:
             raise delegation.Refused(f"'{project}' is not a project of the group '{self.group}'", "refused")
         if role == self.role:
             raise delegation.Refused(f"'{role}' is this orchestrator's own role: it hands out any other", "refused")
-        if role in delegation.orchestrators(self.env, self.group):
+        if role in delegation.orchestrators(os.environ, self.group):
             raise delegation.Refused(f"'{role}' orchestrates the group '{self.group}': "
                                      "an orchestrator starts no other orchestrator", "refused")
         if role not in self.roles():
@@ -290,7 +290,7 @@ class Orchestrator:
         more than one plugin provides it (ORC-184), or its provider failed (ORC-189)."""
         if project not in self.projects():
             raise delegation.Refused(f"'{project}' is not a project of the group '{self.group}'", "refused")
-        if not delegation.repo(self.env, project):
+        if not delegation.repo(os.environ, project):
             raise delegation.Refused(f"project '{project}' has no repo", "refused")
         try:
             return self.polling(self.env).provided(project, name, arg)

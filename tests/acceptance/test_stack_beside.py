@@ -1,5 +1,5 @@
 """The two containers of the stack that are no service's, on a real Docker under a real systemd (stack_host.py, stack_runs.py): the user's executor, the only one that sees the user's home, with what root's program makes of the stack's options, and the sweep, for steps 5.6 and 5.7 of stage 5 (REQUIREMENTS.md › Services ›
-The services' containers: STK-06, STK-28, STK-30; › Jobs: JOB-03, JOB-06; › The user's own files: USR-10, USR-20 to USR-22; › Service daemons: SVC-61, SVC-65; › The sandbox service: SBX-55; › The runs' networks: NET-09; › Installation and running: INST-88, INST-90, INST-93, INST-95; SECURITY.md: SEC-108 to SEC-110, SEC-122,
+The services' containers: STK-06, STK-27, STK-28, STK-30; › Jobs: JOB-03, JOB-06; › The user's own files: USR-10, USR-20 to USR-22; › Service daemons: SVC-61, SVC-65; › The sandbox service: SBX-55; › The runs' networks: NET-09; › Installation and running: INST-88, INST-90, INST-93, INST-95; SECURITY.md: SEC-108 to SEC-110, SEC-122,
 SEC-129). What install.sh works out and hands over is seen in test_stack_options.py; an agent's sign-in: test_stack_sign_in.py.
 
 Three of its tests show what the step rests on (ARCHITECTURE.md, To be shown first in stage 5), in the container itself: a directory mounted from the home is the same on both sides, for a file replaced by a rename and for a lock; and a file mounted by itself is the old one, whole, once another took its place.
@@ -33,6 +33,8 @@ def host():
     try:
         prepared = h.install_host()
         assert prepared.status == 0, prepared.said
+        # As a boot between the two installers would (STK-27).
+        h.early = h.run("systemctl start claude-sandbox-stack.service", timeout=180), h.docker("ps", "--all", "--format", "{{.Names}}").split(), h.sh("journalctl --no-pager -o cat -u claude-sandbox-stack.service")
         lay_out(h)
         h.sh(f"""umask 077; mkdir -p {HOME}/.ssh {HOME}/.copilot {HOME}/.config/gcloud {CLAUDE} {shlex.quote(EXTRA)}
 echo of-the-home >{HOME}/.ssh/id; echo of-the-home >{HOME}/notes.txt; echo of-the-home >{HOME}/.config/other; echo '{{"mcpServers": {{"first": {{}}}}}}' >{HOME}/.claude.json; echo of-claude >{CLAUDE}/file""", user=NAME)
@@ -80,6 +82,16 @@ def runs(host):
     r = Runs(host)
     yield r
     r.end()
+
+
+# --- STK-27: before there are options -------------------------------------------------------------------------------------------------------------------------
+
+def test_STK_27_before_the_first_install_sh_roots_unit_starts_no_container_and_names_it(host):
+    """STK-27, STK-03: install-host.sh has run and ./install.sh never: root's unit, started as a boot does, fails, there is no container, running or not, and its message in the journal names ./install.sh, which then brings the stack up all the same."""
+    done, containers, said = host.early
+    assert done.status != 0 and not containers, f"STK-27: exit status {done.status}, and there are {containers}: {said[-1500:]}"
+    assert "install.sh" in said.replace("install-host.sh", ""), f"STK-27: ./install.sh is not named: {said[-1500:]}"
+    assert host.installed.status == 0 and {"user-executor", "sweep"} <= set(running(host)), f"STK-06: after it ./install.sh does not bring the stack up: {host.installed.said[-1500:]}"
 
 
 # --- STK-30, SEC-110, SEC-129, USR-20: what the container is and has ----------------------------------------------------------------------------------------------

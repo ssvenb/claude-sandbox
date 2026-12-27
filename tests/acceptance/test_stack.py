@@ -274,6 +274,12 @@ def test_STK_33_the_image_has_no_agents_program(stack):
     assert not found and not kept, f"STK-33: {found} {kept}"
 
 
+def test_STK_05_the_image_has_neither_the_web_pages_nor_oauth2_proxy_nor_Node(stack):
+    """STK-05 (ARCHITECTURE.md, The host image): anywhere in the image there is no program `node`, `npm` or `oauth2-proxy`, and beside the code neither `web/` nor pages that were built."""
+    found = stack.sh("docker run --rm --network none --user 0 --entrypoint find claude-sandbox-host / -xdev -path '*/bin/node' -o -path '*/bin/nodejs' -o -path '*/bin/npm' -o -name oauth2-proxy -o -path /opt/claude-sandbox/web -o -path '*/web/dist'").split()
+    assert not found, f"STK-05: {found}"
+
+
 @pytest.mark.parametrize("command", [["ssh", "-V"], ["ssh", "-G", "somewhere"], ["openconnect", "--version"], ["openssl", "version"], ["jq", "--version"], ["git", "--version"], ["curl", "--version"]],
                          ids=lambda c: " ".join(c))
 def test_STK_05_the_programs_the_manifests_need_start_in_a_service_container(stack, command):

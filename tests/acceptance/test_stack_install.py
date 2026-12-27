@@ -3,6 +3,7 @@ Service daemons: SVC-04, SVC-05; › Image build: INST-135; › Jobs: JOB-03), f
 stack_stub.py's: every request the broker had is known there, so what is done before it stops is too. What it hands over with the stack: test_stack_options.py. The same on a real Docker: test_stack.py. What moves an installation of the version before over is the migration script's (test_migration.py)."""
 import json
 import os
+import re
 import time
 
 import pytest
@@ -101,18 +102,22 @@ def test_STK_05_an_image_of_the_same_inputs_is_kept_and_one_of_others_is_not(use
     assert user.stack.built == [], "STK-05: built again for a file it has nothing of"
 
 
-def test_STK_05_STK_33_the_context_has_the_drivers_code_and_the_recipe_no_agents_program(user):
-    """STK-05, STK-33 (ARCHITECTURE.md, The host image): the context has the drivers' code, each file of it, without its tests; the recipe and its arguments name no npm package of an agent's."""
+def test_STK_05_STK_33_the_context_has_the_drivers_code_and_no_web_pages_and_the_recipe_no_agents_program(user):
+    """STK-05, STK-33 (ARCHITECTURE.md, The host image): the context has the drivers' code, each file of it, without its tests, and nothing of `web/`, the built pages among it; the recipe and its arguments name no npm package of an agent's, no oauth2-proxy and no image or package of Node's."""
     (user.root_ / "drivers/b/tests/unit").mkdir(parents=True)
     (user.root_ / "drivers/b/tests/unit/test_b.py").write_text("of a test")
+    (user.root_ / "web/dist").mkdir(parents=True)
+    (user.root_ / "web/dist/index.html").write_text("of the pages")
     ok(user.go())
     image = built(user)
     for wanted in ("drivers/a/serve.sh", "drivers/b/b.sh", "agents/claude/agent.json"):
         assert [n for n in image["context"] if n.endswith("/" + wanted)], f"STK-05: the context has no {wanted}"
     assert b"of a test" not in image["files"].values(), "STK-05: a driver's tests are in the context"
+    assert b"of the pages" not in image["files"].values(), "STK-05: the web pages are in the context"
     given = image["files"]["Dockerfile"].decode() + json.dumps(image["args"].get("build_args", {}))
     programs = [p for p in (json.loads(f.read_text()).get("npmPackage") for f in user.root_.glob("agents/*/agent.json")) if p]
     assert programs and not [p for p in programs if p in given], f"STK-33: {programs} in the recipe"
+    assert not (named := re.findall(r"(?m)^(?!\s*#).*\b(?:oauth2-proxy|nodejs|npm|node[:@])(?!\w*-).*$", given)), f"STK-05: the recipe has {named}"
 
 
 def test_STK_05_every_manifests_host_packages_are_named_in_the_images_recipe(user):

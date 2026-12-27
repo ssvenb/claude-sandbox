@@ -13,6 +13,7 @@ from acceptance import stack_host, stack_runs, vscode_code
 from acceptance.services import ADDRESSES, PORTS, addresses
 from acceptance.stack_host import HOME, NAME, STATE, UID, Up
 from acceptance.stack_runs import Runs, container, lay_out, names, token_of
+from acceptance.stack_stub import BESIDE
 from acceptance.test_stack_runs import everywhere
 from acceptance.test_stack_tunnels import recipe
 from acceptance.test_stack_vscode import where
@@ -126,9 +127,9 @@ PLACES = (r"{home}/\.agent-workspaces/[^/]+-{run}", r"{home}/\.local/share/claud
 
 
 def test_SVC_13_RTM_19_no_container_of_a_run_has_a_path_or_a_port_of_the_host(host, every):
-    """SVC-13, RTM-19, SVC-40: of every kind of container of a run, each thing mounted lies at a volume's or a secret's place of this run's or its project's, so it is no service's directory, no directory of the run's and none of the user's or of the system's; Docker publishes no port of it. These, and the services', are all the containers there are."""
+    """SVC-13, RTM-19, SVC-40: of every kind of container of a run, each thing mounted lies at a volume's or a secret's place of this run's or its project's, so it is no service's directory, no directory of the run's and none of the user's or of the system's; Docker publishes no port of it. These, the services' and the two of the stack that are no service's (STK-30), are all the containers there are."""
     s = every()
-    assert set(names(host)) == services() | set(s.kinds.values()), f"the check itself: a kind of container that this test does not know: {names(host)}"
+    assert set(names(host)) == services() | {f"claude-sandbox-{name}-1" for name in BESIDE} | set(s.kinds.values()), f"the check itself: a kind of container that this test does not know: {names(host)}"
     allowed = [re.compile(p.format(home=re.escape(HOME), state=re.escape(STATE), run=s.run) + "(/.*)?") for p in PLACES]
     has = mounted(host)
     assert all(has[name] for name in s.kinds.values()), f"the check itself: a container with nothing mounted: {has}"

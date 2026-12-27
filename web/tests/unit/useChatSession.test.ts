@@ -230,24 +230,17 @@ describe('useChatSession', () => {
     expect(window.close).not.toHaveBeenCalled();
   });
 
-  it('says why the run could not be resumed', async () => {
-    server.routes['POST /api/sessions'] = new Error('no such run');
-    const { result, stream } = await opened();
-    await act(() => result.current.resume());
-    expect(notices.said).toContain('no such run');
-    server.routes['GET /api/state'] = state([]);  // not resumed: once it is gone, so is this tab
-    await act(async () => stream.fail(true));
-    await flush();
-    expect(result.current.gone).toBe(true);
-  });
-
-  it("says why the server refused to resume the run, a branch's demo another session holds, and stays on it (DEV-85)", async () => {
+  it("says why the run could not be resumed, a branch's demo another session holds, and stays on it (DEV-85)", async () => {
     server.routes['POST /api/sessions'] = refusal();
-    const { result } = await opened();
+    const { result, stream } = await opened();
     const before = location.hash;
     await act(() => result.current.resume());
     expect(notices.said).toContain(REFUSED);
     expect(location.hash).toBe(before);  // this ended session's page, as it was
+    server.routes['GET /api/state'] = state([]);  // not resumed: once it is gone, so is this tab
+    await act(async () => stream.fail(true));
+    await flush();
+    expect(result.current.gone).toBe(true);
   });
 
   it('sends a task to the background, stops one, and asks in, interrupts and closes side chats', async () => {

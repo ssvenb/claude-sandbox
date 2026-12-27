@@ -6,4 +6,5 @@ claude-agent.private-key.pem
 # The web UI: its dependencies and what `npm run build` makes of it (web).
 node_modules/
 web/dist/
+*.tsbuildinfo
 .venv/

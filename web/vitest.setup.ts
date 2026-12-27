@@ -15,3 +15,7 @@ Element.prototype.scrollIntoView ??= () => {};
 
 // Nor see a size change.
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+
+// Nor do its dialogs open or close.
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };

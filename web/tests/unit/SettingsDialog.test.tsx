@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { saveAuth, saveGroup, saveMachine } from '@ui/api/sessions';
 import { rolesOf, SettingsDialog, type OpenSettings } from '@ui/components/settings/SettingsDialog';
 import type { ProjectConfig, RoleInfo } from '@ui/api/types';
@@ -23,12 +23,6 @@ const sandbox: OpenSettings = { opening: 1, auth: { file: '/c/auth.json', exists
 const cards = (c: Element) => [...c.querySelectorAll('[data-card]')].map(e => e.getAttribute('data-card'));
 
 describe('SettingsDialog', () => {
-  beforeEach(() => {
-    // jsdom's dialogs neither open nor close.
-    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.open = true; };
-    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.open = false; };
-  });
-
   it("opens over the page with a project's settings, and closes once there are none", () => {
     const props = { onClose: vi.fn(), onSaved: vi.fn() };
     const { rerender, container } = render(<SettingsDialog settings={project(1)} {...props} />);

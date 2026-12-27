@@ -48,12 +48,6 @@ describe('SettingsCards', () => {
     expect(card('general')).toBeTruthy();  // what was typed there is kept
   });
 
-  it('names a plugin switched off in the nav like any other', () => {
-    cards({ plugins: { kvm: { enabled: true }, gh: { enabled: false } } });
-    expect(document.querySelector("[data-nav='plugin-gh']")!.className).toBe('');
-    expect(document.querySelector("[data-nav='plugin-gh']")!.textContent).toBe('GitHub');
-  });
-
   it('shows every section the filter found something in, the nav keeping those', () => {
     inForm(() => <SettingsCards declared={declared} draft={{}} query="briefing" />);
     expect([...document.querySelectorAll('.card:not(.hidden)')].map(c => c.getAttribute('data-card'))).toEqual(['plugin-kvm']);

@@ -7,6 +7,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 
 import pytest
 from support.harness import REPO
@@ -83,6 +84,10 @@ def test_install_host_sets_the_host_up_once_and_a_second_run_changes_nothing(hos
     assert calls(done, "usermod", "gpasswd") == []
     for name in ("broker.py", "sandbox_api.py", "mounts.py", "stack.py"):  # the broker, the API it shares with the client, and the services' stack
         assert (host.broker / name).read_bytes() == (REPO / "src/broker" / name).read_bytes()
+    for name in ("common/__init__.py", "common/host/__init__.py"):  # what its log lines are written with
+        assert (host.broker / name).read_bytes() == (REPO / "src" / name).read_bytes()
+    alone = subprocess.run([sys.executable, "-I", host.broker / "stack.py"], capture_output=True, text=True)
+    assert alone.stderr.startswith("usage: stack.py"), f"root's copy does not run by itself: {alone.stderr}"
     socket_unit = (host.units / "claude-sandbox-broker.socket").read_text()
     assert "SocketUser=svc\nSocketMode=0600" in socket_unit and "ListenStream=/run/claude-sandbox/broker.sock" in socket_unit
     service = (host.units / "claude-sandbox-broker.service").read_text()

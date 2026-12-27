@@ -253,6 +253,8 @@ else
   AGAIN=0
   [ ! -e "$unfinished" ] || AGAIN=1
   CHANGED=$AGAIN
+  mkdir -p "$broker_dir/common/host" && chmod 755 "$broker_dir/common" "$broker_dir/common/host"
+  for file in common/__init__.py common/host/__init__.py; do write_if_changed "$broker_dir/$file" <"$here/src/$file"; done  # its log lines (LOG-08)
   for file in broker.py sandbox_api.py mounts.py stack.py; do write_if_changed "$broker_dir/$file" <"$here/src/broker/$file"; done
   write_if_changed "$unit_dir/claude-sandbox-broker.socket" <<UNIT
 # install-host.sh's: claude-sandbox's Docker broker, which only $USER_NAME may reach.

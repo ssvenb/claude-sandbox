@@ -24,7 +24,7 @@ What of them Docker Compose is to know, the user's executor's mounts, goes into 
 Docker Compose finds the stack's containers by their labels, which another's container may have from its image. So whose one is goes by its name too,
 and what has the project's label alone is removed before Compose changes anything: beside it Compose may end with a service down and status 0 (SEC-121).
 
-Standard library only: root runs its own copy with `python3 -I`."""
+The standard library and common.host, which uses that alone: root runs its own copy of these with `python3 -I`."""
 from __future__ import annotations
 
 import contextlib
@@ -41,9 +41,13 @@ import sys
 import time
 from types import MappingProxyType
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it, common.host's too
+sys.path.append(os.path.dirname(sys.path[0]))  # in a checkout: src, for common.host
+from common.host import get_logger  # noqa: E402
 from mounts import Missing, Sources, bind, make, open_users, unbind, within  # noqa: E402
 from sandbox_api import BLOCK, HOST_IMAGE, OF_PROJECT, OWNER, PROJECT, DockerFailed, Refused, in_volume, volume_name  # noqa: E402
+
+log = get_logger("stack")
 
 FILE = "/etc/claude-sandbox/compose.yml"
 STAGE = "/run/claude-sandbox-stack"
@@ -318,8 +322,8 @@ class Stack:
             os.close(open_users(m["source"], user, m["write"]))
         except Missing as e:
             if not m["write"]:
-                sys.stderr.write(f"<4>claude-sandbox's stack: {m['path']} is left out of what the {EXECUTOR} container has mounted: {e}. A run that needs it is refused. "
-                                 "Put it back and restart the stack, or run ./install.sh, which works out anew what is mounted.\n")
+                log.warning(f"{m['path']} is left out of what the {EXECUTOR} container has mounted: {e}. A run that needs it is refused. "
+                            "Put it back and restart the stack, or run ./install.sh, which works out anew what is mounted.")
                 return False
         except Refused:
             pass

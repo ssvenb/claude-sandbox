@@ -867,7 +867,7 @@ def test_a_mount_to_read_that_is_gone_since_is_left_out_with_a_warning_until_it_
     for op in (lambda s: s.up(), lambda s: s.restart("user-executor")):
         op(world.stack(binding=True))
         said = capsys.readouterr().err
-        assert options_file(world) == [str(b)] and said.startswith("<4>") and str(a) in said and "./install.sh" in said and str(b) not in said, said
+        assert options_file(world) == [str(b)] and " WARNING stack: " in said and str(a) in said and "./install.sh" in said and str(b) not in said, said
     assert len([p for p in mounted if "mount-" in p]) == 1 and kept(world) == before
     a.mkdir()
     world.stack(binding=True).up()

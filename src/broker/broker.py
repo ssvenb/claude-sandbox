@@ -39,7 +39,7 @@ Beyond what sandbox_api checks of a request's fields, the broker holds:
     namespace keeps a copy), or is gone.
 
 It needs only Python's standard library and runs as `python3 -I`: install-host.sh copies it,
-sandbox_api.py, mounts.py and stack.py to a root-owned directory, so nothing the user may write is ever run as root.
+sandbox_api.py, mounts.py, stack.py and common.host to a root-owned directory, so nothing the user may write is ever run as root.
 """
 from __future__ import annotations
 

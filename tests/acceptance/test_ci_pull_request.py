@@ -152,7 +152,10 @@ def matcher(pattern):
 
 # --- GitHub's expressions, as far as the workflow's go ---------------------------------------------------
 
-TOKEN = re.compile(r"\s*(\|\||&&|==|!=|!|\(|\)|'(?:[^']|'')*'|\d+(?:\.\d+)?|[A-Za-z_][\w.-]*)")
+TOKEN = re.compile(r"\s*(\|\||&&|==|!=|!|\(|\)|'(?:[^']|'')*'|\d+(?:\.\d+)?|,|[A-Za-z_][\w.*-]*)")
+# The functions the workflows call: whether the run was cancelled is the context's `cancelled`.
+FUNCTIONS = {"cancelled": lambda context: bool(context.get("cancelled")),
+             "contains": lambda context, among, item: item in (among or ())}
 
 
 def evaluate(expr, context):
@@ -209,9 +212,24 @@ def evaluate(expr, context):
             return None
         if t[0].isdigit():
             return float(t)
+        if peek() == "(":
+            take()
+            given = []
+            while peek() != ")":
+                given.append(alternative())
+                assert peek() in (",", ")"), f"unread: {tokens[at[0]:]}"
+                if peek() == ",":
+                    take()
+            take()
+            return FUNCTIONS[t](context, *given)
         v = context
         for part in t.split("."):
-            v = v.get(part) if isinstance(v, dict) else None
+            if part == "*":  # needs.*.result: what follows, of each
+                v = list(v.values())
+            elif isinstance(v, list):
+                v = [one.get(part) for one in v]
+            else:
+                v = v.get(part) if isinstance(v, dict) else None
         return v
 
     def comparison():

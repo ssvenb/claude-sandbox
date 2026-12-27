@@ -19,22 +19,15 @@ from interfaces.driver.host import config as project_config
 ABOUT = ("label", "description")  # what the page shows of a role when one is picked
 
 
-def _roles():
-    try:
-        return scopes.load_roles(os.environ)
-    except Die as e:
-        raise ValueError(str(e)) from None
-
-
 def read_roles():
     """Every role, by name, with what the sandbox declares: the page's roles form."""
-    return projects.declared(_roles(), scopes.roles_file(os.environ))
+    return projects.declared(projects._roles(), scopes.roles_file(os.environ))
 
 
 def about():
     """The roles a session may be started as, in their order: each one's name, label and description,
     and the project groups it is an orchestrator for (WEB-181)."""
-    roles = _roles() if scopes.roles_file(os.environ).exists() else {}
+    roles = projects._roles() if scopes.roles_file(os.environ).exists() else {}
     return [{"name": name, **{k: role[k] for k in ABOUT if isinstance(role.get(k), str)}, "orchestrates": orchestrates(role)}
             for name, role in roles.items()]
 
@@ -106,7 +99,7 @@ def write_role(name, role):
     if not isinstance(name, str) or not scopes.ROLE_NAME.fullmatch(name):
         raise ValueError("a role's name is letters, digits, '_', '-' and '.', not starting with '.' or '-'")
     check_role(role, name)
-    roles = _roles()
+    roles = projects._roles()
     check_models(role, roles.get(name))
     roles[name] = role
     storage.write_json(scopes.roles_file(os.environ), roles)
@@ -130,7 +123,7 @@ def check_models(role, held):
 
 
 def delete_role(name):
-    roles = _roles()
+    roles = projects._roles()
     if name not in roles:
         raise errors.NotFound(f"no role {name!r}")
     del roles[name]
@@ -212,7 +205,7 @@ def write_system(config, names):
     projects.check_config(config, "system")
     kept = set(config.get("groups", []))
     using = [f"project {p}" for p in names if projects.group_of(p) and projects.group_of(p) not in kept]
-    using += [f"role {r}" for r, role in _roles().items()
+    using += [f"role {r}" for r, role in projects._roles().items()
               if isinstance(role.get("groupSettings"), dict) and set(role["groupSettings"]) - kept]
     if using:
         raise errors.Conflict(f"a project group to remove is still used by {', '.join(using)}: take it out there first")

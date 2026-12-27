@@ -75,8 +75,8 @@ def name(run_id):
     return f"{IMAGE}-{os.getuid()}-{run_id}"
 
 
-def volume(name, target, readonly=False):
-    return {"source": {"volume": name}, "target": str(target), "readonly": readonly}
+def volume(name, target):
+    return {"source": {"volume": name}, "target": str(target), "readonly": False}
 
 
 def run(sandbox, run_id, workload, port, secret):

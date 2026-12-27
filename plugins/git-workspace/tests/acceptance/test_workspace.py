@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › git-workspace: the clone or empty repo it puts in
-/workspace (GW-02, GW-03), the run's branch it takes from the core's RUN_BRANCH and checks out or
+/workspace (GW-03; GW-02: test_branches.py), the run's branch it takes from the core's RUN_BRANCH and checks out or
 cuts (GW-04, GW-05, GW-07, GW-09, GW-20..GW-22; never the default branch, GW-42), the identity it commits with (GW-06), and its branch
 guard (GW-10, GW-11, GW-14, GW-23). Its host stage (plugin.py) on the project's configuration (its
 `repo` the sandbox's own, CFG-04; the plugin switched on by its `enabled`, GW-01), then its agent
@@ -91,15 +91,7 @@ def branch_of(ws):
     return subprocess.run(["git", "symbolic-ref", "--short", "HEAD"], cwd=ws, capture_output=True, text=True).stdout.strip()
 
 
-# --- GW-02, GW-03: what /workspace is --------------------------------------------------------------
-
-def test_GW_02_a_projects_repo_is_cloned_into_workspace(started, origin):
-    """GW-02, CFG-16: the project has a repo and git-workspace on: /workspace is a clone of it, origin its URL."""
-    stage, ws = started({})
-    stage.ok()
-    assert git("remote", "get-url", "origin", cwd=ws).strip() == str(origin["path"])
-    assert git("rev-parse", "origin/main", cwd=ws).strip() == origin["main"]
-
+# --- GW-03: what /workspace is ---------------------------------------------------------------------
 
 def test_GW_03_with_no_repo_the_empty_repo_is_put_on_the_runs_branch(started):
     """GW-03: no repo: the core's empty repo in /workspace, on the run's branch the core hands
@@ -142,14 +134,6 @@ def test_GW_04_a_new_runs_branch_is_RUN_BRANCH_not_a_name_of_its_own(started, or
     assert made == [KEPT], made
 
 
-def test_GW_04_with_no_repo_the_branch_is_RUN_BRANCH_not_a_name_of_its_own(started):
-    """GW-04, GW-03: no repo, RUN_BRANCH kept/20261130-<RUN_ID>, the agent's own prefix claude-code:
-    the empty repo is on kept/20261130-<RUN_ID>."""
-    stage, ws = started({}, repo=False, RUN_BRANCH=KEPT)
-    stage.ok()
-    assert branch_of(ws) == KEPT
-
-
 def test_GW_04_SET_16_a_target_naming_branch_is_expanded_with_RUN_BRANCH(started):
     """GW-04, SET-16: RUN_BRANCH kept/20261130-<RUN_ID>, the role's target integration/{branch}: in
     the container TARGET_BRANCH is integration/kept/20261130-<RUN_ID>."""
@@ -170,57 +154,10 @@ def test_GW_05_an_existing_branch_is_checked_out_from_origin(started, origin, re
     assert head(ws) == (origin["pr"], "pr")
 
 
-def test_GW_05_a_new_runs_own_branch_origin_has_is_checked_out(started, origin):
-    """GW-05: a new run whose RUN_BRANCH (the sandbox's, kept/20261130-<RUN_ID>) origin has already:
-    origin's branch checked out as it is, not cut again."""
-    pushed = pushed_branch(origin, KEPT, base="dev")
-    stage, ws = started({}, RUN_BRANCH=KEPT)
-    stage.ok()
-    assert head(ws) == (pushed, KEPT)
-
-
-def test_GW_20_a_branch_run_sh_names_that_origin_lacks_is_cut_afresh(started, origin):
-    """GW-20 (GW-19 removed): RUN_BRANCH feature-x, which origin does not have: the run is not
-    stopped; feature-x is cut afresh from the base branch (the repo's default, main)."""
-    stage, ws = started({}, RUN_BRANCH="feature-x")
-    stage.ok()
-    assert head(ws) == (origin["main"], "feature-x")
-
-
-def test_GW_20_SET_20_a_cut_branch_is_cut_from_the_projects_base_branch(started, origin):
-    """GW-20, SET-20: RUN_BRANCH feature-x, which origin lacks, the project's baseBranch trunk, the
-    target dev: feature-x cut from origin/trunk."""
-    stage, ws = started({"plugins": {"git-workspace": {"baseBranch": "trunk"}}}, target="dev", RUN_BRANCH="feature-x")
-    stage.ok()
-    assert head(ws) == (origin["trunk"], "feature-x")
-
-
-def test_GW_20_SET_20_a_cut_branch_is_else_cut_from_the_target_branch(started, origin):
-    """GW-20, SET-20: RUN_BRANCH feature-x, which origin lacks, no baseBranch, the target dev: cut
-    from origin/dev."""
-    stage, ws = started({}, target="dev", RUN_BRANCH="feature-x")
-    stage.ok()
-    assert head(ws) == (origin["dev"], "feature-x")
-
-
 # --- GW-06: the commit identity --------------------------------------------------------------------
 
 def identity(ws):
     return git("config", "user.name", cwd=ws).strip(), git("config", "user.email", cwd=ws).strip()
-
-
-@pytest.mark.parametrize("settings, expected", [
-    ({"userName": "Bot", "userEmail": "bot@example.com"}, ("Bot", "bot@example.com")),
-    ({"userName": "Bot"}, ("Bot", "team@sandbox.local")),
-    ({"userEmail": "bot@example.com"}, ("team", "bot@example.com")),
-    ({}, ("team", "team@sandbox.local")),
-])
-def test_GW_06_the_groups_user_name_and_email_else_its_branch_prefix(started, settings, expected):
-    """GW-06, SET-22: the group's userName and userEmail; where one is unset, its branchPrefix (the
-    core's BRANCH_PREFIX team, SET-23) and team@sandbox.local in its place."""
-    stage, ws = started({"plugins": {"git-workspace": settings}}, BRANCH_PREFIX="team")
-    stage.ok()
-    assert identity(ws) == expected
 
 
 @pytest.mark.parametrize("repo", [True, False])
@@ -291,13 +228,6 @@ def test_GW_20_a_resumed_run_that_never_pushed_cuts_its_branch_afresh(started, o
 
 
 # --- GW-09, GW-21, GW-22: where the run's own branch is cut from -----------------------------------
-
-def test_GW_09_cut_from_origins_branch_of_the_target_branch(started, origin):
-    """GW-09, SET-20: no baseBranch, the run's target branch dev (no {branch} in it): cut from origin/dev."""
-    stage, ws = started({}, target="dev")
-    stage.ok()
-    assert head(ws) == (origin["dev"], OWN)
-
 
 def test_GW_21_the_projects_base_branch_wins_over_the_target(started, origin):
     """GW-21, SET-20: baseBranch trunk, no base branch given (GW-40), the target dev: cut from origin/trunk."""

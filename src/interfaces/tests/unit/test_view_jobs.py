@@ -143,12 +143,6 @@ def test_a_failing_source_is_an_error_not_a_part(sb, polled):
     assert call(sb, "project", "broken", "pulls")["error"] == "Plugin 'broken': register(api) failed: no App key"
 
 
-def test_a_source_answering_no_part_of_a_view_is_an_error_not_a_part(sb, polled):
-    """POLL-12: a source answering what is no part of a view (42) failed: the service keeps its last result."""
-    polled.write("lister", "plugin.py", "def register(api):\n    api.source('pulls', 60, lambda view: 42)\n")
-    assert call(sb, "project", "lister", "pulls") == {"error": "returned int, not its part of the view."}
-
-
 def test_an_action_takes_its_argument_as_data_and_says_what_failed(sb, polled):
     """PLG-27, PLG-28, POLL-25: a plugin.py's action, the argument handed over as it is, never
     read as a flag; one not registered is refused."""

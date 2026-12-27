@@ -11,7 +11,6 @@ from services.delegation.host import contract
 
 def test_a_driver_speaks_the_services_contract_through_its_interface():
     assert (delegation.check, delegation.Refused, delegation.OPS) == (contract.check, contract.Refused, contract.OPS)
-    assert not hasattr(delegation, "starter_env")  # what a session starts with is what its run's open handed over
 
 
 def test_a_groups_projects_are_those_whose_file_names_it(tmp_path):

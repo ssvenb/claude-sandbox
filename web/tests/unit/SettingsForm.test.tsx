@@ -20,11 +20,6 @@ const view = (name: 'Form' | 'JSON') => fireEvent.click(screen.getByRole('button
 const error = () => screen.getByRole('alert').textContent;
 
 describe('SettingsForm', () => {
-  it('shows no file path under its title', () => {
-    form({});
-    expect(document.querySelector('header p')).toBeNull();
-  });
-
   it("saves what the form made of the file, leaving out empty entries and owners' sections, then closes", async () => {
     const { save, onClose, onSaved } = form({ keep: ['', 'x'], plugins: { kvm: {}, git: { on: true } }, agents: { claude: {} } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Repo' }), { target: { value: '~/code' } });

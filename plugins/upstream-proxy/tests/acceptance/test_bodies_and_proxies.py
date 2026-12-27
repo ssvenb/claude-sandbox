@@ -93,7 +93,6 @@ CUT = {
     "chunked-data-longer-than-size": HEAD + b"Transfer-Encoding: chunked\r\n\r\n3\r\nhello\r\n0\r\n\r\n",
     "chunked-no-crlf-after-data": HEAD + b"Transfer-Encoding: chunked\r\n\r\n5\r\nhelloXX0\r\n\r\n",
 }
-CHUNKED = [k for k in CUT if k.startswith("chunked")]
 
 
 @pytest.mark.parametrize("case", list(CUT))

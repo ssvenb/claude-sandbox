@@ -281,9 +281,9 @@ def run(sb, short_tmp, own_checkout, github_api):
         return said, answers
 
     go.view = view
-    go.tokens, go.answer, go.ok, go.merge = with_tokens, answer, ok, merge
+    go.tokens, go.answer, go.ok = with_tokens, answer, ok
     go.copy_plugin = lambda name: own_checkout.plugins / name  # the checkout's own copy, to change a file of it
-    go.root, go.sb, go.api = own_checkout.plugins, sb, github_api
+    go.sb = sb
     return go
 
 

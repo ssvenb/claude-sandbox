@@ -13,17 +13,12 @@ import pytest
 from acceptance.services import ADDRESSES, SANDBOX, Daemon, StandIn, own_block, prepare  # noqa: F401
 from interfaces.service.host import client
 from support import plans
+from support.services import _own_ports  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
 def _records_here(records_here):
     pass
-
-
-@pytest.fixture(autouse=True)
-def _own_ports(request, own_block):  # noqa: F811
-    if "sb" in request.fixturenames:
-        request.getfixturevalue("sb").env[ADDRESSES] = own_block.value
 
 
 @pytest.fixture(autouse=True)

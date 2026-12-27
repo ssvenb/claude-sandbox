@@ -36,9 +36,6 @@ export function startedBy(s: Pick<Session, 'parent'>, sessions: Session[]): stri
   return byOrchestrator(s) + (by?.title ? ` (${cut(by.title)})` : '');
 }
 
-/** A session's short name: its run. */
-export const label = (s: Session): string => s.run_id + (s.kind === 'resume' ? ' (resumed)' : '');
-
 /** The characters of a title shown where it is named (a tab, a chat's header): the server lists it
  *  whole, for the dashboard's windows (their line cut with an ellipsis, WEB-318) and their extended view (WEB-322). */
 export const TITLE_CUT = 140;

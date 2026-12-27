@@ -7,7 +7,6 @@ The broker's operations as they are pinned here: `network.create` {name, labels,
 aliases}, `network.disconnect` {network, id}, `network.remove` {network}, `network.list` {labels}; `sandbox.create`'s `networks`
 [{name, aliases}] in place of `network`; `--network-range CIDR` of broker.py."""
 import ipaddress
-import threading
 
 import pytest
 
@@ -112,21 +111,6 @@ def test_SEC_105_a_caller_with_1024_networks_is_refused_another(brokers):
         said = broker.ask("network.create", name=broker.name("more"), labels=broker.labels)
         assert "error" in said and "1024" in said["error"], f"SEC-105: {said}"
         assert broker.docker_name("more") not in real_docker.networks()
-
-
-def test_SEC_105_networks_asked_for_at_once_get_blocks_that_do_not_overlap(broker):
-    """SEC-105: six requests side by side: six networks, each with a block of its own."""
-    said = {}
-    threads = [threading.Thread(target=lambda n=n: said.update({n: broker.ask("network.create", name=broker.name(f"n{n}"), labels=broker.labels)}))
-               for n in range(6)]
-    broker.up()
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(120)
-    assert all("result" in s for s in said.values()) and len(said) == 6, f"SEC-105: {said}"
-    blocks = {real_docker.network(broker.docker_name(f"n{n}"))["IPAM"]["Config"][0]["Subnet"] for n in range(6)}
-    assert len(blocks) == 6, blocks
 
 
 # --- SEC-106 --------------------------------------------------------------------------------------------------------

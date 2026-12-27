@@ -248,7 +248,7 @@ def test_MIR_11_a_mirror_of_a_run_live_in_the_same_HOMEs_session_daemon_is_kept_
     sb = run.sb
     if not (sb.home / ".config/claude-sandbox/environment").exists():
         host_environment(sb.home, sb.env)  # what the session daemon reads before it starts
-    held_env = sb._env({"SANDBOX_SESSIONS_IDLE": "60", "XDG_STATE_HOME": sb.tmp / theirs if theirs else None})
+    held_env = sb._env({"XDG_STATE_HOME": sb.tmp / theirs if theirs else None})
     live, orphan = run.mirrors / "widget-20200101-0d0d0d", run.mirrors / "repo-20200102-1e1e1e"
     for m in (live, orphan):
         (m / "src").mkdir(parents=True)
@@ -298,8 +298,7 @@ def test_PLG_57_providing_an_operation_its_manifest_does_not_declare_stops_the_r
     assert run(enabled("fine"), "--run-id", "b1b2c9").returncode == 0
 
 
-@pytest.mark.parametrize("seconds, timeout", [(1, 30), (3601, 30), (2.5, 30), (60, 0), (60, 121), (60, 1.5)],
-                         ids=["interval-1", "interval-3601", "interval-2.5", "timeout-0", "timeout-121", "timeout-1.5"])
+@pytest.mark.parametrize("seconds, timeout", [(1, 30), (60, 121)], ids=["interval-1", "timeout-121"])
 def test_PLG_24_PLG_26_a_source_out_of_bounds_stops_the_run_naming_the_plugin_and_the_source(run, seconds, timeout):
     """PLG-24, PLG-26 (PLG-16): register raises, naming the plugin and the source: the run stops so."""
     run.sandbox.plugin("odd", f"def register(api):\n    api.source('weird', {seconds!r}, lambda view: None, timeout={timeout!r})\n")

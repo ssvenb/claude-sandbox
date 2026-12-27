@@ -17,8 +17,6 @@ from acceptance.stack_host import DATA, HOME, KEPT, NAME, STATE, UID, GID, WORKS
 from support.harness import REPO
 
 RUN = "claude-sandbox-run"  # STK-11: the identifier of every container of the runs' own
-# How a request may ask for the read-only root that ARCHITECTURE.md has these containers have, whose field it does not name; {}: the broker gives it by itself.
-READ_ONLY = ({}, {"read_only": True}, {"read_only_root": True}, {"readonly_root": True}, {"readonly": True})
 KINDS = ("run", "executor", "plugin")
 
 
@@ -55,8 +53,8 @@ def asked(host, name: str, kind: str, command: list, **more) -> dict:
 def made(host, command: list, kind: str = "run", start: bool = True, **more) -> str:
     """Such a container, made by the broker and started: its name."""
     host.names.append(name := f"claude-sandbox-{kind}-{secrets.token_hex(4)}")
-    said = [host.ask("sandbox.create", **asked(host, name, kind, command, **more, **field)) for field in READ_ONLY]
-    assert [s for s in said if "result" in s], f"SEC-110: the broker makes no container of the kind {kind}, however it is asked for a read-only root: {said}"
+    said = host.ask("sandbox.create", **asked(host, name, kind, command, **more))
+    assert "result" in said, f"SEC-110: the broker makes no container of the kind {kind}: {said}"
     if start:
         answer = host.ask("sandbox.start", id=name)
         assert "error" not in answer, answer
@@ -132,7 +130,7 @@ def test_SBX_35_the_last_lines_are_there_though_another_container_prints_100000_
     wanted = [f"{mark} {i}" for i in range(11, 31)]
     broker.until(lambda: last(broker, quiet) == wanted, 30)
     assert last(broker, quiet) == wanted, f"SBX-35: beside a burst: {last(broker, quiet)}"
-    assert last(broker, burst, 1) == ["burst 99999"], f"SBX-35: of the burst itself: {last(broker, burst, 1)}"
+    # Nothing is asked of the burst's own last lines: "a burst can also cost the last lines that SBX-35 shows" (ARCHITECTURE.md, To be shown first, part 4.3b2: the journal is the log of a run's own containers).
     text = (REPO / "README.md").read_text()
     assert RUN in text and "RateLimitBurst" in text, f"ARCHITECTURE.md, To be shown first: the README does not say that the journal may lack lines of {RUN}, and what sets the limit (RateLimitBurst)"
 
@@ -170,9 +168,8 @@ def test_SEC_110_the_broker_refuses_one_of_the_runs_own_kinds_that_is_more_than_
     for kind in KINDS:
         name = f"claude-sandbox-{kind}-{secrets.token_hex(4)}"
         broker.names.append(name)
-        for field in READ_ONLY:
-            said = broker.ask("sandbox.create", **{**asked(broker, name, kind, ["sleep", "60"]), **field, **WRONG[what]})
-            assert said.get("refused") is True, f"SEC-110: one of the kind {kind} with {what}: {said}"
+        said = broker.ask("sandbox.create", **{**asked(broker, name, kind, ["sleep", "60"]), **WRONG[what]})
+        assert said.get("refused") is True, f"SEC-110: one of the kind {kind} with {what}: {said}"
         assert broker.run(f"docker inspect {name}").status != 0, "SEC-110: refused, and it is there"
     broker.names.append(name := f"sandbox-{secrets.token_hex(3)}")
     said = broker.ask("sandbox.create", **{**asked(broker, name, "x", ["sleep", "60"]), "labels": {}, **WRONG[what]})

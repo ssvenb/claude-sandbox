@@ -5,15 +5,12 @@ Docker does it:
 
   build           untags the image the tag named before (it stays, dangling) rather than dropping it;
                   each image a fresh id; on-build (sh, the build's argv as "$@") may fail or block it
-  pull            recorded, nothing else
-  images, image ls, image inspect      with --filter (label, dangling, reference), --quiet, --no-trunc,
-                  --format, a reference; short ids and tags as Docker takes them
-  rmi, image rm, image remove, image prune (--all, --filter label=…/label!=…)   never an image a
-                  container uses (running or stopped: a forced removal untags it, no more); on-remove
-                  (sh) runs first, so a test can hold a removal
-  ps              --all, --filter label/ancestor/name/status, --quiet, --format
-  start --attach  the container's image is the image's id (as Docker's inspect says), and a container
-                  created with AutoRemove is gone once it ends
+  images, image ls, image inspect      the ids alone, with --filter label, --no-trunc, a reference; short ids and
+                  tags as Docker takes them
+  rmi, image rm, image remove      never an image a container uses (running or stopped: a forced removal
+                  untags it, no more); on-remove (sh) runs first, so a test can hold a removal
+  ps              the ids alone, with --all, --filter label, --no-trunc
+  start           the container's image is the image's id (as Docker's inspect says)
 
 State in $FAKE_DOCKER, as the shared stand-in keeps it (images.json, containers.json, calls.jsonl).
 Everything else goes to the shared stand-in.
@@ -109,82 +106,27 @@ def labelled(labels, spec):
     return k in labels and (not eq or labels[k] == v)
 
 
-def matches(i, filters, images):
-    for f in filters:
-        key, _, value = f.partition("=")
-        labels = (i.get("Config") or {}).get("Labels") or {}
-        if key == "label" and not labelled(labels, value):
-            return False
-        if key == "label!" and labelled(labels, value):
-            return False
-        if key == "dangling" and (value == "true") != (not i.get("RepoTags")):
-            return False
-        if key == "reference" and not any(_ref_match(t, value) for t in i.get("RepoTags", [])):
-            return False
-        if key in ("before", "since"):
-            other = resolve(images, value)
-            if other is None:
-                return False
-            a, b = images.index(i), images.index(other)
-            if (key == "before" and not a < b) or (key == "since" and not a > b):
-                return False
-    return True
-
-
-def _ref_match(tag, pattern):
-    import fnmatch
-    repo = tag.rsplit(":", 1)[0]
-    return fnmatch.fnmatchcase(tag, pattern) or fnmatch.fnmatchcase(repo, pattern)
-
-
-def fields(i, repo_tag):
-    repo, _, tg = repo_tag.rpartition(":") if repo_tag else ("<none>", "", "<none>")
+def matches(i, filters):
     labels = (i.get("Config") or {}).get("Labels") or {}
-    return {"ID": i["Id"], "Repository": repo or "<none>", "Tag": tg or "<none>", "Digest": "<none>",
-            "CreatedAt": i.get("Created", ""), "CreatedSince": "", "Size": "1GB", "Containers": "N/A",
-            "Labels": ",".join(f"{k}={v}" for k, v in labels.items())}
+    return all(labelled(labels, f.removeprefix("label=")) for f in filters)
 
 
-def render(fmt, data, quiet_id):
-    if fmt in ("{{json .}}", "json"):
-        return json.dumps(data)
-    out = fmt
-    for k, v in data.items():
-        out = out.replace("{{." + k + "}}", str(v)).replace("{{ ." + k + " }}", str(v))
-    if "{{" in out:
-        out = out.replace("{{json .Labels}}", json.dumps(data.get("LabelsMap", {})))
-    return out if out != fmt or "{{" not in fmt else quiet_id
+def known(flags):
+    """No answer to what this stand-in does not do, rather than a wrong one."""
+    other = [k for k in flags if k not in ("--all", "--quiet", "--no-trunc", "--filter")] + [f for f in flags.get("--filter", []) if not f.startswith("label=")]
+    if other:
+        sys.exit(f"image_docker.py: this stand-in has no {', '.join(other)}: {args}")
 
 
 def images_verb(argv):
     flags, pos = split(argv)
-    images = load("images.json", [])
-    want = flags.get("--filter", []) + flags.get("-f", [])
-    shown = [i for i in images if matches(i, want, images)]
+    known(flags)
+    shown = [i for i in load("images.json", []) if matches(i, flags.get("--filter", []))]
     if pos:
         ref = pos[0]
-        shown = [i for i in shown if any(t == ref or t.rsplit(":", 1)[0] == ref or _ref_match(t, ref) for t in i.get("RepoTags", []))]
-    rows = []
+        shown = [i for i in shown if any(ref in (t, t.rsplit(":", 1)[0]) for t in i.get("RepoTags", []))]
     for i in shown:
-        for t in i.get("RepoTags") or [""]:
-            rows.append((i, t))
-    quiet = "-q" in flags or "--quiet" in flags
-    full = "--no-trunc" in flags
-    seen = set()
-    for i, t in rows:
-        ident = i["Id"] if full else short(i)
-        if quiet:
-            if ident not in seen:
-                print(ident)
-                seen.add(ident)
-            continue
-        data = fields(i, t)
-        data["ID"] = ident
-        data["LabelsMap"] = (i.get("Config") or {}).get("Labels") or {}
-        if "--format" in flags:
-            print(render(flags["--format"][0], data, ident))
-        else:
-            print(f"{data['Repository']}\t{data['Tag']}\t{ident}")
+        print(i["Id"] if "--no-trunc" in flags else short(i))
     return 0
 
 
@@ -233,23 +175,6 @@ def remove(refs, force):
     return status
 
 
-def prune(argv):
-    flags, _ = split(argv, valued=("--filter",))  # -f: --force
-    code = hook("on-remove", args)
-    if code:
-        return code
-    images, containers = load("images.json", []), load("containers.json", [])
-    want = flags.get("--filter", [])
-    every = "-a" in flags or "--all" in flags
-    gone = [i for i in images if (every or not i.get("RepoTags")) and matches(i, want, images)
-            and not users(i, containers, images)]
-    images = [i for i in images if i not in gone]
-    for i in gone:
-        print(f"deleted: {i['Id']}")
-    dump("images.json", images)
-    return 0
-
-
 def build(argv):
     flags, _ = split(argv, valued=("--tag", "-t", "--label", "--build-arg", "--file", "-f", "--target", "--platform"))
     data = sys.stdin.buffer.read()
@@ -272,45 +197,15 @@ def build(argv):
 
 def ps(argv):
     flags, _ = split(argv)
-    containers, images = load("containers.json", []), load("images.json", [])
-    every = "-a" in flags or "--all" in flags
-    shown = []
-    for c in containers:
-        state = c.get("State") or {}
-        if not every and not state.get("Running"):
-            continue
-        ok = True
-        for f in flags.get("--filter", []) + flags.get("-f", []):
-            key, _, value = f.partition("=")
-            labels = (c.get("Config") or {}).get("Labels") or {}
-            if key == "label" and not labelled(labels, value):
-                ok = False
-            elif key == "ancestor":
-                target = resolve(images, value)
-                ok = ok and target is not None and (resolve(images, c.get("Image", "")) or {}).get("Id") == target["Id"]
-            elif key == "name" and value not in c["Name"]:
-                ok = False
-            elif key == "status" and state.get("Status") != value:
-                ok = False
-            elif key == "id" and not c["Id"].startswith(value):
-                ok = False
-        if ok:
-            shown.append(c)
-    full = "--no-trunc" in flags
-    for c in shown:
-        ident = c["Id"] if full else c["Id"][:12]
-        if "--format" in flags:
-            data = {"ID": ident, "Image": c.get("Image", ""), "Names": c["Name"].lstrip("/"),
-                    "State": (c.get("State") or {}).get("Status", ""), "Status": (c.get("State") or {}).get("Status", "")}
-            print(render(flags["--format"][0], data, ident))
-        else:
-            print(ident)
+    known(flags)
+    for c in load("containers.json", []):
+        if ("--all" in flags or (c.get("State") or {}).get("Running")) and matches(c, flags.get("--filter", [])):
+            print(c["Id"] if "--no-trunc" in flags else c["Id"][:12])
     return 0
 
 
 def start():
-    """The shared stand-in starts it; before, its image is its image's id, after an attached start of
-    a container created with AutoRemove, it is gone."""
+    """The shared stand-in starts it; before, its image is its image's id."""
     containers, images = load("containers.json", []), load("images.json", [])
     ref = args[-1]
     c = next((c for c in containers if ref in (c["Id"], c["Name"].lstrip("/"))), None)
@@ -319,17 +214,7 @@ def start():
         if i is not None:
             c["Image"] = i["Id"]
         dump("containers.json", containers)
-    code = shared()
-    if c is not None and "--attach" in args and ((c.get("create") or {}).get("HostConfig") or {}).get("AutoRemove"):
-        containers = [x for x in load("containers.json", []) if x["Id"] != c["Id"]]
-        dump("containers.json", containers)
-    else:
-        containers = load("containers.json", [])
-        for x in containers:
-            if c is not None and x["Id"] == c["Id"] and "--attach" in args:
-                x["State"] = {"Status": "exited", "Running": False}
-        dump("containers.json", containers)
-    return code
+    return shared()
 
 
 def main():
@@ -347,15 +232,9 @@ def main():
         log()
         tail = rest if verb == "rmi" else rest[1:]
         return remove([a for a in tail if not a.startswith("-")], force=any(a in ("-f", "--force") for a in tail))
-    if verb == "image" and rest[:1] == ["prune"]:
-        log()
-        return prune(rest[1:])
     if verb == "build" or (verb == "image" and rest[:1] == ["build"]) or (verb == "buildx" and rest[:1] == ["build"]):
         log()
         return build(rest if verb == "build" else rest[1:])
-    if verb == "pull" or (verb == "image" and rest[:1] == ["pull"]):
-        log()
-        return 0
     if verb in ("ps",) or (verb == "container" and rest[:1] in (["ls"], ["list"], ["ps"])):
         log()
         return ps(rest if verb == "ps" else rest[1:])

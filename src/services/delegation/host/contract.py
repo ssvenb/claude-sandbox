@@ -60,7 +60,6 @@ from __future__ import annotations
 
 import re
 
-VERSION = 2
 DRIVER_UNIT = "claude-sandbox-orchestrator.service"  # whose unit ORC-296 and ORC-297 have a refusal name
 TEXT = 100_000                     # characters of a task or a message
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")  # a project's or a role's name

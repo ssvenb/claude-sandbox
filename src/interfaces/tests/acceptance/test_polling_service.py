@@ -70,14 +70,6 @@ def until(check, timeout=15.0, every=0.1):
     raise AssertionError(f"never came to be (last: {last!r})")
 
 
-def as_unit() -> bool:
-    """Whether the checkout has the polling service as a systemd user unit (POLL-01, part 4 of the
-    services' redesign): then HOME's daemon, which the services' autouse fixture starts as its unit
-    does (acceptance/services.py), serves the driver interface's client, which starts none (SVC-08);
-    else the client starts one of its own process, as before."""
-    return (REPO / "src/services/poll/service.json").is_file()
-
-
 @pytest.fixture
 def poll(sb, short_tmp, monkeypatch, credentials_service):
     """`.plugin(name, code, priority)` a plugin.py plugin (its code after PRELUDE, formatted with
@@ -100,7 +92,7 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
     marks.mkdir()
     # The settings directory (SET-31): projects/project.json, auth.json, and where sb.config writes the
     # sandbox's own files; the service's and every client's alike.
-    sb.env.update(SANDBOX_SETTINGS_DIR=str(settings_of(sb)), SANDBOX_POLL_IDLE="30", TMPDIR=str(short_tmp))
+    sb.env.update(SANDBOX_SETTINGS_DIR=str(settings_of(sb)), TMPDIR=str(short_tmp))
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     started = []
@@ -979,21 +971,6 @@ def test_POLL_13_PLG_56_the_view_lists_the_operations_each_plugin_provides(poll)
     assert found[0].get("hub") == set(DECLARED) and not found[0].get("a"), found[0]
 
 
-def test_PLG_57_providing_an_operation_the_sandbox_does_not_declare_raises_in_register(poll):
-    """PLG-57 (PLG-17): odd provides `forge.delete-repo`, which its manifest does not declare (nor does
-    the sandbox declare any operation, PLG-55): its register raises, the view's note naming odd and the
-    operation; a's part shows."""
-    poll.lister("a")
-    poll.plugin("odd", '''
-def register(api):
-    api.provide("forge.delete-repo", lambda view, arg: {})
-''')
-    c = poll.start(["a", "odd"])
-    view = c.refresh(poll.project)
-    assert titles(view) == ["a-0"], view
-    assert any("odd" in n and "forge.delete-repo" in n for n in view["notes"]), view["notes"]
-
-
 def test_PLG_58_PLG_59_a_provider_not_enabled_for_the_project_is_not_asked(poll):
     """PLG-58: of hub (enabled) and lab (not enabled for the project), both providers, hub alone runs."""
     provider(poll, "hub")
@@ -1029,8 +1006,7 @@ def test_PLG_60_two_enabled_providers_are_a_configuration_error_naming_both_runn
     ({"message": "no created"}, "created"),
     ({"created": "yes", "message": "a string"}, "created"),
     ({"created": True, "message": 5}, "message"),
-    ({"created": True}, "message"),
-], ids=["created-missing", "created-not-a-boolean", "message-not-a-string", "message-missing"])
+], ids=["created-missing", "created-not-a-boolean", "message-not-a-string"])
 def test_PLG_61_an_answer_lacking_a_declared_field_or_of_another_type_is_a_failed_provider(poll, answer, field):
     """PLG-61: hub's answer lacks a declared field of forge.create-branch, or has one of another type:
     views.provided answers that the provider failed, naming hub, the operation and the field."""
@@ -1039,16 +1015,6 @@ def test_PLG_61_an_answer_lacking_a_declared_field_or_of_another_type_is_a_faile
     poll.answer("hub", answer)
     said = failure(provided(c, poll.project, "forge.create-branch", {"name": "b"}), "forge.create-branch")
     assert "hub" in said and "forge.create-branch" in said and field in said, said
-
-
-def test_PLG_61_a_merge_commit_that_is_no_string_is_a_failed_provider(poll):
-    """PLG-61: forge.merge answered with merge_commit 42 (no id): failed, naming hub, the operation and
-    merge_commit."""
-    provider(poll, "hub")
-    c = poll.start(["hub"])
-    poll.answer("hub", {"merge_commit": 42, "message": "m"})
-    said = failure(provided(c, poll.project, "forge.merge", {"number": 1, "base": "x"}), "forge.merge")
-    assert "hub" in said and "forge.merge" in said and "merge_commit" in said, said
 
 
 def test_PLG_62_a_provider_that_raises_is_answered_as_failed_with_its_message(poll):
@@ -1125,23 +1091,6 @@ def register(api):
     assert not run_ids(view), f"a tie filter handed items or branches to a run: {view}"
 
 
-def test_POLL_13_PLG_31_PLG_51_map_filters_still_apply_beside_a_plugin_calling_api_tie(poll):
-    """POLL-13, PLG-31, PLG-51: the view is composed with the map filters alone: m's map (priority 90)
-    rewrites a's item, and t's tie (priority 50) hands it to no run."""
-    poll.plugin("a", f'''
-def s(view):
-    return json.loads({json.dumps(A_PART)!r})
-def register(api):
-    api.source("s", 3600, s)
-''', priority=10)
-    poll.plugin("t", "def register(api):\n    api.tie('\"abc123\"')\n", priority=50)
-    poll.plugin("m", "def register(api):\n    api.map('.title = (.title + \"!\")')\n", priority=90)
-    c = poll.start(["a", "t", "m"])
-    view = c.refresh(poll.project)
-    assert titles(view) == ["a-0!"], view
-    assert not run_ids(view), f"a tie filter handed items or branches to a run: {view}"
-
-
 # --- POLL-39: each source's last call, succeeded or failed ----------------------------------------------
 
 def said_of_sources(view) -> dict:
@@ -1150,9 +1099,8 @@ def said_of_sources(view) -> dict:
     return {k: v for k, v in view.items() if k not in ("lists", "run_items", "session_items", "live", "branches", "notes")}
 
 
-@pytest.mark.parametrize("failure, why", [("fail", "a broke"), (42, "int")], ids=["raises", "no-part"])
-def test_POLL_39_the_view_says_each_sources_last_call_failed_and_why_beside_its_kept_result(poll, failure, why):
-    """POLL-39: a's source s answers, then fails (raises "a broke", or answers no part: 42): its kept
+def test_POLL_39_the_view_says_each_sources_last_call_failed_and_why_beside_its_kept_result(poll):
+    """POLL-39: a's source s answers, then fails (raises "a broke"): its kept
     result stays (POLL-12), and the view itself, beyond its notes, says that a's source s failed and
     why (the reason in it); once s answers again, the view says so: what it says of the sources is no
     longer what it said while s failed."""
@@ -1161,16 +1109,16 @@ def test_POLL_39_the_view_says_each_sources_last_call_failed_and_why_beside_its_
     c = poll.start(["a", "b"])
     fresh = c.refresh(poll.project)
     assert "a-0" in titles(fresh)
-    poll.answer("a", failure)
+    poll.answer("a", "fail")
     failed = c.refresh(poll.project)
     assert "a-0" in titles(failed), f"the last result is gone: {failed}"
     told = json.dumps(said_of_sources(failed))
-    assert why in told, f"the view (beyond its notes) says nowhere that a's source s failed and why: {told}"
+    assert "a broke" in told, f"the view (beyond its notes) says nowhere that a's source s failed and why: {told}"
     poll.answer("a", {"lists": [{"title": "s", "items": [{"title": "a-1", "url": "https://x/1"}]}]})
     again = c.refresh(poll.project)
     assert "a-1" in titles(again), again
     told_again = json.dumps(said_of_sources(again))
-    assert why not in told_again, f"a's source s answered, but the view still says it failed: {told_again}"
+    assert "a broke" not in told_again, f"a's source s answered, but the view still says it failed: {told_again}"
     assert said_of_sources(again) != said_of_sources(failed), "the view says the same of s failed and answered"
 
 

@@ -36,16 +36,4 @@ describe('EndedSessions', () => {
     await act(async () => done());
     expect(b.className).not.toContain('busy');
   });
-
-  it('offers no Continue on this branch (WEB-153 and WEB-208 removed)', () => {
-    onBoard(<EndedSessions ended={[{ session: session({ id: 'a', exit: 0, run_id: 'r1', branch: 'fix/x' }), items: [], resumable: true }]} />);
-    expect(screen.queryByRole('button', { name: /Continue on this branch/ })).toBeNull();
-  });
-
-  it("resumes a project group's session as the group's", async () => {
-    const o = session({ id: 'o', project: '', group: 'work', exit: 0, run_id: 'ffffff' });
-    const { actions } = onBoard(<EndedSessions ended={[{ session: o, items: [], resumable: true }]} />);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume session' })); });
-    expect(actions.start).toHaveBeenCalledWith({ group: 'work', kind: 'resume', run_id: 'ffffff' });
-  });
 });

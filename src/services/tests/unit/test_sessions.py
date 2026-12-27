@@ -18,15 +18,6 @@ from storage import files
 CTL = sessions.Session._ctl  # the real one, which talks to a holder
 
 
-class Now:
-    """threading.Thread stood in for: runs its target at once."""
-    def __init__(self, target, args, daemon):
-        self.go = lambda: target(*args)
-
-    def start(self):
-        self.go()
-
-
 @pytest.fixture(autouse=True)
 def held(monkeypatch, tmp_path):
     """Sessions held by no holder: what they would start is noted, what they tell it kept (`ctl`).

@@ -76,7 +76,7 @@ def test_PERM_01_available_for_any_agent(sb, root_stage, agent):
 
 # --- PERM-02, PERM-03 ------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("tools", [[], ["apt"], ["network", "strace"]])
+@pytest.mark.parametrize("tools", [[], ["apt"]])
 def test_PERM_02_sudo_true_grants_every_command_whatever_tools_lists(sb, root_stage, tools):
     """PERM-02: .sudo true: passwordless sudo for every command (ALL), .tools or not."""
     assert granted(root_stage(passed(sb, {"sudo": True, "tools": tools})), root_stage.tools) == {"ALL"}

@@ -133,8 +133,6 @@ class GitHub:
         if m := re.fullmatch(r"/collaborators/([^/]+)/permission", path):
             return handler.answer(200, {"permission": self.permissions.get(m[1], "read")})
         key = None
-        if path == "":
-            return handler.answer(200, {"full_name": REPO, "default_branch": "main"})
         if path == "/pulls":
             found = [{k: v for k, v in p.items() if k not in ("changed_files", "merged")} for p in self.pulls.values()
                      if query.get("state", "open") in (p["state"], "all")

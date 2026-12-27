@@ -245,7 +245,7 @@ class Stack:
                     its.append(name)
                     if name in opened:
                         continue
-                    opened[name], _ = sources.open(m["target"], user)  # each at its place on the host
+                    opened[name] = sources.open(m["target"], user)  # each at its place on the host
                     st = os.fstat(opened[name])
                     if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
                         raise Refused(f"mount source {m['target']!r}: not a directory or file")

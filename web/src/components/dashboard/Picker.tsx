@@ -11,8 +11,6 @@ export interface Choice {
   /** Right of it: when (a branch's last commit). */
   aside?: string;
   title?: string;
-  /** The heading of the part of the list it is in (a project group among the projects). */
-  group?: string;
 }
 
 export function Picker({ name, choices, value, onChange, search, mono, problem }: {
@@ -60,9 +58,8 @@ export function Picker({ name, choices, value, onChange, search, mono, problem }
             value={query} onChange={e => setQuery(e.target.value)} />}
           <ul id={list} role="listbox" aria-label={name} tabIndex={search ? undefined : -1}
             ref={search ? undefined : (el => el?.focus())}>
-            {shown.map((c, i) => (
+            {shown.map(c => (
               <li key={c.value} role="presentation">
-                {c.group && c.group !== shown[i - 1]?.group && <h6>{c.group}</h6>}
                 <div role="option" aria-selected={c.value === value} onClick={() => pick(c.value)} title={c.title}>
                   <span className={'name' + (mono && c.value ? ' mono' : '')}>{c.text ?? c.value}</span>
                   {c.aside && <span className="when">{c.aside}</span>}

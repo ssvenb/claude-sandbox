@@ -26,8 +26,8 @@ class Recorded(broker.Connection):
     """A connection whose docker calls are recorded, not run: `ps` lists MINE as the caller's,
     `image inspect` answers from `images`."""
 
-    def __init__(self, roots, images=None, read_only=()):
-        b = broker.Broker({ME}, broker.Sources(roots, read_only), docker="docker", stage_dir="/nonexistent",
+    def __init__(self, roots, images=None):
+        b = broker.Broker({ME}, broker.Sources(roots), docker="docker", stage_dir="/nonexistent",
                           binding=False)
         super().__init__(b, None, ME)
         self.calls, self.streams, self.images, self.bodies = [], [], {"claude-agent:claude": AGENTS, **(images or {})}, []
@@ -56,7 +56,7 @@ class Recorded(broker.Connection):
         self.bodies.append((name, body))
         return CID
 
-    def stream(self, argv, tty, interactive, started=None):
+    def stream(self, argv, tty, interactive):
         self.streams.append((argv, tty, interactive))
         return 0
 
@@ -94,10 +94,9 @@ def test_ops_on_the_callers_own_containers_go_by_their_id(tmp_path):
     r.execute("sandbox.remove", {"id": "sandbox-abc123", "force": True})
     r.execute("sandbox.stop", {"id": "a" * 12})
     r.execute("sandbox.exec", {"id": "sandbox-abc123", "command": ["sh"], "user": "0"})
-    r.execute("sandbox.start", {"id": "sandbox-abc123", "attach": True, "interactive": True})
-    assert r.ran() == [["rm", "--force", "a" * 64], ["stop", "a" * 64]]
-    assert [s[0] for s in r.streams] == [["exec", "--user", "0", "a" * 64, "sh"],
-                                         ["start", "--attach", "--interactive", "a" * 64]]
+    r.execute("sandbox.start", {"id": "sandbox-abc123"})
+    assert r.ran() == [["rm", "--force", "a" * 64], ["stop", "a" * 64], ["start", "a" * 64]]
+    assert [s[0] for s in r.streams] == [["exec", "--user", "0", "a" * 64, "sh"]]
     assert r.execute("sandbox.inspect", {"id": "sandbox-abc123"})["name"] == "sandbox-abc123"
     assert [c["name"] for c in r.execute("sandbox.list", {})] == ["sandbox-abc123"]
 
@@ -182,7 +181,7 @@ def test_SEC_119_a_container_of_the_stack_is_as_none_but_to_be_looked_at_and_put
     its = {"Id": "e" * 64, "Name": "/claude-sandbox-agent-1", "Config": {"Labels": {"claude-sandbox.owner": str(ME), "com.docker.compose.project": "claude-sandbox", **labels}}}
     monkeypatch.setitem(globals(), "THEIRS", its)
     for name in ("claude-sandbox-agent-1", "e" * 64, "e" * 12):
-        for op, more in (("sandbox.start", {}), ("sandbox.start", {"attach": True}), ("sandbox.stop", {}), ("sandbox.remove", {"force": True}), ("sandbox.exec", {"command": ["sh"]}), ("sandbox.logs", {}), ("sandbox.attach", {})):
+        for op, more in (("sandbox.start", {}), ("sandbox.stop", {}), ("sandbox.remove", {"force": True}), ("sandbox.exec", {"command": ["sh"]}), ("sandbox.logs", {}), ("sandbox.attach", {})):
             r = Recorded([str(tmp_path)])
             with pytest.raises(broker.NoSuchContainer) as e:
                 r.execute(op, {"id": name, **more})
@@ -252,9 +251,9 @@ STATE = ".local/state/claude-sandbox"
 
 
 def mounted(home, path, roots=()):
-    fd, read_only = broker.Sources(roots, home=str(home), inside=broker.MOUNTED).open(path, ME)
+    fd = broker.Sources(roots, home=str(home), inside=broker.MOUNTED).open(path, ME)
     os.close(fd)
-    return not read_only
+    return True
 
 
 @pytest.mark.parametrize("place", broker.MOUNTED)
@@ -263,7 +262,7 @@ def test_SEC_118_a_mount_comes_from_below_the_sandboxs_own_directories_also_one_
     with pytest.raises(broker.Refused, match="No such file"):
         sources.open(f"{tmp_path}/{place}/x", ME)
     (tmp_path / place / "x").mkdir(parents=True)
-    os.close(sources.open(f"{tmp_path}/{place}/x", ME)[0])
+    os.close(sources.open(f"{tmp_path}/{place}/x", ME))
     for path in (place, f"{place}-too/x", os.path.dirname(place)):
         (tmp_path / path).mkdir(parents=True, exist_ok=True)
         with pytest.raises(broker.Refused, match="outside the directories") as e:
@@ -302,15 +301,7 @@ def test_SEC_118_the_brokers_own_words_say_where_from(tmp_path, monkeypatch, mor
     monkeypatch.setattr(broker.signal, "signal", lambda *a: None)
     broker.main(["--user", "u", *(m.format(tmp=tmp_path) for m in more)])
     [sources] = made
-    assert set(sources.roots) == {f"/home/of-the-unit/{d}" for d in broker.MOUNTED} | ({str(tmp_path)} if allowed else set()) and sources.read_only == {}
-
-
-def test_a_read_only_source_is_mounted_read_only_whatever_was_asked(tmp_path):
-    certs = tmp_path / "certs"
-    certs.mkdir()
-    r = Recorded([], read_only=[str(certs)])
-    r.execute("sandbox.create", {"name": "x", "image": "claude-agent:c", "mounts": [{"source": str(certs), "target": "/c"}]})
-    assert r.bodies[0][1]["HostConfig"]["Binds"] == [f"{certs}:/c:ro"]
+    assert set(sources.roots) == {f"/home/of-the-unit/{d}" for d in broker.MOUNTED} | ({str(tmp_path)} if allowed else set())
 
 
 def refused(argv, tmp_path, match=None):
@@ -360,7 +351,7 @@ def test_the_source_checked_is_the_one_staged_whatever_is_swapped_in_after(tmp_p
     a symlink to /etc, it is still that directory."""
     (tmp_path / "w").mkdir()
     (tmp_path / "w/mine").write_text("mine")
-    fd, _ = broker.Sources([str(tmp_path)]).open(f"{tmp_path}/w", ME)
+    fd = broker.Sources([str(tmp_path)]).open(f"{tmp_path}/w", ME)
     try:
         os.rename(tmp_path / "w", tmp_path / "away")
         (tmp_path / "w").symlink_to("/etc")
@@ -407,7 +398,7 @@ def test_a_staged_mount_is_the_checked_directory_and_goes_with_the_request(tmp_p
     (tmp_path / "w/mine").write_text("mine")
     stage = broker.Stage(str(tmp_path / "stage"))
     os.mkdir(tmp_path / "stage", 0o700)
-    fd, _ = broker.Sources([str(tmp_path)]).open(f"{tmp_path}/w", 0)
+    fd = broker.Sources([str(tmp_path)]).open(f"{tmp_path}/w", 0)
     target = stage.add(fd, f"{tmp_path}/w")
     os.close(fd)
     assert os.listdir(target) == ["mine"]

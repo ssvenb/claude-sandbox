@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@ui/api/types';
-import { asEnded, byOrchestrator, isGroupRun, label, monogram, parentOf, placeName, projectName, resumeOf, ROLE_FILLS, roleFill, roleName, roleOf, sessionIdFromLocation, sessionPage, startedBy, titled, wholeTitle } from '@ui/lib/session';
+import { asEnded, byOrchestrator, isGroupRun, monogram, parentOf, placeName, projectName, resumeOf, ROLE_FILLS, roleFill, roleName, roleOf, sessionIdFromLocation, sessionPage, startedBy, titled, wholeTitle } from '@ui/lib/session';
 
 const session = (over: Partial<Session>) => ({ id: 'ab12', run_id: '0a1b2c', kind: 'run', title: '', ...over }) as Session;
 
@@ -16,11 +16,6 @@ describe('session', () => {
     expect(asEnded(s, null)).toBe(s);
     expect(asEnded(s, 0)).toEqual({ ...s, exit: 0 });
     expect(asEnded(session({ exit: 3 }), 0)?.exit).toBe(3);  // as the server had it
-  });
-
-  it('labels a session by its run, and says when it was resumed', () => {
-    expect(label(session({}))).toBe('0a1b2c');
-    expect(label(session({ kind: 'resume' }))).toBe('0a1b2c (resumed)');
   });
 
   it('titles a session by what it was first asked, else by its run', () => {

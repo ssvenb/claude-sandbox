@@ -2,12 +2,8 @@
 made anew for each VM the broker creates, handed to the sandbox only in a file of its own in
 /run/credentials (mounted read-only) from the VM's creation until its deletion, and the key `ssh vm`
 logs in with; never written to the agent's ~/.ssh."""
-import stat
-
 from cryptography.hazmat.primitives import serialization
 from support.plugins import credentials_of
-
-from acceptance.services import run_credentials
 
 NAME = "sandbox-vm-abc123"
 
@@ -60,17 +56,3 @@ def test_VM_73_SEC_10_each_vm_gets_a_new_agent_key_and_a_deleted_vms_key_is_gone
     assert public_of(second) != public_of(first), "VM-73: the second VM reuses the first's agent key"
     script = startup_script(gcp)
     assert public_of(second) in script and public_of(first) not in script
-
-
-def test_VM_73_the_agents_key_is_put_with_the_credentials_service_and_removed_with_it(gcp):
-    """VM-73: the broker hands the agent's key over through the credentials service (put_credential,
-    CRED-02): /run/credentials is the run's credentials, a secret of the runtime port (CRED-01), where
-    the key, a file only the user may read, is from `vm up` and gone after `vm down` (remove_credential,
-    CRED-03)."""
-    stage = gcp.start()
-    assert gcp.vm("up").returncode == 0
-    key = agent_key(gcp, stage)
-    [file] = [f for f in run_credentials(stage).iterdir() if f.read_text() == key]
-    assert stat.S_IMODE(file.stat().st_mode) == 0o600, f"CRED-02: {file} is of mode {oct(file.stat().st_mode)}"
-    assert gcp.vm("down").returncode == 0
-    assert gcp.until(lambda: not private_keys(stage), 15), "VM-73: the deleted VM's key is still there"

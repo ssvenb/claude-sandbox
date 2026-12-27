@@ -52,19 +52,16 @@ def within(path, root):
 
 class Sources:
     """Where a caller may mount from: `roots` as spelled → as they really are (resolved once, by
-    root); what lies in the directories `inside` of the caller's `home`, not these themselves: the home directory alone is resolved, and
-    whether they are there, and are no links, is looked at with each path; and `read_only`, exact root-owned paths mounted read-only."""
+    root); and what lies in the directories `inside` of the caller's `home`, not these themselves: the home directory alone is resolved, and
+    whether they are there, and are no links, is looked at with each path."""
 
-    def __init__(self, roots, read_only=(), home="/", inside=()):
+    def __init__(self, roots, home="/", inside=()):
         self.inside = {posixpath.join(posixpath.normpath(home), d): posixpath.join(os.path.realpath(home), d) for d in inside}
         self.roots = {**{r: os.path.realpath(r) for r in roots}, **self.inside}
-        self.read_only = {posixpath.normpath(p): os.path.realpath(p) for p in read_only}
 
     def open(self, path, uid):
-        """(descriptor, read-only?) of an allowed source, or Refused."""
+        """The descriptor of an allowed source, or Refused."""
         norm = normalized(path)
-        if norm in self.read_only:
-            return open_nofollow(self.read_only[norm]), True
         for spelled, real in self.roots.items():
             if within(norm, spelled) and not (norm == spelled and spelled in self.inside):
                 fd = open_nofollow(real + norm[len(spelled.rstrip("/")):])
@@ -74,7 +71,7 @@ class Sources:
                     os.close(fd)
                     raise Refused(f"mount source {path!r}: " + ("not yours" if st.st_uid != uid
                                                                   else "not a directory, file or socket"))
-                return fd, False
+                return fd
         raise Refused(f"mount source {path!r}: outside the directories the broker mounts from "
                       f"({', '.join(sorted(self.roots))})")
 

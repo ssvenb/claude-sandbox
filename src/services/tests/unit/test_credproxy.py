@@ -323,7 +323,7 @@ def test_route_paths_match_whole_decoded_segments_and_refuse_dot_segments(path, 
 
 def test_route_rewrites_local_url_both_ways():
     r = route(port=8081)
-    assert r.local_url == "http://127.0.0.1:8081" and r.rewrites
+    assert r.local_url == "http://127.0.0.1:8081"
     out = r.to_upstream(b'{"cb": "http://127.0.0.1:8081/hook", "host": "127.0.0.1:8081"}')
     assert out == b'{"cb": "https://api.example.com/hook", "host": "api.example.com"}'
     assert r.to_local(out) == b'{"cb": "http://127.0.0.1:8081/hook", "host": "127.0.0.1:8081"}'
@@ -336,7 +336,7 @@ def test_route_rewrites_local_url_both_ways():
 ])
 def test_route_local_url_options(cfg, local_url, rewrites):
     r = route(**cfg)
-    assert (r.local_url, r.rewrites) == (local_url, rewrites)
+    assert (r.local_url, r.to_upstream(local_url.encode()) != local_url.encode()) == (local_url, rewrites)
 
 
 

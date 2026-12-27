@@ -44,7 +44,7 @@ def handed(body: dict) -> str:
 def main(argv: list) -> int:
     here = Path(os.environ["FAKE_DOCKER"])
     found = None
-    if argv[:1] == ["start"] and "--attach" not in argv:
+    if argv[:1] == ["start"]:
         with open(here / "containers.lock", "w") as lock:  # as fake_docker.py's changing()
             fcntl.flock(lock, fcntl.LOCK_EX)
             file = here / "containers.json"

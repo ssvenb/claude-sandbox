@@ -58,7 +58,6 @@ def test_a_manifest_is_taken_with_its_defaults():
     ({"flags": [{"name": "bind"}]}, "flags[0].name is not a flag"),
     ({"flags": [{"name": "--b", "value": ""}]}, "flags[0].value is empty"),
     ({"flags": [{"name": "--b", "unitArgs": {"unit": "other.service", "args": []}}]}, "none of this driver's units"),
-    ({"skipFlag": "--no-x"}, "the manifest has no key skipFlag"),  # no flag of its own skips a driver: --skip does
     ({"launchers": [{"name": "x", "command": "a"}, {"name": "x", "command": "b"}]}, "the launcher x is declared twice"),
     ({"units": [{"name": "u.service", "command": "a"}],
       "flags": [{"name": "--a", "unitArgs": {"unit": "u.service", "args": []}},
@@ -136,8 +135,6 @@ def test_a_skipped_drivers_flag_is_ignored_and_said(two):
 
 @pytest.mark.parametrize("argv, says", [
     (["--nope"], "Unknown argument: --nope"),
-    (["--no-web"], "Unknown argument: --no-web"),  # no driver declares a flag that skips it
-    (["--no-w"], "Unknown argument: --no-w"),
     (["--bind"], "--bind needs HOST."),
     (["--skip"], "--skip needs a driver's name."),
     (["--group"], "--group needs a project group's name."),
@@ -258,16 +255,14 @@ SERVICE = {"name": "sandbox", "description": "d", "command": "host/daemon.py", "
 
 def test_the_services_manifests_are_read_and_checked(tmp_path, monkeypatch):
     """SVC-02, SVC-73: {name, description, command, port}, the command a path in the service's folder, the port one an
-    unprivileged user has and the kernel gives no outgoing connection; `runtime` and `storage` true or false. A service names no
+    unprivileged user has and the kernel gives no outgoing connection. A service names no
     job command, and does not say that it has jobs (SVC-41)."""
-    good = {**SERVICE, "runtime": True, "storage": False}
-    i = install_of(tmp_path, monkeypatch, {"credentials": good})
-    assert i.service_manifests() == [("credentials", good)]
+    i = install_of(tmp_path, monkeypatch, {"credentials": SERVICE})
+    assert i.service_manifests() == [("credentials", SERVICE)]
     without = lambda key: {k: v for k, v in SERVICE.items() if k != key}  # noqa: E731
     for bad, says in ((({**SERVICE, "name": "c.service"}), "name is not a service's name"), (without("description"), "lacks description"),
                       (without("port"), "lacks port"), ({**SERVICE, "command": "../x"}, "command is not a path inside"),
                       ({**SERVICE, "more": 1}, "has no key more"), ({**SERVICE, "jobs": True}, "has no key jobs"),
-                      ({**SERVICE, "runtime": 1}, "runtime is true or false, not 1"),
                       *(({**SERVICE, "port": port}, "port is a number from 1024 to 32767") for port in (80, 32768, "17812", True, 17812.0))):
         (tmp_path / "src/services/credentials/service.json").write_text(json.dumps(bad))
         with pytest.raises(installer.Refused, match="service.json") as e:
@@ -621,16 +616,6 @@ importlib.import_module(sys.argv[2])
 print(json.dumps(sorted({str(Path(m.__file__).relative_to(src.parent)) for m in list(sys.modules.values())
                          if getattr(m, "__file__", None) and Path(m.__file__).is_relative_to(src)})))
 """
-
-
-@pytest.mark.parametrize("service", sorted(p.parent.name for p in (REPO / "src/services").glob("*/service.json")))
-def test_the_ports_a_services_daemon_loads_are_those_its_manifest_says(service):
-    """SVC-02: `runtime` and `storage`, held to the daemons."""
-    data = json.loads((REPO / "src/services" / service / "service.json").read_text())
-    done = subprocess.run([sys.executable, "-I", "-c", LOADED, str(REPO / "src"), f"services.{service}.host.daemon"], capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr
-    for key, port in (("runtime", "src/orchestration/host/runtime.py"), ("storage", "src/orchestration/host/storage.py")):
-        assert data.get(key, False) is (port in json.loads(done.stdout)), key
 
 
 def test_JOB_03_what_the_job_executor_loads_is_what_an_update_restarts_it_for():

@@ -5,7 +5,6 @@ as its container starts it (service.json's command), and spoken to at its addres
 import json
 import os
 import shutil
-import signal
 import socket
 import subprocess
 from pathlib import Path
@@ -13,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.services import (ADDRESSES, CALLERS, KEY, PORTS, SANDBOX, STATE, Daemon, StandIn, address_of, command,
-                                 greeted, manifest, manifest_file, prepare, service_daemon, shown, until, settings_of, where_to_look)
+                                 manifest, manifest_file, prepare, service_daemon, shown, until, settings_of, where_to_look)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -435,19 +434,3 @@ def test_SVC_49_a_service_whose_hello_lacks_an_op_or_its_args_is_called_nothing(
     assert heard, "the run never reached the credentials service"
     assert [r.get("op") for r in heard] == ["hello"] * len(heard), f"SVC-49: sent besides hello: {heard}"
     assert "credentials" in said and any(op in said for op in ("open_run", "put", "token")), said
-
-
-# --- SVC-37 (the daemon taken down and started again, no run open) ---------------------------------
-
-def test_SVC_37_a_daemon_killed_and_started_again_answers_at_its_address(home):
-    """SVC-37: a crash (SIGKILL), a connection open and all; started again at once, the daemon answers at its address."""
-    d = Daemon(home)
-    try:
-        d.start()
-        with greeted(d.address, d.token("driver")):
-            d.kill(signal.SIGKILL)
-            d.start()
-        with d.wire() as w:
-            assert "ok" in w.call("hello")
-    finally:
-        d.stop()

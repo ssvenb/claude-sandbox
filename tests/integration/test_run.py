@@ -143,13 +143,6 @@ def viewed(sb, config=BASE, **env):
     return view_of(view_env(sb, env))
 
 
-def test_run_sh_describes_no_project_any_more(sb, run_sh):
-    """#255: a project's view is the polling service's alone; run.sh starts runs."""
-    for args in (["--web"], ["--web-action", "dev-server", "close", "1"]):
-        done = run_sh(*args)
-        assert done.returncode == 1 and f"Unknown argument: {args[0]}" in done.stderr and makes(done.calls) == []
-
-
 def test_the_view_describes_the_project_and_starts_nothing(sb, run_sh):
     said = viewed(sb)
     assert said["agent"] == "claude" and "dev-server" in said["plugins"] and said["described"]
@@ -390,11 +383,10 @@ def test_a_plugin_py_failing_stops_the_run_naming_it(sb, run_sh, source, message
 
 
 @pytest.mark.parametrize("bash", ["host.sh", "web.sh"])
-@pytest.mark.parametrize("plugin_py", [True, False])
-def test_a_plugin_with_a_host_sh_or_a_web_sh_is_refused_and_never_run(sb, run_sh, bash, plugin_py):
+def test_a_plugin_with_a_host_sh_or_a_web_sh_is_refused_and_never_run(sb, run_sh, bash):
     """PLG-39: the run stops before anything of it is done, naming the file; the file never runs."""
     ran = sb.tmp / "ran"
-    files = {bash: f'touch "{ran}"\n', **({"plugin.py": "def register(api): pass\n"} if plugin_py else {})}
+    files = {bash: f'touch "{ran}"\n', "plugin.py": "def register(api): pass\n"}
     root = python_plugins(sb, **{"old": files})
     config = json.loads(json.dumps(BASE))
     config["plugins"]["old"] = {"enabled": True}

@@ -79,16 +79,6 @@ def setup(configured):
 
 # --- SET-82: the project and the branch the run works on ------------------------------------------------
 
-def test_SET_82_a_projects_run_keeps_its_project_and_the_branch_it_works_on(configured):
-    """SET-82: `--project projx7 --branch feature/zz9`, created: its record keeps the project projx7 and
-    the branch it works on, feature/zz9 (the branch run.sh --branch names), beside its own branch name."""
-    setup(configured)
-    configured.run("--project", PROJECT, "--run-id", "0a1b50", "--branch", BRANCH).ok()
-    record = record_of(configured, "0a1b50")
-    assert paths_of(record, PROJECT), f"SET-82: the run's project is not in its record: {record}"
-    assert paths_of(record, BRANCH), f"SET-82: the branch the run works on is not in its record: {record}"
-
-
 def test_SET_82_a_projects_run_and_a_groups_run_on_a_project_keep_them_alike(configured):
     """SET-82: a project's run and a project group's run started on that project (ORC-231), each on
     feature/zz9: both records keep the project and the branch the run works on, and alike (where one

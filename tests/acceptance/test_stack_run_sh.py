@@ -17,6 +17,7 @@ from acceptance.services import PORTS
 from acceptance.stack_host import HOME, NAME, PATH, ROOTS, SOCKET, STACKS, STATE, Up, answering, service_key, token
 from acceptance.stack_runs import PROJECT, lay_out
 from acceptance.stack_secrets import DRIVER, named_in, of_processes, on_the_host, secrets_of
+from acceptance.web_stack import MIRROR
 
 AGENT = '''import os, signal, sys
 def size(*_):
@@ -32,7 +33,7 @@ for line in sys.stdin:
 while True:
     signal.pause()
 '''
-RECIPE = f'FROM public.ecr.aws/docker/library/python:3.13-alpine\nENV AGENT_PROGRAM={base64.b64encode(AGENT.encode()).decode()}\nENTRYPOINT ["python3", "-u", "-c", "import base64, os; exec(base64.b64decode(os.environ[\'AGENT_PROGRAM\']))"]\n'
+RECIPE = f'FROM python:3.13-alpine\nENV AGENT_PROGRAM={base64.b64encode(AGENT.encode()).decode()}\nENTRYPOINT ["python3", "-u", "-c", "import base64, os; exec(base64.b64decode(os.environ[\'AGENT_PROGRAM\']))"]\n'
 DETACH = "\x10\x11"  # Ctrl-P Ctrl-Q
 # What run.sh has no business in (INST-162): the settings, the state and the secrets, wherever they are.
 NOT_ITS = (f"{HOME}/.config/claude-sandbox", STATE, f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox", f"{HOME}/.claude", ROOTS, "/run/claude-sandbox-stack", "/etc/claude-sandbox")
@@ -148,6 +149,8 @@ def host():
     h = stack_host.Host()
     h.traces, h.printed, h.sessions = [], [], []
     try:
+        # The agent's base image from a mirror of Docker Hub that has no pull limit, before Docker Hub itself.
+        h.sh(f"jq '. + {{\"registry-mirrors\": [\"{MIRROR}\"]}}' /etc/docker/daemon.json >/etc/docker/new && mv /etc/docker/new /etc/docker/daemon.json && systemctl restart docker")
         h.prepared = h.install_host()
         assert h.prepared.status == 0, h.prepared.said
         lay_out(h)

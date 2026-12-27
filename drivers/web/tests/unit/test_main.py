@@ -1,7 +1,6 @@
 """drivers/web/main.py: the names the server answers to, the address runs are told, the server on its port."""
 import os
 import socket
-import subprocess
 from types import SimpleNamespace as NS
 
 import front
@@ -9,11 +8,14 @@ import main
 import pytest
 
 
-def test_a_network_bind_admits_this_machines_own_names_only():
-    names = main.local_names("0.0.0.0")
-    assert {"127.0.0.1", "localhost", socket.gethostname()} <= names
-    assert "evil.example" not in names
-    assert main.local_names("127.0.0.1") == main.local_names("::1") == main.local_names("localhost") == {"127.0.0.1", "localhost", "[::1]"}  # WEB-242
+def test_a_network_bind_admits_the_hosts_own_names_only(monkeypatch):
+    """WEB-242: the host's name as the environment file has it, which this container's own is not."""
+    monkeypatch.setenv("SANDBOX_HOST_NAME", "the-host")
+    assert main.local_names("0.0.0.0") == {"127.0.0.1", "localhost", "[::1]", "the-host", "the-host.local", "0.0.0.0"}
+    assert main.local_names("10.0.0.7") == {"127.0.0.1", "localhost", "[::1]", "the-host", "the-host.local", "10.0.0.7"} and "[fd00::1]" in main.local_names("fd00::1")
+    monkeypatch.delenv("SANDBOX_HOST_NAME")
+    assert socket.gethostname() in main.local_names("0.0.0.0")
+    assert main.local_names("127.0.0.1") == main.local_names("::1") == main.local_names("localhost") == {"127.0.0.1", "localhost", "[::1]"}
 
 
 def test_runs_learn_where_the_page_listens_as_an_address():
@@ -22,17 +24,6 @@ def test_runs_learn_where_the_page_listens_as_an_address():
     assert main.web_bind("192.168.1.5") == "192.168.1.5"
     assert main.web_bind("127.0.0.1") == "127.0.0.1"
     assert main.web_bind("localhost.") == "127.0.0.1"  # a name: its address
-
-
-def test_a_bind_to_every_interface_admits_their_addresses_ipv4_only(monkeypatch):
-    monkeypatch.setattr(main.subprocess, "run", lambda *_, **__: subprocess.CompletedProcess([], 0, "192.168.1.5 100.64.0.2 fd00::1\n"))
-    assert {"192.168.1.5", "100.64.0.2", f"{socket.gethostname()}.local"} <= main.local_names("") and "fd00::1" not in main.local_names("")
-
-    def none(*_, **__):
-        raise OSError("no hostname")
-    monkeypatch.setattr(main.subprocess, "run", none)
-    assert main.local_names("0.0.0.0") == {"127.0.0.1", "localhost", "[::1]", socket.gethostname(), f"{socket.gethostname()}.local"}
-    assert "10.0.0.7" in main.local_names("10.0.0.7")  # one address: that one
 
 
 def test_a_bind_to_a_name_is_told_as_its_address(monkeypatch):
@@ -69,7 +60,7 @@ def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path,
         assert server.uvicorn.should_exit
     finally:
         server.server_close()
-    monkeypatch.setenv("SANDBOX_WEB_SUBDOMAINS", "1")  # as serve-oauth.py starts it: it relays demos
+    monkeypatch.setenv("SANDBOX_WEB_SUBDOMAINS", "1")  # as the stack starts it behind the sign-in: it takes that one's cookies out
     server = main.serve(0, tmp_path / "projects")
     server.server_close()
     assert server.uvicorn.config.app.c.subdomains is True
@@ -119,6 +110,38 @@ def test_there_is_no_directory_of_projects_to_name(capsys):
 def test_a_bind_off_loopback_is_refused_without_insecure_no_login(capsys):
     with pytest.raises(SystemExit) as refused:
         main.parse_args(["--bind", "0.0.0.0"])
-    assert refused.value.code == 2 and "serve-oauth.py" in capsys.readouterr().err
+    assert refused.value.code == 2 and "./install.sh --sign-in" in capsys.readouterr().err
     assert main.parse_args(["--bind", "0.0.0.0", "--insecure-no-login"]).bind == "0.0.0.0"
     assert main.parse_args([]).bind == "127.0.0.1" and main.parse_args(["--bind", "localhost"]).bind == "localhost"
+
+
+def test_SEC_127_in_the_stack_it_listens_on_the_interface_it_shares_with_the_web_server_alone(uvicorn, tmp_path, monkeypatch):
+    """Whatever --bind and --port say, which are the web server's; and it hands out no page (WEB-343). Here the loopback interface stands for that one."""
+    monkeypatch.setattr(main, "PORT", 0)
+    server = main.serve(80, tmp_path / "projects", "192.0.2.1", ["vpn.box"], "lo")
+    try:
+        assert server.sock.getsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, 16).rstrip(b"\0") == b"lo" and server.server_address[0] == "0.0.0.0"
+        assert {"192.0.2.1", "vpn.box"} <= server.hosts and server.uvicorn.config.app.c.pages is False
+    finally:
+        server.server_close()
+    server = main.serve(0, tmp_path / "projects")
+    server.server_close()
+    assert server.uvicorn.config.app.c.pages is True
+
+
+ROUTES = """Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT
+eth1\t00000000\t010112AC\t0003\t0\t0\t0\t00000000\t0\t0\t0
+eth1\tE0FFD50A\t00000000\t0001\t0\t0\t0\tE0FFFFFF\t0\t0\t0
+eth0\tE0FFD50A\t00000000\t0001\t0\t0\t0\tF0FFFFFF\t0\t0\t0
+"""
+
+
+def test_the_interface_is_found_by_the_networks_own_route(tmp_path, monkeypatch):
+    """Not by its name, which goes by the order the networks come in; a wider block that begins at the same address is another network."""
+    (tmp_path / "route").write_text(ROUTES)
+    real = open
+    monkeypatch.setattr(main, "open", lambda name: real(tmp_path / "route"), raising=False)
+    monkeypatch.setattr(main.time, "sleep", lambda s: None)
+    assert main.interface("10.213.255.224/28") == "eth0"
+    with pytest.raises(OSError, match="not on the network 10.9.0.0/28"):
+        main.interface("10.9.0.0/28")

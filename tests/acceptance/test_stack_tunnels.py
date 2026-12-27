@@ -158,10 +158,10 @@ def test_NET_03_NET_04_a_container_beside_the_sandbox_that_takes_routes_is_on_a_
 
 
 def test_NET_03_SBX_36_UPX_02_a_container_beside_the_sandbox_without_routes_has_no_such_network_no_token_and_no_address(host, run):
-    """NET-03 ("only where the container takes routes"), SBX-36, UPX-02: the demo of the run without routes is on its way out alone, has nothing at /run/claude-sandbox, no service's address and no token anywhere; neither it nor the run's agent's container has the plugin's routes' file or anything at a port of theirs."""
+    """NET-03 (the credential proxy "where the container takes routes"), SBX-36, UPX-02: the demo of the run without routes is on its way out and on the one network on which the web UI reaches it, of which the credential proxy is no member; it has nothing at /run/claude-sandbox, no service's address and no token anywhere; neither it nor the run's agent's container has the plugin's routes' file or anything at a port of theirs."""
     s = run(PLAIN)
     own, out = nets(host, demo_of(s))
-    assert own == [] and len(out) == 1, f"NET-03: {[n['Name'] for n in own + out]}"
+    assert len(own) == len(out) == 1 and {m["Name"] for m in own[0]["Containers"].values()} <= {demo_of(s), "claude-sandbox-web-1"}, f"NET-03: {[(n['Name'], [m['Name'] for m in n['Containers'].values()]) for n in own + out]}"
     c = container(host, demo_of(s))
     assert SECRET not in {m["Destination"] for m in c["Mounts"]} and not [e for e in c["Config"]["Env"] if e.startswith(ADDRESSES)], f"SBX-36: {c['Mounts']}"
     assert token_of(everywhere(host, demo_of(s))) == []

@@ -58,23 +58,20 @@ def configured(user, file: str, content) -> Path:
 
 def test_INST_88_STK_28_the_environment_file_is_handed_over_with_each_variable_named(user):
     """INST-88: `SANDBOX_HOST_NAME` with the host's name, `SANDBOX_SETTINGS_DIR` and `CLAUDE_SANDBOX_LOG=debug` as install.sh's environment sets them, and each variable `--env` names (repeatable), as it has it; one line each, each character as it is; no other variable of its, PATH and the services' addresses among
-    them. The drivers still on the host find the same in the home (ARCHITECTURE.md, The steps of stage 5), for the user alone."""
+    them. None is written into the home (INST-93: test_web_options.py)."""
     settings = user.tmp / "settings here"
     settings.mkdir(mode=0o700)
     odd = "a b=c $HOME 'q' \"d\" %h \\e # \x0c\u2028\x85\x1c."  # the last four end a line for Python's splitlines() alone
     ok(user.go("--env", "GITHUB_API_URL", "--env=ODD", SANDBOX_SETTINGS_DIR=str(settings), CLAUDE_SANDBOX_LOG="debug", GITHUB_API_URL="https://ghe.example/api", ODD=odd, NOT_NAMED="x", SANDBOX_DELEGATION_DIR="/not/this"))
     text = handed(user)["environment"]
     assert text.endswith("\n") and sorted(text.removesuffix("\n").split("\n")) == sorted([f"SANDBOX_HOST_NAME={socket.gethostname()}", f"SANDBOX_SETTINGS_DIR={settings}", "CLAUDE_SANDBOX_LOG=debug", "GITHUB_API_URL=https://ghe.example/api", f"ODD={odd}"]), f"INST-88: {text!r}"
-    file = user.home / ".config/claude-sandbox/environment"
-    assert file.read_text() == text and stat.S_IMODE(file.stat().st_mode) in (0o600, 0o400) and not file.is_symlink()
 
 
 def test_INST_88_INST_89_what_is_not_set_is_not_there_and_nothing_of_before_is_kept(user):
-    """INST-88, INST-89: with none of them set the file is the host's name alone, whatever the file and the options of before had; a log level that is not `debug` is none (LOG-12)."""
+    """INST-88, INST-89: with none of them set the file is the host's name alone, whatever the options of before had; a log level that is not `debug` is none (LOG-12)."""
     ok(user.go("--env", "ODD", ODD="1", CLAUDE_SANDBOX_LOG="debug"))
     ok(user.go(CLAUDE_SANDBOX_LOG="info"))
     assert handed(user)["environment"] == f"SANDBOX_HOST_NAME={socket.gethostname()}\n", f"INST-89: {handed(user)['environment']!r}"
-    assert (user.home / ".config/claude-sandbox/environment").read_text() == handed(user)["environment"]
 
 
 def test_INST_61_a_variable_that_is_not_set_stops_it_before_anything_changes(user):
@@ -89,10 +86,9 @@ def test_INST_61_a_variable_that_is_not_set_stops_it_before_anything_changes(use
 @pytest.mark.parametrize("name", ["SANDBOX_SETTINGS_DIR", "ONE_OF_MINE"])
 @pytest.mark.parametrize("sneaked", ["/odd\nPATH=/evil", "/odd\rPATH=/evil"], ids=["a newline", "a carriage return"])
 def test_INST_140_a_line_break_in_a_value_stops_it_naming_the_variable(user, name, sneaked):
-    """INST-140: the settings directory, or a variable that `--env` names, has a line break: exit status 1, naming it; the environment file is as it was."""
-    file = configured(user, "environment", "SANDBOX_HOST_NAME=of-before\n")
+    """INST-140: the settings directory, or a variable that `--env` names, has a line break: exit status 1, naming it, and nothing of it is handed over."""
     refused(user, name, args=("--env", name) if name == "ONE_OF_MINE" else (), **{name: sneaked})
-    assert file.read_text() == "SANDBOX_HOST_NAME=of-before\n", "INST-140: the environment file is another"
+    assert user.stack.options is None, "INST-140: the environment file is another"
 
 
 # --- USR-25 ----------------------------------------------------------------------------------------------------------------------------------------------------------------

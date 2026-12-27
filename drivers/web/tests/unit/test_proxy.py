@@ -210,11 +210,12 @@ def test_a_websocket_the_server_ends_is_ended_with_its_code():
         server.shutdown()
 
 
-def test_a_websocket_that_cannot_be_reached_is_refused():
+def test_WEB_249_a_websocket_that_cannot_be_reached_is_answered_502():
+    """Regression: with 403, as if it were the guard's."""
     def unpublished(ws=False):
         raise ValueError("not published")
-    assert talk(scope(kind="websocket"), unpublished, []) == [{"type": "websocket.close", "code": 1011}]
+    refused = talk(scope(kind="websocket"), unpublished, [])
+    assert [m["type"] for m in refused] == ["websocket.http.response.start", "websocket.http.response.body"] and refused[0]["status"] == 502 and b"not published" in refused[1]["body"]
     with socket.create_server(("127.0.0.1", 0)) as listener:  # takes the connection, says nothing a WebSocket would
         threading.Thread(target=lambda: listener.accept()[0].sendall(b"HTTP/1.1 404 Not Found\r\n\r\n"), daemon=True).start()
-        assert talk(scope(kind="websocket"), lambda ws=False: socket.create_connection(listener.getsockname()), []) == [
-            {"type": "websocket.close", "code": 1011}]
+        assert talk(scope(kind="websocket"), lambda ws=False: socket.create_connection(listener.getsockname()), [])[0]["status"] == 502

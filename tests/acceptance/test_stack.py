@@ -16,9 +16,10 @@ from acceptance import stack_host
 from acceptance.installers import EXECUTOR_UNIT, SWEEP_UNITS
 from acceptance.services import PORTS
 from acceptance.stack_host import COMPOSE, DATA, HOME, KEPT, NAME, ROOTS, SOCKET, STACKS, STATE, UID, GID, WORKSPACES, Up, answering, as_a_driver, confined, host_image, kept, pings, places, service_key, token
-from acceptance.stack_stub import EVERY, IN_THE_STACK, template_version
+from acceptance.stack_stub import EVERY, IN_THE_STACK, OF_DRIVERS, template_version
 
 OTTO = "otto"
+HERE = [n for n in EVERY if n not in OF_DRIVERS["web"]]  # this file's host is installed without the web driver, whose containers are test_stack_web.py's
 # What each service has mounted to write to (SVC-10; ARCHITECTURE.md, The stack).
 KEEPING = {**{n: [f"{STATE}/{n}"] for n in ("agent", "credentials", "plugin-data", "credproxy", "delegation")}, "poll": [],
            "sandbox": [*(f"{STATE}/{d}" for d in ("sessions", "runs", "volumes", "agent/homes")), f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox"]}
@@ -101,12 +102,12 @@ def test_STK_03_roots_unit_is_enabled_and_runs_nothing_NAME_can_write(host):
 # --- STK-05, STK-06, STK-10, STK-30: what install.sh sets up ---------------------------------------------------------------------------------------
 
 def test_STK_06_STK_01_SVC_01_install_sh_brings_the_stack_up_and_every_service_answers(stack):
-    """STK-06, STK-01, STK-30, SVC-01: install.sh ends with exit status 0; each of the seven services, the user's executor and the sweep run as exactly one container of the project claude-sandbox, from the host image,
+    """STK-06, STK-01, STK-30, SVC-01: install.sh ends with exit status 0; each of the seven services, the user's executor, the sweep and the orchestrator driver run as exactly one container of the project claude-sandbox, from the host image,
     and no other container is there; each answers the `ping` of a driver's process in its container."""
     listed = [line.split("|") for line in stack.docker("ps", "--all", "--format", '{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}|{{.State}}').splitlines()]
-    assert sorted(listed) == sorted(["claude-sandbox", n, "running"] for n in EVERY), f"STK-01, STK-30: {listed}"
+    assert sorted(listed) == sorted(["claude-sandbox", n, "running"] for n in HERE), f"STK-01, STK-30: {listed}"
     image = host_image(stack)
-    for name in EVERY:
+    for name in HERE:
         assert stack.service(name)["Image"] == image, f"STK-05: {name} runs another image than claude-sandbox-host"
     answering(stack)
 
@@ -547,7 +548,7 @@ def test_SEC_123_the_stacks_operations_are_answered_on_their_own_socket_alone_wh
     for op, args in (("host.info", {}), ("sandbox.list", {}), ("image.list", {})):
         assert stack.ask(op, at=STACKS, **args).get("refused") is True, f"SEC-123: {op} is answered on the stack's socket"
     assert stack.ids() == ids, "SEC-123: refused, and done all the same"
-    for name in EVERY:
+    for name in HERE:
         seen = inside(stack, name, "sh", "-c", "find / -xdev -name 'stack.sock' 2>/dev/null; ls -d /run/claude-sandbox-host 2>/dev/null; cat /proc/self/mounts; true")
         assert "stack.sock" not in seen and "claude-sandbox-host" not in seen, f"SEC-123: {name}: {seen[-600:]}"
 
@@ -595,19 +596,20 @@ def test_SEC_108_no_file_of_NAMEs_is_ever_compose_input(stack):
     """SEC-108, INST-95: NAME plants compose files where compose looks by itself (the directories the programs run in, NAME's home, a `.env` that names a file) and variables that
     compose goes by in the home's environment file and in the one that is handed over (STK-28): the operations go by root's file alone: no container but the services' is there, and none is another than before."""
     file = f"{HOME}/.config/claude-sandbox/environment"
-    kept = stack.sh(f"cat {file}", user=NAME)
+    there = stack.run(f"test -e {file}", user=NAME).status == 0
+    kept = stack.sh(f"cat {file}", user=NAME) if there else ""
     stack.sh(f"mkdir -p {HOME}/planted && tee {HOME}/planted/compose.yml {HOME}/compose.yml {HOME}/compose.override.yml {HOME}/docker-compose.yml /tmp/compose.yml >/dev/null", user=NAME, input=EVIL)
     planted = f"COMPOSE_FILE={HOME}/planted/compose.yml\nCOMPOSE_PROJECT_NAME=mine\nDOCKER_HOST=tcp://127.0.0.1:1\nCOMPOSE_ENV_FILES={HOME}/planted/env\n"
     try:
         stack.sh(f"tee -a {HOME}/.env {HOME}/planted/env {file} >/dev/null", user=NAME, input=planted)
-        options = {"mounts": stack.ask("stack.status")["result"]["options"]["mounts"], "environment": f"SANDBOX_HOST_NAME=box\n{planted}"}
+        options = stack.options_with(environment=f"SANDBOX_HOST_NAME=box\n{planted}")
         for op, args in (("stack.up", {}), ("stack.up", options), ("stack.restart", {"container": "poll"})):
             assert "result" in stack.ask(op, **args), f"SEC-108: {op}"
         names = {line.split()[0] for line in stack.docker("ps", "--all", "--format", "{{.Label \"com.docker.compose.service\"}}").splitlines() if line}
         assert names == set(stack.services) and len(stack.docker("ps", "--all", "--quiet").split()) == len(stack.services), f"SEC-108: {names}"
     finally:
-        stack.sh(f"rm -rf {HOME}/planted {HOME}/.env {HOME}/compose.yml {HOME}/compose.override.yml {HOME}/docker-compose.yml /tmp/compose.yml; cat >{file}", user=NAME, input=kept)
-        stack.ask("stack.up", mounts=options["mounts"], environment=kept)
+        stack.sh(f"rm -rf {HOME}/planted {HOME}/.env {HOME}/compose.yml {HOME}/compose.override.yml {HOME}/docker-compose.yml /tmp/compose.yml; {'cat >' if there else 'rm -f '}{file}", user=NAME, input=kept)
+        stack.ask("stack.up", **stack.options_with())
 
 
 @pytest.mark.parametrize("how", ["the file NAME's", "the file writable by its group", "the file writable by others", "the directory NAME's", "the directory writable by others", "a link", "gone"])

@@ -74,7 +74,7 @@ PARTS = {
         # take a quarter of an hour: each worker brings a host, and takes the next test.
         {"part": "the services' stack on a host of its own", "dist": "load", "take": "tests/acceptance/test_stack.py"},
         # Each file with such a host, which its tests share: one file, one worker.
-        {"part": "the stack's host: whose a container is, the broker and a demo", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in ("stack_whose", "stack_broker", "stack_demo"))},
+        {"part": "the stack's host: whose a container is, and the broker", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in ("stack_whose", "stack_broker"))},
         # A run's VS Code; and a run with every kind of container there is, VS Code's among them, for what none of them may have of the host.
         {"part": "the stack's host: VS Code", "take": "tests/acceptance/test_stack_vscode.py tests/acceptance/test_stack_vscode_real.py tests/acceptance/test_stack_boundaries.py"},
         # The same, but tests of half a minute and more, any of which may run on any host: each worker brings one, and takes the next test.
@@ -97,7 +97,7 @@ PARTS = {
         {"part": "the stack's host: the migration from the version before", "dist": "load", "take": "tests/acceptance/test_stack_update.py tests/acceptance/test_migration_cases.py"},
         {"part": "the stack's host: a migration's copy that does not go through at once", "dist": "load", "take": "tests/acceptance/test_migration_copy_cases.py"},
         {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
-            "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "migration_install", "migration_install_host", "services_install", "stack_install", "stack_options"))])},
+            "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "migration_install", "migration_install_host", "services_install", "stack_install", "stack_options", "units"))])},
         # The host image for the container registry (host_image.py): one test builds it on the runner's own Docker, for minutes.
         {"part": "the host image for the registry", "dist": "load", "take": "tests/acceptance/test_ci_host_image.py"},
         # The stack's keys, and run.sh as its thin client: a host each, side by side.
@@ -108,6 +108,16 @@ PARTS = {
         {"part": "the repository's own checks", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
             "ci_auto_merge", "ci_lab", "ci_mermaid", "ci_parts", "ci_pull_request", "ci_push", "ci_trace", "code_owners", "core_names_no_plugin", "layers", "logging_code", "logging_container_code", "migration_code",
             "documented", "plugin_web_dependencies", "service_contracts", "service_files", "storage_layers", "unit_commands", "user_files_code"))},
+        # The web server's image for it, by the same program.
+        {"part": "the web server's image for the registry", "dist": "load", "take": "tests/acceptance/test_ci_web_image.py"},
+        # The web UI's containers, whose web server's image is built on the test's host, and the orchestrator driver's: a host for each file, two side by side.
+        {"part": "the stack's host: the web UI", "take": "tests/acceptance/test_stack_web.py tests/acceptance/test_stack_orchestrator.py"},
+        {"part": "the stack's host: the web UI off loopback and behind the sign-in", "take": "tests/acceptance/test_stack_web_bind.py tests/acceptance/test_stack_web_sign_in.py"},
+        # 20 runs with a demo and VS Code each, on a runner of their own: a time is taken (NET-06).
+        {"part": "the stack's host: the web UI on the networks of 20 runs", "take": "tests/acceptance/test_stack_web_networks.py"},
+        {"part": "the stack's host: the web UI where a name server answers every name", "take": "tests/acceptance/test_stack_web_names.py"},
+        # What install.sh hands over of the web UI, over stand-ins, and the compose file as Docker reads it.
+        {"part": "the web UI's options", "dist": "load", "take": "tests/acceptance/test_web_options.py tests/acceptance/test_web_options_sign_in.py tests/acceptance/test_stack_file_web.py"},
         {"part": "run.sh, the launch, the chat bridges and the rest", "take": ""},
     ],
     "pages": [

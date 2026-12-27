@@ -180,9 +180,9 @@ class Own:
         """What a network of that container's own is called among the session's, by what it is for."""
         return f"{hashlib.sha256(container.encode()).hexdigest()[:8]}{what}"
 
-    def network(self, run, container: str, outbound: bool = True, host_access: bool = False) -> str:
-        """The network of the run's container `container`, of one of the two kinds (RTM-08), made where it is not there."""
-        return self.service.contained.network(run.state["session"], run.id, self.kind(container, "-out" if outbound else ""), outbound=outbound, host_access=host_access,
+    def network(self, run, container: str) -> str:
+        """The outbound network of the run's container `container`, made where it is not there."""
+        return self.service.contained.network(run.state["session"], run.id, self.kind(container, "-out"), outbound=True,
                                               labels={"claude-sandbox.container": container})
 
     # --- the run is over -------------------------------------------------------------------------------------------

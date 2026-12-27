@@ -28,7 +28,7 @@ if _address:
 if _names:
     socket.socket.connect = lambda self, address: _connect(self, _there(address))
     socket.socket.connect_ex = lambda self, address: _connect_ex(self, _there(address))
-    socket.getaddrinfo = lambda host, *more, **how: _getaddrinfo(_names.get(host, host), *more, **how)
+    socket.getaddrinfo = lambda host, *more, **how: _getaddrinfo(_names.get(host.decode() if isinstance(host, bytes) else host, host), *more, **how)  # some ask in bytes
 
 for _folder in sys.path[sys.path.index(os.path.dirname(__file__)) + 1:] if os.path.dirname(__file__) in sys.path else ():
     _other = os.path.join(_folder, "sitecustomize.py")

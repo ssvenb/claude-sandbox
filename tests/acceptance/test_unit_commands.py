@@ -1,5 +1,6 @@
 """SVC-52: the sandbox's CI fails, naming the container or the manifest and the file, if a file that the command of a container in the compose file's
 template (src/broker/compose.yml, STK-02) names, or the command a service manifest (src/services/*/service.json, SVC-02) declares, is missing from the tree or is not executable there.
+A container of an image of its own (the web server's, the sign-in's) names none of the sandbox's.
 
 "The tree" is what git holds (`git ls-files -s`): a file executable only in one's working copy is not.
 CI runs this file on every push (.github/workflows/tests.yml, the "Unit commands" job)."""

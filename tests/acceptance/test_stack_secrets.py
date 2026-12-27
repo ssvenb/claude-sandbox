@@ -1,7 +1,7 @@
 """The stack's keys on a real Docker under a real systemd (stack_host.py), for step 5.11 of stage 5: root's program makes and keeps the service key and the callers' tokens, each container gets its own secret and no other, and nothing of them is in the user's home (REQUIREMENTS.md › Services › The services' containers: STK-08, STK-29, STK-30;
 › Callers: SVC-29; › Installation and running: INST-158; SECURITY.md: SEC-99, SEC-108, SEC-123 to SEC-125, SEC-129). What run.sh does with the driver's token: test_stack_run_sh.py; what the compose file's template says of the mounts, the web UI's containers' among them: test_stack_file.py; a key that is made anew, and a boot: test_stack.py.
 
-One host for the file, on which both installers have run once, for a user who has neither lingering nor a systemd user session. Pinned from ARCHITECTURE.md (The stack's secrets): the directory /var/lib/claude-sandbox/<uid> and the names of the files in it."""
+One host for the file, with the web UI's containers too (web_stack.py), on which both installers have run once, for a user who has neither lingering nor a systemd user session. Pinned from ARCHITECTURE.md (The stack's secrets): the directory /var/lib/claude-sandbox/<uid> and the names of the files in it."""
 import json
 import re
 import shlex
@@ -12,6 +12,7 @@ from acceptance import stack_host
 from acceptance.services import PORTS, signed
 from acceptance.stack_host import HOME, KEYS, NAME, ROOTS, SOCKET, STACKS, UID, Up, answering, service_key, token
 from acceptance.stack_secrets import DRIVER, EXECUTOR, KEY, in_container, named_in, of_processes, on_the_host, secrets_of
+from acceptance.web_stack import WebHost
 
 OTTO = "otto"
 SECRET = "of-the-environment-file-alone"
@@ -24,12 +25,12 @@ FILES = {"service.key": KEY, "driver.token": DRIVER, "executor.token": EXECUTOR}
 @pytest.fixture(scope="module")
 def host():
     stack_host.needed()
-    h = stack_host.Host()
+    h = WebHost()
     try:
         h.sh(f"rm /var/lib/systemd/linger/{NAME}; systemctl stop user@{UID}.service")
         h.prepared = h.install_host()
         assert h.prepared.status == 0, h.prepared.said
-        h.installed = h.install("--env", "MY_SECRET", env={"MY_SECRET": SECRET})
+        h.installed = h.install_web("--env", "MY_SECRET", env={"MY_SECRET": SECRET})
         yield h
     finally:
         h.close()
@@ -86,7 +87,7 @@ def test_STK_29_SEC_124_no_key_and_no_token_is_in_the_home_nor_anywhere_that_a_u
 def test_SVC_29_STK_29_the_key_and_the_tokens_stay_through_an_install_a_restart_and_roots_unit(stack):
     """SVC-29, STK-29, SEC-99: install-host.sh and ./install.sh run again, a container restarted and root's unit started anew: each file is byte for byte the one of before."""
     before = {name: stack.sh(f"sha256sum {path}") for name, path in KEYS.items()}
-    assert stack.install_host().status == 0 and stack.install("--env", "MY_SECRET", env={"MY_SECRET": SECRET}).status == 0
+    assert stack.install_host().status == 0 and stack.install_web("--env", "MY_SECRET", env={"MY_SECRET": SECRET}).status == 0
     assert "result" in stack.ask("stack.restart", container="poll")
     stack.sh("systemctl restart claude-sandbox-stack.service")
     assert {name: stack.sh(f"sha256sum {path}") for name, path in KEYS.items()} == before, "SVC-29: another key or token than before"
@@ -109,12 +110,12 @@ def test_SEC_99_a_token_that_is_missing_or_wrong_is_made_from_the_key_that_is_th
 # --- SEC-124: who has which ------------------------------------------------------------------------------------------------------------------------------------------------------
 
 def test_SEC_124_each_container_has_its_own_secret_and_no_other(stack):
-    """SEC-124, SVC-33, SEC-116: in the files of each container of the stack are: of a service's the service key; of the drivers' and the sweep's the driver's token and the environment file; of the user's executor's its own token and the environment file; of the web UI's entry none of these."""
+    """SEC-124, SVC-33, SEC-116: in the files of each container of the stack are: of a service's the service key; of the drivers' and the sweep's the driver's token and the environment file; of the user's executor's its own token and the environment file; of the web server's, the web UI's entry, none of these. (The sign-in's own: test_stack_web_sign_in.py.)"""
     secrets = every(stack)
     has = {name: {what for its in in_container(stack, stack.service(name)["Id"], secrets).values() for what in its} for name in stack.ids()}
     wrong = {name: sorted(its) for name, its in has.items() if its != HAS.get(name)}
     assert not wrong, f"SEC-124: {wrong}"
-    assert set(has) >= {*PORTS, "orchestrator", "sweep", "user-executor"}, f"STK-30: the stack has {sorted(has)}"
+    assert set(has) == set(HAS) - {"sign-in"}, f"STK-30: the stack has {sorted(has)}"
 
 
 def test_SEC_124_each_secret_is_a_file_mounted_read_only_that_NAMEs_uid_alone_reads(stack):

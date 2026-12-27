@@ -6,10 +6,10 @@ api.server in ../plugin.py), under the base path WEB_BASE.
 VS Code in a browser is a shell, and the folder it opens is the agent's: its .vscode/ and
 .git/config run code once trusted or used. So it runs in a container of its own (../vscode.Dockerfile),
 one for each run, not on this machine: as you (so the mirror stays yours), with no capabilities, on a
-network that only this machine's processes reach it on (WEB-111), and nothing mounted but that run's mirror, the plugin's own volumes for the run (SBX-37), the settings
+network that it shares with the web UI's container alone (WEB-111), and nothing mounted but that run's mirror, the plugin's own volumes for the run (SBX-37), the settings
 that keep workspace trust on and this program (a read-only secret each, WEB-114). Its terminal, tasks and git are a
 shell in there. It runs without a connection token (the server refuses its token cookie on any
-navigation another origin started, so none would survive): every local user reaches its port, so this program has the port, in there,
+navigation another origin started, so none would survive); so this program has the port, in there,
 and hands VS Code, on the container's loopback, the requests alone that carry the secret the web server adds (WEB-116).
 
 `vscode.py` is handed that port and secret on its input, starts the run's container (WEB_RUN_ID), building its image first, as one tied to
@@ -87,7 +87,7 @@ def run(sandbox, run_id, workload, port, secret):
     if len(passed) < 2:  # never without the settings: VS Code would ask to trust the folder
         sys.exit("vscode.py: the run was not handed VS Code's settings and this program")
     return {"name": name(run_id), "image": IMAGE, "cleanup": True, "reaper": True,
-            "user": f"{os.getuid()}:{os.getgid()}", "unprivileged": True, "host_access": True,
+            "user": f"{os.getuid()}:{os.getgid()}", "unprivileged": True, "served": True,
             "env": {"HOME": "/data", "WEB_PORT": str(port), "WEB_SECRET": secret, "WEB_BASE": os.environ["WEB_BASE"],
                     "WEB_FOLDER": FOLDER},
             "mounts": [*(volume(sandbox.plugin_volume(v), at) for v, at in VOLUMES.items()),

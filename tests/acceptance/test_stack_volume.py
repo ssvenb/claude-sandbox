@@ -11,7 +11,6 @@ import pytest
 from acceptance import stack_host
 from acceptance.stack_host import DATA, GID, KEPT, NAME, PARTS, STATE, UID, VOLUME, WORKSPACES, Up, answering, kept
 from acceptance.stack_runs import Runs, inside, lay_out, mounted, project
-from acceptance.stack_stub import EVERY
 from acceptance.test_stack_docker_restart import MARKS, holds
 
 UNIT = "claude-sandbox-stack.service"
@@ -43,7 +42,7 @@ def host():
 @pytest.fixture
 def stack(host):
     """The host with its stack up, whatever the test before left."""
-    if host.installed.status == 0 and set(host.ids()) != set(EVERY):
+    if host.installed.status == 0 and set(host.ids()) != set(host.services):
         host.ask("stack.up")
     yield Up(host)
 
@@ -115,7 +114,7 @@ def test_STK_22_the_volume_outlives_what_happens_to_the_stack(stack, event):
         stack.sh(f"mkdir -p {kept(file).rpartition('/')[0]} && echo of-before >{kept(file)} && chown -R {UID} {kept(file).rpartition('/')[0]}")
     try:
         EVENTS[event](stack)
-        assert stack.until(lambda: set(stack.ids()) == set(EVERY), 90), f"STK-03: after {event} there run {sorted(stack.ids())}"
+        assert stack.until(lambda: set(stack.ids()) == set(stack.services), 90), f"STK-03: after {event} there run {sorted(stack.ids())}"
         answering(stack, 90)
         holds(stack, event)
     finally:

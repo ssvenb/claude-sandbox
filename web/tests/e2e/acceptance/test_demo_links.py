@@ -60,10 +60,13 @@ def demo():
 
 
 @pytest.fixture
-def running(board, demo):
-    """The board with a session of its run, whose demo is `demo`."""
+def running(board, web, demo):
+    """The board with a session of its run, whose demo is `demo`, opened at a server that knows the demo's container by its name, as the web UI's container does (demos.names); the board's own, whose environment is not a test's to say, knows it not."""
     board.resume()
-    board.publish(demos.items(demos.listed(ui.RUN, demo.port, demo.address), ui.RUN))
+    board.publish(demos.items(demos.listed(ui.RUN, demo.port), ui.RUN))
+    board.base = f"http://127.0.0.1:{web('--port', 0).port}"
+    board.goto(board.base)
+    board.wait_for_selector(".window")
     return board
 
 
@@ -121,7 +124,7 @@ def web(board, tmp_path):
 
     def start(*args, **env):
         its = {k: v for k, v in os.environ.items() if not k.startswith(("SANDBOX_", "XDG_"))}
-        its.update(HOME=str(tmp_path), PATH=f"{tmp_path}/bin:/usr/bin:/bin", CLAUDE_SANDBOX_BROKER="", **env)
+        its.update(HOME=str(tmp_path), PATH=f"{tmp_path}/bin:/usr/bin:/bin", CLAUDE_SANDBOX_BROKER="", **{**demos.names({ui.RUN: demos.ADDRESS}), **env})
         proc = subprocess.Popen([sys.executable, board.web_json.parent / "drivers/web/main.py", *map(str, args)], stdout=subprocess.PIPE, text=True, env=its)
         procs.append(proc)
         line = proc.stdout.readline()
@@ -276,7 +279,7 @@ def test_WEB_332_opened_as_localhost_or_at_the_ipv6_loopback_address_it_is_the_s
 
 
 def test_WEB_332_WEB_20_opened_behind_the_sign_in_the_demo_is_a_subdomain_of_its_host(running, demo, web):
-    """WEB-332, WEB-20: behind serve-oauth.py (the server as it starts it, a TLS proxy before it), opened at https://<host>/, the demo is linked at https://<RUN_ID>-<port>.<host>/, and opens there."""
+    """WEB-332, WEB-20: behind the sign-in (the server as it runs there, a TLS proxy before it), opened at https://<host>/, the demo is linked at https://<RUN_ID>-<port>.<host>/, and opens there."""
     front = web.front(web("--port", 0, "--allow-host", "box.example.com", SANDBOX_WEB_SUBDOMAINS="1").port)
     page = web.opened("https://box.example.com/", f"MAP box.example.com:443 127.0.0.1:{front}", f"MAP *.box.example.com:443 127.0.0.1:{front}")
     host = f"{ui.RUN}-{demo.port}.box.example.com"
@@ -294,6 +297,7 @@ def test_WEB_332_WEB_331_opened_off_loopback_the_demo_is_at_its_own_port_of_the_
     its_own = {("0.0.0.0", server.port)}
     assert until(lambda: demos.listening(server.pid) - its_own, WITHIN), "WEB-331: the server listens on no port for the live demo"
     [(_, port)] = demos.listening(server.pid) - its_own
+    assert 17840 <= port <= 17871, f"WEB-331: at {port}, which the stack does not publish"
     for name in (address, "box.test"):
         page = web.opened(f"http://{name}:{server.port}/", "MAP box.test 127.0.0.1")
         links(page, f"http://{name}:{port}/")
@@ -315,16 +319,6 @@ def test_WEB_332_WEB_330_opened_by_a_name_of_the_users_own_proxy_the_demo_is_a_n
 
 # --- WEB-331: no port to be had -------------------------------------------------------------------------------------------------------------------------------------------------
 
-# In the server's process alone: off loopback the kernel gives no port but the server's own.
-NO_PORT = """
-import errno, os, socket
-bind = socket.socket.bind
-def refused(self, address):
-    if self.family == socket.AF_INET and not address[0].startswith("127.") and address[1] != %d:
-        raise OSError(errno.EADDRNOTAVAIL, os.strerror(errno.EADDRNOTAVAIL))
-    return bind(self, address)
-socket.socket.bind = refused
-"""
 SHOWN = """scope => {
   const found = [...document.querySelectorAll(scope)].filter(e => /demo/i.test([e.textContent, e.title, e.getAttribute('aria-label')].join(' ')));
   return {said: found.map(e => [e.textContent, e.title, e.getAttribute('aria-label'), e.getAttribute('aria-description')].join(' ')).join(' '),
@@ -332,17 +326,14 @@ SHOWN = """scope => {
 }"""
 
 
-def test_WEB_331_where_no_port_can_be_opened_the_demos_link_is_shown_as_unavailable_with_why(running, web, tmp_path):
-    """WEB-331: the server listens off loopback without a login and can open no port for the demo: on the dashboard and in the session's chat the demo's link is there, said to be unavailable, with
-    why (that no port could be had, or what the system answered), and it leads nowhere."""
+def test_WEB_331_where_none_of_the_32_ports_is_free_the_demos_link_is_shown_as_unavailable_with_why(running, web):
+    """WEB-331: the server listens off loopback without a login, and each of the ports 17840 to 17871 is taken by another program (in the server's process alone: demos.taken): on the dashboard and in the session's chat the demo's link is there, said to be unavailable, with
+    why (that there is no port for it, or what the system answered), and it leads nowhere; the server listens at no other port, which nobody would reach."""
     if demos.own_address() is None:
         pytest.skip("this machine has no IPv4 address off loopback")
     with socket.create_server(("0.0.0.0", 0)) as s:
         port = s.getsockname()[1]
-    folder = tmp_path / "no-port"
-    folder.mkdir()
-    (folder / "sitecustomize.py").write_text(NO_PORT % port)
-    server = web("--port", port, "--bind", "0.0.0.0", "--insecure-no-login", "--allow-host", "box.test", PYTHONPATH=str(folder))
+    server = web("--port", port, "--bind", "0.0.0.0", "--insecure-no-login", "--allow-host", "box.test", **demos.taken(range(17840, 17872), demos.names({ui.RUN: demos.ADDRESS})))
     page = web.opened(f"http://box.test:{server.port}/", "MAP box.test 127.0.0.1")
     for where, scope in (("the dashboard", f"{ui.HEADING} *"), ("the chat", "header *")):
         if where == "the chat":
@@ -352,5 +343,5 @@ def test_WEB_331_where_no_port_can_be_opened_the_demos_link_is_shown_as_unavaila
         while (not re.search("unavailable", (shown := page.evaluate(SHOWN, scope))["said"], re.I) or shown["links"]) and time.monotonic() < end:
             page.wait_for_timeout(200)
         assert "unavailable" in shown["said"].lower() and not shown["links"], f"WEB-331: {where} does not show the demo's link as unavailable: {shown}"
-        assert re.search(r"\bport\b", shown["said"]) or os.strerror(errno.EADDRNOTAVAIL) in shown["said"], f"WEB-331: {where} does not say why: {shown['said']}"
+        assert re.search(r"\bports?\b", shown["said"]) or os.strerror(errno.EADDRINUSE) in shown["said"], f"WEB-331: {where} does not say why: {shown['said']}"
     assert demos.listening(server.pid) == {("0.0.0.0", port)}

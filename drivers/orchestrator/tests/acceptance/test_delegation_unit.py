@@ -3,14 +3,13 @@ Services (SVC-02, SVC-10, SVC-15, SVC-27): the delegation service as its contain
 (the command src/services/delegation/service.json gives, run from /, in a HOME as
 install.sh leaves it: the environment file and the service key), spoken to at its address as any
 client of the service interface would (acceptance/services.py's Wire)."""
-import json
 import os
 import stat
 
 import pytest
 from support.harness import REPO
 
-from acceptance.delegation_service import DELEGATION, DRIVER_UNIT, needs_split, run_env
+from acceptance.delegation_service import DELEGATION, needs_split, run_env
 from acceptance.services import STATE, command, manifest
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -30,16 +29,14 @@ def hello(d) -> dict:
 
 # --- ORC-58, ORC-59 -------------------------------------------------------------------------------
 
-def test_ORC_58_ORC_76_the_orchestrator_drivers_manifest_declares_its_own_unit_alone_and_none_the_service():
+def test_ORC_58_SVC_02_the_delegation_services_manifest_gives_its_command():
     """ORC-58, SVC-02: the delegation service is one of the stack's containers, whose command src/services/delegation/service.json gives (its name and port:
-    test_service_interface.py); ORC-76: the orchestrator driver's manifest declares claude-sandbox-orchestrator.service alone."""
+    test_service_interface.py); the orchestrator driver is another container of it (ORC-76, STK-30: tests/acceptance/test_stack_file_web.py)."""
     needs_split()
     found = manifest(DELEGATION[0])
     assert isinstance(found.get("command"), str) and found["command"].strip(), f"SVC-02: {found}"
     assert any(str(REPO / "src/services/delegation") in word for word in command(DELEGATION[0])), \
         f"SVC-02: the command is no program of the service's: {command(DELEGATION[0])}"
-    units = json.loads((REPO / "drivers/orchestrator/driver.json").read_text())["units"]
-    assert [u["name"] for u in units] == [DRIVER_UNIT], f"ORC-76: {units}"
 
 
 def test_ORC_58_ORC_59_the_service_answers_at_its_address_and_keeps_HOMEs_delegation_directory(delegation_home):

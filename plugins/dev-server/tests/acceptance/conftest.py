@@ -9,7 +9,7 @@ import pytest
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: F401
 
-ADDRESS = "198.18.7.9"  # the demo's on its outbound network, in the tests' stand-in Docker
+ADDRESS = "198.18.7.9"  # the demo's on its networks, in the tests' stand-in Docker
 
 # The tests' stand-in for `docker`, whose word on a container (`inspect`) says too which networks it is on and what its address there is, as Docker's does.
 ON_NETWORKS = r'''

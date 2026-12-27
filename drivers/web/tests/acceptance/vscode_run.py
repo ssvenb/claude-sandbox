@@ -15,7 +15,7 @@ mirror there; and a stand-in docker for the run's VS Code container.
                              test_run_networks.py, and tests/acceptance/test_stack_vscode.py for all of it as it is); until it is removed. Each call's argv in <docker>.log, its definition in <docker>.create, the real
                              container's ID in <docker>.real, each time it is removed its name in <docker>.rm. Everything else, the runs' own containers
                              among it (SBX-32), is the tests' stand-in Docker's (tests/stubs/fake_docker.py), whose state is in <docker>.others
-    code_got(docker)         what `code` in the container was asked: [{"method", "path", "secret"}]
+    code_got(docker)         what `code` in the container was asked: [{"method", "path", "secret", "cookie"}]
 """
 from __future__ import annotations
 

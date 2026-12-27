@@ -4,7 +4,7 @@ through the broker"): asked as a plugin of a run asks it, at the address of the 
 install.sh started (REQUIREMENTS.md › Runtime port; SBX-11): a build from a recipe, a container, a volume of a plugin's (SBX-37) and a container with a way out (NET-04), the broker as root, its mounts staged,
 what is refused (a path and a port of the host's, RTM-19; the names, the labels and the images of the sandbox's own, SBX-46, SBX-51, SBX-53), what the broker itself refuses its user of a service's container (SEC-119), and that no container but the run's own is reached,
 a service's least of all (SBX-43); before it, that the sandbox service install.sh started answers at its port of this machine and no other service at its own (STK-10), that each is ready in its container of the stack (STK-01, STK-06, STK-08), and that
-the user's job executor and the sweep run beside them (STK-30), and no systemd user unit of either. The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
+the user's job executor, the sweep, the orchestrator driver and the web UI's two run beside them (STK-30), with no systemd user unit of the sandbox's at all (INST-158); and that the web UI answers where install.sh without a flag has it (INST-109). The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
 interface's (SVC-14), in its TLS 1.3 connection with the key of the caller's token (SEC-97).
 
     runtime_check.py CONTEXT     a build context, which a plugin may neither build from nor mount; exit status 1 and why where something is wrong
@@ -12,6 +12,7 @@ interface's (SVC-14), in its TLS 1.3 connection with the key of the caller's tok
 import functools
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import socket
@@ -81,9 +82,12 @@ def broker(op, **args):
         return json.loads(s.makefile("rb").readline())
 
 
+BESIDE = {"user-executor", "sweep", "orchestrator", "web", "web-server"}  # STK-30: the containers of the stack that are no service's, without --sign-in
+
+
 def installed():
     """What install.sh started runs: the sandbox service answers at its address with its proof, and no other service at its own; the stack runs every one, and
-    the containers of STK-30, each ready; and of nothing of the sandbox's there is a systemd user unit (INST-158)."""
+    those of BESIDE, each ready, and no other; and there is no systemd user unit of the sandbox's (INST-158)."""
     connected("sandbox")[0].close()
     print(f"sandbox: answers at {address('sandbox')}", flush=True)
     for manifest in sorted(SERVICES.glob("*/service.json")):
@@ -96,8 +100,29 @@ def installed():
     said = broker("stack.status")
     print(f"stack.status: {said}", flush=True)
     running = {name for name, its in said.get("result", {}).get("containers", {}).items() if its["running"] and its["ready"]}
-    wanted = {m.parent.name.replace("_", "-") for m in SERVICES.glob("*/service.json")} | {"user-executor", "sweep", "orchestrator"}  # beside the web UI's
-    assert wanted <= running, f"STK-01, STK-30: in the stack run {sorted(running)}, and not {sorted(wanted - running)}: {said}"
+    wanted = {m.parent.name.replace("_", "-") for m in SERVICES.glob("*/service.json")} | BESIDE
+    assert running == wanted, f"STK-01, STK-30: in the stack run {sorted(running)}, not {sorted(wanted)}: {said}"
+
+
+def at_the_web_ui(path, host="127.0.0.1:8787"):
+    """(status, content type, body) of a request at the address that the web UI has where install.sh was given no flag for it."""
+    c = http.client.HTTPConnection("127.0.0.1", 8787, timeout=60)
+    try:
+        c.request("GET", path, headers={"Host": host})
+        r = c.getresponse()
+        return r.status, r.getheader("Content-Type", ""), r.read().decode(errors="replace")
+    finally:
+        c.close()
+
+
+def web_ui():
+    """INST-109, WEB-340, SEC-75: the web server hands out the page, and passes the API's requests on to the web driver, which answers a name that is not its own with 403."""
+    page, state, strange = at_the_web_ui("/"), at_the_web_ui("/api/state"), at_the_web_ui("/api/state", host="elsewhere.example")
+    for name, (status, kind, body) in (("/", page), ("/api/state", state), ("/api/state under another name", strange)):
+        print(f"the web UI, {name}: {status} {kind} {body[:120]!r}", flush=True)
+    assert page[0] == 200 and page[1].startswith("text/html") and "<script" in page[2], f"WEB-340: the page is {page[:2]}"
+    assert state[0] == 200 and isinstance(json.loads(state[2]), dict), f"WEB-340: the API is not behind it: {state[:2]}"
+    assert strange[0] == 403, f"SEC-75: a request under another name is answered with {strange[0]}"
 
 
 def there():
@@ -168,8 +193,8 @@ def out_of_reach(others: list) -> None:
 
 
 def images():
-    """The IDs of the services' image and of the sandbox's others, as the broker has them."""
-    return sorted((i["id"], sorted(i["tags"])) for i in broker("image.list")["result"] if any(t.startswith(("claude-sandbox-host", "claude-agent")) for t in i["tags"]))
+    """The IDs of the stack's two images and of the sandbox's others, as the broker has them."""
+    return sorted((i["id"], sorted(i["tags"])) for i in broker("image.list")["result"] if any(t.startswith(("claude-sandbox-host", "claude-sandbox-web-server", "claude-agent")) for t in i["tags"]))
 
 
 def not_a_plugins(context: str) -> None:
@@ -181,6 +206,7 @@ def not_a_plugins(context: str) -> None:
         "a build from a directory": ("image.build", {"name": IMAGE, "context": context}, "context"),
         "a build under the services' image's name": ("image.build", {"name": "claude-sandbox-host", "recipe": recipe}, "name"),
         "one with a tag": ("image.build", {"name": "docker.io/library/claude-sandbox-host:latest", "recipe": recipe}, "name"),
+        "a build under the web server's image's name": ("image.build", {"name": "claude-sandbox-web-server", "recipe": recipe}, "name"),
         "a label of the sandbox's": ("image.build", {"name": IMAGE, "recipe": recipe, "labels": {"claude-sandbox.service": "agent"}}, "labels"),
         "Docker Compose's label of the stack": ("image.build", {"name": IMAGE, "recipe": f"{recipe}LABEL com.docker.compose.project=claude-sandbox\n"}, "recipe"),
         "the same, from a build argument": ("image.build", {"name": IMAGE, "recipe": f"{recipe}ARG OF\nLABEL com.docker.compose.project=$OF\n", "args": {"OF": "claude-sandbox"}}, "com.docker.compose.project"),
@@ -216,6 +242,7 @@ def not_the_brokers_users() -> None:
 
 def main(context: str) -> None:
     installed()
+    web_ui()
     said = ask("open_run", {"run": RUN, "env": {**os.environ, "RUN_ID": RUN[:6]}, "agent": "ci", "plugins": [{"name": "ci", "sibling": False}]})
     assert "ok" in said, f"open_run: {said}"
     held, connection = ask("hold_run", {"run": RUN}, keep=True)  # as a run's process does (SVC-76)

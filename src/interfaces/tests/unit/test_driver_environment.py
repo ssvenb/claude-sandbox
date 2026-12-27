@@ -119,3 +119,13 @@ def test_the_files_debug_setting_wins_over_the_inherited_one_and_is_unset_where_
     env = {"CLAUDE_SANDBOX_LOG": "debug"}
     environment.load(env)
     assert env == {}
+
+
+def test_INST_93_the_users_executor_has_the_file_outside_the_home_and_every_other_in_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(environment, "ELSEWHERE", tmp_path / "run/environment")
+    assert environment.path() == tmp_path / "home/.config/claude-sandbox/environment"
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run/environment").write_text("SANDBOX_HOST_NAME=box\n")
+    (tmp_path / "run/environment").chmod(0o400)
+    assert environment.path() == tmp_path / "run/environment" and environment.host_name() == "box"

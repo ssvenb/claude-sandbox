@@ -281,7 +281,7 @@ def test_a_session_is_drawn_from_what_it_and_its_projects_plugins_say(holds, mon
     good = {"url": "http://{host}:3000/", "title": "Port 3000", "run_id": "0a1b2c"}
     demo = {"run_id": "0a1b2c", "demo": True, "port": 5173, "address": "198.18.0.2", "title": "Its demo"}  # no url: the link is made here (WEB-332)
     monkeypatch.setattr(plugins, "live_items", lambda project, run_id: [good, {"run_id": run_id, "url": "no title"}, demo])
-    monkeypatch.setattr(plugins, "answering", lambda item: {**item, "up": True})
+    monkeypatch.setattr(plugins, "answering", lambda item, where: {**item, "up": True})
     s = start("resume", "0a1b2c")
     assert s.json(s.records())["workspace"] is None
     monkeypatch.setattr(holds.all, "mirrored", {s.id: "workspace/0a1b2c"}.get)  # its run has one, the daemon says (WEB-108)

@@ -13,7 +13,7 @@ from acceptance import stack_host
 from acceptance.migrating import SANDBOX_UNIT, SCRIPT, STAYS, UNITS, at_home, differ, differs, in_volume, installed, left, migrate, plant, snapshot
 from acceptance.stack_host import BEFORE, NAME, STATE, answering
 from acceptance.stack_runs import PROJECT, Runs, lay_out, names
-from acceptance.stack_stub import EVERY
+from acceptance.stack_stub import EVERY, OF_DRIVERS
 
 
 @pytest.fixture
@@ -77,10 +77,10 @@ def test_MIG_02_MIG_03_MIG_14_SBX_49_STO_12_the_three_commands_move_it_and_its_s
 
     for command, done in (("MIG-02: install-host.sh", host.install_host()), ("MIG-03: ./install.sh", host.install())):
         assert done.status == 0, f"{command} after the migration: exit status {done.status}:\n{done.said[-3000:]}"
-    assert set(host.ids()) == set(EVERY), f"STK-01, STK-30: in the stack there run {sorted(host.ids())}"
+    assert set(host.ids()) == set(EVERY) - set(OF_DRIVERS["web"]), f"STK-01, STK-30: in the stack there run {sorted(host.ids())}"
     answering(host, 120)
-    units = host.sh(f"find {UNITS} -name 'claude-sandbox*' 2>/dev/null; true", user=NAME).split()
-    assert not units, f"INST-158, MIG-13: after ./install.sh there are the user units {units}"
+    units = host.sh(f"find {UNITS} -name 'claude-sandbox-*' -printf '%f\\n' 2>/dev/null; systemctl --user list-units --all --plain --no-legend 'claude-sandbox*'; true", user=NAME)
+    assert not units.strip(), f"INST-158, STK-30, MIG-13: after ./install.sh NAME has units: {units}"
     listed = host.until(lambda: (now := runs.sessions()) and all(now.get(s.id, {}).get("exit") is not None for s in sessions) and now, 120, 1) or runs.sessions()
     for s in sessions:
         summary = listed.get(s.id)

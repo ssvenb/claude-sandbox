@@ -25,7 +25,7 @@ import socket
 import threading
 
 from acceptance import sealed
-from acceptance.services import ADDRESSES, SANDBOX, Address, StandIn, Wire, addresses, address_of, executors_of, token, value_of
+from acceptance.services import ADDRESSES, SANDBOX, Address, StandIn, Wire, addresses, address_of, ask, executors_of, token, until, value_of
 
 CODE = "the-code"
 LOGIN = json.dumps({"claudeAiOauth": {"accessToken": "of-the-new-login", "refreshToken": "r-new", "expiresAt": 4102444800000}}).encode()
@@ -175,15 +175,22 @@ class Beside:
 
 @contextlib.contextmanager
 def signing(home, link: str):
-    """The user's job executor of `home`, which runs, started again so that it asks a Beside for the containers of sign-ins (its container's own environment says where the services are, INST-90): the Container, played, whose link is `link`. The executor stays so for as long as the test's services run."""
+    """The user's job executor of `home`, which runs, started again so that it asks a Beside for the containers of sign-ins (its container's own environment says where the services are, INST-90): the Container, played, whose link is `link`. Afterwards the executor is as it was: the web UI server has it read the settings (USR-19), to its last answer."""
     [executor] = executors_of(home)
     container = Container(link)
     with Beside(home, container) as beside:
-        executor.stop()
-        executor.env[ADDRESSES] = beside.value
-        executor.start()
+        before = executor.env.get(ADDRESSES)
+
+        def again(where) -> None:
+            """Started again, and back: a request that comes as its executor goes fails (JOB-07), so the sandbox service is asked for one until it is done."""
+            executor.stop()
+            executor.env.pop(ADDRESSES, None)
+            executor.env.update({} if where is None else {ADDRESSES: where})
+            executor.start()
+            assert until(lambda: "ok" in ask(home, "settings", {"read": "projects"}, name=SANDBOX[1]), 30), f"the check itself: the user's executor is not back: {executor.said()}"
+        again(beside.value)
         try:
             yield container
         finally:
             container.go.set()
-            executor.stop()
+            again(before)

@@ -279,12 +279,13 @@ CARRIED = b"X-Claude-Sandbox-Page: s3cret\r\n"
 @pytest.fixture
 def guarded(vscode):
     """`guarded(sent, answer)`: what whoever sends the bytes `sent` to the container's port is answered, all of it, and what VS Code got, None where nobody
-    connected to it. VS Code answers `answer` once it has a head, and, after a 101, each piece in capitals until its other side ends."""
+    connected to it. VS Code answers `answer` once it has a head, reads nothing more, and is there until whoever asked has the answer; after a 101, it
+    answers each piece in capitals until its other side ends."""
 
     def go(sent, answer=ANSWER, needs=b"\r\n\r\n"):
         got = []
 
-        async def code(reader, writer):
+        async def code(reader, writer, answered):
             got.append(b"")
             while needs not in got[0]:
                 if not (piece := await reader.read(1 << 16)):
@@ -295,10 +296,14 @@ def guarded(vscode):
                 while piece := await reader.read(1 << 16):
                     got[0] += piece
                     writer.write(piece.upper())
+            else:  # closed with some of the request unread, the connection would be reset, and the answer on its way lost with it
+                writer.write_eof()
+                await answered.wait()
             writer.close()
 
         async def ask():
-            inner = await asyncio.start_server(code, "127.0.0.1", 0)
+            answered = asyncio.Event()
+            inner = await asyncio.start_server(lambda r, w: code(r, w, answered), "127.0.0.1", 0)
             port = inner.sockets[0].getsockname()[1]
             outer = await asyncio.start_server(lambda r, w: vscode.guard(b"s3cret", port, r, w), "127.0.0.1", 0, limit=vscode.BLOCK)
             async with inner, outer, asyncio.timeout(20):
@@ -315,6 +320,7 @@ def guarded(vscode):
                         said += await reader.readexactly(1)
                 else:
                     said = await reader.read()
+                answered.set()
                 writer.close()
                 await writer.wait_closed()
             return said

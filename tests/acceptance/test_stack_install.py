@@ -1,49 +1,24 @@
 """What install.sh does of the services' stack, and in which order (REQUIREMENTS.md › Services › The services' containers: STK-05, STK-06, STK-09, STK-12, STK-13, STK-15, STK-17, STK-19, STK-20; ›
-Service daemons: SVC-04, SVC-05; › Image build: INST-135; › Jobs: JOB-03), for parts 4.3a and 4.3b2 of stage 4, over a host of stand-ins (installers.py) whose Docker broker and services are
-stack_stub.py's: every request the broker had is known there, so what is done before it stops is too. The same on a real Docker: test_stack.py, and the update that ends the sessions, from real earlier versions: test_stack_update.py."""
+Service daemons: SVC-04, SVC-05; › Image build: INST-135; › Jobs: JOB-03), for stage 4 and steps 5.3, 5.6 and 5.7 of stage 5, over a host of stand-ins (installers.py) whose Docker broker and services are
+stack_stub.py's: every request the broker had is known there, so what is done before it stops is too. What it hands over with the stack: test_stack_options.py. The same on a real Docker: test_stack.py, and the update that ends the sessions, from real earlier versions: test_stack_update.py."""
 import json
 import os
 import re
-import shutil
 import socket
 import threading
 import time
 
 import pytest
 
-from support.harness import REPO
 
-from acceptance.installers import EXECUTOR_UNIT, calls, drivers, tree
-from acceptance.services import SANDBOX_UNIT, where_to_look
-from acceptance.stack_stub import IN_THE_STACK, Service, template_version
+from acceptance.installers import EXECUTOR_UNIT, SWEEP_UNITS, calls, tree
+from acceptance.services import EXECUTORS_LINES, SANDBOX_UNIT, where_to_look
+from acceptance.stack_stub import IN_THE_STACK, Service
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 OLD_UNITS = [f"claude-sandbox-{n}.service" for n in IN_THE_STACK]  # an earlier version's (STK-12), the sandbox service's among them
 CHANGES = ("image.build", "image.remove", "stack.up", "stack.restart")
 STATE = ".local/state/claude-sandbox"
-
-
-@pytest.fixture
-def user(host):
-    """The host with a user session of systemd, a broker and a stack; `.root` a checkout whose src/ and plugins/ are its own; `.go(**env)` install.sh run there."""
-    host.session()
-    host.root_ = drivers(host)
-    for name in ("src", "agents", "plugins", "Dockerfile", ".dockerignore"):
-        (host.root_ / name).unlink()
-    ignore = shutil.ignore_patterns("tests", "__pycache__", "node_modules", "web")
-    shutil.copytree(REPO / "src", host.root_ / "src", ignore=ignore)
-    for name in ("agents", "plugins"):
-        shutil.copytree(REPO / name, host.root_ / name, ignore=ignore)
-    for name in ("Dockerfile", ".dockerignore"):
-        shutil.copy2(REPO / name, host.root_ / name)
-    host.stack.template = template_version(host.root_) or 1
-
-    def go(**env):
-        host.stack.asked.clear()
-        host.stack.built.clear()
-        return host.install(root=host.root_, env=env)
-    host.go = go
-    return host
 
 
 def built(user) -> dict:
@@ -69,12 +44,12 @@ def stops(done, *named) -> str:
 # --- STK-05, STK-06, STK-12: the order ----------------------------------------------------------------------------------------------------------------
 
 def test_STK_06_STK_05_install_sh_builds_the_host_image_then_brings_the_stack_up(user):
-    """STK-05, STK-06: with no host image yet: the broker is asked for one build, of `claude-sandbox-host`, from a context whose recipe is its Dockerfile, and then for `stack.up`, with nothing of the
-    caller's in it (SEC-108); before that install.sh made each directory the stack mounts, the user's alone. No image of the agent's is built or removed."""
+    """STK-05, STK-06: with no host image yet: the broker is asked for one build, of `claude-sandbox-host`, from a context whose recipe is its Dockerfile, and then for `stack.up`, on the stack's own socket (SEC-123), with nothing but the stack's
+    options in it (SEC-108, STK-28; test_stack_options.py); before that install.sh made each directory the stack mounts, the user's alone. No image of the agent's is built or removed."""
     ok(user.go())
     asked = [a for a in user.stack.asked if a["op"] in CHANGES]
     assert [a["op"] for a in asked] == ["image.build", "stack.up"], f"STK-06: {[a['op'] for a in asked]}"
-    assert asked[0]["args"]["tag"].partition(":")[0] == "claude-sandbox-host" and asked[1]["args"] == {}, asked
+    assert asked[0]["args"]["tag"].partition(":")[0] == "claude-sandbox-host" and set(asked[1]["args"]) <= {"without", "web", "mounts", "environment"} and {"mounts", "environment"} <= set(asked[1]["args"]), f"STK-28: {asked[1]}"
     context = built(user)["context"]
     assert "Dockerfile" in context, context[:20]
     for name in ("sessions", "runs", "volumes", "agent/homes", *(n for n in IN_THE_STACK if n not in ("sandbox", "poll")), "../../../.agent-workspaces", "../../share/claude-sandbox"):  # ARCHITECTURE.md, The stack: what is mounted
@@ -100,8 +75,8 @@ def test_STK_05_the_image_is_built_from_the_checkout_less_what_no_image_is_to_ha
 
 
 def test_STK_05_an_image_of_the_same_inputs_is_kept_and_one_of_others_is_not(user):
-    """STK-05, STK-06, INST-25: run again with nothing changed: no build, though the files are newer; a file of the code, a plugin's `hostPackages` or the environment's lock changed: one build each time; a file the image has nothing of
-    (a test, the web UI) changed: none. Each run brings the stack up: only root's program knows what of it is to be made anew."""
+    """STK-05, STK-06, INST-25: run again with nothing changed: no build, though the files are newer; a file of the code, of a driver's, of the web pages' or of a plugin's part of them, the pages' own lock, a plugin's `hostPackages` or the environment's lock changed: one build each time; a file the image has nothing of
+    (a test, what a build by hand left in web/) changed: none. Each run brings the stack up: only root's program knows what of it is to be made anew."""
     ok(user.go())
     assert len(user.stack.built) == 1
     for f in (user.root_ / "src").rglob("*.py"):
@@ -118,15 +93,37 @@ def test_STK_05_an_image_of_the_same_inputs_is_kept_and_one_of_others_is_not(use
         found = json.loads(manifest.read_text())
         manifest.write_text(json.dumps({**found, "hostPackages": [*found.get("hostPackages", []), "hello"]}))
     for what, change in (("a service's code", lambda: (user.root_ / "src/services/agent/host/daemon.py").open("a").write("\n# changed\n")),
+                         ("a driver's code", lambda: (user.root_ / "drivers/a/main.py").write_text("# new\n")), ("the pages' code", lambda: (user.root_ / "web/src/new.ts").write_text("export {}\n")),
+                         ("a plugin's part of the pages", lambda: (user.root_ / "plugins/mermaid/web/new.ts").write_text("export {}\n")), ("the pages' lock", lambda: (user.root_ / "web/package-lock.json").open("a").write("\n")),
                          ("a plugin's hostPackages", package), ("the environment's lock", lambda: lock.write_text(text + "\n# changed\n"))):
         change()
         ok(user.go())
         assert len(user.stack.built) == 1, f"STK-05: {what} changed, and {len(user.stack.built)} images were built"
-    for name in ("src/services/tests/unit/test_new.py", "plugins/vpn/tests/unit/test_new.py", "web/new.ts"):
+    for name in ("src/services/tests/unit/test_new.py", "plugins/vpn/tests/unit/test_new.py", "drivers/a/tests/unit/test_new.py", "web/tests/unit/new.test.ts", "web/dist/index.html", "web/node_modules/x/index.js", "plugins/mermaid/web/node_modules/x/index.js"):
         (user.root_ / name).parent.mkdir(parents=True, exist_ok=True)
         (user.root_ / name).write_text("x")
     ok(user.go())
     assert user.stack.built == [], "STK-05: built again for a file it has nothing of"
+
+
+def test_STK_05_STK_33_WEB_10_the_context_has_the_drivers_and_the_pages_sources_and_the_recipe_no_agents_program(user):
+    """STK-05, WEB-10, STK-33 (ARCHITECTURE.md, The host image): the context has the drivers' code and what the web pages are built from, with their lock; nothing that a build by hand left there; the recipe builds them (`npm ci`, `npm run build`), fetches oauth2-proxy and checks it against a SHA-256 that is given with it, and
+    names no npm package of an agent's."""
+    for name in ("web/dist/index.html", "web/node_modules/x/index.js", "plugins/mermaid/web/node_modules/x/index.js"):
+        (user.root_ / name).parent.mkdir(parents=True, exist_ok=True)
+        (user.root_ / name).write_text("of a build by hand")
+    ok(user.go())
+    image = built(user)
+    names = set(image["context"])
+    for wanted in ("drivers/b/b.sh", "web/package-lock.json", "web/src/main.tsx", "plugins/mermaid/web/package-lock.json", "agents/claude/agent.json"):
+        assert [n for n in names if n.endswith("/" + wanted)], f"STK-05: the context has no {wanted}"
+    assert not [n for n, text in image["files"].items() if text == b"of a build by hand"], "STK-05: what a build by hand left is in the context"
+    recipe = image["files"]["Dockerfile"].decode()
+    given = recipe + json.dumps(image["args"].get("build_args", {}))
+    assert re.search(r"npm\s+ci\b", recipe) and re.search(r"npm\s+run\s+build\b", recipe), "WEB-10: the recipe builds no pages"
+    assert "oauth2-proxy" in given and re.search(r"\b[0-9a-f]{64}\b", re.sub(r"@sha256:[0-9a-f]{64}", "", given)), "STK-05: no oauth2-proxy with its SHA-256"
+    programs = [p for p in (json.loads(f.read_text()).get("npmPackage") for f in user.root_.glob("agents/*/agent.json")) if p]
+    assert programs and not [p for p in programs if p in given], f"STK-33: {programs} in the recipe"
 
 
 def test_STK_05_every_manifests_host_packages_are_named_in_the_images_recipe(user):
@@ -144,10 +141,11 @@ def test_STK_05_every_manifests_host_packages_are_named_in_the_images_recipe(use
     assert not missing, f"STK-05: the recipe installs no {missing}"
 
 
-def test_STK_12_JOB_03_an_earlier_versions_units_are_removed_before_the_stack_comes_up(user):
-    """STK-12, JOB-03, STK-01: the seven services' user units of an earlier version, none of which has a session that runs, are stopped, disabled and removed, before `stack.up`, since they have the ports; the services' directories stay as they are; no service's unit is registered or started, and the user's
-    executor's is; of sessions nothing is said."""
-    units = with_units(user)
+def test_STK_12_an_earlier_versions_units_are_removed_before_the_stack_comes_up(user):
+    """STK-12, STK-01, JOB-03, SVC-63: the seven services' user units of an earlier version, the user's executor's and the sweep's timer with its service, none with a session that runs, are stopped, disabled and removed, before `stack.up`, those of the sweep first; the services' directories stay as they are; none
+    of them is registered or started; of sessions nothing is said."""
+    of_before = [*OLD_UNITS, EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]
+    units = with_units(user, *of_before)
     kept = user.home / STATE / "agent/homes"
     kept.mkdir(parents=True)
     for folder in (kept.parent, kept.parent.parent):
@@ -155,23 +153,33 @@ def test_STK_12_JOB_03_an_earlier_versions_units_are_removed_before_the_stack_co
     (kept / "file").write_text("kept")
     there = []
     answer = user.stack._answer
-    user.stack._answer = lambda op, *a: (there.append([u for u in OLD_UNITS if (units / u).exists()]) if op == "stack.up" else None) or answer(op, *a)
+    user.stack._answer = lambda op, *a: (there.append([u for u in of_before if (units / u).exists()]) if op == "stack.up" else None) or answer(op, *a)
     done = ok(user.go())
     assert there == [[]], f"STK-12: as the stack was brought up, these were there still: {there}"
-    assert not [p for p in units.rglob("*") if p.name in OLD_UNITS], "STK-12: a unit's file or link is left"
-    for unit in OLD_UNITS:
-        ended = [c for c in calls(done, "systemctl --user disable", "systemctl --user stop") if unit in c]
-        assert [c for c in ended if "stop" in c or "--now" in c] and [c for c in ended if "disable" in c], f"STK-12: {unit}: {ended}"
-        assert not [c for c in calls(done, "systemctl --user enable", "systemctl --user restart", "systemctl --user start") if unit in c], f"STK-01: {unit} was registered or started"
+    assert not [p for p in units.rglob("*") if p.name in of_before], "STK-12: a unit's file or link is left"
+    at = {}
+    for unit in of_before:
+        ended = [(i, c) for i, c in enumerate(done.log) if c.startswith(("systemctl --user disable", "systemctl --user stop")) and unit in c.split()]
+        stops = [i for i, c in ended if "stop" in c or "--now" in c]
+        assert stops and [c for _, c in ended if "disable" in c], f"STK-12: {unit}: {ended}"
+        at[unit] = min(stops)
+        assert not [c for c in calls(done, "systemctl --user enable", "systemctl --user restart", "systemctl --user start") if unit in c], f"STK-01, STK-30: {unit} was registered or started"
+    assert max(at[u] for u in SWEEP_UNITS) < min(at[u] for u in of_before if u not in SWEEP_UNITS), f"STK-12: the sweep's not first: {at}"
     assert (kept / "file").read_text() == "kept"
-    assert (units / EXECUTOR_UNIT).is_file() and f"systemctl --user enable --now {EXECUTOR_UNIT}" in done.log, f"JOB-03: {EXECUTOR_UNIT} is not registered: {calls(done, 'systemctl --user enable')}"
     assert "/workspace" not in done.stdout + done.stderr, "STK-20: it speaks of sessions it ends, and there is none"
+
+
+def test_STK_30_INST_25_an_install_registers_none_of_them(user):
+    """STK-30, JOB-03, SVC-63, INST-25: with none of an earlier version's units there, install.sh asks systemd nothing of any of them, and registers none."""
+    done = ok(user.go())
+    named = [c for c in done.log if c.startswith("systemctl") and {*OLD_UNITS, EXECUTOR_UNIT, *SWEEP_UNITS} & set(c.split()) and " cat " not in c]
+    assert not named and not [p for p in user.user_units().rglob("*") if p.name in (EXECUTOR_UNIT, *SWEEP_UNITS)], f"STK-30: {named}"
 
 
 # --- STK-19, STK-20, STK-12: the sessions of before ------------------------------------------------------------------------------------------------------------
 
 def with_units(user, *names: str):
-    """The user units of an earlier version, there: of the services named, else of each; their folder."""
+    """The user units of an earlier version, there: those named, else each service's; their folder."""
     units = user.user_units()
     units.mkdir(parents=True, exist_ok=True)
     for unit in names or OLD_UNITS:
@@ -220,7 +228,7 @@ class OfBefore:
     def note(self, what: str, of: str) -> None:
         """What happened, and which units of the services' had been ended by then."""
         with self.lock:
-            asked = [ln for ln in self.user.logfile.read_text().splitlines() if ln.startswith("systemctl --user") and {"stop", "disable", "--now", "kill"} & set(ln.split()) and any(u in ln for u in OLD_UNITS) and "enable" not in ln.split()]
+            asked = [ln for ln in self.user.logfile.read_text().splitlines() if ln.startswith("systemctl --user") and {"stop", "disable", "--now", "kill"} & set(ln.split()) and any(u in ln for u in (*OLD_UNITS, EXECUTOR_UNIT)) and "enable" not in ln.split()]
             self.log.append((what, of, asked))
 
     def answer(self, request: dict):
@@ -273,9 +281,9 @@ def before(host, short_tmp, request):
 
 @pytest.mark.parametrize("version", [2, 1], ids=["version 2 of the wire", "version 1, before stage 3"])
 def test_STK_19_STK_20_STK_12_the_sessions_of_before_are_stopped_all_at_once_before_a_service_ends(before, version):
-    """STK-19, STK-20, STK-12: two sessions run on the sandbox service of before, a third has ended: once the host image is built install.sh has it stop the two, both before the first has ended, and none twice; not before each has ended and its run's record is gone does it stop a service's unit or bring the stack up;
+    """STK-19, STK-20, STK-12: two sessions run on the sandbox service of before, a third has ended: once the host image is built install.sh has it stop the two, both before the first has ended, and none twice; not before each has ended and its run's record is gone does it stop a service's unit, or the user's executor's, which the runs' exit hooks may need as well, or bring the stack up;
     it asks nothing. It prints one line that says that two sessions end and that what is not pushed from /workspace is lost, and after it each of the two by its id, project and title, and that it can be resumed; of the ended one nothing."""
-    units, old = with_units(before), OfBefore(before, version)
+    units, old = with_units(before, *OLD_UNITS, EXECUTOR_UNIT, *SWEEP_UNITS), OfBefore(before, version)
     done = ok(before.go())
     order = [(what, of) for what, of, _ in old.log]
     assert sorted(of for what, of in order if what == "stop") == ["00000001", "00000002"], f"STK-19: told to stop were {order}"
@@ -283,7 +291,7 @@ def test_STK_19_STK_20_STK_12_the_sessions_of_before_are_stopped_all_at_once_bef
     assert len(old.did("over")) == 2 and max(old.did("over")) < min(old.did("stack.up")), f"STK-19: the stack was brought up while a run was ending: {order}"
     ended = {(what, of): asked for what, of, asked in old.log if what in ("stop", "over") and asked}
     assert not ended, f"STK-12, STK-19: a service's unit was ended while a session's hooks may ask it: {ended}"
-    assert not [u for u in OLD_UNITS if (units / u).exists()], "STK-12: a unit of before is there still"
+    assert not [u for u in (*OLD_UNITS, EXECUTOR_UNIT, *SWEEP_UNITS) if (units / u).exists()], "STK-12: a unit of before is there still"
     lines = done.stdout.splitlines()
     [said] = [i for i, line in enumerate(lines) if "/workspace" in line] or [None]
     assert said is not None and re.search(r"\b2\b", lines[said]) and "lost" in lines[said], f"STK-20: {done.stdout[-2500:]}"
@@ -400,14 +408,14 @@ def test_STK_05_a_build_that_fails_stops_it_and_leaves_the_stack(user):
     assert "stack.up" not in user.stack.ops()
 
 
-def test_STK_06_SVC_08_services_that_do_not_answer_within_60_s_are_each_named(user):
-    """STK-06: the stack is up, and two services answer no `ping`: after 60 s install.sh stops with exit status 1 and a message that names both, with the commands that say more of each, and no other service."""
-    for name in ("poll", "plugin-data"):
+def test_STK_06_SVC_08_containers_that_do_not_answer_within_60_s_are_each_named(user):
+    """STK-06: the stack is up, and two services and the user's executor are not ready (`stack.status`): after 60 s install.sh stops with exit status 1 and a message that names the three, with the commands that say more of each, and no other container."""
+    for name in ("poll", "plugin-data", "user-executor"):
         user.stack.silent(name)
     began = time.monotonic()
-    said = stops(user.go(), *where_to_look("poll"), *where_to_look("plugin-data"))
+    said = stops(user.go(), *where_to_look("poll"), *where_to_look("plugin-data"), EXECUTORS_LINES)
     took = time.monotonic() - began
-    assert "claude-sandbox-agent" not in said and "claude-sandbox-credentials" not in said, f"STK-06: {said}"
+    assert "claude-sandbox-agent" not in said and "claude-sandbox-credentials" not in said and "claude-sandbox-sweep" not in said, f"STK-06: {said}"
     assert 55 <= took < 150, f"STK-06: it waited {took:.0f} s"
 
 

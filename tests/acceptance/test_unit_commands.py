@@ -1,18 +1,19 @@
 """SVC-52: the sandbox's CI fails, naming the unit or the service and the file, if a file that the `ExecStart` command of a
 systemd unit declared by a driver manifest (drivers/*/driver.json, ORC-76), or the command a service manifest (src/services/*/service.json, SVC-02)
-declares, names is missing from the tree or is not executable there; and so for the user's job
-executor's unit (JOB-03), which install.sh registers itself.
+declares, names is missing from the tree or is not executable there; and so for the program of each container of the stack that is no service's (STK-30), as
+the compose file's template names it.
 
 "The tree" is what git holds (`git ls-files -s`): a file executable only in one's working copy is not.
 CI runs this file on every push (.github/workflows/tests.yml, the "Unit commands" job)."""
 import json
+import re
 import subprocess
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-EXECUTOR, EXECUTOR_UNIT = "src/interfaces/driver/host/executor.py", "claude-sandbox-jobs.service"  # JOB-03: of no manifest
+BESIDE = ("sweep", "user-executor")  # STK-30: of no manifest
 
 
 def tree() -> dict[str, str]:
@@ -31,7 +32,11 @@ def declared_units() -> list[tuple[str, str]]:
     for manifest in sorted(REPO.glob("drivers/*/driver.json")):
         for u in json.loads(manifest.read_text()).get("units", []):
             units.append((u["name"], manifest.parent / u["command"].split()[0]))
-    units.append((EXECUTOR_UNIT, REPO / EXECUTOR))
+    template = (REPO / "src/broker/compose.yml").read_text()
+    for name in BESIDE:  # its first file under the code's place in the image; none where the template has no such container, which the first test says
+        block = re.search(rf"^  {name}:\n((?:    .*\n|\s*\n)+)", template, re.M)
+        for file in re.findall(r"/opt/claude-sandbox/([\w./-]+)", block[1] if block else "")[:1]:
+            units.append((f"the container {name}", REPO / file))
     return [(name, file.relative_to(REPO).as_posix()) for name, file in units]
 
 
@@ -39,10 +44,11 @@ UNITS = declared_units()
 
 
 def test_SVC_52_the_manifests_declare_units():
-    """SVC-52: the check has something to check: each service's command (SVC-02), and the drivers' units (ORC-76)."""
+    """SVC-52: the check has something to check: each service's command (SVC-02), the drivers' units (ORC-76), and the containers of the stack that are no service's (STK-30)."""
     names = {n for n, _ in UNITS}
     assert {f"the {n} service" for n in ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "delegation", "poll")} <= names, names
     assert "claude-sandbox-orchestrator.service" in names, names
+    assert {f"the container {n}" for n in BESIDE} <= names, f"STK-30: the compose file's template gives no command of the sandbox's to {[n for n in BESIDE if f'the container {n}' not in names]}"
 
 
 @pytest.mark.parametrize(("unit", "file"), UNITS, ids=[n for n, _ in UNITS])

@@ -204,7 +204,7 @@ class Host:
 
     def env(self, extra=None):
         return {**(extra or {}), "HOME": str(self.home), "PATH": f"{self.stubs}:{self.system}",
-                "DOCKER_DAEMON_JSON": str(self.daemon), "LANG": "C.UTF-8", "CLAUDE_SANDBOX_BROKER": "",
+                "DOCKER_DAEMON_JSON": str(self.daemon), "LANG": "C.UTF-8", "CLAUDE_SANDBOX_BROKER": "", "CLAUDE_SANDBOX_STACK": "",
                 "SYSTEMD_RUNTIME_DIR": str(self.systemd), "SYSTEMD_UNIT_DIR": str(self.units),
                 "SANDBOX_BROKER_DIR": str(self.broker), "SANDBOX_COMPOSE_DIR": str(self.compose),
                 **(self.stack.env if self.stack is not None else {}), **{k: v for k, v in (extra or {}).items() if self.stack is not None and k in self.stack.env}}
@@ -238,7 +238,7 @@ class Host:
         environment `uv sync`, a stand-in here, would have made."""
         root = self.tmp / name
         root.mkdir()
-        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock", "agents", "plugins", "Dockerfile", ".dockerignore", ".venv"):
+        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock", "agents", "plugins", "web", "Dockerfile", ".dockerignore", ".venv"):
             (root / link).symlink_to(REPO / link)
         (root / "drivers").mkdir()
         for driver, (manifest, files) in drivers.items():
@@ -266,20 +266,18 @@ class Host:
 
 
 def service_units(root=REPO) -> set:
-    """The user units install.sh registers of its own: the user's job executor's (JOB-03); no service has one (STK-01)."""
-    return {EXECUTOR_UNIT}
+    """The user units install.sh registers of its own: none (STK-01, STK-30)."""
+    return set()
 
 
-# The sweep of kept runs' timer and its service, which install.sh registers beside the services' units
-# (SVC-63): no driver's.
-EXECUTOR_UNIT = "claude-sandbox-jobs.service"  # JOB-03
+# What an earlier version registered beside the drivers' units, which install.sh ends and removes (STK-12): the user's job executor's, and the timer of the sweep of kept runs with its service.
+EXECUTOR_UNIT = "claude-sandbox-jobs.service"
 SWEEP_UNITS = {"claude-sandbox-sweep-runs.timer", "claude-sandbox-sweep-runs.service"}
 
 
 def drivers_units(folder: Path, root=REPO) -> list:
-    """The names in a folder of units (and their drop-in folders) but install.sh's own (service_units()) and the
-    sweep's (SVC-63): the drivers' alone, sorted."""
-    services = service_units(root) | SWEEP_UNITS
+    """The names in a folder of units (and their drop-in folders) but install.sh's own (service_units()): sorted."""
+    services = service_units(root)
     found = folder.iterdir() if folder.exists() else []
     return sorted(p.name for p in found if p.name not in services and p.name.removesuffix(".d") not in services)
 

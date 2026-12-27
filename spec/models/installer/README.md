@@ -2,6 +2,8 @@
 
 [`installer.smt2`](installer.smt2) models one run of `install-host.sh` or `install.sh` (SPEC-09): REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
 
+The host is one without an installation of the default branch's version of before the restructuring: on such a one both scripts stop before they change anything and name the migration script (MIG-02, MIG-03, on the exempt list), which is not drawn.
+
 The diagrams show the steps in the requirements' order. A stop whose exit status the requirements do not give is labelled "error". Steps the model leaves unordered are drawn in a row.
 
 ## install-host.sh
@@ -24,7 +26,6 @@ stateDiagram-v2
     Range --> [*]: range not allowed or over a route of the host narrower than half the address space, not the sandbox's own / status 1, no more changed (INST-145)
     Range --> Sysbox: the runs' address range set (INST-144)
     Sysbox --> DockerGroup: Sysbox missing or only begun (INST-153), no containers but the services': those removed, install, pinned with --sysbox-version, those brought up again (INST-11, INST-12, INST-151) · others running: left as is, said (INST-108)
-    DockerGroup --> DockerGroup: a broker of before the services' stack to be replaced, sessions running or not to be told / warned that they end and unpushed work is lost, goes on (INST-155)
     DockerGroup --> DaemonJson: --remove-from-docker-group, NAME in group: removed (INST-14)
     DaemonJson --> [*]: daemon.json unreadable / error, file unchanged (INST-104)
     DaemonJson --> Docker: cache under 40 GB, no containers but the services' - set, those removed, Docker restarted (INST-15, INST-39, INST-49, INST-151)
@@ -58,9 +59,8 @@ stateDiagram-v2
     Drivers --> [*]: run as root / web driver not installed
     Drivers --> [*]: a driver's install hook fails / status 1 (INST-67)
     Drivers --> [*]: web skipped / nothing installed, no container of its in the stack, an earlier run's launchers left (INST-26, INST-54), flag ignored (INST-55), status 0
-    Drivers --> Stack: web driver installed (INST-19), launchers linked unless --no-launchers (INST-63, INST-64), an earlier version's claude-sandbox-web link removed (INST-160)
-    Stack --> Stack: user units of an earlier version there / none left, lingering as it was and said to be needed no longer (INST-158, INST-159)
-    Stack --> Published: a flag the last run had is left out / said (INST-161) · none left out
+    Drivers --> Stack: web driver installed (INST-19), launchers linked unless --no-launchers (INST-63, INST-64)
+    Stack --> Published: no unit of the user's (INST-158), a flag the last run had is left out / said (INST-161) · none left out
     Published --> [*]: --bind HOST / the web UI at HOST, login off (INST-29, INST-30), status 0
     Published --> [*]: --sign-in HOST / the sign-in's port alone (INST-157, INST-102), status 0
     Published --> [*]: neither / the web UI on loopback, login on (INST-109, INST-102), status 0

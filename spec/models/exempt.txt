@@ -97,6 +97,12 @@
 (exempt "SECURITY.md: Logging"
   "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
 
+; The migration script (REQUIREMENTS.md and SECURITY.md: Installation and running › The migration script), once and for all.
+(exempt "REQUIREMENTS.md: Installation and running › The migration script"
+  "one script, run once and deleted with its requirements once the migration is done (MIG-16): the installer's model takes a host without what it migrates")
+(exempt "SECURITY.md: Installation and running › The migration script"
+  "one script, run once and deleted with its requirements once the migration is done (MIG-16): the installer's model takes a host without what it migrates")
+
 ; The auto-merge's trust rules; ci.smt2 takes them as conditions of CI-24 and CI-27.
 (exempt "SECURITY.md: Tests in CI"
   "SPEC-47 and its test in spec/tests/, which the requirements engineer may not change, name REQUIREMENTS.md's section alone; ci.smt2 holds an approval that counts (CI-28) and a fork (CI-29) as situation variables")

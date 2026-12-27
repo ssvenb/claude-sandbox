@@ -2031,10 +2031,6 @@ MAY_CONNECT = {"src/interfaces/service/host/client.py": "the client half", "src/
 ADDRESS_VARIABLE = "CLAUDE_SANDBOX_SERVICES"
 
 
-# install.sh's part that asks a sandbox service of before stage 3, on its socket, which sessions it is to end at the update (STK-19).
-ASKS_THE_ONE_OF_BEFORE = ("src/interfaces/driver/host/ending.py", "daemon.sock")
-
-
 def names_an_address(path: str, text: str, ports: set[int]) -> list[str]:
     """SVC-84: each line of host code outside the service interface that names a service's port, the variable that says where
     the services are or a daemon.sock, or opens a connection to a service itself: "path:line what it does"."""
@@ -2044,7 +2040,7 @@ def names_an_address(path: str, text: str, ports: set[int]) -> list[str]:
         if m := number.search(value):
             found.add((line, f"names a service's port ({m[0]})"))
         for word in (ADDRESS_VARIABLE, "daemon.sock"):
-            if word in value and (path, word) != ASKS_THE_ONE_OF_BEFORE:
+            if word in value:
                 found.add((line, f"names {word}"))
     found |= {(n.lineno, f"names a service's port ({n.value})") for n in ast.walk(tree)
               if isinstance(n, ast.Constant) and type(n.value) is int and n.value in ports}
@@ -2163,7 +2159,6 @@ def test_SEC_101_a_use_of_the_key_is_reported_with_its_line(text, lines):
 # the user's executor's own jobs, USR-04: user_jobs.py) uses none, and is held to it like all other code.
 MAY_NAME_THE_HOSTS = {
     ADAPTER: "the Docker adapter, which hands the broker a volume's directory over the broker's socket",
-    "src/interfaces/driver/host/ending.py": "install.sh's end of an earlier version's sessions, whose service listens on a unix socket (STK-19)",
 }
 SOCKET_SERVERS = re.compile(r"socketserver\.(?:Threading|Forking)?Unix\w+|(?:.*\.)?(?:start_unix_server|open_unix_connection|create_unix_server|create_unix_connection)")
 SYSTEMD_RUN = re.compile(r"(?<![\w.-])systemd-run(?![\w-])")

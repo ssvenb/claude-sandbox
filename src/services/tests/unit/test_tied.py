@@ -394,15 +394,14 @@ def test_SBX_43_once_a_registered_container_is_gone_a_later_one_of_its_name_is_n
 
 
 def test_SBX_43_a_daemon_killed_as_it_registered_one_has_its_own_removed_and_never_the_one_that_had_the_name(home, env, serve, runtime):
-    """And of what a daemon of before part 4.3a left, by its name alone, none (SBX-48)."""
     folder = home / ".local/state/claude-sandbox/sessions/runs" / RUN
     folder.mkdir(parents=True, mode=0o700)
     folder.parent.parent.chmod(0o700)
     by = f"plugin:p@{RUN}"
-    (folder / "tied.json").write_text(json.dumps({"stack-agent-1": {"by": by, "mark": "m1"}, "half": {"by": by, "mark": "m2"}, "stack-poll-1": by, "of-before": by}))
-    runtime.there.update({"stack-agent-1": {"claude-sandbox.log": ""}, "half": {sandbox_daemon.TIED: "m2"}, "stack-poll-1": {"claude-sandbox.log": ""}, "of-before": {}})
+    (folder / "tied.json").write_text(json.dumps({"stack-agent-1": {"by": by, "mark": "m1"}, "half": {"by": by, "mark": "m2"}, }))
+    runtime.there.update({"stack-agent-1": {"claude-sandbox.log": ""}, "half": {sandbox_daemon.TIED: "m2"}, "stack-poll-1": {"claude-sandbox.log": ""}})
     Daemon(home, env, serve)
-    assert until(lambda: not folder.exists()) and set(runtime.there) == {"stack-agent-1", "stack-poll-1", "of-before"}
+    assert until(lambda: not folder.exists()) and set(runtime.there) == {"stack-agent-1", "stack-poll-1"}
     assert {name for op, name in runtime.asked} == {"id-half"}
 
 

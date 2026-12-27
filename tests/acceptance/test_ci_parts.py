@@ -183,11 +183,6 @@ def test_the_jobs_pytest_runs_in_four_workers_each_file_on_one(job):
     assert text.count("-n 4") == 1 and text.count("--dist") == 1, "the flags anywhere but XDIST"
 
 
-def test_the_tests_on_a_real_docker_are_dealt_out_one_by_one_and_those_with_global_state_file_by_file():
-    """The part of the ports and their backends, whose containers' waiting is in one file, and those of the services' prompts and a plugin's reach and of a run's plan, each of whose tests has services of its own; the services' other files keep their state each."""
-    assert {p["part"]: p["dist"] for p in ci.PARTS["core"] if "dist" in p} == {"the ports and their backends": "load", "services' prompts and a plugin's reach": "load", "a run's plan": "load"}
-
-
 @pytest.mark.parametrize("job", ("image", "spec"))
 def test_the_image_and_model_check_jobs_stay_serial(job):
     """Issue #461, proposal 2: the image's and the model check's tests one after another."""

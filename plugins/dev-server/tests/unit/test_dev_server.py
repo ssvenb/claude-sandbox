@@ -309,15 +309,14 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, hosted, 
     assert "s3cret-value" not in logged + "\n".join(seen)
 
 
-@pytest.mark.parametrize("web", [{}, {"SANDBOX_WEB_BIND": "0.0.0.0", "SANDBOX_WEB_SUBDOMAINS": "1"}])
-def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_lists_where_it_is(sb, hosted, web):
+def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_lists_where_it_is(sb, hosted):
     """DEV-59, WEB-23: the same wherever the web UI listens: the link is the web UI's to make (WEB-332)."""
     mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"  # made by the core, for this plugin alone
     docker = docker_of(sb)
     docker.running("sandbox-abc123", image="sha256:" + "a" * 64)
     sb.config(DEMO)
     # The container comes up in the background: wait for its link, then the run ends (exit hooks).
-    s = hosted("dev-server", **web)
+    s = hosted("dev-server")
     until(lambda: published(sb), "the demo")
     [item] = items_of(sb)
     # The run's entry of the plugin data service (DATA-10), in the diagnostics' format (LOG-15, LOG-10).

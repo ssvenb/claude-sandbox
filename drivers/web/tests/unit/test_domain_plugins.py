@@ -216,21 +216,6 @@ def test_on_status_tells_each_change_of_the_status_the_page_shows(monkeypatch, p
     assert last == {"b": "working"} and len(polling.asked) == 2
 
 
-def test_a_session_of_any_role_is_told_of_to_its_projects_plugins(monkeypatch, polling):
-    """A role assigns only authentication methods: whatever role a session runs as, its project's
-    view says what is told, and nothing is asked again for the role."""
-    monkeypatch.setattr(plugins, "threading", NS(Thread=Now))
-    state.described["p"] = {"on_status": {"agent-status": ["hook"]}}
-    status = ["starting"]
-    state.sessions.update(a=NS(id="a", project="p", run_id="1", role="coder", shown=lambda: status[0]),
-                          b=NS(id="b", project="p", run_id="2", role="reviewer", shown=lambda: status[0]))
-    last = {}
-    plugins.on_status(last)
-    status[0] = "idle"
-    plugins.on_status(last)
-    assert [a[:4] for a in polling.asked] == [("status", "p", "1", "a"), ("status", "p", "2", "b")]
-
-
 @pytest.mark.parametrize("error", [plugins.views.Failed("no polling service answers"), plugins.views.Refused("client refused"),
                                    ValueError("no project 'p'")])
 def test_a_change_of_status_the_polling_service_does_not_take_is_said_in_the_log(polling, capsys, error):

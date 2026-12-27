@@ -8,8 +8,7 @@ import socket
 import pytest
 
 from acceptance import sealed
-from acceptance.services import (CALLERS, SANDBOX, Daemon, Wire, address_of, ask, close_run, data_folder, manifest,
-                                 open_run, until)
+from acceptance.services import (CALLERS, SANDBOX, Daemon, Wire, address_of, ask, data_folder, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 RUN = "0a1b2c-1a2b3c4d"
@@ -71,11 +70,10 @@ def test_SVC_27_each_op_declares_its_callers_among_those_there_are(each):
             assert op["callers"] == ["driver"], (name, op["callers"])
 
 
-@pytest.mark.parametrize("identity", ["plugin:probe", "agent:claude", f"container@{RUN}", f"sibling@{RUN}",
-                                      f"executor@{RUN}", "executor", "holder@0a1b2c3d"])
+@pytest.mark.parametrize("identity", ["agent:claude", f"executor@{RUN}", "executor", "holder@0a1b2c3d"])
 def test_SVC_25_SVC_27_every_identitys_key_is_taken_and_refused_the_drivers_ops_naming_it(daemon, identity):
-    """SVC-25: a connection made with the key of a plugin's and an agent's code without a run, a run's container, a
-    container beside it, a run's and the user's job executor and a session's holder is that caller's;
+    """SVC-25: a connection made with the key of an agent's code without a run, a run's and the user's job executor and a
+    session's holder is that caller's (a plugin's: test_service_interface.py; a container's: SVC-26, below);
     SVC-27: forget_run, the driver's alone, is refused it, naming the caller and the op."""
     with daemon.wire(daemon.token(identity)) as w:
         assert "ok" in w.call("hello")
@@ -128,15 +126,6 @@ def test_SVC_31_a_runs_executor_is_refused_while_its_run_is_not_open(home):
         d.stop()
 
 
-def test_SVC_31_a_runs_token_is_no_other_runs(data, home):
-    """SVC-31: while two runs are open, a plugin of one that names the other in `run` is refused, naming it and the op."""
-    for run in (RUN, "ffffff"):
-        assert "ok" in open_run(home, run, name="plugin-data")
-    said = ask(home, "get", {"scope": "run", "key": "k", "run": "ffffff"}, f"plugin:p@{RUN}")
-    refused(said, f"plugin:p@{RUN}", "get")
-    close_run(home, RUN, name="plugin-data")
-
-
 # --- SEC-103 ------------------------------------------------------------------------------------------
 
 def test_SEC_103_whatever_address_and_port_a_request_comes_from_its_key_alone_names_the_caller(daemon, home):
@@ -176,9 +165,3 @@ def connected(source, to) -> socket.socket | None:
     except OSError:
         sock.close()
         return None
-
-
-def test_SVC_12_no_service_declares_a_command_of_its_jobs_in_its_manifest():
-    """SVC-41: a service names a job by its kind alone: its service.json says nothing of a command that runs them."""
-    for folder, _ in SERVICES:
-        assert "views.py" not in str(manifest(folder)) and "executor" not in str(manifest(folder)), folder

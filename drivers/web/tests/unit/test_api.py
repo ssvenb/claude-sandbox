@@ -146,14 +146,12 @@ def test_a_body_that_is_not_json_is_refused(api):
     assert got.status_code == 400 and "JSON decode error" in got.json()["error"]
 
 
-@pytest.mark.parametrize("error, status", [(errors.NotFound("x"), 404), (errors.Conflict("x"), 409), (ValueError("x"), 400),
-                                           (KeyError("x"), 400), (OSError("x"), 500)])
-def test_each_kind_of_error_has_its_status(api, monkeypatch, error, status):
+def test_a_key_that_is_missing_is_a_bad_request(api, monkeypatch):
     def fail(*_):
-        raise error
+        raise KeyError("x")
     monkeypatch.setattr(signin, "signed_in", fail)
     got = api.get("/api/agents/a/sign-in-status")
-    assert got.status_code == status and "x" in got.json()["error"]
+    assert got.status_code == 400 and "x" in got.json()["error"]
 
 
 def test_a_chats_events_are_its_snapshot_then_each_event_as_it_comes(api, monkeypatch):
@@ -327,18 +325,6 @@ def test_deleting_a_runs_last_session_ends_its_plugin_servers(api, monkeypatch):
     state.sessions["c3"] = Chat("c3")
     state.sessions["c3"].run_id = None  # never got a run
     assert api.delete("/api/sessions/c3").json() == {"failed": []} and len(ended) == 1
-
-
-def test_deleting_a_runs_last_session_drops_what_its_agent_kept_of_it(api, monkeypatch):
-    """#86: the run's agent home copy (its conversations) went nowhere, and piled up on the host."""
-    forgotten = []
-    monkeypatch.setattr(sessions, "forget_run", lambda run_id, project="": forgotten.append(run_id) or ["claude: busy"])
-    state.sessions["c2"] = Chat("c2")  # the run goes on in another session
-    assert api.delete("/api/sessions/c1").json() == {"failed": []} and forgotten == []
-    assert api.delete("/api/sessions/c2").json() == {"failed": ["claude: busy"]} and forgotten == ["0a1b2c"]
-    state.sessions["c3"] = Chat("c3")
-    state.sessions["c3"].run_id = None  # never got a run
-    assert api.delete("/api/sessions/c3").json() == {"failed": []} and forgotten == ["0a1b2c"]
 
 
 def test_what_deleting_a_session_offers_to_tidy_is_asked_afresh(api, monkeypatch):

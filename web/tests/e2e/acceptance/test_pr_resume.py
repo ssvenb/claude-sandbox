@@ -12,7 +12,7 @@ branch and no run (the plugins' tie filter is gone, PLG-67)."""
 import json
 import urllib.request
 
-from support.browser import opens_tab
+from support.browser import opens_tab, state
 from support.poll import write_whole
 
 PRS = "Pull requests"
@@ -62,10 +62,6 @@ def item(board, title, project="proj"):
 
 def button(board, title, name, project="proj"):
     return item(board, title, project).get_by_role("button", name=name, exact=True)
-
-
-def state(board):
-    return json.load(urllib.request.urlopen(board.base + "/api/state"))["sessions"]
 
 
 def start(board, **body):

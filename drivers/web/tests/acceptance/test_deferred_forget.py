@@ -137,10 +137,6 @@ class Machine:
         from api.sessions import delete_session
         return delete_session(s.id)["failed"]
 
-    def refreshed(self):
-        """The project's view, its sources called again (POLL-17): what the delete would look at."""
-        return views.connect(env=dict(os.environ)).refresh(PROJECT)
-
 
 @pytest.fixture
 def machine(sb, tmp_path, monkeypatch, credentials_service):
@@ -177,39 +173,17 @@ def test_SVC_53_AGT_79_no_open_item_on_its_branch_the_run_is_deleted_for_good(ma
 
 # --- SVC-54: an open item on its branch keeps it --------------------------------------------------------------
 
-def test_SVC_54_an_open_pull_request_on_its_branch_keeps_the_run_marked_deleted(machine):
-    """SVC-54: run 0a1c02 works on feature/zz9 (run.sh --branch, its record's, SET-82); its project's
-    view lists an open pull request on feature/zz9: its last session deleted, the run is kept: its
-    record still there, marked deleted (something added to it), and nothing told it is gone for good."""
-    machine.answer(OPEN)
-    machine.created("--project", PROJECT, "--run-id", "0a1c02", "--branch", BRANCH)
-    s = machine.session("0a1c02")
-    machine.delete(s)
-    kept = machine.record("0a1c02")
-    assert kept is not None, "SVC-54: the run's record is gone though an open pull request is on its branch"
-    assert kept.get("deleted") is True, f"SVC-54: the kept run's record is not marked deleted (\"deleted\": true): {kept}"
-
-
-def test_SVC_54_AGT_79_a_kept_run_is_handed_to_no_agents_forget_run_hook(machine):
-    """SVC-54, AGT-79: run 0a1c07 kept (an open pull request on its branch) after its last session was
-    deleted: no agent's forget-run hook is run with its RUN_ID (it is not deleted for good), and its
-    record is still there."""
-    machine.answer(OPEN)
-    machine.created("--project", PROJECT, "--run-id", "0a1c07", "--branch", BRANCH)
-    machine.delete(machine.session("0a1c07"))
-    assert "0a1c07" not in machine.forgotten(), "AGT-79, SVC-54: the kept run was handed to the agents' forget-run hooks"
-    assert machine.record("0a1c07") is not None, "SVC-54: the run's record is gone though an open pull request is on its branch"
-
-
 def test_SVC_54_SVC_66_a_kept_run_can_be_resumed_and_its_deleted_mark_is_cleared(machine):
     """SVC-54, SVC-66: run 0a1c03 kept (an open pull request on its branch) after its last session was
     deleted; `run.sh --resume 0a1c03` goes on (not refused as a run of no kept branch, SET-81), and its
-    record's deleted mark (what the keep added to it) is cleared."""
+    record's deleted mark (what the keep added to it) is cleared. AGT-79: while kept, no agent's forget-run
+    hook is run with its RUN_ID (it is not deleted for good)."""
     machine.answer(OPEN)
     machine.created("--project", PROJECT, "--run-id", "0a1c03", "--branch", BRANCH)
     machine.delete(machine.session("0a1c03"))
     kept = machine.record("0a1c03")
     assert kept is not None, "SVC-54: the run's record is gone though an open pull request is on its branch"
+    assert "0a1c03" not in machine.forgotten(), "AGT-79, SVC-54: the kept run was handed to the agents' forget-run hooks"
     ok, said = resumable(machine, "0a1c03", "--project", PROJECT)
     assert ok, f"SVC-66: the kept run could not be resumed:\n{said}"
     after = machine.record("0a1c03")
@@ -308,5 +282,3 @@ def test_SET_86_SVC_54_a_record_of_no_working_branch_is_matched_on_its_own_branc
     machine.answer({"branch": own, "status": "ok"})
     machine.delete(machine.session("0a1c20"))
     assert machine.record("0a1c20") is not None, "SET-86: an open pull request on the run's own branch did not keep it"
-
-

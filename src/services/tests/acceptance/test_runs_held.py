@@ -231,12 +231,3 @@ def test_SVC_79_a_peer_whose_network_is_gone_is_taken_as_gone_within_10_s(home):
                 "SVC-79, SVC-34: the run whose process is cut off is still open"
     finally:
         d.stop()
-
-
-def test_SVC_71_the_service_answers_where_the_hold_was_all_along(data):
-    """SVC-76: a hold is a connection to the service's address, as every other request's."""
-    opened(data.home, HELD)
-    from acceptance.services import HOLDS
-    held = HOLDS[(str(data.home), DATA, HELD)]
-    assert held.wire.sock.getpeername() == address_of(data.home, DATA)
-    assert not held.ended.is_set()

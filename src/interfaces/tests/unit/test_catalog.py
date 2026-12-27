@@ -102,7 +102,6 @@ def test_nothing_it_hands_a_driver_says_where_the_agents_and_plugins_are(shipped
         return [value]
     handed = walk([catalog.plugins(), catalog.agents(), catalog.kernel(), catalog.owners()])
     assert not [v for v in handed if isinstance(v, Path) or (isinstance(v, str) and str(shipped) in v)]
-    assert not hasattr(catalog, "agent")
 
 
 def test_no_variable_names_another_place_for_the_plugins_or_agents(shipped, tmp_path_factory):

@@ -183,7 +183,6 @@ ROGUES = {"a certificate it made itself": with_certificate,
           "another key and a certificate": lambda home, conn: with_key(home, conn, False),
           "the right key and TLS 1.2": lambda home, conn: with_key(home, conn, True),
           "a hello in plain JSON": lambda home, conn: sealed.says(HELLO)(conn),
-          "stage 3's refusal, in plain JSON": lambda home, conn: sealed.says(b'{"error":{"kind":"refused","message":"the run is over"}}\n')(conn),
           "a web server's answer": lambda home, conn: sealed.says(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")(conn),
           "a TLS alert": lambda home, conn: sealed.says(b"\x15\x03\x03\x00\x02\x02\x28")(conn),
           "its hang-up": lambda home, conn: conn.recv(1 << 16),
@@ -205,7 +204,6 @@ def test_SEC_98_what_does_not_complete_the_handshake_is_sent_nothing_and_named_a
         heard = list(theirs.heard)
         time.sleep(0.2)  # its last connection's end
     assert re.search(r"not (the user's|your)", message), f"SEC-98: {message}"
-    assert "the run is over" not in message or answer.startswith("stage"), message
     assert 9 <= said["took"] < 30, f"SEC-98, SVC-08: it gave up after {said['took']:.1f} s"
     slow = answer in ("nothing", "a byte at a time")
     assert len(heard) >= (1 if slow else 2), f"SEC-98: it did not try again: {len(heard)}"

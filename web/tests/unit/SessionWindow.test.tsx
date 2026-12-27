@@ -1,6 +1,7 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { badgesOf, doing, SessionWindow } from '@ui/components/dashboard/SessionWindow';
+import { DashboardContext } from '@ui/components/dashboard/DashboardContext';
+import { badgesOf, doing, SessionChips, SessionWindow } from '@ui/components/dashboard/SessionWindow';
 import { roleFill } from '@ui/lib/session';
 import type { Item, Session } from '@ui/api/types';
 import { onBoard } from './board';
@@ -70,6 +71,21 @@ describe('SessionWindow', () => {
     fireEvent.click(container.querySelector('button.open')!);
     expect(actions.show.mock.calls.length).toBe(5);  // its title, once: not again through the window
     expect([actions.stop.mock.calls[0], actions.remove.mock.calls[0]]).toEqual([[s], [s]]);
+  });
+
+  it('keeps a link the same link when others come before it, on a window and in a row, so that a click on it opens no other', () => {
+    const s = session();
+    for (const [links, shown] of [
+      ['a.badge', (items: Item[]) => <SessionWindow session={s} items={items} />],
+      ['a.chip', (items: Item[]) => <SessionChips session={s} items={items} />]] as const) {
+      const { container, actions, rerender } = onBoard(shown([server, vm]));
+      const before = [...container.querySelectorAll(links)];
+      rerender(<DashboardContext value={actions}>{shown([pr, server, vm])}</DashboardContext>);
+      const after = [...container.querySelectorAll(links)];
+      expect([after.length, after[1] === before[0], after[2] === before[1]]).toEqual([3, true, true]);
+      fireEvent.click(before[1]!);
+      expect(actions.openItem).toHaveBeenLastCalledWith(expect.anything(), vm, s);
+    }
   });
 
   it('spins its Stop and Delete buttons and ignores clicks on them until their action is done (WEB-278)', async () => {

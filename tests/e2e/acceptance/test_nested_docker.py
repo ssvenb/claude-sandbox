@@ -14,15 +14,12 @@ import time
 import pytest
 
 from acceptance import real_docker
+from acceptance.real_docker import docker
 
 BASE = os.environ.get("SANDBOX_E2E_IMAGE")
 pytestmark = pytest.mark.skipif(not BASE, reason="SANDBOX_E2E_IMAGE is not set (CI's image job sets it)")
 SETUP = "/usr/local/lib/sandbox/orchestration/container/agent-setup.sh"
 ENTRYPOINT = "/usr/local/lib/sandbox/orchestration/container/entrypoint.sh"
-
-
-def docker(*args, **how) -> str:
-    return real_docker.docker(*args, **how)
 
 
 @pytest.fixture(scope="module")

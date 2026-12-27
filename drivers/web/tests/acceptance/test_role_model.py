@@ -27,7 +27,7 @@ def test_set71_a_role_model_that_is_not_a_models_name_is_not_saved(ui, model):
     assert roles.read_text() == before
 
 
-@pytest.mark.parametrize("model", ["claude-opus-5-5", "opus", "us.anthropic.claude-opus-5-5:0", "claude-opus-5-5[1m]",
+@pytest.mark.parametrize("model", ["claude-opus-5-5", "us.anthropic.claude-opus-5-5:0", "claude-opus-5-5[1m]",
                                    "a" * 128, "org/model_1", "7b"])
 def test_set71_a_role_model_that_is_a_models_name_is_saved(ui, model):
     """SET-71 (its other side): such a name is saved as it is."""

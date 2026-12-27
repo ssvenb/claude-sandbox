@@ -17,9 +17,6 @@ const drawn = async () => {
 
 describe('SignIn', () => {
   beforeEach(() => {
-    // jsdom's dialogs neither open nor close.
-    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
-    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
     server = serve({ 'GET /api/agents/claude/sign-in-status': { signedIn: true }, 'POST /api/agents/claude/sign-in': { warning: '' },
                      'POST /api/agents/claude/sign-in/start': { url: 'https://claude.com/x' } });
     vi.stubGlobal('fetch', server.fetch);

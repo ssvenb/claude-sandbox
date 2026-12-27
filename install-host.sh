@@ -81,7 +81,7 @@ else pkg_install() { return 1; }
 fi
 python_pkg=python3; have pacman && ! have apt-get && python_pkg=python
 wanted=() packages=()
-for pair in git:git jq:jq curl:curl python3:$python_pkg flock:util-linux; do
+for pair in git:git jq:jq curl:curl python3:$python_pkg; do
   cmd=${pair%%:*} pkg=${pair#*:}
   if have "$cmd"; then ok "$cmd"; else wanted+=("$cmd") packages+=("$pkg"); fi
 done

@@ -4,7 +4,6 @@ else the one the driver interface's client starts, views.connect()) and the proj
 import json
 
 import pytest
-from support.harness import REPO
 from acceptance.services import host_environment, needs_services, settings_of
 
 from interfaces.driver.host import views
@@ -15,12 +14,6 @@ def s(view):
 def register(api):
     api.source("s", 60, s)
 """
-
-
-def as_unit() -> bool:
-    """Whether the checkout has the polling service as a systemd user unit (POLL-01): then HOME's
-    daemon, which the services' autouse fixture starts (acceptance/services.py), serves the client."""
-    return (REPO / "src/services/poll/service.json").is_file()
 
 
 @pytest.fixture
@@ -34,7 +27,6 @@ def view_of(sb, github, short_tmp, monkeypatch, credentials_service):
     (root / "reader/plugin.json").write_text(json.dumps({"priority": 90}))
     (root / "reader/plugin.py").write_text(READER)
     settings_of(sb)  # where sb.config writes the sandbox's files (SET-31)
-    sb.env["SANDBOX_POLL_IDLE"] = "30"
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     if credentials_service is not None:  # HOME's services run from the test's checkout (SEC-28)

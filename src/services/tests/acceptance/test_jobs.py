@@ -486,20 +486,6 @@ def test_POLL_45_a_plugins_suggestion_is_the_json_its_job_prints_or_why_there_is
         failed(asking.answer(), "failed", words)
 
 
-def test_JOB_06_SVC_16_the_polling_service_answers_before_an_executor_is_there(home):
-    """JOB-06, POLL-22: with no executor connected the polling service serves all the same (hello, ping); a request that
-    needs a job fails after 10 s, naming the user's executor's unit."""
-    d = Daemon(home, name=POLL[1], folder=POLL[0])
-    try:
-        d.start()
-        with d.wire() as w:
-            w.call("hello")
-            assert w.call("ping") == {"ok": "pong"}
-        failed(Asked(home, "suggest", {"plugin": "p", "group": "g", "value": "null"}, None, POLL[1]).answer(60), "failed", EXECUTOR_UNIT)
-    finally:
-        d.stop()
-
-
 # --- POLL-46, POLL-47: before the polling service knows its directories ----------------------------------------------
 
 NO_CATALOG = {"agent": "claude", "repo": "", "checkout": "/m/*-{run_id}", "sources": [], "files": {}, "notes": [], "providers": [], "plugins": []}

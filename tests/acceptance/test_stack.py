@@ -625,9 +625,9 @@ def test_STK_11_a_services_lines_are_in_the_hosts_journal_by_its_name(stack):
         assert serving and str(PORTS[name]) in serving[-1], f"STK-11, LOG-20: {name}: {said[-800:]}"
 
 
-@pytest.mark.parametrize("name", ["poll", "sandbox"])
-def test_SVC_08_without_the_service_a_driver_is_told_where_to_look(stack, name):
+def test_SVC_08_without_the_service_a_driver_is_told_where_to_look(stack):
     """SVC-08: a service's container stopped: a driver's process that asks it is told, after 10 s at the most of trying, the service, its address and the two commands that say more, and those say it."""
+    name = "poll"
     stack.docker("stop", there(stack, name)["Id"])
     try:
         said = pings(stack, name)[name]

@@ -1,10 +1,7 @@
 """agents/deepseek: its host stage (the API key behind the proxy, its per-run home), its container
 stages (a web chat only) and its chat bridge, chat.mjs, against the ACP SDK's stand-in."""
-import glob
 import json
-import os
 import shutil
-import signal
 
 import pytest
 from support.routes import served
@@ -55,14 +52,9 @@ def deepseek(sb, routes=False, **env):
 
 @pytest.fixture
 def proxied(sb, short_tmp):
-    """The credential proxy's dirs under a TMPDIR of the test's, its processes stopped after."""
+    """The credential proxy's dirs under a TMPDIR of the test's."""
     sb.env.update(TMPDIR=str(short_tmp))
-    yield sb
-    for pid_file in glob.glob(f"{short_tmp}/credential-proxy-*/proxy.pid"):
-        try:
-            os.kill(int(open(pid_file).read()), signal.SIGKILL)
-        except (OSError, ValueError):
-            pass
+    return sb
 
 
 def auth_file(sb, entries):
@@ -73,8 +65,9 @@ def auth_file(sb, entries):
 
 
 def test_deepseek_needs_an_api_key(proxied):
+    """AGT-80: the agent named."""
     sb = proxied
-    deepseek(sb).dies("DeepSeek needs an API key")
+    deepseek(sb).dies("❌ Agent 'deepseek': DeepSeek needs an API key")
     assert deepseek(sb, AGENT_AUTH_PROVIDED=1).ok().files == {}
 
 
@@ -123,11 +116,6 @@ def test_deepseek_registers_its_host_stage_and_no_forget_run_hook():
     from interfaces.agent.host import agents
     api = agents.load(agents.Agent("deepseek", REPO / "agents/deepseek", {}))
     assert [len(api.homes), len(api.starts), len(api.forgets)] == [0, 1, 0]
-
-
-def test_deepseek_refusing_names_the_agent(proxied):
-    """AGT-80."""
-    deepseek(proxied).dies("❌ Agent 'deepseek': DeepSeek needs an API key")
 
 
 # --- its chat bridge, chat.mjs, against the SDK's stand-in -----------------------------------

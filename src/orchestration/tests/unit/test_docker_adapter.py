@@ -123,7 +123,7 @@ def test_SBX_12_a_command_ended_is_ended_in_its_container_too(on, tmp_path, ende
     runtime, fake = on(on_exec='case "$*" in *environ*) exit 0;; esac; exec cat /dev/zero\n' if ended_by == "limit"
                        else 'case "$*" in *environ*) exit 0;; esac; exec sleep 30\n')
     fake.running("sandbox-x")
-    how = {"limit": 1 << 20} if ended_by == "limit" else {"gone": lambda: True}
+    how = {"limit": 1 << 20} if ended_by == "limit" else {"gone": lambda: bool(fake.calls("exec"))}  # once it has started
     began = time.monotonic()
     with pytest.raises(Overflow):
         runtime.ask("workload.exec", {"name": "sandbox-x", "command": ["yes"]}, **how)
@@ -188,12 +188,12 @@ def test_an_output_longer_than_it_answers_is_failed_not_held(on, monkeypatch):
         runtime.ask("workload.log", {"name": "sandbox-x"})
 
 
-# --- a workload attached, and signals (SBX-10) --------------------------------------------------------
+# --- an image's build on its caller's output (stack.py's), and signals ------------------------------------
 
-def test_a_signal_while_a_workload_is_attached_is_handed_on_once_to_docker(on, tmp_path):
+def test_a_signal_while_an_image_is_built_is_handed_on_once_to_docker(on, tmp_path):
     """A signal that comes twice at once (to the process group, and handed on) is one."""
     log = tmp_path / "log"
-    runtime, _ = on(on_start=f'trap "echo term >>{log}" TERM; echo up >"{tmp_path}/up"; i=0; '
+    runtime, _ = on(on_build=f'trap "echo term >>{log}" TERM; echo up >"{tmp_path}/up"; i=0; '
                              'while [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done; exit 9\n')
     before = signal.getsignal(signal.SIGTERM)
 
@@ -212,7 +212,14 @@ def test_a_signal_while_a_workload_is_attached_is_handed_on_once_to_docker(on, t
     docker.subprocess.Popen = Watched
     try:
         threading.Thread(target=send, daemon=True).start()
-        assert runtime.attached("workload.run", GOOD) == 9
+        assert runtime.attached("image.build", {"name": "claude-sandbox-x", "recipe": "FROM scratch\n"}) == 9
     finally:
         docker.subprocess.Popen = popen
     assert sent == [signal.SIGTERM] and signal.getsignal(signal.SIGTERM) is before
+
+
+def test_no_workload_is_run_on_its_callers_output(on):
+    runtime, fake = on()
+    with pytest.raises(Refused, match="image.build alone"):
+        runtime.attached("workload.run", GOOD)
+    assert not fake.created()

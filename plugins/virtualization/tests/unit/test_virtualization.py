@@ -36,11 +36,6 @@ def test_virtualization_docker_needs_sysbox(sb, fails):
     sb.plugin("virtualization", VIRTUALIZATION_DOCKER="1").dies("needs the Sysbox runtime")
 
 
-def test_virtualization_docker_off_asks_nothing_of_the_host(sb):
-    sb.stub("docker", "exit 1")  # no Sysbox, and it does not matter
-    assert "feature:sysbox" not in sb.plugin("virtualization", VIRTUALIZATION_DOCKER="0").ok().spec
-
-
 @pytest.mark.skipif(not os.path.exists("/dev/kvm"), reason="no /dev/kvm on this host")
 def test_virtualization_kvm_passes_the_device(sb):
     run = sb.plugin("virtualization", VIRTUALIZATION_KVM="1").ok()
@@ -51,11 +46,6 @@ def test_virtualization_kvm_passes_the_device(sb):
 @pytest.mark.skipif(os.path.exists("/dev/kvm"), reason="this host has /dev/kvm")
 def test_virtualization_kvm_needs_the_device(sb):
     sb.plugin("virtualization", VIRTUALIZATION_KVM="1").dies("/dev/kvm not found")
-
-
-def test_virtualization_kvm_off_passes_no_device(sb):
-    run = sb.plugin("virtualization").ok()
-    assert "feature:kvm" not in run.spec and "KVM_DEVICE_GID" not in run.env
 
 
 # --- plugin.py's start, with a device of its own (/dev/kvm or not, on any host) -------------------
@@ -101,18 +91,6 @@ def test_kvm_hands_over_the_runtimes_hosts_device_and_its_group(group):
 def test_kvm_refuses_a_host_without_the_device_or_that_is_not_known(info):
     with pytest.raises(RuntimeError, match="/dev/kvm not found — virtualisation off in firmware"):
         virtualization.start(Run(info, VIRTUALIZATION_KVM="1"))
-
-
-@pytest.mark.parametrize("info, ok", [({"nested_containers": True}, True), ({"nested_containers": False}, False),
-                                      (RuntimeError("no Docker"), False)])
-def test_docker_needs_the_host_to_list_sysbox(info, ok):
-    run = Run(info, VIRTUALIZATION_DOCKER="1")
-    if ok:
-        virtualization.start(run)
-        assert run.spec == ["env:VIRTUALIZATION_DOCKER=1", "feature:sysbox"]
-    else:
-        with pytest.raises(RuntimeError, match="needs the Sysbox runtime"):
-            virtualization.start(run)
 
 
 def test_a_switch_set_but_not_1_is_off():

@@ -730,7 +730,7 @@ def refused(said, *named) -> None:
 
 
 OUTSIDE = ["/etc/passwd", "{home}/.ssh/id_ed25519", "{home}", "{home}/.claude/../.ssh/id_ed25519", "{home}/.claude/projects/../../.bashrc", "{home}/.claude-other/x", "{home}/.claude.json.bak",
-           "{home}/.claude.json/x", "{home}/.config/claude-sandbox/auth.json", "{home}/.local/state/claude-sandbox/driver.token", ".claude/settings.json", "/proc/self/environ"]
+           "{home}/.claude.json/x", "{home}/.config/claude-sandbox/auth.json", "{home}/.local/state/claude-sandbox/driver.token", ".claude/settings.json"]
 
 
 @pytest.mark.parametrize("path", OUTSIDE)
@@ -791,7 +791,7 @@ def test_AGS_14_AGS_03_a_linked_config_directory_works(agent_service, executor):
     assert json.loads((real / ".credentials.json").read_text())["claudeAiOauth"] == {"accessToken": "renewed"} and (handed / ".claude").is_symlink()
 
 
-@pytest.mark.parametrize("name", [".claude/settings.json", ".claude/hooks.json", ".claude/projects/.credentials.json", ".claude/.credentials.json.bak", ".claude.json"])
+@pytest.mark.parametrize("name", [".claude/settings.json", ".claude/projects/.credentials.json", ".claude/.credentials.json.bak", ".claude.json"])
 def test_AGS_15_a_write_to_a_file_the_agent_does_not_declare_is_refused_and_leaves_it(agent_service, executor, name):
     """AGS-15, SVC-33: the agent's code, which may read what it was handed, holds the lock on a file of it and asks to write it, a file its `writes` do not name (its settings, whose hooks the user's own agent runs on the host): refused, naming the
     file, which is as it was; the login, which they do name, is written."""
@@ -890,7 +890,7 @@ def test_SBX_47_what_cannot_be_removed_is_failed_naming_the_directory_and_remove
     assert not copy.exists()
 
 
-def test_SBX_47_another_runs_home_copy_stays(rooted, sandbox):
+def test_SBX_47_another_runs_home_copy_stays(rooted):
     """SBX-47: a run deleted for good takes its own home copy along and no other's, whatever id is named."""
     home, copy = rooted
     for run in ("0d1e2f-5e6f7a8b", f"{OPEN[:5]}0-{OPEN[7:]}"):

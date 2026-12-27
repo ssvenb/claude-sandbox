@@ -176,6 +176,8 @@ def test_SBX_10_SBX_31_what_goes_over_the_stream_run_container(runs):
 def test_SBX_10_a_signal_to_the_runs_process_alone_reaches_the_container(runs, sig):
     """SBX-10: the run's process alone (not its process group) is sent the signal: the container's program gets the same one."""
     run = runs.start().up()
+    # Only what the run's process shows says that it knows of the container, whose own word (up()) may come before the service's to it.
+    assert until(lambda: all(START in run.streams[which].data for which in ("out", "err")), 20, 0.02), f"SBX-10: the container's first output is not shown:\n{run.said()}"
     run.through_the_service()
     os.kill(run.proc.pid, getattr(signal, sig))
     assert until(lambda: run.heard()["signals"], 10, 0.02), f"SBX-10: {sig} did not reach the container"

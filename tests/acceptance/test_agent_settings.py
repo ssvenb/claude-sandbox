@@ -112,7 +112,6 @@ class Machine:
                                     "ctok": {"type": "copilot-token", "token": "copilot-secret-one"},
                                     "dkey": {"type": "api-key", "key": "deepseek-secret-one"}}))
         auth.chmod(0o600)
-        settings_of(sb)  # the settings directory (SET-31): auth.json, and the files write() makes
         self.checkout = None  # a checkout of the test's own, once it adds a plugin or an agent (own())
         self.settings = {"groups": ["work"], "agents": {
             "claude": {"homeMount": False, "profiles": [{"name": "main", "auth": "tok", "agentVersion": "1.2.3"}]}}}
@@ -206,12 +205,7 @@ def routes_in(value) -> list:
 
 @pytest.fixture
 def machine(sb, short_tmp):
-    yield Machine(sb, short_tmp)
-    for pid_file in Path(sb.env["TMPDIR"]).glob("credential-proxy-*/proxy.pid"):
-        try:
-            os.kill(int(pid_file.read_text()), 9)
-        except (OSError, ValueError):
-            pass
+    return Machine(sb, short_tmp)
 
 
 def auth_of(done: Done, route: str) -> dict:

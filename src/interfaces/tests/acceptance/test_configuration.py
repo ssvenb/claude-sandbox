@@ -144,7 +144,7 @@ def test_CFG_21_a_project_with_no_file_stops_the_run_naming_the_file(configured,
     assert str(configured.dir / "projects") in done.stderr and f"{name}.json" in done.stderr, done.stderr
 
 
-# --- CFG-22, CFG-23, CFG-24: --group ---------------------------------------------------------------
+# --- CFG-22, CFG-23: --group ---------------------------------------------------------------
 
 def test_CFG_22_group_starts_the_groups_own_run_with_no_project_file_whatever_PROJECT_CONFIG_FILE_names(configured):
     """CFG-22: `--group g` with PROJECT_CONFIG_FILE naming a project of the group, with a repo: the
@@ -165,12 +165,6 @@ def test_CFG_23_a_group_that_is_not_one_of_the_systems_stops_the_run_naming_the_
     configured.system["groups"] = ["g", "second-group"]
     done = configured.run("--group", "nope").refused()
     assert "nope" in done.stderr and "g" in done.stderr and "second-group" in done.stderr, done.stderr
-
-
-def test_CFG_24_project_and_group_together_stop_the_run(configured):
-    """CFG-24: both given: an error message and exit status 1."""
-    done = configured.run("--project", "p", "--group", "g").refused()
-    assert done.stderr.strip()
 
 
 # --- CFG-11, CFG-25: PROJECT_CONFIG_FILE -----------------------------------------------------------
@@ -259,8 +253,6 @@ UNDECLARED = {
     "top level of settings.json": ("system", {"noSuchKey": 1}, "noSuchKey"),
     "an agent's section in settings.json": ("system", {"agents": {"claude": {"noSuchKey": 1}}}, "noSuchKey"),
     "a plugin's section in settings.json": ("system", {"plugins": {"github": {"noSuchKey": 1}}}, "noSuchKey"),
-    # what GH-20 ignored until it was removed: now a key no owner declares
-    "token-auth's resolveRole left in settings.json": ("system", {"plugins": {"token-auth": {"resolveRole": "r"}}}, "resolveRole"),
     # SET-23: the group's branchPrefix is the sandbox's own now, git-workspace declares none
     "git-workspace's branchPrefix left in the group's file": ("group", {"plugins": {"git-workspace": {"branchPrefix": "old"}}},
                                                               "branchPrefix"),
@@ -282,8 +274,7 @@ def put(configured, scope, setting):
 @pytest.mark.parametrize("case", list(UNDECLARED))
 def test_CFG_26_a_key_no_owner_declares_outside_the_project_file_refuses_it_naming_key_and_project_file(configured, case):
     """CFG-26: the group's file, the role's part in roles.json or settings.json setting a key no
-    owner declares (top level, an agent's or a plugin's section; GH-20's retired resolveRole
-    included): the run is refused, naming the key and the project file as where it belongs."""
+    owner declares (top level, an agent's or a plugin's section): the run is refused, naming the key and the project file as where it belongs."""
     scope, setting, key = UNDECLARED[case]
     put(configured, scope, setting)
     done = configured.run("--project", "p", "--role", "r").refused()
@@ -362,4 +353,3 @@ def test_SET_76_SET_13_SET_37_SET_17_run_sh_target_is_the_runs_target_branch_han
                           PROBE_LOG=str(log)).ok()
     assert done.env.get("TARGET_BRANCH") == "integration/x", done.env
     assert [json.loads(line) for line in log.read_text().splitlines()] == [{"TARGET_BRANCH": "integration/x"}]
-

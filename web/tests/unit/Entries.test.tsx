@@ -99,11 +99,6 @@ describe('Entries', () => {
     expect(actions.resume).toHaveBeenCalled();
   });
 
-  it('offers no way to continue on its branch (WEB-153 and WEB-208 removed)', () => {
-    inChat(<Entries list={column(t => t.handle({ type: 'exit', code: 0 }))} />);
-    expect(screen.queryByText(/Continue on this branch/i)).toBeNull();
-  });
-
   it('offers no resume for a session without a run', () => {
     const t = new Transcript();
     t.handle({ type: 'exit', code: 0 });

@@ -9,11 +9,11 @@ never takes a docker argv, the caller's environment or their file descriptors: i
 itself from the checked request (sandbox_api.Executor), except for what goes to
 Docker's API on its socket: sandbox.create's and network.create's JSON bodies, so that a container's env (the
 run's secrets) is on no command line another user could read (#84), and what no argv does; and it streams what an op prints and reads
-(an exec, an attached start, a build's context) as frames on the connection, through a pty of
+(an exec, a build's context) as frames on the connection, through a pty of
 its own when the caller asked for a terminal.
 
     broker.py --user NAME [--socket PATH] [--docker PATH] [--docker-socket PATH] [--stage-dir DIR] [--allow-root DIR]...
-              [--allow-mount-ro PATH]... [--network-range CIDR]
+              [--network-range CIDR]
 
 Beyond what sandbox_api checks of a request's fields, the broker holds:
 
@@ -36,7 +36,7 @@ Beyond what sandbox_api checks of a request's fields, the broker holds:
     root, from /proc/self/fd) onto a path in the root-only --stage-dir, which is what docker is
     handed. What docker mounts is the very file that was checked, whatever the caller renames or
     swaps in meanwhile. The staged mount goes once its container has started (its own mount
-    namespace keeps a copy), or is gone. --allow-mount-ro PATH (root-owned) is mounted read-only, whoever owns it.
+    namespace keeps a copy), or is gone.
 
 It needs only Python's standard library and runs as `python3 -I`: install-host.sh copies it,
 sandbox_api.py, mounts.py and stack.py to a root-owned directory, so nothing the user may write is ever run as root.
@@ -58,13 +58,12 @@ import subprocess
 import sys
 import termios
 import threading
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it
 import sandbox_api as api  # noqa: E402
 import stack  # noqa: E402
 from mounts import Sources, bind, unbind  # noqa: E402
-from sandbox_api import UNSTARTED, NoSuchContainer, Refused, DockerFailed  # noqa: E402
+from sandbox_api import NoSuchContainer, Refused, DockerFailed  # noqa: E402
 
 SOCKET = "/run/claude-sandbox/broker.sock"
 STAGE = "/run/claude-sandbox-broker"
@@ -248,7 +247,7 @@ class Connection(api.Executor):
     def network_range(self):
         return self.broker.network_range
 
-    def stream(self, argv, tty, interactive, started=None):
+    def stream(self, argv, tty, interactive):
         if tty:
             master, slave = os.openpty()
             self.tty = master
@@ -274,8 +273,6 @@ class Connection(api.Executor):
                       threading.Thread(target=self.pump, args=(proc.stderr.fileno(), "err"), daemon=True)]
         for p in pumps:
             p.start()
-        if started:
-            threading.Thread(target=self.started, args=(started, proc), daemon=True).start()
         code = proc.wait()
         for p in pumps:
             p.join(5)
@@ -358,13 +355,11 @@ class Connection(api.Executor):
         self.stage_ = Stage(self.broker.stage_dir, self.broker.binding)
         out = []
         for m in mounts:
-            fd, read_only = self.broker.sources.open(m["source"], self.owner)
+            fd = self.broker.sources.open(m["source"], self.owner)
             try:
                 out.append(self.stage_.add(fd, m["source"]))
             finally:
                 os.close(fd)
-            if read_only:
-                m["readonly"] = True
         return out
 
     def unstage(self):
@@ -376,14 +371,8 @@ class Connection(api.Executor):
             with open(os.path.join(self.stage_.dir, "container"), "x") as f:
                 f.write(cid)
 
-    def started(self, cid, proc=None):
-        """Its staged mounts go once it runs (or `docker start` gave up, or it is gone)."""
-        for _ in range(3000):
-            done = subprocess.run([self.broker.docker, "inspect", "--format", "{{.State.StartedAt}}", cid],
-                                  env=self.env(), capture_output=True, text=True, check=False)
-            if done.returncode or done.stdout.strip() != UNSTARTED or proc is None or proc.poll() is not None:
-                break
-            time.sleep(0.1)
+    def started(self, cid):
+        """Its staged mounts go once it runs."""
         self.broker.release_for(cid)
 
     def removed(self, cid):
@@ -519,13 +508,12 @@ def main(argv=None):
     p.add_argument("--docker-socket", default=api.DOCKER_SOCKET, help="Docker's API, where sandbox.create goes")
     p.add_argument("--stage-dir", default=STAGE)
     p.add_argument("--allow-root", action="append", default=[], help="another directory mounts may come from")
-    p.add_argument("--allow-mount-ro", action="append", default=[], help="a path mounted read-only whoever owns it")
     p.add_argument("--network-range", default=api.RANGE, help="the IPv4 range the containers' networks get their addresses from")
     p.add_argument("--no-bind", action="store_true", help=argparse.SUPPRESS)  # the tests, not root
     opts = p.parse_args(argv)
     user = pwd.getpwnam(opts.user)
     try:
-        broker = Broker({user.pw_uid}, Sources(opts.allow_root, opts.allow_mount_ro, user.pw_dir, MOUNTED), docker=opts.docker, stage_dir=opts.stage_dir,
+        broker = Broker({user.pw_uid}, Sources(opts.allow_root, user.pw_dir, MOUNTED), docker=opts.docker, stage_dir=opts.stage_dir,
                         binding=not opts.no_bind, docker_socket=opts.docker_socket, network_range=opts.network_range)
     except ValueError as e:
         p.error(f"--network-range: {e}")

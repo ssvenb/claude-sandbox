@@ -213,6 +213,27 @@ def test_a_closing_run_whose_executor_never_comes_back_ends_after_the_restarts_t
     until(lambda: sb.record() is None and sb.svc.ending == {})
 
 
+def test_a_closing_run_that_ends_before_the_sessions_are_taken_back_leaves_nothing_of_its_session(sb, monkeypatch):
+    """Regression: the thread that ended it died, `sessions` being None yet, and a secret of the session stayed."""
+    sb.svc.stop()
+    sid, value = "0badcafe", {"run": RUN, "args": {"env": {"RUN_ID": "0a1b2c"}}, "closing": True}
+    sb.svc.store.ask("record.put", {"collection": "runs", "key": [RUN], "value": {**value, "state": {"session": sid}}})
+    secret = sb.svc.dir / "secrets" / f"{sid}-executor"
+    secret.mkdir(mode=0o700, parents=True)
+    real, seen = sandbox_daemon.held.Sessions, []
+
+    def late(*args, **more):
+        [ending] = [t for t in threading.enumerate() if t.name == f"end {RUN}"]
+        until(lambda: sb.svc.store.ask("record.list", {"collection": "runs"}) == [])
+        ending.join(0.5)
+        seen.append(secret.exists())  # nothing is tidied up before it is known which sessions there are
+        return real(*args, **more)
+    monkeypatch.setattr(sandbox_daemon.held, "Sessions", late)
+    sb.start()
+    until(lambda: not secret.exists())
+    assert seen == [True]
+
+
 def test_a_record_of_a_closing_run_that_is_none_is_dropped_and_the_daemon_starts(sb, capsys):
     sb.svc.stop()
     sb.svc.store.ask("record.put", {"collection": "runs", "key": [RUN], "value": {"run": RUN, "closing": True}})

@@ -134,7 +134,6 @@
   .tool .hold .pill.stop:hover:not(:disabled) { background: var(--fail-wash); border-color: var(--fail); }
   .tool .hold .pill.stop svg { width: 10px; height: 10px; }
   .tool .body { padding: 2px 12px 12px 35px; display: grid; gap: 8px; min-width: 0; }
-  .tool .body .label { color: var(--muted); font-size: 12px; margin-bottom: -4px; }
   .tool pre { margin: 0; padding: 9px 11px; border-radius: 8px; background: var(--sunk); border: 1px solid var(--rule);
               font-size: 12px; line-height: 1.5; max-height: 340px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   .tool pre.err { border-color: color-mix(in srgb, var(--fail) 45%, transparent); }
@@ -176,8 +175,6 @@
   .over { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: 12px; background: var(--sunk); }
   .over b { font-weight: 600; }
   .over span { flex: 1; color: var(--muted); min-width: 12ch; }
-  .over a.button { font-size: 14px; color: var(--ink); text-decoration: none; border: 1px solid var(--rule); border-radius: 999px; padding: 3px 12px; }
-  .over a.button:hover { border-color: var(--muted); }
 
   /* A question of the agent's: it waits for this, so it is the loudest thing in the column. */
   .ask { border: 1.5px solid var(--ask); border-radius: 14px; padding: 14px 16px; display: grid; gap: 14px; background: var(--ask-wash); }

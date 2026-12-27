@@ -5,7 +5,7 @@
   vm status   what the VM is, or that there is none
   vm quota    whether the project's quota has room for a VM now: exit 0 if so, 3 if not
   vm down     delete the VM
-  vm key      print the SSH key into the VM (agent-init.sh installs it)
+  vm key      print the SSH key into the VM (the one in /run/credentials)
   vm hostkeys the VM's SSH host keys as known_hosts lines for `vm` (ssh's KnownHostsCommand)
   vm proxy    ssh's ProxyCommand: stdin/stdout to the VM's SSH port
 

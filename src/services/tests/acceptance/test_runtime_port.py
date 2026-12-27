@@ -3,6 +3,7 @@ and SECURITY.md › Runtime port (SEC-92): the operations, fields, answers and e
 vocabulary (ARCHITECTURE.md › The runtime port), asked as a plugin of a run asks them (runtime.py: the
 sandbox service's `runtime`), over a stand-in docker or a stand-in Docker broker, whose side of each
 operation the tests read back."""
+import json
 import os
 import stat
 import time
@@ -19,7 +20,7 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a 
 
 IMAGE = "claude-sandbox-probe"  # an image's name the sandbox may use
 OWN = "sandbox-0a1b2c"  # the agent container of the open run (rt.RUN), one of the two kinds its plugins may name (SBX-43)
-WORKLOAD = {"id", "name", "image", "state", "exit", "started", "labels", "networks", "ports", "mounts"}  # `ports`: until stage 4's part 4.4
+WORKLOAD = {"id", "name", "image", "state", "exit", "started", "labels", "networks", "mounts"}
 BUILT = {"claude-sandbox.inputs": "d1"}  # what an image the sandbox's run built carries
 
 
@@ -68,8 +69,6 @@ FIELDS = {
     "features-kvm": (["kvm"], lambda b: "/dev/kvm" in [d["PathOnHost"] for d in host(b).get("Devices", [])]),
     "features-nested_containers": (["nested_containers"], lambda b: host(b).get("Runtime") == "sysbox-runc"),
     "networks-none": ([], lambda b: host(b)["NetworkMode"] == "none"),
-    "ports": ([{"port": 5173, "host_ip": "127.0.0.1", "host_port": 49200}],
-              lambda b: host(b)["PortBindings"] == {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49200"}]}),
     "unprivileged": (True, lambda b: host(b).get("CapDrop") == ["ALL"] and host(b).get("SecurityOpt") == ["no-new-privileges"]),
     "reaper": (True, lambda b: host(b).get("Init") is True),
     "cleanup": (True, lambda b: host(b).get("AutoRemove") is True),
@@ -83,7 +82,7 @@ def test_RTM_01_SBX_11_a_workloads_field_reaches_its_container(port, field):
     started; the field is what ARCHITECTURE.md says it is on Docker."""
     value, shown = FIELDS[field]
     if field == "mounts":
-        assert port.have("plugin_volume", {"name": "data"}) == "plugin/p/0a1b2c/data"  # what a plugin may mount (SBX-42, SBX-50)
+        assert port.have("plugin_volume", {"name": "data"}) == "plugin/p/0a1b2c/data"  # what a plugin may mount (SBX-42)
     said = port.ok("workload.run", **{"name": "claude-sandbox-probe-1", "image": IMAGE, field.split("-")[0]: value})
     assert said == "claude-sandbox-probe-1", f"RTM-01: workload.run answers the workload's name: {said!r}"
     [body] = port.docker.created()
@@ -92,9 +91,9 @@ def test_RTM_01_SBX_11_a_workloads_field_reaches_its_container(port, field):
 
 
 @pytest.mark.parametrize("status, state", [("created", "waiting"), ("running", "running"), ("exited", "ended"), ("dead", "ended")])
-def test_RTM_01_inspect_answers_a_workload_in_the_ports_terms(port, status, state):
-    """RTM-01: workload.inspect answers exactly {id, name, image, state, exit, started, labels, networks,
-    ports, mounts}, its state one of waiting, running and ended, `exit` its exit status once it has ended, its ports as a workload's field gives them."""
+def test_RTM_01_RTM_19_inspect_answers_a_workload_in_the_ports_terms_and_no_port_of_the_hosts(port, status, state):
+    """RTM-01: workload.inspect answers exactly {id, name, image, state, exit, started, labels, networks, mounts}, its state one of waiting, running and ended,
+    `exit` its exit status once it has ended; RTM-19: of a port that Docker says it publishes there is nothing in the answer, nor in workload.list's."""
     port.add(OWN, status, {"claude-sandbox.probe": "x"},
              State={"Status": status, "Running": status == "running", "StartedAt": "2026-12-23T10:00:00Z", "ExitCode": 7 if state == "ended" else 0},
              NetworkSettings={"Ports": {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49200"}]}})
@@ -104,7 +103,7 @@ def test_RTM_01_inspect_answers_a_workload_in_the_ports_terms(port, status, stat
     assert said["exit"] == (7 if state == "ended" else None), f"RTM-01: {said}"
     assert said["networks"] == {}, said
     assert said["labels"].get("claude-sandbox.probe") == "x", said
-    assert said["ports"] == [{"port": 5173, "host_ip": "127.0.0.1", "host_port": 49200}], said
+    assert "49200" not in json.dumps([said, port.ok("workload.list")]), f"RTM-19: a port of the host's: {said}"
 
 
 def test_RTM_01_list_answers_the_workloads_that_carry_the_labels(port):
@@ -262,6 +261,13 @@ NOT_IN_IT = {
     "field-internal": ("network.create", {"name": "x", "internal": False}, "internal"),
     "field-driver": ("volume.create", {"name": "plugin/p/0a1b2c/x", "driver": "local"}, "driver"),
     "field-mode": ("secret.put", {"name": "credentials/x", "key": "k", "data": "x", "mode": 420}, "mode"),
+    # RTM-19: a port and a path of the host's: `ports`, also one that names none, and each way of a path as a mount's source
+    "field-ports": ("workload.run", {**GOOD, "ports": [{"port": 5173, "host_ip": "127.0.0.1"}]}, "ports"),
+    "field-ports-of-none": ("workload.run", {**GOOD, "ports": []}, "ports"),
+    "field-port": ("workload.run", {**GOOD, "port": 5173}, "port"),
+    "value-a-path-of-the-host": ("workload.run", {**GOOD, "mounts": [{"source": {"host_path": "/etc"}, "target": "/m", "readonly": True}]}, "mounts"),
+    "value-a-path-beside-a-volume": ("workload.run", {**GOOD, "mounts": [{"source": {"volume": "plugin/p/0a1b2c/x", "host_path": "/etc"}, "target": "/m"}]}, "mounts"),
+    "value-a-path-as-a-volume": ("workload.run", {**GOOD, "mounts": [{"source": {"volume": "/etc"}, "target": "/m"}]}, "mounts"),
     "field-id": ("workload.inspect", {"id": "sandbox-abc123"}, "id"),
     # a value a field does not allow
     "value-feature": ("workload.run", {**GOOD, "features": ["sysbox"]}, "features"),
@@ -275,15 +281,14 @@ NOT_IN_IT = {
     "value-command": ("workload.run", {**GOOD, "command": ["find"]}, "command"),
     "value-args": ("workload.run", {**GOOD, "args": "-delete"}, "args"),
     "value-mount-source": ("workload.run", {**GOOD, "mounts": [{"source": "/tmp", "target": "/m"}]}, "mounts"),
-    "value-port": ("workload.run", {**GOOD, "ports": [{"port": 0, "host_ip": "127.0.0.1"}]}, "port"),
     "value-exec-command": ("workload.exec", {"name": "sandbox-abc123", "command": "cat"}, "command"),
     "value-tail": ("workload.log", {"name": "sandbox-abc123", "tail": "all"}, "tail"),
 }
 
 
 @pytest.mark.parametrize("case", NOT_IN_IT)
-def test_RTM_03_what_the_vocabulary_has_not_is_refused_by_name_asking_the_backend_nothing(port, case):
-    """RTM-03: an operation or a field the vocabulary does not have, or a value a field does not allow:
+def test_RTM_03_RTM_19_what_the_vocabulary_has_not_is_refused_by_name_asking_the_backend_nothing(port, case):
+    """RTM-03, and RTM-19 of a path and a port of the host's: an operation or a field the vocabulary does not have, or a value a field does not allow:
     the kind `refused`, naming it, docker asked nothing."""
     op, fields, named = NOT_IN_IT[case]
     before = port.asked()  # what the service asked as it started (NET-07) is no answer to this

@@ -146,21 +146,15 @@ def test_AC_05_the_password_is_on_no_command_line_and_goes_to_the_server(sb, ac,
 # --- AC-04, AC-08, SEC-79 --------------------------------------------------------------------------
 
 def handed_files(stage) -> dict:
-    """Every file the sandbox is handed by a mount of the stage's spec, its credentials (a secret) among them: {path: text}."""
+    """Every file the sandbox is handed by a mount of the stage's spec, its credentials among them: {path: text}. A mount's source is a volume or a secret (RTM-19); the vpn plugin passes no volume, whose files this would not see."""
     from pathlib import Path
-    from acceptance.services import run_credentials
+    from acceptance.services import STATE, run_credentials
     out = {str(f): f.read_text(errors="replace") for f in run_credentials(stage).iterdir()}
-    for e in stage.spec.entries:
-        if not e.startswith("mount:"):
-            continue
-        source = Path(e.split(":", 3)[3])
-        files = [source] if source.is_file() else (list(source.rglob("*")) if source.is_dir() else [])
-        for f in files:
-            if f.is_file():
-                try:
-                    out[str(f)] = f.read_text(errors="replace")
-                except OSError:
-                    pass
+    for kind, _, rest in (e.partition(":") for e in stage.spec.entries):
+        assert kind in ("env", "feature", "secret"), f"the check itself: what is handed as {kind}:{rest} is not looked at"
+        name = rest.partition(":")[2] if kind == "secret" else ""
+        if name.startswith("sandbox/"):  # pass_files' (PLG-70); the other one is the run's credentials
+            out |= {str(f): f.read_text(errors="replace") for f in (Path(stage.env["HOME"]) / STATE / "sessions/secrets" / name.removeprefix("sandbox/")).iterdir()}
     return out
 
 

@@ -5,9 +5,8 @@ service's `runtime` and `register_container`, spoken to on the service's socket 
     runtime {"op": <operation>, "args": {<field>: …}}     its answers, on the wire:
         workload.run      "name"             (detached: the wire has no terminal)
         workload.exec     {"exit": 0, "stdout": "…", "stderr": "…"}   text (UTF-8, U+FFFD for what is not)
-        workload.list     [{id, name, image, state, exit, started, labels, networks, ports, mounts}, …]
-        workload.inspect  {id, name, image, state, exit, started, labels, networks, ports, mounts}   (`ports` until
-                          stage 4's part 4.4, which publishes none any more)
+        workload.list     [{id, name, image, state, exit, started, labels, networks, mounts}, …]
+        workload.inspect  {id, name, image, state, exit, started, labels, networks, mounts}
         workload.log      "text"
         workload.remove   true | false
         image.build       {"exit": 0, "output": "…"}

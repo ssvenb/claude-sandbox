@@ -25,7 +25,7 @@ VSCODE = {"name": "claude-sandbox-vscode-1000-abc123", "image": "claude-sandbox-
                       "target": "/data/data/User/settings.json", "readonly": True}],
           "command": ["python3", "/opt/vscode/vscode.py", "--serve"]}
 DEMO = {"name": "sandbox-demo-abc123", "image": "sha256:" + "a" * 64, "remove": True, "networks": [{"name": "abc123-0-demo-out"}],
-        "entrypoint": "/opt/plugins/dev-server/bin/demo-server", "ports": [{"container": 5173, "host_ip": "0.0.0.0"}],
+        "entrypoint": "/opt/plugins/dev-server/bin/demo-server",
         "mounts": [{"source": "/home/u/m", "target": "/workspace"}]}
 CLEANUP = {"name": "sandbox-cleanup-abc123", "image": "b" * 12, "user": "0", "entrypoint": "find",
            "command": ["/mirror", "-mindepth", "1", "-delete"], "remove": True,
@@ -48,8 +48,8 @@ def test_what_claude_sandbox_sends_is_accepted(request_):
     ({"features": ["sys_admin"]}, "feature 'sys_admin'"),
     ({"image": "ubuntu:latest"}, "image 'ubuntu:latest'"),
     ({"image": "alpine"}, "image"),
-    ({"ports": [{"container": 80, "host_port": 80}]}, "host port 80"),
-    ({"ports": [{"container": 80, "host_ip": "0.0.0.0", "extra": 1}]}, "unknown field 'extra'"),
+    ({"ports": [{"container": 80, "host_ip": "0.0.0.0"}]}, "unknown field 'ports'"),  # RTM-19
+    ({"ports": []}, "unknown field 'ports'"),
     ({"mounts": [{"source": "relative", "target": "/x"}]}, "path 'relative'"),
     ({"mounts": [{"source": "/a:/b", "target": "/x"}]}, "without ':'"),
     ({"mounts": [{"source": "/a", "target": "/x", "propagation": "shared"}]}, "unknown field"),
@@ -89,7 +89,7 @@ def test_unknown_ops_versions_and_fields_are_refused():
 
 
 def test_a_create_is_a_body_for_dockers_api_owned_by_the_caller():
-    full = {**SANDBOX, **VSCODE, "features": sorted(api.FEATURES), "ports": [{"container": 1, "host_port": 2000}],
+    full = {**SANDBOX, **VSCODE, "features": sorted(api.FEATURES),
             "workdir": "/w", "entrypoint": "/e", "labels": {"claude-sandbox.run": "abc123"}, "networks": [{"name": "n1", "aliases": ["a"]}, {"name": "n2"}]}
     body = api.create_body(api.check("sandbox.create", full), 1000)
     assert body["Labels"] == {"claude-sandbox.owner": "1000", "claude-sandbox.run": "abc123"}
@@ -102,8 +102,7 @@ def test_a_create_is_a_body_for_dockers_api_owned_by_the_caller():
     assert host["NetworkMode"] == "cs-1000-n1" and host["AutoRemove"] and host["Init"]
     assert host["CapDrop"] == ["ALL"] and host["SecurityOpt"] == ["no-new-privileges"]
     assert host["ExtraHosts"] == ["host.docker.internal:host-gateway"]
-    assert body["ExposedPorts"] == {"1/tcp": {}} and host["PortBindings"] == {"1/tcp": [{"HostIp": "127.0.0.1", "HostPort": "2000"}]}
-    assert set(host) <= {"NetworkMode", "Binds", "PortBindings", "CapAdd", "Devices", "Runtime", "ExtraHosts", "CapDrop",
+    assert set(host) <= {"NetworkMode", "Binds", "CapAdd", "Devices", "Runtime", "ExtraHosts", "CapDrop",
                          "SecurityOpt", "AutoRemove", "Init", "LogConfig"}  # never Privileged, PidMode, …
 
 
@@ -111,7 +110,7 @@ def test_a_plain_create_leaves_dockers_defaults_be():
     body = api.create_body(api.check("sandbox.create", {"name": "x", "image": "claude-agent:c"}), 1)
     assert "Cmd" not in body and "Entrypoint" not in body and "User" not in body
     log = {"Type": "local", "Config": {"max-size": "8000000t", "max-file": "1", "compress": "false", "mode": "blocking"}}  # RTM-16
-    assert body["HostConfig"] == {"NetworkMode": "none", "Binds": [], "PortBindings": {}, "LogConfig": log} and "NetworkingConfig" not in body
+    assert body["HostConfig"] == {"NetworkMode": "none", "Binds": [], "LogConfig": log} and "NetworkingConfig" not in body
 
 
 OWN = {"name": "claude-sandbox-run-x", "image": "claude-sandbox-host", "user": "7:8", "drop_capabilities": True, "init": True}
@@ -190,11 +189,6 @@ def test_features_are_their_host_config():
     host = api.create_body(a, 1)["HostConfig"]
     assert host["CapAdd"] == ["NET_ADMIN"] and host["Runtime"] == "sysbox-runc"
     assert [d["PathOnHost"] for d in host["Devices"]] == ["/dev/net/tun", "/dev/kvm"]
-
-
-def test_an_ipv6_port_and_one_docker_picks():
-    a = api.check("sandbox.create", {**DEMO, "ports": [{"container": 5173, "host_ip": "::1"}]})
-    assert api.create_body(a, 1)["HostConfig"]["PortBindings"] == {"5173/tcp": [{"HostIp": "::1", "HostPort": ""}]}
 
 
 def test_staged_sources_stand_in_for_the_requested_ones():
@@ -293,8 +287,7 @@ def test_dockers_json_is_cut_down_to_the_api():
                        "Mounts": [{"Source": "/home/u/x", "Destination": "/workspace"}]}, 7)
     assert c == {"id": "c1", "name": "sandbox-x", "image": "sha256:i", "state": "running", "running": True, "started": "", "exit": None,
                  "networks": {"net": "10.213.0.2"},
-                 "labels": {"a": "b"}, "mounts": ["/workspace"],
-                 "ports": [{"container": 5173, "proto": "tcp", "host_ip": "127.0.0.1", "host_port": 49153}]}
+                 "labels": {"a": "b"}, "mounts": ["/workspace"]}
     ended = api.container({"State": {"Status": "exited", "ExitCode": 7}}, 7)
     assert (ended["exit"], ended["state"]) == (7, "exited")
     said = api.info({"Runtimes": {"runc": {}, "sysbox-runc": {}}, "ServerVersion": "28"})

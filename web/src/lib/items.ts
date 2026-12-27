@@ -7,6 +7,10 @@ export const tip = (i: Item): string =>
     .filter(Boolean)
     .join('\n');
 
+/** What an item's link is keyed by: its address, so that it stays the same link when others come before it, and a click on it opens
+ *  no other; one that cannot be opened has none (WEB-331), so whose it is. */
+export const keyOf = (i: Item): string => i.url || `${i.run_id}-${i.port}`;
+
 const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/;
 
 /** What a plugin publishes for a running session (its servers' ports) links from wherever this

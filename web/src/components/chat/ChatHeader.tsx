@@ -2,6 +2,7 @@ import { BusyButton } from '../common/BusyButton';
 import { useState, type ReactNode } from 'react';
 import type { AgentInfo } from '../../api/events';
 import type { Item, RoleInfo, Session, SessionStatus } from '../../api/types';
+import { keyOf } from '../../lib/items';
 import { cut, isGroupRun, placeName, roleName, SHORT, titled } from '../../lib/session';
 import { Chip } from '../common/Chip';
 import { HomeLink } from '../common/HomeLink';
@@ -62,7 +63,7 @@ export function ChatHeader({ session, gone, info, role, startedBy, state, items,
       </span>
       {bar}
       <div className="extra">
-        <div className="chips">{items.map((i, k) => <Chip key={k} item={i} />)}</div>
+        <div className="chips">{items.map(i => <Chip key={keyOf(i)} item={i} />)}</div>
         {actions}
         {state && (
           <BusyButton className="icon stop" onClick={onStop} aria-label="Stop session" title="Stop"><Icon name="stop" /></BusyButton>

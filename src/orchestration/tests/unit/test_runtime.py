@@ -11,9 +11,9 @@ GOOD = {"name": "sandbox-x", "image": "claude-agent:x"}
 
 def test_a_whole_workload_is_taken_as_it_is():
     full = {**GOOD, "labels": {"claude-sandbox.x": "1"}, "command": "find", "args": ["/m"], "env": {"A": ""}, "user": "1000:1000",
-            "workdir": "/w", "mounts": [{"source": {"host_path": "/h"}, "target": "/m", "readonly": True}, {"source": {"volume": "data/p", "path": "a/b"}, "target": "/v"},
+            "workdir": "/w", "mounts": [{"source": {"volume": "data/q"}, "target": "/m", "readonly": True}, {"source": {"volume": "data/p", "path": "a/b"}, "target": "/v"},
                                       {"source": {"secret": "sandbox/x", "keys": ["k"]}, "target": "/s"}], "features": ["kvm"],
-            "networks": [{"name": "n", "aliases": ["a"]}, {"name": "m"}], "ports": [{"port": 80, "host_ip": "::1", "host_port": 8080}], "terminal": True, "input": True,
+            "networks": [{"name": "n", "aliases": ["a"]}, {"name": "m"}], "terminal": True, "input": True,
             "unprivileged": True, "reaper": True, "cleanup": True, "host_services": True}
     assert set(full) == set(runtime.WORKLOAD)
     assert runtime.check("workload.run", full) == full
@@ -37,8 +37,10 @@ def test_a_whole_workload_is_taken_as_it_is():
     ("network.create", {"name": "n", "subnet": "10.0.0.0/8"}, "no field 'subnet'"),
     ("volume.create", {"name": "/etc"}, "name"),
     ("secret.remove", {"name": "sandbox/x", "key": "../y"}, "key"),
-    ("workload.run", {**GOOD, "mounts": [{"source": {"host_path": "/a:b"}, "target": "/m"}]}, "host_path"),
-    ("workload.run", {**GOOD, "ports": [{"port": 80, "host_port": 80}]}, "host_port"),
+    ("workload.run", {**GOOD, "mounts": [{"source": {"host_path": "/etc"}, "target": "/m"}]}, "mounts: source: a source is one of"),  # RTM-19
+    ("workload.run", {**GOOD, "mounts": [{"source": {"volume": "data/x", "host_path": "/etc"}, "target": "/m"}]}, "mounts: source: there is no field 'host_path'"),
+    ("workload.run", {**GOOD, "ports": [{"port": 80, "host_ip": "127.0.0.1"}]}, "no field 'ports'"),
+    ("workload.run", {**GOOD, "ports": []}, "no field 'ports'"),
     ("workload.run", {**GOOD, "terminal": 1}, "terminal"),
     ("workload.run", "x", "a map"),
     ("workload.exec", {"name": "x", "command": []}, "command"),

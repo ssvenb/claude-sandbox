@@ -28,7 +28,7 @@ KINDS = {"bad_request", "unknown_op", "refused", "not_found", "conflict", "too_l
 RUN = "0a1b2c-1a2b3c4d"
 SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
 # SBX-08: the helpers of a run's hooks, each an op of the sandbox service.
-HELPERS = ("pass_env", "pass_value", "pass_mount", "pass_feature", "pass_port", "pass_build_arg", "start_process",
+HELPERS = ("pass_env", "pass_value", "pass_volume", "pass_files", "pass_feature", "pass_build_arg", "pass_data_dir", "plugin_volume", "start_process",
            "sibling_pass", "plugin_siblings", "plugin_spec", "workspace_mirror", "runtime", "register_container")
 # SBX-07: the sessions' ops (start, attach, prompt, stop and the rest), the driver's alone.
 SESSIONS = ("start", "attach", "prompt", "stop")
@@ -92,17 +92,19 @@ def test_SBX_03_SBX_10_the_run_asks_for_its_container_by_one_op_of_the_drivers(s
 
 
 def test_SBX_08_the_run_helpers_are_ops_a_plugin_or_the_agent_of_the_run_may_call(sandbox):
-    """SBX-08: pass_env, pass_value, pass_mount, pass_feature, pass_port, pass_build_arg, start_process,
-    sibling_pass, plugin_siblings, plugin_spec, workspace_mirror, runtime and register_container are ops,
-    callable by a plugin and the agent of the run, never by a polling job, a run's container, an executor or a holder; and no op
+    """SBX-08: HELPERS are ops, callable by a plugin and the agent of the run (SBX-37: plugin_volume by a plugin alone), never by a polling job, a run's container, an executor or a holder;
+    none takes a path or a port of the host: there is no `pass_mount` and no `pass_port`, and no arg of theirs is the host's; and no op
     hands a plugin Docker itself (`sandbox_docker`, before the runtime port), or a socket of the host's (`pass_socket`, before SBX-38: SBX-06 is removed)."""
     ops = hello(sandbox)["ops"]
     assert set(HELPERS) <= set(ops), f"SBX-08: missing {sorted(set(HELPERS) - set(ops))}"
     assert "sandbox_docker" not in ops, "SBX-08: sandbox_docker is still an op"
     assert "pass_socket" not in ops, "SBX-06 (removed): pass_socket is still an op"
+    assert not {"pass_mount", "pass_port"} & set(ops), f"SBX-08: still ops: {sorted({'pass_mount', 'pass_port'} & set(ops))}"
+    theirs = {name: [a for a in ops[name]["args"] if a.startswith("host")] for name in HELPERS}
+    assert not any(theirs.values()), f"SBX-08: args of the host's: {theirs}"
     for name in HELPERS:
         callers = set(ops[name]["callers"])
-        assert {"plugin", "agent"} <= callers and not {"poll", "container", "executor", "holder"} & callers, (name, ops[name])
+        assert callers >= ({"plugin"} if name == "plugin_volume" else {"plugin", "agent"}) and ("agent" in callers) is (name != "plugin_volume") and not {"poll", "container", "executor", "holder"} & callers, (name, ops[name])
 
 
 @pytest.mark.parametrize("op", ["start", "list", "stop"])

@@ -1,8 +1,10 @@
 """src/interfaces/driver/host/stages.py: the host stages of a run, in the run's job, over stand-in
 plugins and a stand-in agent (its agent.py); and the environment runs.py starts them in."""
+import contextlib
 import socket
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -20,6 +22,7 @@ from interfaces.service.host.client import Error, Unreachable
 from interfaces.service.host.sandbox import RunSandbox
 from interfaces.driver.host.stage import Stage
 from support import stages as support_stages
+from support.harness import REPO
 
 
 def test_the_environ_is_everything_resolved_with_this_python_first_on_path(tmp_path):
@@ -124,8 +127,7 @@ def start(run):
     {logging(log, "run.agent_auth_provided()")}
     run.pass_env("FROM_ENV")
     run.pass_value("V", "1")
-    run.pass_mount(run.env["HOME"], "/h", "ro")
-    run.pass_port(80)
+    run.pass_volume("home/a/abc123", "/h", True)
     run.pass_build_arg("A", "2")
     {logging(log, "run.plugin_siblings()")}
     {logging(log, "run.name + ' ' + str(run.dir) + ' ' + run.who")}
@@ -137,7 +139,7 @@ def register(api):
     staged(agent_py, {"brings": provider}, enabled="brings", RUN_ID="abc124")
     assert log.read_text().splitlines()[0::3] == ["False", "True"]
     stage = staged(agent_py, FROM_ENV="e", RUN_ID="abc125")
-    assert stage.spec.entries == ["env:FROM_ENV=e", "env:V=1", f"mount:ro:/h:{sb.home}", "port:80::127.0.0.1"]
+    assert stage.spec.entries == ["env:FROM_ENV=e", "env:V=1", "volume:ro:/h:home/a/abc123"]
     assert stage.spec.build == ["--build-arg", "A=2"]
     assert log.read_text().splitlines()[1:3] == ["[]", f"a {sb.tmp / 'agents/a'} Agent 'a'"]
     # Every helper of a plugin's run (its token interface among them) is the agent's too.
@@ -190,7 +192,6 @@ def test_an_agent_with_a_bash_host_side_is_refused_naming_the_file(sb, staged, b
 
 def test_every_agent_shipped_has_its_host_side_in_its_agent_py_alone(sb):
     """AGT-82: none of the checkout's agents has a bash host side, and each one's agent.py loads."""
-    from support.harness import REPO
     for directory in sorted((REPO / "agents").glob("*/agent.json")):
         agent = agents.resolve_agent({"AGENT": directory.parent.name})
         assert not [n for n in agents.BASH_HOST_SIDE if (agent.dir / n).exists()], agent.name
@@ -256,6 +257,61 @@ def test_a_run_over_before_its_hooks_may_run_has_none_run(the_job, going):
     def refusing(*_):
         raise Die("no more")
     assert the_job(refusing, going) == (1, [("declared", [], None), *([("staged", "no more")] if going else [])])
+
+
+# The run's job, but for its service, its agent and its plugins; its one hook leaves an exit hook that notes who runs it, and forks a process that gets the
+# signal argv[3], or, without one, leaves the hook by itself. How that one ended is in `ended`.
+FORKING = """
+import os, sys, time, types
+sys.path.insert(0, sys.argv[1])
+from interfaces.driver.host import stages
+out, signum = sys.argv[2], int(sys.argv[3])
+def note(name, what):
+    with open(os.path.join(out, name), "a") as f:
+        f.write(f"{what}\\n")
+class Own:
+    def __init__(self, token, env): pass
+    def declared(self, **said): pass
+    def staged(self, error=None): note("staged", os.getpid())
+def hook(stage, *_):
+    stage.spec.exits.append(lambda: note("exits", os.getpid()))
+    child = os.fork()
+    if child == 0:
+        if not signum:
+            sys.exit(7)
+        note("ready", os.getpid())
+        time.sleep(600)
+    if signum:
+        while not os.path.exists(os.path.join(out, "ready")):  # Python drops a signal that comes as it still forks
+            time.sleep(0.01)
+        os.kill(child, signum)
+    note("ended", os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))
+stages.RunSandbox, stages.host_stages = Own, hook
+stages.taken_tokens = lambda: {"agent:@abc123-0": "its token"}
+stages._told_to_end, stages._wait_to_go = lambda own: None, lambda own: True
+stages.agents = types.SimpleNamespace(resolve_agent=lambda env: None, load=lambda agent: None, resolve_version=lambda agent, env: "")
+stages.plugin_root, stages.discover = lambda: None, lambda root: []
+stages.credentials = types.SimpleNamespace(declarations=lambda *_: [], check_declarations=lambda declared: None)
+sys.exit(stages.job("abc123-0"))
+"""
+
+
+@pytest.mark.parametrize("signum, status", [(signal.SIGTERM, 128 + signal.SIGTERM), (signal.SIGHUP, 128 + signal.SIGHUP), (signal.SIGINT, 128 + signal.SIGINT), (0, 7)], ids=["TERM", "HUP", "INT", "by itself"])
+def test_a_process_a_hook_forked_runs_none_of_the_runs_exit_hooks_however_it_ends(tmp_path, signum, status):
+    """Regression: with the job's own handler, the SIGTERM that what a job left behind gets (JOB-11) brought it out of the hook to the exit hooks, which ran twice."""
+    (tmp_path / "job.py").write_text(FORKING)
+    proc = subprocess.Popen([sys.executable, str(tmp_path / "job.py"), str(REPO / "src"), str(tmp_path), str(int(signum))], env={"PATH": os.environ["PATH"]},
+                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        until(lambda: (tmp_path / "staged").exists() or proc.poll() is not None, 30)
+        assert not (tmp_path / "exits").exists() and (tmp_path / "ended").read_text().split() == [str(status)]
+        proc.send_signal(signal.SIGTERM)
+        _, said = proc.communicate(timeout=30)
+        assert (proc.returncode, (tmp_path / "exits").read_text().split()) == (143, [str(proc.pid)]), said
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
 
 
 @pytest.mark.parametrize("version", ["9.9.9", ""])

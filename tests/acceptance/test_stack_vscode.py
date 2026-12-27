@@ -2,6 +2,7 @@
 REQUIREMENTS.md › Web UI › VS Code: WEB-108, WEB-110 to WEB-112, WEB-116, WEB-142; › The sandbox service: SBX-13, SBX-14, SBX-23; › The runs' networks: NET-05, NET-07; SECURITY.md: SEC-113, SEC-114, WEB-114. The vs-code plugin is this
 checkout's, but for its image: a small one, in which `code` is a stand-in (vscode_code.py). The web UI server is this checkout's, as NAME, on loopback. What a browser does with it: web/tests/e2e/acceptance/test_vscode_tab.py;
 each way to ask at the container's port: drivers/web/tests/acceptance/test_vscode.py; with the real VS Code: test_stack_vscode_real.py, which has its host and its session from here."""
+import ipaddress
 import json
 import re
 import shlex
@@ -16,6 +17,7 @@ from acceptance.test_stack_demo import asked
 
 PORT = 8792  # the web UI server's, on the test's own host
 LISTENS = 8099  # what a test has the agent's container listen at
+OPEN, LOOPBACK = 8793, 8794  # what a test has the test's own host listen at, on all its addresses and on its loopback alone
 PAGE = "X-Claude-Sandbox-Page"
 WHERE = """import json, sys
 sys.path.insert(0, sys.argv[1] + "/src")
@@ -145,7 +147,7 @@ def test_WEB_108_WEB_110_WEB_111_vs_code_is_served_through_the_web_ui_from_a_con
 
 
 def test_WEB_111_NET_05_vs_codes_container_reaches_no_other_and_none_reaches_it(host, vscode):
-    """WEB-111, NET-05: from VS Code's container there is no way out and none to the services, to the run's own containers or to the host's address outside; from those of the run none to VS Code's port."""
+    """WEB-111, NET-05: from VS Code's container there is no way out and none to the services or to the run's own containers; from those of the run none to VS Code's port."""
     s = vscode()
     others = {name: [e["IPAddress"] for e in container(host, name)["NetworkSettings"]["Networks"].values() if e["IPAddress"]] for name in names(host) if name != s.name}
     ports = {f"claude-sandbox-{service}-1": port for service, port in PORTS.items()}
@@ -154,13 +156,31 @@ def test_WEB_111_NET_05_vs_codes_container_reaches_no_other_and_none_reaches_it(
     host.docker("exec", "--detach", s.agent, "python3", "-m", "http.server", str(LISTENS))  # the stand-in for the agent listens nowhere
     agents = [f"{a}:{LISTENS}" for a in others[s.agent]]
     assert host.until(lambda: json.loads(host.python(REACHED, *agents))["reached"], 60), f"the check itself: this host does not reach the agent's container at any of {agents}"
-    outside = host.sh("hostname -I").split()[0]
-    found = inside(host, s.name, REACHED, *services, *agents, f"{outside}:{PORT}", *(f"{service}:{port}" for service, port in PORTS.items()))
+    found = inside(host, s.name, REACHED, *services, *agents, *(f"{service}:{port}" for service, port in PORTS.items()))
     assert found["reached"] == [] and "00000000" not in found["routes"], f"WEB-111: VS Code's container has a way to {found}"
     at = f"{s.where['host']}:{s.where['port']}"
     assert json.loads(host.python(REACHED, at))["reached"] == [at], "RTM-08: the host does not reach it"
     for name in (s.agent, s.own, s.executor):
         assert inside(host, name, REACHED, at, f"{s.name}:{s.where['port']}")["reached"] == [], f"WEB-111, NET-05: {name} reaches VS Code's port"
+
+
+def test_WEB_111_vs_codes_container_reaches_what_listens_on_all_of_the_hosts_addresses_and_nothing_on_its_loopback(host, vscode):
+    """WEB-111, SEC-113 (accepted until stage 5): two programs of NAME's listen on the host, one on all its addresses, one on its loopback alone. VS Code's container, whose only neighbour is the host, connects to the first at its network's gateway address, and to the second neither there nor at 127.0.0.1, as to the web UI server, which listens on the
+    loopback alone too."""
+    s = vscode()
+    [net] = container(host, s.name)["NetworkSettings"]["Networks"]
+    [block] = [ipaddress.ip_network(c["Subnet"]) for c in json.loads(host.docker("network", "inspect", net))[0]["IPAM"]["Config"]]
+    [gateway] = [a for a in host.sh("hostname -I").split() if ":" not in a and ipaddress.ip_address(a) in block]  # the host's own address there: some engines leave the one they recorded empty
+    for name, address, port in (("open", "0.0.0.0", OPEN), ("loopback", "127.0.0.1", LOOPBACK)):
+        host.sh(f"systemd-run --user --quiet --unit=listens-{name} python3 -m http.server --bind {address} {port}", user=NAME)
+    try:
+        mine = [f"127.0.0.1:{OPEN}", f"127.0.0.1:{LOOPBACK}", f"127.0.0.1:{PORT}", f"{gateway}:{OPEN}"]
+        assert host.until(lambda: json.loads(host.python(REACHED, *mine))["reached"] == mine, 60), f"the check itself: this host does not reach each of {mine}"
+        assert host.until(lambda: inside(host, s.name, REACHED, f"{gateway}:{OPEN}")["reached"], 60), f"WEB-111: VS Code's container does not reach the host at {gateway}:{OPEN}"
+        found = inside(host, s.name, REACHED, *(f"{at}:{port}" for at in (gateway, "127.0.0.1") for port in (LOOPBACK, PORT)))
+        assert found["reached"] == [], f"WEB-111: VS Code's container reaches what listens on the host's loopback alone: {found['reached']}"
+    finally:
+        host.run("systemctl --user stop listens-open listens-loopback", user=NAME)
 
 
 def test_WEB_116_SEC_113_SEC_114_whoever_asks_without_the_secret_is_answered_403(host, vscode):

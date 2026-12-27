@@ -1,5 +1,6 @@
 import type { Item, RoleInfo, Session } from '../../api/types';
 import type { RunningBranch } from '../../lib/board';
+import { keyOf } from '../../lib/items';
 import { projectName, roleOf } from '../../lib/session';
 import { Chip } from '../common/Chip';
 import { Icon } from '../common/Icon';
@@ -53,7 +54,7 @@ export function RunningSessions({ clusters, itemsOf, startedBy, roles = [] }: Pr
               {branches.map(({ branch, items, sessions }) => branch ? (
                 <div className="branch" key={branch}>
                   <h4><Icon name="branch" /><span className="name" title={branch}>{branch}</span>
-                    {items.map((i, k) => <Chip key={k} item={i} onClick={e => openItem(e, i, sessions.find(s => !!i.run_id && s.run_id === i.run_id))} />)}</h4>
+                    {items.map(i => <Chip key={keyOf(i)} item={i} onClick={e => openItem(e, i, sessions.find(s => !!i.run_id && s.run_id === i.run_id))} />)}</h4>
                   {windows(sessions)}
                 </div>
               ) : <div className="branch none" key="">{windows(sessions)}</div>)}

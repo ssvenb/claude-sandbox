@@ -927,14 +927,30 @@ def test_RTM_17_an_ended_workload_is_kept_with_its_status_and_output_until_it_is
 
 
 def test_RTM_01_inspect_answers_a_running_workload_with_no_exit_and_its_networks(port):
-    """RTM-01: {id, name, image, state, exit, started, labels, networks, mounts} (and `ports`, until part 4.4 of stage 4): `exit` none
+    """RTM-01: {id, name, image, state, exit, started, labels, networks, mounts}: `exit` none
     while it runs, its networks by the port's names, its mounts the places in it."""
     net, vol = port.network("net"), port.volume("vol")
     name = port.serve("one", net, mounts=[mounted(vol, "/data")])
     said = port.ok("workload.inspect", name=name)
-    assert set(said) - {"ports"} == {"id", "name", "image", "state", "exit", "started", "labels", "networks", "mounts"}, sorted(said)
+    assert set(said) == {"id", "name", "image", "state", "exit", "started", "labels", "networks", "mounts"}, sorted(said)
     assert (said["name"], said["state"], said["exit"], said["mounts"]) == (name, "running", None, ["/data"]), said
     assert set(said["networks"]) == {net} and re.fullmatch(r"\d+(\.\d+){3}", said["networks"][net]), said["networks"]
+
+
+OF_THE_HOST = {"a port of the host's": ({"ports": [{"port": 8000, "host_ip": "127.0.0.1"}]}, "ports"), "no port, but the field": ({"ports": []}, "ports"),
+               "a directory of the host's": ({"mounts": [{"source": {"host_path": "/etc"}, "target": "/m", "readonly": True}]}, "mounts"),
+               "a path in a volume's place": ({"mounts": [{"source": {"volume": "/etc"}, "target": "/m"}]}, "mounts")}
+
+
+@pytest.mark.parametrize("what", OF_THE_HOST)
+def test_RTM_19_a_workload_that_names_a_path_or_a_port_of_the_host_is_refused_by_the_field_and_none_is_started(port, what):
+    """RTM-19, RTM-03: asked of the port itself, as a service asks it, not a run's code: `refused`, naming the field, and there is no such workload after it."""
+    fields, named = OF_THE_HOST[what]
+    name = port.named("of-the-host")
+    port.made.append(("workload.remove", name))  # where it is started all the same
+    err = port.error("workload.run", name=name, image=port.backend.image, labels=port.labels, command="python3", args=["/peer.py", "serve", "x", "8000"], **fields)
+    assert err["kind"] == "refused" and named in err["message"], f"RTM-19: {what}: {err}"
+    assert port.error("workload.inspect", name=name)["kind"] == "not_found", f"RTM-19: refused, and it is there: {what}"
 
 
 def test_RTM_04_a_network_or_a_workload_that_is_not_there_is_not_found(port):

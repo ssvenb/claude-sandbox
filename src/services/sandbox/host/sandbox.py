@@ -155,12 +155,14 @@ def of_agent(ask, agent: str) -> str | None:
 
 def for_sign_in(ask, agent: str, tell, gone) -> str:
     """SBX-58: of_agent()'s, built first where there is none, with the agent's program and no plugin's or project's tools: what the build prints goes to
-    `tell(data)`. Error with its last lines where it fails; Gone once `gone()`."""
+    `tell(data)`, and nothing, once, as it is built. Error with its last lines where it fails; Gone once `gone()`."""
     if (there := of_agent(ask, agent)) is not None:
         return there
-    while not BUILDING.acquire(timeout=LOOK):
-        if gone():
-            raise Gone()
+    if not BUILDING.acquire(blocking=False):
+        tell("⏳ Waiting for another image build to finish\n".encode())
+        while not BUILDING.acquire(timeout=LOOK):
+            if gone():
+                raise Gone()
     try:
         if (there := of_agent(ask, agent)) is not None:  # built meanwhile
             return there
@@ -181,6 +183,7 @@ def for_sign_in(ask, agent: str, tell, gone) -> str:
             raise Error("failed", "\n".join([f"the image {name} was not built (exit status {status}):", *lines]))
         if (there := of_agent(ask, agent)) is None:
             raise Error("failed", f"the image {name} was built, and is not there")
+        tell(b"")
         return there
     finally:
         BUILDING.release()

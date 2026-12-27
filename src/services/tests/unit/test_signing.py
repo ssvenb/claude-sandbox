@@ -208,6 +208,16 @@ def test_SBX_58_a_first_sign_in_builds_the_image_with_no_plugin_and_says_what_th
     assert len(port.built) == 1 and not [e for e in events if "build" in e]
 
 
+def test_SBX_58_who_waits_for_another_build_is_told_so_and_that_the_image_is_there_by_an_empty_part(service, port):
+    """Regression: with nothing said while another session's image was built, the sign-in's 60 s for its link ran out."""
+    its = service.command("mine", ["echo", "hi"], {}, {"path": "x"}, True, lambda: False)
+    with sandbox.BUILDING:
+        events = its.events()
+        assert "Waiting for another" in base64.b64decode(next(events)["build"]).decode() and port.built == []
+    built = [e["build"] for e in events if "build" in e]
+    assert built == [b64(b"Step 1\n"), ""]
+
+
 def test_SBX_58_a_build_that_fails_is_answered_with_its_last_20_lines_and_starts_nothing(service, port):
     port.status, port.prints = 1, "".join(f"line {n}\n" for n in range(30)).encode()
     with pytest.raises(Error) as e:

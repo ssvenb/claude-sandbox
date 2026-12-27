@@ -322,6 +322,18 @@ def test_WEB_339_what_the_build_of_its_image_prints_comes_before_the_link_as_it_
         assert [*said] == [{"event": {"link": "https://x"}}, {"end": True}]
 
 
+def test_WEB_339_the_time_for_the_link_begins_once_the_image_is_there(signing, monkeypatch):
+    """An empty part says that it is built: until then a step may be silent for longer than a program has for its link."""
+    from services.agent.host import daemon
+    waits, real = [], daemon.Talking.line
+    monkeypatch.setattr(daemon.Talking, "line", lambda self, timeout, what, **more: waits.append(timeout) or real(self, timeout, what, **more))
+    asked = signing.later(signing.sign_in, "claude")
+    job = signing.e.job()
+    for said in ({"building": "Step 1"}, {"building": ""}, {"link": "x"}):
+        signing.e.tell(job, out=base64.b64encode(json.dumps(said).encode() + b"\n").decode())
+    assert asked.result(10) == [{"building": "Step 1"}, {"building": ""}, {"link": "x"}] and waits == [daemon.HOOK, daemon.BUILD, daemon.HOOK]
+
+
 def test_a_sign_in_whose_asker_went_before_the_link_is_ended(signing):
     stream = signing.driver.sign_in("claude")
     job = signing.e.job()

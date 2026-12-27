@@ -516,7 +516,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="claude-sandbox's Docker broker (runs as root).")
     p.add_argument("--user", required=True, help="the user it runs docker for")
     p.add_argument("--socket", default=SOCKET)
-    p.add_argument("--stack-socket", default=STACK_SOCKET, help="where it answers the stack's operations, and no other")
+    p.add_argument("--stack-socket", help="where it answers the stack's operations, and no other; with another --socket than the machine's: nowhere, unless it is named")
     p.add_argument("--docker", default="docker")
     p.add_argument("--docker-socket", default=api.DOCKER_SOCKET, help="Docker's API, where sandbox.create goes")
     p.add_argument("--stage-dir", default=STAGE)
@@ -535,9 +535,12 @@ def main(argv=None):
     # clears, and the docker clients it started hold the sessions' stdio (KillMode=process) and stay.
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     its = handed()
-    listening = [its.get(os.path.basename(path)) or listener(path, user.pw_uid) for path in (opts.socket, opts.stack_socket)]
-    threading.Thread(target=broker.serve, args=(listening[1], True), daemon=True).start()
-    broker.serve(listening[0])
+
+    def on(path):
+        return its.get(os.path.basename(path)) or listener(path, user.pw_uid)
+    if stacks := opts.stack_socket or (STACK_SOCKET if opts.socket == SOCKET else None):
+        threading.Thread(target=broker.serve, args=(on(stacks), True), daemon=True).start()
+    broker.serve(on(opts.socket))
 
 
 if __name__ == "__main__":

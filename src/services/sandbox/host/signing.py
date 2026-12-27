@@ -132,7 +132,7 @@ def container(name: str) -> str:
 class Command:
     """One command of an agent's in its container. events(), as the op `agent_command` streams them:
 
-        {"build": base64}                   what the build of the agent's image prints, where there was none (SBX-58)
+        {"build": base64}                   what the build of the agent's image prints, where there was none (SBX-58); an empty one says that it is there
         {"out": base64}                     what the command prints
         {"exit": status, "login"?: base64}  it has ended, with the login file as it left it: the last
 

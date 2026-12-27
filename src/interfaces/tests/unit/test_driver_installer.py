@@ -383,6 +383,14 @@ def test_STK_06_STK_28_the_stack_is_brought_up_by_the_options_worked_out_before_
     assert "/s (read and written)" in said and "/r (read alone, a link to /else)" in said
 
 
+def test_a_value_with_what_python_alone_takes_for_a_line_break_reaches_the_executors_environment_whole(stack, monkeypatch):
+    """Regression: only a line feed ends a line of the environment file; the install ended with a traceback at a form feed or a line separator in a value."""
+    monkeypatch.setenv("ODD", odd := "a\x0cb\u2028c\x85d\x1ce")
+    stack.args.env = ["ODD"]
+    stack.run()
+    assert stack.told[ALL[1]]["env"]["ODD"] == odd and f"ODD={odd}\n" in json.loads(stack.told[ALL[4]]["input"])["environment"]
+
+
 @pytest.mark.parametrize("failing", ALL)
 def test_STK_09_a_step_that_fails_ends_the_install(stack, failing):
     stack.fails = {failing}

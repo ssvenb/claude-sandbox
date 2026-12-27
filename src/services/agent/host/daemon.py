@@ -464,7 +464,7 @@ class Agent(Service):
                 if "link" in said:
                     break
                 yield said
-                until = BUILD  # its time for the link begins once the image is there: a build says something all along, but for a step or two
+                until = BUILD if said["building"] else HOOK  # its time for the link begins once the image is there, which an empty text says
             with self.signing_lock:
                 another, self.signing[agent] = self.signing.pop(agent, None), signing
             kept = True

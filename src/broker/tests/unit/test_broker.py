@@ -1,6 +1,7 @@
 """src/broker/broker.py (#154, #156): what the broker holds beyond a request's own fields (its
 schema is sandbox_api's, tests/unit/test_sandbox_api.py): the caller's own containers, the images
 it runs, the mounts it stages. Docker is stood in for: each test sees the argv it would get."""
+import time
 import importlib.util
 import json
 import os
@@ -404,3 +405,35 @@ def test_a_staged_mount_is_the_checked_directory_and_goes_with_the_request(tmp_p
     assert os.listdir(target) == ["mine"]
     stage.release()
     assert os.listdir(tmp_path / "stage") == []
+
+
+@pytest.mark.parametrize("more, sockets", [([], ["/run/claude-sandbox/broker.sock", "/run/claude-sandbox-host/stack.sock"]), (["--socket", "/x/b"], ["/x/b"]), (["--socket", "/x/b", "--stack-socket", "/x/s"], ["/x/b", "/x/s"])])
+def test_SEC_123_the_stacks_socket_is_the_machines_brokers_and_a_tests_where_it_is_named(tmp_path, monkeypatch, more, sockets):
+    """Regression: a broker with a socket of its own took the machine's for the stack's operations, or did not start."""
+    import pwd
+    served = []
+    monkeypatch.setattr(broker, "handed", dict)
+    monkeypatch.setattr(broker, "listener", lambda path, uid: path)
+    monkeypatch.setattr(broker.Broker, "serve", lambda self, listener, of_the_stack=False: served.append((listener, of_the_stack)))
+    monkeypatch.setattr(broker.signal, "signal", lambda *a: None)
+    broker.main(["--user", pwd.getpwuid(os.getuid()).pw_name, "--stage-dir", str(tmp_path / "stage"), "--no-bind", *more])
+    for _ in range(200):
+        if len(served) == len(sockets):
+            break
+        time.sleep(0.01)
+    assert sorted(served) == sorted((path, n == 1) for n, path in enumerate(sockets))
+
+
+def test_the_sockets_of_systemd_are_known_by_their_files(tmp_path, monkeypatch):
+    import socket
+    made = []
+    for name in ("stack.sock", "broker.sock"):
+        made.append(socket.socket(socket.AF_UNIX))
+        made[-1].bind(str(tmp_path / name))
+    real = socket.socket
+    monkeypatch.setenv("LISTEN_PID", str(os.getpid()))
+    monkeypatch.setenv("LISTEN_FDS", "2")
+    monkeypatch.setattr(broker.socket, "socket", lambda fileno: real(fileno=os.dup(made[fileno - 3].fileno())))
+    assert {name: s.getsockname() for name, s in broker.handed().items()} == {n: str(tmp_path / n) for n in ("stack.sock", "broker.sock")}
+    monkeypatch.setenv("LISTEN_PID", "1")
+    assert broker.handed() == {}

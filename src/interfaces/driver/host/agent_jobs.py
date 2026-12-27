@@ -144,7 +144,7 @@ def signed_in(name: str) -> bool:
 
 def sign_in(name: str) -> int:
     """The agent's sign-in, its `signIn` command, in a container of its own (AGS-16). On this job's output, a JSON value a line: {"building": text} as an image
-    is built for it first (SBX-58), {"link": the link it prints}; then, once the code the page behind it ends on has come, a line on this job's input, and the login it left is in
+    is built for it first (SBX-58), an empty text once it is there, {"link": the link it prints}; then, once the code the page behind it ends on has come, a line on this job's input, and the login it left is in
     the user's file (USR-23), what failed of the agent's own follow-up (its after_sign_in hooks; "": nothing). A sign-in that fails: its complaint, exit status 1."""
     out = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)
@@ -158,7 +158,9 @@ def sign_in(name: str) -> int:
         printed = codecs.getincrementaldecoder("utf-8")("replace")
         for event in events:
             if "build" in event:
-                out.write(json.dumps({"building": built.decode(base64.b64decode(event["build"]))}) + "\n")
+                text = built.decode(base64.b64decode(event["build"]))
+                if text or not event["build"]:  # an empty one of the service's own says that the image is there; one of half a character says nothing
+                    out.write(json.dumps({"building": text}) + "\n")
             elif "out" in event:
                 said += printed.decode(base64.b64decode(event["out"]))
                 if link := LINK.search(said):  # which may be wrapped in an OSC 8 hyperlink; whole once something follows it

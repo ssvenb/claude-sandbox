@@ -48,7 +48,6 @@ HOOK = "setup.sh"
 
 FLAG = re.compile(r"--[a-z0-9][a-z0-9-]*")
 LAUNCHER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
-SERVICE = re.compile(r"[a-z][a-z-]*")
 UNIT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.service")
 AFTER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@:-]*")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -584,7 +583,7 @@ class Install:
         and looked at by the runtime's part, which says a line for each and leaves out what root would refuse."""
         step("What the sandbox sees of your home (the user's executor)")
         env = {k: v for k, v in os.environ.items() if k in ("HOME", "PATH", "LANG", "LC_ALL")}
-        env.update(line.split("=", 1) for line in environment.splitlines())
+        env.update(line.split("=", 1) for line in environment.removesuffix("\n").split("\n"))
         env.update({k: os.environ[k] for k in ("HOME", "PATH") if k in os.environ})  # INST-90
         found = json.loads(self.program(STACK, "fit", input=self.program(MOUNTED, *map(os.path.abspath, self.args.mounts), python=self.python, env=env, root=False), answers=True))
         for m in found:

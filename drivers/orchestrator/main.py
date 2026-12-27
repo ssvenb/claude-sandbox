@@ -52,8 +52,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import (Die, Repeated, config, delegation, environment, get_logger, records, say, scopes,  # noqa: E402
-                                    sessions, views)
+from interfaces.driver.host import (Die, Repeated, config, delegation, environment, get_logger, records, say, sessions,  # noqa: E402
+                                    settings, views)
 
 MAX_SESSIONS = 3
 WAIT = 600         # seconds a wait lasts when it names no timeout, and at most (the contract's)
@@ -601,8 +601,8 @@ class Triggers:
             return [t for t in kept["list"] if isinstance(t, dict) and isinstance(t.get("event"), str)
                     and isinstance(t.get("message"), str)]
         try:
-            roles = scopes.load_roles(self.env)
-        except Exception as e:  # noqa: BLE001 - Die: a roles file that is no JSON object
+            roles = settings.read("roles", self.env) or {}
+        except ValueError as e:  # a roles file that is no JSON object; where nobody can say (a Die), it is looked at again next time
             log.warning(f"session {s['id']}: its role's triggers cannot be read: {e}; it has none")
             roles = {}
         taken = role_triggers(roles, (s.get("meta") or {}).get("role") or "")

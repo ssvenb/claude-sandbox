@@ -1201,6 +1201,26 @@ def test_a_live_sessions_triggers_are_taken_at_its_start_and_kept_in_its_runs_re
     assert trig.triggers(orch.held.sessions["s2"]) == [{"event": PASSED, "message": "after"}]
 
 
+def test_ORC_270_while_nobody_can_read_the_roles_no_triggers_are_kept_and_the_next_look_takes_them(trig, orch, monkeypatch):
+    """USR-19: the user's executor is away: a session is not taken for one without triggers. A roles file that is none is one without any."""
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}})
+    trig.keep("111111", works_on="fix/x")
+    orch.held.add("s1", "111111", parent="")
+
+    def away(*_):
+        raise main.Die("the user's job executor is not connected")
+    with monkeypatch.context() as m:
+        m.setattr(main.settings, "read", away)
+        with pytest.raises(main.Die):
+            trig.look()
+    assert "triggers" not in trig.record("111111")
+    trig.look()
+    assert trig.record("111111")["triggers"]["list"] == [{"event": PASSED, "message": "m"}]
+    trig.roles([])
+    trig.keep("222222", works_on="fix/x")
+    assert trig.triggers(orch.held.add("s2", "222222", parent="")) == []
+
+
 def test_a_run_without_a_record_has_no_triggers_yet(trig, orch):
     trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}})
     orch.held.add("s1", "111111", parent="")

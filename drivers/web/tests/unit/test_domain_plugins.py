@@ -160,6 +160,7 @@ def test_a_refresh_the_polling_service_cannot_do_leaves_the_last_view_standing(p
 def test_the_watch_wants_every_project_of_the_directory_and_one_added_too(tmp_path, monkeypatch, polling):
     """WEB-232: every project wanted (naming no interval: Watch.want takes none) while the server
     runs, a project added since within WATCH_EVERY seconds; the views kept as they come."""
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))
     listing = tmp_path / "projects"
     listing.mkdir()
     (listing / "a.json").write_text("{}")
@@ -184,7 +185,7 @@ def test_the_watch_wants_every_project_of_the_directory_and_one_added_too(tmp_pa
             self.closed = True
     monkeypatch.setattr(plugins.views, "Watch", Watch)
     monkeypatch.setattr(plugins, "WATCH_EVERY", 0.01)
-    plugins.watch(listing, stop)
+    plugins.watch(stop)
     assert wanted == [["a"], ["a", "b"], ["a", "b"]]
     assert state.described["a"] == {"lists": [], "notes": [], "run_items": [], "session_items": []}
     assert state.watch.closed and state.watch.error == "its directory went"

@@ -53,8 +53,7 @@ def ui(tmp_path, ui_dist):
     polling = service_daemon(tmp_path, POLL, env)
     # And the agent service, which has the agents' commands run (AGS-11).
     agents = service_daemon(tmp_path, AGENT, env)
-    proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", listing,
-                             ], stdout=subprocess.PIPE, text=True, env=env)
+    proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
 
     def call(path, body=None, method=None, **headers):

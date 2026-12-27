@@ -68,6 +68,8 @@ only then (SBX-26).
     records(op, args?)                  the driver's: an operation of the storage port on what the driver
                                         interface keeps (DRIVERS): the runs' records and what the agents
                                         last offered (SBX-17, SBX-18), whose content is nothing to this service
+    settings(read | save, value? | remove | file, data)   the driver's: the user's settings read, or one of their files saved or removed
+                                        (USR-19), by the user's executor (settings.py); neither what is asked nor what is answered is looked at here
     sweep                               the driver's, a stream: the sweep of the kept runs is its caller's, one
                                         at a time (conflict for another), until its connection ends (SBX-19)
     run_plugins(run)                    the driver's: the names of the plugins an open run started with (WEB-305),
@@ -105,6 +107,7 @@ from services.interface.server import RUNS, Error, Run, Service, check_args, hun
 from services.sandbox.host import planned, reach, sandbox  # noqa: E402
 from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, OF, PROCESS, RUN, SESSION, Contained, container, secret  # noqa: E402
 from services.sandbox.host.renewing import Renewing  # noqa: E402
+from services.sandbox.host.settings import Settings  # noqa: E402
 from services.interface.server.jobs import USERS, Failed  # noqa: E402
 from services.sandbox.host import sessions as held  # noqa: E402
 from services.sandbox.host.own import KEEPS, TIED, Own, run_id_of  # noqa: E402
@@ -289,6 +292,7 @@ class Sandbox(Service):
         self.contained = Contained(self)
         self.own = Own(self)
         self.renewing = Renewing(self)
+        self.settings = Settings(self.jobs)
         self.carried: dict[str, sandbox.Carried] = {}  # by run: the latest asking for its container
         self.known: dict = {}  # which projects and project groups there are, as a driver said last (INST-136)
         self.swept: dict[str, threading.Event] = {}  # by run: the mirrors of runs that are over are gone (MIR-11)
@@ -361,6 +365,8 @@ class Sandbox(Service):
         self.op("runtime_ready", callers=("driver",))(self.runtime_ready)
         self.op("remove_container", args={"container": "string"}, callers=("driver",))(self.remove_container)
         self.op("records", args={"op": "string", "args": ("object", False)}, callers=("driver",))(self.records)
+        self.op("settings", args={"read": ("string", False), "save": ("string", False), "value": ("object", False), "remove": ("string", False),
+                                  "file": ("array", False), "data": ("string", False)}, callers=("driver",))(lambda call, **asked: self.settings.ask(asked))
         self.op("sweep", callers=("driver",), stream=True)(self.sweep)
         self.op("run_plugins", args={"run": "string"}, callers=("driver",))(self.run_plugins)
 

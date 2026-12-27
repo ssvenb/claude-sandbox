@@ -141,11 +141,16 @@ def models(name: str, group: str) -> dict:
     command, run in its directory with the group's settings as their variables (the profile's token,
     the agent's config directory and mount), so it asks with the credential the group's runs use.
     Neither that nor anything of it comes back: {"agent", "models": [{id, name}]}, or {"agent",
-    "error"} saying why there are none (no credential, no answer). Die for an agent that takes no model, or a
+    "error"} saying why there are none (settings that are wrong, no credential, no answer). Die for an agent that takes no model, or a
     group there is not."""
     env = dict(os.environ)
     owners = config.declared(env)
-    project = config.load_group_agent(env, group)
+    if group not in scopes.groups(scopes.load_system(env)):
+        raise Die(f"No project group '{group}' in {scopes.system_file(env)}.")
+    try:
+        project = config.load_group_agent(env, group)
+    except Die as e:  # the group's settings, its profile: what keeps the models from being listed
+        return {"agent": name, "error": str(e)}
     if project.agent != name:
         raise Die(f"the agent of the project group {group} is {project.agent}, not {name}")
     if "model" not in config.agent_takes(env, name):

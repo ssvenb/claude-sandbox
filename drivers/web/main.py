@@ -13,16 +13,14 @@ POSTs. The page is there from the first moment: what is typed while the sandbox 
 boots waits with the daemon and is handed to the agent the moment it is ready. There is no shell on this
 machine: every session is a sandbox, and every session is a chat.
 
-    drivers/web/main.py [--port 8787] [--bind 127.0.0.1 [--insecure-no-login]] [--allow-host NAME]... [--projects DIR]
+    drivers/web/main.py [--port 8787] [--bind 127.0.0.1 [--insecure-no-login]] [--allow-host NAME]...
 
 There is no login: it listens on loopback only, unless --insecure-no-login. The way off loopback is
 serve-oauth.py, which puts a Google sign-in in front of it.
 
-DIR holds a <name>.json per project (default ~/.config/claude-sandbox/projects), its settings and
-the repo it works on, and is re-read on every request. The projects' views come from the polling
-service, whose projects directory is the host services' environment file's (INST-90), and which
-serves no client of another (POLL-22): a DIR that is another one is refused here, at the start
-(WEB-04, WEB-235). Sessions outlive this process: they are
+The settings (the projects, the project groups, the roles, the authentications) are asked for on every request of the sandbox service, which has
+the user's executor read and save them: this server opens none of these files (USR-01, USR-19). The projects' views come from the polling
+service. Sessions outlive this process: they are
 the session daemon's, each under a holder of its own, and a server that starts takes up what the
 daemon holds, running or ended, whoever started it — a restart cuts nothing off.
 """
@@ -42,7 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))  # the driv
 from api.app import app
 from api.common import Conf
 from domain import demos, plugins, sessions
-from interfaces.driver.host import config as project_config, environment, get_logger, say, views
+from interfaces.driver.host import environment, get_logger, say, scopes
 from front import Front
 
 
@@ -126,20 +124,11 @@ def parse_args(argv=None):
                         help="allow a --bind off loopback, without a login: anyone who can reach it can start sandboxes as you")
     parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                         help="another name the page may be opened by, e.g. a VPN's DNS name; .DOMAIN for any under it (repeatable)")
-    parser.add_argument("--projects", type=Path, default=project_config.projects_dir(os.environ),
-                        help="directory with a <name>.json per project: projects/ of the settings directory, "
-                             "SANDBOX_SETTINGS_DIR (default: %(default)s)")
     args = parser.parse_args(argv)
     if not args.insecure_no_login and not loopback(args.bind):
         parser.error(f"--bind {args.bind!r} is off loopback, and there is no login: anyone who can reach it could "
                      "start sandboxes as you. Put a sign-in in front with drivers/web/serve-oauth.py, or, on a network "
                      "only you reach, add --insecure-no-login.")
-    theirs = Path(views.identity(os.environ)["projects_dir"])  # the polling service's: the environment file's (INST-90)
-    if args.projects.resolve() != theirs:
-        parser.error(f"--projects {args.projects} is not the projects directory the polling service serves, {theirs} "
-                     f"(projects/ of SANDBOX_SETTINGS_DIR in {environment.path()}, which ./install.sh writes): it would show no "
-                     "project's pull requests, issues or branches (WEB-235). Leave --projects out, or set "
-                     "SANDBOX_SETTINGS_DIR there and restart the host services.")
     return args
 
 
@@ -151,13 +140,14 @@ if __name__ == "__main__":
     if args.bind and os.environ["SANDBOX_WEB_BIND"] != args.bind:
         os.environ["SANDBOX_WEB_NAME"] = args.bind  # a name resolved to its address: links may keep the name
     sessions.restore()
-    threading.Thread(target=plugins.watch, args=(args.projects,), daemon=True).start()
+    threading.Thread(target=plugins.watch, daemon=True).start()
     threading.Thread(target=plugins.status_watcher, daemon=True).start()
-    server = serve(args.port, args.projects, args.bind, args.allow_host)
+    projects = scopes.settings_dir(os.environ) / "projects"  # named to the page alone
+    server = serve(args.port, projects, args.bind, args.allow_host)
     if not loopback(args.bind):
         threading.Thread(target=demos.keep_ports, args=(web_bind(args.bind),), daemon=True).start()
     say(f"Sandboxes: http://{'[::1]' if args.bind == '::1' else '127.0.0.1'}:{server.server_address[1]}"
-          f"  (projects: {args.projects})")
+          f"  (projects: {projects})")
     if args.bind not in LOOPBACK:
         say("  also on: " + ", ".join(sorted(f"{h}:{server.server_address[1]}" for h in server.hosts
                                                if not h.startswith(("127.", "localhost", "[::1]")))),

@@ -1,12 +1,12 @@
 """drivers/web/domain/authentications.py: your authentications read masked, saved, and their files put in place."""
 import json
-import os
 
 import pytest
 from domain import authentications as a
 
 from interfaces.agent.host import agents as agent_interface
-from interfaces.driver.host import auth
+from interfaces.driver.host import settings
+from interfaces.driver.host.settings_job import MASKED
 from interfaces.plugin.host import plugins as plugin_interface
 
 
@@ -18,7 +18,7 @@ def file(tmp_path, monkeypatch):
 
 
 ENTRIES = {"coder": {"type": "github-app", "appId": "1"}, "openai": {"type": "api-key", "key": "sk"}}
-MASKED = {"coder": ENTRIES["coder"], "openai": {"type": "api-key", "key": a.MASKED}}
+SHOWN = {"coder": ENTRIES["coder"], "openai": {"type": "api-key", "key": MASKED}}
 
 
 def sent(entries):
@@ -32,7 +32,7 @@ def test_without_a_file_there_are_no_authentications(file):
     assert got["types"]["github-app"] == {"required": ["appId", "privateKeyFile"], "optional": ["host"], "secrets": []}
 
 
-@pytest.mark.parametrize("text, error", [("{not json", "not valid JSON"), ("[]", "must hold a JSON object")])
+@pytest.mark.parametrize("text, error", [("{not json", "must be a JSON object"), ("[]", "must be a JSON object")])
 def test_a_file_that_is_not_a_json_object_is_left_to_be_fixed_by_hand(file, text, error):
     file.parent.mkdir()
     file.write_text(text)
@@ -44,7 +44,7 @@ def test_a_file_that_is_not_a_json_object_is_left_to_be_fixed_by_hand(file, text
 def test_a_saved_secret_is_never_read_back_and_the_file_is_yours_alone(file):
     a.write_auth(sent({**ENTRIES, "coder": {**ENTRIES["coder"], "privateKeyFile": "~/k.pem"}}))  # a file has its own place
     assert json.loads(file.read_text()) == ENTRIES and file.stat().st_mode & 0o777 == 0o600
-    assert a.read_auth()["config"] == MASKED
+    assert a.read_auth()["config"] == SHOWN
 
 
 @pytest.mark.parametrize("mode", [0o640, 0o604, 0o620, 0o602, 0o610, 0o601], ids=oct)
@@ -57,19 +57,19 @@ def test_AUTH_05_a_file_its_group_or_others_have_a_permission_on_is_refused_nami
     with pytest.raises(ValueError, match=f"{file}.*chmod 600"):
         a.read_auth()
     with pytest.raises(ValueError, match="chmod 600"):
-        a.write_auth(sent(MASKED))
+        a.write_auth(sent(SHOWN))
 
 
 def test_a_secret_sent_back_masked_keeps_the_value_saved_under_its_name(file):
     a.write_auth(sent(ENTRIES))
-    a.write_auth(sent(MASKED))
+    a.write_auth(sent(SHOWN))
     assert json.loads(file.read_text()) == ENTRIES
     with pytest.raises(ValueError, match="no key saved under this name"):
-        a.write_auth(sent({"renamed": MASKED["openai"]}))
+        a.write_auth(sent({"renamed": SHOWN["openai"]}))
 
 
 @pytest.mark.parametrize("entries, error", [
-    ([], "a JSON object of entries"),
+    ([], "is a JSON object"),
     ({"x": "y"}, ".type must be one of"),
     ({"x": {"type": "nope"}}, ".type must be one of"),
     ({"x": {"type": "api-key"}}, "lacks key"),
@@ -94,43 +94,16 @@ def test_a_file_is_put_at_its_place_under_the_entrys_name_readable_by_you_alone(
     assert not key.exists() and a.read_auth()["files"] == {}
 
 
-def test_only_files_in_place_under_a_proper_name_are_listed(file):
-    files = file.parent / "auth-files"
-    (files / "bad name").mkdir(parents=True)
-    (files / "bad name/privateKey").write_text("x")
-    (files / "empty").mkdir()
-    assert a.auth_files(auth.types(os.environ)) == {}
-
-
 @pytest.mark.parametrize("name, field, data, error", [
     ("coder", "appId", b"x", "not a file of an authentication"),
     ("..", "privateKeyFile", b"x", "letters, digits"),
     ("coder", "privateKeyFile", b"", "empty"),
-    ("coder", "privateKeyFile", b"x" * (a.MAX_AUTH_FILE + 1), "not a key"),
+    ("coder", "privateKeyFile", b"x" * (settings.MOST + 1), "more than a file of the settings may hold"),
 ])
 def test_a_file_that_is_not_one_of_an_authentication_is_refused(file, name, field, data, error):
     with pytest.raises(ValueError, match=error):
         a.put_auth_file(name, field, data)
     assert not (file.parent / "auth-files/coder").exists()
-
-
-@pytest.mark.parametrize("field, data, kind", [
-    ("privateKeyFile", b"-----BEGIN OPENSSH PRIVATE KEY-----", "OpenSSH private key"),
-    ("privateKeyFile", b"-----BEGIN RSA PRIVATE KEY-----", "RSA private key"),
-    ("privateKeyFile", b"-----BEGIN EC PRIVATE KEY-----", "EC private key"),
-    ("privateKeyFile", b"ssh-rsa AAAA", "Not a PEM key"),
-    ("credentialFile", b'{"type": "service_account"}', "Service-account key"),
-    ("credentialFile", b'{"type": "authorized_user"}', "User credentials"),
-    ("credentialFile", b'{"type": "external_account"}', "Workload identity config"),
-    ("credentialFile", b'{"type": "other"}', "JSON credentials"),
-    ("credentialFile", b"[]", "Not JSON"),
-    ("credentialFile", b"{", "Not JSON"),
-])
-def test_a_file_is_described_by_its_kind_without_a_byte_of_it(tmp_path, field, data, kind):
-    path = tmp_path / "f"
-    path.write_bytes(data)
-    os.utime(path, (0, 7))
-    assert a.describe_file(path, field) == {"kind": kind, "size": len(data), "modified": 7}
 
 
 def test_a_type_a_plugin_declares_is_offered_masked_and_saved(file, tmp_path, monkeypatch):
@@ -144,7 +117,7 @@ def test_a_type_a_plugin_declares_is_offered_masked_and_saved(file, tmp_path, mo
     a.write_auth({"v": {"type": "vault-token", "token": "s3cret", "addr": "https://vault"}})
     got = a.read_auth()
     assert got["types"] == {"vault-token": {"required": ["token", "roleFile"], "optional": ["addr"], "secrets": ["token"]}}
-    assert got["config"] == {"v": {"type": "vault-token", "token": a.MASKED, "addr": "https://vault"}}
+    assert got["config"] == {"v": {"type": "vault-token", "token": MASKED, "addr": "https://vault"}}
     a.write_auth(got["config"])  # sent back masked: the saved token kept
     assert json.loads(file.read_text())["v"]["token"] == "s3cret"
     assert a.put_auth_file("v", "roleFile", b"-----BEGIN RSA PRIVATE KEY-----")["exists"]

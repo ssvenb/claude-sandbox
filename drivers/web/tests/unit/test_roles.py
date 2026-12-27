@@ -2,7 +2,7 @@
 import json
 
 import pytest
-from domain import errors, roles
+from domain import errors, projects, roles
 from infra import paths
 
 from interfaces.agent.host import agents as agent_interface
@@ -68,7 +68,7 @@ def test_roles_are_written_read_and_deleted(home):
 
 @pytest.mark.parametrize("name, role, error", [
     (".x", {}, "a role's name is"),
-    ("coder", [], "must be a JSON object"),
+    ("coder", [], "is a JSON object"),
     ("coder", {"plugins": {"certs": {"dir": "/c"}}}, "not plugins: everything else is the project's"),
     ("coder", {"agent": "claude"}, "not agent"),
     ("coder", {"briefing": 1}, ".briefing must be a string"),
@@ -111,11 +111,11 @@ def test_default_role_is_defaultRole_only_where_it_names_a_role(home, tmp_path):
     """WEB-309, WEB-311: unset, or naming no role of roles.json: none (the first role)."""
     roles.write_role("coder", {})
     roles.write_role("reviewer", {})
-    assert roles.default_role() is None
+    assert roles.default_role(projects.all_roles()) is None
     (tmp_path / "settings.json").write_text(json.dumps({"groups": ["work"], "defaultRole": "reviewer"}))
-    assert roles.default_role() == "reviewer"
+    assert roles.default_role(projects.all_roles()) == "reviewer"
     roles.delete_role("reviewer")
-    assert roles.default_role() is None
+    assert roles.default_role(projects.all_roles()) is None
 
 
 def test_a_roles_demo_switch_is_written_and_read_as_it_is(home):
@@ -127,10 +127,10 @@ def test_a_roles_demo_switch_is_written_and_read_as_it_is(home):
 
 
 def test_every_role_is_told_in_its_order_with_what_the_page_shows(home):
-    assert roles.about() == []  # no file of roles yet
+    assert roles.about(projects.all_roles()) == []  # no file of roles yet
     roles.write_role("reviewer", {})
     roles.write_role("coder", {"label": "Coder", "description": "Codes.", "briefing": "secret-ish"})
-    assert roles.about() == [{"name": "reviewer", "orchestrates": []},
+    assert roles.about(projects.all_roles()) == [{"name": "reviewer", "orchestrates": []},
                              {"name": "coder", "label": "Coder", "description": "Codes.", "orchestrates": []}]
 
 
@@ -141,7 +141,7 @@ def test_each_role_says_which_project_groups_it_orchestrates(home):
     roles.write_role("coder", {"groupSettings": {"home": {"orchestrates": True}}})
     roles.write_role("plugged", {"groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True}}}}})
     roles.write_role("plain", {})
-    assert {r["name"]: r["orchestrates"] for r in roles.about()} == {"lead": ["work"], "coder": ["home"], "plugged": [], "plain": []}
+    assert {r["name"]: r["orchestrates"] for r in roles.about(projects.all_roles())} == {"lead": ["work"], "coder": ["home"], "plugged": [], "plain": []}
 
 
 def test_a_setting_of_type_role_names_a_role_there_is(home):
@@ -168,10 +168,10 @@ def test_a_role_another_names_is_deleted_and_the_other_left_as_it_is(home):
 def test_the_role_resolve_runs_as_is_one_there_is(home):
     """GH-19, WEB-185: github's resolveRole, this machine's, names a role of roles.json or is refused."""
     roles.write_role("coder", {})
-    roles.write_system({"groups": ["work", "home"], "plugins": {"github": {"resolveRole": "coder"}}}, [])
+    roles.write_system({"groups": ["work", "home"], "plugins": {"github": {"resolveRole": "coder"}}})
     assert roles.read_system()["config"]["plugins"] == {"github": {"resolveRole": "coder"}}
     with pytest.raises(ValueError, match=r'\.plugins\["github"\]\.resolveRole: no role \'ghost\' .*\(there: coder\)'):
-        roles.write_system({"groups": ["work", "home"], "plugins": {"github": {"resolveRole": "ghost"}}}, [])
+        roles.write_system({"groups": ["work", "home"], "plugins": {"github": {"resolveRole": "ghost"}}})
     assert roles.read_system()["config"]["plugins"]["github"] == {"resolveRole": "coder"}
 
 
@@ -179,7 +179,7 @@ def test_a_key_no_owner_declares_in_the_machines_settings_is_refused(home):
     """CFG-26: token-auth's old resolveRole, or a typo, is refused, naming the project file."""
     for stray in ({"token-auth": {"resolveRole": "ghost"}}, {"github": {"resolveRol": "coder"}}):
         with pytest.raises(ValueError, match=r"belongs in the project's file"):
-            roles.write_system({"groups": ["work", "home"], "plugins": stray}, [])
+            roles.write_system({"groups": ["work", "home"], "plugins": stray})
 
 
 def test_the_groups_tokens_without_a_role_are_refused_unless_of_a_roles_tokens_shape(home):
@@ -210,22 +210,22 @@ def test_the_groups_tokens_without_a_role_are_refused_unless_of_a_roles_tokens_s
 
 
 def test_the_machines_settings_hold_only_its_keys(home):
-    roles.write_system({"groups": ["work"], "plugins": {"certs": {"dir": "/c"}}}, [])
+    roles.write_system({"groups": ["work"], "plugins": {"certs": {"dir": "/c"}}})
     assert roles.read_system()["config"] == {"groups": ["work"], "plugins": {"certs": {"dir": "/c"}}}
     with pytest.raises(ValueError, match="belongs in a role"):
-        roles.write_system({"plugins": {"token-auth": {"tokens": []}}}, [])
+        roles.write_system({"plugins": {"token-auth": {"tokens": []}}})
     with pytest.raises(ValueError, match="must be a list of group names"):
-        roles.write_system({"groups": ["a b"]}, [])
+        roles.write_system({"groups": ["a b"]})
 
 
 def test_a_group_a_project_or_a_role_is_in_is_not_removed(home):
     (home / "projects/app.json").write_text(json.dumps({"group": "work"}))
     roles.write_role("coder", {"groupSettings": {"home": {}}})
     with pytest.raises(errors.Conflict, match="still used by project app, role coder"):
-        roles.write_system({"groups": []}, ["app"])
+        roles.write_system({"groups": []})
     with pytest.raises(errors.Conflict, match="still used by role coder"):
-        roles.write_system({"groups": ["work"]}, ["app"])
-    roles.write_system({"groups": ["work", "home", "new"]}, ["app"])
+        roles.write_system({"groups": ["work"]})
+    roles.write_system({"groups": ["work", "home", "new"]})
     assert roles.read_system()["config"]["groups"] == ["work", "home", "new"]
 
 
@@ -234,14 +234,13 @@ def test_the_groups_are_listed_with_their_projects_those_in_none_last(home):
         (home / f"projects/{name}.json").write_text(json.dumps({"group": group}))
     (home / "groups").mkdir(exist_ok=True)
     (home / "groups/home.json").write_text(json.dumps({"agent": "copilot"}))
-    assert roles.read_groups(["api", "blog", "shop", "stray"]) == [
+    assert roles.read_groups() == [
         {"name": "work", "agent": "claude", "projects": ["api", "shop"]}, {"name": "home", "agent": "copilot", "projects": ["blog"]},
         {"name": "", "projects": ["stray"]}]
-    assert roles.read_groups([]) == [{"name": "work", "agent": "claude", "projects": []}, {"name": "home", "agent": "copilot", "projects": []}]
 
 
 def test_a_group_is_added_last_and_deleted_once_nothing_is_in_it(home):
-    roles.write_system({"groups": ["work"], "plugins": {"certs": {"dir": "/c"}}}, [])
+    roles.write_system({"groups": ["work"], "plugins": {"certs": {"dir": "/c"}}})
     roles.add_group("home")
     assert roles.read_system()["config"] == {"groups": ["work", "home"], "plugins": {"certs": {"dir": "/c"}}}
     with pytest.raises(errors.Conflict, match="already"):
@@ -250,11 +249,11 @@ def test_a_group_is_added_last_and_deleted_once_nothing_is_in_it(home):
         roles.add_group("a b")
     (home / "projects/api.json").write_text(json.dumps({"group": "work"}))
     with pytest.raises(errors.Conflict, match="still used by project api"):
-        roles.delete_group("work", ["api"])
-    roles.delete_group("home", ["api"])
+        roles.delete_group("work")
+    roles.delete_group("home")
     assert roles.read_system()["config"]["groups"] == ["work"]
     with pytest.raises(errors.NotFound):
-        roles.delete_group("home", [])
+        roles.delete_group("home")
 
 
 def test_a_groups_settings_are_read_written_and_go_with_it(home):
@@ -264,7 +263,7 @@ def test_a_groups_settings_are_read_written_and_go_with_it(home):
     assert got["exists"] and got["file"].endswith("groups/work.json")
     assert got["config"] == {"plugins": {"git-workspace": {"branchPrefix": "bot"}}}
     assert roles.read_group("home")["config"] == {}  # each group its own
-    roles.delete_group("work", [])
+    roles.delete_group("work")
     assert not (home / "groups/work.json").exists()
     roles.add_group("work")
     assert roles.read_group("work")["config"] == {}  # a group made again starts anew
@@ -294,14 +293,13 @@ def profiles(home):
         (home / f"agents/{name}").mkdir()
         (home / f"agents/{name}/agent.json").write_text(json.dumps({"settings": [{"key": "model", "scope": "profile", "type": "string"}]}))
         (home / f"agents/{name}/chat.mjs").write_text("")  # a chat bridge: an agent the page offers (WEB-134)
-    roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "a"}, {"name": "b", "model": "opus"}]}}}, [])
+    roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "a"}, {"name": "b", "model": "opus"}]}}})
     return home
 
 
 def test_a_groups_agent_profile_is_one_of_its_agents_profiles(profiles):
     """WEB-158: the group's form offers its agent's profiles; the server takes nothing else."""
-    from domain import projects
-    [spec] = [s for s in projects.kernel_manifest()["settings"] if s["key"] == "agentProfile"]
+    [spec] = [s for s in projects.kernel_manifest(projects.known())["settings"] if s["key"] == "agentProfile"]
     assert spec["choicesBy"] == {"claude": ["a", "b"], "copilot": []}
     roles.write_group("work", {"agentProfile": "b"})  # claude's, the default agent
     with pytest.raises(ValueError, match=r"\.agentProfile is not a valid enum"):
@@ -318,19 +316,19 @@ def test_a_groups_agent_profile_is_one_of_its_agents_profiles(profiles):
 def test_a_profile_is_checked_before_it_is_written(profiles, found, error):
     """SET-47, WEB-159: its name, once per agent; each of its settings as declared."""
     with pytest.raises(ValueError, match=error):
-        roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": found}}}, [])
+        roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": found}}})
     with pytest.raises(ValueError, match=r"\.model belongs in an agent's profile"):  # CFG-18
-        roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"model": "opus"}}}, [])
+        roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"model": "opus"}}})
 
 
 def test_a_profile_a_group_runs_with_is_not_deleted(profiles):
     """WEB-160: refused, naming the group; moved or renamed but for that one, fine."""
     roles.write_group("work", {"agentProfile": "b"})
     with pytest.raises(errors.Conflict, match=r"the one group work \(claude b\) run with"):
-        roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "a"}]}}}, [])
-    roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "b"}, {"name": "c"}]}}}, [])
+        roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "a"}]}}})
+    roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "b"}, {"name": "c"}]}}})
     roles.write_group("work", {"agent": "copilot"})  # another agent's group: claude's b is no longer named
-    roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": []}}}, [])
+    roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": []}}})
 
 
 # ---- a role's model and reasoning effort per project group (SET-57..SET-64, WEB-186..WEB-191) ----------
@@ -384,7 +382,7 @@ def test_a_model_or_effort_for_an_agent_that_takes_none_is_not_saved(taking, age
 def test_a_groups_models_are_its_agents_listed_or_why_not(taking, monkeypatch):
     """WEB-187..WEB-189: what the driver interface lists with the group's credential; a group there
     is not, or an agent that takes no model, is the request's fault."""
-    from interfaces.driver.host import Die, agents
+    from interfaces.driver.host import agents
     monkeypatch.setattr(agents, "models", lambda g: {"agent": "claude", "models": [{"id": "claude-fable-5-2", "name": "Fable"}]})
     assert roles.group_models("work") == {"agent": "claude", "models": [{"id": "claude-fable-5-2", "name": "Fable"}]}
     with pytest.raises(errors.NotFound, match="no project group 'gone'"):
@@ -397,7 +395,7 @@ def test_a_groups_models_are_its_agents_listed_or_why_not(taking, monkeypatch):
     monkeypatch.setattr(agents, "models", refuse(agents.HookFailed("the copilot agent takes no model")))
     with pytest.raises(ValueError, match="takes no model"):
         roles.group_models("home")
-    monkeypatch.setattr(agents, "models", refuse(Die("the profile 'gone' of the claude agent")))
+    monkeypatch.setattr(agents, "models", lambda g: {"agent": "claude", "error": "the profile 'gone' of the claude agent"})
     assert roles.group_models("work") == {"agent": "claude", "error": "the profile 'gone' of the claude agent"}
 
 

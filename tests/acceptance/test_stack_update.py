@@ -79,8 +79,8 @@ def test_STK_12_STK_19_STK_20_SBX_49_INST_155_the_update_ends_the_sessions_of_be
     hold(not hang_on_the_broker or not [line for line in lines if "/workspace" in line], "STK-19, STK-20: it speaks of sessions that it ends, and none ran any more")
     hold(set(host.ids()) == set(EVERY), f"STK-01, SVC-01: in the stack there run {sorted(host.ids())}")
     units = host.run(f"systemctl --user list-units --all --no-legend --plain 'claude-sandbox-*'; systemctl --user list-unit-files --no-legend 'claude-sandbox-*'; find {HOME}/.config/systemd/user", user=NAME).said
-    of_before = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *SWEEP_UNITS]
-    hold(not [u for u in of_before if u in units], f"STK-12: a user unit of a service's, the user's executor's or the sweep's is there still:\n{units}")
+    old_units = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *SWEEP_UNITS]
+    hold(not [u for u in old_units if u in units], f"STK-12: a user unit of a service's, the user's executor's or the sweep's is there still:\n{units}")
     updated = set(host.ids()) == set(EVERY)
     if updated:
         answering(host, 120)

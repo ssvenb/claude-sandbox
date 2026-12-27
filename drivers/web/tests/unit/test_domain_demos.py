@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 import pytest
 from domain import demos, state
 
-DEMO = {"run_id": "0a1b2c", "demo": True, "port": 5173, "address": "198.18.0.2", "title": "Its demo"}
+DEMO = {"run_id": "0a1b2c", "demo": True, "port": 5173, "container": "sandbox-demo-0a1b2c", "title": "Its demo"}
 
 
 @pytest.fixture(autouse=True)
@@ -26,14 +26,14 @@ def session(run_id="0a1b2c", project="p", exit=None):
 
 def test_a_demo_is_live_while_a_session_of_its_run_runs():
     """WEB-249, WEB-330: its item alone, left behind by a session that ended, makes none; nor does another item with a port."""
-    state.described["p"] = {"live": [DEMO, {**DEMO, "port": 1, "demo": False}, {**DEMO, "port": 2, "address": None}, {**DEMO, "port": None},
+    state.described["p"] = {"live": [DEMO, {**DEMO, "port": 1, "demo": False}, {**DEMO, "port": 2, "container": None}, {**DEMO, "port": None},
                                      {**DEMO, "run_id": "ffffff"}]}
     assert demos.live() == {}
     session(exit=0)
     session("", project="")
     assert demos.live() == {}
     s = session()
-    assert demos.live() == {("0a1b2c", 5173): ("198.18.0.2", 5173)}
+    assert demos.live() == {("0a1b2c", 5173): ("sandbox-demo-0a1b2c.", 5173)}, "WEB-249: asked for without the dot at its end"
     s.exit = 0
     assert demos.live() == {}
 
@@ -60,12 +60,16 @@ async def echo(reader, writer):
 
 def ports(monkeypatch, body):
     """Runs body(look, live): `live` which demos there are, to change; `look()` a look of the server's at them, `look.servers` what listens for each then."""
+    with socket.socket() as one, socket.socket() as two:  # the test's own two, which no other test beside it has
+        one.bind(("127.0.0.1", 0)), two.bind(("127.0.0.1", 0))
+        monkeypatch.setattr(demos, "PORTS", [one.getsockname()[1], two.getsockname()[1]])
+
     async def go():
         servers, there = {}, {}
 
         def look():
-            return demos._look("127.0.0.1", servers)
-        look.servers = servers
+            return demos._look(look.listen, servers)
+        look.servers, look.listen = servers, lambda port: socket.create_server(("127.0.0.1", port))
         monkeypatch.setattr(demos, "live", lambda: dict(there))
         monkeypatch.setattr(demos, "own", {})
         try:
@@ -149,26 +153,38 @@ def test_a_connection_the_browser_breaks_off_ends_the_demos_too(monkeypatch):
     ports(monkeypatch, body)
 
 
-def test_where_no_port_can_be_opened_why_is_kept_and_said_once_and_it_is_tried_again(monkeypatch, capsys):
-    """WEB-331."""
+def test_WEB_331_where_every_port_is_taken_why_is_kept_and_said_once_and_it_is_tried_again(monkeypatch, capsys):
     async def body(look, live):
-        demo = ("0a1b2c", 5173)
+        demo, listen = ("0a1b2c", 5173), look.listen
         live[demo] = ("127.0.0.1", 1)
 
-        def none(*_, **__):
-            raise OSError(errno.EADDRNOTAVAIL, os.strerror(errno.EADDRNOTAVAIL))
-        with monkeypatch.context() as m:
-            m.setattr(demos.socket, "create_server", none)
-            await look()
-            await look()
-        assert demos.own[demo].startswith("no port could be opened for it: ") and os.strerror(errno.EADDRNOTAVAIL) in demos.own[demo]
-        assert capsys.readouterr().err.count("run 0a1b2c: no port could be opened for its demo") == 1
+        def none(port):
+            raise OSError(errno.EADDRINUSE, os.strerror(errno.EADDRINUSE))
+        look.listen = none
         await look()
-        assert isinstance(demos.own[demo], int)
+        await look()
+        assert demos.own[demo] == f"no port could be opened for it: each of the ports {demos.PORTS[0]} to {demos.PORTS[-1]} is taken"
+        assert capsys.readouterr().err.count("run 0a1b2c: no port could be opened for its demo") == 1
+        look.listen = listen
+        await look()
+        assert demos.own[demo] == demos.PORTS[0]
         live.clear()
         await look()
         assert demos.own == {}
     ports(monkeypatch, body)
+
+
+def test_WEB_331_one_that_is_taken_is_passed_over(monkeypatch):
+    async def body(look, live):
+        with socket.create_server(("127.0.0.1", demos.PORTS[0])):
+            live[("0a1b2c", 5173)] = live[("ffffff", 1)] = ("127.0.0.1", 1)
+            await look()
+            assert demos.own[("0a1b2c", 5173)] == demos.PORTS[1] and "is taken" in demos.own[("ffffff", 1)]
+    ports(monkeypatch, body)
+
+
+def test_WEB_331_the_ports_are_those_the_stack_publishes():
+    assert (demos.PORTS[0], demos.PORTS[-1], len(demos.PORTS)) == (17840, 17871, 32)
 
 
 def test_a_server_that_keeps_ports_looks_on(monkeypatch):

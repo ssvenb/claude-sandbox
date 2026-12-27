@@ -21,7 +21,7 @@ root's: that nobody else can write on the way to it is looked at each time.
 The options are kept in KEPT/<uid>, which root alone can enter: `options.json`, and by themselves the environment file and what the web UI's sign-in is handed, which are mounted and
 hold secrets. What of them Docker Compose is to know goes into a file beside root's, STAGE/options.yml:
 
-    without        drivers of DRIVERS, whose containers are not there (INST-26)
+    without        drivers (drivers_in), whose containers are not there (INST-26)
     web            how the web UI is reached: {address, port, names, demo_ports}, the web server published at that address and port, and with `demo_ports` at DEMO_PORTS too,
                    `names` what else the web driver is called; or {sign_in: {host, port, domain, flags, names, client_id, client_secret, cookie_secret, tls_cert?, tls_key?}},
                    the sign-in in front of the web server and alone published (STK-10)
@@ -81,7 +81,6 @@ SOCKETS = (BROKER, "/run/claude-sandbox-host")
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=[^\0\r]*")  # a line of the environment file (INST-88)
 LOG = "CLAUDE_SANDBOX_LOG"
 WEB, WEB_SERVER, SIGN_IN = "web", "web-server", "sign-in"
-DRIVERS = {"web": (WEB, WEB_SERVER, SIGN_IN), "orchestrator": ("orchestrator",)}  # the containers of each driver that has any (INST-26)
 INNER = {WEB_SERVER: 8080, SIGN_IN: 4180}  # the ports they listen at in their containers
 DEMO_PORTS = range(17840, 17872)  # WEB-331: in the web server's container the same
 WAITS = "web-server.waits"  # under STAGE: the web server is left out until its address is there (STK-31)
@@ -331,9 +330,10 @@ class Stack:
             paths.append(path)
         if paths and (own := self.images_own(paths, user)):
             raise Refused(f"the option mounts: {own[0]!r}: the host image has something of its own there")
+        there = drivers_in(json.dumps(config))
         for name in given["without"] or ():
-            if not isinstance(name, str) or name not in DRIVERS:
-                raise Refused(f"the option without: {name!r} is no driver that has a container ({', '.join(DRIVERS)})")
+            if not isinstance(name, str) or name not in there:
+                raise Refused(f"the option without: {name!r} is no driver that has a container ({', '.join(sorted(there))})")
         if (web := given["web"]) is not None:
             if why := unfit_web(web, {port for _, _, port in ports(config)}):
                 raise Refused(f"the option web: {why[0]}: {why[1]}")
@@ -407,7 +407,7 @@ class Stack:
         services, web = config["services"], options.get("web") or {}
         its = [{"type": "bind", "source": f"{STAGE}/{OPTIONAL}{hashlib.sha256(m['path'].encode()).hexdigest()[:24]}", "target": m["path"], "read_only": not m["write"],
                 "bind": {"create_host_path": False}} for m in options["mounts"] if self.has_mount(m, user)]
-        more = {EXECUTOR: {"volumes": its}, **dict.fromkeys(left_out(options))}
+        more = {EXECUTOR: {"volumes": its}, **dict.fromkeys(left_out(options) & set(services))}
         if web:
             more[WEB] = {"command": [*services[WEB]["command"], *arguments(web), f"--installed-with={json.dumps(options.get('flags') or [])}"]}
             more[WEB_SERVER] = {"networks": {"signed" if "sign_in" in web else "front": {}}}
@@ -835,10 +835,15 @@ def unfit_flags(flags):
     return None
 
 
+def drivers_in(text):
+    """The drivers that a compose file's text has a container of, or its template's: each is called after its driver, and the web driver has the web server and the sign-in besides."""
+    return set(re.findall(r"/opt/claude-sandbox/drivers/([\w-]+)/", text))
+
+
 def left_out(options):
     """The containers of the file's that these options have the stack do without; the web UI's too where nothing says how it is reached."""
     web = options.get("web") or {}
-    return {*(c for name in options.get("without") or () for c in DRIVERS[name]), *(() if "sign_in" in web else (SIGN_IN,) if web else DRIVERS["web"])}
+    return {*(options.get("without") or ()), *(() if "sign_in" in web else (SIGN_IN,) if web else (WEB, WEB_SERVER, SIGN_IN))}
 
 
 def arguments(web):

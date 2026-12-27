@@ -92,7 +92,7 @@ def test_vscode_runs_in_a_container_of_its_own_with_only_its_runs_mirror(monkeyp
         "/opt/vscode": ("sandbox/r-2", True)}  # its program, no directory of the checkout's, and not the project's data (WEB-142)
     assert len(request["mounts"]) == len(mounts)
     assert request["name"] == f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"  # one for each run
-    assert request.pop("host_access") is True and "networks" not in request and "outbound" not in request  # reached by this machine alone (WEB-111)
+    assert request.pop("served") is True and "networks" not in request and "outbound" not in request  # reached by the web UI alone (WEB-111)
     assert request["unprivileged"] and request["user"] == f"{os.getuid()}:{os.getgid()}"
     assert request["args"] == ["python3", "/opt/vscode/vscode.py", "--serve"]
     assert request["env"] == {"HOME": "/data", "WEB_PORT": "10000", "WEB_SECRET": "s3cret", "WEB_BASE": "/plugins/vs-code/0a1b2c", "WEB_FOLDER": "/workspace"}

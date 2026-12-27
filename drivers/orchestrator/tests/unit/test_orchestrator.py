@@ -2,7 +2,6 @@
 run's requests, and the delegation contract they follow, every request checked against the run's
 project group, its role, its limit and the sessions it started."""
 import json
-import os
 import queue
 import threading
 import time
@@ -878,13 +877,24 @@ def until(test, within=5):
     return False
 
 
-def test_a_run_is_served_as_it_was_opened(tmp_path):
+def test_a_run_is_served_as_it_was_opened(monkeypatch):
     """Its group, role, own branch (RUN_BRANCH, ORC-180) and limits; its sessions run with its starter's
     environment (ORC-67), their parent its RUN_ID, not its id on the services."""
+    monkeypatch.delenv(main.environment.ADDRESSES, raising=False)
     orch = main.orchestrator_of(Held(), opened(roles=["coder"], RUN_BRANCH="lead/20261210-abc123"))
     assert (orch.run_id, orch.group, orch.role, orch.max, orch.allowed, orch.env, orch.branch_name) == \
         ("abc123", "work", "lead", 2, ("coder",), STARTER, "lead/20261210-abc123")
     assert main.orchestrator_of(Held(), {**opened("def456"), "env": {}}).run_id == "def456"  # none of its own
+
+
+def test_ORC_76_SVC_71_a_runs_services_are_asked_where_this_driver_finds_them_not_where_its_starter_did(monkeypatch):
+    """Regression: started from run.sh a run has no address of theirs, and `list_sessions` was refused in the driver's container."""
+    monkeypatch.setenv(main.environment.ADDRESSES, "sandbox=sandbox:17810")
+    for theirs in ({}, {main.environment.ADDRESSES: "sandbox=127.0.0.1:1"}):
+        run = {**opened(), "starter": {**STARTER, **theirs}}
+        assert main.orchestrator_of(Held(), run).env == {**STARTER, main.environment.ADDRESSES: "sandbox=sandbox:17810"}
+    monkeypatch.delenv(main.environment.ADDRESSES)
+    assert main.orchestrator_of(Held(), {**opened(), "starter": {**STARTER, main.environment.ADDRESSES: "x"}}).env == STARTER
 
 
 def test_a_run_started_on_a_project_is_served_with_it_and_its_kept_own_branch(tmp_path):
@@ -966,13 +976,11 @@ def test_it_takes_no_arguments(capsys):
     assert "takes no arguments" in capsys.readouterr().err
 
 
-def test_it_is_started_in_the_checkouts_environment_by_its_launcher():
-    launcher = main.Path(main.__file__).parent / "serve.sh"
-    assert os.access(launcher, os.X_OK) and "drivers/orchestrator/main.py" in launcher.read_text()
-    assert "--root" not in launcher.read_text()  # its directory is HOME's (ORC-59)
-    # Its manifest declares the unit that runs it, a user unit (ORC-76).
-    manifest = json.loads((main.Path(main.__file__).parent / "driver.json").read_text())
-    assert [(u["name"], u["command"]) for u in manifest["units"]] == [("claude-sandbox-orchestrator.service", "serve.sh")]
+def test_STK_06_it_is_connected_from_the_services_first_word_until_the_connection_ends(connected):
+    c = connected(opened())
+    until(c.connected.is_set)
+    c.stop()
+    until(lambda: not c.connected.is_set())
 
 
 def test_a_wait_whose_asker_is_gone_ends_unanswered_and_keeps_its_changes_for_the_next(orch, quick):

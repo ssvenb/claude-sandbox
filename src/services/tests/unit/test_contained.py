@@ -221,15 +221,33 @@ def test_NET_03_SBX_36_one_beside_the_agents_that_takes_routes_has_a_network_wit
     assert not folder.exists() and not {out, own, others} & set(sb.fake.networks)
 
 
-def test_NET_03_WEB_111_one_that_takes_routes_and_is_reached_from_the_host_has_a_network_for_each(sb, monkeypatch):
-    """Two kinds that no one network can be of."""
-    credproxy = service(sb, "credproxy")
+def web_ui(sb):
+    """The web UI's container, which is no service's."""
+    return sb.fake.add("claude-sandbox-web-1", labels={**contained.WEBS, contained.SERVICE: contained.WEB})
+
+
+@pytest.mark.parametrize("routes, on", [(True, {"credproxy", "web"}), (False, {"web"})])
+def test_NET_03_one_that_is_served_has_one_network_that_leads_nowhere_with_the_web_ui_and_where_it_takes_routes_the_credential_proxy(sb, monkeypatch, routes, on):
+    there = {"credproxy": service(sb, "credproxy"), "poll": service(sb, "poll"), "web": web_ui(sb)}
     sid = sb.session()
     sb.open(sid)
-    registers(sb, monkeypatch, mounts=ROUTES, host_access=True)
-    hosts, own = [n["name"] for n in sb.fake.workloads["demo"]["asked"]["networks"]]
-    assert [sb.fake.networks[n]["host_access"] for n in (hosts, own)] == [True, False]
-    assert own in credproxy["networks"] and hosts not in credproxy["networks"]
+    registers(sb, monkeypatch, served=True, outbound=True, **({"mounts": ROUTES} if routes else {}))
+    out, own = [n["name"] for n in sb.fake.workloads["demo"]["asked"]["networks"]]
+    assert [sb.fake.networks[n]["outbound"] for n in (out, own)] == [True, False]
+    assert {name for name, c in there.items() if own in c["networks"]} == on and not [c for c in there.values() if out in c["networks"]]
+    assert "served" not in sb.fake.workloads["demo"]["asked"] and ("env" in sb.fake.workloads["demo"]["asked"]) is routes
+
+
+def test_NET_06_NET_10_the_web_ui_made_anew_is_on_the_networks_of_what_it_serves_again_and_on_no_other(sb, monkeypatch):
+    service(sb, "credproxy")
+    sid = sb.session()
+    sb.open(sid)
+    registers(sb, monkeypatch, served=True)
+    [own] = [n["name"] for n in sb.fake.workloads["demo"]["asked"]["networks"]]
+    now = web_ui(sb)  # started since
+    sb.svc.contained._webs_there([{**now, "labels": now["labels"], "state": "running"}])
+    until(lambda: own in now["networks"])
+    assert set(now["networks"]) & set(sb.fake.networks) == {own}
 
 
 @pytest.mark.parametrize("target, takes", [("/run/credential-proxy/up", True), ("/run//credential-proxy/./up/", True), ("/run/credential-proxy", False), ("/run/credential-proxy-of-mine/up", False), ("/srv", False)])

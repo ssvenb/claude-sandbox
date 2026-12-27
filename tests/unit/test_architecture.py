@@ -438,8 +438,21 @@ SERVICE_IS = {
 SANDBOX_HAS = {"sessions": ".local/state/claude-sandbox/sessions", "runs": ".local/state/claude-sandbox/runs", "volumes": ".local/state/claude-sandbox/volumes",
                "homes": ".local/state/claude-sandbox/agent/homes", "mirrors": ".agent-workspaces", "data": ".local/share/claude-sandbox"}
 # The containers that are no service's (STK-30): their program, and the one token each has. What the user's executor has of the home is an option, which is not in the template.
-BESIDE = {"user-executor": ("src/interfaces/driver/host/executor.py", "executor.token"), "sweep": ("src/interfaces/driver/host/sweeper.py", "driver.token")}
+BESIDE = {"user-executor": ("src/interfaces/driver/host/executor.py", "executor.token"), "sweep": ("src/interfaces/driver/host/sweeper.py", "driver.token"),
+          "orchestrator": ("drivers/orchestrator/main.py", "driver.token"), "web": ("drivers/web/main.py", "driver.token")}
 ASKED = {"interval": "30s", "timeout": "10s", "retries": 3, "start_period": "60s", "start_interval": "1s"}  # when a container is asked whether it is ready (STK-06)
+# The web UI's containers (NET-10, NET-11): what the web driver has besides, and the two that run an image of their own. Where they are published, and on which of `front` and `signed` the web server
+# is, is an option (STK-28), which is not in the template.
+WEB_BESIDES = {"networks": ["services", "web"], "labels": {"claude-sandbox.kind": "web", "claude-sandbox.service": "web"}, "command": ["--behind", "@WEB@"]}
+OF_THEIR_OWN = {
+    "web-server": {"image": "claude-sandbox-web-server", "networks": ["web"], "labels": {"claude-sandbox.owner": "@UID@"}, "healthcheck": {**ASKED, "test": ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]}},
+    "sign-in": {"image": None, "networks": ["front", "signed"], "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.mounted": "${CLAUDE_SANDBOX_MOUNTED_SIGN_IN:-}"}, "command": ["--config=/run/sign-in/settings.cfg"], "depends_on": ["web-server"],
+                "environment": {"SSL_CERT_FILE": "/run/sign-in/authorities.crt", "SSL_CERT_DIR": "/run/sign-in/none"}, "extra_hosts": ["host.docker.internal:host-gateway"],  # NET-09
+                "volumes": [{"type": "bind", "source": f"{STAGED}/sign-in.{name}", "target": f"/run/sign-in/{at}", "read_only": True, "bind": {"create_host_path": False}}
+                            for name, at in (("settings", "settings.cfg"), ("authorities", "authorities.crt"), ("certificate", "tls.crt"), ("key", "tls.key"))]}}
+OFFICIAL = re.compile(r"quay\.io/oauth2-proxy/oauth2-proxy:v[0-9.]+@sha256:[0-9a-f]{64}")  # STK-35
+ISOLATED = {"internal": True, "driver_opts": {f"com.docker.network.bridge.gateway_mode_ipv{v}": "isolated" for v in (4, 6)}}  # RTM-08
+NETWORKS = {"services": {}, "web": ISOLATED, "signed": ISOLATED, "front": {}}
 BROKER = {"type": "bind", "source": "/run/claude-sandbox", "target": "/run/claude-sandbox", "read_only": True, "bind": {"create_host_path": False}}
 
 
@@ -466,7 +479,7 @@ def opened_containers(text: str) -> list[str]:
             "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}},
             "volumes": [bound(BESIDE[name][1], f"{state}/{BESIDE[name][1]}", True), bound("environment", environment.FILE, True)],
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "user-executor" else {}),  # NET-09
-        } if name in BESIDE else {
+        } if name in BESIDE else {**SERVICE_IS, "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}}, **OF_THEIR_OWN[name]} if name in OF_THEIR_OWN else {
             **SERVICE_IS, "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_LOG": "${CLAUDE_SANDBOX_LOG:-}"},
             "healthcheck": {**ASKED, "test": ["CMD", "/opt/venv/bin/python", "/opt/claude-sandbox/src/services/interface/server/ready.py", name]}, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.kind": "service", "claude-sandbox.log": "${CLAUDE_SANDBOX_LOG:-}", "claude-sandbox.service": name,
                                      "claude-sandbox.mounted": mounted}, "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/{manifest.get('command')}"],
@@ -475,15 +488,21 @@ def opened_containers(text: str) -> list[str]:
             **({"depends_on": ["sandbox"]} if name != "sandbox" else {}),  # NET-06
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "credproxy" else {}),  # NET-09
         }
+        if name == "web":
+            wanted.update(networks=WEB_BESIDES["networks"], labels={**wanted["labels"], **WEB_BESIDES["labels"]}, command=[*wanted["command"], *WEB_BESIDES["command"]])
+        if name == "sign-in" and OFFICIAL.fullmatch(has.get("image") or ""):
+            wanted["image"] = has["image"]
         for key in sorted({*has, *wanted}):
             if key not in wanted:
                 wrong.append(f"{name}: {key}: {json.dumps(has[key])}: a container of the stack has none")
             elif has.get(key) != wanted[key]:
                 wrong.append(f"{name}: {key}: {json.dumps(has.get(key))}, not {json.dumps(wanted[key])}")
-    for name in sorted(set(file["services"]) ^ {*wire.SERVICES, *BESIDE}):
+    for name in sorted(set(file["services"]) ^ {*wire.SERVICES, *BESIDE, *OF_THEIR_OWN}):
         wrong.append(f"{name}: {'no service of the stack' if name in file['services'] else 'it has no container'}")
-    if list(file["networks"]) != ["services"] or set(file["networks"]["services"]) != {"labels", "ipam"}:
-        wrong.append(f"networks: {json.dumps(file['networks'])}: the stack is on the one network `services`, an ordinary one")
+    for name in sorted({*file["networks"], *NETWORKS}):
+        its = {"labels": {"claude-sandbox.owner": "@UID@"}, **NETWORKS.get(name, {}), "ipam": {"config": [{"subnet": f"@{name.upper()}@"}]}}
+        if name not in NETWORKS or file["networks"].get(name) != its:
+            wrong.append(f"networks: {name}: {json.dumps(file['networks'].get(name))}: " + (f"not {json.dumps(its)}" if name in NETWORKS else "the stack has none"))
     unknown = {k for k in file if not k.startswith("x-")} - {"name", "services", "networks"}
     return wrong + [f"{key}: the stack has none" for key in sorted(unknown)]
 
@@ -703,10 +722,7 @@ def driver_names(drivers) -> dict[str, re.Pattern]:
     names = {}
     for d in drivers:
         names[f"drivers/{d.name}"] = re.compile(rf"(?<![\w-])drivers/{re.escape(d.name)}(?![\w-])")
-        declared = [it["name"] for it in d.get("launchers")] + [u["name"] for u in d.get("units")]
-        declared += [u["name"].removesuffix(".service") for u in d.get("units")]  # as systemctl takes it too
-        declared += [f["name"] for f in d.get("flags")]
-        for name in declared:
+        for name in [it["name"] for it in d.get("launchers")] + [f["name"] for f in d.get("flags")]:
             if name != PROJECT:
                 names[name] = re.compile(rf"(?<![\w./-]){re.escape(name)}(?![\w-])")
     return names
@@ -717,9 +733,9 @@ def names_a_driver(path: str, text: str, names) -> list[str]:
     return sorted(name for name, pattern in names.items() if pattern.search(code))
 
 
-# The one name of a driver's in the core: the unit of the driver that answers the orchestrators, which the
-# delegation service must name where none is connected (ORC-296, ORC-297).
-NAMES_ITS_DRIVER = {"src/services/delegation/host/contract.py": {"claude-sandbox-orchestrator", "claude-sandbox-orchestrator.service"}}
+# The one place of the core's that names a driver's flags: root's program, which goes by nothing of a checkout, so by no manifest, and is to tell itself which flags of install.sh's
+# are to be kept (SEC-122), and what it starts the web UI with (STK-28).
+NAMES_ITS_DRIVER = {"src/broker/stack.py": {"--bind", "--port", "--allow-host", "--sign-in", "--sign-in-port", "--sign-in-domain", "--sign-in-flag", "--tls-cert", "--tls-key"}}
 
 
 def test_the_core_and_the_installers_name_no_driver():
@@ -736,11 +752,9 @@ def test_the_core_and_the_installers_name_no_driver():
 
 @pytest.mark.parametrize("path, text, found", [
     ("install.sh", 'ln -sfn "$here/drivers/web/serve.sh" "$bin/x"\n', ["drivers/web"]),
-    ("install.sh", "service=claude-sandbox-web.service\n", ["claude-sandbox-web", "claude-sandbox-web.service"]),
     ("install.sh", "    --bind) BIND=$2 ;;\n", ["--bind"]),
-    ("src/services/x/host/x.py", 'START = "install.sh registers it as the user service claude-sandbox-orchestrator"\n',
-     ["claude-sandbox-orchestrator"]),
-    ("install.sh", "# the web driver's --bind, claude-sandbox-web.service\nx=1\n", []),
+    ("src/services/x/host/x.py", 'START = "see drivers/orchestrator"\n', ["drivers/orchestrator"]),
+    ("install.sh", "# the web driver's --bind, drivers/web\nx=1\n", []),
     ("install.sh", 'cfg="$HOME/.config/claude-sandbox/x"\n', []),
 ])
 def test_a_driver_named_in_code_is_seen_and_in_a_comment_is_not(path, text, found):
@@ -895,7 +909,7 @@ def test_every_agents_host_side_is_its_agent_py_alone():
 # The installation (INST-100): the installers and what they run.
 INSTALLATION = {"install.sh", "install-host.sh", "src/orchestration/host/configure-build-cache.sh"}
 # The launchers (INST-101): POSIX sh that starts Python, and nothing else. run.sh at the top is a link to the cli's.
-LAUNCHERS = {"run.sh", "drivers/cli/run.sh", "drivers/web/serve.sh", "drivers/orchestrator/serve.sh"}
+LAUNCHERS = {"run.sh", "drivers/cli/run.sh", "drivers/web/serve.sh"}
 # What runs in the container (the image's): a container side, a plugin's or an agent's container stages.
 CONTAINER_STAGES = {"install.sh", "root-init.sh", "agent-init.sh", "launch.sh"}
 

@@ -1,6 +1,6 @@
 """src/interfaces/driver/host/installer.py: the drivers' manifests (driver.json) as install.sh and
-install-host.sh take them, install.sh's arguments against the flags they declare, and the units the
-core writes for them (ARCHITECTURE.md, "Anatomy of a driver"). install.sh and install-host.sh running
+install-host.sh take them, install.sh's arguments against the flags they declare, and what these
+say about the stack (ARCHITECTURE.md, "The driver interface"). install.sh and install-host.sh running
 it over a host of stand-ins are tests/test_install.py's."""
 import hashlib
 import hmac
@@ -14,11 +14,10 @@ from interfaces.driver.host import installer
 
 WEB_LIKE = {
     "name": "w", "description": "a server",
-    "flags": [{"name": "--bind", "value": "HOST", "help": "listen on HOST",
-               "unitArgs": {"unit": "w.service", "args": ["--bind", "{value}"]}},
-              {"name": "--fast", "help": "a switch"}],
+    "flags": [{"name": "--bind", "value": "HOST", "help": "listen on HOST", "option": "web.address", "excludes": ["--behind"]},
+              {"name": "--fast", "help": "a switch"},
+              {"name": "--behind", "value": "HOST", "option": "web.sign_in.host"}, {"name": "--name", "value": "NAME", "option": "web.names", "repeat": True}],
     "launchers": [{"name": "w", "command": "serve.sh"}],
-    "units": [{"name": "w.service", "description": "w's server", "command": "serve.sh", "after": ["network-online.target"]}],
 }
 
 
@@ -35,10 +34,8 @@ def drivers(tmp_path, **manifests):
 # --- the manifest (INST-57, INST-58, INST-59) ---------------------------------------------------------
 
 def test_a_manifest_is_taken_with_its_defaults():
-    m = installer.check("d.json", {"units": [{"name": "u.service", "command": "serve.sh"}]})
-    assert m["launchers"] == [] and m["flags"] == []
-    assert m["units"] == [{"name": "u.service", "description": "u.service", "command": "serve.sh", "after": []}]
-    assert installer.check("d.json", WEB_LIKE)["flags"][1] == {"name": "--fast", "value": None, "help": "a switch", "unitArgs": None}
+    assert installer.check("d.json", {}) == {"name": "", "description": "", "launchers": [], "flags": []}
+    assert installer.check("d.json", WEB_LIKE)["flags"][1] == {"name": "--fast", "value": None, "help": "a switch", "option": None, "excludes": [], "repeat": False}
 
 
 @pytest.mark.parametrize("manifest, says", [
@@ -48,18 +45,13 @@ def test_a_manifest_is_taken_with_its_defaults():
     ({"launchers": [{"name": "x"}]}, "launchers[0] lacks command"),
     ({"launchers": [{"name": "x y", "command": "a"}]}, "launchers[0].name is not a command's name"),
     ({"launchers": [{"name": "x", "command": "/bin/sh"}]}, "launchers[0].command is not a path relative to"),
-    ({"units": [{"name": "u", "command": "a"}]}, "units[0].name is not a unit's name"),
-    ({"units": [{"name": "u.service", "command": "../../evil"}]}, "units[0].command is not a path inside"),
-    ({"units": [{"name": "u.service", "command": "a", "user": "root"}]}, "units[0] has no key user"),
-    ({"units": [{"name": "u.service", "command": "a", "description": "x\nExecStartPre=/bin/evil"}]}, "units[0].description is not a line"),
-    ({"units": [{"name": "u.service", "command": "a", "after": ["x y"]}]}, "units[0].after is not a unit's name"),
+    ({"units": []}, "the manifest has no key units"),
     ({"flags": [{"name": "bind"}]}, "flags[0].name is not a flag"),
     ({"flags": [{"name": "--b", "value": ""}]}, "flags[0].value is empty"),
-    ({"flags": [{"name": "--b", "unitArgs": {"unit": "other.service", "args": []}}]}, "none of this driver's units"),
+    ({"flags": [{"name": "--b", "option": "web"}]}, "flags[0].option is not an option of the stack's"),
+    ({"flags": [{"name": "--b", "excludes": ["x"]}]}, "flags[0].excludes is not a flag"),
+    ({"flags": [{"name": "--b", "repeat": "yes"}]}, "flags[0].repeat is not true or false"),
     ({"launchers": [{"name": "x", "command": "a"}, {"name": "x", "command": "b"}]}, "the launcher x is declared twice"),
-    ({"units": [{"name": "u.service", "command": "a"}],
-      "flags": [{"name": "--a", "unitArgs": {"unit": "u.service", "args": []}},
-                {"name": "--b", "unitArgs": {"unit": "u.service", "args": []}}]}, "another flag's unitArgs are for u.service"),
 ])
 def test_what_is_not_a_manifest_is_refused_naming_the_file(manifest, says):
     with pytest.raises(installer.Refused, match="^drivers/d/driver.json: ") as e:
@@ -81,7 +73,6 @@ def test_a_driver_without_a_manifest_is_one_that_gets_nothing(tmp_path):
 
 @pytest.mark.parametrize("a, b, says", [
     ({"launchers": [{"name": "x", "command": "a"}]}, {"launchers": [{"name": "x", "command": "b"}]}, "the launcher x"),
-    ({"units": [{"name": "u.service", "command": "a"}]}, {"units": [{"name": "u.service", "command": "b"}]}, "the unit u.service"),
     ({"flags": [{"name": "--x"}]}, {"flags": [{"name": "--x"}]}, "the flag --x"),
 ])
 def test_what_two_drivers_declare_both_is_refused_naming_both(tmp_path, a, b, says):
@@ -108,7 +99,7 @@ def test_install_sh_s_own_arguments_and_the_drivers_flags(two):
     a = installer.parse(two, ["--yes", "--group", "g", "--project", "p1", "--project", "p2", "--bind", "h",
                               "--fast", "--other", "o", "--no-launchers", "--dev"])
     assert (a.yes, a.dev, a.launchers, a.group, a.projects, a.skip) == (True, True, False, "g", ["p1", "p2"], [])
-    assert a.flags == {"w": {"--bind": "h", "--fast": "1"}, "o": {"--other": "o"}}
+    assert a.flags == {"w": {"--bind": ["h"], "--fast": ["1"]}, "o": {"--other": ["o"]}}
     plan = installer.assignments(a)
     assert "YES=1 DEV=1 LAUNCHERS=0 HELP=0 GROUP=g" in plan and "PROJECTS=(p1 p2)" in plan
 
@@ -127,7 +118,7 @@ def test_skip_with_a_driver_that_is_not_there_is_refused_naming_those_there(two)
 def test_a_skipped_drivers_flag_is_ignored_and_said(two):
     """INST-55."""
     a = installer.parse(two, ["--bind", "h", "--skip", "w", "--other", "o"])
-    assert a.flags == {"o": {"--other": "o"}}
+    assert a.flags == {"o": {"--other": ["o"]}}
     assert a.ignored == ["--bind is the w driver's, which is skipped: ignored."]
 
 
@@ -141,6 +132,26 @@ def test_an_argument_that_is_nobodys_is_a_usage_error(two, argv, says):
     """INST-61."""
     with pytest.raises(installer.Usage, match=says):
         installer.parse(two, argv)
+
+
+@pytest.mark.parametrize("argv", [["--bind", "h", "--behind", "x"], ["--behind=x", "--bind=h"]])
+def test_INST_61_flags_that_exclude_each_other_are_refused_naming_both(two, argv):
+    with pytest.raises(installer.Refused, match="--bind and --behind|--behind and --bind"):
+        installer.parse(two, argv)
+    installer.parse(two, [*argv, "--skip", "w"])  # INST-55: ignored, both of them
+    assert installer.parse(two, [*argv, "--help"]).help
+
+
+def test_INST_161_the_flags_that_hold_are_kept_as_they_were_given(two):
+    a = installer.parse(two, ["--bind", "old", "--name=a", "--yes", "--env", "MINE", "--mount=/a b", "--fast", "--name", "b", "--skip", "o", "--other", "x", "--bind", "h"])
+    assert sorted(a.holds) == [["--bind", "h"], ["--env", "MINE"], ["--mount", "/a b"], ["--name", "a"], ["--name", "b"], ["--skip", "o"]]
+
+
+def test_INST_161_what_the_last_run_had_and_this_one_has_not_is_told():
+    before = [["--bind", "h"], ["--port", "1"], ["--name", "a"], ["--name", "b"], ["--env", "A"]]
+    repeated = {"--name", "--env"}
+    assert installer.left_out(before, [["--port", "2"], ["--name", "b"]], repeated) == [["--bind", "h"], ["--name", "a"], ["--env", "A"]]
+    assert installer.left_out(before, before, repeated) == [] == installer.left_out([], before, repeated)
 
 
 def test_help_lists_every_drivers_flag_with_its_driver_and_help(two):
@@ -166,76 +177,18 @@ def test_main_names_install_host_sh_in_a_refusal_of_its_check_and_install_sh_aga
     assert capsys.readouterr().err.startswith("❌ install.sh: ")
 
 
-# --- the units the core writes (INST-66, INST-69) ----------------------------------------------
+# --- a driver's hook (INST-66) ----------------------------------------------
 
 def test_a_flag_reaches_the_hook_as_its_variable():
     assert installer.flag_env("--bind") == "DRIVER_FLAG_BIND"
     assert installer.flag_env("--allow-host") == "DRIVER_FLAG_ALLOW_HOST"
 
 
-def test_a_user_unit_runs_the_command_with_install_sh_s_path():
-    unit = installer.check("d", WEB_LIKE)["units"][0]
-    text = installer.user_unit(unit, "/c/drivers/w/serve.sh", "/usr/bin:/bin")
-    assert text == ("[Unit]\nDescription=w's server\nAfter=network-online.target\n\n"
-                    '[Service]\nExecStart=/c/drivers/w/serve.sh\nEnvironment="PATH=/usr/bin:/bin"\n'
-                    "Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
-
-
-def test_a_user_unit_gets_install_sh_s_path_character_for_character():
-    """INST-69: systemd expands no `$` in Environment=, so a `$` in the PATH is written as it is (only
-    its specifiers, %, are doubled); in ExecStart=, which systemd does expand, `$` is still doubled."""
-    unit = installer.check("d", WEB_LIKE)["units"][0]
-    text = installer.user_unit(unit, "/c$x/drivers/w/serve.sh", "/opt/$tools/bin:/opt/100%:/usr/bin")
-    assert 'Environment="PATH=/opt/$tools/bin:/opt/100%%:/usr/bin"\n' in text
-    assert 'ExecStart="/c$$x/drivers/w/serve.sh"\n' in text
-
-
-@pytest.mark.parametrize("word, quoted", [
-    ("/c/serve.sh", "/c/serve.sh"),
-    ("/my checkout/serve.sh", '"/my checkout/serve.sh"'),
-    ("100%", '"100%%"'),
-    ("$HOME", '"$$HOME"'),
-    ('a"b', '"a\\"b"'),
-])
-def test_a_word_of_a_units_command_is_taken_literally_by_systemd(word, quoted):
-    assert installer.systemd_quote(word) == quoted
-
-
-# --- the unit this process runs in (INST-71) --------------------------------------------------------
-
-@pytest.mark.parametrize("cgroup, own", [
-    ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/a.service\n", "a.service"),
-    ("0::/system.slice/a.service\n", "a.service"),
-    ("0::/system.slice/a.service/worker\n", "a.service"),  # a subgroup of the service's own
-    ("12:cpu:/\n1:name=systemd:/user.slice/user-1000.slice/user@1000.service/app.slice/a.service\n", "a.service"),  # cgroup v1
-    ("0::/user.slice/user-1000.slice/session-1.scope\n", None),  # a login shell: in no service
-    (None, None),  # not to be read
-])
-def test_INST_71_a_process_is_inside_the_unit_of_its_cgroup_and_no_other(tmp_path, monkeypatch, cgroup, own):
-    if cgroup is not None:
-        (tmp_path / "cgroup").write_text(cgroup)
-    monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))
-    assert [u for u in ("a.service", "b.service", "user@1000.service") if installer.inside(u)] == ([own] if own else [])
-
-
-# --- the sandbox's services (SVC-02..SVC-06, SVC-29) ---------------------------------------------------
+# --- the sandbox's services (SVC-29) ---------------------------------------------------
 
 class Completed:
     def __init__(self, stdout="", returncode=0):
         self.stdout, self.returncode = stdout, returncode
-
-
-@pytest.mark.parametrize("said, started", [
-    ("ActiveState=active\nActiveEnterTimestamp=@1700000000\n", 1700000000.0),
-    ("ActiveState=active\nActiveEnterTimestamp=Tue 2023-11-14 22:13:20 UTC\n", 1700000000.0),
-    ("ActiveState=inactive\nActiveEnterTimestamp=@1700000000\n", None),
-    ("ActiveState=active\nActiveEnterTimestamp=\n", None),
-    ("", None),
-])
-def test_a_units_start_is_read_from_systemctl_show(monkeypatch, said, started):
-    """SVC-06: when the running daemon started, as `systemctl --user show` says it (unix or its own words)."""
-    monkeypatch.setattr(installer.subprocess, "run", lambda *a, **k: Completed(said))
-    assert installer.unit_started("x.service") == started
 
 
 def install_of(tmp_path, monkeypatch, *argv):
@@ -320,23 +273,9 @@ def test_what_no_environment_file_may_have_stops_the_install_naming_it(names, en
 
 def test_INST_61_a_flag_takes_its_value_after_an_equals_sign_too(two):
     a = installer.parse(two, ["--env=A", "--env", "B", "--mount=/x=y", "--bind=h"])
-    assert (a.env, a.mounts, a.flags) == (["A", "B"], ["/x=y"], {"w": {"--bind": "h"}})
+    assert (a.env, a.mounts, a.flags) == (["A", "B"], ["/x=y"], {"w": {"--bind": ["h"]}})
     with pytest.raises(installer.Usage, match="Unknown argument: --yes=1"):
         installer.parse(two, ["--yes=1"])
-
-
-def test_INST_93_the_drivers_environment_file_is_the_users_alone_written_through_no_link_and_kept_as_it_is(tmp_path, monkeypatch):
-    i = install_of(tmp_path, monkeypatch, "--env", "MINE")
-    monkeypatch.setenv("MINE", "1")
-    file = tmp_path / "home/.config/claude-sandbox/environment"
-    file.parent.mkdir(parents=True)
-    (tmp_path / "theirs").write_text("theirs")
-    file.symlink_to(tmp_path / "theirs")
-    text = i.environment_file()
-    assert "MINE=1\n" in text and file.read_text() == text and not file.is_symlink() and oct(file.stat().st_mode)[-3:] == "600" and (tmp_path / "theirs").read_text() == "theirs"
-    was = file.stat().st_ino
-    i.environment_file()
-    assert file.stat().st_ino == was, "another file in its place would take the one that is mounted over it out of the executor's container"
 
 
 # --- the stack (STK-06, STK-09, STK-28) ------------------------------------------------------------------
@@ -348,11 +287,9 @@ MOUNTS = [{"path": "/s", "source": "/s", "write": True, "named": False, "inside"
 @pytest.fixture
 def stack(monkeypatch, tmp_path):
     """An install with its own programs stood in for, each a call of `.calls`: the last part of its path, its arguments and its input; `.fails` those that fail."""
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # the units in the test's HOME, never a shared one
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     i = install_of(tmp_path, monkeypatch, "--mount", "/r")
-    i.calls, i.fails, i.runs, i.told = [], set(), True, {}
-    monkeypatch.setattr(installer, "systemctl", lambda *a: True)
+    i.calls, i.fails, i.runs, i.told, i.last, i.options = [], set(), True, {}, [], {"without": [], "web": {"port": 1}, "flags": [["--mount", "/r"]]}
 
     def run(argv, **how):
         name, args = Path(argv[2]).name, argv[3:]
@@ -361,7 +298,7 @@ def stack(monkeypatch, tmp_path):
             assert args.pop() == str(i.root)
         i.calls.append(("program", name, *args))
         i.told[(name, *args)] = how
-        return Completed("candidates" if name == "mounted.py" else json.dumps(MOUNTS) if args == ["fit"] else "", 1 if i.calls[-1][1:] in i.fails else 0)
+        return Completed("candidates" if name == "mounted.py" else json.dumps(MOUNTS) if args == ["fit"] else json.dumps({"options": i.options, "flags": i.last}) if args == ["options"] else "", 1 if i.calls[-1][1:] in i.fails else 0)
     monkeypatch.setattr(installer.subprocess, "run", run)
     monkeypatch.setattr(installer.Install, "lingering", lambda self: None)
     monkeypatch.setattr(installer.Install, "systemd", lambda self: i.runs)
@@ -369,16 +306,19 @@ def stack(monkeypatch, tmp_path):
     return i
 
 
-ALL = [("stack.py", "check"), ("mounted.py", "/r"), ("stack.py", "fit"), ("stack.py", "build"), ("stack.py", "up"), ("stack.py", "ready")]
+ALL = [("stack.py", "check"), ("stack.py", "options"), ("mounted.py", "/r"), ("stack.py", "fit"), ("stack.py", "build"), ("stack.py", "build-web-server"), ("stack.py", "up"), ("stack.py", "ready")]
+OPTIONS, MOUNTED, FIT, UP = ALL[1], ALL[2], ALL[3], ALL[6]
 
 
 def test_STK_06_STK_28_the_stack_is_brought_up_by_the_options_worked_out_before_anything_changed(stack, capsys, monkeypatch):
     monkeypatch.setenv("NOT_NAMED", "1")
     stack.run()
     assert [c[1:] for c in stack.calls] == ALL
-    env = stack.told[ALL[1]]["env"]
-    assert "NOT_NAMED" not in env and env["SANDBOX_HOST_NAME"] and stack.told[ALL[2]]["input"] == "candidates"
-    options = json.loads(stack.told[ALL[4]]["input"])
+    env = stack.told[MOUNTED]["env"]
+    assert "NOT_NAMED" not in env and env["SANDBOX_HOST_NAME"] and stack.told[FIT]["input"] == "candidates"
+    assert json.loads(stack.told[OPTIONS]["input"]) == {"without": [], "given": {}, "flags": [["--mount", "/r"]]}
+    options = json.loads(stack.told[UP]["input"])
+    assert {name: options[name] for name in stack.options} == stack.options and set(options) == {*stack.options, "mounts", "environment"}
     assert options["mounts"] == MOUNTS and options["environment"].startswith("SANDBOX_HOST_NAME=")
     said = capsys.readouterr().out
     assert "/s (read and written)" in said and "/r (read alone, a link to /else)" in said and "/s/sub" not in said
@@ -389,7 +329,7 @@ def test_a_value_with_what_python_alone_takes_for_a_line_break_reaches_the_execu
     monkeypatch.setenv("ODD", odd := "a\x0cb\u2028c\x85d\x1ce")
     stack.args.env = ["ODD"]
     stack.run()
-    assert stack.told[ALL[1]]["env"]["ODD"] == odd and f"ODD={odd}\n" in json.loads(stack.told[ALL[4]]["input"])["environment"]
+    assert stack.told[MOUNTED]["env"]["ODD"] == odd and f"ODD={odd}\n" in json.loads(stack.told[UP]["input"])["environment"]
 
 
 @pytest.mark.parametrize("failing", ALL)
@@ -400,44 +340,28 @@ def test_STK_09_a_step_that_fails_ends_the_install(stack, failing):
     assert stack.calls[-1] == ("program", *failing)
 
 
-def test_STK_30_the_install_registers_no_unit_of_its_own(stack, monkeypatch):
-    called = []
-    monkeypatch.setattr(installer, "systemctl", lambda *a: called.append(a) or True)
+def test_INST_26_without_the_option_web_no_image_of_the_web_servers_is_built(stack):
+    del stack.options["web"]
     stack.run()
-    assert called == [] and not stack.units.exists()
+    assert ("program", "stack.py", "build-web-server") not in stack.calls and "web" not in json.loads(stack.told[UP]["input"])
 
 
-TWO = {"units": [{"name": "w.service", "command": "serve.sh"}, {"name": "w-2.service", "command": "serve.sh"}]}
+def test_the_drivers_flags_are_handed_over_by_the_option_each_becomes(stack, two):
+    stack.args = installer.parse(two, ["--bind", "h", "--name", "a", "--name", "b", "--fast", "--skip", "o"])
+    stack.drivers = [d for d in two if d.name == "w"]
+    assert stack.given() == {"web.address": {"flag": "--bind", "values": ["h"]}, "web.names": {"flag": "--name", "values": ["a", "b"]}}
 
 
-def test_INST_152_a_driver_whose_code_changed_is_restarted_once_the_services_answer(stack, tmp_path, monkeypatch, capsys):
-    """Each of its units, after the containers are ready; the look goes over its own directory and what every driver asks the services with; one that does not come up is said, and of one this runs in restart() says why."""
-    stack.drivers = drivers(tmp_path, w=TWO, other={"units": [{"name": "o.service", "command": "serve.sh"}]})
-    monkeypatch.setattr(installer.Install, "register", lambda self, d, u: None)
-    looked, fails = {}, set()
-    monkeypatch.setattr(installer.Install, "updated", lambda self, unit, loads: looked.update({unit: loads}) or unit.startswith("w"))
-    monkeypatch.setattr(installer, "inside", lambda unit: unit in fails and "inside" in fails)
-    monkeypatch.setattr(installer, "restart", lambda unit: stack.calls.append(("restart", unit)) or unit not in fails)
+def test_INST_161_a_line_for_each_flag_left_out_once_the_stack_is_up(stack, capsys):
+    stack.last = [["--mount", "/r"], ["--mount", "/gone"], ["--bind", "h"]]
+    stack.fails = {UP}
+    with pytest.raises(installer.Stopped):
+        stack.run()
+    assert "again" not in capsys.readouterr().out
+    stack.fails = set()
     stack.run()
-    done = [c for c in stack.calls if c[0] == "program" or c[0] == "restart"]
-    assert done[-3:] == [("program", "stack.py", "ready"), ("restart", "w.service"), ("restart", "w-2.service")]
-    assert looked["w.service"] == ["drivers/w", "src/interfaces", "src/services/interface", "src/common"] and looked["o.service"][0] == "drivers/other"
-    assert capsys.readouterr().out.count("its files changed since it started") == 2
-    fails.add("w.service")
-    stack.run()
-    said = capsys.readouterr()
-    assert "w.service did not start again" in said.err and "w-2.service" not in said.err
-    fails.add("inside")
-    stack.run()
-    assert "did not start again" not in capsys.readouterr().err
-
-
-def test_restart_says_whether_it_did(monkeypatch, capsys):
-    asked = []
-    monkeypatch.setattr(installer, "systemctl", lambda *a: asked.append(a) or True)
-    monkeypatch.setattr(installer, "inside", lambda unit: unit == "mine.service")
-    assert installer.restart("mine.service") is False and "mine.service not restarted: this install runs in it" in capsys.readouterr().err and asked == []
-    assert installer.restart("other.service") is True and asked == [("--user", "restart", "other.service")]
+    said = [ln for ln in capsys.readouterr().out.splitlines() if "again" in ln]
+    assert len(said) == 2 and "--mount /gone" in said[0] and "--bind h" in said[1]
 
 
 def test_SVC_05_without_systemd_none_of_the_installs_programs_for_the_stack_runs(stack, capsys):
@@ -457,39 +381,3 @@ def test_lingering_off_stops_the_install_naming_enable_linger(tmp_path, monkeypa
     else:
         with pytest.raises(installer.Refused, match="sudo loginctl enable-linger me"):
             i.lingering()
-
-
-@pytest.mark.parametrize("changed, restarts", [
-    ("src/interfaces/driver/host/executor.py", True), ("src/interfaces/service/host/client.py", True), ("src/services/interface/wire.py", True), ("src/common/host/__init__.py", True),
-    ("src/interfaces/plugin/host/x.py", False), ("src/services/poll/host/daemon.py", False), ("src/interfaces/driver/tests/unit/test_x.py", False),
-])
-def test_INST_152_a_running_driver_is_updated_when_a_file_it_was_started_from_is_newer_than_its_start(tmp_path, monkeypatch, changed, restarts):
-    """INST-152: of the folders it loads its code from, and no other, nor a test."""
-    import os
-    i = install_of(tmp_path, monkeypatch)
-    code = tmp_path / changed
-    code.parent.mkdir(parents=True, exist_ok=True)
-    code.write_text("")
-    os.utime(code, (1000, 1000))
-    monkeypatch.setattr(installer, "unit_started", lambda unit: 2000.0)
-    assert not i.updated("w.service", ["src/interfaces/driver", "src/interfaces/service", "src/services/interface", "src/common"])
-    os.utime(code, (3000, 3000))
-    assert i.updated("w.service", ["src/interfaces/driver", "src/interfaces/service", "src/services/interface", "src/common"]) is restarts
-    moved = tmp_path / "tests/__pycache__/checkout"  # wherever the checkout itself lies
-    moved.parent.mkdir(parents=True)
-    moved.symlink_to(tmp_path)
-    i.root = moved
-    assert i.updated("w.service", ["src/interfaces/driver", "src/interfaces/service", "src/services/interface", "src/common"]) is restarts
-    monkeypatch.setattr(installer, "unit_started", lambda unit: None)
-    assert not i.updated("w.service", ["src/interfaces/driver", "src/interfaces/service", "src/services/interface", "src/common"])
-
-
-def test_systemctl_reaches_the_users_manager_from_a_system_service(tmp_path, monkeypatch):
-    """Run from a system service as the user (the web UI's install.sh), no XDG_RUNTIME_DIR is set:
-    the runtime directory lingering keeps is used, one that is set kept, none made up."""
-    runtime = f"/run/user/{installer.os.getuid()}"
-    monkeypatch.setattr(installer.os.path, "isdir", lambda p: p == runtime)
-    assert installer.user_bus({"A": "1"}) == {"A": "1", "XDG_RUNTIME_DIR": runtime}
-    assert installer.user_bus({"XDG_RUNTIME_DIR": "/r"}) == {"XDG_RUNTIME_DIR": "/r"}
-    monkeypatch.setattr(installer.os.path, "isdir", lambda p: False)
-    assert installer.user_bus({}) == {}

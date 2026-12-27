@@ -13,7 +13,7 @@ import pytest
 from support.harness import REPO
 
 from acceptance import installers
-from acceptance.installers import drivers_units, service_units, tree
+from acceptance.installers import tree
 from acceptance.services import BLOCKS, drop_block, new_block
 from acceptance.stack_stub import Stack
 
@@ -453,8 +453,7 @@ def test_with_the_host_ready_it_installs_without_calling_sudo(host):
     done = host.install()
     assert done.returncode == 0, done.stdout + done.stderr
     assert "does not answer" not in done.stderr and "does not list it as a runtime" not in done.stderr
-    # Nothing machine-wide: a user's own service (the orchestrator's, systemctl --user) is not root's.
-    assert [c for c in calls(done, "sudo", "apt-get", "usermod", "systemctl") if not c.startswith("systemctl --user")] == []
+    assert calls(done, "sudo", "apt-get", "usermod", "systemctl") == []  # nothing machine-wide, and no unit of the user's (INST-158)
     assert "uv sync" in "\n".join(done.log)
 
 
@@ -464,8 +463,6 @@ def test_a_second_run_succeeds_and_leaves_what_the_first_set_up(host):
         return {p: (os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None)
                 for p in root.rglob("*")}
 
-    # A systemd user session without the orchestrator's unit yet: the first run registers it.
-    host.stub("systemctl", 'case "$1 $2" in "--user cat") [ -e "$HOME/.config/systemd/user/$3" ] ;; cat*) exit 1 ;; esac\n')
     first = host.install()
     assert first.returncode == 0, first.stdout + first.stderr
     before = home()
@@ -475,54 +472,15 @@ def test_a_second_run_succeeds_and_leaves_what_the_first_set_up(host):
     assert home() == before
 
 
-# --- the host services' environment file (INST-88, INST-89, INST-93) ----------------------------
-
-def environment_file(host):
-    return host.tmp / "home/.config/claude-sandbox/environment"
-
-
-def test_it_writes_the_environment_file_for_the_user_alone_with_the_settings_directory_and_what_env_names_as_they_are(host):
-    """Values without a line break, spaces and all, are written as they are (INST-140); no variable that is not named (INST-88)."""
-    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", "--env", "SANDBOX_ROLES_FILE",
-                    env={"SANDBOX_SETTINGS_DIR": "/p a/b=c $HOME 'q'", "SANDBOX_AUTH_FILE": "/auth.json",
-                         "SANDBOX_PROJECTS_DIR": "/not/this", "SANDBOX_DELEGATION_DIR": "", "SANDBOX_ROLES_FILE": "/not/this"})
+def test_INST_93_the_environment_file_goes_to_roots_program_and_not_into_the_home(host):
+    """INST-88, INST-140: with what `--env` names, each character as it is; and a line break in a value stops it."""
+    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", "--env", "MINE", env={"SANDBOX_SETTINGS_DIR": str(host.tmp / "a b $HOME 'q'"), "MINE": "x=y z", "NOT_NAMED": "1"})
     assert done.returncode == 0, done.stdout + done.stderr
-    file = environment_file(host)
-    assert file.read_text().splitlines() == [f"SANDBOX_HOST_NAME={socket.gethostname()}", "SANDBOX_SETTINGS_DIR=/p a/b=c $HOME 'q'", "SANDBOX_ROLES_FILE=/not/this"]
-    assert oct(file.stat().st_mode & 0o777) == "0o600"
-    assert not list(file.parent.glob(".environment.*"))  # nothing left of its writing
-
-
-@pytest.mark.parametrize("name", ["MINE", "SANDBOX_SETTINGS_DIR"])
-@pytest.mark.parametrize("brk", ["\n", "\r"])
-def test_a_value_with_a_line_break_stops_install_sh_naming_it_and_leaves_the_environment_file(host, name, brk):
-    """INST-140: no value may add a line to the environment file."""
-    environment_file(host).parent.mkdir(parents=True)
-    environment_file(host).write_text("PATH=/kept\n")
-    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", *(["--env", "MINE"] if name == "MINE" else []), env={name: f"/x{brk}PATH=/evil"})
-    assert done.returncode == 1 and f"{name} contains a line break" in done.stderr, done.stdout + done.stderr
-    assert environment_file(host).read_text() == "PATH=/kept\n"
-
-
-def test_a_second_run_writes_the_environment_file_anew_from_its_own_environment(host):
-    first = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", env={"SANDBOX_SETTINGS_DIR": "/settings"})
-    assert first.returncode == 0, first.stdout + first.stderr
-    environment_file(host).chmod(0o666)
-    again = host.install()
-    assert again.returncode == 0, again.stdout + again.stderr
-    assert environment_file(host).read_text() == f"SANDBOX_HOST_NAME={socket.gethostname()}\n"
-    assert oct(environment_file(host).stat().st_mode & 0o777) == "0o600"
-
-
-def test_a_link_at_the_environment_file_is_replaced_never_written_through(host):
-    elsewhere = host.tmp / "elsewhere"
-    elsewhere.write_text("theirs\n")
-    environment_file(host).parent.mkdir(parents=True)
-    environment_file(host).symlink_to(elsewhere)
-    done = host.install()
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert elsewhere.read_text() == "theirs\n"
-    assert not environment_file(host).is_symlink() and environment_file(host).read_text().startswith("SANDBOX_HOST_NAME=")
+    assert host.stack.options["environment"].splitlines() == [f"SANDBOX_HOST_NAME={socket.gethostname()}", f"SANDBOX_SETTINGS_DIR={host.tmp}/a b $HOME 'q'", "MINE=x=y z"]
+    assert not list(host.home.rglob("environment"))
+    host.stack.options = None
+    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", "--env", "MINE", env={"MINE": "/x\nPATH=/evil"})
+    assert done.returncode == 1 and "MINE contains a line break" in done.stderr and host.stack.options is None
 
 
 def test_what_is_missing_is_named_with_the_install_host_command(host):
@@ -593,71 +551,17 @@ def test_help_changes_nothing(host):
     assert done.log == [] and not (host.tmp / "home").exists() and done.keep == "2GB"
 
 
-def node(host):
-    """Node and npm that build nothing; a systemd user session to register the services with."""
-    host.stub("node", 'case "$1" in -p) echo 1 ;; *) echo v22.0.0 ;; esac\n')
-    host.stub("npm", f'[ "$1" = --version ] && echo 10.0.0; [ "$1" = ci ] && echo "npm in $(pwd)" >>"{host.logfile}"; exit 0\n')
-    host.stub("systemctl", 'case "$*" in *cat*) exit 1 ;; esac\n')
-
-
-def test_bind_has_the_web_service_listen_there_without_a_login_until_a_run_without_it(host):
-    """INST-29, INST-30, INST-102, INST-109: the web driver's flag, whose arguments the core puts in a
-    drop-in of that run's; a run without it removes it, and the service is back on loopback, with its login."""
-    node(host)
-    done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--bind", "box.vpn.example")
+def test_the_web_uis_flags_become_the_stacks_options_until_a_run_without_them(host):
+    """INST-29, INST-30, INST-102, INST-109, INST-161, STK-34: and its image is built once, whatever they say."""
+    done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--bind", "0.0.0.0", "--port", "9123")
     assert done.returncode == 0, done.stdout + done.stderr
-    dropin = host.user_units() / "claude-sandbox-web.service.d/bind.conf"
-    # main.py refuses an address off loopback without it: serve-oauth.py is the way with a login.
-    assert dropin.read_text().splitlines()[-1] == f"ExecStart={REPO}/drivers/web/serve.sh --bind box.vpn.example --insecure-no-login"
-    assert "systemctl --user restart claude-sandbox-web.service" in done.log
-    same = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--bind", "box.vpn.example")
-    assert same.returncode == 0 and calls(same, "systemctl --user restart") == []  # INST-25
+    assert host.stack.options["web"] == {"address": "0.0.0.0", "port": 9123, "names": [], "demo_ports": True} and host.stack.options["flags"] == [["--bind", "0.0.0.0"], ["--port", "9123"]]
+    assert sorted(b["args"]["tag"].partition(":")[0] for b in host.stack.built) == ["claude-sandbox-host", "claude-sandbox-web-server"]
     again = host.run(REPO / "install.sh", "--yes", "--no-launchers")
     assert again.returncode == 0, again.stdout + again.stderr
-    assert not dropin.exists()
-    assert f"ExecStart={REPO}/drivers/web/serve.sh" in (host.user_units() / "claude-sandbox-web.service").read_text().splitlines()
-    assert calls(again, "systemctl --user daemon-reload", "systemctl --user restart")[-2:] == [
-        "systemctl --user daemon-reload", "systemctl --user restart claude-sandbox-web.service"]
-    assert calls(again, "systemctl --user restart") == ["systemctl --user restart claude-sandbox-web.service"]
-    assert f"claude-sandbox-web.service: without --bind (its drop-in {dropin} removed)" in again.stdout
-    last = host.run(REPO / "install.sh", "--yes", "--no-launchers")
-    assert last.returncode == 0 and calls(last, "systemctl --user restart") == []  # INST-25: nothing to remove
-
-
-def test_a_flag_not_given_removes_its_drop_in_but_does_not_restart_the_unit_install_sh_runs_in(host):
-    """INST-102, INST-109, INST-71: a restart of the unit would end the install.sh
-    that runs in it, which says so instead."""
-    session(host)
-    root = drivers(host)
-    assert host.run(root / "install.sh", "--yes", "--a-opt", "v").returncode == 0
-    dropin = host.user_units() / "a.service.d/a-opt.conf"
-    assert dropin.exists()
-    (cgroup := host.tmp / "cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/a.service\n")
-    done = host.run(root / "install.sh", "--yes", env={"INVOCATION_ID": "inv-1", "CLAUDE_SANDBOX_CGROUP": str(cgroup)})
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert not dropin.exists() and calls(done, "systemctl --user restart") == []
-    assert "a.service not restarted: this install runs in it; restart it yourself." in done.stderr
-
-
-def test_the_orchestrator_service_is_a_user_service_of_this_checkout_web_ui_or_not(host):
-    """One per user: what serves the orchestrator runs' sockets, run.sh's as the web UI's (ORC-76,
-    INST-68); --skip web skips the web driver alone (INST-26)."""
-    host.stub("systemctl", 'case "$*" in *cat*) exit 1 ;; esac\n')
-    done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--skip", "web")
-    assert done.returncode == 0, done.stdout + done.stderr
-    unit = (host.tmp / "home/.config/systemd/user/claude-sandbox-orchestrator.service").read_text()
-    assert f"ExecStart={REPO}/drivers/orchestrator/serve.sh" in unit.splitlines() and "Restart=on-failure" in unit
-    assert "systemctl --user enable --now claude-sandbox-orchestrator.service" in done.log
-    assert not (host.tmp / "home/.config/systemd/user/claude-sandbox-web.service").exists()
-
-
-def test_where_systemd_does_not_run_a_missing_orchestrator_service_is_only_said(host):
-    """A container, WSL without systemd (INST-75)."""
-    host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')
-    host.systemd.rmdir()
-    done = host.install()
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert f"claude-sandbox-orchestrator.service not registered; start {REPO}/drivers/orchestrator/serve.sh yourself" in done.stderr
+    assert host.stack.options["web"] == {"address": "127.0.0.1", "port": 8787, "names": [], "demo_ports": False} and len(host.stack.built) == 2
+    assert [ln.split(":")[0].strip() for ln in again.stdout.splitlines() if "give it again" in ln] == ["--bind 0.0.0.0", "--port 9123"]
+    assert not host.user_units().exists() and calls(again, "systemctl --user") == []
 
 
 # --- install.sh --project, --group (INST-28, INST-45, INST-50, INST-51) -------------------------
@@ -681,8 +585,8 @@ def test_a_project_is_configured_in_its_group_which_is_added_once(host):
 
 def test_a_project_and_its_group_go_into_the_settings_directory_SANDBOX_SETTINGS_DIR_names(host):
     """SET-31, CFG-01 (INST-28): with SANDBOX_SETTINGS_DIR naming another directory, --project's file
-    and --group's entry in settings.json are written there; under ~/.config/claude-sandbox only the
-    host services' environment file (INST-88)."""
+    and --group's entry in settings.json are written there; under ~/.config/claude-sandbox none
+    but the empty directories that a run of the sandbox makes."""
     host.stub("jq", 'exec /usr/bin/jq "$@"\n')
     host.stub("git", 'echo https://github.com/o/app.git\n')  # `remote get-url origin`
     (checkout := host.tmp / "app").mkdir()
@@ -692,8 +596,7 @@ def test_a_project_and_its_group_go_into_the_settings_directory_SANDBOX_SETTINGS
     assert done.returncode == 0, done.stdout + done.stderr
     assert json.loads((settings / "projects/app.json").read_text()) == {"group": "work", "repo": "https://github.com/o/app.git"}
     assert json.loads((settings / "settings.json").read_text())["groups"] == ["work"]
-    default = host.tmp / "home/.config/claude-sandbox"
-    assert sorted(p.name for p in default.iterdir()) == ["environment"]
+    assert not (host.tmp / "home/.config/claude-sandbox").exists()
 
 
 def test_a_project_without_a_group_stops_before_anything_changes(host):
@@ -706,91 +609,57 @@ def test_a_project_without_a_group_stops_before_anything_changes(host):
 # --- the drivers: what each declares in its driver.json, installed in one place (INST-53..83) ----------
 
 def test_the_drivers_here_declare_what_they_want_installed():
-    """INST-76, WEB-209, WEB-210, ORC-76: the manifests as the installers read them."""
+    """INST-76, INST-57, WEB-336, WEB-16: the manifests as the installers read them."""
     drivers = {d.name: d for d in installer.load(REPO)}
     assert sorted(drivers) == ["cli", "orchestrator", "web"]
     cli, orchestrator, web = drivers["cli"], drivers["orchestrator"], drivers["web"]
     assert [(it["name"], f"{REPO}/drivers/cli/{it['command']}") for it in cli.get("launchers")] == [
         ("claude-sandbox", f"{REPO}/drivers/cli/../../run.sh")]
-    assert cli.get("units") == [] and cli.get("flags") == []
-    assert [(u["name"], u["command"]) for u in orchestrator.get("units")] == [("claude-sandbox-orchestrator.service", "serve.sh")]
-    assert [(it["name"], it["command"]) for it in web.get("launchers")] == [("claude-sandbox-web", "serve.sh")]
-    assert [(u["name"], u["command"]) for u in web.get("units")] == [("claude-sandbox-web.service", "serve.sh")]
-    assert "skipFlag" not in json.loads((REPO / "drivers/web/driver.json").read_text())  # --skip web skips it
-    [bind] = web.get("flags")
-    assert bind["name"] == "--bind" and bind["unitArgs"] == {
-        "unit": "claude-sandbox-web.service", "args": ["--bind", "{value}", "--insecure-no-login"]}
-    assert (REPO / "drivers/web/setup.sh").stat().st_mode & 0o111 and not (REPO / "drivers/cli/setup.sh").exists()
+    assert cli.get("flags") == orchestrator.get("flags") == orchestrator.get("launchers") == web.get("launchers") == []
+    its = {f["name"]: f for f in web.get("flags")}
+    assert {name for name, f in its.items() if f["repeat"]} == {"--allow-host", "--sign-in-flag"} and all(f["option"].startswith("web.") and f["help"] for f in its.values())
+    assert its["--bind"]["excludes"] == ["--sign-in"] and its["--sign-in"]["excludes"] == ["--bind"]
+    assert not list(REPO.glob("drivers/*/setup.sh")), "a hook, which no driver needs any more"
 
 
 def test_a_plain_install_installs_every_driver_here(host):
-    """INST-19, INST-63, INST-68, INST-76, WEB-209, WEB-210, WEB-212: the launchers, the units, and
-    the web driver's hook, which builds the pages."""
-    node(host)
+    """INST-19, INST-63, INST-76, INST-158: the one launcher there is, and no unit."""
     done = host.run(REPO / "install.sh", "--yes")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert os.readlink(host.bin() / "claude-sandbox") == f"{REPO}/run.sh"
-    assert os.readlink(host.bin() / "claude-sandbox-web") == f"{REPO}/drivers/web/serve.sh"
-    assert sorted(p.name for p in host.bin().iterdir()) == ["claude-sandbox", "claude-sandbox-web"]
-    for unit, command in (("claude-sandbox-web.service", "drivers/web/serve.sh"),
-                          ("claude-sandbox-orchestrator.service", "drivers/orchestrator/serve.sh")):
-        assert f"ExecStart={REPO}/{command}" in (host.user_units() / unit).read_text().splitlines()
-        assert f"systemctl --user enable --now {unit}" in done.log
-    assert "After=network-online.target" in (host.user_units() / "claude-sandbox-web.service").read_text()
-    assert f"npm in {REPO}/web" in done.log and "npm run build" in done.log
+    assert {p.name: os.readlink(p) for p in host.bin().iterdir()} == {"claude-sandbox": f"{REPO}/run.sh"}
+    assert not host.user_units().exists() and "without" not in {k for k, v in host.stack.options.items() if v}
 
 
-# Two drivers of a checkout of their own: `a` with a hook and a flag to its unit; `b` with a unit;
+# Two drivers of a checkout of their own: `a` with a hook, a flag and a launcher; `b` with the same;
 # `c` without a manifest.
 A = {"name": "a",
-     "flags": [{"name": "--a-opt", "value": "V", "help": "a's option",
-                "unitArgs": {"unit": "a.service", "args": ["--opt", "{value}"]}}],
-     "launchers": [{"name": "a-cmd", "command": "run.sh"}],
-     "units": [{"name": "a.service", "description": "a's service", "command": "serve.sh"}]}
+     "flags": [{"name": "--a-opt", "value": "V", "help": "a's option"}],
+     "launchers": [{"name": "a-cmd", "command": "run.sh"}]}
 B = {"flags": [{"name": "--b-switch", "help": "b's switch"}],
-     "launchers": [{"name": "b-cmd", "command": "b.sh"}],
-     "units": [{"name": "b.service", "command": "b.sh"}]}
+     "launchers": [{"name": "b-cmd", "command": "b.sh"}]}
 
 
 def drivers(host, a=A, b=B, a_hook=None, name="checkout"):
     """The checkout of `a`, `b` and `c`; each hook says in the log what it was run with."""
     said = (f'echo "hook $(basename "$(dirname "$0")") $(env | grep -E "^(SANDBOX|INSTALL_|DRIVER_FLAG_)" | sort | tr "\\n" " ")'
             f'$([ -e "$HOME/.local/bin/a-cmd" ] && echo linked)" >>"{host.logfile}"\n')
-    return host.checkout(name, a=(a, {"run.sh": "", "serve.sh": "", "extra.sh": "", "setup.sh": a_hook or said}),
+    return host.checkout(name, a=(a, {"run.sh": "", "setup.sh": a_hook or said}),
                          b=(b, {"b.sh": "", "setup.sh": said}), c=(None, {"setup.sh": said, "run.sh": ""}))
 
 
-def drivers_calls(made: list, root=REPO) -> list:
-    """The calls of `made` that name neither the user's executor's unit (JOB-03) nor the sweep's timer (SVC-63):
-    the drivers' alone."""
-    services = service_units(root) | {"claude-sandbox-sweep-runs.timer", "claude-sandbox-sweep-runs.service"}
-    return [c for c in made if not services & set(c.split())]
-
-
-def session(host):
-    """A systemd user session, without any of the units yet."""
-    host.stub("systemctl", 'case "$*" in *cat*) exit 1 ;; esac\n')
-
-
 def test_each_driver_gets_what_its_manifest_declares_and_nothing_else(host):
-    """INST-19, INST-57, INST-58, INST-63, INST-68: a driver without a manifest gets nothing, not even its hook run."""
-    session(host)
+    """INST-19, INST-57, INST-58, INST-63: a driver without a manifest gets nothing, not even its hook run."""
     root = drivers(host)
     done = host.run(root / "install.sh", "--yes")
     assert done.returncode == 0, done.stdout + done.stderr
     assert {p.name: os.readlink(p) for p in host.bin().iterdir()} == {
         "a-cmd": f"{root}/drivers/a/run.sh", "b-cmd": f"{root}/drivers/b/b.sh"}
-    assert drivers_units(host.user_units(), root) == ["a.service", "b.service"]  # the core's own aside (JOB-03)
-    assert f"ExecStart={root}/drivers/a/serve.sh" in (host.user_units() / "a.service").read_text().splitlines()
-    assert "Description=a's service" in (host.user_units() / "a.service").read_text().splitlines()
-    assert drivers_calls(calls(done, "systemctl --user enable"), root) == ["systemctl --user enable --now a.service",
-                                                                          "systemctl --user enable --now b.service"]
+    assert not host.user_units().exists()
     assert [c.split()[1] for c in calls(done, "hook ")] == ["a", "b"]
 
 
-def test_a_hook_runs_after_the_environment_before_its_launchers_and_units_with_its_own_flags(host):
+def test_a_hook_runs_after_the_environment_before_its_launchers_with_its_own_flags(host):
     """INST-65, INST-66."""
-    session(host)
     root = drivers(host)
     done = host.run(root / "install.sh", "--yes", "--a-opt", "x y", "--b-switch", env={"DRIVER_FLAG_LEFT": "over"})
     assert done.returncode == 0, done.stdout + done.stderr
@@ -801,52 +670,42 @@ def test_a_hook_runs_after_the_environment_before_its_launchers_and_units_with_i
     assert "DRIVER_FLAG_B_SWITCH=1 " in hook_b and "A_OPT" not in hook_b
     assert not hook_a.endswith("linked")  # its launcher is linked after it
     order = [next(i for i, c in enumerate(done.log) if c.startswith(p))
-             for p in ("uv sync", "hook a", "systemctl --user enable --now a.service")]
+             for p in ("uv sync", "hook a")]
     assert order == sorted(order)
 
 
 def test_a_failing_hook_stops_the_install_naming_its_driver(host):
     """INST-67."""
-    session(host)
     root = drivers(host, a_hook="exit 3\n")
     done = host.run(root / "install.sh", "--yes")
     assert done.returncode == 1 and "the a driver's install hook (drivers/a/setup.sh) failed with status 3" in done.stderr
-    assert not host.bin().exists() and calls(done, "systemctl --user enable") == []
+    assert not host.bin().exists() and "stack.up" not in host.stack.ops()
 
 
 def test_no_launchers_links_none(host):
     """INST-64."""
-    session(host)
     root = drivers(host)
     done = host.run(root / "install.sh", "--yes", "--no-launchers")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert not host.bin().exists() and (host.user_units() / "a.service").exists()
+    assert not host.bin().exists() and calls(done, "hook a ")
 
 
 def test_a_skipped_driver_gets_nothing_and_keeps_what_an_earlier_run_installed(host):
-    """INST-26, INST-54: not even a unit of another checkout's is pointed at this one."""
-    session(host)
+    """INST-26, INST-54."""
     root = drivers(host)
     assert host.run(root / "install.sh", "--yes").returncode == 0
-    unit = host.user_units() / "a.service"
-    unit.write_text(unit.read_text().replace(f"{root}/drivers/a/serve.sh", "/elsewhere/drivers/a/serve.sh"))
-    before = unit.read_text()
     done = host.run(root / "install.sh", "--yes", "--skip", "a")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert unit.read_text() == before and (host.bin() / "a-cmd").is_symlink()
-    # The services' units aside (SVC-03): claude-sandbox-plugin-data.service ends in "a.service" too.
-    assert calls(done, "hook a") == [] and [c for c in drivers_calls(done.log, root) if "a.service" in c] == []
-    assert calls(done, "hook b")
+    assert (host.bin() / "a-cmd").is_symlink() and calls(done, "hook a") == [] and calls(done, "hook b")
 
 
 def test_a_flag_of_a_skipped_driver_is_ignored_and_said(host):
     """INST-26, INST-55."""
-    session(host)
     root = drivers(host)
     done = host.run(root / "install.sh", "--yes", "--skip", "a", "--a-opt", "v")
     assert done.returncode == 0, done.stdout + done.stderr
     assert "--a-opt is the a driver's, which is skipped: ignored." in done.stderr
-    assert calls(done, "hook a") == [] and not (host.user_units() / "a.service").exists()
+    assert calls(done, "hook a") == []
     assert sorted(p.name for p in host.bin().iterdir()) == ["b-cmd"]
 
 
@@ -866,11 +725,9 @@ def test_what_install_sh_does_not_take_stops_it_before_anything_changes(host, ar
 @pytest.mark.parametrize("a, b, says", [
     ("{not json", B, "drivers/a/driver.json: not valid JSON"),  # INST-59
     ({**A, "skipFlag": "--no-a"}, B, "drivers/a/driver.json: the manifest has no key skipFlag"),  # --skip a alone skips it
-    ({**A, "units": [{"name": "a.service", "command": "serve.sh", "user": "root"}]}, B, "drivers/a/driver.json: units[0] has no key user"),
+    ({**A, "units": []}, B, "drivers/a/driver.json: the manifest has no key units"),
     ({**A, "launchers": [{"name": "b-cmd", "command": "run.sh"}]}, B,
      "drivers/a/driver.json and drivers/b/driver.json both declare the launcher b-cmd"),  # INST-60
-    ({**A, "units": [{"name": "b.service", "command": "serve.sh"}], "flags": []}, B,
-     "drivers/a/driver.json and drivers/b/driver.json both declare the unit b.service"),
     (A, {**B, "flags": [{"name": "--a-opt"}]}, "drivers/a/driver.json and drivers/b/driver.json both declare the flag --a-opt"),
     (A, {**B, "flags": [{"name": "--dev"}]}, "drivers/b/driver.json declares the flag --dev, which is install.sh's own"),
 ])

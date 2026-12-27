@@ -211,7 +211,7 @@ def build_web_server(root: Path) -> None:
 
 def options(root: Path) -> None:
     asked = json.load(sys.stdin)
-    found = {"without": [name for name in asked["without"] if name in docker.root_stack.DRIVERS], "flags": asked["flags"]}
+    found = {"without": [name for name in asked["without"] if name in docker.root_stack.drivers_in(template(root))], "flags": asked["flags"]}
     if "web" not in found["without"]:
         found["web"] = web(root, {option.removeprefix("web."): its for option, its in asked["given"].items() if option.startswith("web.")})
     json.dump({"options": found, "flags": docker.stack("status")["options"].get("flags") or []}, sys.stdout)

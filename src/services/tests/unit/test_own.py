@@ -190,13 +190,15 @@ def test_a_mirror_a_run_that_was_ending_left_is_removed_by_the_next_daemon(world
     p.pass_files("/x", {"k": "dg=="})
     [folder] = (world.home / ".agent-workspaces").iterdir()
     [secret] = (world.home / ".local/state/claude-sandbox/sessions/secrets").iterdir()
-    monkeypatch.setattr(world.svc.own, "clear", lambda run, said: time.sleep(60))  # it is killed there
+    over = threading.Event()
+    monkeypatch.setattr(world.svc.own, "clear", lambda run, said: over.wait(60))  # it is killed there
     threading.Thread(target=world.driver.close_run, args=(RUN,), daemon=True).start()
     until(lambda: RUN in world.svc.ending and not world.svc.runs)
     world.svc.stop()
     assert folder.exists() and secret.exists()
     world.start()
     until(lambda: not folder.exists() and not secret.exists() and world.svc.store.ask("record.list", {"collection": "runs"}) == [])
+    over.set()
 
 
 # --- volumes: whose (PLG-71, SBX-37, SBX-42) -----------------------------------------------------------------------------

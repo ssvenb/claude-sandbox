@@ -11,11 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import ADDRESSES, Executor, drop_block, drop_holds, new_block, prepare
+from acceptance.services import ADDRESSES, Executor, drop_block, drop_holds, new_block, prepare, until
 from services.interface import server, wire
 from services.interface.wire import Error
 from services.sandbox.host import contained, daemon
-from support.runtime import Fake
+from support.runtime import Fake, Quiet
 
 RUNTIME = daemon.Runtime
 
@@ -58,7 +58,8 @@ def serve(env, monkeypatch):
     the test's end; the sandbox service on a runtime of the test's, its `.fake` (support/runtime.py). A run it has open stays so though nothing holds it: a test of the lapse sets UNHELD itself."""
     monkeypatch.setattr(server, "UNHELD", 600.0)
     monkeypatch.setattr(contained, "LEAVES", 0.0)  # no executor runs in the containers here, to end them
-    started = []
+    started, before, quiet = [], set(threading.enumerate()), threading.Event()
+    monkeypatch.setattr(Quiet, "__iter__", lambda self: (there for there in [self.there, None] if there is not None or quiet.wait() and False))  # to the test's end
 
     def start(service, fake=None, **more):
         """`fake`: that of the daemon before this one, whose workloads run on; False: none, but this machine's Docker."""
@@ -73,11 +74,34 @@ def serve(env, monkeypatch):
     yield start
     def over(*args, **more):
         raise Error("failed", "the test is over")
+    monkeypatch.setattr(daemon, "UNTIE", 0.01)  # between two tries to remove what is asked for no more
     for service in reversed(started):
         service.stop()
-        for name in ("ask", "_ask"):  # what still ends of its runs, a minute later in the middle of another test, asks this machine's Docker nothing
+        for name in ("ask", "_ask"):  # what still ends of its runs asks this machine's Docker nothing
             if hasattr(service, name):
                 setattr(service, name, over)
+    quiet.set()
+
+    def ended() -> bool:
+        """Whether nothing of a run still ends and no credential is refreshed any more, each such thread let go of what it waits for: one that waits on
+        says what fails without the test's HOME, up to a minute later, in the middle of another test. (A connection's threads wait for its client, and say nothing.)"""
+        for service in started:
+            for job in list(service.jobs.jobs.values()) if service.jobs is not None else ():
+                service.jobs.ended(job, "the test is over")
+            for stop in list(getattr(service, "refreshers", {}).values()):
+                stop.set()
+            if isinstance(service, daemon.Sandbox):
+                service.contained.reached.set()
+                for run in list(service.ending.values()):
+                    run.gone.set()
+            if hasattr(service, "fake"):
+                for name in [n for n, w in list(service.fake.workloads.items()) if w["state"] == "running"]:
+                    service.fake.ends(name)
+                for watch in list(service.fake.watches):
+                    watch.told.put(None)
+        return not [t for t in threading.enumerate() if t not in before
+                    and (getattr(getattr(t, "_target", None), "__module__", None) or "").startswith(("services.sandbox.", "services.credentials."))]
+    assert until(ended, 20, 0.01), "a service of the test's goes on after it"
 
 
 class Played:

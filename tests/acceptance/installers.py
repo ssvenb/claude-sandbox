@@ -238,7 +238,7 @@ class Host:
         environment `uv sync`, a stand-in here, would have made."""
         root = self.tmp / name
         root.mkdir()
-        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock", "agents", "plugins", "web", "Dockerfile", ".dockerignore", ".venv"):
+        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock", "agents", "plugins", "Dockerfile", ".dockerignore", ".venv"):
             (root / link).symlink_to(REPO / link)
         (root / "drivers").mkdir()
         for driver, (manifest, files) in drivers.items():

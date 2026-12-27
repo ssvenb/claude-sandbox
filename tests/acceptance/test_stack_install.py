@@ -75,8 +75,8 @@ def test_STK_05_the_image_is_built_from_the_checkout_less_what_no_image_is_to_ha
 
 
 def test_STK_05_an_image_of_the_same_inputs_is_kept_and_one_of_others_is_not(user):
-    """STK-05, STK-06, INST-25: run again with nothing changed: no build, though the files are newer; a file of the code, of a driver's, of the web pages' or of a plugin's part of them, the pages' own lock, a plugin's `hostPackages` or the environment's lock changed: one build each time; a file the image has nothing of
-    (a test, what a build by hand left in web/) changed: none. Each run brings the stack up: only root's program knows what of it is to be made anew."""
+    """STK-05, STK-06, INST-25: run again with nothing changed: no build, though the files are newer; a file of the code, of a driver's among it, a plugin's `hostPackages` or the environment's lock changed: one build each time; a file the image has nothing of
+    (a test, the web UI's pages) changed: none. Each run brings the stack up: only root's program knows what of it is to be made anew."""
     ok(user.go())
     assert len(user.stack.built) == 1
     for f in (user.root_ / "src").rglob("*.py"):
@@ -93,35 +93,28 @@ def test_STK_05_an_image_of_the_same_inputs_is_kept_and_one_of_others_is_not(use
         found = json.loads(manifest.read_text())
         manifest.write_text(json.dumps({**found, "hostPackages": [*found.get("hostPackages", []), "hello"]}))
     for what, change in (("a service's code", lambda: (user.root_ / "src/services/agent/host/daemon.py").open("a").write("\n# changed\n")),
-                         ("a driver's code", lambda: (user.root_ / "drivers/a/main.py").write_text("# new\n")), ("the pages' code", lambda: (user.root_ / "web/src/new.ts").write_text("export {}\n")),
-                         ("a plugin's part of the pages", lambda: (user.root_ / "plugins/mermaid/web/new.ts").write_text("export {}\n")), ("the pages' lock", lambda: (user.root_ / "web/package-lock.json").open("a").write("\n")),
+                         ("a driver's code", lambda: (user.root_ / "drivers/a/main.py").write_text("# new\n")),
                          ("a plugin's hostPackages", package), ("the environment's lock", lambda: lock.write_text(text + "\n# changed\n"))):
         change()
         ok(user.go())
         assert len(user.stack.built) == 1, f"STK-05: {what} changed, and {len(user.stack.built)} images were built"
-    for name in ("src/services/tests/unit/test_new.py", "plugins/vpn/tests/unit/test_new.py", "drivers/a/tests/unit/test_new.py", "web/tests/unit/new.test.ts", "web/dist/index.html", "web/node_modules/x/index.js", "plugins/mermaid/web/node_modules/x/index.js"):
+    for name in ("src/services/tests/unit/test_new.py", "plugins/vpn/tests/unit/test_new.py", "drivers/a/tests/unit/test_new.py", "web/new.ts"):
         (user.root_ / name).parent.mkdir(parents=True, exist_ok=True)
         (user.root_ / name).write_text("x")
     ok(user.go())
     assert user.stack.built == [], "STK-05: built again for a file it has nothing of"
 
 
-def test_STK_05_STK_33_WEB_10_the_context_has_the_drivers_and_the_pages_sources_and_the_recipe_no_agents_program(user):
-    """STK-05, WEB-10, STK-33 (ARCHITECTURE.md, The host image): the context has the drivers' code and what the web pages are built from, with their lock; nothing that a build by hand left there; the recipe builds them (`npm ci`, `npm run build`), fetches oauth2-proxy and checks it against a SHA-256 that is given with it, and
-    names no npm package of an agent's."""
-    for name in ("web/dist/index.html", "web/node_modules/x/index.js", "plugins/mermaid/web/node_modules/x/index.js"):
-        (user.root_ / name).parent.mkdir(parents=True, exist_ok=True)
-        (user.root_ / name).write_text("of a build by hand")
+def test_STK_05_STK_33_the_context_has_the_drivers_code_and_the_recipe_no_agents_program(user):
+    """STK-05, STK-33 (ARCHITECTURE.md, The host image): the context has the drivers' code, each file of it, without its tests; the recipe and its arguments name no npm package of an agent's."""
+    (user.root_ / "drivers/b/tests/unit").mkdir(parents=True)
+    (user.root_ / "drivers/b/tests/unit/test_b.py").write_text("of a test")
     ok(user.go())
     image = built(user)
-    names = set(image["context"])
-    for wanted in ("drivers/b/b.sh", "web/package-lock.json", "web/src/main.tsx", "plugins/mermaid/web/package-lock.json", "agents/claude/agent.json"):
-        assert [n for n in names if n.endswith("/" + wanted)], f"STK-05: the context has no {wanted}"
-    assert not [n for n, text in image["files"].items() if text == b"of a build by hand"], "STK-05: what a build by hand left is in the context"
-    recipe = image["files"]["Dockerfile"].decode()
-    given = recipe + json.dumps(image["args"].get("build_args", {}))
-    assert re.search(r"npm\s+ci\b", recipe) and re.search(r"npm\s+run\s+build\b", recipe), "WEB-10: the recipe builds no pages"
-    assert "oauth2-proxy" in given and re.search(r"\b[0-9a-f]{64}\b", re.sub(r"@sha256:[0-9a-f]{64}", "", given)), "STK-05: no oauth2-proxy with its SHA-256"
+    for wanted in ("drivers/a/serve.sh", "drivers/b/b.sh", "agents/claude/agent.json"):
+        assert [n for n in image["context"] if n.endswith("/" + wanted)], f"STK-05: the context has no {wanted}"
+    assert b"of a test" not in image["files"].values(), "STK-05: a driver's tests are in the context"
+    given = image["files"]["Dockerfile"].decode() + json.dumps(image["args"].get("build_args", {}))
     programs = [p for p in (json.loads(f.read_text()).get("npmPackage") for f in user.root_.glob("agents/*/agent.json")) if p]
     assert programs and not [p for p in programs if p in given], f"STK-33: {programs} in the recipe"
 

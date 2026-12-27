@@ -18,13 +18,13 @@ def host(tmp_path):
 
 @pytest.fixture
 def user(host):
-    """The host with a user session of systemd, a broker and a stack; `.root` a checkout whose src/, agents/, plugins/ and web/ are its own; `.go(*args, **env)` install.sh run there, the requests of before forgotten."""
+    """The host with a user session of systemd, a broker and a stack; `.root` a checkout whose src/, agents/ and plugins/ are its own; `.go(*args, **env)` install.sh run there, the requests of before forgotten."""
     host.session()
     host.root_ = drivers(host)
-    for name in ("src", "agents", "plugins", "web", "Dockerfile", ".dockerignore"):
+    for name in ("src", "agents", "plugins", "Dockerfile", ".dockerignore"):
         (host.root_ / name).unlink()
-    ignore = shutil.ignore_patterns("tests", "__pycache__", "node_modules", "dist")
-    for name in ("src", "agents", "plugins", "web"):
+    ignore = shutil.ignore_patterns("tests", "__pycache__", "node_modules", "web")
+    for name in ("src", "agents", "plugins"):
         shutil.copytree(REPO / name, host.root_ / name, ignore=ignore)
     for name in ("Dockerfile", ".dockerignore"):
         shutil.copy2(REPO / name, host.root_ / name)

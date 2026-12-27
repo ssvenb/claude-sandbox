@@ -109,7 +109,7 @@ end(1, f"{tool}: unexpected call: {line}")
 
 
 # What the job's look into the image finds in one that may be passed on, as the program it runs in there prints it (.github/host_image.py's INSIDE).
-CLEAN = {"programs": {}, "npm": [], "debian": [["git", "vcs"], ["libc6", "libs"]], "python": {"fastapi": "MIT", "cryptography": "Apache-2.0 OR BSD-3-Clause"}, "others": ["/usr/local/bin/oauth2-proxy"], "pages": True}
+CLEAN = {"programs": {}, "npm": [], "debian": [["git", "vcs"], ["libc6", "libs"]], "python": {"fastapi": "MIT", "cryptography": "Apache-2.0 OR BSD-3-Clause"}, "others": ["/usr/sbin/policy-rc.d"], "pages": False}
 
 
 # --- the workflow -----------------------------------------------------------------------------------------------------
@@ -407,13 +407,14 @@ def a_new_agent(root):
     (root / "agents/another/agent.json").write_text(json.dumps({"name": "another", "npmPackage": "@another/cli", "signedIn": ["anothers-cli", "status"]}))
 
 
+# The last two are of an image that has web pages, which today's has not: the look then goes by the pages' lock files.
 # {what: (what a look finds besides, a change of the checkout's, what the check names)}
 FORBIDDEN = {"an agent's program on the PATH": ({"programs": {"claude": "/usr/local/bin/claude"}}, None, "claude"), "an agent's npm package": ({"npm": ["react", "@anthropic-ai/claude-code"]}, None, "@anthropic-ai/claude-code"),
              "another agent's, whose manifest is new": ({"npm": ["@another/cli"]}, a_new_agent, "@another/cli"),
              "a Debian package of non-free": ({"debian": [["git", "vcs"], ["unrar", "non-free/utils"]]}, None, "unrar"), "one of contrib": ({"debian": [["ttf-x", "contrib/fonts"]]}, None, "ttf-x"), "one of non-free-firmware": ({"debian": [["fw", "non-free-firmware/kernel"]]}, None, "fw"),
              "a Python package under another licence": ({"python": {"fastapi": "MIT", "closed": "Proprietary"}}, None, "closed"), "one under none": ({"python": {"bare": ""}}, None, "bare"), "one of whose two licences one is not in the list": ({"python": {"both": "MIT AND SSPL-1.0"}}, None, "both"),
-             "a program that nobody has listed": ({"others": ["/usr/local/bin/oauth2-proxy", "/usr/local/bin/stranger"]}, None, "/usr/local/bin/stranger"),
-             "a package of the pages under another licence": ({}, licence("web/package-lock.json", "react", "UNLICENSED"), "react"), "a plugin's package of the pages under none": ({}, licence("plugins/mermaid/web/package-lock.json", "mermaid", None), "mermaid")}
+             "a program that nobody has listed": ({"others": ["/usr/sbin/policy-rc.d", "/usr/local/bin/stranger"]}, None, "/usr/local/bin/stranger"),
+             "a package of the pages under another licence": ({"pages": True}, licence("web/package-lock.json", "react", "UNLICENSED"), "react"), "a plugin's package of the pages under none": ({"pages": True}, licence("plugins/mermaid/web/package-lock.json", "mermaid", None), "mermaid")}
 
 
 @pytest.mark.parametrize("what", FORBIDDEN)

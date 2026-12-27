@@ -263,25 +263,11 @@ def of_the_image(host, *command) -> stack_host.Done:
     return host.run(shlex.join(["docker", "run", "--rm", "--network", "none", "--user", f"{UID}:{GID}", "claude-sandbox-host", *command]))
 
 
-def test_STK_05_WEB_10_the_built_web_pages_are_in_the_image_and_the_node_that_built_them_is_not(stack):
-    """STK-05, WEB-10, STK-07: the pages are at web/dist beside the drivers' code, built from this checkout's sources: the page and each script and style it names are there, the plugins' parts of them too (mermaid's), and nothing of node_modules or of the sources; no Node and no npm is in the image, and the host needs none."""
-    assert stack.run("command -v node npm").status != 0, "the check itself: the test's host has a Node"
-    page = of_the_image(stack, "cat", "/opt/claude-sandbox/web/dist/index.html")
-    assert page.status == 0 and "<html" in page.said, f"WEB-10: {page.said[-500:]}"
-    named = re.findall(r'(?:src|href)="/?([^":?#]+\.(?:js|css))"', page.said)
-    assert named, f"WEB-10: the page names no script of its own: {page.said[:800]}"
-    listed = of_the_image(stack, "find", "/opt/claude-sandbox/web", "/opt/claude-sandbox/drivers", "-type", "f").said.splitlines()
-    assert not [n for n in named if f"/opt/claude-sandbox/web/dist/{n}" not in listed], f"WEB-10: of {named} there are not all"
-    assert "/opt/claude-sandbox/drivers/web/main.py" in listed and "/opt/claude-sandbox/drivers/orchestrator/main.py" in listed, "STK-05: the drivers' code is not there"
-    assert not [n for n in listed if "node_modules" in n or n.startswith("/opt/claude-sandbox/web/") and not n.startswith("/opt/claude-sandbox/web/dist/")], "STK-05: more of web/ than the pages"
-    assert of_the_image(stack, "sh", "-c", "grep -rlq mermaid /opt/claude-sandbox/web/dist").status == 0, "WEB-10: the plugins' parts are not in the pages"
-    assert of_the_image(stack, "sh", "-c", "command -v node npm npx").status != 0, "STK-05: the Node that built them is in the image"
-
-
-def test_STK_05_oauth2_proxy_is_in_the_image_and_starts(stack):
-    """STK-05: oauth2-proxy, of a pinned release, starts as NAME in a container of the image, and says its version."""
-    done = of_the_image(stack, "oauth2-proxy", "--version")
-    assert done.status == 0 and re.search(r"v?\d+\.\d+\.\d+", done.said), f"STK-05: {done.status} {done.said[-400:]}"
+def test_STK_05_the_drivers_code_is_in_the_image(stack):
+    """STK-05, STK-07: each driver's code of this checkout is in the image, at its place beside the services', without its tests."""
+    listed = of_the_image(stack, "find", "/opt/claude-sandbox/drivers", "-type", "f").said.splitlines()
+    lacking = [name for name in ("cli", "orchestrator", "web") if f"/opt/claude-sandbox/drivers/{name}/main.py" not in listed]
+    assert not lacking and not [n for n in listed if "/tests/" in n], f"STK-05: of the drivers' code there is not that of {lacking}: {listed[:10]}"
 
 
 def test_STK_33_the_image_has_no_agents_program(stack):

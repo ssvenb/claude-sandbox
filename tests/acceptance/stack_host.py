@@ -125,7 +125,7 @@ def earlier(commit: str) -> bytes:
 def present() -> bytes:
     """What this checkout holds, as a tar: the files git knows, and those it does not that are not ignored."""
     listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=REPO, capture_output=True, check=True).stdout
-    there = b"\0".join(f for f in listed.split(b"\0") if f and os.path.lexists(REPO / os.fsdecode(f)) and not f.startswith((b"lab/", b"research/", b"web/tests/", b".venv")))
+    there = b"\0".join(f for f in listed.split(b"\0") if f and os.path.lexists(REPO / os.fsdecode(f)) and not f.startswith((b"lab/", b"research/", b"web/", b".venv")))
     return subprocess.run(["tar", "--create", "--null", "--files-from=-", "--file=-", f"--owner={UID}", f"--group={GID}", "--numeric-owner"], cwd=REPO, input=there,
                           capture_output=True, check=True).stdout
 

@@ -46,6 +46,12 @@ class Stream:
         except queue.Empty:
             raise AssertionError(f"SBX-55: nothing came within {within:g} s") from None
 
+    def asked(self) -> str:
+        """The sweep that the container is told of next: its id."""
+        told = self.next()
+        assert isinstance(told, dict) and set(told) == {"sweep"}, f"SBX-55: the sweep's container was told {told}"
+        return told["sweep"]
+
     def close(self):
         self.wire.close()
 
@@ -73,9 +79,8 @@ def test_SBX_55_a_request_reaches_the_sweeps_container_and_its_lines_and_end_com
     ids = []
     for status in (0, 1):
         driver = stream("sweep_now")
-        asked = container.next()
-        assert set(asked) == {"sweep"} and asked["sweep"] not in ids, f"SBX-55: the container was told {asked}"
-        ids.append(asked["sweep"])
+        ids.append(container.asked())
+        assert len(set(ids)) == len(ids), f"SBX-55: two sweeps of one id: {ids}"
         for line in ("Deleted run a1a1a1 for good.", "Skipped project p: its source “lister” failed"):
             assert said(sandbox, id=ids[-1], line=line) == {"ok": None}
             assert driver.next() == {"line": line}
@@ -87,9 +92,9 @@ def test_SBX_55_two_drivers_that_ask_at_once_each_hear_their_own_sweep(sandbox, 
     """SBX-55, SVC-62: two drivers ask: the container is told of two, which it tells apart; each driver hears what is said of its own alone."""
     container = stream("sweep_requests")
     first = stream("sweep_now")
-    one = container.next()["sweep"]
+    one = container.asked()
     second = stream("sweep_now")
-    two = container.next()["sweep"]
+    two = container.asked()
     said(sandbox, id=two, line="Another sweep runs."), said(sandbox, id=two, exit=0)
     said(sandbox, id=one, line="Deleted run a1a1a1 for good."), said(sandbox, id=one, exit=0)
     assert [second.next(), second.next()] == [{"line": "Another sweep runs."}, {"exit": 0}] and [first.next(), first.next()] == [{"line": "Deleted run a1a1a1 for good."}, {"exit": 0}]
@@ -109,7 +114,7 @@ def test_SBX_55_a_container_that_connects_within_the_10_s_is_handed_the_request(
     driver = stream("sweep_now")
     assert until(lambda: True, 1) and driver.came.empty(), "SBX-55: given up at once"
     container = stream("sweep_requests")
-    asked = container.next()["sweep"]
+    asked = container.asked()
     said(sandbox, id=asked, exit=0)
     assert driver.next() == {"exit": 0}
 
@@ -118,7 +123,7 @@ def test_SBX_55_a_container_that_goes_while_it_sweeps_fails_the_request(sandbox,
     """SBX-55, SVC-61: the container's connection ends in the middle of a sweep: the driver, which waits for its end, is told that it failed, and does not wait for ever."""
     container = stream("sweep_requests")
     driver = stream("sweep_now")
-    said(sandbox, id=container.next()["sweep"], line="Deleted run a1a1a1 for good.")
+    said(sandbox, id=container.asked(), line="Deleted run a1a1a1 for good.")
     assert driver.next() == {"line": "Deleted run a1a1a1 for good."}
     container.close()
     answer = driver.next(60)

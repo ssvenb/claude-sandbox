@@ -5,7 +5,6 @@
     "khroma": "MIT"
   },
   "programs": {
-    "/usr/local/bin/oauth2-proxy": "MIT",
     "/usr/sbin/policy-rc.d": "Apache-2.0"
   }
 }

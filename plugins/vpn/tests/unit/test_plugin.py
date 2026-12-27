@@ -7,42 +7,8 @@ import pytest
 from support.harness import load
 
 vpn = load("plugins/vpn/plugin.py")
-
-
-def auth_file(sb, entries: dict, mode: int = 0o600) -> str:
-    path = sb.tmp / "auth.json"
-    path.write_text(json.dumps(entries))
-    path.chmod(mode)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
-    return str(path)
-
-
-class Died(Exception):
-    pass
-
-
-class Run:
-    tun = True  # whether the runtime's host has a tun device
-
-    def __init__(self, env, config):
-        self.env, self._config, self.spec = env, config, []
-
-    def config(self, filter=".", default=None):
-        value = self._config.get(filter.lstrip("."))
-        return default if value is None else value
-
-    def die(self, message):
-        raise Died(message)
-
-    def runtime(self, op):
-        assert op == "runtime.info"
-        return {"tun": self.tun}
-
-    def pass_feature(self, name):
-        self.spec.append(f"feature:{name}")
-
-    def pass_value(self, name, value):
-        self.spec.append(f"env:{name}={value}")
+stand_in = load("plugins/vpn/tests/stand_in.py")
+auth_file, Died, Run = stand_in.auth_file, stand_in.Died, stand_in.Run
 
 
 class Service:

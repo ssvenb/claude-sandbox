@@ -1,55 +1,14 @@
 """agents/claude/host/models.py: the models Anthropic's API lists, for a role's model (WEB-187),
 asked with the credential the group's runs use, which never comes out of it (WEB-188)."""
-import contextlib
-import http.server
 import json
 import os
-import threading
 import time
 
 import pytest
+from support.agents import redirecting
 from support.harness import load
 
 models = load("agents/claude/host/models.py")
-
-
-@contextlib.contextmanager
-def redirecting():
-    """A server that answers 302 to a second one, and what each was asked: (first's URL, asked)."""
-    asked = {"first": [], "second": []}
-
-    def handler(name, answer):
-        class H(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                asked[name].append((self.path, {k.lower(): v for k, v in self.headers.items()}))
-                answer(self)
-
-            def log_message(self, *args):
-                pass
-        return H
-
-    def ok(h):
-        h.send_response(200)
-        h.send_header("Content-Type", "application/json")
-        h.end_headers()
-        h.wfile.write(b'{"data": [{"id": "elsewhere"}]}')
-
-    second = http.server.HTTPServer(("127.0.0.1", 0), handler("second", ok))
-
-    def moved(h):
-        h.send_response(302)
-        h.send_header("Location", f"http://127.0.0.1:{second.server_port}/models")
-        h.end_headers()
-
-    first = http.server.HTTPServer(("127.0.0.1", 0), handler("first", moved))
-    for server in (first, second):
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        yield f"http://127.0.0.1:{first.server_port}", asked
-    finally:
-        for server in (first, second):
-            server.shutdown()
-            server.server_close()
 
 
 def answering(*pages, fail=None):

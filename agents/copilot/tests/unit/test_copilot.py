@@ -6,6 +6,7 @@ import shutil
 import signal
 
 import pytest
+from support.agents import auth_file
 from support.routes import served
 from support.harness import stub_agent
 
@@ -118,15 +119,6 @@ PLACEHOLDER = {"COPILOT_DEBUG_GITHUB_API_URL": "http://127.0.0.1:47930", "COPILO
 
 def routes_of(run):
     return run.routes
-
-
-def auth_file(sb, entries):
-    """In a settings directory of its own, beside HOME: nothing in it is read for an agent (USR-04)."""
-    path = sb.tmp / "settings/auth.json"
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps(entries))
-    path.chmod(0o600)
-    return path
 
 
 def test_copilot_needs_its_own_token_without_its_home_mounted(proxied):

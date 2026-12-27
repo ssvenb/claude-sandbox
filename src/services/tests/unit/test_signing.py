@@ -134,12 +134,13 @@ def test_SBX_57_the_command_has_the_login_and_its_input_and_what_it_leaves_comes
     monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "ca.pem"))
     odd = "it's $HOME \"x\""
     said, events = run(service, ["sh", "-c", 'printf "%s|" "$0" "$HTTPS_PROXY"; cat ~/.mine/login.json; read code; echo "[$code]"; echo new >~/.mine/login.json; exit 3', odd],
-                       login=b"old", env={"HTTPS_PROXY": "http://p"}, typed=b"the-code\n")
-    assert said == f"{odd}|http://p|old[the-code]\n" and events[-1] == {"exit": 3, "login": b64(b"new\n")}
+                       login=b"old", env={"HTTPS_PROXY": "http://u:$p@p"}, typed=b"the-code\n")
+    assert said == f"{odd}|http://u:$p@p|old[the-code]\n" and events[-1] == {"exit": 3, "login": b64(b"new\n")}
     [asked] = port.ops("workload.run")
     [network] = port.ops("network.create")
     assert asked["unprivileged"] and asked["reaper"] and asked["host_services"] and asked["user"] == "node" and "mounts" not in asked and "features" not in asked and asked["networks"] == [{"name": network["name"]}] and network["outbound"]
-    assert set(asked["env"]) == {"HTTPS_PROXY", *signing.NAMING} and (tmp_path / "place/authorities.pem").read_text() == "AUTHORITIES"
+    assert set(asked["env"]) == set(signing.NAMING), "INST-95: a proxy's password in the container's definition"
+    assert (tmp_path / "place/authorities.pem").read_text() == "AUTHORITIES"
     assert asked["name"].startswith("claude-sandbox-sign-in-") and not asked["name"].rpartition("-")[2].isdigit()
     lines = str([{k: v for k, v in a.items() if k != "input"} for o, a in port.asked if o.startswith("workload")])
     assert "old" not in lines and b64(b"old") not in lines and "it's" not in lines, "SEC-132: on a command line or in a definition"
@@ -236,3 +237,14 @@ def test_INST_136_a_sign_ins_image_is_an_old_one_once_a_session_of_the_agent_has
     port.images = [own, other, of("mine")]
     sandbox.remove_old(port, env, known, None)
     assert port.ops("image.remove") == [{"ids": [own["id"]]}]
+
+
+def test_SVC_27_the_op_is_an_agents_codes_without_a_run_alone(monkeypatch, tmp_path):
+    from services.interface.server import caller_of
+    from services.sandbox.host import daemon
+    monkeypatch.setenv("HOME", str(tmp_path))
+    service = daemon.Sandbox()
+    allowed = service.ops["agent_command"].callers
+    assert [who for who in ("driver", "plugin:p@0a1b2c", "agent:a@0a1b2c", "executor", "executor@0a1b2c", "holder@s", "agent:a", "plugin:p") if caller_of(who).kind in allowed] == ["agent:a", "plugin:p"]
+    with pytest.raises(Error, match="plugin:p may not call agent_command"):
+        next(service.agent_command(types.SimpleNamespace(caller=caller_of("plugin:p")), ["x"], {"path": "x"}))

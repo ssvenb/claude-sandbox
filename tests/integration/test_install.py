@@ -4,6 +4,7 @@ Every command either touches is stood in for, so nothing here changes the machin
 import json
 import os
 import shutil
+import socket
 import stat
 import subprocess
 
@@ -109,7 +110,13 @@ def test_STK_18_a_socket_that_was_made_for_another_user_is_made_anew_though_the_
     host.root()
     assert host.install_host().returncode == 0
     at = socket_of_the_broker(host)
+    stacks = at.parent.parent / "claude-sandbox-host/stack.sock"
+    stacks.parent.mkdir()
     try:
+        host.stub("stat", "echo 1001\n")
+        done = host.install_host()  # the socket unit of before had no socket of the stack's (SEC-123)
+        assert calls(done, "systemctl daemon-reload", "systemctl restart") == ["systemctl daemon-reload", "systemctl restart claude-sandbox-broker.socket"]
+        os.mknod(stacks, stat.S_IFSOCK | 0o600)
         host.stub("stat", "echo 4711\n")  # the user's of before
         done = host.install_host()
         assert done.returncode == 0, done.stdout + done.stderr
@@ -117,6 +124,8 @@ def test_STK_18_a_socket_that_was_made_for_another_user_is_made_anew_though_the_
         host.stub("stat", "echo 1001\n")  # svc's own
         assert calls(host.install_host(), "systemctl daemon-reload", "systemctl restart") == []
     finally:
+        stacks.unlink(missing_ok=True)
+        stacks.parent.rmdir()
         at.unlink()
         at.parent.rmdir()
 
@@ -467,27 +476,25 @@ def environment_file(host):
     return host.tmp / "home/.config/claude-sandbox/environment"
 
 
-def test_it_writes_the_environment_file_for_the_user_alone_with_path_and_the_sandboxs_settings_as_they_are(host):
-    """Values without a line break, spaces and all, are written as they are (INST-140); the variables
-    no longer honoured (SET-31) are not written (INST-88)."""
-    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers",
+def test_it_writes_the_environment_file_for_the_user_alone_with_the_settings_directory_and_what_env_names_as_they_are(host):
+    """Values without a line break, spaces and all, are written as they are (INST-140); no variable that is not named (INST-88)."""
+    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", "--env", "SANDBOX_ROLES_FILE",
                     env={"SANDBOX_SETTINGS_DIR": "/p a/b=c $HOME 'q'", "SANDBOX_AUTH_FILE": "/auth.json",
                          "SANDBOX_PROJECTS_DIR": "/not/this", "SANDBOX_DELEGATION_DIR": "", "SANDBOX_ROLES_FILE": "/not/this"})
     assert done.returncode == 0, done.stdout + done.stderr
     file = environment_file(host)
-    assert file.read_text().splitlines() == [f"PATH={host.stubs}:{host.system}", "SANDBOX_SETTINGS_DIR=/p a/b=c $HOME 'q'", f"CLAUDE_SANDBOX_SERVICES={BLOCKS[-1].value}"]
+    assert file.read_text().splitlines() == [f"SANDBOX_HOST_NAME={socket.gethostname()}", "SANDBOX_SETTINGS_DIR=/p a/b=c $HOME 'q'", "SANDBOX_ROLES_FILE=/not/this"]
     assert oct(file.stat().st_mode & 0o777) == "0o600"
     assert not list(file.parent.glob(".environment.*"))  # nothing left of its writing
 
 
-@pytest.mark.parametrize("name", ["PATH", "SANDBOX_SETTINGS_DIR"])
+@pytest.mark.parametrize("name", ["MINE", "SANDBOX_SETTINGS_DIR"])
 @pytest.mark.parametrize("brk", ["\n", "\r"])
 def test_a_value_with_a_line_break_stops_install_sh_naming_it_and_leaves_the_environment_file(host, name, brk):
     """INST-140: no value may add a line to the environment file."""
     environment_file(host).parent.mkdir(parents=True)
     environment_file(host).write_text("PATH=/kept\n")
-    value = f"{host.stubs}:{host.system}:/odd{brk}PATH=/evil" if name == "PATH" else f"/x{brk}PATH=/evil"
-    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", env={name: value})
+    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", *(["--env", "MINE"] if name == "MINE" else []), env={name: f"/x{brk}PATH=/evil"})
     assert done.returncode == 1 and f"{name} contains a line break" in done.stderr, done.stdout + done.stderr
     assert environment_file(host).read_text() == "PATH=/kept\n"
 
@@ -498,7 +505,7 @@ def test_a_second_run_writes_the_environment_file_anew_from_its_own_environment(
     environment_file(host).chmod(0o666)
     again = host.install()
     assert again.returncode == 0, again.stdout + again.stderr
-    assert environment_file(host).read_text() == f"PATH={host.stubs}:{host.system}\nCLAUDE_SANDBOX_SERVICES={BLOCKS[-1].value}\n"
+    assert environment_file(host).read_text() == f"SANDBOX_HOST_NAME={socket.gethostname()}\n"
     assert oct(environment_file(host).stat().st_mode & 0o777) == "0o600"
 
 
@@ -510,7 +517,7 @@ def test_a_link_at_the_environment_file_is_replaced_never_written_through(host):
     done = host.install()
     assert done.returncode == 0, done.stdout + done.stderr
     assert elsewhere.read_text() == "theirs\n"
-    assert not environment_file(host).is_symlink() and environment_file(host).read_text().startswith("PATH=")
+    assert not environment_file(host).is_symlink() and environment_file(host).read_text().startswith("SANDBOX_HOST_NAME=")
 
 
 def test_what_is_missing_is_named_with_the_install_host_command(host):

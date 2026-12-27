@@ -17,7 +17,7 @@ from acceptance.services import AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon as
 from support.records import put_beside
 from support.harness import REPO, host_environment, fake_engine
 from support.poll import write_whole
-from support.web import FAKE_DOCKER, STUB, vscode_engine
+from support.web import FAKE_DOCKER, STUB, signed_in, vscode_engine
 
 FONTS = "https://fonts.googleapis.com/**"
 
@@ -132,6 +132,7 @@ def board(tmp_path, browser, ui_dist):
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")}
     host_environment(tmp_path, env)
+    signed_in(tmp_path)
     # HOME's session daemon: the sandbox service's, of this checkout, as its unit has it answer (INST-142).
     daemon = service_daemon(tmp_path, SANDBOX, env, root=sandbox)
     # And the other services a run is opened on, as their units have them answer: deleting a run's last

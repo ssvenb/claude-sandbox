@@ -217,7 +217,7 @@ class Command:
         labels = self.signing.labels()
         self.ask("network.create", {"name": network(self.name), "outbound": True, "labels": labels})
         self.ask("workload.run", {"name": self.name, "image": image, "labels": labels, "command": "sh", "args": ["-c", HOLDS],
-                                  "env": {**self.env, **(dict.fromkeys(NAMING, AUTHORITIES) if authorities else {})}, "user": USER, "unprivileged": True, "reaper": True,
+                                  "env": dict.fromkeys(NAMING, AUTHORITIES) if authorities else {}, "user": USER, "unprivileged": True, "reaper": True,
                                   "networks": [{"name": network(self.name)}], "host_services": True, "input": True})
         attachment = self.ask("workload.attach", {"name": self.name, "start": {}})
         ended: dict = {}
@@ -247,10 +247,12 @@ class Command:
             return None
 
     def _files(self, authorities: bytes | None) -> bytes:
-        """A tar of what the container is handed: the command, for HOLDS to read, so that a login or an argument is on no command line; the authorities; the login."""
+        """A tar of what the container is handed: the command with its variables, for HOLDS to read, so that neither is on a command line or in the container's definition,
+        which has a proxy's password else (INST-95); the authorities; the login."""
+        command = "".join(f"export {name}={shlex.quote(value)}\n" for name, value in self.env.items()) + f"set -- {shlex.join(self.command)}\n"
         out = io.BytesIO()
         with tarfile.open(fileobj=out, mode="w") as tar:
-            for name, data in (("command", f"set -- {shlex.join(self.command)}\n".encode()), (os.path.basename(AUTHORITIES), authorities), ("login", self.data)):
+            for name, data in (("command", command.encode()), (os.path.basename(AUTHORITIES), authorities), ("login", self.data)):
                 if data is not None:
                     info = tarfile.TarInfo(name)
                     info.size, info.mode = len(data), 0o600

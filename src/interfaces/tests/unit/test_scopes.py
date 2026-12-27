@@ -9,6 +9,7 @@ import pytest
 from support.records import keep
 from support.harness import driver
 
+from common.host import Die
 from interfaces.driver.host import config, kept, scopes
 
 

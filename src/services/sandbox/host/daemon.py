@@ -369,7 +369,7 @@ class Sandbox(Service):
         self.op("sweep_now", callers=("driver",), stream=True)(self.sweeps.now)
         self.op("sweep_requests", callers=("driver",), stream=True)(self.sweeps.requests)
         self.op("sweep_said", args={"id": "string", "line": ("string", False), "exit": ("integer", False)}, callers=("driver",))(self.sweeps.said)
-        self.op("agent_command", args={"command": "array", "env": ("object", False), "login": "object", "build": ("boolean", False)}, callers=("agent",),
+        self.op("agent_command", args={"command": "array", "env": ("object", False), "login": "object", "build": ("boolean", False)}, callers=("poll",),
                 stream=True)(self.agent_command)
         self.op("run_plugins", args={"run": "string"}, callers=("driver",))(self.run_plugins)
 
@@ -1825,9 +1825,9 @@ class Sandbox(Service):
             self.sweeping = False
 
     def agent_command(self, call, command, login, env=None, build=False):
-        """SBX-57: refused to an agent of a run: it is for its code without one, a job of the user's executor's."""
-        if call.run is not None:
-            raise Error("refused", f"{call.caller.identity} may not call agent_command: it is a run's")
+        """SBX-57: an agent's code's without a run, which only the user's executor starts; not a plugin's."""
+        if not call.caller.identity.startswith("agent:"):
+            raise Error("refused", f"{call.caller.identity} may not call agent_command: it is an agent's")
         its = self.signing.command(call.caller.name, command, env or {}, login, build, lambda: call.closed.is_set() or self.stopping.is_set())
         call.said = its.heard
         yield {}

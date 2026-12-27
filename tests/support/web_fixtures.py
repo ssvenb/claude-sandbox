@@ -15,7 +15,7 @@ from support.harness import REPO, fake_engine
 
 sys.path.insert(0, str(REPO / "drivers/web"))
 from domain import sessions, state
-from support.web import STUB, UI, build_ui, vscode_engine  # noqa: F401
+from support.web import STUB, UI, build_ui, signed_in, vscode_engine  # noqa: F401
 
 from interfaces.driver.host import runs
 from interfaces.driver.host import sessions as held
@@ -47,6 +47,7 @@ def ui(tmp_path, ui_dist):
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")}
     host_environment(tmp_path, env)
+    signed_in(tmp_path)
     # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer (INST-142).
     sandbox = service_daemon(tmp_path, SANDBOX, env)
     # And its polling service, as its container has it answer (POLL-01: no client starts one).

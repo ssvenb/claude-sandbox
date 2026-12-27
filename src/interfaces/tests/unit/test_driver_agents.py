@@ -15,7 +15,7 @@ def service(services_home, stand_in):
 
     def answer(request):
         said = answers.get(request["op"])
-        return said.answer() if isinstance(said, Error) else {"ok": said}
+        return said.answer() if isinstance(said, Error) else said if request["op"] == "sign_in" else {"ok": said}
     standing = stand_in("agent", answer)
     standing.answers, standing.env = answers, services_home.env
     return standing
@@ -28,13 +28,25 @@ def asked(service) -> list:
 def test_an_agents_commands_are_the_agent_services_as_the_driver(service):
     """AGS-11: its sign-in and its code, whether it is signed in, what it suggests: asked with its name, the result
     as the service answers it."""
-    service.answers.update(signed_in=True, sign_in="https://claude.com/x?a=1", sign_in_code="", suggest={"servers": ["/x"]})
+    service.answers.update(signed_in=True, sign_in=[{"ok": {}}, {"event": {"link": "https://claude.com/x?a=1"}}, {"end": True}], sign_in_code="", suggest={"servers": ["/x"]})
     assert agents.signed_in("a", service.env) is True
-    assert agents.sign_in("a", service.env) == "https://claude.com/x?a=1"
+    assert [*agents.sign_in("a", service.env)] == [{"link": "https://claude.com/x?a=1"}]
     assert agents.sign_in_code("a", " good ", service.env) == ""
     assert agents.suggest("a", service.env) == {"servers": ["/x"]}
     assert asked(service) == [("signed_in", {"agent": "a"}, "driver"), ("sign_in", {"agent": "a"}, "driver"),
                               ("sign_in_code", {"agent": "a", "code": " good "}, "driver"), ("suggest", {"agent": "a"}, "driver")]
+
+
+def test_WEB_339_a_sign_in_says_what_the_build_prints_as_it_comes_and_why_there_is_no_link(service):
+    built = {"event": {"building": "Step 1"}}
+    service.answers["sign_in"] = [{"ok": {}}, built, {"event": {"link": "x"}}, {"end": True}]
+    assert [*agents.sign_in("a", service.env)] == [{"building": "Step 1"}, {"link": "x"}]
+    for said, why in (([{"ok": {}}, built, {"error": {"kind": "failed", "message": "not built"}}], "^not built$"), ([{"ok": {}}, built, {"end": True}], "start it again")):
+        service.answers["sign_in"] = said
+        steps = agents.sign_in("a", service.env)
+        assert next(steps) == {"building": "Step 1"}
+        with pytest.raises(agents.HookFailed, match=why):
+            next(steps)
 
 
 def test_the_services_environment_is_the_drivers_own_where_none_is_given(service, monkeypatch):

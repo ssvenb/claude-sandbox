@@ -249,7 +249,7 @@ def test_the_other_ops_argv_carry_only_flags_of_the_fixed_list():
              api.build_argv(api.check("image.build", {"tag": "claude-agent:x", "build_args": {"A": "1"},
                                                       "labels": {"claude-sandbox.i": "d"}, "target": "t", "pull": True}), 7),
              api.images_argv(api.check("image.list", {"built": True})), api.kill_argv("c", 10), api.disconnect_argv("n", "c"),
-             api.network_remove_argv("n"), api.list_argv(7, api.check("sandbox.list", {"labels": {"claude-sandbox.run": "r"}})),
+             api.network_remove_argv("n"), api.members_argv("n"), api.list_argv(7, api.check("sandbox.list", {"labels": {"claude-sandbox.run": "r"}})),
              api.images_argv(api.check("image.list", {"reference": "claude-agent"}))]
     for argv in argvs:
         options = argv[:argv.index("c")] if "c" in argv else argv  # an exec's command comes after its container
@@ -402,6 +402,18 @@ def test_each_network_has_a_block_no_other_network_of_the_machine_overlaps_until
     engine.execute("network.remove", {"network": "a"})
     engine.create("b")
     assert engine.blocks()[-1] == "10.0.0.16/28"
+
+
+def test_NET_07_a_network_that_is_removed_is_left_first_by_each_container_that_does_not_run_too(engine, monkeypatch):
+    """Regression: Docker removes it from beside one that has ended or is about to start, which then never starts again ("network … not found"): the web driver's, after a boot, and any service's."""
+    engine.create("a")
+    [nid] = engine.networks_
+    engine.networks_[nid]["Containers"] = {"runs": {}}
+    real = engine.run
+    monkeypatch.setattr(engine, "run", lambda argv: real(argv) or ("runs\nstopped\n" if argv[0] == "ps" else ""))
+    engine.execute("network.remove", {"network": "a"})
+    assert ["ps", "--all", "--quiet", "--no-trunc", "--filter", f"network={nid}"] in engine.argv
+    assert [argv[-1] for argv in engine.argv if argv[:2] == ["network", "disconnect"]] == ["runs", "stopped"] and engine.argv[-1][:2] == ["network", "rm"]
 
 
 def test_a_block_another_process_took_meanwhile_is_passed_over_and_any_other_no_is_said(engine):

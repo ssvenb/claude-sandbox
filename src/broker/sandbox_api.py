@@ -503,6 +503,11 @@ def disconnect_argv(network, cid):
     return ["network", "disconnect", "--force", network, cid]
 
 
+def members_argv(network):
+    """Every container of a network, running or not."""
+    return ["ps", "--all", "--quiet", "--no-trunc", "--filter", f"network={network}"]
+
+
 def network_remove_argv(network):
     return ["network", "rm", network]
 
@@ -1423,7 +1428,8 @@ class Executor:
             return {}
         if op == "network.remove":
             network = self.network(a["network"])
-            for cid in network.get("Containers") or {}:
+            # Those that do not run too, which Docker does not say are on it: one could never start again without it.
+            for cid in dict.fromkeys([*(network.get("Containers") or {}), *self.run(members_argv(network["Id"])).split()]):
                 with contextlib.suppress(DockerFailed, NoSuchContainer):  # it left, or ended, meanwhile
                     self.run(disconnect_argv(network["Id"], cid))
             self.run(network_remove_argv(network["Id"]))

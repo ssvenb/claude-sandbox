@@ -86,7 +86,6 @@ import json
 import os
 import queue
 import re
-import shutil
 import socket
 import secrets
 import sys
@@ -103,7 +102,7 @@ from orchestration.host.storage import Storage  # noqa: E402
 from services.interface import wire  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service, check_args, hung_up  # noqa: E402
 from services.sandbox.host import planned, reach, sandbox  # noqa: E402
-from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, OF, PROCESS, RUN, SESSION, Contained, container, secret  # noqa: E402
+from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, PROCESS, RUN, SESSION, Contained, container, secret  # noqa: E402
 from services.sandbox.host.renewing import Renewing  # noqa: E402
 from services.interface.server.jobs import USERS, Failed  # noqa: E402
 from services.sandbox.host import sessions as held  # noqa: E402
@@ -117,7 +116,6 @@ LEFT = 15  # seconds more it has to end what the job left and to say so (JOB-11)
 WAIT = 60  # seconds stage and exit_wait wait at most, per call
 LIVE = 1.0  # seconds between two looks of a stream at whether its client is still there
 LOGS = "page-logs"  # in a run's directory: what each page server prints
-PLANS = ("plan", "plan.next")  # in a run's directory: the plan of a run of before stage 4's part 4.3b2 (SBX-49)
 HOLDER = Path(__file__).resolve().parent / "holder.py"
 WORD = 2.0  # seconds a container's end waits for what its process says of it over its connection
 ABANDONED = 60.0  # seconds a plan handed waits for its run to be opened
@@ -139,7 +137,6 @@ AGENTS = "sandbox"  # who a run's agent container is tied by: no plugin's or age
 REACH = ("workload.exec", "workload.inspect", "workload.log", "workload.remove")  # what a plugin or the agent asks of one container (SBX-43)
 UNTIE = 3  # seconds a run's exit hooks wait, at most, for its tied containers to go (SBX-14)
 RESTARTED = 30.0  # seconds a run's process has to hold its run again once this service is on the runs' networks (SVC-37), and an executor to connect once its container runs (SBX-35)
-KILLED = 5.0  # seconds a run's executor of before has, once it is refused, to kill the run's job (SBX-49)
 LEAVING = 30  # seconds a run waits, at most, for the container of one of its run id that has closed to go
 UNTIES = 10  # tries to remove a tied container, UNTIE seconds apart
 SETTLE = 0.2  # seconds a watcher's changes are gathered for: streamed text changes a summary with every word
@@ -373,14 +370,14 @@ class Sandbox(Service):
         return Storage("sandbox", {**RUNS, **held.KEEPS, **held.OF_RUNS, **DRIVERS, "tied": ("record", 1)}, env)
 
     def working(self, run_id):
-        return [LOGS, *PLANS]
+        return [LOGS]
 
     def _ending_again(self, run, state: dict) -> threading.Event:
         """A run that had closed as the daemon before this one went, its job not ended yet, or something of it still to
         remove: still closing (SBX-04). `state`: what its record kept of it (KEEPS)."""
         closing = Run(run.id, run.args, run.dir, dict(state))
         closing.closed.set()
-        closing.untied, closing.gone, closing.finished, closing.hookless = threading.Event(), threading.Event(), threading.Event(), None
+        closing.untied, closing.gone, closing.finished = threading.Event(), threading.Event(), threading.Event()
         with self.lock:
             self.claims.setdefault(self._plain(closing), []).append(closing)
         job = state.get("job")
@@ -410,8 +407,6 @@ class Sandbox(Service):
         super().restore()
         for run in self.runs.values():
             run.lapse = float("inf")
-        for folder in (f for name in PLANS for f in self.dir.glob(f"runs/*/{name}") if f.parent.name not in self.runs):  # what a service of before left
-            shutil.rmtree(folder, ignore_errors=True)
         self.sessions = held.Sessions(self.dir, self.store, self.home, self._launching, self._never_connected, self._over, self._mirrored)
         self.sessions.restore()
         self.taken_back.set()
@@ -501,7 +496,7 @@ class Sandbox(Service):
         for s in self.sessions.live():
             c = there.get(container(RUN, s.id))
             if c is None and first and s.taken_back:
-                self._of_before(s)
+                self._never_started(s)
             elif c is None and s.until != held.NEVER or c is not None and c["state"] == "ended":
                 self._run_ended(s, c)
         with self.lock:
@@ -525,12 +520,12 @@ class Sandbox(Service):
             threading.Thread(target=self._sweep_networks, daemon=True, name="networks").start()
 
     def _sweep_networks(self) -> None:
-        """NET-07: the networks of sessions that nothing goes on of; one without a session's label, of before stage 4's part 4.3b2, by its run."""
+        """NET-07: the networks of sessions that nothing goes on of."""
         try:
             for n in self._ask("network.list", {"labels": {HOME: self.contained.home()}}):
-                run_id, sid = n["labels"].get(OF, ""), n["labels"].get(SESSION)
-                with self.turn_of(run_id if sid is None else f"session {sid}"):
-                    if not (self.wanted(sid) if sid is not None else run_id in self.runs or run_id in self.leaving or run_id in self.ending):
+                sid = n["labels"].get(SESSION, "")
+                with self.turn_of(f"session {sid}"):
+                    if not self.wanted(sid):
                         self._ask("network.remove", {"name": n["name"]})
         except Error as e:
             self.log.warning(f"not all networks of runs that are over could be removed: {e.message}; they are looked for again when the service starts")
@@ -571,39 +566,35 @@ class Sandbox(Service):
                     s.failed(why + self.contained.said(name), (c and c["exit"]) or 1)
         threading.Thread(target=tell, daemon=True).start()
 
-    def _of_before(self, s) -> None:
-        """SBX-49: a session that is kept as running and has no container of its own: one that a service of before stage 4's part 4.3b2 started, or whose
-        start this service's own end cut short. It is over at once, stopped, and its run with it: no exit hook runs, its holder and its run's executor
-        are refused where they still ask, and everything that is known to be its run's goes, its agent's container by its name where nothing says which
-        it is."""
+    def _never_started(self, s) -> None:
+        """SBX-49: a session that is kept as running and has no container of its own: this service's own end cut its start short, say. It is over at once,
+        stopped, and its run with it, whose job has ended; what was made for the run goes."""
         run_id = held.run_of(s.key, s.run_id)
         with self.lock:
             run = self.runs.get(run_id) or self.leaving.get(run_id) or self.ending.get(run_id)
-        if run is not None:
-            run.hookless = self.jobs.turning_away(run)  # before anybody of it hears that it is over
-        s.stopped("the session was started by an earlier version of the sandbox, or its start was cut short: it is ended, and can be resumed")
+        s.stopped("the session's start was cut short: it is ended, and can be resumed")
 
         def end():
             if run is not None:
                 if getattr(run, "stage", None) is not None:
-                    self.jobs.ended(run.stage, "its session was started by an earlier version of the sandbox")
+                    self.jobs.ended(run.stage, "its session's start was cut short")
                 self.close(run)
                 run.finished.wait(UNTIE * UNTIES)
-            self._agents_gone(s, ("volume.remove", f"workspace/{s.run_id}"))
-        threading.Thread(target=end, daemon=True, name=f"of before {s.id}").start()
+            self._agents_gone(s)
+        threading.Thread(target=end, daemon=True, name=f"never started {s.id}").start()
 
-    def _agents_gone(self, s, *more: tuple) -> None:
-        """What the run of a session that is over has left under its run id, its agent's container and `more` ((op, name) each), removed, unless a run of that id is open or ends."""
+    def _agents_gone(self, s) -> None:
+        """The agent's container that the run of a session that is over has left, removed, unless a run of that id is open or ends."""
         with self.naming:  # none starts a container of that name meanwhile
             with self.lock:
                 others = [*self.runs.values(), *self.leaving.values(), *self.ending.values()]
             if not s.run_id or any(self._plain(o) == s.run_id for o in others):
                 return
-            for op, what in (("workload.remove", sandbox.container_name(s.run_id)), *more):
-                try:
-                    self._ask(op, {"name": what})
-                except Error as e:
-                    self.log.warning(f"session {s.id}: its run's {what} could not be removed: {e.message}; it goes as another run opens")
+            name = sandbox.container_name(s.run_id)
+            try:
+                self._ask("workload.remove", {"name": name})
+            except Error as e:
+                self.log.warning(f"session {s.id}: its run's {name} could not be removed: {e.message}; it goes as another run opens")
 
     def hand_plan(self, call, plan):
         """The plan of a run whose process no session has (runs.command() without one): its files put where the run's executor finds them. The run is to be
@@ -840,7 +831,6 @@ class Sandbox(Service):
         self.printed[run.id] = Printed()
         run.untied = threading.Event()  # set once it closed and the containers tied to it are gone (SBX-14); first: closing() needs it
         run.gone = threading.Event()  # and once its plugins' processes are, which have longer (SBX-38)
-        run.hookless = None  # one of before (SBX-49): set once its executor is refused; its job is never told to run its exit hooks
         run.finished = threading.Event()  # and once nothing of it is still to end
         others = self._claim(run)
         if restored:
@@ -1028,8 +1018,6 @@ class Sandbox(Service):
                 if not self.jobs.ended_within(job, EXIT_HOOKS + LEFT):
                     self.log.warning(f"run {run.id}: its executor does not say that its job has ended; it is taken as ended")
                 self.jobs.close(run)
-            if run.hookless and job is not None and run.hookless.wait(RESTARTED):  # SBX-49: its executor is refused, and kills the job without its hooks (JOB-13): till then the job is told nothing
-                self.stopping.wait(KILLED)
             try:  # before the run is taken as ended: one opened again has these anew (SBX-26)
                 self.own.clear(run, self.said(run, printed))
             except Exception as e:  # noqa: BLE001 - logged, and the run ended all the same
@@ -1051,7 +1039,7 @@ class Sandbox(Service):
                     except Error as e:
                         self.log.warning(f"run {run.id}: its record could not be removed: {e}; it is taken for a closing run as the service starts")
             self._finished(run)
-            if run.state.get("session"):  # None: a run of before stage 4's part 4.3b2
+            if run.state.get("session"):  # None: its opening was refused before it had one
                 self._tidy(run.state["session"])
         threading.Thread(target=end, daemon=True, name=f"end {run.id}").start()
 
@@ -1283,9 +1271,7 @@ class Sandbox(Service):
             raise Error("refused", f"{call.caller.identity} may not call exit_wait: it is no run's")
         deadline = time.monotonic() + max(0, min(wait, WAIT))
         closed = call.run.closed.wait(deadline - time.monotonic())
-        if closed and call.run.hookless:  # looked at last: it was put there before the run closed
-            self.stopping.wait(max(0.0, deadline - time.monotonic()))
-        if not closed or call.run.hookless:
+        if not closed:
             return False
         # SBX-14: once the containers tied to the session are gone, or have had their time.
         return call.run.untied.wait(max(0.0, deadline - time.monotonic()))
@@ -1728,9 +1714,8 @@ class Sandbox(Service):
         return name if name == sandbox.container_name(self._plain(run)) else None
 
     def _tied(self, run_id: str) -> dict:
-        """An entry of before stage 4's part 4.3a, a name alone, says of no container that it is the run's (SBX-48)."""
         found = self.kept("record.get", collection="tied", key=[run_id])
-        return {name: entry for name, entry in found["value"].items() if isinstance(entry, dict)} if found and isinstance(found["value"], dict) else {}
+        return found["value"] if found and isinstance(found["value"], dict) else {}
 
     def _tie(self, run_id: str, tied: dict) -> None:
         self.kept("record.put", collection="tied", key=[run_id], value=tied)

@@ -461,9 +461,7 @@ def test_SBX_33_NET_07_what_is_of_no_session_it_keeps_goes_as_it_starts_and_noth
 
 @pytest.mark.parametrize("what", ["ended", "gone"])
 def test_SBX_34_WEB_37_SBX_49_a_session_whose_container_ended_meanwhile_is_lost_and_one_without_any_was_stopped(sb, monkeypatch, what):
-    """The second is one that a service of before part 4.3b2 started: the web UI resumes it not by itself."""
-    if what == "gone":
-        monkeypatch.setattr(sandbox_daemon, "RESTARTED", 0.5)  # its executor is not there to be refused
+    """The second is one whose start was cut short: the web UI resumes it not by itself."""
     sid = sb.session(meta={"project": "p"})
     sb.hold(sid), sb.open(sid)
     sb.executes().job()
@@ -487,7 +485,7 @@ def test_SBX_34_WEB_37_SBX_49_a_session_whose_container_ended_meanwhile_is_lost_
 
 
 def test_SBX_33_the_agents_container_that_an_ended_session_left_goes_as_the_service_starts_and_that_of_an_open_run_stays(sb):
-    """Regression: a session of the default branch's version ended as the broker was restarted for the update, which its container outlived."""
+    """Regression: a session ended while its container, which the service was killed before it removed, ran on."""
     first = sb.session()
     sb.hold(first).send({"exit": 0})
     sb.over(first)
@@ -506,8 +504,8 @@ def test_SBX_33_the_agents_container_that_an_ended_session_left_goes_as_the_serv
     assert f"sandbox-{RID}" in sb.fake.workloads
 
 
-def test_SBX_49_nothing_is_said_to_be_of_before_until_the_runtime_answers(sb):
-    """After a boot every session would look like one."""
+def test_SBX_49_no_session_is_taken_as_stopped_until_the_runtime_answers(sb):
+    """After a boot every session would look like one whose start was cut short."""
     sid = sb.session()
     sb.hold(sid)
     sb.svc.stop()
@@ -517,63 +515,6 @@ def test_SBX_49_nothing_is_said_to_be_of_before_until_the_runtime_answers(sb):
     sb.fake.up.set()
     sb.over(sid)
     assert sb.get(sid)["lost"] is True
-
-
-def test_SBX_49_a_holder_of_before_that_connected_first_is_let_go_of_and_refused_from_then_on(sb):
-    """Regression: it was back before the runtime had answered, held a session that then was over, and waited on that connection for good."""
-    sid = sb.session()
-    sb.hold(sid)
-    sb.svc.stop()
-    sb.fake.workload_remove(sb.own(sid))
-    sb.start(answers=False)
-    h = sb.hold(sid)
-    sb.fake.up.set()
-    sb.over(sid)
-    until(lambda: h.recv() is None)
-    with pytest.raises(AssertionError):
-        sb.hold(sid)
-
-
-def test_SBX_49_no_exit_hook_of_a_run_of_before_runs_though_its_job_is_back_first(sb, monkeypatch):
-    """Regression: its job asked whether the run was over before its executor was refused, which kills it, and ran them."""
-    monkeypatch.setattr(sandbox_daemon, "KILLED", 1.0)
-    sid = sb.session()
-    sb.hold(sid), sb.open(sid)
-    job = sb.executes().job()
-    sb.svc.stop()
-    for name in (sb.own(sid), sb.executor(sid)):
-        sb.fake.workload_remove(name)
-    sb.start(answers=False)
-    back, said, gone = sb.executes(running=[job["id"]]), [], sandbox_daemon.threading.Event()
-    own = RunSandbox(token(sb.home, f"agent:a@{RUN}"), sb.env)
-
-    def asks():  # as the job does (stages.py): until it is killed
-        while not gone.is_set() and not said:
-            try:
-                said.extend(["over"] if own.exit_wait(1) else [])
-            except Error as e:
-                said.append(e.message)
-    asking = sandbox_daemon.threading.Thread(target=asks, daemon=True)
-    asking.start()
-    sb.fake.up.set()
-    sb.over(sid)
-    assert back.ended.wait(10)  # its connection is ended, and it is refused as it comes back (JOB-13)
-    sandbox_daemon.time.sleep(0.5)  # however long that takes it
-    assert not said, said
-    late = Executor(sb.home, "sandbox", f"executor@{RUN}", [job["id"]])
-    late.close()
-    assert late.first["error"]["kind"] == "refused" and not said, (late.first, said)
-    gone.set()
-    until(lambda: RUN not in sb.svc.runs and RUN not in sb.svc.ending)
-    asking.join(5)
-
-
-def test_SBX_49_what_a_service_of_before_laid_out_of_a_plan_goes(sb):
-    left = sb.svc.run_dir("ffffff-00000000") / "plan/settings"
-    left.mkdir(parents=True)
-    (left / "auth.json").write_text("hunter2")
-    sb.start()
-    assert not left.parent.exists()
 
 
 def test_a_look_that_fails_in_a_way_nobody_thought_of_is_not_the_last(sb, monkeypatch):

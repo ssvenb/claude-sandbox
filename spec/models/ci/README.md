@@ -1,7 +1,7 @@
 # The CI model
 
 `ci.smt2` models REQUIREMENTS.md's Tests in CI (SPEC-47): one CI run, a push's or a pull request
-event's, which tests and checks it runs and whether it pushes the host image. What the run changes is taken as CI-06 and CI-07 say for the
+event's, which tests and checks it runs and whether it pushes the host image. The web server's image goes by the same rules, by itself (CI-46): what is drawn for the host image holds for it too. What the run changes is taken as CI-06 and CI-07 say for the
 tests and as CI-15 says for the Mermaid check. The tests' layout (CI-01, CI-02) is not drawn.
 
 The diagram shows one run, and beside it the auto-merge of one pull request. Each transition is labelled with its condition and the requirements whose
@@ -15,6 +15,7 @@ stateDiagram-v2
     state "Pull request event, not a draft" as Ready
     state "Pull request event, a draft" as Draft
     state "Unit tests of the changed components and tests/unit" as Unit
+    state "Every unit test" as Whole
     state "No unit tests" as NoUnit
     state "Only tests/unit" as Cross
     state "Changed acceptance folders run, no integration tests" as Acc
@@ -32,11 +33,14 @@ stateDiagram-v2
     Push --> Unit : the shared test harness changed, every component's unit tests (CI-17)
     Push --> NoUnit : only acceptance folders changed, or nothing (CI-09)
     Push --> Cross : only files of no component outside the shared harness changed (CI-18), no component's unit tests (CI-08)
+    Push --> Whole : the default branch, and what the host image is built from changed or not to be compared, whichever files the push changes (CI-44)
+    Whole --> Acc : (CI-04, CI-10)
     Unit --> Acc : changed acceptance folders still there (CI-04), nothing else (CI-10)
     NoUnit --> Acc : (CI-04, CI-10)
     Cross --> Acc : (CI-04, CI-10)
     Ready --> Integ : integration and acceptance tests of changed and dependent components (CI-05, CI-20), of every component on shared files (CI-12), every unit test (CI-05)
     Ready --> Integ : into the default branch with plugin, agent or service files changed, the image tests and the tests across components (CI-21)
+    Ready --> Integ : .github/ci.py or .github/host_image.py changed, the tests across components (CI-45)
     Draft --> Nothing : (CI-11)
     state "Lint and trace checks only" as Lint
     Acc --> Checks
@@ -54,6 +58,7 @@ stateDiagram-v2
     Pushed --> Moved : the commit still the default branch's head (CI-33)
     Pushed --> Stays : no longer its head (CI-33)
     Passed --> Stays : building, pushing or moving the tag fails, and with it the run's check (CI-35)
+    Passed --> Stays : the image built holds an agent's program or what may not be passed on, nothing pushed and the run's check fails (CI-43)
     Passed --> Stays : any other event, nothing built for the registry (CI-36)
     Failed --> Stays : no image pushed, where a test or the lint, trace or model check failed (CI-34)
     Moved --> [*]
@@ -81,7 +86,7 @@ model's README when the run changes the Mermaid check's workflow (CI-16).
 A push that changes a file of no component outside the shared test harness (`examples/`, `spec/`,
 `.github/`, `run.sh`, `install.sh`, `README.md`, `pyproject.toml`, …) runs the unit tests across
 components (CI-18) and no component's unit tests but those of the components it changes (CI-08). One that
-changes the shared test harness runs every component's unit tests (CI-17). A push that changes nothing
+changes the shared test harness runs every component's unit tests (CI-17), and so does one to the default branch after which a host image is due (CI-44). A push that changes nothing
 counts as changing only acceptance folders (CI-09).
 
 What a push changes (CI-06) is taken on every branch against the branch's head before the push, so a
@@ -98,7 +103,9 @@ the tests across components (CI-21).
 
 The host image is pushed on a push to the default branch alone, once that push's tests and its lint, trace and
 model checks have passed, and only where the digest of what it is built from (CI-40, not drawn) is not that of the
-image the tag `main` names (CI-41) or that one cannot be read (CI-42); the Mermaid check does not hold it up (CI-34). No other image is pushed (CI-37, not
+image the tag `main` names (CI-41) or that one cannot be read (CI-42); the Mermaid check does not hold it up (CI-34). Where that digest differs or cannot be compared, the push runs every unit test
+first, whichever files it changes, so that no image holds code whose unit tests failed on an earlier push (CI-44). An image that holds an
+agent's program, or anything whose licence does not let it be passed on, is not pushed (CI-43). No image but these two is pushed (CI-37, not
 drawn). What the pushing job may reach and what the image may not hold (CI-38, CI-39) are SECURITY.md's.
 
 The auto-merge is modelled apart from the event: one pull request as it is when CI looks at it, and whether

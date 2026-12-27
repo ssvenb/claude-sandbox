@@ -210,7 +210,6 @@ class Session:
             except PortError as e:
                 LOG.warning(f"session {self.id}: not everything kept of it could be removed: {e}; it is gone from the list all the same")
         with contextlib.suppress(OSError):  # gone with its last item
-            (self.dir / "log").unlink(missing_ok=True)  # what the holder said of a session of before stage 4's part 4.3b2
             self.dir.rmdir()
         self.all.tidy(self.id)
 
@@ -329,14 +328,12 @@ class Session:
                 self.ended(status)
 
     def stopped(self, why):
-        """SBX-49: one that an earlier version of the service started, whose processes have no container: ended as a stop ends it."""
+        """SBX-49: there is no process of it, since its start was cut short: ended as a stop ends it."""
         with self.lock:
             if self.exit is None:
                 self._stopping()
                 self._say(why)
                 self.ended(-1)
-                if self.holder is not None:  # it may be back already: it is refused as it connects again, and ends its process (SBX-29)
-                    self.holder.put(None)
 
     def _say(self, text):
         """The service's own word as its session ends, after all its process printed. Caller holds `lock`."""
@@ -396,8 +393,6 @@ class Session:
         s.until = NEVER  # until the daemon is on the runs' networks (Sessions.awaited)
         if s.exit is None:
             s._take_in()
-        else:  # one that ended under a service of before stage 4's part 4.3b1 says still that its prompts wait
-            s._undelivered()
         return s
 
     def _fresh(self):

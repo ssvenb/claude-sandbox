@@ -119,18 +119,18 @@ missing secret, and without the write permission its `Merge` job fails.
 
 ## Release notes
 
-- **What the sandbox keeps is in one Docker volume**, no longer in your home: run `sudo ./install-host.sh --user NAME` and then `./install.sh` after updating. A file for a
-  project's `/data` can no longer be put into `~/.local/share/claude-sandbox/data` by hand: from the host, root alone gets at a project's data. The copy of a run's `/workspace` is no longer in
-  `~/.agent-workspaces` either: the web UI's VS Code button shows it.
+- **What the sandbox keeps is in one Docker volume**, no longer in your home. A file for a project's `/data` can no longer be put into `~/.local/share/claude-sandbox/data` by hand:
+  from the host, root alone gets at a project's data. The copy of a run's `/workspace` is no longer in `~/.agent-workspaces` either: the web UI's VS Code button shows it.
 - **Demos are reached through the web UI alone**: run `./install.sh` after updating. No port of a demo's container is published on this machine
   any more. Opened at `localhost`, the web UI links a demo at `http://<RUN_ID>-<port>.localhost:<the web UI's port>/`; behind `serve-oauth.py`
   as before. Started with `--bind HOST --insecure-no-login`, it opens a free port of that address for each demo while it is live: a firewall
   of this machine's has to let those through. Behind a proxy of your own, a demo is `<RUN_ID>-<port>.` before the web UI's name, which the proxy has to pass on.
-- **The sandbox's services, and the runs' own processes, run in containers**: run `sudo ./install-host.sh --user NAME` and then `./install.sh` after updating.
-  The first sets up the services' compose file and a system unit; the second builds their image and brings them up in place of their systemd user units, which it removes.
-  - **`./install.sh` ends the running sessions**, says which, and stops them in order, their exit hooks included. Each can be resumed; what is only in its
-    `/workspace` is lost: **push your work first**. Coming from a version whose services did not run in containers yet, `sudo ./install-host.sh` already
-    ends them, as it restarts Docker's broker: it warns, and names them by their run ids.
+- **The sandbox's services, and the runs' own processes, run in containers**. An installation of before is moved over once, by a script at the
+  repository's root, and then set up like a fresh one: after updating the checkout, run
+  `sudo ./migrate-to-stack.py --user NAME`, `sudo ./install-host.sh --user NAME` and `./install.sh`, in this order. The two installers stop, and name the script, until it was run.
+  - **The script ends the running sessions**, says how many and which, and stops them in order, their exit hooks included. Each can be resumed; what is only in its
+    `/workspace` is lost: **push your work first**. It then removes the systemd user units, the command `claude-sandbox-web` and the Docker broker of
+    before, and says with which `--bind HOST` to run `./install.sh` where the web UI had one.
   - The credential proxy's container does not reach the host's loopback: a route (`upstream-proxy`) or a `tokenUrl` at `localhost` or `127.0.0.1`
     stops the run. Have that service listen on an address of Docker's bridge too, and name it as `host.docker.internal`.
   - The proxy checks upstreams against the certificates of the host's system store as `./install.sh` last found it, whatever `SSL_CERT_FILE` says in the shell a run is started in.

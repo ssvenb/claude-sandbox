@@ -365,7 +365,10 @@ class Stack:
                     if name in opened:
                         continue
                     if name.startswith(OPTIONAL):
-                        opened[name] = self.option_opened(optional[m["target"]], user)
+                        try:
+                            opened[name] = self.option_opened(optional[m["target"]], user)
+                        except Refused as e:  # it was one that may be when the options were handed over
+                            raise Refused(f"{e}: put it back, or run ./install.sh, which works out anew what is mounted") from None
                         are[name] = os.fstat(opened[name]).st_ino  # of a file too: the user's programs replace theirs (USR-22)
                         continue
                     opened[name] = self.environment(user) if name == ENVIRONMENT else sources.open(m["target"], user)  # each at its place on the host

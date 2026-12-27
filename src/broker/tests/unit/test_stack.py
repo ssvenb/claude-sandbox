@@ -740,6 +740,16 @@ def test_SEC_122_a_line_that_is_no_variable_is_refused_and_not_repeated(world, t
     assert "the option environment: its line" in said and "nothing" not in said and kept(world) == before
 
 
+def test_a_mounted_directory_that_is_gone_since_stops_the_stack_naming_it_and_the_remedy(world):
+    """At a boot, say, which the journal tells of."""
+    (world.home / "a").mkdir()
+    world.stack().up(mounts=[mount(world.home / "a")], environment="")
+    (world.home / "a").rmdir()
+    said = refused(world.stack().up)
+    assert str(world.home / "a") in said and "./install.sh" in said and len(world.calls()) == 1
+    world.stack().restart("poll")  # which has it not
+
+
 def test_the_options_come_together(world):
     assert "environment is missing" in refused(lambda: world.stack().up(mounts=[])) and "mounts is missing" in refused(lambda: world.stack().up(environment=""))
 

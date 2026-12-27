@@ -31,6 +31,7 @@ from common.host import Die
 from interfaces.service.host.client import Error
 
 from . import auth, checks, config, scopes, settings
+from .user_jobs import _answer as print_line
 
 MASKED = "(saved, not shown)"  # what a driver is shown for a secret (a type's `secrets`, auth.types) that is set
 FILES = {"system": scopes.system_file, "roles": scopes.roles_file, "auth": auth.auth_file}
@@ -295,12 +296,8 @@ def answer(env: dict, asked: dict) -> dict:
 
 
 def worker() -> int:
-    def say(value: dict) -> None:
-        data = json.dumps(value).encode() + b"\n"
-        while data:
-            data = data[os.write(1, data):]
-    say({"ready": True})
+    print_line({"ready": True})
     for line in sys.stdin.buffer:
         asked = json.loads(line)
-        say({"id": asked.get("id"), **answer(dict(os.environ), asked)})
+        print_line({"id": asked.get("id"), **answer(dict(os.environ), asked)})
     return 0

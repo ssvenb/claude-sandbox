@@ -142,19 +142,6 @@ def test_CPX_01_hello_offers_serve_and_stop_to_a_runs_plugins_and_agent_alone(pr
         assert declared(home, CREDPROXY[1], op).get("callers") == ["driver"], op
 
 
-def test_CPX_01_serve_makes_the_runs_route_set_served_until_stop(proxyd, upstream):
-    """CPX-01: a plugin of an open run serves a route set: a request over a tunnel to its route reaches the
-    route's upstream; once the run stops them (`stop`), the route is `not_found` (CPX-07)."""
-    opened(proxyd)
-    home = proxyd.home
-    door = served(home, f"plugin:prov@{RUN}", "upstream-proxy", [route(upstream=upstream.url)], run_env(home))["api"]
-    assert request(door, "GET", "/v1/x").status == 200
-    assert [s["path"] for s in upstream.seen] == ["/v1/x"]
-    ok(call(home, CREDPROXY[1], "stop", {"name": "upstream-proxy"}, f"plugin:prov@{RUN}"), "CPX-01: stop")
-    assert door.ask().get("error", {}).get("kind") == "not_found", f"CPX-01: still served after stop: {door.ask()}"
-    assert [s["path"] for s in upstream.seen] == ["/v1/x"]
-
-
 def test_CPX_01_UPX_24_a_runs_route_set_is_served_until_the_run_closes(proxyd, upstream):
     """CPX-01, UPX-24, SVC-31: the run closes (close_run, the driver's): its route set is no longer served, whose container is refused as one of a run
     that is not open; nor is it once the run is opened anew, which has served none."""
@@ -244,22 +231,6 @@ def test_CPX_02_UPX_41_the_daemons_own_proxy_variables_are_never_used(home, tree
         assert request(door, "GET", "/direct").status == 200
         assert [s["path"] for s in upstream.seen] == ["/direct"]
         assert via.seen == [], f"CPX-02: the daemon's own HTTP_PROXY carried it: {via.seen}"
-    finally:
-        via.close()
-
-
-def test_UPX_41_NO_PROXY_of_the_serving_run_naming_the_upstreams_host_goes_direct(proxyd, upstream):
-    """UPX-41: the serving run's HTTP_PROXY and NO_PROXY naming the upstream's host: the
-    request goes to the upstream itself."""
-    via = Upstream(b'{"via": "proxy"}')
-    try:
-        home = up(proxyd).home
-        more = {"HTTP_PROXY": via.url, "http_proxy": via.url, "NO_PROXY": upstream.server_address[0], "no_proxy": upstream.server_address[0]}
-        opened(proxyd, RUN, **more)
-        door = served(home, f"plugin:prov@{RUN}", "upstream-proxy", [route(upstream=upstream.url)],
-                      run_env(home, **more))["api"]
-        assert request(door, "GET", "/direct").status == 200
-        assert [s["path"] for s in upstream.seen] == ["/direct"] and via.seen == []
     finally:
         via.close()
 

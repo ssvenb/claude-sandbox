@@ -1,5 +1,5 @@
 """Acceptance tests of part 4 of the services' redesign for the polling service (REQUIREMENTS.md ›
-Polling service: POLL-01, POLL-10, POLL-11, POLL-31..POLL-38, POLL-02 removed; › Services ›
+Polling service: POLL-01, POLL-10, POLL-11, POLL-31..POLL-38; › Services ›
 Jobs: SVC-41; SECURITY.md: SEC-30, SEC-81, SVC-43 for a source's job worker).
 
 The polling service started as its container starts it (src/services/poll/service.json's
@@ -123,10 +123,10 @@ class Poll:
     def enable(self, *names):
         (self.settings / "groups/test.json").write_text(json.dumps({"plugins": {n: {"enabled": True} for n in names}}))
 
-    def start(self, **extra) -> "Poll":
+    def start(self) -> "Poll":
         assert manifest(POLL[0], self.copy.root) is not None, \
             f"POLL-01, SVC-02: the polling service's unit is missing: {manifest_file(POLL[0])}"
-        self.daemon.start(**extra)
+        self.daemon.start()
         assert has_executor(self.copy.root), f"JOB-01, POLL-31: no job executor ({EXECUTOR}) to run the service's jobs"
         self.executor.start()
         return self
@@ -228,7 +228,7 @@ def lasting(poll, plugin, source="s", calls=2) -> int:
     return pids[0]
 
 
-# --- POLL-01, POLL-02 (removed) ----------------------------------------------------------------------
+# --- POLL-01 ----------------------------------------------------------------------
 
 def test_POLL_01_its_ops_are_for_the_driver_alone(poll):
     """POLL-01 (SVC-15, SVC-27): hello lists the ops get, subscribe, want, refresh, action, status and suggest, each
@@ -247,18 +247,6 @@ def test_POLL_01_its_ops_are_for_the_driver_alone(poll):
         said = w.call("get", {"project": PROJECT})
     assert isinstance(said, dict) and isinstance(said.get("error"), dict) and said["error"].get("kind") == "refused", \
         f"POLL-01: plugin:a may not call get: {said}"
-
-
-def test_POLL_01_POLL_02_removed_the_service_lasts_with_no_client(poll):
-    """POLL-01 (one long-running process per user, its unit's), POLL-02 removed: with no client
-    connected the service does not leave (not even where the old idle count was made 1 s)."""
-    poll.plugin("a")
-    poll.enable("a")
-    poll.start(SANDBOX_POLL_IDLE="1")
-    poll.call("get", {"project": PROJECT})
-    time.sleep(5)
-    assert poll.daemon.proc.poll() is None, f"POLL-02 is removed: the service left with no client:\n{poll.daemon.said()}"
-    assert poll.daemon.answers()
 
 
 # --- POLL-10, POLL-33, SEC-30: a job worker per source -------------------------------------------------

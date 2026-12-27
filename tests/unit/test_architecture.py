@@ -477,7 +477,7 @@ def opened_containers(text: str) -> list[str]:
             **SERVICE_IS, "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_SERVICES": wire.named()}, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.mounted": mounted},
             "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/{BESIDE[name][0]}"], "healthcheck": {**ASKED, "test": ["CMD", "test", "-e", str(environment.READY)]},
             "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}},
-            "volumes": [bound(BESIDE[name][1], f"{state}/{BESIDE[name][1]}", True), bound("environment", environment.FILE, True)],
+            "volumes": [bound(BESIDE[name][1], f"{state}/{BESIDE[name][1]}", True), {**bound("environment", environment.FILE, True), **({"target": str(environment.ELSEWHERE)} if name == "user-executor" else {})}],
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "user-executor" else {}),  # NET-09
         } if name in BESIDE else {**SERVICE_IS, "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}}, **OF_THEIR_OWN[name]} if name in OF_THEIR_OWN else {
             **SERVICE_IS, "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_LOG": "${CLAUDE_SANDBOX_LOG:-}"},

@@ -72,8 +72,8 @@ async def _relay_ws(scope, receive, send, open_socket, host, headers):
         up = await ws_connect(f"ws://{host}{_target(scope)}", sock=sock, additional_headers=extra,
                               subprotocols=scope.get("subprotocols") or None, max_size=None, ping_interval=None,
                               user_agent_header=None, compression=None)
-    except (ValueError, OSError, WebSocketException):
-        return await send({"type": "websocket.close", "code": 1011})  # refused: the browser is told 403
+    except (ValueError, OSError, WebSocketException) as e:
+        return await JSONResponse({"error": str(e) or type(e).__name__}, 502)(scope, receive, send)  # the handshake's answer
     async with up:
         await send({"type": "websocket.accept", "subprotocol": up.subprotocol})
 

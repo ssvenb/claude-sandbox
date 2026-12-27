@@ -672,6 +672,13 @@ def test_the_template_names_places_that_the_program_takes(world, mounted):
     assert {Path(p).name: st.st_ino for p, st in mounted.items()} == {name: os.stat(at).st_ino for name, at in wanted.items()}
 
 
+def test_INST_93_STK_21_nothing_of_the_stacks_is_mounted_within_what_the_users_executor_has_of_the_home():
+    """Regression: the environment file was, in the settings directory: Docker makes a missing mount point, there an empty file of root's in the user's home."""
+    import yaml
+    its = yaml.safe_load(stack.render(TEMPLATE, "1234", "1235", "/home/x", "10.77.0.0/16"))["services"]["user-executor"]
+    assert [v["target"] for v in its["volumes"]] == ["/home/x/.local/state/claude-sandbox/executor.token", "/run/stack/environment"]
+
+
 def test_a_directory_that_is_another_reaches_its_own_service_alone(world, mounted):
     world.stack(binding=True).up()
     replaced(world.volume / "state/agent")

@@ -24,6 +24,7 @@ from pathlib import Path
 from interfaces.service.host.client import ADDRESSES, Client, Error
 
 FILE = ".config/claude-sandbox/environment"
+ELSEWHERE = Path("/run/stack/environment")  # where the user's executor has it: it has the settings directory itself mounted, in which Docker would make a missing mount point, a file of root's
 READY = Path("/tmp/claude-sandbox-ready")  # as src/broker/compose.yml looks for it
 LOOK, SOON = 10.0, 1.0  # seconds between two looks at whether the services answer: while they do, and while one does not
 ANSWERS = 5.0  # seconds one has to
@@ -37,7 +38,7 @@ class Refused(Exception):
 
 
 def path() -> Path:
-    return Path.home() / FILE
+    return ELSEWHERE if ELSEWHERE.exists() else Path.home() / FILE
 
 
 def read(file: Path | None = None) -> dict[str, str]:

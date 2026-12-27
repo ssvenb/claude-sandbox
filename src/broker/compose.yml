@@ -150,7 +150,8 @@ services:
     logging: {driver: journald, options: {tag: claude-sandbox-user-executor}}
     volumes:
       - {type: bind, source: /run/claude-sandbox-stack/executor.token, target: "@HOME@/.local/state/claude-sandbox/executor.token", read_only: true, bind: {create_host_path: false}}
-      - *environment
+      # Not at its place in the home: what is mounted of that, the settings directory among it, would have a file of root's made in it for this one.
+      - {type: bind, source: /run/claude-sandbox-stack/environment, target: /run/stack/environment, read_only: true, bind: {create_host_path: false}}
 
   # The sweep of the kept runs (SVC-63), hourly and as run.sh --sweep-runs asks through the sandbox service.
   sweep:

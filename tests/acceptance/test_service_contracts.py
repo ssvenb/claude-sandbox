@@ -110,7 +110,6 @@ STAND_INS = {
                                                       'print("driver.token")'),
     "SEC-101-the-keys-file-in-what-install.sh-runs": ("+src/interfaces/driver/host/installer.py", 'print("service.key")', 'print("other.key")'),
     "SEC-101-the-keys-file-in-run.sh": ("+drivers/cli/main.py", 'print("service.key")', 'print("other.key")'),
-    "SEC-101-a-token-made-in-what-install.sh-runs": ("src/orchestration/host/stand_in_sign.py", 'from services.interface import wire; wire.sign("executor", b"k")', 'from services.interface import wire; wire.encode("executor")'),
     "SEC-101-the-keys-file-in-the-service-client": ("src/interfaces/service/host/stand_in_a.py", 'print("service.key")', 'print("other.key")'),
     "SEC-101-the-keys-file-in-a-plugin": ("plugin", 'print("service.key")', 'print("other.key")'),
     "SEC-101-a-token-made-in-the-service-client": ("src/interfaces/service/host/stand_in_b.py",

@@ -70,9 +70,11 @@ PARTS = {
         {"part": "the rest", "take": ""},
     ],
     "cross": [
-        # Each file with a host of its own (tests/acceptance/stack_host.py: systemd, a Docker Engine, the services' stack), which its tests share: one file, one worker.
-        {"part": "the services' stack on a host of its own", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
-            "stack", "stack_whose", "stack_broker", "stack_demo"))},
+        # The services' stack on a host of the test's own (tests/acceptance/stack_host.py: systemd, a Docker Engine, the services' stack). Each test leaves it as it found it, and together they
+        # take a quarter of an hour: each worker brings a host, and takes the next test.
+        {"part": "the services' stack on a host of its own", "dist": "load", "take": "tests/acceptance/test_stack.py"},
+        # Each file with such a host, which its tests share: one file, one worker.
+        {"part": "the stack's host: whose a container is, the broker and a demo", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in ("stack_whose", "stack_broker", "stack_demo"))},
         # A run's VS Code; and a run with every kind of container there is, VS Code's among them, for what none of them may have of the host.
         {"part": "the stack's host: VS Code", "take": "tests/acceptance/test_stack_vscode.py tests/acceptance/test_stack_vscode_real.py tests/acceptance/test_stack_boundaries.py"},
         # The same, but tests of half a minute and more, any of which may run on any host: each worker brings one, and takes the next test.
@@ -100,10 +102,12 @@ PARTS = {
         {"part": "the host image for the registry", "dist": "load", "take": "tests/acceptance/test_ci_host_image.py"},
         # The stack's keys, and run.sh as its thin client: a host each, side by side.
         {"part": "the stack's host: the keys, and run.sh", "take": "tests/acceptance/test_stack_secrets.py tests/acceptance/test_stack_run_sh.py"},
+        # What the compose file's template may not open: the architecture check over a copy of the repository for each case, 20 s each; a worker has a copy of its own.
+        {"part": "the compose file's template", "dist": "load", "take": "tests/acceptance/test_stack_file.py"},
         # What the code and the workflows are to keep to: each check over a copy of the repository, some tens of seconds a file.
         {"part": "the repository's own checks", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
             "ci_auto_merge", "ci_lab", "ci_mermaid", "ci_parts", "ci_pull_request", "ci_push", "ci_trace", "code_owners", "core_names_no_plugin", "layers", "logging_code", "logging_container_code", "migration_code",
-            "documented", "plugin_web_dependencies", "service_contracts", "service_files", "stack_file", "storage_layers", "unit_commands", "user_files_code"))},
+            "documented", "plugin_web_dependencies", "service_contracts", "service_files", "storage_layers", "unit_commands", "user_files_code"))},
         {"part": "run.sh, the launch, the chat bridges and the rest", "take": ""},
     ],
     "pages": [

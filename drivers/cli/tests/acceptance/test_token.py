@@ -2,6 +2,7 @@
 With the real broker, a real Docker, and what run.sh connects to and opens: tests/acceptance/test_stack_run_sh.py."""
 import contextlib
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -84,7 +85,10 @@ def test_SEC_125_without_a_token_run_sh_stops_naming_install_sh(cli, token_broke
 
 
 def stopped(cli, command: str, **env) -> None:
-    done = cli.script(*COMMANDS[command], **env)
+    try:
+        done = cli.script(*COMMANDS[command], **env)
+    except subprocess.TimeoutExpired as e:
+        raise AssertionError(f"SEC-125: run.sh goes on without the broker's token: {e.stdout}") from None
     assert done.returncode == 1, f"SEC-125: exit status {done.returncode}: {done.stdout}{done.stderr}"
     assert re.search(r"^❌ run\.sh: .*\./install\.sh", done.stderr, re.M) and "Traceback" not in done.stderr, f"SEC-125: {done.stderr}"
     assert driver_token(cli.home).rpartition(".")[2] not in done.stdout + done.stderr, "SEC-125: the token is shown"

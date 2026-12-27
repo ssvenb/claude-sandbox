@@ -30,7 +30,7 @@ hold secrets. What of them Docker Compose is to know goes into a file beside roo
     flags          [[flag, value]]: those of install.sh's of the last run, as they were given: told again by `status` and to the web driver, and used for nothing else (INST-161, WEB-335)
 
 An address that is not there as the machine boots (STK-31) leaves the web server out until it is: up() notes that under STAGE (WAITS), and the broker, which runs as long as the stack does,
-calls it again.
+calls follow(), which brings that one container up once the address is there.
 
 Docker Compose finds the stack's containers by their labels, which another's container may have from its image. So whose one is goes by its name too,
 and what has the project's label alone is removed before Compose changes anything: beside it Compose may end with a service down and status 0 (SEC-121).
@@ -613,11 +613,21 @@ class Stack:
             os.unlink(note)
 
     def follow(self):
-        """Whether the web server is still to come (waits), which is then tried again."""
+        """STK-31: the web server brought up, where it is still to come (waits) and its address is there now; whether it was. No other container is touched: one whose mounts are others by
+        now is up()'s to make anew, when somebody asks for it. Those that make_way() removed stay away until back()."""
         if not os.path.exists(os.path.join(self.stage_dir, WAITS)):
             return False
-        self.up()
-        return True
+        with self.alone():
+            _, config, user = self.read()
+            options = self.its_options(user)
+            if os.path.exists(os.path.join(self.stage_dir, DOWN)) or not is_there((options.get("web") or {}).get("address", "")):
+                return False
+            file = self.with_options(config, options, user)
+            said = self.mount(config, user, [WEB_SERVER], options)
+            self.cleared()
+            self.start(config, file, said, "--no-deps", WEB_SERVER)
+            self.waits(options, False)
+            return True
 
     def restart(self, container):
         """STK-08: that container made anew, and no other touched."""
@@ -864,7 +874,8 @@ def handed(sign_in):
         "email_domains": [sign_in["domain"]], "skip_provider_button": True, "redirect_url": f"https://{host}/oauth2/callback",
         # The whole domain's, for the demos on its subdomains (WEB-20, WEB-21); by its name the web driver takes it out of what it relays (WEB-22).
         "cookie_domains": [f".{host}"], "cookie_name": "_oauth2_proxy",
-        "upstreams": [f"http://{WEB_SERVER}:{INNER[WEB_SERVER]}/"], "upstream_timeout": "200s",  # WEB-300: longer than the web UI waits for a plugin's server
+        # The dot: while it is gone its name is tried with none of the host's search domains, under which another could have it (compose.yml, dns_opt).
+        "upstreams": [f"http://{WEB_SERVER}.:{INNER[WEB_SERVER]}/"], "upstream_timeout": "200s",  # WEB-300: longer than the web UI waits for a plugin's server
         "request_logging": False,  # its lines have each request's whole address (SEC-87)
         **({"http_address": "", "https_address": at, "tls_cert_file": "/run/sign-in/tls.crt", "tls_key_file": "/run/sign-in/tls.key"} if tls else {"http_address": at}),  # WEB-276
     }

@@ -981,7 +981,7 @@ def test_INST_157_SEC_124_STK_36_the_sign_in_alone_is_published_and_its_secrets_
     files = {f.name: (f.read_text(), f.stat().st_mode & 0o777) for f in (whole.kept / "sign-in").iterdir()}
     assert {m for _, m in files.values()} == {0o400} and files["certificate"][0] == "of-the-certificate\n" and files["key"][0] == "of-the-key\n" and set(files) == set(stack.GIVEN)
     settings = tomllib.loads(files["settings"][0])
-    assert settings["client_secret"] == SIGNED["sign_in"]["client_secret"] and settings["email_domains"] == ["example.org"] and settings["cookie_domains"] == [".box.example.com"] and settings["upstream_timeout"] == "200s"
+    assert settings["client_secret"] == SIGNED["sign_in"]["client_secret"] and settings["email_domains"] == ["example.org"] and settings["cookie_domains"] == [".box.example.com"] and settings["upstream_timeout"] == "200s" and settings["upstreams"] == ["http://web-server.:8080/"]
     assert (settings["http_address"], settings["https_address"]) == ("", "0.0.0.0:4180") and settings["redirect_url"] == "https://box.example.com/oauth2/callback"
     elsewhere = (whole.tmp / "stage/options.yml").read_text() + (whole.kept / "options.json").read_text() + json.dumps(whole.stack().status()) + json.dumps(whole.calls())
     assert not [s for s in ("secret", "of-the-cookie", "of-the-client", "of-the-key", "of-the-certificate", "of-nina") if s in elsewhere]
@@ -1042,20 +1042,45 @@ def test_STK_28_a_stack_with_the_web_driver_is_told_how_it_is_reached(whole):
     assert "the option web is missing" in refused(lambda: whole.stack().up(**OPTIONS)) and whole.calls() == []
 
 
-def test_STK_31_a_web_server_whose_address_is_not_there_at_a_boot_is_left_out_and_follows_it(whole, monkeypatch, capsys):
+@pytest.fixture
+def late(whole, monkeypatch):
+    """The stack brought up as at a boot while the web UI's address is not there: the addresses that are, to change."""
     there = {"127.0.0.9"}
     monkeypatch.setattr(stack, "is_there", lambda address: address in there)
     whole.stack().up(**OPTIONS, web=BOUND)
     assert whole.stack().follow() is False
     there.clear()
-    capsys.readouterr()
-    for _ in range(2):
-        whole.stack().up()
+    whole.stack().up()
+    return there
+
+
+def test_STK_31_a_web_server_whose_address_is_not_there_at_a_boot_is_left_out_and_follows_it_alone(whole, capsys, late):
+    argv = whole.calls()[-1][0]
+    names = argv[argv.index("--remove-orphans") + 1:]
+    assert "web-server" not in names and {"web", "agent", "sandbox"} <= set(names)
+    whole.stack().up()
     said = capsys.readouterr().err
-    assert whole.calls()[-1][0][-1] != "--remove-orphans" and "web-server" not in (names := whole.calls()[-1][0][whole.calls()[-1][0].index("--remove-orphans") + 1:]) and {"web", "agent", "sandbox"} <= set(names)
     assert said.count("web-server") == 1 and "127.0.0.9" in said, said
-    there.add("127.0.0.9")
-    assert whole.stack().follow() is True and whole.calls()[-1][0][-1] == "--remove-orphans" and whole.stack().follow() is False
+    late.add("127.0.0.9")
+    assert whole.stack().follow() is True
+    argv = whole.calls()[-1][0]
+    assert argv[argv.index("up"):] == ["up", "--detach", "--no-build", "--pull", "never", "--no-deps", "web-server"], "another container than the web server is brought up"
+    done = len(whole.calls())
+    assert whole.stack().follow() is False and len(whole.calls()) == done
+
+
+def test_STK_31_USR_22_while_the_address_is_missing_nothing_is_brought_up(whole, late):
+    """Regression: the whole stack was, every 20 s, and the user's executor made anew each time a file it has mounted was replaced."""
+    done = len(whole.calls())
+    assert whole.stack().follow() is False and len(whole.calls()) == done
+
+
+def test_STK_31_INST_151_containers_that_made_way_stay_away_though_the_address_is_there(whole, late):
+    """Regression: the broker brought them back while install-host.sh installed what is installed beside no container."""
+    late.add("127.0.0.9")
+    (whole.tmp / "stage" / stack.DOWN).touch()
+    done = len(whole.calls())
+    assert whole.stack().follow() is False and len(whole.calls()) == done
 
 
 def test_STK_35_the_sign_ins_image_is_fetched_before_anything_is_another_and_never_at_a_boot(whole, capsys):

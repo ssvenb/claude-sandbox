@@ -101,7 +101,8 @@ def test_the_code_in_the_image_gives_an_agents_image_the_digest_the_checkout_doe
     assert image.inputs(tmp_path / "checkout", ["A=1"]) == image.inputs(REPO, ["A=1"])
 
 
-def test_STK_34_the_web_servers_image_is_made_of_the_pages_sources_and_what_they_import_and_nothing_of_the_users(root, port):
+def test_STK_34_the_web_servers_image_is_made_of_the_pages_sources_and_what_they_import_and_nothing_of_the_users(root, port, monkeypatch):
+    monkeypatch.setattr(stack, "certificates", lambda into: None)  # the next test's
     stack.build_web_server(root)
     [built] = port.built
     assert set(built["files"]) == {"Dockerfile", "nginx.conf", "commit", "checkout/web/x.ts", "checkout/plugins/p/web/index.tsx", "checkout/plugins/p/known/k.json"}
@@ -111,6 +112,23 @@ def test_STK_34_the_web_servers_image_is_made_of_the_pages_sources_and_what_they
         (root / file).write_text("another\n")
         stack.build_web_server(root)
         assert len(port.built) - before == anew, file
+
+
+def test_STK_16_STK_34_the_page_build_has_the_hosts_certificates_mounted_and_they_make_the_image_no_other(root, port, monkeypatch, tmp_path):
+    """Behind a proxy that opens TLS npm reaches its registry by them. They are in the context, and in no layer: the recipe copies them in no stage, and its one step that has them mounts them."""
+    store = tmp_path / "ca.crt"
+    store.write_text("CERTIFICATES")
+    monkeypatch.setattr(stack, "STORES", (str(store),))
+    stack.build_web_server(root)
+    [built] = port.built
+    assert [name for name, its in built["files"].items() if its == b"CERTIFICATES"] == ["certificates/host.crt"]
+    steps = [step for step in stack.WEB_SERVER_RECIPE.read_text().replace("\\\n", " ").splitlines() if "certificates" in step and not step.startswith("#")]
+    assert len(steps) == 1 and steps[0].startswith("RUN ") and "--mount=type=bind,source=certificates," in steps[0] and "npm ci" in steps[0]
+    assert not [step for step in stack.WEB_SERVER_RECIPE.read_text().splitlines() if step.split()[:1] in (["COPY"], ["ADD"]) and step.split()[-2] in (".", "./", "*")], "a step that copies the whole context"
+    for text in ("OTHERS", None):
+        store.write_text(text) if text else store.unlink()
+        stack.build_web_server(root)
+        assert len(port.built) == 1, "another store alone makes another image, which CI's would never be"
 
 
 def test_STK_34_the_pages_of_this_checkout_import_nothing_that_is_not_laid_out(tmp_path):

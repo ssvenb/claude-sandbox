@@ -133,6 +133,11 @@ def lay_out(root: Path, into: Path) -> None:
     (into / "environment").mkdir()
     for name in ("pyproject.toml", "uv.lock"):
         shutil.copyfile(root / name, into / "environment" / name)
+    certificates(into)
+
+
+def certificates(into: Path) -> None:
+    """The host's authorities (STK-16), an empty file where it has no store."""
     (into / "certificates").mkdir()
     store = next((s for s in STORES if os.path.isfile(s)), None)
     (into / "certificates/host.crt").write_bytes(Path(store).read_bytes() if store else b"")
@@ -159,14 +164,15 @@ def named(images: list, name: str) -> dict | None:
     return next((i for i in images if f"{name}:latest" in i["names"]), None)
 
 
-def built(root: Path, name: str, what: str, context: Path, args: dict, labels: dict) -> None:
-    """The image `name` of what is laid out in `context`, unless there is one of the same."""
+def built(root: Path, name: str, what: str, context: Path, args: dict, labels: dict, beside=lambda context: None) -> None:
+    """The image `name` of what is laid out in `context`, unless there is one of the same; `beside` puts there what the build needs and the image does not hold, which makes it no other."""
     port, inputs = runtime.Runtime(), digest(context, args)
     there = named(port.ask("image.list", {"name": name}), name)
     if there is not None and there["labels"].get(LABEL) == inputs:
         ok(f"{name} (nothing it is built from has changed)")
         return
     (context / "commit").write_text(commit(root) + "\n")
+    beside(context)
     say(f"  🔨 Building {name}, {what}")
     if status := port.attached("image.build", {"name": name, "context": str(context), "args": args, "labels": {LABEL: inputs, **labels}}):
         raise Die(f"the image {name} was not built (exit status {status}): see what its build said above; the sandbox's containers run on as they are")
@@ -204,7 +210,7 @@ def lay_out_pages(root: Path, into: Path) -> None:
 def build_web_server(root: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="claude-sandbox-web-server-") as folder:
         lay_out_pages(root, Path(folder))
-        built(root, WEB_SERVER_REPOSITORY, "which hands out the web pages", Path(folder), {}, {KIND_LABEL: "web-server"})
+        built(root, WEB_SERVER_REPOSITORY, "which hands out the web pages", Path(folder), {}, {KIND_LABEL: "web-server"}, beside=certificates)
 
 
 # --- what install.sh was asked for of the stack (STK-28) --------------------------------------------------------

@@ -33,6 +33,10 @@ x-connected: &connected {<<: *asked, test: [CMD, test, -e, /tmp/claude-sandbox-r
 # A network on which the host has no address (RTM-08), beside `internal`.
 x-isolated: &isolated {com.docker.network.bridge.gateway_mode_ipv4: isolated, com.docker.network.bridge.gateway_mode_ipv6: isolated}
 
+# The web UI's containers ask for one another, and for a demo, by a container's name, which has no dot: with this Docker answers such a name alone, and passes none that it does not know on
+# to the host's name server, whose answer would be a stranger's address (WEB-249, WEB-342, SEC-112). Not `ndots:1`: a name without a dot at its end would be tried with a search domain first.
+x-alone: &alone ["ndots:0"]
+
 # What is mounted, each at its place in the home: the sources are what stack.py opened of it, as the broker opens a mount's, and
 # mounted there (SEC-109). Where that is missing Docker is to fail, not to make a directory of root's. The key and the tokens are the
 # home's, the environment file root's own; each service's directories lie in the stack's volume, which only stack.py knows: Compose could remove one that is named here (STK-22).
@@ -180,6 +184,7 @@ services:
     labels: {claude-sandbox.owner: "@UID@", claude-sandbox.kind: web, claude-sandbox.service: web, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_WEB:-}"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/drivers/web/main.py, --behind, "@WEB@"]
     networks: [services, web]
+    dns_opt: *alone
     healthcheck: *connected
     logging: {driver: journald, options: {tag: claude-sandbox-web}}
     volumes: *drivers
@@ -190,6 +195,7 @@ services:
     image: claude-sandbox-web-server
     labels: {claude-sandbox.owner: "@UID@"}
     networks: [web]
+    dns_opt: *alone
     healthcheck: {<<: *asked, test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/"]}
     logging: {driver: journald, options: {tag: claude-sandbox-web-server}}
 
@@ -203,6 +209,7 @@ services:
     labels: {claude-sandbox.owner: "@UID@", claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_SIGN_IN:-}"}
     command: [--config=/run/sign-in/settings.cfg]
     networks: [front, signed]
+    dns_opt: *alone
     extra_hosts: ["host.docker.internal:host-gateway"]
     logging: {driver: journald, options: {tag: claude-sandbox-sign-in}}
     volumes:

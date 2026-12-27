@@ -443,10 +443,10 @@ BESIDE = {"user-executor": ("src/interfaces/driver/host/executor.py", "executor.
 ASKED = {"interval": "30s", "timeout": "10s", "retries": 3, "start_period": "60s", "start_interval": "1s"}  # when a container is asked whether it is ready (STK-06)
 # The web UI's containers (NET-10, NET-11): what the web driver has besides, and the two that run an image of their own. Where they are published, and on which of `front` and `signed` the web server
 # is, is an option (STK-28), which is not in the template.
-WEB_BESIDES = {"networks": ["services", "web"], "labels": {"claude-sandbox.kind": "web", "claude-sandbox.service": "web"}, "command": ["--behind", "@WEB@"]}
+WEB_BESIDES = {"networks": ["services", "web"], "dns_opt": ["ndots:0"], "labels": {"claude-sandbox.kind": "web", "claude-sandbox.service": "web"}, "command": ["--behind", "@WEB@"]}
 OF_THEIR_OWN = {
-    "web-server": {"image": "claude-sandbox-web-server", "networks": ["web"], "labels": {"claude-sandbox.owner": "@UID@"}, "healthcheck": {**ASKED, "test": ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]}},
-    "sign-in": {"image": None, "networks": ["front", "signed"], "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.mounted": "${CLAUDE_SANDBOX_MOUNTED_SIGN_IN:-}"}, "command": ["--config=/run/sign-in/settings.cfg"], "depends_on": ["web-server"],
+    "web-server": {"image": "claude-sandbox-web-server", "networks": ["web"], "dns_opt": ["ndots:0"], "labels": {"claude-sandbox.owner": "@UID@"}, "healthcheck": {**ASKED, "test": ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]}},
+    "sign-in": {"image": None, "networks": ["front", "signed"], "dns_opt": ["ndots:0"], "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.mounted": "${CLAUDE_SANDBOX_MOUNTED_SIGN_IN:-}"}, "command": ["--config=/run/sign-in/settings.cfg"], "depends_on": ["web-server"],
                 "environment": {"SSL_CERT_FILE": "/run/sign-in/authorities.crt", "SSL_CERT_DIR": "/run/sign-in/none"}, "extra_hosts": ["host.docker.internal:host-gateway"],  # NET-09
                 "volumes": [{"type": "bind", "source": f"{STAGED}/sign-in.{name}", "target": f"/run/sign-in/{at}", "read_only": True, "bind": {"create_host_path": False}}
                             for name, at in (("settings", "settings.cfg"), ("authorities", "authorities.crt"), ("certificate", "tls.crt"), ("key", "tls.key"))]}}
@@ -489,7 +489,7 @@ def opened_containers(text: str) -> list[str]:
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "credproxy" else {}),  # NET-09
         }
         if name == "web":
-            wanted.update(networks=WEB_BESIDES["networks"], labels={**wanted["labels"], **WEB_BESIDES["labels"]}, command=[*wanted["command"], *WEB_BESIDES["command"]])
+            wanted.update(networks=WEB_BESIDES["networks"], dns_opt=WEB_BESIDES["dns_opt"], labels={**wanted["labels"], **WEB_BESIDES["labels"]}, command=[*wanted["command"], *WEB_BESIDES["command"]])
         if name == "sign-in" and OFFICIAL.fullmatch(has.get("image") or ""):
             wanted["image"] = has["image"]
         for key in sorted({*has, *wanted}):

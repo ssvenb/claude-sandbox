@@ -211,13 +211,13 @@ for at, place in pairs:
 """
 
 
-# Directories it copies, and one on the way to such a one.
-LINKED = {"the home copies": f"{STATE}/agent/homes", "the plugins' data": f"{STATE}/plugin-data", "the projects' data": f"{DATA}/data", "the directory the projects' data is in": DATA}
+# Directories it copies, one on the way to such a one, and a single project's, which a user may have on another disk.
+LINKED = {"the home copies": f"{STATE}/agent/homes", "the plugins' data": f"{STATE}/plugin-data", "the projects' data": f"{DATA}/data", "the directory the projects' data is in": DATA, "one project's data": f"{DATA}/data/kept"}
 
 
 @pytest.mark.parametrize("which", LINKED)
 def test_MIG_11_SEC_134_a_directory_to_copy_that_is_a_link_stops_it_before_anything_ends_and_is_named(host, which):
-    """MIG-11, SEC-134 (decided by the lead on 2026-12-27; the requirement's sentence follows): in the place of a directory that is to be copied, or of one on the way to it, there is a link, here to a directory of root's: the script, which follows none and leaves nothing out in silence, stops with exit status 1 and a message naming the link, before anything is another: no session was asked to end,
+    """MIG-11, SEC-134 (decided by the lead on 2026-12-27; the requirement's sentence follows): in the place of a directory that is to be copied, of one on the way to it, or of a single project's data directory, there is a link, here to a directory of root's: the script, which follows none and leaves nothing out in silence, stops with exit status 1 and a message naming the link, before anything is another: no session was asked to end,
     every unit and container is as it was, nothing of what the link leads to is in the volume, and that is as it was. With the directory back in its place the script goes through."""
     at = LINKED[which]
     installed(host, SESSIONS)

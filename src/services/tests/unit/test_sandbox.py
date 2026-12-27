@@ -113,6 +113,7 @@ class Service:
 @pytest.fixture
 def service(monkeypatch):
     monkeypatch.setattr(sandbox, "AGAIN", 0.01)
+    monkeypatch.setattr(sandbox, "image_inputs", lambda folder, args: f"of {args}")  # not the whole checkout read, which takes seconds on a busy machine
     return Service()
 
 
@@ -272,7 +273,6 @@ def test_a_failed_build_is_the_exit_status_and_starts_nothing(service):
 def test_images_are_built_one_at_a_time_and_who_waits_is_told(service, monkeypatch):
     """INST-32; one who goes as it waits waits no more, and INST-137: a container's end waits for nobody's build."""
     monkeypatch.setattr(sandbox, "BUILDING", threading.Lock())  # no other test's asking has it
-    monkeypatch.setattr(sandbox, "image_inputs", lambda folder, args: "d")  # not the whole checkout read, which takes its time on a busy machine
     with sandbox.BUILDING:
         waits, goes = Asked(service, a_run()), Asked(service, a_run())
         waits.until(lambda: "Waiting for another session" in waits.text() and "Waiting for another session" in goes.text())

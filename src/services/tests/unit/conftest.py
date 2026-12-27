@@ -58,7 +58,7 @@ def serve(env, monkeypatch):
     the test's end; the sandbox service on a runtime of the test's, its `.fake` (support/runtime.py). A run it has open stays so though nothing holds it: a test of the lapse sets UNHELD itself."""
     monkeypatch.setattr(server, "UNHELD", 600.0)
     monkeypatch.setattr(contained, "LEAVES", 0.0)  # no executor runs in the containers here, to end them
-    started, before, quiet = [], set(threading.enumerate()), threading.Event()
+    started, before, quiet, following = [], set(threading.enumerate()), threading.Event(), []
     monkeypatch.setattr(Quiet, "__iter__", lambda self: (there for there in [self.there, None] if there is not None or quiet.wait() and False))  # to the test's end
 
     def start(service, fake=None, **more):
@@ -67,6 +67,15 @@ def serve(env, monkeypatch):
             service.fake = Fake(service)
             if fake is not None:
                 service.fake.workloads, service.fake.networks, service.fake.deaf = fake.workloads, fake.networks, fake.deaf
+        elif fake is False and isinstance(service, daemon.Sandbox):
+            real = service._ask
+
+            def ask(op, args, **how):
+                answer = real(op, args, **how)
+                if op == "workload.watch":
+                    following.append(answer)  # this machine's Docker's goes on until it is closed
+                return answer
+            service._ask = ask
         service.start({**env, **more})
         started.append(service)
         threading.Thread(target=service.serve, daemon=True).start()
@@ -85,6 +94,8 @@ def serve(env, monkeypatch):
     def ended() -> bool:
         """Whether nothing of a run still ends and no credential is refreshed any more, each such thread let go of what it waits for: one that waits on
         says what fails without the test's HOME, up to a minute later, in the middle of another test. (A connection's threads wait for its client, and say nothing.)"""
+        for stream in list(following):
+            stream.close()
         for service in started:
             for job in list(service.jobs.jobs.values()) if service.jobs is not None else ():
                 service.jobs.ended(job, "the test is over")

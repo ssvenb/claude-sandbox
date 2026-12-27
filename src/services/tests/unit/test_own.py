@@ -87,6 +87,7 @@ def world(home, env, serve, monkeypatch):
     fake = Docker()
     monkeypatch.setattr(sandbox_daemon, "Runtime", fake)
     monkeypatch.setattr(sandbox_daemon, "UNTIE", 0.2)
+    monkeypatch.setattr(sandbox_daemon.sandbox, "image_inputs", lambda folder, args: "d")  # not the whole checkout read, which takes seconds on a busy machine
     monkeypatch.setattr(docker.Adapter, "_cleared", lambda self, folder: (_ for _ in ()).throw(Failed("there is no image")))
     return World(home, env, serve, fake)
 

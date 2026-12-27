@@ -1,13 +1,12 @@
 """What the migration script does where something goes otherwise (REQUIREMENTS.md › Installation and running › The migration script: MIG-08 to MIG-10, MIG-13, MIG-14; SECURITY.md: SEC-134): a session that never ends, a sandbox service that does not answer, a run cut short, a part that cannot be removed, links of NAME's in the home, a host with little or nothing of the version
 before. Each on a host of its own (stack_host.py, migrating.py), so that any worker may take any. The run where all goes well: test_migration.py."""
-import json
 import re
 import shlex
 
 import pytest
 
 from acceptance import stack_host
-from acceptance.migrating import BROKER, ENVIRONMENT, LAUNCHER, PLACE, SANDBOX_UNIT, SERVICES, SESSIONS, UNITS, differ, events, installed, left, listing, migrate, snapshot
+from acceptance.migrating import BROKER, ENVIRONMENT, LAUNCHER, PLACE, SANDBOX_UNIT, SERVICES, SESSIONS, UNITS, container, differ, events, installed, left, listing, migrate, snapshot
 from acceptance.stack_host import BEFORE, HOME, NAME, STATE, UID
 
 
@@ -22,7 +21,7 @@ def host():
 
 
 def a_run_left(host, name: str = "sandbox-000001") -> None:
-    host.docker("run", "--detach", "--name", name, "--stop-timeout", "1", "--label", f"claude-sandbox.owner={UID}", "alpine:3.22", "sleep", "3600")
+    container(host, "run", name, f"claude-sandbox.owner={UID}")
 
 
 def through(host, done, what: str) -> None:

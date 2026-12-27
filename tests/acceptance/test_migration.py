@@ -7,7 +7,7 @@ import re
 import pytest
 
 from acceptance import stack_host
-from acceptance.migrating import (BIND, BROKER, DIRECTORIES, ENVIRONMENT, KEY, LAUNCHER, ORCHESTRATOR, OLD_UNITS, SCRIPT, SERVICES, SESSIONS, SWEEP, UNITS, WEB, active, differ, events, installed, left, listing, migrate, owned,
+from acceptance.migrating import (BIND, BROKER, DIRECTORIES, ENVIRONMENT, KEY, LAUNCHER, ORCHESTRATOR, OLD_UNITS, SCRIPT, SERVICES, SESSIONS, SWEEP, UNITS, WEB, container, differ, events, installed, left, listing, migrate, owned,
                                   snapshot)
 from acceptance.stack_host import BEFORE, HOME, NAME, STATE
 
@@ -18,7 +18,7 @@ KEPT = tuple(f"{STATE}/{at}" for at in ("sessions/0a1b2c3d/meta.json", "runs/0a1
 LIVE = [s for s in SESSIONS if s["live"]]
 # A module of the standard library's name each, that Python would take from the directory it is run in, or the script lies in, without `-I`.
 TRAPS = ("json", "socket", "subprocess", "pathlib", "argparse")
-CONTAINERS = {"sandbox-000001": ("run", "--detach", "1234"), "sandbox-aaaaaa": ("create", "", "1234"), "claude-sandbox-demo-777777": ("run", "--detach", "1234"), "sandbox-of-otto": ("run", "--detach", "1777"), "somebodys": ("run", "--detach", "")}
+CONTAINERS = {"sandbox-000001": ("run", "1234"), "sandbox-aaaaaa": ("create", "1234"), "claude-sandbox-demo-777777": ("run", "1234"), "sandbox-of-otto": ("run", "1777"), "somebodys": ("run", "")}
 WRONG = {"not root": ({"by": NAME}, "root"), "no user of the host": ({"user": "ghost"}, "ghost"), "root": ({"user": "root"}, "root"), "another user than the broker's": ({"user": "otto"}, NAME)}
 
 
@@ -29,9 +29,8 @@ def host():
     h = stack_host.Host(of=BEFORE)
     try:
         installed(h, SESSIONS)
-        h.docker("pull", "--quiet", "alpine:3.22")
-        for name, (how, detached, owner) in CONTAINERS.items():
-            h.docker(how, *([detached] if detached else []), "--name", name, "--stop-timeout", "1", *(["--label", f"claude-sandbox.owner={owner}"] if owner else []), "alpine:3.22", "sleep", "3600")
+        for name, (how, owner) in CONTAINERS.items():
+            container(h, how, name, *([f"claude-sandbox.owner={owner}"] if owner else []))
         h.sh(f"""set -e
 echo 'OF_THE_USER={SECRETS["the environment file"]}' >>{ENVIRONMENT}
 mkdir -p {STATE}/credentials/runs/000001-1a2b3c4d/credentials {HOME}/.agent-workspaces/widget {HOME}/.local/share/claude-sandbox/data/p
@@ -120,7 +119,7 @@ def test_MIG_10_every_container_with_NAMEs_label_goes_before_the_services_do_and
     assert migrated.docker("ps", "--format", "{{.Names}}").split() and set(migrated.docker("ps", "--format", "{{.Names}}").split()) == {"sandbox-of-otto", "somebodys"}, "MIG-10: another's container was removed or ended"
     destroyed = {name: int(when) for name, when in (line.split() for line in migrated.sh("docker events --since 1h --until \"$(date +%s)\" --filter event=destroy --format '{{.Actor.Attributes.name}} {{.TimeNano}}'").splitlines())}
     first = min(e["at"] for e in migrated.events if e["what"] == "stopping" and e["of"] in SERVICES)
-    ours = [name for name, (_, _, owner) in CONTAINERS.items() if owner == "1234"]
+    ours = [name for name, (_, owner) in CONTAINERS.items() if owner == "1234"]
     assert all(destroyed.get(name, first) < first for name in ours), f"MIG-10: as the first service was told to stop these were there: {[n for n in ours if destroyed.get(n, first) >= first]}"
 
 

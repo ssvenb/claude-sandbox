@@ -8,6 +8,7 @@ the service key in one of them until step 5.11: until then the script leaves the
     names_the_script(…)         whether a refusal names that command (MIG-02, MIG-03)
     installed(host, …)          the version before, installed on `Host(of=BEFORE)` by its own two installers, this checkout then put in the place of its own (unless `update=False`), as `git pull` does; with `stand_in` its sandbox service is SERVICE, which has the sessions the test says, and whose unit and the others' say
                                 when they are stopped: events(host)
+    container(host, …)          one of root's making, as a run or a demo of before has them, or somebody else
     left(host)                  what of the version before there is still, of what the script is to have ended and removed (MIG-10, MIG-13); [] for none
     snapshot(host)              all that the script could change, for a run that is to change nothing"""
 from __future__ import annotations
@@ -160,6 +161,13 @@ def installed(host, stand_in: list | None = None, lay_out=lambda: None, update: 
     if update:
         host.updated()
     assert set(active(host)) >= {u for u in OLD_UNITS if u != SWEEP[1]}, f"the check itself: of the version before there run only {active(host)}"
+
+
+def container(host, how: str, name: str, *labels: str) -> None:
+    """A container of root's making that sleeps (`how` "run") or was only made ("create"), of an image made here of the host's own `sleep`: the host's Docker has none yet, and what it would pull is one address's for all of the hosts at once."""
+    if not host.docker("images", "--quiet", "of-the-test").strip():
+        host.sh("set -o pipefail; tar --create --dereference --file=- $(ldd /usr/bin/sleep | grep -o '/[^ ]*') /usr/bin/sleep 2>/dev/null | docker import - of-the-test >/dev/null")
+    host.docker(how, *(["--detach"] if how == "run" else []), "--name", name, "--stop-timeout", "1", *[x for label in labels for x in ("--label", label)], "of-the-test", "/usr/bin/sleep", "3600")
 
 
 def events(host) -> list[dict]:

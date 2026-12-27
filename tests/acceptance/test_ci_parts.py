@@ -109,8 +109,9 @@ def test_a_part_with_no_tests_to_run_starts_no_job(tmp_path, monkeypatch):
         assert f"needs.changes.outputs.{key.split('-')[0]}_parts != '[]'" in job_text(key)
 
 
-def test_faketime_is_installed_only_where_token_auths_tests_run():
-    assert WORKFLOW.count("install -y -qq faketime") == 1
+def test_faketime_is_installed_only_where_token_auths_and_the_sweeps_tests_run():
+    assert WORKFLOW.count("install -y -qq faketime") == 2
+    assert 'case " $* " in *" drivers/cli/tests/acceptance/test_sweep_runs.py "*) sudo apt-get update -qq && sudo apt-get install -y -qq faketime ;; esac' in job_text("cross")
     assert 'case " $* " in *" plugins/token-auth"*) sudo apt-get update -qq && sudo apt-get install -y -qq faketime ;; esac' in job_text("plugins-agents")
 
 

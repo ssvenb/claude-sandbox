@@ -1,8 +1,8 @@
 """Acceptance tests of the host image CI pushes to GitHub's container registry (REQUIREMENTS.md, "Tests in CI": CI-32 to CI-37, CI-40
-to CI-42; SECURITY.md, "Tests in CI": CI-38, CI-39), through the one job of .github/workflows that may write packages, as GitHub runs it:
+to CI-44, STK-33; SECURITY.md, "Tests in CI": CI-38, CI-39), through the one job of .github/workflows that may write packages, as GitHub runs it:
 its `if:` for an event and for how the run's other jobs ended, then its steps, their scripts run for real in a checkout of a repository
 of their own (this one's code). `docker` and `gh` are stand-ins (Registry): a registry that is private, as one is before its owner says
-otherwise, and GitHub's answer to which commit the branch's head is. The last test is on a real Docker and a registry of its own on this
+otherwise, and GitHub's answer to which commit the branch's head is. What the built image holds the stand-in says too (inside.json). The last two tests are on a real Docker and a registry of their own on this
 machine, under the name ghcr.io to the job alone: none reaches GitHub's."""
 import base64
 import hashlib
@@ -21,7 +21,7 @@ import pytest
 
 from acceptance import real_docker
 from acceptance.test_ci_auto_merge import code, section
-from acceptance.test_ci_pull_request import condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
+from acceptance.test_ci_pull_request import block, condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -32,7 +32,7 @@ RECIPE = "src/orchestration/host/host-image.Dockerfile"
 SOURCE = "src/common/host/__init__.py"  # code of the image's
 
 # docker and gh, by the name they are called under. HERE holds: registry.json {ref: image}, local.json {ref: image}, faults.json (what
-# fails: a pattern of its command line, and what it says), head (the default branch's), calls.jsonl (what was asked for, with its environment).
+# fails: a pattern of its command line, and what it says), head (the default branch's), inside.json (what a look into an image finds), calls.jsonl (what was asked for, with its environment).
 STAND_IN = r'''#!@PYTHON@ -I
 import hashlib, json, os, re, sys
 from pathlib import Path
@@ -90,6 +90,9 @@ if argv[0] == "build":
     call["build"] = {"options": given, "args": pairs("--build-arg"), "labels": pairs("--label"), "files": tree(context)}
     write("local.json", {**read("local.json"), **{ref: {"config": {"Labels": call["build"]["labels"]}, "of": call["build"]["files"]["commit"][2].strip()} for ref in given["--tag"]}})
     end()
+if argv[0] == "run":
+    call["looked"] = [ref for ref in read("local.json") if ref in argv]
+    end(0, (HERE / "inside.json").read_text())
 if argv[0] == "tag":
     write("local.json", {**read("local.json"), argv[2]: read("local.json")[argv[1]]})
     end()
@@ -103,6 +106,10 @@ if argv[0] == "push":
     end()
 end(1, f"{tool}: unexpected call: {line}")
 '''
+
+
+# What the job's look into the image finds in one that may be passed on, as the program it runs in there prints it (.github/host_image.py's INSIDE).
+CLEAN = {"programs": {}, "npm": [], "debian": [["git", "vcs"], ["libc6", "libs"]], "python": {"fastapi": "MIT", "cryptography": "Apache-2.0 OR BSD-3-Clause"}, "others": ["/usr/local/bin/oauth2-proxy"], "pages": True}
 
 
 # --- the workflow -----------------------------------------------------------------------------------------------------
@@ -182,7 +189,7 @@ class Registry:
         for name in ("docker", "gh"):
             (self.bin / name).write_text(STAND_IN.replace("@PYTHON@", sys.executable).replace("@HERE@", str(self.here)).replace("@TOKEN@", TOKEN))
             (self.bin / name).chmod(0o755)
-        for name, what in (("registry.json", {}), ("local.json", {}), ("faults.json", [])):
+        for name, what in (("registry.json", {}), ("local.json", {}), ("faults.json", []), ("inside.json", CLEAN)):
             (self.here / name).write_text(json.dumps(what))
         self.head_is(self.commit)
 
@@ -208,6 +215,10 @@ class Registry:
     @images.setter
     def images(self, what) -> None:
         (self.here / "registry.json").write_text(json.dumps(what))
+
+    def holds(self, **what) -> None:
+        """The image that is built next holds this besides, or in place of, what CLEAN has."""
+        (self.here / "inside.json").write_text(json.dumps({**CLEAN, **what}))
 
     def fails(self, *faults) -> None:
         (self.here / "faults.json").write_text(json.dumps(faults))
@@ -377,6 +388,154 @@ def test_CI_42_where_the_label_cannot_be_read_the_image_is_built_and_pushed(regi
         assert not done.failed and {f"{IMAGE}:{registry.commit}", f"{IMAGE}:main"} == set(registry.images), f"CI-42: {done.said}"
 
 
+# --- what may not be passed on (CI-43, STK-33) -----------------------------------------------------------------------------
+
+def licence(file, name, value):
+    """The lock file's entry of that package under another licence: None, under none."""
+    def change(root):
+        lock = json.loads((root / file).read_text())
+        entry = lock["packages"][f"node_modules/{name}"]
+        assert not entry.get("dev"), "the check itself: the pages do not have it"
+        entry.pop("license", None)
+        entry.update({"license": value} if value else {})
+        (root / file).write_text(json.dumps(lock))
+    return change
+
+
+def a_new_agent(root):
+    (root / "agents/another").mkdir()
+    (root / "agents/another/agent.json").write_text(json.dumps({"name": "another", "npmPackage": "@another/cli", "signedIn": ["anothers-cli", "status"]}))
+
+
+# {what: (what a look finds besides, a change of the checkout's, what the check names)}
+FORBIDDEN = {"an agent's program on the PATH": ({"programs": {"claude": "/usr/local/bin/claude"}}, None, "claude"), "an agent's npm package": ({"npm": ["react", "@anthropic-ai/claude-code"]}, None, "@anthropic-ai/claude-code"),
+             "another agent's, whose manifest is new": ({"npm": ["@another/cli"]}, a_new_agent, "@another/cli"),
+             "a Debian package of non-free": ({"debian": [["git", "vcs"], ["unrar", "non-free/utils"]]}, None, "unrar"), "one of contrib": ({"debian": [["ttf-x", "contrib/fonts"]]}, None, "ttf-x"), "one of non-free-firmware": ({"debian": [["fw", "non-free-firmware/kernel"]]}, None, "fw"),
+             "a Python package under another licence": ({"python": {"fastapi": "MIT", "closed": "Proprietary"}}, None, "closed"), "one under none": ({"python": {"bare": ""}}, None, "bare"), "one of whose two licences one is not in the list": ({"python": {"both": "MIT AND SSPL-1.0"}}, None, "both"),
+             "a program that nobody has listed": ({"others": ["/usr/local/bin/oauth2-proxy", "/usr/local/bin/stranger"]}, None, "/usr/local/bin/stranger"),
+             "a package of the pages under another licence": ({}, licence("web/package-lock.json", "react", "UNLICENSED"), "react"), "a plugin's package of the pages under none": ({}, licence("plugins/mermaid/web/package-lock.json", "mermaid", None), "mermaid")}
+
+
+@pytest.mark.parametrize("what", FORBIDDEN)
+def test_CI_43_STK_33_an_image_that_holds_what_may_not_be_passed_on_is_not_pushed(registry, what):
+    """CI-43: the built image is looked at before anything is pushed: the job fails, naming what it found; no image is pushed, and the tag main is on the one of before."""
+    registry.runs()
+    before = registry.images
+    inside, change, named = FORBIDDEN[what]
+    registry.push(append(SOURCE))
+    registry.push(change or (lambda root: None))
+    registry.holds(**inside)
+    done = registry.run()
+    assert done.failed and len(done.builds) == 1, f"CI-43: the check does not fail: {done.said}"
+    assert not done.pushed and registry.images == before, f"CI-43: pushed all the same: {done.pushed}"
+    assert re.search(rf"(?<![\w/@-]){re.escape(named)}(?![\w/-])", done.said.split("Error")[0] if "Traceback" in done.said else done.said) and "Traceback" not in done.said, f"CI-43: {named} is not named: {done.said}"
+
+
+def test_CI_43_every_thing_found_is_named_at_once_and_what_is_allowed_is_not(registry):
+    """CI-43 ("naming each thing it found"): several things that may not be passed on: each is named; no package that may be is; a licence that lets one choose counts where one of the two is in the list."""
+    registry.holds(npm=["@anthropic-ai/claude-code"], debian=[["git", "vcs"], ["unrar", "non-free/utils"]], python={"closed": "Proprietary", "fastapi": "MIT", "either": "GPL-3.0-only OR MIT"})
+    done = registry.run()
+    assert done.failed and not done.pushed and all(name in done.said for name in ("@anthropic-ai/claude-code", "unrar", "closed")), f"CI-43: {done.said}"
+    assert not re.search(r"\b(fastapi|either|git)\b,? (of|under)", done.said), f"CI-43: {done.said}"
+
+
+def test_CI_43_the_image_looked_at_is_the_one_that_is_pushed(registry):
+    """CI-43: the look is into the very image the job has built, after the build and before the first push."""
+    done = registry.runs()
+    order = [(c["argv"][0], c.get("looked")) for c in done.calls if c["argv"][0] in ("build", "run", "push")]
+    assert [o[0] for o in order] == ["build", "run", "push", "push"] and order[1][1] == [f"{IMAGE}:{registry.commit}"], f"CI-43: {order}"
+
+
+# --- every unit test before an image is pushed (CI-44) -----------------------------------------------------------------------
+
+def changes() -> SimpleNamespace:
+    """The job that says which tests a push runs: its step for the image, its outputs' expressions."""
+    lines = jobs(code((WORKFLOWS / pushing_job().workflow).read_text()))["changes"].splitlines()[1:]
+    found = [step for step in steps("\n".join(lines)) if "host_image.py" in run_script(step)]
+    assert len(found) == 1, f"CI-44: the steps of the job `changes` that ask about the host image: {len(found)}"
+    out = block(lines, next(i for i, line in enumerate(lines) if line.strip() == "outputs:"))
+    return SimpleNamespace(lines=lines, step=found[0], keys=mapping(found[0]), outputs={key: scalar(out, i) for key, i in mapping(out).items()})
+
+
+def units_of_a_push(registry, github=None, pushed="src/broker/tests/unit") -> SimpleNamespace:
+    """The unit folders that the job `changes` hands on for a push of the commit checked out that by itself runs `pushed`; `.calls` what its step asked docker for, `.failed` whether it failed."""
+    its, github = changes(), github or event(sha=registry.commit)
+    context = {"github": github, "needs": {}, "matrix": {}, "env": {}, "steps": {"push": {"outputs": {"unit": pushed, "vitest": ""}}}, "secrets": {"GITHUB_TOKEN": TOKEN}}
+    assert condition(scalar(its.step, its.keys["if"]), context) is (github["event_name"] == "push" and github["ref"] == "refs/heads/main"), f"CI-44: the step's condition, for {github['event_name']} {github['ref']}"
+    (registry.here / "calls.jsonl").write_text("")
+    done, output = None, registry.here / "output"
+    output.write_text("")
+    if condition(scalar(its.step, its.keys["if"]), context):
+        env = {"LANG": "C.UTF-8", "HOME": str(registry.home), "PATH": f"{registry.bin}:{os.environ['PATH']}", "GITHUB_ACTIONS": "true", "GITHUB_SHA": registry.commit, "GITHUB_REF_NAME": "main", "GITHUB_REPOSITORY": "An-Owner/r",
+               "GITHUB_REPOSITORY_OWNER": "An-Owner", "GITHUB_ACTOR": ACTOR, "GITHUB_OUTPUT": str(output), **env_of(its.step, context)}
+        done = subprocess.run(["bash", "-eo", "pipefail", "-c", interpolate(run_script(its.step), context)], cwd=registry.root, env=env, capture_output=True, text=True)
+    context["steps"][scalar(its.step, its.keys["id"])] = {"outputs": dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)}
+    return SimpleNamespace(unit=interpolate(its.outputs["unit"], context).split(), vitest=interpolate(its.outputs["vitest"], context).split(), failed=done is not None and done.returncode != 0, said=done.stdout + done.stderr if done else "",
+                           calls=[json.loads(line) for line in (registry.here / "calls.jsonl").read_text().splitlines()])
+
+
+def every_unit_folder(registry) -> tuple:
+    said = dict(line.split("=", 1) for line in subprocess.run([sys.executable, "-I", ".github/ci.py", "units"], cwd=registry.root, capture_output=True, text=True, check=True).stdout.splitlines())
+    return said["unit"].split(), said["vitest"].split()
+
+
+@pytest.fixture
+def pushed(registry):
+    """The repository with the tests across components too, its image in the registry."""
+    def tests(root):
+        (root / "tests/unit").mkdir(parents=True)
+        (root / "tests/unit/test_architecture.py").write_text("def test_it():\n    pass\n")
+    registry.push(tests)
+    registry.runs()
+    return registry
+
+
+def test_CI_44_a_push_whose_image_is_another_runs_every_unit_test(pushed):
+    """CI-44: what the image is built from is another than that of the image the tag main names, by an earlier push whose own run pushed none, and this push changes a document alone: every component's unit tests run, the pages' and those across components among them; nothing is built or pushed for the question."""
+    pushed.push(append(SOURCE))
+    pushed.push(append("README.md"))
+    done = units_of_a_push(pushed, pushed="tests/unit")
+    units, vitest = every_unit_folder(pushed)
+    assert {"tests/unit", "src/broker/tests/unit", "src/services/tests/unit", "plugins/github/tests/unit", "drivers/web/tests/unit"} <= set(units) and vitest, f"the check itself: {units}, {vitest}"
+    assert not done.failed and (done.unit, done.vitest) == (units, vitest), f"CI-44: the unit tests run are {done.unit}, {done.vitest}\n{done.said}"
+    assert not [c["argv"] for c in done.calls if c["argv"][0] in ("build", "push", "tag", "run")], "CI-44, CI-34: something is built or pushed before the tests"
+
+
+def test_CI_44_CI_08_a_push_whose_image_is_the_same_runs_those_of_what_it_changes(pushed):
+    """CI-08, CI-44: the image of the tag main is of the same digest: the push runs what it runs by itself."""
+    pushed.push(append("README.md"))
+    done = units_of_a_push(pushed)
+    assert not done.failed and done.unit == ["src/broker/tests/unit"] and done.vitest == [], f"CI-08: {done.unit}, {done.vitest}\n{done.said}"
+
+
+@pytest.mark.parametrize("why", ["there is no tag main", "the registry refuses", "it is not signed in to"])
+def test_CI_44_CI_42_where_the_label_cannot_be_read_every_unit_test_runs(pushed, why):
+    """CI-44, CI-42."""
+    if why == "there is no tag main":
+        pushed.images = {}
+    else:
+        pushed.fails({"the registry refuses": ["imagetools inspect", "ERROR: 403 Forbidden"], "it is not signed in to": ["docker login", "Error: 503"]}[why])
+    done = units_of_a_push(pushed)
+    assert not done.failed and (done.unit, done.vitest) == every_unit_folder(pushed), f"CI-44: {done.unit}\n{done.said}"
+
+
+@pytest.mark.parametrize("github", [event("push", "refs/heads/feature"), event("pull_request", "refs/pull/1/merge"), event("push", "refs/tags/main")], ids=lambda g: f"{g['event_name']} {g['ref']}")
+def test_CI_44_no_other_event_asks_the_registry(pushed, github):
+    """CI-44 ("when the default branch is pushed to"), CI-36: another branch's push, a pull request's and a tag's run what they run by themselves; the registry is not asked."""
+    pushed.push(append(SOURCE))
+    done = units_of_a_push(pushed, {**github, "sha": pushed.commit})
+    assert done.unit == ["src/broker/tests/unit"] and done.calls == [], f"CI-44: {done.unit}, {done.calls}"
+
+
+def test_CI_44_CI_38_the_question_is_asked_with_a_token_that_only_reads(pushed):
+    """CI-38, CI-44: the job that asks may read packages and write nothing; the token is on no command line and in no step but the one that asks; and the image waits for the unit tests (CI-34), which that job hands on."""
+    given = permissions(changes().lines)
+    assert isinstance(given, dict) and given.get("packages") == "read" and set(given.values()) == {"read"}, f"CI-38: {given}"
+    pushed.push(append(SOURCE))
+    assert not [c["argv"] for c in units_of_a_push(pushed).calls if TOKEN in " ".join(c["argv"])]
+    assert {"changes", "unit"} <= set(pushing_job().needs)
+
+
 # --- when --------------------------------------------------------------------------------------------------------------
 
 def test_CI_34_nothing_is_pushed_unless_every_other_job_of_the_run_has_succeeded_or_was_skipped():
@@ -507,6 +666,29 @@ exec '{shutil.which("docker")}' "$@"
         images = real_docker.docker("images", "--format", "{{.Repository}}:{{.Tag}}", f"{self.at}/an-owner/claude-sandbox-host").split()
         if images:
             real_docker.docker("rmi", "--force", *images, check=False)
+
+
+PLANTED = r"""
+RUN printf '#!/bin/sh\n' >/usr/local/bin/claude && cp /usr/bin/true /usr/local/bin/stranger && chmod 755 /usr/local/bin/claude \
+ && mkdir -p /usr/lib/node_modules/@github/copilot /opt/venv/lib/python3.13/site-packages/closed-1.0.dist-info /tmp/d/DEBIAN \
+ && printf 'Metadata-Version: 2.1\nName: closed\nVersion: 1.0\nLicense: Proprietary\n' >/opt/venv/lib/python3.13/site-packages/closed-1.0.dist-info/METADATA \
+ && printf 'Package: planted\nVersion: 1\nArchitecture: all\nSection: non-free/misc\nMaintainer: x <x@x>\nDescription: x\n' >/tmp/d/DEBIAN/control && dpkg-deb --build /tmp/d /tmp/d.deb >/dev/null && dpkg --install /tmp/d.deb >/dev/null && rm -r /tmp/d /tmp/d.deb
+"""
+
+
+def test_CI_43_STK_33_on_a_real_image_each_thing_that_is_planted_is_found_and_nothing_else(tmp_path, template):
+    """CI-43, STK-33: this checkout's recipe with one layer more, which plants an agent's program, an agent's npm package, a Debian package of non-free, a Python package under a licence that is not in the list and a program that nobody has listed: the job names the five and nothing else, so that all the image holds without them may be passed on; the registry has no image."""
+    real_docker.needed()
+    registry = Real(tmp_path, template)
+    try:
+        registry.push(append(RECIPE, PLANTED))
+        done = registry.run()
+        assert done.failed and "push" not in registry.asked(), f"CI-43: {done.said[-3000:]}"
+        found = done.said[done.said.index("CI-43"):].splitlines()[1:]
+        named = [next((name for name in ("claude", "@github/copilot", "planted", "closed", "/usr/local/bin/stranger") if re.search(rf"(?<![\w/]){re.escape(name)}(?![\w/-])", line)), line) for line in found if line.startswith("   ")]
+        assert sorted(set(named)) == sorted(["claude", "@github/copilot", "planted", "closed", "/usr/local/bin/stranger", *[n for n in named if "/usr/local/bin/claude" in n]]), f"CI-43: {found}"
+    finally:
+        registry.close()
 
 
 def test_CI_32_CI_33_CI_39_CI_41_on_a_real_docker_and_registry(tmp_path, template):

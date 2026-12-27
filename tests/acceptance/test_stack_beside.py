@@ -205,19 +205,21 @@ def test_USR_22_a_file_directly_in_the_home_is_the_one_of_the_containers_last_st
 # --- USR-21 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 def test_USR_21_a_file_outside_the_mounts_refuses_the_run_naming_it_and_mount(stack, runs):
-    """USR-21, USR-20: a project's file that PROJECT_CONFIG_FILE names lies in no mount; and a project's file in the settings directory is a link that leads out of every mount: the run is refused with a message that names the path, that the sandbox sees only what ./install.sh mounted, and `--mount DIR`. In the directory that `--mount`
-    names it starts."""
+    """USR-21, USR-20: a project's file that PROJECT_CONFIG_FILE names lies in no mount; and a project's file in the settings directory is a link that leads out of every mount: the run is refused with a message that names the path, that the sandbox sees only what ./install.sh mounted, and `--mount DIR`. A link that leads into the
+    directory that `--mount` names starts one."""
     text = stack.sh(f"cat {SETTINGS}/projects/{PROJECT}.json", user=NAME)
     away = f"{HOME}/away"
-    stack.sh(f"mkdir -p {away} && tee {away}/far.json {shlex.quote(EXTRA)}/near.json >/dev/null && ln -sf {away}/far.json {SETTINGS}/projects/linked.json", user=NAME, input=text)
+    stack.sh(f"mkdir -p {away} && tee {away}/far.json {shlex.quote(EXTRA)}/near.json >/dev/null && ln -sf {away}/far.json {SETTINGS}/projects/leads-out.json && ln -sf {shlex.quote(EXTRA)}/near.json {SETTINGS}/projects/leads-in.json", user=NAME, input=text)
     try:
-        for asked, path in (({"env": {"PROJECT_CONFIG_FILE": f"{away}/far.json"}, "project": ""}, f"{away}/far.json"), ({"project": "linked"}, f"{SETTINGS}/projects/linked.json")):
-            said = runs.asked(**asked)
-            assert "error" in said, f"USR-21: a run was started by a file that the sandbox does not see: {said}"
-            assert path in said["error"] and "./install.sh" in said["error"] and "--mount" in said["error"], f"USR-21: {said['error']}"
-        runs.start(project="", env={"PROJECT_CONFIG_FILE": f"{EXTRA}/near.json"}).up()
+        by_its_file = stack.run(f"{shlex.quote(stack.checkout)}/run.sh --chat", user=NAME, env={"PROJECT_CONFIG_FILE": f"{away}/far.json"}, timeout=120)
+        assert by_its_file.status == 1, f"USR-21: a run was started by a file that the sandbox does not see: {by_its_file}"
+        by_a_link = runs.asked(project="leads-out")
+        assert "error" in by_a_link, f"USR-21: a run was started by a file that the sandbox does not see: {by_a_link}"
+        for said, path in ((by_its_file.said, f"{away}/far.json"), (by_a_link["error"], f"{SETTINGS}/projects/leads-out.json")):
+            assert path in said and "./install.sh" in said and "--mount" in said, f"USR-21: {said[-1500:]}"
+        runs.start(project="leads-in").up()
     finally:
-        stack.sh(f"rm -rf {away} {SETTINGS}/projects/linked.json", user=NAME)
+        stack.sh(f"rm -rf {away} {SETTINGS}/projects/leads-out.json {SETTINGS}/projects/leads-in.json", user=NAME)
 
 
 # --- JOB-03, STK-06, STK-28: when it is made anew ----------------------------------------------------------------------------------------------------------------------------

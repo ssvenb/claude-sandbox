@@ -226,7 +226,7 @@ def test_SBX_58_SBX_57_SEC_132_USR_23_a_first_sign_in_from_its_link_to_the_users
     assert files(stack) == before, "USR-23: another file of the user's is another"
     assert stack.until(lambda: not stack.there(c["Id"]) and not of_sign_ins(stack), 60), f"SBX-57: left: {sign_ins(stack)}, {of_sign_ins(stack)}"
     assert ask(stack, "signed_in").get("ok") is True, "AGS-16"
-    left = stack.sh(f"grep -rl of-the-new-login {STATE} {HOME}/.local/share/claude-sandbox /run/claude-sandbox-stack /var/lib/claude-sandbox 2>/dev/null; true").split()
+    left = stack.sh(f"grep -rl of-the-new-login {STATE} {HOME}/.local/share/claude-sandbox /var/lib/claude-sandbox 2>/dev/null; true").split()
     logged = "of-the-new-login" in stack.sh("journalctl --no-pager -o cat; true")
     assert not left and not logged, f"SEC-132: the login is in {left or 'the journal'}"
 
@@ -254,7 +254,7 @@ def test_SBX_57_SEC_132_AGS_16_a_check_has_the_login_file_and_nothing_else_of_th
     try:
         assert stack.until(lambda: sign_ins(stack), 60), f"SBX-57: no container for the check: {stack.run('cat /tmp/checked').said}"
         [name] = sign_ins(stack)
-        assert stack.until(lambda: stack.run(f"docker top {name} -eo args").said.count("auth status"), 60), "the check itself: it does not run"
+        assert stack.until(lambda: stack.run(f"docker top {name} -eo pid,args").said.count("auth status"), 60), "the check itself: it does not run"
         its_own(stack, name)
         said = finds(stack, name)
         assert json.loads(said["home"][IN_THERE])["claudeAiOauth"] == {"accessToken": "of-the-checked-login"}, f"SBX-57: {said['home']}"

@@ -302,6 +302,16 @@ def pull_request(files, base, draft=False) -> dict:
     return runs
 
 
+# --- CI-45: the tests of ci.py and host_image.py ------------------------------------------------------------
+
+@pytest.mark.parametrize("base", [DEFAULT, INTEG], ids=["into the default branch", "into another branch"])
+@pytest.mark.parametrize("path", [".github/ci.py", ".github/host_image.py"])
+def test_ci_45_a_ready_pr_changing_ci_py_or_host_image_py_alone_runs_the_tests_across_components(path, base):
+    """CI-45: into whichever branch, the integration and acceptance tests across components, which hold those of the two files; a draft runs none (CI-11)."""
+    assert pull_request([path], base)["cross"], f"CI-45: a pull request into {base} changing {path} runs no tests across components"
+    assert not pull_request([path], base, draft=True)["cross"], "CI-11"
+
+
 # --- CI-20: into another branch than the default one, the image's and the cross tests' narrow dependencies -
 
 @pytest.mark.parametrize("files", [

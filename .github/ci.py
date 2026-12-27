@@ -79,6 +79,11 @@ PARTS = {
         {"part": "the stack's host: Docker's restart and Sysbox", "dist": "load", "take": "tests/acceptance/test_stack_docker_restart.py"},
         {"part": "the stack's host: runs in containers", "dist": "load", "take": "tests/acceptance/test_stack_runs.py tests/acceptance/test_stack_runs_end.py"},
         {"part": "the stack's host: the plugins' processes", "take": "tests/acceptance/test_stack_plugin_processes.py tests/acceptance/test_stack_gcp_vm.py"},
+        # The containers of the stack that are no service's, on a host of theirs; an agent's sign-in, which builds images of its own, on another.
+        {"part": "the stack's host: the user's executor and the sweep", "take": "tests/acceptance/test_stack_beside.py"},
+        {"part": "the stack's host: an agent's sign-in", "take": "tests/acceptance/test_stack_sign_in.py"},
+        # The sweep of kept runs: runs end to end, each test with a HOME, services and a stand-in docker of its own, and one that waits for two of the sweep's hours, a minute each (libfaketime: tests.yml).
+        {"part": "the sweep of kept runs", "dist": "load", "take": "drivers/cli/tests/acceptance/test_sweep_runs.py"},
         # A host each, side by side: the runs' agents on theirs; and an agent's image built there, with the vpn and the virtualization plugin's programs, two VPNs' servers and Sysbox's package.
         {"part": "the stack's host: the agents' networks, beside a VPN and Sysbox", "take": "tests/acceptance/test_stack_agents.py tests/acceptance/test_stack_two_networks.py"},
         # Tunnels, and the containers beside the agents'; and 20 runs at once on a runner of their own, on which a time is taken (NET-06).
@@ -86,7 +91,7 @@ PARTS = {
         {"part": "the stack's host: the networks of 20 runs", "take": "tests/acceptance/test_stack_many_networks.py"},
         {"part": "the stack's host: the update from earlier versions", "dist": "load", "take": "tests/acceptance/test_stack_update.py"},
         {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
-            "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "services_install", "stack_install", "sweep_timer", "units"))])},
+            "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "services_install", "stack_install", "stack_options", "units"))])},
         # The host image for the container registry (host_image.py): one test builds it on the runner's own Docker, for minutes.
         {"part": "the host image for the registry", "dist": "load", "take": "tests/acceptance/test_ci_host_image.py"},
         # What the code and the workflows are to keep to: each check over a copy of the repository, some tens of seconds a file.

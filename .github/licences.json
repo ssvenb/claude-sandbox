@@ -1,0 +1,11 @@
+{
+  "comment": "What the host image may hold beside the sandbox's own code (STK-33, CI-43): .github/host_image.py goes by it, and pushes no image that has anything else. A licence belongs here where it lets anybody pass on what is under it.",
+  "licences": ["0BSD", "Apache 2.0", "Apache-2.0", "BSD", "BSD-2-Clause", "BSD-3-Clause", "EPL-2.0", "ISC", "MIT", "MIT License", "MIT-0", "MPL-2.0", "PSF-2.0", "Unlicense"],
+  "packages": {
+    "khroma": "MIT"
+  },
+  "programs": {
+    "/usr/local/bin/oauth2-proxy": "MIT",
+    "/usr/sbin/policy-rc.d": "Apache-2.0"
+  }
+}

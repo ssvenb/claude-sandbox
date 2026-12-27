@@ -78,7 +78,7 @@ def host():
         h.sh(f"cat >{place}/agents/claude/stand-in", user=NAME, input=CLI)
         h.committed("an image with the agent's stand-in")
         h.sh(f"umask 077; mkdir -p {HOME}/.claude; echo of-nina >{HOME}/.claude/CLAUDE.md; echo '{{\"of\": \"nina\"}}' >{HOME}/.claude.json", user=NAME)
-        h.installed = h.install("--env", "HTTPS_PROXY", "--env", "MY_SECRET", env={"HTTPS_PROXY": PROXY, "MY_SECRET": "of-nina-alone"})
+        h.installed = h.install("--env", "HTTPS_PROXY", "--env", "MY_SECRET", env={"HTTPS_PROXY": PROXY, "NO_PROXY": "*", "MY_SECRET": "of-nina-alone"})  # which install.sh itself is not to go by: nobody listens there
         yield h
     finally:
         h.close()

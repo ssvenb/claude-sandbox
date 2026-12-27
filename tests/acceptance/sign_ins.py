@@ -13,7 +13,8 @@ agent service, the pages. What the sandbox service makes of the request on a rea
       .signed(data) whether its `signedIn` takes that login file
       .build        None: there is an image; a list of texts: what the build prints that comes first; `.fails` it fails then, with this message; `.go`, an event, is waited for before the build ends
     Alone(home, container)      the sandbox service's place taken by it: a service that has nothing else (a StandIn)
-    Beside(home, container)     a relay before the real sandbox service of `home`, which answers `agent_command` itself and passes on every other: `.value`, the addresses a caller is to have to ask it"""
+    Beside(home, container)     a relay before the real sandbox service of `home`, which answers `agent_command` itself and passes on every other: `.value`, the addresses a caller is to have to ask it
+    signing(home, link)         the user's executor of `home` asking such a relay: a context, the Container"""
 from __future__ import annotations
 
 import base64
@@ -24,7 +25,7 @@ import socket
 import threading
 
 from acceptance import sealed
-from acceptance.services import ADDRESSES, SANDBOX, Address, StandIn, Wire, addresses, address_of, token, value_of
+from acceptance.services import ADDRESSES, SANDBOX, Address, StandIn, Wire, addresses, address_of, executors_of, token, value_of
 
 CODE = "the-code"
 LOGIN = json.dumps({"claudeAiOauth": {"accessToken": "of-the-new-login", "refreshToken": "r-new", "expiresAt": 4102444800000}}).encode()
@@ -170,3 +171,19 @@ class Beside:
             threading.Thread(target=back, daemon=True).start()
             while line := lines.readline():
                 onward.send(line)
+
+
+@contextlib.contextmanager
+def signing(home, link: str):
+    """The user's job executor of `home`, which runs, started again so that it asks a Beside for the containers of sign-ins (its container's own environment says where the services are, INST-90): the Container, played, whose link is `link`. The executor stays so for as long as the test's services run."""
+    [executor] = executors_of(home)
+    container = Container(link)
+    with Beside(home, container) as beside:
+        executor.stop()
+        executor.env[ADDRESSES] = beside.value
+        executor.start()
+        try:
+            yield container
+        finally:
+            container.go.set()
+            executor.stop()

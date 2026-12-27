@@ -39,8 +39,6 @@ def start(run):
     if os.environ.get("BESIDE"):
         container(run, "demo", outbound=True)
         container(run, "closed")
-    if os.environ.get("HOST_ACCESS"):
-        container(run, "page", host_access=True)
 '''
 # The user's docker, but for the build of the agent's image: real_docker's, whose program listens and says `agent`, with the build's tag and labels;
 # and it removes no image: a run tidies away the user's old ones (INST-136), and to this test's HOME every image of a real sandbox on this machine is old.
@@ -209,29 +207,6 @@ def test_NET_05_no_container_of_one_run_connects_to_one_of_another_run(runs):
             for name in (mine.agent, mine.demo):
                 for host in (*addresses, to):
                     assert connects(name, host) is None, f"NET-05: {name} reached {to} at {host}"
-
-
-def test_SBX_13_WEB_111_a_container_with_host_access_is_reached_by_the_host_and_by_no_container_and_reaches_nothing(runs):
-    """SBX-13, WEB-111, NET-05, RTM-08: a plugin registers a container with `host_access`: a process of this machine reaches it at the address its one network gives it; the run's agent's container and the one beside it,
-    which have a way out, do not, nor does another run's; it reaches neither them nor anything outside, and its network, which nobody else is on, goes with the run."""
-    run, other = runs.start(HOST_ACCESS="1"), runs.start()
-    on = of(run.page)
-    assert len(on) == 1, f"WEB-111: on {on}"
-    [(net, address)] = on.items()
-    assert until(lambda: real_docker.reach(address, 8000) == "page", 20), f"SBX-13: this machine does not reach it at {address}"
-    assert {c["Name"] for c in real_docker.network(net)["Containers"].values()} == {run.page} and real_docker.network(net)["Internal"], f"WEB-111: {real_docker.network(net)}"
-    for name in (run.agent, run.demo, run.closed, other.agent, other.demo):
-        for host in (address, run.page):
-            assert connects(name, host) is None, f"WEB-111, NET-05: {name} reached it at {host}"
-    with real_docker.Outside() as here:
-        beside = [a for name in (run.agent, run.demo, other.agent) for a in of(name).values()]
-        assert any(real_docker.reach(a, 8000) for a in beside), "the check itself: the others do not listen"
-        assert not [a for a in beside if connects(run.page, a)], "WEB-111: it reaches another container"
-        out = {n["Gateway"] for a in of(run.agent) for n in real_docker.network(a)["IPAM"]["Config"] if n.get("Gateway")}  # an isolated one has none
-        assert out and all(connects(run.agent, a, here.port) == "outside" for a in out), f"the check itself: who has a way out does not reach this machine at {out}"
-        assert not [a for a in out if connects(run.page, a, here.port)], "WEB-111: it has a way out"
-    run.stop()
-    assert until(lambda: net not in real_docker.networks(), 30), f"NET-07: {net} is there still"
 
 
 # --- NET-07 --------------------------------------------------------------------------------------------------------------

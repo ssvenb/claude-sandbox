@@ -436,8 +436,8 @@ jobs:
       - run: sudo ./install-host.sh --user "$(id -un)" | tee /tmp/again && ! grep -q "(installed\|added to\|restarted" /tmp/again
       - run: ./install.sh --yes --dev --no-launchers
         id: install
-      # install.sh built the host image, brought the services' stack up (seven containers, the sandbox service's among them, their
-      # manifests' ports, 17810 to 17816, published on 127.0.0.1) and started the user's job
+      # install.sh built the host image, brought the services' stack up (of its services the sandbox service's port alone, 17810,
+      # published on 127.0.0.1) and started the user's job
       # executor's unit, which stay up: the tests' own have others. It started the web UI's own service on 8787, the port the tests of the default port
       # (WEB-02) and of the development server (WEB-118, SEC-76: what it passes on goes there) take.
       - name: The installed web UI service stopped, its port free
@@ -450,7 +450,7 @@ jobs:
       - name: The environment's Python (3.13 or later, with TLS 1.3 and pre-shared keys)
         if: "!cancelled() && steps.install.outcome == 'success'"
         run: .venv/bin/python -c 'import ssl, sys; print(sys.version, ssl.OPENSSL_VERSION); sys.exit(not (sys.version_info >= (3, 13) and ssl.HAS_PSK and ssl.HAS_TLSv1_3))'
-      # What install.sh started, answering at its addresses, the stack's containers and the job executor's unit among it; and the Docker
+      # What install.sh started, the sandbox service at its port and the stack's containers; and the Docker
       # broker install-host.sh set up (#154, #156), for real: through the runtime port, as a
       # plugin of a run asks the sandbox service install.sh started (.github/runtime_check.py: a build and
       # containers, a volume; what it refuses); what the broker refuses straight on its

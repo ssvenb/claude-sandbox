@@ -5,7 +5,7 @@ image: a small one whose program does nothing and ends with SIGTERM; the project
     lay_out(host)               before install.sh: that image's recipe, the plugin `probe` (PROBE) and the agent's login in place, the checkout committed
     project(host, name, …)      a project of that name; `plugins` beside the probe
     roles(host)                 the roles CODER, a project's run's, LEAD, which orchestrates the group with the orchestrator plugin, and HELPER, which has the plugin and orchestrates nothing (ORC-222, ORC-223)
-    Runs(host)                  what a driver does, with the checkout's driver interface, as NAME:
+    Runs(host)                  what a driver does, with the driver interface, in a driver's container (stack_host.as_a_driver):
       .start(run=None, …)       a chat session of a new run: a Session; `ui="terminal"`; `resume=True` the run `run` again; `env` what the driver's environment has besides; `project`; `role`, a chat's
       .refused(**env)           why the driver interface starts none
       .sessions()               {id: its summary}; .end() every session the test started, ended and deleted, and nothing of them left
@@ -25,7 +25,7 @@ import re
 import secrets
 import shlex
 
-from acceptance.stack_host import HOME, NAME, STATE, kept, places
+from acceptance.stack_host import HOME, NAME, STATE, as_a_driver, kept, places
 
 GROUP, PROJECT, TOKEN = "g", "p", "of-the-agents-login"
 CODER, LEAD, HELPER = "coder", "lead", "helper"
@@ -144,8 +144,9 @@ class Runs:
         self.host, self.started = host, []
 
     def ask(self, what: str, **asked) -> dict:
-        place = shlex.quote(self.host.checkout)
-        return json.loads(self.host.sh(f"{place}/.venv/bin/python - {place} {shlex.quote(json.dumps({'what': what, **asked}))}", user=NAME, input=DRIVER).splitlines()[-1])
+        done = as_a_driver(self.host, DRIVER, json.dumps({"what": what, **asked}))
+        assert done.status == 0, f"a driver's process ended with status {done.status}: {done.said[-3000:]}"
+        return json.loads(done.said.splitlines()[-1])
 
     def asked(self, run=None, resume: bool = False, ui: str = "chat", project: str = PROJECT, env: dict | None = None, role: str = "") -> dict:
         return self.ask("start", run=run or secrets.token_hex(3), resume=resume, ui=ui, project=project, env=env, role=role)

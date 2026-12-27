@@ -7,7 +7,7 @@ import re
 import pytest
 
 from acceptance import stack_host
-from acceptance.migrating import (BIND, BROKER, DIRECTORIES, ENVIRONMENT, KEY, LAUNCHER, ORCHESTRATOR, OLD_UNITS, SCRIPT, SERVICES, SESSIONS, SWEEP, UNITS, WEB, container, differ, events, installed, left, listing, migrate, owned,
+from acceptance.migrating import (BIND, BROKER, DIRECTORIES, ENVIRONMENT, KEY, LAUNCHER, ORCHESTRATOR, OLD_UNITS, SCRIPT, SERVICES, SESSIONS, SWEEP, TOKENS, UNITS, WEB, container, differ, events, installed, left, listing, migrate, owned,
                                   snapshot)
 from acceptance.stack_host import BEFORE, HOME, NAME, STATE
 
@@ -88,7 +88,7 @@ def test_MIG_05_a_wrong_user_or_one_whose_broker_is_anothers_stops_it_before_it_
 
 
 def test_MIG_04_from_a_copy_of_roots_own_with_nothing_beside_it_and_nobody_to_answer_it_moves_all_in_one_run(migrated):
-    """MIG-04, MIG-10, MIG-13: run on a terminal nobody types at, from a directory of root's where the script lies alone, beside files that Python without `-I` would take for its own modules: exit status 0, and of the version before nothing is left: no unit, of a service's, a driver's or the sweep's, no launcher of the web UI's, no broker, no container of NAME's."""
+    """MIG-04, MIG-10, MIG-13: run on a terminal nobody types at, from a directory of root's where the script lies alone, beside files that Python without `-I` would take for its own modules: exit status 0, and of the version before nothing is left: no unit, of a service's, a driver's or the sweep's, no launcher of the web UI's, no broker, no service key and no token, no container of NAME's."""
     assert not left(migrated), f"MIG-04, MIG-10, MIG-13: there is still: {left(migrated)}\n{migrated.done.said[-2500:]}"
 
 
@@ -124,11 +124,11 @@ def test_MIG_10_every_container_with_NAMEs_label_goes_before_the_services_do_and
 
 
 def test_MIG_13_nothing_else_of_the_home_is_another(migrated):
-    """MIG-13, SEC-134: of the home there are gone the old units with their drop-ins, the web UI's launcher and the environment file alone; all else is as it was: a unit of NAME's own whose name begins alike, which runs, the settings; and of the three directories that the script copies from all that no service of before writes by itself: the service key, the sessions, the
+    """MIG-13, SEC-134: of the home there are gone the old units with their drop-ins, the web UI's launcher, the environment file, the service key and the two tokens alone; all else is as it was: a unit of NAME's own whose name begins alike, which runs, the settings; and of the three directories that the script copies from all that no service of before writes by itself: the sessions, the
     runs' records, the home copies, the plugins' and the projects' data, what lies in ~/.agent-workspaces; and nothing there is root's."""
     changed = {path for path in {*migrated.before, *migrated.after} if migrated.before.get(path) != migrated.after.get(path)}
     # What the services of before keep there by themselves, and the played one's records of its runs.
-    may = re.compile("|".join([rf"{re.escape(STATE)}/.*(daemon\.sock|\.lock)", rf"{re.escape(STATE)}/(delegation|agent|credentials|credproxy|plugin-data|poll)/.*", rf"{re.escape(STATE)}/sessions/runs(/.*)?", re.escape(ENVIRONMENT),
+    may = re.compile("|".join([rf"{re.escape(STATE)}/.*(daemon\.sock|\.lock)", rf"{re.escape(STATE)}/(delegation|agent|credentials|credproxy|plugin-data|poll)/.*", rf"{re.escape(STATE)}/sessions/runs(/.*)?", re.escape(ENVIRONMENT), re.escape(KEY), *map(re.escape, TOKENS),
                                rf"{re.escape(UNITS)}/(.*\.wants/)?({'|'.join(map(re.escape, OLD_UNITS))})(\.d(/.*)?)?", rf"{re.escape(UNITS)}/[a-z.]+\.wants", re.escape(LAUNCHER), rf"{re.escape(HOME)}/\.local/share/systemd(/.*)?",
                                r".*/__pycache__(/.*)?"]))
     wrong = sorted(path for path in changed if not may.fullmatch(path))
@@ -153,7 +153,7 @@ def test_SEC_135_it_prints_no_key_no_token_and_nothing_of_the_environment_file(m
 
 
 def test_MIG_15_it_says_what_ended_what_it_removed_how_the_web_UI_was_bound_and_what_comes_next(migrated):
-    """MIG-15: after the line of what is lost: each session that ended by its id, project and title, and that it can be resumed with its conversation, of the one that had ended before nothing; each old unit, the launcher and root's copy of the broker as removed; `--bind HOST` as the web UI's old unit had it, for ./install.sh; the three directories that it left, with the command that removes them (test_migration_copy.py runs it); and, last, the two commands that come next, in their
+    """MIG-15: after the line of what is lost: each session that ended by its id, project and title, and that it can be resumed with its conversation, of the one that had ended before nothing; each old unit, the launcher, root's copy of the broker, the service key and the tokens as removed; `--bind HOST` as the web UI's old unit had it, for ./install.sh; the three directories that it left, with the command that removes them (test_migration_copy.py runs it); and, last, the two commands that come next, in their
     order, install-host.sh's with NAME."""
     said = migrated.done.said
     _, _, after = said.partition("/workspace")
@@ -161,13 +161,22 @@ def test_MIG_15_it_says_what_ended_what_it_removed_how_the_web_UI_was_bound_and_
         assert [line for line in after.splitlines() if all(word in line for word in (s["id"], s["project"], s["title"]))], f"MIG-15: the session {s['id']} is not named by its id, project and title:\n{said}"
     assert re.search(r"\bresum", after) and "conversation" in after, f"MIG-15: it does not say that they can be resumed with their conversation:\n{said}"
     assert SESSIONS[0]["id"] not in said and SESSIONS[0]["title"] not in said, f"MIG-15: it names a session that it did not end:\n{said}"
-    unnamed = [what for what in (*(u for u in OLD_UNITS if u != SWEEP[1]), "claude-sandbox-web", BROKER) if what not in after]
+    unnamed = [what for what in (*(u for u in OLD_UNITS if u != SWEEP[1]), "claude-sandbox-web", BROKER, KEY, *TOKENS) if what not in after]
     assert not unnamed, f"MIG-15: it does not say that it removed {unnamed}:\n{said}"
     assert re.search(rf"--bind[ =]{re.escape(BIND)}\b", after), f"MIG-15: `--bind {BIND}` is not named:\n{said}"
     unnamed = [at for at in DIRECTORIES if at not in after]
     assert not unnamed and "sudo " in after, f"MIG-15: it does not say that it left {unnamed}, or not how to remove them:\n{said}"
     first, second = after.rfind(f"install-host.sh --user {NAME}"), after.rfind("/install.sh")
     assert 0 <= first < second, f"MIG-15: the two commands that come next are not named in their order:\n{said}"
+
+
+def test_MIG_15_it_says_that_lingering_is_needed_no_longer_and_leaves_it_on(migrated):
+    """MIG-15, INST-158: lingering is on for NAME, as the version before needed it: the script says that the sandbox needs it no longer and names the command that switches it off, before the two that come next, and switches nothing off itself: it is NAME's, who may have it for something else."""
+    said = migrated.done.said
+    lines = [i for i, line in enumerate(said.splitlines()) if f"sudo loginctl disable-linger {NAME}" in line]
+    assert len(lines) == 1 and re.search(r"\blinger", said) and re.search(r"no longer|not .*any more", " ".join(said.splitlines()[max(0, lines[0] - 2):lines[0] + 1])), f"MIG-15: it does not say that lingering is needed no longer, or not how it is switched off:\n{said[-2500:]}"
+    assert said.index("disable-linger") < said.rfind("/install.sh"), "MIG-15: it is said after what comes next"
+    assert migrated.sh(f"loginctl show-user {NAME} --property=Linger").strip() == "Linger=yes", "MIG-15: lingering was switched off"
 
 
 def test_MIG_14_run_again_it_changes_nothing_says_so_and_ends_with_status_0(migrated):

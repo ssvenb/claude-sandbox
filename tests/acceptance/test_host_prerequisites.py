@@ -9,11 +9,12 @@ import pytest
 
 from support.harness import REPO, FakeDocker
 from acceptance.services import STATE, settings_of
+from acceptance.token_broker import TokenBroker
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 # INST-08: what the host may need, the options that need more being off; docker is the stand-in.
-ALLOWED = ("git", "jq", "curl", "python3", "uv", "node", "bash", "sh",
-           "sed", "grep", "find", "tar", "getent", "gpasswd", "hostname", "systemctl", "loginctl")
+ALLOWED = ("git", "jq", "curl", "python3", "uv", "bash", "sh",
+           "sed", "grep", "find", "tar", "getent", "gpasswd", "hostname", "systemctl")
 # GNU coreutils: all of them may be on the PATH (INST-08 names readlink, dirname, id, uname, mktemp,
 # sha256sum, cut, tr, wc, tail among them).
 COREUTILS = ("arch", "base64", "basename", "cat", "chgrp", "chmod", "chown", "cp", "cut", "date", "dd", "df", "dirname",
@@ -26,6 +27,15 @@ COREUTILS = ("arch", "base64", "basename", "cat", "chgrp", "chmod", "chown", "cp
 def the_sandboxs_settings(sb):
     """The test's settings directory is the sandbox's, by its environment file, and not run.sh's alone (USR-24): named before the services start, as install.sh would have it."""
     settings_of(sb)
+
+
+@pytest.fixture(autouse=True)
+def token_broker(sb):
+    """What gives run.sh its token (SEC-125)."""
+    broker = TokenBroker(sb.home)
+    sb.env.update(broker.env)
+    yield broker
+    broker.close()
 
 
 def setup(sb, config, runtimes="runc"):
@@ -49,8 +59,8 @@ def chat(sb, path=None):
 @pytest.mark.parametrize("plugin", [None, "ca-certs"], ids=lambda p: p or "none")
 def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_ones(sb, plugin):
     """INST-08: run.sh starts and runs a run with nothing on PATH but docker, git, jq, curl, python3,
-    bash, sh, uv, node, GNU coreutils, sed, grep, find, tar, getent, gpasswd, hostname and systemd's
-    tools (systemctl, loginctl), the credentials service's daemon answering as it does on a
+    bash, sh, uv, GNU coreutils, sed, grep, find, tar, getent, gpasswd, hostname and
+    systemctl (no loginctl and no Node), the credentials service's daemon answering as it does on a
     user's machine (acceptance/services.py): no openssl, ssh or openconnect, which a plugin's hooks have from the host image (STK-05), and no systemd-run; so too with ca-certs on, whose hook reads the certificates with openssl and hands
     them to the image's build."""
     config = BASE

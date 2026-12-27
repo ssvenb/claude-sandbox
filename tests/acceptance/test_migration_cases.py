@@ -6,7 +6,7 @@ import shlex
 import pytest
 
 from acceptance import stack_host
-from acceptance.migrating import BROKER, ENVIRONMENT, LAUNCHER, PLACE, SANDBOX_UNIT, SERVICES, SESSIONS, UNITS, container, differ, events, installed, left, listing, migrate, snapshot
+from acceptance.migrating import BROKER, ENVIRONMENT, KEY, LAUNCHER, PLACE, SANDBOX_UNIT, SERVICES, SESSIONS, UNITS, container, differ, events, installed, left, listing, migrate, snapshot
 from acceptance.stack_host import BEFORE, HOME, NAME, STATE, UID, VOLUME
 
 
@@ -44,11 +44,13 @@ def test_MIG_09_a_session_that_does_not_end_is_waited_for_120_s_and_the_migratio
 
 def test_MIG_08_MIG_10_a_sandbox_service_that_does_not_answer_holds_nothing_up_and_is_said(host):
     """MIG-08, MIG-10: the sandbox service of before is stopped, its socket's file there still, and the container of a run runs: before the first unit is told to stop one line says that it cannot tell how many sessions end, and that what is not pushed from /workspace is lost; the container is removed, before the services' units are stopped, and all else
-    is done; ~/.local/bin/claude-sandbox-web, which links to something of NAME's own there, stays (MIG-13): exit status 0."""
+    is done; ~/.local/bin/claude-sandbox-web, which links to something of NAME's own there, stays (MIG-13): exit status 0. Lingering is off for NAME by then: nothing is said of it (MIG-15)."""
     installed(host, SESSIONS)
     host.sh(f"systemctl --user stop {SANDBOX_UNIT}", user=NAME)
     assert host.run(f"test -S {STATE}/sessions/daemon.sock").status == 0, "the check itself"
     host.sh(f"ln -sfn {HOME}/of-mine/web {LAUNCHER}", user=NAME)
+    host.sh(f"rm /var/lib/systemd/linger/{NAME}")  # the user manager that runs goes on, as in a session of NAME's
+    assert host.sh(f"loginctl show-user {NAME} --property=Linger").strip() == "Linger=no", "the check itself: lingering is on"
     before = len(events(host))
     a_run_left(host)
     done = migrate(host, shown="/run/migration-said")
@@ -61,6 +63,7 @@ def test_MIG_08_MIG_10_a_sandbox_service_that_does_not_answer_holds_nothing_up_a
     services = [e["at"] for e in of_it if e["what"] == "stopping" and e["of"] in SERVICES]
     assert services and int(removed) < min(services), "MIG-10: a service's unit was told to stop while the container of a run was there"
     assert host.sh(f"readlink {LAUNCHER}").strip() == f"{HOME}/of-mine/web", "MIG-13: a link of NAME's own was removed"
+    assert "linger" not in done.said, f"MIG-15: it speaks of lingering, which is off:\n{done.said[-1500:]}"
 
 
 # --- MIG-14: cut short ----------------------------------------------------------------------------------------------------------------
@@ -115,18 +118,18 @@ def test_MIG_14_MIG_13_cut_short_at_any_moment_the_next_run_does_the_rest(host, 
 
 
 # {what: the directory that holds it}: once that is root's, NAME, as whom the script removes what lies in the home (SEC-134), cannot remove it.
-OBSTACLES = {"the environment file": f"{HOME}/.config/claude-sandbox", "the web UI's launcher": f"{HOME}/.local/bin", "the drop-in of another service's unit": f"{UNITS}/{SERVICES[0]}.d"}
+OBSTACLES = {"the environment file": f"{HOME}/.config/claude-sandbox", "the web UI's launcher": f"{HOME}/.local/bin", "the drop-in of another service's unit": f"{UNITS}/{SERVICES[0]}.d", "the service key": STATE}
 
 
 def test_MIG_13_the_sandbox_services_unit_goes_last_so_that_install_sh_refuses_until_all_else_is_done(host):
     """MIG-13, MIG-14: one of the things that the script is to remove cannot be, each alone in the way once: the script ends with exit status 1 and says why, and the sandbox service's unit is there still; once nothing is in the way it does what is left: exit status 0."""
     installed(host, SESSIONS)
     first = f"{UNITS}/{SERVICES[0]}"
-    host.sh(f"mkdir {PLACE}/kept && cp -a {ENVIRONMENT} {LAUNCHER} {first} {first}.d {PLACE}/kept/", user=NAME)
+    host.sh(f"mkdir {PLACE}/kept && cp -a {ENVIRONMENT} {LAUNCHER} {KEY} {first} {first}.d {PLACE}/kept/", user=NAME)
     wrong = []
     for what, folder in OBSTACLES.items():
         # What the run before removed is there again.
-        host.sh(f"cp -a {PLACE}/kept/environment {ENVIRONMENT}; cp -a --remove-destination {PLACE}/kept/claude-sandbox-web {LAUNCHER}; cp -a {PLACE}/kept/{SERVICES[0]} {first}; mkdir -p {first}.d; cp -a {PLACE}/kept/{SERVICES[0]}.d/. {first}.d/", user=NAME)
+        host.sh(f"cp -a {PLACE}/kept/environment {ENVIRONMENT}; cp -a {PLACE}/kept/service.key {KEY}; cp -a --remove-destination {PLACE}/kept/claude-sandbox-web {LAUNCHER}; cp -a {PLACE}/kept/{SERVICES[0]} {first}; mkdir -p {first}.d; cp -a {PLACE}/kept/{SERVICES[0]}.d/. {first}.d/", user=NAME)
         host.sh(f"chown root:root {folder} && chmod 755 {folder}")
         done = migrate(host)
         host.sh(f"chown {NAME}: {folder} && chmod 700 {folder}")
@@ -160,7 +163,7 @@ def test_SEC_134_what_a_link_in_the_home_leads_to_is_not_removed_for_it(host):
     """SEC-134: NAME has put a link in the place of a directory that the script removes something from, one after the other: to a directory of root's, with files of those names; whatever else the script does then, and however it ends, root's files are as they were."""
     installed(host, None)
     host.sh(f"systemctl --user stop {' '.join(SERVICES)}; cp -a {UNITS} {HOME}/units.kept", user=NAME)
-    traps = {f"{HOME}/.config/claude-sandbox": ["environment"], STATE: ["service.key", "sessions/runs/x/run.json"], UNITS: [*SERVICES, f"{SERVICES[1]}.d/x.conf"], f"{HOME}/.local/bin": ["claude-sandbox-web"]}
+    traps = {f"{HOME}/.config/claude-sandbox": ["environment"], STATE: ["service.key", "driver.token", "executor.token", "sessions/runs/x/run.json"], UNITS: [*SERVICES, f"{SERVICES[1]}.d/x.conf"], f"{HOME}/.local/bin": ["claude-sandbox-web"]}
     for n, (folder, files) in enumerate(traps.items()):
         host.sh(f"cp -an {HOME}/units.kept/. {UNITS}/", user=NAME)  # what the run before removed: without it there is nothing to migrate
         host.docker("volume", "rm", "--force", VOLUME)  # and what it copied, which would have the next one stop at once (MIG-06)

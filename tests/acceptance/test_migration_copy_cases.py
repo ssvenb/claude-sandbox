@@ -10,7 +10,7 @@ from contextlib import contextmanager
 import pytest
 
 from acceptance import stack_host
-from acceptance.migrating import (BROKER, COPY, ENVIRONMENT, KEY, LAUNCHER, OLD_UNITS, SANDBOX_UNIT, SESSIONS, SWEEP, UNITS, about, active, at_home, differ, differs, events, held, hold, in_volume, installed, left, let, listing, migrate, plant,
+from acceptance.migrating import (BROKER, COPY, ENVIRONMENT, KEY, LAUNCHER, OLD_UNITS, SANDBOX_UNIT, SESSIONS, SWEEP, TOKENS, UNITS, about, active, at_home, differ, differs, events, held, hold, in_volume, installed, left, let, listing, migrate, plant,
                                   small_disk, snapshot, there)
 from acceptance.stack_host import BEFORE, DATA, HOME, KEPT, STATE, UID, VOLUME
 
@@ -40,8 +40,8 @@ def caught(host, top: str = KEPT):
 
 
 def of_before(host) -> dict:
-    """What the version before is, but for what its services write by themselves: its units, root's part, the launcher, the environment file, the key, and what is to be copied."""
-    return {**listing(host, UNITS, "/etc/systemd/system", BROKER), **at_home(host), **{file: host.run(f"readlink {file} || sha256sum {file}").said for file in (LAUNCHER, ENVIRONMENT, KEY)}}
+    """What the version before is, but for what its services write by themselves: its units, root's part, the launcher, the environment file, the key and the tokens, and what is to be copied."""
+    return {**listing(host, UNITS, "/etc/systemd/system", BROKER), **at_home(host), **{file: host.run(f"readlink {file} || sha256sum {file}").said for file in (LAUNCHER, ENVIRONMENT, KEY, *TOKENS)}}
 
 
 def runs_on(host, before: dict, done, why: str) -> None:

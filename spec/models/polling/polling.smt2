@@ -353,7 +353,6 @@
 (not-modelled PLG-32@217a8f383406 "who runs the declarations (the sandbox service, the polling service): a standalone fact; page commands are MIR-07's")
 (clause PLG-40@486f45585d82 (and in-compose both-status) (status-cmd declared) (status-note named))
 
-(not-modelled PLG-63@d6b6c0580531 "what the repository's core code may hold, checked by a test: a standalone fact of the repository")
 
 ; --- Plugins › The plugin interface › The provider interface ---------------------------------------------
 

@@ -107,7 +107,7 @@
 (not-modelled WEB-62@5408bd4be868 "what the General sheet holds; how the authentications are saved is the authentications' model's")
 (not-modelled WEB-63@4a8c337321b0 "the General sheet's JSON view: a standalone fact, cannot conflict")
 (not-modelled WEB-309@1067edbcccbb "defaultRole, a role setting of the General sheet: its saving is WEB-185's, its effect the sessions' model's")
-(clause WEB-335@bbc10dded8d4 (= event e-general) (server-shown version-and-commands) (update-button none))
+(clause WEB-335@c7b24e475aeb (= event e-general) (server-shown version-and-commands) (update-button none))
 
 ; --- › Projects --------------------------------------------------------------------------------------------
 

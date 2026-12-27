@@ -135,7 +135,7 @@
 (clause GW-42@4cbf487bdb36 (and gw repo rb-default) (startup stops))
 (clause GW-10@b942e587c0a0 (and push other-ref) (push-result rejected))
 (clause GW-23@9fc2ad1e0f23 (and push (not rejected) own-hook) (repo-hook runs))
-(clause GW-12@d29b38640b68 (and push outside) (push-result rejected))
+(clause GW-12@873b5f4db5de (and push outside) (push-result rejected))
 (not-modelled GW-13@87c60d929500 "what a changed path is: the situation's outside and denied-hit")
 (not-modelled GW-14@e6b98aa8af3d "what the changes are taken against (remote tip and merge base, intersected): the situation's outside and denied-hit")
 (not-modelled GW-41@5c4efb4e9a4d "which paths a clean automatic merge with the base brings in, not counted as changed: the situation's outside and denied-hit")

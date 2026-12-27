@@ -24,8 +24,8 @@ export function ServerCard({ query }: { query: string }) {
         <div className="label"><span>Update</span></div>
         <div className="update">
           {server && <CodeBlock text={server.update.join('\n')} lang="" />}
-          <p>Run these in the sandbox's checkout on this machine. Give <code>./install.sh</code> the flags you installed with
-            (<code>--bind</code>, say): one you leave out no longer holds.</p>
+          <p>Run these in the sandbox's checkout on this machine. <code>./install.sh</code> has the flags it was last
+            run with: one you leave out no longer holds.</p>
         </div>
       </>),
     ] }} />

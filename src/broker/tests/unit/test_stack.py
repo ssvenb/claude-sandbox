@@ -86,7 +86,8 @@ class World:
         self.docker.parent.mkdir()
         self.docker.write_text(DOCKER)
         self.docker.chmod(0o755)
-        self.config = {"services": {"agent": self.service("agent", 17811), "poll": self.service(None, 17816), "user-executor": self.executor()}}
+        self.config = {"services": {"agent": self.service("agent", 17811), "poll": self.service(None, 17816), "user-executor": self.executor(),
+                                    "web": {"user": f"{ME}:{os.getgid()}", "command": ["/opt/claude-sandbox/drivers/web/main.py"]}}}  # which OTHERS leaves out
         self.taken = set()  # the ports another program listens at
         self.says, self.containers = {}, []
 
@@ -740,7 +741,7 @@ def test_STK_28_the_options_are_kept_by_root_and_gone_by_until_others_are_handed
     given = {"mounts": [mount(claude, write=True), mount(file)], "environment": "A=$x \udcff\nB=\n"}
     world.stack(binding=True).up(**OTHERS, **given)
     assert kept(world) == {"environment": (b"A=$x \xff\nB=\n", 0o400), "options.json": (json.dumps({"mounts": given["mounts"], **OTHERS}).encode(), 0o600)} and world.kept.stat().st_mode & 0o777 == 0o700
-    options = json.loads((world.tmp / "stage/options.yml").read_text())["services"]["user-executor"]["volumes"]
+    options = told(world)["user-executor"]["volumes"]
     assert [(v["target"], v["read_only"], v["bind"]) for v in options] == [(str(claude), False, {"create_host_path": False}), (str(file), True, {"create_host_path": False})]
     staged = {Path(v["source"]).name for v in options}
     assert {Path(p).name for p in mounted if "mount-" in p} == staged
@@ -860,7 +861,7 @@ def test_SEC_122_a_line_that_is_no_variable_is_refused_and_not_repeated(world, t
 
 
 def options_file(world):
-    return [v["target"] for v in json.loads((world.tmp / "stage/options.yml").read_text())["services"]["user-executor"]["volumes"]]
+    return [v["target"] for v in told(world)["user-executor"]["volumes"]]
 
 
 def test_a_mount_to_read_that_is_gone_since_is_left_out_with_a_warning_until_it_is_there_again(world, mounted, capsys):

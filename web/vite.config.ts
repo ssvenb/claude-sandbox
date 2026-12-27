@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// drivers/web serves dist/ as it is: index.html for the two pages, the rest by its path.
+// The web server hands out dist/ as it is (drivers/web/server/nginx.conf), from a checkout the web driver: index.html for the pages, the rest by its path.
 // `npm run dev` serves the pages itself and hands /api (and what plugins serve themselves) to the
 // Python server, which only answers its own origin: the proxy says it is that origin.
 const SERVER = 'http://127.0.0.1:8787';

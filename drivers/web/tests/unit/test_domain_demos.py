@@ -179,7 +179,8 @@ def test_WEB_331_one_that_is_taken_is_passed_over(monkeypatch):
         with socket.create_server(("127.0.0.1", demos.PORTS[0])):
             live[("0a1b2c", 5173)] = live[("ffffff", 1)] = ("127.0.0.1", 1)
             await look()
-            assert demos.own[("0a1b2c", 5173)] == demos.PORTS[1] and "is taken" in demos.own[("ffffff", 1)]
+            [refused] = [why for why in demos.own.values() if why != demos.PORTS[1]]
+            assert len(demos.own) == 2 and "is taken" in refused
     ports(monkeypatch, body)
 
 

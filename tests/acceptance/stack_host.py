@@ -60,6 +60,7 @@ ROOTS = f"/var/lib/claude-sandbox/{UID}"  # what root's program keeps of the sta
 KEYS = {name: f"{ROOTS}/{name}" for name in ("service.key", "driver.token", "executor.token")}
 COMPOSE = "/etc/claude-sandbox/compose.yml"  # STK-01
 SOCKET = "/run/claude-sandbox/broker.sock"
+STACKS = "/run/claude-sandbox-host/stack.sock"  # the stack's operations' own (SEC-123)
 PROJECT = "claude-sandbox"
 IMAGE = "claude-sandbox-test-host:1"
 LABEL = "claude-sandbox.test-host"
@@ -236,9 +237,9 @@ rm -rf {new} {new}.index""", user=NAME)
 
     # --- the broker and Docker ------------------------------------------------------------------------------
 
-    def ask(self, op: str, /, who: str = NAME, **args) -> dict:
+    def ask(self, op: str, /, who: str = NAME, at: str = "", **args) -> dict:
         """The broker's answer to one request; {"error": why, "unreached": True} where its socket is not to be had."""
-        return json.loads(self.python(ASK, SOCKET, json.dumps({"v": 1, "op": op, "args": args}), user=who))
+        return json.loads(self.python(ASK, at or (STACKS if op.startswith("stack.") else SOCKET), json.dumps({"v": 1, "op": op, "args": args}), user=who))
 
     def docker(self, *args: str) -> str:
         return self.sh(shlex.join(["docker", *args]))

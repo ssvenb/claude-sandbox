@@ -1,6 +1,7 @@
 """The web's fixtures: its pages built, the server in a subprocess, chats on the stand-in run.sh, an
 agent that signs in. Registered for every test by the root conftest.py."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -45,6 +46,7 @@ def ui(tmp_path, ui_dist):
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
     env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
+           ADDRESSES: os.environ[ADDRESSES],  # the environment file does not say it (INST-90)
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")}
     host_environment(tmp_path, env)
     signed_in(tmp_path)

@@ -5,6 +5,7 @@ web/index.html links a stylesheet from fonts.googleapis.com, and a page's load e
 slow or failed request there would fail a test. Every browser context the tests open serves it from a
 stand-in, an empty stylesheet: the pages fall back to their local fonts (#409)."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import urllib.request
 
 import pytest
 from support.browser import DOCKER, RUN, tool
-from acceptance.services import AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon as ServiceDaemon, data_folder, service_daemon, until
+from acceptance.services import ADDRESSES, AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon as ServiceDaemon, data_folder, service_daemon, until
 from support.records import put_beside
 from support.harness import REPO, host_environment, fake_engine
 from support.poll import write_whole
@@ -130,6 +131,7 @@ def board(tmp_path, browser, ui_dist):
     env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
            "SHELL": "/bin/sh", "STUB_BOOT": "0.02", "STUB_OPENS_RUN": "1", "STUB_KEEPS_NO_RECORD": "1", "STUB_DIR": str(sandbox),
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
+           ADDRESSES: os.environ[ADDRESSES],  # the environment file does not say it (INST-90)
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")}
     host_environment(tmp_path, env)
     signed_in(tmp_path)

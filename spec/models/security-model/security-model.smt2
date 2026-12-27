@@ -193,7 +193,7 @@
 (clause SEC-18@832fefe8e1a9 (and data-up read-only) (data-mode read-only))
 (clause DM-04@1a69fa761f62 (and dm name-bad) (startup stops))
 (clause SEC-19@868b0d1b4531 (not dm) (data none))
-(not-modelled SEC-20@1627374b5b1e "what the documentation says of data-mounts: a standalone fact, cannot conflict")
+(not-modelled SEC-20@2f100efc46dd "what the documentation says of data-mounts: a standalone fact, cannot conflict")
 
 ; --- area-level requirements that apply the principles ------------------------------------------------------
 

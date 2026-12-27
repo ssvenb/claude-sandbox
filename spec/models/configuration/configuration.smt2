@@ -266,8 +266,8 @@
 (clause SET-31@6fdede84ea98 (= ev ev-other) (env-taken ignored))
 (not-modelled SET-32@8f45d3b9e4ab "a standalone fact: what the web UI hands run.sh, which SET-31 takes")
 (not-modelled SET-33@f2988fcf9e20 "a standalone fact: the host name a publishing plugin defaults to (DEV-59)")
-(not-modelled SET-34@2609963cf784 "a standalone fact: what the web UI hands run.sh, which SET-31 takes")
-(not-modelled SET-40@26d09896fa28 "a standalone fact: how the web UI serves a session's servers")
+(not-modelled SET-34@53efd1720c63 "a standalone fact: what the web UI hands run.sh, which SET-31 takes")
+(not-modelled SET-40@1149d1f583de "a standalone fact: how the web UI serves a session's servers")
 
 ; --- Plugins › Enabling plugins ---------------------------------------------------------------------------
 

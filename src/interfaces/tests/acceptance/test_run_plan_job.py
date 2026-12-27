@@ -176,6 +176,45 @@ print(json.dumps(sessions.connect().run("p", "run", {run_id!r}, role="r", branch
         (planned.sb.tmp / "changed").touch()
 
 
+def test_DEV_81_DEV_83_ORC_235_a_resumed_groups_run_holds_the_branch_that_its_record_keeps(planned):
+    """DEV-81, DEV-83, ORC-235, USR-02: a project group's run with a demo was started on project p's branch fix/x, which its record keeps: resumed with neither named, it is refused while the session of a run of p on fix/x runs that has a demo, naming the
+    branch and that run, and there is no session of it. Once that one is gone it is resumed."""
+    planned.copy.plugin("waits", {"title": "waits", "priority": 1, "scope": "project", "settings": []}, of_the_plan.WAITS)
+    planned.sb.env["CHANGED"] = str(planned.sb.tmp / "changed")
+    more = planned.more
+
+    def with_a_demo():
+        more()
+        c = planned.configured
+        c.projects["p"]["repo"] = "https://github.com/o/p.git"
+        c.projects["p"]["plugins"].update({"waits": {"enabled": True}, "dev-server": {"enabled": True, "command": "serve", "port": 5173}})
+        c.roles["r"]["demo"] = True
+        c.roles["lead"] = {"demo": True, "groupSettings": {"g": {"orchestrates": True}}}
+    planned.more = with_a_demo
+    planned.write()
+    put_beside(planned.sb.home, "0d0d0d", {"agent": "claude", "profile": "p", "created": "20261220", "branch": "claude-code/20261220-0d0d0d", "project": "p", "group": "g", "role": "lead", "works_on": "fix/x", "parent": "",
+                                           "on": {"project": "p", "branch": "fix/x"}})
+
+    def drive(asks: str):
+        script = f"import json, sys\nsys.path.insert(0, {str(planned.copy.root / 'src')!r})\nfrom interfaces.driver.host import sessions\nprint(json.dumps(sessions.connect().run({asks})[\"session\"]))"
+        return subprocess.run([sys.executable, "-c", script], cwd=planned.sb.cwd, env=planned.sb._env({}), capture_output=True, text=True, timeout=90)
+    resume = '"", "resume", "0d0d0d", group="g"'
+    try:
+        first = drive(f'"p", "run", {RUN_ID!r}, role="r", branch="fix/x"')
+        assert first.returncode == 0, first.stderr[-2000:]
+        refused = drive(resume)
+        said = refused.stdout + refused.stderr
+        assert refused.returncode != 0 and "fix/x" in said and RUN_ID in said, f"DEV-81, DEV-83: the group's run on the branch: exit {refused.returncode}\n{said[-2000:]}"
+        assert [s["run_id"] for s in sessions(planned)] == [RUN_ID], f"DEV-83: {sessions(planned)}"
+        ask(planned.sb.home, "remove", {"id": json.loads(first.stdout.splitlines()[-1])["id"]}, name=SANDBOX[1])
+        again = drive(resume)
+        assert again.returncode == 0, f"the check itself: nothing else stands in its way: {again.stderr[-2000:]}"
+    finally:
+        for s in sessions(planned):
+            ask(planned.sb.home, "remove", {"id": s["id"]}, name=SANDBOX[1])
+        (planned.sb.tmp / "changed").touch()
+
+
 @pytest.mark.parametrize("picked, asked, wanted", [({}, "low", ("of-the-start", "low")), ({"model": "of-the-pick"}, "low", ("of-the-pick", "low")), ({"model": "of-the-pick", "effort": "high"}, "low", ("of-the-pick", "high"))],
                          ids=["nothing-picked", "a-model-picked", "both-picked"])
 def test_SET_75_ORC_86_USR_02_a_resumed_run_goes_on_with_the_model_and_effort_its_record_has(planned, picked, asked, wanted):

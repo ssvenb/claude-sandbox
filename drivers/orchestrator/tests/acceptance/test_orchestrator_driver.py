@@ -282,7 +282,7 @@ def test_USR_01_USR_19_the_driver_opens_none_of_the_users_files_for_an_orchestra
     settings, opened = tmp_path / "settings", Opened(tmp_path / "heard")
     apart.service.start()
     apart.orchestrator.start(**opened.env)
-    container = apart.open()
+    container = apart.driver.open(WORK, run_env(os.environ, "work", "lead", RUN_ID=WORK, RUN_BRANCH=f"claude-code/20261227-{WORK}"))  # its own branch, for create_branch (ORC-180)
     group = Asked(container, "group").answer()
     assert "app" in json.dumps(group.get("ok")) and "coder" in json.dumps(group.get("ok")) and "blog" not in json.dumps(group.get("ok")), f"ORC-55: {group}"
     refused = Asked(container, "start_session", project="app", role="lead", task="x").answer()

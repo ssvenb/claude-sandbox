@@ -13,7 +13,7 @@ import time
 
 from common.host import SANDBOX, Repeated, warning
 from orchestration.host.image import (AGENT_LABEL, FILE_LABEL, HOST_LABEL, KIND_LABEL, LABEL as INPUTS_LABEL, NAME_LABEL,
-                                      OWNER, inputs as image_inputs, tag as image_tag)
+                                      OWNER, inputs as image_inputs, sign_in_tag, tag as image_tag)
 from orchestration.host.runtime import NotFound, PortError
 from services.interface.wire import Error
 from services.sandbox.host.spec import workload
@@ -31,6 +31,9 @@ CORE = ("RUN_ID", "RUN_DATE", "RESUME", "AGENT", "ENABLED_PLUGINS", "RUN_BRANCH"
         "TARGET_BRANCH", "AGENT_UI", "AGENT_TASK", "ROLE_BRIEFING")
 BUILD = ("AGENT", "AGENT_VERSION", "ENABLED_PLUGINS")  # agent, plugin mix and CLI version (which the run's job passes) are build args, so the image is built anew exactly when one changes
 KEPT = ("AGENT_VERSION",)  # one that is empty: the version the image there is was built with, one the registry did not name (SET-72)
+OF_A_SESSION = ("project", "group")  # the kinds of image that are a session's (KIND_LABEL)
+NO_PLUGIN = "none/"  # an ENABLED_PLUGINS that names no plugin, for the Dockerfile takes an empty one for all of them: no directory is called so
+LAST = 20  # lines of a build's end that a failed one's message has (SBX-58)
 BUILDING = threading.Lock()  # one image build (and removal of old images) at a time (INST-32): two cold ones at once starve each other
 
 
@@ -141,20 +144,65 @@ def image(ask, env: dict, build: list[str], known: dict, tell, gone) -> int:
         BUILDING.release()
 
 
+def of_agent(ask, agent: str) -> str | None:
+    """SBX-57: the image, by its ID, that a sign-in of the agent, or its check, is run in: the newest there is of a session's, else a sign-in's own."""
+    mine = str(os.getuid())
+    its = [i for i in ask("image.list", {"built": True}) if i["names"] and i["labels"].get(AGENT_LABEL) == agent and i["labels"].get(OWNER, mine) == mine]
+    sessions = [i for i in its if i["labels"].get(KIND_LABEL) in OF_A_SESSION]
+    found = max(sessions, key=lambda i: i["created"], default=None) or next((i for i in its if sign_in_tag(agent) in i["names"]), None)
+    return found["id"] if found else None
+
+
+def for_sign_in(ask, agent: str, tell, gone) -> str:
+    """SBX-58: of_agent()'s, built first where there is none, with the agent's program and no plugin's or project's tools: what the build prints goes to
+    `tell(data)`. Error with its last lines where it fails; Gone once `gone()`."""
+    if (there := of_agent(ask, agent)) is not None:
+        return there
+    while not BUILDING.acquire(timeout=LOOK):
+        if gone():
+            raise Gone()
+    try:
+        if (there := of_agent(ask, agent)) is not None:  # built meanwhile
+            return there
+        args, last = {"AGENT": agent, "AGENT_VERSION": "", "ENABLED_PLUGINS": NO_PLUGIN}, bytearray()
+
+        def said(_, data: bytes) -> None:
+            last.extend(data)
+            del last[:-(64 << 10)]
+            tell(data)
+        name = sign_in_tag(agent)
+        digest = image_inputs(SANDBOX, [word for n, v in args.items() for word in ("--build-arg", f"{n}={v}")])
+        status = ask("image.build", {"name": name, "context": str(SANDBOX), "newest_bases": True, "args": args,
+                                     "labels": {INPUTS_LABEL: digest, AGENT_LABEL: agent, KIND_LABEL: "sign-in"}}, said=said, gone=gone)["exit"]
+        if gone():
+            raise Gone()
+        if status:
+            lines = bytes(last).decode("utf-8", "replace").rstrip().splitlines()[-LAST:]
+            raise Error("failed", "\n".join([f"the image {name} was not built (exit status {status}):", *lines]))
+        if (there := of_agent(ask, agent)) is None:
+            raise Error("failed", f"the image {name} was built, and is not there")
+        return there
+    finally:
+        BUILDING.release()
+
+
 def remove_old(ask, env: dict, known: dict, tell) -> None:
     """Removes this user's old images (INST-136): those the sandbox's run built that no tag of
-    its own names (untagged), or whose project or project
+    its own names (untagged), or that were built for a sign-in of an agent that has a session's by now, or whose project or project
     group is gone (still_there), but none a container uses (the runtime refuses that), and never the run's own. Called with BUILDING held;
     a failure is said, and stops nothing."""
     mine = str(os.getuid())
     try:
-        old = []
-        for i in ask("image.list", {"built": True}):
+        old, there = [], ask("image.list", {"built": True})
+        signed = {i["labels"].get(AGENT_LABEL) for i in there if i["names"] and i["labels"].get(KIND_LABEL) in OF_A_SESSION and i["labels"].get(OWNER, mine) == mine}
+        for i in there:
             labels = i["labels"]
             if labels.get(OWNER, mine) != mine:
                 continue  # another user's
             if HOST_LABEL in labels:
                 continue  # the services' own: install.sh's to remove (STK-13)
+            if labels.get(KIND_LABEL) == "sign-in" and labels.get(AGENT_LABEL) not in signed and sign_in_tag(labels.get(AGENT_LABEL) or "") in i["names"]:
+                continue
             owner = (labels.get(AGENT_LABEL), labels.get(KIND_LABEL), labels.get(NAME_LABEL))
             if None in owner or image_tag(*owner) not in i["names"] \
                     or owner[1:] != owner_of(env)[1:3] and not still_there(known, *owner[1:], labels.get(FILE_LABEL, "")):

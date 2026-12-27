@@ -21,8 +21,13 @@ def signed_in(agent):
 
 
 def sign_in(agent):
-    """The link the agent's sign-in prints: the page to sign in at, which ends on a code."""
-    return _answer(agents.sign_in, agent)
+    """{"building": text} as the agent's image is built first, where there is none, last {"link": the page to sign in at, which ends on a code}."""
+    steps = agents.sign_in(agent)
+    while True:
+        step = _answer(next, steps)
+        yield step
+        if "link" in step:
+            return
 
 
 def sign_in_code(agent, code):

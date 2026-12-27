@@ -70,6 +70,9 @@ only then (SBX-26).
                                         last offered (SBX-17, SBX-18), whose content is nothing to this service
     sweep                               the driver's, a stream: the sweep of the kept runs is its caller's, one
                                         at a time (conflict for another), until its connection ends (SBX-19)
+    sweep_now, sweep_requests, sweep_said(id, line? | exit?)   the driver's: a sweep asked of the sweep's container (SBX-55; sweeps.py)
+    agent_command(command, env?, login, build?)   an agent's code's without a run, a stream both ways: its sign-in, or its sign-in check, in a container of its own
+                                        from the agent's image (SBX-57; signing.py)
     run_plugins(run)                    the driver's: the names of the plugins an open run started with (WEB-305),
                                         None where it is not open; nothing else of its environment
 
@@ -104,6 +107,8 @@ from services.interface.server import RUNS, Error, Run, Service, check_args, hun
 from services.sandbox.host import planned, reach, sandbox  # noqa: E402
 from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, PROCESS, RUN, SESSION, Contained, container, secret  # noqa: E402
 from services.sandbox.host.renewing import Renewing  # noqa: E402
+from services.sandbox.host.signing import Signing  # noqa: E402
+from services.sandbox.host.sweeps import Sweeps  # noqa: E402
 from services.interface.server.jobs import USERS, Failed  # noqa: E402
 from services.sandbox.host import sessions as held  # noqa: E402
 from services.sandbox.host.own import KEEPS, TIED, Own, run_id_of  # noqa: E402
@@ -286,6 +291,8 @@ class Sandbox(Service):
         self.contained = Contained(self)
         self.own = Own(self)
         self.renewing = Renewing(self)
+        self.signing = Signing(self)
+        self.sweeps = Sweeps(self)
         self.carried: dict[str, sandbox.Carried] = {}  # by run: the latest asking for its container
         self.known: dict = {}  # which projects and project groups there are, as a driver said last (INST-136)
         self.swept: dict[str, threading.Event] = {}  # by run: the mirrors of runs that are over are gone (MIR-11)
@@ -359,6 +366,11 @@ class Sandbox(Service):
         self.op("remove_container", args={"container": "string"}, callers=("driver",))(self.remove_container)
         self.op("records", args={"op": "string", "args": ("object", False)}, callers=("driver",))(self.records)
         self.op("sweep", callers=("driver",), stream=True)(self.sweep)
+        self.op("sweep_now", callers=("driver",), stream=True)(self.sweeps.now)
+        self.op("sweep_requests", callers=("driver",), stream=True)(self.sweeps.requests)
+        self.op("sweep_said", args={"id": "string", "line": ("string", False), "exit": ("integer", False)}, callers=("driver",))(self.sweeps.said)
+        self.op("agent_command", args={"command": "array", "env": ("object", False), "login": "object", "build": ("boolean", False)}, callers=("agent",),
+                stream=True)(self.agent_command)
         self.op("run_plugins", args={"run": "string"}, callers=("driver",))(self.run_plugins)
 
     # --- the daemon ---------------------------------------------------------------------------------
@@ -413,6 +425,7 @@ class Sandbox(Service):
         for run_id in sorted(tied - runs):
             self._untie(run_id, threading.Event(), threading.Event())
         threading.Thread(target=self.contained.follow, daemon=True, name="containers").start()
+        threading.Thread(target=self.signing.sweep, daemon=True, name="sign-ins left").start()
 
     def look(self) -> None:
         super().look()
@@ -1810,6 +1823,15 @@ class Sandbox(Service):
                 pass
         finally:
             self.sweeping = False
+
+    def agent_command(self, call, command, login, env=None, build=False):
+        """SBX-57: refused to an agent of a run: it is for its code without one, a job of the user's executor's."""
+        if call.run is not None:
+            raise Error("refused", f"{call.caller.identity} may not call agent_command: it is a run's")
+        its = self.signing.command(call.caller.name, command, env or {}, login, build, lambda: call.closed.is_set() or self.stopping.is_set())
+        call.said = its.heard
+        yield {}
+        yield from its.events()
 
     def _keep(self, run, spec) -> None:
         run.state["spec"] = spec.dump()

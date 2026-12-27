@@ -206,3 +206,34 @@ def test_SVC_32_a_process_has_the_token_it_was_handed_and_no_others(home):
     with pytest.raises(Error, match="handed no token of plugin:q@0a1b2c") as e:
         token_of("plugin:q@0a1b2c", env)
     assert e.value.kind == "refused"
+
+
+# --- whether a container's service answers (STK-06) ------------------------------------------------------------
+
+def test_STK_06_the_health_check_asks_the_service_of_its_container_at_its_own_port(tmp_path, monkeypatch, capsys):
+    from services.interface.server import ready
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert ready.main("poll") == 1 and "service.key is missing" in capsys.readouterr().err
+    key = tmp_path / ".local/state/claude-sandbox/service.key"
+    key.parent.mkdir(parents=True)
+    key.write_bytes(b"k" * 32)
+    key.chmod(0o600)
+    asked = []
+
+    class Conn:
+        def send(self, op, args):
+            asked.append(op)
+
+        def answer(self, op):
+            if fails:
+                raise ready.wire.Error("failed", "it went")
+
+        def close(self):
+            asked.append("closed")
+
+    def greet(service, token, env, wait, timeout):
+        assert (service, token, env, wait) == ("poll", ready.wire.sign("driver", b"k" * 32), {}, 0)
+        return Conn()
+    monkeypatch.setattr(ready, "greet", greet)
+    for fails, status in ((False, 0), (True, 1)):
+        assert ready.main("poll") == status and asked[-2:] == ["ping", "closed"]

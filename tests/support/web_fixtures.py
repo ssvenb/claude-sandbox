@@ -174,16 +174,16 @@ def chat(tmp_path, monkeypatch, session_daemon):
 @pytest.fixture
 def signing_agent(tmp_path, monkeypatch):
     """An agent whose `signIn` is `cli login`: like `claude auth login`, it prints its link (in an OSC 8
-    hyperlink), then takes the code from stdin. `cli` is put in tmp_path; the caller puts it on a PATH."""
+    hyperlink), then takes the code from stdin, and leaves its login in ~/.a/login.json. `cli` is put in tmp_path; the caller puts it on a PATH."""
     agents = tmp_path / "agents"
     (agents / "a").mkdir(parents=True)
-    (agents / "a/agent.json").write_text(json.dumps({"signIn": ["cli", "login"]}))
+    (agents / "a/agent.json").write_text(json.dumps({"signIn": ["cli", "login"], "userFiles": [{"default": "~/.a", "kind": "directory", "writes": ["login.json"]}]}))
     (agents / "b").mkdir()
     (agents / "b/agent.json").write_text("{}")
     from interfaces.agent.host import agents as agent_interface
     monkeypatch.setattr(agent_interface, "ROOT", agents)  # where the driver interface's catalog finds agents (SEC-28: no AGENT_ROOT)
     cli = tmp_path / "cli"
     cli.write_text("#!/bin/sh\nprintf 'Opening\\nvisit: \\033]8;;https://claude.com/x?a=1\\007https://claude.com/x?a=1\\033]8;;\\007\\n'\n"
-                   "printf 'Paste code here if prompted > '\nread c\n[ \"$c\" = good ] || { echo 'Bad code'; exit 1; }\n")
+                   "printf 'Paste code here if prompted > '\nread c\n[ \"$c\" = good ] || { echo 'Bad code'; exit 1; }\nmkdir -p ~/.a && echo '{\"token\": \"new\"}' >~/.a/login.json\n")
     cli.chmod(0o755)
     return cli

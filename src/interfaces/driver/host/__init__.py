@@ -13,7 +13,10 @@ drivers/cli, the web UI's server in drivers/web) uses, and where a run is put to
     kept.py     what it keeps on this machine, each a record of the sandbox service: the runs' records, and
                 what each project's agent last offered
     records.py  the runs' records: a run's project, branch, role, parent; a run's deletion, for good or kept while an open item is on its branch, and
-                the sweep of the kept runs (sweep_deleted_runs: run.sh --sweep-runs)
+                the sweep of the kept runs (sweep_deleted_runs, which sweeper.py runs; sweep_now: run.sh --sweep-runs)
+    sweeper.py  the program of the sweep's container, hourly and as it is asked
+    environment.py  the environment file, which each container and driver that has it reads itself
+    mounted.py  what of the user's files the user's executor is to have mounted, for install.sh (run on its own)
     sessions.py the runs held on this machine, whoever started them: a run as a session of the session daemon
     terminal.py a terminal attached to a session that runs in one
     views.py    the projects' views, as the polling service keeps them

@@ -23,8 +23,9 @@ from domain import (
 )
 
 from interfaces.driver.host import config, runs
-from acceptance.services import AGENT, SANDBOX, close_run, host_environment, service_daemon, until
+from acceptance.services import ADDRESSES, AGENT, SANDBOX, addresses, close_run, host_environment, service_daemon, until, value_of
 from acceptance import real_docker
+from acceptance.sign_ins import CODE, Alone, Container
 from support import plans
 from support.harness import REPO, checkout
 from support.harness import load
@@ -505,15 +506,19 @@ def test_an_agents_sign_in_over_http_gives_its_link_and_takes_its_code_once(sign
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     call = api_server(tmp_path, monkeypatch)
     made = checkout(tmp_path / "checkout", agents_dir=tmp_path / "agents")
+    with socket.create_server(("127.0.0.1", 0)) as s:  # the server's own sandbox service has the address there is
+        ports = {name: at[1] for name, at in addresses(os.environ[ADDRESSES]).items()} | {"sandbox": s.getsockname()[1]}
+    monkeypatch.setenv(ADDRESSES, value_of(ports))
+    request.addfinalizer(Alone(os.environ["HOME"], Container("https://claude.com/x?a=1")).__enter__().__exit__)  # it plays the sign-in's container
     request.addfinalizer(service_daemon(os.environ["HOME"], AGENT, root=made.root).stop)
     try:
         assert call("GET", "/api/agents/a/sign-in")[0] == 405  # no GET starts one: an <img> could
         assert call("POST", "/api/agents/a/sign-in/start")[:2] == (200, {"url": "https://claude.com/x?a=1"})
-        assert call("POST", "/api/agents/a/sign-in", {"code": "good"})[:2] == (200, {"warning": ""})
+        assert call("POST", "/api/agents/a/sign-in", {"code": CODE})[:2] == (200, {"warning": ""})
         assert call("POST", "/api/agents/a/sign-in", {"code": "good"})[:2] == (409, {"error": "no sign-in under way: start it again"})
         assert call("GET", "/api/agents/a/sign-in-status")[0] == 400  # it declares no sign-in check
-        (tmp_path / "agents/a/agent.json").write_text(json.dumps({"signedIn": ["cli"]}))
-        signing_agent.write_text("#!/bin/sh\nexit 0\n")
+        manifest = json.loads((tmp_path / "agents/a/agent.json").read_text())
+        (tmp_path / "agents/a/agent.json").write_text(json.dumps({**manifest, "signedIn": ["cli", "status"]}))
         assert call("GET", "/api/agents/a/sign-in-status")[:2] == (200, {"signedIn": True})
     finally:
         call.server.shutdown()

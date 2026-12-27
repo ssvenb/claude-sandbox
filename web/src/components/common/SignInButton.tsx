@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { message } from '../../api/client';
 import { getSignInStatus, sendSignInCode, startSignIn } from '../../api/sessions';
@@ -42,7 +42,8 @@ export function SignInRow({ agent, label, icon }: Props & { icon?: ReactNode }) 
 }
 
 /** Signs an agent's CLI on the server in afresh: a tab sent on to the sign-in page its command
- *  prints (startSignIn), and a dialog here for the code that page ends on. Asked for from the agent's row
+ *  prints (startSignIn), and a dialog here for the code that page ends on. Where the agent's image is to be built first, which takes minutes,
+ *  the dialog shows what the build prints, and then the link (WEB-339). Asked for from the agent's row
  *  in the Agents settings (SignInRow); and when the server finds it signed out (its `signedIn`, on
  *  load and each time the page comes back into view), it asks to sign in again; a No holds until it
  *  is seen signed in once more. The dashboard holds it all the time. */
@@ -51,6 +52,13 @@ export function SignIn({ agent, label }: Props) {
   const title = useId();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  /** What the build of the agent's image printed so far; undefined where none is needed. */
+  const [build, setBuild] = useState<string>();
+  /** The sign-in's page, where no tab was sent on to it. */
+  const [link, setLink] = useState('');
+  const printed = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => { if (printed.current) printed.current.scrollTop = printed.current.scrollHeight; }, [build]);
+  const starting = useRef<AbortController>(undefined);
   const ask = useRef<HTMLDialogElement>(null);
   const declined = `sandbox:sign-in-declined:${agent}`;
 
@@ -71,16 +79,23 @@ export function SignIn({ agent, label }: Props) {
   const open = () => {
     ask.current!.close();
     // Opened on the click, so no popup blocker; sent on once the server has the link.
-    const tab = window.open('', '_blank');
+    let tab = window.open('', '_blank');
     setError('');
+    setBuild(undefined);
+    setLink('');
     dialog.current!.showModal();
     if (tab) tab.opener = null;  // the sign-in page gets no handle on this one
-    startSignIn(agent).then(({ url }) => {
+    const mine = starting.current = new AbortController();
+    startSignIn(agent, text => {
+      tab?.close();  // it would stay empty for minutes
+      tab = null;
+      if (!mine.signal.aborted) setBuild(before => (before ?? '') + text);
+    }, mine.signal).then(url => {
       if (tab) tab.location.href = url;
-      else setError(`Open ${url} to sign in.`);
+      else setLink(url);
     }, err => {
       tab?.close();
-      setError(message(err));
+      if (!mine.signal.aborted) setError(message(err));
     });
   };
   const opener = useRef(open);
@@ -112,19 +127,23 @@ export function SignIn({ agent, label }: Props) {
   return (
     <>
       {createPortal(
-        <dialog ref={dialog} aria-labelledby={title}>
+        <dialog ref={dialog} aria-labelledby={title} onClose={() => starting.current?.abort()}>
           <form onSubmit={submit}>
             <header>
               <h2 id={title}>{label}</h2>
-              <p>Sign in in the new tab, then paste the code it shows here.</p>
+              {link ? <p>Open the <a href={link} target="_blank" rel="noopener noreferrer">sign-in page</a>, then paste the code it shows here.</p>
+                : build !== undefined && error ? <p>The agent's image was not built, so there is no sign-in yet. What the build printed last says why.</p>
+                : build !== undefined ? <p>The agent's image is being built first, which takes a few minutes. The link to sign in comes after that.</p>
+                : <p>Sign in in the new tab, then paste the code it shows here.</p>}
             </header>
             <div className="body">
+              {build !== undefined && !link && <pre ref={printed} className="build" aria-label="What the build prints">{build}</pre>}
               <input name="code" aria-label="Code" placeholder="Code" required autoFocus autoComplete="off" spellCheck={false} style={{ width: '100%' }} />
             </div>
             <footer>
               <p className="error" role="alert">{error}</p>
               <button type="button" onClick={() => dialog.current!.close()}>Cancel</button>
-              <button type="submit" className="primary" disabled={busy}>Sign in</button>
+              <button type="submit" className="primary" disabled={busy || (build !== undefined && !link)}>Sign in</button>
             </footer>
           </form>
         </dialog>,

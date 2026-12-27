@@ -2,12 +2,13 @@
 # Sets this checkout up to run sandboxes, for you and without root: checks what the host needs,
 # creates the Python environment (uv), and installs every driver under drivers/ (but those skipped)
 # as its driver.json declares: its install hook (setup.sh), its commands in ~/.local/bin, its systemd
-# units; builds the image of the sandbox's services from this checkout and brings them up in containers
-# (install-host.sh set them up), and waits until each answers. What the host needs machine-wide
+# units; builds the sandbox's image from this checkout, says what of your home its containers will see, brings
+# them up (install-host.sh set them up), and waits until each is ready. What the host needs machine-wide
 # (packages, Docker, Sysbox, Docker's build cache) is install-host.sh's, run as root: this names what
 # is missing and the command, and never runs it nor calls sudo.
 #
-#   ./install.sh [--yes] [--dev] [--skip DRIVER]... [--no-launchers] [--group NAME [--project DIR]...] [DRIVER FLAGS]
+#   ./install.sh [--yes] [--dev] [--skip DRIVER]... [--no-launchers] [--group NAME [--project DIR]...]
+#                [--env NAME]... [--mount DIR]... [DRIVER FLAGS]
 #
 #   --yes           install what is missing without asking: uv (and what a driver's hook installs,
 #                   such as Node) into your home
@@ -18,6 +19,11 @@
 #   --group NAME    the project group the --project ones are of, added to this machine's groups if new
 #   --project DIR   configure DIR's git repo (its origin) as a project of that group
 #                   (~/.config/claude-sandbox/projects/<its name>.json); repeatable, needs --group
+#   --env NAME      hand the sandbox the variable NAME as this environment has it (a proxy, what a route or a
+#                   credential names); repeatable. Runs you start in a terminal take that terminal's environment
+#   --mount DIR     have the sandbox see the directory DIR too, to read alone, beside those your settings name; repeatable
+#
+# Neither is remembered: give them again with each ./install.sh.
 #
 # Safe to run again: it only adds what is missing, and runs the drivers' hooks again.
 set -euo pipefail
@@ -28,7 +34,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 installer="$here/src/interfaces/driver/host/installer.py"
 
 usage() {
-  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   local flags
   flags=$(python3 -I "$installer" help "$here" 2>/dev/null) && [ -n "$flags" ] && printf '\n%s\n' "$flags"
   exit "${1:-0}"
@@ -175,30 +181,8 @@ if [ -n "$GROUP" ]; then
   ok "group $GROUP; $listing ($(find "$listing" -maxdepth 1 -name '[!.]*.json' | wc -l) configured)"
 fi
 
-# The host services' environment (INST-88, INST-89, INST-93): written anew from this one on every
-# run, readable by you alone, before any driver's service starts and reads it. Renamed into place:
-# whatever was there (a link among them) is replaced, never written through.
-step "The host services' environment"
-# A line break in a value would add a line of its own to the file, PATH among them (INST-140).
-for name in PATH SANDBOX_SETTINGS_DIR CLAUDE_SANDBOX_SERVICES; do
-  case "${!name-}" in *$'\n'*|*$'\r'*) die "$name contains a line break: the host services' environment cannot hold it." ;; esac
-done
-envdir="$HOME/.config/claude-sandbox"
-mkdir -p "$envdir"
-envtmp=$(mktemp "$envdir/.environment.XXXXXX")
-chmod 600 "$envtmp"
-{
-  printf 'PATH=%s\n' "$PATH"
-  if [ -n "${SANDBOX_SETTINGS_DIR+x}" ]; then printf 'SANDBOX_SETTINGS_DIR=%s\n' "$SANDBOX_SETTINGS_DIR"; fi
-  if [ -n "${CLAUDE_SANDBOX_SERVICES+x}" ]; then printf 'CLAUDE_SANDBOX_SERVICES=%s\n' "$CLAUDE_SANDBOX_SERVICES"; fi
-  # Debug lines in the host services' diagnostics (LOG-12): `debug` alone turns them on.
-  if [ "${CLAUDE_SANDBOX_LOG-}" = debug ]; then printf 'CLAUDE_SANDBOX_LOG=debug\n'; fi
-} >"$envtmp"
-mv -f "$envtmp" "$envdir/environment"
-ok "$envdir/environment"
-
-# Every driver but those skipped, as its manifest declares: its install hook, its commands, its
-# systemd units, in one place for all of them.
+# The environment file, and every driver but those skipped, as its manifest declares: its install hook, its commands, its
+# systemd units, in one place for all of them; then the stack.
 python3 -I "$installer" install "$here" "$@" || exit 1
 
 step "Done"

@@ -1,9 +1,11 @@
-"""The agent service's jobs (jobs.py): an agent's commands on this machine, which its manifest declares (`signedIn`,
-`signIn`, `suggest`, `models`: AGS-11), and its hooks that run outside a run (after_sign_in, forget_run: AGS-12); and what a
+"""The agent service's jobs (jobs.py): an agent's commands, which its manifest declares (`suggest` and `models`, run here; `signedIn` and
+`signIn`, which only a container of the agent's own image has the program for: AGS-11, AGS-16), and its hooks that run outside a run (after_sign_in, forget_run: AGS-12); and what a
 plugin's manifest declares as `suggest`, for the polling service (POLL-45). Each works out what it reads of the
 configuration itself, in the user's executor's environment."""
 from __future__ import annotations
 
+import base64
+import codecs
 import json
 import os
 import re
@@ -11,13 +13,20 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from common.host import Die, get_logger
 from interfaces.agent.host import agents as agent_interface
 from interfaces.agent.host.agents import agent_root
 from interfaces.plugin.host.plugins import plugin_root
 
-from . import auth, catalog, config, scopes
+from interfaces.service.host.client import Stream
+from interfaces.service.host.sandbox import agent_command
+
+from . import auth, catalog, config, scopes, user_jobs
+
+PROXIES = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY")  # what an agent's container is handed of this process's environment, in their lower-case names too
+LINK = re.compile(r"(https?://[^\s\x07\x1b]+)[\s\x07\x1b]")
 
 
 # --- an agent's -------------------------------------------------------------------------------------------
@@ -33,15 +42,14 @@ def _manifest(name: str):
 
 
 def _command(name: str, key: str, what: str):
-    """The agent's directory, and the command it declares under `key`, its program found on this machine."""
+    """The agent's directory, and the command it declares under `key`, its program found here."""
     found = _manifest(name)
     command = found[1].get(key) if found else None
     if not (isinstance(command, list) and command and all(isinstance(c, str) for c in command)):
         raise Die(f"agent {name!r} has no {what}")
-    # Installers put CLIs in ~/.local/bin, which a service's PATH may lack.
-    exe = shutil.which(command[0]) or shutil.which(command[0], path=str(Path.home() / ".local/bin"))
+    exe = shutil.which(command[0])
     if not exe:
-        raise Die(f"{command[0]} is not installed on the server (not on its PATH, nor in ~/.local/bin)")
+        raise Die(f"{command[0]} is not on the PATH here")
     return found[0], [exe, *command[1:]]
 
 
@@ -69,39 +77,109 @@ def forget(name: str, run_id: str) -> None:
     _hooks(name, "forgets", run_id)
 
 
+class Login(NamedTuple):
+    """An agent's login file of the user (USR-17's `writes`): where it is, and its place below the home of a container of the agent's image."""
+    path: Path
+    place: str
+
+
+def _login(name: str, manifest: dict) -> Login:
+    """In the config directory that this machine's settings give, else the manifest's default; in the container always at the default."""
+    env = dict(os.environ)
+    mine = _of_this_machine(name, manifest, env)
+    for declared in manifest.get("userFiles") or []:
+        if isinstance(declared, dict) and declared.get("writes") and str(declared.get("default", "")).startswith("~/"):
+            own, [file] = mine.get(declared.get("env") or ""), declared["writes"]
+            return Login(config.expanded(env, own or declared["default"]) / file, f"{declared['default'].removeprefix('~/').rstrip('/')}/{file}")
+    raise Die(f"agent {name!r} declares no login file (userFiles, writes), so nobody can sign in to it here")
+
+
+def _of_this_machine(name: str, manifest: dict, env: dict) -> dict:
+    """The agent's settings of scope "system" as their variables."""
+    try:
+        mine = (scopes.load_system(env).get("agents") or {}).get(name) or {}
+    except Die:
+        mine = {}
+    owner = config.Owner(("agents", name), manifest)
+    return {s["env"]: config.env_value(s, mine[s["key"]]) for s in owner.settings if s.get("env") and s.get("key") in mine and scopes.scope_of(owner, s["key"]) == "system"}
+
+
+def _in_a_container(name: str, key: str, what: str, login: Login, data: bytes | None = None, build: bool = False) -> Stream:
+    """AGS-16: the command that the agent's manifest declares under `key` run by the sandbox service in a container of the agent's own image, and nowhere else."""
+    found = _manifest(name)
+    command = found[1].get(key) if found else None
+    if not (isinstance(command, list) and command and all(isinstance(c, str) for c in command)):
+        raise Die(f"agent {name!r} has no {what}")
+    return agent_command(command, {k: v for k, v in os.environ.items() if k.upper() in PROXIES},
+                         {"path": login.place, **({} if data is None else {"data": base64.b64encode(data).decode()})}, build)
+
+
+def _said(stream: Stream):
+    """What the sandbox service says of it, one event after the other; Die where it could not be run, or went."""
+    for one in stream:
+        if "event" in one:
+            yield one["event"]
+            if "exit" in one["event"]:
+                return
+        elif "error" in one:
+            raise Die(one["error"]["message"])
+    raise Die("the sandbox service went before the agent's command had ended")
+
+
 def signed_in(name: str) -> bool:
-    """Whether the agent's CLI on this machine is signed in: its `signedIn` command exits 0."""
-    _, command = _command(name, "signedIn", "sign-in check")
-    return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    """AGS-16, AGS-17: whether the agent's program takes the user's login: its `signedIn` command ends with 0. Without a login file no container is asked for."""
+    found = _manifest(name)
+    if found is None:
+        raise Die(f"there is no agent {name!r}")
+    login = _login(name, found[1])
+    try:
+        data = login.path.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as e:
+        raise Die(f"{login.path} cannot be read: {e.strerror}") from None
+    with _in_a_container(name, "signedIn", "sign-in check", login, data) as stream:
+        return next(e["exit"] for e in _said(stream) if "exit" in e) == 0
 
 
 def sign_in(name: str) -> int:
-    """The agent's sign-in (its `signIn` command): the link it prints, a JSON text on this job's output; then, once the code
-    the page behind it ends on has come, a line on this job's input, what failed of the agent's own follow-up (its
-    after_sign_in hooks; "": nothing), another. A sign-in that fails: its complaint, exit status 1."""
+    """The agent's sign-in, its `signIn` command, in a container of its own (AGS-16). On this job's output, a JSON value a line: {"building": text} as an image
+    is built for it first (SBX-58), {"link": the link it prints}; then, once the code the page behind it ends on has come, a line on this job's input, and the login it left is in
+    the user's file (USR-23), what failed of the agent's own follow-up (its after_sign_in hooks; "": nothing). A sign-in that fails: its complaint, exit status 1."""
     out = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)
-    _, command = _command(name, "signIn", "sign-in")
-    try:
-        proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                env={**os.environ, "BROWSER": "true"})
-    except OSError as e:
-        raise Die(f"cannot run {command[0]}: {e}") from None
-    said = ""
-    while line := proc.stdout.readline():  # the link may be wrapped in an OSC 8 hyperlink
-        said += line
-        if link := re.search(r"https?://[^\s\x07\x1b]+", line):
-            break
-    else:
-        proc.wait()
-        raise Die(f"{' '.join(command)} gave no link: {said[-2000:].strip()}")
-    out.write(json.dumps(link[0]) + "\n")
-    code = sys.stdin.readline().strip()
-    if not code:
-        raise Die("no code")
-    said, _ = proc.communicate(code + "\n")
-    if proc.returncode:
-        raise Die(said.rsplit(">", 1)[-1].strip() or "the sign-in failed")
+    found = _manifest(name)
+    if found is None:
+        raise Die(f"there is no agent {name!r}")
+    login = _login(name, found[1])
+    with _in_a_container(name, "signIn", "sign-in", login, build=True) as stream:
+        events, said, link = _said(stream), "", None
+        built = codecs.getincrementaldecoder("utf-8")("replace")
+        printed = codecs.getincrementaldecoder("utf-8")("replace")
+        for event in events:
+            if "build" in event:
+                out.write(json.dumps({"building": built.decode(base64.b64decode(event["build"]))}) + "\n")
+            elif "out" in event:
+                said += printed.decode(base64.b64decode(event["out"]))
+                if link := LINK.search(said):  # which may be wrapped in an OSC 8 hyperlink; whole once something follows it
+                    break
+            else:
+                raise Die(f"{' '.join(found[1]['signIn'])} gave no link: {said[-2000:].strip()}")
+        out.write(json.dumps({"link": link[1]}) + "\n")
+        code = sys.stdin.readline().strip()
+        if not code:
+            raise Die("no code")
+        stream.send({"in": base64.b64encode(f"{code}\n".encode()).decode()})
+        said = ""
+        for event in events:
+            if "out" in event:
+                said += printed.decode(base64.b64decode(event["out"]))
+        if event["exit"]:
+            raise Die(said.rsplit(">", 1)[-1].strip() or "the sign-in failed")
+        if "login" not in event:
+            raise Die(f"the sign-in left no login: {said[-2000:].strip()}")
+        signed = base64.b64decode(event["login"])
+    user_jobs.sign(login.path, signed)
     try:
         _hooks(name, "sign_ins")
         failed = ""
@@ -118,13 +196,7 @@ def suggest(name: str) -> dict:
     names the key)."""
     env = dict(os.environ)
     where, command = _command(name, "suggest", "suggestions")
-    try:
-        mine = (scopes.load_system(env).get("agents") or {}).get(name) or {}
-    except Die:
-        mine = {}
-    owner = config.Owner(("agents", name), _manifest(name)[1])
-    env.update({s["env"]: config.env_value(s, mine[s["key"]]) for s in owner.settings
-                if s.get("env") and s.get("key") in mine and scopes.scope_of(owner, s["key"]) == "system"})
+    env.update(_of_this_machine(name, _manifest(name)[1], env))
     done = subprocess.run(command, cwd=where, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     try:
         found = json.loads(done.stdout) if done.returncode == 0 else None

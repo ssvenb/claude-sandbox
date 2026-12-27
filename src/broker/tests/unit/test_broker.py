@@ -297,7 +297,7 @@ def test_SEC_118_the_brokers_own_words_say_where_from(tmp_path, monkeypatch, mor
     monkeypatch.setattr(broker.pwd, "getpwnam", lambda name: broker.pwd.struct_passwd((name, "x", ME, ME, "", "/home/of-the-unit", "")))
     monkeypatch.setattr(broker.Broker, "prepare", lambda self: made.append(self.sources))
     monkeypatch.setattr(broker, "listener", lambda path, uid: None)
-    monkeypatch.setattr(broker.Broker, "serve", lambda self, listener: None)
+    monkeypatch.setattr(broker.Broker, "serve", lambda self, listener, of_the_stack=False: None)
     monkeypatch.setattr(broker.signal, "signal", lambda *a: None)
     broker.main(["--user", "u", *(m.format(tmp=tmp_path) for m in more)])
     [sources] = made

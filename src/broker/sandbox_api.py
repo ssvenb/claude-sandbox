@@ -50,7 +50,8 @@ PROJECT = "claude-sandbox"
 OF_PROJECT = "com.docker.compose.project"
 KIND = "claude-sandbox.kind"  # what a container of the sandbox's own is
 SERVICES = ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "delegation", "poll")
-SERVICES_NAME = re.compile(rf"([0-9a-f]{{12}}_)?{PROJECT}-({'|'.join(SERVICES)})-[0-9]+\Z")
+BESIDE = "web|web-server|sign-in|orchestrator|sweep|user-executor"  # the stack's containers that are no service's (STK-30)
+SERVICES_NAME = re.compile(rf"([0-9a-f]{{12}}_)?{PROJECT}-({'|'.join(SERVICES)}|{BESIDE})-[0-9]+\Z")
 
 # What a run's own processes run in (SEC-110): containers of these kinds, from the host image alone.
 OWN_KINDS = ("run", "executor", "plugin")
@@ -142,6 +143,15 @@ def _list(check):
 
 def _text(v):
     return _str(what="argument")(v)
+
+
+def _option(name, kind):
+    """An option of the stack's (SEC-122): of that type; its value is not repeated, since the environment file's is a secret."""
+    def check(v):
+        if not isinstance(v, kind):
+            raise Refused(f"the option {name}: not a {'list' if kind is list else 'text'}")
+        return v
+    return check
 
 
 def _env(v):
@@ -279,11 +289,13 @@ OPS = {
     # never one a container, running or stopped, uses (docker refuses that removal).
     "image.remove": {"ids": (_list(_str(IMAGE_ID, "image id")), REQUIRED)},
     "host.info": {},
-    # The services' stack (SEC-108): root's own compose file, and nothing of the caller's but the name of a service in it.
-    "stack.up": {},
-    "stack.restart": {"service": (_str(NAME, "service"), REQUIRED)},
+    # The stack (SEC-108): root's own compose file, and nothing of the caller's but the name of a container in it and the stack's options (STK-28), of
+    # which stack.py says what each may be (SEC-122). The broker answers these on a socket of their own alone (STACK, SEC-123).
+    "stack.up": {"mounts": (_option("mounts", list), None), "environment": (_option("environment", str), None)},
+    "stack.restart": {"container": (_str(NAME, "container"), REQUIRED)},
     "stack.status": {},
 }
+STACK = tuple(op for op in OPS if op.startswith("stack."))
 # The ops that stream: the caller's input in, the output out, then an exit status.
 STREAMS = {"sandbox.exec", "sandbox.logs", "image.build"}
 # The ops that go on until their caller closes them, or what they are about ends.
@@ -1223,9 +1235,6 @@ class Executor:
     def removed(self, cid):
         pass
 
-    def stack(self):  # the services' stack (stack.py), which root's broker alone brings up
-        raise Refused("the services' stack is the Docker broker's, which install-host.sh sets up")
-
     def docker_inspect(self, cid):  # docker's own JSON of a container (not Docker.inspect, the API's)
         return json.loads(self.run([*INSPECT_CONTAINERS, cid]))[0]
 
@@ -1426,6 +1435,4 @@ class Executor:
             return {"removed": removed}
         if op == "host.info":
             return info(json.loads(self.run(INFO)))
-        if op.startswith("stack."):
-            return getattr(self.stack(), op.removeprefix("stack."))(**a)
         raise Refused(f"no operation {op!r}")

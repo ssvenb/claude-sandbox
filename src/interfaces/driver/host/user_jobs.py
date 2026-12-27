@@ -176,7 +176,7 @@ def user_tree(path: str, *names: str) -> int:
     if os.path.basename(path) in ("", ".", ".."):  # what it leads to: walked by its real path, by which the sandbox's own places are known
         path = os.path.realpath(path)
     if not os.path.lexists(path):
-        say(f"there is no {path}", file=sys.stderr)
+        say(f"there is no {path}: {scopes.SEEN}", file=sys.stderr)
         return MISSING
     with contextlib.suppress(OSError):
         fcntl.fcntl(1, fcntl.F_SETPIPE_SZ, PIPE)
@@ -248,6 +248,32 @@ def _write(folder: int, name: str, key: str, value: dict, entry: str | None = No
     _replace(folder, name, json.dumps(login, indent=2).encode())
 
 
+def sign(path: Path, login: bytes) -> None:
+    """USR-23: what a sign-in left, `login`, in the user's login file `path`, under the lock on its directory (AGS-08): each key it has, the file's others kept."""
+    try:
+        new = json.loads(login)
+    except ValueError:
+        new = None
+    if not isinstance(new, dict):
+        raise Die("the sign-in left a login that is no JSON object: yours is left as it is")
+    try:
+        folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as e:
+        raise Die(f"{path.parent} cannot be opened: {e.strerror}: {scopes.SEEN}") from None
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        data, fixed = _read(folder, path.name)
+        if fixed:
+            raise Die(f"{fixed}: it is left as it is")
+        try:
+            before = json.loads(data) if data else {}
+        except ValueError:
+            before = {}  # nothing of it is of use to anybody
+        _replace(folder, path.name, json.dumps({**(before if isinstance(before, dict) else {}), **new}, indent=2).encode())
+    finally:
+        os.close(folder)
+
+
 def user_login(path: str) -> int:
     path = _not_the_sandboxs(path)
     directory, name = os.path.split(path)
@@ -256,7 +282,7 @@ def user_login(path: str) -> int:
     try:
         folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     except FileNotFoundError:  # no file, and nothing to lock
-        _answer({"file": None, "version": None, "fixed": f"there is no {directory}"})
+        _answer({"file": None, "version": None, "fixed": f"there is no {directory}: {scopes.SEEN}"})
         return 0
     fcntl.flock(folder, fcntl.LOCK_EX)
     version = versions.version(path)  # before it is read (USR-09)

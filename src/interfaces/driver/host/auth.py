@@ -154,6 +154,8 @@ def load(env: dict) -> dict:
             raise Die(f"Authentications '{path}' hold keys and tokens: make the file readable by you alone (chmod 600 {path}).")
         entries = json.loads(path.read_text())
     except FileNotFoundError:
+        if path.is_symlink():
+            raise Die(f"Authentications '{path}' is a link that leads to no file here: {scopes.SEEN}.") from None
         return {}
     except (OSError, ValueError, UnicodeDecodeError):
         entries = None

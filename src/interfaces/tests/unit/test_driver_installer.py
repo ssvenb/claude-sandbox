@@ -5,12 +5,10 @@ it over a host of stand-ins are tests/test_install.py's."""
 import hashlib
 import hmac
 import json
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-from support.harness import REPO
 
 from interfaces.driver.host import installer
 
@@ -240,34 +238,10 @@ def test_a_units_start_is_read_from_systemctl_show(monkeypatch, said, started):
     assert installer.unit_started("x.service") == started
 
 
-def install_of(tmp_path, monkeypatch, services):
-    """An Install over a checkout of tmp_path whose src/services/<name>/service.json are `services`."""
-    for name, manifest in services.items():
-        (tmp_path / "src/services" / name).mkdir(parents=True)
-        (tmp_path / "src/services" / name / "service.json").write_text(json.dumps(manifest))
+def install_of(tmp_path, monkeypatch, *argv):
+    """An Install over the checkout tmp_path, of install.sh's arguments `argv`."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    return installer.Install(tmp_path, [], installer.parse([], []))
-
-
-UNIT = "claude-sandbox-sandbox.service"
-SERVICE = {"name": "sandbox", "description": "d", "command": "host/daemon.py", "port": 17812}
-
-
-def test_the_services_manifests_are_read_and_checked(tmp_path, monkeypatch):
-    """SVC-02, SVC-73: {name, description, command, port}, the command a path in the service's folder, the port one an
-    unprivileged user has and the kernel gives no outgoing connection. A service names no
-    job command, and does not say that it has jobs (SVC-41)."""
-    i = install_of(tmp_path, monkeypatch, {"credentials": SERVICE})
-    assert i.service_manifests() == [("credentials", SERVICE)]
-    without = lambda key: {k: v for k, v in SERVICE.items() if k != key}  # noqa: E731
-    for bad, says in ((({**SERVICE, "name": "c.service"}), "name is not a service's name"), (without("description"), "lacks description"),
-                      (without("port"), "lacks port"), ({**SERVICE, "command": "../x"}, "command is not a path inside"),
-                      ({**SERVICE, "more": 1}, "has no key more"), ({**SERVICE, "jobs": True}, "has no key jobs"),
-                      *(({**SERVICE, "port": port}, "port is a number from 1024 to 32767") for port in (80, 32768, "17812", True, 17812.0))):
-        (tmp_path / "src/services/credentials/service.json").write_text(json.dumps(bad))
-        with pytest.raises(installer.Refused, match="service.json") as e:
-            i.service_manifests()
-        assert says in str(e.value)
+    return installer.Install(tmp_path, [], installer.parse([], list(argv)))
 
 
 def token(identity, key):
@@ -276,7 +250,7 @@ def token(identity, key):
 
 def test_the_service_key_is_32_random_bytes_for_the_user_alone_and_kept(tmp_path, monkeypatch):
     """SVC-29."""
-    i = install_of(tmp_path, monkeypatch, {})
+    i = install_of(tmp_path, monkeypatch)
     i.service_key()
     key = tmp_path / "home/.local/state/claude-sandbox/service.key"
     first = key.read_bytes()
@@ -288,7 +262,7 @@ def test_the_service_key_is_32_random_bytes_for_the_user_alone_and_kept(tmp_path
 def test_SEC_99_the_drivers_and_the_executors_tokens_lie_beside_the_key_each_the_users_alone(tmp_path, monkeypatch, capsys):
     """SEC-99, SEC-100: written with a new key, kept as they are by the next install; one that is another key's, a link, or
     open to others is written anew, the link's target untouched."""
-    i = install_of(tmp_path, monkeypatch, {})
+    i = install_of(tmp_path, monkeypatch)
     i.service_key()
     state = tmp_path / "home/.local/state/claude-sandbox"
     files = {name: state / f"{name}.token" for name in ("driver", "executor")}
@@ -317,7 +291,7 @@ def test_SEC_99_the_drivers_and_the_executors_tokens_lie_beside_the_key_each_the
 
 def test_a_key_that_cannot_be_read_is_warned_of_and_no_token_is_written(tmp_path, monkeypatch, capsys):
     """SVC-30: the services say what is wrong with it; the install goes on."""
-    i = install_of(tmp_path, monkeypatch, {})
+    i = install_of(tmp_path, monkeypatch)
     state = tmp_path / "home/.local/state/claude-sandbox"
     state.mkdir(parents=True)
     (state / "service.key").symlink_to(state / "nowhere")
@@ -325,156 +299,110 @@ def test_a_key_that_cannot_be_read_is_warned_of_and_no_token_is_written(tmp_path
     assert "service.key cannot be read" in capsys.readouterr().err and not list(state.glob("*.token"))
 
 
-# --- the unit of the user's job executor (JOB-03, SVC-05) -------------------------------------------------
+# --- the environment file (INST-88, INST-61, INST-140, USR-25) -------------------------------------------
+
+def test_INST_88_the_environment_file_has_the_hosts_name_and_what_was_named_each_character_as_it_is(monkeypatch):
+    monkeypatch.setattr(installer.socket, "gethostname", lambda: "box")
+    odd = "a=b $HOME 'q' \udcff"
+    env = {"SANDBOX_SETTINGS_DIR": "/s", "CLAUDE_SANDBOX_LOG": "debug", "ODD": odd, "EMPTY": "", "PATH": "/x"}
+    assert installer.environment_text(["ODD", "EMPTY"], env) == f"SANDBOX_HOST_NAME=box\nSANDBOX_SETTINGS_DIR=/s\nCLAUDE_SANDBOX_LOG=debug\nODD={odd}\nEMPTY=\n"
+    assert installer.environment_text([], {"CLAUDE_SANDBOX_LOG": "info", "HTTPS_PROXY": "http://localhost:1"}) == "SANDBOX_HOST_NAME=box\n"
+
+
+@pytest.mark.parametrize("names, env, says", [
+    (["NOPE"], {}, "--env NOPE: .* does not set it"), (["a b"], {"a b": "x"}, "--env a b: a variable's name"), (["X"], {"X": "1\nPATH=/evil"}, "X contains a line break"),
+    ([], {"SANDBOX_SETTINGS_DIR": "/s\r"}, "SANDBOX_SETTINGS_DIR contains a line break"), (["http_proxy"], {"http_proxy": "http://u:pw@127.0.0.1:1"}, "http_proxy names a proxy at 127.0.0.1:1")])
+def test_what_no_environment_file_may_have_stops_the_install_naming_it(names, env, says):
+    with pytest.raises(installer.Refused, match=says) as e:
+        installer.environment_text(names, env)
+    assert "pw" not in str(e.value) and "evil" not in str(e.value)
+
+
+def test_INST_61_a_flag_takes_its_value_after_an_equals_sign_too(two):
+    a = installer.parse(two, ["--env=A", "--env", "B", "--mount=/x=y", "--bind=h"])
+    assert (a.env, a.mounts, a.flags) == (["A", "B"], ["/x=y"], {"w": {"--bind": "h"}})
+    with pytest.raises(installer.Usage, match="Unknown argument: --yes=1"):
+        installer.parse(two, ["--yes=1"])
+
+
+def test_INST_93_the_drivers_environment_file_is_the_users_alone_written_through_no_link_and_kept_as_it_is(tmp_path, monkeypatch):
+    i = install_of(tmp_path, monkeypatch, "--env", "MINE")
+    monkeypatch.setenv("MINE", "1")
+    file = tmp_path / "home/.config/claude-sandbox/environment"
+    file.parent.mkdir(parents=True)
+    (tmp_path / "theirs").write_text("theirs")
+    file.symlink_to(tmp_path / "theirs")
+    text = i.environment_file()
+    assert "MINE=1\n" in text and file.read_text() == text and not file.is_symlink() and oct(file.stat().st_mode)[-3:] == "600" and (tmp_path / "theirs").read_text() == "theirs"
+    was = file.stat().st_ino
+    i.environment_file()
+    assert file.stat().st_ino == was, "another file in its place would take the one that is mounted over it out of the executor's container"
+
+
+# --- the stack (STK-06, STK-09, STK-28) ------------------------------------------------------------------
+
+MOUNTS = [{"path": "/s", "source": "/s", "write": True, "named": False}, {"path": "/r", "source": "/else", "write": False, "named": True}]
+
 
 @pytest.fixture
-def units(tmp_path, monkeypatch):
-    """An install over two services, systemctl stood in for: `.calls`, `.active` the units that run, `.changed` those a
-    file of which changed, `.new_key` whether the key is."""
+def stack(monkeypatch, tmp_path):
+    """An install with its own programs stood in for, each a call of `.calls`: the last part of its path, its arguments and its input; `.fails` those that fail."""
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # the units in the test's HOME, never a shared one
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    i = install_of(tmp_path, monkeypatch, {"sandbox": SERVICE, "poll": {**SERVICE, "name": "poll"}})
-    i.register_executor = lambda systemd: i.executor_unit(systemd, i.service_manifests())
-    i.calls, i.active, i.changed, i.new_key = [], set(), set(), False
-    monkeypatch.setattr(installer.Install, "rekeyed", lambda self, unit: i.new_key)
+    i = install_of(tmp_path, monkeypatch, "--mount", "/r")
+    i.calls, i.fails, i.runs, i.told = [], set(), True, {}
+    monkeypatch.setattr(installer, "systemctl", lambda *a: True)
 
-    def systemctl(*a):
-        i.calls.append(a[1:])
-        if a[1] == "enable":
-            i.active.add(a[-1])
-        return a[-1] in i.active if a[1] == "is-active" else True
-    monkeypatch.setattr(installer, "systemctl", systemctl)
-    monkeypatch.setattr(installer, "restart", lambda unit, *_: i.calls.append(("restart", unit)))
-    monkeypatch.setattr(installer.Install, "updated", lambda self, unit, loads: unit in i.changed)
+    def run(argv, **how):
+        name, args = Path(argv[2]).name, argv[3:]
+        assert argv[1] == "-I" and Path(argv[0]) == (tmp_path / ".venv/bin/python" if name == "mounted.py" else Path(sys.executable))
+        if name != "mounted.py":
+            assert args.pop() == str(i.root)
+        i.calls.append(("program", name, *args))
+        i.told[(name, *args)] = how
+        return Completed("candidates" if name == "mounted.py" else json.dumps(MOUNTS) if args == ["fit"] else "", 1 if i.calls[-1][1:] in i.fails else 0)
+    monkeypatch.setattr(installer.subprocess, "run", run)
+    monkeypatch.setattr(installer.Install, "lingering", lambda self: None)
+    monkeypatch.setattr(installer.Install, "systemd", lambda self: i.runs)
+    monkeypatch.setattr(installer.Install, "service_key", lambda self: None)
     return i
 
 
-JOBS = "claude-sandbox-jobs.service"
+ALL = [("stack.py", "check"), ("mounted.py", "/r"), ("stack.py", "fit"), ("stack.py", "build"), ("stack.py", "up"), ("stack.py", "ready")]
 
 
-def restarted(i) -> list:
-    return [c[-1] for c in i.calls if c[0] == "restart"]
-
-
-def test_JOB_03_STK_01_the_users_job_executor_has_a_unit_and_no_service_has(units, tmp_path):
-    """Enabled and started; written once: the next install changes nothing and restarts nothing."""
-    units.register_executor(True)
-    text = (units.units / JOBS).read_text()
-    assert f"ExecStart={tmp_path}/src/interfaces/driver/host/executor.py\n" in text and "Restart=on-failure" in text
-    assert 'Environment="PATH=/usr/bin:/bin"' in text and "TOKEN" not in text  # its token its own file's (SEC-99)
-    assert [p.name for p in units.units.iterdir()] == [JOBS] and units.active == {JOBS} and restarted(units) == []
-    units.calls.clear()
-    units.register_executor(True)
-    assert {c[0] for c in units.calls} == {"is-active"}
-
-
-def test_JOB_03_the_executor_is_restarted_where_its_files_changed_or_the_key_is_new(units, capsys):
-    """JOB-03, SEC-99: with the token of the key before no service would take it."""
-    units.register_executor(True)
-    units.changed = {JOBS}
-    units.register_executor(True)
-    assert restarted(units) == [JOBS] and f"{JOBS} (restarted: its files changed since it started)" in capsys.readouterr().out
-    units.calls.clear()
-    units.changed, units.new_key = set(), True
-    units.register_executor(True)
-    assert restarted(units) == [JOBS] and "restarted: the services have a new key" in capsys.readouterr().out
-    units.calls.clear()
-    units.active.clear()  # it does not run: it is started, and needs no restart
-    units.register_executor(True)
-    assert restarted(units) == [] and units.active == {JOBS}
-
-
-def test_SVC_05_without_systemd_no_unit_is_written_and_the_executors_is_named_with_the_services(units, capsys):
-    units.register_executor(False)
-    assert units.calls == [] and not units.units.exists() and f"without them: poll, sandbox, and the job executor {JOBS}" in capsys.readouterr().err
-
-
-# --- the services' containers (STK-06, STK-09) ---------------------------------------------------
-
-@pytest.fixture
-def stack(units, monkeypatch, tmp_path):
-    """`units` with the install's own programs stood in for, each a call of `.calls`, the last part of its path and its arguments, among systemctl's; `.fails` those that
-    fail."""
-    units.fails = set()
-
-    def run(argv, **how):
-        units.calls.append(("program", Path(argv[2]).name, *argv[3:-1]))
-        assert argv[-1] == str(units.root) and argv[1] == "-I"
-        assert Path(argv[0]) == (tmp_path / ".venv/bin/python" if units.calls[-1][1] == "answering.py" else Path(sys.executable))  # SVC-86
-        return Completed(returncode=1 if units.calls[-1][1:] in units.fails else 0)
-    monkeypatch.setattr(installer.subprocess, "run", run)
-    monkeypatch.setattr(installer.Install, "lingering", lambda self: None)
-    monkeypatch.setattr(installer.Install, "systemd", lambda self: units.runs)
-    monkeypatch.setattr(installer.Install, "service_key", lambda self: None)
-    units.runs = True
-    return units
-
-
-def programs(stack) -> list:
-    return [c[1:] for c in stack.calls if c[0] == "program"]
-
-
-def test_STK_06_the_image_is_built_and_the_stack_brought_up_and_then_each_service_answers(stack):
+def test_STK_06_STK_28_the_stack_is_brought_up_by_the_options_worked_out_before_anything_changed(stack, capsys, monkeypatch):
+    monkeypatch.setenv("NOT_NAMED", "1")
     stack.run()
-    assert programs(stack) == [("stack.py", "check"), ("stack.py", "build"), ("stack.py", "up"), ("answering.py",)]
+    assert [c[1:] for c in stack.calls] == ALL
+    env = stack.told[ALL[1]]["env"]
+    assert "NOT_NAMED" not in env and env["SANDBOX_HOST_NAME"] and stack.told[ALL[2]]["input"] == "candidates"
+    options = json.loads(stack.told[ALL[4]]["input"])
+    assert options["mounts"] == MOUNTS and options["environment"].startswith("SANDBOX_HOST_NAME=")
+    said = capsys.readouterr().out
+    assert "/s (read and written)" in said and "/r (read alone, a link to /else)" in said
 
 
-@pytest.mark.parametrize("failing", [("stack.py", "check"), ("stack.py", "build"), ("stack.py", "up")])
+@pytest.mark.parametrize("failing", ALL)
 def test_STK_09_a_step_that_fails_ends_the_install(stack, failing):
     stack.fails = {failing}
     with pytest.raises(installer.Stopped):
         stack.run()
-    assert stack.calls[-1] == ("program", *failing) and not (stack.units / JOBS).exists()
+    assert stack.calls[-1] == ("program", *failing)
 
 
-def test_a_new_key_reaches_the_executors_unit_though_the_install_that_wrote_it_was_stopped(stack, monkeypatch, tmp_path):
-    """Regression: that the key is new was known to the install that wrote it alone; the next found one there, and left it on the key of before for good."""
-    key = tmp_path / "home/.local/state/claude-sandbox/service.key"
-    monkeypatch.undo()  # but for what this test needs: the key is written as it is
-    for name, value in {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin:/bin"}.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    calls, active, started, fails = [], set(), {}, set()
-
-    def systemctl(*a):
-        calls.append(a[1:])
-        if a[1] in ("enable", "restart"):
-            active.add(a[-1])
-            started[a[-1]] = installer.time.time()
-        return a[-1] in active if a[1] == "is-active" else True
-
-    def run(argv, **how):
-        return Completed(returncode=1 if argv[-2] in fails else 0) if "-I" in argv else Completed("me")
-    monkeypatch.setattr(installer, "systemctl", systemctl)
-    monkeypatch.setattr(installer, "unit_started", started.get)
-    monkeypatch.setattr(installer, "inside", lambda unit: False)
-    monkeypatch.setattr(installer.subprocess, "run", run)
-    monkeypatch.setattr(installer.Install, "lingering", lambda self: None)
-    monkeypatch.setattr(installer.Install, "systemd", lambda self: True)
-
-    def install():
-        calls.clear()
-        installer.Install(tmp_path, [], installer.parse([], [])).run()
-        return [c[-1] for c in calls if c[0] == "restart"]
-    assert install() == [] and active == {JOBS, installer.SWEEP_TIMER}
-    installer.time.sleep(0.05)
-    assert install() == []  # nothing is new
-    key.unlink()
-    fails.add("up")
-    with pytest.raises(installer.Stopped):
-        install()
-    assert key.is_file()
-    installer.time.sleep(0.05)
-    fails.clear()
-    assert install() == [JOBS]
-    assert install() == []
+def test_STK_30_the_install_registers_no_unit_of_its_own(stack, monkeypatch):
+    called = []
+    monkeypatch.setattr(installer, "systemctl", lambda *a: called.append(a) or True)
+    stack.run()
+    assert called == [] and not stack.units.exists()
 
 
 TWO = {"units": [{"name": "w.service", "command": "serve.sh"}, {"name": "w-2.service", "command": "serve.sh"}]}
 
 
 def test_INST_152_a_driver_whose_code_changed_is_restarted_once_the_services_answer(stack, tmp_path, monkeypatch, capsys):
-    """Each of its units, after answering.py; the look goes over its own directory and what every driver asks the services with; one that does not come up is said, and of one this runs in restart() says why."""
+    """Each of its units, after the containers are ready; the look goes over its own directory and what every driver asks the services with; one that does not come up is said, and of one this runs in restart() says why."""
     stack.drivers = drivers(tmp_path, w=TWO, other={"units": [{"name": "o.service", "command": "serve.sh"}]})
     monkeypatch.setattr(installer.Install, "register", lambda self, d, u: None)
     looked, fails = {}, set()
@@ -483,7 +411,7 @@ def test_INST_152_a_driver_whose_code_changed_is_restarted_once_the_services_ans
     monkeypatch.setattr(installer, "restart", lambda unit: stack.calls.append(("restart", unit)) or unit not in fails)
     stack.run()
     done = [c for c in stack.calls if c[0] == "program" or c[0] == "restart"]
-    assert done[-3:] == [("program", "answering.py"), ("restart", "w.service"), ("restart", "w-2.service")]
+    assert done[-3:] == [("program", "stack.py", "ready"), ("restart", "w.service"), ("restart", "w-2.service")]
     assert looked["w.service"] == ["drivers/w", "src/interfaces", "src/services/interface", "src/common"] and looked["o.service"][0] == "drivers/other"
     assert capsys.readouterr().out.count("its files changed since it started") == 2
     fails.add("w.service")
@@ -506,13 +434,13 @@ def test_restart_says_whether_it_did(monkeypatch, capsys):
 def test_SVC_05_without_systemd_none_of_the_installs_programs_for_the_stack_runs(stack, capsys):
     stack.runs = False
     stack.run()
-    assert [c for c in stack.calls if c[0] == "program"] == []
+    assert stack.calls == [] and "no run will start without them" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("said, on", [("Linger=yes\n", True), ("Linger=no\n", False), ("", False)])
 def test_lingering_off_stops_the_install_naming_enable_linger(tmp_path, monkeypatch, said, on):
     """SVC-04."""
-    i = install_of(tmp_path, monkeypatch, {})
+    i = install_of(tmp_path, monkeypatch)
     i.user = "me"
     monkeypatch.setattr(installer.subprocess, "run", lambda *a, **k: Completed(said))
     if on:
@@ -526,48 +454,25 @@ def test_lingering_off_stops_the_install_naming_enable_linger(tmp_path, monkeypa
     ("src/interfaces/driver/host/executor.py", True), ("src/interfaces/service/host/client.py", True), ("src/services/interface/wire.py", True), ("src/common/host/__init__.py", True),
     ("src/interfaces/plugin/host/x.py", False), ("src/services/poll/host/daemon.py", False), ("src/interfaces/driver/tests/unit/test_x.py", False),
 ])
-def test_JOB_03_a_running_daemon_is_updated_when_a_file_it_was_started_from_is_newer_than_its_start(tmp_path, monkeypatch, changed, restarts):
-    """JOB-03, INST-152: of the folders it loads its code from, and no other, nor a test."""
+def test_INST_152_a_running_driver_is_updated_when_a_file_it_was_started_from_is_newer_than_its_start(tmp_path, monkeypatch, changed, restarts):
+    """INST-152: of the folders it loads its code from, and no other, nor a test."""
     import os
-    i = install_of(tmp_path, monkeypatch, {})
+    i = install_of(tmp_path, monkeypatch)
     code = tmp_path / changed
     code.parent.mkdir(parents=True, exist_ok=True)
     code.write_text("")
     os.utime(code, (1000, 1000))
     monkeypatch.setattr(installer, "unit_started", lambda unit: 2000.0)
-    assert not i.updated(JOBS, installer.EXECUTOR_FROM)
+    assert not i.updated("w.service", ["src/interfaces/driver", "src/interfaces/service", "src/services/interface", "src/common"])
     os.utime(code, (3000, 3000))
-    assert i.updated(JOBS, installer.EXECUTOR_FROM) is restarts
+    assert i.updated("w.service", ["src/interfaces/driver", "src/interfaces/service", "src/services/interface", "src/common"]) is restarts
     moved = tmp_path / "tests/__pycache__/checkout"  # wherever the checkout itself lies
     moved.parent.mkdir(parents=True)
     moved.symlink_to(tmp_path)
     i.root = moved
-    assert i.updated(JOBS, installer.EXECUTOR_FROM) is restarts
+    assert i.updated("w.service", ["src/interfaces/driver", "src/interfaces/service", "src/services/interface", "src/common"]) is restarts
     monkeypatch.setattr(installer, "unit_started", lambda unit: None)
-    assert not i.updated(JOBS, installer.EXECUTOR_FROM)
-
-
-LOADED = """
-import importlib, json, sys
-from pathlib import Path
-src = Path(sys.argv[1])
-sys.path.insert(0, str(src))
-importlib.import_module(sys.argv[2])
-print(json.dumps(sorted({str(Path(m.__file__).relative_to(src.parent)) for m in list(sys.modules.values())
-                         if getattr(m, "__file__", None) and Path(m.__file__).is_relative_to(src)})))
-"""
-
-
-def test_JOB_03_what_the_job_executor_loads_is_what_an_update_restarts_it_for():
-    """JOB-03: its unit's restart after an update is told by the folders it loads its own code from (not its jobs': each is a
-    process that loads what is there as it starts)."""
-    done = subprocess.run([sys.executable, "-I", "-c", LOADED, str(REPO / "src"), "interfaces.driver.host.executor"], capture_output=True,
-                          text=True, timeout=60)
-    assert done.returncode == 0, done.stderr
-    left = [f for f in json.loads(done.stdout) if not (f.endswith("/__init__.py") and f.count("/") == 2)
-            and not any(f.startswith(folder + "/") for folder in installer.EXECUTOR_FROM)]
-    assert not left, f"the executor loads files no update restarts it for: {left}"
-    assert (REPO / installer.EXECUTOR_COMMAND).stat().st_mode & 0o100, "its unit runs it as it is"
+    assert not i.updated("w.service", ["src/interfaces/driver", "src/interfaces/service", "src/services/interface", "src/common"])
 
 
 def test_systemctl_reaches_the_users_manager_from_a_system_service(tmp_path, monkeypatch):
@@ -579,28 +484,3 @@ def test_systemctl_reaches_the_users_manager_from_a_system_service(tmp_path, mon
     assert installer.user_bus({"XDG_RUNTIME_DIR": "/r"}) == {"XDG_RUNTIME_DIR": "/r"}
     monkeypatch.setattr(installer.os.path, "isdir", lambda p: False)
     assert installer.user_bus({}) == {}
-
-
-def test_SVC_63_the_hourly_sweep_timer_runs_this_checkouts_run_sh_sweep_runs_enabled_and_started(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(installer, "systemctl", lambda *a: calls.append(a) or True)
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # the units in the test's HOME, never a shared one
-    i = install_of(tmp_path, monkeypatch, {})
-    i.sweep_timer(True)
-    service = (i.units / installer.SWEEP_SERVICE).read_text()
-    timer = (i.units / installer.SWEEP_TIMER).read_text()
-    assert f"ExecStart={tmp_path}/run.sh --sweep-runs" in service.splitlines() and "Type=oneshot" in service
-    assert "OnCalendar=hourly" in timer and f"Unit={installer.SWEEP_SERVICE}" in timer and "WantedBy=timers.target" in timer
-    assert ("--user", "enable", "--now", installer.SWEEP_TIMER) in calls
-    calls.clear()
-    i.sweep_timer(True)  # unchanged and active: nothing to do
-    assert calls == [("--user", "is-active", "--quiet", installer.SWEEP_TIMER)]
-
-
-def test_SVC_64_without_systemd_no_sweep_timer_and_the_sweep_by_hand_said(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(installer, "systemctl", lambda *a: pytest.fail(f"systemctl {a}"))
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    i = install_of(tmp_path, monkeypatch, {})
-    i.sweep_timer(False)
-    assert not (i.units / installer.SWEEP_TIMER).exists()
-    assert "run.sh --sweep-runs" in capsys.readouterr().err

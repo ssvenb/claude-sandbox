@@ -79,7 +79,7 @@ def home(run):
     except Error as e:
         if e.kind != "not_found":
             raise
-        run.die(f"there is no Copilot config directory at {source} (COPILOT_HOME_DIR), or turn COPILOT_HOME_MOUNT off.")
+        run.die(f"there is no Copilot config directory at {source} (COPILOT_HOME_DIR), or turn COPILOT_HOME_MOUNT off: {e.message}")
     # Your settings, without the tokens a plain-text login keeps in them. One that cannot be read as
     # JSON is left out rather than copied whole.
     config = source / "config.json"

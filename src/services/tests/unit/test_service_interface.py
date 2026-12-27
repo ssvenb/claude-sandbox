@@ -20,7 +20,7 @@ from services.interface import sealed as sealed_, server, wire
 from services.interface.connection import greet
 from interfaces.service.host.client import Client
 from orchestration.host.storage import Storage
-from services.interface.server import (RUNS, Ending, Error, Op, Refused, Service, caller_of, check_args, debug_asked, prepare_directories,
+from services.interface.server import (RUNS, Ending, Error, Op, Refused, Service, caller_of, check_args, prepare_directories,
                                        read_key)
 
 NAME = "credentials"  # whose name, address and namespace the test's service has
@@ -177,27 +177,6 @@ def test_the_key_is_read_and_refused_where_unsafe(home):
     (home / wire.STATE / wire.KEY).chmod(0o640)
     with pytest.raises(Refused, match=r"service\.key.*\./install\.sh"):
         read_key(home)
-
-
-@pytest.mark.parametrize("said, asked", [("CLAUDE_SANDBOX_LOG=debug", True), ("PATH=/a\nCLAUDE_SANDBOX_LOG=debug", True), ("CLAUDE_SANDBOX_LOG=info", False),
-                                         ("CLAUDE_SANDBOX_LOG=debug\nCLAUDE_SANDBOX_LOG=", False), ("PATH=/a", False), (None, False)])
-def test_SVC_07_the_environment_file_says_whether_debug_lines_are_wanted_and_may_be_missing(home, said, asked):
-    file = home / ".config/claude-sandbox/environment"
-    file.unlink()
-    if said is not None:
-        file.write_text(said + "\n")
-    assert debug_asked(home) is asked
-
-
-def test_SVC_07_what_is_no_file_of_variables_asks_for_no_debug_lines(home):
-    file = home / ".config/claude-sandbox/environment"
-    file.unlink()
-    os.mkfifo(file)  # nobody writes to it: it is not waited for
-    assert debug_asked(home) is False
-    file.unlink()
-    file.symlink_to(home / "elsewhere")
-    (home / "elsewhere").write_text("CLAUDE_SANDBOX_LOG=debug\n")
-    assert debug_asked(home) is False
 
 
 def test_LOG_20_the_version_is_the_commit_beside_the_code_and_a_checkouts_own_where_there_is_none(tmp_path, monkeypatch):

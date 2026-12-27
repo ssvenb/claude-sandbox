@@ -261,6 +261,8 @@ Description=claude-sandbox's Docker broker socket, for $USER_NAME
 
 [Socket]
 ListenStream=/run/claude-sandbox/broker.sock
+# The stack's operations alone, in a directory that no container has (SEC-123).
+ListenStream=/run/claude-sandbox-host/stack.sock
 SocketUser=$USER_NAME
 SocketMode=0600
 DirectoryMode=0755
@@ -291,12 +293,13 @@ UNIT
     ok "Docker broker for $USER_NAME"
   fi
   # A socket that listens stays the user's it was made for, whatever its unit says by now: made anew for NAME, and the broker with it (STK-18).
-  # Asked of the socket itself: a run that was cut short may have written the unit alone.
-  broker_socket=${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}/../../claude-sandbox/broker.sock
-  if [ -S "$broker_socket" ] && [ "$(stat -c %u "$broker_socket")" != "$(id -u "$USER_NAME")" ]; then
+  # Asked of the sockets themselves: a run that was cut short may have written the unit alone. So is the stack's, which a socket unit of before had not.
+  sockets=${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}/../..
+  broker_socket=$sockets/claude-sandbox/broker.sock
+  if [ -S "$broker_socket" ] && { [ "$(stat -c %u "$broker_socket")" != "$(id -u "$USER_NAME")" ] || [ ! -S "$sockets/claude-sandbox-host/stack.sock" ]; }; then
     systemctl daemon-reload
     systemctl restart claude-sandbox-broker.socket
-    ok "Docker broker's socket (made anew: it was another user's)"
+    ok "Docker broker's socket (made anew: it was another user's, or an earlier version's)"
   fi
 
   # The services' stack (ARCHITECTURE.md, The stack): root's compose file for NAME, written anew from this copy's template,

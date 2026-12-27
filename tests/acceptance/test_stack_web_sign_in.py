@@ -8,10 +8,14 @@ import re
 import threading
 
 import pytest
+import yaml
+
+from support.harness import REPO
 
 from acceptance import stack_host, web_google, web_stack
 from acceptance.stack_host import HOME, NAME, UID, Up
 from acceptance.stack_runs import container, names
+from acceptance.stack_stub import TEMPLATE
 from acceptance.vscode_code import WS as VSCODES_WORD
 from acceptance.web_stack import DEMO, DEMOS, DRIVER, MARK, SERVER, SIGN_IN, WEB, Answer, addresses, answered, asked, beside, bounded, has, mounts, network, opens, places, published, update_command, web_run
 
@@ -24,6 +28,15 @@ FLAGS = ("--sign-in", HOST, "--sign-in-port", str(PORT), "--sign-in-domain", DOM
 ENV = {**CLIENT, **PROXIED}
 MINE = f"nina@{DOMAIN}"
 BLOCK, UNBLOCK = "echo 127.0.0.1 quay.io cdn.quay.io cdn01.quay.io cdn02.quay.io cdn03.quay.io >>/etc/hosts", "sed '/quay.io/d' /etc/hosts >/tmp/hosts && cat /tmp/hosts >/etc/hosts"
+# What the Docker daemon itself gets from the image's registry, of which it keeps nothing: the answer's status and text. Its resolver keeps /etc/hosts for a while, so neither BLOCK nor UNBLOCK holds for it at once.
+LOOKS_UP = """import http.client, socket, sys
+c = http.client.HTTPConnection("docker")
+c.sock = socket.socket(socket.AF_UNIX)
+c.sock.settimeout(100)
+c.sock.connect("/var/run/docker.sock")
+c.request("GET", f"/distribution/{sys.argv[1]}/json")
+r = c.getresponse()
+print(r.status, r.read().decode())"""
 
 
 def certificate(host) -> None:
@@ -47,11 +60,15 @@ def host():
         assert h.prepared.status == 0, h.prepared.said
         h.first = h.install_web()  # without the sign-in; then with it, while its image cannot be had (STK-35)
         h.before = h.ids()
+        image = yaml.safe_load((REPO / TEMPLATE).read_text())["services"]["sign-in"]["image"]
+        looked = lambda: h.python(LOOKS_UP, image, user="root")  # noqa: E731
         h.sh(BLOCK)
+        assert h.until(lambda: "127.0.0.1" in looked(), 60), f"the check itself: the daemon reaches the registry still: {looked()}"
         h.unfetched = h.install_web(*FLAGS, env=ENV)
         h.after = h.ids()
         h.page = asked(h, "/")
         h.sh(UNBLOCK)
+        assert h.until(lambda: looked().startswith("200 "), 120), f"the check itself: the daemon does not reach the registry again: {looked()}"
         h.installed = h.install_web(*FLAGS, env=ENV)
         h.left_out = ()
         h.cookie = ""

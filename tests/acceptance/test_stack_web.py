@@ -80,6 +80,15 @@ def test_STK_10_WEB_336_NET_10_the_web_server_alone_is_published_on_loopback_at_
     assert opens(stack, [(a, p) for a in own for p in (PORT, *DEMOS)] + [("127.0.0.1", p) for p in DEMOS]) == [], "WEB-144: the web UI is off loopback"
 
 
+def test_WEB_23_DEV_50_WEB_25_neither_the_agents_container_nor_the_demos_publishes_a_port(stack, run):
+    """WEB-23, DEV-50, DEV-59, WEB-25: of a session with a demo and VS Code, Docker publishes no port of the agent's container, the demo's or VS Code's; the demo's environment says whose demo it is; another port's name of the same run is no demo's (WEB-249): 502."""
+    for name in (run.agent, run.demo, run.vscode):
+        c = container(stack, name)
+        assert published(stack, name) == {} and not c["HostConfig"]["PublishAllPorts"] and not any(c["NetworkSettings"]["Ports"].values()), f"WEB-23, DEV-50: {name} publishes {c['NetworkSettings']['Ports']}"
+    assert f"SANDBOX_DEMO_NAME={run.run}-{DEMO}" in container(stack, run.demo)["Config"]["Env"], "WEB-25"
+    assert asked(stack, "/", f"{run.run}-1.localhost:{PORT}").status == 502, "WEB-249"
+
+
 def test_NET_10_NET_11_each_is_on_the_networks_that_are_its_own(stack, run):
     """NET-10, NET-11, NET-03, RTM-08: the web server is on two networks: one whose other member is `web` alone, which leads nowhere and on which the host has no address, and one where it is by itself, at which it is published. `web` is on that first one, on the services', and on one of the demo's and one of VS Code's, each of which
     has besides the credential proxy at most, and on no other of the run's."""

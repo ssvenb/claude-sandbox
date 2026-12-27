@@ -214,7 +214,7 @@ def _tell(op, **args) -> None:
 
 def _wait_to_go(own: RunSandbox) -> bool:
     """Until the run's process has opened the run on the services its hooks call (go): True; False
-    where the run is over first (no longer open on the service). A service that is away (a restart of its unit) is
+    where the run is over first (no longer open on the service). A service that is away (a restart of its container) is
     waited for (SBX-21)."""
     while True:
         try:

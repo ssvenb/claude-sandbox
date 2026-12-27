@@ -28,7 +28,7 @@ ELSEWHERE = Path("/run/stack/environment")  # where the user's executor has it: 
 READY = Path("/tmp/claude-sandbox-ready")  # as src/broker/compose.yml looks for it
 LOOK, SOON = 10.0, 1.0  # seconds between two looks at whether the services answer: while they do, and while one does not
 ANSWERS = 5.0  # seconds one has to
-# What stays as the container, or the driver's unit, has it, whatever the file says: where programs, the services and the certificate authorities are.
+# What stays as the container has it, whatever the file says: where programs, the services and the certificate authorities are.
 OWN = ("PATH", "HOME", ADDRESSES, "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE")
 UNSET = ("SANDBOX_SETTINGS_DIR", "CLAUDE_SANDBOX_LOG")  # what the file lacks of these is unset
 

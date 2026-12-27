@@ -22,7 +22,7 @@ no service calls another (SVC-01), so this one starts no session, asks no forge 
     answer(request, part, last)   the driver's: a request's answer, {"ok": value} or {"error": {kind,
                                message}} as JSON text, in parts (a request's line is at most 1 MiB, SVC-22)
 
-A request that finds no driver connected within WAIT s fails, naming its unit (ORC-297); one whose driver
+A request that finds no driver connected within WAIT s fails, naming its container (ORC-297); one whose driver
 went before it answered fails, saying that it may have been carried out, and is handed out never again
 (ORC-298). What a run's requests are taken with is kept with the run, and holds after a restart of the
 service (ORC-64); a run whose process is gone is closed within 10 s (ORC-77).

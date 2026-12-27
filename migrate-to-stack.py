@@ -12,8 +12,8 @@
 It ends every running session, in order, their exit hooks included: what an agent has not pushed from its /workspace is lost, and each session can
 be resumed with its conversation afterwards. Then it copies what the sandbox kept into the volume claude-sandbox-<NAME's uid>: the sessions, the runs'
 records, the agents' home copies, the plugins' and the projects' data, but no key and no token. Where that fails, the version before runs on. Then it
-removes what that had set up: NAME's systemd user units, the command claude-sandbox-web, the services' environment file and root's Docker broker. The
-directories in the home stay as they are; it names them, and the command that removes them. It asks nothing. Cut short, it is run again and does the
+removes what that had set up: NAME's systemd user units, the command claude-sandbox-web, the services' environment file, their key with the tokens made
+from it, and root's Docker broker. What else lies in the directories in the home stays as it is; it names them, and the command that removes them. It asks nothing. Cut short, it is run again and does the
 rest; where nothing of the version before is there, it changes nothing.
 
 Where XDG_DATA_HOME was set, the projects' data lies below that, claude-sandbox/data: move it to ~/.local/share/claude-sandbox/data first.
@@ -58,7 +58,7 @@ BROKER_SOCKET = Path("/run/claude-sandbox/broker.sock")
 OWNER = "claude-sandbox.owner"  # the label of each container the broker started: its user's uid; and of the stack's volume
 
 STATE, SHARE, MIRRORS = ".local/state/claude-sandbox", ".local/share/claude-sandbox", ".agent-workspaces"  # what the version before kept, in the home
-LIVE = ("service.key", "driver.token", "executor.token")  # of STATE what the new version goes by still (until step 5.11 of stage 5)
+KEYS = [f"{STATE}/{name}" for name in ("service.key", "driver.token", "executor.token")]  # the services' key, and the tokens made from it: the new version makes its own, elsewhere
 OPEN = r"(run\.json|\.run\.json\..*)"  # a service's record of an open run, which has its environment and so its secrets; and one that was being written
 # What is copied: where it is in the home, where in the volume, and what of it is left out, by its path in there: what the services had there of
 # themselves and of runs that were open, all of which the new ones make anew.
@@ -217,10 +217,10 @@ def remove_user_units(home: Path, names: list[str]) -> list[str]:
 
 
 def remove_files(home: Path) -> list[str]:
-    """The command that started the web UI's server, where it is install.sh's link into a checkout, and the services' environment file."""
-    launcher, environment = home / LAUNCHER, home / ENVIRONMENT
+    """The command that started the web UI's server, where it is install.sh's link into a checkout, the services' environment file, their key and the tokens."""
+    launcher = home / LAUNCHER
     gone = [launcher] if launcher.is_symlink() and os.readlink(launcher).endswith("/drivers/web/serve.sh") else []
-    gone += [environment] if os.path.lexists(environment) else []
+    gone += [home / file for file in (ENVIRONMENT, *KEYS) if os.path.lexists(home / file)]
     for file in gone:
         file.unlink()
     return [str(file) for file in gone]
@@ -720,7 +720,7 @@ class Migration:
             say("    " + "  ".join(printable(s[key]) for key in ("id", "project", "title") if s[key]))
 
     def say_left(self) -> None:
-        """What stays in the home, which nothing reads any more, and how it is removed; but for what the new version goes by there still."""
+        """What stays in the home, which nothing reads any more, and how it is removed."""
         there = [place for place in (STATE, MIRRORS, SHARE) if (self.home / place).is_dir()]
         if not self.copied:
             say(f"  Nothing was copied: {SANDBOX} was not there, so there was no whole installation of the version before.")
@@ -729,18 +729,21 @@ class Migration:
             return
         if not there:
             return
-        whole = " ".join(shlex.quote(str(self.home / place)) for place in there if place != STATE)
-        commands = [f"sudo rm -rf {whole}"] if whole else []
-        if STATE in there:
-            commands.append(f"sudo find {shlex.quote(str(self.home / STATE))} -mindepth 1 -maxdepth 1 {' '.join(f'! -name {name}' for name in LIVE)} -exec rm -rf {{}} +")
-        say(f"  Left as they were, and read by nothing any more, but for {', '.join(LIVE)}, which the new version goes by:")
+        say("  Left as they were, and read by nothing any more:")
         for place in there:
             try:
                 its = size(self.counted((place, None)))
             except (Stop, OSError) as e:
                 its = f"its size cannot be told: {e}"
             say(f"    {self.home / place}  ({its})")
-        say(f"  Once you want nothing out of them any more, this removes them, and spares those files: {' && '.join(commands)}")
+        say(f"  Once you want nothing out of them any more, this removes them: sudo rm -rf {' '.join(shlex.quote(str(self.home / place)) for place in there)}")
+
+    def say_lingering(self) -> None:
+        """MIG-15: the version before needed it; NAME may have it for something else."""
+        with suppress(Stop):  # no loginctl, no lingering
+            if command("loginctl", "show-user", self.user.pw_name, "--property=Linger").stdout.strip() != "Linger=yes":
+                return
+            say(f"  Lingering is on for {self.user.pw_name}, which the sandbox needs no longer. Where nothing else of yours does, this switches it off: sudo loginctl disable-linger {self.user.pw_name}")
 
     def report(self) -> None:
         say("\n▸ Done")
@@ -749,6 +752,7 @@ class Migration:
         for what in self.removed:
             say(f"    {what}")
         self.say_left()
+        self.say_lingering()
         bind = f" --bind {printable(shlex.quote(self.bind))}" if self.bind else ""
         if bind:
             say(f"  The web UI was reached at {printable(self.bind)}: it is again only where ./install.sh is given{bind}.")
@@ -765,7 +769,7 @@ STEPS = [
     (None, Migration.stop_services),
     (None, Migration.remove_containers),  # one that was being started as the services stopped
     ("What the sandbox keeps", Migration.copy),
-    ("The units, the command and the Docker broker of the version before", Migration.remove_units),
+    ("The units, the command, the keys and the Docker broker of the version before", Migration.remove_units),
     (None, Migration.remove_files),
     (None, Migration.remove_broker),
     (None, Migration.remove_last_units),

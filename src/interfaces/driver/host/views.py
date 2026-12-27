@@ -3,7 +3,7 @@
 requests with their CI, its branches, a run's demo), as the polling service (services/poll) keeps
 it, one view per project however many drivers look.
 
-    v = connect()                       the polling service of this user: its unit's daemon (POLL-01; none is
+    v = connect()                       the polling service of this user: its container's daemon (POLL-01; none is
                                         ever started here, SVC-08)
     v.get(P), v.refresh(P, …), v.action(P, plugin, name, arg)
     v.provided(P, name, arg)            an operation an enabled plugin's manifest declares (the github

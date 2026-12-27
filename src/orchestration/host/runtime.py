@@ -16,8 +16,8 @@ backend; the port checks a request's fields, hands it to the adapter of its one 
                                                          workload} and {"removed": name} each (RTM-15)
     workload.exec     name, command, user, workdir, input     {exit, stdout, stderr}
     workload.list     labels                             [what workload.inspect answers, …]
-    workload.inspect  name                               {id, name, image, state, exit, started, labels, networks, ports,
-                                                         mounts}: `state` waiting, running or ended, `exit` its
+    workload.inspect  name                               {id, name, image, state, exit, started, labels, networks, mounts}:
+                                                         `state` waiting, running or ended, `exit` its
                                                          status once it has ended, `networks` {name: its address there},
                                                          `mounts` the paths in the workload something is mounted at
     workload.log      name, tail                         its output
@@ -62,7 +62,6 @@ USER = re.compile(r"[A-Za-z0-9_.-]{1,64}(:[A-Za-z0-9_.-]{1,64})?")
 VOLUME = re.compile(r"[a-z]+(/(?!\.{1,2}(/|\Z))[^/\0]{1,255}){1,4}")
 KEY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")  # a secret's value's
 DATA_MAX = 640 * 1024  # bytes of one
-HOST_IP = re.compile(r"(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f:]{2,39})")
 
 
 # --- a field's check: its value, or Refused with what it takes (never the value of a secret) -----------
@@ -120,10 +119,9 @@ def _path(v):
 
 def _source(v):
     """What a mount shows: a volume, whole or a path in it (which its backend looks at: RTM-12), a secret, or some of its
-    values; until stage 4's part 4.4 a host's directory too, which holds a service's sockets."""
+    values; never a path of the host's (RTM-19)."""
     kinds = {"volume": {"volume": (VOLUME_NAME, True), "path": (_string("a path in it"), False)},
-             "secret": {"secret": (SECRET_NAME, True), "keys": (_each(_string("a value's key", KEY), "keys"), False)},
-             "host_path": {"host_path": (_path, True)}}
+             "secret": {"secret": (SECRET_NAME, True), "keys": (_each(_string("a value's key", KEY), "keys"), False)}}
     if not isinstance(v, dict) or len(named := [k for k in kinds if k in v]) != 1:
         raise Refused("a source is one of {volume, path?} and {secret, keys?}")
     return _fields(v, kinds[named[0]])
@@ -200,14 +198,12 @@ ALIASES = (_each(_string("an alias", NAME), "aliases"), False)
 NETWORK = _record("a network", {"name": (NETWORK_NAME, True), "aliases": ALIASES})
 MOUNT = _record("a mount", {"source": (_source, True), "target": (_path, True),
                             "readonly": (_flag, False)})
-PORT = _record("a port", {"port": (_number(1, 65535), True), "host_ip": (_string("an address", HOST_IP), False),
-                          "host_port": (_number(1024, 65535), False)})
 WORKLOAD = {
     "name": NAMED, "image": (_string("an image's name or id"), True), "labels": (_labels, False),
     "command": (_string("a program"), False), "args": (_each(_string("an argument"), "arguments"), False),
     "env": (_env, False), "user": (_string("a name, a uid or uid:gid", USER), False), "workdir": (_path, False),
     "mounts": (_each(MOUNT, "mounts"), False), "features": (_each(_one_of(FEATURES), "features"), False),
-    "networks": (_each(NETWORK, "networks"), False), "ports": (_each(PORT, "ports"), False),
+    "networks": (_each(NETWORK, "networks"), False),
     "terminal": (_flag, False), "input": (_flag, False), "unprivileged": (_flag, False), "reaper": (_flag, False),
     "cleanup": (_flag, False), "host_services": (_flag, False),
 }

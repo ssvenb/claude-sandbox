@@ -101,7 +101,8 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     assert run["Image"] == image and "Cmd" not in run
     assert [c for c in calls(done, "start") if c[-1] == plans.agents_id(done.calls)] == [["start", plans.agents_id(done.calls)]]  # detached: what it prints is its log's (SBX-10, RTM-17)
     # Networks of its own, not Docker's shared bridge: the one it is made on has the services it may call (NET-02), its way out is connected after (NET-04). It publishes nothing.
-    assert re.fullmatch(rf"cs-{os.getuid()}-\S+-agent", run["HostConfig"]["NetworkMode"]) and run["HostConfig"]["PortBindings"] == {}
+    assert re.fullmatch(rf"cs-{os.getuid()}-\S+-agent", run["HostConfig"]["NetworkMode"])
+    assert not {"PortBindings", "ExposedPorts"} & {*run, *run["HostConfig"]}  # RTM-19: not a word of a port
     # Claude's token stays with the host's credential proxy: the container gets its address and a placeholder.
     assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["ANTHROPIC_BASE_URL"]) == ("proxied-on-the-host", "http://127.0.0.1:47920")
     assert (env["CLAUDE_EFFORT"], env["CLAUDE_MODEL"]) == ("high", "claude-fable-5-2")  # the role's for the group (SET-57, SET-77)

@@ -4,7 +4,7 @@ the way out of its agent's container and a network for each beside it that asks 
 
     own = Own(service)                 the daemon (daemon.py): its `_ask` is the port's, in the service's HOME
     own.hand(run, who, volume)         `volume` is one the caller `who` was handed; own.holds(run, caller, volume)
-    own.mounts(run, caller, source, readonly)  whether it may mount that in a container it starts (SBX-42, SBX-50); own.answered(…)
+    own.mounts(run, caller, source, readonly)  whether it may mount that in a container it starts (SBX-42); own.answered(…)
     own.mirror(run, who, said)         the run's mirror, made or emptied for the first that asks (MIR-01, MIR-03, MIR-08)
     own.sweep(run, over, said)         the mirrors of runs that are over, removed (MIR-11)
     own.plugin_volume(run, plugin, name)       (SBX-37), and own.forget(run_id) once the run is deleted for good
@@ -86,8 +86,7 @@ class Own:
             mine[source] = mine.get(source, False) or not mount["readonly"]
 
     def mounts(self, run, caller, source: dict, readonly: bool) -> bool:
-        """SBX-42, SBX-50: whether the caller may mount `source` in a container it starts: by what was handed it, and nothing asked of the
-        runtime. No path of the host is."""
+        """SBX-42: whether the caller may mount `source` in a container it starts: by what was handed it, and nothing asked of the runtime."""
         volume = source.get("volume")
         if volume is not None and (volume == f"home/{run.args.get('agent')}/{run_id_of(run)}"
                                    or caller.identity in (run.state.get("volumes") or {}).get(volume, ())):

@@ -74,10 +74,10 @@ def test_the_agents_home_spec_is_kept_for_a_sibling(sb):
     root = sb.tmp / "plugins"
     sb.roots(plugins_dir=root)  # the checkout's plugins, for this test (SEC-28)
     plugins_of(root, {"taker": ({}, 'run.pass_value("BEFORE", "1")\nprint("home", *run.agent_home_spec())\n')})
-    env = agent_of(sb, "a", "def register(api):\n    api.on_home(lambda run: run.pass_mount(run.env['HOME'], '/home/node'))\n"
+    env = agent_of(sb, "a", "def register(api):\n    api.on_home(lambda run: run.pass_volume('home/a/abc123', '/home/node'))\n"
                             "    api.on_start(lambda run: run.pass_value('AFTER', '1'))\n")
     run = sb.stage(plugins="taker", home=True, host=True, **env).ok()
-    home = f"mount:rw:/home/node:{sb.home}"
+    home = "volume:rw:/home/node:home/a/abc123"
     assert run.out == f"home {home}\n" and run.spec == [home, "env:BEFORE=1", "env:AFTER=1"]
     env = agent_of(sb, "bare", "def register(api):\n    pass\n")
     assert sb.stage(plugins="taker", home=True, host=True, **env).ok().out == "home\n"

@@ -11,8 +11,7 @@ test: a Python module, `orchestration.host.runtime`.
     workload.attach               `start` {"out": <count>, "err": <count>}, a key left out 0, a terminal's `out` alone; {"out": <bytes>} and
                                   {"err": <bytes>}, each output from its own count on, last {"exit": <status>}; `.send(what)` takes
                                   {"in": <bytes>}, {"size": [rows, columns]} and {"signal": <number>}
-    workload.inspect              {id, name, image, state, exit, started, labels, networks, mounts}, and `ports` until stage 4's
-                                  part 4.4; `exit` its status once it has ended, else None; `networks` {<network>: <address>}
+    workload.inspect              {id, name, image, state, exit, started, labels, networks, mounts}; `exit` its status once it has ended, else None; `networks` {<network>: <address>}
     secret.put                    `data` bytes
     its refusals                  an exception with .kind (refused, not_found, failed) and .message
 

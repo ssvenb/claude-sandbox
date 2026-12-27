@@ -111,8 +111,6 @@ elif verb == "start":
     with changing():
         c = find(args[-1]) or missing(args[-1])
         c["State"] = {"Status": "running", "Running": True, "StartedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        if os.path.exists(path("ports.json")):
-            c["NetworkSettings"]["Ports"] = load("ports.json", {})
     import own_containers
     if own_containers.is_one(c["Name"]):
         engine(c["Id"], "start", own=own_containers.process(c["create"], dict(os.environ)), tty=False)

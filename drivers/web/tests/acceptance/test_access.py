@@ -552,7 +552,7 @@ def test_WEB_110_WEB_111_WEB_142_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert [b for b in binds if b[1] == "/data" and b[0] in ours and b[2:] != ["ro"]], f"SBX-37: /data is no volume of the plugin's: {binds}"
     # What the hook handed over with pass_files: a secret of the sandbox service's (PLG-70, RTM-13).
     secrets = {b[0]: b[2:] for b in binds if ui.tmp / STATE / "sessions/secrets" in Path(b[0]).parents}
-    assert not [b for b in binds if Path(b[0]).is_relative_to(run.root)], f"SBX-50: a directory of the checkout's is mounted: {binds}"
+    assert not [b for b in binds if Path(b[0]).is_relative_to(run.root)], f"RTM-19: a directory of the checkout's is mounted: {binds}"
     assert list(secrets.values()) == [["ro"]] * 2, f"WEB-114, PLG-70: its settings and its program are no secrets mounted once each, read-only: {binds}"
     [program] = [b[0] for b in binds if b[1] == "/opt/vscode"]
     own = {f.name: f.read_bytes() for f in Path(program).iterdir() if f.is_file()}

@@ -736,8 +736,9 @@ def let_go(home, run: str, name: str = "credentials") -> None:
 
 
 def close_run(home, run: str, name: str = "credentials", **args):
-    """The run closed by the driver (SVC-35), its hold with it: close_run's answer."""
-    said = ask(home, "close_run", {"run": run, **args}, name=name)
+    """The run closed by the driver (SVC-35), its hold with it: close_run's answer. The sandbox service gives it once the run's job has ended, whose exit hooks alone have 60 s (SBX-05): on a busy machine that is more than another op's answer is waited for."""
+    with greeted(address_of(home, name), token(home, "driver"), 150) as w:
+        said = w.call("close_run", {"run": run, **args})
     let_go(home, run, name)
     return said
 

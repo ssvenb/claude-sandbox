@@ -1,6 +1,8 @@
 import { fireEvent } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { DashboardContext } from '@ui/components/dashboard/DashboardContext';
 import { RunningSessions } from '@ui/components/dashboard/RunningSessions';
+import type { Item } from '@ui/api/types';
 import { onBoard } from './board';
 import { item, session } from './fixtures';
 
@@ -39,6 +41,21 @@ describe('RunningSessions', () => {
     expect(actions.openItem).toHaveBeenLastCalledWith(expect.anything(), demo, b);
     fireEvent.click(chips[0]!);
     expect(actions.openItem).toHaveBeenLastCalledWith(expect.anything(), pr, undefined);
+  });
+
+  it("keeps a link on a branch's heading the same link when others come before it, and tells apart demos that cannot be opened", () => {
+    const pr = item({ url: 'https://example.com/pr/3', ref: '#3' });
+    const demo = item({ url: '//aaaaaa-5173.example.com/', ref: 'demo', port: 5173, run_id: 'aaaaaa', demo: true });
+    const none = (run_id: string) => item({ url: '', ref: 'demo', port: 5173, run_id, demo: true, unavailable: 'no port is free' });
+    const board = (items: Item[]) => <RunningSessions itemsOf={() => []} clusters={[
+      { group: '', projects: [{ project: '/p/demo', branches: [{ branch: 'fix/login', items, sessions: [session({ run_id: 'aaaaaa' })] }] }] }]} />;
+    const { container, actions, rerender } = onBoard(board([demo, none('bbbbbb'), none('cccccc')]));
+    const chips = () => [...container.querySelectorAll('h4 a.chip')];
+    const before = chips();
+    rerender(<DashboardContext value={actions}>{board([pr, demo, none('bbbbbb'), none('cccccc')])}</DashboardContext>);
+    expect(chips().slice(1)).toEqual(before);
+    chips().slice(1).forEach((c, n) => expect(c).toBe(before[n]));
+    expect(before[0]!.getAttribute('href')).toBe('//aaaaaa-5173.example.com/');
   });
 
   it('names the role each session runs as, by its label where the roles give one, and which orchestrator started it', () => {

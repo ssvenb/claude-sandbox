@@ -14,8 +14,7 @@ it handed.
 
 The spec's entries are typed, never `docker run` flags:
 
-    env:NAME=VALUE   volume:ro|rw:TARGET:VOLUME   secret:TARGET:SECRET   feature:NAME   port:CONTAINER:HOST_PORT:HOST_IP
-    mount:ro|rw:TARGET:SOURCE   (a directory with a service's sockets, until stage 4's part 4.4)
+    env:NAME=VALUE   volume:ro|rw:TARGET:VOLUME   secret:TARGET:SECRET   feature:NAME
 
 A volume and a secret are the runtime port's, by name. The project's data directory (SBX-09) is the service's alone to
 name, make and mount: a hook asks for it with pass_data_dir, handing no host path. So are the files of pass_files: a
@@ -30,10 +29,9 @@ from dataclasses import asdict, dataclass
 
 from common.host import Die
 
-PASS_HELPERS = ("pass_env", "pass_value", "pass_volume", "pass_files", "pass_mount", "pass_feature", "pass_port")
+PASS_HELPERS = ("pass_env", "pass_value", "pass_volume", "pass_files", "pass_feature")
 # What pass_feature takes, by a hook's name for it, and the runtime port's name for each.
 FEATURES = {"tun": "tun", "net_admin": "net_admin", "kvm": "kvm", "sysbox": "nested_containers"}
-_PORT = re.compile(r"[0-9]+")
 FILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")  # what pass_files names a file, and plugin_volume a volume: as CRED-04 a credential
 FILES_MAX = 640 * 1024  # bytes of pass_files' files, together
 
@@ -100,16 +98,13 @@ class Refused(Die):
 
 def workload(entries) -> dict:
     """A spec's entries as fields of a workload of the runtime port (ARCHITECTURE.md): env, mounts,
-    features, ports."""
-    out = {"env": {}, "mounts": [], "features": [], "ports": []}
+    features."""
+    out = {"env": {}, "mounts": [], "features": []}
     for entry in entries:
         kind, _, rest = entry.partition(":")
         if kind == "env":
             name, _, value = rest.partition("=")
             out["env"][name] = value
-        elif kind == "mount":
-            mode, target, source = rest.split(":", 2)
-            out["mounts"].append({"source": {"host_path": source}, "target": target, "readonly": mode == "ro"})
         elif kind == "volume":
             mode, target, volume = rest.split(":", 2)
             out["mounts"].append({"source": {"volume": volume}, "target": target, "readonly": mode == "ro"})
@@ -118,10 +113,6 @@ def workload(entries) -> dict:
             out["mounts"].append({"source": {"secret": secret}, "target": target, "readonly": True})
         elif kind == "feature":
             out["features"].append(FEATURES.get(rest, rest))
-        elif kind == "port":
-            port, host_port, host_ip = rest.split(":", 2)
-            out["ports"].append({"port": int(port), "host_ip": host_ip or "127.0.0.1",
-                                 **({"host_port": int(host_port)} if host_port else {})})
         else:
             raise Refused(f"not an entry of a run's spec: {entry!r}")
     return out
@@ -328,17 +319,6 @@ class Passing:
             raise Refused(f"{self.who}: pass_files needs the sandbox service, and the run is not open on it.")
         self.spec.add(secret_entry(secret, container_dir))
 
-    def pass_mount(self, host_path, container_path: str, mode: str = "rw") -> None:
-        """`host_path` mounted at `container_path` (ro or rw): one of the directories the services made for the run's sockets, the sandbox
-        service refuses any other (SBX-50), whether it is there or not."""
-        host_path, container_path = str(host_path), str(container_path)
-        if mode not in ("ro", "rw"):
-            raise Refused(f"{self.who}: pass_mount's mode is ro or rw, not '{mode}'.")
-        if not container_path.startswith("/") or ":" in container_path:
-            raise Refused(f"{self.who}: '{container_path}' is not an absolute path without ':'.")
-        self._tell("pass_mount", host_path=host_path, container_path=container_path, mode=mode)  # refused: nothing is added here
-        self.spec.add(f"mount:{mode}:{container_path}:{host_path}")
-
     def pass_feature(self, name: str) -> None:
         """What the container may do beyond the ordinary, from a closed list: tun (a tun device and
         NET_ADMIN: the vpn plugin's tunnels), net_admin, kvm (/dev/kvm), sysbox (the Sysbox runtime: a
@@ -347,15 +327,6 @@ class Passing:
             raise Refused(f"{self.who} wants the feature '{name}': there are tun, net_admin, kvm and sysbox.")
         self.spec.add(f"feature:{name}")
         self._tell("pass_feature", name=name)
-
-    def pass_port(self, container_port, host_port="", host_ip: str = "") -> None:
-        """Published on this machine: on 127.0.0.1 unless `host_ip` says otherwise, on a port Docker
-        picks unless `host_port` names one."""
-        container_port, host_port = str(container_port), "" if host_port is None else str(host_port)
-        if not _PORT.fullmatch(container_port) or not _PORT.fullmatch(host_port or "0"):
-            raise Refused(f"{self.who}: pass_port takes port numbers, got '{' '.join(filter(None, [container_port, host_port, host_ip]))}'.")
-        self.spec.add(f"port:{container_port}:{host_port}:{host_ip or '127.0.0.1'}")
-        self._tell("pass_port", container_port=container_port, host_port=host_port, host_ip=str(host_ip or ""))
 
     def pass_build_arg(self, name: str, value) -> None:
         """For the image build (it must match an ARG in the Dockerfile): never a secret, build args

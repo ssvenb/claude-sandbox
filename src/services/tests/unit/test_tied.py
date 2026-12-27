@@ -334,23 +334,18 @@ def test_a_refused_sibling_pass_changes_nothing_of_what_the_plugin_hands_a_conta
     p, agent = daemon.open(), RunSandbox(token(daemon.home, f"agent:a@{RUN}"), daemon.env)
     agent.client.call("turn", owner="p")
     p.client.call("pass_value", name="A", value="1")
-    refused(lambda: p.client.call("sibling_pass", helper="pass_mount", args=["/etc", "/x", "ro"]))
+    refused(lambda: p.client.call("sibling_pass", helper="pass_volume", args=["plugin/q/0a1b2c/x", "/x", True]))
     agent.client.call("turn")
     assert daemon.plugin("q").plugin_spec(["p"]) == ["env:A=1"]
 
 
-@pytest.mark.parametrize("place", ["sessions/runs/{run}/sockets/0", "credproxy/runs/{run}/up/siblings", "credproxy/runs/{run}/up/sandbox", ""])
-def test_SBX_50_no_path_of_the_host_is_mounted_not_even_where_a_runs_sockets_once_were(daemon, runtime, place):
-    """In the same words whether or not there is anything at it."""
+def test_RTM_19_no_path_and_no_port_of_the_host_is_a_containers_and_no_op_takes_one(daemon, runtime):
+    """RTM-19, SBX-08: `host_path` and `ports` are refused as fields there are not, before anything is asked of the runtime; pass_mount and pass_port are no ops."""
     p = daemon.open()
-    RunSandbox(token(daemon.home, f"agent:a@{RUN}"), daemon.env).turn("p", "Plugin 'p'")
-    path = daemon.home / ".local/state/claude-sandbox" / place.format(run=RUN)
-    mounts = [{"source": {"host_path": str(path)}, "target": "/x", "readonly": True}]
-    asks = (lambda: p.client.call("pass_mount", host_path=str(path), container_path="/x", mode="ro"), lambda: p.client.call("sibling_pass", helper="pass_mount", args=[str(path), "/x", "ro"]),
-            lambda: p.register_container({**SPEC, "mounts": mounts}), lambda: p.runtime("workload.run", {**SPEC, "mounts": mounts}))
-    said = [refused(ask) for ask in asks]
-    path.mkdir(parents=True, exist_ok=True)
-    assert [refused(ask) for ask in asks] == said and all(f"may not mount '{path}': no path of the host is its to mount" in one for one in said)
+    for asked, field in (({"mounts": [{"source": {"host_path": "/etc"}, "target": "/x", "readonly": True}]}, "mounts"), ({"ports": [{"port": 80}]}, "'ports'"), ({"ports": []}, "'ports'")):
+        for ask in (lambda: p.register_container({**SPEC, **asked}), lambda: p.runtime("workload.run", {**SPEC, **asked})):
+            assert field in refused(ask)
+    assert not {"pass_mount", "pass_port"} & set(p.client.hello()["ops"])
     assert runtime.asked == [] and not daemon.tied()
 
 

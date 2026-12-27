@@ -244,9 +244,9 @@ def test_STK_14_SEC_111_the_sandbox_service_has_the_brokers_directory_and_no_mor
     assert not wrong, f"STK-14: the check does not name sandbox and the key: {wrong}"
 
 
-def test_STK_09_the_templates_version_is_past_that_of_step_1():
-    """STK-09 (ARCHITECTURE.md, The steps of part 4.3b2: the version goes up with each step): the sandbox service's container, its mounts and the broker's new rules come with install-host.sh alone, and what has ./install.sh ask for it is the version: past 2, step 1's."""
-    assert template_version() > 2, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with the compose file and root's programs of before"
+def test_STK_09_SEC_118_the_templates_version_is_past_that_of_the_broker_that_mounted_the_sockets_directories():
+    """STK-09, SEC-118 (ARCHITECTURE.md, What step 6 of part 4.4 finds: from 3 to 4): root's broker, without the two directories and without ports, comes with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 3, that of part 4.3b2's step 2 and of steps 1 to 5."""
+    assert template_version() > 3, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with the compose file and root's programs of before"
 
 
 def test_STK_09_SEC_119_SEC_121_the_templates_version_is_another_than_that_of_the_program_that_lacked_the_checks():

@@ -57,6 +57,16 @@ describe('ChatHeader', () => {
     for (const t of ['bar', 'act', 'start', 'end']) expect(screen.getByText(t)).toBeTruthy();
   });
 
+  it("keeps a link the same link when others come before it, so that a click on the demo's opens the demo", () => {
+    const pr = item({ ref: '#3', url: 'https://pr' }), demo = item({ ref: 'demo', url: 'http://r1-5173.localhost/', port: 5173, run_id: 'r1', demo: true });
+    const props = { session: session({ run_id: 'r1' }), gone: false, info: {}, state: 'working' as const, bar: null, actions: null, onStop: vi.fn(async () => {}), onDelete: vi.fn(async () => {}) };
+    const { rerender } = render(<ChatHeader {...props} items={[demo]} />);
+    const link = screen.getByRole('link', { name: /demo/ });
+    rerender(<ChatHeader {...props} items={[pr, demo]} />);
+    expect(link.isConnected && link.getAttribute('href')).toBe('http://r1-5173.localhost/');
+    expect(screen.getByRole('link', { name: /demo/ })).toBe(link);
+  });
+
   it('opens the row of buttons on a phone', () => {
     const { container } = header();
     fireEvent.click(screen.getByRole('button', { name: 'More' }));

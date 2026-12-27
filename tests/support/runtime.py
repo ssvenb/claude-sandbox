@@ -95,7 +95,7 @@ class Fake:
         with self.lock:
             if name in self.workloads:
                 raise Error("failed", f"the name {name} is taken")
-            its = {"id": f"{next(self.ids):064x}", "name": name, "image": f"sha256:{asked['image']}", "state": "running", "exit": None, "started": "now", "ports": [], "mounts": [],
+            its = {"id": f"{next(self.ids):064x}", "name": name, "image": f"sha256:{asked['image']}", "state": "running", "exit": None, "started": "now", "mounts": [],
                    "labels": dict(asked.get("labels") or {}), "networks": {n["name"]: "10.0.0.1" for n in asked.get("networks") or []}, "asked": {"name": name, **asked}}
             self.workloads[name] = its
             self._tell({"started": dict(its)})

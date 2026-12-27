@@ -69,10 +69,9 @@ from sandbox_api import UNSTARTED, NoSuchContainer, Refused, DockerFailed  # noq
 SOCKET = "/run/claude-sandbox/broker.sock"
 STAGE = "/run/claude-sandbox-broker"
 # Where a mount may come from, in the user's home directory (SEC-118; ARCHITECTURE.md › Where a mount may come from): mirrors; projects' data
-# and plugins' volumes; the sandbox service's secrets and the runs' sockets; home copies; the runs' credentials; until part 4.4 of stage 4
-# the route sets' and the delegation service's sockets.
+# and plugins' volumes; the sandbox service's secrets; home copies; the runs' credentials.
 MOUNTED = (".agent-workspaces", ".local/share/claude-sandbox",
-           *(f".local/state/claude-sandbox/{d}" for d in ("sessions", "agent/homes", "credentials/runs", "credproxy/runs", "delegation")))
+           *(f".local/state/claude-sandbox/{d}" for d in ("sessions", "agent/homes", "credentials/runs")))
 MAX_LINE = 16 << 20
 SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2}
 

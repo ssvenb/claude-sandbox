@@ -89,7 +89,7 @@ def test_vscode_runs_in_a_container_of_its_own_with_only_its_runs_mirror(monkeyp
         "/data/data/User/workspaceStorage": (f"{own}/workspace-storage", False),
         "/data/data/User/History": (f"{own}/history", False),
         "/workspace": ("workspace/0a1b2c", False),  # this run's mirror alone
-        "/opt/vscode": ("sandbox/r-2", True)}  # its program, no directory of the checkout's (SBX-50), and not the project's data (WEB-142)
+        "/opt/vscode": ("sandbox/r-2", True)}  # its program, no directory of the checkout's, and not the project's data (WEB-142)
     assert len(request["mounts"]) == len(mounts)
     assert request["name"] == f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"  # one for each run
     assert request.pop("host_access") is True and "networks" not in request and "outbound" not in request  # reached by this machine alone (WEB-111)
@@ -277,10 +277,9 @@ CARRIED = b"X-Claude-Sandbox-Page: s3cret\r\n"
 
 
 @pytest.fixture
-def guarded(vscode, monkeypatch):
+def guarded(vscode):
     """`guarded(sent, answer)`: what whoever sends the bytes `sent` to the container's port is answered, all of it, and what VS Code got, None where nobody
     connected to it. VS Code answers `answer` once it has a head, and, after a 101, each piece in capitals until its other side ends."""
-    monkeypatch.setattr(vscode, "HEAD", 1)
 
     def go(sent, answer=ANSWER, needs=b"\r\n\r\n"):
         got = []
@@ -380,8 +379,15 @@ def test_WEB_116_after_a_websocket_vs_code_refused_nothing_more_comes_to_it(guar
     assert said == no and b"second" not in got
 
 
-def test_whoever_sends_no_whole_head_in_time_is_let_go(guarded):
+def test_whoever_sends_no_whole_head_in_time_is_let_go(guarded, vscode, monkeypatch):
+    monkeypatch.setattr(vscode, "HEAD", 1)
     assert guarded(b"GET /b/ HTTP/1.1\r\n" + CARRIED) == (b"", None)
+
+
+def test_WEB_111_its_description_does_not_say_that_its_network_leads_nowhere():
+    """Over it the container reaches what the host serves on all its addresses."""
+    said = json.loads((REPO / "plugins/vs-code/plugin.json").read_text())["description"]
+    assert "leads nowhere" not in said and "to nothing outside but what this machine serves on all its addresses" in said
 
 
 def test_vscode_image_pins_and_checks_the_cli_and_its_server():

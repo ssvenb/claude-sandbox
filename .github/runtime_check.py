@@ -2,7 +2,7 @@
 """The runtime port on a real Docker, through the broker install-host.sh set up (tests.yml, "Docker
 through the broker"): asked as a plugin of a run asks it, at the address of the user's sandbox service, which
 install.sh started (REQUIREMENTS.md › Runtime port; SBX-11): a build from a recipe, a container, a volume of a plugin's (SBX-37) and a container with a way out (NET-04), the broker as root, its mounts staged,
-what is refused (a path of the host's, SBX-50; the names, the labels and the images of the sandbox's own, SBX-46, SBX-51, SBX-53), what the broker itself refuses its user of a service's container (SEC-119), and that no container but the run's own is reached,
+what is refused (a path and a port of the host's, RTM-19; the names, the labels and the images of the sandbox's own, SBX-46, SBX-51, SBX-53), what the broker itself refuses its user of a service's container (SEC-119), and that no container but the run's own is reached,
 a service's least of all (SBX-43); before it, that every service install.sh started answers at its address, each in its container of the stack (STK-01, STK-06, STK-08), and that
 the user's job executor runs as a systemd user unit. The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
 interface's (SVC-14), in its TLS 1.3 connection with the key of the caller's token (SEC-97).
@@ -165,7 +165,7 @@ def images():
 
 
 def not_a_plugins(context: str) -> None:
-    """SBX-46, SBX-50, SBX-51: refused through the real service and broker, naming what it is, and nothing is another after it: the services' containers and the image they would run after a reboot."""
+    """SBX-46, SBX-51, RTM-19: refused through the real service and broker, naming what it is, and nothing is another after it: the services' containers and the image they would run after a reboot."""
     before, there_before = images(), there()
     path = {"source": {"host_path": context}, "target": "/w", "readonly": True}
     recipe = "FROM alpine\n"
@@ -177,7 +177,8 @@ def not_a_plugins(context: str) -> None:
         "Docker Compose's label of the stack": ("image.build", {"name": IMAGE, "recipe": f"{recipe}LABEL com.docker.compose.project=claude-sandbox\n"}, "recipe"),
         "the same, from a build argument": ("image.build", {"name": IMAGE, "recipe": f"{recipe}ARG OF\nLABEL com.docker.compose.project=$OF\n", "args": {"OF": "claude-sandbox"}}, "com.docker.compose.project"),
         "the removal of an image": ("image.remove", {"ids": [i for i, _ in before]}, "image.remove"),
-        "a mount of a path of the host's": ("workload.run", {"name": "claude-sandbox-ci-6", "image": IMAGE, "mounts": [path]}, context),
+        "a mount of a path of the host's": ("workload.run", {"name": "claude-sandbox-ci-6", "image": IMAGE, "mounts": [path]}, "mounts"),
+        "a port of the host's": ("workload.run", {"name": "claude-sandbox-ci-6", "image": IMAGE, "ports": [{"port": 8080, "host_ip": "127.0.0.1"}]}, "ports"),
         "a service's container's name": ("workload.run", {"name": "claude-sandbox-agent-1", "image": IMAGE}, "claude-sandbox-agent-1"),
         "its own agent's container's name": ("workload.run", {"name": f"sandbox-{RUN[:6]}", "image": IMAGE}, f"sandbox-{RUN[:6]}"),
     }
@@ -220,11 +221,9 @@ def main(context: str) -> None:
         not_a_plugins(context)
         assert ok("image.build", name=IMAGE, recipe="FROM alpine\n")["exit"] == 0  # the refused build took the name from the image that had it
         not_the_brokers_users()
-        etc = {"source": {"host_path": "/etc"}, "target": "/h", "readonly": True}
-        for what, args in (("a mount of /etc", {"image": IMAGE, "mounts": [etc]}), ("an image not the sandbox's", {"image": "alpine"})):
-            refused = runtime("workload.run", name="claude-sandbox-ci-3", **args)
-            print(f"{what}: {refused}", flush=True)
-            assert refused.get("error", {}).get("kind") == "refused", f"{what} was not refused: {refused}"
+        refused = runtime("workload.run", name="claude-sandbox-ci-3", image="alpine")
+        print(f"an image not the sandbox's: {refused}", flush=True)
+        assert refused.get("error", {}).get("kind") == "refused", f"an image not the sandbox's was not refused: {refused}"
         assert there() == before, "a container is left"
         volume_and_network()
     finally:

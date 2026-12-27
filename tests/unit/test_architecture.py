@@ -909,7 +909,7 @@ def runs_in_the_container(path: str) -> bool:
     if "container" in parts or "tests" in parts or parts[0] in ("tests", "web", "examples"):
         return True
     if parts[0] in ("plugins", "agents"):
-        return parts[-1] in CONTAINER_STAGES or (len(parts) > 2 and parts[2] == "bin")
+        return parts[-1] in CONTAINER_STAGES or "bin" in parts[2:-1]  # an authentication type's own too (token-auth)
     return False
 
 
@@ -2159,6 +2159,145 @@ def test_SVC_84_an_address_is_reported_with_its_line(path, text, lines):
 ])
 def test_SEC_101_a_use_of_the_key_is_reported_with_its_line(text, lines):
     assert lines_of(names_the_key("src/interfaces/service/host/x.py", text)) == lines
+
+
+# --- SVC-88: nothing of the host's crosses a container's boundary ------------------------------------------
+#
+# ARCHITECTURE.md, rule 45, read off each host Python file as the checks above; the host's few shell scripts are the installation and the
+# launchers, which start Python and nothing else (test_the_launchers_are_posix_sh_that_start_python_and_nothing_else).
+
+# What SVC-88 leaves out and does use such a thing: the broker (layer 1) and these. The rest that it leaves out (the installers' other Python,
+# the user's executor's own jobs, USR-04: user_jobs.py) uses none, and is held to it like all other code.
+MAY_NAME_THE_HOSTS = {
+    ADAPTER: "the Docker adapter, which hands the broker a volume's directory over the broker's socket",
+    "src/interfaces/driver/host/ending.py": "install.sh's end of an earlier version's sessions, whose service listens on a unix socket (STK-19)",
+}
+SOCKET_SERVERS = re.compile(r"socketserver\.(?:Threading|Forking)?Unix\w+|(?:.*\.)?(?:start_unix_server|open_unix_connection|create_unix_server|create_unix_connection)")
+SYSTEMD_RUN = re.compile(r"(?<![\w.-])systemd-run(?![\w-])")
+PATH_MADE = re.compile(r"str|(?:pathlib\.)?(?:Pure)?(?:Posix)?Path|os\.fspath|os\.path\.\w+")  # a call that answers a path
+
+
+def _is_path(node) -> bool:
+    """Whether an expression is a path as it is written (a text put together among them), not a value that came from elsewhere."""
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str) and node.value.startswith(("/", "~"))
+    return _text(node) is not None or isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) or \
+        isinstance(node, ast.Call) and PATH_MADE.fullmatch(_dotted(node.func, {})) is not None
+
+
+def _given(node) -> dict:
+    """What a map that is written out has under each name: {"source": …} and dict(source=…)."""
+    if isinstance(node, ast.Dict):
+        return {k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)}
+    if isinstance(node, ast.Call) and _dotted(node.func, {}) == "dict":
+        return {k.arg: k.value for k in node.keywords}
+    return {}
+
+
+def of_the_host(path: str, text: str) -> list[str]:
+    """SVC-88: each line of host code `path` that names a path of the host as a mount's source, uses a unix socket that has a path or a name,
+    or starts systemd-run: "path:line what it does"."""
+    tree = ast.parse(text)
+    aliases, found = _aliases(tree), set()
+    paired = {id(n) for call in ast.walk(tree) if isinstance(call, ast.Call) and _dotted(call.func, aliases) == "socket.socketpair" for n in ast.walk(call)}
+    for line, value in python_literals(text):
+        if value == "host_path":
+            found.add((line, "names a path of the host as a mount's source"))
+        if value == "AF_UNIX":  # multiprocessing.connection's family
+            found.add((line, "uses a unix socket"))
+        if SYSTEMD_RUN.search(value):
+            found.add((line, "starts systemd-run"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg == "host_path":
+            found.add((node.value.lineno, "names a path of the host as a mount's source"))
+        given = _given(node)
+        if {"source", "target"} <= set(given) and _is_path(given["source"]):
+            found.add((given["source"].lineno, "names a path of the host as a mount's source"))
+        if isinstance(node, (ast.Attribute, ast.Name)) and id(node) not in paired:
+            name = _dotted(node, aliases)
+            if name == "socket.AF_UNIX" or SOCKET_SERVERS.fullmatch(name):
+                found.add((node.lineno, "uses a unix socket"))
+    return [f"{path}:{line} {what}" for line, what in sorted(found)]
+
+
+# What starts a process and returns while it runs, and what waits for it: a method of what it answered, or an os.wait*() of the ID it did.
+LEAVES_RUNNING = re.compile(r"subprocess\.Popen|asyncio\.create_subprocess_(?:exec|shell)|os\.popen|multiprocessing\.Process|os\.(?:fork|forkpty|posix_spawnp?|spawn\w+)|pty\.fork")
+WAITS_FOR = {"wait", "communicate", "join"}
+IN_THE_BACKGROUND = re.compile(r"(?<![&<>|])&(?![&>])")  # a shell's
+
+
+def _within(scope):
+    """The nodes of a function (or a file) but for those of the functions in it, which run at another time."""
+    for child in ast.iter_child_nodes(scope):
+        if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            yield child
+            yield from _within(child)
+
+
+def left_running(path: str, text: str) -> list[str]:
+    """SVC-88: each line of a plugin's or an agent's host code where a function starts a process that it does not wait for: "path:line what it does"."""
+    tree = ast.parse(text)
+    aliases, parents, found = _aliases(tree), _parents(tree), set()
+    for scope in [tree, *(n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)))]:
+        calls = [n for n in _within(scope) if isinstance(n, ast.Call)]
+        waited = {ast.unparse(c.func.value) for c in calls if isinstance(c.func, ast.Attribute) and c.func.attr in WAITS_FOR}
+        waited |= {ast.unparse(c.args[0]) for c in calls if re.fullmatch(r"os\.waitpid|os\.wait4", _dotted(c.func, aliases)) and c.args}
+        for call in calls:
+            name = _dotted(call.func, aliases)
+            if name in STARTS and any(IN_THE_BACKGROUND.search(_text(a) or "") for a in call.args[:1]):
+                found.add((call.lineno, "leaves a process of a shell's running"))
+            if not LEAVES_RUNNING.fullmatch(name) or name.startswith("os.spawn") and call.args and _dotted(call.args[0], aliases) == "os.P_WAIT":
+                continue
+            node = call
+            while isinstance(parents.get(node), ast.Await):
+                node = parents[node]
+            above = parents.get(node)
+            if isinstance(above, ast.Assign):
+                names = {ast.unparse(t) for t in above.targets}
+            elif isinstance(above, (ast.AnnAssign, ast.NamedExpr)):
+                names = {ast.unparse(above.target)}
+            else:
+                names = set()
+            at_once = isinstance(above, ast.Attribute) and above.attr in WAITS_FOR and isinstance(parents.get(above), ast.Call)  # as it is started
+            if not at_once and not names & waited and not (isinstance(above, ast.withitem) and name == "subprocess.Popen"):  # whose end waits for it
+                found.add((call.lineno, f"starts a process ({name}) that it does not wait for: run.start_process is for one that outlives the call"))
+    return [f"{path}:{line} {what}" for line, what in sorted(found)]
+
+
+def test_SVC_88_nothing_of_the_hosts_crosses_a_containers_boundary():
+    texts = host_texts()
+    held = {p: text for p, text in texts.items() if component_of(p) != "broker" and p not in MAY_NAME_THE_HOSTS}
+    wrong = [w for p, text in held.items() for w in of_the_host(p, text)]
+    wrong += [w for p, text in held.items() if p.startswith(("plugins/", "agents/")) for w in left_running(p, text)]
+    assert not wrong, "A path or a unix socket of the host, systemd-run, or a process left running (SVC-88):\n  " + "\n  ".join(wrong)
+    assert all(of_the_host(p, texts[p]) for p in MAY_NAME_THE_HOSTS if p != ADAPTER) and "AF_UNIX" in texts[ADAPTER]  # each still needs to be named
+
+
+@pytest.mark.parametrize("text, lines", [
+    ('"""host_path"""\nX = {"source": {"host_path": "/etc"}, "target": "/m"}\nY["source"] = dict(host_path=p)\n', [2, 3]),
+    ('X = [{"source": "/etc", "target": "/m"}]\nY = {"source": f"{home}/x", "target": "/m"}\nZ = dict(source=str(home), target="/m")\nW = {"source": home / "x", "target": "/m"}\n', [1, 2, 3, 4]),
+    ('X = {"source": {"volume": v}, "target": "/m"}\nY = {"source": given["source"], "target": "/m"}\nZ = {"source": "github"}\nop("copy", args={"source": "string", "target": "string"})\n', []),
+    ("import socket\nsocket.socket(socket.AF_UNIX).bind(p)\na, b = socket.socketpair()\na, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)\nsocket.socket().bind(('', 0))\n", [2]),
+    ("import socket as s\nfrom socket import AF_UNIX as U, socket\ns.socket(s.AF_UNIX)\nsocket(U)\n", [3, 4]),
+    ("import asyncio, socketserver\nfrom socketserver import ThreadingUnixStreamServer as T\nT(p, h)\nsocketserver.UnixDatagramServer(p, h)\nasyncio.open_unix_connection(p)\nloop.create_unix_server(f, p)\n"
+     "socketserver.TCPServer(a, h)\nListener(p, 'AF_UNIX')\n", [3, 4, 5, 6, 8]),
+    ('run(["systemd-run", "x"])\nrun(["/usr/bin/systemd-run"])\nos.system("cd /; systemd-run x")\nX = "systemd-runs my-systemd-run"\n# systemd-run\n', [1, 2, 3]),
+])
+def test_SVC_88_what_is_the_hosts_is_reported_with_its_line(text, lines):
+    assert lines_of(of_the_host("drivers/a/x.py", text)) == lines
+
+
+@pytest.mark.parametrize("text, lines", [
+    ("import subprocess as sp\nsp.run(a)\nsp.Popen(a)\nsp.Popen(a).wait()\nout, _ = sp.Popen(a).communicate()\n", [3]),
+    ("from subprocess import Popen\ndef f():\n    p = Popen(a)\n    q = Popen(b)\n    p.wait()\ndef g():\n    q.wait()\n", [4]),
+    ("import subprocess\ndef f(self):\n    self.p = subprocess.Popen(a)\n    self.p.communicate()\n    with subprocess.Popen(a) as r:\n        pass\n    if (s := subprocess.Popen(a)):\n        s.wait()\n", []),
+    ("import subprocess\ndef f():\n    p = subprocess.Popen(a)\n    Thread(target=lambda: p.wait()).start()\n    return lambda: subprocess.Popen(a)\n", [3, 5]),
+    ("import asyncio\nasync def f():\n    c = await asyncio.create_subprocess_exec(a)\n    await c.wait()\n    await asyncio.create_subprocess_exec(a)\n", [5]),
+    ("import os\npid = os.fork()\nos.waitpid(pid, 0)\nchild = os.fork()\nos.spawnlp(os.P_NOWAIT, a, a)\nos.spawnlp(os.P_WAIT, a, a)\n", [4, 5]),
+    ("import os, subprocess\nos.system('sleep 9 &')\nsubprocess.run('a && b 2>&1', shell=True)\nos.popen('ls')\n", [2, 4]),
+])
+def test_SVC_88_a_process_left_running_is_reported_with_its_line(text, lines):
+    assert lines_of(left_running("plugins/a/plugin.py", text)) == lines
 
 
 # --- the core names no plugin (PLG-63) ------------------------------------------------------------

@@ -225,7 +225,7 @@ class Sandbox:
         return path
 
     def docker(self, on_start: str = "", on_exec: str = "", on_build: str = "", on_detached: str = "", images=(), runtimes: str = "runc",
-               info_fails: bool = False, ports=None) -> "FakeDocker":
+               info_fails: bool = False) -> "FakeDocker":
         """`docker` on PATH: tests/stubs/fake_docker.py, with tests/stubs/fake_engine.py as Docker's
         API at DOCKER_HOST, which keep the containers they are asked to create, knows `images`, and runs the sh snippets given for an attached start, an exec, a build, a detached start."""
         fake = FakeDocker(self.tmp / "fake-docker")
@@ -238,8 +238,6 @@ class Sandbox:
         (fake.dir / "runtimes").write_text(runtimes)
         if info_fails:
             (fake.dir / "info-fails").write_text("")
-        if ports is not None:
-            (fake.dir / "ports.json").write_text(json.dumps(ports))
         self.env["FAKE_DOCKER"] = str(fake.dir)
         # A create goes to Docker's API, not the CLI: the engine keeps it where fake_docker.py finds it.
         fake_engine.stop(self.env.get("DOCKER_HOST", ""))  # the one asked for before, if any: a fresh Docker

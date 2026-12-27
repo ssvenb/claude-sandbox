@@ -182,7 +182,7 @@ def test_the_image_is_built_and_the_container_started_from_it_detached(service):
         "labels": {sandbox.INPUTS_LABEL: sandbox.image_inputs(REPO, args), sandbox.AGENT_LABEL: "claude", sandbox.KIND_LABEL: "project",
                    sandbox.NAME_LABEL: "app", sandbox.FILE_LABEL: "/settings/projects/app.json", sandbox.arg_label("AGENT_VERSION"): "1.2"}}
     assert service.of("run") == {
-        "name": "sandbox-0a1b2c", "image": TAG, "features": ["tun"], "ports": [], "networks": [{"name": "own-of-5e55"}, {"name": "net-of-sandbox-0a1b2c"}], "input": True,
+        "name": "sandbox-0a1b2c", "image": TAG, "features": ["tun"], "networks": [{"name": "own-of-5e55"}, {"name": "net-of-sandbox-0a1b2c"}], "input": True,
         "terminal": True, "host_services": True, "reaper": True,  # AGT-89: an init process as PID 1
         "env": {"HOST_UID": str(os.getuid()), "AGENT": "claude", "ENABLED_PLUGINS": "demo", "RUN_ID": "0a1b2c", "RUN_DATE": "20260102", "RESUME": "0", "FROM_STAGE": "1", "CLAUDE_SANDBOX_SERVICES": "the-agents"},
         "mounts": [{"source": {"secret": "sandbox/s"}, "target": "/x", "readonly": True},

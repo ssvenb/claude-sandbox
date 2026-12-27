@@ -30,7 +30,7 @@ runs its on_exit hooks and ends (SBX-04), killed with what it started by its exe
 close_run answers once it has ended and all it printed was told. A run opened again meanwhile has its job
 only then (SBX-26).
 
-    pass_env(values), pass_value, pass_mount, pass_feature, pass_port, pass_build_arg,
+    pass_env(values), pass_value, pass_feature, pass_build_arg,
     sibling_pass(helper, args), plugin_siblings, plugin_spec(names)
     pass_volume(volume, container_dir, read_only?)   one the caller was handed (PLG-71), else refused
     pass_files(container_dir, files)    the secret `files` ({name: base64}) are put in, mounted there (PLG-70)
@@ -325,10 +325,7 @@ class Sandbox(Service):
         self.op("pass_volume", args={"volume": "string", "container_dir": "string", "read_only": ("boolean", False)}, **helper)(self.pass_volume)
         self.op("pass_files", args={"container_dir": "string", "files": "object"}, **helper)(self.pass_files)
         self.op("plugin_volume", args={"name": "string"}, callers=("plugin",))(self.plugin_volume)
-        self.op("pass_mount", args={"host_path": "string", "container_path": "string", "mode": ("string", False)}, **helper)(self.pass_mount)
         self.op("pass_feature", args={"name": "string"}, **helper)(self._helper(lambda h, name: h.pass_feature(name)))
-        self.op("pass_port", args={"container_port": "string", "host_port": ("string", False), "host_ip": ("string", False)},
-                **helper)(self._helper(lambda h, container_port, host_port="", host_ip="": h.pass_port(container_port, host_port, host_ip)))
         self.op("pass_build_arg", args={"name": "string", "value": "string"}, **helper)(
             self._helper(lambda h, name, value: h.pass_build_arg(name, value)))
         self.op("pass_data_dir", args={"container_dir": "string", "read_only": ("boolean", False)}, **helper)(
@@ -846,12 +843,13 @@ class Sandbox(Service):
                 self.stages[run.id] = run.stage = self.jobs.expect(run.state["job"], "stage", run, self.printed[run.id].add)
             for plugin, page in (run.state.get("pages") or {}).items():
                 self.pages[(run.id, plugin)] = self.jobs.expect(page["job"], "page-server", run, self._page_said(run, plugin, page))
-        before = self.ending[run.id].finished if run.id in self.ending else None
+        ending = self.ending.get(run.id)  # looked up once: the thread that ends it may take it out at any moment
+        before = ending.finished if ending is not None else None
         if restored and before is None and run.state.get("before"):  # its earlier job was still ending as the daemon went
             before = self._ending_again(run, run.state["before"] if isinstance(run.state["before"], dict) else {"job": run.state["before"]})
         if run.args.get("executor") and not run.state.get("job"):
             if not restored and before is not None:
-                run.state["before"] = {k: self.ending[run.id].state.get(k) for k in KEEPS}
+                run.state["before"] = {k: ending.state.get(k) for k in KEEPS}
             waits = [*([before] if before is not None else []), *(o.finished for o in others if o.id != run.id)]
             if not waits:
                 self._start_job(run)
@@ -1498,8 +1496,7 @@ class Sandbox(Service):
 
     def _its_own(self, call, what: str, workload: dict) -> None:
         """A container a plugin or the agent starts has no name and no label by which the sandbox finds its own (SBX-46, SBX-51), names no network,
-        which is the service's to give (SBX-40, NET-04), and mounts no volume or secret but what it was handed (SBX-42), and no path of the host, of which
-        none is a run's any more (SBX-50)."""
+        which is the service's to give (SBX-40, NET-04), and mounts no volume or secret but what it was handed (SBX-42)."""
         if reach.taken(workload["name"]):
             raise self._not_theirs(what, workload["name"])
         if label := reach.kept(workload.get("labels")):
@@ -1511,15 +1508,8 @@ class Sandbox(Service):
             source = mount["source"]
             if self.own.mounts(call.run, call.caller, source, "secret" in source or mount.get("readonly") is True):
                 continue
-            if "host_path" in source:
-                raise self._not_the_hosts(call, what, source["host_path"])
             raise Error("refused", f"{what}: mounts: {who(call)} was not handed '{source.get('volume') or source.get('secret')}'"
                                    f"{' to write to' if self.own.mounts(call.run, call.caller, source, True) else ''}")
-
-    @staticmethod
-    def _not_the_hosts(call, what: str, path: str) -> Error:
-        """SBX-50: in the same words whether there is anything at the path or not."""
-        return Error("refused", f"{what}: mounts: {who(call)} may not mount '{path}': no path of the host is its to mount")
 
     def register_container(self, call, spec):
         """SBX-13: the container started, tied to the run's session first, so that whatever becomes of this
@@ -1832,11 +1822,6 @@ class Sandbox(Service):
             if value:
                 helpers.pass_value(name, value)
 
-    def pass_mount(self, call, host_path, container_path, mode="rw"):
-        """SBX-50: no directory of the host is a run's to mount; step 6 of part 4.4 takes the op away."""
-        self._run(call, "pass_mount")
-        raise self._not_the_hosts(call, "pass_mount", host_path)
-
     @staticmethod
     def _directory(call, container_dir: str) -> str:
         if not container_dir.startswith("/") or ":" in container_dir or "\0" in container_dir:
@@ -1880,7 +1865,7 @@ class Sandbox(Service):
     def sibling_pass(self, call, helper=None, args=()):
         """What the helper would hand the sandbox, handed a container beside it; of a volume or files as those ops do, whose
         answer it is."""
-        ops = {"pass_volume": self.pass_volume, "pass_files": self.pass_files, "pass_mount": self.pass_mount}
+        ops = {"pass_volume": self.pass_volume, "pass_files": self.pass_files}
         if helper not in ops:
             return self._helper(lambda h: h.sibling_pass(helper, *args))(call)
         run, spec = self._run(call, "sibling_pass")

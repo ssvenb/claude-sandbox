@@ -10,7 +10,7 @@ agent's image, a small one of PROGRAM.
     run.heard()           what it was given so far: {"in": bytes, "signals": [...], "sizes": [...]}
     run.out, run.err      what the run's process wrote on each of its outputs, from the container's first byte on (START)
 
-The test and the container speak by files in a volume of a plugin of the run's (SBX-37), at its place on the host: no plugin mounts a directory of the test's (SBX-50)."""
+The test and the container speak by files in a volume of a plugin of the run's (SBX-37), at its place on the host: no plugin mounts a directory of the host's (RTM-19)."""
 import base64
 import contextlib
 import fcntl

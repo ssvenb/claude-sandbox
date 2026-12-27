@@ -1488,7 +1488,7 @@ flowchart LR
     jobs["image runs: jobs, the stack's executor"]
     vol[("the stack's volume")]
   end
-  ren["image runs: a renewer"]
+  goo["Google: a workload identity pool that knows the public key"]
   arc -. "digests" .-> bk
   reg -- "pulled by digest" --> bk
   bk -. "starts" .-> stack
@@ -1497,19 +1497,19 @@ flowchart LR
   drv --> svc
   jobs -- "takes jobs, asks for settings and authentications" --> svc
   svc --- vol
-  ren -- "push, on a network with credentials alone" --> svc
+  jobs -- "signed tokens for tokens, as the runs' executors do" --> goo
 ```
 
 <a id="each-component-on-its-own"></a>
 #### Step 6.1: each component on its own
 
 <a id="the-move"></a>
-**The move.** The step's first commits move the documents and change nothing else, by a script that goes by `spec/models/move.txt`: for each heading of the two requirements documents, the component of each of its requirements. 1920 requirements under 164 headings: 119 headings go whole, 45 are divided; 471 requirements stay at the root, 1449 go to 38 components.
+**The move** (CMP-15, CMP-16), the first of the step's two parts. Its commits move the documents and change nothing else, by a script that goes by `spec/models/move.txt`: for each heading of the two requirements documents, the component of each of its requirements. 1928 requirements under 165 headings: 119 headings go whole, 46 are divided; 477 requirements stay at the root, 1451 go to 38 components.
 
 1. **Requirements.** For each component the script writes `spec/REQUIREMENTS.md` and `spec/SECURITY.md` with one line that says whose they are, and below it each heading that something of the component's stands under, **at the level and in the words it had, with the headings above it**, so that every heading path and every anchor stays. A bullet goes with what belongs to it (the code block, the table, the indented note right after it). What stands under a heading before its first bullet goes with the heading's `*` line. Order stays.
 2. **Nothing is reworded** but where a link leads: the target of each relative link is worked out anew from the file it stands in.
 3. **Checked** by the same script on the tree before and after: the same IDs, each once; for each the same hash by SPEC-02 as it now reads, which leaves out a link's target; the same text of all that is no requirement, but for headings that now stand in several files; `test_links.py` finds each link and anchor (CMP-06); the model check passes on every folder. A requirement added after the list was made is not in it, and the script stops and names it.
-4. **After the move**, in commits of their own: the README's parts, the tests, the check of names, CI, the roles.
+4. **After the move**, in commits of their own: the README's parts, the tests, CI, the roles; and [the clearing](#nobody-names-another), with the check of names.
 
 By which rule the list was made, for what comes later:
 
@@ -1529,7 +1529,7 @@ By which rule the list was made, for what comes later:
 | › Image build | sandbox service | INST-38, INST-47, INST-131: `project-setup` |
 | Configuration › Project file | `src/interfaces/driver` | CFG-16: `git-workspace`; CFG-29: sandbox service; CFG-30..CFG-33: root (run.sh, the broker and two services) |
 | › Plugin access to configuration | `src/interfaces/plugin` | |
-| Authentications › The authentication file | credentials service | what the page shows and takes: `web`; AUTH-08, AUTH-26, AUTH-27: `src/interfaces/driver`; AUTH-31, AUTH-35: sandbox service; AUTH-33: `src/interfaces/service` |
+| Authentications › The authentication file | credentials service | what the page shows and takes: `web`; AUTH-08, AUTH-26, AUTH-27: `src/interfaces/driver` |
 | › Authentication types, › Authentication settings | `src/interfaces/driver` | |
 | Settings, but Mounts and ownership (`src/orchestration`) | `src/interfaces/driver` | what is one agent's: that agent; SET-70: `src/interfaces/agent`; SET-16, SET-20..SET-22, SET-38, SET-39: `git-workspace`; SET-19, SET-65: `token-auth`; SET-32, SET-34, SET-40: `drivers/web`; SET-33: `src/interfaces/plugin` |
 | Web UI, all but the next two | `web` | "the web UI server shall": `drivers/web` |
@@ -1552,12 +1552,12 @@ By which rule the list was made, for what comes later:
 
 | Section of SECURITY.md | To | But |
 |---|---|---|
-| Security model; the installers' four; The authentication file (the export); Google sign-in; Logging; Tests in CI | root | |
+| Security model; the installers' four; The authentication file (the export, what is documented); Google sign-in; Logging; Tests in CI | root | SEC-140, SEC-141 (the signing key): credentials service |
 | Authentication types | credentials service | AUTH-13: `web` |
 | Settings › Sandbox and agent settings; Agents; Plugins | the agent or plugin named | orchestrator: ORC-111, ORC-283: `drivers/orchestrator`; ORC-190..ORC-192, ORC-302, SEC-59: delegation service |
 | Web UI › Installation and launch, › Development server; › Network exposure, › Roles, › Demo servers; › VS Code | `web`; `drivers/web`; `vs-code` | SEC-127, SEC-130, SEC-133: root |
 | Services › Service daemons, › wire, › Callers | `src/services/interface` | SEC-96, SEC-99, SEC-101, SEC-103, SEC-104, SEC-124, SEC-125: root; SEC-98, SEC-100: `src/interfaces/service`; SEC-116, SEC-117: sandbox service |
-| › Jobs | `src/interfaces/driver` | SEC-81, SEC-126: root; SEC-139: sandbox service |
+| › Jobs | `src/interfaces/driver` | SEC-81, SEC-126: root |
 | › The services' containers; › The runs' networks | `src/broker`; root | SEC-110, SEC-111, SEC-128: root; SEC-107: sandbox service |
 | › each service; Polling service; Runtime port; Storage port | that service; `src/broker`; `src/storage` | SEC-82: `gcp-vm`; SEC-92, SEC-95: `src/orchestration` |
 
@@ -1596,7 +1596,7 @@ FORMAL_MODEL.md stays at the root whole, as the model check's description; its l
 
 | Part of README.md | To |
 |---|---|
-| what the project is; Quick start; what the host needs and what `install.sh` does; the volume; who can connect to what; The auto-merge's settings on GitHub; Release notes | root, without what is said of a plugin, an agent or a driver beyond a link |
+| what the project is; Quick start; what the host needs and what `install.sh` does; the volume; who can connect to what; The auto-merge's settings on GitHub; Release notes | root, without what is said of a plugin, an agent or a driver: it links to the three folders they lie in |
 | the settings of a group, a role and a project in the Quick start's comments | `src/interfaces/driver` |
 | run.sh's commands | `drivers/cli` |
 | where the logs are of each service; what a run's containers are | the service or the root's part on the stack |
@@ -1604,10 +1604,27 @@ FORMAL_MODEL.md stays at the root whole, as the model check's description; its l
 
 **Tests** go with what they test: `src/services/tests` and `src/interfaces/tests` are divided by the component whose requirement a test names, and what tests of several share lies in `tests/support/`. The tests that need the real plugins, agents and drivers together go to `tests/real/`.
 
-**Nobody names another** (CMP-07 to CMP-11). A deterministic check in place of the two there were (PLG-63, and the one on drivers in `test_architecture.py`), which both left out comments, tests, agents, documents and CI.
+<a id="nobody-names-another"></a>
+**Nobody names another** (CMP-07 to CMP-10). A deterministic check in place of the two there were (PLG-63, and the one on drivers in `test_architecture.py`), which both left out comments, tests, agents, documents and CI.
+It has no list of what is still to do: when the step is merged, nothing passes but the exceptions of CMP-10.
 
-- **How far the tree is from it**, by a count of files before stage 5 was through: some 120 of code, most in a comment alone; some 335 of tests, nearly half of which take `claude` where a stand-in agent would do; and some 150 requirements outside a section of the component they name.
-- **What 6.1 clears**: code, comments, CI, the installers, the compose file's template and the root's documents but for requirements. The tests and the requirements left are in the list of CMP-11, which may only grow shorter. Without that list the step would be a rewording of 150 requirements and of hundreds of tests in the same pull request that moves them, and nobody could check the move; or a fourth pull request.
+**The clearing** (CMP-15, CMP-17 to CMP-19), the second part. How much there is: some 120 files of code, most in a comment alone; some 335 of tests, nearly half of which take `claude` where a stand-in agent would do (both counted before stage 5 was through); and by `move.txt` some 220 requirements, a quarter of them the root's and half of them
+only because they cite the ID of a requirement that will be another component's.
+
+| How a requirement names another | Today, say | Cleared |
+|---|---|---|
+| it cites another's requirement | CI-26 cites GH-14 | what it needs of that is said, or the ID goes; whoever is built on the other may cite it, so the reference turns round |
+| in an example in brackets | LOG-05, LOG-15, LOG-25 | "a plugin's process", "a plugin's log": the example goes to that plugin's document, where it is one |
+| in a list of all | AGT-03, PLG-05, the table of AUTH-16 | the rule by the manifest at the root ("each directory under `agents/`", "a plugin whose manifest says that its settings enable it"); each row a requirement of its component |
+| as the one that has a feature | SET-57, SET-77: claude and deepseek take a model, WEB-213 lists who shows it | "an agent whose manifest lists models"; that claude's does is claude's |
+| it is wholly about one | SEC-18 to SEC-20 and DM-04, SEC-04, INST-29 | goes there with its ID |
+| the stack and its drivers | STK-30, INST-90, SEC-124: "the web UI server, the orchestrator driver, the sweep" | "each container that a driver's manifest declares" (CMP-14) |
+
+- **What a reviewer reads.** Of the move nothing but that its check passed (CMP-16). Of the clearing, the list that its check prints (CMP-18): each requirement before and after, with what is gone of its names, numbers and quoted texts, so that a limit that was lost shows without a comparison by eye; and beside it the tests that hold it, which are the ones that held it before.
+- **Tests** take a stand-in plugin, agent or driver out of `tests/stubs/`, whose manifest declares what the test is about. A test that needs the real one is that component's own, or lies in `tests/real/`. Names stay, so that the check can find them.
+- **The root's models are an exception**, and one that cannot be avoided: `configuration` or `web-access` asks whether requirements of several components contradict each other, and names them by their IDs. Nothing but headings and IDs is let through there.
+- **No exception** for the root's README and the list of licences: the README links to `plugins/`, `agents/` and `drivers/`, where GitHub lists the folders and each has its own README, and the list of licences names packages, no component.
+- **The web server's recipe and configuration** go to `drivers/web`, whose container it is: its manifest names the recipe, and the lower layer builds what a manifest names. A name that is an ordinary word too (`github`, `web`) says so in its manifest, so the check has no list.
 - **The compose file's drivers** come from their manifests (CMP-14): `driver.json` gets `containers`. Root renders the file from the host's part it runs from, as it reads the manifests' flags today, and what may stand in the result is checked as ever (STK-14).
 
 **Which tests run when** (CI-03, CI-05, CI-52 to CI-55):
@@ -1631,26 +1648,97 @@ So what two plugins break between them, or a plugin and the image, is found with
 | What | Kept by | Its shape in the storage port | Answered to |
 |---|---|---|---|
 | this machine's settings, roles, project groups, projects | sandbox service | `settings` (`system`, `roles`, `group/<name>`, `project/<name>`): records | a driver; the stack's executor |
-| the authentications; their files; Google's default credentials; what was pushed | credentials service | `authentications` (one record), `authentication-files` (entry, field), `pushed` (entry, path): blobs | the stack's executor; a driver, with no secret (SEC-126) |
+| the authentications; their files | credentials service | `authentications` (one record), `authentication-files` (entry, field): blobs | the stack's executor; a driver, with no secret (SEC-126) |
+| the signing key, the issuer, the provider registered with Google | credentials service | `signing` (one record): the keys, one or two, each with its number and when it was made | nobody (SEC-140); a driver, the public halves |
 | an agent's login | agent service | `logins` (agent): a blob | the agent's own code, in a job |
 
 - **Only who reads changes.** The jobs `plan`, `settings` and `catalog` of the driver interface have the reading, the checks and the saving in one place each. They ask the two services in place of the file system: the service that is asked hands `settings` what it has and keeps what comes back; `plan` and `catalog` ask as `executor`. No service asks another. A run's plan holds what it held (USR-03), so plugins and agents see no difference.
-- **What goes**: the container `user-executor` with its mounts and the option `mounts`; the jobs `user-tree`, `user-login` and `paths`; `hostFiles`, `userFiles`; `--mount`, `--project` and `--group` of install.sh; `SANDBOX_SETTINGS_DIR` and `PROJECT_CONFIG_FILE` as the user's variables. The worker `user-files` becomes `watch`: it follows both services' streams of changes and tells the service that asked.
+- **What goes**: the container `user-executor` with its mounts and the option `mounts`; the jobs `user-tree`, `user-login` and `paths`; `hostFiles`, `userFiles`; `--mount`, `--project` and `--group` of install.sh; `SANDBOX_SETTINGS_DIR` and `PROJECT_CONFIG_FILE` as the user's variables. The worker `user-files` becomes `watch`: it follows both services' streams of changes, a token signed anew among them, and tells the service that asked.
+- **Seven security requirements go with what they protected**: SEC-13, SEC-24, SET-07 and SET-11 (the copy of the agent's home), AGT-41 (the tokens left out of the copy of Copilot's), SEC-47 and AUTH-05 (the mode of the authentication file in the home). What the services keep in its place, SEC-93 keeps for the user alone.
 - **An executor stays, and is not the user's**: `jobs`, the stack's executor. The polling sources, actions and status commands, the agents' suggestions, models, sign-ins and forget hooks are plugin and agent code that runs without a run, which no service and no driver may run (SEC-81). It has nothing mounted but its token, the environment file and the certificates. Its identity, `executor`, stays.
 - **The sign-in** is [the one of step 5.6](#an-agents-sign-in), its last step another: the job hands the login to the agent service. Copilot gets one too (AGT-93): its program shows a code instead of taking one, which the manifest says (`signInCode`).
 - **The lock of a refreshed login** is the agent service's, between the providers of several runs; the file lock with the user's own program goes, since the two have a login each.
 
-<a id="a-renewer"></a>
-**A renewer** (AUTH-31 to AUTH-36, NET-12, SEC-139). A federated Google credential goes by a token or a certificate that something else renews. That something runs in the sandbox too, in the smallest form that what exists allows: a container that the sandbox service starts through the runtime port, as it does an agent's sign-in's, from the image of the runs' own containers, which has `curl`, `jq`, `git`, `openssl` and Python, with a command that this machine's settings name.
+<a id="google"></a>
+**Google: the sandbox is its own identity provider** (AUTH-37 to AUTH-46, USR-12 to USR-14, SEC-140 to SEC-142; [the research](../research/google-auth/index.md)). The user registers the sandbox's public key with Google once, and from then on nothing of the host is needed, nothing runs out and nobody signs in. No container renews anything, and there is no Google sign-in.
 
-```json
-{"renewers": {"data": {"command": ["sh", "-c", "while :; do curl -sf https://idp.example.com/token -d client_secret=$SECRET | jq -r .id_token | push-credential /var/run/token -; sleep 1800; done"],
-                       "env": {"SECRET": "…"}}}}
+```mermaid
+flowchart LR
+  user["the user, once"] -- "issuer, key set, a role for each entry's subject" --> pool["Google: the pool and its provider"]
+  subgraph stack["the stack"]
+    cred["credentials service: the signing key"]
+    exe["the stack's executor: plans, checks"]
+    prox["credential proxy"]
+  end
+  subgraph run["a run's host side"]
+    job["the run's executor: mints"]
+    proc["a plugin's process"]
+  end
+  cred -- "a token of 1 h for one entry" --> exe
+  exe -- "with the entry" --> prox
+  exe -- "in the plan, for the entries the run mints with" --> job --> proc
+  job & proc & prox -- "signed token, then the service account's" --> pool
 ```
 
-The path it pushes for is the one that the credential itself names; no file lies there. It reaches the internet and the credentials service and nothing else, and its token lets it do the one thing. With an image of the user's own, which the machine has to have under a name `claude-sandbox-…`, whoever builds it copies `push-credential` in.
+- **An entry on the sandbox's own identity** is one without an uploaded `credentialFile`, once a provider is registered. Whoever asks for it gets as its `credentialFile` what Google's library takes: `{"type": "external_account", "audience": "//iam.googleapis.com/<provider>", "subject_token_type": "urn:ietf:params:oauth:token-type:jwt", "token_url": "https://sts.googleapis.com/v1/token", "credential_source": {"file": <the token's place>}}`. In a plan
+  the token lies beside it and is put anew as a further file is today (`follow`, `secret.put`: [as built](#federated-google-credentials)); the credential proxy writes both to its `/tmp` for one mint.
+- **The token**: `iss` the issuer, `sub` the entry's name, `aud` `https://iam.googleapis.com/<provider>`, which Google expects where the provider names no audience, `iat` 60 s back, since Google takes none from the future, `exp` 1 h on, the key's number in the header. The credentials service signs with PyJWT, which `uv.lock` has, and keeps a token in its memory alone.
+- **One subject for each entry**, bound at Google to that entry's service account. With one for all, a run set up for one account could act as every one that is registered. The name is the subject because the user reads it at Google; so an entry that is renamed, or whose name is used again for something else, wants a look at what is granted there (AUTH-42).
+- **What changes for who mints is the loading alone**: token-auth's `mint.py`, gcp-vm's `google_token` and the proxy's `_gcp_token` each load the file that `credentialFile` names with `google.auth.load_credentials_from_file`, whatever its type, and have it act as the entry's service account, unless it is that account (`service_account_email`): Google lets none act as itself. `google.auth.default` goes from all three,
+  and with it the search in gcloud's directory, in the environment and at the metadata address (USR-14). A mint without a run (a project's view) has the same from the stack's executor, and says why it failed as any provider does (PLG-36).
+- **An entry names its service account** (AUTH-16). A route could name an entry without one and act as whoever had signed in on the host. There is nobody signed in any more, and the pool's own identity some of Google's services do not take. So `serviceAccount` is required by the type: such a route's run stops at its start, naming the entry and the field (UPX-08), the view of a project says so, and the migration names each (MIG-19).
+- **An uploaded file** works in any case, also where an organisation takes no provider: a service account's key, best one for each account. A login file (`authorized_user`) is taken too, since it needs no host; it can do all that its user may in Google Cloud, and may end when its organisation ends such sign-ins, after 16 h by default. What rests on the host is refused as it is uploaded, not when a run starts (AUTH-43).
+- **The check** (AUTH-44) is a job `google-check ENTRY` of the stack's executor, core code of the driver interface, which the credentials service has run for a driver. It does the two requests one after the other and passes on what Google says:
 
-**What a renewer cannot cover**: one that rests on the host's own identity: a certificate or a key issued to the machine (in a TPM, in root's files), an agent of the host that hands out tokens over a socket (SPIFFE's, say), a domain login. No container has any of it, and there is neither a mount nor a port for it. It would take one of: a program of the host that pushes with the renewer's token, for which the credentials service would have to be reachable from the host; or that agent's own way of serving containers over a network. Open, until it is known what renews the user's.
+  | It ends at | Google says, as a rule | To set right |
+  |---|---|---|
+  | the exchange | that the provider or the pool is not there | the provider's name in General, its project's number |
+  | | that the token's issuer or audience is not the provider's, or its signature or key is not known | the issuer or the key set at the provider: registered again with the commands shown |
+  | | that the token is of the future or has ended | the machine's clock |
+  | the service account's token | that a permission (`iam.serviceAccounts.getAccessToken`) is denied | the command beside the entry; it may take some minutes to work |
+  | | that an API is not switched on | the first of the commands, in the project that Google names |
+  | nothing answers | | the proxy variables (`--env`), the certificates |
+
+  The web UI shows Google's words, and this only beside them.
+- **The commands** (AUTH-41, AUTH-42) follow Google's advice: a project of its own for the pool, one provider in a pool, the project's number and never its ID in a name.
+
+  ```sh
+  gcloud services enable iam.googleapis.com cloudresourcemanager.googleapis.com iamcredentials.googleapis.com sts.googleapis.com --project PROJECT
+  gcloud iam workload-identity-pools create claude-sandbox --location global --project PROJECT
+  gcloud iam workload-identity-pools providers create-oidc sandbox --location global --project PROJECT \
+    --workload-identity-pool claude-sandbox --issuer-uri ISSUER --attribute-mapping google.subject=assertion.sub --jwk-json-path keys.json
+  gcloud iam workload-identity-pools providers describe sandbox --location global --project PROJECT --workload-identity-pool claude-sandbox --format 'value(name)'
+  gcloud iam service-accounts add-iam-policy-binding ACCOUNT --role roles/iam.workloadIdentityUser --member principal://iam.googleapis.com/projects/NUMBER/…/subject/ENTRY
+  gcloud iam workload-identity-pools providers update-oidc sandbox --location global --project PROJECT --workload-identity-pool claude-sandbox --jwk-json-path keys.json
+  ```
+
+- **Another key** (AUTH-45, AUTH-46). A key set at Google is replaced whole and cannot be got back, so a change without a break takes two uploads: both keys, then the new one alone. In between the sandbox goes over, once Google has shown that it takes the new one. The sandbox never has more than two of the 8 keys that a set may hold.
+
+  ```mermaid
+  stateDiagram-v2
+    [*] --> One : the first key, made by itself (AUTH-37)
+    One --> Two : a new key asked for, the first still signs (AUTH-45)
+    Two --> Two : the check with the second refused by Google (AUTH-46)
+    Two --> One : the check passed, the second signs, the first is gone (AUTH-46)
+  ```
+
+  Where somebody may have read the old key, the user uploads the new half alone at once: the old key is worth nothing from then on, and until the sandbox has gone over, some moments later, no run can mint.
+- **Who has read the volume** (SEC-142) has what a service account's key would give, for every account that is registered, from anywhere, until the key set is replaced. That is the price of needing nothing of the host; the sandbox service, were it taken over, could have tokens signed for an hour at a time and not get the key. The export leaves the key out (CFG-31), so another machine is registered by itself, with a pool of its own.
+
+<a id="to-be-tried-with-google"></a>
+**To be tried by a person once it is built.** The user decided to build this without a trial on a real Google project, so ASM-40 and ASM-41 ([assumptions](../research/assumptions.md)) stay open: the acceptance tests have a stand-in for Google that checks the signature, the issuer, the audience, the times and the subject, and cannot show that Google does the same. It takes a Google project whose owner one is, and two service accounts:
+
+| | Do | It holds where |
+|---|---|---|
+| 1 | register with the commands that General shows, copied as they are | none is refused; the issuer that nothing serves is accepted |
+| 2 | save the provider's name; for entries A and B, each with its own service account, run the command beside it; start the check of each | both say that Google gave a token |
+| 3 | in a run with A: `gcloud auth print-access-token` and a call with it; a route without and one with an `accessBoundary`; `vm up` | all of them work (the three uses of ASM-40) |
+| 4 | give A the service account of B, without the command, and start the check | it ends at the service account's token, with Google's own words: one entry's token is worth nothing for another's account |
+| 5 | leave the run of 3 for 75 minutes, then do 3 once more in it | all of them work (ASM-41) |
+| 6 | a new key: upload both, go over, upload the new one alone, all while that run is open | the run mints after each step, and the check passes at the end |
+| 7 | an entry with an uploaded service account's key | the check and a run pass, also with nothing registered |
+
+If 1 or 2 fails for a reason that no command puts right, or the organisation refuses the provider, the upload of 7 is the way that stays, and the sandbox needs no change for it.
 
 **Export and import** (CFG-30 to CFG-33, SEC-136 to SEC-138). Two operations on the stack's own socket, which NAME alone opens and no container has. For `stack.export` root's program runs, in the sandbox service's container and in the credentials service's, a command of that service's that reads its own collections, and hands what both print to run.sh; neither service has an op for it, so whoever holds the driver's token, or the executor's, cannot ask. `stack.import` goes the other way by the sweep's container, which is a driver: it saves as the web UI does, checks included, once all of it has been checked. So a secret crosses no network on the way out, and root's program reads none of it as a path or a command.
 
@@ -1664,7 +1752,7 @@ The path it pushes for is the one that the credential itself names; no file lies
 | Image | Holds | Boundary |
 |---|---|---|
 | `claude-sandbox-services` | `src/services`, the runtime and the storage port with their backends' client side, `src/common`; as data: the `Dockerfile`, `agents/`, `plugins/`, the container sides, from which it builds the agents' images | holds the service key; runs no plugin or agent code (SEC-81) |
-| `claude-sandbox-runs` | the driver interface with its jobs, the plugin and the agent interface, `plugins/`, `agents/`, the service client, a session's holder, `push-credential`, `src/common`; every `hostPackages` | the plugins' and agents' code |
+| `claude-sandbox-runs` | the driver interface with its jobs, the plugin and the agent interface, `plugins/`, `agents/`, the service client, a session's holder, `src/common`; every `hostPackages` | the plugins' and agents' code |
 | `claude-sandbox-drivers` | `drivers/orchestrator`, `drivers/web`, the part of the driver interface that drivers import (rule 13), the service client, `src/common`; the manifests | holds the driver's token; runs no plugin or agent code |
 
 - **The sweep belongs to the drivers.** It is a client of the services with the driver's token and calls the driver interface alone, so no plugin code may lie beside it. The hooks that it causes run in `jobs`.
@@ -1672,7 +1760,7 @@ The path it pushes for is the one that the credential itself names; no file lies
 - **A holder's program** lies with the sandbox service today and moves to the driver interface's side, since it runs in the runs' image.
 - **One recipe, three targets**, so that the layers with Debian's and Python's packages are shared where they are the same.
 - **Nobody's user** (STK-40). In the images the user is `sandbox`, 1000. Compose and the broker start each container with NAME's uid, and mount over `/etc/passwd` a file of root's with that uid as `sandbox`, since `ssh` starts for no uid without an entry; `/home/sandbox` is open to every uid to pass through, and what lies in it is mounted and NAME's own. No path in a container has the user's name any more, so none can be the user's.
-- **The host's certificates** go to root's program with `stack.up` and from there into each container, in place of the bundle that the image had; an image without a host's certificates is one for everybody.
+- **The host's certificates** go to root's program with `stack.up` and from there into each container, in place of the bundle that the image had; an image without a host's certificates is one for everybody. An image that install.sh builds from a clone has none either: they lie in the build's context, each step that fetches something has them mounted for itself alone, as the page build has since stage 5, and they are left out of the digest of the inputs (STK-39).
 
 **From the registry** (STK-05, STK-39, CI-32 to CI-51). install.sh hands over digests; root's program knows the registry and the names from its own template, and pulls. So NAME can have the stack run any image that was ever pushed under these names and, as today, one built on the machine from a clone (the broker builds for NAME), and no image of another registry.
 
@@ -1699,7 +1787,7 @@ The path it pushes for is the one that the credential itself names; no file lies
 | 6.3 | the weekly build finds newer packages | an image built on a base of two months ago against one built today: `openssl`'s version differs | the base image's digest is raised by the weekly run too |
 
 <a id="open-for-stage-6"></a>
-**Open**: what renews the user's federated credentials, where that rests on the host ([above](#a-renewer)). **Not planned**: a database in place of the file backend, which may come later through the storage port.
+**Open**: whether Google takes the sandbox as a provider, which [a person tries](#to-be-tried-with-google) once it is built. **Not planned**: a sign-in to Google, or anything that renews a credential of the host's; a database in place of the file backend, which may come later through the storage port.
 
 What each service keeps, and where it lies, is in [What each service keeps](#what-each-service-keeps); its working
 files are in [What stays out of the port](#what-stays-out-of-the-port).

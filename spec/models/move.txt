@@ -21,10 +21,8 @@ REQUIREMENTS.md: Configuration › Project file | src/services/sandbox | CFG-29
 REQUIREMENTS.md: Configuration › Project file | root | CFG-30 CFG-31 CFG-32 CFG-33
 REQUIREMENTS.md: Configuration › Plugin access to configuration | src/interfaces/plugin | *
 REQUIREMENTS.md: Authentications › The authentication file | src/services/credentials | *
-REQUIREMENTS.md: Authentications › The authentication file | web | AUTH-21 AUTH-07 AUTH-22 AUTH-30 AUTH-36
+REQUIREMENTS.md: Authentications › The authentication file | web | AUTH-21 AUTH-07 AUTH-22 AUTH-41 AUTH-42
 REQUIREMENTS.md: Authentications › The authentication file | src/interfaces/driver | AUTH-08 AUTH-26 AUTH-27
-REQUIREMENTS.md: Authentications › The authentication file | src/services/sandbox | AUTH-31 AUTH-35
-REQUIREMENTS.md: Authentications › The authentication file | src/interfaces/service | AUTH-33
 REQUIREMENTS.md: Authentications › Authentication types | src/interfaces/driver | *
 REQUIREMENTS.md: Authentications › Authentication settings | src/interfaces/driver | *
 REQUIREMENTS.md: Settings › Sandbox and agent settings | src/interfaces/driver | SET-02 SET-72
@@ -167,6 +165,7 @@ REQUIREMENTS.md: Logging › When to log | plugins/gcp-vm | LOG-23
 REQUIREMENTS.md: Logging › Repeated failures | root | *
 REQUIREMENTS.md: Logging › Shell scripts | root | *
 REQUIREMENTS.md: Components | root | *
+REQUIREMENTS.md: Components › How step 6.1 is made | root | *
 REQUIREMENTS.md: The requirements' formal model › A requirement's text and hash | root | *
 REQUIREMENTS.md: The requirements' formal model › Models and their sections | root | *
 REQUIREMENTS.md: The requirements' formal model › Model and text in step | root | *
@@ -178,6 +177,7 @@ SECURITY.md: Installation and running › install-host.sh | root | *
 SECURITY.md: Installation and running › install.sh | root | *
 SECURITY.md: Installation and running › The migration script | root | *
 SECURITY.md: Authentications › The authentication file | root | *
+SECURITY.md: Authentications › The authentication file | src/services/credentials | SEC-140 SEC-141
 SECURITY.md: Authentications › Authentication types | web | *
 SECURITY.md: Authentications › Authentication types | src/services/credentials | SEC-48
 SECURITY.md: Settings › Sandbox and agent settings | agents/claude | *
@@ -203,7 +203,6 @@ SECURITY.md: Services › Callers | root | SEC-99 SEC-101 SEC-124 SEC-125 SEC-10
 SECURITY.md: Services › Callers | src/services/sandbox | SEC-116 SEC-117
 SECURITY.md: Services › Jobs | src/interfaces/driver | *
 SECURITY.md: Services › Jobs | root | SEC-81 SEC-126
-SECURITY.md: Services › Jobs | src/services/sandbox | SEC-139
 SECURITY.md: Services › The services' containers | src/broker | *
 SECURITY.md: Services › The services' containers | root | SEC-110 SEC-111 SEC-128
 SECURITY.md: Services › The runs' networks | src/services/sandbox | *

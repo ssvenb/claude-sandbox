@@ -5,7 +5,7 @@ runs, as the user: a program of installer.py's, `mounted.py DIR…`, each DIR on
     {path, source, write, named, why?}     where it is mounted, and what: `source` with every link resolved; `write`: to be written to; `named`: by `--mount`; `why` it cannot be
 
 The settings directory and the agents' config directories that are written are made here where they are missing (0700). What else is not there is left out. Whether the rest
-may be mounted is root's to say (SEC-109, SEC-122)."""
+may be mounted is root's to say (SEC-109, SEC-122), and only then which of them lies in another that is."""
 from __future__ import annotations
 
 import json
@@ -91,7 +91,7 @@ def wanted(env: dict, extra: list[str]) -> list[dict]:
 
     def read(path: Path, kind: str) -> None:
         """The directory, a file's its directory: programs replace a file by a rename. One directly in the home is alone (USR-22)."""
-        folder = path if kind == "directory" or path.parent == home else path.parent
+        folder = path if kind == "directory" or os.path.realpath(path.parent) == os.path.realpath(home) else path.parent
         if path.is_absolute() and folder.exists():
             add(folder)
     made(settings)
@@ -109,19 +109,12 @@ def wanted(env: dict, extra: list[str]) -> list[dict]:
         read(config.host_file(env, declared), declared["kind"])
     for path in further(env):
         read(path, "file")
-    # One within a directory that is mounted already, at the place it has there, is there: mounted again to read alone, it could not be written any more.
-    there = [one for one in found.values() if "why" not in one]
-    inside = {one["path"] for one in there for o in there if one is not o and not one["write"] and one["path"].startswith(o["path"] + "/")
-              and one["source"] == o["source"] + one["path"][len(o["path"]):]}
-    for path in extra:
-        path = os.path.abspath(path)
-        if path not in found or path in inside:
-            inside.discard(path)
-            found.pop(path, None)
-            add(Path(path), named=True, **({} if os.path.isdir(path) else {"why": "there is no such directory"}))
-        else:
+    for path in map(os.path.abspath, extra):
+        if path in found:
             found[path]["named"] = True
-    return [one for path, one in found.items() if path not in inside]
+        else:
+            add(Path(path), named=True, **({} if os.path.isdir(path) else {"why": "there is no such directory"}))
+    return list(found.values())
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ from root's compose file (src/broker/stack.py); nothing here says what is in it.
     stack.py check ROOT    whether root has set up a broker and a compose file of the version of the checkout ROOT's, on an
                            Engine that will do (STK-09, STK-15): changes nothing
     stack.py fit ROOT      of what the user's executor is to have mounted, a JSON list on its input (interfaces/driver/host/mounted.py's), that which root's program will
-                           take, on its output; of the others a warning, or why install.sh stops (USR-20)
+                           take, on its output, each with `inside`: whether another of them has it mounted; of the others a warning, or why install.sh stops (USR-20)
     stack.py build ROOT    the host image, `claude-sandbox-host`, unless there is one of the same inputs (STK-05)
     stack.py up ROOT       the stack brought up by the options on its input, {mounts, environment} (STK-28); then earlier host
                            images that no container uses, removed (STK-06, STK-13)
@@ -182,6 +182,11 @@ def left_out(m: dict, why: str) -> None:
     warn(COMPONENT, f"{m['path']}, which your settings name, is not mounted: {why}. A run that needs it is refused.")
 
 
+def inside(m: dict, mounts: list[dict]) -> bool:
+    """Whether another of the mounts has it at its place already: mounted again to read alone, it could not be written any more. What `--mount` names is mounted all the same."""
+    return not m["write"] and not m["named"] and any(m["path"].startswith(o["path"] + "/") and m["source"] == o["source"] + m["path"][len(o["path"]):] for o in mounts)
+
+
 def fit(root: Path) -> None:
     given, taken = json.load(sys.stdin), []
     for m in given:
@@ -189,22 +194,27 @@ def fit(root: Path) -> None:
             left_out(m, why)
         else:
             taken.append(m)
-    json.dump(taken, sys.stdout)
+    json.dump([{**m, "inside": inside(m, taken)} for m in taken], sys.stdout)
 
 
 def up(root: Path) -> None:
     options = json.load(sys.stdin)
-    mounts = options["mounts"]
+    mounts, first = options["mounts"], None
     while True:
+        now = [m for m in mounts if not inside(m, mounts)]
+        first = first or now
         try:
-            docker.stack("up", {"environment": options["environment"], "mounts": [{k: m[k] for k in ("path", "source", "write")} for m in mounts]})
+            docker.stack("up", {"environment": options["environment"], "mounts": [{k: m[k] for k in ("path", "source", "write")} for m in now]})
             break
         except runtime.Refused as e:  # what only root's program can tell, by the image: nothing was changed
-            m = next((m for m in mounts if repr(m["path"]) in str(e)), None)
+            m = next((m for m in now if repr(m["path"]) in str(e)), None)
             if m is None:
                 raise
             left_out(m, str(e).removeprefix("refused: "))
             mounts = [o for o in mounts if o is not m]
+    for m in now:
+        if m not in first:  # it was inside one that root's program left out
+            ok(f"{m['path']} (read alone)")
     ok("the containers (claude-sandbox-stack.service)")
     try:
         tidy()

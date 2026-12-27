@@ -341,7 +341,8 @@ def test_INST_93_the_drivers_environment_file_is_the_users_alone_written_through
 
 # --- the stack (STK-06, STK-09, STK-28) ------------------------------------------------------------------
 
-MOUNTS = [{"path": "/s", "source": "/s", "write": True, "named": False}, {"path": "/r", "source": "/else", "write": False, "named": True}]
+MOUNTS = [{"path": "/s", "source": "/s", "write": True, "named": False, "inside": False}, {"path": "/r", "source": "/else", "write": False, "named": True, "inside": False},
+          {"path": "/s/sub", "source": "/s/sub", "write": False, "named": False, "inside": True}]
 
 
 @pytest.fixture
@@ -380,7 +381,7 @@ def test_STK_06_STK_28_the_stack_is_brought_up_by_the_options_worked_out_before_
     options = json.loads(stack.told[ALL[4]]["input"])
     assert options["mounts"] == MOUNTS and options["environment"].startswith("SANDBOX_HOST_NAME=")
     said = capsys.readouterr().out
-    assert "/s (read and written)" in said and "/r (read alone, a link to /else)" in said
+    assert "/s (read and written)" in said and "/r (read alone, a link to /else)" in said and "/s/sub" not in said
 
 
 def test_a_value_with_what_python_alone_takes_for_a_line_break_reaches_the_executors_environment_whole(stack, monkeypatch):

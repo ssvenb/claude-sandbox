@@ -778,6 +778,55 @@ def test_SEC_122_SEC_109_a_mount_that_is_not_to_be_is_refused_and_nothing_is_ano
     assert kept(world) == before and world.calls() == []
 
 
+def linked(world, place="data/alice"):
+    """The home elsewhere, and a link to it where it is spelled."""
+    real = world.tmp / place
+    real.parent.mkdir(exist_ok=True)
+    world.home.rename(real)
+    world.home.symlink_to(real)
+    return real
+
+
+LINKED = {"the home": lambda real: mount(real), "above it": lambda real: mount(real.parent), "the state": lambda real: mount(real / ".local/state/claude-sandbox"), "above the state": lambda real: mount(real / ".local"),
+          "in the state": lambda real: mount(real / ".local/state/claude-sandbox/service.key"), "by its source alone": lambda real: mount("/a", real)}
+
+
+@pytest.mark.parametrize("which", LINKED)
+def test_SEC_122_a_home_that_is_a_link_is_known_by_where_it_really_is(world, which):
+    """Regression: it was known by how /etc/passwd spells it alone, and the executor had all of it, with the service key."""
+    real = linked(world)
+    wrong, before = LINKED[which](real), kept(world)
+    said = refused(lambda: world.stack().up(mounts=[wrong], environment=""))
+    assert f"the option mounts: {wrong['path']!r}: " in said and ("home directory" in said or "the sandbox's own state" in said), said
+    assert kept(world) == before and world.calls() == []
+
+
+def test_SEC_122_what_lies_in_a_home_that_is_a_link_is_mounted_by_either_spelling(world):
+    real = linked(world)
+    for name in (".claude", ".copilot"):
+        (real / name).mkdir()
+    world.stack().up(mounts=[mount(world.home / ".claude", real / ".claude", True), mount(real / ".copilot")], environment="")
+    assert len(world.calls()) == 1
+
+
+def test_SEC_122_a_state_that_is_a_link_is_known_by_where_it_really_is(world):
+    (world.tmp / "elsewhere").mkdir()
+    (world.home / ".local/state").rename(world.tmp / "elsewhere/state")
+    (world.home / ".local/state").symlink_to(world.tmp / "elsewhere/state")
+    for path in (world.tmp / "elsewhere", world.tmp / "elsewhere/state/claude-sandbox"):
+        assert "the sandbox's own state" in refused(lambda: world.stack().up(mounts=[mount(path)], environment=""))
+
+
+def test_SEC_122_a_home_that_moved_into_what_is_mounted_since_stops_the_stack(world):
+    """At a boot, say: the options are those of before the move."""
+    (world.tmp / "disk").mkdir()
+    world.stack().up(mounts=[mount(world.tmp / "disk")], environment="")
+    linked(world, "disk/alice")
+    for op in (lambda s: s.up(), lambda s: s.restart("user-executor")):
+        assert "a directory above the home directory" in refused(lambda: op(world.stack()))
+    assert len(world.calls()) == 1
+
+
 def test_SEC_109_a_directory_of_roots_that_nobody_else_may_enter_is_not_passed_through(world, monkeypatch):
     """What NAME could not reach is mounted for nobody: /root, a directory of another user's on the way."""
     (world.home / "a/b").mkdir(parents=True)
@@ -803,13 +852,41 @@ def test_SEC_122_a_line_that_is_no_variable_is_refused_and_not_repeated(world, t
     assert "the option environment: its line" in said and "nothing" not in said and kept(world) == before
 
 
-def test_a_mounted_directory_that_is_gone_since_stops_the_stack_naming_it_and_the_remedy(world):
-    """At a boot, say, which the journal tells of."""
-    (world.home / "a").mkdir()
-    world.stack().up(mounts=[mount(world.home / "a")], environment="")
-    (world.home / "a").rmdir()
+def options_file(world):
+    return [v["target"] for v in json.loads((world.tmp / "stage/options.yml").read_text())["services"]["user-executor"]["volumes"]]
+
+
+def test_a_mount_to_read_that_is_gone_since_is_left_out_with_a_warning_until_it_is_there_again(world, mounted, capsys):
+    """Regression: a machine whose user had removed one had no container after a boot."""
+    a, b = world.home / "a", world.home / "b"
+    a.mkdir(), b.mkdir()
+    world.stack(binding=True).up(mounts=[mount(a), mount(b)], environment="")
+    assert options_file(world) == [str(a), str(b)] and capsys.readouterr().err == ""
+    before = kept(world)
+    a.rmdir()
+    for op in (lambda s: s.up(), lambda s: s.restart("user-executor")):
+        op(world.stack(binding=True))
+        said = capsys.readouterr().err
+        assert options_file(world) == [str(b)] and said.startswith("<4>") and str(a) in said and "./install.sh" in said and str(b) not in said, said
+    assert len([p for p in mounted if "mount-" in p]) == 1 and kept(world) == before
+    a.mkdir()
+    world.stack(binding=True).up()
+    assert options_file(world) == [str(a), str(b)] and capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("now", ["a link", "a link on the way", "a file on the way", "to be written to, and gone"])
+def test_SEC_109_a_mount_that_is_another_since_stops_the_stack_naming_it_and_the_remedy(world, now):
+    there, write = world.home / "a/b", now.startswith("to be written")
+    there.mkdir(parents=True)
+    world.stack().up(mounts=[mount(there, write=write)], environment="")
+    there.rmdir()
+    if now == "a link":
+        there.symlink_to(world.settings)
+    elif not write:
+        there.parent.rmdir()
+        there.parent.symlink_to(world.settings) if "link" in now else there.parent.write_text("")
     said = refused(world.stack().up)
-    assert str(world.home / "a") in said and "./install.sh" in said and len(world.calls()) == 1
+    assert str(there) in said and "./install.sh" in said and len(world.calls()) == 1
     world.stack().restart("poll")  # which has it not
 
 

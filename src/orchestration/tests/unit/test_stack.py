@@ -219,10 +219,48 @@ def test_USR_20_what_cannot_be_mounted_is_left_out_with_a_warning_or_stops_it_wh
     for bad, why in ((mount(home), "the home directory"), (mount(tmp_path), "above the home directory"), (mount("/etc"), "the sandbox's image has"), (mount("/opt/claude-sandbox/src"), "the sandbox's image has"),
                      (mount(home / "none"), "No such file"), (mount("/usr/share/doc", write=True), "read alone"), (mount(home / "b", why="it could not be made: x"), "it could not be made: x")):
         found, said = fitted(root, monkeypatch, capsys, good, bad)
-        assert found == [good] and bad["path"] in said and why in said, said
+        assert found == [{**good, "inside": False}] and bad["path"] in said and why in said, said
         with pytest.raises(Die) as e:
             fitted(root, monkeypatch, capsys, good, {**bad, "named": True})
         assert f"--mount {bad['path']}: " in str(e.value) and why in str(e.value)
+
+
+def test_SEC_122_a_home_that_is_a_link_is_known_by_where_it_really_is(root, monkeypatch, capsys, tmp_path):
+    """Regression: `--mount` with the home's real path had all of it mounted."""
+    home, real = tmp_path / "home", tmp_path / "data/alice"
+    (real / ".local/state/claude-sandbox").mkdir(parents=True)
+    home.symlink_to(real)
+    monkeypatch.setenv("HOME", str(home))
+    for path, why in ((real, "the home directory"), (real.parent, "above the home directory"), (real / ".local/state/claude-sandbox", "the sandbox's own state")):
+        found, said = fitted(root, monkeypatch, capsys, mount(path))
+        assert found == [] and why in said, said
+
+
+def test_USR_20_what_lies_in_one_that_is_left_out_is_mounted_and_in_one_that_is_mounted_not_twice(root, monkeypatch, capsys, tmp_path):
+    """Regression: what lay in one that was then left out was lost with it, and no warning named it."""
+    home = tmp_path / "home"
+    (home / ".claude/sub").mkdir(parents=True)
+    (home / ".claude.json").write_text("{}")
+    monkeypatch.setenv("HOME", str(home))
+    written, file, sub = mount(home / ".claude", write=True), mount(home / ".claude.json"), mount(home / ".claude/sub")
+    found, said = fitted(root, monkeypatch, capsys, mount(home), written, file, sub, {**sub, "path": str(home / ".claude/elsewhere")})
+    assert {m["path"].removeprefix(str(home)): m["inside"] for m in found} == {"/.claude": False, "/.claude.json": False, "/.claude/sub": True, "/.claude/elsewhere": False}
+    assert f"{home}, which your settings name, is not mounted" in said and ".claude" not in said
+    assert [m["inside"] for m in fitted(root, monkeypatch, capsys, written, {**sub, "named": True})[0]] == [False, False], "`--mount` names it"
+
+
+def test_USR_20_what_lies_in_one_that_root_leaves_out_is_mounted(root, broker, port, monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    options(monkeypatch, mount("/b"), mount("/b/c"), mount("/a"))
+    stack.up(root)
+    handed = lambda: [[m["path"] for m in o["mounts"]] for o in broker.options]  # noqa: E731
+    assert handed() == [["/b", "/a"]] and "/b/c" not in capsys.readouterr().out
+    broker.options.clear()
+    broker.refuses = {"/b": "the host image has something of its own there"}
+    options(monkeypatch, mount("/b"), mount("/b/c"), mount("/a"))
+    stack.up(root)
+    said = capsys.readouterr()
+    assert handed() == [["/b", "/a"], ["/b/c", "/a"]] and "/b, which your settings name, is not mounted" in said.err and "/b/c (read alone)" in said.out
 
 
 def test_SEC_122_what_only_root_can_tell_is_left_out_with_a_warning_or_stops_it(root, broker, port, monkeypatch, tmp_path, capsys):

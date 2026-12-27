@@ -90,16 +90,28 @@ def test_USR_12_the_directories_of_what_a_federated_credential_names_whether_or_
     assert {k: v[1] for k, v in found.items() if k not in written(home)} == {str(tmp_path / n): False for n in ("tokens", "certificates", "chain", "adc")}
 
 
+def test_USR_22_a_file_directly_in_a_home_that_is_a_link_is_alone_by_either_spelling(tmp_path):
+    """Regression: a credential that names the home's real path had the whole home mounted."""
+    home, real = tmp_path / "home", tmp_path / "data/alice"
+    real.mkdir(parents=True)
+    home.symlink_to(real)
+    settings(home, "auth.json", {"cloud": {"type": "gcp-service-account"}})
+    settings(home, "auth-files/cloud/credential", {"type": "external_account", "credential_source": {"file": str(real / "token")}})
+    (real / "token").write_text("t")
+    (real / ".claude.json").write_text("{}")
+    assert {k: v for k, v in of(home).items() if not v[1]} == {str(real / "token"): (str(real / "token"), False), str(home / ".claude.json"): (str(real / ".claude.json"), False)}
+
+
 def test_what_a_credential_names_is_told_without_its_files():
     assert federated.named(b"no json", {}) == [] == federated.named(b'{"type": "authorized_user"}', {})
     assert federated.named(json.dumps({"type": "external_account", "credential_source": {"file": 3, "certificate": {"use_default_certificate_config": True}}}).encode(), {"HOME": "/h"}) == ["/h/.config/gcloud/certificate_config.json"]
 
 
-def test_USR_20_mount_names_directories_to_read_and_what_is_within_one_that_is_mounted_is_not_mounted_twice(home, tmp_path):
+def test_USR_20_mount_names_directories_to_read_and_what_is_within_another_is_named_too(home, tmp_path):
     (home / ".claude/sub").mkdir(parents=True)
     settings(home, "auth.json", {"cloud": {"type": "gcp-service-account"}})
     settings(home, "auth-files/cloud/credential", {"type": "external_account", "credential_source": {"file": str(home / ".claude/sub/token")}})
-    assert of(home) == written(home), "to read alone, it could not be written any more"
+    assert of(home) == {**written(home), str(home / ".claude/sub"): (str(home / ".claude/sub"), False)}, "whether the outer one may be mounted is not known here"
     found = mounted.wanted({"HOME": str(home)}, [str(tmp_path), str(home / "none"), str(home / ".claude")])
     named = {m["path"]: (m["write"], m.get("why")) for m in found if m["named"]}
     assert named == {str(tmp_path): (False, None), str(home / "none"): (False, "there is no such directory"), str(home / ".claude"): (True, None)}

@@ -42,7 +42,7 @@ import time
 from types import MappingProxyType
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it
-from mounts import Sources, bind, make, open_users, unbind, within  # noqa: E402
+from mounts import Missing, Sources, bind, make, open_users, unbind, within  # noqa: E402
 from sandbox_api import BLOCK, HOST_IMAGE, OF_PROJECT, OWNER, PROJECT, DockerFailed, Refused, in_volume, volume_name  # noqa: E402
 
 FILE = "/etc/claude-sandbox/compose.yml"
@@ -274,13 +274,11 @@ class Stack:
         for m in given["mounts"] or []:
             if not isinstance(m, dict) or set(m) != {"path", "source", "write"} or not isinstance(m["write"], bool) or not all(isinstance(m[k], str) for k in ("path", "source")):
                 raise Refused("the option mounts: each is {path, source, write}: two paths, and whether it is written")
-            path, source = m["path"], m["source"]
-            if why := unfit(path, home) or unfit(source, home):
-                raise Refused(f"the option mounts: {path!r}: {why}")
+            path = m["path"]
+            os.close(self.option_opened(m, user, home))
             if path in paths:
                 raise Refused(f"the option mounts: {path!r} is there twice")
             paths.append(path)
-            os.close(self.option_opened(m, user))
         if paths and (own := self.images_own(paths, user)):
             raise Refused(f"the option mounts: {own[0]!r}: the host image has something of its own there")
         for name, value in given.items():
@@ -304,16 +302,33 @@ class Stack:
         return DockerFailed("there is no host image yet: ./install.sh builds it") if "No such image" in str(e) else e
 
     @staticmethod
-    def option_opened(m, user):
+    def option_opened(m, user, home):
+        if why := unfit(m["path"], home) or unfit(m["source"], home):
+            raise Refused(f"the option mounts: {m['path']!r}: {why}")
         try:
             return open_users(m["source"], user, m["write"])
         except Refused as e:
             raise Refused(f"the option mounts: {m['path']!r}: {e}") from None
 
-    def with_options(self, config, options):
+    @staticmethod
+    def is_there(m, user):
+        """False, with a warning in the journal, for a mount to read alone that is gone since it was handed over: a boot goes on without it. What else is wrong with one stops
+        it, in mount()."""
+        try:
+            os.close(open_users(m["source"], user, m["write"]))
+        except Missing as e:
+            if not m["write"]:
+                sys.stderr.write(f"<4>claude-sandbox's stack: {m['path']} is left out of what the {EXECUTOR} container has mounted: {e}. A run that needs it is refused. "
+                                 "Put it back and restart the stack, or run ./install.sh, which works out anew what is mounted.\n")
+                return False
+        except Refused:
+            pass
+        return True
+
+    def with_options(self, config, options, user):
         """`config` with the options in it, and as a file for Docker Compose: its path."""
         its = [{"type": "bind", "source": f"{STAGE}/{OPTIONAL}{hashlib.sha256(m['path'].encode()).hexdigest()[:24]}", "target": m["path"], "read_only": not m["write"],
-                "bind": {"create_host_path": False}} for m in options["mounts"]]
+                "bind": {"create_host_path": False}} for m in options["mounts"] if self.is_there(m, user)]
         executor = config["services"][EXECUTOR]
         executor["volumes"] = [*(executor.get("volumes") or []), *its]
         file = os.path.join(self.stage_dir, "options.yml")
@@ -375,7 +390,7 @@ class Stack:
                         continue
                     if name.startswith(OPTIONAL):
                         try:
-                            opened[name] = self.option_opened(optional[m["target"]], user)
+                            opened[name] = self.option_opened(optional[m["target"]], user, home)
                         except Refused as e:  # it was one that may be when the options were handed over
                             raise Refused(f"{e}: put it back, or run ./install.sh, which works out anew what is mounted") from None
                         are[name] = os.fstat(opened[name]).st_ino  # of a file too: the user's programs replace theirs (USR-22)
@@ -454,7 +469,7 @@ class Stack:
             if mounts is not None or environment is not None:
                 self.keep(user, self.checked({"mounts": mounts, "environment": environment}, config, user))
             options = self.its_options(user)
-            file = self.with_options(config, options)
+            file = self.with_options(config, options, user)
             said = self.mount(config, user, config["services"], options)
             running = {name for name, c in self.cleared().items() if c["State"]["Running"]}
             for service, port in ports(config):
@@ -473,7 +488,7 @@ class Stack:
             if container not in config["services"]:
                 raise Refused(f"the stack has no container {container!r} (it has: {', '.join(sorted(config['services']))})")
             options = self.its_options(user)
-            file = self.with_options(config, options)
+            file = self.with_options(config, options, user)
             said = self.mount(config, user, [container], options)
             self.cleared()
             self.start(config, file, said, "--no-deps", "--force-recreate", container)
@@ -584,14 +599,16 @@ def _encodes(text):
 
 
 def unfit(path, home):
-    """Why nothing is mounted at that path, or from it, for an option, whatever is there; None where it may be (SEC-122)."""
+    """Why nothing is mounted at that path, or from it, for an option, whatever is there; None where it may be (SEC-122). The home and the state are known by where they really
+    are too: a link may lead to them, and a mount's source has every link resolved."""
     if not path.startswith("/") or os.path.normpath(path) != path or path.startswith("//"):
         return f"{path!r} is not an absolute, normalized path"
     if not path.isprintable():  # a line break, and what else YAML would read as one
         return f"{path!r} has a character that no line of text has"
-    if within(home, path):
-        return "the home directory" if path == home else "a directory above the home directory"
-    for own, what in ((os.path.join(home, STATE), "the sandbox's own state, with its keys"), *((d, "the Docker broker's sockets") for d in SOCKETS)):
+    homes, state = {home, os.path.realpath(home)}, os.path.join(home, STATE)
+    if any(within(h, path) for h in homes):
+        return "the home directory" if path in homes else "a directory above the home directory"
+    for own, what in (*((s, "the sandbox's own state, with its keys") for s in (state, os.path.realpath(state))), *((d, "the Docker broker's sockets") for d in SOCKETS)):
         if within(path, own) or within(own, path):
             return what
     if any(within(path, top) for top in ("/proc", "/sys", "/dev")) or path == "/tmp":

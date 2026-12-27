@@ -586,7 +586,7 @@ class Install:
         env.update(line.split("=", 1) for line in environment.removesuffix("\n").split("\n"))
         env.update({k: os.environ[k] for k in ("HOME", "PATH") if k in os.environ})  # INST-90
         found = json.loads(self.program(STACK, "fit", input=self.program(MOUNTED, *map(os.path.abspath, self.args.mounts), python=self.python, env=env, root=False), answers=True))
-        for m in found:
+        for m in (m for m in found if not m["inside"]):
             ok(f"{m['path']} ({'read and written' if m['write'] else 'read alone'}{'' if m['source'] == m['path'] else ', a link to ' + m['source']})")
         return found
 

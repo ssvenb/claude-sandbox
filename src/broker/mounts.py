@@ -22,6 +22,10 @@ def normalized(path):
     return norm
 
 
+class Missing(Refused):
+    """Nothing is there."""
+
+
 def open_nofollow(path, said=None, on_the_way=lambda st, path: None):
     """`path` opened O_PATH, component by component, refusing a symlink anywhere on the way, and what `on_the_way(its stat, its path)`
     refuses of the directories there. The caller's renames after this do not matter: the descriptor is the file that was found. `said`: what its
@@ -36,8 +40,9 @@ def open_nofollow(path, said=None, on_the_way=lambda st, path: None):
                 nfd = os.open(part, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC | (0 if last else os.O_DIRECTORY),
                               dir_fd=fd)
             except OSError as e:
-                raise Refused(f"mount source {said!r}: {os.strerror(e.errno)}"
-                              + (" (a symlink on the way)" if e.errno in (errno.ELOOP, errno.ENOTDIR) else "")) from None
+                raise (Missing if e.errno == errno.ENOENT else Refused)(
+                    f"mount source {said!r}: {os.strerror(e.errno)}"
+                    + (" (a symlink on the way)" if e.errno in (errno.ELOOP, errno.ENOTDIR) else "")) from None
             os.close(fd)
             fd = nfd
             if not last:

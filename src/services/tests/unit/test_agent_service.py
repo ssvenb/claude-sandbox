@@ -130,11 +130,11 @@ def test_the_agents_home_is_kept_for_a_plugin_of_the_run_to_take(served):
     served.open(RUN)
     agent, plugin = Hook(f"agent:a@{RUN}", served.env), Hook(f"plugin:p@{RUN}", served.env)
     assert service.agent_home_spec(plugin) == []
-    service.agent_home_handed(agent, ["mount:rw:/home/node:/h", "env:X=a b"])
+    service.agent_home_handed(agent, ["volume:rw:/home/node:home/a/0a1b2c", "env:X=a b"])
     taken = service.agent_home_spec(plugin)
-    assert taken == ["mount:rw:/home/node:/h", "env:X=a b"]
+    assert taken == ["volume:rw:/home/node:home/a/0a1b2c", "env:X=a b"]
     taken.append("env:PLANTED=1")  # a copy: what a plugin does with it is not the agent's home
-    assert service.agent_home_spec(plugin) == ["mount:rw:/home/node:/h", "env:X=a b"]
+    assert service.agent_home_spec(plugin) == ["volume:rw:/home/node:home/a/0a1b2c", "env:X=a b"]
     service.agent_home_handed(agent, [])
     assert service.agent_home_spec(plugin) == []
 

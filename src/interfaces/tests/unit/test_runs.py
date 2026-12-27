@@ -115,7 +115,7 @@ def orchestrate(sb, monkeypatch):
             return {"credentials": str(sb.tmp / "credentials")}
 
         def mount(self):
-            return f"mount:ro:/run/credentials:{sb.tmp / 'credentials'}"
+            return "secret:/run/credentials:credentials/0a1b2c-1a2b3c4d"
 
         def mint(self):
             self.record.minted = True

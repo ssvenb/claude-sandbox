@@ -272,6 +272,7 @@ class Sandbox(Service):
                                              "session": ("string", False)},
                          log=get_logger("sandbox service"), has_jobs=True)
         self.sessions: held.Sessions | None = None
+        self.taken_back = threading.Event()  # the runs and the sessions of before are (restore): from here on it is known what is wanted
         self.specs: dict[str, Spec] = {}
         self.staged: dict[str, threading.Event] = {}
         self.loaded: dict[str, threading.Event] = {}  # a run's job has loaded its plugins and agent (declared)
@@ -413,6 +414,7 @@ class Sandbox(Service):
             shutil.rmtree(folder, ignore_errors=True)
         self.sessions = held.Sessions(self.dir, self.store, self.home, self._launching, self._never_connected, self._over)
         self.sessions.restore()
+        self.taken_back.set()
         for run_id in sorted(tied - runs):
             self._untie(run_id, threading.Event(), threading.Event())
         threading.Thread(target=self.contained.follow, daemon=True, name="containers").start()
@@ -476,6 +478,7 @@ class Sandbox(Service):
 
     def _tidy(self, sid: str) -> None:
         """SBX-33, NET-07: nothing left of a session of which nothing goes on; tried again where the runtime does not answer."""
+        self.taken_back.wait()  # a run of before may end while the service still starts
         for _ in range(UNTIES):
             with self.turn_of(f"session {sid}"):
                 if self.wanted(sid):

@@ -4,13 +4,12 @@
 ;
 ; A situation is one of four places the authentication file is read from: the sandbox's run, whichever
 ; driver started it; the web UI's settings form; the web UI's menu General; a plugin's `suggest`
-; program, which is handed the user's settings directory, where a host stage is handed its run's plan's (AUTH-24). For a run: where the settings
-; directory is, the authentication file (there or not, open to its group or others, well formed or
-; not), the types the plugins and agents declare (malformed, declared differently, the setting's type
+; program, which is handed a directory made for it, where a host stage is handed its run's plan's (AUTH-24). For a run: whether there is
+; an authentication file, the types the plugins and agents declare (malformed, declared differently, the setting's type
 ; declared by none), the one authentication setting of the run that names an entry (none, one taking
 ; one type that the sandbox checks, or one its owner reads itself), the entry it names and one field of
 ; its `fills`, how the run got the name (`--set`, a list of `{kind, auth}` entries) and whether `--set`
-; names a variable an entry fills. For the page: a secret field set, an upload, a save and whether it
+; names a variable an entry fills. For the page: a secret field set, an upload, a save, whether what it saves is well formed and whether it
 ; sends a masked secret back. "Stop with an error message" is a stop: the run's host stages and its
 ; container do not start.
 

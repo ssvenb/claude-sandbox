@@ -95,21 +95,15 @@ The third diagram shows one client's connection and its requests.
 ```mermaid
 stateDiagram-v2
     state "Connected, hello due" as Hello
-    state "Request held, directories not known yet" as Held
     state "Served" as Served
     state "Refused, connection ended" as Ended
     state "Request refused, naming which" as Refused
     state "Answered" as Answered
 
     [*] --> Hello : a client connects to the user's one service, its systemd unit (POLL-01)
-    Hello --> Ended : its settings directory, or the one a run's plan was read from, is another (POLL-22)
-    Hello --> Served : the same paths
-    Hello --> Held : a request before the service knows its directories (POLL-46)
-    Held --> Served : paths answered, the request answered as if it had come then (POLL-46)
-    Held --> Ended : paths answered, the client's settings directory is another (POLL-22, POLL-46)
-    Held --> Refused : paths failed or no executor for 10 s, answered failed with why (POLL-47)
+    Hello --> Served : hello answered
     Served --> Ended : a request line over 1 MiB (SEC-44)
-    Served --> Refused : a project not of its directory, as the user's executor finds, a plugin not enabled, a source or action not registered (POLL-19, POLL-25, POLL-48)
+    Served --> Refused : a project that there is not, as the stack's executor finds, a plugin not enabled, a source or action not registered (POLL-19, POLL-25, POLL-48)
     Served --> Refused : an action's argument over 64 KiB (SEC-45)
     Served --> Answered : get, the view as last composed (POLL-14)
     Served --> Answered : subscribe, the view, then each change (POLL-16)

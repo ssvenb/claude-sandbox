@@ -5,7 +5,7 @@ servers behind sign-in, › Claude sign-in state, › VS Code and › Developmen
 Web UI › Installation and launch, › Network exposure, › Google sign-in, › Demo servers behind sign-in,
 › VS Code and › Development server (SPEC-39). It covers how the web server's image's build builds the
 pages, how `serve.sh` and the web UI server start or refuse to, what the web server in front of it hands out itself and passes on, which
-requests the web UI server lets through and what it answers them, how `--sign-in` puts the Google sign-in in front of both, how the dashboard checks Claude's sign-in and warns of a failed after-sign-in hook, how a
+requests the web UI server lets through and what it answers them, how `--sign-in` puts the Google sign-in in front of both, how the dashboard checks an agent's sign-in and warns of a failed after-sign-in hook, how a
 run's VS Code opens and goes, and what the development server passes on.
 
 Each situation is one event, and the diagrams show one event each. Each transition is labelled with
@@ -121,7 +121,7 @@ stateDiagram-v2
     UpTls --> [*]
 ```
 
-## The dashboard's Claude sign-in check
+## The dashboard's check of an agent's sign-in
 
 ```mermaid
 stateDiagram-v2

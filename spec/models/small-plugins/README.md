@@ -31,7 +31,7 @@ stateDiagram-v2
     state "Run ended" as Ended
 
     [*] --> Checks
-    Checks --> Stopped : certificates directory missing or without a certificate (CA-04)
+    Checks --> Stopped : install.sh handed over no certificate (CA-04)
     Checks --> Stopped : a service of no known type or a second of one type, an auth missing or of another type (VPN-03, VPN-04)
     Checks --> Stopped : no /dev/net/tun, as the runtime port answers (VPN-06)
     Checks --> Stopped : a netbird-setup-key, which would enter the container (NB-06)
@@ -39,7 +39,7 @@ stateDiagram-v2
     Checks --> Stopped : AnyConnect server, routes or domains malformed, no openconnect (AC-02, AC-12, AC-17)
     Checks --> Stopped : AnyConnect login asks for more than username and password, or fails (AC-06, AC-07)
     Checks --> Stopped : docker without Sysbox (VIRT-03), kvm without /dev/kvm, as the runtime port answers (VIRT-06)
-    Checks --> Boot : a non-certificate file skipped with a warning (CA-05), key minted (NB-03), logged in (AC-03)
+    Checks --> Boot : a file that is no certificate skipped with a warning (CA-05), key minted (NB-03), logged in (AC-03)
     Boot --> Boot : own Docker daemon fails, warned (VIRT-08)
     Boot --> Boot : resolver of its containers does not start, warned once, daemon started all the same (VIRT-11)
     Boot --> Mesh : enrolled, briefed on its peer name (NB-02, NB-13)

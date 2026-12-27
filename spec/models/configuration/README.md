@@ -17,7 +17,6 @@ stateDiagram-v2
     state "Arguments read" as Args
     state "Run refused with an error message, exit status 1" as Refused
     state "The project file of --project" as Named
-    state "The project file PROJECT_CONFIG_FILE names" as EnvFile
     state "The project group's own run, no project file, no repo" as GroupRun
     state "Configuration laid side by side" as Config
     state "Plugin off" as Off
@@ -34,12 +33,9 @@ stateDiagram-v2
     Args --> GroupRun : --group without --project, one of the system's groups (CFG-22)
     Args --> Named : --project and --group, the role orchestrates the group, the group one of the system's and the project's file exists: the orchestrator's run on that project (CFG-03, ORC-231)
     Args --> Refused : --group, no such group (CFG-23), or --project and --group with no role or one that does not orchestrate the group (CFG-24), or --project and --group, no such project file (CFG-21)
-    Args --> EnvFile : neither, PROJECT_CONFIG_FILE a file (CFG-11)
-    Args --> Refused : neither, PROJECT_CONFIG_FILE unset (CFG-20) or no file (CFG-25)
+    Args --> Refused : neither (CFG-20)
     Named --> Config : its group one of the system's (CFG-19)
-    EnvFile --> Config : its group one of the system's (CFG-19)
     Named --> Refused : no group or an unknown one (CFG-19), a key in the wrong file (CFG-18), one no owner declares outside the project file (CFG-26), a repo that is no git URL (CFG-08)
-    EnvFile --> Refused : as for --project's file (CFG-19, CFG-18, CFG-26, CFG-08)
     GroupRun --> Refused : a key in the wrong file (CFG-18), or one no owner declares (CFG-26)
     GroupRun --> Config : group, role and settings.json only (CFG-22)
     Config --> Off : neither switched on nor enabled by its settings (PLG-01)

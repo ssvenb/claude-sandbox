@@ -5,7 +5,7 @@
 ; FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is the run's agent and what its configuration says (the profile's `auth`, the agent's
-; `homeMount`, whether a plugin supplies the agent's credentials, the claude agent's `mcp` setting, the
+; login (whether somebody signed in to the agent), whether a plugin supplies the agent's credentials, the claude agent's `mcp` setting, the
 ; deepseek profile's `apiUrl`), what the run finds on this machine (the user's login, the copilot
 ; config.json, what GitHub names as the Copilot API, what DeepSeek Harness offers), how the run is started
 ; (in a terminal or as a chat, resumed or not, with a briefing or a task) and what the agent still keeps of

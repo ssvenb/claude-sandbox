@@ -7,7 +7,7 @@
 ; A situation is one run, seen through seven independent facets: one limit on what the agent can do
 ; (where it is enforced), one credential (what kind it is), one piece of code the host might run (where it
 ; comes from, and which process would run it), one thing that comes out of the container, one git
-; operation the web UI asks of the run, the agent's home copy, and data-mounts. Each facet is a variable of
+; operation the web UI asks of the run, and data-mounts. Each facet is a variable of
 ; its own, so every combination is a situation. "Stop the run with an error message" is a stop: the run's
 ; container does not start.
 ;

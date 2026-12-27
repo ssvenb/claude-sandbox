@@ -6,7 +6,7 @@
 ; FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is one start of the sandbox's run, whichever driver started it: `--project`, `--group`
-; and `PROJECT_CONFIG_FILE` as given; the project file's keys (its group, a setting in the wrong file,
+; as given; the project file's keys (its group, a setting in the wrong file,
 ; its repo); one plugin, with its manifest (enabled by a switch or by its settings, its
 ; `requiredAgent`), its `enabled` and whether any of its settings is set in the run's configuration
 ; (the project file, the group's, the role's, laid side by side); the role's `targetBranch` for the

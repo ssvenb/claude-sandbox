@@ -7,17 +7,17 @@ CLI, with at most one request on a claude route. It also covers one of the agent
 outside a run. The claude agent's chat bridge is [its own model](../chat-bridge/README.md) (SPEC-35).
 
 Each transition is labelled with its condition and the requirements whose clauses give it. "No own
-credential" means the profile sets no `auth` and `homeMount` is off. What holds wherever the run goes on
+credential" means the profile sets no `auth` and nobody is signed in to the agent on the dashboard. What holds wherever the run goes on
 is not drawn:
 
 - the credential stays out of the container (AGT-08, AGT-36, AGT-65);
 - the routes allow only their listed paths (AGT-10, AGT-43, AGT-60);
 - the token goes to Copilot's part of GitHub alone (AGT-49);
-- the copilot home is copied, kept and never copied back (AGT-38..AGT-42);
+- the run's home holds nothing of the user's own (AGT-94, AGT-95), and copilot's is kept (AGT-38, AGT-39);
 - the dsh home is kept (AGT-62);
-- the MCP servers' entries are as stated (AGT-23, AGT-25, AGT-26, AGT-28, AGT-30, AGT-51).
+- the connectors' entries are as stated (AGT-23, AGT-25, AGT-26).
 
-The refusals that Settings gives (SET-04, SET-10, SET-68) belong to the agent settings' model, and
+The refusals that Settings gives (SET-04, SET-10) belong to the agent settings' model, and
 appear here as "another model's stop".
 
 ```mermaid
@@ -26,7 +26,7 @@ stateDiagram-v2
     state "Home hooks, before the plugins' host stages" as Home
     state "Host hooks, after the plugins' host stages" as Host
     state "Start stopped with an error message" as Stopped
-    state "claude: credential and MCP servers" as Claude
+    state "claude: credential and connectors" as Claude
     state "copilot: credential and Copilot API" as Copilot
     state "deepseek: API URL and key" as Deepseek
     state "Routes declared, container gets proxied URLs and placeholder" as Routes
@@ -37,8 +37,7 @@ stateDiagram-v2
     state "Conversation carried on" as Carried
     state "New conversation" as New
     state "Request on a claude route" as Request
-    state "Token refreshed and written back" as Refreshed
-    state "Stale token sent as it is" as AsIs
+    state "Token refreshed, the agent service keeps it" as Refreshed
     state "Hook outside a run" as Outside
     state "Hooks run" as HooksRun
     state "Reported failed; signed in / run deleted all the same" as Failed
@@ -54,15 +53,15 @@ stateDiagram-v2
     Load --> Stopped : a home.sh, host.sh, after-sign-in.sh or forget-run.sh (AGT-83)
     Load --> Home : register(api) gave the hooks (AGT-74, AGT-75)
     Home --> Host : every plugin's host stage done (AGT-76)
-    Host --> Stopped : another model's stop (SET-04, SET-10, SET-68)
+    Host --> Stopped : another model's stop (SET-04, SET-10)
     Host --> Claude : agent claude
     Host --> Copilot : agent copilot
     Host --> Deepseek : agent deepseek
 
-    Claude --> Stopped : mcp malformed, a server of no known kind, a clash (AGT-86)
+    Claude --> Stopped : mcp malformed, a clash (AGT-86)
     Claude --> Stopped : mcp names what does not exist (AGT-32)
     Claude --> Stopped : a connector named, no login or listing fails (AGT-21, AGT-22)
-    Claude --> Stopped : on the login, none in .credentials.json (AGT-85)
+    Claude --> Stopped : on the login, not a complete one (AGT-85)
     Claude --> Routes : claude-token or login (AGT-06, AGT-10, AGT-11, AGT-14), the mcp setting's alone (AGT-16, AGT-18, AGT-31)
     Claude --> NoRoute : no own credential, a plugin's (AGT-06, AGT-15)
 
@@ -91,10 +90,7 @@ stateDiagram-v2
     New --> Request
     Request --> Refreshed : the login's token lapses within 5 min (AGT-12), a new sign-in taken within 2 s (AGT-13)
     Request --> SignInAgain : the login's refresh fails, 502 saying to sign in to Claude again (AGT-91, CPX-06)
-    Request --> Refreshed : an MCP server's token lapses, a refresh token, the refresh works (AGT-29)
-    Request --> AsIs : the MCP server's refresh fails (AGT-29)
     Refreshed --> [*]
-    AsIs --> [*]
     SignInAgain --> [*]
     Carried --> [*]
     New --> [*]

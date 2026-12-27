@@ -1,11 +1,11 @@
 ; The agent settings' model (SPEC-29): which agent and profile one run of the sandbox runs, where the
-; agent's credentials come from, its home mount, its CLI version, model and reasoning effort, and whose
+; agent's credentials come from, its CLI version, model and reasoning effort, and whose
 ; uid the agent's user takes, as clauses "condition over situation variables → outcome values".
 ; FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is one start of the sandbox's run, whichever driver started it: new or resumed (and
 ; what a resumed run kept), the project group's agent and `agentProfile`, the run's profile's `auth`,
-; `agentVersion` and `env`, the agent's `homeMount` and `homeDir`, whether a plugin provides the
+; `agentVersion` and `env`, whether somebody is signed in to the agent on the dashboard, whether a plugin provides the
 ; agent's credentials, the role's `model` and `effort` for the group, what was picked in the run's
 ; composer, and who runs it. "Refuse the run" is the outcome `run refused`; which refusal comes first
 ; is no matter here, and no requirement of these sections says the run goes on, so `run` need not be

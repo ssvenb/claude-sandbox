@@ -47,7 +47,6 @@ stateDiagram-v2
     Rerun --> [*]: changes nothing, status 0 (INST-25, INST-107)
     Help --> Checks: no --help
     Checks --> [*]: host lacks git, jq, curl, docker or python3 / status 1 (INST-21)
-    Checks --> [*]: --project without --group / error, nothing changed (INST-51)
     Checks --> [*]: --skip names no driver / error, nothing changed (INST-53)
     Checks --> [*]: manifest invalid / error, nothing changed (INST-59)
     Checks --> [*]: duplicate launcher or flag / error, nothing changed (INST-60)
@@ -55,7 +54,7 @@ stateDiagram-v2
     Checks --> EnvFile: checks pass
     EnvFile --> [*]: a value has a line break / status 1, file unchanged (INST-140)
     EnvFile --> Setup: the stack's environment file worked out, handed over with the stack's options (INST-88)
-    Setup --> Drivers: --dev: test tools (INST-27) · --project/--group: project file (INST-28, INST-45), group added (INST-50) · daemon cache low: hint (INST-43)
+    Setup --> Drivers: --dev: test tools (INST-27) · daemon cache low: hint (INST-43)
     Drivers --> [*]: run as root / web driver not installed
     Drivers --> [*]: a driver's install hook fails / status 1 (INST-67)
     Drivers --> [*]: web skipped / nothing installed, no container of its in the stack, an earlier run's launchers left (INST-26, INST-54), flag ignored (INST-55), status 0

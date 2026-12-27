@@ -6,6 +6,7 @@ and started again under an orchestrator's open requests. Requests are sent with 
 container as anything in it may send them (acceptance/delegation_service.py's Asked)."""
 import json
 import os
+import shutil
 import sys
 import time
 
@@ -13,6 +14,7 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance.delegation_service import (DRIVER_UNIT, Asked, Delegating, OrchestratorDriver, needs_split, run_env, split)
+from acceptance.planning import Opened
 from acceptance.services import ADDRESSES, SANDBOX, host_environment, needs_services, prepare, service_daemon
 from acceptance.services import until as waiting
 from interfaces.driver.host import sessions
@@ -241,8 +243,9 @@ def test_ORC_300_no_event_is_delivered_while_the_driver_is_not_connected(hub):
 
 @pytest.mark.parametrize("named", [True, False], ids=["the file names it", "the file lacks it"])
 def test_ORC_301_INST_90_the_driver_takes_its_settings_directory_from_the_environment_file(hub, named):
-    """ORC-301, INST-90: started with a SANDBOX_SETTINGS_DIR of its own, the driver takes the environment
-    file's, or, where the file has none, the default (~/.config/claude-sandbox): a session's triggers,
+    """ORC-301, INST-90, USR-19: started with a SANDBOX_SETTINGS_DIR of its own, the driver goes by the environment
+    file's, or, where the file has none, the default (~/.config/claude-sandbox), as the user's executor does, which takes its
+    environment from the same file (JOB-04) and reads the settings for it: a session's triggers,
     kept in its run's record (ORC-270), are that directory's roles.json's. (INST-91, INST-94, a missing
     or unsafe file: tests/acceptance/test_environment.py.)"""
     needs_split()
@@ -253,6 +256,10 @@ def test_ORC_301_INST_90_the_driver_takes_its_settings_directory_from_the_enviro
         (folder / "roles.json").write_text(json.dumps({"coder": {"triggers": [triggering.trig(triggering.PASSED, message)]}}))
     if not named:
         (default / "environment").write_text(f"PATH={os.environ['PATH']}\n{ADDRESSES}={os.environ[ADDRESSES]}\n")
+        for of in ("settings.json", "projects", "groups"):  # what the run's plan needs there
+            (shutil.copytree if (hub.settings / of).is_dir() else shutil.copy)(hub.settings / of, default / of)
+        hub.env.pop("SANDBOX_SETTINGS_DIR")  # the run's starter's, which may name no other (USR-24)
+        hub.executed({k: v for k, v in os.environ.items() if k != "SANDBOX_SETTINGS_DIR"})
     hub.service.orchestrator.stop()
     hub.service.orchestrator.start(SANDBOX_SETTINGS_DIR=str(inherited))
     hub.start("a1a1a1")
@@ -260,6 +267,50 @@ def test_ORC_301_INST_90_the_driver_takes_its_settings_directory_from_the_enviro
     assert hub.until(lambda: "triggers" in json.loads(record.read_text()), 20), f"ORC-270: {record.read_text()}"
     kept = json.dumps(json.loads(record.read_text())["triggers"])
     assert ("from the file" if named else "from the default") in kept, f"ORC-301: the triggers taken: {kept}"
+
+
+# --- USR-01, USR-19: where it has the settings from (stage 5, step 5.5) -------------------------------------
+
+def read_by_the_driver(opened, settings, home) -> list[str]:
+    """What of the user's own files the driver's own process opened or listed, but for the environment file it starts from (INST-90)."""
+    return [path for path in opened.below(settings, home / ".config/claude-sandbox", home / ".claude") if path != str(home / ".config/claude-sandbox/environment")]
+
+
+def test_USR_01_USR_19_the_driver_opens_none_of_the_users_files_for_an_orchestrators_tools(apart, tmp_path):
+    """USR-01, USR-19: which projects the group has, which roles there are and which of them orchestrate it, and a project's repo, the driver asks the sandbox service for, which has the user's executor read them: each tool is
+    answered by what the files say as it is called, and the driver's own process opened and listed nothing in the settings directory."""
+    settings, opened = tmp_path / "settings", Opened(tmp_path / "heard")
+    apart.service.start()
+    apart.orchestrator.start(**opened.env)
+    container = apart.driver.open(WORK, run_env(os.environ, "work", "lead", RUN_ID=WORK, RUN_BRANCH=f"claude-code/20261227-{WORK}"))  # its own branch, for create_branch (ORC-180)
+    group = Asked(container, "group").answer()
+    assert "app" in json.dumps(group.get("ok")) and "coder" in json.dumps(group.get("ok")) and "blog" not in json.dumps(group.get("ok")), f"ORC-55: {group}"
+    refused = Asked(container, "start_session", project="app", role="lead", task="x").answer()
+    assert refused.get("error", {}).get("kind") == "refused", f"ORC-65: {refused}"
+    (settings / "projects/later.json").write_text(json.dumps({"group": "work"}))
+    (settings / "roles.json").write_text(json.dumps({"lead": orchestrating("work"), "boss": orchestrating("home"), "coder": {}, "added": {}}))
+    group = json.dumps(Asked(container, "group").answer().get("ok"))
+    assert "later" in group and "added" in group, f"USR-19: not as the files are now: {group}"
+    branch = Asked(container, "create_branch", project="later").answer()
+    assert "later" in branch.get("error", {}).get("message", ""), f"ORC-184: a project without a repo: {branch}"
+    started = Asked(container, "start_session", project="later", role="added", task="x").answer()
+    assert "ok" in started, f"ORC-65: {started}"
+    found = read_by_the_driver(opened, settings, apart.orchestrator.home)
+    assert not found, f"USR-01: the orchestrator driver itself opened the user's own files: {found}"
+
+
+def test_USR_01_USR_19_ORC_270_the_driver_opens_none_of_the_users_files_for_a_sessions_triggers(hub, tmp_path):
+    """USR-01, USR-19, ORC-270: the triggers that a session's role has in roles.json as it starts are kept in its run's record, and the driver's own process opened and listed nothing in the settings directory."""
+    needs_split()
+    opened = Opened(tmp_path / "heard")
+    hub.roles({"coder": {"triggers": [triggering.trig(triggering.PASSED, "as it starts")]}})
+    hub.service.orchestrator.stop()
+    hub.service.orchestrator.start(**opened.env)
+    hub.start("a1a1a1")
+    record = hub.record_file("a1a1a1")
+    assert hub.until(lambda: "as it starts" in json.dumps(json.loads(record.read_text()).get("triggers")), 60), f"ORC-270: {record.read_text()}"
+    found = read_by_the_driver(opened, hub.settings, hub.home)
+    assert not found, f"USR-01: the orchestrator driver itself opened the user's own files: {found}"
 
 
 # --- ORC-302: who asks, and who may answer ------------------------------------------------------------

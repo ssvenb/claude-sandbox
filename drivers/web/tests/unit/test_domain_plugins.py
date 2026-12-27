@@ -160,6 +160,7 @@ def test_a_refresh_the_polling_service_cannot_do_leaves_the_last_view_standing(p
 def test_the_watch_wants_every_project_of_the_directory_and_one_added_too(tmp_path, monkeypatch, polling):
     """WEB-232: every project wanted (naming no interval: Watch.want takes none) while the server
     runs, a project added since within WATCH_EVERY seconds; the views kept as they come."""
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))
     listing = tmp_path / "projects"
     listing.mkdir()
     (listing / "a.json").write_text("{}")
@@ -184,7 +185,7 @@ def test_the_watch_wants_every_project_of_the_directory_and_one_added_too(tmp_pa
             self.closed = True
     monkeypatch.setattr(plugins.views, "Watch", Watch)
     monkeypatch.setattr(plugins, "WATCH_EVERY", 0.01)
-    plugins.watch(listing, stop)
+    plugins.watch(stop)
     assert wanted == [["a"], ["a", "b"], ["a", "b"]]
     assert state.described["a"] == {"lists": [], "notes": [], "run_items": [], "session_items": []}
     assert state.watch.closed and state.watch.error == "its directory went"
@@ -363,23 +364,13 @@ def test_a_servers_answer_is_taken_for_a_while_and_asked_once_at_a_time(monkeypa
     assert asked == [(("h", 1),)] and plugins._up[("h", 1)] == (-1, True)
 
 
-def test_a_runs_checkout_is_found_where_a_plugin_says_it_is(tmp_path):
-    (tmp_path / "proj-20261112-0a1b2c").mkdir()
-    state.described["/proj"] = {"checkout": f"{tmp_path}/*-{{run_id}}"}
-    assert plugins.checkout("/proj", "0a1b2c") == str(tmp_path / "proj-20261112-0a1b2c")
-    assert plugins.checkout("/proj", "ffffff") is None and plugins.checkout("/proj", None) is None
-    assert plugins.checkout("/other", "0a1b2c") is None  # no plugin of that project keeps one
-
-
-def test_a_plugins_command_is_asked_for_by_name_for_a_run_with_a_checkout(tmp_path, asked):
+def test_a_plugins_command_is_asked_for_by_name(asked):
     """SBX-22, SVC-83, MIR-09, MIR-12: the plugin's and the command's names alone, never what the view says it is: no server
-    runs it. None, and nothing asked, where the view has no such command or the run no checkout here; None where it failed."""
-    (tmp_path / "proj-20261112-0a1b2c").mkdir()
-    state.described["/proj"] = {"checkout": f"{tmp_path}/*-{{run_id}}", "commands": {"p": {"list": ["cat", "said"]}}}
+    runs it. None, and nothing asked, where the view has no such command; None where it failed, or the service says the run has no mirror."""
+    state.described["/proj"] = {"commands": {"p": {"list": ["cat", "said"]}}}
     asked.command = [{"path": "a.py"}]
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") == [{"path": "a.py"}]
     assert asked == [("command", "0a1b2c", "p", "list", None)]
-    assert plugins.plugin_command("/proj", "ffffff", "p", "list") is None  # no checkout of that run here
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "other") is None  # no such command
     assert plugins.plugin_command("/proj", "0a1b2c", "q", "list") is None  # nor plugin
     assert len(asked) == 1
@@ -387,11 +378,10 @@ def test_a_plugins_command_is_asked_for_by_name_for_a_run_with_a_checkout(tmp_pa
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") is None and len(asked) == 2
 
 
-def test_a_plugins_command_takes_the_pages_arg_only_where_it_declares_one(tmp_path, asked):
+def test_a_plugins_command_takes_the_pages_arg_only_where_it_declares_one(asked):
     """MIR-13: the arg is data: one argument in place of the command's last, {arg}; a command without one is
     refused it, and one with it is not run without it."""
-    (tmp_path / "proj-20261112-0a1b2c").mkdir()
-    state.described["/proj"] = {"checkout": f"{tmp_path}/*-{{run_id}}", "commands": {"p": {"diff": ["show", "--x", "{arg}"], "list": ["ls"]}}}
+    state.described["/proj"] = {"commands": {"p": {"diff": ["show", "--x", "{arg}"], "list": ["ls"]}}}
     asked.command = 1
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "diff", "-rf x") == 1
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "diff", "") == 1  # an empty one is one

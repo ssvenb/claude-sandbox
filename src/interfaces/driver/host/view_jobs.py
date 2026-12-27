@@ -11,7 +11,7 @@ from pathlib import Path
 from common.host import Die
 from interfaces.agent.host.agents import resolve_agent
 from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, providers_of, view_env
-from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors
+from interfaces.plugin.host.plugins import discover, plugin_root, resolve
 
 from . import run_jobs, versions, views
 from .auth import apply_auth
@@ -119,9 +119,7 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
         plugins.append(entry)
     return {"agent": ctx.agent.name, "repo": ctx.repo, "plugins": plugins, "sources": sources, "notes": ctx.notes,
             # The token providers of the configuration without a role, for the credentials service (CRED-13).
-            "providers": providers_of(loaded),
-            # Where a run's /workspace is on this machine (its mirror), `{run_id}` standing for the run.
-            "checkout": f"{workspace_mirrors(ctx.env)}/*-{{run_id}}"}
+            "providers": providers_of(loaded)}
 
 
 def worker(name: str, plugin: str, source_: str) -> int:

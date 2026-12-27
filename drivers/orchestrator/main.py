@@ -52,8 +52,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import (Die, Repeated, config, delegation, environment, get_logger, records, say, scopes,  # noqa: E402
-                                    sessions, views)
+from interfaces.driver.host import (Die, Repeated, config, delegation, environment, get_logger, records, say, sessions,  # noqa: E402
+                                    settings, views)
 
 MAX_SESSIONS = 3
 WAIT = 600         # seconds a wait lasts when it names no timeout, and at most (the contract's)
@@ -80,7 +80,7 @@ class Orchestrator:
         # kept it (SET-78) is its integration branch on every other project (ORC-180).
         self.started_on, self.own_branch = started_on, own_branch
         self.max, self.allowed = max_sessions, tuple(allowed)
-        self.env = env  # its run's starter's: what the sessions it starts run with, and whose configuration it checks
+        self.env = env  # its run's starter's: what the sessions it starts run with; the settings are asked for with this process's own (USR-19)
         self.lock = threading.Lock()  # one start at a time: the limit holds
         self.polling = polling  # the polling service, for the forge's operations (ORC-183)
         self.seen = {}  # run id: how its session was when a wait last answered (before the first: when its requests began to be taken)
@@ -99,13 +99,13 @@ class Orchestrator:
     # --- what it may start ---------------------------------------------------------------------
 
     def projects(self):
-        return delegation.projects(self.env, self.group)
+        return delegation.projects(os.environ, self.group)
 
     def roles(self):
         """The roles it may hand out: any but its own and those that orchestrate its group, of
         --roles when given (ORC-65, ORC-73)."""
-        orchestrators = delegation.orchestrators(self.env, self.group)
-        return {name: r for name, r in delegation.roles(self.env).items()
+        orchestrators = delegation.orchestrators(os.environ, self.group)
+        return {name: r for name, r in delegation.roles(os.environ).items()
                 if name != self.role and name not in orchestrators and (not self.allowed or name in self.allowed)}
 
     def _may(self, project, role):
@@ -113,7 +113,7 @@ class Orchestrator:
             raise delegation.Refused(f"'{project}' is not a project of the group '{self.group}'", "refused")
         if role == self.role:
             raise delegation.Refused(f"'{role}' is this orchestrator's own role: it hands out any other", "refused")
-        if role in delegation.orchestrators(self.env, self.group):
+        if role in delegation.orchestrators(os.environ, self.group):
             raise delegation.Refused(f"'{role}' orchestrates the group '{self.group}': "
                                      "an orchestrator starts no other orchestrator", "refused")
         if role not in self.roles():
@@ -290,7 +290,7 @@ class Orchestrator:
         more than one plugin provides it (ORC-184), or its provider failed (ORC-189)."""
         if project not in self.projects():
             raise delegation.Refused(f"'{project}' is not a project of the group '{self.group}'", "refused")
-        if not delegation.repo(self.env, project):
+        if not delegation.repo(os.environ, project):
             raise delegation.Refused(f"project '{project}' has no repo", "refused")
         try:
             return self.polling(self.env).provided(project, name, arg)
@@ -579,15 +579,21 @@ class Triggers:
 
     def look(self):
         """Each live session's triggers taken where they are not yet (ORC-270), and the projects of
-        those with triggers wanted, those of no such session any more no longer (ORC-271, ORC-111)."""
-        wanted = set()
+        those with triggers wanted, those of no such session any more no longer (ORC-271, ORC-111). A Die, once
+        that is done, where nobody could say a session's triggers: it is looked at again next time."""
+        wanted, unread = set(), None
         for s in latest(self.held.list()).values():
             project = (s.get("meta") or {}).get("project") or ""
-            if s["exit"] is None and project and self.triggers(s):
-                wanted.add(project)
+            try:
+                if s["exit"] is None and project and self.triggers(s):
+                    wanted.add(project)
+            except Die as e:
+                unread = e
         with self.watching:
             if not self.stopping.is_set():
                 self.want(frozenset(wanted))
+        if unread is not None:
+            raise unread
 
     def triggers(self, s):
         """A live session's triggers, as its run's record keeps them for it; where the record keeps
@@ -601,8 +607,8 @@ class Triggers:
             return [t for t in kept["list"] if isinstance(t, dict) and isinstance(t.get("event"), str)
                     and isinstance(t.get("message"), str)]
         try:
-            roles = scopes.load_roles(self.env)
-        except Exception as e:  # noqa: BLE001 - Die: a roles file that is no JSON object
+            roles = settings.read("roles", self.env) or {}
+        except ValueError as e:  # a roles file that is no JSON object; where nobody can say (a Die), it is looked at again next time
             log.warning(f"session {s['id']}: its role's triggers cannot be read: {e}; it has none")
             roles = {}
         taken = role_triggers(roles, (s.get("meta") or {}).get("role") or "")
@@ -690,7 +696,11 @@ class Triggers:
                     log.info(f"session {s['id']} has ended: event {bare(name)} on branch {bare(branch)} is not "
                              "delivered to it (nothing sent, nothing resumed)")
                 continue
-            messages = [t["message"] for t in self.triggers(s) if t["event"] == name]
+            try:
+                messages = [t["message"] for t in self.triggers(s) if t["event"] == name]
+            except Die as e:
+                log.warning(f"session {s['id']}: its role's triggers cannot be read now: {e}; event {bare(name)} on branch {bare(branch)} is not delivered to it")
+                continue
             for message in messages:
                 self.held.prompt(s["id"], filled(message, event))
             if messages:

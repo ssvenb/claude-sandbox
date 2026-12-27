@@ -251,43 +251,84 @@ def test_SEC_110_no_image_makes_its_containers_a_runs_own(tmp_path):
 STATE = ".local/state/claude-sandbox"
 
 
-def mounted(home, path, roots=()):
-    fd = broker.Sources(roots, home=str(home), inside=broker.MOUNTED).open(path, ME)
-    os.close(fd)
-    return True
+@pytest.fixture
+def kept(tmp_path):
+    """The stack's volume, in which the user has `state`, `workspaces` and `data`; `kept.open(path)` what the broker does of a mount's source of that path, below the user's home;
+    `kept.asked` how often it looked where the volume lies."""
+    class Kept:
+        top, home, asked = tmp_path / "volume", tmp_path / "home", 0
+
+        def lies(self):
+            self.asked += 1
+            return str(self.top)
+
+        def open(self, path):
+            fd = broker.Sources([], home=f"{self.home}/", inside=broker.MOUNTED).open(f"{self.home}/{path}".rstrip("/"), ME, self.lies)
+            try:
+                return os.readlink(f"/proc/self/fd/{fd}")
+            finally:
+                os.close(fd)
+    for part in ("home", "volume/state", "volume/workspaces", "volume/data"):
+        (tmp_path / part).mkdir(parents=True)
+    return Kept()
 
 
-@pytest.mark.parametrize("place", broker.MOUNTED)
-def test_SEC_118_a_mount_comes_from_below_the_sandboxs_own_directories_also_one_that_was_made_later(tmp_path, place):
-    sources = broker.Sources([], home=f"{tmp_path}/", inside=broker.MOUNTED)  # as the broker starts: nothing of it is there
-    with pytest.raises(broker.Refused, match="No such file"):
-        sources.open(f"{tmp_path}/{place}/x", ME)
-    (tmp_path / place / "x").mkdir(parents=True)
-    os.close(sources.open(f"{tmp_path}/{place}/x", ME))
+@pytest.mark.parametrize("place, part", zip(broker.MOUNTED, ("workspaces", "data", "state/sessions", "state/agent/homes", "state/credentials/runs"), strict=True))
+def test_SEC_118_a_mount_comes_from_below_the_sandboxs_own_directories_in_the_stacks_volume(kept, place, part):
+    (kept.home / place / "x").mkdir(parents=True)  # what lies in the home is nothing to it
+    with pytest.raises(broker.Refused, match="No such file") as e:
+        kept.open(f"{place}/x")
+    assert repr(f"{kept.home}/{place}/x") in str(e.value) and str(kept.top) not in str(e.value)
+    (kept.top / part / "x/y").mkdir(parents=True)
+    assert kept.open(f"{place}/x") == f"{kept.top}/{part}/x" and kept.open(f"{place}/x/y") == f"{kept.top}/{part}/x/y"
+    asked = kept.asked
     for path in (place, f"{place}-too/x", os.path.dirname(place)):
-        (tmp_path / path).mkdir(parents=True, exist_ok=True)
+        (kept.top / os.path.dirname(part) / f"{os.path.basename(part)}-too/x").mkdir(parents=True, exist_ok=True)
         with pytest.raises(broker.Refused, match="outside the directories") as e:
-            sources.open(f"{tmp_path}/{path}".rstrip("/"), ME)
-        assert repr(f"{tmp_path}/{path}".rstrip("/")) in str(e.value)
+            kept.open(path)
+        assert repr(f"{kept.home}/{path}".rstrip("/")) in str(e.value)
+    assert kept.asked == asked, "Docker is asked where the volume lies for a path in it alone"
 
 
 @pytest.mark.parametrize("path", ["", ".ssh", ".config/claude-sandbox", STATE, f"{STATE}/service.key", f"{STATE}/agent", f"{STATE}/credentials", f"{STATE}/credproxy", f"{STATE}/credproxy/runs/r/s/sandbox", f"{STATE}/delegation/run-r", f"{STATE}/plugin-data"])
-def test_SEC_118_nothing_else_of_the_home_directory_is_mounted(tmp_path, path):
-    (tmp_path / path).mkdir(parents=True, exist_ok=True)
+def test_SEC_118_nothing_else_of_the_home_directory_or_of_the_volume_is_mounted(kept, path):
+    (kept.home / path).mkdir(parents=True, exist_ok=True)
+    if path.startswith(STATE):
+        (kept.top / f"state{path[len(STATE):]}").mkdir(parents=True, exist_ok=True)
     with pytest.raises(broker.Refused, match="outside the directories"):
-        mounted(tmp_path, f"{tmp_path}/{path}".rstrip("/"))
+        kept.open(path)
 
 
-def test_SEC_118_a_link_in_the_place_of_one_of_them_leads_nowhere_and_one_to_the_home_directory_does(tmp_path):
-    """The user may make the first; the second, /home elsewhere, is the machine's."""
-    (tmp_path / "real/.ssh/x").mkdir(parents=True)
-    (tmp_path / "real/.agent-workspaces/x").mkdir(parents=True)
-    (tmp_path / "home").symlink_to(tmp_path / "real")
-    assert mounted(tmp_path / "home", f"{tmp_path}/home/.agent-workspaces/x")
-    os.rename(tmp_path / "real/.agent-workspaces", tmp_path / "real/aside")
-    (tmp_path / "real/.agent-workspaces").symlink_to(tmp_path / "real/.ssh")
-    with pytest.raises(broker.Refused, match="a symlink on the way"):
-        mounted(tmp_path / "home", f"{tmp_path}/home/.agent-workspaces/x")
+def test_SEC_118_a_place_of_the_volume_on_the_host_is_no_source(kept):
+    (kept.top / "workspaces/x").mkdir()
+    for path in (kept.top, kept.top / "workspaces/x"):
+        with pytest.raises(broker.Refused, match="outside the directories"):
+            broker.Sources([], home=str(kept.home), inside=broker.MOUNTED).open(str(path), ME, kept.lies)
+
+
+def test_SEC_118_a_link_in_the_volume_leads_nowhere(kept):
+    """Whoever has the sandbox service may make one."""
+    (kept.top / "state/plugin-data").mkdir()
+    (kept.top / "workspaces/x").symlink_to("../state/plugin-data")
+    (kept.top / "workspaces/up").symlink_to("../state")
+    for path in ("x", "up/plugin-data"):
+        with pytest.raises(broker.Refused, match="symlink"):
+            kept.open(f".agent-workspaces/{path}")
+
+
+def test_SEC_118_the_broker_asks_docker_once_for_each_container_where_the_volume_lies(kept, monkeypatch):
+    for one in ("workspaces/a", "data/b"):
+        (kept.top / one).mkdir()
+    asked = []
+
+    class Asking(broker.Connection):
+        def run(self, argv):
+            asked.append(argv)
+            return f"{kept.top}\n"
+    b = broker.Broker({ME}, broker.Sources([], home=str(kept.home), inside=broker.MOUNTED), stage_dir="/nonexistent", binding=False)
+    mounts = [{"source": f"{kept.home}/{path}"} for path in (".agent-workspaces/a", ".local/share/claude-sandbox/b")]
+    assert Asking(b, None, ME).stage(mounts) == [m["source"] for m in mounts]
+    assert asked == [["volume", "inspect", "--format", "{{.Mountpoint}}", f"claude-sandbox-{ME}"]]
 
 
 @pytest.mark.parametrize("more, allowed", [([], False), (["--allow-root", "{tmp}"], True)])
@@ -302,7 +343,7 @@ def test_SEC_118_the_brokers_own_words_say_where_from(tmp_path, monkeypatch, mor
     monkeypatch.setattr(broker.signal, "signal", lambda *a: None)
     broker.main(["--user", "u", *(m.format(tmp=tmp_path) for m in more)])
     [sources] = made
-    assert set(sources.roots) == {f"/home/of-the-unit/{d}" for d in broker.MOUNTED} | ({str(tmp_path)} if allowed else set())
+    assert set(sources.inside) == {f"/home/of-the-unit/{d}" for d in broker.MOUNTED} and set(sources.roots) == ({str(tmp_path)} if allowed else set())
 
 
 def refused(argv, tmp_path, match=None):

@@ -1,5 +1,5 @@
 """One whole run of the migration script (REQUIREMENTS.md › Installation and running › The migration script: MIG-04, MIG-05, MIG-08 to MIG-10, MIG-13 to MIG-15; SECURITY.md: SEC-134, SEC-135), on a host of the test's own (stack_host.py) with the version before installed by its own installers, a real Docker and a real systemd. Its sandbox service alone is played
-(migrating.SERVICE), so that what is asked of it, and what ran meanwhile, is known; with the real one, and sessions that are resumed after it: test_stack_update.py. What it does where something goes otherwise, each on a host of its own: test_migration_cases.py. What waits for later steps of stage 5: migrating.py.
+(migrating.SERVICE), so that what is asked of it, and what ran meanwhile, is known; with the real one, and sessions that are resumed after it: test_stack_update.py. What it does where something goes otherwise, each on a host of its own: test_migration_cases.py. What it copies: test_migration_copy.py.
 
 The script runs once for the file, as root, from a copy of root's own; each test looks at what it said, did and left."""
 import re
@@ -124,7 +124,7 @@ def test_MIG_10_every_container_with_NAMEs_label_goes_before_the_services_do_and
 
 
 def test_MIG_13_nothing_else_of_the_home_is_another(migrated):
-    """MIG-13, SEC-134: of the home there are gone the old units with their drop-ins, the web UI's launcher and the environment file alone; all else is as it was: a unit of NAME's own whose name begins alike, which runs, the settings; and of the three directories that the stack goes by until step 5.1 all that no service of before writes by itself: the service key, the sessions, the
+    """MIG-13, SEC-134: of the home there are gone the old units with their drop-ins, the web UI's launcher and the environment file alone; all else is as it was: a unit of NAME's own whose name begins alike, which runs, the settings; and of the three directories that the script copies from all that no service of before writes by itself: the service key, the sessions, the
     runs' records, the home copies, the plugins' and the projects' data, what lies in ~/.agent-workspaces; and nothing there is root's."""
     changed = {path for path in {*migrated.before, *migrated.after} if migrated.before.get(path) != migrated.after.get(path)}
     # What the services of before keep there by themselves, and the played one's records of its runs.
@@ -153,7 +153,7 @@ def test_SEC_135_it_prints_no_key_no_token_and_nothing_of_the_environment_file(m
 
 
 def test_MIG_15_it_says_what_ended_what_it_removed_how_the_web_UI_was_bound_and_what_comes_next(migrated):
-    """MIG-15: after the line of what is lost: each session that ended by its id, project and title, and that it can be resumed with its conversation, of the one that had ended before nothing; each old unit, the launcher and root's copy of the broker as removed; `--bind HOST` as the web UI's old unit had it, for ./install.sh; nothing of the three directories which the stack goes by until step 5.1; and, last, the two commands that come next, in their
+    """MIG-15: after the line of what is lost: each session that ended by its id, project and title, and that it can be resumed with its conversation, of the one that had ended before nothing; each old unit, the launcher and root's copy of the broker as removed; `--bind HOST` as the web UI's old unit had it, for ./install.sh; the three directories that it left, with the command that removes them (test_migration_copy.py runs it); and, last, the two commands that come next, in their
     order, install-host.sh's with NAME."""
     said = migrated.done.said
     _, _, after = said.partition("/workspace")
@@ -164,7 +164,8 @@ def test_MIG_15_it_says_what_ended_what_it_removed_how_the_web_UI_was_bound_and_
     unnamed = [what for what in (*(u for u in OLD_UNITS if u != SWEEP[1]), "claude-sandbox-web", BROKER) if what not in after]
     assert not unnamed, f"MIG-15: it does not say that it removed {unnamed}:\n{said}"
     assert re.search(rf"--bind[ =]{re.escape(BIND)}\b", after), f"MIG-15: `--bind {BIND}` is not named:\n{said}"
-    assert not [at for at in DIRECTORIES if at.removeprefix(HOME) in said], f"MIG-15: until step 5.1 the stack goes by these directories, and it speaks of them:\n{said}"
+    unnamed = [at for at in DIRECTORIES if at not in after]
+    assert not unnamed and "sudo " in after, f"MIG-15: it does not say that it left {unnamed}, or not how to remove them:\n{said}"
     first, second = after.rfind(f"install-host.sh --user {NAME}"), after.rfind("/install.sh")
     assert 0 <= first < second, f"MIG-15: the two commands that come next are not named in their order:\n{said}"
 

@@ -157,7 +157,7 @@ def test_a_project_is_not_described_until_a_source_answers_and_get_never_waits(s
     assert view["described"] is False and view["notes"] == [daemon.NOT_DESCRIBED]
     view = until(lambda: (v := d.client().get("p"))["described"] and v)
     assert view["notes"] == [] and view["plugins"] == ["lister"] and view["agent"] == "claude"
-    assert view["repo"] == "https://x/r" and view["checkout"] == "/m/*-{run_id}"
+    assert view["repo"] == "https://x/r"
 
 
 def test_the_view_is_composed_in_the_catalogs_order_with_its_filters_and_pushed_to_subscribers(service, world):
@@ -213,7 +213,7 @@ def test_the_view_says_how_each_sources_last_call_went(service, world):
 
 def test_a_source_not_called_yet_is_said_so():
     """POLL-39."""
-    catalog = {"agent": "", "repo": "", "notes": [], "checkout": "", "plugins": [{"name": "a"}]}
+    catalog = {"agent": "", "repo": "", "notes": [], "plugins": [{"name": "a"}]}
     view = daemon.Poll.compose_from(catalog, [("a", None, None, "s", None, False, None)], None)
     assert view["sources"] == [{"plugin": "a", "source": "s", "last_call": "not yet"}]
 
@@ -810,7 +810,7 @@ def test_a_failing_catalog_is_logged_once_per_reason(tmp_path, capsys):
 
 def test_the_view_says_which_operations_each_plugin_provides():
     """POLL-13, PLG-56: {plugin: [operation, …]} from the catalog, for those that provide any."""
-    catalog = {"agent": "claude", "repo": "", "notes": [], "checkout": "",
+    catalog = {"agent": "claude", "repo": "", "notes": [],
                "plugins": [{"name": "hub", "provides": ["forge.create-branch", "forge.merge"]},
                            {"name": "a", "provides": []}, {"name": "old"}]}
     view = daemon.Poll.compose_from(catalog, [], None)

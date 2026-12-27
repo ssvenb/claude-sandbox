@@ -4,6 +4,9 @@ a run that records each call of the plugin API. DM-01: it asks the sandbox servi
 data directory with `run.pass_data_dir("/data", read_only)` (SBX-09), passing no host path and making no
 directory itself (SVC-50). What the sandbox service then makes and mounts, and a bad project name it
 refuses (DM-04), are src/services/tests/acceptance/test_data_dir.py's."""
+import json
+import re
+
 import pytest
 from support.harness import REPO, load
 
@@ -87,3 +90,34 @@ def test_DM_01_data_mounts_passes_no_host_path_and_makes_no_directory(tmp_path, 
     host_paths = [c for c in run.made() for a in (*c[1], *c[2].values())
                   if isinstance(a, str) and (a.startswith(str(tmp_path)) or "claude-sandbox/data" in a)]
     assert host_paths == [], f"DM-01: data-mounts passes a host path: {host_paths}"
+
+
+# --- what is said of it: DM-05, SEC-20 ---------------------------------------------------------------------------------------------------
+
+DESCRIPTION, README = json.loads((PLUGIN / "plugin.json").read_text())["description"], (REPO / "README.md").read_text()
+
+
+def passages(text: str) -> list[str]:
+    """A text's paragraphs and list items about a project's data, each in one line."""
+    parts = [" ".join(p.split()) for p in re.split(r"\n\s*\n|\n(?=\s*(?:[-*] |\|))", text)]
+    return [p for p in parts if re.search(r"/data\b", p) or "data-mounts" in p]
+
+
+@pytest.mark.parametrize("text", [DESCRIPTION, README], ids=["the plugin's description", "the README"])
+def test_DM_05_where_a_projects_data_lies_and_who_can_get_at_it_from_the_host_is_said(text):
+    """DM-05: the plugin's description and the README say that a project's data lies in the stack's volume, that from the host nobody but root can put a file there or take one out, (What it says of what lay in the home before: tests/acceptance/test_migration_install.py.)"""
+    said = " ".join(passages(text))
+    assert re.search(r"\bvolume\b", said), f"DM-05: not said that it lies in the stack's volume: {said[:1500]}"
+    assert re.search(r"\broot\b", said) and re.search(r"\bhost\b", said), f"DM-05: not said that from the host root alone gets at it: {said[:1500]}"
+
+
+def test_DM_03_the_description_does_not_say_that_the_data_lands_on_the_host():
+    """DM-03, DM-05: what the agent writes is kept in the stack's volume and no longer lands on the host: the description does not say so."""
+    assert not re.search(r"lands on (your|the) host|claude-sandbox/data/<project> on the host", DESCRIPTION), f"DM-03: {DESCRIPTION}"
+
+
+def test_SEC_20_what_a_run_finds_in_the_data_and_when_to_switch_it_on_is_documented():
+    """SEC-20: the plugin's description or the README says that each run of a project finds what any agent of an earlier run left in its data, and that the plugin should be switched on only where the user would let the agent have and change all of that."""
+    said = " ".join([DESCRIPTION, *passages(README)])
+    assert re.search(r"\b(earlier|previous) (run|session)", said) and re.search(r"\bagent", said), f"SEC-20: not said that a run finds what an earlier one's agent left: {said[:1500]}"
+    assert re.search(r"\bonly (where|if|when)\b[^.]*\bagent\b[^.]*\b(have|read|see)\b[^.]*\bchange\b", said), f"SEC-20: not said where to switch it on: {said[:1500]}"

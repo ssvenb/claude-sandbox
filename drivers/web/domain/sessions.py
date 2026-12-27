@@ -62,6 +62,7 @@ class Session:
         self.activity = messages.tool_label(tool["name"], tool.get("input")) if tool else ""
         self.cost, self.context, self.waiting, self.todos = summary["cost"], summary["context"], summary["waiting"], summary["todos"]
         self.lost = bool(summary.get("lost"))
+        self.mirror = summary.get("mirror")  # its run's, by the volume's name, while it runs
         # What its agent offers (its model, its commands; its models and efforts, for the composer to
         # pick from), its model and its effort kept for the project's next session: those its run
         # picked aside, which are its alone (WEB-217), the project's kept ones staying.
@@ -119,7 +120,7 @@ class Session:
         project, live = self.project, self.project and self.exit is None
         return {**{k: getattr(self, k) for k in ("id", "project", "group", "parent", "kind", "run_id", "role", "started", "exit")},
                 "branch": self.worked_on(rec), "resumable": bool(recorded.own_branch(rec)),
-                "status": self.shown(), "workspace": plugins.checkout(project, self.run_id) if project else None,
+                "status": self.shown(), "workspace": self.mirror if project else None,
                 "plugins": state.described.get(project, {}).get("plugins", []) if project else [],
                 "run_plugins": self.enabled(),
                 "items": [plugins.answering(i) for i in map(demos.linked, plugins.live_items(project, self.run_id)) if plugins.fits(i)] if live else [],

@@ -12,7 +12,7 @@ import pytest
 from acceptance import stack_host, stack_runs, vscode_code
 from acceptance.services import PORTS
 from acceptance.stack_host import GID, HOME, NAME, STATE, UID, Up, answering
-from acceptance.stack_runs import Runs, container, inside, lay_out, names
+from acceptance.stack_runs import Runs, container, inside, lay_out, mounted, names
 from acceptance.test_stack_demo import asked
 
 PORT = 8792  # the web UI server's, on the test's own host
@@ -206,11 +206,8 @@ def test_WEB_142_WEB_114_the_container_has_its_mirror_its_data_and_two_read_only
     the run's or of the checkout's, no socket and no token of the services'; its server's secret is in its environment and not on its command line; and the settings cannot be written there."""
     s = vscode()
     c = container(host, s.name)
-    # What each is on the host, by its device and inode: Docker is told a path of the broker's.
-    listed = host.sh(f"find {HOME}/.agent-workspaces {HOME}/.local/share/claude-sandbox {STATE} -type d -printf '%D:%i %p\\n'").splitlines()
-    places = {line.partition(" ")[0]: line.partition(" ")[2] for line in listed}
-    found = inside(host, s.name, "import json, os, sys\nprint(json.dumps({at: '%d:%d' % (os.stat(at).st_dev, os.stat(at).st_ino) for at in sys.argv[1:]}))", *(m["Destination"] for m in c["Mounts"]))
-    writable, fixed = ({m["Destination"]: places.get(found[m["Destination"]], f"none of the sandbox's: {m['Source']}") for m in c["Mounts"] if m["RW"] is rw} for rw in (True, False))
+    has = mounted(host, s.name)
+    writable, fixed = ({m["Destination"]: has[m["Destination"]] for m in c["Mounts"] if m["RW"] is rw and m["Destination"] in has} for rw in (True, False))
     own = {at: source for at, source in writable.items() if source.startswith(f"{HOME}/.local/share/claude-sandbox/plugins/vs-code/{s.run}/")}
     assert list(set(writable) - set(own)) == ["/workspace"] and own and writable["/workspace"].startswith(f"{HOME}/.agent-workspaces/") and writable["/workspace"].endswith(f"-{s.run}"), f"WEB-142: writable are {writable}"
     assert len(fixed) == 2 and all(source.startswith(f"{STATE}/sessions/secrets/") for source in fixed.values()), f"WEB-142: read-only are {fixed}"

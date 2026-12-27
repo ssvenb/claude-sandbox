@@ -109,21 +109,11 @@ def test_only_loopback_counts_as_loopback(monkeypatch):
     assert not main.loopback("nowhere.example")
 
 
-def test_projects_the_polling_service_does_not_serve_are_refused(tmp_path, monkeypatch, capsys):
-    """WEB-04, WEB-235: --projects is the environment file's projects directory (here as loaded:
-    projects/ of SANDBOX_SETTINGS_DIR), by any path; another one is refused, naming both.
-    SANDBOX_PROJECTS_DIR is not honoured (SET-31)."""
-    (tmp_path / "projects").mkdir()
-    (tmp_path / "link").symlink_to(tmp_path / "projects")
-    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))
-    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path / "mine"))
-    assert main.parse_args([]).projects == tmp_path / "projects"
-    assert main.parse_args(["--projects", str(tmp_path / "link")]).projects == tmp_path / "link"
+def test_there_is_no_directory_of_projects_to_name(capsys):
+    """USR-01: the server opens none; which one holds them is the settings directory's to say (SET-31)."""
     with pytest.raises(SystemExit) as refused:
-        main.parse_args(["--projects", str(tmp_path / "mine")])
-    said = capsys.readouterr().err
-    assert refused.value.code == 2 and f"--projects {tmp_path / 'mine'} is not the projects directory" in said
-    assert str(tmp_path / "projects") in said and "WEB-235" in said and "SANDBOX_SETTINGS_DIR" in said
+        main.parse_args(["--projects", "/p"])
+    assert refused.value.code == 2 and "--projects" in capsys.readouterr().err
 
 
 def test_a_bind_off_loopback_is_refused_without_insecure_no_login(capsys):

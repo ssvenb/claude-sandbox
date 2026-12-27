@@ -1,11 +1,11 @@
-"""The checks of stage 4's part 4.2, and of stage 5's step 5.4, on the code (REQUIREMENTS.md › Services › A run's plan and the user's own files): what
+"""The checks of stage 4's part 4.2, and of stage 5's steps 5.4 and 5.5, on the code (REQUIREMENTS.md › Services › A run's plan and the user's own files): what
 `tests/unit/test_architecture.py` fails on, naming the file and the line, and `tests/unit/test_manifests.py`, naming the
 manifest and the entry:
 
     USR-01   code of a service, of a run's process or of a run's executor (its job: the plugins' and the agent's hooks) that
-             reads the settings directory, the projects directory or a path a setting names, other than in its plan; and, from step 5.4 on,
-             what a driver starts a run with: run.sh's own code, and the driver interface's part that asks for a run, `sessions.py`. (The web UI and
-             the orchestrator driver read the settings they show themselves until step 5.5: of their code nothing is checked here, neither way)
+             reads the settings directory, the projects directory or a path a setting names, other than in its plan; and code of a driver: from step 5.4 on
+             run.sh's own and the driver interface's part that asks for a run, `sessions.py`; from step 5.5 on the web UI's and the orchestrator
+             driver's, and what they have of the driver interface: `delegation.py` (the orchestrator driver's) and `records.py` (the runs' records)
     USR-08   a `hostFiles` or `userFiles` entry, of a manifest or of the core's kernel.json, without a variable (a `userFiles` entry with a `default` may leave it out), of
              another kind than `file` and `directory`, or of a variable that another manifest's `hostFiles` declares, or a `userFiles` entry whose `writes` lead out of it
 
@@ -66,6 +66,17 @@ STAND_INS = {
                                        'print(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json"))'),
     "run-sh-a-module-of-its-own": ("drivers/cli/stand_in_usr.py", '(Path.home() / ".config/claude-sandbox/roles.json").read_text()', 'str(Path.home() / ".config/claude-sandbox/roles.json")'),
     "asking-for-a-run-the-projects-listed": ("+src/interfaces/driver/host/sessions.py", 'os.listdir(Path.home() / ".config/claude-sandbox" / "projects")', 'str(Path.home() / ".config/claude-sandbox" / "projects")'),
+    # the web UI and the orchestrator driver (step 5.5): the settings they show, save and go by are the user's executor's to read and write (USR-19)
+    "web-the-settings-read": ("drivers/web/domain/stand_in_usr.py", 'open(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "settings.json")).read()', 'print(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "settings.json"))'),
+    "web-a-projects-file-saved": ("drivers/web/infra/stand_in_usr.py", 'Path(os.environ["SANDBOX_SETTINGS_DIR"], "projects", "p.json").write_text("{}")', 'str(Path(os.environ["SANDBOX_SETTINGS_DIR"], "projects", "p.json"))'),
+    "web-a-projects-file-removed": ("drivers/web/api/stand_in_usr.py", '(Path.home() / ".config/claude-sandbox/projects/p.json").unlink()', 'str(Path.home() / ".config/claude-sandbox/projects/p.json")'),
+    "web-the-projects-listed": ("+drivers/web/main.py", 'os.listdir(Path.home() / ".config/claude-sandbox" / "projects")', 'str(Path.home() / ".config/claude-sandbox" / "projects")'),
+    "web-the-roles-by-the-driver-interface": ("drivers/web/domain/stand_in_usr_b.py", 'scopes.load_roles(dict(os.environ))', 'str("scopes.load_roles(dict(os.environ))")'),
+    "web-the-authentications-by-the-driver-interface": ("drivers/web/domain/stand_in_usr_c.py", 'auth.load(dict(os.environ))', 'str("auth.load(dict(os.environ))")'),
+    "orchestrator-the-roles": ("+drivers/orchestrator/main.py", 'open(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "roles.json")).read()', 'print(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "roles.json"))'),
+    "orchestrator-the-roles-by-the-driver-interface": ("drivers/orchestrator/stand_in_usr.py", 'scopes.load_roles(dict(os.environ))', 'str("scopes.load_roles(dict(os.environ))")'),
+    "orchestrators-interface-the-projects-listed": ("+src/interfaces/driver/host/delegation.py", 'os.listdir(Path.home() / ".config/claude-sandbox" / "projects")', 'str(Path.home() / ".config/claude-sandbox" / "projects")'),
+    "drivers-records-the-settings": ("+src/interfaces/driver/host/records.py", 'open(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "settings.json")).read()', 'print(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "settings.json"))'),
     # a run's hooks: past the variables of the plan, by the place the files have on the user's machine
     "hook-the-authentication-file-at-its-place": ("plugin", AT_HOME % "auth.json" + ".read_text()", PLANNED),
     "hook-the-projects-directory": ("plugin", f"list({AT_HOME % 'projects'}.iterdir())", f"str({AT_HOME % 'projects'})"),
@@ -109,6 +120,12 @@ def declared(root, kind: str, name: str, var: str, host_files: bool) -> None:
     file.write_text(json.dumps(manifest))
 
 
+def importing(root, rel: str, module: str) -> None:
+    """The stand-in at `rel` has the driver interface's `module`, imported on a line that it has: its lines keep their numbers."""
+    file = root / rel
+    file.write_text(file.read_text().replace("from pathlib import Path\n", f"from pathlib import Path; from interfaces.driver.host import {module}\n", 1))
+
+
 def build(root, breaking: bool) -> dict[str, arch.Placed]:
     """The stand-ins in the copy at `root`: {id: where its line is}."""
     placed = {}
@@ -122,6 +139,8 @@ def build(root, breaking: bool) -> dict[str, arch.Placed]:
                 declared(root, f"{kind}s", name, var, host_files=False)
         else:
             placed[key] = arch.append(root, rel[1:], said) if rel.startswith("+") else arch.module(root, rel, said)
+            if key.endswith("-by-the-driver-interface") and breaking:
+                importing(root, rel, said.split(".")[0])
     # In both copies: a hook that opens what a setting names where its manifest has the plan carry it.
     arch.plugin(root, "usr01-planned", 'open(os.path.join(run.env["STAND_IN_PLANNED_DIR"], "ca.pem")).read()')
     declared(root, "plugins", "usr01-planned", "STAND_IN_PLANNED_DIR", host_files=True)
@@ -152,7 +171,7 @@ def test_USR_01_the_check_passes_on_the_like_that_may_and_on_comments_and_tests(
 
 @pytest.mark.parametrize("key", STAND_INS)
 def test_USR_01_the_check_fails_naming_the_file_and_the_line(key, breaking):
-    """USR-01: a service, the run's process, the run's job, or the code by which a driver starts a run (run.sh's, and the driver interface's that asks for one) that opens, lists or looks at the settings directory or the
+    """USR-01: a service, the run's process, the run's job, or a driver's (run.sh's, the web UI's, the orchestrator driver's, and what they have of the driver interface) that opens, saves, removes, lists or looks at the settings directory or the
     projects directory (by its variable, or at its place under HOME), and a plugin's or the agent's hook that does so past its plan,
     or opens a path a setting names that `hostFiles` does not declare: the check fails, naming the file and the line."""
     placed, verdict = breaking

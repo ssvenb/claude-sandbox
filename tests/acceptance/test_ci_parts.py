@@ -308,7 +308,7 @@ def test_a_jobs_xdist_set_empty_runs_its_tests_one_after_another(tmp_path):
     assert _run_cross_step(tmp_path / "serial", "") == ["run", "pytest", "-q", "-rs", "--durations=60", *files]
 
 
-SPREAD = {f"tests/acceptance/test_{name}.py" for name in ("migration_cases", "stack_docker_restart", "stack_runs", "stack_runs_end", "stack_update")}
+SPREAD = {f"tests/acceptance/test_{name}.py" for name in ("migration_cases", "migration_copy_cases", "stack_docker_restart", "stack_runs", "stack_runs_end", "stack_update")}
 
 
 def test_a_file_whose_tests_share_a_host_is_one_workers_to_run_but_those_whose_every_test_is_worth_one():

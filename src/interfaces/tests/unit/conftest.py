@@ -1,5 +1,5 @@
-"""These tests run no sandbox service: what the driver interface keeps is asked of the storage port in this process
-(tests/support/records.py). Each has a block of ports of its own (acceptance/services.py), in this process's environment
+"""These tests run no sandbox service: what the driver interface keeps is asked of the storage port in this process, the
+user's settings of the job that reads and saves them (tests/support/records.py). Each has a block of ports of its own (acceptance/services.py), in this process's environment
 and in `sb`'s, so that no service it starts or asks for is at the addresses the manifests give (17810 to 17816)."""
 import os
 import shutil
@@ -17,7 +17,7 @@ from support.services import _own_ports  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
-def _records_here(records_here):
+def _here(records_here, settings_here):
     pass
 
 

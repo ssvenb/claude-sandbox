@@ -1,7 +1,7 @@
 # The stack (ARCHITECTURE.md › The stack): the template of /etc/claude-sandbox/compose.yml, which install-host.sh
 # writes for the one user its broker serves (stack.py render: @UID@, @GID@, @HOME@, @SUBNET@) and which root's stack.py alone
 # brings up. A change of this file counts its version up: ./install.sh then asks for install-host.sh to be run again (STK-09).
-x-claude-sandbox-version: 5
+x-claude-sandbox-version: 6
 name: claude-sandbox
 
 # What each container is: the user's own, with nothing to gain (SEC-110), and no way from one of its networks to another (SEC-107). stack.py has one made
@@ -30,8 +30,9 @@ x-labels: &labels {claude-sandbox.owner: "@UID@", claude-sandbox.kind: service, 
 x-asked: &asked {interval: 30s, timeout: 10s, retries: 3, start_period: 60s, start_interval: 1s}
 x-connected: &connected {<<: *asked, test: [CMD, test, -e, /tmp/claude-sandbox-ready]}
 
-# What is mounted, each at its place on the host: the sources are what stack.py opened of it, as the broker opens a mount's, and
-# mounted there (SEC-109). Where that is missing Docker is to fail, not to make a directory of root's.
+# What is mounted, each at its place in the home: the sources are what stack.py opened of it, as the broker opens a mount's, and
+# mounted there (SEC-109). Where that is missing Docker is to fail, not to make a directory of root's. The key and the tokens are the
+# home's, the environment file root's own; each service's directories lie in the stack's volume, which only stack.py knows: Compose could remove one that is named here (STK-22).
 x-key: &key {type: bind, source: /run/claude-sandbox-stack/service.key, target: "@HOME@/.local/state/claude-sandbox/service.key", read_only: true, bind: {create_host_path: false}}
 # Of the containers that are no service's: the environment file, from where root keeps it and not from the home, and where the services are (SVC-71).
 x-environment: &environment {type: bind, source: /run/claude-sandbox-stack/environment, target: "@HOME@/.config/claude-sandbox/environment", read_only: true, bind: {create_host_path: false}}

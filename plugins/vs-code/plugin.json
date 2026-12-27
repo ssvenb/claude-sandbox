@@ -1,7 +1,7 @@
 {
   "name": "vs-code",
   "title": "VS Code",
-  "description": "Has the sandbox mirror the run's /workspace, and its VS Code button opens that mirror in VS Code in the browser, one container per run, on a network that only this machine reaches it on and that leads to nothing outside but what this machine serves on all its addresses. Security: the agent writes everything in the mirror, including .vscode/ tasks, settings and launch configs and .git/config: never grant it workspace trust, and neither open the mirror in an editor of your own nor run git in it on this machine.",
+  "description": "Has the sandbox mirror the run's /workspace, and its VS Code button opens that mirror in VS Code in the browser, one container per run, on a network that only this machine reaches it on and that leads to nothing outside but what this machine serves on all its addresses. Security: the agent writes everything in the mirror, including .vscode/ tasks, settings and launch configs and .git/config: never grant it workspace trust.",
   "scope": "project",
   "priority": 15,
   "requiredEnv": []

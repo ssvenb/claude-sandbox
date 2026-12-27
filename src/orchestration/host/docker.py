@@ -28,6 +28,7 @@ import posixpath
 import secrets
 import re
 import select
+import shlex
 import signal
 import socket
 import stat
@@ -46,7 +47,7 @@ import stack as root_stack  # noqa: E402
 from sandbox_api import DockerFailed, NoSuchContainer  # noqa: E402
 
 from . import Failed, NotFound, Overflow, Refused  # noqa: E402
-from .volumes import Secrets, Volumes, entered  # noqa: E402
+from .volumes import Secrets, Volumes, entered, home_of  # noqa: E402
 
 DEFAULT_SOCKET = "/run/claude-sandbox/broker.sock"
 STACK_SOCKET = "/run/claude-sandbox-host/stack.sock"  # where the broker answers the stack's operations alone (SEC-123), unless CLAUDE_SANDBOX_STACK names another
@@ -513,7 +514,7 @@ class Adapter:
 
     def __init__(self, env=None):
         self.env = dict(os.environ if env is None else env)
-        self.volumes = Volumes(self.env, self._cleared)
+        self.volumes = Volumes(self.env, self._cleared, self._by_hand)
         self.secrets = Secrets(self.env)
 
     def describe(self) -> str:
@@ -765,6 +766,11 @@ class Adapter:
         finally:
             with contextlib.suppress(NotFound):
                 self._op("sandbox.remove", {"id": cid, "force": True})
+
+    def _by_hand(self, folder: str) -> str:
+        """MIR-05: the command with which root removes the directory `folder`, which lies in the stack's volume and not at that path of the host."""
+        place = api.in_volume(os.path.relpath(folder, home_of(self.env)))
+        return f"""sudo rm -rf "$(sudo docker volume inspect --format '{{{{.Mountpoint}}}}' {api.volume_name(os.getuid())})"{shlex.quote(f'/{place}')}"""
 
     # --- images --------------------------------------------------------------------------------------
 

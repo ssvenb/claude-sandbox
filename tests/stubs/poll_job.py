@@ -25,7 +25,7 @@ if kind == "worker":  # the source's job worker (POLL-10): ready, then each call
     for _ in sys.stdin:
         said = json.loads(WEB.read_text()) if WEB.exists() else None
         answer = {"error": "no web.json yet"} if said is None else \
-            {"ok": {k: v for k, v in said.items() if k not in ("agent", "plugins", "checkout", "repo", "commands", "servers", "on_status")}}
+            {"ok": {k: v for k, v in said.items() if k not in ("agent", "plugins", "repo", "commands", "servers", "on_status")}}
         out.write(json.dumps(answer) + "\n")
         out.flush()
     sys.exit(0)
@@ -39,7 +39,7 @@ if kind == "paths":
     out = {"ok": {"projects_dir": str((settings / "projects").resolve()), "settings_dir": str(settings.resolve())}}
 elif kind == "catalog":
     names = said.get("plugins") or ["github"]
-    out = {"ok": {"agent": said.get("agent", "claude"), "repo": said.get("repo", ""), "checkout": said.get("checkout", ""),
+    out = {"ok": {"agent": said.get("agent", "claude"), "repo": said.get("repo", ""),
                   "notes": [], "files": {str(WEB): sign},
                   "plugins": [{"name": n, "filters": [], "notes": [], "actions": ["close-pr"] if n == "github" else [],
                                "declarations": {k: {n: said[k][n]} for k in DECLARED if n in (said.get(k) or {})}} for n in names],

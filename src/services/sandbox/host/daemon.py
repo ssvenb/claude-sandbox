@@ -68,6 +68,8 @@ only then (SBX-26).
     records(op, args?)                  the driver's: an operation of the storage port on what the driver
                                         interface keeps (DRIVERS): the runs' records and what the agents
                                         last offered (SBX-17, SBX-18), whose content is nothing to this service
+    settings(read | save, value? | remove | file, data)   the driver's: the user's settings read, or one of their files saved or removed
+                                        (USR-19), by the user's executor (settings.py); neither what is asked nor what is answered is looked at here
     sweep                               the driver's, a stream: the sweep of the kept runs is its caller's, one
                                         at a time (conflict for another), until its connection ends (SBX-19)
     sweep_now, sweep_requests, sweep_said(id, line? | exit?)   the driver's: a sweep asked of the sweep's container (SBX-55; sweeps.py)
@@ -107,6 +109,7 @@ from services.interface.server import RUNS, Error, Run, Service, check_args, hun
 from services.sandbox.host import planned, reach, sandbox  # noqa: E402
 from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, PROCESS, RUN, SESSION, Contained, container, secret  # noqa: E402
 from services.sandbox.host.renewing import Renewing  # noqa: E402
+from services.sandbox.host.settings import Settings  # noqa: E402
 from services.sandbox.host.signing import Signing  # noqa: E402
 from services.sandbox.host.sweeps import Sweeps  # noqa: E402
 from services.interface.server.jobs import USERS, Failed  # noqa: E402
@@ -293,6 +296,7 @@ class Sandbox(Service):
         self.renewing = Renewing(self)
         self.signing = Signing(self)
         self.sweeps = Sweeps(self)
+        self.settings = Settings(self.jobs)
         self.carried: dict[str, sandbox.Carried] = {}  # by run: the latest asking for its container
         self.known: dict = {}  # which projects and project groups there are, as a driver said last (INST-136)
         self.swept: dict[str, threading.Event] = {}  # by run: the mirrors of runs that are over are gone (MIR-11)
@@ -365,6 +369,8 @@ class Sandbox(Service):
         self.op("runtime_ready", callers=("driver",))(self.runtime_ready)
         self.op("remove_container", args={"container": "string"}, callers=("driver",))(self.remove_container)
         self.op("records", args={"op": "string", "args": ("object", False)}, callers=("driver",))(self.records)
+        self.op("settings", args={"read": ("string", False), "save": ("string", False), "value": ("object", False), "remove": ("string", False),
+                                  "file": ("array", False), "data": ("string", False)}, callers=("driver",))(lambda call, **asked: self.settings.ask(asked))
         self.op("sweep", callers=("driver",), stream=True)(self.sweep)
         self.op("sweep_now", callers=("driver",), stream=True)(self.sweeps.now)
         self.op("sweep_requests", callers=("driver",), stream=True)(self.sweeps.requests)
@@ -419,7 +425,7 @@ class Sandbox(Service):
         super().restore()
         for run in self.runs.values():
             run.lapse = float("inf")
-        self.sessions = held.Sessions(self.dir, self.store, self.home, self._launching, self._never_connected, self._over)
+        self.sessions = held.Sessions(self.dir, self.store, self.home, self._launching, self._never_connected, self._over, self._mirrored)
         self.sessions.restore()
         self.taken_back.set()
         for run_id in sorted(tied - runs):
@@ -661,6 +667,10 @@ class Sandbox(Service):
 
     # --- the sessions (SBX-07) ------------------------------------------------------------------------
 
+    def _mirrored(self, sid: str) -> str | None:
+        """The mirror (a volume) of the open run that is the session `sid`'s, for its summary: a driver sees none of the mirrors itself."""
+        return next((r.state.get("mirror") for r in list(self.runs.values()) if r.state.get("session") == sid), None)
+
     def _summary(self, s):
         with self.sessions.lock:
             return s.summary()
@@ -878,7 +888,7 @@ class Sandbox(Service):
         ending = self.ending.get(run.id)  # looked up once: the thread that ends it may take it out at any moment
         before = ending.finished if ending is not None else None
         if restored and before is None and run.state.get("before"):  # its earlier job was still ending as the daemon went
-            before = self._ending_again(run, run.state["before"] if isinstance(run.state["before"], dict) else {"job": run.state["before"]})
+            before = self._ending_again(run, run.state["before"])
         if run.args.get("executor") and not run.state.get("job"):
             if not restored and before is not None:
                 run.state["before"] = {k: ending.state.get(k) for k in KEEPS}
@@ -1116,7 +1126,7 @@ class Sandbox(Service):
     def page_command(self, call, run, plugin, name, arg=None):
         found = self._of_run(run, plugin, "page_command")
         if not found.state.get("mirror"):
-            raise Error("not_found", f"page_command: run {run} has no mirror of its /workspace on this machine")
+            raise Error("not_found", f"page_command: run {run} has no mirror of its /workspace")
         said = self.jobs.run("page-command", [plugin, name, *([] if arg is None else [arg])], caller=f"plugin:{plugin}@{run}",
                              run=found, timeout=PAGE_COMMAND)
         if not isinstance(said, dict) or "ok" not in said:
@@ -1964,6 +1974,10 @@ class Sandbox(Service):
             if made:
                 spec.add(volume_entry(volume, "/workspace", False))
             self._keep(run, spec)
+        if made:
+            with self.sessions.lock:
+                if s := self.sessions.sessions.get(run.state["session"]):
+                    self.sessions.changed(s)  # its summary says so (_mirrored)
         return volume
 
 

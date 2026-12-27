@@ -170,7 +170,6 @@ def test_the_authentication_types_are_those_the_plugins_and_agents_declare(sb):
         "bot-key": {"required": ("key",), "optional": (), "secrets": ()},
         "plain": {"required": (), "optional": (), "secrets": ()},
         "vault-token": {"required": ("token",), "optional": ("roleFile",), "secrets": ("token",)}}
-    assert auth.secrets(auth.types(env)) == {"token"}
 
 
 def test_the_repos_plugins_and_agents_declare_every_type_the_core_used_to_list():

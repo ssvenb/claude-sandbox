@@ -8,8 +8,8 @@ from root's compose file (src/broker/stack.py); nothing here says what is in it.
     stack.py fit ROOT      of what the user's executor is to have mounted, a JSON list on its input (interfaces/driver/host/mounted.py's), that which root's program will
                            take, on its output; of the others a warning, or why install.sh stops (USR-20)
     stack.py build ROOT    the host image, `claude-sandbox-host`, unless there is one of the same inputs (STK-05)
-    stack.py up ROOT       the directories the stack mounts, made where missing; the stack brought up by the options on its input, {mounts, environment} (STK-28); then
-                           earlier host images that no container uses, removed (STK-06, STK-13)
+    stack.py up ROOT       the stack brought up by the options on its input, {mounts, environment} (STK-28); then earlier host
+                           images that no container uses, removed (STK-06, STK-13)
     stack.py ready ROOT    once every container of the stack says that it is ready, for READY s at most (STK-06)
 
 Exit status 1, and why on standard error, where it cannot. The standard library alone.
@@ -42,7 +42,6 @@ OWNS = ("/etc", "/opt", "/opt/claude-sandbox", "/opt/venv", "/root", "/run", "/u
         "/bin", "/lib", "/sbin")  # what each image of Debian's has, or the host image: told before it is built; what else it has root's program finds (SEC-122)
 READY = 60  # seconds the containers have to be ready
 LOOK = 1.0  # seconds between two looks at them
-MOUNTED = re.compile(r'target: "@HOME@/([^"]+)", bind:')  # what the template has mounted to be written to: a service's directory
 ENGINE = (28, 0)  # Docker's oldest (STK-15)
 RECIPE = Path(__file__).with_name("host-image.Dockerfile")
 CODE = ("Dockerfile", ".dockerignore", "src", "agents", "plugins", "drivers")  # what an agent's image is built from, and the drivers
@@ -195,13 +194,6 @@ def fit(root: Path) -> None:
 
 def up(root: Path) -> None:
     options = json.load(sys.stdin)
-    home = Path(os.environ["HOME"])
-    for name in sorted(MOUNTED.findall(template(root))):
-        way = [home / part for part in (*reversed(Path(name).parents), name)]  # each its own: mkdir gives `mode` to the last alone
-        # A link on it, or what is not the user's, is left for root's program to refuse, by its name (SEC-109).
-        if not any(folder.is_symlink() for folder in way[1:]):
-            for folder in way:
-                folder.mkdir(mode=0o700, exist_ok=True)
     mounts = options["mounts"]
     while True:
         try:

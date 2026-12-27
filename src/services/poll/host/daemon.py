@@ -10,7 +10,7 @@ plugin (`plugin:<name>`, POLL-32):
     paths                      {projects_dir, settings_dir}: this service's, resolved, asked as it starts; it serves
                                meanwhile, and holds the requests that need them (POLL-46, POLL-47). A client's
                                settings directory must be its (POLL-22)
-    catalog P                  a job of its own (POLL-10): {agent, repo, checkout, notes, plugins: [{name,
+    catalog P                  a job of its own (POLL-10): {agent, repo, notes, plugins: [{name,
                                declarations, filters, notes, actions}], sources: [{plugin, name, seconds,
                                timeout}], files: {path: version}}: the user's files it was read from, which the user's
                                executor then watches for this service (USR-05, USR-09), which opens none of them (USR-01); the
@@ -836,7 +836,7 @@ class Poll(Service):
                      {"notes": [*(entry.get("notes") or []), *(note for _, note, _ in mine if note),
                                 *(events for _, _, events in mine if events)]}]
             parts.append({"owner": entry["name"], "view": compose.merge(views), "filters": list(entry.get("filters") or [])})
-        view = compose.compose(parts, base={"checkout": catalog.get("checkout", "")}, runner=runner, failed=failed)
+        view = compose.compose(parts, runner=runner, failed=failed)
         view["notes"] = [*(catalog.get("notes") or []), *view["notes"]]
         described = not sources or any(result is not None for _, result, *_ in sources)
         if error:

@@ -95,11 +95,6 @@ def fields(held: dict) -> tuple:
     return (*held["required"], *held["optional"])
 
 
-def secrets(known: dict) -> set[str]:
-    """The fields any type holds a secret in."""
-    return {f for held in known.values() for f in held["secrets"]}
-
-
 def file_field(field: str) -> bool:
     return field.endswith("File")
 

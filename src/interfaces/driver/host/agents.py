@@ -18,7 +18,7 @@ import re
 from interfaces.service.host.agent import AgentService
 from interfaces.service.host.client import Error
 
-from . import Die, config, get_logger, kept, plugin_data
+from . import Die, get_logger, kept, plugin_data, settings
 
 log = get_logger("agents")
 
@@ -77,8 +77,10 @@ def suggest(name: str, env=None) -> dict:
 def models(group: str, env=None) -> dict:
     """The models the API of a project group's agent lists, for a role's model there: {"agent", "models": [{id, name}]},
     or {"agent", "error"} saying why there are none. An agent that takes no model, or a group there is not, is a HookFailed."""
-    env = dict(os.environ if env is None else env)
-    return _asked(env, "models", config.load_group_agent(env, group).agent, group)
+    agent = settings.groups(env).get(group)
+    if agent is None:
+        raise HookFailed(f"No project group '{group}'.")
+    return _asked(env, "models", agent, group)
 
 
 def forget_run(run_id: str, env=None) -> list[str]:

@@ -3,8 +3,7 @@ gave. It knows no plugin and runs nothing of one: it is handed data, each part a
 it applies in (plugin priority, ties by name), and says what the page draws.
 
     view = compose([{"owner": "github", "view": {...}, "filters": []},
-                    {"owner": "mapper", "view": {}, "filters": [["map", '.title |= ascii_upcase']]}],
-                   base={"checkout": "..."})
+                    {"owner": "mapper", "view": {}, "filters": [["map", '.title |= ascii_upcase']]}])
 
 A part's `view` has any of `lists` (sections: `{title, items}`), `run_items`, `session_items`,
 `live`, `branches`, `branches_error`, `notes`, and the declarations `commands`, `servers`,
@@ -39,9 +38,8 @@ PROGRAMS = {
 }
 
 
-def compose(parts: list[dict], base: dict | None = None, runner: Runner | None = None, failed: list | None = None) -> dict:
-    """The view: `base` (what is the project's whatever its parts say: where a run's checkout is),
-    then the parts' views laid together in their order, after every part's filters. Each filter
+def compose(parts: list[dict], runner: Runner | None = None, failed: list | None = None) -> dict:
+    """The view: the parts' views laid together in their order, after every part's filters. Each filter
     that failed is a note, and is added to `failed` too, where one is given."""
     views = [dict(p.get("view") or {}) for p in parts]
     notes = []
@@ -59,7 +57,7 @@ def compose(parts: list[dict], base: dict | None = None, runner: Runner | None =
                 notes.append(f"{part.get('owner') or 'A plugin'}'s {kind} filter failed: {e}")
                 if failed is not None:
                     failed.append(notes[-1])
-    view = merge(views, base)
+    view = merge(views)
     view["notes"] += notes
     return view
 
@@ -118,10 +116,10 @@ def apply(kind: str, text: str, views: list[dict], runner: Runner | None = None)
     return json.loads(done.stdout)
 
 
-def merge(views: list[dict], base: dict | None = None) -> dict:
-    """`views` laid together in their order, over `base`: their lists one after the other, the
+def merge(views: list[dict]) -> dict:
+    """`views` laid together in their order: their lists one after the other, the
     branches too where any lists them, the last `branches_error`, each owner's declarations."""
-    out = {**(base or {}), **{k: [] for k in LISTS}, **{k: {} for k in DECLARED}}
+    out = {**{k: [] for k in LISTS}, **{k: {} for k in DECLARED}}
     for view in views:
         for key in LISTS:
             if isinstance(view.get(key), list):
@@ -135,8 +133,7 @@ def merge(views: list[dict], base: dict | None = None) -> dict:
                 out[key].update(view[key])
         # Any other key a source returned, kept as it gave it (PLG-23): a later part's over an earlier's.
         for key, value in view.items():
-            if key not in LISTS and key not in DECLARED and key not in ("branches", "branches_error") \
-                    and key not in (base or {}):
+            if key not in LISTS and key not in DECLARED and key not in ("branches", "branches_error"):
                 out[key] = value
     return out
 

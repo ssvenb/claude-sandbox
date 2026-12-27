@@ -16,7 +16,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import ADDRESSES, PORTS, addresses
-from acceptance.stack_host import GID, HOME, NAME, SOCKET, STATE, UID, Up, answering, confined, host_image
+from acceptance.stack_host import GID, HOME, NAME, SOCKET, STATE, UID, Up, answering, confined, host_image, kept
 from acceptance.stack_runs import TOKEN, Runs, container, ended, inside, lay_out, names, networks, project, secret_of, token_of
 from acceptance.test_stack_runs import GIVEN, REACHES, everywhere, members, outside  # noqa: F401  `outside`: a fixture
 
@@ -204,7 +204,7 @@ def told(host, s, name: str = "p", what: str = "") -> list[dict]:
 
 def left(host, s, but=()) -> list[str]:
     """What there still is of a session that is over (SBX-33, NET-07), its plugins' processes and their secrets with it."""
-    return [*ended(host, s, but), *(n for n in names(host) if n.startswith(f"claude-sandbox-plugin-{s.id}-")), *host.sh(f"find {STATE}/sessions/secrets -path '*{s.id}*' 2>/dev/null; true").split()]
+    return [*ended(host, s, but), *(n for n in names(host) if n.startswith(f"claude-sandbox-plugin-{s.id}-")), *host.sh(f"find {kept(STATE)}/sessions/secrets -path '*{s.id}*' 2>/dev/null; true").split()]
 
 
 # --- to be shown first: SIGTERM reaches a plugin's process -----------------------------------------------------------------------------------------------------------------------------------------------------

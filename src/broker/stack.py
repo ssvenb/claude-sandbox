@@ -14,7 +14,8 @@ This is root's code acting for somebody who is not (SEC-108): it goes by root's 
 root could have written it or put it there, takes nothing of its caller but the name of a container in it and the options, each checked (SEC-122), and hands Docker Compose
 no variable, file or directory of the user's. What is mounted is the user's, who could put a link in its place: it
 is opened as the broker opens a mount's source (mounts.py), and what was opened is mounted under STAGE, the only places the file
-names (SEC-109). They stay there: Docker finds them as it starts a container again that crashed. One path it names as it is, BROKER, which is
+names (SEC-109). It lies in the stack's volume (STK-21), one of Docker's, which is made here and never named to Docker Compose; what is mounted to be read
+alone is not: the service key and the tokens are the home's still, the environment file root's own (KEPT), and the options' mounts are where they say. They stay there: Docker finds them as it starts a container again that crashed. One path it names as it is, BROKER, which is
 root's: that nobody else can write on the way to it is looked at each time.
 
 The options are kept in KEPT/<uid>, which root alone can enter: `options.json`, and by itself the environment file, which is mounted and may hold secrets.
@@ -41,8 +42,8 @@ import time
 from types import MappingProxyType
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it
-from mounts import Sources, bind, open_users, unbind, within  # noqa: E402
-from sandbox_api import BLOCK, HOST_IMAGE, OF_PROJECT, PROJECT, DockerFailed, Refused  # noqa: E402
+from mounts import Sources, bind, make, open_users, unbind, within  # noqa: E402
+from sandbox_api import BLOCK, HOST_IMAGE, OF_PROJECT, OWNER, PROJECT, DockerFailed, Refused, in_volume, volume_name  # noqa: E402
 
 FILE = "/etc/claude-sandbox/compose.yml"
 STAGE = "/run/claude-sandbox-stack"
@@ -319,6 +320,14 @@ class Stack:
         with open(file, "w", encoding="utf-8") as f:  # JSON is YAML; Compose takes a `$` for a variable's
             f.write(json.dumps({"services": {EXECUTOR: {"volumes": its}}}, ensure_ascii=False).replace("$", "$$"))
         return file
+    # the stack's volume (STK-21)
+    def volume(self, user):
+        """Where it lies on the host: made where it is missing, for good, since nothing removes it (STK-22), and root's alone to look into."""
+        name = volume_name(user)
+        self.run(["volume", "create", "--label", f"{OWNER}={user}", name])  # one that is there stays as it is
+        top = os.path.realpath(self.run(["volume", "inspect", "--format", "{{.Mountpoint}}", name]).strip())
+        os.chmod(top, 0o700)
+        return top
 
     # the mounts (SEC-109)
     @contextlib.contextmanager
@@ -337,17 +346,17 @@ class Stack:
             os.close(fd)
 
     def mount(self, config, user, services, options):
-        """What these containers have mounted, opened, all of it, and then put under STAGE: a path that is not the user's, or
-        leads elsewhere, or a BROKER that is not root's alone, stops it before anything is another. Answers what the file says of it
+        """What these containers have mounted, opened, all of it, a service's directory that is missing made, and then put under STAGE: a path that is not the
+        user's, or leads elsewhere, or a BROKER that is not root's alone, stops it before anything is another. Answers what the file says of it
         by Compose's variables: the log level the environment file asks for, and of each container which secrets, directories and files it
         has mounted. A container goes on with those it was started with, and Compose makes one anew whose labels are others, whichever
         attempt mounted them."""
         optional = {m["path"]: m for m in options["mounts"]}
-        opened, are, said = {}, {}, {LOG: self.log_level(user)}
+        opened, are, said, volume = {}, {}, {LOG: self.log_level(user)}, self.volume(user)
         try:
             for service in services:
                 its = []
-                home = config["services"][service]["environment"]["HOME"]
+                home, gid = config["services"][service]["environment"]["HOME"], int(config["services"][service]["user"].partition(":")[2])
                 sources = Sources([home])
                 for m in config["services"][service].get("volumes") or []:
                     if m["type"] != "bind":
@@ -371,7 +380,14 @@ class Stack:
                             raise Refused(f"{e}: put it back, or run ./install.sh, which works out anew what is mounted") from None
                         are[name] = os.fstat(opened[name]).st_ino  # of a file too: the user's programs replace theirs (USR-22)
                         continue
-                    opened[name] = self.environment(user) if name == ENVIRONMENT else sources.open(m["target"], user)  # each at its place on the host
+                    if name == ENVIRONMENT:
+                        opened[name] = self.environment(user)
+                    elif m.get("read_only"):
+                        opened[name] = sources.open(m["target"], user)
+                    elif place := in_volume(os.path.relpath(m["target"], home)):
+                        opened[name] = make(volume, place, user, gid)
+                    else:
+                        raise Refused(f"{self.file} mounts {m['target']} to be written to, which is no place of the stack's volume: run install-host.sh again")
                     st = os.fstat(opened[name])
                     if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
                         raise Refused(f"mount source {m['target']!r}: not a directory or file")

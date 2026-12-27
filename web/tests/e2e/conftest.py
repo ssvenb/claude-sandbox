@@ -144,12 +144,12 @@ def board(tmp_path, browser, ui_dist):
                 for folder, name in (("credentials", "credentials"), (data_folder(sandbox), DATA), AGENT, CREDPROXY)]
     # HOME's polling service, as its unit has it answer (POLL-01), and beside it the user's job executor.
     polling = service_daemon(tmp_path, POLL, env, root=sandbox)
-    proc = subprocess.Popen([sys.executable, sandbox / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / ".config/claude-sandbox/projects"],
+    proc = subprocess.Popen([sys.executable, sandbox / "drivers/web/main.py", "--port", "0"],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
     # Items on another origin, as GitHub's are: localhost is the same server, another origin.
     elsewhere = base.replace("127.0.0.1", "localhost")
-    (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude", "checkout": f"{tmp_path}/.agent-workspaces/*-{{run_id}}",
+    (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude",
         "plugins": ["vs-code", "github", "git-workspace", "token-auth"],
         "commands": {"git-workspace": {"changes": [str(sandbox / "plugins/git-workspace/host/changes.py")],
                                        "diff": [str(sandbox / "plugins/git-workspace/host/changes.py"), "--diff", "", "{arg}"]}},

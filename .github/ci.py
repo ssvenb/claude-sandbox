@@ -109,6 +109,7 @@ PARTS = {
         {"part": "the stack's host: the web UI off loopback and behind the sign-in", "take": "tests/acceptance/test_stack_web_bind.py tests/acceptance/test_stack_web_sign_in.py"},
         # 20 runs with a demo and VS Code each, on a runner of their own: a time is taken (NET-06).
         {"part": "the stack's host: the web UI on the networks of 20 runs", "take": "tests/acceptance/test_stack_web_networks.py"},
+        {"part": "the stack's host: the web UI where a name server answers every name", "take": "tests/acceptance/test_stack_web_names.py"},
         # What install.sh hands over of the web UI, over stand-ins, and the compose file as Docker reads it.
         {"part": "the web UI's options", "dist": "load", "take": "tests/acceptance/test_web_options.py tests/acceptance/test_web_options_sign_in.py tests/acceptance/test_stack_file_web.py"},
         {"part": "run.sh, the launch, the chat bridges and the rest", "take": ""},

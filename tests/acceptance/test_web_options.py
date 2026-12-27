@@ -214,13 +214,20 @@ def test_STK_34_the_web_servers_image_is_built_through_the_port_from_the_pages_s
 
 
 def test_STK_34_the_web_servers_image_has_nothing_of_the_user_or_the_host(own):
-    """STK-34 (ARCHITECTURE.md, The web server's image): neither the user's name nor home, the host's certificates or an option is among what it is built from: with another port and name allowed it is the image of before."""
+    """STK-34, STK-16 (ARCHITECTURE.md, The web server's image): neither the user's name nor home or an option is among what it is built from: with another port and name allowed it is the image of before. The host's certificates are, for the build of the pages alone: no line of the recipe copies them, and only a RUN of a stage that stays behind has them mounted.
+    (That no layer holds them: test_stack_web_names.py.)"""
     ok(own.go())
     image = the_web_servers(own)
-    given = str(image["args"]).encode() + b"".join(t for t in image["files"].values() if t is not None)
+    given = str(image["args"]).encode() + b"".join(t for n, t in image["files"].items() if t is not None and not n.startswith("certificates/"))
     store = next((p for p in ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem") if os.path.isfile(p)), None)
     assert str(own.home).encode() not in given and str(own.root_).encode() not in given, "STK-34: a directory of the user's is in it"
-    assert store is None or open(store, "rb").read() not in image["files"].values(), "STK-34: the host's certificates are in it"
+    assert store is None or open(store, "rb").read() in [t for n, t in image["files"].items() if n.startswith("certificates/")], "STK-16: the pages are built without the host's certificates"
+    *stages, last = re.split(r"(?im)^\s*FROM\s", recipe(image).replace("\\\n", " "))
+    lines = [ln.strip() for stage in stages for ln in stage.splitlines() if "certificates" in ln and not ln.lstrip().startswith("#")]
+    assert lines and all(re.match(r"RUN\s+--mount=type=bind,", ln) for ln in lines), f"STK-34: the certificates may be in a layer: {lines}"
+    assert "certificates" not in re.sub(r"(?m)^\s*#.*", "", last), "STK-34: the certificates are in the stage that is the image"
+    everything = [ln for stage in (*stages, last) for ln in stage.splitlines() if re.match(r"\s*(COPY|ADD)\s+(--(?!from)\S+\s+)*\.?/?\s", ln)]
+    assert not everything, f"STK-34: the whole context is copied, the certificates with it: {everything}"
     ok(own.go("--port", "9123", "--allow-host", "one.example"))
     assert not own.stack.built, f"STK-34: built again for an option: {[b['args']['tag'] for b in own.stack.built]}"
 

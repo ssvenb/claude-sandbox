@@ -28,7 +28,7 @@ def host():
     try:
         web_stack.with_a_run(h)
         h.sh(THERE)
-        h.sh(f"mkdir -p {shlex.quote(EXTRA)}", user=NAME)
+        h.sh(f"mkdir -p {shlex.quote(EXTRA)}; echo '{{}}' >{HOME}/.claude.json", user=NAME)
         h.prepared = h.install_host()
         assert h.prepared.status == 0, h.prepared.said
         h.installed = h.install_web(*FLAGS)
@@ -66,7 +66,7 @@ def test_WEB_242_WEB_336_WEB_05_the_names_it_accepts(stack):
 
 def test_WEB_331_WEB_341_a_live_demo_has_one_of_the_32_ports_and_no_other_is_open_to_anything(stack):
     """WEB-331, WEB-341: with a demo live the web driver listens on one of 17840 to 17871 beside its own port; there, at HOST, the demo answers a request with the Host it was sent, and a WebSocket. A connection to any other of the 32 comes to nothing, and is no page of the web UI's. The web driver takes that port's connections from the web server alone (SEC-127)."""
-    s = web_run(stack)
+    s = web_run(stack.h)
     assert stack.until(lambda: set(listening(stack, WEB)) & set(DEMOS), 90), f"WEB-331: no port for the live demo: {listening(stack, WEB)}\n{stack.run(f'docker logs --tail 30 {WEB}').said}"
     [port] = set(listening(stack, WEB)) & set(DEMOS)
     name = f"{HOST}:{port}"
@@ -83,7 +83,7 @@ def test_WEB_331_WEB_341_a_live_demo_has_one_of_the_32_ports_and_no_other_is_ope
 
 def test_WEB_331_the_port_of_a_demo_that_is_over_is_closed(stack):
     """WEB-331, WEB-249: the session is stopped: the web driver listens on none of the 32 ports any more."""
-    s = web_run(stack)
+    s = web_run(stack.h)
     assert stack.until(lambda: set(listening(stack, WEB)) & set(DEMOS), 90), "the check itself: the demo has no port"
     s.stop(), s.over()
     stack.h.one = None
@@ -99,7 +99,7 @@ def test_WEB_335_the_command_that_updates_it_has_the_flags(stack):
 
 def test_SEC_122_STK_28_the_flags_reach_no_container_but_the_web_uis(stack):
     """SEC-122, STK-28: with a run up, whose containers are the agent's, its executor's, a demo's and VS Code's: a value that the flags alone have is in the definition, the environment, the command line or a file that is mounted of no container but the web UI's: none of the run's, and none other of the stack's."""
-    web_run(stack)
+    web_run(stack.h)
     others = [n for n in names(stack) if n not in (WEB, SERVER)]
     assert len(others) > len(stack.services) - 2, f"the check itself: no container of the run's is there: {others}"
     found = {}
@@ -157,7 +157,8 @@ def test_STK_17_a_port_that_is_taken_there_stops_it_naming_the_port(stack):
 
 
 def test_STK_31_at_a_boot_without_the_address_all_but_the_web_server_run_and_it_follows_the_address(stack):
-    """STK-31, STK-03: the machine boots and HOST's address is not there: every other container of the stack runs, the web driver among them, and the web server does not; the address comes up, and within 60 s the web server is there at it, asked for by nobody, and not at another."""
+    """STK-31, STK-03, USR-22: the machine boots and HOST's address is not there: every other container of the stack runs, the web driver among them, and the web server does not. While it waits, ~/.claude.json is replaced as Claude Code replaces it. The address comes up, and within 60 s the web server is there at it, asked for by nobody, and not at another;
+    and it alone was started: every other container is the one of before, the user's executor among them, whose jobs would end with it."""
     stack.reboot()
     assert ADDRESS not in stack.sh("hostname -I"), "the check itself: the address is there after the boot"
 
@@ -166,10 +167,32 @@ def test_STK_31_at_a_boot_without_the_address_all_but_the_web_server_run_and_it_
     everyone = set(stack.h.services)
     assert stack.until(lambda: running() == everyone - {"web-server"}, 150), f"STK-31: there run {sorted(running())} of {sorted(everyone)}\n{stack.sh('journalctl --no-pager -b -o cat -u claude-sandbox-stack.service')[-2000:]}"
     assert opens(stack.h, [("127.0.0.1", PORT)]) == [], "STK-31: it is at another address"
+    others = stack.h.ids()
+    stack.sh(f"echo '{{\"mcpServers\": {{}}}}' >{HOME}/.claude.json.tmp && mv {HOME}/.claude.json.tmp {HOME}/.claude.json", user=NAME)
     stack.sh(THERE)
     began = time.monotonic()
     assert stack.until(lambda: opens(stack.h, [(ADDRESS, PORT)]), 120, 1), f"STK-31: no web server {time.monotonic() - began:.0f} s after the address came up\n{stack.sh('journalctl --no-pager -b -o cat -u claude-sandbox-stack.service')[-2000:]}"
     assert stack.until(lambda: MARK in at_host(stack.h).body and at_host(stack.h, "/api/state").status == 200, 60) and running() == everyone, f"STK-31: {running()}"
+    now = stack.h.ids()
+    assert not (anew := [n for n, i in others.items() if now.get(n) != i]), f"STK-31: with the web server, made anew: {anew}"
+
+
+def test_STK_31_INST_15_what_made_way_for_dockers_restart_stays_away_whatever_is_waited_for(stack):
+    """STK-31, INST-15, INST-151: HOST's address is gone and the web server with it; `install-host.sh` has the stack's containers make way, as before it installs Sysbox's package or restarts Docker. The address comes up meanwhile: no container of the stack is there until `install-host.sh` brings them back, and then each is. (The wait is of more than two of the looks at the address, of which nothing tells: too short a one would miss a fault, never see one that is none.)"""
+    program = f"python3 -I -B {shlex.quote(stack.checkout)}/src/broker/stack.py"
+    everyone = set(stack.h.services)
+    stack.sh(f"ip address del {ADDRESS}/32 dev eth0")
+    try:
+        stack.docker("rm", "--force", SERVER)
+        assert "result" in stack.ask("stack.up") and set(stack.ids()) == everyone - {"web-server"}, f"STK-31: {sorted(stack.ids())}"
+        stack.sh(f"{program} make-way")
+        assert stack.ids() == {}, f"the check itself: {stack.ids()}"
+        stack.sh(THERE)
+        time.sleep(45)
+        assert (back := stack.ids()) == {}, f"INST-15: brought back while Docker is to be restarted: {sorted(back)}"
+    finally:
+        stack.sh(f"{THERE}; {program} back")
+    assert stack.until(lambda: set(stack.ids()) == everyone, 120), f"INST-151: {sorted(stack.ids())}"
 
 
 def test_INST_102_INST_161_WEB_336_the_next_run_goes_by_its_own_flags_alone(stack):

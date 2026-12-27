@@ -75,14 +75,17 @@ def worked_out(args: list, env: dict, directory: str = "", effort: str = "", rec
     plan = runs.plan_of(opts, {**env, "SANDBOX_SETTINGS_DIR": settings_dir(env)}, directory, record, files)
     ran, run_id, chat, resumed = plan["run"]["env"], plan["run"]["env"]["RUN_ID"], opts["chat"], record if opts["resume"] and record else {}
     project, group, demo = opts["project"] or "", opts["group"] or "", ran["SANDBOX_DEMO"] == "1"
-    name = project or Path(ran.get("PROJECT_CONFIG_FILE") or "").stem  # without --project, the project's file names it; a project group's run on none has none
+    # The demo's project and branch as the run goes by them, not as it was asked for: a resumed project group's are its record's (ORC-235). A run on no project has no project's file.
+    name, branch = Path(ran.get("PROJECT_CONFIG_FILE") or "").stem, ran["RUN_BRANCH"]
+    if (own := PER_RUN.fullmatch(branch)) and own[1] == run_id:  # on a branch of its own
+        branch = ""
     # run.sh's says the role it takes where it was given none; any other driver's session with none has none (ORC-269).
     role = opts["role"] or (ran["SANDBOX_ROLE"] if directory else "")
     meta = {"project": project, "kind": "resume" if opts["resume"] else "run", "role": role, "branch": opts["branch"],
             **({"cwd": directory} if directory else {}), **({"demo": True} if demo else {}),
             **{k: v for k, v in (("group", group), ("parent", opts["parent"]), ("effort", effort), ("base", opts["base"]), ("target", opts["target"])) if v}}
     return {"plan": plan, "argv": runs.in_the_image([*runs.command(), *args]), "ui": "chat" if chat else "terminal",
-            "key": key(project or directory, run_id, group), "meta": meta, "locks": demo_locks(name, run_id, opts["branch"]) if demo and name else {},
+            "key": key(project or directory, run_id, group), "meta": meta, "locks": demo_locks(name, run_id, branch) if demo and name else {},
             "model": config.last_model(resumed) if chat else None,
             "effort": config.picked_of(resumed).get("effort") or effort or None if chat else None}
 

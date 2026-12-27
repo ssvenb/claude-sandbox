@@ -1,6 +1,7 @@
 """src/interfaces/driver/host/plan_job.py: the job `plan` (USR-02), a run worked out from what its driver handed the sandbox service: what its session is started with and known by. What is
 in its plan: test_plan.py, test_runs.py."""
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -30,7 +31,8 @@ def out(monkeypatch, tmp_path):
 
     def plan_of(opts, *asked):
         out.asked.append((opts, *asked))
-        return {"run": {"env": {"RUN_ID": opts["run_id"], "SANDBOX_ROLE": opts["role"] or "coder", "SANDBOX_DEMO": "1" if out.demo else "0", **out.env}}}
+        return {"run": {"env": {"RUN_ID": opts["run_id"], "SANDBOX_ROLE": opts["role"] or "coder", "SANDBOX_DEMO": "1" if out.demo else "0", "RUN_BRANCH": opts["branch"] or f"claude-code/20261226-{opts['run_id']}",
+                                "PROJECT_CONFIG_FILE": f"/projects/{opts['project']}.json" if opts["project"] else "", **out.env}}}
     monkeypatch.setattr(runs, "plan_of", plan_of)
     return out
 
@@ -128,6 +130,24 @@ def test_DEV_81_a_session_with_a_demo_says_so_and_holds_the_lock_of_its_branch_o
     assert out("--group", "work", *RUN)["locks"] == {}  # of no project
     out.env = {"PROJECT_CONFIG_FILE": "/elsewhere/app.json"}
     assert out(*RUN, *branch, directory="/")["locks"] == held  # the project's file names it
+
+
+def test_DEV_81_ORC_235_a_resumed_groups_run_holds_the_lock_of_the_project_and_branch_its_record_keeps(sb, tmp_path, monkeypatch):
+    """Regression: the lock went by the arguments, the run by its record, so two demos ran on one branch. Worked out from settings there are, by runs.plan_of itself."""
+    settings = tmp_path / "settings"
+    for name, text in {"settings.json": {"groups": ["work"]}, "roles.json": {"lead": {"demo": True, "groupSettings": {"work": {"orchestrates": True}}}},
+                       "projects/app.json": {"group": "work", "plugins": {"dev-server": {"enabled": True, "command": "serve", "port": 5173}}}, "projects/other.json": {"group": "work"}}.items():
+        (settings / name).parent.mkdir(parents=True, exist_ok=True)
+        (settings / name).write_text(json.dumps(text))
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(settings))
+    env, own = {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}, "claude-code/20261226-0a1b2c"
+    ways = [["--group", "work", "--role", "lead"], [], ["--group", "work", "--role", "lead", "--project", "other", "--branch", "y"]]
+
+    def locks(branch):
+        rec = {"agent": "claude", "profile": "", "branch": own, "group": "work", "role": "lead", "parent": "", "on": {"project": "app", "branch": branch}}
+        return [plan_job.worked_out([*way, "--resume", "0a1b2c"], env, str(tmp_path), record=rec)["locks"] for way in ways]
+    assert locks("fix/x") == [plan_job.demo_locks("app", "0a1b2c", "fix/x")] * 3
+    assert locks("") == [plan_job.demo_locks("app", "0a1b2c")] * 3  # on a branch of its own (DEV-82)
 
 
 # --- as a job ------------------------------------------------------------------------------------------

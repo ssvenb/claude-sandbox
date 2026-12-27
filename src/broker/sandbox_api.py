@@ -69,7 +69,7 @@ FEATURES = {
 # Every flag a `docker` argv built here may carry (start_argv & co.): the test that it carries
 # nothing else is how a request's fields stay fields. sandbox.create is no argv at all (create_body).
 FLAGS = {
-    "--interactive", "--tty", "--user", "--workdir", "--attach", "--force", "--time", "--follow", "--tail",
+    "--interactive", "--tty", "--user", "--workdir", "--attach", "--force", "--time", "--tail",
     "--quiet", "--tag", "--label", "--build-arg", "--target", "--type", "--format", "--no-trunc", "--all", "--filter",
     "--pull", "--signal",
 }
@@ -263,7 +263,7 @@ OPS = {
     "sandbox.inspect": {"id": ID},
     "sandbox.attach": {"id": ID, "start": (_counts, dict)},
     "sandbox.watch": {"labels": (_labels, dict)},
-    "sandbox.logs": {"id": ID, "follow": (_bool, False), "tail": (_optional(_int(0, 1 << 20, "tail")), None)},
+    "sandbox.logs": {"id": ID, "tail": (_optional(_int(0, 1 << 20, "tail")), None)},
     # Nothing of a network but these is the caller's to say (SEC-105); neither outbound nor host_access: isolated.
     "network.create": {"name": NET, "labels": (_labels, dict), "outbound": (_bool, False), "host_access": (_bool, False)},
     "network.connect": {"network": NET, "id": ID, "aliases": (_list(_str(NAME, "alias")), list)},
@@ -272,7 +272,6 @@ OPS = {
     "network.list": {"labels": (_labels, dict)},
     "image.build": {"tag": (_str(IMAGE_TAG, "image tag"), REQUIRED), "build_args": (_env, dict),
                     "labels": (_labels, dict), "target": (_optional(_str(NAME, "target")), None),
-                    "quiet": (_bool, False),
                     "pull": (_bool, False)},  # the newest base images, fetched for this build (INST-133)
     # `built`: only the images the sandbox's run built (labelled INPUTS).
     "image.list": {"reference": (_optional(_str(IMAGE_TAG, "image")), None), "built": (_bool, False)},
@@ -456,12 +455,12 @@ def exec_argv(a, cid):
 
 
 def logs_argv(a, cid):
-    return ["logs", *(["--follow"] if a["follow"] else []), *(["--tail", str(a["tail"])] if a["tail"] is not None else []), cid]
+    return ["logs", *(["--tail", str(a["tail"])] if a["tail"] is not None else []), cid]
 
 
 def build_argv(a, owner=None):
     """`owner`: whose the image is (its OWNER label), as the caller's containers are."""
-    argv = ["build", *(["--quiet"] if a["quiet"] else []), *(["--pull"] if a["pull"] else []), "--tag", a["tag"]]
+    argv = ["build", *(["--pull"] if a["pull"] else []), "--tag", a["tag"]]
     labels = {**a["labels"], **({OWNER: str(owner)} if owner is not None else {})}
     for k, v in labels.items():
         argv += ["--label", f"{k}={v}"]

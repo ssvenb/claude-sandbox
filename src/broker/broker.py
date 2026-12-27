@@ -13,7 +13,7 @@ run's secrets) is on no command line another user could read (#84), and what no 
 its own when the caller asked for a terminal.
 
     broker.py --user NAME [--socket PATH] [--docker PATH] [--docker-socket PATH] [--stage-dir DIR] [--allow-root DIR]...
-              [--allow-mount-ro PATH]... [--network-range CIDR]
+              [--network-range CIDR]
 
 Beyond what sandbox_api checks of a request's fields, the broker holds:
 
@@ -36,7 +36,7 @@ Beyond what sandbox_api checks of a request's fields, the broker holds:
     root, from /proc/self/fd) onto a path in the root-only --stage-dir, which is what docker is
     handed. What docker mounts is the very file that was checked, whatever the caller renames or
     swaps in meanwhile. The staged mount goes once its container has started (its own mount
-    namespace keeps a copy), or is gone. --allow-mount-ro PATH (root-owned) is mounted read-only, whoever owns it.
+    namespace keeps a copy), or is gone.
 
 It needs only Python's standard library and runs as `python3 -I`: install-host.sh copies it,
 sandbox_api.py, mounts.py and stack.py to a root-owned directory, so nothing the user may write is ever run as root.
@@ -358,13 +358,11 @@ class Connection(api.Executor):
         self.stage_ = Stage(self.broker.stage_dir, self.broker.binding)
         out = []
         for m in mounts:
-            fd, read_only = self.broker.sources.open(m["source"], self.owner)
+            fd = self.broker.sources.open(m["source"], self.owner)
             try:
                 out.append(self.stage_.add(fd, m["source"]))
             finally:
                 os.close(fd)
-            if read_only:
-                m["readonly"] = True
         return out
 
     def unstage(self):
@@ -519,13 +517,12 @@ def main(argv=None):
     p.add_argument("--docker-socket", default=api.DOCKER_SOCKET, help="Docker's API, where sandbox.create goes")
     p.add_argument("--stage-dir", default=STAGE)
     p.add_argument("--allow-root", action="append", default=[], help="another directory mounts may come from")
-    p.add_argument("--allow-mount-ro", action="append", default=[], help="a path mounted read-only whoever owns it")
     p.add_argument("--network-range", default=api.RANGE, help="the IPv4 range the containers' networks get their addresses from")
     p.add_argument("--no-bind", action="store_true", help=argparse.SUPPRESS)  # the tests, not root
     opts = p.parse_args(argv)
     user = pwd.getpwnam(opts.user)
     try:
-        broker = Broker({user.pw_uid}, Sources(opts.allow_root, opts.allow_mount_ro, user.pw_dir, MOUNTED), docker=opts.docker, stage_dir=opts.stage_dir,
+        broker = Broker({user.pw_uid}, Sources(opts.allow_root, user.pw_dir, MOUNTED), docker=opts.docker, stage_dir=opts.stage_dir,
                         binding=not opts.no_bind, docker_socket=opts.docker_socket, network_range=opts.network_range)
     except ValueError as e:
         p.error(f"--network-range: {e}")

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """The orchestrator driver (ORC-76): what the orchestrators' tools do, and the events' delivery to
-sessions, one process per user, through the driver interface alone. Its systemd user unit
-claude-sandbox-orchestrator.service (install.sh registers it) starts it; it takes its environment from
-the environment file (ORC-301).
+sessions, one process per user, through the driver interface alone. It runs in a container of the stack,
+`orchestrator` (STK-30), and takes its environment from the environment file (ORC-301).
 
 The delegation service (layer 3) takes the orchestrator runs' requests, checks the shape of what comes in
 them and hands it to this driver, one at a time connected to it (ORC-299), which does it and answers
@@ -58,6 +57,7 @@ from interfaces.driver.host import (Die, Repeated, config, delegation, environme
 MAX_SESSIONS = 3
 WAIT = 600         # seconds a wait lasts when it names no timeout, and at most (the contract's)
 log = get_logger("orchestrator driver")  # its diagnostics (LOG-08)
+SERVICES = ("sandbox", "poll")  # what it asks beside the delegation service: it is ready once connected to each (STK-06)
 AGAIN_IN = 1.0     # seconds between two tries to connect to the delegation service (ORC-300: every 2 s at least)
 LOOK = 1.0         # seconds between a wait's looks at the sessions
 AGAIN = 0.5        # seconds after a wait's answer in which the next wait, nothing else asked between, answers it again (ORC-112)
@@ -717,10 +717,15 @@ BRANCH = delegation.BRANCH  # a branch's name (ORC-82)
 RUN_ID = re.compile(r"[0-9a-f]{6}")  # a run's own id (the driver interface's)
 
 
+def here(env: dict) -> dict:
+    """An environment of elsewhere with the services where this process finds them: a run's starter had them at other addresses (SVC-71)."""
+    return {**{k: v for k, v in env.items() if k != environment.ADDRESSES}, **{k: v for k, v in os.environ.items() if k == environment.ADDRESSES}}
+
+
 def orchestrator_of(held, run: dict) -> Orchestrator:
     """What answers an orchestrator run's tools, from what the delegation service says it was opened with
     ({run, env, starter, max_sessions, roles})."""
-    env = run["env"]
+    env = here(run["env"])
     # Its own branch as the sandbox kept it with the run and handed its stages (SET-78, SET-80): its integration branch.
     branch = env.get("RUN_BRANCH") or ""
     if not BRANCH.fullmatch(branch):
@@ -736,7 +741,7 @@ def orchestrator_of(held, run: dict) -> Orchestrator:
     # its id on the services is made (the driver interface's service_run: RUN_ID-<digest>).
     run_id = own if own and (run["run"] == own or run["run"].startswith(own + "-")) else run["run"]
     return Orchestrator(held, run_id=run_id, group=env.get("SANDBOX_GROUP") or "", role=env.get("SANDBOX_ROLE") or "",
-                        env=run["starter"], max_sessions=run["max_sessions"], allowed=run["roles"], branch=branch,
+                        env=here(run["starter"]), max_sessions=run["max_sessions"], allowed=run["roles"], branch=branch,
                         started_on=started_on, own_branch=own_branch)
 
 
@@ -753,6 +758,7 @@ class Connection:
         self.lock = threading.Lock()
         self.open: dict = {}  # a request that is being done: set once its asker is gone
         self.stopping = threading.Event()
+        self.connected = threading.Event()  # while the service hands it the requests
         self.stream = None
         self.reaching = Repeated(log, "connecting to the delegation service")
 
@@ -787,8 +793,10 @@ class Connection:
         for said in stream:
             if "ok" in said:
                 self.opened(said["ok"]["runs"], every=True)
+                self.connected.set()
             elif isinstance(said.get("event"), dict):
                 self.told(said["event"])
+        self.connected.clear()
         with self.lock:
             asked = list(self.open.values())
         for gone in asked:  # the service answered them all that they may have been carried out (ORC-298)
@@ -862,12 +870,13 @@ class Connection:
 
 
 def main(argv=None):
-    """The process its systemd user unit starts (serve.sh, ORC-76)."""
+    """The process of its container (ORC-76)."""
     if argv:
         say("usage: main.py   (the orchestrator driver takes no arguments)", file=sys.stderr)
         return 2
     environment.start(log)  # ORC-301
     connection = Connection()
+    environment.keep_ready(SERVICES, connection.connected.is_set)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: connection.stop())
     return connection.serve()

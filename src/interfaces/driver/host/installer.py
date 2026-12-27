@@ -200,7 +200,7 @@ class Args:
         self.env: list[str] = []  # the variables of install.sh's own environment that the environment file is to have (INST-88)
         self.mounts: list[str] = []  # the directories the user's executor is to have mounted besides (USR-20)
         self.flags: dict[str, dict[str, list[str]]] = {}  # driver → flag → its values, the last alone where it may not be repeated ("1" for a switch)
-        self.holds: list[list[str]] = []  # [flag, value], as given, of those that hold for as long as they are given (INST-161): the drivers' with an option, --env, --mount
+        self.holds: list[list[str]] = []  # [flag, value], as given, of those that hold for as long as they are given (INST-161): the drivers' with an option, --skip, --env, --mount
         self.ignored: list[str] = []  # what a skipped driver's flags said (INST-55)
 
 
@@ -239,6 +239,7 @@ def parse(drivers: list[Driver], argv: list[str]) -> Args:
             i += 1
         elif arg == "--skip":
             a.skip.append(value("a driver's name"))
+            a.holds.append([arg, a.skip[-1]])
             i += 1
         elif arg == "--env":
             a.env.append(value("a variable's name"))
@@ -377,7 +378,7 @@ def flag_env(flag: str) -> str:
 
 class Install:
     def __init__(self, root: Path, drivers: list[Driver], a: Args):
-        self.root, self.args, self.repeated = root, a, {"--env", "--mount", *(f["name"] for d in drivers for f in d.get("flags") if f["repeat"])}
+        self.root, self.args, self.repeated = root, a, {"--skip", "--env", "--mount", *(f["name"] for d in drivers for f in d.get("flags") if f["repeat"])}
         self.drivers = [d for d in drivers if d.manifest and d.name not in a.skip]
         home = Path(os.environ["HOME"])
         self.bin = home / ".local/bin"

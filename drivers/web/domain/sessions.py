@@ -123,7 +123,7 @@ class Session:
                 "status": self.shown(), "workspace": self.mirror if project else None,
                 "plugins": state.described.get(project, {}).get("plugins", []) if project else [],
                 "run_plugins": self.enabled(),
-                "items": [plugins.answering(i) for i in map(demos.linked, plugins.live_items(project, self.run_id)) if plugins.fits(i)] if live else [],
+                "items": [plugins.answering(i, demos.where(i)) for i in map(demos.linked, plugins.live_items(project, self.run_id)) if plugins.fits(i)] if live else [],
                 "title": self.title, "activity": self.activity, "said": self.said,
                 "agent": self.info.get("agent"), "model": self.info.get("model"), "cost": self.cost,
                 "context": self.context, "waiting": self.waiting, "todos": self.todos}

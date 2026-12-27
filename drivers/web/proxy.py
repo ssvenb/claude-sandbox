@@ -23,7 +23,7 @@ async def relay(scope, receive, send, open_socket, secret=None, drop_cookies=Fal
                if k.decode("latin-1").lower() not in HOP]
     if secret is not None:
         headers = [(k, v) for k, v in headers if k.lower() != PAGE.lower()] + [(PAGE, secret)]
-    if drop_cookies:  # our sign-in's: the demo would sign in as you with them
+    if drop_cookies:  # our sign-in's: what is a run's would sign in as you with them
         kept = "; ".join(c.strip() for k, v in headers if k.lower() == "cookie" for c in v.split(";")
                          if c.strip() and not c.strip().startswith(AUTH_COOKIE))
         headers = [(k, v) for k, v in headers if k.lower() != "cookie"] + ([("Cookie", kept)] if kept else [])
@@ -96,4 +96,4 @@ async def _relay_ws(scope, receive, send, open_socket, host, headers):
             t.cancel()
 
 
-AUTH_COOKIE = "_oauth2_proxy"  # serve-oauth.py's sign-in (and its _N, _csrf parts): never for a demo
+AUTH_COOKIE = "_oauth2_proxy"  # the sign-in's (and its _N, _csrf parts): never for a demo or VS Code (WEB-22)

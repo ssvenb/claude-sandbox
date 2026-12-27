@@ -95,7 +95,7 @@ SWITCHES = ("reverse-proxy", "request-logging", "auth-logging", "standard-loggin
 MAY_SAY = ("cookie-expire", "cookie-refresh", "prompt", "banner", "footer", *SWITCHES)
 PROXIES = tuple(n for name in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY") for n in (name, name.lower()))  # what the sign-in has of the environment file (STK-36)
 # INST-161: the flags of install.sh that hold for as long as they are given.
-FLAGS = ("--env", "--mount", "--bind", "--port", "--allow-host", "--sign-in", "--sign-in-port", "--sign-in-domain", "--sign-in-flag", "--tls-cert", "--tls-key")
+FLAGS = ("--skip", "--env", "--mount", "--bind", "--port", "--allow-host", "--sign-in", "--sign-in-port", "--sign-in-domain", "--sign-in-flag", "--tls-cert", "--tls-key")
 LONG, MANY, BIG = 4096, 200, 1 << 18  # characters of a value, values of a list, bytes of a certificate's or a key's file, at most
 FETCH = 600  # seconds the sign-in's image may take to be fetched
 # Run in the host image, as the user: of each path whether the image has something of its own there. An empty directory is none (SEC-122).
@@ -280,15 +280,14 @@ class Stack:
         return self.roots_own(path, stat.S_ISDIR, "") if os.path.lexists(path) else None
 
     def keep(self, user, options):
-        """Theirs from now on, in place of those there were. What the sign-in is handed is another only where `web` was handed over: it is told by its secrets."""
+        """Theirs from now on, in place of those there were."""
         for path in (self.kept, os.path.join(self.kept, str(user))):
             with contextlib.suppress(FileExistsError):
                 os.makedirs(path, mode=0o700)
-        web, files = options["web"], {}
-        sign_in = (web or {}).get("sign_in")
-        if sign_in and "client_id" in sign_in:
-            files = handed(sign_in)
-            web = {"sign_in": {k: v for k, v in sign_in.items() if k not in SECRETS}}
+        sign_in, files = options.get("web", {}).get("sign_in"), {}
+        told = {name: value for name, value in options.items() if name != "environment"}
+        if sign_in:
+            files, told["web"] = handed(sign_in), {"sign_in": {k: v for k, v in sign_in.items() if k not in SECRETS}}
         folder = self.kept_dir(user)
         try:
             os.fchmod(folder, 0o700)
@@ -301,7 +300,7 @@ class Stack:
                         os.unlink(f"{SIGN_IN}/{name}", dir_fd=folder)
             for name, data, mode, whose in (*((f"{SIGN_IN}/{name}", data, 0o400, user) for name, data in files.items()),
                                             (ENVIRONMENT, options["environment"].encode("utf-8", "surrogateescape"), 0o400, user),
-                                            (OPTIONS, json.dumps({"without": options["without"], "web": web, "mounts": options["mounts"], "flags": options["flags"]}).encode(), 0o600, -1)):
+                                            (OPTIONS, json.dumps(told).encode(), 0o600, -1)):
                 new = f"{name}.new"
                 with contextlib.suppress(FileNotFoundError):  # one that was cut short
                     os.unlink(new, dir_fd=folder)
@@ -314,8 +313,8 @@ class Stack:
             os.close(folder)
 
     def checked(self, given, config, user):
-        """SEC-122: the options to go by from now on, or Refused naming the one that is not to be; nothing is changed. The environment and the mounts come together; of
-        the others one that is not handed over stays as it was."""
+        """SEC-122: the options to go by from now on, or Refused naming the one that is not to be; nothing is changed. They come together, but for `web`, which
+        a stack without the web driver has none of."""
         home = home_of(config)
         if (text := given["environment"]) is not None:
             for n, line in enumerate(text.removesuffix("\n").split("\n") if text else [], 1):
@@ -332,9 +331,7 @@ class Stack:
             paths.append(path)
         if paths and (own := self.images_own(paths, user)):
             raise Refused(f"the option mounts: {own[0]!r}: the host image has something of its own there")
-        had = self.options(user) or {}
-        without = had.get("without") or [] if given["without"] is None else given["without"]
-        for name in without:
+        for name in given["without"] or ():
             if not isinstance(name, str) or name not in DRIVERS:
                 raise Refused(f"the option without: {name!r} is no driver that has a container ({', '.join(DRIVERS)})")
         if (web := given["web"]) is not None:
@@ -342,19 +339,17 @@ class Stack:
                 raise Refused(f"the option web: {why[0]}: {why[1]}")
             if "address" in web and not is_there(web["address"]):
                 raise Refused(f"the option web: address: {web['address']} is no address of this machine's")
-        flags = had.get("flags") or [] if given["flags"] is None else given["flags"]
-        if why := unfit_flags(flags):
+        if why := unfit_flags(given["flags"] or []):
             raise Refused(f"the option flags: {why}")
-        for name in ("mounts", "environment"):
-            if given[name] is None:
+        out = "web" in (given["without"] or ())
+        for name, value in given.items():
+            if value is None and not (name == "web" and out):
                 raise Refused(f"the option {name} is missing: the stack's options are handed over together")
-        if web is None and "web" not in without and not (web := had.get("web")):
-            raise Refused("the option web is missing: it says where the web UI is published")
-        return {"without": without, "web": None if "web" in without else web, "mounts": given["mounts"], "environment": given["environment"], "flags": flags}
+        return {name: value for name, value in given.items() if not (name == "web" and out)}
 
     def fetched(self, config, options):
         """STK-35: the sign-in's image there, fetched from its registry where it is not; DockerFailed naming it where it cannot be."""
-        if "sign_in" in (options["web"] or {}) and not self.has_image(image := config["services"][SIGN_IN]["image"]):
+        if "sign_in" in options.get("web", {}) and not self.has_image(image := config["services"][SIGN_IN]["image"]):
             try:
                 self.run(["pull", "--quiet", image], wait=FETCH)
             except DockerFailed as e:

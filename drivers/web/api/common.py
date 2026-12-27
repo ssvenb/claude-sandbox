@@ -6,11 +6,11 @@ from fastapi.routing import APIRoute
 
 
 class Conf:
-    """What one server is: the names it answers to, whether it is behind serve-oauth.py's sign-in, where the
-    projects' files are, as the page says it. Several can run in one process."""
+    """What one server is: the names it answers to, whether it is behind the sign-in, where the
+    projects' files are, as the page says it, and whether it hands out the pages itself (WEB-343). Several can run in one process."""
 
-    def __init__(self, hosts, subdomains, projects_file):
-        self.hosts, self.subdomains, self.projects_file = hosts, subdomains, projects_file
+    def __init__(self, hosts, subdomains, projects_file, pages=True):
+        self.hosts, self.subdomains, self.projects_file, self.pages = hosts, subdomains, projects_file, pages
 
 
 def conf(request: Request) -> Conf:

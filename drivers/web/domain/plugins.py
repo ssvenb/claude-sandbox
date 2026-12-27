@@ -233,12 +233,11 @@ def _ask(where):
         _up[where] = (time.monotonic(), up)
 
 
-def answering(item):
-    """A live item with the address its port is reached at (dev-server's demo), told whether that answers
+def answering(item, where):
+    """A live item whose container is asked at `where` (dev-server's demo; None: it has none), told whether that answers
     yet (`up`): as last asked, and asked again in the background once that is old."""
-    if not item.get("address") or not item.get("port"):
+    if where is None:
         return item
-    where = item["address"], item["port"]
     with _up_lock:
         when, up = _up.get(where, (None, False))
         if when is None or (when != -1 and time.monotonic() - when > UP_EVERY):

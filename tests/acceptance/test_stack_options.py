@@ -61,10 +61,10 @@ def test_INST_88_STK_28_the_environment_file_is_handed_over_with_each_variable_n
     them. The drivers still on the host find the same in the home (ARCHITECTURE.md, The steps of stage 5), for the user alone."""
     settings = user.tmp / "settings here"
     settings.mkdir(mode=0o700)
-    odd = "a b=c $HOME 'q' \"d\" %h \\e #"
+    odd = "a b=c $HOME 'q' \"d\" %h \\e # \x0c\u2028\x85\x1c."  # the last four end a line for Python's splitlines() alone
     ok(user.go("--env", "GITHUB_API_URL", "--env=ODD", SANDBOX_SETTINGS_DIR=str(settings), CLAUDE_SANDBOX_LOG="debug", GITHUB_API_URL="https://ghe.example/api", ODD=odd, NOT_NAMED="x", SANDBOX_DELEGATION_DIR="/not/this"))
     text = handed(user)["environment"]
-    assert text.endswith("\n") and sorted(text.splitlines()) == sorted([f"SANDBOX_HOST_NAME={socket.gethostname()}", f"SANDBOX_SETTINGS_DIR={settings}", "CLAUDE_SANDBOX_LOG=debug", "GITHUB_API_URL=https://ghe.example/api", f"ODD={odd}"]), f"INST-88: {text!r}"
+    assert text.endswith("\n") and sorted(text.removesuffix("\n").split("\n")) == sorted([f"SANDBOX_HOST_NAME={socket.gethostname()}", f"SANDBOX_SETTINGS_DIR={settings}", "CLAUDE_SANDBOX_LOG=debug", "GITHUB_API_URL=https://ghe.example/api", f"ODD={odd}"]), f"INST-88: {text!r}"
     file = user.home / ".config/claude-sandbox/environment"
     assert file.read_text() == text and stat.S_IMODE(file.stat().st_mode) in (0o600, 0o400) and not file.is_symlink()
 

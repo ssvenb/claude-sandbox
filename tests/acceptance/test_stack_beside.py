@@ -22,7 +22,7 @@ EXECUTOR, SWEEP = "claude-sandbox-user-executor-1", "claude-sandbox-sweep-1"
 SETTINGS, CLAUDE = f"{HOME}/.config/claude-sandbox", f"{HOME}/.claude"
 EXTRA = f"{HOME}/files of a project"  # what `--mount` names
 READ = {f"{HOME}/.copilot", f"{HOME}/.config/gcloud", f"{HOME}/.claude.json", EXTRA}
-SECRET = "of-nina-alone $HOME \"q\" 'x'"  # what `--env` names, a secret maybe (INST-95)
+SECRET = "of-nina-alone $HOME \"q\" 'x' \x0c\u2028."  # what `--env` names, a secret maybe (INST-95); its last but one ends a line for Python's splitlines() alone (INST-88)
 OTTO = "otto"
 
 
@@ -135,7 +135,7 @@ def test_INST_93_INST_95_SEC_122_the_environment_file_is_its_readers_alone_and_i
         [at] = [at for at in its_mounts(stack, name) if at.endswith("/environment")]
         assert run_in(stack, name, "stat", "-c", "%a %u", at).said.split() == ["400", str(UID)], f"INST-93: {name}"
         text = run_in(stack, name, "cat", at).said
-        assert sorted(text.splitlines()) == sorted(["SANDBOX_HOST_NAME=box", f"MY_SECRET={SECRET}"]), f"INST-88: {text!r}"
+        assert sorted(text.removesuffix("\n").split("\n")) == sorted(["SANDBOX_HOST_NAME=box", f"MY_SECRET={SECRET}"]), f"INST-88: {text!r}"
     for name in names(stack):
         definition = json.dumps(json.loads(stack.docker("inspect", name)))
         assert "MY_SECRET" not in definition and "of-nina-alone" not in definition, f"INST-95: the variable is in the definition of {name}"

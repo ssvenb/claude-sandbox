@@ -635,7 +635,7 @@ def test_JOB_04_INST_90_the_environment_files_variables_are_the_jobs_but_for_wha
     theirs.mkdir()
     for name in ("projects", "groups", "settings.json", "auth.json"):
         (home / ".config/claude-sandbox" / name).rename(theirs / name)
-    odd = "a b=c $HOME 'q' \"d\" %h \\e"
+    odd = "a b=c $HOME 'q' \"d\" %h \\e \x0c\u2028\x85\x1c."  # the last four end a line for Python's splitlines() alone
     ours = {"PATH": os.environ["PATH"], "HOME": str(home), "SSL_CERT_FILE": "/of/the/image.crt", "GITHUB_API_URL": "http://of.the.container", "SANDBOX_SETTINGS_DIR": str(home / "inherited")}
     (home / ENVIRONMENT).write_text(f"PATH=/of-the-file\nHOME=/of-the-file\nSSL_CERT_FILE=/of-the-file\nREQUESTS_CA_BUNDLE=/of-the-file\n{ADDRESSES}=poll=127.0.0.1:1\n"
                                     f"SANDBOX_SETTINGS_DIR={theirs}\nSANDBOX_HOST_NAME=box\nGITHUB_API_URL=http://of.the.file\nMY_OWN={odd}\n")

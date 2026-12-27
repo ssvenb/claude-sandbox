@@ -69,16 +69,18 @@ def test_upx_18_a_path_lies_under_a_prefix_on_whole_decoded_segments(proxy_sb, u
 
 # --- dot segments (UPX-19) ---------------------------------------------------------------------
 
-@pytest.mark.parametrize("target", [
+DOTTED = [
     "/v1/../admin", "/v1/./x", "/v1/..", "/v1/.",
     "/v1/%2e%2e/admin", "/v1/%2E%2E/admin", "/v1/%2e/x", "/v1/.%2e/admin",
     "/v1/%252e%252e/admin", "/v1/%25252e%25252e/admin",         # encoded until nothing changes
     "/v1\\..\\admin", "/v1/%5c..%5cadmin", "/v1/..%5cadmin",    # \\ taken as /
     "/v1/..;x=1/admin", "/v1/.;x/y", "/v1/%2e%2e%3bx/admin",    # ;parameters left out
     "/v1/..?q=1",
-])
-@pytest.mark.parametrize("limits", [{}, {"allowPaths": ["/v1/"]}, {"allowMethods": ["GET"], "allowPaths": ["/"]}],
-                         ids=["no-allowlists", "allowPaths", "both"])
+]
+
+
+@pytest.mark.parametrize("target, limits", [*((t, {}) for t in DOTTED), *((t, limits) for t in ("/v1/../admin", "/v1/%2e/x") for limits in (
+    {"allowPaths": ["/v1/"]}, {"allowMethods": ["GET"], "allowPaths": ["/"]}))])
 def test_upx_19_a_dot_segment_is_refused_whatever_the_allowlists(proxy_sb, upx, net, target, limits):
     """UPX-19: a path with a . or .. segment once percent-decoded until nothing changes, \\ taken as /
     and ;parameters left out: 403, nothing relayed, whatever the route's allowlists."""

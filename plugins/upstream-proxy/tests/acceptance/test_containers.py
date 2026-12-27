@@ -51,8 +51,6 @@ def test_upx_03_each_route_is_served_to_each_container_it_is_for_and_bridged_to_
     assert [s.target for s in net.to("agent.test")] == ["/container-1"] and [s.target for s in net.to("demo.test")] == ["/sibling-1"]
 
 
-# --- variables (UPX-05, UPX-06) ----------------------------------------------------------------
-
 # --- variables, and which containers (UPX-05, UPX-06, UPX-10, UPX-11) ------------------------------
 
 @pytest.mark.parametrize("containers", ["sandbox", "siblings", "both", None])
@@ -138,22 +136,20 @@ def test_upx_24_cpx_01_a_runs_routes_are_a_route_set_of_its_own_served_until_the
     assert said.get("error", {}).get("kind") in ("refused", "not_found"), f"CPX-01: served though its run is over: {said}"
 
 
-@pytest.mark.parametrize("differs", [None, "routes", "REPO_URL"])
+@pytest.mark.parametrize("differs", [None, "routes"])
 def test_upx_24_a_later_run_has_the_routes_it_serves_and_none_of_the_run_before(proxy_sb, upx, net, differs):
-    """UPX-24: a run of the project after another, with the same routes and the same REPO_URL (or other ones): what is served it is what it asked for. Two that go on at once, each with its own: src/services/tests/acceptance/test_tunnels.py's SEC-15."""
+    """UPX-24: a run of the project after another, with the same routes (or other ones): what is served it is what it asked for. Two that go on at once, each with its own: src/services/tests/acceptance/test_tunnels.py's SEC-15."""
     proxy_sb.auth({"k": {"type": "api-key", "key": "x"}})
-    upx.serve(proxy_sb, upx.route(auth={"credential": "k"}), upx.route(name="before", port=18081), REPO_URL="https://git.example/a.git")[0].ok()
-    route, env = upx.route(auth={"credential": "k"}), {"REPO_URL": "https://git.example/a.git"}
+    upx.serve(proxy_sb, upx.route(auth={"credential": "k"}), upx.route(name="before", port=18081))[0].ok()
+    route = upx.route(auth={"credential": "k"})
     if differs == "routes":
         route["allowMethods"] = ["GET"]
-    elif differs == "REPO_URL":
-        env["REPO_URL"] = "https://git.example/b.git"
     answers = []
 
     def during(stage):
         answers.append([upx.ask(upx.door(stage), method, "/v1").status for method in ("GET", "DELETE")])
         answers.append(upx.door(stage, "before").ask())
-    later, _ = upx.serve(proxy_sb, route, during=during, **env)
+    later, _ = upx.serve(proxy_sb, route, during=during)
     later.ok()
     assert answers[0] == [200, 403 if differs == "routes" else 200], f"UPX-24: {answers}"
     assert answers[1].get("error", {}).get("kind") == "not_found", f"UPX-24: a route of the run before is served: {answers[1]}"

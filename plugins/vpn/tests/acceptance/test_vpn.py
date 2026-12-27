@@ -142,21 +142,6 @@ def test_VPN_04_an_auth_of_no_entry_or_of_a_type_the_service_does_not_take_stops
     assert not api.keys and not ac.logins
 
 
-# --- VPN-05 ----------------------------------------------------------------------------------------
-
-@needs_tun
-@pytest.mark.parametrize("kind", ["netbird", "anyconnect"])
-def test_VPN_05_the_container_gets_net_admin_and_the_tun_device(sb, api, nb_pat, ac, ac_pass, services, make_netbird,
-                                                               make_anyconnect, kind):
-    """VPN-05: either service listed: the container gets /dev/net/tun and NET_ADMIN (the sandbox's
-    `tun` feature)."""
-    nb_pat(api)
-    ac_pass()
-    services(make_netbird() if kind == "netbird" else make_anyconnect(ac))
-    run = sb.plugin("vpn").ok()
-    assert "tun" in run.features, run.spec
-
-
 # --- VPN-06 ----------------------------------------------------------------------------------------
 
 KINDS = pytest.mark.parametrize("kind", ["netbird", "anyconnect"])

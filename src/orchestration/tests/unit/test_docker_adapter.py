@@ -123,7 +123,7 @@ def test_SBX_12_a_command_ended_is_ended_in_its_container_too(on, tmp_path, ende
     runtime, fake = on(on_exec='case "$*" in *environ*) exit 0;; esac; exec cat /dev/zero\n' if ended_by == "limit"
                        else 'case "$*" in *environ*) exit 0;; esac; exec sleep 30\n')
     fake.running("sandbox-x")
-    how = {"limit": 1 << 20} if ended_by == "limit" else {"gone": lambda: True}
+    how = {"limit": 1 << 20} if ended_by == "limit" else {"gone": lambda: bool(fake.calls("exec"))}  # once it has started
     began = time.monotonic()
     with pytest.raises(Overflow):
         runtime.ask("workload.exec", {"name": "sandbox-x", "command": ["yes"]}, **how)

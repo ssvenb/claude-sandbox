@@ -7,6 +7,7 @@ stack_host.py's own `.install()` skips the web driver, so that no other test bui
       .web                   the names of the web driver's containers there are; `WEB`, `SERVER`, `SIGN_IN`, `DRIVER`: the containers' names
     asked(host, …)           a request made there, by a process of NAME's (or `inside` a container that has Python): an Answer
       .status, .headers ([[name, value]] in their order), .get(name), .body (text), .began (seconds until the answer began), .error where there is no answer
+    update_command(answer), has(words, flag, value)    the words of the `./install.sh …` that `GET /api/server` answered (WEB-335), and whether a flag is among them with that value
     opens(host, at, inside=, user=)       those of these [(address, port)] at which a connection is opened from there
     places(host, *names)     every (address, port) of these containers at which something listens
     addresses(host, name)    {network: address} of a container
@@ -26,6 +27,7 @@ from support.harness import REPO
 
 from acceptance import stack_host, stack_runs, vscode_code
 from acceptance.stack_host import HOME, NAME, UID
+from acceptance.stack_stub import texts
 
 WEB, SERVER, SIGN_IN, DRIVER = (f"claude-sandbox-{n}-1" for n in ("web", "web-server", "sign-in", "orchestrator"))
 MIRROR = "https://mirror.gcr.io"
@@ -147,6 +149,17 @@ places = json.load(open(sys.argv[1])) if sys.argv[1].startswith("/") else json.l
 with ThreadPoolExecutor(64) as each:
     print(json.dumps([at for at, yes in zip(places, each.map(there, places)) if yes]))
 """
+
+
+def update_command(answer: Answer) -> list[str]:
+    """WEB-335: the words of `./install.sh …` as `GET /api/server` gives it, as a shell takes them that a user pastes it into."""
+    said = [t for t in texts(json.loads(answer.body)) if "./install.sh" in str(t)]
+    assert len(said) == 1, f"WEB-335: not one command with ./install.sh: {answer}"
+    return shlex.split(said[0].partition("./install.sh")[2])
+
+
+def has(words: list[str], flag: str, value: str) -> bool:
+    return f"{flag}={value}" in words or (flag, value) in zip(words, words[1:])
 
 
 def opens(host, at, inside: str | None = None, user: str = NAME) -> list[tuple]:

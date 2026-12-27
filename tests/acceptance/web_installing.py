@@ -2,7 +2,7 @@
 
     own                     a fixture: the host with a user session, a broker and a stack, and a checkout of this repository's own drivers, code and pages' sources
     ok(done)                it ended with exit status 0
-    handed(user)            the options of the one `stack.up` of the last run (STK-28); web(user) its `web`
+    handed(user)            the options of the one `stack.up` of the last run (STK-28); web(user) its `web`; flags(user) the texts in its `flags`, names and values, however it is laid out
     refused(user, *named, args=, **env)    install.sh stopped with exit status 1 and one message that names all of `named`, having asked for no change of the stack: the message
     built(user, image)      of each build of that image in the last run, what the stub noted (stack_stub.py's `.built`)
     said_of(done, flag, value)    the lines that speak of a flag, and of its value where one is given"""
@@ -15,7 +15,7 @@ import pytest
 
 from support.harness import REPO
 
-from acceptance.stack_stub import _tagged, template_version
+from acceptance.stack_stub import _tagged, template_version, texts
 
 UNNEEDED = {"tests", "__pycache__", "node_modules", "dist"}
 TAKEN = {"install.sh", "install-host.sh", "run.sh", "src", "agents", "plugins", "drivers", "web", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock"}
@@ -52,6 +52,12 @@ def handed(user) -> dict:
 def web(user) -> dict:
     found = handed(user).get("web")
     assert isinstance(found, dict), f"STK-28 (ARCHITECTURE.md, The stack's options): `web` is {found!r}"
+    return found
+
+
+def flags(user) -> list[str]:
+    found = texts(handed(user).get("flags") or [])
+    assert all(isinstance(t, str) for t in found), f"SEC-122: a flag's name and its value are texts: {found}"
     return found
 
 

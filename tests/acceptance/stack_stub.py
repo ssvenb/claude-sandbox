@@ -23,7 +23,8 @@ that is to find another in its place has in CLAUDE_SANDBOX_STACK, as CLAUDE_SAND
                                           "containers": {<name>: {"running": true | false, "ready": true | false, "since": <RFC 3339>, "image": <the image's id>}}}, and what later steps add
     stack.up       {<option>: …} | {}    null: every container of the stack is there and runs, by these options; {}: by those it has
                                          "without": the drivers skipped, "web": where the web UI is published, or its sign-in (test_web_options.py, test_web_options_sign_in.py),
-                                         "mounts": [{"path", "source", "write"}]: the executor's of the user's own files (USR-20), "environment": the environment file's text (INST-88)
+                                         "mounts": [{"path", "source", "write"}]: the executor's of the user's own files (USR-20), "environment": the environment file's text (INST-88),
+                                         "flags": those of the last ./install.sh as they were typed (INST-161, WEB-335), each its name and its value, a text; of `--env` the variable's name alone, of `--tls-key` the path
     stack.restart  {"container": <name>} null
     an error                             {"error": <text>}, with "refused": true where the request or the file is not to be taken (RTM-04's `refused`);
                                          without: `failed`"""
@@ -62,6 +63,13 @@ def template_version(root=REPO) -> int | None:
     except OSError:
         return None
     return int(found[1]) if found else None
+
+
+def texts(what) -> list:
+    """Whatever is in it that is no list and no object, and the names of its objects: what the option `flags` says, however it is laid out."""
+    if isinstance(what, dict):
+        return [t for name, its in what.items() for t in (name, *texts(its))]
+    return [t for its in what for t in texts(its)] if isinstance(what, list) else [what]
 
 
 class Service(StandIn):

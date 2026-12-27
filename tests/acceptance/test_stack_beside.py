@@ -16,6 +16,7 @@ from acceptance import stack_host
 from acceptance.services import EXECUTORS_LINES
 from acceptance.stack_host import GID, HOME, NAME, STATE, UID, Up, confined, kept
 from acceptance.stack_runs import GROUP, PROJECT, Runs, inside, lay_out, names
+from acceptance.stack_stub import texts
 from acceptance.sweeping import LINES
 
 EXECUTOR, SWEEP = "claude-sandbox-user-executor-1", "claude-sandbox-sweep-1"
@@ -283,6 +284,7 @@ def mount(path: str, source: str | None = None, write: bool = False) -> dict:
 WRONG = {"an option there is not": {"volumes": ["/:/host"]}, "a compose file": {"file": f"{HOME}/planted/compose.yml"}, "the home": mount(HOME), "above the home": mount("/home"), "the root": mount("/"), "the home by its source alone": mount(EXTRA, HOME),
          "one of the image's own": mount("/etc"), "over the sandbox's code": mount("/opt/claude-sandbox/src", EXTRA), "over a program": mount("/usr/bin", EXTRA), "another user's": mount("/srv/of-otto"), "below another user's": mount("/srv/of-otto/of-nina"), "a link": mount(f"{HOME}/a-link"),
          "on the way a link": mount(f"{HOME}/a-link/sub"), "not there": mount(f"{HOME}/nowhere"), "with `..`": mount(f"{EXTRA}/../.ssh"), "not absolute": mount("notes"), "with a line break": mount(f"{EXTRA}\nx"), "Docker's socket": mount("/run/docker.sock"), "no list": {"mounts": "/"}, "no field more": {"mounts": [{"path": EXTRA, "source": EXTRA, "write": False, "z": 1}]},
+         "a service left out": {"without": ["agent"]}, "the user's executor left out": {"without": ["user-executor"]}, "a driver there is not left out": {"without": ["nobodys"]}, "the web server alone left out": {"without": ["web-server"]}, "no list of drivers": {"without": "orchestrator"},
          "a line that is no variable": {"environment": "SANDBOX_HOST_NAME=box\nnothing\n"}, "a name with a space": {"environment": "A B=1\n"}, "a NUL": {"environment": "A=\0\n"}, "no text": {"environment": ["A=1"]}}
 
 
@@ -292,13 +294,57 @@ def test_SEC_122_SEC_109_an_option_that_is_not_to_be_is_refused_and_nothing_is_a
     stack.sh(f"mkdir -p /srv/of-otto/of-nina && chown {OTTO} /srv/of-otto && chown {NAME} /srv/of-otto/of-nina && ln -sfn {shlex.quote(EXTRA)} {HOME}/a-link && mkdir -p {shlex.quote(EXTRA)}/sub && chown -R {UID}:{GID} {shlex.quote(EXTRA)}")
     before, had = stack.ids(), options(stack)
     [(name, value)] = WRONG[which].items()
-    said = stack.ask("stack.up", **WRONG[which])
+    said = stack.ask("stack.up", **stack.options_with(**WRONG[which]))
     assert said.get("refused") is True, f"SEC-122: {which}: {said}"
     path = value[0]["path"] if name == "mounts" and isinstance(value, list) else None
     assert name in said["error"] or path and path.splitlines()[0] in said["error"], f"SEC-122: the option is not named: {said}"
     assert options(stack) == had and stack.ids() == before, f"SEC-122: {which}: refused, and something is another"
     assert "result" in stack.ask("stack.up") and stack.ids() == before, f"SEC-122: {which}: what was refused is gone by all the same"
 
+
+# --- SEC-122, STK-28: the flags as they were typed ------------------------------------------------------------------------------------------------------------------------------------
+
+def test_STK_28_INST_161_the_flags_are_kept_as_they_were_typed_and_hold_no_value_of_a_variable(stack):
+    """STK-28, INST-161, SEC-122: `stack.status` hands `./install.sh` the option `flags`: `--env` with the variable's name and `--mount` with the directory as it was typed, each a text, and the variable's value nowhere. A run without a flag has the option without one."""
+    its = texts(options(stack).get("flags"))
+    assert {"MY_SECRET", EXTRA} <= set(its) and {"env", "mount"} <= {str(t).lstrip("-") for t in its} and all(isinstance(t, str) for t in its), f"STK-28: flags: {options(stack).get('flags')}"
+    assert "of-nina-alone" not in json.dumps(its), "SEC-122: a variable's value is among the flags"
+    try:
+        done = stack.install()
+        assert done.status == 0, done.said[-2500:]
+        assert not {"MY_SECRET", EXTRA} & set(texts(options(stack).get("flags"))), f"INST-161: flags of the run before: {options(stack)['flags']}"
+    finally:
+        stack.install("--env", "MY_SECRET", "--mount", EXTRA, env={"MY_SECRET": SECRET})
+
+
+def other(what, old: str, new):
+    """`what` with `new` wherever it has the text `old`, as a name with its dashes or without them; a name of an object too."""
+    one = lambda t: new if t == old else "--" + new if isinstance(new, str) and t == "--" + old else t  # noqa: E731
+    if isinstance(what, dict):
+        return {one(k) if isinstance(new, str) else k: other(v, old, new) for k, v in what.items()}
+    return [other(v, old, new) for v in what] if isinstance(what, list) else one(what)
+
+
+WRONG_FLAGS = {"a flag ./install.sh does not know": ("mount", "privileged"), "a line break": (EXTRA, f"{EXTRA}\nx"), "a carriage return": (EXTRA, f"{EXTRA}\rx"), "a NUL": (EXTRA, f"{EXTRA}\0"),
+               "a terminal's control sequence": (EXTRA, f"{EXTRA}\x1b[2J"), "a DEL": (EXTRA, f"{EXTRA}\x7f"), "a value without an end": (EXTRA, "/" + "x" * 20_000), "a number for a value": (EXTRA, 5), "an object for a value": (EXTRA, {"a": "b"})}
+
+
+@pytest.mark.parametrize("which", [*WRONG_FLAGS, "a text for all of them", "a number for all of them"])
+def test_SEC_122_flags_that_are_not_to_be_are_refused_and_nothing_is_another(stack, which):
+    """SEC-122: the option `flags` as install.sh handed it over, but for one thing: refused, naming the option; the stack and the options it has are as they were."""
+    before, had = stack.ids(), options(stack)
+    assert EXTRA in texts(had.get("flags")), f"STK-28: the flags that were typed are not in the option: {had.get('flags')}"
+    if which in WRONG_FLAGS:
+        wrong = other(had["flags"], *WRONG_FLAGS[which])
+        assert wrong != had["flags"], "the check itself: nothing of it is changed"
+    else:
+        wrong = "--mount /" if "text" in which else 5
+    said = stack.ask("stack.up", **stack.options_with(flags=wrong))
+    assert said.get("refused") is True and "flags" in said["error"], f"SEC-122: {which}: {said}"
+    assert options(stack) == had and stack.ids() == before, f"SEC-122: {which}: refused, and something is another"
+
+
+# --- SEC-122: a home that is a link ---------------------------------------------------------------------------------------------------------------------------------------------------
 
 REAL = "/data/alice"  # where NAME's home really is while it is a link
 
@@ -322,14 +368,14 @@ REALLY = {"the home": mount(REAL), "above the home": mount("/data"), "the home b
 def test_SEC_122_a_home_that_is_a_link_is_not_mounted_by_where_it_really_is(linked, which):
     """SEC-122, SEC-129: NAME's home is a link; NAME asks root's program, past install.sh, for a mount of the home, of what is above it or of the sandbox's state, by where these really are: refused, naming the path, the options and the containers those of before."""
     before, had = linked.ids(), options(linked)
-    said = linked.ask("stack.up", environment="SANDBOX_HOST_NAME=box\n", **REALLY[which])
+    said = linked.ask("stack.up", **linked.options_with(**REALLY[which]))
     assert said.get("refused") is True and REALLY[which]["mounts"][0]["path"] in said["error"], f"SEC-122: {which}: {said}"
     assert options(linked) == had and linked.ids() == before, f"SEC-122: {which}: refused, and something is another"
 
 
 def test_USR_20_USR_22_with_a_home_that_is_a_link_what_may_be_is_mounted(linked):
     """SEC-122's other side, USR-20, USR-22: the same home: claude's directory, by the path that HOME gives it and from where it really is, and a file directly in the real home by itself: mounted, and of the home nothing else is in the container."""
-    said = linked.ask("stack.up", environment="SANDBOX_HOST_NAME=box\n", mounts=[{"path": CLAUDE, "source": f"{REAL}/.claude", "write": True}, {"path": f"{REAL}/notes.txt", "source": f"{REAL}/notes.txt", "write": False}])
+    said = linked.ask("stack.up", **linked.options_with(mounts=[{"path": CLAUDE, "source": f"{REAL}/.claude", "write": True}, {"path": f"{REAL}/notes.txt", "source": f"{REAL}/notes.txt", "write": False}]))
     assert "result" in said, f"SEC-122: {said}"
     assert run_in(linked, EXECUTOR, "cat", f"{CLAUDE}/file", f"{REAL}/notes.txt").said == "of-claude\nof-the-home\n"
     assert run_in(linked, EXECUTOR, "ls", "-A", REAL).said.split() == ["notes.txt"], "USR-22: more of the home than the file"
@@ -342,7 +388,7 @@ def test_SEC_122_a_path_puts_nothing_but_itself_into_what_docker_is_asked_to_do(
     before = its_mounts(stack, EXECUTOR)
     had = options(stack)
     try:
-        said = stack.ask("stack.up", mounts=[*had["mounts"], {"path": odd, "source": odd, "write": False}], environment="SANDBOX_HOST_NAME=box\n")
+        said = stack.ask("stack.up", **stack.options_with(mounts=[*had["mounts"], {"path": odd, "source": odd, "write": False}]))
         assert "result" in said, f"SEC-122: {said}"
         assert its_mounts(stack, EXECUTOR) == {**before, odd: False}, f"SEC-122: {its_mounts(stack, EXECUTOR)}"
         assert run_in(stack, EXECUTOR, "cat", f"{odd}/file").said == "here\n"

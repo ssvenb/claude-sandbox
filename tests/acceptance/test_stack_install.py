@@ -52,7 +52,7 @@ def test_STK_06_STK_05_install_sh_builds_the_host_image_then_brings_the_stack_up
     asked = [a for a in user.stack.asked if a["op"] in CHANGES]
     assert [a["op"] for a in asked if a["args"].get("tag", "").partition(":")[0] != "claude-sandbox-web-server"] == ["image.build", "stack.up"] and asked[-1]["op"] == "stack.up", f"STK-06: {[a['op'] for a in asked]}"
     asked = [asked[0], asked[-1]]
-    assert asked[0]["args"]["tag"].partition(":")[0] in ("claude-sandbox-host", "claude-sandbox-web-server") and set(asked[1]["args"]) <= {"without", "web", "mounts", "environment"} and {"mounts", "environment"} <= set(asked[1]["args"]), f"STK-28: {asked[1]}"
+    assert asked[0]["args"]["tag"].partition(":")[0] in ("claude-sandbox-host", "claude-sandbox-web-server") and set(asked[1]["args"]) <= {"without", "web", "mounts", "environment", "flags"} and {"mounts", "environment"} <= set(asked[1]["args"]), f"STK-28: {asked[1]}"
     context = built(user)["context"]
     assert "Dockerfile" in context, context[:20]
     there = sorted(p.name for p in (user.home / STATE).rglob("*"))

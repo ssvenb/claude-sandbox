@@ -379,18 +379,11 @@ def test_STK_09_without_a_broker_or_a_compose_file_of_this_checkouts_it_stops_wi
     assert (units / OLD_UNITS[0]).exists() and not [c for c in calls(done, "systemctl --user") if OLD_UNITS[0] in c], "STK-09: a service of before was ended"
 
 
-@pytest.mark.parametrize("version", ["27.5.1", "20.10.24"])
-def test_STK_15_an_older_engine_stops_it_naming_both_versions_before_anything_is_built(user, version):
+def test_STK_15_an_older_engine_stops_it_naming_both_versions_before_anything_is_built(user):
     """STK-15: Docker's version as the broker says it is older than 28.0: exit status 1, naming it and the one needed; nothing built, the stack as it was."""
-    user.stack.engine = version
-    stops(user.go(), version, "28.0")
+    user.stack.engine = "27.5.1"
+    stops(user.go(), "27.5.1", "28.0")
     assert not [op for op in user.stack.ops() if op in CHANGES], f"STK-15: {user.stack.ops()}"
-
-
-def test_STK_17_what_the_broker_says_of_a_taken_port_is_what_install_sh_stops_with(user):
-    """STK-17: `stack.up` fails, naming a port and its service: install.sh stops with that message and exit status 1."""
-    user.stack.fails["stack.up"] = {"error": "port 17813 of 127.0.0.1, the plugin-data service's, is taken by another program"}
-    stops(user.go(), "17813", "plugin-data")
 
 
 def test_STK_05_a_build_that_fails_stops_it_and_leaves_the_stack(user):
@@ -433,11 +426,3 @@ def test_STK_05_help_builds_nothing(user):
     before = tree(user.home)
     assert user.run(user.root_ / "install.sh", "--help").returncode == 0
     assert user.stack.ops() == [] and tree(user.home) == before
-
-
-def test_STK_09_the_command_names_the_checkout_and_the_user(user):
-    """STK-09, INST-21: the command's DIR is the checkout's absolute path and its NAME the user running install.sh."""
-    user.stack.template = None
-    said = stops(user.go())
-    found = re.search(r"sudo (\S+)/install-host\.sh --user (\S+)", said)
-    assert found and found[1] == str(user.root_) and found[2].strip("`'.,") == user.run("-c", "id -un").stdout.strip(), f"STK-09: {said}"

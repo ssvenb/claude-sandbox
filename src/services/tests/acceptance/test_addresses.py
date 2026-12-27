@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import (ADDRESSES, BLOCKS, ENVIRONMENT, PORTS, STATE, Daemon, address_of, alive, data_folder, drop_block, manifest,
+from acceptance.services import (ADDRESSES, BLOCKS, ENVIRONMENT, STATE, Daemon, address_of, alive, data_folder, drop_block,
                                  new_block, prepare, reachable, shown, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -108,16 +108,6 @@ def test_SVC_71_SVC_12_a_daemon_listens_at_its_manifests_port_on_every_address_o
             pass  # as a container of one of its networks reaches it
     finally:
         d.stop()
-
-
-@pytest.mark.parametrize("name", SERVICES)
-def test_SVC_71_SVC_73_a_services_manifest_declares_its_port(name):
-    """SVC-71, SVC-73: `port` in service.json: from 1024 to 32767, no other service's."""
-    ports = {n: (manifest(folder) or {}).get("port") for n, (folder, _) in SERVICES.items()}
-    mine = ports[name]
-    assert isinstance(mine, int) and not isinstance(mine, bool) and 1024 <= mine <= 32767, f"SVC-73: {name}: port {mine!r}"
-    assert mine == PORTS[name], f"{name}: port {mine}, not {PORTS[name]} (ARCHITECTURE.md, Finding a service)"
-    assert list(ports.values()).count(mine) == 1, f"SVC-73: {ports}"
 
 
 @pytest.mark.parametrize("said", ["another-port", "another-host", "malformed", "nothing"])

@@ -3,6 +3,7 @@ uses `sb` (acceptance/services.py), as install.sh and systemd have it answer on 
 import re
 import shlex
 import sys
+import time
 
 import pytest
 
@@ -38,6 +39,14 @@ def docker(sb):
     sb.stub("docker", f'exec {shlex.join([sys.executable, str(program), stub, ADDRESS])} "$@"\n')
     fake.running("sandbox-abc123")
     return fake
+
+
+def until(done, what, seconds=20):
+    for _ in range(int(seconds * 10)):
+        if done():
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"{what} never happened")
 
 
 def published(created: dict) -> dict:

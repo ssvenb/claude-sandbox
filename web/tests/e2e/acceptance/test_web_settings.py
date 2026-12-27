@@ -188,15 +188,6 @@ def test_WEB_74_the_roles_sheet_lists_adds_and_deletes_roles_and_opens_each_as_i
     assert "Authentication methods" in settings.inner_text(work)
 
 
-def orchestrator_switch(page, group):
-    """The switch in the role form's section for `group` that enables the orchestrator plugin."""
-    name = f"groupSettings.{group}.plugins.orchestrator.enabled"
-    found = page.query_selector(f"[data-card='group-{group}'] [name='{name}']") or page.query_selector(
-        f"[data-card='group-{group}'] [aria-checked][aria-label*='orchestrator' i]")
-    assert found, f"no switch for the orchestrator plugin in the role form's section for group {group}"
-    return found
-
-
 def test_WEB_275_the_role_form_has_a_switch_per_group_for_the_orchestrator_saved_to_group_settings(settings):
     """WEB-275: groups work and home; coder has the orchestrator enabled for work: the section of
     each group has the orchestrator's switch, on for work and off for home; switching home's on
@@ -207,11 +198,11 @@ def test_WEB_275_the_role_form_has_a_switch_per_group_for_the_orchestrator_saved
     settings.roles_file.write_text(json.dumps({"coder": {"groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True}}}}}}))
     open_role(settings)
     settings.click("[data-nav='group-work']")
-    work = orchestrator_switch(settings, "work")
+    work = plugin_switch(settings, "work", "orchestrator")
     assert work.get_attribute("aria-checked") == "true"
     work.click()
     settings.click("[data-nav='group-home']")
-    home_switch = orchestrator_switch(settings, "home")
+    home_switch = plugin_switch(settings, "home", "orchestrator")
     assert home_switch.get_attribute("aria-checked") == "false"
     home_switch.click()
     save(settings)
@@ -273,7 +264,7 @@ def test_WEB_275_the_role_form_has_a_switch_per_group_for_mermaid_saved_to_group
     settings.roles_file.write_text(json.dumps({"coder": {"groupSettings": {"work": {"plugins": {"mermaid": {"enabled": True}}}}}}))
     open_role(settings)
     settings.click("[data-nav='group-work']")
-    orchestrator_switch(settings, "work")
+    plugin_switch(settings, "work", "orchestrator")
     work = plugin_switch(settings, "work", "mermaid")
     assert work.get_attribute("aria-checked") == "true"
     work.click()

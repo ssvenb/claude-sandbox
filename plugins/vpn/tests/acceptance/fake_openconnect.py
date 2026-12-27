@@ -15,9 +15,8 @@ the container's stages alike), speaking to tests/fake_anyconnect.py over TLS:
                    (in the background with -b), its output going to its log, until SIGINT or SIGTERM (which
                    log the session off on the server, then reason=disconnect) or SIGHUP (no logoff).
 
-Everything it is asked is kept in FAKE_OPENCONNECT_DIR: calls.jsonl (each call's argv, pid, the
-names of its environment), stdin.jsonl (each line it read),
-events.jsonl (connected, disconnected, ...), pids (the processes still up)."""
+Everything it is asked is kept in FAKE_OPENCONNECT_DIR: calls.jsonl (each call's argv and pid),
+stdin.jsonl (each line it read), events.jsonl (connected, disconnected, ...), pids (the processes still up)."""
 from __future__ import annotations
 
 import json
@@ -349,8 +348,7 @@ def main(argv):
     if "--help" in opts or "-h" in opts:
         print("Usage:  openconnect [options] <server>")
         return
-    record("calls.jsonl", {"argv": argv, "pid": os.getpid(), "cwd": os.getcwd(),
-                           "env": sorted(os.environ)})
+    record("calls.jsonl", {"argv": argv, "pid": os.getpid()})
     if "--authenticate" in opts:
         authenticate(opts, positional, Stdin("--non-inter" not in opts or "--passwd-on-stdin" in opts))
     else:

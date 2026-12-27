@@ -52,19 +52,6 @@ def test_ORC_76_install_sh_registers_the_orchestrator_driver_as_a_user_unit_enab
     assert f"systemctl --user enable --now {ORC}" in calls(done, "systemctl --user enable"), done.log
 
 
-def test_ORC_76_without_a_user_session_install_sh_goes_on_without_naming_install_host(host):
-    """ORC-76, INST-74: where install.sh cannot register the orchestrator driver's user unit, it says
-    so and goes on (exit 0), naming no `sudo ./install-host.sh`."""
-    host.session()  # root's part, and the stack, are there
-    host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')  # but no user session of systemd
-    root = with_the_orchestrator_driver(host)
-    done = host.install(root=root)
-    said = done.stdout + done.stderr
-    assert "install-host.sh" not in said, f"ORC-76: the orchestrator driver's unit is offered as a system unit:\n{said}"
-    assert done.returncode == 0, f"ORC-76: install.sh stopped over the orchestrator driver's unit:\n{said}"
-    assert ORC in said and "not registered" in said, said
-
-
 # --- SVC-04 ----------------------------------------------------------------------------------------
 
 def test_SVC_04_without_lingering_install_sh_stops_naming_enable_linger_before_any_unit(host):

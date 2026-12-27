@@ -6,31 +6,17 @@ job executor run the hooks, AGS-12), run from that checkout. AGT-81's after-sign
 agent service has run (AGS-11), is in src/services/tests/acceptance/test_agent_jobs.py.
 """
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from acceptance.test_agent_settings import Machine
-
 HERE = Path(__file__).resolve().parent
 IMAGE_DOCKER = HERE.parents[2].parent / "tests/acceptance/image_docker.py"
 ROUTES = {"claude": {"anthropic"}, "copilot": {"github", "copilot-api"}, "deepseek": {"deepseek"}}
 HOMES = {"claude": "/home/node/.claude", "copilot": "/home/node/.copilot", "deepseek": "/home/node/.dsh"}
 AUTH = {"claude": "tok", "copilot": "ctok", "deepseek": "dkey"}
-
-
-@pytest.fixture
-def machine(sb, short_tmp):
-    """This machine's settings and a run on them (tests/acceptance/test_agent_settings.py's Machine)."""
-    yield Machine(sb, short_tmp)
-    for pid_file in Path(sb.env["TMPDIR"]).glob("credential-proxy-*/proxy.pid"):
-        try:
-            os.kill(int(pid_file.read_text()), 9)
-        except (OSError, ValueError):
-            pass
 
 
 def on(machine, agent):

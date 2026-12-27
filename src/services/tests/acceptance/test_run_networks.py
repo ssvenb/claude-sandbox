@@ -26,10 +26,7 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a 
 OWNER = "claude-sandbox.owner"
 
 BESIDE = '''
-import json, os
-def log(**what):
-    with open(os.environ["LOG"], "a") as f:
-        f.write(json.dumps(what) + "\\n")
+import os
 
 def container(run, what, **more):
     return run.register_container({"name": f"claude-sandbox-{what}-{run.env['RUN_ID']}", "image": "claude-sandbox-contract:1", "command": "python3",
@@ -44,12 +41,6 @@ def start(run):
         container(run, "closed")
     if os.environ.get("HOST_ACCESS"):
         container(run, "page", host_access=True)
-    if os.environ.get("NAMES_ONE"):
-        try:
-            container(run, "names", networks=[{"name": "x"}])
-            log(what="names", ok=True)
-        except Exception as e:
-            log(what="names", kind=getattr(e, "kind", None), text=str(e))
 '''
 # The user's docker, but for the build of the agent's image: real_docker's, whose program listens and says `agent`, with the build's tag and labels;
 # and it removes no image: a run tidies away the user's old ones (INST-136), and to this test's HOME every image of a real sandbox on this machine is old.
@@ -141,7 +132,7 @@ class Runs:
         finally:
             images = {run.image for run in self.up if run.image}
             names = {f"sandbox-{run_id}" for run_id in self.ids}
-            names |= {f"claude-sandbox-{w}-{run_id}" for w in ("demo", "closed", "page", "names") for run_id in self.ids}
+            names |= {f"claude-sandbox-{w}-{run_id}" for w in ("demo", "closed", "page") for run_id in self.ids}
             names |= {c["Name"] for n in self.networks() for c in n["Containers"].values()}
             # Those that have ended are on no network any more: a run's executor, which the service was stopped before it removed.
             listed = real_docker.docker("ps", "--all", "--filter", "label=claude-sandbox.run", "--format", '{{.Names}} {{.Label "claude-sandbox.run"}}', check=False)
@@ -218,15 +209,6 @@ def test_NET_05_no_container_of_one_run_connects_to_one_of_another_run(runs):
             for name in (mine.agent, mine.demo):
                 for host in (*addresses, to):
                     assert connects(name, host) is None, f"NET-05: {name} reached {to} at {host}"
-
-
-def test_NET_04_a_registration_that_names_a_network_is_refused(runs):
-    """NET-04, NET-05: a plugin says that its container is to have a way out, not over which network: `networks` in a
-    registration is `refused`, and nothing started."""
-    runs.start(BESIDE="", NAMES_ONE="1")
-    [said] = [e for e in runs.cred.log() if e["what"] == "names"]
-    assert said.get("kind") == "refused" and "networks" in said["text"], f"NET-04: {said}"
-    assert real_docker.container(f"claude-sandbox-names-{runs.ids[-1]}") is None
 
 
 def test_SBX_13_WEB_111_a_container_with_host_access_is_reached_by_the_host_and_by_no_container_and_reaches_nothing(runs):

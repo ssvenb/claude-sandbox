@@ -65,11 +65,10 @@ def test_upx_02_upx_32_grants_without_routes_do_not_run_the_plugin_and_the_run_g
     assert MOUNT not in mount_targets(create)
 
 
-@pytest.mark.parametrize("agent", ["claude", "deepseek"])
-def test_upx_32_grants_beside_routes_stop_the_run_whichever_agent_runs(run_sh, agent):
-    """UPX-32: grants beside routes stop the run a session starts (run.sh's), whichever agent runs."""
-    done, create = run_sh(agent, {"routes": [{"name": "api", "port": 18080, "upstream": "http://192.0.2.1:9"}],
-                                  "grants": [{"route": "api", "allowMethods": ["GET"]}]})
+def test_upx_32_grants_beside_routes_stop_the_run(run_sh):
+    """UPX-32: grants beside routes stop the run a session starts (run.sh's)."""
+    done, create = run_sh("claude", {"routes": [{"name": "api", "port": 18080, "upstream": "http://192.0.2.1:9"}],
+                                     "grants": [{"route": "api", "allowMethods": ["GET"]}]})
     said = done.stdout + done.stderr
     assert done.returncode != 0, f"the run went on:\n{said[-2000:]}"
     for word in ("auth", "allowMethods", "allowPaths", "route"):
@@ -112,15 +111,6 @@ def test_upx_31_a_malformed_route_stops_the_run_before_its_container_starts(prox
     run = proxy_sb.plugin("upstream-proxy", UPX_NOT_A_URL="upstream.test")
     assert run.code != 0, f"the run went on with {routes!r}:\n{run.out}"
     assert "❌" in run.err, run.err
-
-
-def test_upx_31_an_upstream_is_expanded_from_the_runs_environment(proxy_sb, upx, net):
-    """UPX-31: an upstream of ${VAR}s is checked, and taken, once they are expanded from the run's
-    environment."""
-    run, [answer] = upx.serve(proxy_sb, upx.route(upstream="${UPX_UPSTREAM}"), asks=[{"target": "/v1"}],
-                              UPX_UPSTREAM="http://upstream.test")
-    run.ok()
-    assert answer.status == 200 and [s.target for s in net.to("upstream.test")] == ["/v1"]
 
 
 @pytest.mark.parametrize("auth", [

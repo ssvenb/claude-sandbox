@@ -137,3 +137,9 @@ Main's lab verdicts of ASM-01..ASM-24 made two claims stale. sources.md now give
 statuses in assumptions.md instead of `untested`. A′'s effort is 22–33 days, not 20–31
 (docker-stack/migration.md), in index.md, options.md and migration.md, so this design costs about
 2.2× A′, not 2.3–2.5×; "less than half the work" still holds.
+
+## [2026-12-27] ingest | google-auth
+
+Read the code at dcf2c92b, the stage 6 plan at cae07c70, Google's documentation and google-auth 2.62.2; ran gcloud 596.0.2 without an
+account. Wrote google-auth/ with six options; recommended the sandbox as its own identity provider in place of the planned renewers.
+Added ASM-40..ASM-44.

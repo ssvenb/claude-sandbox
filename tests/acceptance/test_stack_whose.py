@@ -17,7 +17,7 @@ from acceptance.stack_host import HOME, NAME, STATE, UID, Up, answering, pings
 
 STACK_UNIT = "claude-sandbox-stack.service"
 HASH = "0" * 64
-AGENTS = {"container": "agent", "config_hash": HASH, "oneoff": "False", "container_number": "1"}  # what Compose's own container of the agent service is labelled with, but for the project
+AGENTS = {"service": "agent", "config_hash": HASH, "oneoff": "False", "container_number": "1"}  # what Compose's own container of the agent service is labelled with, but for the project
 
 
 @pytest.fixture(scope="module")
@@ -121,6 +121,7 @@ def test_SEC_119_NAME_gets_no_container_that_compose_would_take_for_a_services(s
     asked = [{"name": "claude-sandbox-stranger", "image": image, **more} for image in ("claude-sandbox-mine", "claude-sandbox-mine:on-top")
              for more in ({}, {"mounts": [{"source": f"{HOME}/shared", "target": "/m"}]})]
     asked += [{"name": f"claude-sandbox-{name}-{n}", "image": "claude-sandbox-host"} for name in ("agent", "sandbox", "user-executor", "sweep", "web", "orchestrator") for n in (1, 2)]
+    asked += [{"name": "0123456789ab_claude-sandbox-agent-1", "image": "claude-sandbox-host"}]  # as Compose names a new one for a moment
     for args in asked:
         said = stack.ask("sandbox.create", entrypoint="sleep", command=["600"], **args)
         assert said.get("refused") is True, f"SEC-119: {args}: {said}"
@@ -142,7 +143,7 @@ def test_SEC_119_NAME_gets_no_container_that_compose_would_take_for_a_services(s
 # Containers with the label by which Compose finds the stack's project that are none of the stack's: (their name, their other labels). ARCHITECTURE.md, Whose a container is, has what Compose does with each.
 STRAYS = {
     "a service's labels and a hash": ("claude-sandbox-stranger", AGENTS),
-    "a service's label and no hash": ("claude-sandbox-stranger", {"container": "agent"}),
+    "a service's label and no hash": ("claude-sandbox-stranger", {"service": "agent"}),
     "a hash and a service the file does not have": ("claude-sandbox-stranger", {**AGENTS, "service": "nosuch"}),
     "the project's label alone": ("claude-sandbox-stranger", {}),
     "a one-off's labels": ("claude-sandbox-stranger", {**AGENTS, "oneoff": "True"}),
@@ -150,13 +151,18 @@ STRAYS = {
     "another service's name": ("claude-sandbox-agent-11", {**AGENTS, "service": "poll"}),
     "the number 0": ("claude-sandbox-agent-0", {**AGENTS, "container_number": "0"}),
     "a number with a zero in front": ("claude-sandbox-agent-01", {**AGENTS, "container_number": "01"}),
+    # Under a name that Compose would give, so that no name tells it from the service's own: each lacks one thing alone, and the last nothing but the lowest number.
+    "all but a hash": ("claude-sandbox-agent-2", {k: v for k, v in {**AGENTS, "container_number": "2"}.items() if k != "config_hash"}),
+    "all, but marked as a one-off": ("claude-sandbox-agent-2", {**AGENTS, "container_number": "2", "oneoff": "True"}),
+    "all but the service's label": ("claude-sandbox-agent-2", {k: v for k, v in {**AGENTS, "container_number": "2"}.items() if k != "service"}),
+    "all, but another number than its name's": ("claude-sandbox-agent-2", AGENTS),
 }
 
 
 @pytest.mark.parametrize("which", STRAYS)
 def test_SEC_121_a_container_that_has_only_the_projects_label_is_removed_and_every_service_runs(stack, which):
     """SEC-121: such a container, running, and `stack.restart` of the agent service; then another, only made, and `stack.up` with the agent's container to be made anew: each succeeds, the container is gone, the one only made without ever having been started,
-    and each of the six services has its own container, which runs and answers; no other service's was touched by the restart."""
+    and each container of the stack is the service's own, which runs and answers; no other service's was touched by the restart."""
     name, labels = STRAYS[which]
     before, cid = running(stack), stack.stray(name, **labels)
     said = stack.ask("stack.restart", container="agent")
@@ -207,6 +213,23 @@ def test_SEC_121_status_counts_the_stacks_own_containers_alone(stack):
     stack.docker("rm", "--force", "claude-sandbox-agent-1")
     said = stack.ask("stack.status")["result"]["containers"]
     assert said["agent"]["running"] is False, f"SEC-121: a stranger is counted as the agent service's container: {said['agent']}"
+
+
+def test_SEC_121_of_several_that_pass_for_one_services_the_lowest_number_counts(stack):
+    """SEC-121: beside the agent service's own container two more run that have all that Compose gives one, numbered 2 and 10: `stack.status` gives the start of number 1, then, that one gone, of number 2, and not of 10, which comes before it as text;
+    `stack.restart`, with number 1 there, removes both and leaves the service its own."""
+    since = stack.service("agent")["State"]["StartedAt"]
+    more = {n: stack.stray(f"claude-sandbox-agent-{n}", **{**AGENTS, "container_number": n}) for n in ("2", "10")}
+    starts = {n: json.loads(stack.docker("inspect", cid))[0]["State"]["StartedAt"] for n, cid in more.items()}
+    said = stack.ask("stack.status")["result"]["containers"]["agent"]
+    assert (said["running"], said["since"]) == (True, since), f"SEC-121: not number 1's start, {since}, of these: {starts}: {said}"
+    assert "result" in stack.ask("stack.restart", container="agent")
+    sound(stack, *more.values(), when="stack.restart beside the numbers 2 and 10")
+    more = {n: stack.stray(f"claude-sandbox-agent-{n}", **{**AGENTS, "container_number": n}) for n in ("2", "10")}
+    starts = {n: json.loads(stack.docker("inspect", cid))[0]["State"]["StartedAt"] for n, cid in more.items()}
+    stack.docker("rm", "--force", "claude-sandbox-agent-1")
+    said = stack.ask("stack.status")["result"]["containers"]["agent"]
+    assert (said["running"], said["since"]) == (True, starts["2"]), f"SEC-121: not number 2's start of these: {starts}: {said}"
 
 
 @pytest.mark.parametrize("number", ["0", "01"])

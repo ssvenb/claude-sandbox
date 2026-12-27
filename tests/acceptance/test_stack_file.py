@@ -296,9 +296,9 @@ def test_STK_14_SEC_123_the_users_executor_opened_fails_the_check(copy, key, val
     assert verdict.code != 0 and [ln for ln in verdict.out.splitlines() if "user-executor" in ln and re.search(rf"\b{key}\b", ln)], f"STK-14: {verdict.out[-1500:]}"
 
 
-def test_STK_09_the_templates_version_is_past_that_of_stage_4():
-    """STK-09, SEC-123, STK-30: root's broker with a second socket, root's stack.py with the options and the two containers more come with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 4, that of stage 4's last step."""
-    assert template_version() > 4, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with the compose file and root's programs of before"
+def test_STK_09_the_templates_version_is_past_that_of_the_step_before():
+    """STK-09, SEC-123, STK-30: root's broker with a second socket, root's stack.py with the options and the two containers more come with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 5, that of the step before."""
+    assert template_version() > 5, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with the compose file and root's programs of before"
 
 
 def test_STK_09_SEC_118_the_templates_version_is_past_that_of_the_broker_that_mounted_the_sockets_directories():

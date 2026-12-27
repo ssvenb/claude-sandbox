@@ -9,7 +9,7 @@ never takes a docker argv, the caller's environment or their file descriptors: i
 itself from the checked request (sandbox_api.Executor), except for what goes to
 Docker's API on its socket: sandbox.create's and network.create's JSON bodies, so that a container's env (the
 run's secrets) is on no command line another user could read (#84), and what no argv does; and it streams what an op prints and reads
-(an exec, an attached start, a build's context) as frames on the connection, through a pty of
+(an exec, a build's context) as frames on the connection, through a pty of
 its own when the caller asked for a terminal.
 
     broker.py --user NAME [--socket PATH] [--docker PATH] [--docker-socket PATH] [--stage-dir DIR] [--allow-root DIR]...
@@ -58,13 +58,12 @@ import subprocess
 import sys
 import termios
 import threading
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it
 import sandbox_api as api  # noqa: E402
 import stack  # noqa: E402
 from mounts import Sources, bind, unbind  # noqa: E402
-from sandbox_api import UNSTARTED, NoSuchContainer, Refused, DockerFailed  # noqa: E402
+from sandbox_api import NoSuchContainer, Refused, DockerFailed  # noqa: E402
 
 SOCKET = "/run/claude-sandbox/broker.sock"
 STAGE = "/run/claude-sandbox-broker"
@@ -248,7 +247,7 @@ class Connection(api.Executor):
     def network_range(self):
         return self.broker.network_range
 
-    def stream(self, argv, tty, interactive, started=None):
+    def stream(self, argv, tty, interactive):
         if tty:
             master, slave = os.openpty()
             self.tty = master
@@ -274,8 +273,6 @@ class Connection(api.Executor):
                       threading.Thread(target=self.pump, args=(proc.stderr.fileno(), "err"), daemon=True)]
         for p in pumps:
             p.start()
-        if started:
-            threading.Thread(target=self.started, args=(started, proc), daemon=True).start()
         code = proc.wait()
         for p in pumps:
             p.join(5)
@@ -374,14 +371,8 @@ class Connection(api.Executor):
             with open(os.path.join(self.stage_.dir, "container"), "x") as f:
                 f.write(cid)
 
-    def started(self, cid, proc=None):
-        """Its staged mounts go once it runs (or `docker start` gave up, or it is gone)."""
-        for _ in range(3000):
-            done = subprocess.run([self.broker.docker, "inspect", "--format", "{{.State.StartedAt}}", cid],
-                                  env=self.env(), capture_output=True, text=True, check=False)
-            if done.returncode or done.stdout.strip() != UNSTARTED or proc is None or proc.poll() is not None:
-                break
-            time.sleep(0.1)
+    def started(self, cid):
+        """Its staged mounts go once it runs."""
         self.broker.release_for(cid)
 
     def removed(self, cid):

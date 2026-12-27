@@ -284,10 +284,12 @@ class Runtime:
         return getattr(self.backend, op.replace(".", "_"))(given)
 
     def attached(self, op: str, args: dict) -> int:
-        """workload.run or image.build on this process's own standard input, output and error (its
-        terminal, where it has one): the exit status. A signal this process gets while the workload runs
-        (docker.RELAYED) is handed on to it."""
-        return self.backend.attached(op, check(op, args))
+        """image.build, what it prints on this process's own standard output and error: the exit status. A signal this process gets
+        meanwhile (docker.RELAYED) is handed on to the build."""
+        given = check(op, args)
+        if op != "image.build":
+            raise Refused(f"{op}: image.build alone is run on its caller's output")
+        return self.backend.attached(op, given)
 
 
 def main() -> int:

@@ -69,7 +69,7 @@ FEATURES = {
 # Every flag a `docker` argv built here may carry (start_argv & co.): the test that it carries
 # nothing else is how a request's fields stay fields. sandbox.create is no argv at all (create_body).
 FLAGS = {
-    "--interactive", "--tty", "--user", "--workdir", "--attach", "--force", "--time", "--tail",
+    "--interactive", "--tty", "--user", "--workdir", "--force", "--time", "--tail",
     "--quiet", "--tag", "--label", "--build-arg", "--target", "--type", "--format", "--no-trunc", "--all", "--filter",
     "--pull", "--signal",
 }
@@ -253,7 +253,7 @@ OPS = {
         "host_gateway": (_bool, False),  # host.docker.internal: the host's own services
         "drop_capabilities": (_bool, False),  # every one, and no-new-privileges (no sudo in there then)
     },
-    "sandbox.start": {"id": ID, "attach": (_bool, False), "interactive": (_bool, False)},
+    "sandbox.start": {"id": ID},
     "sandbox.stop": {"id": ID, "timeout": (_optional(_int(0, 3600, "timeout")), None)},
     "sandbox.remove": {"id": ID, "force": (_bool, False)},
     "sandbox.exec": {"id": ID, "command": (_list(_text), REQUIRED),
@@ -285,7 +285,7 @@ OPS = {
     "stack.status": {},
 }
 # The ops that stream: the caller's input in, the output out, then an exit status.
-STREAMS = {"sandbox.start", "sandbox.exec", "sandbox.logs", "image.build"}
+STREAMS = {"sandbox.exec", "sandbox.logs", "image.build"}
 # The ops that go on until their caller closes them, or what they are about ends.
 LASTING = {"sandbox.attach", "sandbox.watch"}
 
@@ -433,8 +433,8 @@ def unix_socket(docker_host):
 
 # --- the argv of the other ops, from a checked request ---------------------------------------------
 
-def start_argv(a, cid):
-    return ["start", *(["--attach"] if a["attach"] else []), *(["--interactive"] if a["attach"] and a["interactive"] else []), cid]
+def start_argv(cid):
+    return ["start", cid]
 
 
 def stop_argv(a, cid):
@@ -1176,8 +1176,7 @@ class Executor:
     def engine(self, method, path, body=None, timeout=300):  # another request there: (status, answer)
         return engine(self.engine_socket(), method, path, body, timeout)
 
-    def stream(self, argv, tty, interactive, started=None):  # docker with the caller's stdio: its exit status;
-        # `started`: a container this starts, whose staged mounts go once it runs (started())
+    def stream(self, argv, tty, interactive):  # docker with the caller's stdio: its exit status
         raise NotImplementedError
 
     def resolve(self, name, services=False):
@@ -1359,15 +1358,12 @@ class Executor:
         if op == "sandbox.start":
             cid = self.resolve(a["id"])
             config = self.docker_inspect(cid).get("Config") or {}
-            tty = bool(config.get("Tty"))
-            if not a["attach"]:
-                if (config.get("Labels") or {}).get(KIND) not in OWN_KINDS:  # nobody attaches to a run's own processes
-                    with contextlib.suppress(DockerFailed, NoSuchContainer):  # attached to later all the same (a late recorder)
-                        record(self, cid, tty, True)
-                self.run(start_argv(a, cid))
-                self.started(cid)
-                return {}
-            return self.stream(start_argv(a, cid), tty, a["interactive"], started=cid)
+            if (config.get("Labels") or {}).get(KIND) not in OWN_KINDS:  # nobody attaches to a run's own processes
+                with contextlib.suppress(DockerFailed, NoSuchContainer):  # attached to later all the same (a late recorder)
+                    record(self, cid, bool(config.get("Tty")), True)
+            self.run(start_argv(cid))
+            self.started(cid)
+            return {}
         if op == "sandbox.stop":
             self.run(stop_argv(a, self.resolve(a["id"])))
             return {}

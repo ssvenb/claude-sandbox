@@ -56,7 +56,7 @@ class Recorded(broker.Connection):
         self.bodies.append((name, body))
         return CID
 
-    def stream(self, argv, tty, interactive, started=None):
+    def stream(self, argv, tty, interactive):
         self.streams.append((argv, tty, interactive))
         return 0
 
@@ -94,10 +94,9 @@ def test_ops_on_the_callers_own_containers_go_by_their_id(tmp_path):
     r.execute("sandbox.remove", {"id": "sandbox-abc123", "force": True})
     r.execute("sandbox.stop", {"id": "a" * 12})
     r.execute("sandbox.exec", {"id": "sandbox-abc123", "command": ["sh"], "user": "0"})
-    r.execute("sandbox.start", {"id": "sandbox-abc123", "attach": True, "interactive": True})
-    assert r.ran() == [["rm", "--force", "a" * 64], ["stop", "a" * 64]]
-    assert [s[0] for s in r.streams] == [["exec", "--user", "0", "a" * 64, "sh"],
-                                         ["start", "--attach", "--interactive", "a" * 64]]
+    r.execute("sandbox.start", {"id": "sandbox-abc123"})
+    assert r.ran() == [["rm", "--force", "a" * 64], ["stop", "a" * 64], ["start", "a" * 64]]
+    assert [s[0] for s in r.streams] == [["exec", "--user", "0", "a" * 64, "sh"]]
     assert r.execute("sandbox.inspect", {"id": "sandbox-abc123"})["name"] == "sandbox-abc123"
     assert [c["name"] for c in r.execute("sandbox.list", {})] == ["sandbox-abc123"]
 
@@ -182,7 +181,7 @@ def test_SEC_119_a_container_of_the_stack_is_as_none_but_to_be_looked_at_and_put
     its = {"Id": "e" * 64, "Name": "/claude-sandbox-agent-1", "Config": {"Labels": {"claude-sandbox.owner": str(ME), "com.docker.compose.project": "claude-sandbox", **labels}}}
     monkeypatch.setitem(globals(), "THEIRS", its)
     for name in ("claude-sandbox-agent-1", "e" * 64, "e" * 12):
-        for op, more in (("sandbox.start", {}), ("sandbox.start", {"attach": True}), ("sandbox.stop", {}), ("sandbox.remove", {"force": True}), ("sandbox.exec", {"command": ["sh"]}), ("sandbox.logs", {}), ("sandbox.attach", {})):
+        for op, more in (("sandbox.start", {}), ("sandbox.stop", {}), ("sandbox.remove", {"force": True}), ("sandbox.exec", {"command": ["sh"]}), ("sandbox.logs", {}), ("sandbox.attach", {})):
             r = Recorded([str(tmp_path)])
             with pytest.raises(broker.NoSuchContainer) as e:
                 r.execute(op, {"id": name, **more})

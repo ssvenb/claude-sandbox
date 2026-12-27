@@ -115,8 +115,6 @@ elif verb == "start":
     if own_containers.is_one(c["Name"]):
         engine(c["Id"], "start", own=own_containers.process(c["create"], dict(os.environ)), tty=False)
         sys.exit(0)
-    if "--attach" in args:
-        sys.exit(hook("on-start"))
     if re.fullmatch(r"/sandbox-[0-9a-f]{6}", c["Name"]):
         engine(c["Id"], "start", argv=["sh", path("on-start"), *args] if os.path.exists(path("on-start")) else ["true"], env=dict(os.environ),
                tty=bool(c["Config"].get("Tty")))

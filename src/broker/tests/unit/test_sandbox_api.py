@@ -242,7 +242,7 @@ def test_the_engine_answers_an_id_or_its_message(short_tmp):
 def test_the_other_ops_argv_carry_only_flags_of_the_fixed_list():
     argvs = [api.exec_argv(api.check("sandbox.exec", {"id": "x", "command": ["sh", "--privileged"], "user": "0",
                                                       "workdir": "/w", "interactive": True, "tty": True}), "c"),
-             api.start_argv(api.check("sandbox.start", {"id": "x", "attach": True, "interactive": True}), "c"),
+             api.start_argv("c"),
              api.stop_argv(api.check("sandbox.stop", {"id": "x", "timeout": 3}), "c"),
              api.remove_argv(api.check("sandbox.remove", {"id": "x", "force": True}), "c"),
              api.logs_argv(api.check("sandbox.logs", {"id": "x", "tail": 5}), "c"),
@@ -260,8 +260,6 @@ def test_the_other_ops_argv_carry_only_flags_of_the_fixed_list():
 def test_the_other_ops_argv():
     assert api.exec_argv(api.check("sandbox.exec", {"id": "x", "command": ["sh"], "user": "0", "interactive": True}),
                          "c") == ["exec", "--user", "0", "--interactive", "c", "sh"]
-    assert api.start_argv(api.check("sandbox.start", {"id": "x", "attach": True, "interactive": True}), "c") == [
-        "start", "--attach", "--interactive", "c"]
     assert api.build_argv(api.check("image.build", {"tag": "claude-agent:x", "build_args": {"A": "1"},
                                                     "labels": {"claude-sandbox.inputs": "d"}})) == [
         "build", "--tag", "claude-agent:x", "--label", "claude-sandbox.inputs=d", "--build-arg", "A=1", "-"]

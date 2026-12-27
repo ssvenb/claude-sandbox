@@ -104,20 +104,10 @@ def config(**plugins):
     return {"repo": "https://github.com/o/r", "plugins": {"github": {"enabled": True}, **plugins}}
 
 
-def test_GH_33_the_projects_view_names_the_repos_default_branch_as_github_answers_it(sb, github, default_branch, viewed):
-    """GH-33 (GH-12's conditions hold: the github plugin on, origin on GitHub, the view's github-app
-    token, GitHub answering): the project's view names the repo's default branch trunk-of-r, as
-    GitHub answers it, as the default branch (not only among the branches it lists, GH-13)."""
-    sb.config(config(**POLL))
-    github.branches = BRANCHES
-    said = viewed()
-    assert named_as_default(said, DEFAULT), \
-        f"the view names no default branch {DEFAULT!r} (GitHub asked for it: {default_branch.asked}): {json.dumps(said)}"
-
-
 def test_GH_33_the_default_branch_named_is_the_one_github_answers_not_a_guess(sb, github, default_branch, viewed):
-    """GH-33: GitHub answers release/1 as the repo's default branch (neither main nor the newest
-    branch): the view names release/1 as the default branch."""
+    """GH-33 (GH-12's conditions hold: the github plugin on, origin on GitHub, the view's github-app
+    token, GitHub answering): GitHub answers release/1 as the repo's default branch (neither main nor the newest
+    branch): the view names release/1 as the default branch (not only among the branches it lists, GH-13)."""
     sb.config(config(**POLL))
     github.branches = BRANCHES
     default_branch.name = "release/1"

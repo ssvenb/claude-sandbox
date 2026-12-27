@@ -110,9 +110,7 @@ def test_GH_07_gh_uses_github_token_all_for_every_repo_but_the_runs(wrapper, arg
 
 @pytest.mark.parametrize("args, target, base", [
     (["pr", "create", "--title", "t"], "dev", "--base dev"),
-    (["pr", "create", "--title", "t", "--base", "main"], "dev", None),       # its own base
-    (["pr", "create", "-Bmain", "--title", "t"], "dev", None),
-    (["pr", "create", "--title", "t"], "", None),                            # no target branch
+    (["pr", "create", "-Bmain", "--title", "t"], "dev", None),               # its own base; its other forms, and no target: test_target_branch.py
     (["-R", "other/thing", "pr", "create", "--title", "t"], "dev", None),    # not the run's repo
 ])
 def test_GH_08_a_pull_request_on_the_runs_repo_without_a_base_targets_the_runs_target_branch(sb, wrapper, args, target, base):

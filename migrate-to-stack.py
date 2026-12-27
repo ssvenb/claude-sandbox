@@ -301,6 +301,17 @@ def opened(home: Path, place: str) -> int | None:
         raise Stop(f"{at} cannot be read: {e.strerror}") from None
 
 
+def linked(home: Path, place: str) -> str | None:
+    """The first name in the directory `place` of the home that is a symbolic link; None where none is."""
+    if (fd := opened(home, place)) is None:
+        return None
+    try:
+        with os.scandir(fd) as there:
+            return min((e.name for e in there if e.is_symlink()), default=None)
+    finally:
+        os.close(fd)
+
+
 class Copy:
     """What lies in directories of the home, copied to where `add` is told, with owners, modes and times, links as links; or, told no place, only counted.
     `bytes`: what it takes on the disk so far, once for each file, whatever its number of names; `told` is called now and then."""
@@ -534,6 +545,8 @@ class Migration:
                 there = done.bytes
             finally:
                 os.close(fd)
+        if (name := linked(self.home, f"{SHARE}/data")) is not None:  # copied as a link, a project's data would stay behind
+            raise Stop(f"{self.home / SHARE / 'data' / name} is a symbolic link: this follows none, and the data of that project would not be copied. Put the directory itself there")
         self.kept = self.counted(*((place, left_out) for place, _, left_out in COPIED))
         room = os.statvfs(volume or Path(self.docker("info", "--format", "{{.DockerRootDir}}"), "volumes"))
         free = room.f_bavail * room.f_frsize + there

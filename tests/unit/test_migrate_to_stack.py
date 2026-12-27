@@ -551,6 +551,19 @@ def test_SEC_134_a_link_on_the_way_stops_it_before_anything_changes_and_what_it_
     assert f"{there} is a symbolic link" in capsys.readouterr().err and did(host, "stop") == [] and not host.volume.exists()
 
 
+@pytest.mark.parametrize("to", ["elsewhere/proj", "nowhere"])
+def test_MIG_11_SEC_134_a_projects_data_that_is_a_link_stops_it_before_anything_changes_and_is_named(script, host, tmp_path, capsys, to):
+    """Copied as a link it would leave what it leads to behind, and nobody would be told."""
+    put(tmp_path / "elsewhere/proj/x", "of the project"), put(host.home / DATA / "data/another/x")
+    there = host.home / DATA / "data/proj"
+    there.symlink_to(tmp_path / to)
+    assert script.main(["--user", ME.pw_name]) == 1
+    assert f"{there} is a symbolic link" in capsys.readouterr().err and did(host, "stop") == [] and not host.volume.exists()
+    there.unlink()
+    (host.home / DATA / "data/another/link").symlink_to(tmp_path / to)  # what a project itself has in there stays one
+    assert script.main(["--user", ME.pw_name]) == 0 and os.readlink(host.volume / "data/data/another/link") == str(tmp_path / to)
+
+
 def test_SEC_134_what_is_replaced_as_it_is_copied_is_not_read(script, host, tmp_path, monkeypatch):
     """NAME, or what runs as NAME, puts another file or a link in its place between the look at it and its opening."""
     secret, at = put(tmp_path / "secret", "of roots"), put(host.home / STATE / "runs/r.json")

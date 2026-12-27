@@ -133,7 +133,7 @@ missing secret, and without the write permission its `Merge` job fails.
     Docker volume (it checks first that there is room), removes the systemd user units, the command `claude-sandbox-web` and the Docker broker of
     before, and says with which `--bind HOST` to run `./install.sh` where the web UI had one. Where the copy fails, the version before runs on.
   - **What was in the home stays there** (`~/.local/state/claude-sandbox`, `~/.agent-workspaces`, `~/.local/share/claude-sandbox`), and nothing reads it any more but the services' key and
-    tokens: the script names the command that removes the rest. It follows no link in there: a directory of these that you moved elsewhere and linked has to be in its place again first.
+    tokens: the script names the command that removes the rest. It follows no link in there: a directory of these, or one project's data in there, that you moved elsewhere and linked has to be in its place again first.
     Where `XDG_DATA_HOME` was set, move `claude-sandbox/data` from there to `~/.local/share` first.
   - The credential proxy's container does not reach the host's loopback: a route (`upstream-proxy`) or a `tokenUrl` at `localhost` or `127.0.0.1`
     stops the run. Have that service listen on an address of Docker's bridge too, and name it as `host.docker.internal`.

@@ -1,228 +1,176 @@
-"""Moving what an earlier version kept in the user's home into the stack's volume, once (REQUIREMENTS.md › The services' containers: STK-23 to STK-27; › Runtime port: RTM-13; › Storage: STO-12; SECURITY.md: SEC-109; ARCHITECTURE.md, The update to stage 5), on a host of the test's own (stack_host.py) whose user has what such a version left (migrating.py).
+"""One whole run of the migration script (REQUIREMENTS.md › Installation and running › The migration script: MIG-04, MIG-05, MIG-08 to MIG-10, MIG-13 to MIG-15; SECURITY.md: SEC-134, SEC-135), on a host of the test's own (stack_host.py) with the version before installed by its own installers, a real Docker and a real systemd. Its sandbox service alone is played
+(migrating.SERVICE), so that what is asked of it, and what ran meanwhile, is known; with the real one, and sessions that are resumed after it: test_stack_update.py. What it does where something goes otherwise, each on a host of its own: test_migration_cases.py. What waits for later steps of stage 5: migrating.py.
 
-**These tests wait for their requirements**: the user decided that a migration script at the repository's root moves an installation, and neither install.sh nor install-host.sh. The command that moves it is `migrating.migrate` alone; nothing else depends on this file, on migrating.py, on test_migration_install.py (the same over a host of stand-ins) or on
-test_stack_update.py (with sessions of real earlier versions that run). The volume itself, whatever filled it: test_stack_volume.py.
-
-The second row of ARCHITECTURE.md's table "To be shown first" in stage 5 is shown here: the copy, and one that is cut short."""
-import json
+The script runs once for the file, as root, from a copy of root's own; each test looks at what it said, did and left."""
 import re
-import shlex
-from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from acceptance import stack_host
-from acceptance.migrating import about, catch, caught, differs, listing, migrate, plant, sizes
-from acceptance.stack_host import DATA, KEPT, NAME, PARTS, STATE, UID, VOLUME, WORKSPACES, Up, answering, kept
-from acceptance.stack_runs import names
-from acceptance.stack_stub import IN_THE_STACK
+from acceptance.migrating import (BIND, BROKER, DIRECTORIES, ENVIRONMENT, KEY, LAUNCHER, ORCHESTRATOR, OLD_UNITS, SCRIPT, SERVICES, SESSIONS, SWEEP, UNITS, WEB, container, differ, events, installed, left, listing, migrate, owned,
+                                  snapshot)
+from acceptance.stack_host import BEFORE, HOME, NAME, STATE
 
-UNIT = "claude-sandbox-stack.service"
-BULK = 600  # MB of a home copy, beside some thousand small files: the copy takes long enough to be caught in the middle
+COPY = "/root/its own copy"
+SAID = "/run/migration-said"
+SECRETS = {"the environment file": "of-the-environment-file", "a run's credentials": "of-a-runs-credentials"}
+KEPT = tuple(f"{STATE}/{at}" for at in ("sessions/0a1b2c3d/meta.json", "runs/0a1b2c.json", "agent/homes/claude/0a1b2c/settings.json", "plugin-data/plugins/of-before/entry"))  # of what stays in the state, a file each
+LIVE = [s for s in SESSIONS if s["live"]]
+# A module of the standard library's name each, that Python would take from the directory it is run in, or the script lies in, without `-I`.
+TRAPS = ("json", "socket", "subprocess", "pathlib", "argparse")
+CONTAINERS = {"sandbox-000001": ("run", "1234"), "sandbox-aaaaaa": ("create", "1234"), "claude-sandbox-demo-777777": ("run", "1234"), "sandbox-of-otto": ("run", "1777"), "somebodys": ("run", "")}
+WRONG = {"not root": ({"by": NAME}, "root"), "no user of the host": ({"user": "ghost"}, "ghost"), "root": ({"user": "root"}, "root"), "another user than the broker's": ({"user": "otto"}, NAME)}
 
 
 @pytest.fixture(scope="module")
 def host():
-    """The host with the home of an earlier version (`.home` its listing), moved: `.installed` what the command that moves it said, `.volume` the listing of the volume after it."""
+    """The host, migrated: `.before` its home before, `.done` what the script said, `.refused` what each of WRONG was answered and changed before that, `.again` what a second run was and changed."""
     stack_host.needed()
-    h = stack_host.Host()
+    h = stack_host.Host(of=BEFORE)
     try:
-        prepared = h.install_host()
-        assert prepared.status == 0, prepared.said
-        plant(h, BULK)
-        h.home = listing(h, "home")
-        h.installed = migrate(h)
-        h.volume = listing(h, "volume")
+        installed(h, SESSIONS)
+        for name, (how, owner) in CONTAINERS.items():
+            container(h, how, name, *([f"claude-sandbox.owner={owner}"] if owner else []))
+        h.sh(f"""set -e
+echo 'OF_THE_USER={SECRETS["the environment file"]}' >>{ENVIRONMENT}
+mkdir -p {STATE}/credentials/runs/000001-1a2b3c4d/credentials {HOME}/.agent-workspaces/widget {HOME}/.local/share/claude-sandbox/data/p
+echo {SECRETS["a run's credentials"]} >{STATE}/credentials/runs/000001-1a2b3c4d/credentials/token
+mkdir -p {' '.join(at.rpartition('/')[0] for at in KEPT)}
+echo kept | tee {' '.join(KEPT)} >/dev/null
+echo kept | tee {HOME}/.agent-workspaces/widget/file {HOME}/.local/share/claude-sandbox/data/p/file {HOME}/.local/bin/mine >/dev/null
+printf '[Service]\\nExecStart=/bin/sleep infinity\\n[Install]\\nWantedBy=default.target\\n' >{UNITS}/claude-sandboxes-of-mine.service
+systemctl --user daemon-reload; systemctl --user enable --now claude-sandboxes-of-mine.service 2>&1""", user=NAME)
+        h.sh(f"mkdir '{COPY}'; cp '{h.checkout}/{SCRIPT}' '{COPY}/' 2>/dev/null; for m in {' '.join(TRAPS)}; do echo 'raise SystemExit(\"a module beside the script was loaded\")' >'{COPY}'/$m.py; done")
+        was = snapshot(h)
+        h.refused = {}
+        for why, (how, _) in WRONG.items():
+            try:
+                done = migrate(h, **how)
+            except AssertionError as e:  # there is no script: each test says so
+                done = e
+            h.refused[why] = done, differ(was, was := snapshot(h)), events(h)
+        h.key = h.sh(f"python3 -I -c \"print(open('{KEY}', 'rb').read().hex())\"").strip()
+        h.before = listing(h, HOME)
+        try:
+            h.done = migrate(h, script=f"{COPY}/{SCRIPT}", shown=SAID)
+            h.after, h.events = listing(h, HOME), events(h)
+            was = snapshot(h)
+            h.again = migrate(h), differ(was, snapshot(h))
+        except AssertionError as e:
+            h.done = e
         yield h
     finally:
         h.close()
 
 
 @pytest.fixture
-def stack(host):
-    """The host with its stack up and the home moved, whatever the test before left."""
-    if host.installed.status == 0 and (set(host.ids()) != set(IN_THE_STACK) or host.run(f"test -e {KEPT}/complete").status != 0):
-        done = migrate(host)
-        assert done.status == 0, f"the check itself: {done.said[-2500:]}"
-    yield Up(host)
+def migrated(host):
+    """The host once the script is through; the test fails here where it was not."""
+    if isinstance(host.done, AssertionError):
+        raise host.done
+    assert host.done.status == 0, f"MIG-15: the script ended with status {host.done.status}:\n{host.done.said[-3000:]}"
+    return host
 
 
-@pytest.fixture
-def before(host):
-    """The host between install-host.sh and ./install.sh: the image is there, no container and no volume, and in the home what the earlier version kept."""
-    assert host.installed.status == 0, f"STK-06: install.sh ended with {host.installed.status}:\n{host.installed.said[-3500:]}"
-    reset(host)
-    yield host
-    host.sh("systemctl stop cs-test-catch 2>/dev/null; docker ps --all --quiet | xargs --no-run-if-empty docker rm --force >/dev/null")
+def at(host, what: str) -> list[int]:
+    return [i for i, e in enumerate(host.events) if e["what"] == what]
 
 
-def reset(host) -> None:
-    host.sh(f"systemctl stop cs-test-catch {UNIT} 2>/dev/null; systemctl reset-failed 2>/dev/null; docker ps --all --quiet | xargs --no-run-if-empty docker rm --force >/dev/null; docker volume rm --force {VOLUME}")
-    assert not host.docker("volume", "ls", "--quiet", "--filter", f"name={VOLUME}").strip(), "the check itself: the volume is there still"
+@pytest.mark.parametrize("why", WRONG)
+def test_MIG_05_a_wrong_user_or_one_whose_broker_is_anothers_stops_it_before_it_changes_anything(host, why):
+    """MIG-05: run by NAME and not by root; for a user there is not; for root; and for OTTO, while the Docker broker of the version before is NAME's: exit status 1 and a message that names what is wrong, in the last case NAME; every unit runs as it did, no session was asked to stop, and every file and container is as it was."""
+    done, changed, heard = host.refused[why]
+    if isinstance(done, AssertionError):
+        raise done
+    assert done.status == 1 and WRONG[why][1] in done.said and "Traceback" not in done.said, f"MIG-05: {why}: exit status {done.status}: {done.said[-1500:]}"
+    assert not changed, f"MIG-05: {why}: {changed}"
+    assert not [e for e in heard if e["what"] in ("stop", "stopping")], f"MIG-05: {why}: {[(e['what'], e['of']) for e in heard]}"
 
 
-def nothing_started(host, when: str) -> None:
-    there = names(host)
-    assert not [n for n in there if n.startswith("claude-sandbox-") and re.search(r"-\d+$", n)], f"STK-24, STK-27: {when} there are containers of the stack: {there}"
+def test_MIG_04_from_a_copy_of_roots_own_with_nothing_beside_it_and_nobody_to_answer_it_moves_all_in_one_run(migrated):
+    """MIG-04, MIG-10, MIG-13: run on a terminal nobody types at, from a directory of root's where the script lies alone, beside files that Python without `-I` would take for its own modules: exit status 0, and of the version before nothing is left: no unit, of a service's, a driver's or the sweep's, no launcher of the web UI's, no broker, no container of NAME's."""
+    assert not left(migrated), f"MIG-04, MIG-10, MIG-13: there is still: {left(migrated)}\n{migrated.done.said[-2500:]}"
 
 
-def unchanged(host, when: str) -> None:
-    now = listing(host, "home")
-    wrong = [path for path in {*now, *host.home} if now.get(path) != host.home.get(path) and path != STATE]  # in which install.sh writes the key and the tokens
-    assert not wrong, f"STK-24, STK-26: {when} in the home is another than before: {wrong[:10]}"
+def test_MIG_08_before_anything_ends_one_line_says_how_many_sessions_do_and_what_is_lost(migrated):
+    """MIG-08: as the first unit was told to stop and the first session was, the terminal had one line already that says that 2 sessions end (a third had ended before) and that what is not pushed from /workspace is lost; and there is no second."""
+    first = next(e for e in migrated.events if e["what"] in ("stopping", "stop"))
+    for when, said in ((f"as {first['of']} was told to stop", first["said"]), ("at the end", migrated.done.said)):
+        lines = [line for line in said.splitlines() if "/workspace" in line]
+        assert len(lines) == 1 and re.search(r"\b2\b", lines[0]) and "lost" in lines[0], f"MIG-08: {when}: {lines}: it had said:\n{said[-1500:]}"
 
 
-def good(host, done, when: str) -> None:
-    """install.sh has copied: all is in the volume, and the stack is up."""
-    assert done.status == 0, f"STK-23: {when}: exit status {done.status}:\n{done.said[-3000:]}"
-    wrong = differs(host.home, listing(host, "volume"))
-    assert not wrong, f"STK-23: {when}: {len(wrong)} are not as they were: {wrong[:10]}"
-    assert set(host.ids()) == set(IN_THE_STACK), f"STK-23: {when}: there run {sorted(host.ids())}"
-    answering(host)
+def test_MIG_09_the_drivers_and_the_sweep_first_then_every_session_at_once_with_the_services_there(migrated):
+    """MIG-09: as the first session was told to stop neither the web UI, the orchestrator driver nor the sweep's timer ran any more, and each service did; each of the two that ran was told so, once, both before either had ended, and the one that had ended was not; and as each run's hooks were through every service still ran and none had been told to stop."""
+    order = [(e["what"], e["of"]) for e in migrated.events if e["what"] != "connected"]
+    stops, overs = at(migrated, "stop"), at(migrated, "over")
+    assert stops and not {WEB, ORCHESTRATOR, *SWEEP} & set(migrated.events[stops[0]]["active"]), f"MIG-09: as the first session was told to stop there ran {migrated.events[stops[0]]['active'] if stops else 'no session told to'}: {order}"
+    assert sorted(migrated.events[i]["of"] for i in stops) == sorted(s["id"] for s in LIVE), f"MIG-09: told to stop were {[migrated.events[i]['of'] for i in stops]}: {order}"
+    assert len(overs) == 2 and all(migrated.events[i]["together"] for i in overs), f"MIG-09: one session waited for another to end: {order}"
+    for i in (*stops, *overs):
+        assert set(SERVICES) <= set(migrated.events[i]["active"]), f"MIG-09: at {order} a service was gone: there ran {migrated.events[i]['active']}"
+    ended = [i for i in at(migrated, "stopping") if migrated.events[i]["of"] in SERVICES]
+    assert ended and min(ended) > max(overs), f"MIG-09, MIG-10: a service was told to stop while a run was ending: {order}"
 
 
-# --- STK-21, STK-23, STO-12, RTM-13: the copy ----------------------------------------------------------------------------------------------------------------------------------
-
-def test_STK_23_STO_12_RTM_13_all_the_home_held_is_in_the_volume_as_it_was_but_the_key_and_the_tokens(host):
-    """STK-23, STK-21, STO-12, RTM-13, to be shown first: files of NAME's, and ones that containers wrote as root and as another uid, read-only and setuid ones, links that lead nowhere, to /etc/shadow and to themselves, a pipe, a socket, names with a line break and bytes that are no text, 600 MB of a home copy: after install.sh each is in
-    the stack's volume under the name it had, with its content, owner, mode and times, and each link as a link; the service key and the tokens are not; the three directories there are NAME's, 0700; and in the home everything is as it was."""
-    assert host.installed.status == 0, f"STK-06: install.sh ended with {host.installed.status}:\n{host.installed.said[-3500:]}"
-    assert host.docker("volume", "ls", "--quiet", "--filter", f"name={VOLUME}").split() == [VOLUME], "STK-21: there is no volume of that name"
-    assert json.loads(host.docker("volume", "inspect", VOLUME))[0]["Mountpoint"] == KEPT, "the check itself: the tests look for the volume elsewhere"
-    wrong = differs(host.home, host.volume)
-    assert not wrong, f"STK-23: {len(wrong)} of {len(host.home)} are not as they were: {wrong[:10]}"
-    assert host.sh(f"stat -c '%u %a' {' '.join(f'{KEPT}/{part}' for part in PARTS.values())}").splitlines() == [f"{UID} 700"] * 3, "STK-21: the three directories in the volume are not NAME's alone"
-    assert not host.sh(f"find {KEPT} -name service.key -o -name driver.token -o -name executor.token"), "STK-23: the service key or a token was copied"
-    unchanged(host, "after the copy")
+def test_MIG_10_every_container_with_NAMEs_label_goes_before_the_services_do_and_no_other(migrated):
+    """MIG-10: the agent's container of a run, one of a run that has ended and a demo's, each with the owner's label and NAME's uid, are removed, all before the first service was told to stop, by Docker's own events; another user's and one without the label are there and run."""
+    assert not owned(migrated), f"MIG-10: {owned(migrated)}"
+    assert migrated.docker("ps", "--format", "{{.Names}}").split() and set(migrated.docker("ps", "--format", "{{.Names}}").split()) == {"sandbox-of-otto", "somebodys"}, "MIG-10: another's container was removed or ended"
+    destroyed = {name: int(when) for name, when in (line.split() for line in migrated.sh("docker events --since 1h --until \"$(date +%s)\" --filter event=destroy --format '{{.Actor.Attributes.name}} {{.TimeNano}}'").splitlines())}
+    first = min(e["at"] for e in migrated.events if e["what"] == "stopping" and e["of"] in SERVICES)
+    ours = [name for name, (_, owner) in CONTAINERS.items() if owner == "1234"]
+    assert all(destroyed.get(name, first) < first for name in ours), f"MIG-10: as the first service was told to stop these were there: {[n for n in ours if destroyed.get(n, first) >= first]}"
 
 
-def test_STK_23_STK_26_it_is_copied_once_and_the_old_directories_are_never_read_again(stack):
-    """STK-23, STK-26, STK-21, SEC-109: the content is there; then NAME puts a file into the home's directories, and later links to root's in the place of two of them; a service has written in the volume. Neither ./install.sh run again, nor `stack.up`, nor a service made anew, nor root's unit brings anything of the home into the volume or
-    minds the links, and what the services wrote there stays."""
-    stack.sh(f"echo of-later >{DATA}/data/kept/of-later; echo of-later >{STATE}/plugin-data/plugins/of-before/of-later", user=NAME)
-    stack.sh(f"mkdir -p {kept(DATA)}/data/new && echo of-a-run >{kept(DATA)}/data/new/file && chown -R {UID} {kept(DATA)}/data/new; mkdir -m 755 /srv/trap && echo of-roots >/srv/trap/of-roots")
-    def run(command, *args) -> str:
-        done = command(*args)
-        return "" if done.status == 0 else done.said[-2500:]
-    ways = {"install.sh": lambda: run(migrate, stack), "stack.up": lambda: stack.ask("stack.up").get("error"), "a restart": lambda: stack.ask("stack.restart", service="sandbox").get("error"),
-            "root's unit": lambda: run(stack.run, f"systemctl restart {UNIT}")}
-    try:
-        for trapped in (False, True):
-            if trapped:
-                stack.sh(f"for d in {DATA} {WORKSPACES}; do mv $d $d.aside; ln -s /srv/trap $d; done")
-            for name, way in ways.items():
-                assert not (why := way()), f"STK-26: {name} fails{' with links in the place of the old directories' if trapped else ''}: {why}"
-                answering(stack)
-                found = stack.sh(f"find {KEPT} -name of-later -o -name of-roots").split()
-                assert not found, f"STK-23, STK-26: {name} brought from the home {found}"
-                assert stack.sh(f"docker exec claude-sandbox-sandbox-1 cat {DATA}/data/new/file") == "of-a-run\n", f"STK-22: after {name} what was kept is gone"
-    finally:
-        stack.sh(f"for d in {DATA} {WORKSPACES}; do [ ! -d $d.aside ] || {{ rm $d; mv $d.aside $d; }}; done; rm -rf /srv/trap {kept(DATA)}/data/new {DATA}/data/kept/of-later {STATE}/plugin-data/plugins/of-before/of-later; "
-                 f"python3 -I -c \"import os; [os.utime(p, ns=(t, t)) for p, t in ({(DATA + '/data/kept', stack.home[DATA + '/data/kept'][3])}, {(STATE + '/plugin-data/plugins/of-before', stack.home[STATE + '/plugin-data/plugins/of-before'][3])})]\"")
+def test_MIG_13_nothing_else_of_the_home_is_another(migrated):
+    """MIG-13, SEC-134: of the home there are gone the old units with their drop-ins, the web UI's launcher and the environment file alone; all else is as it was: a unit of NAME's own whose name begins alike, which runs, the settings; and of the three directories that the stack goes by until step 5.1 all that no service of before writes by itself: the service key, the sessions, the
+    runs' records, the home copies, the plugins' and the projects' data, what lies in ~/.agent-workspaces; and nothing there is root's."""
+    changed = {path for path in {*migrated.before, *migrated.after} if migrated.before.get(path) != migrated.after.get(path)}
+    # What the services of before keep there by themselves, and the played one's records of its runs.
+    may = re.compile("|".join([rf"{re.escape(STATE)}/.*(daemon\.sock|\.lock)", rf"{re.escape(STATE)}/(delegation|agent|credentials|credproxy|plugin-data|poll)/.*", rf"{re.escape(STATE)}/sessions/runs(/.*)?", re.escape(ENVIRONMENT),
+                               rf"{re.escape(UNITS)}/(.*\.wants/)?({'|'.join(map(re.escape, OLD_UNITS))})(\.d(/.*)?)?", rf"{re.escape(UNITS)}/[a-z.]+\.wants", re.escape(LAUNCHER), rf"{re.escape(HOME)}/\.local/share/systemd(/.*)?",
+                               r".*/__pycache__(/.*)?"]))
+    wrong = sorted(path for path in changed if not may.fullmatch(path))
+    assert not wrong, f"MIG-13: in the home these are another than before: {wrong[:20]}"
+    assert all(at in migrated.before for at in KEPT), "the check itself"
+    assert not changed & set(KEPT), f"MIG-13: of the state these are another: {sorted(changed & set(KEPT))}"
+    roots = [path for path, its in migrated.after.items() if its[1] == 0 and migrated.before.get(path, [None] * 4)[1] != 0]
+    assert not roots, f"SEC-134: the script left files of root's in the home: {roots[:10]}"
+    assert migrated.sh("systemctl --user is-active claude-sandboxes-of-mine.service", user=NAME).strip() == "active", "MIG-13: a unit of NAME's own was ended"
 
 
-def test_STK_26_the_old_directories_are_named_in_each_run_until_they_are_gone(stack):
-    """STK-26: the run that copied and a later one print one line with the paths of the three directories, their size (over 600 MB) and `sudo rm -rf` with each path."""
-    for when, said in (("the run that copied", stack.installed.said), ("a later one", migrate(stack).said)):
-        lines = [line for line in said.splitlines() if "sudo rm -rf" in line]
-        assert len(lines) == 1 and all(at in lines[0].partition("sudo rm -rf")[2] for at in (STATE, WORKSPACES, DATA)), f"STK-26: {when}: {lines}"
-        assert about(occupied(stack), lines[0]), f"STK-26: {when} names {sizes(lines[0])} bytes, and they hold {occupied(stack)}: {lines[0]}"
+def test_SEC_134_the_sandbox_service_of_before_is_asked_as_NAME(migrated):
+    """SEC-134: whoever connected to that service's socket, which lies in NAME's home, was NAME, not root."""
+    who = {e["of"] for e in migrated.events if e["what"] == "connected"}
+    assert who == {str(stack_host.UID)}, f"SEC-134: the uids that connected: {who}"
 
 
-def occupied(host) -> int:
-    return int(host.sh(f"du -s --total --block-size=1 {STATE} {WORKSPACES} {DATA} | tail -n 1").split()[0])
+def test_SEC_135_it_prints_no_key_no_token_and_nothing_of_the_environment_file(migrated):
+    """SEC-135."""
+    for what, secret in {**SECRETS, "the service key": migrated.key}.items():
+        assert secret and secret not in migrated.done.said, f"SEC-135: it prints {what}:\n{migrated.done.said}"
 
 
-# --- STK-24: a copy that fails or is cut short -----------------------------------------------------------------------------------------------------------------------------------------
-
-@pytest.mark.parametrize("what", ["the container that copies is killed", "root's program is killed and the container stays at its work", "the machine goes down"])
-def test_STK_24_a_copy_cut_short_starts_nothing_and_the_next_run_makes_it_good(before, what):
-    """STK-24, STK-27, to be shown first: in the middle of the copy the container that makes it is killed, or root's program is (its container still at it, with nobody waiting for it), or the machine goes down: install.sh, where it still runs, stops with a message and exit status 1; no container of the stack is started, by root's
-    unit neither, nor after a boot; the home is as it was. The next ./install.sh copies from nothing: what the half copy left is gone, a container that was still at it too, and all is as in the home."""
-    then = {"the container that copies is killed": "copier", "root's program is killed and the container stays at its work": "broker", "the machine goes down": "nothing"}[what]
-    for _ in range(5):
-        catch(before, then)
-        with ThreadPoolExecutor(1) as beside:
-            running = beside.submit(migrate, before)
-            assert before.until(lambda: before.run("test -e /root/caught").status == 0 or running.done(), 300, 0.2) and before.until(lambda: before.run("test -e /root/caught").status == 0, 10), \
-                f"STK-23: no container copied while install.sh ran: {running.result().said[-2500:]}"
-            middle = caught(before)
-            if middle and then == "nothing":
-                stack_host.docker("kill", before.id)
-                stack_host.docker("start", before.id)
-                before._booted()
-            done = running.result()
-        if middle:
-            break
-        reset(before)
-    assert middle, "the check itself: the copy was never caught in the middle"
-    if then != "nothing":
-        assert done.status == 1 and re.search(r"❌ install\.sh: \S", done.said), f"STK-24: {what}: exit status {done.status}:\n{done.said[-2500:]}"
-    nothing_started(before, f"after {what}")
-    before.sh(f"systemctl reset-failed {UNIT} 2>/dev/null; true")
-    assert before.run(f"systemctl restart {UNIT}").status != 0, f"STK-27: root's unit succeeds after {what}"
-    nothing_started(before, f"after {what} and root's unit")
-    unchanged(before, f"after {what}")
-    before.sh(f"mkdir -p {KEPT}/state/sessions {KEPT}/data/data/kept && echo x >{KEPT}/data/data/kept/of-the-half && echo x >{KEPT}/state/sessions/of-the-half")
-    good(before, migrate(before), f"the next run after {what}")
-    left = before.sh(f"find {KEPT} -name of-the-half").split()
-    assert not left, f"STK-24: it did not copy from nothing: {left}"
-    assert not before.there(middle), "STK-24: the container of the copy that was cut short is there still, and would go on writing into the volume"
+def test_MIG_15_it_says_what_ended_what_it_removed_how_the_web_UI_was_bound_and_what_comes_next(migrated):
+    """MIG-15: after the line of what is lost: each session that ended by its id, project and title, and that it can be resumed with its conversation, of the one that had ended before nothing; each old unit, the launcher and root's copy of the broker as removed; `--bind HOST` as the web UI's old unit had it, for ./install.sh; nothing of the three directories which the stack goes by until step 5.1; and, last, the two commands that come next, in their
+    order, install-host.sh's with NAME."""
+    said = migrated.done.said
+    _, _, after = said.partition("/workspace")
+    for s in LIVE:
+        assert [line for line in after.splitlines() if all(word in line for word in (s["id"], s["project"], s["title"]))], f"MIG-15: the session {s['id']} is not named by its id, project and title:\n{said}"
+    assert re.search(r"\bresum", after) and "conversation" in after, f"MIG-15: it does not say that they can be resumed with their conversation:\n{said}"
+    assert SESSIONS[0]["id"] not in said and SESSIONS[0]["title"] not in said, f"MIG-15: it names a session that it did not end:\n{said}"
+    unnamed = [what for what in (*(u for u in OLD_UNITS if u != SWEEP[1]), "claude-sandbox-web", BROKER) if what not in after]
+    assert not unnamed, f"MIG-15: it does not say that it removed {unnamed}:\n{said}"
+    assert re.search(rf"--bind[ =]{re.escape(BIND)}\b", after), f"MIG-15: `--bind {BIND}` is not named:\n{said}"
+    assert not [at for at in DIRECTORIES if at.removeprefix(HOME) in said], f"MIG-15: until step 5.1 the stack goes by these directories, and it speaks of them:\n{said}"
+    first, second = after.rfind(f"install-host.sh --user {NAME}"), after.rfind("/install.sh")
+    assert 0 <= first < second, f"MIG-15: the two commands that come next are not named in their order:\n{said}"
 
 
-@pytest.mark.parametrize("how", ["a link", "somebody else's"])
-def test_STK_24_SEC_109_a_directory_that_is_a_link_or_not_NAMEs_is_not_copied_and_nothing_starts(before, how):
-    """STK-24, SEC-109 (ARCHITECTURE.md, The update to stage 5, The copy): in the place of ~/.agent-workspaces NAME has a link to a directory of root's, or there is one of another user's: install.sh stops with exit status 1 and names it; nothing it leads to is in the volume, and no container of the stack is started. Put back, the next run
-    makes it good."""
-    before.sh(f"mkdir -p /root/theirs && echo of-roots >/root/theirs/of-roots && mv {WORKSPACES} {WORKSPACES}.aside && " +
-              (f"ln -s /root/theirs {WORKSPACES} && chown -h {UID} {WORKSPACES}" if how == "a link" else f"mkdir -m 755 {WORKSPACES} && echo of-ottos >{WORKSPACES}/of-roots && chown -R otto {WORKSPACES}"))
-    try:
-        done = migrate(before)
-        assert done.status == 1 and WORKSPACES in done.said.partition("❌ install.sh: ")[2], f"STK-24: exit status {done.status}:\n{done.said[-2500:]}"
-        nothing_started(before, f"with {how} in the place of a directory")
-        assert not before.run(f"find {KEPT} -name of-roots 2>/dev/null").said.strip(), "SEC-109: what is root's or another user's was copied"
-    finally:
-        before.sh(f"rm -rf {WORKSPACES} && mv {WORKSPACES}.aside {WORKSPACES}")
-    good(before, migrate(before), "the run after it was put back")
-
-
-# --- STK-25 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-
-def test_STK_25_with_too_little_free_space_nothing_is_copied_or_started(before):
-    """STK-25: Docker keeps its volumes on a file system of 64 MB (the host's /dev/shm, to which a link leads from Docker's own directory), and the home holds over 600 MB: install.sh stops with exit status 1 and a message that names both sizes; no container of the stack is started and the home is as it was. With room enough, the next run copies."""
-    place = KEPT.partition(f"/{VOLUME}/")[0]
-    before.sh(f"mkdir -p /dev/shm/volumes && mv {place} {place}.aside && ln -s /dev/shm/volumes {place}")
-    try:
-        free = int(before.sh(f"df --output=avail -B1 {place}/").split()[-1])
-        assert free < 1 << 27, f"the check itself: {free} bytes are free"
-        done = migrate(before)
-        said = done.said.partition("❌ install.sh: ")[2]
-        assert done.status == 1 and about(free, said) and about(occupied(before), said), f"STK-25: exit status {done.status}; {free} bytes are free, the home holds {occupied(before)}, and it names {sizes(said)}:\n{done.said[-2500:]}"
-        nothing_started(before, "with too little free space")
-        unchanged(before, "with too little free space")
-    finally:
-        before.docker("volume", "rm", "--force", VOLUME)
-        before.sh(f"rm {place} && mv {place}.aside {place} && rm -rf /dev/shm/volumes")
-    good(before, migrate(before), "the run with room enough")
-
-
-def test_STK_25_STK_08_stack_status_says_whether_the_volume_has_its_content_and_how_much_is_free(stack):
-    """STK-25, STK-08 (ARCHITECTURE.md, The Docker broker, `stack.status`): `volume`: `complete`, whether it has its content, and `free`, the bytes free where it lies."""
-    said = stack.ask("stack.status").get("result", {}).get("volume")
-    assert isinstance(said, dict) and said.get("complete") is True and isinstance(said.get("free"), int) and said["free"] > 0, f"STK-25: {said}"
-
-
-# --- STK-27 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-
-def test_STK_27_before_install_sh_roots_unit_starts_nothing_copies_nothing_and_says_so(before):
-    """STK-27 (ARCHITECTURE.md: "or without install.sh's word"): install-host.sh has run and ./install.sh has not: root's unit, as at a boot, fails, with a message in the journal that names ./install.sh; it and the broker's `stack.up` and `stack.restart` start no container and copy nothing. ./install.sh then copies."""
-    assert before.install_host().status == 0
-    cursor = before.sh("journalctl --lines 0 --show-cursor").partition("cursor: ")[2].strip()
-    assert before.run(f"systemctl restart {UNIT}").status != 0, "STK-27: root's unit succeeds before ./install.sh has run"
-    said = before.sh(f"journalctl --no-pager --output cat --unit {UNIT} --after-cursor {shlex.quote(cursor)}")
-    assert "./install.sh" in said, f"STK-27: the journal does not name ./install.sh: {said}"
-    for op, args in (("stack.up", {}), ("stack.restart", {"service": "agent"})):
-        assert "error" in (answer := before.ask(op, **args)) and "./install.sh" in answer["error"], f"STK-27: {op}: {answer}"
-    nothing_started(before, "before ./install.sh")
-    assert not before.run(f"find {KEPT} -name by-hand 2>/dev/null").said.strip(), "STK-27: the home was copied without install.sh's word"
-    good(before, migrate(before), "the first run of install.sh")
+def test_MIG_14_run_again_it_changes_nothing_says_so_and_ends_with_status_0(migrated):
+    """MIG-14: nothing of the version before is there any more: a second run says so, ends with exit status 0 and changes no file, unit or container."""
+    done, changed = migrated.again
+    assert done.status == 0 and re.search(r"\bnothing\b", done.said, re.I) and "/workspace" not in done.said, f"MIG-14: exit status {done.status}:\n{done.said[-1500:]}"
+    assert not changed, f"MIG-14: {changed}"

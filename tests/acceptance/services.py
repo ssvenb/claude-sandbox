@@ -90,7 +90,6 @@ POLL = ("poll", "poll")  # the polling service (part 4): its folder in src/servi
 CREDPROXY = ("credproxy", "credproxy")  # the credential proxy (part 4): its folder, its directory (CPX-01)
 EXECUTOR = "src/interfaces/driver/host/executor.py"  # the job executor (JOB-01): the user's, or the run's its token names
 EXECUTOR_UNIT = "claude-sandbox-jobs.service"  # JOB-03
-SANDBOX_UNIT = "claude-sandbox-sandbox.service"  # the sandbox service's of before stage 4's part 4.3b2, a systemd user unit, which install.sh ends and removes (STK-12, STK-19)
 
 
 def where_to_look(name: str) -> list[str]:

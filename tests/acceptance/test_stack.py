@@ -1,4 +1,4 @@
-"""The services' stack on a real Docker under a real systemd (REQUIREMENTS.md › Services › The services' containers: STK-01 to STK-13, STK-16, STK-17; ›
+"""The services' stack on a real Docker under a real systemd (REQUIREMENTS.md › Services › The services' containers: STK-01 to STK-11, STK-13, STK-16, STK-17; ›
 Service daemons: SVC-01, SVC-04, SVC-07, SVC-08, SVC-10, SVC-12, SVC-38, SVC-71; › The sandbox service: SBX-43; › The runs' networks: NET-09; › Logging: LOG-20; › install-host.sh: INST-10; SECURITY.md:
 SEC-28, SEC-96, SEC-107 to SEC-111, SEC-116), for parts 4.3a and 4.3b2 of stage 4: the seven services in containers. The runs beside them: test_stack_runs.py.
 
@@ -21,24 +21,18 @@ OTTO = "otto"
 # What each service has mounted to write to (SVC-10; ARCHITECTURE.md, The stack).
 KEEPING = {**{n: [f"{STATE}/{n}"] for n in ("agent", "credentials", "plugin-data", "credproxy", "delegation")}, "poll": [],
            "sandbox": [*(f"{STATE}/{d}" for d in ("sessions", "runs", "volumes", "agent/homes")), f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox"]}
-UNITS = [f"claude-sandbox-{n}.service" for n in IN_THE_STACK]  # what an earlier version had (STK-12)
 EXECUTOR_UNIT = "claude-sandbox-jobs.service"
 AUTHORITY = "stand-in authority of the host"  # a certificate authority that this host trusts, and nobody else (STK-16)
 
 @pytest.fixture(scope="module")
 def bare():
-    """The host with nothing of the sandbox's on it but the checkout, a unit of each service's as an earlier version registered them, and an authority of its own."""
+    """The host with nothing of the sandbox's on it but the checkout and an authority of its own."""
     stack_host.needed()
     h = stack_host.Host()
     try:
         h.sh(f"""openssl req -x509 -newkey rsa:2048 -nodes -keyout /root/ca.key -out /usr/local/share/ca-certificates/stand-in.crt -days 3 -subj '/CN={AUTHORITY}' \\
                    -addext keyUsage=critical,keyCertSign,cRLSign 2>/dev/null
                  update-ca-certificates >/dev/null 2>&1""")
-        units = f"{HOME}/.config/systemd/user"
-        h.sh(f"mkdir -p {units}", user=NAME)
-        for unit in UNITS:
-            h.sh(f"cat >{units}/{unit}", user=NAME, input="[Unit]\nDescription=of an earlier version\n[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=default.target\n")
-        h.sh(f"systemctl --user daemon-reload && systemctl --user enable --now {' '.join(UNITS)} 2>&1", user=NAME)
         yield h
     finally:
         h.close()
@@ -103,7 +97,7 @@ def test_STK_03_roots_unit_is_enabled_and_runs_nothing_NAME_can_write(host):
             assert uid == "0" and not int(mode, 8) & 0o022, f"SEC-28: {name}, which root runs, is {uid}'s, mode {mode}"
 
 
-# --- STK-05, STK-06, STK-10, STK-12: what install.sh sets up ---------------------------------------------------------------------------------------
+# --- STK-05, STK-06, STK-10: what install.sh sets up ---------------------------------------------------------------------------------------
 
 def test_STK_06_STK_01_SVC_01_install_sh_brings_the_stack_up_and_every_service_answers(stack):
     """STK-06, STK-01, SVC-01: install.sh ends with exit status 0; each of the seven services runs as exactly one container of the project claude-sandbox, from the host image,
@@ -126,13 +120,11 @@ def test_STK_21_SVC_10_the_directories_the_stack_mounts_are_NAMEs_in_the_volume_
     assert there == set(KEYS), f"STK-21: in the home there is {sorted(there)}"
 
 
-def test_STK_12_the_user_units_of_the_services_are_gone(stack):
-    """STK-12, STK-01: the user unit of an earlier version of each of the seven services is stopped, disabled and removed, nothing of it left; the user's executor's (JOB-03) is there, enabled and running."""
-    left = stack.sh("systemctl --user list-units --all --no-legend --plain 'claude-sandbox-*'; systemctl --user list-unit-files --no-legend 'claude-sandbox-*'; "
-                    f"find {HOME}/.config/systemd/user", user=NAME)
-    there = [unit for unit in UNITS if unit in left]
-    assert not there, f"STK-12: {there} are there still:\n{left}"
-    assert not stack.run("pgrep -u nina -x sleep").said.strip(), "STK-12: what a unit of before ran runs on"
+def test_STK_01_JOB_03_no_service_has_a_user_unit_and_the_users_executor_has(stack):
+    """STK-01, JOB-03: NAME's systemd knows no unit of any of the seven services; the user's executor's is there, enabled and running."""
+    known = stack.sh(f"systemctl --user list-units --all --no-legend --plain 'claude-sandbox-*'; systemctl --user list-unit-files --no-legend 'claude-sandbox-*'; find {HOME}/.config/systemd/user", user=NAME)
+    there = [name for name in IN_THE_STACK if f"claude-sandbox-{name}.service" in known]
+    assert not there, f"STK-01: {there} have a user unit:\n{known}"
     assert stack.run(f"systemctl --user is-enabled {EXECUTOR_UNIT} && systemctl --user is-active {EXECUTOR_UNIT}", user=NAME).said.split() == ["enabled", "active"], EXECUTOR_UNIT
 
 

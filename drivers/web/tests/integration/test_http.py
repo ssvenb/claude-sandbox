@@ -509,6 +509,7 @@ def test_an_agents_sign_in_over_http_gives_its_link_and_takes_its_code_once(sign
     with socket.create_server(("127.0.0.1", 0)) as s:  # the server's own sandbox service has the address there is
         ports = {name: at[1] for name, at in addresses(os.environ[ADDRESSES]).items()} | {"sandbox": s.getsockname()[1]}
     monkeypatch.setenv(ADDRESSES, value_of(ports))
+    Path(os.environ["HOME"], ".a").mkdir()  # the agent's config directory, which install.sh makes where it is missing (USR-20)
     request.addfinalizer(Alone(os.environ["HOME"], Container("https://claude.com/x?a=1")).__enter__().__exit__)  # it plays the sign-in's container
     request.addfinalizer(service_daemon(os.environ["HOME"], AGENT, root=made.root).stop)
     try:

@@ -442,6 +442,25 @@ def test_WEB_342_NET_06_without_the_web_driver_the_pages_are_there_and_one_at_an
         stack.ask("stack.up")
 
 
+def test_STK_06_NET_07_a_container_that_was_down_as_a_runs_network_went_comes_up_again(stack):
+    """STK-06, STK-03, NET-07: the web driver and the credential proxy are on a network as they are on a run's, are ended, as by the machine's going down, and the network goes, as a run's does that is over: Docker itself starts neither any more. `stack.up` brings both up, and `./install.sh` with it."""
+    down = (WEB, "claude-sandbox-credproxy-1")
+    stack.docker("network", "create", "cs-test-of-a-run")
+    for name in down:
+        stack.docker("network", "connect", "cs-test-of-a-run", name)
+    stack.docker("stop", *down)
+    stack.docker("network", "rm", "cs-test-of-a-run")
+    try:
+        said = stack.ask("stack.up")
+        assert "result" in said, f"STK-06: it does not come up: {said}"
+        assert {"web", "credproxy"} <= set(stack.ids()) and stack.until(lambda: asked(stack, "/api/state").status == 200, 60), f"STK-06: {sorted(stack.ids())}"
+    finally:
+        for name in ("web", "credproxy"):
+            if name not in stack.ids():
+                stack.ask("stack.restart", container=name)
+        stack.ask("stack.up")
+
+
 # --- diagnostics ----------------------------------------------------------------------------------------------------------------------------------------------------------
 
 def test_STK_11_SEC_87_the_lines_of_each_are_in_the_journal_and_hold_no_address_that_was_asked_for(stack):

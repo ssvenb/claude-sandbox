@@ -582,7 +582,8 @@ def test_SEC_108_no_file_of_NAMEs_is_ever_compose_input(stack):
     """SEC-108, INST-95: NAME plants compose files where compose looks by itself (the directories the programs run in, NAME's home, a `.env` that names a file) and variables that
     compose goes by in the home's environment file and in the one that is handed over (STK-28): the operations go by root's file alone: no container but the services' is there, and none is another than before."""
     file = f"{HOME}/.config/claude-sandbox/environment"
-    kept = stack.sh(f"cat {file}", user=NAME)
+    there = stack.run(f"test -e {file}", user=NAME).status == 0
+    kept = stack.sh(f"cat {file}", user=NAME) if there else ""
     stack.sh(f"mkdir -p {HOME}/planted && tee {HOME}/planted/compose.yml {HOME}/compose.yml {HOME}/compose.override.yml {HOME}/docker-compose.yml /tmp/compose.yml >/dev/null", user=NAME, input=EVIL)
     planted = f"COMPOSE_FILE={HOME}/planted/compose.yml\nCOMPOSE_PROJECT_NAME=mine\nDOCKER_HOST=tcp://127.0.0.1:1\nCOMPOSE_ENV_FILES={HOME}/planted/env\n"
     try:
@@ -593,8 +594,8 @@ def test_SEC_108_no_file_of_NAMEs_is_ever_compose_input(stack):
         names = {line.split()[0] for line in stack.docker("ps", "--all", "--format", "{{.Label \"com.docker.compose.service\"}}").splitlines() if line}
         assert names == set(stack.services) and len(stack.docker("ps", "--all", "--quiet").split()) == len(stack.services), f"SEC-108: {names}"
     finally:
-        stack.sh(f"rm -rf {HOME}/planted {HOME}/.env {HOME}/compose.yml {HOME}/compose.override.yml {HOME}/docker-compose.yml /tmp/compose.yml; cat >{file}", user=NAME, input=kept)
-        stack.ask("stack.up", **stack.options_with(environment=kept))
+        stack.sh(f"rm -rf {HOME}/planted {HOME}/.env {HOME}/compose.yml {HOME}/compose.override.yml {HOME}/docker-compose.yml /tmp/compose.yml; {'cat >' if there else 'rm -f '}{file}", user=NAME, input=kept)
+        stack.ask("stack.up", **stack.options_with())
 
 
 @pytest.mark.parametrize("how", ["the file NAME's", "the file writable by its group", "the file writable by others", "the directory NAME's", "the directory writable by others", "a link", "gone"])

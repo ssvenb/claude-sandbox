@@ -17,7 +17,7 @@ from acceptance.stack_host import HOME, NAME, UID, Up
 from acceptance.stack_runs import container, names
 from acceptance.stack_stub import TEMPLATE
 from acceptance.vscode_code import WS as VSCODES_WORD
-from acceptance.web_stack import DEMO, DEMOS, DRIVER, MARK, SERVER, SIGN_IN, WEB, Answer, addresses, answered, asked, beside, bounded, has, mounts, network, opens, places, published, types, update_command, web_run
+from acceptance.web_stack import DEMO, DEMOS, DRIVER, MARK, SERVER, SIGN_IN, WEB, Answer, addresses, answered, asked, beside, bounded, has, mounts, network, opens, places, published, settled, types, update_command, web_run, without_runs
 
 HOST, PORT, DOMAIN = "box.example.com", 4443, "example.org"
 AT = f"{HOST}:{PORT}"
@@ -354,12 +354,11 @@ def test_WEB_338_STK_06_a_renewed_certificate_takes_effect_with_the_next_install
 
 def test_STK_35_STK_28_after_a_boot_it_is_there_and_without_its_image_the_others_are(stack):
     """STK-35, STK-28, SEC-133: the machine boots: the sign-in is there, by the options and secrets it had, and no other way to the web UI. Its image gone, root's unit started as at a boot fetches nothing and starts every other container, and still publishes the web server nowhere."""
-    if stack.h.one is not None:  # what a boot makes of a run is no matter here
-        stack.h.one.stop(), stack.h.one.over()
-        stack.h.one = None
+    without_runs(stack.h)  # what a boot makes of a run is no matter here
     stack.reboot()
     web_google.play(stack.h)
     assert stack.until(lambda: at_sign_in(stack.h, "/ping").status == 200, 120), f"STK-28: no sign-in after the boot: {stack.h.sh('journalctl --no-pager -b -o cat -u claude-sandbox-stack.service')[-1500:]}"
+    settled(stack.h)
     assert opens(stack.h, [("127.0.0.1", 8787)]) == [], "INST-157"
     image = container(stack.h, SIGN_IN)["Image"]
     stack.h.sh(f"docker rm --force {SIGN_IN} && docker image rm --force {image} && systemctl restart claude-sandbox-stack.service")

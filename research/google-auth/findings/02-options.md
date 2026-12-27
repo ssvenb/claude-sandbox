@@ -9,7 +9,7 @@ estimate. No option was tried against a real Google account.
 
 | | Works without the host | You act | Stored in the volume, valid | Commonly forbidden by | To build |
 |---|---|---|---|---|---|
-| **A. The sandbox's own identity** (federation, uploaded key set) | yes | once; and to rotate | a private key, until its public half is replaced at Google | a list of allowed providers | medium: credentials service, General sheet |
+| **A. The sandbox's own identity** (federation, uploaded key set) | yes | once; and to rotate | a private key, until its public half is replaced at Google | a list of allowed providers, or a custom constraint on them | medium: credentials service, General sheet |
 | **B. Service account key** | yes | once; and to rotate | the key, for ever unless an expiry is set | key creation off, the default for organisations made since 2024-05-03 [orgpol] | very small: two loaders |
 | **C. Google sign-in** (`authorized_user`) | yes | once, and again after each session: 1 to 24 h where set | a refresh token; six months unused ends it | session length; blocked apps | medium to large: a sign-in container with gcloud, a dialog |
 | **D. Sign-in through an external provider** (`external_account_authorized_user`) | yes | every 15 min to 12 h, as the pool says | a refresh token, no longer than that session | the same | C, and a login configuration |
@@ -18,7 +18,8 @@ estimate. No option was tried against a real Google account.
 
 **Who steals the volume** can act as every service account the credential may impersonate, from anywhere, in A, B, E and F, until it is
 revoked at Google. In C and D the thief has all that *you* may do in Google Cloud, not the sandbox's service accounts alone, until the
-session ends or you revoke it. Google can add network limits (VPC Service Controls, access levels) to any of them.
+session ends or you revoke it. An organisation can also limit the data services it chooses to requests from trusted networks, with VPC
+Service Controls [vpc-sc].
 
 **Without a browser on the machine:** A, B, E and F need none at all. C and D need one anywhere, to open a link and copy a code back.
 
@@ -26,16 +27,19 @@ session ends or you revoke it. Google can add network limits (VPC Service Contro
 
 - **Fact.** A provider's key set can be uploaded "when the IdP's OIDC metadata endpoint URL isn't publicly accessible", at most 8 keys. The
   signed token must have the provider as its audience, and at most 24 h between issue and expiry [wif-other].
-- **Fact.** `roles/iam.workloadIdentityUser` holds `iam.serviceAccounts.getAccessToken` [iam-roles], so granting it to the one subject the
-  sandbox signs for allows the impersonation the code does.
-- **Fact.** An organisation can limit the providers with `iam.workloadIdentityPoolProviders`; by default all are allowed [orgpol].
+- **Fact.** `roles/iam.workloadIdentityUser` holds `iam.serviceAccounts.getAccessToken` [iam-roles], and can be granted to a single subject
+  of the pool (`principal://…/subject/SUBJECT`) [wif-other]. So each authentication gets a subject of its own, bound to its own service
+  account ([why](03-stage-6.md#one-subject-for-each-authentication)).
+- **Fact.** An organisation can limit the providers in two ways: with `iam.workloadIdentityPoolProviders`, where all are allowed by default
+  [orgpol], and with custom constraints on the provider's fields, `resource.oidc.issuerUri` among them; Google's own example requires one
+  issuer [wif-custom]. The first can be open while the second refuses the sandbox.
 - **Fact, local.** google-auth 2.62.2 loads such a credential as the default one and impersonates from it, with stand-ins for Google's two
   addresses ([tried](../experiments/local-tries.md)).
 - **Once, at Google:** create a pool, a provider with the key set and a mapping `google.subject=assertion.sub`, and one role binding for each
-  service account. The General sheet can show these commands filled in.
+  authentication, on its service account. The General sheet can show these commands filled in.
 - **Counter-evidence.** Google recommends federation to be rid of stored secrets. Here one stays, so this is in substance a service account
   key under another name. What it gains is real but modest: the private key is made in the stack and never downloaded or uploaded; one key
-  serves all service accounts; only one service ever holds it, and the mints see a one-hour token; it is not subject to the key creation
+  serves all service accounts; only one service ever holds it, and a run sees one-hour tokens of its own authentications; it is not subject to the key creation
   policy. **That last point is no way around a ban:** ask whoever set it.
 - **Limit.** A route without a `serviceAccount` would act as the pool's own identity, which some APIs do not take [wif]. Such an entry should
   name a service account.
@@ -43,8 +47,12 @@ session ends or you revoke it. Google can add network limits (VPC Service Contro
 ## B. A service account key
 
 Google advises to avoid these keys "whenever possible" [key-bp]. They have no session limit and do not expire by themselves [dev-cred].
-An organisation can set an expiry of 1 h to 90 days for new ones [orgpol]. Worth taking because it costs nearly nothing; not worth
-recommending first. If the key is that of the very service account asked for, the mints must not impersonate it from itself.
+An organisation can set an expiry of 1 h to 90 days for new ones [orgpol]. Worth taking because it costs nearly nothing, and the
+second choice where keys are allowed: no session ends, so unattended runs go on, which the sign-in cannot promise. Give each service account
+a key of its own; one key that may impersonate them all would let any run that has it do so too.
+
+**Inference.** Where the key is that of the very service account asked for, the code should use it directly. Google says that the calling and
+the called account "can't be the same" in most cases [short-lived].
 
 ## C. The Google sign-in
 
@@ -86,7 +94,7 @@ serve. So this takes the planned renewers. Worth it only if policy demands that 
 | a key in a TPM, or a domain login | no: not without a device or files of the host |
 | an agent of the host (a socket, SPIFFE's for one) | no: not without a mount |
 | a program (`credential_source.executable`) | only if it needs nothing but the network and a secret; then it is E |
-| the metadata address of a cloud VM | often yes: it is a network address, no file. On a Google VM google-auth asks it by itself; Azure's suits a URL-sourced credential. Containers may be kept from it, so it has to be tried |
+| the metadata address of a cloud VM | often yes: it is a network address, no file. On a Google VM google-auth asks it by itself; Azure's gives a token that federation takes, by a configuration of Google's own making [wif-clouds]. Containers may be kept from it, so it has to be tried |
 
 ## Ruled out
 
@@ -94,4 +102,5 @@ serve. So this takes the planned renewers. Worth it only if policy demands that 
 - **A copied code with a client of your own:** no longer supported [native-app].
 - **gcloud's own client for wider scopes** (Drive, Sheets, Analytics): gcloud warns that these will be blocked for it. `cloud-platform` is not on
   that list (gcloud 596.0.2, `surface/auth/application_default/login.py`).
-- **Longer or chained tokens:** impersonation chains and 12 h tokens [orgpol] still need a first credential, which is the question here.
+- **Longer or chained tokens:** a delegation chain of several service accounts [short-lived] and tokens of 12 h [orgpol] still need a first
+  credential, which is the question here (inference).

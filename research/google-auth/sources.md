@@ -16,6 +16,11 @@ All accessed 2026-12-27. "Updated" is the date the page itself gives. Text in qu
 | wif | https://docs.cloud.google.com/iam/docs/workload-identity-federation | 2026-12-16 |
 | wif-other | https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-other-providers | 2026-12-16 |
 | wif-x509 | https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-x509-certificates | 2026-12-16 |
+| wif-custom | https://docs.cloud.google.com/iam/docs/workload-identity-federation-custom-constraints | 2026-12-17 |
+| wif-clouds | https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-other-clouds | 2026-12-16 |
+| short-lived | https://docs.cloud.google.com/iam/docs/create-short-lived-credentials-direct | 2026-12-16 |
+| vpc-sc | https://docs.cloud.google.com/vpc-service-controls/docs/overview | 2026-12-22 |
+| org-policies | https://docs.cloud.google.com/sdk/gcloud/reference/org-policies/describe and https://docs.cloud.google.com/sdk/gcloud/reference/org-policies/list-custom-constraints (the commands of the index page) | 2026-05-27 |
 | iam-roles | https://docs.cloud.google.com/iam/docs/roles-permissions/iam | 2026-12-16 |
 | wf-manage | https://docs.cloud.google.com/iam/docs/manage-workforce-identity-pools-providers | 2026-12-16 |
 | wf-extended | https://docs.cloud.google.com/access-context-manager/docs/extended-session-length-for-workforce-identity-federation | 2026-12-14 |

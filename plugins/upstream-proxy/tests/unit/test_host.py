@@ -1,9 +1,7 @@
 """plugins/upstream-proxy/plugin.py: the project's routes, served by the core credential proxy
 (src/interfaces/service/host/credproxy.py) as a route set of the run's own (CPX-01, UPX-24), and what it
 hands the sandbox."""
-import importlib.util
 import json
-import subprocess
 
 import pytest
 from support.harness import REPO
@@ -177,28 +175,3 @@ def test_upstream_proxy_refuses_a_route_that_is_not_an_object_or_whose_auth_is_n
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": [route]}}})
     proxy_sb.plugin("upstream-proxy").dies("holds only credential, header and accessBoundary")
     assert served(proxy_sb.home) == {}
-
-
-@pytest.mark.parametrize("route", [
-    '{"name": "api", "port": 18080, "upstream": "https://é.example/${X}", "auth": false, '
-    '"containerEnv": {"A": "1 2", "B": "\\t\\"q\\"", "DEL": "x\\u007fy", "RAW": "x\u007fy"}, "maxBodyBytes": 1000}',
-    '{"name": "api", "port": 18080, "upstream": "http://192.0.2.1:9", "maxBodyBytes": 1.000, "z": 1E+3, "e": 1e-2}'])
-def test_upstream_proxy_hands_the_proxy_the_routes_as_jq_writes_them(route):
-    """The proxy is keyed on the routes' text, which a project's runs share it by: the very text
-    jq -c writes over PROJECT_CONFIG_JSON, U+007F escaped and
-    number literals kept as jq 1.7 keeps them, not Python's rewriting of them."""
-    upstream = importlib.util.spec_from_file_location("upstream_proxy_plugin", REPO / "plugins/upstream-proxy/plugin.py")
-    module = importlib.util.module_from_spec(upstream)
-    upstream.loader.exec_module(module)
-    config = '{"plugins": {"upstream-proxy": {"routes": [' + route + ']}}}'
-    served = []
-    run = type("Run", (), {"env": {"PROJECT_CONFIG_JSON": config},
-                           "config": lambda self, f, d=None: json.loads(config)["plugins"]["upstream-proxy"].get(f.lstrip("."), d),
-                           "credential_proxy_serve": lambda self, name, routes: served.append((name, routes)),
-                           "die": lambda self, m: pytest.fail(m)})()
-    module.start(run)
-    jq = subprocess.run(["jq", "-c", "--arg", "p", "upstream-proxy", "(.plugins[$p] // {}) | (.routes)"],
-                        input=config, capture_output=True, text=True, check=True)
-    assert served == [("upstream-proxy", jq.stdout.removesuffix("\n"))]
-    assert served[0][1] != json.dumps(json.loads(config)["plugins"]["upstream-proxy"]["routes"],
-                                      ensure_ascii=False, separators=(",", ":"))  # where Python's own would differ

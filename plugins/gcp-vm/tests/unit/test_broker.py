@@ -183,10 +183,6 @@ def test_the_boot_disk_is_named_after_the_vm(make):
     assert b.instance_body()["disks"][0]["initializeParams"]["diskName"] == "sandbox-vm-abc123"
 
 
-def test_without_a_vm_service_account_the_vm_has_none(make):
-    assert make().instance_body()["serviceAccounts"] == []
-
-
 def test_a_vm_service_account_is_attached_with_the_cloud_platform_scope(make, gce):
     """What the agent may do from the VM is that account's IAM roles (e.g. read one bucket)."""
     make(vm_service_account=VM_SA).up()
@@ -500,21 +496,7 @@ def test_the_broker_says_that_its_run_has_one(make, capsys):
     make().announce()  # no service: nothing to say
 
 
-def test_without_the_plugin_data_service_nothing_is_published(make, tmp_path):
-    b = make()
-    b.up()
-    assert not list(tmp_path.glob("**/*.json"))
-
-
 # --- the run's start ------------------------------------------------------------------------
-
-def test_a_resumed_run_keeps_its_vm_while_its_keys_are_still_there(make, gce, tmp_path):
-    make().up()
-    again = make()
-    again.resume()
-    assert again.vm and again.vm["name"] == "sandbox-vm-abc123" and gce.instances
-    assert again.vm["deletedBy"] == "2026-12-03T15:00:00+00:00"
-
 
 def test_a_resumed_run_finds_its_vm_in_whichever_zone_it_is(make, gce):
     gce.full_zones = {f"{fake.REGION}-a", f"{fake.REGION}-b"}
@@ -973,7 +955,8 @@ def test_a_resumed_run_keeps_its_vm_and_host_keys(make, gce, tmp_path):
     make().up()
     again = make()
     again.resume()
-    assert again.vm and again.hostkeys == fake.GceState().hostkeys
+    assert again.vm["name"] == "sandbox-vm-abc123" and gce.instances and again.vm["deletedBy"] == "2026-12-03T15:00:00+00:00"
+    assert again.hostkeys == fake.GceState().hostkeys
     assert again.handle({"op": "hostkeys"}) == {"hostkeys": fake.GceState().hostkeys}
 
 

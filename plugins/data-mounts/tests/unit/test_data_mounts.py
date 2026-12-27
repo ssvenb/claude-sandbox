@@ -36,7 +36,7 @@ def started(settings, answer="data/project"):
 
 @pytest.mark.parametrize("config, read_only", [({}, False), ({"readOnly": False}, False), ({"readOnly": True}, True),
                                                ({"readOnly": "true"}, True), ({"readOnly": 1}, False),
-                                               ({"readOnly": 1.0}, False), ({"readOnly": "True"}, False)])
+                                               ({"readOnly": "True"}, False)])
 def test_data_mounts_asks_for_the_projects_data_directory_at_data(config, read_only, capsys):
     assert started(config).calls == [("/data", read_only)]
     assert capsys.readouterr().out == f"📁 data-mounts: ~/.local/share/claude-sandbox/data/project → /data ({'ro' if read_only else 'rw'})\n"

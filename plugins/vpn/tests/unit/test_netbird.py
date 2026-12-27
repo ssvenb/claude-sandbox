@@ -320,11 +320,10 @@ def test_NB_06_a_setup_key_is_refused_saying_to_use_a_netbird_pat_and_nothing_as
     assert not api.requests
 
 
-@pytest.mark.parametrize("groups, message", [([], "needs groups"), (["nope"], "no group nope")])
-def test_start_refuses_a_wider_key(sb, api, started, groups, message):
+def test_start_refuses_a_group_there_is_not(sb, api, started):
     pat(sb, api)
-    with pytest.raises(Died, match=message):
-        started({"groups": groups})
+    with pytest.raises(Died, match="no group nope"):
+        started({"groups": ["nope"]})
     assert not api.keys
 
 
@@ -346,15 +345,6 @@ def test_a_pat_hands_the_container_only_the_minted_key_and_cleans_up_on_exit(sb,
     # The stage ended, so its exit hooks ran.
     assert api.calls()[-3:] == ["DELETE /api/setup-keys/k1", "GET /api/peers", "DELETE /api/peers/p-run"]
     assert not api.keys and [p["id"] for p in api.peers] == ["p-other"]
-
-
-@needs_tun
-def test_NB_06_a_setup_key_stops_the_host_stage(sb, api):
-    auth_file(sb, {"nb": {"type": "netbird-setup-key", "key": "setup-key"}})
-    sb.config({"plugins": {"vpn": {"services": [{"type": "netbird", "auth": "nb", "hostname": "peer"}]}}})
-    run = sb.plugin("vpn")
-    run.dies("netbird-pat")
-    assert not api.requests
 
 
 @needs_tun

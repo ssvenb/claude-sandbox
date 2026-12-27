@@ -46,10 +46,6 @@ class Failed(Exception):
     """The daemon could not be reached, or what it was asked failed."""
 
 
-class Hung(Failed):
-    """It hung up before it answered."""
-
-
 def _error(e: Error) -> Exception:
     """The service's error as the sessions' own exception (NotFound, Conflict, ValueError) or Failed."""
     kind = {"not_found": NotFound, "conflict": Conflict, "bad_request": ValueError}.get(e.kind, Failed)
@@ -221,11 +217,6 @@ class RunSandbox:
     def hand_plan(self, plan: dict) -> str:
         """The files of the plan of a run whose process no session has: the id to open the run with, as a session's."""
         return self.client.call("hand_plan", plan=plan)["session"]
-
-    def hold_run(self, run: str) -> interface.Stream:
-        """The run held open for as long as the stream is (SVC-76), on which what the run's job prints comes:
-        {"out" | "err": base64} each (SBX-20)."""
-        return self.client.stream("hold_run", run=run)
 
     def declarations(self, run: str, wait: int = 30) -> dict | None:
         """What the run's job's plugins and agent declare once loaded ({credentials, providers}), None until then."""

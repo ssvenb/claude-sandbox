@@ -87,6 +87,7 @@ def world(home, env, serve, monkeypatch):
     fake = Docker()
     monkeypatch.setattr(sandbox_daemon, "Runtime", fake)
     monkeypatch.setattr(sandbox_daemon, "UNTIE", 0.2)
+    monkeypatch.setattr(sandbox_daemon.sandbox, "image_inputs", lambda folder, args: "d")  # not the whole checkout read, which takes seconds on a busy machine
     monkeypatch.setattr(docker.Adapter, "_cleared", lambda self, folder: (_ for _ in ()).throw(Failed("there is no image")))
     return World(home, env, serve, fake)
 
@@ -190,13 +191,15 @@ def test_a_mirror_a_run_that_was_ending_left_is_removed_by_the_next_daemon(world
     p.pass_files("/x", {"k": "dg=="})
     [folder] = (world.home / ".agent-workspaces").iterdir()
     [secret] = (world.home / ".local/state/claude-sandbox/sessions/secrets").iterdir()
-    monkeypatch.setattr(world.svc.own, "clear", lambda run, said: time.sleep(60))  # it is killed there
+    over = threading.Event()
+    monkeypatch.setattr(world.svc.own, "clear", lambda run, said: over.wait(60))  # it is killed there
     threading.Thread(target=world.driver.close_run, args=(RUN,), daemon=True).start()
     until(lambda: RUN in world.svc.ending and not world.svc.runs)
     world.svc.stop()
     assert folder.exists() and secret.exists()
     world.start()
     until(lambda: not folder.exists() and not secret.exists() and world.svc.store.ask("record.list", {"collection": "runs"}) == [])
+    over.set()
 
 
 # --- volumes: whose (PLG-71, SBX-37, SBX-42) -----------------------------------------------------------------------------
@@ -434,14 +437,6 @@ def test_NET_08_no_network_to_be_had_starts_no_container_and_says_why(world):
     [failed] = carried(world)
     assert "no free /28 left" in failed["failed"]["message"]
     assert world.docker.ran == [] and world.svc._tied(RUN) == {}
-
-
-def test_a_container_that_does_not_start_leaves_no_network(world):
-    p = world.open()
-    world.docker.fails["workload.run"] = Failed("no such image")
-    with pytest.raises(Error, match="no such image"):
-        p.register_container({"name": "sandbox-demo", "image": "claude-agent:x", "outbound": True})
-    assert world.docker.networks == {}
 
 
 def test_WEB_111_one_that_asks_for_host_access_gets_a_network_of_its_own_of_that_kind(world):

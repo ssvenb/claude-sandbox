@@ -114,9 +114,6 @@ def orchestrate(sb, monkeypatch):
             self.record.opened = True
             return {"credentials": str(sb.tmp / "credentials")}
 
-        def mount(self):
-            return "secret:/run/credentials:credentials/0a1b2c-1a2b3c4d"
-
         def mint(self):
             self.record.minted = True
 
@@ -206,7 +203,6 @@ def orchestrate(sb, monkeypatch):
 
         def end(self):
             self.carried.end()
-            run.over.append(self)
 
     monkeypatch.setattr(runs, "Stage", Stage)
     monkeypatch.setattr(runs, "RunCredentials", Credentials)
@@ -229,11 +225,11 @@ def orchestrate(sb, monkeypatch):
 
     monkeypatch.setattr(runs, "RunCredentialProxy", Proxy)
     monkeypatch.setattr(runs.run_job, "RunJob", Job)
-    monkeypatch.setattr(runs.plugin_data, "ready", lambda env, run_: run.ready.append(run_))
+    monkeypatch.setattr(runs.plugin_data, "ready", lambda env, run_: None)
 
     def run(*argv, config=BASE, prog="run.sh", **env):
-        run.stages, run.asked, run.credentials, run.data, run.made, run.agents, run.ready = [], [], [], [], [], [], []
-        run.proxies, run.over, run.known = [], [], None
+        run.stages, run.asked, run.credentials, run.data, run.made, run.agents = [], [], [], [], [], []
+        run.proxies, run.known = [], None
         if config is not None:
             sb.config(config)
         for k in list(os.environ):
@@ -297,8 +293,6 @@ def test_parse_reads_the_options(argv, opts):
     (["--branch", "a..b"], "--branch needs a branch's name (got 'a..b')."),
     (["--branch", "a b"], "--branch needs a branch's name (got 'a b')."),
     (["--branch", "x.lock"], "--branch needs a branch's name (got 'x.lock')."),
-    (["--web"], "Unknown argument: --web"),  # what a project's plugins show is the polling service's (views.py)
-    (["--web-action", "p", "act", "x"], "Unknown argument: --web-action"),
     (["--set", "AGENT_EFFORT"], "--set needs NAME=VALUE."),
     (["--set", "=1"], "--set needs NAME=VALUE."),
     (["--resume", "0a1b2c", "--task", "Fix it"], "--task starts a fresh run; it cannot resume one."),
@@ -599,13 +593,8 @@ def test_base_hands_the_stages_its_branch_over_the_projects_base_branch(orchestr
 def test_a_resumed_run_keeps_the_day_it_was_created_as_run_created(sb, orchestrate, monkeypatch):
     """ORC-180, GW-04: a run created on 2026-12-10 and resumed on 2026-12-11 hands its stages
     RUN_CREATED 20261210 (an orchestrator's integration branch is named by it), RUN_DATE today's."""
-    class Day(datetime.datetime):
-        today_ = "2026-12-10"
-
-        @classmethod
-        def now(cls, tz=None):
-            return datetime.datetime.fromisoformat(cls.today_ + "T12:00:00+00:00")
     monkeypatch.setattr(runs.datetime, "datetime", Day)
+    Day.today_ = "2026-12-10"
     assert orchestrate("--run-id", "0a1b2c", config=BASE) == 0
     env = orchestrate.stages[0].env
     assert (env["RUN_DATE"], env["RUN_CREATED"]) == ("20261210", "20261210")

@@ -199,7 +199,7 @@ def view_of(env: dict, project: str = "project") -> dict:
             note = None if "ok" in answer else answer["error"]
         except ValueError as e:
             part, note = None, str(e)
-        sources.append((s["plugin"], part, note and f"Plugin '{s['plugin']}': source '{s['name']}': {note}"))
+        sources.append((s["plugin"], part, note and f"Plugin '{s['plugin']}': source '{s['name']}': {note}", s["name"], None, True, None))
     return {**daemon.Poll.compose_from(catalog, sources, None), "catalog": catalog}
 
 

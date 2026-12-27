@@ -79,25 +79,12 @@ def said(stage, name):
 @pytest.mark.parametrize("target", [None, "integration/{branch}"])
 def test_SET_20_else_from_the_repos_default_branch(started, origin, target):
     """SET-20, GW-09: no baseBranch, and no target branch of the role's (or one naming {branch}, SET-16):
-    cut from the repo's own default branch, origin/HEAD (main)."""
+    cut from the repo's own default branch, origin/HEAD (main). SET-38: origin does not have
+    integration/{branch}: the run starts all the same."""
     stage, ws = started({}, target=target)
     stage.ok()
+    assert "❌" not in stage.err, stage.err
     assert head(ws) == (origin["main"], OWN)
-
-
-def test_SET_20_a_resumed_runs_branch_it_pushed_before_is_not_cut_again(started, origin, sb):
-    """SET-20: a resumed run whose branch origin has (it pushed it before): that branch, as it was, not
-    one cut from the base branch."""
-    seed = origin["seed"]
-    git("checkout", "-q", "-B", OWN, origin["dev"], cwd=seed)
-    (seed / "g").write_text("the run's")
-    git("add", "g", cwd=seed)
-    git("commit", "-q", "-m", "the run's", cwd=seed)
-    git("push", "-q", "origin", f"HEAD:{OWN}", cwd=seed)
-    pushed = git("rev-parse", "HEAD", cwd=seed).strip()
-    stage, ws = started({"plugins": {"git-workspace": {"baseBranch": "trunk"}}}, RESUME="1")
-    stage.ok()
-    assert head(ws) == (pushed, OWN)
 
 
 # --- GW-40, GW-09, SET-20: the base branch a run is given ------------------------------------------
@@ -184,14 +171,6 @@ def test_SET_16_each_branch_in_the_target_is_the_runs_own_branch_in_the_containe
     assert said(stage, "TARGET_BRANCH") == expanded
 
 
-def test_SET_38_origin_need_not_have_a_target_of_the_runs_own_branch(started, origin):
-    """SET-38: integration/{branch}, which origin does not have: the run starts, its branch made."""
-    stage, ws = started({}, target="integration/{branch}")
-    stage.ok()
-    assert "❌" not in stage.err, stage.err
-    assert head(ws)[1] == OWN
-
-
 # --- SET-76, SET-20, GW-08: a target branch the run is given ---------------------------------------
 
 def test_SET_20_SET_76_GW_08_a_target_given_is_where_the_runs_new_branch_is_cut_from_and_lands(launched, origin):
@@ -243,7 +222,7 @@ def test_GW_01_CFG_28_a_repo_without_git_workspace_switched_on_runs_with_nothing
 
 
 def test_GW_01_CFG_16_git_workspace_switched_on_clones_the_repo(launched, origin):
-    """GW-01, CFG-16: the project's `repo` and `.plugins["git-workspace"].enabled` true: git-workspace
+    """GW-01, GW-02, CFG-16: the project's `repo` and `.plugins["git-workspace"].enabled` true: git-workspace
     is among the run's plugins (launched checks it) and its agent stage clones the repo."""
     _, stage, ws = launched()
     stage.ok()

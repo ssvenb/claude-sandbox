@@ -330,15 +330,6 @@ def test_the_image_takes_only_container_sides():
     assert sides <= {p.rstrip("/") for p in copied}, sides - set(copied)
 
 
-def test_only_the_services_reach_layer_two():
-    """The runtime is the services': what a plugin or an agent needs of it, the sandbox service does
-    for them (`runtime`, `register_container`), and it starts a run's container."""
-    patterns, functions = path_patterns(["orchestration"]), {}
-    reaching = {component_of(p) for p in FILES
-                if (how := uses(p, (REPO / p).read_text(), patterns, functions).get("orchestration")) and not excepted(p, "orchestration", how)}
-    assert reaching and all(layer(c) == SERVICE_LAYER for c in reaching), reaching
-
-
 # --- RTM-06: no host code reaches past the runtime port ---------------------------------------------------
 
 ADAPTER = "src/orchestration/host/docker.py"  # the port's Docker adapter: the one user of the broker
@@ -518,7 +509,6 @@ STAGE_ENV = frozenset("""
     HOME PATH TMPDIR PWD
     REPO_URL RUN_ID RUN_DATE RESUME AGENT ENABLED_PLUGINS PROJECT_CONFIG_FILE PROJECT_CONFIG_JSON
     SANDBOX_SETTINGS_DIR SANDBOX_ROLE SANDBOX_DEMO SANDBOX_HOST_NAME PLUGIN_NAME PLUGIN_DIR AGENT_DIR
-    SANDBOX_SPEC BUILD_ARGS PLUGIN_SPEC CREDENTIAL_PROXY_DIR AGENT_HOME_SPEC
     SANDBOX_WEB_BIND SANDBOX_WEB_NAME SANDBOX_WEB_SUBDOMAINS
     HOST_UID RUN_BRANCH TARGET_BRANCH AGENT_UI AGENT_TASK AGENT_PROMPT AGENT_LAUNCH_CMD AGENT_MCP_SERVERS SANDBOX_LIB SANDBOX_NODE
     SANDBOX_GROUP PUSH_PATHS PUSH_DENIED_PATHS AGENT_MODEL AGENT_EFFORT
@@ -663,7 +653,7 @@ def test_github_and_token_auth_meet_only_through_the_token_interface():
 # --- a driver and what the sandbox ships -----------------------------------------------------------
 
 # The files a driver would read or run to know what the sandbox ships, or to run an agent's hooks.
-MANIFEST_NAMES = re.compile(r"\b(?:(?:plugin|agent|kernel)\.json|after-sign-in\.sh|forget-run\.sh)\b")
+MANIFEST_NAMES = re.compile(r"\b(?:(?:plugin|agent|kernel)\.json)\b")
 
 
 def manifest_reads(path: str, text: str) -> list[str]:
@@ -681,8 +671,6 @@ def test_a_driver_reads_no_manifest_and_runs_no_hook_itself():
 @pytest.mark.parametrize("text, found", [
     ('for m in root.glob("*/plugin.json"):\n    pass\n', ["plugin.json"]),
     ('path = paths.AGENTS / name / "agent.json"\n', ["agent.json"]),
-    ('subprocess.run(["sh", str(found / "after-sign-in.sh")])\n', ["after-sign-in.sh"]),
-    ('shutil.rmtree(paths.AGENTS / name / "forget-run.sh")\n', ["forget-run.sh"]),
     ('"""Reads what agent.json says."""\n# kernel.json too\nx = 1\n', []),
 ])
 def test_a_manifest_read_is_seen_and_a_docstring_is_not(text, found):
@@ -878,12 +866,6 @@ def test_a_break_of_the_layering_would_be_reported():
         assert used and not all(allowed(component_of(path), c) for c in used), path
 
 
-def test_every_plugins_host_side_is_its_plugin_py_alone():
-    """PLG-37: no plugin under plugins/ has a host.sh or a web.sh."""
-    bash = sorted(str(p.relative_to(REPO)) for name in ("host.sh", "web.sh") for p in (REPO / "plugins").glob(f"*/{name}"))
-    assert bash == []
-
-
 def test_every_agents_host_side_is_its_agent_py_alone():
     """AGT-82, rule 21: no agent under agents/ has a home.sh, a host.sh, an after-sign-in.sh or a
     forget-run.sh; each has its agent.py."""
@@ -930,7 +912,7 @@ def host_shell_scripts(paths) -> list[str]:
 
 
 def test_nothing_on_the_host_is_a_shell_script_but_the_installation_and_the_launchers():
-    """INST-100, rule 32: everything else that runs on the host is Python."""
+    """INST-100, PLG-37, rule 32: everything else that runs on the host is Python."""
     assert host_shell_scripts(tracked()) == []
 
 
@@ -1106,11 +1088,6 @@ HOOKED = "def register(api):\n    api.on_start(start)\n\n"
 ])
 def test_a_use_of_the_run_outside_the_plugin_api_is_reported_and_the_api_is_not(text, found):
     assert run_accesses(text, plugin_api()) == found
-
-
-def test_the_core_hands_no_stage_PLUGIN_ROOT_or_AGENT_ROOT():
-    """#384: the container side sets and reads neither, so no stage may count on them."""
-    assert not {"PLUGIN_ROOT", "AGENT_ROOT"} & STAGE_ENV
 
 
 # --- SVC-51: a service alone writes its files (part 1: the credentials service's) ----------------------

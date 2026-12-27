@@ -33,12 +33,10 @@ from pathlib import Path
 
 from support.harness import REPO
 
-from acceptance.services import (ADDRESSES, STATE, Daemon, Wire, address_of, close_run, driver_token, greeted, manifest, manifest_file,
+from acceptance.services import (ADDRESSES, Daemon, Wire, address_of, close_run, driver_token, greeted, manifest, manifest_file,
                                  open_run, prepare, shown, token)
 from acceptance.services import until as waiting
 from acceptance.planning import runs_as
-
-DIRECTORY = f"{STATE}/delegation"  # ORC-59, SVC-10
 
 
 class Driver:

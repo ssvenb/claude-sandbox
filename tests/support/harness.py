@@ -227,7 +227,7 @@ class Sandbox:
     def docker(self, on_start: str = "", on_exec: str = "", on_build: str = "", on_detached: str = "", images=(), runtimes: str = "runc",
                info_fails: bool = False) -> "FakeDocker":
         """`docker` on PATH: tests/stubs/fake_docker.py, with tests/stubs/fake_engine.py as Docker's
-        API at DOCKER_HOST, which keep the containers they are asked to create, knows `images`, and runs the sh snippets given for an attached start, an exec, a build, a detached start."""
+        API at DOCKER_HOST, which keep the containers they are asked to create, knows `images`, and runs the sh snippets given for the start of a run's agent container, an exec, a build, another's start."""
         fake = FakeDocker(self.tmp / "fake-docker")
         shutil.rmtree(fake.dir, ignore_errors=True)  # a fresh Docker each time it is asked for
         fake.dir.mkdir()

@@ -19,7 +19,7 @@
 #   the agent says (the agent interface)    a plugin reads
 #   agent_identity_set FIELD VALUE          agent_identity FIELD: name, gitName, gitEmail, branchPrefix
 #
-# The host's half (../host/agent-service.sh) carries the agent's home and whether a plugin brings
+# The host's half (../host/daemon.py) carries the agent's home and whether a plugin brings
 # its credentials. chat-bridge.mjs, beside this file, is how an agent's chat bridge finds its SDK and
 # its CLI (the wire a bridge speaks is the sandbox service's chat-wire.mjs).
 

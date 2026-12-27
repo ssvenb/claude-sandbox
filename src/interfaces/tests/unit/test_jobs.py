@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 from common.host import Die
-from interfaces.driver.host import executor, jobs, views
+from interfaces.driver.host import jobs, views
 from interfaces.service.host.client import Error
 
 
@@ -59,11 +59,6 @@ def test_a_verdict_says_in_its_answer_how_the_job_failed(capfd):
         raise SystemExit
     assert said(ended) == {"error": "SystemExit"}
     assert "returned what is not JSON" in said(lambda: {1, 2})["error"]
-
-
-def test_the_kinds_the_executor_takes_are_the_job_commands_there_are():
-    """JOB-09."""
-    assert set(executor.KINDS) == set(jobs.JOBS)
 
 
 @pytest.mark.parametrize("argv", [[], ["job"], ["job", "no-such-kind"], ["catalog", "p"]])

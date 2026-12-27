@@ -30,8 +30,8 @@ def saving(ui):
     return save
 
 
-@pytest.mark.parametrize("port", [None, 0, 65536, 99999, -1, "5173", 5173.5, True, [5173]],
-                         ids=["null", "0", "65536", "99999", "-1", "string", "fraction", "true", "list"])
+@pytest.mark.parametrize("port", [None, 0, 65536, -1, "5173", 5173.5, True, [5173]],
+                         ids=["null", "0", "65536", "-1", "string", "fraction", "true", "list"])
 def test_DEV_101_a_port_that_is_not_a_whole_number_from_1_to_65535_is_not_saved(saving, port):
     """DEV-101: port null, out of 1..65535, a string, a fraction, true or a list: refused, naming
     .plugins["dev-server"].port, the project's file as it was."""

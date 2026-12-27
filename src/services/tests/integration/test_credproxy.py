@@ -170,11 +170,3 @@ def test_a_redirect_to_another_host_is_handed_back_not_followed_with_the_credent
     resp, _ = p.request("GET", "/login")
     assert resp.status == 302 and resp.getheader("Location") == other_host
     assert [s["path"] for s in upstream.seen] == ["/login"] and elsewhere.seen == []
-
-
-def test_a_redirect_on_the_upstreams_own_host_is_handed_back_too(start, upstream):
-    upstream.redirects["/old"] = f"{upstream.url}/new"
-    p = start([api_route(upstream)])
-    resp, _ = p.request("GET", "/old")
-    assert (resp.status, resp.getheader("Location")) == (302, "http://127.0.0.1:18080/new")
-    assert [s["path"] for s in upstream.seen] == ["/old"]

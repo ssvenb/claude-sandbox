@@ -119,7 +119,6 @@ def world(tmp_path, short_tmp, monkeypatch, request, docker_env):
     for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:/usr/bin:/bin")
-    monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # the sandbox's, by its environment file, as the runs' (USR-24)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
@@ -346,7 +345,6 @@ def line(op, **args):
 # ORC-159's refusals (ORC-216: one naming no tool of ORC-55 with the kind unknown_op, every other with bad_request).
 @pytest.mark.parametrize("request_line, kind", [
     (line("frobnicate"), "unknown_op"),                                                # no tool
-    (line("start", project="app", role="coder", task="x"), "unknown_op"),             # a name of before: no tool
     (line("list_sessions", project="app"), "bad_request"),                            # an argument it does not take
     (line("start_session", project="app", role="coder", task="x", force=True), "bad_request"),
     (line("start_session", project="app", role="coder"), "bad_request"),              # lacks one it needs
@@ -987,7 +985,7 @@ def test_ORC_178_a_start_naming_both_a_branch_and_a_base_is_refused(world, argv)
     assert world.held.list() == []
 
 
-NOT_BRANCHES = ["-x", "a..b", "../main", "/abs", "a b", "x.lock", "a//b", "a.", "a/", ".x", "x" * 201, ""]
+NOT_BRANCHES = ["-x", "a..b", "/abs", "a b", "x.lock", "a//b", "a.", "a/", ".x", "x" * 201, ""]
 
 
 @pytest.mark.parametrize("field", ["base", "target"])

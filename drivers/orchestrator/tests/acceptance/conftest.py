@@ -44,7 +44,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import types
 import http.server
 from pathlib import Path
@@ -305,8 +304,6 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(settings))
     monkeypatch.setenv("GITHUB_API_URL", gh.url)
     monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
-    monkeypatch.setenv("SANDBOX_POLL_IDLE", "30")
-    monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         monkeypatch.delenv(name, raising=False)
@@ -414,16 +411,8 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
         except ValueError:
             return text, False
     w.agent = types.SimpleNamespace(tool=tool, rpc=rpc)
-    w.integration, w.main_head, w.host_token, w.run_id, w.run_date = INTEGRATION, MAIN_HEAD, HOST_TOKEN, RUN_ID, RUN_DATE
-    w.said, w.until = said, until
-
-    def restart_polling():
-        """HOME's polling daemon started again, as its container starts it, with the environment the test
-        has made by now (a GITHUB_API_URL it set, say), and the user's job executor, with whose its actions run (POLL-21)."""
-        if daemon is not None and daemon.poll is not None:
-            daemon.polling_again(dict(os.environ))
-    w.restart_polling = restart_polling
-    w.env = env
+    w.integration, w.main_head, w.host_token = INTEGRATION, MAIN_HEAD, HOST_TOKEN
+    w.said = said
     yield w
     proc.stdin.close()
     proc.wait(10)
@@ -507,14 +496,6 @@ def said(answer) -> str:
     """An answer, as text: what a test looks for in it."""
     return answer if isinstance(answer, str) else json.dumps(answer)
 
-
-def until(check, within=10.0):
-    end = time.monotonic() + within
-    while time.monotonic() < end:
-        if check():
-            return True
-        time.sleep(0.05)
-    return check()
 
 from acceptance.services import credentials_service, docker_env, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
 

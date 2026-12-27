@@ -16,8 +16,7 @@ it, one view per project however many drivers look.
                                         `events(P, events)` told each project's events (POLL-40)
 
     python -I views.py job KIND ARG…    a job of a job executor's (JOB-01), plugin or agent code in a process of its
-                                        own: jobs.py, which this module loads for that alone (SVC-83); and the container
-                                        program's question of which projects there still are
+                                        own: jobs.py, which this module loads for that alone (SVC-83)
 """
 from __future__ import annotations
 

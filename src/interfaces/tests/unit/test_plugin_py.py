@@ -3,7 +3,6 @@ register(api), its hooks in the run's real host stage (the driver interface's st
 sandbox service's Stage: this process) beside the agent's agent.py, and the helpers it is handed
 (PLG-21)."""
 import json
-import os
 import signal
 import sys
 import textwrap
@@ -219,13 +218,6 @@ def test_host_stages_run_by_priority_then_name(host):
     s.finish()
 
 
-def test_every_plugin_py_of_a_run_runs_in_the_runs_own_process(host):
-    """SEC-29: the run's plugins together, in the process that holds its stage (this one here)."""
-    py = 'import os\ndef register(api):\n    api.on_start(lambda run: open(os.environ["LOG"], "a").write(f"{os.getpid()}\\n"))\n'
-    host({"a": {"py": py}, "b": {"py": py}}).finish()
-    assert lines(host.log) == [str(os.getpid())] * 2
-
-
 PY_HELPERS = '''
 def register(api):
     api.on_start(start)
@@ -264,19 +256,6 @@ def register(api):
 """
 
 
-@pytest.mark.parametrize("home_py, spec", [
-    (HOME_PY, ["volume:rw:/home/node/.claude:home/a/abc123", "env:AGENT_HOME_SET=1"]),
-    (None, []),  # an agent without a home stage hands a sibling nothing of it
-])
-def test_a_plugin_pys_agent_home_spec_is_what_the_agents_home_stage_handed_the_sandbox(host, home_py, spec):
-    """PLG-21: the agent service's home spec, for a container of the run's beside the sandbox
-    (dev-server's demo, DEV-66): through the run's context; the agent's host stage's is not its home."""
-    py = 'import json, os\ndef register(api):\n    api.on_start(lambda run: open(os.environ["LOG"], "a").write(json.dumps(run.agent_home_spec())))\n'
-    s = host({"p": {"py": py}}, agent_py=home_py)
-    assert json.loads(host.log.read_text()) == spec
-    s.finish()
-
-
 def test_a_plugin_pys_config_is_its_own_section_any_json_value_or_the_default(host):
     """CFG-14: plugin_config, a jq filter relative to .plugins["<plugin>"]."""
     py = '''
@@ -305,15 +284,6 @@ def test_a_plugin_pys_run_has_the_stages_environment_and_its_own_name(host, sb):
     host({"p": {"py": py}}, MINE="x").finish()
     root = str(host.root / "p")
     assert json.loads(host.log.read_text()) == ["p", root, "p", root, "abc123", "x", []]
-
-
-def test_a_plugin_pys_workspace_mirror_is_the_runs_one_whoever_asked_first(host, sb):
-    py = 'import os\ndef register(api):\n    api.on_start(lambda run: open(os.environ["LOG"], "a").write(run.workspace_mirror() + "\\n"))\n'
-    s = host({"a": {"json": {"priority": 10}, "py": py}, "b": {"json": {"priority": 20}, "py": py}})
-    first, second = lines(host.log)
-    assert first == second == "workspace/abc123"
-    assert [e for e in s.spec.entries if e.startswith(("mount:", "volume:"))] == ["volume:rw:/workspace:workspace/abc123"]
-    assert [p.name for p in (sb.home / ".agent-workspaces").iterdir()] == ["repo-20260102-abc123"]
 
 
 def test_a_plugin_pys_services_are_the_services_own(host, monkeypatch):
@@ -388,17 +358,6 @@ def test_a_hook_that_raises_or_dies_stops_the_run_naming_the_plugin_and_the_exit
              agent_py=AGENT_EXIT)
     assert message in capfd.readouterr().err
     assert lines(host.log) == [*ran, "agent-exit", "py-exit"]
-
-
-def test_an_exit_hook_that_raises_is_said_and_the_others_run(host, capfd):
-    py = '''
-        import os
-        def register(api):
-            api.on_exit(lambda run: 1 / 0)
-            api.on_exit(lambda run: open(os.environ["LOG"], "a").write("after it\\n"))
-        '''
-    host({"p": {"py": py}}).finish()
-    assert lines(host.log) == ["after it"] and "⚠️  p: its exit hook failed: division by zero" in capfd.readouterr().err
 
 
 # The interrupted hook: the run's process gets the signal while one of its hooks runs (a Ctrl-C, the

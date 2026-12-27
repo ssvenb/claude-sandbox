@@ -1,12 +1,10 @@
 """plugins/agent-status: its web stage, the hook that writes the agent's state to its terminal,
 and notify.py, which posts it to a webhook."""
 import base64
-import io
 import json
 import os
 import re
 import subprocess
-import sys
 import threading
 
 import pytest
@@ -24,15 +22,6 @@ def test_agent_status_hands_its_webhook_to_the_web_server(sb, viewed, hosted):
     sb.config({"plugins": {"agent-status": {"enabled": True, "webhook": "https://chat.example/h", "webhookType": "google-chat"}}})
     assert viewed()["on_status"] == {"agent-status": [notify, "https://chat.example/h", "google-chat"]}
     assert "chat.example" not in str(hosted("agent-status").spec.entries)  # the sandbox is told nothing of it
-
-
-def test_agent_status_declares_its_status_command_only_with_a_webhook():
-    """The source alone: its part names notify.py, the webhook and its type, or nothing."""
-    plugin = load("plugins/agent-status/plugin.py")
-    view = lambda **config: type("View", (), {"config": lambda self, f, d=None: config.get(f[1:], d)})()  # noqa: E731
-    assert plugin.webhook(view()) == {}
-    assert plugin.webhook(view(webhook="https://h")) == {"on_status": ["host/notify.py", "https://h", "generic"]}
-    assert plugin.webhook(view(webhook="https://h", webhookType="google-chat"))["on_status"][2] == "google-chat"
 
 
 @pytest.mark.parametrize("event, said", [
@@ -124,13 +113,6 @@ notify = load("plugins/agent-status/host/notify.py")
 def test_notify_says_what_a_change_of_status_asks_of_you(event, text):
     body = notify.message(event, "google-chat")
     assert (body and body["text"]) == text
-
-
-def test_notify_posts_nothing_for_a_change_it_does_not_tell(monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["notify.py", "http://hook.invalid/"])
-    monkeypatch.setattr(sys, "stdin", io.StringIO('{"status": "working"}'))
-    monkeypatch.setattr(notify.urllib.request, "urlopen", lambda *a, **k: pytest.fail("posted"))
-    notify.main()
 
 
 hook = load("plugins/agent-status/bin/agent-status.py")

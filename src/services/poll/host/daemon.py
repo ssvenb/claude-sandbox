@@ -829,8 +829,7 @@ class Poll(Service):
             view["notes"] = [error] if error else [NOT_DESCRIBED]
             return {**view, "described": False}
         parts = []
-        # (plugin, result, note, name, why, called, events_note)
-        sources = [(*s, *(None,) * (7 - len(s))) for s in sources]
+        # a source: (plugin, result, note, name, why, called, events_note)
         for entry in catalog["plugins"]:
             mine = [(result, note, events) for plugin, result, note, _, _, _, events in sources if plugin == entry["name"]]
             views = [entry.get("declarations") or {}, *(result for result, _, _ in mine if result is not None),

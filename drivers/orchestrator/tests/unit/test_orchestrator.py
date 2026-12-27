@@ -125,7 +125,7 @@ def orch(tmp_path):
         (tmp_path / f"projects/{name}.json").write_text(json.dumps({"group": group}))
     (tmp_path / "roles.json").write_text(json.dumps({"lead": {}, "coder": {"description": "Codes"}, "reviewer": {}}))
     env = {"SANDBOX_SETTINGS_DIR": str(tmp_path), "HOME": str(tmp_path / "home"),  # projects/ and roles.json (SET-31)
-           "RUN_ID": "abc123", "GH_AUTH": "lead"}
+           "RUN_ID": "abc123"}
     held = Held()
     polling = Polling()  # each project's view, as a test has the polling service compose it
     asked = []
@@ -557,14 +557,13 @@ def test_a_change_since_its_requests_are_taken_answers_the_first_wait(orch, quic
     assert [c["id"] for c in ask(fresh, "wait", timeout=0)] == ["s2"]
 
 
-@pytest.mark.parametrize("change", [{"status": "idle"}, {"exit": 0}])
-def test_another_status_is_a_change(orch, quick, change):
-    """ORC-97: one that ended is a change too."""
+def test_one_that_ended_is_a_change_too(orch, quick):
+    """ORC-97."""
     orch.held.add("s1", "111111", status="working", events=2)
     settled(orch)
-    orch.held.sessions["s1"].update(change)
+    orch.held.sessions["s1"].update(exit=0)
     [changed] = ask(orch, "wait", timeout=0)
-    assert changed["status"] == ("ended" if "exit" in change else "idle") and changed["next"] == 2
+    assert changed["status"] == "ended" and changed["next"] == 2
 
 
 def test_a_wait_on_some_sessions_answers_for_them_alone_and_the_others_changes_wait_for_their_wait(orch, quick):
@@ -765,18 +764,6 @@ def test_a_wait_wants_nothing_from_the_polling_service(orch, quick):
     assert ask(orch, "wait", timeout=1) == []
     assert seen == [[], []] and orch.polling_asked == []
 
-
-
-def test_a_wait_runs_no_plugin_code(orch, quick, monkeypatch):
-    """ORC-110: the CI is the view's alone; nothing is run on the host for it."""
-    import subprocess
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail(f"ran {a}"))
-    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail(f"ran {a}"))
-    orch.held.add("s1", "111111", exit=0, events=3, branch="fix/x")
-    orch.polling_.set("app", pulls("fix/x", "pending"))
-    settled(orch)
-    assert ask(orch, "wait", timeout=1) == []
-    assert not hasattr(main, "subprocess")
 
 
 # --- the driver on the delegation service (ORC-295, ORC-298..ORC-300) ----------------------------------

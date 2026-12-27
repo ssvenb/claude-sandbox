@@ -30,7 +30,6 @@ KINDS = {"bad_request", "unknown_op", "refused", "not_found", "conflict", "too_l
 OPS = ("put", "get", "list", "remove", "append")
 RUN, OTHER, CLOSED = "0a1b2c-1a2b3c4d", "0d1e2f-5e6f7a8b", "0f0f0f-00000000"
 KEEPER = f"plugin:keeper@{RUN}"
-SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
 
 
 def ok(said, what=""):

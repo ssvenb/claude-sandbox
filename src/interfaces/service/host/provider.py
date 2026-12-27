@@ -10,7 +10,6 @@ never in the proxy's daemon. `core` is this module:
     AUTH_FILE, credential_file(name), log(text), TIMEOUT, open(request, timeout=…)   (no redirect followed)
     login(path)                          a login file of the user's under its lock (AGS-13), Login below: the one way to one in a run, whose
                                          code opens none (USR-01); there where this process has a token of the run's, in a job or a check
-    read_login(path)                     what it holds and its version, the lock let go again: (text or None, version)
 
     for_a_hook(fd)                       this module as a program that a hook starts has it, its token on a descriptor
 
@@ -102,11 +101,6 @@ class Login:
 
     def __exit__(self, *_):
         self.close()
-
-
-def read_login(path: str) -> tuple[str | None, object]:
-    with Login(path) as found:
-        return found.text, found.version
 
 
 def for_a_hook(fd: int | None) -> None:

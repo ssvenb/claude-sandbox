@@ -29,9 +29,9 @@ ME = pwd.getpwuid(os.getuid()).pw_name
 CID = "f" * 64
 
 # The stand-in. `ps`
-# lists those with the label it is asked for; `inspect` answers them as docker does. `start --attach`
-# and `exec` say whether they have a terminal, echo a line of stdin when interactive, and exit 7
-# (or wait for a signal, with the file `sleep`); `build` keeps its stdin, the context.
+# lists those with the label it is asked for; `inspect` answers them as docker does. `exec`
+# says whether it has a terminal, echoes a line of stdin when interactive, and exits 7; `build` keeps its stdin, the context
+# (and waits for a signal, with the file `sleep`).
 FAKE = f"""#!{sys.executable}
 import json, os, signal, sys, time
 here = {{here!r}}
@@ -57,19 +57,19 @@ elif args[:3] == ["inspect", "--type", "container"] or args[:2] == ["inspect", "
     print(json.dumps(found))
 elif args[:2] == ["image", "inspect"]:
     print(json.dumps([{{"Id": "sha256:" + "2" * 64, "RepoTags": [args[2]], "Config": {{}}}}]))
-elif args[0] == "start" and "--attach" not in args:
+elif args[0] == "start":
     pass
-elif args[0] in ("start", "exec"):
-    signal.signal(signal.SIGTERM, lambda *_: (print("got TERM", flush=True), sys.exit(143)))
+elif args[0] == "exec":
     print("tty" if os.isatty(1) else "no tty", flush=True)
     if "--interactive" in args:
         print("read:", sys.stdin.readline().strip(), flush=True)
-    if os.path.exists(here + "/sleep"):
-        time.sleep(30)
     sys.exit(7)
 elif args[0] == "build":
+    signal.signal(signal.SIGTERM, lambda *_: (print("got TERM", flush=True), sys.exit(143)))
     open(here + "/context.tar", "wb").write(sys.stdin.buffer.read())
-    print("built")
+    print("built", flush=True)
+    if os.path.exists(here + "/sleep"):
+        time.sleep(30)
 elif args[0] == "rm":
     json.dump([c for c in cs if c["Id"] != args[-1]], open(state, "w"))
 elif args[0] == "info":
@@ -146,14 +146,11 @@ def test_a_sandbox_is_created_owned_started_and_streams_its_stdio(box):
     assert name == "sandbox-abc123" and body["Labels"] == {"claude-sandbox.owner": str(os.getuid())}
     assert (body["Image"], body["Env"], body["OpenStdin"]) == ("sha256:" + "2" * 64, ["A=1"], True)
     assert body["HostConfig"] == {"NetworkMode": "none", "Binds": [f"{box.tmp}/w:/workspace:rw"], "LogConfig": api.LOG}
-    r, w = os.pipe()
+    assert box.op("sandbox.start", {"id": cid}) == {} and box.ran("start") == [["start", cid]]
     out = box.tmp / "out"
     with open(out, "wb") as f:
-        os.write(w, b"typed\n")
-        os.close(w)
-        code = box.op("sandbox.start", {"id": cid, "attach": True, "interactive": True}, stdin=r, stdout=f.fileno())
-    assert code == 7 and out.read_text() == "no tty\nread: typed\n"  # the container's own status
-    assert box.ran("start") == [["start", "--attach", "--interactive", cid]]
+        code = box.op("sandbox.exec", {"id": cid, "command": ["sh"], "interactive": True}, stdin=b"typed\n", stdout=f.fileno())
+    assert code == 7 and out.read_text() == "no tty\nread: typed\n"  # the command's own status
 
 
 def test_a_terminal_asked_for_is_a_pty_of_the_brokers(box):
@@ -161,8 +158,7 @@ def test_a_terminal_asked_for_is_a_pty_of_the_brokers(box):
     out = box.tmp / "out"
     with open(out, "wb") as f:
         assert box.op("sandbox.exec", {"id": cid, "command": ["sh"], "tty": True}, stdout=f.fileno()) == 7
-        assert box.op("sandbox.start", {"id": cid, "attach": True}, stdout=f.fileno()) == 7
-    assert out.read_text().replace("\r", "") == "tty\ntty\n"
+    assert out.read_text().replace("\r", "") == "tty\n"
 
 
 def test_what_could_reach_the_host_is_refused_and_never_reaches_docker(box):
@@ -210,20 +206,20 @@ def test_another_users_container_is_not_there(box):
     assert box.ran("rm") == [["rm", "--force", mine]]
 
 
-ATTACHED = """
+BUILDS = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from orchestration.host.runtime import Runtime
-sys.exit(Runtime().attached("workload.run", json.loads(sys.argv[2])))
+sys.exit(Runtime().attached("image.build", json.loads(sys.argv[2])))
 """
 
 
-def test_a_signal_to_who_runs_a_workload_attached_reaches_the_docker_it_runs(box):
+def test_a_signal_to_who_builds_an_image_reaches_the_docker_that_builds_it(box):
     (box.tmp / "sleep").write_text("")
-    p = subprocess.Popen([sys.executable, "-c", ATTACHED, str(ROOT / "src"),
-                          json.dumps({"name": "sandbox-abc123", "image": "claude-agent:claude"})],
+    p = subprocess.Popen([sys.executable, "-c", BUILDS, str(ROOT / "src"),
+                          json.dumps({"name": "claude-agent:claude-x", "recipe": "FROM scratch\n"})],
                          env=box.env, stdout=subprocess.PIPE, text=True)
-    assert p.stdout.readline() == "no tty\n"
+    assert p.stdout.readline() == "built\n"
     p.send_signal(signal.SIGTERM)
     out, _ = p.communicate(timeout=20)
     assert p.returncode == 143 and out == "got TERM\n"

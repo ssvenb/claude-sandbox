@@ -352,7 +352,7 @@ def forge(sb, github, short_tmp, monkeypatch, request):
     home = short_tmp / "forge-home"
     home.mkdir()
     for name, value in (("HOME", str(home)), ("SANDBOX_SETTINGS_DIR", str(settings)), ("GITHUB_API_URL", gh.url),
-                        ("CLAUDE_SANDBOX_BROKER", ""), ("SANDBOX_POLL_IDLE", "30")):
+                        ("CLAUDE_SANDBOX_BROKER", "")):
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):

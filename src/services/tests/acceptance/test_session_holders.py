@@ -185,7 +185,7 @@ def test_SBX_27_the_holder_writes_nothing_of_the_sessions_itself_while_the_servi
     sandbox.kill()
 
     def files():
-        return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file() and p.name != "log"}  # its own words, until part 4.3b2 has them in the journal (STK-11)
+        return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
     before, printed = files(), output(s)
     time.sleep(2)
     os.kill(s.pid, signal.SIGTERM)

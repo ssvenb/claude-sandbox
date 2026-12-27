@@ -11,11 +11,9 @@ import os
 import subprocess
 import urllib.request
 
-from support.browser import RUN
+from support.browser import RUN, choices, choose, opens_tab, state
 from acceptance.services import started_in
 from support.poll import write_whole
-
-OWN = f"claude-code/20261112-{RUN}"  # that run's own branch
 
 
 # --- helpers --------------------------------------------------------------------------------------
@@ -35,10 +33,6 @@ def said(board, **changes):
     view = json.loads(board.web_json.read_text())
     view.update(changes)
     write_whole(board.web_json, json.dumps(view))
-
-
-def state(board):
-    return json.load(urllib.request.urlopen(board.base + "/api/state"))["sessions"]
 
 
 def session(**over):
@@ -61,15 +55,6 @@ def listed(board, *extra):
     board.wait_for_selector("a .num")
 
 
-def opens_tab(page, click):
-    with page.context.expect_page() as new:
-        click()
-    tab = new.value
-    tab.wait_for_url(lambda url: url != "about:blank")
-    tab.wait_for_load_state()
-    return tab
-
-
 def chat(board, s, width=1400, context=None):
     """Session `s`'s page in a tab of its own, `width` px wide."""
     tab = (context or board.context).new_page()
@@ -83,18 +68,6 @@ def pick(board, name):
     """What a start box pick shows (Role, Group, Project, Branch); None where there is no such pick."""
     p = board.query_selector(f".starter .pick[aria-label='{name}']")
     return " ".join(p.inner_text().split()) if p else None
-
-
-def choose(board, name, text):
-    board.click(f".starter .pick[aria-label='{name}']")
-    board.click(f".starter .choices [role=option]:has(.name:text-is('{text}'))")
-
-
-def choices(board, name, part=".name"):
-    board.click(f".starter .pick[aria-label='{name}']")
-    texts = board.eval_on_selector_all(f".starter .choices [role=option] {part}", "ns => ns.map(n => n.textContent)")
-    board.keyboard.press("Escape")
-    return texts
 
 
 def panel(board, name):
@@ -157,30 +130,6 @@ def test_WEB_154_WEB_29_one_group_and_one_role_are_named_in_place_of_a_pick(boar
 def test_WEB_154_several_groups_are_a_pick(board):
     """WEB-154: two project groups (the fixture's work and home): a Group pick offering both."""
     assert choices(board, "Group") == ["work", "home"]
-
-
-# --- WEB-153, WEB-208 removed ---------------------------------------------------------------------
-
-def test_WEB_153_WEB_208_removed_an_ended_session_has_no_continue_on_this_branch(board):
-    """WEB-153 and WEB-208 are removed: an ended session whose branch is known offers no "Continue on
-    this branch", neither on its row of the dashboard nor in its own tab. (A pull request listed under
-    its project's pull requests may offer it: WEB-316's, not the ended session's.)"""
-    said(board, branches=[{"branch": OWN, "run_id": RUN}])
-    s = board.resume()
-    tab = chat(board, s)
-    tab.click("button[aria-label='Stop session']")
-    tab.click("[role=alertdialog] button.yes")  # its question, in the page: Stop
-    tab.wait_for_selector("text=Session ended")
-    board.wait_for_selector("ul.ended button[aria-label='Resume session']")
-    board.wait_for_timeout(1500)  # the branch known to the page (the view, every second)
-    tab.reload()
-    tab.wait_for_selector("text=Session ended")
-    tab.wait_for_timeout(1000)
-    for page, scope in ((board, "ul.ended"), (tab, "body")):
-        found = page.evaluate("""(scope) => [...document.querySelectorAll(scope + ' *')].filter(e =>
-            /continue on this branch/i.test([e.getAttribute('aria-label'), e.getAttribute('title'),
-                                             e.children.length ? '' : e.textContent].join(' '))).length""", scope)
-        assert found == 0, f"{page.url} still offers Continue on this branch ({scope})"
 
 
 # --- Dashboard: pull requests ---------------------------------------------------------------------

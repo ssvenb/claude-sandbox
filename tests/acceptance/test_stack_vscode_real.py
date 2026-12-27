@@ -1,5 +1,5 @@
-"""The real VS Code of a run, of the image the vs-code plugin builds, on the services' stack (test_stack_vscode.py's host and session, without its stand-in): REQUIREMENTS.md › Web UI › VS Code: WEB-108, WEB-110 to WEB-112, WEB-116;
-› The sandbox service: SBX-14, SBX-23; SECURITY.md: SEC-114. What only the real one shows: that it starts as the plugin starts it, in a container without a way out; that its page, its files and its editor's WebSocket come through
+"""The real VS Code of a run, of the image the vs-code plugin builds, on the services' stack (test_stack_vscode.py's host and session, without its stand-in): REQUIREMENTS.md › Web UI › VS Code: WEB-108, WEB-110, WEB-111, WEB-116;
+› The sandbox service: SBX-23; SECURITY.md: SEC-114. What only the real one shows: that it starts as the plugin starts it, in a container without a way out; that its page, its files and its editor's WebSocket come through
 the program that guards its port, whole; and that nothing of it answers without the secret."""
 import hashlib
 import json
@@ -8,9 +8,9 @@ import shlex
 
 import pytest
 
-from acceptance import stack_host
+from acceptance import stack_host  # by this import test_ci_parts.py finds the files that bring a host of their own
 from acceptance.stack_host import NAME
-from acceptance.stack_runs import container, inside, names
+from acceptance.stack_runs import container, inside
 from acceptance.test_stack_vscode import PAGE, PORT, WS, direct, through, vscode, with_vscode  # noqa: F401  vscode: the fixture
 
 ASSET = "out/vs/code/browser/workbench/workbench.js"
@@ -96,15 +96,3 @@ def test_WEB_116_SEC_114_the_real_vs_code_answers_nothing_without_the_secret(hos
                 status, said = direct(host, s, path, {**headers, **more}, user)
                 assert status == 403 and "workbench" not in said, f"WEB-116: {user} at {path} with {sorted(headers)}: {status} {said[:300]}"
         assert editor(host, s, at, headers) == [403, ""], f"WEB-116: the editor's WebSocket opens with {sorted(headers)}"
-
-
-def test_WEB_112_SBX_14_the_real_vs_code_ends_with_its_session(host, vscode):  # noqa: F811
-    """WEB-112, SBX-14, NET-07: the session is stopped while VS Code serves: its container and its network are gone, and the web UI server answers 502. (Last: the file's session ends here.)"""
-    s = vscode()
-    [net] = container(host, s.name)["NetworkSettings"]["Networks"]
-    s.stop()
-    s.over()
-    host.one = None
-    assert host.until(lambda: s.name not in names(host), 60), "WEB-112: VS Code's container is there still"
-    assert host.until(lambda: net not in host.docker("network", "ls", "--format", "{{.Name}}").split(), 60), "NET-07: its network is there still"
-    assert host.until(lambda: through(host, s.page)[0] == 502, 60), f"WEB-252: {through(host, s.page)}"

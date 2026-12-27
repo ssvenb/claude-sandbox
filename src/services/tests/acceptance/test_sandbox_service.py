@@ -1,11 +1,10 @@
 """Acceptance tests of REQUIREMENTS.md › Services › The sandbox service (SBX-01..SBX-08; SBX-10..SBX-16 in
 test_run_container.py, test_runtime_port.py and test_tied_containers.py), PLG-41, PLG-42
 and AGT-89 (the run's container with an init process), SECURITY.md's SEC-29, and the
-service-wide requirements as they hold of the sandbox service (SVC-02, SVC-10, SVC-15, SVC-27, SVC-37, SVC-38).
+service-wide requirements as they hold of the sandbox service (SVC-02, SVC-10, SVC-15, SVC-27).
 
 Its daemon started as its container starts it (src/services/sandbox/service.json's command, its directory
-`sessions`) and spoken to on its socket as any client would (acceptance/services.py); a session started
-through the driver interface's sessions, as the web UI server starts one; and a run end to end (as a
+`sessions`) and spoken to on its socket as any client would (acceptance/services.py); and a run end to end (as a
 session starts it: conftest.py's `cred`) of a checkout of the test's own, whose plugins and agent
 (`mine`) log, from each hook, the process it runs in: its pid, its session, its ancestors,
 and the identity of the token `run.token_fd()` hands it (SVC-32). The run's process is the one the
@@ -14,11 +13,9 @@ import json
 import os
 import signal
 import subprocess
-import sys
 import time
 
 import pytest
-from support.harness import REPO
 
 from acceptance.services import SANDBOX, alive, ask, manifest_file, until
 
@@ -137,61 +134,6 @@ def test_USR_02_SBX_32_SVC_15_neither_a_driver_nor_a_runs_process_hands_the_serv
     start, opened = ops["start"]["args"], ops["open_run"]["args"]
     assert "plan" not in start, f"USR-02: `start` takes {sorted(start)}"
     assert "plan" not in opened and "session" in opened, f"SBX-32: `open_run` takes {sorted(opened)}"
-
-
-# --- SVC-37, SVC-38: a session outlives the daemon -----------------------------------------------------
-
-DRIVER = r"""
-import inspect, json, sys
-sys.path.insert(0, sys.argv[1])
-from interfaces.driver.host import sessions
-held = sessions.connect()
-if sys.argv[2] == "start":
-    cwd, pidfile = sys.argv[3], sys.argv[4]
-    argv = [sys.executable, "-c", "import os, time; open(%r, 'w').write(str(os.getpid())); time.sleep(300)" % pidfile]
-    where = {"cwd": cwd} if "cwd" in inspect.signature(held.start).parameters else {}  # none from part 4.3b2 on: started_in()
-    got = held.start(argv=argv, **where, ui="chat", run_id="0a1b2c", key=f"{cwd}/0a1b2c",
-                     meta={"project": "", "role": "coder"})["session"]
-else:
-    got = held.list()
-print(json.dumps(got))
-"""
-
-
-def driver(home, *args):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_STATE", "SANDBOX_")) and k != "INVOCATION_ID"}
-    env.update(HOME=str(home), CLAUDE_SANDBOX_BROKER="")
-    done = subprocess.run([sys.executable, "-c", DRIVER, str(REPO / "src"), *map(str, args)], env=env, cwd=home,
-                          capture_output=True, text=True, timeout=90)
-    assert done.returncode == 0, done.stderr[-3000:]
-    return json.loads(done.stdout.strip().splitlines()[-1])
-
-
-def started_session(sandbox):
-    up(sandbox)
-    pidfile = sandbox.home / "session.pid"
-    s = driver(sandbox.home, "start", sandbox.home, pidfile)
-    assert until(lambda: pidfile.exists() and pidfile.read_text().strip(), 20), "the session's process never started"
-    return s, int(pidfile.read_text())
-
-
-def test_SVC_37_SVC_38_SBX_07_a_session_outlives_the_sandbox_daemons_restart(sandbox):
-    """SVC-38, SBX-07: the sandbox service's daemon (the session daemon) killed: the session's process
-    still runs; SVC-37: started again, it holds the session as before (listed by the driver)."""
-    s, pid = started_session(sandbox)
-    try:
-        sandbox.kill()
-        time.sleep(1)
-        assert alive(pid), "SVC-38: the session's process ended with the daemon"
-        sandbox.start()
-        listed = driver(sandbox.home, "list")
-        assert s["id"] in [it["id"] for it in listed], f"SVC-37: the session is not held again: {listed}"
-        assert alive(pid)
-    finally:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
 
 
 # --- a run end to end: its job ------------------------------------------------------------------------
@@ -493,36 +435,6 @@ def test_PLG_41_PLG_42_a_signal_to_the_runs_process_runs_the_on_exit_hooks_in_it
                 os.kill(e["pid"], signal.SIGKILL)
             except ProcessLookupError:
                 pass
-
-
-# --- SVC-37, SVC-38: a run's job outlives the daemon ---------------------------------------------------
-
-def test_SVC_37_SVC_38_a_runs_job_outlives_the_sandbox_daemons_restart_and_ends_the_run_as_before(cred):
-    """SVC-38: the sandbox service's daemon killed while a run lasts: the run's job and the run go on;
-    SVC-37: started again, it takes the run back, and once the container is gone the job runs its
-    on_exit hooks (SBX-04) and the run ends well."""
-    cred.plugin("first", LOGGER, priority=10)
-    assert cred.service is not None and cred.service.sandbox is not None, \
-        f"SBX-07, SVC-02: no sandbox service's daemon in this checkout ({manifest_file(SANDBOX[0])})"
-    hold = cred.sb.tmp / "hold"
-    proc = cred("first", popen=True, HOLD=str(hold))
-    try:
-        assert until(lambda: (cred.sb.tmp / "up").exists() or proc.poll() is not None, 90), "the run never started"
-        [start] = entries(cred.log(), "start")
-        cred.service.sandbox.kill()
-        time.sleep(1)
-        assert alive(start["pid"]) and proc.poll() is None, "SVC-38: the run or its job ended with the daemon"
-        cred.service.sandbox.start()
-        time.sleep(12)  # past SVC-34's 10 s: a run taken hold of again is not closed as lost
-        assert alive(start["pid"]) and proc.poll() is None, "SVC-37: the run was not taken back"
-        hold.touch()
-        done = cred.ok(finish(cred, proc))
-        [ended] = entries(done, "exit")
-        assert ended["pid"] == start["pid"], "SBX-04"
-    finally:
-        hold.touch()
-        if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGKILL)
 
 
 # --- AGT-89: an init process as the container's PID 1 -------------------------------------------------

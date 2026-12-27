@@ -211,16 +211,27 @@ for at, place in pairs:
 """
 
 
-@pytest.mark.parametrize("which", [f"{STATE}/agent/homes", f"{DATA}/data", f"{STATE}/plugin-data"], ids=lambda at: at.rpartition("/")[2])
-def test_SEC_134_a_link_on_the_way_to_what_it_copies_has_it_read_nothing_of_roots(host, which):
-    """SEC-134: before the script runs, in the place of a directory whose content it copies NAME has a link to one of root's: however the script ends, nothing of root's is in the volume, and what the link leads to is as it was."""
+# Directories it copies, and one on the way to such a one.
+LINKED = {"the home copies": f"{STATE}/agent/homes", "the plugins' data": f"{STATE}/plugin-data", "the projects' data": f"{DATA}/data", "the directory the projects' data is in": DATA}
+
+
+@pytest.mark.parametrize("which", LINKED)
+def test_MIG_11_SEC_134_a_directory_to_copy_that_is_a_link_stops_it_before_anything_ends_and_is_named(host, which):
+    """MIG-11, SEC-134 (decided by the lead on 2026-12-27; the requirement's sentence follows): in the place of a directory that is to be copied, or of one on the way to it, there is a link, here to a directory of root's: the script, which follows none and leaves nothing out in silence, stops with exit status 1 and a message naming the link, before anything is another: no session was asked to end,
+    every unit and container is as it was, nothing of what the link leads to is in the volume, and that is as it was. With the directory back in its place the script goes through."""
+    at = LINKED[which]
     installed(host, SESSIONS)
     plant(host)
-    host.sh("mkdir -p /root/theirs/claude/0a1b2c /root/theirs/kept /root/theirs/plugins/of-before && for d in claude/0a1b2c kept plugins/of-before; do echo of-roots-alone >/root/theirs/$d/file; done")
-    host.sh(f"mv {which} {which}.aside && ln -s /root/theirs {which} && chown -h {UID} {which}")
-    was = listing(host, "/root/theirs")
+    host.sh("mkdir -p /root/theirs && echo of-roots-alone >/root/theirs/file && cp -r /root/theirs /root/copy && for d in claude/0a1b2c kept plugins/of-before data/kept; do mkdir -p /root/theirs/$d && cp /root/copy/file /root/theirs/$d/; done")
+    host.sh(f"mv {at} {at}.aside && ln -s /root/theirs {at} && chown -h {UID} {at}")
+    before, theirs, heard = snapshot(host), listing(host, "/root/theirs"), len(events(host))
     done = migrate(host)
-    assert "Traceback" not in done.said, f"SEC-134: {done.said[-2000:]}"
+    message = done.said.partition("❌ migrate-to-stack.py: ")[2]
     found = host.run(f"grep -rl of-roots-alone {KEPT} 2>/dev/null").said.split()
-    assert not found, f"SEC-134: by the link {which} of NAME's root's files were copied: {found}"
-    assert listing(host, "/root/theirs") == was, f"SEC-134: {differ(was, listing(host, '/root/theirs'))}"
+    assert not found, f"SEC-134: by the link {at} of NAME's root's files were copied: {found}"
+    assert listing(host, "/root/theirs") == theirs, f"SEC-134: {differ(theirs, listing(host, '/root/theirs'))}"
+    assert done.status == 1 and re.search(rf"{re.escape(at)}(?![\w/.-]*\w)", message) and "Traceback" not in done.said, f"MIG-11: it does not stop and name the link {at}: exit status {done.status}:\n{done.said[-2500:]}"
+    assert not differ(before, snapshot(host)), f"MIG-11: with a link at {at}: {differ(before, snapshot(host))[:10]}"
+    assert not [e for e in events(host)[heard:] if e["what"] in ("stop", "stopping")], "MIG-11: it ended a session or a unit first"
+    host.sh(f"rm {at} && mv {at}.aside {at}")
+    good(host, migrate(host), "with the directory back in its place")

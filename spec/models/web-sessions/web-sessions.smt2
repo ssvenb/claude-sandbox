@@ -281,7 +281,7 @@
 ; --- › Dashboard: plugin-provided project content ----------------------------------------------------------
 
 (not-modelled WEB-38@48e280d9698a "where the page's project content comes from: the polling model's (POLL-13)")
-(not-modelled WEB-232@f2460cb82fbb "what the server asks of the polling service: the polling model's (POLL-06)")
+(not-modelled WEB-232@34c621137100 "what the server asks of the polling service: the polling model's (POLL-06)")
 (not-modelled WEB-233@37a607f6dc07 "what the server answers for a view: the polling model's")
 (not-modelled WEB-234@ed62080020b3 "an order of two steps of a delete: a standalone fact, cannot conflict")
 (not-modelled WEB-39@0d699b357188 "a plugin's part drawn from its view: the polling model decides the view")

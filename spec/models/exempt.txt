@@ -56,7 +56,7 @@
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
 (exempt "REQUIREMENTS.md: Services › The services' containers"
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › A run's plan and the user's own files"
+(exempt "REQUIREMENTS.md: Services › A run's plan and what the user has entered"
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
 (exempt "REQUIREMENTS.md: Services › The runs' networks"
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")

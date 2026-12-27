@@ -636,8 +636,8 @@ export OAUTH2_PROXY_CLIENT_ID=... OAUTH2_PROXY_CLIENT_SECRET=... \
 
 ### Claude sign-in state
 
-- **WEB-47** When the dashboard loads, and each time it comes back into view while no sign-in dialog is open, the web UI shall check, for each agent that has a sign-in (AGT-92) and that a project group's runs use, whether it is signed in (AGS-11).
-- **WEB-48** If the check finds an agent signed out, a project group's runs use that agent with no `auth` in their profile, and the user has not answered **Not now** for that agent in that browser since a check last found it signed in (WEB-49), then the dashboard shall ask whether to sign in to it, naming the agent, with the answers **Sign in to <agent>** and **Not now**.
+- **WEB-47** When the dashboard loads, and each time it comes back into view while no sign-in dialog is open, the web UI shall check, for each agent that has a sign-in (AGT-92) and that a project group runs with no `auth` in its profile, whether it is signed in (AGS-11).
+- **WEB-48** If the check of WEB-47 finds an agent signed out and the user has not answered **Not now** for that agent in that browser since a check last found it signed in (WEB-49), then the dashboard shall ask whether to sign in to it, naming the agent, with the answers **Sign in to <agent>** and **Not now**.
 - **WEB-49** When the user answers **Not now**, the dashboard shall not ask again for that agent in that browser, reloads included, until a check has found it signed in once more.
 - **WEB-250** If the check of WEB-47 cannot tell for an agent (the command fails to run or does not answer in time), then the dashboard shall not ask for that agent.
 - **WEB-277** If an agent's after-sign-in hook fails (AGT-81) after the user signed in on the dashboard, then the web UI shall leave the sign-in signed in and show on the dashboard a warning naming the agent and the hook's failure message.
@@ -866,7 +866,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 - **AGT-21** When a run starts whose `mcp` setting names a connector, the host shall list the user's claude.ai connectors with the login of the dashboard's sign-in (AGS-08), whichever credential Claude Code runs with.
 - **AGT-22** If the `mcp` setting names a connector and the agent service keeps no login of Claude, or the host cannot list the user's claude.ai connectors, then the sandbox shall stop the start with an error message saying that connectors need the user's Claude login (a `claude-token` cannot list them) or why they could not be listed.
 - **AGT-23** The claude agent shall put each allowed connector into the run's config as an `http` server named `claude_ai_<Name>` at `http://127.0.0.1:47921/v1/mcp/<id>`, with the session headers Claude Code sends its own connectors (`X-Mcp-Client-Session-Id`, `X-Claude-Code-Session-Id`, one id per start).
-- **AGT-25** The credential proxy shall forward connector requests over the route `claude-connectors` to `https://mcp-proxy.anthropic.com`, letting through only the allowed connectors' paths (`/v1/mcp/<id>`), with the user's login.
+- **AGT-25** The credential proxy shall forward connector requests over the route `claude-connectors` to `https://mcp-proxy.anthropic.com`, letting through only the allowed connectors' paths (`/v1/mcp/<id>`), with the login of the dashboard's sign-in.
 - **AGT-26** The claude agent in the container shall list no claude.ai connectors itself (`ENABLE_CLAUDEAI_MCP_SERVERS=false`).
 - **AGT-31** The run's `~/.claude.json` shall contain the allowed connectors, Playwright's and the MCP servers the enabled plugins hand the agent (DEV-52, ORC-55, VM-52), and no others.
 - **AGT-32** If the `mcp` setting names a connector that does not exist, then the sandbox shall stop the start, saying which ones there are.

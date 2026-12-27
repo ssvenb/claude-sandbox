@@ -4,7 +4,7 @@
 ; the VPN services' connections and the run's end. FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is which of the plugins the run's configuration enables and their settings, what the host
-; has (the certificates directory, /dev/net/tun, openconnect, Sysbox, /dev/kvm), what the NetBird
+; has (certificates added by hand, /dev/net/tun, openconnect, Sysbox, /dev/kvm), what the NetBird
 ; management server and the AnyConnect server answer, and what happens in the run: the agent's last hook
 ; event and whether its terminal can be written to, a change of a session's status the web UI sees, the
 ; enrolment, the AnyConnect connection and the routes it declares, the Docker daemon's start, the run's
@@ -25,7 +25,7 @@
 ; --- the situation: ca-certs ---------------------------------------------------------------------------------
 
 (declare-const ca Bool)              ; the run's configuration switches ca-certs on
-(declare-const ca-dir-ok Bool)       ; its certificates directory is a directory with a file openssl reads as a certificate
+(declare-const ca-dir-ok Bool)       ; install.sh handed over a file of the host's that openssl reads as a certificate
 (declare-const ca-junk Bool)         ; … and a file openssl reads as none
 
 ; --- the situation: vpn ---------------------------------------------------------------------------------------
@@ -130,9 +130,9 @@
 
 (outcome startup (stops) false)                          ; the run stops with an error message at its start
 
-(outcome certificates (installed) false)                 ; the directory's certificates in the trust stores
+(outcome certificates (installed) false)                 ; the certificates handed over, in the trust stores
 (outcome ca-env (bundle) false)                          ; NODE_EXTRA_CA_CERTS, SSL_CERT_FILE, REQUESTS_CA_BUNDLE
-(outcome non-certificate (skipped-warned) false)         ; a file of the directory that is no certificate
+(outcome non-certificate (skipped-warned) false)         ; a file handed over that is no certificate
 
 (outcome enrolment (attempted) false)                    ; the container's own peer
 (outcome setup-key (minted-single-use) false)            ; the key the host mints with a netbird-pat
@@ -183,10 +183,10 @@
 ; --- REQUIREMENTS.md: Plugins › ca-certs ------------------------------------------------------------------------
 
 (not-modelled CA-01@9f6a025bde3f "off by default and for every agent: PLG-02 and PLG-08 in the configuration's model")
-(clause CA-02@3828e0acc8ee (and ca up) (certificates installed))
+(clause CA-02@aef8c9543b96 (and ca up) (certificates installed))
 (clause CA-03@cdc4a647b4b7 (and ca up) (ca-env bundle))
-(clause CA-04@a7c096555da2 (and ca (not ca-dir-ok)) (startup stops))
-(clause CA-05@117ed3103f0d (and ca ca-junk) (non-certificate skipped-warned))
+(clause CA-04@d50d701efa8d (and ca (not ca-dir-ok)) (startup stops))
+(clause CA-05@641e09182ecf (and ca ca-junk) (non-certificate skipped-warned))
 
 ; --- REQUIREMENTS.md: Plugins › vpn -----------------------------------------------------------------------------
 

@@ -97,14 +97,7 @@
 (declare-datatype Git ((g-none) (g-list) (g-diff-listed) (g-diff-unlisted)))
 (declare-const git Git)
 
-; --- the situation: the agent's home ------------------------------------------------------------------------
 
-(declare-datatype HomeAgent ((a-claude) (a-copilot) (a-other)))   ; the run's agent: claude, copilot, another
-(declare-const agent HomeAgent)
-(declare-const home-on Bool)          ; the agent's `homeMount` is true (default)
-(declare-const home-dir Bool)         ; its `homeDir` is a directory
-(assert (=> (= agent a-other) (not home-on)))   ; only claude and copilot have a `homeMount`
-(define-fun home-agent () Bool (not (= agent a-other)))
 
 ; --- the situation: data-mounts --------------------------------------------------------------------------------
 
@@ -138,9 +131,6 @@
 (outcome proxy-serves (own-run-only) false)                    ; whose routes the credential proxy serves a container
 (outcome demo-route (closed) false)                            ; a demo-only route, to the agent's container
 
-(outcome home (per-run-copy none) (and home-agent (or (not home-on) home-dir))) ; the agent's home in the container
-(outcome home-credentials (left-out) false)                    ; the credentials of the user's home
-(outcome copied-back (nothing) false)                          ; what of the copy reaches the user's home
 
 (outcome data (project-dir-only none) (or (not dm) data-up))   ; what of the data directory the container gets
 (outcome data-mode (read-only read-write-as-user) data-up)     ; what the agent may do to /data
@@ -171,17 +161,14 @@
 (clause SEC-28@a79779414c4a (= code x-checkout) (host-runs yes))
 (clause SEC-28@a79779414c4a (or (= code x-env-named) (= code x-route-provider)) (host-runs never))
 (clause SEC-29@f539a7cd7c90 (and (= code x-checkout) (= caller c-run-stage)) (process run-host-stage))
-(clause SEC-30@e72c50c78e70 (and (= code x-checkout) (= caller c-poll-call)) (process apart-per-plugin))
+(clause SEC-30@11da9b98a61c (and (= code x-checkout) (= caller c-poll-call)) (process apart-per-plugin))
 
 ; Credentials.
-(clause SEC-09@3643235ff0d0 long-lived (in-container no))
+(clause SEC-09@73d6096c2618 long-lived (in-container no))
 (clause SEC-10@ddc2d8bdbefd for-container (in-container credentials-file))
 (clause SEC-10@ddc2d8bdbefd (and (not short-lived) (not exception) (not (= cred k-none))) (in-container no))
 (clause SEC-23@55607e503aa1 (and (not short-lived) (not exception) (not (= cred k-none))) (kept-in outside-agent))
 
-; The agent's home copy.
-(clause SEC-13@1f192b6db1ce (and home-agent home-on) (home per-run-copy) (home-credentials left-out))
-(clause SEC-24@868194fbdb4b (and home-agent home-on) (copied-back nothing))
 
 ; Sockets and the host.
 (clause SEC-15@548a2adc5a1b true (proxy-serves own-run-only))
@@ -213,11 +200,6 @@
 ; Code the host runs (SEC-28).
 (clause SEC-38@18da1c48bf80 (= code x-route-provider) (startup stops) (host-runs never))
 
-; The agent's home (SEC-13).
-(clause SET-07@a59f1fa95e8c (and (= agent a-claude) home-on home-dir) (home per-run-copy) (home-credentials left-out))
-(clause SET-07@a59f1fa95e8c (and (= agent a-claude) (not home-on)) (home none))
-(clause SET-11@402652e29ecc (and (= agent a-copilot) home-on home-dir) (home per-run-copy) (home-credentials left-out))
-(clause SET-11@402652e29ecc (and (= agent a-copilot) (not home-on)) (home none))
 
 ; data-mounts (SEC-18).
 (clause DM-03@089ea3f68e52 (and data-up (not read-only)) (data-mode read-write-as-user))
@@ -225,11 +207,9 @@
 ; --- waivers: area requirements that restate a principle for their area ------------------------------------
 
 (waive redundancy SEC-06@fa5911d8283c "its branch guard clause is SEC-03 for the branch guard; kept so that SEC-06 and SEC-03 cannot part")
-(waive redundancy SEC-09@3643235ff0d0 "SEC-10's 'only' keeps every credential that is not short-lived out; SEC-09 names the long-lived ones, kept so that a key named there cannot be made short-lived by the model alone")
+(waive redundancy SEC-09@73d6096c2618 "SEC-10's 'only' keeps every credential that is not short-lived out; SEC-09 names the long-lived ones, kept so that a key named there cannot be made short-lived by the model alone")
 (waive redundancy VIRT-04@38257186c5d3 "SEC-03 for a run with Docker on, in virtualization's own section; kept so the two cannot part")
 (waive redundancy PERM-10@82f84bd3d215 "SEC-03 for the permissions plugin's grants, in its own section; kept so the two cannot part")
 (waive redundancy NB-14@bee802236226 "SEC-10 for the vpn plugin's minted NetBird setup key, in its own section; kept so the two cannot part")
 (waive redundancy SEC-79@b39b6b89c267 "SEC-10 names its own exception; SEC-79 states it in the vpn plugin's section, kept so the two cannot part")
 (waive redundancy VM-73@cccfa430eb5a "SEC-10 for the gcp-vm plugin's two SSH keys, in its own section; kept so the two cannot part")
-(waive redundancy SET-07@a59f1fa95e8c "where homeMount is on, SEC-13 for claude's home, in the settings' own section; kept so the two cannot part")
-(waive redundancy SET-11@402652e29ecc "where homeMount is on, SEC-13 for copilot's home, in the settings' own section; kept so the two cannot part")

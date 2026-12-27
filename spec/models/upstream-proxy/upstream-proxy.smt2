@@ -148,6 +148,6 @@
 
 ; --- SECURITY.md: Plugins › upstream-proxy ---------------------------------------------------------------
 
-(clause UPX-07@26056c3f0864 (and up named) (credential-kept proxy-memory))
+(clause UPX-07@8787958cfaf1 (and up named) (credential-kept proxy-memory))
 (clause UPX-30@2a751c23cec8 up (container-credential placeholder-only))
 (clause SEC-38@18da1c48bf80 (and runs auth-extra) (startup stops) (proxy none))

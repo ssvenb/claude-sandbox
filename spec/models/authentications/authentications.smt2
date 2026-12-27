@@ -26,10 +26,8 @@
 (declare-datatype Ctx ((c-run) (c-form) (c-general) (c-suggest)))   ; a run; the settings form; menu General; a plugin's suggest program run
 (declare-const ctx Ctx)
 
-(declare-const dir-set Bool)      ; SANDBOX_SETTINGS_DIR is set
-(declare-const file-there Bool)   ; the authentication file exists
-(declare-const file-open Bool)    ; it gives its group or other users a permission (mode & 077)
-(declare-const file-bad Bool)     ; it is not a JSON object of entries keyed by name, each an object
+(declare-const file-there Bool)   ; there is an authentication file (somebody saved one)
+(declare-const file-bad Bool)     ; what is saved as it is not a JSON object of entries keyed by name, each an object
 
 (declare-const decl-bad Bool)     ; a plugin's or agent's `authTypes` is malformed (AUTH-29)
 (declare-const conflict Bool)     ; two plugins or agents declare one type differently
@@ -59,7 +57,7 @@
 (declare-const kind-wo Bool)      ; that list is marked `withoutRole` (token-auth's hostTokens)
 
 (declare-const secret-set Bool)   ; an entry's secret field holds a value
-(declare-const upload Bool)       ; a File field's file is uploaded
+(declare-const upload-given Bool) ; a File field's file is uploaded
 (declare-const saving Bool)       ; the menu General saves the authentications
 (declare-const save-back Bool)    ; that save sends a secret back as `(saved, not shown)`
 (declare-const saved-there Bool)  ; a value is saved for that secret under that entry's name
@@ -70,7 +68,8 @@
 (define-fun named () Bool (and run (not (= setting st-none))))
 (define-fun named1 () Bool (and run (= setting st-one)))
 
-(assert (=> (not file-there) (and (not file-open) (not file-bad) (= entry e-missing))))
+(assert (=> (not file-there) (= entry e-missing)))
+(assert (=> file-bad saving))
 (assert (=> (not run) (and (= setting st-none) (not cli) (not list-set))))
 (assert (=> (or set-var set-fills) cli))
 (assert (=> cli run))
@@ -80,60 +79,61 @@
 (assert (=> (not (= field f-value)) (not field-has)))
 (assert (=> (not (or (= field f-req-file) (= field f-opt-file))) (not file-in)))
 (assert (=> (and list-set (not kind-wo)) (and (= setting st-one) has-fills)))
-(assert (=> (not general) (and (not secret-set) (not upload) (not saving))))
+(assert (=> (not general) (and (not secret-set) (not upload-given) (not saving))))
 (assert (=> save-back saving))
 (assert (=> (not save-back) (not saved-there)))
 
-; Where the run stops before its host stages: AUTH-26, AUTH-05, AUTH-27, AUTH-28, AUTH-29, AUTH-15.
+; Where the run stops before its host stages: AUTH-26, AUTH-27, AUTH-29, AUTH-15.
 (define-fun stops () Bool
   (and run (or set-fills
-               (and named file-open)
-               (and named1 (or file-bad conflict decl-bad undeclared (not (= entry e-ok)))))))
+               (and named1 (or conflict decl-bad undeclared (not (= entry e-ok)))))))
 (define-fun fills-one () Bool (and named1 (not stops)))
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
 
-(outcome file-at (auth-json) false)                  ; the authentication file: auth.json in the settings directory
-(outcome dir (given default) true)                   ; the settings directory: SANDBOX_SETTINGS_DIR's, or ~/.config/claude-sandbox
+(outcome file-at (auth-json) false)                  ; the authentication file: auth.json, which the credentials service keeps
 (outcome startup (stops) false)                      ; the run stops with an error message before its host stages
 (outcome types-from (all-manifests) false)           ; where the types come from: every plugin's and agent's manifest
 (outcome types (one) false)                          ; identical declarations taken as one type
 (outcome entry-from (set) false)                     ; the setting's entry taken from --set, for that run alone
 (outcome kind-var (entry-name unset) (and run list-set))  ; a kind's variable
 (outcome fill (value unset path) (and fills-one (not (= field f-none))))  ; the fills variable of the field
-(outcome file-from (own-file) false)                 ; a File field's place: auth-files/<entry>/<field>
+(outcome file-from (own-file) false)                 ; a File field's place: a file of its own for the entry and the field
 (outcome owner-reads (itself) false)                 ; the setting's owner reads the entry from the file itself
-(outcome stage-env (plan-dir settings-dir) false)    ; whose settings directory every host stage (the plan's) and suggest program (the user's) is handed
+(outcome stage-env (plan-dir own-dir) false)         ; which directory every host stage (the plan's) and suggest program (one made for it) is handed
 (outcome container (plugin-handed) false)            ; what of the file reaches the container
-(outcome form-offers (names none) form)              ; the settings form's choice for an authentication setting
+(outcome form-offers (names) form)              ; the settings form's choice for an authentication setting
 (outcome page-contents (none) false)                 ; entries' contents sent to the page outside menu General
-(outcome general-shows (none) false)                 ; menu General's entries
 (outcome secret (placeholder) false)                 ; how a set secret reaches the page
 (outcome save-back-result (kept refused) (and general save-back))
-(outcome saved-mode (user-only) false)               ; the file menu General writes
-(outcome upload-mode (user-only) false)              ; an uploaded File field's file
+(outcome upload (kept) (and general upload-given))   ; an uploaded File field's file
+(outcome save-result (refused) false)                ; a save of the authentication file
 (outcome file-state (shown) false)                   ; whether a File field's file is in place, its kind, size, time
 
 ; --- REQUIREMENTS.md: Authentications › The authentication file ------------------------------------------
 
-(clause AUTH-01@08d03e15c5ae true (file-at auth-json))
-(clause AUTH-02@9b2440595c8d dir-set (dir given))
-(clause AUTH-02@9b2440595c8d (not dir-set) (dir default))
-(clause AUTH-03@34aa1389f554 (and fills-one (or (= field f-req-file) (= field f-opt-file))) (file-from own-file))
-(clause AUTH-20@dd4377d4d10e (and general upload) (upload-mode user-only))
+(clause AUTH-01@5fd921da0a70 true (file-at auth-json))
+(clause AUTH-03@f95301a4b9aa (and fills-one (or (= field f-req-file) (= field f-opt-file))) (file-from own-file))
+(clause AUTH-20@c27df28e10e1 (and general upload-given) (upload kept))
 (clause AUTH-21@da09b281276d general (file-state shown))
 (clause AUTH-04@ac6f0953c811 (and fills-one (= field f-opt-file) file-in) (fill path))
 (clause AUTH-04@ac6f0953c811 (and fills-one (= field f-opt-file) (not file-in)) (fill unset))
 (clause AUTH-25@f3e6b6b046c5 (and fills-one (= field f-req-file)) (fill path))
 (not-modelled AUTH-06@3f0151525a8d "what the manifests and projects may hold: a standalone fact of the declarations, no outcome of a run")
-(clause AUTH-07@24647eac0199 (and form (not file-open) (not file-bad)) (form-offers names))
+(clause AUTH-07@845d656a3829 form (form-offers names))
 (clause AUTH-22@caaf2811490b form (page-contents none))
 (clause AUTH-08@32544de6e0b0 (and run set-var) (entry-from set))
 (clause AUTH-26@2a5864e203c6 (and run set-fills) (startup stops))
-(clause AUTH-27@8d5746d7f0b7 (and named1 (or undeclared (not (= entry e-ok)))) (startup stops))
-(clause AUTH-28@6282d8a4c580 (and named1 file-bad) (startup stops))
-(clause AUTH-28@6282d8a4c580 (and form file-bad) (form-offers none))
+(clause AUTH-27@4444d2ec4553 (and named1 (or undeclared (not (= entry e-ok)))) (startup stops))
+(clause AUTH-28@6be05a359c8b (and general file-bad) (save-result refused))
 (clause AUTH-09@31cfe0eafbfa run (container plugin-handed))
+(not-modelled AUTH-30@da6d60e24567 "where the default credential is entered and kept: a standalone fact; whether a run has one is its plan's (USR-11)")
+(not-modelled AUTH-31@27dc87680cd1 "a renewer's container, no outcome of a run, the settings form or a save")
+(not-modelled AUTH-32@035b5f5a4ebf "what a renewer's push does: no outcome of a run, the settings form or a save")
+(not-modelled AUTH-33@f7161d83b0d7 "the program that pushes: a standalone fact of the image")
+(not-modelled AUTH-34@5836eea6d7a6 "which push is refused: AUTH-32's other side, no outcome of a run, the settings form or a save")
+(not-modelled AUTH-35@6eb3e2aff80b "which renewer is not started: AUTH-31's other side, no outcome of a run or a save")
+(not-modelled AUTH-36@90d6b14b8a59 "what menu General shows of a renewer: a standalone fact")
 (not-modelled AUTH-10@841b5374afc6 "where tokens are minted: a standalone fact (SEC-09), the token providers' models' outcome")
 
 ; --- REQUIREMENTS.md: Authentications › Authentication types ---------------------------------------------
@@ -152,18 +152,19 @@
 (clause AUTH-18@5bceb5f73e34 (and run list-set (not kind-wo)) (kind-var entry-name))
 (clause AUTH-18@5bceb5f73e34 (and run list-set kind-wo) (kind-var unset))
 (clause AUTH-19@b95f661d680c (and named (not stops) (not has-fills)) (owner-reads itself))
-(clause AUTH-24@93285e7cda55 (and run (not stops)) (stage-env plan-dir))
-(clause AUTH-24@93285e7cda55 (= ctx c-suggest) (stage-env settings-dir))
+(clause AUTH-24@19375be8333a (and run (not stops)) (stage-env plan-dir))
+(clause AUTH-24@19375be8333a (= ctx c-suggest) (stage-env own-dir))
+
+
 
 ; --- SECURITY.md: Authentications › The authentication file ----------------------------------------------
 
-(clause AUTH-05@f7ab239582bf (and named file-open) (startup stops))
-(clause AUTH-05@f7ab239582bf (and form file-open) (form-offers none))
-(clause AUTH-05@f7ab239582bf (and general file-open) (general-shows none))
-(clause SEC-47@0afccb9737a8 (and general saving) (saved-mode user-only))
+(not-modelled SEC-136@7f350d93da10 "who can call an export: a standalone fact, no outcome of a run, the settings form or a save")
+(not-modelled SEC-137@a8fde4ce94e4 "where an export's file may lie: no outcome of a run, the settings form or a save")
+(not-modelled SEC-138@98265dd83098 "what an export says: a standalone fact")
 
 ; --- SECURITY.md: Authentications › Authentication types -------------------------------------------------
 
 (clause AUTH-13@4e64d1ea5211 (and general secret-set) (secret placeholder))
-(clause SEC-48@1f54909f6655 (and general save-back saved-there) (save-back-result kept))
-(clause SEC-48@1f54909f6655 (and general save-back (not saved-there)) (save-back-result refused))
+(clause SEC-48@49e3fa67f44e (and general save-back saved-there) (save-back-result kept))
+(clause SEC-48@49e3fa67f44e (and general save-back (not saved-there)) (save-back-result refused))

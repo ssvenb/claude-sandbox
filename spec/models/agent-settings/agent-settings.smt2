@@ -33,7 +33,7 @@
 
 ; The run's agent: the one it kept, else the group's.
 (define-fun agent () Agent (ite keeps kept-agent group-agent))
-(define-fun login-agent () Bool (or (= agent claude) (= agent copilot)))   ; has homeMount and a login
+(define-fun login-agent () Bool (or (= agent claude) (= agent copilot)))   ; has a sign-in, and a login once somebody signed in
 
 ; A profile: unset (none named, or none kept), one the agent has, or one it does not have (any more).
 (declare-datatype Named ((p-unset) (p-found) (p-missing)))
@@ -53,8 +53,7 @@
 (assert (=> (not (= agent claude)) (= env e-none)))   ; another agent's profile with `env`: an unknown key
 (declare-const bad-name Bool)        ; a profile of this machine's is misnamed, or a name repeats in an agent's
 
-(declare-const home-mount Bool)      ; the run's agent's `homeMount`
-(declare-const home-dir Bool)        ; its `homeDir` is a directory
+(declare-const signed-in Bool)       ; the agent service keeps a login of the run's agent (AGS-08)
 (declare-const plugin-creds Bool)    ; a plugin of the run provides the agent's credentials
 (declare-const registry Bool)        ; the npm registry names a latest release within 10 seconds
 
@@ -81,7 +80,6 @@
 (outcome agent-of (group kept) true)                        ; whose choice the run's agent is
 (outcome profile (named defaults started none) true)        ; the run's profile; none: refused
 (outcome credentials (token login plugin refused) login-agent)
-(outcome home (mounted left-out refused) login-agent)
 (outcome version (pinned latest image) true)
 (outcome env-vars (profile refused) (and (= agent claude) (not (= env e-none))))
 (outcome model (role opus-5-5 picked started) (= agent claude))
@@ -94,26 +92,19 @@
 (clause SET-02@a1f4cec186cc version (version pinned))
 (clause SET-02@a1f4cec186cc (and (not version) registry) (version latest))
 (clause SET-72@ae7040dba59a (and (not version) (not registry)) (version image))
-(clause SET-03@e5e5f9f3fa2a (and (= agent claude) auth) (credentials token))
-(clause SET-04@837493a5a0c0 (and (= agent claude) (not auth) (not home-mount) (not plugin-creds))
+(clause SET-03@ea6456f33122 (and (= agent claude) auth) (credentials token))
+(clause SET-04@77df9a7b342d (and (= agent claude) (not auth) (not signed-in) (not plugin-creds))
   (credentials refused) (run refused))
-(clause SET-55@76f648b8b382 (and (= agent claude) (= env e-valid)) (env-vars profile))
+(clause SET-55@7a3388097bb1 (and (= agent claude) (= env e-valid)) (env-vars profile))
 (clause SET-56@1b8cfed1ddba (and (= agent claude) (= env e-invalid)) (env-vars refused) (run refused))
-(not-modelled SET-08@b1fb2581dc9c "which directory the copy is taken from, not whether there is one: SET-07 and SET-68 decide that")
-(clause SET-09@13c61405a40d (and (= agent copilot) auth) (credentials token))
-(clause SET-10@7154267dcb99 (and (= agent copilot) (not auth) (not home-mount) (not plugin-creds))
+(clause SET-09@7a00cc819d8c (and (= agent copilot) auth) (credentials token))
+(clause SET-10@57309e36462d (and (= agent copilot) (not auth) (not signed-in) (not plugin-creds))
   (credentials refused) (run refused))
-(not-modelled SET-12@29b986c5700e "which directory the copy is taken from, not whether there is one: SET-11 and SET-68 decide that")
-(clause SET-68@aad9c7de7a6d (and login-agent home-mount (not home-dir)) (home refused) (run refused))
-(clause SET-70@3c8359698084 (and login-agent (not auth) (not home-mount) plugin-creds) (credentials plugin))
+(clause SET-70@f3ca9bd41caa (and login-agent (not auth) (not signed-in) plugin-creds) (credentials plugin))
 
 ; SECURITY.md
-(clause SET-07@a59f1fa95e8c (and (= agent claude) home-mount home-dir) (home mounted))
-(clause SET-07@a59f1fa95e8c (and (= agent claude) (not home-mount)) (home left-out))
-(clause SET-43@291e26c70414 (and (= agent claude) home-mount (not auth)) (credentials login))
-(clause SET-11@402652e29ecc (and (= agent copilot) home-mount home-dir) (home mounted))
-(clause SET-11@402652e29ecc (and (= agent copilot) (not home-mount)) (home left-out))
-(clause SET-44@c8f270607b72 (and (= agent copilot) home-mount (not auth)) (credentials login))
+(clause SET-43@63dcd053b7d4 (and (= agent claude) signed-in (not auth)) (credentials login))
+(clause SET-44@283a2ea3b118 (and (= agent copilot) signed-in (not auth)) (credentials login))
 
 ; --- Agent profiles --------------------------------------------------------------------------------------
 
@@ -126,14 +117,14 @@
 (clause SET-49@56a5dab15ca5 (and fresh (= group-profile p-found)) (profile named))
 (clause SET-50@13311fd7298a (and fresh (= group-profile p-unset)) (profile defaults))
 (clause SET-51@c19cb3398439 (and fresh (= group-profile p-missing)) (profile none) (run refused))
-(not-modelled SET-52@8601a6281adb "a standalone fact: homeMount and homeDir are the agent's, not a profile's (the situation's home-mount, home-dir)")
+(not-modelled SET-52@3499745a94ed "a standalone fact: the login is the agent's, not a profile's (the situation's signed-in)")
 (clause SET-54@777121b74be2 keeps (agent-of kept))
 (clause SET-54@777121b74be2 (and keeps (not (= kept-profile p-missing))) (profile started))
 (clause SET-67@51dfa4a4f63c (and keeps (= kept-profile p-missing)) (profile none) (run refused))
-(clause SET-75@3701c5fa935a (and resumed picked-model offered) (model picked))
-(clause SET-75@3701c5fa935a (and resumed (not picked-model) offered) (model started))
-(clause SET-75@3701c5fa935a (and resumed picked-effort) (effort picked))
-(clause SET-75@3701c5fa935a (and resumed (not picked-effort)) (effort started))
+(clause SET-75@7ad092d972d4 (and resumed picked-model offered) (model picked))
+(clause SET-75@7ad092d972d4 (and resumed (not picked-model) offered) (model started))
+(clause SET-75@7ad092d972d4 (and resumed picked-effort) (effort picked))
+(clause SET-75@7ad092d972d4 (and resumed (not picked-effort)) (effort started))
 ; Outside the modelled sections, given a clause for SET-75's exception (Web UI › Session chat).
 (clause WEB-219@5e22b596c9b8 (and resumed chat (not offered) role-or-default) (model role))
 (clause WEB-219@5e22b596c9b8 (and resumed chat (not offered) (not role-or-default) (= agent claude)) (model opus-5-5))

@@ -13,7 +13,7 @@
 ; start. The claude agent's chat bridge's retries are the chat bridge's model (SPEC-35).
 ;
 ; The agent settings' model (SPEC-29) holds the requirements the agents share with Settings: which
-; credential runs (SET-03, SET-09, SET-43, SET-44, SET-70), the refusals of SET-04, SET-10 and SET-68, the
+; credential runs (SET-03, SET-09, SET-43, SET-44, SET-70), the refusals of SET-04, SET-10, the
 ; run's agent, model and effort. Here those refusals are `other-stop`, a stop of another model.
 
 (sections
@@ -41,22 +41,18 @@
 
 ; Its credentials.
 (declare-const auth-set Bool)     ; the run's profile's `auth` names a token of the agent's type
-(declare-const home-mount Bool)   ; `.agents["<agent>"].homeMount` is on (claude, copilot)
+(declare-const signed-in Bool)   ; the agent service keeps a login of the agent, from a sign-in on the dashboard (claude, copilot)
 (declare-const plugin-auth Bool)  ; a plugin supplies the agent's credentials (agent_auth_provide)
-(declare-const login-ok Bool)     ; claude: .credentials.json holds a login; copilot: config.json a plain-text one
-(declare-const other-stop Bool)   ; a stop of another model's (SET-04, SET-10, SET-68, a plugin's)
+(declare-const login-ok Bool)     ; that login is complete: claude's has both tokens, copilot's one in plain text
+(declare-const other-stop Bool)   ; a stop of another model's (SET-04, SET-10, a plugin's)
 
 ; The claude agent's `mcp` setting.
 (declare-const names-conn Bool)   ; it names a claude.ai connector
-(declare-const names-srv Bool)    ; it names an MCP server of the user's Claude config
-(declare-const srv-remote Bool)   ; the server it names is remote (http, sse); else stdio
-(declare-const mcp-bad Bool)      ; AGT-86's faults: its form, a server of no known kind, a clash of names
-(declare-const mcp-missing Bool)  ; it names a connector or server that does not exist (AGT-32)
+(declare-const mcp-bad Bool)      ; AGT-86's faults: its form, a clash of names
+(declare-const mcp-missing Bool)  ; it names a connector that does not exist (AGT-32)
 (declare-const list-fails Bool)   ; the host cannot list the user's claude.ai connectors
 
 ; The copilot agent's home and Copilot API.
-(declare-const config-present Bool) ; the user's ~/.copilot holds a config.json
-(declare-const config-bad Bool)   ; that config.json is not a JSON object (comment lines aside)
 (declare-datatype Capi ((capi-named) (capi-foreign) (capi-unknown)))  ; what GitHub names as the Copilot API:
 (declare-const capi Capi)         ; an https host under githubcopilot.com, another, or nothing the host could ask
 
@@ -72,11 +68,10 @@
 (declare-const task Bool)         ; run.sh --task gave a task
 
 ; One request on one of the claude agent's routes, where the run went on.
-(declare-datatype Req ((rq-none) (rq-login) (rq-mcp)))  ; none, on `anthropic` with the login, on an `mcp-<name>`
+(declare-datatype Req ((rq-none) (rq-login)))  ; none, or on `anthropic` with the login
 (declare-const req Req)
 (declare-const lapsing Bool)      ; the access token has lapsed or lapses within 5 minutes
-(declare-const has-refresh Bool)  ; the user's Claude Code keeps a refresh token for it
-(declare-const refresh-fails Bool) ; the refresh fails (an MCP server's, AGT-29, or the login's, AGT-91)
+(declare-const refresh-fails Bool) ; the refresh of the login fails (AGT-91)
 
 (define-fun claude () Bool (= agent a-claude))
 (define-fun copilot () Bool (= agent a-copilot))
@@ -87,8 +82,8 @@
 
 ; Which credential the agent runs with (AGT-06, AGT-33, AGT-52).
 (define-fun by-token () Bool auth-set)
-(define-fun by-login () Bool (and (not auth-set) home-mount))
-(define-fun by-plugin () Bool (and (not auth-set) (not home-mount) plugin-auth))
+(define-fun by-login () Bool (and (not auth-set) signed-in))
+(define-fun by-plugin () Bool (and (not auth-set) (not signed-in) plugin-auth))
 (define-fun own-cred () Bool (or by-token by-login))
 
 (define-fun claude-stops () Bool
@@ -100,26 +95,21 @@
 (define-fun terminal () Bool (not chat))
 (define-fun new-conversation () Bool (or (not resumed) (not kept)))
 
-(assert (=> deepseek (and (not home-mount) (not login-ok))))   ; no homeMount, no login on this machine
+(assert (=> deepseek (and (not signed-in) (not login-ok))))   ; no sign-in, so no login
 ; SET-04 and SET-10: claude and copilot with no credential at all are refused there.
-(assert (=> (and (or claude copilot) (not auth-set) (not home-mount) (not plugin-auth)) other-stop))
-(assert (=> (not claude) (and (not names-conn) (not names-srv) (not mcp-bad) (not mcp-missing) (not list-fails))))
+(assert (=> (and (or claude copilot) (not auth-set) (not signed-in) (not plugin-auth)) other-stop))
+(assert (=> (not claude) (and (not names-conn) (not mcp-bad) (not mcp-missing) (not list-fails))))
 (assert (=> (not names-conn) (not list-fails)))
-(assert (=> (not names-srv) (not srv-remote)))
-(assert (=> mcp-missing (or names-conn names-srv)))
-(assert (=> (not copilot) (and (not config-present) (= capi capi-unknown))))
-(assert (=> (not config-present) (not config-bad)))
+(assert (=> mcp-missing names-conn))
+(assert (=> (not copilot) (= capi capi-unknown)))
 (assert (=> (not deepseek) (and (not url-bad) offered)))
-(assert (=> (and claude kept) home-mount))    ; the transcript lives in the run's copy of ~/.claude
 (assert (=> (not resumed) (not kept)))
 (assert (=> outside (and (not reg-bad) (not has-bash) (= req rq-none))))
 (assert (=> start (and (not registered) (not hook-fails))))
 (assert (=> (not registered) (not hook-fails)))
 (assert (=> (not (= req rq-none)) up))
 (assert (=> (= req rq-login) (and claude by-login)))
-(assert (=> (= req rq-mcp) (and claude names-srv srv-remote)))
-(assert (=> (= req rq-login) has-refresh))    ; a login holds a refresh token (AGT-85)
-(assert (=> (= req rq-none) (and (not lapsing) (not has-refresh) (not refresh-fails))))
+(assert (=> (= req rq-none) (and (not lapsing) (not refresh-fails))))
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
 
@@ -143,33 +133,28 @@
 (outcome login-read (within-2-s) false)                  ; from when a changed login goes with a route's requests
 
 (outcome connectors (reached none) (and up claude))      ; the user's claude.ai connectors the run reaches
-(outcome servers (reached none) (and up claude))         ; the user's Claude config's MCP servers it reaches
-(outcome server-runs (via-route in-container) (and up claude names-srv)) ; where a server the run reaches is
-(outcome server-env (given) false)                       ; a stdio server's env, to the agent
 (outcome connectors-listed (with-login) false)           ; the host lists the connectors
 (outcome connector-entry (proxied-with-session) false)   ; a connector's entry in the run's config
 (outcome connector-route (to-mcp-proxy) false)           ; the claude-connectors route
 (outcome container-lists (no) false)                     ; Claude Code in the container lists connectors
 (outcome claude-json (listed-only) false)                ; the run's ~/.claude.json's MCP servers
 (outcome login-answer (sign-in-again) (and up (= req rq-login) lapsing refresh-fails))
-(outcome refresh (refreshed sent-as-is) (and up (or (and (= req rq-login) lapsing) (and (= req rq-mcp) lapsing has-refresh))))
+(outcome refresh (refreshed) (and up (= req rq-login) lapsing))
 
 (outcome ui (terminal-cli bridge refused) (and up (or terminal deepseek)))
 (outcome exit (status-1) false)
 (outcome system-prompt (briefing none) (and up claude terminal))
 (outcome first-message (briefing-task briefing-wait task none) (and up (or claude copilot) terminal))
 (outcome conversation (carried new) (and up resumed (not (and deepseek terminal)))) ; a deepseek run in a terminal ends at once (AGT-55)
+(outcome copilot-home (mounted) false)                   ; the run's home copy, at ~/.copilot
+(outcome home-from (sandbox-alone) (and up (or claude copilot) (not resumed))) ; what a new run's home holds: nothing of the user's own
 (outcome history (not-replayed) false)
 (outcome model (named dsh-default) (and up deepseek chat new-conversation))
 (outcome model-warning (shown) false)
 (outcome harness-config (approve-all-no-telemetry) false)
 (outcome briefing-as (user-global-instructions) false)
 
-(outcome copilot-home (mounted) false)                   ; the run's copy of ~/.copilot
 (outcome kept-until-deleted (yes) false)                 ; the run's sessions or dsh home, on the host
-(outcome copied-back (nothing) false)
-(outcome config-json (stripped left-out) (and up copilot home-mount config-present))
-(outcome config-warning (shown) false)
 
 ; --- REQUIREMENTS.md: Agents -----------------------------------------------------------------------------
 
@@ -193,62 +178,57 @@
 (clause AGT-81@69950881aa33 (and (= event ev-forget) hook-fails) (event-result run-deleted))
 (not-modelled AGT-82@c20190fe1ea2 "what the checkout's agents hold, a standalone fact; AGT-83 is what the sandbox does where one has more")
 (clause AGT-83@5416654475d5 (and start has-bash) (startup stops))
+(not-modelled AGT-92@afe568d908ab "what a manifest may declare of a sign-in: a standalone fact of the manifests, checked by their test")
 
 ; --- REQUIREMENTS.md: Agents › claude --------------------------------------------------------------------
 
-(clause AGT-06@abb5bc69fda0 (and up claude by-token) (credential token))
-(clause AGT-06@abb5bc69fda0 (and up claude by-login) (credential login))
-(clause AGT-06@abb5bc69fda0 (and up claude by-plugin) (credential plugin))
+(clause AGT-06@936278435bb9 (and up claude by-token) (credential token))
+(clause AGT-06@936278435bb9 (and up claude by-login) (credential login))
+(clause AGT-06@936278435bb9 (and up claude by-plugin) (credential plugin))
 (clause AGT-08@ee61e909111d (and up claude own-cred) (credential-in-container none))
 (clause AGT-09@63c044652e4f (and up claude terminal) (ui terminal-cli))
 (clause AGT-09@63c044652e4f (and up claude terminal briefing) (system-prompt briefing))
 (clause AGT-09@63c044652e4f (and up claude terminal (not briefing)) (system-prompt none))
 (clause AGT-09@63c044652e4f (and up claude terminal task) (first-message task))
 (clause AGT-09@63c044652e4f (and up claude terminal (not task)) (first-message none))
-(clause AGT-84@a2ec3a5cd25c (and up claude resumed kept) (conversation carried))
-(clause AGT-84@a2ec3a5cd25c (and up claude new-conversation) (conversation new))
-(clause AGT-10@3dc9c514f3da (and up claude own-cred) (api-route declared) (route-allows listed-only))
-(clause AGT-11@f7997fc6a62d (and up claude by-token) (route-credential token))
-(clause AGT-11@f7997fc6a62d (and up claude by-login) (route-credential login))
-(clause AGT-12@83e049a5573c (and up (= req rq-login) lapsing) (refresh refreshed))
-(clause AGT-13@ec850342573c (and up claude by-login) (login-read within-2-s))
-(not-modelled AGT-90@17c894e205e9 "the User-Agent the host side sends: how its requests look, no outcome of a run")
-(clause AGT-91@8a1454631f2f (and up (= req rq-login) lapsing refresh-fails) (login-answer sign-in-again))
+(clause AGT-84@96bdcedd5b9f (and up claude resumed kept) (conversation carried))
+(clause AGT-84@96bdcedd5b9f (and up claude new-conversation) (conversation new))
+(clause AGT-10@12171b6ebc5d (and up claude own-cred) (api-route declared) (route-allows listed-only))
+(clause AGT-11@95830801cd7e (and up claude by-token) (route-credential token))
+(clause AGT-11@95830801cd7e (and up claude by-login) (route-credential login))
+(clause AGT-12@7b1f53c9abe1 (and up (= req rq-login) lapsing) (refresh refreshed))
+(clause AGT-13@35db9ee91c03 (and up claude by-login) (login-read within-2-s))
+(not-modelled AGT-90@cc54d34a9f42 "the User-Agent the host side sends: how its requests look, no outcome of a run")
+(clause AGT-91@c83165122245 (and up (= req rq-login) lapsing refresh-fails) (login-answer sign-in-again))
 (clause AGT-14@36c2943a7dce (and up claude own-cred) (container-env proxied))
-(clause AGT-15@836f150b788f (and up claude by-plugin) (api-route none) (container-env none))
-(clause AGT-85@894026f7ee00 (and loaded claude by-login (not login-ok)) (startup stops))
+(clause AGT-15@51cf5f5600b7 (and up claude by-plugin) (api-route none) (container-env none))
+(clause AGT-85@833a0cd5eea1 (and loaded claude by-login (not login-ok)) (startup stops))
+(clause AGT-94@5240f8de6dd4 (and up (or claude copilot) (not resumed)) (home-from sandbox-alone))
 
 ; --- REQUIREMENTS.md: Agents › claude › MCP servers ------------------------------------------------------
 
-(clause AGT-16@b8bbc7bd432f (and up claude names-conn) (connectors reached))
-(clause AGT-16@b8bbc7bd432f (and up claude (not names-conn)) (connectors none))
-(clause AGT-16@b8bbc7bd432f (and up claude names-srv) (servers reached))
-(clause AGT-16@b8bbc7bd432f (and up claude (not names-srv)) (servers none))
+(clause AGT-16@6bad8c2e4d2d (and up claude names-conn) (connectors reached))
+(clause AGT-16@6bad8c2e4d2d (and up claude (not names-conn)) (connectors none))
 (not-modelled AGT-17@3d747b3d60a8 "the setting's scope, the configuration's: a standalone fact, cannot conflict")
-(clause AGT-18@533a2ec48789 (and up claude (not names-conn) (not names-srv)) (connectors none) (servers none) (claude-json listed-only))
-(not-modelled AGT-19@09c22c7bf615 "the settings form's lists, the web UI's: no outcome of a run")
+(clause AGT-18@ffed40e63f77 (and up claude (not names-conn)) (connectors none) (claude-json listed-only))
+(not-modelled AGT-19@6bb179bb103c "the settings form's lists, the web UI's: no outcome of a run")
 (not-modelled AGT-20@7e3f997fdab8 "how the list names a connector: what names-conn means")
-(clause AGT-21@413e67068750 (and loaded claude names-conn) (connectors-listed with-login))
-(clause AGT-22@2cc85ce6049a (and loaded claude names-conn (or (not login-ok) list-fails)) (startup stops))
+(clause AGT-21@d4694cc55ae4 (and loaded claude names-conn) (connectors-listed with-login))
+(clause AGT-22@f100b61a860c (and loaded claude names-conn (or (not login-ok) list-fails)) (startup stops))
 (clause AGT-23@53abba299f21 (and up claude names-conn) (connector-entry proxied-with-session))
-(clause AGT-25@6bf7c11add42 (and up claude names-conn) (connector-route to-mcp-proxy))
+(clause AGT-25@807d17c8b147 (and up claude names-conn) (connector-route to-mcp-proxy))
 (clause AGT-26@59f9966929e0 (and up claude) (container-lists no))
-(not-modelled AGT-27@be642a34e351 "where the list's servers are looked up: what names-srv and mcp-missing mean")
-(clause AGT-28@f6da9ab4f2bc (and up claude names-srv srv-remote) (server-runs via-route))
-(clause AGT-29@0c1f761e3997 (and up (= req rq-mcp) lapsing has-refresh (not refresh-fails)) (refresh refreshed))
-(clause AGT-29@0c1f761e3997 (and up (= req rq-mcp) lapsing has-refresh refresh-fails) (refresh sent-as-is))
-(clause AGT-30@2c6ff08c2ad9 (and up claude names-srv (not srv-remote)) (server-runs in-container))
-(clause AGT-51@ac8c7243c755 (and up claude names-srv (not srv-remote)) (server-env given))
-(clause AGT-31@2cf717d688cf (and up claude) (claude-json listed-only))
-(waive redundancy AGT-18@533a2ec48789 "AGT-16 and AGT-31 say it too; AGT-18 spells out the unset case for readers")
-(clause AGT-32@13e8f5f3944d (and loaded claude mcp-missing) (startup stops))
-(clause AGT-86@60495542c364 (and loaded claude mcp-bad) (startup stops))
+(clause AGT-31@cca38923f211 (and up claude) (claude-json listed-only))
+(waive redundancy AGT-16@6bad8c2e4d2d "where the setting is unset, AGT-18 says it too, for readers; AGT-16 is the rule")
+(waive redundancy AGT-18@ffed40e63f77 "AGT-16 and AGT-31 say it too; AGT-18 spells out the unset case for readers")
+(clause AGT-32@aa7c672817a8 (and loaded claude mcp-missing) (startup stops))
+(clause AGT-86@ec55a908edcc (and loaded claude mcp-bad) (startup stops))
 
 ; --- REQUIREMENTS.md: Agents › copilot -------------------------------------------------------------------
 
-(clause AGT-33@6179fa79ced3 (and up copilot by-token) (credential token))
-(clause AGT-33@6179fa79ced3 (and up copilot by-login) (credential login))
-(clause AGT-33@6179fa79ced3 (and up copilot by-plugin) (credential plugin))
+(clause AGT-33@7f39d0a6084d (and up copilot by-token) (credential token))
+(clause AGT-33@7f39d0a6084d (and up copilot by-login) (credential login))
+(clause AGT-33@7f39d0a6084d (and up copilot by-plugin) (credential plugin))
 (clause AGT-36@6152e9a7d22a (and up copilot own-cred) (credential-in-container none))
 (clause AGT-37@f22603f74fa2 (and up copilot terminal) (ui terminal-cli))
 (clause AGT-37@f22603f74fa2 (and up copilot terminal briefing task) (first-message briefing-task))
@@ -257,19 +237,18 @@
 (clause AGT-37@f22603f74fa2 (and up copilot terminal (not briefing) (not task)) (first-message none))
 (clause AGT-87@98d5528e492b (and up copilot resumed kept) (conversation carried))
 (clause AGT-87@98d5528e492b (and up copilot resumed (not kept)) (conversation new))
-(clause AGT-38@24f4759948b2 (and up copilot home-mount) (copilot-home mounted))
-(clause AGT-39@54f8a903a475 (and up copilot home-mount) (kept-until-deleted yes))
-(clause AGT-40@8cdf051feea7 (and up copilot home-mount) (copied-back nothing))
-(clause AGT-42@5fcfa9a75c75 (and up copilot home-mount config-bad) (config-json left-out) (config-warning shown))
-(clause AGT-43@02577ab3c4ca (and up copilot own-cred) (github-route declared) (route-allows listed-only))
-(clause AGT-44@a9ddca02c318 (and up copilot own-cred (= capi capi-named)) (api-route declared) (capi-upstream named))
-(clause AGT-44@a9ddca02c318 (and up copilot own-cred) (api-route declared))
+(clause AGT-38@99aae78c7e00 (and up copilot) (copilot-home mounted))
+(clause AGT-39@468828093add (and up copilot) (kept-until-deleted yes))
+(clause AGT-43@8ef3d372f109 (and up copilot own-cred) (github-route declared) (route-allows listed-only))
+(clause AGT-44@a8034298e7ee (and up copilot own-cred (= capi capi-named)) (api-route declared) (capi-upstream named))
+(clause AGT-44@a8034298e7ee (and up copilot own-cred) (api-route declared))
 (clause AGT-45@3bd4b4d87ad8 (and up copilot own-cred (not (= capi capi-named))) (capi-upstream default))
-(clause AGT-46@f91ba3d2fa7c (and up copilot by-token) (route-credential token))
-(clause AGT-46@f91ba3d2fa7c (and up copilot by-login) (route-credential login) (login-read within-2-s))
-(clause AGT-47@f48adddde519 (and loaded copilot by-login (not login-ok)) (startup stops))
+(clause AGT-46@fc255f0ad566 (and up copilot by-token) (route-credential token))
+(clause AGT-46@fc255f0ad566 (and up copilot by-login) (route-credential login) (login-read within-2-s))
+(clause AGT-47@228be3f99cec (and loaded copilot by-login (not login-ok)) (startup stops))
 (clause AGT-48@1b899c1f3b9a (and up copilot own-cred) (container-env proxied))
-(clause AGT-50@53af1212a59a (and up copilot by-plugin) (api-route none) (github-route none) (container-env none))
+(clause AGT-50@a3993d825397 (and up copilot by-plugin) (api-route none) (github-route none) (container-env none))
+(not-modelled AGT-93@82f53ad86c63 "which command signs in to Copilot and where its login lies: a standalone fact; a sign-in's outcome is the services'")
 
 ; --- REQUIREMENTS.md: Agents › deepseek ------------------------------------------------------------------
 
@@ -293,7 +272,6 @@
 
 ; --- SECURITY.md: Agents › copilot -----------------------------------------------------------------------
 
-(clause AGT-41@fc866865475e (and up copilot home-mount config-present (not config-bad)) (config-json stripped))
 (clause AGT-49@128095218c0d (and up copilot own-cred) (github-token-to copilot-only))
 
 ; --- SECURITY.md: Agents › deepseek ----------------------------------------------------------------------

@@ -31,18 +31,14 @@
 ; run.sh's arguments: `--project`, `--group`, both, or neither.
 (declare-datatype Start ((st-project) (st-group) (st-both) (st-neither)))
 (declare-const start Start)
-(declare-const named-ok Bool)    ; --project's name is a file <name>.json of the projects directory
+(declare-const named-ok Bool)    ; --project's name is a project's
 (declare-const group-ok Bool)    ; --group's name is one of the system's `groups`
 (declare-const orch Bool)        ; --role is given and orchestrates --group's group (ORC-222)
 (assert (=> (not (= start st-both)) (not orch)))   ; only of interest where both are given (CFG-24)
-(declare-const pcf Bool)         ; PROJECT_CONFIG_FILE is set
-(declare-const pcf-ok Bool)      ; ... to a file
-(assert (=> (not pcf) (not pcf-ok)))
 
 ; --project alone, or with --group as an orchestrator's run on that project (ORC-231, CFG-24)
 (define-fun by-project () Bool (and named-ok (or (= start st-project) (and (= start st-both) orch group-ok))))
-(define-fun by-env () Bool (and (= start st-neither) pcf pcf-ok))
-(define-fun pfile () Bool (or by-project by-env))                   ; a project file is the run's
+(define-fun pfile () Bool by-project)                   ; a project file is the run's
 (define-fun group-run () Bool (and (= start st-group) group-ok))    ; the project group's own run
 
 ; --- the situation: the project file's keys ---------------------------------------------------------------
@@ -134,9 +130,8 @@
 
 (declare-const key-set Bool)     ; the file, the plugin's section and the key plugin_config asks for exist
 
-; A variable of the run's environment: the directory of its files (SANDBOX_SETTINGS_DIR),
-; PROJECT_CONFIG_FILE, one the web UI sets (SANDBOX_WEB_*), or any other.
-(declare-datatype EnvVar ((ev-file) (ev-pcf) (ev-web) (ev-other)))
+; A variable of the run's environment: one the web UI sets (SANDBOX_WEB_*), or any other.
+(declare-datatype EnvVar ((ev-web) (ev-other)))
 (declare-const ev EnvVar)
 ; Where a value of a setting is found: a file of the configuration, the run's --set, the sandbox's
 ; own directory, a .env file, the environment.
@@ -146,7 +141,7 @@
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -------------------------------------------------------
 
 (outcome run (refused) false)
-(outcome project-file (named env none refused) true)
+(outcome project-file (named none refused) true)
 (outcome workspace (empty cloned nothing) (not (= repo r-path)))
 (outcome host-clone (none) false)
 (outcome config-value (value fallback) true)
@@ -181,12 +176,12 @@
 
 ; --- Configuration › Project file -------------------------------------------------------------------------
 
-(not-modelled CFG-01@9d6ceaae6784 "a standalone fact: where a project's settings are read from and how the file is laid out")
+(not-modelled CFG-01@df0e3b891d46 "a standalone fact: where a project's settings are read from and how the file is laid out")
 (clause CFG-02@79a74e7bb353 (or (= source src-files) (= source src-set)) (setting-from taken))
 (clause CFG-02@79a74e7bb353 (not (or (= source src-files) (= source src-set))) (setting-from ignored))
-(clause CFG-03@65dca6744564 by-project (project-file named))
-(clause CFG-21@b561ba550217 (and (or (= start st-project) (= start st-both)) (not named-ok)) (project-file refused) (run refused))
-(clause CFG-22@eeec00774ace group-run (project-file none))
+(clause CFG-03@df47d6f2841a by-project (project-file named))
+(clause CFG-21@abcc63586bc6 (and (or (= start st-project) (= start st-both)) (not named-ok)) (project-file refused) (run refused))
+(clause CFG-22@a4b01d87d522 group-run (project-file none))
 (clause CFG-23@bcd622c853d9 (and (or (= start st-group) (= start st-both)) (not group-ok)) (project-file refused) (run refused))
 (clause CFG-24@85262699cdad (and (= start st-both) (not orch)) (project-file refused) (run refused))
 (not-modelled CFG-04@1d36f0e07e95 "a standalone fact: which setting is the repo (the situation's repo)")
@@ -195,16 +190,19 @@
 (clause CFG-09@a78c1d338cc2 has-repo (host-clone none))
 (clause CFG-16@3a73c6dee2f5 (and has-repo gw-runs) (workspace cloned))
 (clause CFG-28@37d559dde14d (and has-repo (not gw-runs)) (workspace nothing))
-(clause CFG-20@0324c5669425 (and (= start st-neither) (not pcf)) (project-file refused) (run refused))
-(clause CFG-11@26d38b41852d by-env (project-file env))
-(clause CFG-25@090084ff02da (and (= start st-neither) pcf (not pcf-ok)) (project-file refused) (run refused))
+(clause CFG-20@5bfcbe7681d4 (= start st-neither) (project-file refused) (run refused))
 (not-modelled CFG-12@af6670d4841d "a standalone fact: what a project file may leave out; CFG-19 refuses one without a group")
 (not-modelled CFG-17@e9f821c91b36 "a standalone fact: CFG-15 gives a plugin its fallback where there is no project file")
 (not-modelled CFG-13@e6bf8b5782b4 "a standalone fact: what crosses into the container, no outcome of the configuration")
 (clause CFG-18@4083363f8416 misplaced (run refused))
 (clause CFG-26@410e0b0e8313 undeclared (run refused))
 (not-modelled CFG-27@62836918374f "says only what does not refuse the run; no requirement of these sections says the run goes on")
-(clause CFG-19@11bbeeabcd5c (and pfile (not (= file-group fg-known))) (run refused))
+(clause CFG-19@f4c12465c3d9 (and pfile (not (= file-group fg-known))) (run refused))
+(not-modelled CFG-29@0b38ef187722 "where the settings are kept: a standalone fact, no outcome of a run")
+(not-modelled CFG-30@a9cab478bd6f "what an import changes: no outcome of a run")
+(not-modelled CFG-31@8cd9f1245c01 "what an export holds: no outcome of a run")
+(not-modelled CFG-32@ca5b6d6dfee5 "which import is refused: it changes nothing, so no outcome of a run")
+(not-modelled CFG-33@1f600a783f32 "which options there are: a standalone fact")
 
 ; --- Configuration › Plugin access to configuration -------------------------------------------------------
 
@@ -238,7 +236,6 @@
 (clause SET-22@8d3eea34cc0a (and gw-runs name-set) (identity set))
 (clause SET-22@8d3eea34cc0a (and gw-runs (not name-set) prefix-set) (identity prefix))
 (clause SET-22@8d3eea34cc0a (and gw-runs (not name-set) (not prefix-set)) (identity manifest))
-(not-modelled SET-29@d17164729f8b "a standalone fact: which host directory the ca-certs plugin reads")
 (not-modelled SET-30@76a637c500a4 "a standalone fact: where a plugin's further settings are read and shown")
 
 ; --- Settings › Run branch -------------------------------------------------------------------------------
@@ -262,8 +259,8 @@
 
 ; --- Settings › Environment -------------------------------------------------------------------------------
 
-(clause SET-31@6fdede84ea98 (not (= ev ev-other)) (env-taken taken))
-(clause SET-31@6fdede84ea98 (= ev ev-other) (env-taken ignored))
+(clause SET-31@172a629120e8 (not (= ev ev-other)) (env-taken taken))
+(clause SET-31@172a629120e8 (= ev ev-other) (env-taken ignored))
 (not-modelled SET-32@8f45d3b9e4ab "a standalone fact: what the web UI hands run.sh, which SET-31 takes")
 (not-modelled SET-33@f2988fcf9e20 "a standalone fact: the host name a publishing plugin defaults to (DEV-59)")
 (not-modelled SET-34@53efd1720c63 "a standalone fact: what the web UI hands run.sh, which SET-31 takes")

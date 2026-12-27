@@ -1,7 +1,7 @@
 ; The web UI's access and served tools' model (SPEC-39): how the web UI's server is installed and
 ; started, what the web server in front of it answers itself, who may reach either and what the web UI's
 ; server answers, the Google sign-in in front of both with the sessions'
-; demo servers behind it, the dashboard's Claude sign-in check, a run's VS Code, and the development
+; demo servers behind it, the dashboard's check of an agent's sign-in, a run's VS Code, and the development
 ; server, as clauses "condition over situation variables → outcome values". FORMAL_MODEL.md says how
 ; it is read.
 ;
@@ -88,7 +88,7 @@
 (declare-const dialog-open Bool)  ; one of its sign-in dialogs is open
 (declare-datatype Res ((r-in) (r-out) (r-unknown)))   ; claude auth status: 0, another status, no answer
 (declare-const res Res)
-(declare-const declined Bool)     ; the user answered Not now in this browser since a check last found Claude signed in
+(declare-const declined Bool)     ; the user answered Not now in this browser since a check last found the agent signed in
 ; A sign-in on the dashboard that succeeded, its agent's after-sign-in hooks run (AGT-78).
 (declare-const hook-fails Bool)   ; an after-sign-in hook failed (AGT-81)
 
@@ -187,7 +187,7 @@
 (outcome proxy-scheme (https-only) (and oauth-runs tls))             ; what the sign-in serves at its port
 (outcome passed-on (passed) false)                                   ; --sign-in-flag, for oauth2-proxy
 (outcome upstream-timeout (t200s) false)                             ; how long the sign-in waits for an answer
-(outcome sign-check (runs) false)                                    ; claude auth status asked
+(outcome sign-check (runs) false)                                    ; whether the agent is signed in is asked
 (outcome ask (asks silent) (and checked (not (= res r-in))))         ; the dashboard asks to sign in
 (outcome declined-after (cleared) false)                             ; a Not now forgotten
 (outcome signed-in (kept) (and (= ev e-signed-in) hook-fails))       ; the sign-in, after a hook failed
@@ -221,7 +221,7 @@
 (not-modelled WEB-336@bf2504a47768 "where the flags of a server in its container come from and where the stack publishes the web server: the model takes its --bind and --port as given")
 (clause WEB-05@8718c100a9ed (and asked (= hk hk-listed)) (host-name accepted))
 (clause WEB-242@7d90f27aef67 (and asked (or (= hk hk-local) (and (= hk hk-machine) bind-other))) (host-name accepted))
-(not-modelled WEB-06@61eaba9f1c1e "which files are projects, a standalone fact: no outcome of the model")
+(not-modelled WEB-06@766ff07e403a "which files are projects, a standalone fact: no outcome of the model")
 (not-modelled WEB-07@7fb8fb36a83d "what the host needs, a standalone fact: no outcome of the model")
 (clause WEB-08@a515e3f69e57 (and serve uv (not sync-fails)) (sync synced))
 (clause WEB-08@a515e3f69e57 (and serve uv sync-fails) (start stops) (serve-exit s1))
@@ -271,11 +271,11 @@
 
 ; --- REQUIREMENTS.md: Web UI › Claude sign-in state ------------------------------------------------------
 
-(clause WEB-47@6b681f8af629 checked (sign-check runs))
-(clause WEB-48@108ae0c0771f (and checked (= res r-out) (not declined)) (ask asks))
-(clause WEB-49@60781185f714 (and checked (= res r-out) declined) (ask silent))
-(clause WEB-49@60781185f714 (and checked (= res r-in)) (declined-after cleared))
-(clause WEB-250@1b846d00e4db (and checked (= res r-unknown)) (ask silent))
+(clause WEB-47@cbfa92dd5c44 checked (sign-check runs))
+(clause WEB-48@c66436c501bd (and checked (= res r-out) (not declined)) (ask asks))
+(clause WEB-49@646d94921d0c (and checked (= res r-out) declined) (ask silent))
+(clause WEB-49@646d94921d0c (and checked (= res r-in)) (declined-after cleared))
+(clause WEB-250@a5b66758a051 (and checked (= res r-unknown)) (ask silent))
 (clause WEB-277@c1ac89a7d6cc (and (= ev e-signed-in) hook-fails) (signed-in kept) (hook-warning shown))
 
 ; --- REQUIREMENTS.md: Web UI › VS Code -------------------------------------------------------------------

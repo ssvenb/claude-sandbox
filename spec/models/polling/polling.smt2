@@ -100,11 +100,10 @@
 
 ; --- the situation: a client's request ------------------------------------------------------------------
 
-; hello (the first, with the client's paths), get, subscribe, want, refresh, action, or a line over 1 MiB.
+; hello (the first), get, subscribe, want, refresh, action, or a line over 1 MiB.
 (declare-datatype Op ((o-hello) (o-get) (o-subscribe) (o-want) (o-refresh) (o-action) (o-long)))
 (declare-const op Op)
-(declare-const paths-differ Bool)  ; hello: the client's SANDBOX_SETTINGS_DIR resolves elsewhere
-(declare-const known Bool)         ; the project is one of its projects directory
+(declare-const known Bool)         ; there is a project of that name
 (declare-const first-ask Bool)     ; no client asked about the project before
 (declare-const bad-plugin Bool)    ; it names a plugin not enabled for the project
 (declare-const bad-name Bool)      ; it names a source or an action the plugin did not register
@@ -114,9 +113,8 @@
 (declare-const action-long Bool)   ; it runs longer than 30 s
 (declare-const action-big Bool)    ; it answers more than 64 MiB
 (assert (=> (not in-req) (and (= op o-hello)
-  (not (or paths-differ known first-ask bad-plugin bad-name arg-long late action-fails action-long action-big)))))
+  (not (or known first-ask bad-plugin bad-name arg-long late action-fails action-long action-big)))))
 (define-fun about () Bool (and in-req (not (= op o-hello)) (not (= op o-long))))  ; asks about a project
-(assert (=> paths-differ (and in-req (= op o-hello))))
 (assert (=> (not about) (not known)))
 (assert (=> first-ask known))
 (assert (=> (or bad-plugin bad-name) (and known (or (= op o-want) (= op o-refresh) (= op o-action)))))
@@ -269,11 +267,11 @@
 ; --- Polling service ---------------------------------------------------------------------------------------
 
 (not-modelled POLL-01@3794371e62d8 "that the service is the user's one daemon in its container, whose ops the driver alone calls: a standalone fact; no client starts it (SVC-08)")
-(clause POLL-03@c0f6eeaabae3 (and about first-ask) (polled from-now))
-(clause POLL-03@c0f6eeaabae3 (= ev e-gone) (polled stops))
-(clause POLL-27@a31a6a2f0f34 (= ev e-gone) (view dropped) (subscribers told-gone))
+(clause POLL-03@d73df697aab6 (and about first-ask) (polled from-now))
+(clause POLL-03@d73df697aab6 (= ev e-gone) (polled stops))
+(clause POLL-27@ab19135d8dd4 (= ev e-gone) (view dropped) (subscribers told-gone))
 (not-modelled POLL-04@42c98eed80b0 "which configuration a catalog reads (without a role): the tokens model's configuration of a view (SPEC-32), no outcome here")
-(clause POLL-05@fe2032b94874 (= ev e-change) (catalog-anew before-calls))
+(clause POLL-05@877b6017e617 (= ev e-change) (catalog-anew before-calls))
 (clause POLL-06@3e3378edfbe6 wanted-sooner (every wanted))
 (clause POLL-06@3e3378edfbe6 (and in-sched (not wanted-sooner)) (every own))
 (clause POLL-07@789f7b855c82 (and in-sched want-made conn-open) (want lasts))
@@ -289,10 +287,8 @@
 (clause POLL-11@632da723e600 (or (and in-cat cat-long) (and in-call call-long) (and action-runs action-long)) (killed yes))
 (clause POLL-11@632da723e600 (and in-call call-long) (other-workers untouched))
 (clause POLL-35@18144f73509b (and in-call (or worker-dies call-long call-big)) (next-call fresh-worker))
-(not-modelled POLL-36@01e7facc31f3 "when a job's supervisor looks for what the job or worker left behind, and among which processes: no outcome of the model's events")
-(not-modelled POLL-46@8085787e8293 "requests held until the service knows its directories: they are then answered as if they had come then, which is where the model's requests start")
-(not-modelled POLL-47@068d65378a32 "a paths job that fails or finds no executor: the service's start, before the model's requests")
-(not-modelled POLL-48@ee832b191b8a "how the service learns whether a project is one of its directory: the situation's known; the refusal of one that is not is POLL-25's outcome")
+(not-modelled POLL-36@c8de7ebd545b "when a job's supervisor looks for what the job or worker left behind, and among which processes: no outcome of the model's events")
+(not-modelled POLL-48@6745a64024fe "how the service learns whether there is a project: the situation's known; the refusal of one that is not is POLL-25's outcome")
 ; A schedule with no open want naming the source: its worker ends once its running call has returned.
 (clause POLL-37@1d58fc78dc1f (and in-sched (not (and want-made conn-open))) (worker-end ended))
 (clause POLL-38@94084166ab1e (= ev e-gone) (worker-end ended))
@@ -310,12 +306,11 @@
 (clause POLL-18@0c6680a02ff8 (and action-runs (not action-ok)) (action failed))
 (clause POLL-19@bf1869e2c081 (and about (or bad-plugin bad-name)) (answer refused) (names-which yes) (serves-on yes))
 (not-modelled POLL-20@d676c7ee71d8 "where views are kept (memory alone): a standalone fact, no outcome of one event")
-(not-modelled POLL-21@4a9b38eadc99 "the environment of a catalog, source or action: a standalone fact, no outcome of the model")
-(clause POLL-22@5eb3c62de718 paths-differ (client refused) (conn ended))
+(not-modelled POLL-21@0f95c0e87bac "the environment of a catalog, source or action: a standalone fact, no outcome of the model")
 (clause POLL-26@b0a0851e7351 (and cat-fails (not same-reason)) (log written))
 (clause POLL-26@b0a0851e7351 (and cat-fails same-reason) (log nothing))
 (clause POLL-30@2dd3d93d8165 cat-fails (cat-note named) (retry later))
-(not-modelled POLL-31@7c2f4cc7baf6 "that each catalog, action and source's job worker is a job of the user's executor: SVC-41; where each call runs and what its timeout kills are POLL-10's and POLL-11's outcomes")
+(not-modelled POLL-31@2e94574325cf "that each catalog, action and source's job worker is a job of the user's executor: SVC-41; where each call runs and what its timeout kills are POLL-10's and POLL-11's outcomes")
 (not-modelled POLL-32@e5230eda6dfe "which caller a call runs as: no outcome of the model; what it reaches is the credentials and plugin data services'")
 (not-modelled POLL-44@f6cdf5f18928 "what is run as a session's status changes, and what a failure logs: no other requirement decides it, no outcome of the model's events")
 (not-modelled POLL-45@4e50781394ff "how a setting's suggestion is worked out: no outcome of the model's events")
@@ -385,7 +380,7 @@
 (clause POLL-23@1e6375007c36 (and (= ev e-start) (not addr-bad)) (start listens))
 (clause POLL-23@1e6375007c36 (and (= ev e-start) addr-bad) (start refused) (exit-status one))
 (not-modelled POLL-24@3b873850508a "what a container is given: a standalone fact, no outcome of the model")
-(clause POLL-25@a1047953a114 (and about (or (not known) bad-plugin bad-name)) (answer refused))
+(clause POLL-25@c94bcccc2c32 (and about (or (not known) bad-plugin bad-name)) (answer refused))
 (clause SEC-44@f61affc2f39c (and in-req (= op o-long)) (conn ended))
 (clause SEC-45@e8983c497ed4 (and about arg-long) (answer refused))
 (clause SEC-46@aae46a896827 (or (and in-cat cat-big) (and in-call call-big) (and action-runs action-big)) (killed yes))

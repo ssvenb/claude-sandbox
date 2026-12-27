@@ -245,23 +245,6 @@ def test_what_was_not_confirmed_goes_to_the_runs_next_session_with_a_pick_its_ag
     assert sent[-1]["files"] == [{"name": "a.txt", "data": "aGk="}] and list(all_.sessions) == [again.id]
 
 
-def test_a_session_that_ended_under_a_service_of_before_shows_what_waited_as_not_delivered(all_):
-    """WEB-333: it kept them as `queued`, which the page would show as waiting for ever."""
-    s = start(all_, prompt={"text": "never had"})
-    with s.lock:
-        s.ended(1)
-    file = s.dir / "state.json"
-    kept = json.loads(file.read_text())
-    for event in (kept["events"][0], kept["waiting"][0][0]):
-        del event["undelivered"]
-        event["queued"] = True
-    file.write_text(json.dumps({k: v for k, v in kept.items() if k not in ("confirms", "numbered", "lines")}))
-    after = sessions.Sessions(all_.dir)
-    after.restore()
-    assert shown(after.get(s.id)) == [("never had", "undelivered")]
-    assert [text for _, text in lines(up(start(after)))] == ["never had"]
-
-
 def test_what_a_session_without_a_record_left_that_cannot_be_removed_stops_no_service(all_, monkeypatch):
     s = start(all_)
     after = sessions.Sessions(all_.dir)

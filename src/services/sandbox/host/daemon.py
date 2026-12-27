@@ -1035,7 +1035,8 @@ class Sandbox(Service):
                     except Error as e:
                         self.log.warning(f"run {run.id}: its record could not be removed: {e}; it is taken for a closing run as the service starts")
             self._finished(run)
-            self._tidy(run.state["session"])
+            if run.state.get("session"):  # None: its opening was refused before it had one
+                self._tidy(run.state["session"])
         threading.Thread(target=end, daemon=True, name=f"end {run.id}").start()
 
     # --- one run of a run id at a time (INST-147) ----------------------------------------------------------

@@ -271,40 +271,28 @@ def test_a_new_broker_is_restarted_onto(host):
     assert (host.broker / "broker.py").read_bytes() == (REPO / "src/broker/broker.py").read_bytes()
 
 
-def of_before_the_stack(host, ps: str) -> None:
-    """Root's copy of the broker of a version before the services' stack, and a docker whose `ps` does that, which notes in `late` that a file of the broker had changed by then."""
+@pytest.mark.parametrize("copy, goes_on", [((), False), ((".unfinished",), True), (("stack.py",), True)], ids=["of the version before", "begun by this version", "this version's"])
+def test_MIG_02_only_beside_the_broker_of_the_version_before_it_stops_and_names_the_script(host, copy, goes_on):
     host.root()
-    assert host.install_host().returncode == 0
-    (host.broker / "stack.py").unlink()
-    (host.broker / "broker.py").write_text("old")
-    docker = (host.stubs / "docker").read_text()
-    says, _, rest = docker.partition("\n")
-    (host.stubs / "docker").write_text(f'{says}\ncase "$*" in "ps --filter label=claude-sandbox.owner "*) [ "$(cat "{host.broker}/broker.py")" = old ] || touch "{host.tmp}/late"; {ps}; exit ;; esac\n{rest}')
-
-
-@pytest.mark.parametrize("ps, says", [
-    ("printf 'sandbox-0a1b2c\\nclaude-sandbox-vscode-1001-0a1b2c\\nsandbox-ffffff\\nmy-sandbox-aaaaaa\\n'", "is lost: 0a1b2c ffffff."),
-    ("exit 1", "cannot be told"),
-    ("true", None),
-    ("echo claude-sandbox-vscode-1001-0a1b2c", None),
-])
-def test_INST_155_the_sessions_that_the_new_broker_ends_are_named_and_it_goes_on(host, ps, says):
-    of_before_the_stack(host, ps)
+    host.broker.mkdir(parents=True, exist_ok=True)
+    for name in ("broker.py", "sandbox_api.py", *copy):
+        (host.broker / name).write_text("# of another version\n")
     done = host.install_host()
-    assert done.returncode == 0 and "try-restart claude-sandbox-broker.service" in "\n".join(done.log), done.stdout + done.stderr
-    said = [line for line in done.stderr.splitlines() if "/workspace" in line]
-    assert len(said) == (says is not None) and all(line.startswith("⚠️  install-host.sh: the running sessions end now") and says in line for line in said), done.stderr
-    assert (host.broker / "stack.py").is_file() and not (host.tmp / "late").exists()
-    again = host.install_host()
-    assert again.returncode == 0 and "/workspace" not in again.stderr
+    assert (done.returncode == 0) is goes_on, done.stdout + done.stderr
+    assert (f"sudo {REPO}/migrate-to-stack.py --user svc" in done.stderr) is not goes_on
+    if not goes_on:
+        assert not [c for c in done.log if not c.startswith("id ")] and sorted(p.name for p in host.broker.iterdir()) == ["broker.py", "sandbox_api.py"]
 
 
-def test_INST_155_a_first_broker_and_one_of_the_stacks_versions_end_no_session(host):
-    host.root()
-    host.docker(running="abc123")
-    assert "/workspace" not in host.install_host().stderr
-    (host.broker / "broker.py").write_text("old")
-    assert "/workspace" not in host.install_host().stderr
+def test_MIG_03_beside_the_sandbox_services_old_unit_install_sh_stops_and_names_the_script(host):
+    """The unit is found where the installer writes its own (XDG_CONFIG_HOME)."""
+    unit = host.home / ".config/systemd/user/claude-sandbox-sandbox.service"
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.symlink_to("nowhere")
+    before = tree(host.home)
+    done = host.install()
+    assert done.returncode == 1 and f"sudo {REPO}/migrate-to-stack.py --user {ME}" in done.stderr, done.stdout + done.stderr
+    assert tree(host.home) == before
 
 
 def test_install_host_never_restarts_docker_under_running_containers(host):

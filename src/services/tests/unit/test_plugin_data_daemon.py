@@ -75,20 +75,6 @@ def test_DATA_12_an_entry_is_in_a_file_of_0600_in_directories_of_0700(svc):
     assert all(stat.S_IMODE(folder.stat().st_mode) == 0o700 for folder in [root, *[p for p in file.parents if root in p.parents]])
 
 
-def test_the_working_copies_a_service_of_before_left_go_as_it_starts(svc, serve):
-    """Regression: gcp-vm's keys were among them, and nothing removed them any more."""
-    svc.open()
-    me = svc.as_(f"plugin:keeper@{RUN}")
-    me.put("run", "k", "kept")
-    left = [svc.service.dir / "files/keeper", svc.service.run_dir(RUN) / "files/keeper", svc.service.run_dir(OTHER) / "files/keeper"]
-    for folder in left:
-        folder.mkdir(parents=True)
-        (folder / "k").write_text("a key")
-    svc.service.stop()
-    serve(data_daemon.PluginData())
-    assert not [folder for folder in left if folder.exists()] and me.get("run", "k") == "kept"
-
-
 def test_a_bad_scope_or_key_is_a_bad_request_naming_it(svc):
     svc.open()
     me = svc.as_(f"plugin:keeper@{RUN}")

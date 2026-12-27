@@ -59,14 +59,13 @@ def delete_session(sid: str, req: Optional[m.Tidy] = None):
             last = not any(o is not s and o.run_id == s.run_id for o in state.sessions.values())
             started = [o for o in state.sessions.values() if last and o.parent == s.run_id]
         for o in started:
-            failed += delete(o, [])[0]
-    failed += delete(s, req.tidy if req else [])[0]
+            failed += delete(o, [])
+    failed += delete(s, req.tidy if req else [])
     return {"failed": failed}
 
 
 def delete(s, tidy):
-    """A session deleted (WEB-104), tidying up those of its run's items: what failed, and whether it
-    was its run's last."""
+    """A session deleted (WEB-104), tidying up those of its run's items: what failed."""
     s.stop()
     # What the page offered came from a refresh (WEB-234): one of the kept view, which a push of an
     # older view may have overwritten, could lack the pull request it said yes to.
@@ -79,7 +78,7 @@ def delete(s, tidy):
     if last:
         plugins.end_servers(s.run_id)
         failed += sessions.forget_run(s.run_id, s.project)
-    return failed, last
+    return failed
 
 
 @router.post("/api/sessions/{sid}/stop", response_model=m.Ok)

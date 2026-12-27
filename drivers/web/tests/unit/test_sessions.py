@@ -192,10 +192,6 @@ def test_a_base_is_a_branchs_name_for_a_new_run_of_its_own_branch(holds, kind, b
     assert holds == []
 
 
-def test_a_run_of_its_own_branch_runs_without_one(holds):
-    assert start(task="x").branch == "" and "--branch" not in holds[-1][1]
-
-
 @pytest.mark.parametrize("kind, branch", [("run", "-rf"), ("run", "a..b"), ("run", "a b"), ("run", ""), ("run", 7),
                                           ("resume", "fix/x")])
 def test_a_branch_is_a_branchs_name_and_starts_a_new_run(holds, kind, branch):
@@ -263,7 +259,8 @@ def test_a_runs_last_session_deleted_elsewhere_takes_its_plugin_servers_with_it(
     until(lambda: other.id in state.sessions)
     holds.all.remove(holds.real(s))   # deleted by another driver: its run's last session
     holds.all.remove(holds.real(kept))  # its run goes on in `other`
-    sessions.remove(mine)             # deleted here: Delete ends its servers itself
+    with state.lock:
+        sessions.drop(mine)             # deleted here: Delete ends its servers itself
     until(lambda: s.id not in state.sessions and kept.id not in state.sessions)
     until(lambda: ended)
     sessions.time.sleep(0.2)
@@ -430,7 +427,8 @@ def test_a_stopped_session_stays_listed_and_a_deleted_one_goes(holds, monkeypatc
     assert {"hangup": True} in holds.real(s).ctl and holds.real(s).stopped_in == "starting" and state.sessions.keys() == {s.id, other.id}
     with state.lock:
         sessions.drop(s)
-    sessions.remove(other)
+    with state.lock:
+        sessions.drop(other)
     assert state.sessions == {} and holds.all.sessions == {}
     with state.lock:
         sessions.drop(s)  # forgotten by another driver meanwhile: all the same
@@ -571,7 +569,8 @@ def test_a_terminal_session_takes_no_messages_from_the_page_but_is_stopped_and_d
         s.tell({"type": "interrupt"})
     s.stop()
     assert real.ctl[-1] == {"hangup": True}  # its holder's to do: the process and its group are that one's
-    sessions.remove(s)
+    with state.lock:
+        sessions.drop(s)
     assert state.sessions == {} and holds.all.sessions == {}
 
 

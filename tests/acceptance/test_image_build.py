@@ -153,7 +153,6 @@ def session(sb, short_tmp):
     auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    settings_of(sb)  # auth.json and projects/, and where sb.config writes the sandbox's files (SET-31)
     projects = settings_of(sb) / "projects"
     projects.mkdir()
     sb.config(BASE)

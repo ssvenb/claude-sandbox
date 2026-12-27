@@ -1,24 +1,13 @@
 """Acceptance tests of who owns what lies under `.github/` in the example roles (ORC-135, ORC-138,
 ORC-140, ORC-143), through the role files `examples/roles/*.json`: the token's push paths
 (`allowedPaths`, `deniedPaths`, globs where `**` spans directories) and the briefing, bullet by bullet."""
-import glob
-import json
 import re
-from pathlib import Path
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[2]
+from acceptance.test_example_role_researcher import matches, role, token
+
 GITHUB = re.compile(r"`\.github/(\*\*)?`")  # `.github/` itself, not `.github/workflows/` alone
-
-
-def role(name) -> dict:
-    return json.loads((REPO / f"examples/roles/{name}.json").read_text())[name]
-
-
-def token(name) -> dict:
-    [t] = role(name)["groupSettings"]["personal"]["plugins"]["token-auth"]["tokens"]
-    return t
 
 
 def bullets(name) -> list:
@@ -30,12 +19,6 @@ def bullets(name) -> list:
         else:
             out[-1] += " " + line.strip()
     return [" ".join(b.split()) for b in out if b.strip()]
-
-
-def matches(pattern, path) -> bool:
-    """A push path's glob as git-workspace's push-paths reads it: `*` within a directory, `**` any
-    number of them, hidden ones included."""
-    return re.match(glob.translate(pattern, recursive=True, include_hidden=True), path) is not None
 
 
 # --- ORC-135: the quality engineer may push acceptance/ folders and everything under .github/, nothing else

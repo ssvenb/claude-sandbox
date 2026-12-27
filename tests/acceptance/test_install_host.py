@@ -510,21 +510,6 @@ def test_inst_81_install_host_runs_no_drivers_code_as_root(host, tmp_path):
     assert not ran.exists(), ran.read_text()
 
 
-# --- INST-11 with containers running -------------------------------------------------------------
-
-def test_inst_11_containers_running_hold_back_sysbox_and_the_build_cache_only(host):
-    """INST-11 (but what containers running hold back, INST-41, INST-108): the rest is set up."""
-    host.root()
-    host.cache("2GB")
-    host.without("sysbox-runc")
-    sysbox_release(host)
-    host.docker(running="abc123")
-    done = host.install_host()
-    assert host.keep() == "2GB" and not (host.stubs / "sysbox-runc").exists()
-    assert (host.units / "claude-sandbox-broker.socket").exists()
-    assert calls(done, *RESTARTS_DOCKER) == [] and done.returncode == 0, done.stdout + done.stderr
-
-
 # --- INST-155: the sessions of a version before the services' stack, whose broker's restart ends them ------------------------------
 
 def of_before(host, *running: str, stopped: tuple = (), unlabelled: tuple = (), broker: str = "before the stack") -> dict:

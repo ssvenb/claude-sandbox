@@ -396,13 +396,6 @@ def signed(key: bytes, identity: str) -> str:
     return identity + "." + hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()
 
 
-def proof(tok: str, service: str, nonce: str) -> str:
-    """Stage 3's, no acceptance test's any more: what a service answered a hello of `tok`'s identity and `nonce` with. The unit tests of the
-    wire before the handshake (src/services/tests/unit/test_wire.py, test_connection.py) import it, and nothing of theirs would run
-    without: it goes with them."""
-    return hmac.new(tok.rpartition(".")[2].encode(), f"{service}.{nonce}".encode(), hashlib.sha256).hexdigest()
-
-
 def kill_each(*pids: int) -> None:
     """Each killed at once (SIGKILL), in the order given. One that is gone by then is as it should be: a session's or a run's
     processes end by themselves once another of them is gone."""
@@ -965,14 +958,14 @@ class UserFiles:
     once. Which files there are is the test's to say: `.versions`, {path: its version, None where it is gone}, of any other path `other`; a `look` is answered by
     it at once, as is a `watch` with `seen`: each path of it whose version is another, or that `seen` lacks, told as changed (USR-09).
     `.starts` each `start` of one, `.watched` every path a service asked it to watch, `.seen` {path: the version it named last}, `.looks` each path it was
-    asked to look at, `.gets` each name it was asked for, `.asked` every line it was sent, each with the start's id in `.asked_of`;
+    asked to look at, `.gets` each name it was asked for, `.asked` every line it was sent;
     `.changed(path, version)` the file is another from now on, and the service is told so (`{"changed": path, "version": …}`; None: it is gone);
     `.becomes(path, version)` the same untold; `.gives(name)`, where a test sets it, what a `get` is answered with: the line, a dict;
     `.held`, set, has each `look` wait until it is cleared by `.go_on()`."""
     other = "as it was"
 
     def __init__(self, executor, versions: dict | None = None):
-        self.executor, self.starts, self.asked, self.asked_of, self.over = executor, [], [], [], set()
+        self.executor, self.starts, self.asked, self.over = executor, [], [], set()
         self.versions: dict = dict(versions or {})
         self.gives = None
         self.held, self.waiting = False, []
@@ -996,7 +989,6 @@ class UserFiles:
             # Compared before a test can see the line (`watching`): what it changes from then on is told by `changed` alone
             other = [(path, self.version(path)) for path in said.get("watch") or [] if path not in said["seen"] or said["seen"][path] != self.version(path)] \
                 if "seen" in said else []
-            self.asked_of.append(of["id"])
             self.asked.append(said)
             if "look" in said:
                 self.waiting.append((of["id"], said["look"]))

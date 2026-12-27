@@ -618,14 +618,9 @@ class Install:
                 raise Refused(f"{file}: not JSON ({e})") from None
             path = str(file.relative_to(self.root))
             # `port`: where it is, on loopback, unless CLAUDE_SANDBOX_SERVICES says otherwise (SVC-73).
-            # `runtime`, `storage`: whether its daemon loads that port.
-            _keys(path, "the manifest", data, {"name", "description", "command", "port", "runtime", "storage"},
-                  ("name", "description", "command", "port"))
+            _keys(path, "the manifest", data, {"name", "description", "command", "port"}, ("name", "description", "command", "port"))
             if isinstance(data["port"], bool) or not isinstance(data["port"], int) or not 1024 <= data["port"] <= 32767:
                 raise Refused(f"{path}: port is a number from 1024 to 32767, not {json.dumps(data['port'])}")
-            for key in ("runtime", "storage"):
-                if key in data and not isinstance(data[key], bool):
-                    raise Refused(f"{path}: {key} is true or false, not {json.dumps(data[key])}")
             _match(path, "name", data["name"], SERVICE, "a service's name")
             _text(path, "description", data["description"])
             _command(path, "command", data["command"])

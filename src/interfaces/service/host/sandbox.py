@@ -161,17 +161,21 @@ class Settings:
     def __init__(self, env=None):
         self.client = interface.Client(SERVICE, None, env)
 
+    def settings(self, **what):
+        """The op itself: one of the four below."""
+        return self.client.call("settings", **what)
+
     def read(self, what: str):
-        return self.client.call("settings", read=what)
+        return self.settings(read=what)
 
     def save(self, what: str, value: dict) -> None:
-        self.client.call("settings", save=what, value=value)
+        self.settings(save=what, value=value)
 
     def save_file(self, entry: str, field: str, data: bytes) -> None:
-        self.client.call("settings", file=[entry, field], data=base64.b64encode(data).decode())
+        self.settings(file=[entry, field], data=base64.b64encode(data).decode())
 
     def remove(self, what: str) -> None:
-        self.client.call("settings", remove=what)
+        self.settings(remove=what)
 
 
 class Records:

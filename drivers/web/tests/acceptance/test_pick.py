@@ -17,9 +17,10 @@ from domain import state
 
 
 @pytest.fixture
-def base(chat, tmp_path, monkeypatch):
+def base(chat, tmp_path, monkeypatch, executing):
     listing = configured(tmp_path, monkeypatch)
     monkeypatch.setenv("HOME", str(chat.daemon.home))
+    executing()
     server = main.serve(0, listing)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_address[1]}"

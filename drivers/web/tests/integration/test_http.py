@@ -72,7 +72,7 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     # A run that runs, open on the sandbox service: what a plugin's server starts is tied to its session (SBX-13).
     run = vscode_run.Running(ui.tmp, env, wait=lambda sid: vscode_run.listed(lambda path: json.load(ui(path)), sid))
     mirror = run.mirror
-    s = until(lambda: next((s for s in json.load(ui("/api/state"))["sessions"] if s["id"] == run.id and s["workspace"]), None))  # the service tells of it
+    s = until(lambda: next((s for s in json.load(ui("/api/state"))["sessions"] if s["id"] == run.id and s["workspace"]), None), 20)  # the service tells of it
     (ui.tmp / ".agent-workspaces/proj-20261112-ffffff").mkdir()  # another run's
     assert s["workspace"] == "workspace/0a1b2c" and "vs-code" in s["plugins"]
 

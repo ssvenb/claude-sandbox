@@ -33,7 +33,6 @@ import re
 import secrets
 import shutil
 import signal
-import socket
 import sys
 import time
 from pathlib import Path
@@ -41,7 +40,7 @@ from pathlib import Path
 from interfaces.agent.host import agents
 from interfaces.agent.host.agents import resolve_agent
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate
-from common.host import DEBUG_ENV, SANDBOX, Die, debug_on, on_loopback, refuse, say, warning
+from common.host import DEBUG_ENV, SANDBOX, Die, debug_on, refuse, say, warning
 from interfaces.service.host.client import TOKEN_VARIABLE, Error
 from interfaces.service.host.sandbox import ADDRESSES, HANDED, SESSION, RunSandbox
 
@@ -52,7 +51,8 @@ from . import plugin_data, records
 from .plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from .delegation import RunDelegation
 from .auth import apply_auth
-from . import plan, scopes
+from . import environment, plan, scopes
+from .proxies import check_proxies
 from .stage import Stage, with_python
 from .config import (apply_settings, branch_of, declared, keep_service_run, load_project, check_repo, new_record, own_branch, pin, pinned_of, project_file,
                      project_group, project_names, projects_dir, resumable, without_settings)
@@ -63,7 +63,6 @@ COMPONENT = "sandbox"  # what a run's own refusals name (LOG-03): a plugin's or 
 IMAGES = ("/opt/venv/bin/python", "/opt/claude-sandbox")  # the host image's Python, and its code (ARCHITECTURE.md, The host image)
 CERTIFICATES = ("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE")
 OF_THE_CONTAINER = ("PATH", "HOME", ADDRESSES, *CERTIFICATES)  # what a run's own container has from its image, whatever the run's environment says (USR-16)
-PROXIES = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY")
 
 USAGE = ("Usage: {} [--project NAME | --group NAME] [--role ROLE] [--resume <RUN_ID> | --run-id <RUN_ID>] "
          "[--branch BRANCH | --base BRANCH] [--target BRANCH] [--task TEXT] [--chat] [--parent <RUN_ID>] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
@@ -181,7 +180,7 @@ def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
     it says itself is its own alone: whatever `env` held under those names is dropped first, never merged."""
     context = {"PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
                "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume,
-               "SANDBOX_HOST_NAME": socket.gethostname()}  # as this process, on the host, has it: the run's may have another (USR-10)
+               "SANDBOX_HOST_NAME": environment.host_name()}  # not as the run's starter has it (USR-10)
     return {**{k: v for k, v in with_python(env).items() if k not in context}, **context}
 
 
@@ -233,16 +232,6 @@ def starters(environ_: dict) -> dict:
     return env
 
 
-def check_proxies(env: dict) -> None:
-    """USR-15: a proxy on this machine's loopback, which no container reaches."""
-    for name in (n for proxy in PROXIES for n in (proxy, proxy.lower())):
-        url = env.get(name) or ""
-        address = url.rpartition("@")[2] if "@" in url else url.partition("://")[2] or url
-        if on_loopback(f"http://{address}"):
-            raise Die(f"{name} names a proxy at {address.partition('/')[0]}, on this machine's loopback, which the run's containers do not reach: have that proxy "
-                      "listen on an address of Docker's bridge too, and name it as host.docker.internal.")
-
-
 def plan_of(opts: dict, environ_: dict, directory: str = "", record: dict | None = None, files=(), said: list | None = None) -> dict:
     """The plan of the run `opts` (parse's) asks for, started in `directory` with the environment `environ_`: its environment, its agent, its
     plugins, the files it needs (plan.py), and what else carry_out() does with it. No service is asked: `record` is the run's own, None for none, and `files` the
@@ -275,7 +264,7 @@ def plan_of(opts: dict, environ_: dict, directory: str = "", record: dict | None
     if opts["project"] is None and not (opts["group"] or env.get("PROJECT_CONFIG_FILE")):
         raise Die("Name the project (--project NAME) or the project group (--group NAME) to run.")
     if opts["project"] is None and not opts["group"] and not Path(env["PROJECT_CONFIG_FILE"]).is_file():
-        raise Die(f"No project file {env['PROJECT_CONFIG_FILE']} (PROJECT_CONFIG_FILE).")
+        raise Die(f"No project file {env['PROJECT_CONFIG_FILE']} (PROJECT_CONFIG_FILE): {scopes.SEEN}.")
     if opts["project"] is not None:
         env["PROJECT_CONFIG_FILE"] = str(project_file(env, opts["project"]))
     elif opts["group"]:

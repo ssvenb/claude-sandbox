@@ -11,7 +11,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body;
     calls.push([init?.method ?? 'GET', path, body]);
-    return new Response(JSON.stringify(answer));
+    return typeof answer === 'function' ? (answer as () => Response)() : new Response(JSON.stringify(answer));
   }));
 });
 
@@ -108,12 +108,21 @@ describe('sessions', () => {
 
   it("asks the server what it runs, and signs an agent in on it", async () => {
     await server.getServer();
-    await server.startSignIn('claude');
+    const building: string[] = [];
+    const steps = [{ building: 'Step 1\n' }, { building: 'Step 2' }, { url: 'https://x' }].map(step => JSON.stringify(step)).join('\n');
+    answer = () => new Response(steps.replace('}\n', '}\n\n'));
+    expect(await server.startSignIn('claude', text => building.push(text), new AbortController().signal)).toBe('https://x');
+    expect(building).toEqual(['Step 1\n', 'Step 2']);
+    answer = () => new Response(JSON.stringify({ building: 'x' }) + '\n' + JSON.stringify({ error: 'the image was not built' }) + '\n');
+    await expect(server.startSignIn('claude', () => {}, new AbortController().signal)).rejects.toThrow('the image was not built');
+    answer = () => new Response('');
+    await expect(server.startSignIn('claude', () => {}, new AbortController().signal)).rejects.toThrow('start it again');
+    answer = {};
     await server.sendSignInCode('claude', '1234');
     await server.getSignInStatus('claude');
     expect(calls).toEqual([
       ['GET', '/api/server', undefined],
-      ['POST', '/api/agents/claude/sign-in/start', undefined],
+      ...Array(3).fill(['POST', '/api/agents/claude/sign-in/start', undefined]),
       ['POST', '/api/agents/claude/sign-in', { code: '1234' }],
       ['GET', '/api/agents/claude/sign-in-status', undefined],
     ]);

@@ -3,9 +3,11 @@ that fails (AGT-81) after the user signed in on the dashboard leaves the sign-in
 on the dashboard a warning naming the agent and the hook's failure message. In a real browser on the
 dashboard (`board`, web/tests/e2e/conftest.py's, as it is), whose server runs from a copy of the
 checkout (tmp_path/sandbox): its claude agent's agent.py is given an after-sign-in hook that raises,
-and the server's `claude` is a stand-in that signs in on any code."""
+and claude's sign-in runs in a container that is played (acceptance/sign_ins.py)."""
 import json
 import urllib.request
+
+from acceptance.sign_ins import CODE, signing
 
 ASK = "dialog:has-text('Signed out')"
 CODE_DIALOG = "dialog[aria-labelledby]:has(input[name=code])"
@@ -26,23 +28,6 @@ def register(api):
 def _after_sign_in_that_fails():
     raise RuntimeError({BROKE!r})
 '''
-
-
-def claude(tmp_path, page):
-    """The server's `claude`: `auth status` exits 0 once signed in ($HOME/.signed-in), 1 before;
-    `auth login` prints the page to sign in at, reads the code and signs in; `auth logout` signs out.
-    Each call is recorded in $HOME/claude-calls."""
-    path = tmp_path / "bin/claude"
-    path.write_text(f"""#!/bin/sh
-echo "$*" >>"$HOME/claude-calls"
-case "$2" in
-  status) [ -e "$HOME/.signed-in" ] && exit 0; exit 1 ;;
-  logout) rm -f "$HOME/.signed-in"; exit 0 ;;
-  login) echo 'visit: {page}'; read c; touch "$HOME/.signed-in"; exit 0 ;;
-esac
-exit 0
-""")
-    path.chmod(0o755)
 
 
 def warning_shown(board) -> str:
@@ -73,29 +58,28 @@ def test_WEB_277_a_failing_after_sign_in_hook_is_warned_of_on_the_dashboard_and_
     agent_py = tmp_path / "sandbox/agents/claude/agent.py"
     assert "def register(api):" in agent_py.read_text()
     agent_py.write_text(agent_py.read_text() + FAILING_HOOK)
-    page = board.base + "/?claude-signin"  # where the stand-in claude sends you to sign in: a page that loads
-    claude(tmp_path, page)
+    page = board.base + "/?claude-signin"  # where the container's claude sends you to sign in: a page that loads
+    (tmp_path / ".claude/.credentials.json").unlink()  # signed out (AGS-17)
+    with signing(tmp_path, page) as container:
+        board.reload()
+        ask = board.locator(ASK)
+        ask.wait_for()
+        with board.context.expect_page() as tab:
+            ask.get_by_role("button", name="Sign in to Claude").click()
+        tab.value.wait_for_url(page)
+        tab.value.close()
+        board.get_by_role("textbox", name="Code").fill(CODE)
+        board.click(f"{CODE_DIALOG} button[type=submit]")
 
-    board.reload()
-    ask = board.locator(ASK)
-    ask.wait_for()
-    with board.context.expect_page() as tab:
-        ask.get_by_role("button", name="Sign in to Claude").click()
-    tab.value.wait_for_url(page)
-    tab.value.close()
-    board.get_by_role("textbox", name="Code").fill("the-code")
-    board.click(f"{CODE_DIALOG} button[type=submit]")
+        shown = ""
+        for _ in range(100):  # up to 10 s for the warning
+            shown = warning_shown(board)  # in the page itself (its notices), not in a browser popup
+            if shown:
+                break
+            board.wait_for_timeout(100)
+        assert shown, f"no warning naming claude and {BROKE!r} on the dashboard, showing: {board.inner_text('body')[:1500]}"
 
-    shown = ""
-    for _ in range(100):  # up to 10 s for the warning
-        shown = warning_shown(board)  # in the page itself (its notices), not in a browser popup
-        if shown:
-            break
-        board.wait_for_timeout(100)
-    assert shown, f"no warning naming claude and {BROKE!r} on the dashboard, showing: {board.inner_text('body')[:1500]}"
-
-    assert (tmp_path / ".signed-in").exists(), "the server's claude was signed out"
-    calls = (tmp_path / "claude-calls").read_text().split("\n")
-    assert not [c for c in calls if "logout" in c], calls
-    with urllib.request.urlopen(board.base + "/api/agents/claude/sign-in-status", timeout=30) as r:
-        assert json.load(r)["signedIn"] is True
+        assert "of-the-new-login" in (tmp_path / ".claude/.credentials.json").read_text(), "the server's claude was signed out"
+        assert not [a for a in container.asked if "logout" in a["args"]["command"]], container.asked
+        with urllib.request.urlopen(board.base + "/api/agents/claude/sign-in-status", timeout=30) as r:
+            assert json.load(r)["signedIn"] is True

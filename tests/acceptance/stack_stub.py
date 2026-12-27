@@ -9,16 +9,20 @@ itself, in a real Docker under a real systemd: stack_host.py.
       .containers     the containers of the caller's there are (`sandbox.list`), for those that use an image
       .template       the compose file's version (`stack.status`); None: there is no compose file, and every `stack.*` is refused
       .engine         Docker's version, as the broker says it
-      .services       {name: its container, as `stack.status` gives it}
+      .services       {name: its container, as `stack.status` gives it}, of each container of the stack (EVERY)
+      .options        what the last `stack.up` handed over (STK-28), None before the first
       .fails          {op: an answer in place of its own}, `{"error": …}`
-      .silent(name)   from now on the service `name` answers nobody
+      .refuses        {path: why} of the mounts that a `stack.up` is refused for, as root's program does where the host image has something of its own there (SEC-122)
+      .silent(name)   from now on the container `name` is not ready, and answers nobody where it is a service's
 
-The broker's operations for the stack, as these tests pin them (ARCHITECTURE.md › The Docker broker names them; its wire, {"v": 1, "op", "args"}):
+The broker's operations for the stack, as these tests pin them (ARCHITECTURE.md › The Docker broker, The stack's options; its wire, {"v": 1, "op", "args"}), on a socket of their own (SEC-123), `/run/claude-sandbox-host/stack.sock`, which a process
+that is to find another in its place has in CLAUDE_SANDBOX_STACK, as CLAUDE_SANDBOX_BROKER names the broker's; on the broker's they are refused:
 
-    stack.status   {}                    {"template": <the file's template version, an integer>, "docker": <the engine's version>,
-                                          "services": {<name>: {"running": true | false, "since": <RFC 3339>, "image": <the image's id>}}}
-    stack.up       {}                    null: every service's container is there and runs
-    stack.restart  {"service": <name>}   null
+    stack.status   {}                    {"template": <the file's template version, an integer>, "docker": <the engine's version>, "options": <those it was brought up with, no secret among them>,
+                                          "containers": {<name>: {"running": true | false, "ready": true | false, "since": <RFC 3339>, "image": <the image's id>}}}, and what later steps add
+    stack.up       {<option>: …} | {}    null: every container of the stack is there and runs, by these options; {}: by those it has
+                                         "mounts": [{"path", "source", "write"}]: the executor's of the user's own files (USR-20), "environment": the environment file's text (INST-88)
+    stack.restart  {"container": <name>} null
     an error                             {"error": <text>}, with "refused": true where the request or the file is not to be taken (RTM-04's `refused`);
                                          without: `failed`"""
 from __future__ import annotations
@@ -68,16 +72,20 @@ class Service(StandIn):
 
 class Stack:
     def __init__(self, home: Path, value: str):
-        self.asked, self.built, self.images, self.containers, self.fails = [], [], [], [], {}
+        self.asked, self.built, self.images, self.containers, self.fails, self.refuses = [], [], [], [], {}, {}
         self.template, self.engine = template_version() or 1, "28.0.4"
-        self.services = {n: {"running": True, "since": "2026-12-25T10:00:00Z", "image": "sha256:" + "0" * 64} for n in IN_THE_STACK}
+        self.services = {n: {"running": True, "ready": True, "since": "2026-12-25T10:00:00Z", "image": "sha256:" + "0" * 64} for n in EVERY}
+        self.options: dict | None = None
         self.folder = Path(tempfile.mkdtemp(prefix="stk-", dir="/tmp"))
         self.path = self.folder / "broker.sock"
-        self.env = {"CLAUDE_SANDBOX_BROKER": str(self.path), ADDRESSES: value}
-        self.server = socket.socket(socket.AF_UNIX)
-        self.server.bind(str(self.path))
-        self.server.listen(16)
-        threading.Thread(target=self._accept, daemon=True).start()
+        self.stacks = self.folder / "stack.sock"
+        self.env = {"CLAUDE_SANDBOX_BROKER": str(self.path), "CLAUDE_SANDBOX_STACK": str(self.stacks), ADDRESSES: value}
+        self.servers = []
+        for path in (self.path, self.stacks):
+            self.servers.append(socket.socket(socket.AF_UNIX))
+            self.servers[-1].bind(str(path))
+            self.servers[-1].listen(16)
+            threading.Thread(target=self._accept, args=(self.servers[-1], path == self.stacks), daemon=True).start()
         ops = {op: {"args": {}, "stream": False, "callers": sorted(CALLERS)} for op in ("hello", "ping")}
         self.answering = {n: Service(home, n, ops).__enter__() for n in PORTS}
 
@@ -85,7 +93,9 @@ class Stack:
         return [a["op"] for a in list(self.asked) if a["op"].startswith(prefix)]
 
     def silent(self, name: str) -> None:
-        self.answering.pop(name).__exit__()
+        self.services[name]["ready"] = False
+        if name in self.answering:
+            self.answering.pop(name).__exit__()
 
     def image(self, tag: str | None = HOST_IMAGE, **labels) -> str:
         """An image that is there: its id."""
@@ -100,21 +110,24 @@ class Stack:
         for one in self.images:
             one["tags"] = [t for t in one["tags"] if t != _tagged(tag)]
 
-    def _accept(self) -> None:
+    def _accept(self, server, stacks: bool) -> None:
         while True:
             try:
-                conn, _ = self.server.accept()
+                conn, _ = server.accept()
             except OSError:
                 return
-            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+            threading.Thread(target=self._serve, args=(conn, stacks), daemon=True).start()
 
-    def _serve(self, conn) -> None:
+    def _serve(self, conn, stacks: bool) -> None:
         with conn, conn.makefile("rb") as f:
             try:
                 asked = json.loads(f.readline() or b"null")
                 if not isinstance(asked, dict):
                     return
                 op, args = asked["op"], asked.get("args") or {}
+                if op.startswith("stack.") != stacks:  # SEC-123
+                    conn.sendall(json.dumps({"error": f"refused: no operation {op} on this socket", "refused": True}).encode() + b"\n")
+                    return
                 context = b""
                 if op == "image.build":
                     for line in f:
@@ -150,14 +163,20 @@ class Stack:
         if op.startswith("stack."):
             if self.template is None:
                 return {"error": "refused: there is no compose file", "refused": True}
-            return {"result": {"template": self.template, "docker": self.engine, "services": self.services} if op == "stack.status" else None}
+            if wrong := [m["path"] for m in args.get("mounts") or [] if m["path"] in self.refuses]:
+                return {"error": f"refused: the option mounts: {wrong[0]!r}: {self.refuses[wrong[0]]}", "refused": True}
+            if op == "stack.up" and args:
+                self.options = args
+            return {"result": {"template": self.template, "docker": self.engine, "options": {k: v for k, v in (self.options or {}).items() if k != "environment"}, "containers": self.services} if op == "stack.status" else None}
         return {"error": f"refused: {op}", "refused": True}
 
     def close(self) -> None:
-        self.server.close()
+        for server in self.servers:
+            server.close()
         for service in self.answering.values():
             service.__exit__()
         self.path.unlink(missing_ok=True)
+        self.stacks.unlink(missing_ok=True)
         self.folder.rmdir()
 
 

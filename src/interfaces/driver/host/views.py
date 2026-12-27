@@ -116,7 +116,7 @@ def answer_of(plugin: str, name: str, result, answers: dict) -> dict:
 
 def connect(env=None) -> Views:
     """The polling service of this user, at its address in `env` (this process's: SVC-71), greeted with this
-    process's settings directory (or `env`'s: POLL-22). No client starts one: its systemd user unit's
+    process's settings directory (or `env`'s: POLL-22). No client starts one: the stack's container of it
     answers (POLL-01, SVC-08)."""
     return Views(hello=identity(env), env=env)
 

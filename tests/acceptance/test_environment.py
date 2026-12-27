@@ -1,7 +1,6 @@
-"""The host services' environment (REQUIREMENTS.md and SECURITY.md › Installation and running ›
-The host services' environment): the file install.sh writes, and how the host services (the web UI
-server, the orchestrator driver, ORC-301, and the user's job executor, JOB-04) start from it; each started as its unit starts
-it. The services of layer 3 take nothing of it but whether they write debug lines (SVC-07: src/services' test_service_interface.py)."""
+"""The environment file (REQUIREMENTS.md and SECURITY.md › Installation and running ›
+The host services' environment): the one install.sh writes into the home for the drivers that are still there (ARCHITECTURE.md, The steps of stage 5: until 5.9), and how the web UI
+server, the orchestrator driver (ORC-301), the user's job executor (JOB-04) and the sweep start from theirs; each a process of the test's, started by its own command. What install.sh puts into it and hands to root's program: test_stack_options.py; the file in the containers: test_stack_beside.py. The services of layer 3 take nothing of it but whether they write debug lines (SVC-07: src/services' test_service_interface.py)."""
 import contextlib
 import os
 import secrets
@@ -17,13 +16,14 @@ from support.harness import REPO
 
 from acceptance.delegation_service import OrchestratorDriver, needs_split
 from acceptance.installers import drivers
+from acceptance.sweeping import Sweeper
 from acceptance.services import (ADDRESSES, EXECUTOR, KEY, SANDBOX, StandIn, UsersExecutor,
                                  drop_block, has_executor, host_environment, new_block, service_daemon, until, write_tokens)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh and the services run as a user that is not root")
 
 FILE = ".config/claude-sandbox/environment"
-SERVICES = ["web UI server", "orchestrator driver", "job executor"]
+SERVICES = ["web UI server", "orchestrator driver", "job executor", "sweep"]
 # What one took from the file shows where it can be seen: the web UI server names its settings directory to the polling service (POLL-22); what the orchestrator driver
 # took (ORC-301), in the triggers it keeps (drivers/orchestrator/tests/acceptance/test_orchestrator_driver.py); what the job executor
 # took (JOB-04), in the environment it hands its jobs (src/services/tests/acceptance/test_job_executor.py).
@@ -34,47 +34,11 @@ def env_file(home: Path) -> Path:
     return home / FILE
 
 
-# --- INST-88, INST-89, INST-93 (install.sh) --------------------------------------------------------
-
-def test_inst_88_install_sh_writes_path_and_the_sandboxs_settings_each_character_as_it_is(host):
-    """INST-88: PATH, and SANDBOX_SETTINGS_DIR and CLAUDE_SANDBOX_SERVICES (SVC-71) where install.sh's environment sets
-    them, one NAME=VALUE line each, as they are; no other variable, not those the sandbox no longer honours (SET-31), nor
-    SANDBOX_DELEGATION_DIR (part 4: the delegation service's directory is HOME's, ORC-59)."""
-    host.no_systemd()  # no stack to look for at those addresses
-    root = drivers(host)
-    odd, elsewhere = "/p a/b=c $HOME 'q' \"d\" %h \\e", "sandbox=127.0.0.1:27810,poll=localhost:27816"
-    done = host.install(root=root, env={"SANDBOX_SETTINGS_DIR": odd, ADDRESSES: elsewhere, "SANDBOX_DELEGATION_DIR": "/not/this",
-                                        "SANDBOX_PROJECTS_DIR": "/not/this", "SANDBOX_AUTH_FILE": "/not/this.json",
-                                        "SANDBOX_ROLES_FILE": "/not/this"})
-    assert done.returncode == 0, done.stdout + done.stderr
-    lines = env_file(host.home).read_text().split("\n")
-    assert lines[-1] == ""  # each a line, ended
-    assert sorted(lines[:-1]) == sorted([f"PATH={host.stubs}:{host.system}", f"SANDBOX_SETTINGS_DIR={odd}",
-                                       f"{ADDRESSES}={elsewhere}"])
-
-
-def test_inst_88_a_setting_install_sh_s_environment_lacks_is_not_written(host):
-    """INST-88: PATH alone where neither SANDBOX_SETTINGS_DIR nor CLAUDE_SANDBOX_SERVICES is set."""
-    host.no_systemd()
-    done = host.install(root=drivers(host))
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert env_file(host.home).read_text() == f"PATH={host.stubs}:{host.system}\n"
-
-
-def test_inst_89_install_sh_keeps_no_line_of_the_file_it_replaces(host):
-    """INST-89."""
-    host.no_systemd()
-    env_file(host.home).parent.mkdir(parents=True)
-    env_file(host.home).write_text("SANDBOX_AUTH_FILE=/old\nPATH=/old\nOTHER=1\n# a comment\n")
-    env_file(host.home).chmod(0o600)
-    done = host.install(root=drivers(host))
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert env_file(host.home).read_text() == f"PATH={host.stubs}:{host.system}\n"
-
+# --- INST-93 (install.sh) ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("before", ["none", "group and world writable", "a link"])
 def test_inst_93_install_sh_writes_the_environment_file_for_the_user_alone(host, before):
-    """INST-93: mode 0600, a regular file of the user's own; a link there is replaced, never written
+    """INST-93: the home's: a regular file of the user's own that no other reads or writes; a link there is replaced, never written
     through."""
     host.session()
     file = env_file(host.home)
@@ -90,36 +54,8 @@ def test_inst_93_install_sh_writes_the_environment_file_for_the_user_alone(host,
     done = host.install(root=drivers(host))
     assert done.returncode == 0, done.stdout + done.stderr
     st = file.lstat()
-    assert stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid()
+    assert stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) in (0o600, 0o400) and st.st_uid == os.getuid()
     assert elsewhere.read_text() == "theirs\n"
-
-
-# --- INST-140 (install.sh) ------------------------------------------------------------------------
-
-@pytest.mark.parametrize("name", ["PATH", "SANDBOX_SETTINGS_DIR", ADDRESSES])
-def test_inst_140_a_line_break_in_a_value_stops_install_sh_naming_it_leaving_the_file(host, name):
-    """INST-140: a value install.sh would write with a line break in it (here one that would add a
-    PATH line): an error naming the variable, exit status 1, the environment file as it was."""
-    host.session()
-    file = env_file(host.home)
-    file.parent.mkdir(parents=True)
-    file.write_text(kept := "PATH=/kept\n")
-    file.chmod(0o600)
-    sneaked = "/odd\nPATH=/evil"
-    env = {"PATH": f"{host.stubs}:{host.system}:{sneaked}"} if name == "PATH" else {name: f"/x{sneaked}"}
-    done = host.install(root=drivers(host), env=env)
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert name in done.stderr, done.stderr
-    assert file.read_text() == kept and stat.S_IMODE(file.stat().st_mode) == 0o600
-
-
-def test_inst_140_a_line_break_in_SANDBOX_DELEGATION_DIR_stops_nothing_as_it_is_not_written(host):
-    """INST-140, INST-88 (part 4): SANDBOX_DELEGATION_DIR is no value install.sh writes, so a line
-    break in it stops nothing, and the file has no line of it."""
-    host.no_systemd()
-    done = host.install(root=drivers(host), env={"SANDBOX_DELEGATION_DIR": "/x\nPATH=/evil"})
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert env_file(host.home).read_text() == f"PATH={host.stubs}:{host.system}\n"
 
 
 # --- the host services' start ----------------------------------------------------------------------
@@ -141,7 +77,7 @@ def environ_of(pid: int) -> dict:
 @contextlib.contextmanager
 def greeted_by(home: Path):
     """HOME's sandbox service with the user's executor beside it, which the web UI server asks for the settings (USR-19), and a stand-in for the polling service: `named()` the settings
-    directory that the server's hello names there (POLL-22), at the address the environment file gives, once it said one."""
+    directory that the server's hello names there (POLL-22), once it said one."""
     sandbox = service_daemon(home, SANDBOX, {**os.environ, "HOME": str(home)})
     try:
         with StandIn(home, "poll") as poll:
@@ -180,6 +116,10 @@ def start(service: str, home: Path, inherited: dict, named=None) -> dict:
     if service == "orchestrator driver":
         needs_split()
         return driver_started(home, env)
+    if service == "sweep":
+        service_key(home)
+        with StandIn(home, "sandbox", {"sweep_requests": {"args": {}, "stream": True, "callers": ["driver"]}}, answer=lambda request: [{"ok": {}}]) as sandbox:
+            return watched(Sweeper(home, env), lambda: sandbox.asked("sweep_requests"))
     assert has_executor(), f"JOB-01, JOB-04: there is no {EXECUTOR}"
     return executor_started(home, env)
 
@@ -250,29 +190,15 @@ def environment_file(home: Path, env: dict) -> Path:
 
 @pytest.mark.parametrize("service", TAKES)
 def test_inst_90_each_service_takes_the_files_settings_over_those_it_inherited(home, service):
-    """INST-90: PATH, SANDBOX_SETTINGS_DIR and CLAUDE_SANDBOX_SERVICES from the file over the inherited ones."""
+    """INST-90: SANDBOX_SETTINGS_DIR from the file over the inherited one."""
     (theirs := home / "theirs").mkdir()
     (theirs / "projects").mkdir()
-    path = f"{home}/file-bin:{os.environ['PATH']}"
-    environment_file(home, {"PATH": path, "SANDBOX_SETTINGS_DIR": str(theirs)})
+    environment_file(home, {"SANDBOX_SETTINGS_DIR": str(theirs)})
     (theirs / "projects/p.json").write_text("{}")
-    with greeted_by(home) as named:
-        got = start(service, home, {"SANDBOX_SETTINGS_DIR": str(home / "inherited"), ADDRESSES: "poll=127.0.0.1:1"}, named)
-    assert "env" in got, got
-    assert got["env"]["_dir"] == str(theirs), f"INST-90: it goes by the settings directory {got['env']['_dir']}"
-
-
-@pytest.mark.parametrize("service", TAKES)
-def test_inst_90_each_service_leaves_unset_the_settings_the_file_lacks(home, service):
-    """INST-90: SANDBOX_SETTINGS_DIR, inherited but not in the file: unset, the default taken (the
-    settings directory ~/.config/claude-sandbox, SET-31)."""
-    environment_file(home, {"PATH": os.environ["PATH"]})
-    (home / ".config/claude-sandbox/projects").mkdir(parents=True, exist_ok=True)
-    (home / ".config/claude-sandbox/projects/p.json").write_text("{}")
     with greeted_by(home) as named:
         got = start(service, home, {"SANDBOX_SETTINGS_DIR": str(home / "inherited")}, named)
     assert "env" in got, got
-    assert got["env"]["_dir"] == str(home / ".config/claude-sandbox"), f"INST-90: it goes by the settings directory {got['env']['_dir']}"
+    assert got["env"]["_dir"] == str(theirs), f"INST-90: it goes by the settings directory {got['env']['_dir']}"
 
 
 def unsafe(home: Path, how: str):
@@ -329,7 +255,7 @@ def test_inst_95_no_unit_has_systemd_read_the_environment_file(host):
     assert system.returncode == 0, system.stdout + system.stderr
     units = [p for p in [*host.user_units().rglob("*"), *host.units.rglob("*")] if p.is_file()]
     assert {p.name for p in units} >= {"claude-sandbox-web.service", "claude-sandbox-orchestrator.service", "bind.conf",
-                                       "claude-sandbox-broker.service", "claude-sandbox-stack.service", "claude-sandbox-jobs.service"}
+                                       "claude-sandbox-broker.service", "claude-sandbox-stack.service"}
     assert [p for p in units if "EnvironmentFile" in p.read_text()] == []
     compose = host.compose / "compose.yml"
     assert compose.is_file(), f"STK-02: install-host.sh wrote no {compose}"
@@ -348,29 +274,6 @@ def test_inst_92_run_sh_does_not_read_the_environment_file(home, how):
                           stdin=subprocess.DEVNULL)
     assert done.returncode == 0, done.stderr
     assert "environment" not in done.stdout + done.stderr
-
-
-# --- INST-88, INST-90: CLAUDE_SANDBOX_LOG (LOG-12) carried through the file ----------------------------
-
-def test_inst_88_install_sh_writes_CLAUDE_SANDBOX_LOG_debug_where_its_environment_sets_it(host):
-    """INST-88 (LOG-12): install.sh's environment sets CLAUDE_SANDBOX_LOG=debug: the file has the line
-    `CLAUDE_SANDBOX_LOG=debug` besides PATH."""
-    host.no_systemd()
-    done = host.install(root=drivers(host), env={"CLAUDE_SANDBOX_LOG": "debug"})
-    assert done.returncode == 0, done.stdout + done.stderr
-    lines = env_file(host.home).read_text().split("\n")
-    assert lines[-1] == ""
-    assert sorted(lines[:-1]) == sorted([f"PATH={host.stubs}:{host.system}", "CLAUDE_SANDBOX_LOG=debug"]), lines
-
-
-@pytest.mark.parametrize("value", ["info", "DEBUG", "1", ""])
-def test_inst_88_install_sh_writes_no_CLAUDE_SANDBOX_LOG_of_another_value(host, value):
-    """INST-88: CLAUDE_SANDBOX_LOG set to anything but `debug` (which leaves debug off, LOG-12): not
-    written."""
-    host.no_systemd()
-    done = host.install(root=drivers(host), env={"CLAUDE_SANDBOX_LOG": value})
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert env_file(host.home).read_text() == f"PATH={host.stubs}:{host.system}\n"
 
 
 # --- LOG-17: a service that cannot start logs why ------------------------------------------------------

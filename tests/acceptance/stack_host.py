@@ -8,7 +8,7 @@ the machine the tests run on: neither its Docker, nor its systemd, nor a stack i
                              version's (BEFORE), as this repository's history has it, until `.updated()` puts this checkout in its place
       .sh(command, user=)    a shell command there, as root unless `user` says who: its output; `.run(…)` the same with its exit status, `.said`
       .install_host(*args)   sudo ./install-host.sh --user NAME …; `.install(*args)`  ./install.sh --yes --no-launchers --skip web … as NAME
-      .ask(op, **args)       one request on the broker's socket as NAME (or `who=`), on its wire: {"result"} or {"error", "refused"?}
+      .ask(op, **args)       one request on the broker's socket, one of the stack's (`stack.…`) on its own (or `at=`), as NAME (or `who=`), on its wire: {"result"} or {"error", "refused"?}
       .service(name)         Docker's own word on the service's container (None: there is none); `.containers()` every one there is, by its name
       .build(tag, recipe)    an image NAME has the broker build of that recipe, as any program of theirs may: the build's exit status
       .stray(name, **labels) a container of root's making, as a broker of before may have left it: running, or with `run=False` only made; its ID; .there(id) whether it is there
@@ -262,7 +262,7 @@ rm -rf {new} {new}.index""", user=NAME)
 
     @property
     def services(self) -> list[str]:
-        """The services of the compose file that root has there, by which a test that is about none of them in particular knows whether the stack is up; which it has to have is STK-01's (test_stack.py)."""
+        """The names of the containers of the compose file that root has there, a service's or one of STK-30, by which a test that is about none of them in particular knows whether the stack is up; which it has to have is STK-01's (test_stack.py)."""
         text = self.sh(f"cat {COMPOSE}")
         return re.findall(r"^  ([a-z-]+):$", text.partition("\nservices:\n")[2].partition("\nnetworks:\n")[0], re.M)
 

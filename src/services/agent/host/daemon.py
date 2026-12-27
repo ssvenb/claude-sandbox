@@ -30,9 +30,9 @@ The user's own files this service opens none of (USR-01): the user's executor do
 and the driver's, each a job of the user's executor as `agent:<name>` (AGS-11), which knows the agents' manifests
 and hooks (the driver interface's jobs):
 
-    signed_in(agent)                 whether the agent's CLI on this machine is signed in
-    sign_in(agent)                   the link its sign-in prints; the sign-in then waits for its code, and
-                                     one of the agent's under way before is ended
+    signed_in(agent)                 whether the agent's program takes the user's login; it and the sign-in's run in a container of the agent's image (AGS-16)
+    sign_in(agent)                   a stream: {"building": text} as that image is built first, where there is none, last {"link": what its sign-in prints}; the
+                                     sign-in then waits for its code, and one of the agent's under way before is ended
     sign_in_code(agent, code)        the code that page ended on: signed in, what failed of the agent's
                                      after-sign-in hooks ("": nothing); conflict where none is under way
     suggest(agent), models(agent, group)   what the agent's commands of that name answer
@@ -74,6 +74,7 @@ SERVICE = "agent"  # its name, and its directory's (SVC-10)
 RUN_ID = re.compile(r"[0-9a-f]{6}")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 HOOK = 60  # seconds an agent's command or hook may take
+BUILD = 1800  # seconds an image's build for a sign-in may be silent
 COPY = 600  # seconds a copy of a directory of the user's may take
 NOTHING_THERE = 4  # how the job user-tree ends where there is nothing to copy
 LOCKED = 60  # seconds a login file's lock may be waited for and held
@@ -240,7 +241,7 @@ class Agent(Service):
                 callers=agent)(self.login_put)
         named = {"agent": "string"}
         self.op("signed_in", args=named)(lambda call, agent: self.command("agent-signed-in", agent))
-        self.op("sign_in", args=named)(self.sign_in)
+        self.op("sign_in", args=named, stream=True)(self.sign_in)
         self.op("sign_in_code", args={**named, "code": "string"})(self.sign_in_code)
         self.op("suggest", args=named)(lambda call, agent: self.command("agent-suggest", agent))
         self.op("models", args={**named, "group": "string"})(lambda call, agent, group: self.command("agent-models", agent, group))
@@ -452,15 +453,27 @@ class Agent(Service):
         if before is not None:
             before.stop()
         signing = Talking(self.jobs, "agent-sign-in", [agent], caller)
-        link = signing.line(HOOK, "print the link to sign in at")
-        if not isinstance(link, str) or not link:
-            signing.stop()
-            raise Error("failed", f"agent {agent}'s sign-in gave no link")
-        with self.signing_lock:
-            another, self.signing[agent] = self.signing.pop(agent, None), signing
-        if another is not None:  # asked for at once with this one
-            another.stop()
-        return link
+        kept = False
+        try:
+            yield {}
+            until = HOOK
+            while True:
+                said = signing.line(until, "print the link to sign in at", gone=lambda: call.closed.is_set() or self.stopping.is_set())
+                if not isinstance(said, dict) or len(said) != 1 or not {"building", "link"} & set(said):
+                    raise Error("failed", f"agent {agent}'s sign-in gave no link")
+                if "link" in said:
+                    break
+                yield said
+                until = BUILD if said["building"] else HOOK  # its time for the link begins once the image is there, which an empty text says
+            with self.signing_lock:
+                another, self.signing[agent] = self.signing.pop(agent, None), signing
+            kept = True
+            if another is not None:  # asked for at once with this one
+                another.stop()
+            yield said
+        finally:
+            if not kept:
+                signing.stop()
 
     def sign_in_code(self, call, agent, code):
         self._named(agent)

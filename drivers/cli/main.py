@@ -127,8 +127,8 @@ def stop(held, s):
 
 def main(argv, prog="run.sh"):
     try:
-        if argv == ["--sweep-runs"]:  # SVC-61: the timer's, or by hand
-            return records.sweep_deleted_runs(dict(os.environ), say)
+        if argv == ["--sweep-runs"]:  # SVC-61
+            return records.sweep_now(dict(os.environ), say)
         if argv == ["--list"]:
             say("\n".join(listing(sessions.connect().list())))
             return 0

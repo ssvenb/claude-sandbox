@@ -1,7 +1,7 @@
 // The server's API, call by call: its resources, as drivers/web/api's routes name them.
-import { api, del, post, put } from './client';
+import { api, del, lines, post, put } from './client';
 import type { Answers } from './events';
-import type { AppState, AuthConfig, AuthFileInfo, Group, GroupModels, Json, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, ServerInfo, Session, Suggestions } from './types';
+import type { AppState, AuthConfig, AuthFileInfo, Group, GroupModels, Json, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, ServerInfo, Session, SignInStep, Suggestions } from './types';
 
 const session = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
 const project = (name: string) => `/api/projects/${encodeURIComponent(name)}`;
@@ -80,9 +80,18 @@ export const saveGroup = (name: string, config: JsonObject) => put<ProjectConfig
 // The server itself, and the agents' sign-ins on it.
 export const getServer = () => api<ServerInfo>('/api/server');
 const signIn = (agent: string) => `/api/agents/${part(agent)}/sign-in`;
-/** Starts the agent's sign-in (dropping one under way): the link to its page. A POST, never a link
- *  to follow, so no other site can start one (and cancel yours). */
-export const startSignIn = (agent: string) => post<{ url: string }>(`${signIn(agent)}/start`);
+/** Starts the agent's sign-in (dropping one under way): the link to its page. Where the agent's image is to be built first,
+ *  `building` is handed what that prints as it prints it. A POST, never a link to follow, so no other site can start one (and cancel yours). */
+export async function startSignIn(agent: string, building: (text: string) => void, signal: AbortSignal): Promise<string> {
+  let url = '';
+  await lines<SignInStep>(`${signIn(agent)}/start`, { method: 'POST', signal }, step => {
+    if (step.error) throw new Error(step.error);
+    if (step.building != null) building(step.building);
+    if (step.url) url = step.url;
+  });
+  if (!url) throw new Error('The server went before the sign-in gave its link: start it again.');
+  return url;
+}
 /** Signs in with the code: `warning`, what failed of the agent's follow-up to it ("" for nothing). */
 export const sendSignInCode = (agent: string, code: string) => post<{ warning: string }>(signIn(agent), { code });
 export const getSignInStatus = (agent: string) => api<{ signedIn: boolean }>(`/api/agents/${part(agent)}/sign-in-status`);

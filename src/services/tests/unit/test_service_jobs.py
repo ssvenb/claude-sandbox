@@ -16,7 +16,7 @@ from services.interface.server.jobs import Failed, Talking, Worker
 
 NAME = "credentials"
 RUN, OTHER = "0a1b2c-1", "0b1b2c-1"
-UNIT = "claude-sandbox-jobs.service"
+LINES = "claude-sandbox-user-executor"
 
 
 def base(data) -> str:
@@ -163,9 +163,9 @@ def test_JOB_06_without_its_executor_in_time_a_job_fails_naming_it_and_is_handed
     assert executor(f"executor@{RUN}").ok().said(0.1) is None
 
 
-def test_JOB_06_the_users_executor_is_named_with_its_unit(service, monkeypatch):
+def test_JOB_06_the_users_executor_is_named_with_where_to_look(service, monkeypatch):
     monkeypatch.setattr(jobs, "CONNECT", 0.1)
-    with pytest.raises(Error, match=f"the user's job executor is not connected to the {NAME} service: see systemctl --user status {UNIT}"):
+    with pytest.raises(Error, match=f"the user's job executor is not connected to the {NAME} service: see sudo journalctl -t {LINES}"):
         service.jobs.run("x", [], timeout=5)
 
 
@@ -432,7 +432,7 @@ def test_one_that_says_nothing_in_time_is_killed(service, executor):
 def test_one_whose_executor_is_not_there_fails_as_any_job(service, monkeypatch):
     """JOB-06; and one that goes, JOB-07."""
     monkeypatch.setattr(jobs, "CONNECT", 0.2)
-    with pytest.raises(Error, match=UNIT):
+    with pytest.raises(Error, match=LINES):
         Talking(service.jobs, "x", [], "agent:a").line(60, "answer")
     assert service.jobs.jobs == {}
 

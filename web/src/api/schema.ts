@@ -446,12 +446,15 @@ export interface SideId {
   id: string;
 }
 
-export interface SignInLink {
-  url: string;
-}
-
 export interface SignInStatus {
   signedIn: boolean;
+}
+
+/** A line of a sign-in's start: what the build of the agent's image prints, where it is built first (WEB-339); last the page to sign in at, or why there is none. */
+export interface SignInStep {
+  building?: string | null;
+  url?: string | null;
+  error?: string | null;
 }
 
 /** Signed in; what failed of the agent's follow-up to it ("" where nothing did: WEB-277). */

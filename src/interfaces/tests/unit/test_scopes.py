@@ -9,6 +9,7 @@ import pytest
 from support.records import keep
 from support.harness import driver
 
+from common.host import Die
 from interfaces.driver.host import config, kept, scopes
 
 
@@ -548,3 +549,19 @@ def test_a_groups_agent_and_profile_are_what_its_models_are_listed_with(sb):
     assert config.group_agent(sb._env({}), "nogroupfile") == "claude"
     with pytest.raises(driver.Die, match="No project group 'gone'"):
         config.load_group_agent(sb._env({}), "gone")
+
+
+def test_USR_21_a_file_of_the_settings_that_is_a_link_to_what_is_not_there_is_no_absent_file(tmp_path):
+    """In the user's executor's container a link may lead out of what is mounted: the message names the file and what mounts it."""
+    from interfaces.driver.host import auth, config
+    env = {"HOME": str(tmp_path), "SANDBOX_SETTINGS_DIR": str(tmp_path)}
+    for name in ("groups", "projects"):
+        (tmp_path / name).mkdir()
+    for file, read in (("settings.json", lambda: scopes.load_system(env)), ("roles.json", lambda: scopes.load_roles(env)), ("groups/g.json", lambda: scopes.load_group(env, "g")),
+                       ("auth.json", lambda: auth.load(env)), ("projects/p.json", lambda: config.project_file(env, "p"))):
+        if not file.startswith("projects"):
+            assert read() == {}
+        (tmp_path / file).symlink_to(tmp_path / "out/of/it")
+        with pytest.raises(Die) as e:
+            read()
+        assert str(tmp_path / file) in str(e.value) and "./install.sh" in str(e.value) and "--mount DIR" in str(e.value)

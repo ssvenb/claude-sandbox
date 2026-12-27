@@ -191,13 +191,12 @@ def with_secrets(env: dict, entries: dict) -> dict:
         entry = found[name] = {k: v for k, v in given.items() if not auth.file_field(k)}  # a file has its own place (auth.file_path), no path
         if any(map(auth.file_field, auth.fields(kind))) and not auth.NAME.fullmatch(name):
             raise ValueError(f"{name}: a name with a file takes letters, digits, '_', '-' and '.' only")
-        for k in kind["secrets"]:
-            if entry.get(k) == MASKED:
-                stored = auth.load(env) if stored is None else stored
-                saved = stored.get(name, {}).get(k)
-                if saved in (None, "", MASKED):
-                    raise ValueError(f"{name}: no {k} saved under this name (renamed?): enter it again")
-                entry[k] = saved
+        for k in [k for k, v in entry.items() if v == MASKED]:  # whichever it is: with a manifest that cannot be read each is shown so
+            stored = auth.load(env) if stored is None else stored
+            saved = stored.get(name, {}).get(k)
+            if saved in (None, "", MASKED):
+                raise ValueError(f"{name}: no {k} saved under this name (renamed?): enter it again")
+            entry[k] = saved
         auth.entry(env, name, entry["type"], found, known)
     return found
 

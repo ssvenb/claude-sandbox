@@ -63,7 +63,12 @@ def test_SEC_126_with_a_manifest_that_cannot_be_read_every_field_is_masked_but_t
     (tmp_path / "agents/broken").mkdir(parents=True)
     (tmp_path / "agents/broken/agent.json").write_text("{")
     monkeypatch.setattr(agent_interface, "ROOT", tmp_path / "agents")
-    assert held.ask(read="auth")["ok"]["config"] == {"k": {"type": "api-key", "key": settings_job.MASKED}}
+    held.put("auth.json", {"app": {"type": "github-app", "appId": "7"}}, 0o600)
+    shown = held.ask(read="auth")["ok"]["config"]
+    assert shown == {"app": {"type": "github-app", "appId": settings_job.MASKED}}
+    monkeypatch.undo()
+    assert held.ask(save="auth", value=shown) == {"ok": True}  # once it can be read again: what was not shown is kept, secret or not
+    assert json.loads((held.dir / "auth.json").read_text()) == {"app": {"type": "github-app", "appId": "7"}}
 
 
 def test_SEC_126_a_secret_of_a_type_no_longer_declared_is_masked_too(held):

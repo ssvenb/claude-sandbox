@@ -1,229 +1,176 @@
-"""An update from an earlier version, over a host of stand-ins (installers.py) whose Docker broker and services are stack_stub.py's (REQUIREMENTS.md › Services › The services' containers: STK-12, STK-19, STK-20): the user units of before are removed, and the sessions that run on the sandbox service of before are ended first, all at once, once there is a new host image. From
-real earlier versions, on a real Docker: test_stack_update.py.
+"""One whole run of the migration script (REQUIREMENTS.md › Installation and running › The migration script: MIG-04, MIG-05, MIG-08 to MIG-10, MIG-13 to MIG-15; SECURITY.md: SEC-134, SEC-135), on a host of the test's own (stack_host.py) with the version before installed by its own installers, a real Docker and a real systemd. Its sandbox service alone is played
+(migrating.SERVICE), so that what is asked of it, and what ran meanwhile, is known; with the real one, and sessions that are resumed after it: test_stack_update.py. What it does where something goes otherwise, each on a host of its own: test_migration_cases.py. What waits for later steps of stage 5: migrating.py.
 
-What does it is migrating.py's to say, and no other file depends on this one: the user has decided that a script of its own is to move an installation over, whose requirements are being written."""
-import json
-import os
+The script runs once for the file, as root, from a copy of root's own; each test looks at what it said, did and left."""
 import re
-import socket
-import threading
-import time
 
 import pytest
 
-from acceptance.installers import EXECUTOR_UNIT, SWEEP_UNITS, calls
-from acceptance.migrating import moved_over
-from acceptance.services import SANDBOX_UNIT
-from acceptance.stack_stub import IN_THE_STACK, Service
+from acceptance import stack_host
+from acceptance.migrating import (BIND, BROKER, DIRECTORIES, ENVIRONMENT, KEY, LAUNCHER, ORCHESTRATOR, OLD_UNITS, SCRIPT, SERVICES, SESSIONS, SWEEP, UNITS, WEB, container, differ, events, installed, left, listing, migrate, owned,
+                                  snapshot)
+from acceptance.stack_host import BEFORE, HOME, NAME, STATE
 
-pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="it runs as a user that is not root")
-OLD_UNITS = [f"claude-sandbox-{n}.service" for n in IN_THE_STACK]  # an earlier version's (STK-12), the sandbox service's among them
-CHANGES = ("image.build", "image.remove", "stack.up", "stack.restart")
-STATE = ".local/state/claude-sandbox"
-
-
-def ok(done):
-    assert done.returncode == 0, f"exit status {done.returncode}\n{done.stdout[-1500:]}{done.stderr[-2500:]}"
-    return done
-
-
-# --- STK-12: the units -----------------------------------------------------------------------------------------------------------------------------------------------
-
-def test_STK_12_an_earlier_versions_units_are_removed_before_the_stack_comes_up(user):
-    """STK-12, STK-01, JOB-03, SVC-63: the seven services' user units of an earlier version, the user's executor's and the sweep's timer with its service, none with a session that runs, are stopped, disabled and removed, before `stack.up`, those of the sweep first; the services' directories stay as they are; none
-    of them is registered or started; of sessions nothing is said."""
-    of_before = [*OLD_UNITS, EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]
-    units = with_units(user, *of_before)
-    kept = user.home / STATE / "agent/homes"
-    kept.mkdir(parents=True)
-    for folder in (kept.parent, kept.parent.parent):
-        folder.chmod(0o700)
-    (kept / "file").write_text("kept")
-    there = []
-    answer = user.stack._answer
-    user.stack._answer = lambda op, *a: (there.append([u for u in of_before if (units / u).exists()]) if op == "stack.up" else None) or answer(op, *a)
-    done = ok(moved_over(user))
-    assert there == [[]], f"STK-12: as the stack was brought up, these were there still: {there}"
-    assert not [p for p in units.rglob("*") if p.name in of_before], "STK-12: a unit's file or link is left"
-    at = {}
-    for unit in of_before:
-        ended = [(i, c) for i, c in enumerate(done.log) if c.startswith(("systemctl --user disable", "systemctl --user stop")) and unit in c.split()]
-        stops = [i for i, c in ended if "stop" in c or "--now" in c]
-        assert stops and [c for _, c in ended if "disable" in c], f"STK-12: {unit}: {ended}"
-        at[unit] = min(stops)
-        assert not [c for c in calls(done, "systemctl --user enable", "systemctl --user restart", "systemctl --user start") if unit in c], f"STK-01, STK-30: {unit} was registered or started"
-    assert max(at[u] for u in SWEEP_UNITS) < min(at[u] for u in of_before if u not in SWEEP_UNITS), f"STK-12: the sweep's not first: {at}"
-    assert (kept / "file").read_text() == "kept"
-    assert "/workspace" not in done.stdout + done.stderr, "STK-20: it speaks of sessions it ends, and there is none"
+COPY = "/root/its own copy"
+SAID = "/run/migration-said"
+SECRETS = {"the environment file": "of-the-environment-file", "a run's credentials": "of-a-runs-credentials"}
+KEPT = tuple(f"{STATE}/{at}" for at in ("sessions/0a1b2c3d/meta.json", "runs/0a1b2c.json", "agent/homes/claude/0a1b2c/settings.json", "plugin-data/plugins/of-before/entry"))  # of what stays in the state, a file each
+LIVE = [s for s in SESSIONS if s["live"]]
+# A module of the standard library's name each, that Python would take from the directory it is run in, or the script lies in, without `-I`.
+TRAPS = ("json", "socket", "subprocess", "pathlib", "argparse")
+CONTAINERS = {"sandbox-000001": ("run", "1234"), "sandbox-aaaaaa": ("create", "1234"), "claude-sandbox-demo-777777": ("run", "1234"), "sandbox-of-otto": ("run", "1777"), "somebodys": ("run", "")}
+WRONG = {"not root": ({"by": NAME}, "root"), "no user of the host": ({"user": "ghost"}, "ghost"), "root": ({"user": "root"}, "root"), "another user than the broker's": ({"user": "otto"}, NAME)}
 
 
-# --- STK-19, STK-20, STK-12: the sessions of before ------------------------------------------------------------------------------------------------------------
-
-def with_units(user, *names: str):
-    """The user units of an earlier version, there: those named, else each service's; their folder."""
-    units = user.user_units()
-    units.mkdir(parents=True, exist_ok=True)
-    for unit in names or OLD_UNITS:
-        (units / unit).write_text("[Service]\nExecStart=/of/an/earlier/version\n")
-    return units
-
-
-class OfBefore:
-    """The sandbox service of before part 4.3b2, played: it answers `list` and `stop` as it does, in version 2 of the wire at its address, or, as one of before stage 3 (`version=1`), a request of version 1 a connection, without a token, on `sessions/daemon.sock`, with nobody at its address until the stack is
-    brought up. `live`: how many sessions run beside one that has ended. A session that is told to stop ends `takes` seconds later (None: never), and the record of its run goes half as long after that, as its hooks have run. `.log` what happened, in its order: ("stop", id), ("over", run) and what the broker and
-    systemctl were asked by then."""
-
-    def __init__(self, user, version: int, live: int = 2, takes: float | None = 1.0):
-        self.user, self.takes, self.log, self.lock = user, takes, [], threading.Lock()
-        self.sessions = {f"{n:08x}": {"id": f"{n:08x}", "ui": "chat", "run_id": f"{n:06x}", "key": f"widget/{n:06x}", "meta": {"project": f"widget-{n}", "kind": "run", "role": "", "branch": ""}, "started": 1.0, "exit": 0 if n == 0 else None, "status": "idle",
-                                          "ready": True, "title": f"the title of {n}", "tool": None, "said": "", "cost": None, "context": None, "waiting": 0, "todos": [], "info": {}, "lost": False, "events": 1} for n in range(live + 1)}
-        self.folder = user.home / STATE / "sessions"
-        self.folder.mkdir(parents=True)
-        (user.home / STATE).chmod(0o700), self.folder.chmod(0o700)
-        for s in self.sessions.values():
-            if s["exit"] is None:
-                self.record(s).mkdir(parents=True)
-                (self.record(s) / "run.json").write_text(json.dumps({"id": self.record(s).name, "args": {"env": {}}}))
-        user.stack.answering.pop("sandbox").__exit__()
-        self.threads, answer = [], user.stack._answer
-        service = Service(user.home, "sandbox", {"hello": OP, "ping": OP, "list": OP, "stop": {**OP, "args": {"id": {"type": "string", "required": True}}}, "remove": {**OP, "args": {"id": {"type": "string", "required": True}}}}, answer=self.answer)
-        if version == 2:
-            user.stack.answering["sandbox"] = service.__enter__()
-        else:
-            self.server = socket.socket(socket.AF_UNIX)
-            self.server.bind(str(self.folder / "daemon.sock"))
-            self.server.listen(8)
-            threading.Thread(target=self.version_1, daemon=True).start()
-
-        def answered(op, *a):
-            if op in CHANGES:
-                self.note(op, "")
-                if op == "stack.up" and "sandbox" not in user.stack.answering:
-                    user.stack.answering["sandbox"] = service.__enter__()  # the new one, in its container
-            return answer(op, *a)
-        user.stack._answer = answered
-
-    def record(self, s: dict):
-        return self.folder / "runs" / f"{s['run_id']}-1a2b3c4d"
-
-    def note(self, what: str, of: str) -> None:
-        """What happened, and which units of the services' had been ended by then."""
-        with self.lock:
-            asked = [ln for ln in self.user.logfile.read_text().splitlines() if ln.startswith("systemctl --user") and {"stop", "disable", "--now", "kill"} & set(ln.split()) and any(u in ln for u in (*OLD_UNITS, EXECUTOR_UNIT)) and "enable" not in ln.split()]
-            self.log.append((what, of, asked))
-
-    def answer(self, request: dict):
-        op, args = request.get("op"), request.get("args") or {}
-        if op == "list":
-            return {"ok": list(self.sessions.values())}
-        if op == "stop":
-            self.note("stop", args["id"])
-            if self.takes is not None:
-                self.threads.append(threading.Thread(target=self.ends, args=(self.sessions[args["id"]],), daemon=True))
-                self.threads[-1].start()
-            return {"ok": {}}
-        return {"ok": None}
-
-    def ends(self, s: dict) -> None:
-        time.sleep(self.takes)
-        s["exit"] = 0
-        time.sleep(self.takes / 2)
-        self.note("over", s["id"])
-        (self.record(s) / "run.json").unlink()
-
-    def version_1(self) -> None:
-        while True:
+@pytest.fixture(scope="module")
+def host():
+    """The host, migrated: `.before` its home before, `.done` what the script said, `.refused` what each of WRONG was answered and changed before that, `.again` what a second run was and changed."""
+    stack_host.needed()
+    h = stack_host.Host(of=BEFORE)
+    try:
+        installed(h, SESSIONS)
+        for name, (how, owner) in CONTAINERS.items():
+            container(h, how, name, *([f"claude-sandbox.owner={owner}"] if owner else []))
+        h.sh(f"""set -e
+echo 'OF_THE_USER={SECRETS["the environment file"]}' >>{ENVIRONMENT}
+mkdir -p {STATE}/credentials/runs/000001-1a2b3c4d/credentials {HOME}/.agent-workspaces/widget {HOME}/.local/share/claude-sandbox/data/p
+echo {SECRETS["a run's credentials"]} >{STATE}/credentials/runs/000001-1a2b3c4d/credentials/token
+mkdir -p {' '.join(at.rpartition('/')[0] for at in KEPT)}
+echo kept | tee {' '.join(KEPT)} >/dev/null
+echo kept | tee {HOME}/.agent-workspaces/widget/file {HOME}/.local/share/claude-sandbox/data/p/file {HOME}/.local/bin/mine >/dev/null
+printf '[Service]\\nExecStart=/bin/sleep infinity\\n[Install]\\nWantedBy=default.target\\n' >{UNITS}/claude-sandboxes-of-mine.service
+systemctl --user daemon-reload; systemctl --user enable --now claude-sandboxes-of-mine.service 2>&1""", user=NAME)
+        h.sh(f"mkdir '{COPY}'; cp '{h.checkout}/{SCRIPT}' '{COPY}/' 2>/dev/null; for m in {' '.join(TRAPS)}; do echo 'raise SystemExit(\"a module beside the script was loaded\")' >'{COPY}'/$m.py; done")
+        was = snapshot(h)
+        h.refused = {}
+        for why, (how, _) in WRONG.items():
             try:
-                conn, _ = self.server.accept()
-            except OSError:
-                return
-            with conn, conn.makefile("rwb") as f:
-                for line in f:
-                    request = json.loads(line)
-                    said = {"ok": {"service": "claude-sandbox-sandbox.service", "v": 1, "ops": {}}} if request["op"] == "hello" else self.answer(request) if request.get("v") == 1 and "token" not in request else \
-                        {"error": {"kind": "bad_request", "message": "of another version"}}
-                    f.write(json.dumps(said).encode() + b"\n")
-                    f.flush()
-
-    def did(self, what: str) -> list[int]:
-        return [i for i, (w, _, _) in enumerate(self.log) if w == what]
-
-
-OP = {"args": {}, "stream": False, "callers": ["driver"]}
+                done = migrate(h, **how)
+            except AssertionError as e:  # there is no script: each test says so
+                done = e
+            h.refused[why] = done, differ(was, was := snapshot(h)), events(h)
+        h.key = h.sh(f"python3 -I -c \"print(open('{KEY}', 'rb').read().hex())\"").strip()
+        h.before = listing(h, HOME)
+        try:
+            h.done = migrate(h, script=f"{COPY}/{SCRIPT}", shown=SAID)
+            h.after, h.events = listing(h, HOME), events(h)
+            was = snapshot(h)
+            h.again = migrate(h), differ(was, snapshot(h))
+        except AssertionError as e:
+            h.done = e
+        yield h
+    finally:
+        h.close()
 
 
 @pytest.fixture
-def before(host, short_tmp, request):
-    """The host `user` has, its HOME's path short, as a user's is: a socket's address has room for 107 bytes."""
-    host.home = short_tmp / "home"
-    host.home.mkdir()
-    return request.getfixturevalue("user")
+def migrated(host):
+    """The host once the script is through; the test fails here where it was not."""
+    if isinstance(host.done, AssertionError):
+        raise host.done
+    assert host.done.status == 0, f"MIG-15: the script ended with status {host.done.status}:\n{host.done.said[-3000:]}"
+    return host
 
 
-@pytest.mark.parametrize("version", [2, 1], ids=["version 2 of the wire", "version 1, before stage 3"])
-def test_STK_19_STK_20_STK_12_the_sessions_of_before_are_stopped_all_at_once_before_a_service_ends(before, version):
-    """STK-19, STK-20, STK-12: two sessions run on the sandbox service of before, a third has ended: once the host image is built install.sh has it stop the two, both before the first has ended, and none twice; not before each has ended and its run's record is gone does it stop a service's unit, or the user's executor's, which the runs' exit hooks may need as well, or bring the stack up;
-    it asks nothing. It prints one line that says that two sessions end and that what is not pushed from /workspace is lost, and after it each of the two by its id, project and title, and that it can be resumed; of the ended one nothing."""
-    units, old = with_units(before, *OLD_UNITS, EXECUTOR_UNIT, *SWEEP_UNITS), OfBefore(before, version)
-    done = ok(moved_over(before))
-    order = [(what, of) for what, of, _ in old.log]
-    assert sorted(of for what, of in order if what == "stop") == ["00000001", "00000002"], f"STK-19: told to stop were {order}"
-    assert order[0][0] == "image.build" and max(old.did("stop")) < min(old.did("over")), f"STK-19: not once the image is built, or not all at once: {order}"
-    assert len(old.did("over")) == 2 and max(old.did("over")) < min(old.did("stack.up")), f"STK-19: the stack was brought up while a run was ending: {order}"
-    ended = {(what, of): asked for what, of, asked in old.log if what in ("stop", "over") and asked}
-    assert not ended, f"STK-12, STK-19: a service's unit was ended while a session's hooks may ask it: {ended}"
-    assert not [u for u in (*OLD_UNITS, EXECUTOR_UNIT, *SWEEP_UNITS) if (units / u).exists()], "STK-12: a unit of before is there still"
-    lines = done.stdout.splitlines()
-    [said] = [i for i, line in enumerate(lines) if "/workspace" in line] or [None]
-    assert said is not None and re.search(r"\b2\b", lines[said]) and "lost" in lines[said], f"STK-20: {done.stdout[-2500:]}"
-    for n in (1, 2):
-        named = [i for i, line in enumerate(lines) if all(word in line for word in (f"0000000{n}", f"widget-{n}", f"the title of {n}"))]
-        assert named and named[0] > said, f"STK-20: the session {n} is not named after that by its id, project and title:\n{done.stdout[-2500:]}"
-    assert "resume" in done.stdout[done.stdout.index("/workspace"):] and "the title of 0" not in done.stdout, f"STK-20: {done.stdout[-2500:]}"
+def at(host, what: str) -> list[int]:
+    return [i for i, e in enumerate(host.events) if e["what"] == what]
 
 
-def test_STK_19_a_session_that_does_not_end_is_waited_for_120_s_and_no_longer(before):
-    """STK-19: one session never ends: install.sh goes on 120 s after it asked: the units of before are ended and the stack is brought up, by whose sandbox service the rest is done (SBX-49); exit status 0."""
-    units, old = with_units(before), OfBefore(before, 2, live=1, takes=None)
-    asked, answer = [], old.answer
-    before.stack.answering["sandbox"].reply = lambda r: (asked.append(time.monotonic()) if r.get("op") == "stop" else None) or answer(r)
-    up, stack = [], before.stack._answer
-    before.stack._answer = lambda op, *a: (up.append(time.monotonic()) if op == "stack.up" else None) or stack(op, *a)
-    ok(moved_over(before))
-    assert asked and up, f"STK-19: told to stop: {len(asked)}, brought up: {len(up)}"
-    assert up[0] - asked[0] >= 115, f"STK-19: it waited {up[0] - asked[0]:.0f} s"
-    assert not [u for u in OLD_UNITS if (units / u).exists()], "STK-12: a unit of before is there still"
+@pytest.mark.parametrize("why", WRONG)
+def test_MIG_05_a_wrong_user_or_one_whose_broker_is_anothers_stops_it_before_it_changes_anything(host, why):
+    """MIG-05: run by NAME and not by root; for a user there is not; for root; and for OTTO, while the Docker broker of the version before is NAME's: exit status 1 and a message that names what is wrong, in the last case NAME; every unit runs as it did, no session was asked to stop, and every file and container is as it was."""
+    done, changed, heard = host.refused[why]
+    if isinstance(done, AssertionError):
+        raise done
+    assert done.status == 1 and WRONG[why][1] in done.said and "Traceback" not in done.said, f"MIG-05: {why}: exit status {done.status}: {done.said[-1500:]}"
+    assert not changed, f"MIG-05: {why}: {changed}"
+    assert not [e for e in heard if e["what"] in ("stop", "stopping")], f"MIG-05: {why}: {[(e['what'], e['of']) for e in heard]}"
 
 
-def test_STK_19_an_old_service_that_does_not_answer_holds_nothing_up(before):
-    """STK-19 ("and that service answers"), STK-12: the sandbox service's unit of before is there, and nothing answers, at its address or on its socket: install.sh ends the units and brings the stack up, whose sandbox service ends what is left (SBX-49); exit status 0."""
-    units = with_units(before)
-    old = OfBefore(before, 1)
-    old.server.close()
-    (old.folder / "daemon.sock").unlink()
-    ok(moved_over(before))
-    assert not old.did("stop") and old.did("stack.up") and not [u for u in OLD_UNITS if (units / u).exists()], old.log
+def test_MIG_04_from_a_copy_of_roots_own_with_nothing_beside_it_and_nobody_to_answer_it_moves_all_in_one_run(migrated):
+    """MIG-04, MIG-10, MIG-13: run on a terminal nobody types at, from a directory of root's where the script lies alone, beside files that Python without `-I` would take for its own modules: exit status 0, and of the version before nothing is left: no unit, of a service's, a driver's or the sweep's, no launcher of the web UI's, no broker, no container of NAME's."""
+    assert not left(migrated), f"MIG-04, MIG-10, MIG-13: there is still: {left(migrated)}\n{migrated.done.said[-2500:]}"
 
 
-def test_STK_19_an_install_after_the_update_ends_no_session(before):
-    """STK-19, STK-12 ("when install.sh is to remove the sandbox service's systemd user unit"), SVC-38: no unit of the sandbox service's is there: the service that answers is the stack's: install.sh, with a new image to build, stops no session and speaks of none."""
-    old = OfBefore(before, 2)
-    done = ok(moved_over(before))
-    assert old.did("image.build") and old.did("stack.up") and not old.did("stop"), f"STK-19: an update ended sessions: {old.log}"
-    assert "/workspace" not in done.stdout, done.stdout[-1500:]
+def test_MIG_08_before_anything_ends_one_line_says_how_many_sessions_do_and_what_is_lost(migrated):
+    """MIG-08: as the first unit was told to stop and the first session was, the terminal had one line already that says that 2 sessions end (a third had ended before) and that what is not pushed from /workspace is lost; and there is no second."""
+    first = next(e for e in migrated.events if e["what"] in ("stopping", "stop"))
+    for when, said in ((f"as {first['of']} was told to stop", first["said"]), ("at the end", migrated.done.said)):
+        lines = [line for line in said.splitlines() if "/workspace" in line]
+        assert len(lines) == 1 and re.search(r"\b2\b", lines[0]) and "lost" in lines[0], f"MIG-08: {when}: {lines}: it had said:\n{said[-1500:]}"
 
 
-STOPS = {"no Docker broker": lambda u: u.stack.env.update(CLAUDE_SANDBOX_BROKER=str(u.tmp / "none.sock")), "no compose file": lambda u: setattr(u.stack, "template", None),
-         "a compose file of before": lambda u: setattr(u.stack, "template", u.stack.template - 1), "an older engine": lambda u: setattr(u.stack, "engine", "27.5.1"),
-         "a build that fails": lambda u: u.stack.fails.update({"image.build": {"exit": 1}}), "no lingering": lambda u: u.linger("no")}
+def test_MIG_09_the_drivers_and_the_sweep_first_then_every_session_at_once_with_the_services_there(migrated):
+    """MIG-09: as the first session was told to stop neither the web UI, the orchestrator driver nor the sweep's timer ran any more, and each service did; each of the two that ran was told so, once, both before either had ended, and the one that had ended was not; and as each run's hooks were through every service still ran and none had been told to stop."""
+    order = [(e["what"], e["of"]) for e in migrated.events if e["what"] != "connected"]
+    stops, overs = at(migrated, "stop"), at(migrated, "over")
+    assert stops and not {WEB, ORCHESTRATOR, *SWEEP} & set(migrated.events[stops[0]]["active"]), f"MIG-09: as the first session was told to stop there ran {migrated.events[stops[0]]['active'] if stops else 'no session told to'}: {order}"
+    assert sorted(migrated.events[i]["of"] for i in stops) == sorted(s["id"] for s in LIVE), f"MIG-09: told to stop were {[migrated.events[i]['of'] for i in stops]}: {order}"
+    assert len(overs) == 2 and all(migrated.events[i]["together"] for i in overs), f"MIG-09: one session waited for another to end: {order}"
+    for i in (*stops, *overs):
+        assert set(SERVICES) <= set(migrated.events[i]["active"]), f"MIG-09: at {order} a service was gone: there ran {migrated.events[i]['active']}"
+    ended = [i for i in at(migrated, "stopping") if migrated.events[i]["of"] in SERVICES]
+    assert ended and min(ended) > max(overs), f"MIG-09, MIG-10: a service was told to stop while a run was ending: {order}"
 
 
-@pytest.mark.parametrize("why", STOPS)
-def test_STK_19_an_install_that_stops_before_the_image_is_built_ends_no_session(before, why):
-    """STK-19 ("once the host image is built"), STK-09 ("before it ends a session"), STK-15, STK-05, SVC-04: install.sh stops, for each reason it may have before there is a new image: exit status 1, no session was told to stop, and the sandbox service's unit of before is as it was."""
-    units, old = with_units(before), OfBefore(before, 2)
-    STOPS[why](before)
-    done = moved_over(before)
-    assert done.returncode == 1, f"the check itself: with {why}: exit status {done.returncode}\n{done.stderr[-1500:]}"
-    assert not old.did("stop"), f"STK-19: with {why} the sessions were ended for nothing: {old.log}"
-    assert (units / SANDBOX_UNIT).exists() and not [c for c in calls(done, "systemctl --user stop", "systemctl --user disable") if SANDBOX_UNIT in c], f"STK-12: with {why} the unit was ended"
+def test_MIG_10_every_container_with_NAMEs_label_goes_before_the_services_do_and_no_other(migrated):
+    """MIG-10: the agent's container of a run, one of a run that has ended and a demo's, each with the owner's label and NAME's uid, are removed, all before the first service was told to stop, by Docker's own events; another user's and one without the label are there and run."""
+    assert not owned(migrated), f"MIG-10: {owned(migrated)}"
+    assert migrated.docker("ps", "--format", "{{.Names}}").split() and set(migrated.docker("ps", "--format", "{{.Names}}").split()) == {"sandbox-of-otto", "somebodys"}, "MIG-10: another's container was removed or ended"
+    destroyed = {name: int(when) for name, when in (line.split() for line in migrated.sh("docker events --since 1h --until \"$(date +%s)\" --filter event=destroy --format '{{.Actor.Attributes.name}} {{.TimeNano}}'").splitlines())}
+    first = min(e["at"] for e in migrated.events if e["what"] == "stopping" and e["of"] in SERVICES)
+    ours = [name for name, (_, owner) in CONTAINERS.items() if owner == "1234"]
+    assert all(destroyed.get(name, first) < first for name in ours), f"MIG-10: as the first service was told to stop these were there: {[n for n in ours if destroyed.get(n, first) >= first]}"
+
+
+def test_MIG_13_nothing_else_of_the_home_is_another(migrated):
+    """MIG-13, SEC-134: of the home there are gone the old units with their drop-ins, the web UI's launcher and the environment file alone; all else is as it was: a unit of NAME's own whose name begins alike, which runs, the settings; and of the three directories that the stack goes by until step 5.1 all that no service of before writes by itself: the service key, the sessions, the
+    runs' records, the home copies, the plugins' and the projects' data, what lies in ~/.agent-workspaces; and nothing there is root's."""
+    changed = {path for path in {*migrated.before, *migrated.after} if migrated.before.get(path) != migrated.after.get(path)}
+    # What the services of before keep there by themselves, and the played one's records of its runs.
+    may = re.compile("|".join([rf"{re.escape(STATE)}/.*(daemon\.sock|\.lock)", rf"{re.escape(STATE)}/(delegation|agent|credentials|credproxy|plugin-data|poll)/.*", rf"{re.escape(STATE)}/sessions/runs(/.*)?", re.escape(ENVIRONMENT),
+                               rf"{re.escape(UNITS)}/(.*\.wants/)?({'|'.join(map(re.escape, OLD_UNITS))})(\.d(/.*)?)?", rf"{re.escape(UNITS)}/[a-z.]+\.wants", re.escape(LAUNCHER), rf"{re.escape(HOME)}/\.local/share/systemd(/.*)?",
+                               r".*/__pycache__(/.*)?"]))
+    wrong = sorted(path for path in changed if not may.fullmatch(path))
+    assert not wrong, f"MIG-13: in the home these are another than before: {wrong[:20]}"
+    assert all(at in migrated.before for at in KEPT), "the check itself"
+    assert not changed & set(KEPT), f"MIG-13: of the state these are another: {sorted(changed & set(KEPT))}"
+    roots = [path for path, its in migrated.after.items() if its[1] == 0 and migrated.before.get(path, [None] * 4)[1] != 0]
+    assert not roots, f"SEC-134: the script left files of root's in the home: {roots[:10]}"
+    assert migrated.sh("systemctl --user is-active claude-sandboxes-of-mine.service", user=NAME).strip() == "active", "MIG-13: a unit of NAME's own was ended"
+
+
+def test_SEC_134_the_sandbox_service_of_before_is_asked_as_NAME(migrated):
+    """SEC-134: whoever connected to that service's socket, which lies in NAME's home, was NAME, not root."""
+    who = {e["of"] for e in migrated.events if e["what"] == "connected"}
+    assert who == {str(stack_host.UID)}, f"SEC-134: the uids that connected: {who}"
+
+
+def test_SEC_135_it_prints_no_key_no_token_and_nothing_of_the_environment_file(migrated):
+    """SEC-135."""
+    for what, secret in {**SECRETS, "the service key": migrated.key}.items():
+        assert secret and secret not in migrated.done.said, f"SEC-135: it prints {what}:\n{migrated.done.said}"
+
+
+def test_MIG_15_it_says_what_ended_what_it_removed_how_the_web_UI_was_bound_and_what_comes_next(migrated):
+    """MIG-15: after the line of what is lost: each session that ended by its id, project and title, and that it can be resumed with its conversation, of the one that had ended before nothing; each old unit, the launcher and root's copy of the broker as removed; `--bind HOST` as the web UI's old unit had it, for ./install.sh; nothing of the three directories which the stack goes by until step 5.1; and, last, the two commands that come next, in their
+    order, install-host.sh's with NAME."""
+    said = migrated.done.said
+    _, _, after = said.partition("/workspace")
+    for s in LIVE:
+        assert [line for line in after.splitlines() if all(word in line for word in (s["id"], s["project"], s["title"]))], f"MIG-15: the session {s['id']} is not named by its id, project and title:\n{said}"
+    assert re.search(r"\bresum", after) and "conversation" in after, f"MIG-15: it does not say that they can be resumed with their conversation:\n{said}"
+    assert SESSIONS[0]["id"] not in said and SESSIONS[0]["title"] not in said, f"MIG-15: it names a session that it did not end:\n{said}"
+    unnamed = [what for what in (*(u for u in OLD_UNITS if u != SWEEP[1]), "claude-sandbox-web", BROKER) if what not in after]
+    assert not unnamed, f"MIG-15: it does not say that it removed {unnamed}:\n{said}"
+    assert re.search(rf"--bind[ =]{re.escape(BIND)}\b", after), f"MIG-15: `--bind {BIND}` is not named:\n{said}"
+    assert not [at for at in DIRECTORIES if at.removeprefix(HOME) in said], f"MIG-15: until step 5.1 the stack goes by these directories, and it speaks of them:\n{said}"
+    first, second = after.rfind(f"install-host.sh --user {NAME}"), after.rfind("/install.sh")
+    assert 0 <= first < second, f"MIG-15: the two commands that come next are not named in their order:\n{said}"
+
+
+def test_MIG_14_run_again_it_changes_nothing_says_so_and_ends_with_status_0(migrated):
+    """MIG-14: nothing of the version before is there any more: a second run says so, ends with exit status 0 and changes no file, unit or container."""
+    done, changed = migrated.again
+    assert done.status == 0 and re.search(r"\bnothing\b", done.said, re.I) and "/workspace" not in done.said, f"MIG-14: exit status {done.status}:\n{done.said[-1500:]}"
+    assert not changed, f"MIG-14: {changed}"

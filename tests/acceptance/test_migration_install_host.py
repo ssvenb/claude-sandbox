@@ -1,112 +1,87 @@
-"""What install-host.sh says of the sessions that an update from a version before the services' stack ends (REQUIREMENTS.md › install-host.sh: INST-155), over a host of stand-ins (installers.py).
-
-What does it is migrating.py's to say, and no other file depends on this one: the user has decided that a script of its own is to move an installation over, whose requirements are being written."""
+"""install-host.sh refuses an installation of the version before that was not migrated (REQUIREMENTS.md › Installation and running › The migration script: MIG-02), over a host of stand-ins (installers.py). What moves it over: test_migration.py."""
 import json
 import os
-import re
 import shutil
-import subprocess
 
 import pytest
 
+from acceptance.installers import calls, changes, file_hosts, tree
+from acceptance.migrating import names_the_script
 from support.harness import REPO
-
-from acceptance.installers import tree
-from acceptance.migrating import set_up_by_root
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the stand-ins make a user that is not root look like root")
 
 
-# --- INST-155: the sessions of a version before the services' stack, whose broker's restart ends them ------------------------------
-
-def of_before(host, *running: str, stopped: tuple = (), unlabelled: tuple = (), broker: str = "before the stack") -> dict:
-    """A host with containers of these names, those `running` and `stopped` with the owner's label, and root's copy of the Docker broker: of a version `before the stack`, whose directory has no stack.py; one `with the stack`; or `none`. What install-host.sh writes, as it is there now."""
+def of_before(host, *running: str, says: bool = True) -> None:
+    """Root's copy of the Docker broker and its units as the version before set them up: without stack.py, mounts.py and a compose file; and the agents' containers `running`, of which Docker `says` nothing where that is so."""
     host.root()
-    if broker != "none":
-        assert host.install_host().returncode == 0
-        (host.broker / "broker.py").write_text("# of an earlier version\n")
-        if broker == "before the stack":
-            for name in ("stack.py", "mounts.py"):
-                (host.broker / name).unlink(missing_ok=True)
-            shutil.rmtree(host.compose)
-    owned = {"claude-sandbox.owner": "1001"}
-    there = [(name, True, owned) for name in running] + [(name, False, owned) for name in stopped] + [(name, True, {}) for name in unlabelled]
-    (host.tmp / "containers.json").write_text(json.dumps([{"id": f"{n:064x}", "name": name, "image": "sha256:" + "0" * 64, "labels": labels, "running": runs} for n, (name, runs, labels) in enumerate(there, 1)]))
-    return tree(host.broker)
+    assert host.install_host().returncode == 0, "the check itself"
+    for name in ("stack.py", "mounts.py"):
+        (host.broker / name).unlink()
+    (host.broker / "broker.py").write_text("# of the version before\n")
+    for unit in host.units.glob("claude-sandbox-stack.service"):
+        unit.unlink()
+    shutil.rmtree(host.compose)
+    host.cache("2GB")
+    (host.tmp / "containers.json").write_text(json.dumps([{"id": f"{n:064x}", "name": name, "image": "sha256:" + "0" * 64, "labels": {"claude-sandbox.owner": "1001"}, "running": True} for n, name in enumerate(running, 1)]))
+    if not says:
+        text = (host.stubs / "docker").read_text().split("\n", 2)
+        (host.stubs / "docker").write_text("\n".join([*text[:2], 'case "$1 $2" in ps*|"container ls"*|"container list"*|inspect*) echo "Error response from daemon: context deadline exceeded" >&2; exit 1 ;; esac', text[2]]))
 
 
-def says_nothing(host) -> None:
-    """Docker answers which version it is, and not which containers there are."""
-    text = (host.stubs / "docker").read_text().split("\n", 2)
-    (host.stubs / "docker").write_text("\n".join([*text[:2], 'case "$1 $2" in ps*|"container ls"*|"container list"*|inspect*) echo "Error response from daemon: context deadline exceeded" >&2; exit 1 ;; esac', text[2]]))
+@pytest.mark.parametrize("sessions", ["none runs", "two run", "Docker does not say"])
+def test_MIG_02_beside_the_broker_of_the_version_before_it_stops_and_names_the_script_before_it_changes_anything(host, sessions):
+    """MIG-02: root's copy of the broker has no stack.py: exit status 1 and a message with `sudo DIR/migrate-to-stack.py --user NAME`, whichever sessions run; no package is installed, though jq and Sysbox are missing, the build cache is as small as it was, no unit or file is another and systemd and Docker were told nothing. Run again, the same."""
+    of_before(host, *(["sandbox-0a1b2c", "sandbox-d4e5f6"] if sessions != "none runs" else []), says=sessions != "Docker does not say")
+    host.without("jq", "sysbox-runc")
+    before = file_hosts(host)
+    for _ in range(2):
+        done = host.install_host()
+        said = done.stdout + done.stderr
+        assert done.returncode == 1 and names_the_script(done.stderr, REPO, "svc") and "❌ install-host.sh: " in done.stderr, f"MIG-02: exit status {done.returncode}:\n{said[-2500:]}"
+        assert file_hosts(host) == before, "MIG-02: files were changed"
+        assert changes(done) == [] and calls(done, "curl", "docker rm", "docker stop", "docker restart") == [], f"MIG-02: {done.log}"
 
 
-def ending(done) -> list[str]:
-    """The warnings that sessions end."""
-    return [line for line in done.stderr.splitlines() if line.startswith("⚠️") and "sessions" in line and "/workspace" in line]
-
-
-def test_INST_155_install_host_names_the_sessions_that_an_older_brokers_restart_ends_and_goes_on(host):
-    """INST-155: root's copy of the broker is of a version without the stack, and two sessions' agents run: one warning that the running sessions end now and that what is not pushed from /workspace is lost, with the RUN_ID of both; not of a container that has ended, of one of that form without the owner's
-    label, or of any other of the sandbox's. It asks nothing (its input is empty) and goes on: exit status 0, the new broker in place. Run again, with that one there: no such warning."""
-    of_before(host, "sandbox-0a1b2c", "sandbox-d4e5f6", "claude-sandbox-demo-777777", "sandbox-0a1b2c-x", stopped=("sandbox-aaaaaa",), unlabelled=("sandbox-bbbbbb",))
-    done = set_up_by_root(host)
+@pytest.mark.parametrize("docker", ["says which containers run", "does not say"])
+@pytest.mark.parametrize("broker", ["of an earlier version of the stack", "none"])
+def test_MIG_02_beside_a_broker_with_the_stacks_program_or_none_it_goes_on_and_says_nothing_of_sessions(host, broker, docker):
+    """MIG-02, MIG-01: root's copy of the broker has stack.py, though its broker.py is another version's, or there is none; sessions run: install-host.sh goes on, exit status 0, with the broker of this checkout's in place, names no script and speaks of no session that ends (what INST-155 had it warn of)."""
+    of_before(host, "sandbox-0a1b2c", says=docker != "does not say")
+    if broker == "none":
+        shutil.rmtree(host.broker)
+        for unit in host.units.iterdir():
+            unit.unlink()
+    else:
+        (host.broker / "stack.py").write_text("# of an earlier version of the stack\n")
+    done = host.install_host()
     assert done.returncode == 0, done.stdout + done.stderr
-    [said] = ending(done) or [None]
-    assert said and "lost" in said and "end" in said, f"INST-155: not one warning that the sessions end: {done.stderr}"
-    assert sorted(set(re.findall(r"\b[0-9a-f]{6}\b", said))) == ["0a1b2c", "d4e5f6"], f"INST-155: {said}"
-    assert (host.broker / "stack.py").is_file() and (host.broker / "broker.py").read_text() != "# of an earlier version\n", "INST-155: it did not go on"
-    assert ending(set_up_by_root(host)) == [], "INST-155: warned though the broker has the stack's program by now"
+    assert (host.broker / "broker.py").read_bytes() == (REPO / "src/broker/broker.py").read_bytes(), "MIG-02: it did not go on"
+    assert "migrate-to-stack" not in done.stdout + done.stderr and "/workspace" not in done.stderr, f"MIG-02: {done.stderr}"
 
 
-def test_INST_155_where_docker_does_not_say_which_containers_run_it_says_that_it_cannot_tell(host):
-    """INST-155: the same broker, and Docker does not say which containers run: the warning says that the running sessions end now, what is lost, and that it cannot tell which sessions run; exit status 0, the new broker in place."""
-    of_before(host, "sandbox-0a1b2c")
-    says_nothing(host)
-    done = set_up_by_root(host)
-    assert done.returncode == 0, done.stdout + done.stderr
-    [said] = ending(done) or [None]
-    assert said and "lost" in said and "end" in said and re.search(r"\b(cannot|can't|not)\b.*\btell\b|\bcannot be told\b", said), f"INST-155: {done.stderr}"
-    assert "0a1b2c" not in said and (host.broker / "stack.py").is_file(), said
+def test_MIG_02_a_first_install_that_was_cut_short_is_not_taken_for_the_version_before(host):
+    """MIG-02 ("as the version before set it up"), INST-154: on a host with nothing of the sandbox's install-host.sh is ended by the system once it has put its first file, its second and so on in place, so that root's copy of the broker may have no stack.py yet: the next run goes on, and all is there."""
+    host.root()
+    real = os.path.realpath(host.system / "mv")
+    cut = []
+    for n in range(1, 12):
+        for folder in (host.broker, host.compose):
+            shutil.rmtree(folder, ignore_errors=True)
+        for unit in host.units.iterdir():
+            unit.unlink()
+        count = host.tmp / "moved"
+        count.write_text("")
+        host.stub("mv", f'"{real}" "$@" || exit\necho x >>"{count}"\n[ "$(wc -l <"{count}")" != {n} ] || kill -9 $PPID\n')
+        if host.install_host().returncode == 0:
+            break
+        cut.append(sorted(p.name for p in host.broker.iterdir()) if host.broker.exists() else [])
+        (host.stubs / "mv").unlink()
+        done = host.install_host()
+        assert done.returncode == 0, f"MIG-02, INST-154: cut short with {cut[-1]} in {host.broker}: {done.stderr[-1500:]}"
+        assert {"broker.py", "stack.py"} <= set(tree_names(host.broker)), cut[-1]
+    assert [names for names in cut if "broker.py" in names or "stack.py" in names], f"the check itself: it was never cut short between two files: {cut}"
 
 
-@pytest.mark.parametrize("docker", ["says which", "does not say"])
-@pytest.mark.parametrize("broker", ["with the stack", "none"])
-def test_INST_155_beside_a_broker_that_has_the_stacks_program_or_none_nothing_is_warned(host, broker, docker):
-    """INST-155: a session's agent runs, and root's copy of the broker has `stack.py` (its sessions go on through a restart: SVC-38), though it is of an earlier version and is replaced, or there is no broker at all: no such warning, whether or not Docker says which containers run."""
-    of_before(host, "sandbox-0a1b2c", broker=broker)
-    if docker == "does not say":
-        says_nothing(host)
-    done = set_up_by_root(host)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert ending(done) == [] and (host.broker / "broker.py").read_text() != "# of an earlier version\n", f"INST-155: {done.stderr}"
-
-
-def test_INST_155_without_a_session_that_runs_nothing_is_warned(host):
-    """INST-155: the broker of before is replaced while no container of a session's agent runs, only one that has ended and others of the sandbox's: no such warning."""
-    of_before(host, "claude-sandbox-demo-777777", stopped=("sandbox-aaaaaa",))
-    done = set_up_by_root(host)
-    assert done.returncode == 0 and ending(done) == [], f"INST-155: {done.returncode}: {done.stderr}"
-
-
-@pytest.mark.parametrize("docker", ["says which", "does not say"])
-def test_INST_155_the_warning_comes_before_the_brokers_first_file_is_another(host, docker):
-    """INST-155: "before it changes the first file of the broker": nobody reads what install-host.sh warns, so that the system ends it as it writes its first warning, which is this one: the broker's files, its units and the compose file are those of before, and systemd was told nothing."""
-    before = of_before(host, "sandbox-0a1b2c")
-    if docker == "does not say":
-        says_nothing(host)
-    units = tree(host.units)
-    said = host.tmp / "first"
-    read, write = os.pipe()
-    os.close(read)
-    try:
-        with open(said, "w") as out:
-            host.logfile.write_text("")
-            done = subprocess.run(["bash", str(REPO / "install-host.sh"), "--user", "svc"], env=host.env(), stdin=subprocess.DEVNULL, stdout=out, stderr=write, timeout=180, check=False)
-    finally:
-        os.close(write)
-    assert done.returncode != 0, "the check itself: it warned of nothing"
-    assert tree(host.broker) == before and tree(host.units) == units and not host.compose.exists(), f"INST-155: files were changed before the warning; it had come to:\n{said.read_text()}"
-    assert not [line for line in host.logfile.read_text().splitlines() if line.startswith("systemctl") and {"restart", "try-restart", "enable", "daemon-reload"} & set(line.split())], host.logfile.read_text()
-    whole = host.install_host()
-    assert whole.stderr.splitlines()[:1] == ending(whole)[:1] != [], f"the check itself: the first warning is another: {whole.stderr}"
+def tree_names(folder) -> list[str]:
+    return [os.path.basename(path) for path in tree(folder)]

@@ -5,7 +5,7 @@ the machine the tests run on: neither its Docker, nor its systemd, nor a stack i
 
     needed()                 skips the test where this machine has no Docker that can run such a container; in CI, whose runners can, fails instead
     Host()                   one, booted: a user NAME with lingering on, this checkout at `.checkout`, a git repository with one commit (`.commit`); with `of=<commit>` an earlier
-                             version's (EARLIER), as this repository's history has it, until `.updated()` puts this checkout in its place
+                             version's (BEFORE), as this repository's history has it, until `.updated()` puts this checkout in its place
       .sh(command, user=)    a shell command there, as root unless `user` says who: its output; `.run(…)` the same with its exit status, `.said`
       .install_host(*args)   sudo ./install-host.sh --user NAME …; `.install(*args)`  ./install.sh --yes --no-launchers --skip web … as NAME
       .ask(op, **args)       one request on the broker's socket, one of the stack's (`stack.…`) on its own (or `at=`), as NAME (or `who=`), on its wire: {"result"} or {"error", "refused"?}
@@ -100,9 +100,8 @@ def image() -> str:
     return IMAGE
 
 
-# Versions of the sandbox whose sessions the update to part 4.3b2 ends (ARCHITECTURE.md, The update to part 4.3b2): their commits, both in the history of what is merged.
-EARLIER = {"the first step of part 4.3b2": "56ba011b7928c5e5580da1b4f1e607094c2791e8",  # the sandbox service a user unit, the others in the stack; version 2 of the wire
-           "the default branch, before stage 4": "4aba9d06efb2cc1c0b965d5d6a5262fe61cdf2b8"}  # every service a user unit on a unix socket; version 1
+# The version before (REQUIREMENTS.md › The migration script): the default branch's as it was before the restructuring. Every service a user unit on a unix socket, version 1 of the wire.
+BEFORE = "4aba9d06efb2cc1c0b965d5d6a5262fe61cdf2b8"
 
 
 def earlier(commit: str) -> bytes:

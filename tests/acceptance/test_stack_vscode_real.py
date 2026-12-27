@@ -8,6 +8,7 @@ import shlex
 
 import pytest
 
+from acceptance import stack_host  # by this import test_ci_parts.py finds the files that bring a host of their own
 from acceptance.stack_host import NAME
 from acceptance.stack_runs import container, inside
 from acceptance.test_stack_vscode import PAGE, PORT, WS, direct, through, vscode, with_vscode  # noqa: F401  vscode: the fixture
@@ -42,6 +43,7 @@ print(json.dumps([r.status, hashlib.sha256(r.read()).hexdigest()]))
 
 @pytest.fixture(scope="module")
 def host():
+    assert stack_host.IMAGE
     yield from with_vscode()
 
 

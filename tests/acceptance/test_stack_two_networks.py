@@ -73,7 +73,10 @@ def sysbox(host) -> None:
     host.has.pop("netbird", None)
     no_sysbox(host)
     # Sysbox keeps its data on no overlayfs, which the root of this host is, itself a container: on its Docker's volume then, as a disk's.
-    host.sh("mkdir -p /var/lib/sysbox /var/lib/docker/test-sysbox && (mountpoint -q /var/lib/sysbox || mount --bind /var/lib/docker/test-sysbox /var/lib/sysbox)")
+    # A machine that is itself a container under Sysbox refuses that mount: none runs in another.
+    put = host.run("mkdir -p /var/lib/sysbox /var/lib/docker/test-sysbox && (mountpoint -q /var/lib/sysbox || mount --bind /var/lib/docker/test-sysbox /var/lib/sysbox)")
+    if put.status != 0:
+        missing(f"Sysbox has no place for its data on this machine: {put.said[-1500:]}")
     # Its file system is mounted by `fusermount3`, which AppArmor's profile of that name, a newer Ubuntu's, lets mount in some places alone: /mnt is one, Sysbox's own /var/lib/sysboxfs none. The profile is the kernel's, so it holds in this host too.
     host.sh("mkdir -p /mnt/sysboxfs /etc/systemd/system/sysbox-fs.service.d && printf '[Service]\\nExecStart=\\nExecStart=/usr/bin/sysbox-fs --mountpoint /mnt/sysboxfs\\n' >/etc/systemd/system/sysbox-fs.service.d/test.conf && systemctl daemon-reload")
     done = host.install_host(*PINNED)

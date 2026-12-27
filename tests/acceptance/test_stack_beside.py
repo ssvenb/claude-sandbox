@@ -305,9 +305,9 @@ def test_SEC_122_SEC_109_an_option_that_is_not_to_be_is_refused_and_nothing_is_a
 # --- SEC-122, STK-28: the flags as they were typed ------------------------------------------------------------------------------------------------------------------------------------
 
 def test_STK_28_INST_161_the_flags_are_kept_as_they_were_typed_and_hold_no_value_of_a_variable(stack):
-    """STK-28, INST-161, SEC-122: `stack.status` hands `./install.sh` the option `flags`: `--env` with the variable's name and `--mount` with the directory as it was typed, each a text, and the variable's value nowhere. A run without a flag has the option without one."""
+    """STK-28, INST-161, SEC-122: `stack.status` hands `./install.sh` the option `flags`: `--env` with the variable's name, `--mount` with the directory and `--skip` with the driver as they were typed, each a text, and the variable's value nowhere. A run without the first two has the option without them."""
     its = texts(options(stack).get("flags"))
-    assert {"MY_SECRET", EXTRA} <= set(its) and {"env", "mount"} <= {str(t).lstrip("-") for t in its} and all(isinstance(t, str) for t in its), f"STK-28: flags: {options(stack).get('flags')}"
+    assert {"MY_SECRET", EXTRA, "web"} <= set(its) and {"env", "mount", "skip"} <= {str(t).lstrip("-") for t in its} and all(isinstance(t, str) for t in its), f"STK-28: flags: {options(stack).get('flags')}"
     assert "of-nina-alone" not in json.dumps(its), "SEC-122: a variable's value is among the flags"
     try:
         done = stack.install()

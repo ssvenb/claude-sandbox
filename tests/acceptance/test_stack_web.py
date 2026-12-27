@@ -14,7 +14,7 @@ import pytest
 from acceptance import stack_host, web_stack
 from acceptance.stack_host import NAME, STATE, Up, confined, host_image
 from acceptance.stack_runs import container, names
-from acceptance.web_stack import DEMO, DEMOS, DRIVER, MARK, PORT, SERVER, SIGN_IN, WEB, addresses, answered, asked, beside, bounded, demo_name, listening, mounts, network, opens, places, published, web_run
+from acceptance.web_stack import DEMO, DEMOS, DRIVER, MARK, PORT, SERVER, SIGN_IN, WEB, addresses, answered, asked, beside, bounded, demo_name, has, listening, mounts, network, opens, places, published, update_command, web_run
 
 ENVIRONMENT, TOKEN = f"{stack_host.HOME}/.config/claude-sandbox/environment", f"{STATE}/driver.token"
 FILES = {"/assets/app-1a2b3c.js": "javascript", "/assets/app-1a2b3c.css": "text/css", "/assets/font-1a2b3c.woff2": "font", "/assets/picture-1a2b3c.svg": "image/svg+xml"}
@@ -444,7 +444,7 @@ def test_STK_01_no_unit_and_no_process_of_the_web_ui_is_on_the_host_itself(stack
 def test_WEB_335_the_web_ui_says_its_commit_and_the_commands_that_update_it(stack):
     """WEB-335: the commit the image was built from, and `git pull` and `./install.sh`, without a flag, as none was given."""
     said_ = asked(stack, "/api/server").body
-    assert stack.commit[:7] in said_ and "git pull" in said_ and "./install.sh" in said_ and "--bind" not in said_ and "--sign-in" not in said_, f"WEB-335: {said_}"
+    assert stack.commit[:7] in said_ and "git pull" in said_ and "./install.sh" in said_ and not [f for f in ("--bind", "--sign-in", "--skip") if f in said_], f"WEB-335: {said_}"
 
 
 # --- a change of the pages, and a driver that is skipped ------------------------------------------------------------------------------------------------------------------------
@@ -475,6 +475,22 @@ def test_STK_34_STK_05_a_build_that_fails_stops_install_sh_and_the_stack_goes_on
         assert stack.ids() == before and asked(stack, "/").status == 200, "STK-34: the stack is another"
     finally:
         stack.sh(f"cp /tmp/kept-build {file}", user=NAME)
+
+
+def test_WEB_335_INST_161_who_pastes_the_update_command_gets_no_driver_back_that_was_skipped(stack):
+    """WEB-335, INST-161, INST-26, STK-28: `--skip orchestrator`: the command that updates it has it, and `./install.sh` run with what stands there leaves the orchestrator driver out still. A run without it says that it holds no longer, and the driver is back."""
+    try:
+        done = stack.install_web("--skip", "orchestrator")
+        assert done.status == 0 and DRIVER not in names(stack), f"INST-26: {names(stack)}: {done.said[-2000:]}"
+        words = update_command(asked(stack, "/api/server"))
+        assert has(words, "--skip", "orchestrator"), f"WEB-335: {words}"
+        done = stack.install_web(*words)
+        assert done.status == 0 and DRIVER not in names(stack), f"WEB-335: {words}: {names(stack)}: {done.said[-2000:]}"
+    finally:
+        done = stack.install_web()
+    assert done.status == 0 and DRIVER in names(stack), f"INST-54: {names(stack)}: {done.said[-2000:]}"
+    lines = [ln for ln in done.said.splitlines() if re.search(r"(^|\W)--skip\W+orchestrator\b", ln)]
+    assert len(lines) == 1 and re.search(r"\bagain\b", lines[0]), f"INST-161: {lines}: {done.said[-2000:]}"
 
 
 def test_INST_26_INST_54_with_skip_web_the_stack_has_no_container_of_the_web_driver(stack):

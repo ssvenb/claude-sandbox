@@ -13,6 +13,8 @@ import threading
 import pytest
 from support.harness import REPO
 
+from acceptance.sign_ins import signing
+
 FADED = """e => { let o = 1, f = false;
     for (let n = e; n && n.nodeType === 1; n = n.parentElement) {
         const s = getComputedStyle(n); o *= parseFloat(s.opacity);
@@ -338,20 +340,17 @@ def test_WEB_191_saving_a_role_whose_model_is_no_longer_listed_saves_it_without_
 # --- WEB-72 ------------------------------------------------------------------------------------------
 
 def test_WEB_72_sign_in_to_claude_runs_claude_auth_login_and_a_new_tab_goes_to_the_address_it_prints(board, tmp_path):
-    """WEB-72: Claude's Sign in to Claude (the Agents sheet) runs `claude auth login` on the server
-    (the stand-in claude on its PATH logs how it was called) and a new tab goes to the address it printed."""
+    """WEB-72, AGS-16: Claude's Sign in to Claude (the Agents sheet) runs `claude auth login`, in the container that the sandbox service is asked for
+    (played: acceptance/sign_ins.py), and a new tab goes to the address it printed."""
     address = board.base + "/?signed-in-here"
-    log = tmp_path / "claude.log"
-    claude = tmp_path / "bin/claude"
-    claude.write_text(f"#!/bin/sh\necho \"$*\" >> {log}\n[ \"$2\" = status ] && exit 1\necho 'Visit: {address}'\nread c\n")
-    claude.chmod(0o755)
-    board.click("button[aria-label='Agents']")
-    board.wait_for_selector("dialog[open] form h2:text-is('Agents')")
-    with board.context.expect_page() as tab:
-        board.click("[data-card='agents-claude-code'] button[aria-label='Sign in to Claude']")
-    tab.value.wait_for_url(address)
-    tab.value.close()
-    assert "auth login" in log.read_text().splitlines(), log.read_text()
+    with signing(tmp_path, address) as container:
+        board.click("button[aria-label='Agents']")
+        board.wait_for_selector("dialog[open] form h2:text-is('Agents')")
+        with board.context.expect_page() as tab:
+            board.click("[data-card='agents-claude-code'] button[aria-label='Sign in to Claude']")
+        tab.value.wait_for_url(address)
+        tab.value.close()
+        assert [a["args"]["command"] for a in container.of("login")] == [["claude", "auth", "login"]], container.asked
 
 
 # --- WEB-134 -----------------------------------------------------------------------------------------

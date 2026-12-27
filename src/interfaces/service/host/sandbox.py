@@ -359,3 +359,28 @@ class RunSandbox:
     def workspace_mirror(self) -> str:
         """The run's mirror, a volume (MIR-08), made and mounted at /workspace for the first that asks."""
         return self.client.call("workspace_mirror")
+
+
+# --- an agent's code without a run ----------------------------------------------------------------------------------
+
+def agent_command(command: list, env: dict, login: dict, build: bool = False, environ=None) -> interface.Stream:
+    """The command `command` of the agent whose token this process was handed, in a container of its own from that agent's image (SBX-57), built first where there is
+    none and `build` says so (SBX-58): a stream of {"build"} and {"out"}, base64, last {"exit", "login"?}; it takes {"in": base64}. `env`: the proxies' variables;
+    `login`: {path, data?}, where below the container's home the login file belongs, and what it holds."""
+    return interface.Client(SERVICE, own_token(environ), environ).stream("agent_command", command=command, env=env, login=login, build=build)
+
+
+# --- the sweep (SBX-55) -----------------------------------------------------------------------------------------------
+
+def sweep_now(env=None) -> interface.Stream:
+    """A sweep of the kept runs asked of the sweep's container: {"line"} each as it says it, last {"exit"}."""
+    return interface.Client(SERVICE, None, env).stream("sweep_now")
+
+
+def sweep_requests(env=None) -> interface.Stream:
+    """The sweep's container's: {"sweep": id} for each that somebody asks for."""
+    return interface.Client(SERVICE, None, env, wait=0).stream("sweep_requests")
+
+
+def sweep_said(id: str, line: str | None = None, exit: int | None = None, env=None) -> None:
+    interface.Client(SERVICE, None, env).call("sweep_said", id=id, line=line, exit=exit)

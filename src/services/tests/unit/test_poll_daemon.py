@@ -122,11 +122,11 @@ def test_POLL_46_a_request_waits_for_the_services_directories_and_is_held_to_the
     assert said[0]["described"] is False
 
 
-def test_POLL_47_without_an_executor_a_request_fails_naming_its_unit_until_one_connects(service, world, monkeypatch):
+def test_POLL_47_without_an_executor_a_request_fails_naming_where_to_look_until_one_connects(service, world, monkeypatch):
     monkeypatch.setattr(jobs, "CONNECT", 0.3)
     d = service(executor=False)
     world.project()
-    with pytest.raises(poll_client.Failed, match="does not know its projects and settings directories: .*claude-sandbox-jobs.service"):
+    with pytest.raises(poll_client.Failed, match="does not know its projects and settings directories: .*claude-sandbox-user-executor"):
         d.client().get("p")
     monkeypatch.setattr(jobs, "CONNECT", 10.0)
     d.executor()
@@ -421,7 +421,7 @@ def test_a_service_started_anew_knows_no_view(service, world):
     assert d.client().get("p")["described"] is False
 
 
-def test_no_service_answering_fails_naming_its_unit_and_starts_none(env, home):
+def test_no_service_answering_fails_naming_where_to_look_and_starts_none(env, home):
     """SVC-08, POLL-01: tried for its wait, then a failure naming its address and its unit; nothing started there."""
     c = poll_client.Client(env=env)
     c.wait = 0.5

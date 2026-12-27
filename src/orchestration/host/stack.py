@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""install.sh's part of the services' stack, through the runtime port (ARCHITECTURE.md › The stack, The host image): a program,
+"""install.sh's part of the stack, through the runtime port (ARCHITECTURE.md › The stack, The host image): a program,
 run as the user with the system's `python3 -I`, since the runtime is layer 2's to ask. The stack itself root's broker brings up,
 from root's compose file (src/broker/stack.py); nothing here says what is in it.
 
     stack.py check ROOT    whether root has set up a broker and a compose file of the version of the checkout ROOT's, on an
                            Engine that will do (STK-09, STK-15): changes nothing
+    stack.py fit ROOT      of what the user's executor is to have mounted, a JSON list on its input (interfaces/driver/host/mounted.py's), that which root's program will
+                           take, on its output, each with `inside`: whether another of them has it mounted; of the others a warning, or why install.sh stops (USR-20)
     stack.py build ROOT    the host image, `claude-sandbox-host`, unless there is one of the same inputs (STK-05)
-    stack.py up ROOT       the stack brought up; then earlier host images that no container uses, removed (STK-06, STK-13)
+    stack.py up ROOT       the stack brought up by the options on its input, {mounts, environment} (STK-28); then earlier host
+                           images that no container uses, removed (STK-06, STK-13)
+    stack.py ready ROOT    once every container of the stack says that it is ready, for READY s at most (STK-06)
 
 Exit status 1, and why on standard error, where it cannot. The standard library alone.
 """
@@ -22,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 if __name__ == "__main__":  # run as a script: src, for common.host and this package
@@ -33,10 +38,14 @@ from orchestration.host.image import HOST_LABEL, HOST_REPOSITORY, LABEL, OWNER  
 COMPONENT = "install.sh"  # who speaks (LOG-03)
 TEMPLATE = "src/broker/compose.yml"
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)
+OWNS = ("/etc", "/opt", "/opt/claude-sandbox", "/opt/venv", "/root", "/run", "/usr", "/usr/bin", "/usr/lib", "/usr/local", "/usr/sbin", "/usr/share", "/var", "/var/lib",
+        "/bin", "/lib", "/sbin")  # what each image of Debian's has, or the host image: told before it is built; what else it has root's program finds (SEC-122)
+READY = 60  # seconds the containers have to be ready
+LOOK = 1.0  # seconds between two looks at them
 ENGINE = (28, 0)  # Docker's oldest (STK-15)
 RECIPE = Path(__file__).with_name("host-image.Dockerfile")
-CODE = ("Dockerfile", ".dockerignore", "src", "agents", "plugins")  # what an agent's image is built from, and nothing else
-TESTS = "\nsrc/**/tests/\n"  # beside what .dockerignore leaves out
+CODE = ("Dockerfile", ".dockerignore", "src", "agents", "plugins", "drivers")  # what an agent's image is built from, and the drivers
+TESTS = "\nsrc/**/tests/\ndrivers/*/tests/\n"  # beside what .dockerignore leaves out
 # Where systems keep the authorities they trust (STK-16): the first there is.
 STORES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem")
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
@@ -55,14 +64,14 @@ def check(root: Path) -> None:
         return Die(f"{why}: have the host set up as root, then run ./install.sh again:\n"
                    f"   run: sudo {shlex.quote(f'{root}/install-host.sh')} --user {shlex.quote(name)}")
     if docker.broker_socket() is None:
-        raise again("there is no Docker broker for you, which brings the sandbox's services up")
+        raise again("there is no Docker broker for you, which brings the sandbox's containers up")
     try:
         said = docker.stack("status")
     except runtime.Refused as e:  # no compose file, one that is not root's alone, or a broker from before there was a stack
-        raise again(f"the services' stack is not set up ({str(e).removeprefix('refused: ')})") from None
+        raise again(f"the sandbox's containers are not set up ({str(e).removeprefix('refused: ')})") from None
     found = VERSION.search(template(root))
     if said["template"] != (int(found[1]) if found else None):
-        raise again(f"the services' stack is set up from another version of {TEMPLATE} (version {said['template']}) than this checkout's "
+        raise again(f"the sandbox's containers are set up from another version of {TEMPLATE} (version {said['template']}) than this checkout's "
                     f"({found[1] if found else 'none'})")
     engine = re.match(r"(\d+)\.(\d+)", said["docker"])
     if engine is None or (int(engine[1]), int(engine[2])) < ENGINE:
@@ -149,7 +158,7 @@ def build(root: Path) -> None:
             ok(f"{HOST_REPOSITORY} (nothing it is built from has changed)")
             return
         (context / "commit").write_text(commit(root) + "\n")
-        say(f"  🔨 Building {HOST_REPOSITORY}, which the sandbox's services run")
+        say(f"  🔨 Building {HOST_REPOSITORY}, which the sandbox's containers run")
         status = port.attached("image.build", {"name": HOST_REPOSITORY, "context": str(context), "args": args,
                                                "labels": {LABEL: inputs, HOST_LABEL: "1"}})
     if status:
@@ -157,15 +166,70 @@ def build(root: Path) -> None:
     ok(f"{HOST_REPOSITORY} (built)")
 
 
-# --- the stack (STK-06, STK-13) ------------------------------------------------------------------------------
+# --- the stack (STK-06, STK-13, STK-28) ------------------------------------------------------------------------
+
+def unfit(m: dict) -> str | None:
+    """Why root's program would not take that mount (SEC-109, SEC-122), as far as it can be told here."""
+    if m["path"] in OWNS or m["path"].startswith(("/opt/claude-sandbox/", "/opt/venv/")):
+        return "the sandbox's image has something of its own there"
+    return m.get("why") or docker.unfit(m["path"], m["source"], m["write"], os.path.normpath(os.environ["HOME"]))
+
+
+def left_out(m: dict, why: str) -> None:
+    """USR-20: a mount that cannot be: Die where `--mount` names it, else a warning."""
+    if m["named"]:
+        raise Die(f"--mount {m['path']}: {why}")
+    warn(COMPONENT, f"{m['path']}, which your settings name, is not mounted: {why}. A run that needs it is refused.")
+
+
+def inside(m: dict, mounts: list[dict]) -> bool:
+    """Whether another of the mounts has it at its place already: mounted again to read alone, it could not be written any more. What `--mount` names is mounted all the same."""
+    return not m["write"] and not m["named"] and any(m["path"].startswith(o["path"] + "/") and m["source"] == o["source"] + m["path"][len(o["path"]):] for o in mounts)
+
+
+def fit(root: Path) -> None:
+    given, taken = json.load(sys.stdin), []
+    for m in given:
+        if why := unfit(m):
+            left_out(m, why)
+        else:
+            taken.append(m)
+    json.dump([{**m, "inside": inside(m, taken)} for m in taken], sys.stdout)
+
 
 def up(root: Path) -> None:
-    docker.stack("up")
-    ok("the services' containers (claude-sandbox-stack.service)")
+    options = json.load(sys.stdin)
+    mounts, first = options["mounts"], None
+    while True:
+        now = [m for m in mounts if not inside(m, mounts)]
+        first = first or now
+        try:
+            docker.stack("up", {"environment": options["environment"], "mounts": [{k: m[k] for k in ("path", "source", "write")} for m in now]})
+            break
+        except runtime.Refused as e:  # what only root's program can tell, by the image: nothing was changed
+            m = next((m for m in now if repr(m["path"]) in str(e)), None)
+            if m is None:
+                raise
+            left_out(m, str(e).removeprefix("refused: "))
+            mounts = [o for o in mounts if o is not m]
+    for m in now:
+        if m not in first:  # it was inside one that root's program left out
+            ok(f"{m['path']} (read alone)")
+    ok("the containers (claude-sandbox-stack.service)")
     try:
         tidy()
     except PortError as e:
         warn(COMPONENT, f"earlier host images not removed: {e}; they are tried again the next time")
+
+
+def ready(root: Path) -> None:
+    until = time.monotonic() + READY
+    while left := [name for name, c in docker.stack("status")["containers"].items() if not c["ready"]]:
+        if time.monotonic() >= until:
+            raise Die(f"not every container of the sandbox's is ready within {READY} s:" + "".join(
+                f"\n   {name}: see systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-{name}" for name in left))
+        time.sleep(LOOK)
+    ok("every container is ready")
 
 
 def tidy() -> None:
@@ -178,7 +242,7 @@ def tidy() -> None:
 
 
 def main(argv: list[str]) -> int:
-    steps = {"check": check, "build": build, "up": up}
+    steps = {"check": check, "fit": fit, "build": build, "up": up, "ready": ready}
     if len(argv) != 2 or argv[0] not in steps:
         say(__doc__, file=sys.stderr)
         return 2

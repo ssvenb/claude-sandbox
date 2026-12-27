@@ -469,7 +469,7 @@ def test_SBX_14_SBX_38_SBX_16_a_sessions_end_tells_each_process_to_end_and_the_e
     s = start(stack, asks("ends", "quick"), asks("hook", "slow"))
     at = {n: container(stack, of(s, n))["State"]["StartedAt"] for n in ("quick", "slow")}
     if how not in ENDS:
-        assert "result" in stack.ask("stack.restart", service="sandbox")
+        assert "result" in stack.ask("stack.restart", container="sandbox")
         answering(stack)
         assert s.get()["exit"] is None and {n: container(stack, of(s, n))["State"]["StartedAt"] for n in at} == at, f"SVC-38: a process is not the one of before: {names(stack)}"
     assert not told(stack, s, "quick", "told") and not told(stack, s, "slow", "told"), "the check itself: told before the session's end"

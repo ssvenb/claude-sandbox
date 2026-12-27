@@ -41,20 +41,23 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "broker"))  # layer 1: the API both speak
+import mounts as root_mounts  # noqa: E402  what root's program goes by
 import sandbox_api as api  # noqa: E402
+import stack as root_stack  # noqa: E402
 from sandbox_api import DockerFailed, NoSuchContainer  # noqa: E402
 
 from . import Failed, NotFound, Overflow, Refused  # noqa: E402
 from .volumes import Secrets, Volumes, entered, home_of  # noqa: E402
 
 DEFAULT_SOCKET = "/run/claude-sandbox/broker.sock"
+STACK_SOCKET = "/run/claude-sandbox-host/stack.sock"  # where the broker answers the stack's operations alone (SEC-123), unless CLAUDE_SANDBOX_STACK names another
 RELAYED = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 REPEAT = 0.5  # seconds within which a signal that comes again is the same one
 
 
-def broker_socket(env=None):
+def broker_socket(env=None, variable="CLAUDE_SANDBOX_BROKER", default=DEFAULT_SOCKET):
     env = os.environ if env is None else env
-    path = env.get("CLAUDE_SANDBOX_BROKER", DEFAULT_SOCKET)
+    path = env.get(variable, default)
     if not path or os.getuid() == 0:
         return None
     try:
@@ -89,10 +92,25 @@ class Docker:
         raise NotImplementedError
 
 
-def stack(op, env=None):
-    """The broker's `stack.up` or `stack.status` (ARCHITECTURE.md › The stack): install.sh's alone (stack.py)."""
+def stack(op, args=None, env=None):
+    """The broker's `stack.up` or `stack.status` (ARCHITECTURE.md › The stack), on their own socket: install.sh's alone (stack.py)."""
+    path = broker_socket(env, "CLAUDE_SANDBOX_STACK", STACK_SOCKET)
+    if path is None:
+        raise Refused("the Docker broker there is answers nothing about the sandbox's containers")
     with _errors():
-        return connect(env).op(f"stack.{op}", {})
+        return BrokerDocker(path).op(f"stack.{op}", args or {})
+
+
+def unfit(path, source, write, home):
+    """Why root's program would not mount `source` at `path` in the user's executor's container for the caller (SEC-109, SEC-122), as far as that can be told as
+    the user, before the host image is there; None where it would."""
+    if why := root_stack.unfit(path, home) or root_stack.unfit(source, home):
+        return why
+    try:
+        os.close(root_mounts.open_users(source, os.getuid(), write))
+    except api.Refused as e:
+        return str(e)
+    return None
 
 
 # --- local: docker itself --------------------------------------------------------------------------

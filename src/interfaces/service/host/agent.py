@@ -67,9 +67,9 @@ class AgentService:
     def signed_in(self, agent: str) -> bool:
         return bool(self.client.call("signed_in", agent=agent))
 
-    def sign_in(self, agent: str) -> str:
-        """The link the agent's sign-in prints."""
-        return self.client.call("sign_in", agent=agent)
+    def sign_in(self, agent: str) -> Stream:
+        """{"building": text} as the agent's image is built first, where there is none, last {"link": what its sign-in prints}, an event each."""
+        return self.client.stream("sign_in", agent=agent)
 
     def sign_in_code(self, agent: str, code: str) -> str:
         """The code that page ended on: signed in, what failed of the agent's follow-up ("": nothing)."""

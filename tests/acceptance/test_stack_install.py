@@ -1,45 +1,21 @@
-"""What install.sh does of the services' stack, and in which order (REQUIREMENTS.md › Services › The services' containers: STK-05, STK-06, STK-09, STK-13, STK-15, STK-17, STK-21; ›
-Service daemons: SVC-04, SVC-05; › Image build: INST-135), for parts 4.3a and 4.3b2 of stage 4, over a host of stand-ins (installers.py) whose Docker broker and services are
-stack_stub.py's: every request the broker had is known there, so what is done before it stops is too. The same on a real Docker: test_stack.py. What moves an installation of the version before over is the migration script's (test_migration.py)."""
+"""What install.sh does of the services' stack, and in which order (REQUIREMENTS.md › Services › The services' containers: STK-05, STK-06, STK-09, STK-13, STK-15, STK-17, STK-21, STK-30; ›
+Service daemons: SVC-04, SVC-05; › Image build: INST-135; › Jobs: JOB-03), for stage 4 and steps 5.3, 5.6 and 5.7 of stage 5, over a host of stand-ins (installers.py) whose Docker broker and services are
+stack_stub.py's: every request the broker had is known there, so what is done before it stops is too. What it hands over with the stack: test_stack_options.py. The same on a real Docker: test_stack.py. What moves an installation of the version before over is the migration script's (test_migration.py)."""
 import json
 import os
-import shutil
+import re
 import time
 
 import pytest
 
-from support.harness import REPO
-
-from acceptance.installers import calls, drivers, tree
-from acceptance.services import where_to_look
-from acceptance.stack_stub import template_version
+from acceptance.installers import EXECUTOR_UNIT, SWEEP_UNITS, calls, tree
+from acceptance.services import EXECUTORS_LINES, where_to_look
+from acceptance.stack_stub import IN_THE_STACK
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
+UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what no installation registers any more
 CHANGES = ("image.build", "image.remove", "stack.up", "stack.restart")
 STATE, WORKSPACES, DATA = ".local/state/claude-sandbox", ".agent-workspaces", ".local/share/claude-sandbox"
-
-
-@pytest.fixture
-def user(host):
-    """The host with a user session of systemd, a broker and a stack; `.root` a checkout whose src/ and plugins/ are its own; `.go(**env)` install.sh run there."""
-    host.session()
-    host.root_ = drivers(host)
-    for name in ("src", "agents", "plugins", "Dockerfile", ".dockerignore"):
-        (host.root_ / name).unlink()
-    ignore = shutil.ignore_patterns("tests", "__pycache__", "node_modules", "web")
-    shutil.copytree(REPO / "src", host.root_ / "src", ignore=ignore)
-    for name in ("agents", "plugins"):
-        shutil.copytree(REPO / name, host.root_ / name, ignore=ignore)
-    for name in ("Dockerfile", ".dockerignore"):
-        shutil.copy2(REPO / name, host.root_ / name)
-    host.stack.template = template_version(host.root_) or 1
-
-    def go(**env):
-        host.stack.asked.clear()
-        host.stack.built.clear()
-        return host.install(root=host.root_, env=env)
-    host.go = go
-    return host
 
 
 def built(user) -> dict:
@@ -62,15 +38,15 @@ def stops(done, *named) -> str:
     return said
 
 
-# --- STK-05, STK-06: the order ----------------------------------------------------------------------------------------------------------------
+# --- STK-05, STK-06, STK-30: the order ----------------------------------------------------------------------------------------------------------------
 
 def test_STK_06_STK_05_install_sh_builds_the_host_image_then_brings_the_stack_up(user):
-    """STK-05, STK-06: with no host image yet: the broker is asked for one build, of `claude-sandbox-host`, from a context whose recipe is its Dockerfile, and then for `stack.up`, with nothing of the
-    caller's in it (SEC-108), the stack's volume having its content; what the services keep is in that, so in the home install.sh makes the service key and the two tokens and nothing else of it (STK-21). No image of the agent's is built or removed."""
+    """STK-05, STK-06: with no host image yet: the broker is asked for one build, of `claude-sandbox-host`, from a context whose recipe is its Dockerfile, and then for `stack.up`, on the stack's own socket (SEC-123), with nothing but the stack's
+    options in it (SEC-108, STK-28; test_stack_options.py); what the services keep is in the stack's volume, so in the home install.sh makes the service key and the two tokens and nothing else of it (STK-21). No image of the agent's is built or removed."""
     ok(user.go())
     asked = [a for a in user.stack.asked if a["op"] in CHANGES]
     assert [a["op"] for a in asked] == ["image.build", "stack.up"], f"STK-06: {[a['op'] for a in asked]}"
-    assert asked[0]["args"]["tag"].partition(":")[0] == "claude-sandbox-host" and asked[1]["args"] == {}, asked
+    assert asked[0]["args"]["tag"].partition(":")[0] == "claude-sandbox-host" and set(asked[1]["args"]) <= {"without", "web", "mounts", "environment"} and {"mounts", "environment"} <= set(asked[1]["args"]), f"STK-28: {asked[1]}"
     context = built(user)["context"]
     assert "Dockerfile" in context, context[:20]
     there = sorted(p.name for p in (user.home / STATE).rglob("*"))
@@ -95,8 +71,8 @@ def test_STK_05_the_image_is_built_from_the_checkout_less_what_no_image_is_to_ha
 
 
 def test_STK_05_an_image_of_the_same_inputs_is_kept_and_one_of_others_is_not(user):
-    """STK-05, STK-06, INST-25: run again with nothing changed: no build, though the files are newer; a file of the code, a plugin's `hostPackages` or the environment's lock changed: one build each time; a file the image has nothing of
-    (a test, the web UI) changed: none. Each run brings the stack up: only root's program knows what of it is to be made anew."""
+    """STK-05, STK-06, INST-25: run again with nothing changed: no build, though the files are newer; a file of the code, of a driver's among it, a plugin's `hostPackages` or the environment's lock changed: one build each time; a file the image has nothing of
+    (a test, the web UI's pages) changed: none. Each run brings the stack up: only root's program knows what of it is to be made anew."""
     ok(user.go())
     assert len(user.stack.built) == 1
     for f in (user.root_ / "src").rglob("*.py"):
@@ -113,15 +89,34 @@ def test_STK_05_an_image_of_the_same_inputs_is_kept_and_one_of_others_is_not(use
         found = json.loads(manifest.read_text())
         manifest.write_text(json.dumps({**found, "hostPackages": [*found.get("hostPackages", []), "hello"]}))
     for what, change in (("a service's code", lambda: (user.root_ / "src/services/agent/host/daemon.py").open("a").write("\n# changed\n")),
+                         ("a driver's code", lambda: (user.root_ / "drivers/a/main.py").write_text("# new\n")),
                          ("a plugin's hostPackages", package), ("the environment's lock", lambda: lock.write_text(text + "\n# changed\n"))):
         change()
         ok(user.go())
         assert len(user.stack.built) == 1, f"STK-05: {what} changed, and {len(user.stack.built)} images were built"
-    for name in ("src/services/tests/unit/test_new.py", "plugins/vpn/tests/unit/test_new.py", "web/new.ts"):
+    for name in ("src/services/tests/unit/test_new.py", "plugins/vpn/tests/unit/test_new.py", "drivers/a/tests/unit/test_new.py", "web/new.ts"):
         (user.root_ / name).parent.mkdir(parents=True, exist_ok=True)
         (user.root_ / name).write_text("x")
     ok(user.go())
     assert user.stack.built == [], "STK-05: built again for a file it has nothing of"
+
+
+def test_STK_05_STK_33_the_context_has_the_drivers_code_and_no_web_pages_and_the_recipe_no_agents_program(user):
+    """STK-05, STK-33 (ARCHITECTURE.md, The host image): the context has the drivers' code, each file of it, without its tests, and nothing of `web/`, the built pages among it; the recipe and its arguments name no npm package of an agent's, no oauth2-proxy and no image or package of Node's."""
+    (user.root_ / "drivers/b/tests/unit").mkdir(parents=True)
+    (user.root_ / "drivers/b/tests/unit/test_b.py").write_text("of a test")
+    (user.root_ / "web/dist").mkdir(parents=True)
+    (user.root_ / "web/dist/index.html").write_text("of the pages")
+    ok(user.go())
+    image = built(user)
+    for wanted in ("drivers/a/serve.sh", "drivers/b/b.sh", "agents/claude/agent.json"):
+        assert [n for n in image["context"] if n.endswith("/" + wanted)], f"STK-05: the context has no {wanted}"
+    assert b"of a test" not in image["files"].values(), "STK-05: a driver's tests are in the context"
+    assert b"of the pages" not in image["files"].values(), "STK-05: the web pages are in the context"
+    given = image["files"]["Dockerfile"].decode() + json.dumps(image["args"].get("build_args", {}))
+    programs = [p for p in (json.loads(f.read_text()).get("npmPackage") for f in user.root_.glob("agents/*/agent.json")) if p]
+    assert programs and not [p for p in programs if p in given], f"STK-33: {programs} in the recipe"
+    assert not (named := re.findall(r"(?m)^(?!\s*#).*\b(?:oauth2-proxy|nodejs|npm|node[:@])(?!\w*-).*$", given)), f"STK-05: the recipe has {named}"
 
 
 def test_STK_05_every_manifests_host_packages_are_named_in_the_images_recipe(user):
@@ -137,6 +132,13 @@ def test_STK_05_every_manifests_host_packages_are_named_in_the_images_recipe(use
     recipe = image["files"]["Dockerfile"].decode() + json.dumps(image["args"].get("build_args", {}))
     missing = [p for ps in [*declared.values(), ["package-of-an-agent"]] for p in ps if p not in recipe]
     assert not missing, f"STK-05: the recipe installs no {missing}"
+
+
+def test_STK_30_INST_25_an_install_registers_no_unit_of_a_service_the_users_executor_or_the_sweep(user):
+    """STK-01, STK-30, JOB-03, SVC-63: a fresh installation has no user unit of a service's, the user's executor's or the sweep's, and install.sh registers and starts none."""
+    done = ok(user.go())
+    named = [c for c in calls(done, "systemctl --user enable", "systemctl --user start", "systemctl --user restart") if set(UNITS) & set(c.split())]
+    assert not named and not [p for p in user.user_units().rglob("*") if p.name in UNITS], f"STK-30: {named}"
 
 
 def test_STK_13_INST_135_earlier_host_images_go_but_one_that_is_used_and_no_other_image(user):
@@ -186,14 +188,14 @@ def test_STK_05_a_build_that_fails_stops_it_and_leaves_the_stack(user):
     assert "stack.up" not in user.stack.ops()
 
 
-def test_STK_06_SVC_08_services_that_do_not_answer_within_60_s_are_each_named(user):
-    """STK-06: the stack is up, and two services answer no `ping`: after 60 s install.sh stops with exit status 1 and a message that names both, with the commands that say more of each, and no other service."""
-    for name in ("poll", "plugin-data"):
+def test_STK_06_SVC_08_containers_that_do_not_answer_within_60_s_are_each_named(user):
+    """STK-06: the stack is up, and two services and the user's executor are not ready (`stack.status`): after 60 s install.sh stops with exit status 1 and a message that names the three, with the commands that say more of each, and no other container."""
+    for name in ("poll", "plugin-data", "user-executor"):
         user.stack.silent(name)
     began = time.monotonic()
-    said = stops(user.go(), *where_to_look("poll"), *where_to_look("plugin-data"))
+    said = stops(user.go(), *where_to_look("poll"), *where_to_look("plugin-data"), EXECUTORS_LINES)
     took = time.monotonic() - began
-    assert "claude-sandbox-agent" not in said and "claude-sandbox-credentials" not in said, f"STK-06: {said}"
+    assert "claude-sandbox-agent" not in said and "claude-sandbox-credentials" not in said and "claude-sandbox-sweep" not in said, f"STK-06: {said}"
     assert 55 <= took < 150, f"STK-06: it waited {took:.0f} s"
 
 

@@ -49,7 +49,49 @@ describe('SignIn', () => {
     vi.mocked(window.open).mockReturnValue(null);
     await drawn();
     await act(async () => { fireEvent.click(button('Sign in to Claude')[0]!); });
-    expect(screen.getAllByRole('alert', { hidden: true }).map(a => a.textContent)).toContain('Open https://claude.com/x to sign in.');
+    expect(screen.getByRole('link', { name: 'sign-in page', hidden: true }).getAttribute('href')).toBe('https://claude.com/x');
+  });
+
+  /** The server's answer to a start, a line at a time. */
+  const steps = () => {
+    let body: ReadableStreamDefaultController<Uint8Array>;
+    server.routes['POST /api/agents/claude/sign-in/start'] = () => new Response(new ReadableStream({ start: c => { body = c; } }));
+    return { say: (step: object) => act(async () => { body.enqueue(new TextEncoder().encode(JSON.stringify(step) + '\n')); await new Promise(r => setTimeout(r)); }),
+             end: () => act(async () => { body.close(); await new Promise(r => setTimeout(r)); }) };
+  };
+  const signInButton = () => button('Sign in').find(b => (b as HTMLButtonElement).type === 'submit') as HTMLButtonElement;
+
+  it('shows what the build of the image prints, with no empty tab, then the link (WEB-339)', async () => {
+    const answer = steps();
+    await drawn();
+    await act(async () => { fireEvent.click(button('Sign in to Claude')[0]!); });
+    expect(tab.close).not.toHaveBeenCalled();
+    await answer.say({ building: 'Step 1\n' });
+    expect(tab.close).toHaveBeenCalled();
+    await answer.say({ building: 'Step 2\n' });
+    expect(screen.getByLabelText('What the build prints').textContent).toContain('Step 1\nStep 2\n');
+    expect(dialog('Sign in to Claude').textContent).toContain('image is being built first');
+    expect(signInButton().disabled).toBe(true);
+    expect(screen.queryByRole('link', { hidden: true })).toBeNull();
+    await answer.say({ url: 'https://claude.com/x' });
+    await answer.end();
+    const link = screen.getByRole('link', { name: 'sign-in page', hidden: true });
+    expect(link.getAttribute('href')).toBe('https://claude.com/x');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(tab.location.href).toBe('');
+    expect(signInButton().disabled).toBe(false);
+  });
+
+  it('says that the image was not built, with what the build printed last (WEB-339)', async () => {
+    const answer = steps();
+    await drawn();
+    await act(async () => { fireEvent.click(button('Sign in to Claude')[0]!); });
+    await answer.say({ building: 'npm error network\n' });
+    await answer.say({ error: 'the image was not built' });
+    await answer.end();
+    expect(screen.getAllByRole('alert', { hidden: true }).map(a => a.textContent)).toContain('the image was not built');
+    expect(screen.getByLabelText('What the build prints').textContent).toContain('npm error network');
+    expect(dialog('Sign in to Claude').textContent).toContain('was not built');
   });
 
   it('sends the code, and closes once it is taken', async () => {

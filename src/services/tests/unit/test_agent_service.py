@@ -273,7 +273,7 @@ def test_without_an_executor_a_run_is_forgotten_all_the_same_and_the_hooks_that_
     served.open(RUN)
     copy = service.service(Hook(f"agent:a@{RUN}", served.env)).agent_home()
     [said] = service.AgentService(None, served.env).forget_run(RUN)
-    assert "forget-run hooks" in said and "claude-sandbox-jobs.service" in said and not Path(copy).exists()
+    assert "forget-run hooks" in said and "claude-sandbox-user-executor" in said and not Path(copy).exists()
 
 
 @pytest.fixture
@@ -284,18 +284,23 @@ def signing(served):
     def link(text):
         job = e.job()
         assert (job["kind"], set(job["tokens"])) == ("agent-sign-in", {"agent:claude"})
-        e.tell(job, out=base64.b64encode(json.dumps(text).encode() + b"\n").decode())
+        e.tell(job, out=base64.b64encode(json.dumps({"link": text}).encode() + b"\n").decode())
         return job
+
+    def sign_in(agent):
+        """The events of the stream (WEB-339)."""
+        with service.AgentService(None, served.env).sign_in(agent) as stream:
+            return [one["event"] for one in stream if "event" in one]
     pool = concurrent.futures.ThreadPoolExecutor(4)
-    yield types.SimpleNamespace(driver=service.AgentService(None, served.env), e=e, link=link, later=pool.submit)
+    yield types.SimpleNamespace(driver=service.AgentService(None, served.env), e=e, link=link, sign_in=sign_in, later=pool.submit)
     e.close()
     pool.shutdown(wait=False)
 
 
 def test_AGS_11_a_sign_in_answers_its_link_and_waits_for_its_code(signing):
-    asked = signing.later(signing.driver.sign_in, "claude")
+    asked = signing.later(signing.sign_in, "claude")
     job = signing.link("https://x/1")
-    assert asked.result(10) == "https://x/1"
+    assert asked.result(10) == [{"link": "https://x/1"}]
     asked = signing.later(signing.driver.sign_in_code, "claude", " good \n")
     assert signing.e.said() == {"say": {"id": job["id"], "line": "good"}}
     signing.e.tell(job, out=base64.b64encode(b'"its hook failed"\n').decode(), exit=0, last=True)
@@ -305,14 +310,45 @@ def test_AGS_11_a_sign_in_answers_its_link_and_waits_for_its_code(signing):
     assert e.value.kind == "conflict"
 
 
+def test_WEB_339_what_the_build_of_its_image_prints_comes_before_the_link_as_it_is_printed(signing):
+    with signing.driver.sign_in("claude") as stream:
+        said = iter(stream)
+        next(said)
+        job = signing.e.job()
+        for text in ("Step 1\n", "Step 2\n"):
+            signing.e.tell(job, out=base64.b64encode(json.dumps({"building": text}).encode() + b"\n").decode())
+            assert next(said) == {"event": {"building": text}}
+        signing.e.tell(job, out=base64.b64encode(b'{"link": "https://x"}\n').decode())
+        assert [*said] == [{"event": {"link": "https://x"}}, {"end": True}]
+
+
+def test_WEB_339_the_time_for_the_link_begins_once_the_image_is_there(signing, monkeypatch):
+    """An empty part says that it is built: until then a step may be silent for longer than a program has for its link."""
+    from services.agent.host import daemon
+    waits, real = [], daemon.Talking.line
+    monkeypatch.setattr(daemon.Talking, "line", lambda self, timeout, what, **more: waits.append(timeout) or real(self, timeout, what, **more))
+    asked = signing.later(signing.sign_in, "claude")
+    job = signing.e.job()
+    for said in ({"building": "Step 1"}, {"building": ""}, {"link": "x"}):
+        signing.e.tell(job, out=base64.b64encode(json.dumps(said).encode() + b"\n").decode())
+    assert asked.result(10) == [{"building": "Step 1"}, {"building": ""}, {"link": "x"}] and waits == [daemon.HOOK, daemon.BUILD, daemon.HOOK]
+
+
+def test_a_sign_in_whose_asker_went_before_the_link_is_ended(signing):
+    stream = signing.driver.sign_in("claude")
+    job = signing.e.job()
+    stream.close()
+    assert signing.e.said() == {"end": job["id"]}
+
+
 def test_another_sign_in_of_an_agent_ends_the_one_before_and_a_wrong_code_says_why(signing):
-    asked = signing.later(signing.driver.sign_in, "claude")
+    asked = signing.later(signing.sign_in, "claude")
     first = signing.link("https://x/1")
     asked.result(10)
-    asked = signing.later(signing.driver.sign_in, "claude")
+    asked = signing.later(signing.sign_in, "claude")
     assert signing.e.said() == {"end": first["id"]}
     second = signing.link("https://x/2")
-    assert asked.result(10) == "https://x/2"
+    assert asked.result(10) == [{"link": "https://x/2"}]
     with pytest.raises(Error, match="no code"):
         signing.driver.sign_in_code("claude", "  ")
     asked = signing.later(signing.driver.sign_in_code, "claude", "bad")

@@ -23,7 +23,8 @@ def start(run):
     directory = run.env.get("CA_CERTS_DIR") or DEFAULT_DIR
     if not os.path.isdir(directory):
         run.die(f"its certificates directory is not there: {directory} "
-                "(set it in the sandbox's settings, or switch the plugin off)")
+                "(set it in the sandbox's settings, or switch the plugin off; the sandbox sees only what ./install.sh mounted: run it again, and with --mount DIR for "
+                "one that no setting names)")
     # The build needs them as well (curl/apt/npm/pip during `docker build`), as one PEM bundle;
     # DER files are converted here for the same reason root-init.sh does, and anything else is
     # skipped as it is there.

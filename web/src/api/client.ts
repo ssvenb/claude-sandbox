@@ -7,6 +7,20 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+/** What a route answers a JSON line at a time, each handed to `each` as it comes. */
+export async function lines<T>(path: string, init: RequestInit, each: (line: T) => void): Promise<void> {
+  const response = await fetch(path, init);
+  if (!response.ok) throw new Error((await response.json()).error);
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  for (let text = ''; ;) {
+    const { value, done } = await reader.read();
+    const parts = (text + (value ?? '')).split('\n');
+    text = done ? '' : parts.pop()!;
+    for (const part of parts) if (part) each(JSON.parse(part) as T);
+    if (done) return;
+  }
+}
+
 const send = (method: string) => <T = unknown>(path: string, body?: unknown): Promise<T> =>
   api<T>(path, body === undefined ? { method } : { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
 

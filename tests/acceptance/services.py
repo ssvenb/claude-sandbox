@@ -37,7 +37,7 @@ conftest.py) has the test's block, and the credentials service's daemon, the plu
 service's, the agent service's, the polling service's and the credential proxy's where the checkout
 has them (DATA_FOLDERS, SANDBOX, AGENT, POLL, CREDPROXY), and the user's job executor (JOB-01), answer
 in the HOME of a test that uses `sb`, as
-install.sh, the stack and systemd have it answer on a user's machine (STK-06, JOB-03): its environment file, service
+install.sh and the stack have it answer on a user's machine (STK-06, JOB-03): its environment file, service
 key and tokens written where install.sh writes them (INST-88, SVC-29, SEC-99), the daemon started just before the test's
 body runs (with the test's environment as its fixtures left it), answering by then, and stopped after it, with
 every process the test left behind that was handed its block (a run's executor, a session's holder). A checkout without
@@ -89,7 +89,7 @@ AGENT = ("agent", "agent")  # the agent service (part 3): its folder, its direct
 POLL = ("poll", "poll")  # the polling service (part 4): its folder in src/services/, its name (it keeps no directory, SVC-10)
 CREDPROXY = ("credproxy", "credproxy")  # the credential proxy (part 4): its folder, its directory (CPX-01)
 EXECUTOR = "src/interfaces/driver/host/executor.py"  # the job executor (JOB-01): the user's, or the run's its token names
-EXECUTOR_UNIT = "claude-sandbox-jobs.service"  # JOB-03
+EXECUTORS_LINES = "sudo journalctl -t claude-sandbox-user-executor"  # what an error message names where the user's executor is not there (JOB-06): its container's lines (STK-11, STK-30)
 
 
 def where_to_look(name: str) -> list[str]:
@@ -1181,8 +1181,8 @@ RUNNING: list = []  # the user's executors this process started
 
 
 class UsersExecutor(Daemon):
-    """The user's job executor (JOB-01), a process of its own in HOME `home`, as its systemd user unit starts it
-    (executor_command, JOB-03); its `answers`: it runs (it listens nowhere, JOB-05: ask a service that has a
+    """The user's job executor (JOB-01), a process of its own in HOME `home`, as its container starts it
+    (executor_command, JOB-03), whose image's PATH, HOME and services' addresses (INST-90) are this process's environment `env`; its `answers`: it runs (it listens nowhere, JOB-05: ask a service that has a
     job for it whether it is connected)."""
 
     def __init__(self, home, env: dict | None = None, root: Path = REPO):
@@ -1423,7 +1423,7 @@ def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REP
     """The service `which` (SANDBOX, AGENT, POLL or CREDPROXY: its folder in src/services/, its directory) started in
     `home` (prepared as install.sh leaves it), where none answers there yet and the checkout has it:
     the Daemon to stop, or None. Beside a service whose jobs are the user's (the polling service's, the agent service's, the sandbox
-    service's: a run's plan, USR-02) the user's job executor (JOB-03) is started too, where none of this process's runs in `home`, and
+    service's: a run's plan, USR-02) the user's job executor (JOB-01) is started too, where none of this process's runs in `home`, and
     stopped with it; not with `executor` false: the test has another in its place, for a service each (planning.py's Planner, polling.py's Stand)."""
     folder, name = which
     if manifest(folder, root) is None:
@@ -1465,8 +1465,11 @@ def run_credentials(stage) -> Path:
 
 def host_environment(home, env) -> Path:
     """The shared harness's, and what install.sh leaves beside the environment file it writes (prepare()): the services'
-    addresses in it, the driver's and the user's executor's tokens."""
+    addresses in it, the driver's and the user's executor's tokens. No program takes the addresses from the file (INST-90): `env`, which
+    the test starts its own with, gets the test's where it has none."""
     file = harness_environment(home, env)
+    if os.environ.get(ADDRESSES):
+        env.setdefault(ADDRESSES, os.environ[ADDRESSES])
     prepare(home, dict(env))
     return file
 

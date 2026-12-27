@@ -8,6 +8,7 @@ import sys
 import threading
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -20,6 +21,15 @@ import main
 from domain import sessions, state
 
 UI = REPO / "web"  # the pages: a React app, built into UI/dist, which the server serves
+
+
+def signed_in(home) -> None:
+    """A login of Claude's in HOME `home`: without one the dashboard says "Signed out" on every page (AGS-17), and with one, on a machine with no image of the agent's to check it
+    in, it cannot tell and does not ask (WEB-250)."""
+    file = Path(home) / ".claude/.credentials.json"
+    file.parent.mkdir(mode=0o700, exist_ok=True)
+    file.write_text('{"claudeAiOauth": {"accessToken": "t"}}')
+    file.chmod(0o600)
 
 
 def build_ui():

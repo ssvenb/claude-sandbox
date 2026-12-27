@@ -37,6 +37,15 @@ def _ports_of_its_own(own_block):  # noqa: F811  the fixture, by name
     test leaves running with its block ends with it."""
 
 
+@pytest.fixture(autouse=True)
+def _a_login_of_claudes(tmp_path):
+    """Each test's home has a login of claude's, as a user's has who signed in: without one the dashboard, which finds claude signed out (AGS-17), asks on every page whether to sign in (WEB-48). There being no image of the agent's on
+    that machine, the check cannot tell whether it is good, and the dashboard asks nothing (SBX-59, WEB-250). A test about the sign-in plays its container (acceptance/sign_ins.py)."""
+    (tmp_path / ".claude").mkdir(mode=0o700, exist_ok=True)
+    (tmp_path / ".claude/.credentials.json").write_text('{"claudeAiOauth": {"accessToken": "t"}}')
+    (tmp_path / ".claude/.credentials.json").chmod(0o600)
+
+
 @pytest.fixture
 def board(board):
     """web/tests/e2e/conftest.py's. The page asks for /api/state every 3 s to its end: an answer a test's route is still making up as

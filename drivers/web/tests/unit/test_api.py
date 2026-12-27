@@ -30,6 +30,7 @@ from domain import (
     system,
 )
 from infra import paths
+from interfaces.driver.host import agents
 
 
 class Chat:
@@ -471,7 +472,7 @@ def test_authentications_and_their_files_are_read_saved_and_deleted(api, monkeyp
 
 def test_an_agents_sign_in_is_started_by_a_post_for_its_link_then_its_code(api, monkeypatch):
     codes = []
-    monkeypatch.setattr(signin, "sign_in", lambda agent: f"https://claude.com/{agent}")
+    monkeypatch.setattr(signin, "sign_in", lambda agent: iter([{"link": f"https://claude.com/{agent}"}]))
     monkeypatch.setattr(signin, "sign_in_code", lambda agent, code: codes.append((agent, code)) or "")
     monkeypatch.setattr(signin, "signed_in", lambda agent: agent == "a")
     assert api.post("/api/agents/a/sign-in/start").json() == {"url": "https://claude.com/a"}
@@ -479,6 +480,21 @@ def test_an_agents_sign_in_is_started_by_a_post_for_its_link_then_its_code(api, 
     monkeypatch.setattr(signin, "sign_in_code", lambda agent, code: "a: the after-sign-in hook failed: x")
     assert api.post("/api/agents/a/sign-in", json={"code": "c"}).json() == {"warning": "a: the after-sign-in hook failed: x"}
     assert api.get("/api/agents/a/sign-in-status").json() == {"signedIn": True}
+
+
+def test_WEB_339_a_sign_ins_start_says_what_the_build_prints_a_line_each_and_last_the_link_or_why_there_is_none(api, monkeypatch):
+    def steps(*said, then=None):
+        yield from said
+        if then:
+            raise agents.HookFailed(then)
+    lines = lambda: [json.loads(line) for line in api.post("/api/agents/a/sign-in/start").text.splitlines()]  # noqa: E731
+    monkeypatch.setattr(agents, "sign_in", lambda agent: steps({"building": "Step 1\n"}, {"link": "https://x"}))
+    assert lines() == [{"building": "Step 1\n"}, {"url": "https://x"}]
+    monkeypatch.setattr(agents, "sign_in", lambda agent: steps({"building": "Step 1\n"}, then="not built"))
+    assert lines() == [{"building": "Step 1\n"}, {"error": "not built"}]
+    monkeypatch.setattr(agents, "sign_in", lambda agent: steps(then="has no sign-in"))
+    refused = api.post("/api/agents/a/sign-in/start")
+    assert refused.status_code == 400 and refused.json() == {"error": "has no sign-in"}
 
 
 def test_no_get_starts_an_agents_sign_in(api, monkeypatch):

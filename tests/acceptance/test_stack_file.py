@@ -1,5 +1,5 @@
 """The compose file install-host.sh writes and root's unit that brings it up (REQUIREMENTS.md › Services › The services' containers: STK-01 to STK-03, STK-10, STK-11, STK-14;
-› Installation and running: INST-08, INST-144; SECURITY.md: SEC-96, SEC-107, SEC-109, SEC-110, SEC-111, INST-95), for parts 4.3a and 4.3b2 of stage 4, over a host of stand-ins (installers.py): the file as
+› Installation and running: INST-08, INST-144; SECURITY.md: SEC-96, SEC-107, SEC-109, SEC-110, SEC-111, INST-95), for stage 4 and steps 5.6 and 5.7 of stage 5, over a host of stand-ins (installers.py): the file as
 Docker Compose itself reads it (`docker compose config`, which starts nothing), and what `tests/unit/test_architecture.py` says of a template that opens a container. What the running
 containers then are: test_stack.py."""
 import ipaddress
@@ -14,7 +14,7 @@ import pytest
 from acceptance import architecture as arch
 from acceptance.installers import calls, changes, file_hosts
 from acceptance.services import PORTS
-from acceptance.stack_stub import IN_THE_STACK, TEMPLATE, template_version
+from acceptance.stack_stub import BESIDE, EVERY, IN_THE_STACK, TEMPLATE, template_version
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the stand-ins make a user that is not root look like root")
 KEEPING = {n: (n,) for n in IN_THE_STACK if n not in ("poll", "sandbox")}  # SVC-10: each one's directory; the polling service has none
@@ -50,33 +50,33 @@ def mounts_of(name: str) -> dict:
     return its | ({f"{STATE}/sessions", f"{STATE}/runs", f"{STATE}/volumes", f"{STATE}/agent/homes", ".agent-workspaces", ".local/share/claude-sandbox"} if name == "sandbox" else set())
 
 
-def test_STK_02_STK_01_the_file_has_the_seven_services_and_no_other_container(host):
-    """STK-01, STK-02, SVC-01: the project `claude-sandbox`; a service by each name of SVC-71; its image the host image, its command its daemon's
+def test_STK_02_STK_01_STK_30_the_file_has_the_seven_services_the_users_executor_and_the_sweep_and_no_other_container(host):
+    """STK-01, STK-02, STK-30, SVC-01: the project `claude-sandbox`; a service by each name of SVC-71, and `user-executor` and `sweep`; its image the host image, its command its daemon's or a program
     in that image; its template's version kept. The file is root's to write alone (0644)."""
     found = written(host)
-    assert found["name"] == "claude-sandbox" and set(found["services"]) == set(IN_THE_STACK), f"STK-02: {sorted(found['services'])}"
+    assert found["name"] == "claude-sandbox" and set(found["services"]) == set(EVERY), f"STK-02: {sorted(found['services'])}"
     for name, s in found["services"].items():
         assert s["image"].partition(":")[0] == "claude-sandbox-host" and "build" not in s, f"STK-02: {name}: {s['image']}"
         words = [*(s.get("entrypoint") or []), *(s.get("command") or [])]
-        assert any(f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/" in w for w in words), f"STK-02: {name} runs {words}"
+        assert any(f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/" in w if name in IN_THE_STACK else w.startswith("/opt/claude-sandbox/") for w in words), f"STK-02: {name} runs {words}"
         assert s["restart"] == "unless-stopped", f"STK-04: {name}: {s.get('restart')}"
     text = (host.compose / "compose.yml").read_text()
     assert template_version() is not None and f"x-claude-sandbox-version: {template_version()}\n" in text, "STK-09: the file does not say its template's version"
     assert (host.compose / "compose.yml").stat().st_mode & 0o777 == 0o644 and host.compose.stat().st_mode & 0o022 == 0
 
 
-@pytest.mark.parametrize("name", IN_THE_STACK)
-def test_STK_02_SEC_110_a_service_is_NAMEs_with_nothing_to_gain(host, name):
-    """STK-02, SEC-110, SEC-107, STK-10, STK-11: NAME's uid, gid and home; no capability, none to be had, a read-only root with a /tmp, an init process, no forwarding; its manifest's port published on
-    127.0.0.1 alone; its lines in the host's journal as claude-sandbox-<name>; none of the keys that open a container."""
+@pytest.mark.parametrize("name", EVERY)
+def test_STK_02_SEC_110_a_container_is_NAMEs_with_nothing_to_gain(host, name):
+    """STK-02, SEC-110, SEC-107, STK-10, STK-11: NAME's uid, gid and home; no capability, none to be had, a read-only root with a /tmp, an init process, no forwarding; a service's manifest's port published on
+    127.0.0.1 alone, and none of the others' (SEC-129); its lines in the host's journal as claude-sandbox-<name>; none of the keys that open a container."""
     s = of(written(host), name)
     assert str(s["user"]) == "1001:1001" and s["environment"]["HOME"] == str(host.svc_home), f"STK-02: {s['user']}, {s['environment']}"
     assert s["cap_drop"] == ["ALL"] and s["read_only"] is True and s["init"] is True and any(o.startswith("no-new-privileges") for o in s["security_opt"]), f"SEC-110: {s}"
     assert any(t.split(":")[0] == "/tmp" for t in ([s["tmpfs"]] if isinstance(s.get("tmpfs"), str) else s.get("tmpfs") or [])) or \
         any(v["type"] == "tmpfs" and v["target"] == "/tmp" for v in s.get("volumes", [])), "SEC-110: no /tmp"
     assert str(s["sysctls"]["net.ipv4.ip_forward"]) == "0" and {str(v) for k, v in s["sysctls"].items() if k.endswith("rp_filter")} == {"1"}, f"SEC-107: {s['sysctls']}"
-    ports = [(p.get("host_ip"), str(p["published"]), p["target"]) for p in s["ports"]]
-    assert ports == [("127.0.0.1", str(PORTS[name]), PORTS[name])], f"STK-10, SEC-96: {ports}"
+    ports = [(p.get("host_ip"), str(p["published"]), p["target"]) for p in s.get("ports") or []]
+    assert ports == ([("127.0.0.1", str(PORTS[name]), PORTS[name])] if name in PORTS else []), f"STK-10, SEC-96, SEC-129: {ports}"
     assert s["logging"]["driver"] == "journald" and s["logging"]["options"]["tag"] == f"claude-sandbox-{name}", f"STK-11: {s['logging']}"
     opened = [k for k in ("privileged", "cap_add", "devices", "network_mode", "pid", "ipc", "uts", "userns_mode", "cgroup", "env_file", "device_cgroup_rules", "group_add") if s.get(k)]
     assert not opened, f"STK-14: {name} has {opened}"
@@ -84,11 +84,11 @@ def test_STK_02_SEC_110_a_service_is_NAMEs_with_nothing_to_gain(host, name):
 
 @pytest.mark.parametrize("name", IN_THE_STACK)
 def test_STK_02_SEC_109_SEC_111_a_service_mounts_its_own_and_only_through_roots_places(host, name):
-    """ARCHITECTURE.md's list, SEC-109, SEC-111, SEC-128: mounted are the service key and the environment file, read-only, and the service's own directories, each at its path on the host; the file names none of
+    """ARCHITECTURE.md's list, SEC-109, SEC-111, SEC-128, INST-95: mounted are the service key, read-only, and the service's own directories, each at its path on the host; the file names none of
     NAME's paths as a source, but what root's program mounted under /run/claude-sandbox-stack/, and has Docker make no missing one; no socket. The sandbox service alone has, read-only and by its own path, the directory of the Docker broker's socket, never the socket itself, which is another file after a restart."""
     s = of(written(host), name)
     binds = {v["target"]: v for v in s["volumes"] if v["type"] != "tmpfs"}
-    wanted = {f"{host.svc_home}/{STATE}/service.key": True, f"{host.svc_home}/.config/claude-sandbox/environment": True, **{f"{host.svc_home}/{d}": False for d in mounts_of(name)},
+    wanted = {f"{host.svc_home}/{STATE}/service.key": True, **{f"{host.svc_home}/{d}": False for d in mounts_of(name)},
               **({BROKER: True} if name == "sandbox" else {})}
     assert {t: v.get("read_only", False) for t, v in binds.items()} == wanted, f"STK-14: {sorted(binds)}"
     for target, v in binds.items():
@@ -97,17 +97,37 @@ def test_STK_02_SEC_109_SEC_111_a_service_mounts_its_own_and_only_through_roots_
     assert "docker.sock" not in json.dumps(s) and "broker.sock" not in json.dumps(s), "SEC-111"
 
 
+TOKENS = {"sweep": "driver.token", "user-executor": "executor.token"}
+
+
+@pytest.mark.parametrize("name", BESIDE)
+def test_STK_02_SEC_109_SEC_122_a_container_beside_the_services_mounts_its_token_and_the_environment_file_and_no_key(host, name):
+    """ARCHITECTURE.md's list, STK-14, SVC-33, SEC-109, SEC-129: the file has the sweep's and the user's executor's container mount, read-only, its own token and the environment file, each from root's place, and nothing else: not the service key, not another's token, not the broker's directory, no directory of the home; what the executor has of the user's
+    own files is an option of the stack's (USR-20, SEC-122), which is not in this file."""
+    s = of(written(host), name)
+    binds = [v for v in s.get("volumes") or [] if v["type"] != "tmpfs"]
+    assert all(v["type"] == "bind" and v.get("read_only") is True and v["source"].startswith(STAGED) and v.get("bind", {}).get("create_host_path") is False for v in binds), f"SEC-109: {binds}"
+    names = sorted(v["target"].rpartition("/")[2] for v in binds)
+    assert names == sorted([TOKENS[name], "environment"]), f"STK-14: {name} mounts {[v['target'] for v in binds]}"
+
+
 def test_STK_01_NET_06_every_other_service_starts_after_the_sandbox_service(host):
     """ARCHITECTURE.md, The stack, Order (SVC-37, NET-06): each of the other services `depends_on` the sandbox service's container, and that one on none: whenever the stack is brought up it is there first, to connect the others to the runs that are open."""
-    services = written(host)["services"]
+    services = {n: s for n, s in written(host)["services"].items() if n in IN_THE_STACK}
     after = {name: sorted(s.get("depends_on") or {}) for name, s in services.items()}
     assert after == {name: ["sandbox"] if name != "sandbox" else [] for name in IN_THE_STACK}, f"NET-06: {after}"
+
+
+def its_service(labels: dict) -> str | None:
+    return labels.get("claude-sandbox.service")
 
 
 def test_STK_01_NET_06_a_services_container_is_known_by_its_label_to_the_sandbox_service(host):
     """NET-06, SEC-119 (ARCHITECTURE.md, Which container is which service's): each service's container has the label `claude-sandbox.service: <name>`, by which the sandbox service finds and watches it, and the owner's, without which the broker connects it to no network of a run's (SEC-106)."""
     labels = {name: s.get("labels") or {} for name, s in written(host)["services"].items()}
-    assert {n: (its.get("claude-sandbox.service"), str(its.get("claude-sandbox.owner"))) for n, its in labels.items()} == {n: (n, "1001") for n in IN_THE_STACK}, f"NET-06: {labels}"
+    assert {n: (its.get("claude-sandbox.service"), str(its.get("claude-sandbox.owner"))) for n, its in labels.items() if n in IN_THE_STACK} == {n: (n, "1001") for n in IN_THE_STACK}, f"NET-06: {labels}"
+    joins = [n for n in BESIDE if its_service(labels.get(n) or {})]
+    assert not joins, f"NET-06, SEC-129: {joins} would be put on the runs' networks as a service"
 
 
 def test_STK_03_SEC_111_roots_unit_comes_after_the_brokers_socket(host):
@@ -120,7 +140,7 @@ def test_STK_03_SEC_111_roots_unit_comes_after_the_brokers_socket(host):
 
 def test_STK_02_NET_09_INST_144_the_services_are_on_one_network_of_the_sandboxs_range(host):
     """STK-02, STK-22, INST-144, NET-09: the file declares no volume, the stack's being none of Compose's (ARCHITECTURE.md, The stack's volume); the services are on one network, `services`, with a way out, whose addresses are of the range the broker takes the runs' networks from, the one `--network-range` gives; the credential proxy's
-    container alone has the name host.docker.internal for the host."""
+    container and the user's executor's alone have the name host.docker.internal for the host."""
     found = written(host, "--network-range", "10.77.0.0/16")
     assert not found.get("volumes"), f"STK-22: Compose knows of a volume, which a command of its own could remove: {found['volumes']}"
     assert {tuple(s["networks"]) for s in found["services"].values()} == {("services",)} and set(found["networks"]) == {"services"}, f"STK-02: {found['networks']}"
@@ -129,7 +149,7 @@ def test_STK_02_NET_09_INST_144_the_services_are_on_one_network_of_the_sandboxs_
     [config] = net["ipam"]["config"]
     assert ipaddress.ip_network(config["subnet"]).subnet_of(ipaddress.ip_network("10.77.0.0/16")), f"INST-144: {config}"
     hosts = {n: s.get("extra_hosts") for n, s in found["services"].items() if s.get("extra_hosts")}
-    assert list(hosts) == ["credproxy"] and re.search(r"host\.docker\.internal\W+host-gateway", json.dumps(hosts)), f"NET-09: {hosts}"
+    assert sorted(hosts) == ["credproxy", "user-executor"] and all(re.search(r"host\.docker\.internal\W+host-gateway", json.dumps(h)) for h in hosts.values()), f"NET-09: {hosts}"
 
 
 def test_STK_03_roots_unit_brings_it_up_once_docker_runs_and_a_second_run_changes_nothing(host):
@@ -243,6 +263,42 @@ def test_STK_14_SEC_111_the_sandbox_service_has_the_brokers_directory_and_no_mor
         if verdict.code == 0 or not [ln for ln in verdict.out.splitlines() if re.search(r"\bsandbox\b", ln) and re.search(rf"\b{key}\b", ln)]:
             wrong[value] = verdict.out[-600:]
     assert not wrong, f"STK-14: the check does not name sandbox and the key: {wrong}"
+
+
+OPENS_THE_HOME = ['{type: bind, source: /run/claude-sandbox-stack/claude, target: "@HOME@/.claude", bind: {create_host_path: false}}', '"@HOME@/.claude:@HOME@/.claude:ro"']
+
+
+@pytest.mark.parametrize("name", ["agent", "sweep"])
+@pytest.mark.parametrize("value", OPENS_THE_HOME, ids=["as root's program stages it", "by its path"])
+def test_STK_14_SEC_129_a_directory_of_the_home_in_another_container_than_the_executors_fails_the_check(copy, name, value):
+    """STK-14, SEC-129: a service, or the sweep, given a directory of the user's home that is none of its own: the check fails, naming the container and `volumes`."""
+    file, kept = copy / TEMPLATE, template(copy)
+    assert re.search(rf"^  {name}:\s*$", kept, re.M), f"STK-30: the template has no container `{name}`"
+    file.write_text(opened(kept, name, "volumes", value))
+    try:
+        verdict = arch.run_check(copy)
+    finally:
+        file.write_text(kept)
+    assert verdict.code != 0 and [ln for ln in verdict.out.splitlines() if re.search(rf"\b{name}\b", ln) and "volumes" in ln], f"STK-14: {verdict.out[-1500:]}"
+
+
+@pytest.mark.parametrize("key, value", [("ports", '"127.0.0.1:19999:19999"'), ("volumes", '"/run/claude-sandbox:/run/claude-sandbox:ro"'), ("volumes", '"/run/claude-sandbox-host:/run/claude-sandbox-host:ro"'),
+                                        ("volumes", '{type: bind, source: /run/claude-sandbox-stack/service.key, target: /run/service.key, read_only: true}'), ("network_mode", "host")], ids=["a port", "the broker's directory", "the stack's socket", "the service key", "the host's network"])
+def test_STK_14_SEC_123_the_users_executor_opened_fails_the_check(copy, key, value):
+    """STK-14, SEC-123, SVC-33, SEC-129: the user's executor given a published port, the broker's directory, the directory of the stack's socket, the service key or the host's network: the check fails, naming `user-executor` and the key."""
+    file, kept = copy / TEMPLATE, template(copy)
+    assert re.search(r"^  user-executor:\s*$", kept, re.M), "STK-30: the template has no container `user-executor`"
+    file.write_text(opened(kept, "user-executor", key, value))
+    try:
+        verdict = arch.run_check(copy)
+    finally:
+        file.write_text(kept)
+    assert verdict.code != 0 and [ln for ln in verdict.out.splitlines() if "user-executor" in ln and re.search(rf"\b{key}\b", ln)], f"STK-14: {verdict.out[-1500:]}"
+
+
+def test_STK_09_the_templates_version_is_past_that_of_the_step_before():
+    """STK-09, SEC-123, STK-30: root's broker with a second socket, root's stack.py with the options and the two containers more come with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 5, that of the step before."""
+    assert template_version() > 5, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with the compose file and root's programs of before"
 
 
 def test_STK_09_SEC_118_the_templates_version_is_past_that_of_the_broker_that_mounted_the_sockets_directories():

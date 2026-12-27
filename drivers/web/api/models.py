@@ -139,8 +139,11 @@ class Failed(Shape):
     failed: List[str] = Field(description='The urls whose tidying up failed')
 
 
-class SignInLink(Shape):
-    url: str
+class SignInStep(Shape):
+    """A line of a sign-in's start: what the build of the agent's image prints, where it is built first (WEB-339); last the page to sign in at, or why there is none."""
+    building: str | None = None
+    url: str | None = None
+    error: str | None = None
 
 
 class SignedIn(Shape):

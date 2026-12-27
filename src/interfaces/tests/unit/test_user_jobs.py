@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from interfaces.driver.host import user_jobs, versions, views
+from interfaces.driver.host import scopes, user_jobs, versions, views
 
 ENTRY = {"k": {"type": "api-key", "key": "K0"}, "sa": {"type": "gcp-service-account"}}
 
@@ -240,7 +240,7 @@ def test_AGS_03_a_tree_comes_as_it_is_less_the_names_left_out(home, tmp_path):
     code, out, _ = tree(home, src / "f")
     with tarfile.open(fileobj=io.BytesIO(out)) as tar:
         assert code == 0 and tar.getnames() == ["."] and tar.extractfile(".").read() == b"f"
-    assert tree(home, tmp_path / "none") == (user_jobs.MISSING, b"", f"there is no {tmp_path / 'none'}\n")
+    assert tree(home, tmp_path / "none") == (user_jobs.MISSING, b"", f"there is no {tmp_path / 'none'}: {scopes.SEEN}\n")
 
 
 def test_a_file_that_shrinks_or_grows_as_it_is_read_has_the_size_that_was_said():

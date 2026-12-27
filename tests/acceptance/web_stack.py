@@ -301,6 +301,21 @@ def answered(host, path: str, name: str | None = None, but=(0, 502, 503), within
     return last[-1]
 
 
+def settled(host) -> None:
+    """Root's unit is through with what it does at a boot: a container that Docker itself started again may be made anew until then."""
+    state = lambda: host.sh("systemctl show --property ActiveState --value claude-sandbox-stack.service").strip()  # noqa: E731
+    assert host.until(lambda: state() not in ("activating", "deactivating", "reloading"), 180), f"STK-03: root's unit is still {state()}"
+
+
+def without_runs(host) -> None:
+    """The file's session is over and nothing of its networks is left."""
+    if host.one is not None:
+        host.one.stop(), host.one.over()
+        host.one = None
+    left = lambda: [n for n in host.docker("network", "ls", "--format", "{{.Name}}").split() if n not in ("bridge", "host", "none") and not n.startswith("claude-sandbox_")]  # noqa: E731
+    assert host.until(lambda: not left(), 90), f"NET-07: the networks of a run that is over: {left()}"
+
+
 def demo_name(s, port: int = PORT, host_name: str = "localhost") -> str:
     return f"{s.run}-{DEMO}.{host_name}:{port}"
 

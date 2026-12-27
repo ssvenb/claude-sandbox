@@ -13,7 +13,7 @@ from acceptance import stack_host, web_stack
 from acceptance.stack_host import HOME, NAME, Up
 from acceptance.stack_runs import container, names
 from acceptance.test_stack_web import socket_said
-from acceptance.web_stack import DEMO, DEMOS, MARK, PORT, SERVER, WEB, addresses, answered, asked, has, listening, opens, published, update_command, web_run
+from acceptance.web_stack import DEMO, DEMOS, MARK, PORT, SERVER, WEB, addresses, answered, asked, has, listening, opens, published, settled, update_command, web_run, without_runs
 
 ADDRESS, HOST, OTHER = "10.98.7.6", "vpn.box", "other.box"
 EXTRA = f"{HOME}/files of $a project's"  # a name that a shell takes for something else unless it is quoted
@@ -159,6 +159,7 @@ def test_STK_17_a_port_that_is_taken_there_stops_it_naming_the_port(stack):
 def test_STK_31_at_a_boot_without_the_address_all_but_the_web_server_run_and_it_follows_the_address(stack):
     """STK-31, STK-03, USR-22: the machine boots and HOST's address is not there: every other container of the stack runs, the web driver among them, and the web server does not. While it waits, ~/.claude.json is replaced as Claude Code replaces it. The address comes up, and within 60 s the web server is there at it, asked for by nobody, and not at another;
     and it alone was started: every other container is the one of before, the user's executor among them, whose jobs would end with it."""
+    without_runs(stack.h)
     stack.reboot()
     assert ADDRESS not in stack.sh("hostname -I"), "the check itself: the address is there after the boot"
 
@@ -167,6 +168,7 @@ def test_STK_31_at_a_boot_without_the_address_all_but_the_web_server_run_and_it_
     everyone = set(stack.h.services)
     assert stack.until(lambda: running() == everyone - {"web-server"}, 150), f"STK-31: there run {sorted(running())} of {sorted(everyone)}\n{stack.sh('journalctl --no-pager -b -o cat -u claude-sandbox-stack.service')[-2000:]}"
     assert opens(stack.h, [("127.0.0.1", PORT)]) == [], "STK-31: it is at another address"
+    settled(stack.h)
     others = stack.h.ids()
     stack.sh(f"echo '{{\"mcpServers\": {{}}}}' >{HOME}/.claude.json.tmp && mv {HOME}/.claude.json.tmp {HOME}/.claude.json", user=NAME)
     stack.sh(THERE)
@@ -192,6 +194,7 @@ def test_STK_31_INST_15_what_made_way_for_dockers_restart_stays_away_whatever_is
         assert (back := stack.ids()) == {}, f"INST-15: brought back while Docker is to be restarted: {sorted(back)}"
     finally:
         stack.sh(f"{THERE}; {program} back")
+        stack.ask("stack.up")
     assert stack.until(lambda: set(stack.ids()) == everyone, 120), f"INST-151: {sorted(stack.ids())}"
 
 

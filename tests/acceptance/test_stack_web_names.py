@@ -1,5 +1,5 @@
 """The web UI's containers on a host whose name server answers every name, as a captive portal's and some providers' do, and whose way to the npm registry only the host's own certificates open, as behind a proxy that opens TLS (REQUIREMENTS.md › Services › The services' containers: STK-16, STK-34; › Web UI:
-WEB-249, WEB-331, WEB-342; SECURITY.md: SEC-112, SEC-124, SEC-127). On a host of the test's own with a real Docker (web_stack.py), one for the file.
+WEB-22, WEB-249, WEB-331, WEB-342; SECURITY.md: SEC-112, SEC-124, SEC-127). On a host of the test's own with a real Docker (web_stack.py), one for the file.
 
 The name server (NAMES) hands a name on to the one this machine has, and answers a name that nobody has with STRANGER, an address of the host's at which something answers every request, and at which each connection from a container is counted (`met`). So a name that leads there because its container is gone shows twice:
 by the answer, and by the count. No name server or registry of anybody's is asked for a name of the sandbox's."""
@@ -10,12 +10,12 @@ import time
 
 import pytest
 
-from acceptance import stack_host, web_stack
+from acceptance import stack_host, web_google, web_stack
 from acceptance.stack_host import NAME, Up
-from acceptance.web_stack import DEMOS, DRIVER, MARK, PORT, WEB, answered, asked, demo_name, opens, web_run
+from acceptance.web_stack import DEMOS, DRIVER, MARK, PORT, SERVER, WEB, answered, asked, demo_name, opens, web_run
 
 STRANGER, OF_NOBODY, REGISTRY = "10.98.9.9", "of-nobodys", 4873
-AT = "/root/names"
+AT, BOX = "/root/names", "box.example.com"
 NAMES = r"""
 import socket, struct, sys, threading
 upstream, own, stranger = sys.argv[1:]
@@ -118,14 +118,14 @@ def test_WEB_342_SEC_127_while_the_web_driver_is_gone_nothing_goes_to_whom_its_n
 
 
 def test_WEB_249_SEC_112_a_demo_whose_container_is_gone_is_answered_by_no_stranger(stack):
-    """WEB-249, SEC-112, DEV-59: a demo's container is gone while its run is up, and the host's name server answers its name with a stranger's address: a request under the demo's name and a WebSocket are answered 502, and no connection to the stranger is made."""
+    """WEB-249, SEC-112, DEV-59: a demo's container is gone while its run is up, and the host's name server answers its name with a stranger's address: a request under the demo's name is answered 502, a WebSocket is refused (the web driver's refusal is a 403), and no connection to the stranger is made."""
     s = web_run(stack.h)
     name = demo_name(s)
     assert answered(stack, "/", name).status == 200, "WEB-330"
     before = met(stack)
     stack.docker("rm", "--force", s.demo)
-    got = for_a_while(stack, lambda: asked(stack, "/", name), lambda: asked(stack, "/ws", name, ws=True))
-    assert {a.status for a in got} == {502} and met(stack) == before, f"WEB-249: {met(stack) - before} connections to the stranger; {next((a for a in got if a.status != 502), None)}"
+    got = for_a_while(stack, lambda: (asked(stack, "/", name), asked(stack, "/ws", name, ws=True)))
+    assert {(one.status, ws.status in (403, 502)) for one, ws in got} == {(502, True)} and met(stack) == before, f"WEB-249: {met(stack) - before} connections to the stranger; {got[-1]}"
 
 
 def test_WEB_331_WEB_342_a_demos_port_leads_to_no_stranger_while_the_web_driver_is_gone(stack):
@@ -139,6 +139,26 @@ def test_WEB_331_WEB_342_a_demos_port_leads_to_no_stranger_while_the_web_driver_
         assert {a.status for a in got} == {0} and met(stack) == before, f"WEB-331: {met(stack) - before} connections to the stranger; {next((a for a in got if a.status), None)}"
     finally:
         assert "result" in stack.ask("stack.up")
+
+
+def test_WEB_342_WEB_22_the_sign_in_hands_nobodys_cookie_to_a_stranger_while_the_web_server_is_gone(stack):
+    """WEB-342, WEB-22, NET-11: the same one container further out: with `--sign-in` the web server's container is gone, and its name leads to the stranger: a request of who is signed in, whose cookie would sign the stranger in too, is answered 502 by the sign-in, and no connection to the stranger is made. The web server back, the API answers."""
+    web_google.play(stack.h)
+    env = {"OAUTH2_PROXY_CLIENT_ID": "an-id", "OAUTH2_PROXY_CLIENT_SECRET": "a-secret", "OAUTH2_PROXY_COOKIE_SECRET": "0123456789abcdef0123456789abcdef", "HTTPS_PROXY": web_google.PROXY}
+    try:
+        done = stack.install_web("--sign-in", BOX, "--sign-in-domain", "example.org", "--env", "HTTPS_PROXY", env=env)
+        assert done.status == 0, done.said[-2500:]
+        cookie = web_google.signed_in(stack.h, BOX, "nina@example.org", 4180, tls=False)
+        ask = lambda: asked(stack, "/api/state", BOX, port=4180, headers=[("Cookie", cookie)])  # noqa: E731
+        assert ask().status == 200, f"the check itself: {ask()}"
+        before = met(stack)
+        stack.docker("rm", "--force", SERVER)
+        got = for_a_while(stack, ask)
+        assert {a.status for a in got} == {502} and met(stack) == before, f"WEB-342, WEB-22: {met(stack) - before} connections to the stranger; {next((a for a in got if a.status != 502), None)}"
+        assert "result" in stack.ask("stack.up") and stack.until(lambda: ask().status == 200, 60), f"WEB-342: {ask()}"
+    finally:
+        done = stack.install_web()
+        assert done.status == 0, done.said[-2500:]
 
 
 # --- the build of the pages where the host's certificates alone open the way (STK-34, STK-16) ---------------------------------------------------------------------

@@ -705,11 +705,13 @@ def test_STK_04_a_container_that_crashes_is_started_again_within_60_s(stack, nam
 
 
 def test_STK_11_a_services_lines_are_in_the_hosts_journal_by_its_name(stack):
-    """STK-11, LOG-20: each container's lines are had with `journalctl -t claude-sandbox-<name>`, of a service the one with its version among them: the commit the image was built from."""
+    """STK-11, LOG-20: each container's lines are had with `journalctl -t claude-sandbox-<name>`, of a service the one with its version among them: the commit the image was built from. What the sweep and the user's executor say there: test_stack_beside.py."""
     for name in stack.services:
         said = stack.sh(f"journalctl --no-pager -o cat -t claude-sandbox-{name}")
         serving = [line for line in said.splitlines() if "version" in line and str(PORTS.get(name, "")) in line]
-        assert serving if name in PORTS else said.strip(), f"STK-11, LOG-20: {name}: {said[-800:]}"
+        log = stack.service(name)["HostConfig"]["LogConfig"]
+        assert (log["Type"], log["Config"].get("tag")) == ("journald", f"claude-sandbox-{name}"), f"STK-11: {name}: {log}"
+        assert serving or name not in PORTS, f"STK-11, LOG-20: {name}: {said[-800:]}"
 
 
 @pytest.mark.parametrize("name", ["poll", "sandbox"])

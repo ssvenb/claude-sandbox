@@ -63,7 +63,7 @@ def main_of(registry, at: str = AT) -> str:
 # --- what is built and pushed -------------------------------------------------------------------------------------------------------------
 
 def test_CI_46_CI_32_CI_33_the_web_servers_image_is_built_as_install_sh_builds_it_and_pushed_under_its_own_name(registry):
-    """CI-46, CI-32, CI-33, STK-34: from the pushed commit with install.sh's recipe, files, build args and labels, for linux/amd64, the commit named in what it is built from: pushed as claude-sandbox-web-server under that commit and as `main`, and the host image as ever."""
+    """CI-46, CI-32, CI-33, STK-34: from the pushed commit with install.sh's recipe, files, build args and labels, for linux/amd64, the commit named in what it is built from, but for the certificates of the host's (STK-16), of which CI hands over none and which are no part of the digest, so that it is the image install.sh would take for its own: pushed as claude-sandbox-web-server under that commit and as `main`, and the host image as ever."""
     done = whole(registry)
     assert not [i for i, d in done.items() if d.failed] and {f"{at}:{tag}" for at in (IMAGE, AT) for tag in (registry.commit, "main")} == set(registry.images), f"CI-46: in the registry are {sorted(registry.images)}\n{done[WEB].said[-2500:]}"
     [built] = done[WEB].builds
@@ -71,10 +71,14 @@ def test_CI_46_CI_32_CI_33_the_web_servers_image_is_built_as_install_sh_builds_i
     said = subprocess.run([sys.executable, "-I", "-c", INSTALL.replace("stack.build(", "stack.build_web_server(")], cwd=registry.root, capture_output=True, text=True, check=True).stdout
     [installs] = [json.loads(line.removeprefix("BUILT ")) for line in said.splitlines() if line.startswith("BUILT ")]
     files = {path: "link" if its[0] == "link" else its[:2] for path, its in built["files"].items()}
+    its, theirs = ({p: x for p, x in all_.items() if p.startswith("certificates/")} for all_ in (files, installs["files"]))
+    assert theirs and all(x[1] == hashlib.sha256(b"").hexdigest() for x in its.values()), f"STK-16, CI-46: certificates: install.sh's {theirs}, CI's {its}"
+    [files.pop(p) for p in its], [installs["files"].pop(p) for p in theirs]
     assert files == installs["files"], f"CI-46: other files than install.sh's: {sorted(p for p in {*files, *installs['files']} if files.get(p) != installs['files'].get(p))[:10]}"
     assert (built["args"], set(built["labels"])) == (installs["args"], set(installs["labels"])), f"CI-46: {built['args']}, {built['labels']}"
     assert registry.commit in json.dumps([built["args"], built["labels"], [its[2] for its in built["files"].values() if its[0] != "link"]]), "STK-34: nothing it is built from names the commit"
     assert re.fullmatch(r"[0-9a-f]{64}", main_of(registry)) and main_of(registry) != main_of(registry, IMAGE), "CI-40"
+    assert main_of(registry) == installs["labels"][LABEL], "STK-34, CI-46: another digest than install.sh's"
 
 
 def a_plugins_page(root):

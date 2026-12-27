@@ -17,7 +17,7 @@ from acceptance.stack_host import HOME, NAME, UID, Up
 from acceptance.stack_runs import container, names
 from acceptance.stack_stub import TEMPLATE
 from acceptance.vscode_code import WS as VSCODES_WORD
-from acceptance.web_stack import DEMO, DEMOS, DRIVER, MARK, SERVER, SIGN_IN, WEB, Answer, addresses, answered, asked, beside, bounded, has, mounts, network, opens, places, published, update_command, web_run
+from acceptance.web_stack import DEMO, DEMOS, DRIVER, MARK, SERVER, SIGN_IN, WEB, Answer, addresses, answered, asked, beside, bounded, has, mounts, network, opens, places, published, types, update_command, web_run
 
 HOST, PORT, DOMAIN = "box.example.com", 4443, "example.org"
 AT = f"{HOST}:{PORT}"
@@ -183,6 +183,11 @@ def test_WEB_15_WEB_20_signed_in_the_web_ui_and_a_demos_subdomain_work(stack, co
     got = at_sign_in(stack, "/ws", name, cookie=more, ws=True)
     assert (got.status, got.body) == (101, "ready"), f"WEB-20: a WebSocket: {got}"
     assert at_sign_in(stack, "/", f"0a1b2c-1.{AT}", cookie=cookie).status == 502, "SEC-112"
+
+
+def test_WEB_341_WEB_20_the_type_of_a_demos_answer_comes_through_the_sign_in_as_the_demo_gave_it(stack, cookie, run):
+    """WEB-341, WEB-20: the Content-Type of a demo's answers, one that names no charset among them, through the sign-in, the web server and the web driver: byte for byte."""
+    assert not (other := types(lambda path: at_sign_in(stack, path, f"{run.run}-{DEMO}.{AT}", cookie=cookie))), f"WEB-341: {other}"
 
 
 def test_WEB_335_the_command_that_updates_it_has_the_flags_and_no_secret(stack, cookie):

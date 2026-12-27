@@ -14,7 +14,7 @@ import pytest
 from acceptance import stack_host, web_stack
 from acceptance.stack_host import NAME, STATE, Up, confined, host_image
 from acceptance.stack_runs import container, names
-from acceptance.web_stack import DEMO, DEMOS, DRIVER, MARK, PORT, SERVER, SIGN_IN, WEB, addresses, answered, asked, beside, bounded, demo_name, has, listening, mounts, network, opens, places, published, update_command, web_run
+from acceptance.web_stack import DEMO, DEMOS, DRIVER, MARK, PORT, SERVER, SIGN_IN, WEB, addresses, answered, asked, beside, bounded, demo_name, has, listening, mounts, network, opens, places, published, types, update_command, web_run
 
 ENVIRONMENT, TOKEN = f"{stack_host.HOME}/.config/claude-sandbox/environment", f"{STATE}/driver.token"
 FILES = {"/assets/app-1a2b3c.js": "javascript", "/assets/app-1a2b3c.css": "text/css", "/assets/font-1a2b3c.woff2": "font", "/assets/picture-1a2b3c.svg": "image/svg+xml"}
@@ -247,6 +247,19 @@ def test_WEB_341_the_web_server_hands_a_request_and_its_answer_on_as_they_are(st
         assert got.status == 200 and json.loads(got.body)["path"] == "/headers", f"WEB-341: {got}"
         assert [v for k, v in got.headers if k.lower() == "set-cookie"] == ["a=1", "b=2"] and got.get("Content-Security-Policy") == "default-src 'none'", f"WEB-341: {got.headers}"
         assert (got.get("X-Accel-Redirect"), got.get("X-Accel-Expires"), got.get("X_Odd")) == ("/chat", "60", "kept"), f"WEB-341: {got.headers}"
+
+
+def test_WEB_341_the_type_of_an_answer_comes_as_it_was_given(stack):
+    """WEB-341, by the same stand-in: the Content-Type of an answer comes byte for byte, of one that names no charset too, whose page may say its own; and one that has none gets none."""
+    with in_the_web_drivers_place(stack):
+        assert not (other := types(lambda path: asked(stack, path, "x.example"))), f"WEB-341: {other}"
+        got = asked(stack, "/typed", "x.example")
+        assert got.status == 200 and got.get("Content-Type") is None, f"WEB-341: {got.headers}"
+
+
+def test_WEB_341_WEB_24_the_type_of_a_demos_answer_comes_as_the_demo_gave_it(stack, run):
+    """WEB-341, WEB-24: the same of a demo, through the web server and the web driver."""
+    assert not (other := types(lambda path: asked(stack, path, demo_name(run)))), f"WEB-341: {other}"
 
 
 def test_WEB_341_the_web_server_holds_no_part_of_a_request_or_an_answer_back(stack):

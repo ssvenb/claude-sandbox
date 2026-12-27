@@ -8,6 +8,7 @@ stack_host.py's own `.install()` skips the web driver, so that no other test bui
     asked(host, …)           a request made there, by a process of NAME's (or `inside` a container that has Python): an Answer
       .status, .headers ([[name, value]] in their order), .get(name), .body (text), .began (seconds until the answer began), .error where there is no answer
     update_command(answer), has(words, flag, value)    the words of the `./install.sh …` that `GET /api/server` answered (WEB-335), and whether a flag is among them with that value
+    types(ask)               of ECHO's answers those whose Content-Type came as another than it gave (WEB-341)
     opens(host, at, inside=, user=)       those of these [(address, port)] at which a connection is opened from there
     places(host, *names)     every (address, port) of these containers at which something listens
     addresses(host, name)    {network: address} of a container
@@ -21,6 +22,7 @@ import json
 import secrets
 import shlex
 import subprocess
+import urllib.parse
 from dataclasses import dataclass, field
 
 from support.harness import REPO
@@ -162,6 +164,15 @@ def has(words: list[str], flag: str, value: str) -> bool:
     return f"{flag}={value}" in words or (flag, value) in zip(words, words[1:])
 
 
+TYPES = ("text/html", "text/plain", "text/xml", "application/javascript", "application/json", "text/html; charset=windows-1252", "Text/HTML ;Charset=\"iso-8859-1\"")
+
+
+def types(ask) -> dict:
+    """WEB-341: of ECHO's answers with these types, asked for by `ask(path)`: {the type it gave: the one that came}, those that are another."""
+    came = {given: ask(f"/typed?{urllib.parse.quote(given)}") for given in TYPES}
+    return {given: got.get("Content-Type") or got for given, got in came.items() if [v for k, v in got.headers if k.lower() == "content-type"] != [given]}
+
+
 def opens(host, at, inside: str | None = None, user: str = NAME) -> list[tuple]:
     given = json.dumps([list(p) for p in at])
     said = host.sh(shlex.join(["docker", "exec", "-i", inside, "python3", "-I", "-", given]), input=OPENS) if inside else host.python(OPENS, given, user=user)
@@ -177,9 +188,9 @@ def network(host, name: str) -> dict:
 
 
 # At the place of the demo's program: GET answers what it was asked, {"demo", "method", "path", "headers", "body"}; `/big/<n>` n bytes; `/slow/<s>` begins to answer after s seconds; `/events/<n>/<s>` n events, one every s seconds, each with the time it was sent; `/echo` answers each chunk of a body as it comes; any other body is
-# read to its end and its length and SHA-256 said; `/headers` answers with headers that nginx would take for itself. A WebSocket: "ready", then each message echoed. PORT is replaced by the port.
+# read to its end and its length and SHA-256 said; `/headers` answers with headers that nginx would take for itself; `/typed?<type>` with that Content-Type, `/typed` with none. A WebSocket: "ready", then each message echoed. PORT is replaced by the port.
 ECHO = r'''#!/usr/local/bin/python3
-import base64, hashlib, json, os, signal, struct, time
+import base64, hashlib, json, os, signal, struct, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class Demo(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -223,6 +234,8 @@ class Demo(BaseHTTPRequestHandler):
         if words[0] == "headers":
             for k, v in (("X-Accel-Redirect", "/chat"), ("X-Accel-Expires", "60"), ("X-Accel-Limit-Rate", "10"), ("Set-Cookie", "a=1"), ("Set-Cookie", "b=2"), ("Content-Security-Policy", "default-src 'none'"), ("X_Odd", "kept")):
                 self.send_header(k, v)
+        if self.path.startswith("/typed?"):
+            self.send_header("Content-Type", urllib.parse.unquote(self.path.partition("?")[2]))
         self.send_header("Content-Length", str(len(body))); self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)

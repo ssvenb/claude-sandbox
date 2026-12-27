@@ -77,7 +77,7 @@ def test_unknown_ops_versions_and_fields_are_refused():
                       ({"v": 1, "op": "image.build", "args": {"tag": "claude-agent:x", "allow": ["security.insecure"]}},
                        "unknown field 'allow'"),
                       ({"v": 1, "op": "network.create", "args": {"name": "x", "internal": False}}, "unknown field 'internal'"),
-                      ({"v": 1, "op": "network.create", "args": {"name": "x", "outbound": True, "host_access": True}}, "of one kind"),
+                      ({"v": 1, "op": "network.create", "args": {"name": "x", "outbound": True, "host_access": False}}, "unknown field 'host_access'"),
                       ({"v": 1, "op": "network.connect", "args": {"network": "x"}}, "id is missing"),
                       *(({"v": 1, "op": "sandbox.attach", "args": {"id": "x", "start": start}}, "start")
                         for start in (0, 7, -1, None, [1, 2], {"out": -1}, {"err": True}, {"out": 1.5}, {"out": 1, "in": 0})),
@@ -381,7 +381,7 @@ def engine(monkeypatch):
     return Engine()
 
 
-@pytest.mark.parametrize("kind, internal, modes", [({}, True, {"isolated"}), ({"outbound": True}, False, set()), ({"host_access": True}, True, set())])
+@pytest.mark.parametrize("kind, internal, modes", [({}, True, {"isolated"}), ({"outbound": True}, False, set())])
 def test_SEC_105_a_network_is_a_name_labels_and_a_kind_the_rest_the_sandboxs(engine, kind, internal, modes):
     engine.create(labels={"claude-sandbox.run": "r"}, **kind)
     [n] = engine.networks_.values()
@@ -389,8 +389,7 @@ def test_SEC_105_a_network_is_a_name_labels_and_a_kind_the_rest_the_sandboxs(eng
     assert set(n["Options"].values()) == modes and (not modes or len(n["Options"]) == 2)
     assert n["Labels"] == {"claude-sandbox.run": "r", api.OWNER: "7"} and engine.blocks() == ["10.0.0.0/28"]
     [listed] = engine.execute("network.list", {})
-    assert listed == {"name": "n", "labels": {"claude-sandbox.run": "r"}, "outbound": kind == {"outbound": True},
-                      "host_access": kind == {"host_access": True}, "members": []}
+    assert listed == {"name": "n", "labels": {"claude-sandbox.run": "r"}, "outbound": kind == {"outbound": True}, "members": []}
 
 
 def test_each_network_has_a_block_no_other_network_of_the_machine_overlaps_until_the_range_is_used_up(engine):
@@ -440,7 +439,7 @@ def test_RTM_08_an_isolated_network_this_machine_has_an_address_on_is_removed(en
     monkeypatch.setattr(api, "host_addresses", lambda nid: [ipaddress.ip_address("10.0.0.1")])
     with pytest.raises(api.DockerFailed, match="has the address 10.0.0.1 on it"):
         engine.create()
-    engine.create(host_access=True)  # which is to have one
+    engine.create(outbound=True)  # which is to have one
     assert len(engine.networks_) == 1
 
 

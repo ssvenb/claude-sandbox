@@ -93,7 +93,7 @@ class Docker:
 
 
 def stack(op, args=None, env=None):
-    """The broker's `stack.up` or `stack.status` (ARCHITECTURE.md › The stack), on their own socket: install.sh's alone (stack.py)."""
+    """The broker's `stack.up`, `stack.status` or `stack.token` (ARCHITECTURE.md › The stack), on their own socket: install.sh's and run.sh's alone (stack.py)."""
     path = broker_socket(env, "CLAUDE_SANDBOX_STACK", STACK_SOCKET)
     if path is None:
         raise Refused("the Docker broker there is answers nothing about the sandbox's containers")
@@ -705,8 +705,7 @@ class Adapter:
     # --- networks ----------------------------------------------------------------------------------
 
     def network_create(self, given: dict) -> None:
-        self._op("network.create", {"name": given["name"], "labels": given.get("labels") or {}, "outbound": given.get("outbound", False),
-                                    "host_access": given.get("host_access", False)})
+        self._op("network.create", {"name": given["name"], "labels": given.get("labels") or {}, "outbound": given.get("outbound", False)})
 
     def network_connect(self, given: dict) -> None:
         self._op("network.connect", {"network": given["network"], "id": given["name"], "aliases": given.get("aliases") or []})

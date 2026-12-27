@@ -289,8 +289,8 @@ OPS = {
     "sandbox.attach": {"id": ID, "start": (_counts, dict)},
     "sandbox.watch": {"labels": (_labels, dict)},
     "sandbox.logs": {"id": ID, "tail": (_optional(_int(0, 1 << 20, "tail")), None)},
-    # Nothing of a network but these is the caller's to say (SEC-105); neither outbound nor host_access: isolated.
-    "network.create": {"name": NET, "labels": (_labels, dict), "outbound": (_bool, False), "host_access": (_bool, False)},
+    # Nothing of a network but these is the caller's to say (SEC-105); not outbound: isolated.
+    "network.create": {"name": NET, "labels": (_labels, dict), "outbound": (_bool, False)},
     "network.connect": {"network": NET, "id": ID, "aliases": (_list(_str(NAME, "alias")), list)},
     "network.disconnect": {"network": NET, "id": ID},
     "network.remove": {"network": NET},
@@ -310,6 +310,7 @@ OPS = {
                  "without": (_option("without", list), None), "web": (_option("web", dict), None), "flags": (_option("flags", list), None)},
     "stack.restart": {"container": (_str(NAME, "container"), REQUIRED)},
     "stack.status": {},
+    "stack.token": {},
 }
 STACK = tuple(op for op in OPS if op.startswith("stack."))
 # The ops that stream: the caller's input in, the output out, then an exit status.
@@ -321,10 +322,7 @@ LASTING = {"sandbox.attach", "sandbox.watch"}
 def check(op, args):
     if op not in OPS:
         raise Refused(f"no operation {op!r}")
-    checked = _record(OPS[op], op)(args if args is not None else {})
-    if op == "network.create" and checked["outbound"] and checked["host_access"]:
-        raise Refused("network.create: outbound or host_access: a network is of one kind")
-    return checked
+    return _record(OPS[op], op)(args if args is not None else {})
 
 
 def request(op, args):
@@ -593,19 +591,15 @@ def network_range(cidr):
 def network_body(a, owner, block):
     """POST /networks/create's body for a checked network.create: its name, labels and kind the caller's, the rest the
     sandbox's own."""
-    isolated = not (a["outbound"] or a["host_access"])
     return {"Name": docker_name(owner, a["name"]), "Driver": "bridge", "CheckDuplicate": True, "Internal": not a["outbound"],
             "EnableIPv6": False, "IPAM": {"Driver": "default", "Config": [{"Subnet": str(block)}]},
-            "Options": {mode: "isolated" for mode in GATEWAY_MODES} if isolated else {},
+            "Options": {} if a["outbound"] else {mode: "isolated" for mode in GATEWAY_MODES},
             "Labels": {**a["labels"], OWNER: str(owner)}}
 
 
-def kind_of(n):
-    """Which of RTM-08's kinds a network of Docker's is: (outbound, host_access)."""
-    if not n.get("Internal"):
-        return True, False
-    options = n.get("Options") or {}
-    return False, not all(options.get(mode) == "isolated" for mode in GATEWAY_MODES)
+def outbound(n):
+    """Which of RTM-08's two kinds a network of Docker's is."""
+    return not n.get("Internal")
 
 
 def subnets(n):
@@ -1326,7 +1320,7 @@ class Executor:
 
     def _same(self, a, found):
         """RTM-09: a network that is there is what is asked for, or is not answered as if it were."""
-        if kind_of(found) != (a["outbound"], a["host_access"]):
+        if outbound(found) != a["outbound"]:
             raise Refused(f"network {a['name']!r}: there is one of that name of another kind")
         body = network_body(a, self.owner, next(iter(subnets(found)), "0.0.0.0/32"))
         if wrong := wrong_with(found, {**body, "Labels": {OWNER: str(self.owner)}}, host_addresses):
@@ -1351,8 +1345,7 @@ class Executor:
             return None
         if status != 200:
             raise said_no("docker network inspect", status, found)
-        outbound, host_access = kind_of(found)
-        return {"name": found["Name"].removeprefix(docker_name(self.owner, "")), "outbound": outbound, "host_access": host_access,
+        return {"name": found["Name"].removeprefix(docker_name(self.owner, "")), "outbound": outbound(found),
                 "labels": {k: v for k, v in (found.get("Labels") or {}).items() if k != OWNER},
                 "members": sorted(c.get("Name", "") for c in (found.get("Containers") or {}).values())}
 

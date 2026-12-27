@@ -12,22 +12,18 @@ environment exists, and install-host.sh as root from its own copy, which needs n
     installer.py args ROOT [ARG]...            install.sh's arguments: shell assignments, or why not
     installer.py help ROOT                     the drivers' flags, for install.sh --help
     installer.py install ROOT [ARG]...         install.sh's part for the drivers (hooks, launchers)
-                                               and the stack (the services' key, what root's program is told of the stack, its images and containers)
+                                               and the stack (what root's program is told of it, its images and containers)
     installer.py check ROOT                    install-host.sh: the manifests checked (INST-59)
 """
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import os
 import posixpath
 import re
 import shlex
-import secrets
 import shutil
 import socket
-import stat
 import subprocess
 import sys
 import textwrap
@@ -354,23 +350,6 @@ def link(target: str, at: Path):
 STACK = "src/orchestration/host/stack.py"  # the runtime's part of the stack: its images, its options, and root's broker asked
 MOUNTED = "src/interfaces/driver/host/mounted.py"  # what the user's executor is to have mounted, by the settings (USR-20)
 
-def own_file(path: Path, data: bytes) -> None:
-    """`path` a file of the user's alone (0600) that holds `data`, replacing what is there in one step, a link never followed."""
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
-
-
-def holds(path: Path, data: bytes) -> bool:
-    """Whether `path` is a file of the user's alone that holds `data`."""
-    try:
-        st = path.lstat()
-        return stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077 and path.read_bytes() == data
-    except OSError:
-        return False
-
 
 def flag_env(flag: str) -> str:
     return "DRIVER_FLAG_" + flag[2:].upper().replace("-", "_")
@@ -380,23 +359,18 @@ class Install:
     def __init__(self, root: Path, drivers: list[Driver], a: Args):
         self.root, self.args, self.repeated = root, a, {"--skip", "--env", "--mount", *(f["name"] for d in drivers for f in d.get("flags") if f["repeat"])}
         self.drivers = [d for d in drivers if d.manifest and d.name not in a.skip]
-        home = Path(os.environ["HOME"])
-        self.bin = home / ".local/bin"
-        self.key = home / ".local/state/claude-sandbox/service.key"
+        self.bin = Path(os.environ["HOME"]) / ".local/bin"
         self.python = root / ".venv/bin/python"  # the checkout's own, which the driver interface runs on
         self.has_systemctl = shutil.which("systemctl") is not None
         self.systemd_runs = Path(os.environ.get("SYSTEMD_RUNTIME_DIR") or "/run/systemd/system").is_dir()
-        self.user = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
 
     def command(self, d: Driver, command: str) -> str:
         return posixpath.normpath(f"{self.root}/drivers/{d.name}/{command}")
 
     def run(self):
-        self.service_key()
         environment = environment_text(self.args.env, os.environ)
         systemd = self.systemd()
         if systemd:
-            self.lingering()
             self.program(STACK, "check")  # before anything is changed that needs root's part (STK-09, STK-15)
             told = json.loads(self.program(STACK, "options", input=json.dumps({"without": self.args.skip, "given": self.given(), "flags": self.args.holds}), answers=True))
             options = {**told["options"], "environment": environment, "mounts": self.mounted(environment)}
@@ -426,31 +400,6 @@ class Install:
         """Whether systemd runs here (SVC-05: a container, WSL without it, does not)."""
         return self.has_systemctl and self.systemd_runs
 
-    def service_key(self):
-        """SVC-29: the user's service key, 32 random bytes for the user alone, where it is missing;
-        one that is there kept as it is. SEC-99: the driver's and the user's executor's tokens beside it."""
-        key, state = self.key, self.key.parent
-        wrote = []
-        if not (key.exists() or key.is_symlink()):
-            state.mkdir(mode=0o700, parents=True, exist_ok=True)
-            own_file(key, secrets.token_bytes(32))
-            wrote.append(key)
-        try:
-            data = key.read_bytes()
-        except OSError as e:  # the services say what is wrong with it (SVC-30)
-            host.warn(COMPONENT, f"{key} cannot be read ({e.strerror}): no token is written, and no service will start")
-            return
-        for identity in ("driver", "executor"):
-            file = state / f"{identity}.token"
-            token = f"{identity}.{hmac.new(data, identity.encode(), hashlib.sha256).hexdigest()}".encode()
-            if not holds(file, token):
-                own_file(file, token)
-                wrote.append(file)
-        if wrote:
-            step("The services' key and tokens")
-            for file in wrote:
-                ok(str(file))
-
     def mounted(self, environment: str) -> list[dict]:
         """USR-20: what the user's executor is to have mounted: worked out by the driver interface from the settings, in the environment that the executor will have,
         and looked at by the runtime's part, which says a line for each and leaves out what root would refuse."""
@@ -462,17 +411,6 @@ class Install:
         for m in (m for m in found if not m["inside"]):
             ok(f"{m['path']} ({'read and written' if m['write'] else 'read alone'}{'' if m['source'] == m['path'] else ', a link to ' + m['source']})")
         return found
-
-    def lingering(self):
-        """SVC-04: lingering on for this user, or the services' daemons would stop at its logout."""
-        try:
-            said = subprocess.run(["loginctl", "show-user", self.user, "--property=Linger"], stdin=subprocess.DEVNULL,
-                                  capture_output=True, text=True, timeout=30).stdout
-        except (OSError, subprocess.TimeoutExpired):
-            said = ""
-        if not any(line.strip() in ("Linger=yes", "yes") for line in said.splitlines()):
-            raise Refused(f"lingering is not on for {self.user}: the sandbox's services would stop when you log out. "
-                          f"Run: sudo loginctl enable-linger {self.user}, then ./install.sh again")
 
     def program(self, path: str, *args, python=sys.executable, input: str | None = None, env: dict | None = None, root=True, answers: bool = False) -> str:
         """A program of this checkout run to its end, `input` on its input: what it printed, where it is the driver interface's or `answers`, else on this process's own

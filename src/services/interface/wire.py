@@ -13,8 +13,8 @@ says whose it is: the connection does, by the key it was made with (SEC-97, SVC-
 
 Where a service is (SVC-71): `address(name)`: the entry of CLAUDE_SANDBOX_SERVICES for its name, else
 127.0.0.1 and the port its manifest declares; in a run's containers their names on their networks (`named`). connection.py opens a connection there. A caller's token
-(SVC-29): its identity, ".", and the HMAC-SHA256 of the identity under the user's service key
-($HOME/.local/state/claude-sandbox/service.key, the services' and install.sh's alone, SEC-101), in lowercase
+(SVC-29): its identity, ".", and the HMAC-SHA256 of the identity under the stack's service key
+(root's program makes it; in a service's container, and there alone, $HOME/.local/state/claude-sandbox/service.key, SEC-101, SEC-124), in lowercase
 hexadecimal; it goes to no service: what a connection is made with is `key`, worked out from it.
 
 The standard library alone: it is the client half's too (SVC-47), in the agent's container as well, whose image has this file, sealed.py
@@ -38,8 +38,8 @@ VERSION = 2
 KINDS = ("bad_request", "unknown_op", "refused", "not_found", "conflict", "too_large", "timeout", "failed")  # SVC-18
 MAX_LINE = 1024 * 1024  # a request's line, at most (SVC-22)
 STATE = ".local/state/claude-sandbox"  # under $HOME, whatever XDG_STATE_HOME says (SVC-10)
-KEY = "service.key"  # the user's service key (SVC-29), in STATE
-TOKENS = {"driver": "driver.token", "executor": "executor.token"}  # whose own token lies in a file of STATE (SEC-99)
+KEY = "service.key"  # the service key (SVC-29), in STATE of a service's container
+TOKENS = {"driver": "driver.token", "executor": "executor.token"}  # whose own token its container has as a file of STATE (SEC-124)
 TOKEN_VARIABLE = "SANDBOX_SERVICE_TOKEN"  # where a job or a process a plugin starts finds its token (SVC-32)
 SESSION = "SANDBOX_SESSION"  # in a run's container: its session's id
 HANDED = "SANDBOX_HANDED"  # in a run's container and its executor's: where the secret is mounted that the sandbox service hands it (SBX-32)
@@ -185,7 +185,7 @@ def _read(fd: int) -> bytes:
 
 
 def secret(file: Path) -> bytes:
-    """What `file`, a secret install.sh writes, holds: Unsafe where it is missing, a link, not the user's own
+    """What `file`, a secret that root's program handed this container, holds: Unsafe where it is missing, a link, not the user's own
     or open to its group or others (SVC-30, SEC-100), or empty."""
     try:
         fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)

@@ -2,8 +2,6 @@
 install-host.sh take them, install.sh's arguments against the flags they declare, and what these
 say about the stack (ARCHITECTURE.md, "The driver interface"). install.sh and install-host.sh running
 it over a host of stand-ins are tests/test_install.py's."""
-import hashlib
-import hmac
 import json
 import sys
 from pathlib import Path
@@ -184,8 +182,6 @@ def test_a_flag_reaches_the_hook_as_its_variable():
     assert installer.flag_env("--allow-host") == "DRIVER_FLAG_ALLOW_HOST"
 
 
-# --- the sandbox's services (SVC-29) ---------------------------------------------------
-
 class Completed:
     def __init__(self, stdout="", returncode=0):
         self.stdout, self.returncode = stdout, returncode
@@ -195,61 +191,6 @@ def install_of(tmp_path, monkeypatch, *argv):
     """An Install over the checkout tmp_path, of install.sh's arguments `argv`."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     return installer.Install(tmp_path, [], installer.parse([], list(argv)))
-
-
-def token(identity, key):
-    return f"{identity}.{hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()}"
-
-
-def test_the_service_key_is_32_random_bytes_for_the_user_alone_and_kept(tmp_path, monkeypatch):
-    """SVC-29."""
-    i = install_of(tmp_path, monkeypatch)
-    i.service_key()
-    key = tmp_path / "home/.local/state/claude-sandbox/service.key"
-    first = key.read_bytes()
-    assert len(first) == 32 and oct(key.stat().st_mode)[-3:] == "600"
-    i.service_key()
-    assert key.read_bytes() == first
-
-
-def test_SEC_99_the_drivers_and_the_executors_tokens_lie_beside_the_key_each_the_users_alone(tmp_path, monkeypatch, capsys):
-    """SEC-99, SEC-100: written with a new key, kept as they are by the next install; one that is another key's, a link, or
-    open to others is written anew, the link's target untouched."""
-    i = install_of(tmp_path, monkeypatch)
-    i.service_key()
-    state = tmp_path / "home/.local/state/claude-sandbox"
-    files = {name: state / f"{name}.token" for name in ("driver", "executor")}
-    right = {name: token(name, (state / "service.key").read_bytes()) for name in files}
-    assert {name: f.read_text() for name, f in files.items()} == right
-    assert {oct(f.stat().st_mode)[-3:] for f in files.values()} == {"600"}
-    said = capsys.readouterr().out
-    assert all(str(f) in said for f in (state / "service.key", *files.values()))
-    inodes = {name: f.stat().st_ino for name, f in files.items()}
-    i.service_key()
-    assert {name: f.stat().st_ino for name, f in files.items()} == inodes and capsys.readouterr().out == ""
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.write_text(right["driver"])
-    elsewhere.chmod(0o600)
-    files["driver"].unlink()
-    files["driver"].symlink_to(elsewhere)
-    files["executor"].chmod(0o640)
-    i.service_key()
-    assert not files["driver"].is_symlink() and elsewhere.read_text() == right["driver"]
-    assert {name: f.read_text() for name, f in files.items()} == right and oct(files["executor"].stat().st_mode)[-3:] == "600"
-    (state / "service.key").write_bytes(b"k" * 32)  # another key: no token of the one before holds
-    i.service_key()
-    assert {name: f.read_text() for name, f in files.items()} == {name: token(name, b"k" * 32) for name in files}
-    assert not list(state.glob(".*"))  # nothing of the writing left
-
-
-def test_a_key_that_cannot_be_read_is_warned_of_and_no_token_is_written(tmp_path, monkeypatch, capsys):
-    """SVC-30: the services say what is wrong with it; the install goes on."""
-    i = install_of(tmp_path, monkeypatch)
-    state = tmp_path / "home/.local/state/claude-sandbox"
-    state.mkdir(parents=True)
-    (state / "service.key").symlink_to(state / "nowhere")
-    i.service_key()
-    assert "service.key cannot be read" in capsys.readouterr().err and not list(state.glob("*.token"))
 
 
 # --- the environment file (INST-88, INST-61, INST-140, USR-25) -------------------------------------------
@@ -300,9 +241,7 @@ def stack(monkeypatch, tmp_path):
         i.told[(name, *args)] = how
         return Completed("candidates" if name == "mounted.py" else json.dumps(MOUNTS) if args == ["fit"] else json.dumps({"options": i.options, "flags": i.last}) if args == ["options"] else "", 1 if i.calls[-1][1:] in i.fails else 0)
     monkeypatch.setattr(installer.subprocess, "run", run)
-    monkeypatch.setattr(installer.Install, "lingering", lambda self: None)
     monkeypatch.setattr(installer.Install, "systemd", lambda self: i.runs)
-    monkeypatch.setattr(installer.Install, "service_key", lambda self: None)
     return i
 
 
@@ -368,16 +307,3 @@ def test_SVC_05_without_systemd_none_of_the_installs_programs_for_the_stack_runs
     stack.runs = False
     stack.run()
     assert stack.calls == [] and "no run will start without them" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("said, on", [("Linger=yes\n", True), ("Linger=no\n", False), ("", False)])
-def test_lingering_off_stops_the_install_naming_enable_linger(tmp_path, monkeypatch, said, on):
-    """SVC-04."""
-    i = install_of(tmp_path, monkeypatch)
-    i.user = "me"
-    monkeypatch.setattr(installer.subprocess, "run", lambda *a, **k: Completed(said))
-    if on:
-        i.lingering()
-    else:
-        with pytest.raises(installer.Refused, match="sudo loginctl enable-linger me"):
-            i.lingering()

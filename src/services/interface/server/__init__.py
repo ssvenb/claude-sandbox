@@ -238,7 +238,7 @@ def prepare_directories(home: Path, name: str) -> Path | None:
 
 
 def read_key(home: Path) -> bytes:
-    """SVC-30: the user's service key, which install.sh writes."""
+    """SVC-30: the service key, which root's program makes and hands the services' containers (SEC-124)."""
     try:
         return wire.secret(home / wire.STATE / wire.KEY)
     except wire.Unsafe as e:

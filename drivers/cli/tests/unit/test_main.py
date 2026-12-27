@@ -1,5 +1,8 @@
-"""run.sh's attached(): INST-44 with two terminals attached."""
+"""drivers/cli/main.py: run.sh's commands, with the sandbox service stood in for, and the program that asks the Docker broker for its token (SEC-125)."""
 import importlib.util
+import subprocess
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -7,6 +10,45 @@ import pytest
 _spec = importlib.util.spec_from_file_location("cli_main", Path(__file__).resolve().parents[2] / "main.py")
 main = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(main)
+
+
+@pytest.fixture(autouse=True)
+def program(monkeypatch):
+    """What asks the broker: `.asked` its command lines, `.answer` (its exit status, its output); `.known` the tokens this process was then told to go by."""
+    p = types.SimpleNamespace(asked=[], answer=(0, "driver.mac"), known=[])
+
+    def run(argv, **how):
+        p.asked.append(argv)
+        assert how["stdin"] == subprocess.DEVNULL and how.get("env") is None and "stderr" not in how  # why it gives none, it says itself
+        return types.SimpleNamespace(returncode=p.answer[0], stdout=p.answer[1])
+    monkeypatch.setattr(main.subprocess, "run", run)
+    monkeypatch.setattr(main.sessions, "go_by", p.known.append)
+    return p
+
+
+COMMANDS = {"--list": ["--list"], "--attach": ["--attach", "s1"], "--stop": ["--stop", "s1"], "--sweep-runs": ["--sweep-runs"], "--chat": ["--chat"], "a run": []}
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+def test_SEC_125_each_command_asks_for_the_token_once_and_first_and_without_one_does_nothing(monkeypatch, program, command):
+    reached = []
+
+    def reach(*_):
+        reached.append(list(program.known))
+        raise main.sessions.Conflict("that will do")
+    monkeypatch.setattr(main.sessions, "connect", reach)
+    monkeypatch.setattr(main.records, "sweep_now", reach)
+    monkeypatch.setattr(main, "in_a_terminal", lambda: True)
+    assert main.main(COMMANDS[command], prog="/home/x/.local/bin/claude-sandbox") == 1 and reached == [["driver.mac"]]
+    assert program.asked == [[sys.executable, "-I", str(main.STACK), "token", "claude-sandbox"]] and main.STACK.is_file()
+    program.answer = (1, "")
+    assert main.main(COMMANDS[command]) == 1 and len(reached) == len(program.known) == 1
+
+
+def test_what_run_sh_is_not_asked_for_well_needs_no_token(monkeypatch, program, capsys):
+    monkeypatch.setattr(main, "in_a_terminal", lambda: False)
+    assert main.main(["--nonsense"]) != 0 and main.main([]) == 1 and program.asked == []
+    assert "needs a terminal" in capsys.readouterr().err
 
 
 class Held:

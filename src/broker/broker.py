@@ -24,8 +24,8 @@ Beyond what sandbox_api checks of a request's fields, the broker holds:
     (SEC-105): an address block of its own from --network-range, no IPv6, and closed to all but its members unless it
     is to be open; read back before the broker answers, and removed where it is not so. No container is made
     on Docker's shared bridge.
-  - The stack (stack.up, stack.restart, stack.status): root's compose file alone, with nothing of the caller's but a container's name and
-    the stack's options, each checked (stack.py, SEC-108, SEC-122); on a socket of its own, which no container has, and on no other (SEC-123).
+  - The stack (stack.up, stack.restart, stack.status, stack.token): root's compose file alone, with nothing of the caller's but a container's name and
+    the stack's options, each checked (stack.py, SEC-108, SEC-122); the driver's token for the user it runs for, by the kernel's word on the caller (SEC-125); on a socket of its own, which no container has, and on no other (SEC-123).
   - Images: a claude-agent[:…] or claude-sandbox-…[:…] tag, or the id of an image tagged so or one
     of the caller's containers runs. Never pulled.
   - The containers of a run's own processes (sandbox_api.OWN_KINDS) are of the host image, the caller's, and have nothing to

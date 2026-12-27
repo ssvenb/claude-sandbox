@@ -1465,8 +1465,11 @@ def run_credentials(stage) -> Path:
 
 def host_environment(home, env) -> Path:
     """The shared harness's, and what install.sh leaves beside the environment file it writes (prepare()): the services'
-    addresses in it, the driver's and the user's executor's tokens."""
+    addresses in it, the driver's and the user's executor's tokens. No program takes the addresses from the file (INST-90): `env`, which
+    the test starts its own with, gets the test's where it has none."""
     file = harness_environment(home, env)
+    if os.environ.get(ADDRESSES):
+        env.setdefault(ADDRESSES, os.environ[ADDRESSES])
     prepare(home, dict(env))
     return file
 

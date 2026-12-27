@@ -39,7 +39,7 @@ SMALL = {
     "web/small-build.mjs": """import { mkdirSync, writeFileSync } from 'node:fs';
 mkdirSync('dist/assets', { recursive: true });
 writeFileSync('dist/index.html', '<!doctype html><title>Sandboxes</title><script src="/assets/app-1a2b3c.js"></script><p>%s</p>');
-writeFileSync('dist/assets/app-1a2b3c.js', 'document.body.dataset.loaded = 1;');
+writeFileSync('dist/assets/app-1a2b3c.js', 'window.loaded = 1;');
 writeFileSync('dist/assets/app-1a2b3c.css', 'p { color: red }');
 writeFileSync('dist/assets/font-1a2b3c.woff2', Buffer.from([0x77, 0x4f, 0x46, 0x32, 0, 255]));
 writeFileSync('dist/assets/picture-1a2b3c.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>');

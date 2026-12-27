@@ -69,17 +69,6 @@ class Conflict(Exception):
     """Not now: the session has ended, or its agent is not ready."""
 
 
-def current(meta: dict) -> dict:
-    """A session's record as it is put now. One the web UI's server wrote, before the
-    sessions were this service's, named its project, role and branch itself: they are its
-    starter's (`meta`), and its project and run are what made it one run (`key`)."""
-    if "meta" in meta:
-        return {**{k: "" for k in META}, "locks": {}, **meta}
-    theirs = {k: meta.get(k, "") for k in ("project", "kind", "role", "branch")}
-    return {"id": meta.get("id", ""), "ui": "chat", "run_id": meta.get("run_id", ""), "started": meta.get("started", 0),
-            "key": f"{theirs['project']}/{meta.get('run_id', '')}", "meta": theirs, "locks": {}}
-
-
 def brief(given):
     """A tool call's input, each of its texts cut to its first line: enough to say what the call
     runs, reads or looks for, without what it writes."""
@@ -382,7 +371,6 @@ class Session:
         """A session the daemon before this one left: its holder's to take up again, or ended."""
         s = cls.__new__(cls)
         s.all, s.lock = sessions, sessions.lock
-        meta = current(meta)
         for k in META:
             setattr(s, k, meta[k])
         s.dir = sessions.dir / s.id

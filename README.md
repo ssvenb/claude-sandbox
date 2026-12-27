@@ -129,8 +129,12 @@ missing secret, and without the write permission its `Merge` job fails.
   repository's root, and then set up like a fresh one: after updating the checkout, run
   `sudo ./migrate-to-stack.py --user NAME`, `sudo ./install-host.sh --user NAME` and `./install.sh`, in this order. The two installers stop, and name the script, until it was run.
   - **The script ends the running sessions**, says how many and which, and stops them in order, their exit hooks included. Each can be resumed; what is only in its
-    `/workspace` is lost: **push your work first**. It then removes the systemd user units, the command `claude-sandbox-web` and the Docker broker of
-    before, and says with which `--bind HOST` to run `./install.sh` where the web UI had one.
+    `/workspace` is lost: **push your work first**. It then copies the sessions, the runs' records, the agents' home copies and the plugins' and projects' data into the
+    Docker volume (it checks first that there is room), removes the systemd user units, the command `claude-sandbox-web` and the Docker broker of
+    before, and says with which `--bind HOST` to run `./install.sh` where the web UI had one. Where the copy fails, the version before runs on.
+  - **What was in the home stays there** (`~/.local/state/claude-sandbox`, `~/.agent-workspaces`, `~/.local/share/claude-sandbox`), and nothing reads it any more but the services' key and
+    tokens: the script names the command that removes the rest. It follows no link in there: a directory of these that you moved elsewhere and linked has to be in its place again first.
+    Where `XDG_DATA_HOME` was set, move `claude-sandbox/data` from there to `~/.local/share` first.
   - The credential proxy's container does not reach the host's loopback: a route (`upstream-proxy`) or a `tokenUrl` at `localhost` or `127.0.0.1`
     stops the run. Have that service listen on an address of Docker's bridge too, and name it as `host.docker.internal`.
   - The proxy checks upstreams against the certificates of the host's system store as `./install.sh` last found it, whatever `SSL_CERT_FILE` says in the shell a run is started in.

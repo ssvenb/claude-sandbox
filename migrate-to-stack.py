@@ -1,24 +1,31 @@
 #!/usr/bin/python3 -I
 """Moves this machine's claude-sandbox over to the services' stack, once.
 
-    from  the default branch's version of before the stack (its commit 4aba9d06): its services and drivers are systemd user units of one user's
-    to    the version of this checkout, whose services and runs are containers (stages 4 and 5 of the restructuring)
+    from  the default branch's version of before the stack (its commit 4aba9d06): its services and drivers are systemd user units of one user's, and
+          what they keep lies in that user's home
+    to    the version of this checkout, whose services and runs are containers (stages 4 and 5 of the restructuring) and keep it in a Docker volume
 
     sudo ./migrate-to-stack.py --user NAME    # this, once
     sudo ./install-host.sh --user NAME        # and then a fresh installation
     ./install.sh
 
 It ends every running session, in order, their exit hooks included: what an agent has not pushed from its /workspace is lost, and each session can
-be resumed with its conversation afterwards. Then it removes what the version before had set up: NAME's systemd user units, the command
-claude-sandbox-web, the services' environment file and root's Docker broker. It asks nothing. Cut short, it is run again and does the rest; where
-nothing of the version before is there, it changes nothing.
+be resumed with its conversation afterwards. Then it copies what the sandbox kept into the volume claude-sandbox-<NAME's uid>: the sessions, the runs'
+records, the agents' home copies, the plugins' and the projects' data, but no key and no token. Where that fails, the version before runs on. Then it
+removes what that had set up: NAME's systemd user units, the command claude-sandbox-web, the services' environment file and root's Docker broker. The
+directories in the home stay as they are; it names them, and the command that removes them. It asks nothing. Cut short, it is run again and does the
+rest; where nothing of the version before is there, it changes nothing.
 
-It needs the system's python3, systemd and Docker, and nothing else of the checkout. What it does in NAME's home and systemd session it does as NAME.
+Where XDG_DATA_HOME was set, the projects' data lies below that, claude-sandbox/data: move it to ~/.local/share/claude-sandbox/data first.
+
+It needs the system's python3, systemd and Docker, and nothing else of the checkout. What it does in NAME's home and systemd session it does as NAME,
+but for reading what it copies: a container may have written it as another user. No symbolic link is followed there, on the way to it nor in it.
 Once every machine is moved over it is deleted, with its tests and the two refusals that name it in install-host.sh and install.sh.
 """
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import pwd
@@ -27,6 +34,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -47,7 +55,23 @@ BROKER = Path("/usr/local/lib/claude-sandbox")  # root's copy of the Docker brok
 BROKER_UNITS = ["claude-sandbox-broker.socket", "claude-sandbox-broker.service"]
 SYSTEM_UNITS = Path("/etc/systemd/system")
 BROKER_SOCKET = Path("/run/claude-sandbox/broker.sock")
-OWNER = "claude-sandbox.owner"  # the label of each container the broker started: its user's uid
+OWNER = "claude-sandbox.owner"  # the label of each container the broker started: its user's uid; and of the stack's volume
+
+STATE, SHARE, MIRRORS = ".local/state/claude-sandbox", ".local/share/claude-sandbox", ".agent-workspaces"  # what the version before kept, in the home
+LIVE = ("service.key", "driver.token", "executor.token")  # of STATE what the new version goes by still (until step 5.11 of stage 5)
+# What is copied: where it is in the home, where in the volume, and what of it is left out, by its path in there: what the services had there of
+# themselves and of runs that were open (whose environment has secrets), all of which the new ones make anew.
+COPIED = [
+    (f"{STATE}/sessions", "state/sessions", re.compile(r"runs|daemon\.sock|[^/]+/sock")),
+    (f"{STATE}/runs", "state/runs", None),
+    (f"{STATE}/agent/homes", "state/agent/homes", None),
+    (f"{STATE}/agent/runs", "state/agent/runs", re.compile(r"[^/]+/run\.json")),
+    (f"{STATE}/plugin-data", "state/plugin-data", re.compile(r"daemon\.sock|runs/[^/]+/run\.json")),
+    (f"{SHARE}/data", "data/data", None),
+]
+MARK = ".migrating"  # in the volume, from before the copy until all else is done: what is in there is this script's own, to be copied anew
+PIECE = 32 << 20  # bytes of a file copied at once
+TELL = 10.0  # seconds between two words on how far the copy is
 
 WITHIN = 120.0  # seconds the sessions have to end
 AGAIN = 0.5  # seconds between two looks at whether something has ended
@@ -86,6 +110,15 @@ def command(*argv: str) -> subprocess.CompletedProcess:
         raise Stop(f"{argv[0]} cannot be run: {e.strerror or e}") from None
 
 
+def size(count: int) -> str:
+    """So many bytes, as somebody reads it."""
+    for unit in ("bytes", "kB", "MB", "GB"):
+        if count < 1000:
+            return f"{count:.0f} {unit}" if unit == "bytes" else f"{count:.1f} {unit}"
+        count /= 1000
+    return f"{count:.1f} TB"
+
+
 def still_running(units: list[str], *scope: str) -> list[str]:
     """Those of the units that systemd does not say have ended."""
     done = command("systemctl", *scope, "is-active", *units)
@@ -108,9 +141,15 @@ def units_folder(home: Path) -> Path:
 
 
 def look(home: Path) -> dict:
-    """The units of the version before that are there, and the address the web UI was given."""
+    """The units of the version before that are there, those that run, and the address the web UI was given."""
     folder = units_folder(home)
-    return {"units": [name for name in UNITS if os.path.lexists(folder / name)], "bind": web_address(folder)}
+    there = [name for name in UNITS if os.path.lexists(folder / name)]
+    return {"units": there, "ran": still_running(there, "--user") if there and user_systemd() else [], "bind": web_address(folder)}
+
+
+def user_systemd() -> bool:
+    """Whether NAME's systemd runs; where it does not, nothing of NAME's units does."""
+    return Path(os.environ["XDG_RUNTIME_DIR"], "systemd").is_dir()
 
 
 def web_address(folder: Path) -> str | None:
@@ -128,8 +167,8 @@ def web_address(folder: Path) -> str | None:
 def stop_user_units(names: list[str], home: Path | None = None) -> None:
     """These user units stopped, and then, with the `home` of the services among them, every process of a session or of a job that these had started
     beside themselves, which they do until they have stopped."""
-    if not Path(os.environ["XDG_RUNTIME_DIR"], "systemd").is_dir():
-        return  # NAME's systemd does not run, so nothing of NAME's units does
+    if not user_systemd():
+        return
     if names:
         command("systemctl", "--user", "stop", *names)
         if left := still_running(names, "--user"):
@@ -145,6 +184,14 @@ def scopes_left(home: Path) -> list[str]:
     holder = re.compile(rf'run-\S+\.scope +\S+ +\S+ +\S+ +(\[systemd-run\] )?"?/[^"]*?python[0-9.]*"? "?/[^"]*/src/services/sandbox/host/holder\.py"? "?{re.escape(str(home / SESSIONS))}/')
     listed = command("systemctl", "--user", "list-units", "--type=scope", "--plain", "--no-legend", "--no-pager", "--full").stdout.splitlines()
     return [line.split()[0] for line in listed if line.startswith("claude-sandbox-job-") or holder.match(line)]
+
+
+def start_user_units(names: list[str]) -> list[str]:
+    """These units started again: those that do not run then."""
+    command("systemctl", "--user", "reset-failed", *names)
+    command("systemctl", "--user", "start", *names)
+    ended = set(names) - set(still_running(names, "--user"))
+    return [name for name in names if name in ended]
 
 
 def remove_user_units(home: Path, names: list[str]) -> list[str]:
@@ -231,6 +278,149 @@ def end_all(home: Path, within: float) -> dict:
     return {"sessions": list(ended.values()), "over": False}
 
 
+# --- the copy, as root ---------------------------------------------------------------------------------------------------------------------
+
+
+def opened(home: Path, place: str) -> int | None:
+    """The directory `place` of the home, each on the way to it entered from the one above and none through a link; None where there is none."""
+    fd, at = os.open(home, os.O_RDONLY | os.O_DIRECTORY), home
+    try:
+        for name in place.split("/"):
+            at = at / name
+            inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = inner
+        return fd
+    except FileNotFoundError:
+        os.close(fd)
+        return None
+    except OSError as e:
+        os.close(fd)
+        if e.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise Stop(f"{at} is a symbolic link or no directory: this follows none. Put the directory itself there") from None
+        raise Stop(f"{at} cannot be read: {e.strerror}") from None
+
+
+class Copy:
+    """What lies in directories of the home, copied to where `add` is told, with owners, modes and times, links as links; or, told no place, only counted.
+    `bytes`: what it takes on the disk so far, once for each file, whatever its number of names; `told` is called now and then."""
+
+    def __init__(self, told=lambda: None):
+        self.bytes, self.told = 0, told
+        self.names: dict[tuple, str | None] = {}  # of a file with several names: the first it has in the copy
+        self.at = ""  # what it is at, for whoever says why it stopped
+
+    def add(self, source: int, target: str | None, left_out=None, change=None, under: str = "") -> None:
+        """All that is in the directory open as `source`; `target` a directory that is there. `change(path in here, data)` answers a file's data as it is to be."""
+        for name in os.listdir(source):
+            path, to = f"{under}{name}", None if target is None else f"{target}/{name}"
+            if left_out is not None and left_out.fullmatch(path):
+                continue
+            self.at = path
+            try:
+                its = os.stat(name, dir_fd=source, follow_symlinks=False)
+                kind = stat.S_IFMT(its.st_mode)
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=source) if kind in (stat.S_IFDIR, stat.S_IFREG) else None
+            except FileNotFoundError:
+                continue  # it went meanwhile
+            try:
+                if fd is not None and os.fstat(fd)[:3] != its[:3]:  # its mode, inode and device
+                    raise Stop(f"{path} was replaced as it was copied")
+                self.one(name, source, fd, its, kind, to, left_out, change, path)
+            finally:
+                if fd is not None:
+                    os.close(fd)
+
+    def one(self, name, source, fd, its, kind, to, left_out, change, path) -> None:
+        if kind != stat.S_IFDIR and its.st_nlink > 1:
+            if (its.st_dev, its.st_ino) in self.names:
+                if to is not None:
+                    os.link(self.names[its.st_dev, its.st_ino], to, follow_symlinks=False)
+                return
+            self.names[its.st_dev, its.st_ino] = to
+        self.bytes += its.st_blocks * 512
+        self.told()
+        if kind == stat.S_IFDIR:
+            if to is not None:
+                os.mkdir(to, 0o700)
+            self.add(fd, to, left_out, change, f"{path}/")
+        elif to is None:
+            return
+        elif kind == stat.S_IFREG:
+            self.file(fd, to, its.st_size, change and (lambda data: change(path, data)))
+        elif kind == stat.S_IFLNK:
+            os.symlink(os.readlink(name, dir_fd=source), to)
+        elif kind in (stat.S_IFIFO, stat.S_IFSOCK):
+            os.mknod(to, kind | 0o600)
+        else:
+            warn(f"{path} is a device, which is not copied.")
+            return
+        if to is not None:
+            self.alike(to, its)
+
+    @staticmethod
+    def alike(to: str, its: os.stat_result) -> None:
+        """The owner, the mode and the times of what it is a copy of; a directory's once all is in it."""
+        os.chown(to, its.st_uid, its.st_gid, follow_symlinks=False)
+        if not stat.S_ISLNK(its.st_mode):
+            os.chmod(to, stat.S_IMODE(its.st_mode))
+        os.utime(to, ns=(its.st_atime_ns, its.st_mtime_ns), follow_symlinks=False)
+
+    def file(self, fd: int, to: str, length: int, change) -> None:
+        with open(to, "xb", buffering=0, opener=lambda path, flags: os.open(path, flags, 0o600)) as new:
+            if change and length:
+                with open(fd, "rb", closefd=False) as old:
+                    data = memoryview(change(old.read()))
+                while data:
+                    data = data[new.write(data):]
+                return
+            at = 0
+            while at < length:  # what is a hole in it stays one
+                try:
+                    at = os.lseek(fd, at, os.SEEK_DATA)
+                except OSError as e:
+                    if e.errno == errno.ENXIO:
+                        break
+                    raise
+                end = min(os.lseek(fd, at, os.SEEK_HOLE), length)
+                os.lseek(new.fileno(), at, os.SEEK_SET)
+                while at < end:
+                    sent = os.sendfile(new.fileno(), fd, at, min(PIECE, end - at))
+                    if not sent:  # it is shorter by now
+                        return
+                    at += sent
+                    self.told()
+            new.truncate(length)
+
+
+def as_now(path: str, data: bytes) -> bytes:
+    """A file of a session as the new version writes it. Its record (meta.json): one of before the services named the session's project, role and
+    branch itself, and a later one may lack what came after it. What is known of it (state.json): the prompts that a session ended without were
+    marked as waiting still. One that is no JSON stays as it is: the new service says so, as the old one did."""
+    name = path.partition("/")[2]
+    if name not in ("meta.json", "state.json"):
+        return data
+    try:
+        kept = json.loads(data)
+        if name == "state.json":
+            waiting = [event for event, _ in kept.get("waiting", ())] if kept.get("exit") is not None else []
+            late = {event.get("id") for event in waiting}
+            events = [e for e in (*kept.get("events", ()), *waiting) if e.get("type") == "user" and e.get("id") in late]
+            for event in events:
+                event.pop("queued", None)
+                event["undelivered"] = True
+            return json.dumps(kept).encode() if events else data
+        if "meta" in kept:
+            now = {"id": "", "ui": "", "run_id": "", "key": "", "started": "", "locks": {}, **kept}
+        else:
+            theirs = {k: kept.get(k, "") for k in ("project", "kind", "role", "branch")}
+            now = {"id": kept.get("id", ""), "ui": "chat", "run_id": kept.get("run_id", ""), "started": kept.get("started", 0),
+                   "key": f"{theirs['project']}/{kept.get('run_id', '')}", "meta": theirs, "locks": {}}
+        return data if now == kept else json.dumps(now).encode()
+    except (ValueError, TypeError, AttributeError):
+        return data
+
+
 # --- the migration -------------------------------------------------------------------------------------------------------------------------
 
 
@@ -254,7 +444,11 @@ class Migration:
     def __init__(self, user: pwd.struct_passwd):
         self.user, self.home = user, Path(user.pw_dir)
         self.units: list[str] = []  # those of the version before that are there
+        self.ran: list[str] = []  # those of them that ran as it began
         self.bind: str | None = None
+        self.volume = f"claude-sandbox-{user.pw_uid}"  # the stack's, by the name root's stack.py has for it
+        self.kept = 0  # bytes that what is to be copied takes
+        self.old = True  # whether the version before runs, or can again: until all is copied
         self.answers = False  # whether the old sandbox service says which sessions run
         self.there: list[dict] = []  # the sessions that ran as it began
         self.ended: list[dict] = []
@@ -277,8 +471,9 @@ class Migration:
         pid = os.fork()
         if pid == 0:
             try:
-                for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-                    signal.signal(sig, signal.SIG_DFL)
+                for sig in SIGNALS:
+                    if signal.getsignal(sig) is not signal.SIG_IGN:
+                        signal.signal(sig, signal.SIG_DFL)
                 os.close(out)
                 try:
                     self.become()
@@ -301,6 +496,49 @@ class Migration:
         if "error" in said:
             raise Stop(said["error"])
         return said["ok"]
+
+    def docker(self, *argv: str) -> str:
+        done = command("docker", *argv)
+        if done.returncode:
+            raise Stop(f"docker {argv[0]} {argv[1]}: {printable(done.stderr).strip()}")
+        return done.stdout.strip()
+
+    def lies(self) -> Path | None:
+        """Where the stack's volume is on this host; None where there is none."""
+        if self.volume not in self.docker("volume", "ls", "--quiet").split():
+            return None
+        return Path(self.docker("volume", "inspect", "--format", "{{.Mountpoint}}", self.volume))
+
+    def counted(self, *places) -> int:
+        """The bytes that what lies in these directories of the home takes, (place, what is left out) each."""
+        count = Copy()
+        for place, left_out in places:
+            if (fd := opened(self.home, place)) is not None:
+                try:
+                    count.add(fd, None, left_out)
+                finally:
+                    os.close(fd)
+        return count.bytes
+
+    def check_room(self) -> None:
+        """Whether the volume is free for the copy, and has room for it."""
+        volume, there = self.lies(), 0
+        if volume is not None and (held := os.listdir(volume)):
+            if MARK not in held:
+                raise Stop(f"the Docker volume {self.volume}, into which this copies what the sandbox kept, holds something already. Where that is not needed, remove it: "
+                           f"sudo docker volume rm {self.volume}")
+            fd = os.open(volume, os.O_RDONLY | os.O_DIRECTORY)
+            try:  # of a run that was cut short: it goes before the copy
+                done = Copy()
+                done.add(fd, None)
+                there = done.bytes
+            finally:
+                os.close(fd)
+        self.kept = self.counted(*((place, left_out) for place, _, left_out in COPIED))
+        room = os.statvfs(volume or Path(self.docker("info", "--format", "{{.DockerRootDir}}"), "volumes"))
+        free = room.f_bavail * room.f_frsize + there
+        if free < self.kept:
+            raise Stop(f"what is to be copied into a Docker volume takes {size(self.kept)}, and only {size(free)} are free where Docker keeps its volumes: make room there")
 
     # The steps, in their order (STEPS). Each finds out itself what is left for it to do, so that a run after one that was cut short does the rest.
 
@@ -349,6 +587,74 @@ class Migration:
     def stop_services(self) -> None:
         self.as_user(stop_user_units, [name for name in (*SERVICES, SANDBOX) if name in self.units], self.home)
 
+    def copy(self) -> None:
+        """What the sandbox kept, into the stack's volume, anew from nothing."""
+        if not self.old:
+            return
+        self.docker("volume", "create", "--label", f"{OWNER}={self.user.pw_uid}", self.volume)  # as root's stack.py makes it
+        top = self.lies()
+        os.chmod(top, 0o700)
+        (top / MARK).touch()
+        self.empty(top)
+        say(f"  Copying {size(self.kept)} into the volume {self.volume}.")
+        last = time.monotonic()
+
+        def told() -> None:
+            nonlocal last
+            if time.monotonic() - last > TELL:
+                last = time.monotonic()
+                say(f"  {size(copy.bytes)} of {size(self.kept)}")
+        copy = Copy(told)
+        for place, to, left_out in COPIED:
+            if (fd := opened(self.home, place)) is None:
+                continue
+            try:
+                self.make(top, to)
+                copy.add(fd, str(top / to), left_out, as_now if to == "state/sessions" else None)
+                copy.alike(str(top / to), os.fstat(fd))
+            except OSError as e:
+                raise Stop(f"{self.home / place}/{copy.at} could not be copied: {e.strerror or e}") from None
+            finally:
+                os.close(fd)
+        os.sync()  # on the disk, before anything of the version before goes
+        self.old = False
+
+    @staticmethod
+    def empty(top: Path) -> None:
+        for name in os.listdir(top):
+            if name != MARK:
+                shutil.rmtree(top / name)
+
+    def make(self, top: Path, place: str) -> None:
+        """The directories of `place` in the volume, NAME's alone, as root's stack.py makes them."""
+        for part in place.split("/"):
+            top = top / part
+            with suppress(FileExistsError):
+                os.mkdir(top, 0o700)
+                os.chown(top, self.user.pw_uid, self.user.pw_gid)
+
+    def put_back(self) -> str:
+        """The units that this stopped started again, once nothing cuts this short any more; and the volume emptied, which may have filled the disk: what
+        became of it, for whoever reads why this stopped."""
+        for sig in SIGNALS:
+            signal.signal(sig, signal.SIG_IGN)
+        left = self.ran
+        with suppress(Stop, OSError):
+            left = self.as_user(start_user_units, self.ran) if self.ran else []
+        with suppress(Stop, OSError):
+            if (top := self.lies()) is not None and (top / MARK).exists():
+                self.empty(top)
+        if not self.ran:
+            return "Nothing of the version before ran as this began"
+        if left:
+            return f"Of the version before {', '.join(left)} did not start again: see journalctl --user"
+        return "The version before runs on, without the sessions that were ended"
+
+    def unmark(self) -> None:
+        with suppress(FileNotFoundError):
+            if (top := self.lies()) is not None:
+                (top / MARK).unlink()
+
     def remove_units(self) -> None:
         """All but the last two (remove_last_units)."""
         self.removed += self.as_user(remove_user_units, self.home, [name for name in self.units if name not in (WEB, SANDBOX)])
@@ -396,12 +702,31 @@ class Migration:
         for s in self.ended:
             say("    " + "  ".join(printable(s[key]) for key in ("id", "project", "title") if s[key]))
 
+    def say_left(self) -> None:
+        """What stays in the home, which nothing reads any more, and how it is removed; but for what the new version goes by there still."""
+        there = [place for place in (STATE, MIRRORS, SHARE) if (self.home / place).is_dir()]
+        if not there:
+            return
+        whole = " ".join(shlex.quote(str(self.home / place)) for place in there if place != STATE)
+        commands = [f"sudo rm -rf {whole}"] if whole else []
+        if STATE in there:
+            commands.append(f"sudo find {shlex.quote(str(self.home / STATE))} -mindepth 1 -maxdepth 1 {' '.join(f'! -name {name}' for name in LIVE)} -exec rm -rf {{}} +")
+        say(f"  Left as they were, and read by nothing any more, but for {', '.join(LIVE)}, which the new version goes by:")
+        for place in there:
+            try:
+                its = size(self.counted((place, None)))
+            except (Stop, OSError) as e:
+                its = f"its size cannot be told: {e}"
+            say(f"    {self.home / place}  ({its})")
+        say(f"  Once you want nothing out of them any more, this removes them, and spares those files: {' && '.join(commands)}")
+
     def report(self) -> None:
         say("\n▸ Done")
         self.say_ended()
         say("  Removed:")
         for what in self.removed:
             say(f"    {what}")
+        self.say_left()
         bind = f" --bind {printable(shlex.quote(self.bind))}" if self.bind else ""
         if bind:
             say(f"  The web UI was reached at {printable(self.bind)}: it is again only where ./install.sh is given{bind}.")
@@ -409,7 +734,7 @@ class Migration:
             f"  and then, as {self.user.pw_name}: ./install.sh{bind}")
 
 
-# What the migration does, in this order; the part that copies what the sandbox keeps comes once nothing runs any more, before the first removal.
+# What the migration does, in this order: the copy once nothing runs any more, and before the first removal.
 STEPS = [
     ("The running sessions", Migration.say_what_ends),
     (None, Migration.stop_starters),
@@ -417,11 +742,14 @@ STEPS = [
     ("What is left running", Migration.remove_containers),
     (None, Migration.stop_services),
     (None, Migration.remove_containers),  # one that was being started as the services stopped
+    ("What the sandbox keeps", Migration.copy),
     ("The units, the command and the Docker broker of the version before", Migration.remove_units),
     (None, Migration.remove_files),
     (None, Migration.remove_broker),
     (None, Migration.remove_last_units),
+    (None, Migration.unmark),
 ]
+SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
 
 def checked(name: str) -> Migration | None:
@@ -440,9 +768,14 @@ def checked(name: str) -> Migration | None:
     m = Migration(user)
     found = m.as_user(look, m.home)
     if not broker and SANDBOX not in found["units"]:  # units of the other names are the new version's
+        with suppress(Stop, OSError):  # where Docker is not even there
+            m.unmark()  # all that a run that was cut short right before its end left
         return None
-    m.units, m.bind = found["units"], found["bind"]
+    m.units, m.ran, m.bind = found["units"], found["ran"], found["bind"]
     m.containers()  # whether Docker answers
+    m.old = SANDBOX in m.units  # else what it kept is copied, or was never there
+    if m.old:
+        m.check_room()
     return m
 
 
@@ -465,13 +798,14 @@ def main(argv: list[str]) -> int:
         else:
             m.run()
         return 0
-    except (Stop, OSError) as e:
-        why = str(e)
     except KeyboardInterrupt:
         why = "it was cut short"
+    except Exception as e:  # noqa: BLE001 - whatever it is, the version before is to run again
+        why = str(e) if isinstance(e, (Stop, OSError)) else f"{type(e).__name__}: {e}"
     if m:
+        why = f"{why}. {m.put_back()}. Run it again: it begins anew." if m.old else f"{why}. Run it again: it does what is left."
         m.say_ended()  # the next run finds them ended, and could not name them
-    print(f"❌ migrate-to-stack.py: {why}{'. Run it again: it does what is left.' if m else ''}", file=sys.stderr)
+    print(f"❌ migrate-to-stack.py: {why}", file=sys.stderr)
     return 1
 
 

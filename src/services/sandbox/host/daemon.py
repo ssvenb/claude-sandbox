@@ -869,7 +869,7 @@ class Sandbox(Service):
         ending = self.ending.get(run.id)  # looked up once: the thread that ends it may take it out at any moment
         before = ending.finished if ending is not None else None
         if restored and before is None and run.state.get("before"):  # its earlier job was still ending as the daemon went
-            before = self._ending_again(run, run.state["before"] if isinstance(run.state["before"], dict) else {"job": run.state["before"]})
+            before = self._ending_again(run, run.state["before"])
         if run.args.get("executor") and not run.state.get("job"):
             if not restored and before is not None:
                 run.state["before"] = {k: ending.state.get(k) for k in KEEPS}

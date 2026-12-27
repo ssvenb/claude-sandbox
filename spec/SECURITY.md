@@ -211,6 +211,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SEC-91** The sandbox shall hand a container of a run its plan (USR-02), its tokens and its environment only in a secret of the runtime port or in its environment (SEC-92), never on a command line.
 - **SEC-114** When a plugin's page server starts for a run (SBX-23), the sandbox service shall make it a secret of 32 random bytes, and the server shall answer each request that does not carry it in the header `X-Claude-Sandbox-Page` with 403, doing nothing else with it; the web UI server shall add the header to each request it relays there, take one a browser sent out, and never send the secret to the page.
 - **SEC-115** If a connection to a plugin's process that serves the agent (SBX-39) does not bring the secret of SBX-39 with its first request, then the process shall end it without carrying anything out, whoever reaches its port.
+- **SEC-132** The sandbox service shall hand the container of an agent's sign-in (SBX-57) nothing of the user's but that agent's login file, and this for the sign-in check alone; it shall write that file, and the login that a sign-in left, to no log and no file of its own, and give the container no token, key or secret of the sandbox's, no mount, no capability and no way to gain one, and no network but an outbound one of its own, on which there is no service and no other container of the sandbox's.
 
 ## Runtime port
 

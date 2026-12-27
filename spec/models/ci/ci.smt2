@@ -33,6 +33,7 @@
 (declare-const pins Bool)           ; pyproject.toml, uv.lock (no component's)
 (declare-const tests-wf Bool)       ; .github/workflows/tests.yml (no component's)
 (declare-const other-nocomp Bool)   ; any other file of no component (run.sh, examples/, spec/, lab/, Dockerfile, …)
+(declare-const ci-programs Bool)    ; .github/ci.py or .github/host_image.py, files of no component (CI-45)
 (declare-const pas Bool)            ; a file under plugins/, agents/ or src/services/, their tests included
 (declare-const dep Bool)            ; a component c's tests depend on is among those it changes
 (declare-const trace-broken Bool)  ; a broken trace between research/, lab/ and the requirements (CI-23's cases)
@@ -42,11 +43,12 @@
 (declare-const mermaid-wf Bool)     ; it changes the Mermaid check's workflow
 (declare-const m-bad Bool)          ; a Mermaid block of m does not parse or has a `;` in a transition label
 
-; The host image CI pushes to the container registry (CI-32 to CI-37, CI-40 to CI-42).
+; The host image CI pushes to the container registry (CI-32 to CI-37, CI-40 to CI-44).
 (declare-datatype Inputs ((i-same) (i-changed) (i-unknown)))
 (declare-const inputs Inputs)       ; what it is built from, against the image `main` names (CI-41); unknown: its label cannot be read (CI-42)
 (declare-const to-trunk Bool)       ; the push is to the default branch
 (declare-const checks-ok Bool)      ; no test, lint, trace or model check of the event failed or was cut short
+(declare-const foreign Bool)        ; the image, once built, holds an agent's program or what may not be passed on (CI-43)
 (declare-const image-fails Bool)    ; building the image, pushing it or moving its tag `main` fails, where CI comes to it
 (declare-const still-head Bool)     ; the pushed commit is still the default branch's head once its image is pushed
 
@@ -77,6 +79,8 @@
 (assert (=> draft pr))
 (assert (=> into-trunk pr))
 (assert (=> to-trunk push))
+(assert (=> ci-programs other-nocomp))
+(define-fun whole-unit () Bool (and to-trunk (not (= inputs i-same))))  ; an image would be built: every unit test first (CI-44)
 (define-fun image-due () Bool (and to-trunk checks-ok (not (= inputs i-same))))  ; CI comes to build it
 (assert (=> checks-ok (and (not lint-finding) (not trace-broken))))
 (assert (=> pas (or c-code a-kept acc-other o-code)))   ; files of a plugin, an agent or the services layer
@@ -88,16 +92,17 @@
 (outcome cross-unit (runs none) true)              ; the unit tests across components (tests/unit/)
 (outcome c-integration (runs none) (or push draft (and ready (or c-changed dep shared))))
 (outcome a-acceptance (runs none) (or push draft (and ready (or c-changed dep shared))))  ; folder a's tests
-(outcome x-integration (runs none) (or push draft (and ready into-trunk pas)))  ; the image's tests and the integration and acceptance tests across components
+(outcome x-integration (runs none) (or push draft (and ready into-trunk pas)))  ; the image's tests
+(outcome cross-integration (runs none) (or push draft (and ready (or ci-programs (and into-trunk pas)))))  ; the integration and acceptance tests across components
 (outcome lint (runs) true)
 (outcome lint-check (failed) lint-finding)
 (outcome trace (runs) true)                ; the trace check between research/, lab/ and the requirements
 (outcome trace-check (failed passed) true)
 (outcome m-parse (runs none) (or m-checked draft))                  ; m's Mermaid blocks parsed
 (outcome mermaid-check (failed) (and m-checked m-bad))
-(outcome image (pushed none) (not (and image-due image-fails)))  ; the host image under its commit; open where a step fails: the push may be done by then
+(outcome image (pushed none) (not (and image-due image-fails (not foreign))))  ; the host image under its commit; open where a step fails: the push may be done by then
 (outcome main-tag (moved stays) true)              ; the registry's tag `main`
-(outcome image-check (failed) (and image-due image-fails))
+(outcome image-check (failed) (and image-due (or image-fails foreign)))
 (outcome auto-merge (merged left) true)            ; what CI does with p
 
 ; --- REQUIREMENTS.md: Tests in CI ---------------------------------------------------------------------
@@ -110,21 +115,22 @@
 ; On a push.
 (clause CI-03@23299eec2618 (and push c-code) (c-unit runs))
 (clause CI-03@23299eec2618 (and push any-code) (cross-unit runs))
-(clause CI-08@60c52686870f (and push (not harness) (not conftest) (not c-code)) (c-unit none))
+(clause CI-08@fed4b0438388 (and push (not harness) (not conftest) (not c-code) (not whole-unit)) (c-unit none))
 (clause CI-18@bd365583aecb (and push (or pins tests-wf other-nocomp)) (cross-unit runs))
 (clause CI-17@353c934319b4 (and push (or harness conftest)) (c-unit runs) (cross-unit runs))
-(clause CI-09@61812237f37a (and push only-acceptance) (c-unit none) (cross-unit none))
+(clause CI-09@89ad1eee8d24 (and push only-acceptance (not whole-unit)) (c-unit none) (cross-unit none))
 (clause CI-04@0c87a5789e53 (and push a-kept) (a-acceptance runs))
-(clause CI-10@654e33310e91 push (c-integration none) (x-integration none))
+(clause CI-10@654e33310e91 push (c-integration none) (x-integration none) (cross-integration none))
 (clause CI-10@654e33310e91 (and push (not a-kept)) (a-acceptance none))
 
 ; On a pull request event.
 (clause CI-05@f398fba24a26 (and ready (or c-changed dep)) (c-integration runs) (a-acceptance runs))
 (clause CI-05@f398fba24a26 ready (c-unit runs) (cross-unit runs))
 (not-modelled CI-20@3fa651121792 "what the image's tests and the tests across components depend on off the default branch: the situation's dep variable, no outcome")
-(clause CI-21@7a8a0aab23a3 (and ready into-trunk pas) (x-integration runs))
+(clause CI-21@7a8a0aab23a3 (and ready into-trunk pas) (x-integration runs) (cross-integration runs))
 (clause CI-12@2deceda33856 (and ready shared) (c-integration runs) (a-acceptance runs))
-(clause CI-11@277ff357c5d1 draft (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none) (x-integration none))
+(clause CI-45@2855f46f64c9 (and ready ci-programs) (cross-integration runs))
+(clause CI-11@277ff357c5d1 draft (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none))
 
 ; On every event.
 (not-modelled CI-22@1c10d7ff616f "lab/ holds no component's tests: a standalone fact of the layout, its files are other-nocomp for CI-18, read only by the trace check (CI-23)")
@@ -142,16 +148,18 @@
 (not-modelled CI-19@9dff16a5b402 "which of two runs goes on: the model is one run, its event's outcomes hold for the run left going")
 
 ; The host image for the container registry.
-(clause CI-32@ff57f05155dc (and to-trunk checks-ok (= inputs i-changed) (not image-fails)) (image pushed))
+(clause CI-32@ff57f05155dc (and to-trunk checks-ok (= inputs i-changed) (not image-fails) (not foreign)) (image pushed))
 (not-modelled CI-40@d66bd3315385 "what the digest is made of: the situation's inputs, no outcome")
 (clause CI-41@254c91425401 (and to-trunk (= inputs i-same)) (image none) (main-tag stays))
-(clause CI-42@a3b162f9214f (and to-trunk checks-ok (= inputs i-unknown) (not image-fails)) (image pushed))
-(clause CI-33@c4b1ac41693f (and image-due (not image-fails) still-head) (main-tag moved))
-(clause CI-33@c4b1ac41693f (and image-due (not image-fails) (not still-head)) (main-tag stays))
+(clause CI-42@a3b162f9214f (and to-trunk checks-ok (= inputs i-unknown) (not image-fails) (not foreign)) (image pushed))
+(clause CI-33@c4b1ac41693f (and image-due (not image-fails) (not foreign) still-head) (main-tag moved))
+(clause CI-33@c4b1ac41693f (and image-due (not image-fails) (not foreign) (not still-head)) (main-tag stays))
 (clause CI-34@4f8cdcc8fcf4 (and to-trunk (not checks-ok)) (image none) (main-tag stays))
 (clause CI-35@1e8dc2ec0662 (and image-due image-fails) (main-tag stays) (image-check failed))
 (clause CI-36@701a9ea77556 (not to-trunk) (image none) (main-tag stays))
 (not-modelled CI-37@4fb29325a8b6 "which images are never pushed: a standalone fact, the model's image is the host image alone")
+(clause CI-43@a8053dbeb518 (and image-due foreign) (image none) (main-tag stays) (image-check failed))
+(clause CI-44@ab7a20949c07 whole-unit (c-unit runs) (cross-unit runs))
 
 ; The auto-merge.
 (clause CI-24@4c3ceff2213d (and p-qualifies (not p-refused)) (auto-merge merged))

@@ -303,24 +303,29 @@ def guarded(vscode):
 
         async def ask():
             answered = asyncio.Event()
-            inner = await asyncio.start_server(lambda r, w: code(r, w, answered), "127.0.0.1", 0)
+            small = socket.socket()
+            small.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 12)  # what VS Code does not read, the kernel does not take for it either
+            small.bind(("127.0.0.1", 0))
+            inner = await asyncio.start_server(lambda r, w: code(r, w, answered), sock=small)
             port = inner.sockets[0].getsockname()[1]
             outer = await asyncio.start_server(lambda r, w: vscode.guard(b"s3cret", port, r, w), "127.0.0.1", 0, limit=vscode.BLOCK)
             async with inner, outer, asyncio.timeout(20):
                 reader, writer = await asyncio.open_connection(*outer.sockets[0].getsockname())
-                pieces = [sent] if isinstance(sent, bytes) else sent
-                said = b""
-                for n, piece in enumerate(pieces):
-                    if n:  # the first was answered
-                        said += await reader.read(1 << 16)
-                    writer.write(piece)
-                    await writer.drain()
-                if n := len(pieces) - 1:
-                    while not said.endswith(pieces[n].upper()):
-                        said += await reader.readexactly(1)
-                else:
-                    said = await reader.read()
-                answered.set()
+                try:
+                    pieces = [sent] if isinstance(sent, bytes) else sent
+                    said = b""
+                    for n, piece in enumerate(pieces):
+                        if n:  # the first was answered
+                            said += await reader.read(1 << 16)
+                        writer.write(piece)
+                        await writer.drain()
+                    if n := len(pieces) - 1:
+                        while not said.endswith(pieces[n].upper()):
+                            said += await reader.readexactly(1)
+                    else:
+                        said = await reader.read()
+                finally:
+                    answered.set()
                 writer.close()
                 await writer.wait_closed()
             return said

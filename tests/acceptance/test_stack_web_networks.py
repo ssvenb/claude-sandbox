@@ -104,4 +104,5 @@ def test_NET_06_NET_10_the_web_driver_made_anew_is_on_the_40_networks_of_20_runs
     first = sessions[0]
     first.stop(), first.over()
     assert host.until(lambda: demos[0] not in names(host), 60) and host.until(lambda: asked(host, "/", f"{first.run}-{DEMO}.localhost:{web_stack.PORT}").status == 502, 60), "WEB-249: a demo that is gone"
+    assert asked(host, "/api/state", f"{first.run}-{DEMO}.localhost:{web_stack.PORT}").status == 502, "SEC-112: under the name of a demo that is gone the web UI's own API answers"
     runs.end()

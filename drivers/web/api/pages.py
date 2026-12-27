@@ -9,7 +9,7 @@ from api.common import Conf, Route, conf
 router = APIRouter(route_class=Route)
 
 
-PAGE = {"response_class": HTMLResponse, "include_in_schema": False}
+PAGE = {"methods": ["GET", "HEAD"], "response_class": HTMLResponse, "include_in_schema": False}
 
 # A plugin's page (/page, WEB-283) draws what the session's agent wrote (a diagram, say: SECURITY.md ›
 # Plugins › mermaid): whatever it holds, the browser loads nothing for it from another address
@@ -28,15 +28,15 @@ def index(c: Conf, headers: dict | None = None):
         return PlainTextResponse(UNBUILT, 503)
 
 
-@router.get("/", **PAGE)
-@router.get("/chat", **PAGE)
-@router.get("/panel", **PAGE)
+@router.api_route("/", **PAGE)
+@router.api_route("/chat", **PAGE)
+@router.api_route("/panel", **PAGE)
 def page(c: Conf = Depends(conf)):
     """The pages are one React app: its index.html for each (it picks the page by its path)."""
     return index(c)
 
 
-@router.get("/page", **PAGE)
+@router.api_route("/page", **PAGE)
 def plugin_page(c: Conf = Depends(conf)):
     """A plugin's page for a session: the same app, under PAGE_POLICY."""
     return index(c, {"Content-Security-Policy": PAGE_POLICY})

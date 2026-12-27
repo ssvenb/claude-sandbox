@@ -30,6 +30,9 @@ x-labels: &labels {claude-sandbox.owner: "@UID@", claude-sandbox.kind: service, 
 x-asked: &asked {interval: 30s, timeout: 10s, retries: 3, start_period: 60s, start_interval: 1s}
 x-connected: &connected {<<: *asked, test: [CMD, test, -e, /tmp/claude-sandbox-ready]}
 
+# A network on which the host has no address (RTM-08), beside `internal`.
+x-isolated: &isolated {com.docker.network.bridge.gateway_mode_ipv4: isolated, com.docker.network.bridge.gateway_mode_ipv6: isolated}
+
 # What is mounted, each at its place in the home: the sources are what stack.py opened of it, as the broker opens a mount's, and
 # mounted there (SEC-109). Where that is missing Docker is to fail, not to make a directory of root's. The key and the tokens are the
 # home's, the environment file root's own; each service's directories lie in the stack's volume, which only stack.py knows: Compose could remove one that is named here (STK-22).
@@ -217,7 +220,7 @@ networks:
   web:
     labels: {claude-sandbox.owner: "@UID@"}
     internal: true
-    driver_opts: &isolated {com.docker.network.bridge.gateway_mode_ipv4: isolated, com.docker.network.bridge.gateway_mode_ipv6: isolated}
+    driver_opts: *isolated
     ipam: {config: [{subnet: "@WEB@"}]}
   signed:
     labels: {claude-sandbox.owner: "@UID@"}

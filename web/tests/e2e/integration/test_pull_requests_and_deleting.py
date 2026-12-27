@@ -66,7 +66,7 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
     board.publish([{"run_id": RUN, "ref": ":3000", "title": "Port 3000 of the sandbox",
                     "url": f"http://{{host}}:{port}/published"},
                    {"run_id": RUN, "ref": "demo", "demo": True, "title": "The run's checkout",
-                    "port": 5173, "address": "127.0.0.1"}])
+                    "port": 5173, "container": "localhost"}])
     # Its branch not known yet (a branch of its own, not pushed): the port on its window, which the same
     # answer of the server brings as the demo, and the demo nowhere (WEB-231).
     board.wait_for_selector(f"{ROW} a.badge[aria-label^=':3000']")

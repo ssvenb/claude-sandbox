@@ -72,7 +72,7 @@ journal takes a limited number of lines of all containers together (`RateLimitBu
 **Where the web UI is, and who can reach it.** `./install.sh` publishes it in one of three ways, and each run goes by its own flags alone: a flag of the last run that it was not given again holds no longer, and it says so.
 The web UI's settings show, under General, the commands that update the sandbox, with the flags it was last installed with.
 
-- Without a flag it is at `http://127.0.0.1:8787` (`--port N` for another port): every local user of this machine can open it, without a login, and nobody else.
+- Without a flag the web UI is at `http://127.0.0.1:8787` (`--port N` for another port): every local user of this machine can open it, without a login, and nobody else.
 - With `--bind HOST`, a name or an address of this machine's such as a VPN's, it is there and not on loopback, without a login: whoever reaches HOST can start sandboxes as you, the agents' and the demos' containers on this machine among them.
   It takes the ports 17840 to 17871 of that address too, one for each demo while it is live. Where the address comes up only after a boot, the web UI follows it within a minute.
 - With `--sign-in HOST` it is behind a Google sign-in, for the accounts of one email domain: whoever reaches this machine gets as far as the sign-in, at its port (4180) of every address, and no further: nothing else of the web UI is published, not to this machine's own processes either.

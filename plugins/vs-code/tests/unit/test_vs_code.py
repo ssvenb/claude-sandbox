@@ -398,7 +398,7 @@ def test_whoever_sends_no_whole_head_in_time_is_let_go(guarded, vscode, monkeypa
 def test_WEB_111_its_description_does_not_say_that_its_network_leads_nowhere():
     """Over it the container reaches what the host serves on all its addresses."""
     said = json.loads((REPO / "plugins/vs-code/plugin.json").read_text())["description"]
-    assert "leads nowhere" not in said and "to nothing outside but what this machine serves on all its addresses" in said
+    assert "shares with the web UI alone and that leads nowhere outside" in said and "only this machine reaches it" not in said
 
 
 def test_vscode_image_pins_and_checks_the_cli_and_its_server():

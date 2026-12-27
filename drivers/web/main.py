@@ -169,8 +169,8 @@ if __name__ == "__main__":
     os.environ["SANDBOX_WEB_BIND"] = web_bind(args.bind)
     if args.bind and os.environ["SANDBOX_WEB_BIND"] != args.bind:
         os.environ["SANDBOX_WEB_NAME"] = args.bind  # a name resolved to its address: links may keep the name
-    elif args.behind and not loopback(args.bind) and args.allow_host:
-        os.environ["SANDBOX_WEB_NAME"] = args.allow_host[0]  # the stack says the address, which this container could not look up, and first the name that led to it
+    elif args.behind and not loopback(args.bind) and args.allow_host and not args.allow_host[0].startswith("."):
+        os.environ["SANDBOX_WEB_NAME"] = args.allow_host[0]  # the stack says the address, since this container could not look the name up, and first the name that led to it
     system.installed_with(args.installed_with)
     sessions.restore()
     threading.Thread(target=plugins.watch, daemon=True).start()

@@ -126,8 +126,9 @@
 (not-modelled WEB-71@8c20cf7147ee "the Agents sheet's sections: a standalone fact, cannot conflict")
 (not-modelled WEB-159@28f3cf8dd282 "how profiles are edited: a standalone fact, cannot conflict")
 (clause WEB-160@6edb0fb41803 (and (= event e-del-profile) profile-named) (profile-deletion refused) (refusal-lists groups))
-(not-modelled WEB-72@848f545fcbf2 "a sign-in's steps: a standalone fact, cannot conflict")
+(not-modelled WEB-72@41262072f0f1 "a sign-in's steps: a standalone fact, cannot conflict")
 (not-modelled WEB-73@a1f32e308d25 "a sign-in's steps: a standalone fact, cannot conflict")
+(not-modelled WEB-339@f3af782a4c12 "what a sign-in's dialog shows while an image is built for it: a standalone fact, cannot conflict")
 (not-modelled WEB-132@43361998763d "the running sessions' login: the agents' model's credentials, no outcome here")
 
 ; --- › Roles -----------------------------------------------------------------------------------------------

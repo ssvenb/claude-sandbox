@@ -152,6 +152,7 @@ class Done:
 
 class Host:
     checkout = f"{HOME}/sandbox checkout"  # a space in it, as a user's may have
+    left_out: tuple[str, ...] = ("web", "web-server", "sign-in")  # of the compose file's containers those that install.sh's flags leave out: `.install()` skips the web driver (INST-26); web_stack.py's hosts have it
 
     def __init__(self, of: str | None = None):
         tar = earlier(of) if of else None
@@ -239,6 +240,10 @@ rm -rf {new} {new}.index""", user=NAME)
         """The broker's answer to one request; {"error": why, "unreached": True} where its socket is not to be had."""
         return json.loads(self.python(ASK, at or (STACKS if op.startswith("stack.") else SOCKET), json.dumps({"v": 1, "op": op, "args": args}), user=who))
 
+    def options_with(self, **others) -> dict:
+        """All of the stack's options, which are handed over together (STK-28): those it has, as `stack.status` says them, and an environment file, less what `others` says otherwise. Not for a stack with the sign-in, whose secrets nobody says."""
+        return {**self.ask("stack.status")["result"]["options"], "environment": "SANDBOX_HOST_NAME=box\n", **others}
+
     def docker(self, *args: str) -> str:
         return self.sh(shlex.join(["docker", *args]))
 
@@ -262,7 +267,8 @@ rm -rf {new} {new}.index""", user=NAME)
     def services(self) -> list[str]:
         """The names of the containers of the compose file that root has there, a service's or one of STK-30, by which a test that is about none of them in particular knows whether the stack is up; which it has to have is STK-01's (test_stack.py)."""
         text = self.sh(f"cat {COMPOSE}")
-        return re.findall(r"^  ([a-z-]+):$", text.partition("\nservices:\n")[2].partition("\nnetworks:\n")[0], re.M)
+        found = re.findall(r"^  ([a-z-]+):$", text.partition("\nservices:\n")[2].partition("\nnetworks:\n")[0], re.M)
+        return [name for name in found if name not in self.left_out]
 
     def ids(self) -> dict:
         """{service: its container's id} of the stack."""

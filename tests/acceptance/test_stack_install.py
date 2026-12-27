@@ -19,10 +19,15 @@ STATE, WORKSPACES, DATA = ".local/state/claude-sandbox", ".agent-workspaces", ".
 
 
 def built(user) -> dict:
-    """The one image the last install.sh had the broker build."""
-    found = user.stack.built
-    assert len(found) == 1 and found[0]["args"]["tag"].partition(":")[0] == "claude-sandbox-host", f"STK-05: install.sh had {len(found)} images built: {[b['args'] for b in found]}"
+    """The one host image the last install.sh had the broker build."""
+    found = host_images(user)
+    assert len(found) == 1, f"STK-05: install.sh had {len(found)} host images built: {[b['args'] for b in user.stack.built]}"
     return found[0]
+
+
+def host_images(user) -> list:
+    """Each host image the last install.sh had the broker build; the web server's, beside them, is test_web_options.py's (STK-34)."""
+    return [b for b in user.stack.built if b["args"]["tag"].partition(":")[0] == "claude-sandbox-host"]
 
 
 def ok(done):
@@ -45,8 +50,9 @@ def test_STK_06_STK_05_install_sh_builds_the_host_image_then_brings_the_stack_up
     options in it (SEC-108, STK-28; test_stack_options.py); what the services keep is in the stack's volume, so in the home install.sh makes the service key and the two tokens and nothing else of it (STK-21). No image of the agent's is built or removed."""
     ok(user.go())
     asked = [a for a in user.stack.asked if a["op"] in CHANGES]
-    assert [a["op"] for a in asked] == ["image.build", "stack.up"], f"STK-06: {[a['op'] for a in asked]}"
-    assert asked[0]["args"]["tag"].partition(":")[0] == "claude-sandbox-host" and set(asked[1]["args"]) <= {"without", "web", "mounts", "environment"} and {"mounts", "environment"} <= set(asked[1]["args"]), f"STK-28: {asked[1]}"
+    assert [a["op"] for a in asked if a["args"].get("tag", "").partition(":")[0] != "claude-sandbox-web-server"] == ["image.build", "stack.up"] and asked[-1]["op"] == "stack.up", f"STK-06: {[a['op'] for a in asked]}"
+    asked = [asked[0], asked[-1]]
+    assert asked[0]["args"]["tag"].partition(":")[0] in ("claude-sandbox-host", "claude-sandbox-web-server") and set(asked[1]["args"]) <= {"without", "web", "mounts", "environment", "flags"} and {"mounts", "environment"} <= set(asked[1]["args"]), f"STK-28: {asked[1]}"
     context = built(user)["context"]
     assert "Dockerfile" in context, context[:20]
     there = sorted(p.name for p in (user.home / STATE).rglob("*"))
@@ -74,7 +80,7 @@ def test_STK_05_an_image_of_the_same_inputs_is_kept_and_one_of_others_is_not(use
     """STK-05, STK-06, INST-25: run again with nothing changed: no build, though the files are newer; a file of the code, of a driver's among it, a plugin's `hostPackages` or the environment's lock changed: one build each time; a file the image has nothing of
     (a test, the web UI's pages) changed: none. Each run brings the stack up: only root's program knows what of it is to be made anew."""
     ok(user.go())
-    assert len(user.stack.built) == 1
+    assert len(host_images(user)) == 1
     for f in (user.root_ / "src").rglob("*.py"):
         os.utime(f)
     ok(user.go())
@@ -93,18 +99,20 @@ def test_STK_05_an_image_of_the_same_inputs_is_kept_and_one_of_others_is_not(use
                          ("a plugin's hostPackages", package), ("the environment's lock", lambda: lock.write_text(text + "\n# changed\n"))):
         change()
         ok(user.go())
-        assert len(user.stack.built) == 1, f"STK-05: {what} changed, and {len(user.stack.built)} images were built"
+        assert len(host_images(user)) == 1, f"STK-05: {what} changed, and {len(host_images(user))} host images were built"
+    (user.root_ / "web").unlink(missing_ok=True)  # a link to the repository's: a directory of its own, to put a file into
     for name in ("src/services/tests/unit/test_new.py", "plugins/vpn/tests/unit/test_new.py", "drivers/a/tests/unit/test_new.py", "web/new.ts"):
         (user.root_ / name).parent.mkdir(parents=True, exist_ok=True)
         (user.root_ / name).write_text("x")
     ok(user.go())
-    assert user.stack.built == [], "STK-05: built again for a file it has nothing of"
+    assert host_images(user) == [], "STK-05: built again for a file it has nothing of"
 
 
 def test_STK_05_STK_33_the_context_has_the_drivers_code_and_no_web_pages_and_the_recipe_no_agents_program(user):
     """STK-05, STK-33 (ARCHITECTURE.md, The host image): the context has the drivers' code, each file of it, without its tests, and nothing of `web/`, the built pages among it; the recipe and its arguments name no npm package of an agent's, no oauth2-proxy and no image or package of Node's."""
     (user.root_ / "drivers/b/tests/unit").mkdir(parents=True)
     (user.root_ / "drivers/b/tests/unit/test_b.py").write_text("of a test")
+    (user.root_ / "web").unlink(missing_ok=True)
     (user.root_ / "web/dist").mkdir(parents=True)
     (user.root_ / "web/dist/index.html").write_text("of the pages")
     ok(user.go())
@@ -189,13 +197,13 @@ def test_STK_05_a_build_that_fails_stops_it_and_leaves_the_stack(user):
 
 
 def test_STK_06_SVC_08_containers_that_do_not_answer_within_60_s_are_each_named(user):
-    """STK-06: the stack is up, and two services and the user's executor are not ready (`stack.status`): after 60 s install.sh stops with exit status 1 and a message that names the three, with the commands that say more of each, and no other container."""
-    for name in ("poll", "plugin-data", "user-executor"):
+    """STK-06: the stack is up, and two services, the user's executor, the web server and the orchestrator driver are not ready (`stack.status`): after 60 s install.sh stops with exit status 1 and a message that names the five, with the commands that say more of each, and no other container."""
+    for name in ("poll", "plugin-data", "user-executor", "web-server", "orchestrator"):
         user.stack.silent(name)
     began = time.monotonic()
-    said = stops(user.go(), *where_to_look("poll"), *where_to_look("plugin-data"), EXECUTORS_LINES)
+    said = stops(user.go(), *where_to_look("poll"), *where_to_look("plugin-data"), EXECUTORS_LINES, "sudo journalctl -t claude-sandbox-web-server", "sudo journalctl -t claude-sandbox-orchestrator")
     took = time.monotonic() - began
-    assert "claude-sandbox-agent" not in said and "claude-sandbox-credentials" not in said and "claude-sandbox-sweep" not in said, f"STK-06: {said}"
+    assert "claude-sandbox-agent" not in said and "claude-sandbox-credentials" not in said and "claude-sandbox-sweep" not in said and not re.search(r"claude-sandbox-web(?!-)", said), f"STK-06: {said}"
     assert 55 <= took < 150, f"STK-06: it waited {took:.0f} s"
 
 

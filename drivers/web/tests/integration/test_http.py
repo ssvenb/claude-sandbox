@@ -1,5 +1,5 @@
 """The web server's HTTP, its parts run together: the API's routes (drivers/web/api) on a real server,
-the guard, plugin tunnels (front.py, proxy.py), the pages, serve-oauth.py."""
+the guard, plugin tunnels (front.py, proxy.py), the pages."""
 import json
 import os
 import re
@@ -7,7 +7,6 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -452,56 +451,6 @@ def test_a_chat_streams_its_events_and_takes_answers_interrupts_and_picks(chat, 
         server.shutdown()
 
 
-def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path, request, own_services):
-    # A stand-in oauth2-proxy: says how it was started, then answers until killed.
-    stub = tmp_path / "bin/oauth2-proxy"
-    stub.parent.mkdir()
-    stub.write_text(f'#!/bin/sh\necho $$ > {tmp_path}/pid; echo "$@" > {tmp_path}/args\nexec sleep 60\n')
-    stub.chmod(0o755)
-    port = socket.socket()
-    port.bind(("127.0.0.1", 0))
-    upstream = port.getsockname()[1]
-    port.close()
-    env = {**os.environ, "PATH": f"{stub.parent}:{os.environ['PATH']}", "SANDBOX_WEB_UPSTREAM_PORT": str(upstream),
-           "OAUTH2_PROXY_CLIENT_ID": "x", "OAUTH2_PROXY_CLIENT_SECRET": "s", "OAUTH2_PROXY_COOKIE_SECRET": "c" * 32,
-           "HOME": str(tmp_path)}
-    host_environment(tmp_path, env)
-    sandbox = service_daemon(tmp_path, SANDBOX, env)  # the session daemon of this HOME, its unit's (INST-142)
-    if sandbox is not None:
-        request.addfinalizer(sandbox.stop)
-    script = [str(REPO / "drivers/web/serve-oauth.py"), "--host", "box.example.com"]
-    missing = {k: v for k, v in env.items() if k != "OAUTH2_PROXY_COOKIE_SECRET"}
-    assert subprocess.run(script, env=missing, capture_output=True).returncode == 2
-    p = subprocess.Popen([*script, "--", "--reverse-proxy"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        for _ in range(100):  # the server answers on loopback to the public name, as the proxy passes it
-            try:
-                urllib.request.urlopen(urllib.request.Request(
-                    f"http://127.0.0.1:{upstream}/api/state", headers={"Host": "box.example.com"}), timeout=1)
-                break
-            except OSError:
-                time.sleep(0.1)
-        else:
-            pytest.fail("the server did not come up")
-        args = (tmp_path / "args").read_text()
-        assert "--email-domain=levatioai.com" in args and f"--upstream=http://127.0.0.1:{upstream}/" in args
-        # One sign-in for the demo servers too, subdomains of the host, under the name the server strips.
-        assert "--cookie-domain=.box.example.com" in args and "--redirect-url=https://box.example.com/oauth2/callback" in args
-        assert args.rstrip().endswith("--reverse-proxy --cookie-name=_oauth2_proxy")
-        os.kill(int((tmp_path / "pid").read_text()), 15)  # the proxy ending ends the server too
-        p.wait(timeout=10)
-        for _ in range(50):  # the server, told to go, goes (once what it was answering is answered)
-            try:
-                urllib.request.urlopen(f"http://127.0.0.1:{upstream}/api/state", timeout=1)
-                time.sleep(0.1)
-            except OSError:
-                break
-        else:
-            pytest.fail("the server outlived the proxy")
-    finally:
-        p.kill()
-
-
 def test_an_agents_sign_in_over_http_gives_its_link_and_takes_its_code_once(signing_agent, tmp_path, monkeypatch, request):
     """AGS-11: the agent service of this HOME has the user's job executor run it, from a checkout whose agents are the test's."""
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
@@ -550,7 +499,7 @@ def test_the_server_refuses_to_listen_off_loopback_without_a_login(tmp_path, own
     host_environment(tmp_path, env)
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, env=env)
     request.addfinalizer(service_daemon(tmp_path, SANDBOX, env).stop)  # its sessions are asked for as it starts
-    assert done.returncode == 2 and "serve-oauth.py" in done.stderr and "--insecure-no-login" in done.stderr
+    assert done.returncode == 2 and "./install.sh --sign-in" in done.stderr and "--insecure-no-login" in done.stderr
     proc = subprocess.Popen([*cmd, "--insecure-no-login"], stdout=subprocess.PIPE, text=True, env=env)
     try:
         assert proc.stdout.readline().startswith("Sandboxes: http://127.0.0.1:")  # it starts

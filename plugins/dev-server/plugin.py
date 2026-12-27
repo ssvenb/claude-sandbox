@@ -67,7 +67,7 @@ def publish(run, item: dict | None = None) -> None:
 # --- the run ---------------------------------------------------------------------------------------
 
 def start(run):
-    # What an earlier session of the run left listed (its exit hook never ran): its address may be another container's by now.
+    # What an earlier session of the run left listed (its exit hook never ran).
     publish(run)
     # As JSON, so that a string "false" (or "true") is refused, not taken for the switch (DEV-94).
     on = run.config(".run", True)
@@ -128,6 +128,7 @@ def start(run):
     request = {**base, "name": name, "cleanup": True, "command": "/opt/plugins/dev-server/bin/demo-server",
                "mounts": base["mounts"] + [{"source": {"volume": mirror}, "target": "/workspace", "readonly": False}],
                "outbound": True,  # what it serves may fetch what it needs, over a network of its own (NET-04)
+               "served": True,  # and the web UI reaches it, over another (NET-03)
                "env": {**base["env"], "SANDBOX_DEMO_NAME": f"{run_id}-{port}",  # whose demo it is, for a web UI in there (WEB-25)
                        "DEMO_SERVER_PLUGINS": " ".join(siblings), "HOST_UID": str(os.getuid()),
                        "DEMO_SERVER_COMMAND": command, "DEMO_SERVER_IGNORE": json.dumps(ignore),
@@ -154,16 +155,12 @@ def start(run):
             if stop.is_set():
                 return
             run.register_container({**request, "image": image})
-            networks = run.runtime("workload.inspect", {"name": name})["networks"]
             if stop.is_set():  # the run ended meanwhile, and the container with it: no link
                 return
-            address = next((ip for network, ip in networks.items() if network.endswith("-out") and ip), None)
-            if not address:
-                raise RuntimeError("its container has no address on its outbound network")
-            # Where the web UI relays to; the link is the web UI's to make (WEB-332).
-            publish(run, {"run_id": run_id, "ref": "demo", "demo": True, "port": port, "address": address,
+            # Where the web UI relays to, by the container's name (DEV-59); the link is the web UI's to make (WEB-332).
+            publish(run, {"run_id": run_id, "ref": "demo", "demo": True, "port": port, "container": name,
                           "title": f"The run's checkout, served by {name}"})
-            note("info", f"run {run_id}: the demo {name} serves at {address}:{port}")
+            note("info", f"run {run_id}: the demo {name} serves at its port {port}")
         except Exception as e:  # noqa: BLE001 - said in its log, as the bash one's failures were
             if stop.is_set():  # the run ended as it started: nothing failed
                 return

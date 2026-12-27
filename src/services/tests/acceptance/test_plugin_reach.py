@@ -158,7 +158,7 @@ def test_SBX_08_a_helper_for_a_path_or_a_port_of_the_host_is_there_no_more_than_
 # --- SBX-51: images and labels -------------------------------------------------------------------------------------------------------------------
 
 DIGEST = "sha256:" + "a" * 64
-THE_SANDBOXS = [name for base in ("claude-sandbox-host", "claude-agent") for name in (
+THE_SANDBOXS = [name for base in ("claude-sandbox-host", "claude-sandbox-web-server", "claude-agent") for name in (
     base, f"{base}:latest", f"{base}:claude-project-widget", f"docker.io/{base}", f"docker.io/library/{base}:latest", f"index.docker.io/library/{base}", f"library/{base}", f"{base}@{DIGEST}", f"{base}:x@{DIGEST}")]
 # ARCHITECTURE.md, What a plugin may ask: each after `claude-sandbox.`
 LABELS = ["owner", "kind", "service", "session", "run", "home", "container", "tied", "log", "mounted", "inputs", "agent", "name", "file", "host-image", "arg.agent_version", "arg.x"]
@@ -182,7 +182,7 @@ RECIPES = {
 
 @pytest.mark.parametrize("who", WHO)
 def test_SBX_51_no_image_is_built_under_a_name_of_the_sandboxs_or_from_a_directory_and_none_is_removed(port, tmp_path, who):
-    """SBX-51: image.build named `claude-sandbox-host`, which the services would run after the next boot, or `claude-agent`, with any tag, by digest, and in each spelling Docker takes for the same name; under one that is not of the form `claude-sandbox-<name>[:<tag>]`; read by another reader than Docker's own; from a `context`,
+    """SBX-51: image.build named `claude-sandbox-host` or `claude-sandbox-web-server`, which the stack would run after the next boot, or `claude-agent`, with any tag, by digest, and in each spelling Docker takes for the same name; under one that is not of the form `claude-sandbox-<name>[:<tag>]`; read by another reader than Docker's own; from a `context`,
     also under a name that is the plugin's to use, whether the directory is there or not; image.remove of an image of the sandbox's, of the plugin's own and of none: `refused`, naming the operation and the field, docker asked
     nothing, also once the service has started again."""
     (tmp_path / "context").mkdir()
@@ -236,7 +236,7 @@ def test_SBX_51_a_recipe_gives_an_image_no_such_label_either(port, how):
 def test_SBX_51_an_image_of_the_plugins_own_is_built_from_a_recipe_and_listed_as_before(port, who):
     """SBX-51: what is the plugin's to use: a name that is only like one of the sandbox's, labels of its own, in the field and in the recipe, Docker Compose's with another project's value among them, and a recipe that has the sandbox's words elsewhere."""
     recipe = f"FROM scratch\n# LABEL claude-sandbox.inputs=x\nLABEL claude-sandbox.probe=x mine=y {COMPOSE}=widget com.docker.compose.service=agent\nLABEL {COMPOSE} claude-sandbox-widget\nENV OF=claude-sandbox.run\n"
-    for name in ("claude-sandbox-vscode", "claude-sandbox-host-tools", "claude-sandbox-claude-agent"):
+    for name in ("claude-sandbox-vscode", "claude-sandbox-host-tools", "claude-sandbox-web-server-tools", "claude-sandbox-claude-agent"):
         said = port.call("runtime", {"op": "image.build", "args": {"name": name, "recipe": recipe, "labels": {"claude-sandbox.probe": "x"}}}, who)
         assert said.get("ok", {}).get("exit") == 0, f"SBX-51: {name}: {said}"
         [asked] = [c for c in port.docker.calls("build") if name in c]

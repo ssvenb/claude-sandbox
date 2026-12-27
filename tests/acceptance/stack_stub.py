@@ -11,7 +11,8 @@ itself, in a real Docker under a real systemd: stack_host.py.
       .engine         Docker's version, as the broker says it
       .services       {name: its container, as `stack.status` gives it}, of each container of the stack (EVERY)
       .options        what the last `stack.up` handed over (STK-28), None before the first
-      .fails          {op: an answer in place of its own}, `{"error": …}`
+      .secrets        values that `stack.status` leaves out of the options (STK-08): a test's, of the sign-in's
+      .fails          {op: an answer in place of its own}, `{"error": …}`; of one image's build alone: "image.build <its name>"
       .refuses        {path: why} of the mounts that a `stack.up` is refused for, as root's program does where the host image has something of its own there (SEC-122)
       .silent(name)   from now on the container `name` is not ready, and answers nobody where it is a service's
 
@@ -21,7 +22,9 @@ that is to find another in its place has in CLAUDE_SANDBOX_STACK, as CLAUDE_SAND
     stack.status   {}                    {"template": <the file's template version, an integer>, "docker": <the engine's version>, "options": <those it was brought up with, no secret among them>,
                                           "containers": {<name>: {"running": true | false, "ready": true | false, "since": <RFC 3339>, "image": <the image's id>}}}, and what later steps add
     stack.up       {<option>: …} | {}    null: every container of the stack is there and runs, by these options; {}: by those it has
-                                         "mounts": [{"path", "source", "write"}]: the executor's of the user's own files (USR-20), "environment": the environment file's text (INST-88)
+                                         "without": the drivers skipped, "web": where the web UI is published, or its sign-in (test_web_options.py, test_web_options_sign_in.py),
+                                         "mounts": [{"path", "source", "write"}]: the executor's of the user's own files (USR-20), "environment": the environment file's text (INST-88),
+                                         "flags": those of the last ./install.sh as they were typed (INST-161, WEB-335), each its name and its value, a text; of `--env` the variable's name alone, of `--tls-key` the path
     stack.restart  {"container": <name>} null
     an error                             {"error": <text>}, with "refused": true where the request or the file is not to be taken (RTM-04's `refused`);
                                          without: `failed`"""
@@ -45,8 +48,9 @@ from support.harness import REPO
 from acceptance.services import ADDRESSES, CALLERS, KEY, PORTS, StandIn
 
 IN_THE_STACK = list(PORTS)  # STK-01, SVC-01: every service of layer 3
-BESIDE = ["sweep", "user-executor"]  # STK-30: the containers of the stack that are no service's, so far
-EVERY = [*IN_THE_STACK, *BESIDE]
+BESIDE = ["sweep", "user-executor"]  # STK-30: the containers of the stack that are no service's and no driver's
+OF_DRIVERS = {"web": ["web", "web-server"], "orchestrator": ["orchestrator"]}  # STK-30: each driver's, left out where it is skipped (INST-26); the web driver's `sign-in` besides, with `--sign-in` alone
+EVERY = [*IN_THE_STACK, *BESIDE, *(n for its in OF_DRIVERS.values() for n in its)]
 TEMPLATE = "src/broker/compose.yml"  # ARCHITECTURE.md, The stack
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)  # the template's own line, which the file rendered from it keeps
 HOST_IMAGE = "claude-sandbox-host"
@@ -59,6 +63,13 @@ def template_version(root=REPO) -> int | None:
     except OSError:
         return None
     return int(found[1]) if found else None
+
+
+def texts(what) -> list:
+    """Whatever is in it that is no list and no object, and the names of its objects: what the option `flags` says, however it is laid out."""
+    if isinstance(what, dict):
+        return [t for name, its in what.items() for t in (name, *texts(its))]
+    return [t for its in what for t in texts(its)] if isinstance(what, list) else [what]
 
 
 class Service(StandIn):
@@ -74,8 +85,10 @@ class Stack:
     def __init__(self, home: Path, value: str):
         self.asked, self.built, self.images, self.containers, self.fails, self.refuses = [], [], [], [], {}, {}
         self.template, self.engine = template_version() or 1, "28.0.4"
-        self.services = {n: {"running": True, "ready": True, "since": "2026-12-25T10:00:00Z", "image": "sha256:" + "0" * 64} for n in EVERY}
+        self.services = {}
+        self._bring_up({})
         self.options: dict | None = None
+        self.secrets: set[str] = set()
         self.folder = Path(tempfile.mkdtemp(prefix="stk-", dir="/tmp"))
         self.path = self.folder / "broker.sock"
         self.stacks = self.folder / "stack.sock"
@@ -136,7 +149,7 @@ class Stack:
                             break
                         context += base64.b64decode(said.get("in", ""))
                 self.asked.append({"op": op, "args": args})
-                conn.sendall(json.dumps(self.fails.get(op) or self._answer(op, args, context)).encode() + b"\n")
+                conn.sendall(json.dumps(self.fails.get(f"{op} {_tagged(args.get('tag') or '').partition(':')[0]}") or self.fails.get(op) or self._answer(op, args, context)).encode() + b"\n")
             except (OSError, ValueError, KeyError):
                 return
 
@@ -165,10 +178,24 @@ class Stack:
                 return {"error": "refused: there is no compose file", "refused": True}
             if wrong := [m["path"] for m in args.get("mounts") or [] if m["path"] in self.refuses]:
                 return {"error": f"refused: the option mounts: {wrong[0]!r}: {self.refuses[wrong[0]]}", "refused": True}
-            if op == "stack.up" and args:
-                self.options = args
-            return {"result": {"template": self.template, "docker": self.engine, "options": {k: v for k, v in (self.options or {}).items() if k != "environment"}, "containers": self.services} if op == "stack.status" else None}
+            if op == "stack.up":
+                self.options = args or self.options
+                self._bring_up(self.options or {})
+            return {"result": {"template": self.template, "docker": self.engine, "options": self._told({k: v for k, v in (self.options or {}).items() if k != "environment"}), "containers": self.services} if op == "stack.status" else None}
         return {"error": f"refused: {op}", "refused": True}
+
+    def _bring_up(self, options: dict) -> None:
+        """The containers that these options have the stack consist of; one that is there already stays as it is."""
+        wanted = [n for n in EVERY if not [d for d in options.get("without") or () if n in OF_DRIVERS.get(d, ())]]
+        if "web-server" in wanted and "sign_in" in (options.get("web") or {}):
+            wanted.append("sign-in")
+        self.services = {n: self.services.get(n) or {"running": True, "ready": True, "since": "2026-12-25T10:00:00Z", "image": "sha256:" + "0" * 64} for n in wanted}
+
+    def _told(self, what):
+        """`what` without the secrets."""
+        if isinstance(what, dict):
+            return {k: self._told(v) for k, v in what.items() if str(v) not in self.secrets}
+        return [self._told(v) for v in what] if isinstance(what, list) else what
 
     def close(self) -> None:
         for server in self.servers:

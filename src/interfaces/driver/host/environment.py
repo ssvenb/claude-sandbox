@@ -1,12 +1,13 @@
 """The environment file (INST-88..INST-95): ~/.config/claude-sandbox/environment, one NAME=VALUE line each, the value as it is. install.sh hands it to root's
-program, from which the user's executor and the sweep each have it in their container, and writes it for the drivers that are still on the host; each reads it itself at its start.
+program, from which the user's executor, the sweep and the drivers each have it in their container; each reads it itself at its start.
 
     environment.load()               this process's environment from the file, over what it inherited (INST-90): Refused
                                      where the file is missing or unsafe (INST-91, INST-94)
     environment.start(log)           the same for a program's start: a refusal ends the process,
                                      the file named
     environment.host_name()          the host's name, as the file has it (USR-10)
-    environment.ready(connected)     what such a program's container is known to be ready by (STK-06)
+    environment.ready(connected)     what such a program's container is known to be ready by (STK-06); environment.keep_ready(services, also)   kept so, in a thread of its own, by
+                                     whether each of these services answers, and what else the program waits for
 """
 from __future__ import annotations
 
@@ -16,12 +17,17 @@ import os
 import socket
 import stat
 import sys
+import threading
+import time
 from pathlib import Path
 
-from interfaces.service.host.client import ADDRESSES
+from interfaces.service.host.client import ADDRESSES, Client, Error
 
 FILE = ".config/claude-sandbox/environment"
+ELSEWHERE = Path("/run/stack/environment")  # where the user's executor has it: it has the settings directory itself mounted, in which Docker would make a missing mount point, a file of root's
 READY = Path("/tmp/claude-sandbox-ready")  # as src/broker/compose.yml looks for it
+LOOK, SOON = 10.0, 1.0  # seconds between two looks at whether the services answer: while they do, and while one does not
+ANSWERS = 5.0  # seconds one has to
 # What stays as the container, or the driver's unit, has it, whatever the file says: where programs, the services and the certificate authorities are.
 OWN = ("PATH", "HOME", ADDRESSES, "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE")
 UNSET = ("SANDBOX_SETTINGS_DIR", "CLAUDE_SANDBOX_LOG")  # what the file lacks of these is unset
@@ -32,7 +38,7 @@ class Refused(Exception):
 
 
 def path() -> Path:
-    return Path.home() / FILE
+    return ELSEWHERE if ELSEWHERE.exists() else Path.home() / FILE
 
 
 def read(file: Path | None = None) -> dict[str, str]:
@@ -92,6 +98,22 @@ def ready(connected: bool) -> bool:
     with contextlib.suppress(OSError):  # a test's, beside another's
         READY.touch() if connected else READY.unlink(missing_ok=True)
     return connected
+
+
+def answer(services) -> bool:
+    try:
+        for name in services:
+            Client(name, wait=0, timeout=ANSWERS).call("ping")
+        return True
+    except Error:
+        return False
+
+
+def keep_ready(services, also=lambda: True) -> None:
+    def look():
+        while True:
+            time.sleep(LOOK if ready(also() and answer(services)) else SOON)
+    threading.Thread(target=look, daemon=True, name="ready").start()
 
 
 def start(log) -> None:

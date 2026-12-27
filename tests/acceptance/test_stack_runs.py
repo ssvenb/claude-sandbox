@@ -12,7 +12,6 @@ import pytest
 from acceptance import stack_host
 from acceptance.services import ADDRESSES, PORTS, addresses
 from acceptance.stack_host import HOME, NAME, STATE, Up, confined, host_image, kept
-from acceptance.stack_stub import EVERY
 from acceptance.stack_runs import TOKEN, Runs, container, inside, lay_out, names, secret_of, token_of
 
 CODE = "/opt/claude-sandbox"  # ARCHITECTURE.md, The host image
@@ -70,7 +69,7 @@ def test_SBX_32_a_run_has_a_container_of_its_own_and_one_of_its_executors_of_the
         assert (labels.get("claude-sandbox.kind"), labels.get("claude-sandbox.session")) == (kind, s.id) and str(labels.get("claude-sandbox.run", "")).startswith(s.run), f"SBX-32: {labels}"
         assert "com.docker.compose.project" not in labels, f"SVC-38: {c['Name']} is the stack's"
         assert c["HostConfig"]["RestartPolicy"]["Name"] in ("", "no"), f"SBX-32: Docker starts {c['Name']} again: {c['HostConfig']['RestartPolicy']}"
-    assert set(names(host)) == {*(f"claude-sandbox-{n}-1" for n in EVERY), s.own, s.executor, s.agent}, f"SBX-32: {names(host)}"
+    assert set(names(host)) == {*(f"claude-sandbox-{n}-1" for n in host.services), s.own, s.executor, s.agent}, f"SBX-32: {names(host)}"
 
 
 def test_SBX_32_nothing_of_a_run_is_a_process_of_the_host_beside_its_containers(host, one):

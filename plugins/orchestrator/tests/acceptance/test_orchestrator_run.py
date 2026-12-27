@@ -1,7 +1,7 @@
 """REQUIREMENTS.md › Plugins › orchestrator › Orchestrator runs and › Delegation service: a project
 group's run with the orchestrator plugin (`--group test`, as the session daemon starts a run, with
 `docker` stood in for: tests/stubs/fake_docker.py), the user's delegation service and orchestrator
-driver running (as its container and its user unit start them, in the run's HOME: ORC-58, ORC-59, ORC-76) or not; what the run's container is handed
+driver running (as the container of each starts it, in the run's HOME: ORC-58, ORC-59, ORC-76) or not; what the run's container is handed
 (SBX-36) and what the service answers it (ORC-216); the agent's stage, which registers its MCP server; and that one's word on a service that is away. The network
 it reaches the service over (NET-02) needs real containers: tests/acceptance/test_stack_agents.py."""
 import json
@@ -67,7 +67,7 @@ SECRET = "/run/claude-sandbox"  # SBX-36
 
 @pytest.fixture
 def service(sb):
-    """The user's delegation service and orchestrator driver, each as its container, or its systemd user unit, starts it
+    """The user's delegation service and orchestrator driver, each as its container starts it
     (ORC-58, ORC-76) in the run's HOME, with the environment file and service key install.sh leaves
     there (acceptance/delegation_service.py's Delegating); `.root` the service's directory (ORC-59)."""
     host_environment(sb.home, {"PATH": sb.env["PATH"]})  # the stand-in docker first on it: the services go by their own (RTM-02)
@@ -109,10 +109,10 @@ def alone(sb):
     both.stop()
 
 
-def test_ORC_296_without_a_driver_the_run_stops_after_10_s_naming_its_unit_and_install_sh(run_sh, request):
+def test_ORC_296_without_a_driver_the_run_stops_after_10_s_naming_where_its_lines_are_and_install_sh(run_sh, request):
     """ORC-296: the delegation service answers, but no orchestrator driver is connected to it within 10 s
-    after the run asks it to take its requests: an error naming the systemd user unit
-    claude-sandbox-orchestrator.service and `./install.sh`, before the container starts."""
+    after the run asks it to take its requests: an error naming
+    `sudo journalctl -t claude-sandbox-orchestrator` and `./install.sh`, before the container starts."""
     needs_split()
     request.getfixturevalue("alone")
     began = time.monotonic()
@@ -124,7 +124,7 @@ def test_ORC_296_without_a_driver_the_run_stops_after_10_s_naming_its_unit_and_i
 
 
 def test_ORC_296_a_driver_that_connects_within_10_s_lets_the_run_go_on(run_sh, request):
-    """ORC-296: the driver started some seconds after the run (its unit still coming up): the run goes on,
+    """ORC-296: the driver started some seconds after the run (its container still coming up): the run goes on,
     its container started."""
     needs_split()
     both = request.getfixturevalue("alone")
@@ -309,7 +309,7 @@ def test_ORC_223_a_run_not_orchestrating_is_not_stopped_without_the_service(run_
     answering: the run is not stopped (no ORC-63 refusal), its container started."""
     done = run_sh("--group", "test", config=plugin_only())
     assert done.returncode == 0, done.stderr
-    assert "delegation service" not in done.stderr and DRIVER_UNIT not in done.stderr, done.stderr
+    assert "delegation service" not in done.stderr and "claude-sandbox-orchestrator" not in done.stderr, done.stderr
     assert any(c[0] == "create" for c in done.created), "the run's container was not started"
 
 

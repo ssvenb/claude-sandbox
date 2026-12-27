@@ -98,7 +98,7 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setattr(state, "described", {})
     monkeypatch.setattr(sessions, "forget_run", lambda run_id, project="": [])  # no agent's hook on this machine
     client = TestClient(app, raise_server_exceptions=False, follow_redirects=False)
-    client.chat = state.sessions["c1"]
+    client.chat, client.conf = state.sessions["c1"], c
     return client
 
 
@@ -398,6 +398,18 @@ def test_WEB_335_the_server_says_the_commit_it_runs_and_the_commands_that_update
     assert api.get("/api/server").json() == {"commit": "0123456789ab", "update": ["git pull", "./install.sh"]}
 
 
+def test_WEB_335_the_command_that_updates_it_has_the_flags_it_was_installed_with_as_a_shell_takes_them(api, monkeypatch):
+    import shlex
+    monkeypatch.setattr(system, "UPDATE", ["git pull", "./install.sh"])
+    flags = [["--bind", "vpn.box"], ["--mount", "/home/me/files of $a project's"], ["--skip", "orchestrator"]]
+    system.installed_with(flags)
+    pull, command = api.get("/api/server").json()["update"]
+    assert pull == "git pull" and shlex.split(command) == ["./install.sh", *(word for one in flags for word in one)]
+    system.installed_with([["--sign-in", "box.example.com"], ["--env", "HTTPS_PROXY"]])
+    _, beside, command = api.get("/api/server").json()["update"]
+    assert beside == "# with OAUTH2_PROXY_CLIENT_ID, OAUTH2_PROXY_CLIENT_SECRET, OAUTH2_PROXY_COOKIE_SECRET, HTTPS_PROXY set as before" and command == "./install.sh --sign-in box.example.com --env HTTPS_PROXY"
+
+
 def test_a_projects_view_is_what_the_page_draws_of_it(api, monkeypatch):
     """WEB-233: the polling service's view, as it last came; nothing is run for it."""
     item = {"url": "https://x/pr/1", "title": "PR 1"}
@@ -583,3 +595,14 @@ def test_USR_19_an_upload_of_more_than_a_file_may_hold_is_refused_without_being_
     asyncio.run(api_app.app(scope, receive, send))
     assert said[0]["status"] == 400 and b"640 KiB" in said[1]["body"]
     assert len(read) == (0 if declared else 11)
+
+
+def test_WEB_343_a_head_of_a_page_is_its_head_and_in_the_stack_the_web_driver_has_no_page(api, tmp_path, monkeypatch):
+    (tmp_path / "index.html").write_text("<div id=root>")
+    monkeypatch.setattr(paths, "DIST", tmp_path)
+    for page in ("/", "/chat", "/panel", "/page"):
+        got = api.head(page)
+        assert (got.status_code, got.text) == (200, "") and got.headers["Content-Type"].startswith("text/html"), page
+    api.conf.pages = False
+    for page in ("/", "/page", "/assets/app.js"):
+        assert api.get(page).status_code == 404 and "root" not in api.get(page).text, page

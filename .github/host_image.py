@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""The sandbox's host image, built and pushed to GitHub's container registry (REQUIREMENTS.md, "Tests in CI": CI-32, CI-33, CI-35,
-CI-37, CI-40 to CI-44; SECURITY.md: CI-38, CI-39). Run by tests.yml on a push to the default branch alone, in a checkout of the pushed commit.
+"""The sandbox's two images of its own, the host image and the web server's, built and pushed to GitHub's container registry (REQUIREMENTS.md, "Tests in CI": CI-32,
+CI-33, CI-35, CI-37, CI-40 to CI-44, CI-46; SECURITY.md: CI-38, CI-39). Run by tests.yml on a push to the default branch alone, in a checkout of the pushed commit.
 
-    host_image.py            builds the image, looks at what is in it and pushes it, where what it is built from has changed: the job host-image, once
-                             the other jobs have succeeded (CI-34, CI-36)
-    host_image.py changed    prints `true` where it has, or where nobody can say, else `false`: before them, for the unit tests they then run (CI-44)
+    host_image.py IMAGE      builds IMAGE (claude-sandbox-host, which it is without one, or claude-sandbox-web-server), looks at what is in it and pushes it, where what it
+                             is built from has changed: the job host-image, for each by itself, once the other jobs have succeeded (CI-34, CI-36)
+    host_image.py changed    prints `true` where it has for one of them, or where nobody can say, else `false`: before them, for the unit tests they then run (CI-44)
 
     GH_TOKEN     the run's own GITHUB_TOKEN: signs in to the registry and asks GitHub for the branch's head; the build never has it
 
-What the image is made of, its digest and whether that is another than the last one's are install.sh's own code
-(src/orchestration/host/stack.py's build), with what is the machine's put aside: the registry stands where the runtime port does, a
-user of nobody's for whoever runs this, and no certificate authorities. What the image may hold (CI-43): licences.json beside this
-file, the licences that let anybody pass on what is under them, those of packages that do not say their own, and of each program the recipe fetches. The standard library alone."""
+What an image is made of, its digest and whether that is another than the last one's are install.sh's own code
+(src/orchestration/host/stack.py's build and build_web_server), with what is the machine's put aside: the registry stands where the runtime port does, a
+user of nobody's for whoever runs this, and no certificate authorities. What an image holds: image_contents.py beside this; what it may hold (CI-43): licences.json,
+the licences that let anybody pass on what is under them, those that Alpine's own packages may be under besides, as Debian's of `main` are, those of packages that do not say
+their own, and of each program that is no package's. The standard library alone."""
 import contextlib
 import json
 import os
@@ -23,12 +24,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / ".github")]
 from common.host import Die, ok, refuse, say  # noqa: E402
+from image_contents import contents  # noqa: E402
 from orchestration.host import stack  # noqa: E402
 
 REGISTRY = "ghcr.io"
-IMAGE = f"{REGISTRY}/{os.environ['GITHUB_REPOSITORY_OWNER'].lower()}/{stack.HOST_REPOSITORY}"  # a registry's names have no capitals
+OWNERS = f"{REGISTRY}/{os.environ['GITHUB_REPOSITORY_OWNER'].lower()}"  # a registry's names have no capitals
+WEB_SERVER = "claude-sandbox-web-server"
+BUILDS = {stack.HOST_REPOSITORY: "build", WEB_SERVER: "build_web_server"}  # each image's name, and stack.py's function that builds it
 COMMIT, BRANCH = os.environ["GITHUB_SHA"], os.environ["GITHUB_REF_NAME"]
 TOKEN = os.environ.pop("GH_TOKEN")  # so that no program started here has it but those handed it
 MAY = json.loads(Path(__file__).with_name("licences.json").read_text())
@@ -54,72 +58,55 @@ def signed_in(*commands, **more) -> str:
 
 
 class Registry:
-    """The runtime port as stack.build asks it: the image there is, is the one the tag `main` names; one it has built is `.built`."""
+    """The runtime port as stack.py's build of the image `name` asks it: the image there is, is the one the tag `main` names; one it has built is `.built`."""
     built = False
 
-    def __init__(self, asked=False):
-        self.asked = asked  # whether alone it is to be known if there is something to build
+    def __init__(self, name: str, asked: bool = False):
+        self.name, self.at, self.asked = name, f"{OWNERS}/{name}", asked  # asked: whether alone it is to be known if there is something to build
 
     def ask(self, op, args) -> list:
-        assert op == "image.list", op
+        assert (op, args["name"]) == ("image.list", self.name), (op, args)
         try:
-            image = json.loads(signed_in(("buildx", "imagetools", "inspect", "--format", "{{json .Image}}", f"{IMAGE}:main"), timeout=60))
-            return [{"names": [f"{stack.HOST_REPOSITORY}:latest"], "labels": image["config"]["Labels"] or {}}]
+            image = json.loads(signed_in(("buildx", "imagetools", "inspect", "--format", "{{json .Image}}", f"{self.at}:main"), timeout=60))
+            return [{"names": [f"{self.name}:latest"], "labels": image["config"]["Labels"] or {}}]
         except (Die, ValueError, KeyError, TypeError) as e:  # CI-42
-            say(f"  no label to read of {IMAGE}:main, so the image is built: {e!r}")
+            say(f"  no label to read of {self.at}:main, so the image is built: {e!r}")
             return []
 
     def attached(self, op, args) -> int:
-        assert op == "image.build", op
+        assert (op, args["name"]) == ("image.build", self.name), (op, args)
         if self.asked:
             self.built = True
             return 0
         options = [word for flag, given in (("--build-arg", args["args"]), ("--label", args["labels"])) for k, v in given.items() for word in (flag, f"{k}={v}")]
-        status = subprocess.run(["docker", "build", "--platform", "linux/amd64", "--provenance=false", "--tag", f"{IMAGE}:{COMMIT}", *options, args["context"]]).returncode
+        status = subprocess.run(["docker", "build", "--platform", "linux/amd64", "--provenance=false", "--tag", f"{self.at}:{COMMIT}", *options, args["context"]]).returncode
         self.built = status == 0
         return status
 
 
-# Run in a container of the image, by its own Python, as root: what is in it, as JSON on its output.
-INSIDE = r"""
-import importlib.metadata, json, os, shutil, stat, subprocess, sys
-def licence(d):
-    said = [d.metadata.get("License-Expression"), (d.metadata.get("License") or "").strip()]
-    said += [c.rpartition(" :: ")[2] for c in d.metadata.get_all("Classifier") or [] if c.startswith("License ::")]
-    return next((s for s in said if s and len(s) < 80 and "\n" not in s), "")
-packages = subprocess.run(["dpkg-query", "-W", "-f", "${Package}\t${Section}\n"], check=True, capture_output=True, text=True).stdout
-listed = {}
-for at, _, files in os.walk("/var/lib/dpkg/info"):
-    for f in files:
-        if f.endswith(".list"):
-            for line in open(os.path.join(at, f), errors="replace"):
-                path = line.rstrip("\n")
-                listed[os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))] = True
-own, seen, npm, others = ("/opt/venv", "/opt/claude-sandbox", "/var/lib/dpkg", "/proc", "/sys", "/dev"), 0, [], []
-for at, folders, files in os.walk("/"):
-    if os.path.basename(at) == "node_modules":
-        for f in folders:
-            npm += [f"{f}/{g}" for g in os.listdir(os.path.join(at, f))] if f.startswith("@") else [f]
-    if at in ("/proc", "/sys", "/dev", "/var/lib/dpkg"):
-        folders[:] = []
-        continue
-    for f in files:
-        path = os.path.join(at, f)
-        st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode) or path in listed or path.startswith(own) or path == "/.dockerenv":
-            continue
-        with open(path, "rb") as g:
-            elf = g.read(4) == b"\x7fELF"
-        if elf or st.st_mode & 0o111:
-            others.append(path)
-print(json.dumps({"programs": {n: p for n in sys.argv[1:] if (p := shutil.which(n))}, "npm": sorted(set(npm)), "others": others, "pages": os.path.isdir("/opt/claude-sandbox/web/dist"),
-                  "debian": [line.split("\t") for line in packages.splitlines()], "python": {d.metadata["Name"]: licence(d) for d in importlib.metadata.distributions()}}))
-"""
+def asked_to_build(name: str, asked: bool = False) -> Registry:
+    """The image built as install.sh builds it, where what it is made of is another than the last one's."""
+    if (build := getattr(stack, BUILDS[name], None)) is None:
+        raise Die(f"this checkout has no {BUILDS[name]}() in src/orchestration/host/stack.py, which builds {name}")
+    registry = Registry(name, asked)
+    stack.runtime, stack.pwd, stack.STORES = SimpleNamespace(Runtime=lambda: registry), SimpleNamespace(getpwuid=lambda uid: USER), ()
+    build(ROOT)
+    return registry
 
 
-def passed_on(licence: str) -> bool:
-    """Whether a licence, an SPDX expression or a name alone, is among those of licences.json: of `OR` one, of `AND` each."""
-    if licence in MAY["licences"]:
+def changed(name: str) -> bool:
+    """Whether there is something to build; also where that cannot be said: more tests, never fewer, and the other image waits for none of it (CI-46)."""
+    try:
+        return asked_to_build(name, asked=True).built
+    except (Die, OSError, ValueError) as e:
+        say(f"  whether {name} is to be built cannot be said: {e}")
+        return hasattr(stack, BUILDS[name])  # a checkout without such an image has none to push
+
+
+def passed_on(licence: str, besides=()) -> bool:
+    """Whether a licence, an SPDX expression or a name alone, is among those of licences.json, or `besides`: of `OR` one, of `AND` each."""
+    may = {*MAY["licences"], *besides}
+    if licence in may:
         return True
     words = re.findall(r"\(|\)|[^\s()]+", licence)
     if not {"AND", "OR", "WITH", "("} & set(words):
@@ -132,7 +119,7 @@ def passed_on(licence: str) -> bool:
             return (words.pop(0) if words else "") == ")" and found
         if words[:1] == ["WITH"]:
             word = " ".join([word, words.pop(0), words.pop(0) if words else ""])
-        return word in MAY["licences"]
+        return word in may
 
     def each() -> bool:
         found = one()
@@ -161,47 +148,60 @@ def of_the_pages() -> dict:
     return found
 
 
-def not_to_be_pushed(image: str) -> list[str]:
+def not_to_be_pushed(name: str, image: str) -> list[str]:
     """CI-43: each thing in the image that is not to be passed on."""
     manifests = [json.loads(file.read_text()) for file in sorted(ROOT.glob("agents/*/agent.json"))]
     programs = sorted({manifest[key][0] for manifest in manifests for key in ("signIn", "signedIn") if manifest.get(key)})
-    has = json.loads(run("docker", "run", "--rm", "--network", "none", "--user", "0", "--entrypoint", "/opt/venv/bin/python", image, "-I", "-c", INSIDE, *programs, timeout=300))
-    found = [f"the agent's program {name} ({path})" for name, path in has["programs"].items()]
-    found += [f"the agent's package {name}" for name in sorted({m["npmPackage"] for m in manifests if m.get("npmPackage")} & set(has["npm"]))]
-    found += [f"the Debian package {name}, of the section {section}" for name, section in has["debian"] if "/" in section and not section.startswith("main/")]
-    for kind, of in (("Python package", {name: licence or MAY["packages"].get(name, "") for name, licence in has["python"].items()}), ("package of the web pages", of_the_pages() if has["pages"] else {}),
-                     ("program that is no package's", {path: MAY["programs"].get(path, "") for path in has["others"]})):
-        found += [f"the {kind} {name}, under {licence or 'no licence that it or licences.json names'}" for name, licence in sorted(of.items()) if not passed_on(licence)]
+    has = contents(image, programs, docker=lambda *command: run("docker", *command, timeout=300))
+
+    def under(names, own=None) -> dict:
+        """{name: its licence}: its own word on it, unless that is none or no licence's name, else licences.json's."""
+        said = {n: (own or {}).get(n, "") for n in names}
+        return {n: its if its and (passed_on(its) or n not in MAY["packages"]) else MAY["packages"].get(n, "") for n, its in said.items()}
+    found = [f"the agent's program {program} ({path})" for program, path in has["programs"].items()]
+    found += [f"the agent's package {package}" for package in sorted({m["npmPackage"] for m in manifests if m.get("npmPackage")} & set(has["npm"]))]
+    found += [f"the Debian package {package}, of the section {section}" for package, section in has["debian"] if "/" in section and not section.startswith("main/")]
+    for kind, of, besides in (("Python package", under(has["python"], has["python"]), ()), ("package of the web pages", of_the_pages() if has["pages"] or name == WEB_SERVER else {}, ()),
+                              ("package that is not Debian's own", under(has["vendors"]), ()), ("Alpine package", under(has["alpine"], has["alpine"]), MAY["alpine"]),
+                              ("program that is no package's", {path: MAY["programs"].get(path, "") for path in has["others"] if path not in has["programs"].values()}, ())):
+        found += [f"the {kind} {one}, under {licence or 'no licence that it or licences.json names'}" for one, licence in sorted(of.items()) if not passed_on(licence, besides)]
     return found
 
 
-def main() -> None:
+def push(name: str) -> None:
     if (there := stack.commit(ROOT)) != COMMIT:
         raise Die(f"the checkout is of {there}, not of the pushed commit {COMMIT}")
-    registry = Registry(asked=sys.argv[1:] == ["changed"])
-    stack.runtime, stack.pwd, stack.STORES = SimpleNamespace(Runtime=lambda: registry), SimpleNamespace(getpwuid=lambda uid: USER), ()
-    with contextlib.redirect_stdout(sys.stderr if registry.asked else sys.stdout):
-        stack.build(ROOT)
-    if registry.asked:
-        print(json.dumps(registry.built))
-        return
+    registry = asked_to_build(name)
     if not registry.built:
         return
-    if found := not_to_be_pushed(f"{IMAGE}:{COMMIT}"):
-        raise Die("the image is not pushed, for it holds what may not be passed on (STK-33, CI-43):" + "".join(f"\n   {one}" for one in found))
-    signed_in(("push", f"{IMAGE}:{COMMIT}"))
-    ok(f"{IMAGE}:{COMMIT} (pushed)")
+    image = registry.at
+    if found := not_to_be_pushed(name, f"{image}:{COMMIT}"):
+        raise Die("the image is not pushed, for it holds what may not be passed on (STK-33, STK-34, CI-43):" + "".join(f"\n   {one}" for one in found))
+    signed_in(("push", f"{image}:{COMMIT}"))
+    ok(f"{image}:{COMMIT} (pushed)")
     head = run("gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/git/ref/heads/{BRANCH}", "--jq", ".object.sha", env={**os.environ, "GH_TOKEN": TOKEN}).strip()
     if head != COMMIT:  # CI-33
-        ok(f"{IMAGE}:main (left where it is: {BRANCH} is at {head} by now)")
+        ok(f"{image}:main (left where it is: {BRANCH} is at {head} by now)")
         return
-    run("docker", "tag", f"{IMAGE}:{COMMIT}", f"{IMAGE}:main")
-    signed_in(("push", f"{IMAGE}:main"))
-    ok(f"{IMAGE}:main (moved to {COMMIT})")
+    run("docker", "tag", f"{image}:{COMMIT}", f"{image}:main")
+    signed_in(("push", f"{image}:main"))
+    ok(f"{image}:main (moved to {COMMIT})")
+
+
+def main(argv: list[str]) -> None:
+    [what] = argv or [stack.HOST_REPOSITORY]
+    if what == "changed":
+        with contextlib.redirect_stdout(sys.stderr):
+            found = [changed(name) for name in BUILDS]
+        print(json.dumps(any(found)))
+    elif what in BUILDS:
+        push(what)
+    else:
+        raise Die(f"{what} is none of the images it builds: {', '.join(BUILDS)}")
 
 
 if __name__ == "__main__":
     try:
-        main()
+        main(sys.argv[1:])
     except Die as e:
         sys.exit(refuse(e, "host_image.py"))

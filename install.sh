@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Sets this checkout up to run sandboxes, for you and without root: checks what the host needs,
 # creates the Python environment (uv), and installs every driver under drivers/ (but those skipped)
-# as its driver.json declares: its install hook (setup.sh), its commands in ~/.local/bin, its systemd
-# units; builds the sandbox's image from this checkout, says what of your home its containers will see, brings
+# as its driver.json declares: its install hook (setup.sh), its commands in ~/.local/bin, its flags;
+# builds the sandbox's images from this checkout, says what of your home its containers will see, brings
 # them up (install-host.sh set them up), and waits until each is ready. What the host needs machine-wide
 # (packages, Docker, Sysbox, Docker's build cache) is install-host.sh's, run as root: this names what
 # is missing and the command, and never runs it nor calls sudo.
@@ -10,11 +10,10 @@
 #   ./install.sh [--yes] [--dev] [--skip DRIVER]... [--no-launchers] [--group NAME [--project DIR]...]
 #                [--env NAME]... [--mount DIR]... [DRIVER FLAGS]
 #
-#   --yes           install what is missing without asking: uv (and what a driver's hook installs,
-#                   such as Node) into your home
+#   --yes           install what is missing without asking: uv, into your home
 #   --dev           also what the tests need: pytest, Playwright and its Chromium
-#   --skip DRIVER   install nothing of the driver drivers/DRIVER (repeatable); what an earlier run
-#                   installed of it stays as it is
+#   --skip DRIVER   install nothing of the driver drivers/DRIVER (repeatable): no container of its;
+#                   a command that an earlier run linked stays as it is
 #   --no-launchers  link no command into ~/.local/bin
 #   --group NAME    the project group the --project ones are of, added to this machine's groups if new
 #   --project DIR   configure DIR's git repo (its origin) as a project of that group
@@ -23,7 +22,7 @@
 #                   credential names); repeatable. Runs you start in a terminal take that terminal's environment
 #   --mount DIR     have the sandbox see the directory DIR too, to read alone, beside those your settings name; repeatable
 #
-# Neither is remembered: give them again with each ./install.sh.
+# None is remembered: give them again with each ./install.sh, which names those the last one had.
 #
 # Safe to run again: it only adds what is missing, and runs the drivers' hooks again.
 set -euo pipefail
@@ -34,7 +33,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 installer="$here/src/interfaces/driver/host/installer.py"
 
 usage() {
-  sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   local flags
   flags=$(python3 -I "$installer" help "$here" 2>/dev/null) && [ -n "$flags" ] && printf '\n%s\n' "$flags"
   exit "${1:-0}"
@@ -111,7 +110,7 @@ why() {
   case "$1" in
     git) echo "git-workspace reads the repo you launch from" ;;
     jq) echo "the plugins' host stages read their settings with it" ;;
-    curl) echo "downloading uv (and what a driver's install hook downloads) when missing" ;;
+    curl) echo "downloading uv when missing" ;;
     docker) echo "sandboxes are containers" ;;
     python3) echo "install.sh and the host services run on it" ;;
     sysbox-runc) echo "the virtualization plugin's docker option runs sandboxes under it" ;;
@@ -181,8 +180,8 @@ if [ -n "$GROUP" ]; then
   ok "group $GROUP; $listing ($(find "$listing" -maxdepth 1 -name '[!.]*.json' | wc -l) configured)"
 fi
 
-# The environment file, and every driver but those skipped, as its manifest declares: its install hook, its commands, its
-# systemd units, in one place for all of them; then the stack.
+# Every driver but those skipped, as its manifest declares: its install hook, its commands, in one place for all of
+# them; then the stack, with what their flags say of it.
 python3 -I "$installer" install "$here" "$@" || exit 1
 
 step "Done"

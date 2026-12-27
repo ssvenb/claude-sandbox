@@ -34,7 +34,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      packages: read  # the host image's label in the registry (CI-44)
+      packages: read  # the images' labels in the registry (CI-44)
     outputs:
       # A draft pull request runs no integration stage (CI-05), nor the model check (SPEC-10).
       core: ${{ !github.event.pull_request.draft && steps.filter.outputs.core || '' }}
@@ -50,7 +50,7 @@ jobs:
       spec: ${{ steps.push.outputs.spec || !github.event.pull_request.draft && steps.filter.outputs.spec || '' }}
       # On a push: the unit folders (pytest's, the page test runner's) of the components it changes and
       # each job's acceptance/ folders, space-separated; on a pull request that is not a draft, every
-      # unit folder (CI-05) and no acceptance folders alone; and every unit folder on a push that a host image is to be pushed for (CI-44).
+      # unit folder (CI-05) and no acceptance folders alone; and every unit folder on a push that an image is to be pushed for (CI-44).
       unit: ${{ steps.image.outputs.unit || steps.push.outputs.unit || steps.units.outputs.unit }}
       vitest: ${{ steps.image.outputs.vitest || steps.push.outputs.vitest || steps.units.outputs.vitest }}
       core_acceptance: ${{ steps.push.outputs.core_acceptance }}
@@ -88,14 +88,14 @@ jobs:
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         run: python3 -I .github/ci.py units | tee -a "$GITHUB_OUTPUT"
       # CI-44: no image is pushed of code whose unit tests failed on an earlier push and were not run again on this one.
-      - name: Every unit test (a push whose host image is another than the registry's)
+      - name: Every unit test (a push one of whose images is another than the registry's)
         id: image
         if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           differs=$(python3 -I .github/host_image.py changed)
-          echo "the host image is to be built: $differs"
+          echo "one of the images is to be built: $differs"
           if [ "$differs" != false ]; then python3 -I .github/ci.py units | tee -a "$GITHUB_OUTPUT"; fi
       - name: The parts with tests to run
         id: parts
@@ -158,6 +158,8 @@ jobs:
               - install-host.sh
               - .github/ci.py  # with host_image.py: their tests are among them (CI-45)
               - .github/host_image.py
+              - .github/image_contents.py
+              - .github/licences.json
               - tests/integration/**
               - tests/acceptance/**
               - examples/roles/**  # the example roles' acceptance tests (tests/acceptance/test_example_role*.py)
@@ -244,8 +246,8 @@ jobs:
       - uses: actions/checkout@v5
       - run: python3 -I .github/trace.py
 
-  # SVC-52, on every push and pull request: each file a service's or driver's unit runs is in the
-  # tree and executable there; a failure names the unit and the file.
+  # SVC-52, on every push and pull request: each file that a container of the stack runs, a service's or a driver's, is in the
+  # tree and executable there; a failure names the container and the file.
   unit-commands:
     name: Unit commands (SVC-52)
     runs-on: ubuntu-latest
@@ -447,28 +449,24 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       # The installers themselves: the host's part as root (Sysbox, Docker's build cache), run twice
-      # to see the second change nothing; then the uv environment with the test tools, Playwright's
-      # Chromium, and the web UI's pages (web/dist), which the server serves.
+      # to see the second change nothing; then the uv environment with the test tools and Playwright's
+      # Chromium. The web UI among the stack's containers, whose web server's image has pages that its build makes, is there for the broker's check alone, on a pull
+      # request: the tests start servers of their own from the checkout, with the pages that the next step builds there.
       - run: sudo --preserve-env=GITHUB_TOKEN ./install-host.sh --user "$(id -un)"
         env: { GITHUB_TOKEN: "${{ github.token }}" }  # the Sysbox release lookup, under the API's rate limit
       - run: sudo ./install-host.sh --user "$(id -un)" | tee /tmp/again && ! grep -q "(installed\|added to\|restarted" /tmp/again
-      - run: ./install.sh --yes --dev --no-launchers
+      - run: ./install.sh --yes --dev --no-launchers $SKIP
         id: install
-      # install.sh built the host image, brought the services' stack up (seven containers, the sandbox service's among them, their
-      # manifests' ports, 17810 to 17816, published on 127.0.0.1) and started the user's job
-      # executor's unit, which stay up: the tests' own have others. It started the web UI's own service on 8787, the port the tests of the default port
-      # (WEB-02) and of the development server (WEB-118, SEC-76: what it passes on goes there) take.
-      - name: The installed web UI service stopped, its port free
-        run: |
-          export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-          systemctl --user stop claude-sandbox-web.service
-          for _ in $(seq 20); do (exec 3<>/dev/tcp/127.0.0.1/8787) 2>/dev/null || exit 0; sleep 0.5; done
-          echo "port 8787 is still taken:"; sudo ss -ltnp 'sport = :8787'; exit 1
+        env:
+          SKIP: ${{ (github.event_name != 'pull_request' || !matrix.server) && '--skip web' || '' }}
+      # WEB-10, WEB-343: what a server started from a checkout hands out.
+      - name: The pages
+        run: npm ci --prefix web --no-audit --no-fund && npm run build --prefix web
       # SVC-86, INST-08: whatever python3 the runner has, the environment's is one the services' wire can speak with.
       - name: The environment's Python (3.13 or later, with TLS 1.3 and pre-shared keys)
         if: "!cancelled() && steps.install.outcome == 'success'"
         run: .venv/bin/python -c 'import ssl, sys; print(sys.version, ssl.OPENSSL_VERSION); sys.exit(not (sys.version_info >= (3, 13) and ssl.HAS_PSK and ssl.HAS_TLSv1_3))'
-      # What install.sh started, answering at its addresses, the stack's containers and the job executor's unit among it; and the Docker
+      # What install.sh started, answering at its addresses, the web UI at 127.0.0.1:8787 among it; and the Docker
       # broker install-host.sh set up (#154, #156), for real: through the runtime port, as a
       # plugin of a run asks the sandbox service install.sh started (.github/runtime_check.py: a build and
       # containers, a volume; what it refuses); what the broker refuses straight on its
@@ -491,6 +489,13 @@ jobs:
           ask '{"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "claude-sandbox-ci", "network": "bridge"}}' | grep '"refused":true'
           ask '{"v": 1, "op": "network.list", "args": {}}' | grep '"result":\[\]'  # the run's networks went with it (NET-07)
           sudo .venv/bin/python -m pytest -q -rs -p no:cacheprovider src/broker -k staged
+      # The stack's containers stay up, the services' ports, 17810 to 17816, published on 127.0.0.1: the tests' own have others. But the web UI's is the one that the tests of
+      # the default port (WEB-02) and of the development server (WEB-118, SEC-76: what it passes on goes there) take.
+      - name: The installed web UI's container stopped, its port free
+        if: matrix.server && github.event_name == 'pull_request'
+        run: |
+          docker stop claude-sandbox-web-server-1
+          if (exec 3<>/dev/tcp/127.0.0.1/8787) 2>/dev/null; then echo "port 8787 is still taken:"; sudo ss -ltnp 'sport = :8787'; exit 1; fi
       - name: The server
         if: matrix.server
         env:
@@ -603,16 +608,20 @@ jobs:
         run: uv run --frozen --only-group spec python -I spec/check.py
 
   # On a push to the default branch alone (CI-36), once every other job of the run has succeeded or had nothing to do (CI-34: a new
-  # job goes into `needs`): the host image, built and pushed to GitHub's container registry where what it is built from has changed
-  # (.github/host_image.py: CI-32 to CI-42). The only job that may write packages (CI-38).
+  # job goes into `needs`): the host image and the web server's, each built and pushed to GitHub's container registry where what it is built from has changed
+  # (.github/host_image.py: CI-32 to CI-44, CI-46), by itself, so that neither waits for the other or falls with it. The only job that may write packages (CI-38).
   host-image:
-    name: Host image to the registry
+    name: ${{ matrix.image }} to the registry
     needs: [changes, lint, trace, unit-commands, unit, core, plugins-agents, cross, web, image, spec]
     if: >-
       !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
       && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [claude-sandbox-host, claude-sandbox-web-server]
     permissions:
       contents: read
       packages: write
@@ -620,6 +629,6 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: python3 -I .github/host_image.py
+      - run: python3 -I .github/host_image.py ${{ matrix.image }}
         env:
           GH_TOKEN: ${{ github.token }}

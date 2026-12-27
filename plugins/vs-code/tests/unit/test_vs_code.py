@@ -92,7 +92,7 @@ def test_vscode_runs_in_a_container_of_its_own_with_only_its_runs_mirror(monkeyp
         "/opt/vscode": ("sandbox/r-2", True)}  # its program, no directory of the checkout's, and not the project's data (WEB-142)
     assert len(request["mounts"]) == len(mounts)
     assert request["name"] == f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"  # one for each run
-    assert request.pop("host_access") is True and "networks" not in request and "outbound" not in request  # reached by this machine alone (WEB-111)
+    assert request.pop("served") is True and "networks" not in request and "outbound" not in request  # reached by the web UI alone (WEB-111)
     assert request["unprivileged"] and request["user"] == f"{os.getuid()}:{os.getgid()}"
     assert request["args"] == ["python3", "/opt/vscode/vscode.py", "--serve"]
     assert request["env"] == {"HOME": "/data", "WEB_PORT": "10000", "WEB_SECRET": "s3cret", "WEB_BASE": "/plugins/vs-code/0a1b2c", "WEB_FOLDER": "/workspace"}
@@ -395,10 +395,9 @@ def test_whoever_sends_no_whole_head_in_time_is_let_go(guarded, vscode, monkeypa
     assert guarded(b"GET /b/ HTTP/1.1\r\n" + CARRIED) == (b"", None)
 
 
-def test_WEB_111_its_description_does_not_say_that_its_network_leads_nowhere():
-    """Over it the container reaches what the host serves on all its addresses."""
+def test_WEB_111_SEC_131_its_description_says_who_is_on_its_network_and_that_it_leads_nowhere():
     said = json.loads((REPO / "plugins/vs-code/plugin.json").read_text())["description"]
-    assert "leads nowhere" not in said and "to nothing outside but what this machine serves on all its addresses" in said
+    assert "shares with the web UI alone and that leads nowhere outside" in said and "only this machine reaches it" not in said
 
 
 def test_vscode_image_pins_and_checks_the_cli_and_its_server():

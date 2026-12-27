@@ -2,24 +2,32 @@
 of its own it has while this server listens off loopback without a login (WEB-331), and its link (WEB-332).
 """
 import asyncio
+import contextlib
 import functools
-import socket
 
 from domain import plugins, state
 from interfaces.driver.host import get_logger
 
 log = get_logger("web UI server")
 
+PORTS = range(17840, 17872)  # those the stack publishes (WEB-331)
 EVERY = 1  # seconds between looks at which demos are live, for their ports
 own = None  # {(run id, port): the port of its own, or why it has none}; None: this server opens none
 
 
+def where(item):
+    """(host, port) at which a live item's container is asked: by its name on the network it shares with this one, with a dot at its end, so that no name of the host's search
+    domains is tried in its place (WEB-249, DEV-59); None for one that has none."""
+    name, port = item.get("container"), item.get("port")
+    return (f"{name}.", port) if isinstance(name, str) and name and isinstance(port, int) else None
+
+
 def live():
-    """{(run id, port): (address, port)}: each demo of a session that runs, and where its container is reached (DEV-59)."""
-    return {(s.run_id, i["port"]): (i["address"], i["port"])
+    """{(run id, port): (host, port)}: each demo of a session that runs, and where its container is reached."""
+    return {(s.run_id, i["port"]): where(i)
             for s in list(state.sessions.values()) if s.project and s.exit is None
             for i in plugins.live_items(s.project, s.run_id)
-            if i.get("demo") and isinstance(i.get("address"), str) and isinstance(i.get("port"), int)}
+            if i.get("demo") and where(i)}
 
 
 def linked(item):
@@ -33,21 +41,29 @@ def linked(item):
     return {**item, "url": f"http://{{host}}:{at}/"} if isinstance(at, int) else {**item, "url": "", "unavailable": at}
 
 
-def keep_ports(address):
-    """While the server runs on `address`, off loopback: a free port of it for each live demo, for as long as it is live."""
+def keep_ports(listen):
+    """While the server runs off loopback: a free one of PORTS for each live demo, for as long as it is live. `listen(port)`: a socket that listens there, or OSError."""
     global own
     own = {}
-    asyncio.run(_keep(address))
+    asyncio.run(_keep(listen))
 
 
-async def _keep(address):
+async def _keep(listen):
     servers = {}
     while True:
-        await _look(address, servers)
+        await _look(listen, servers)
         await asyncio.sleep(EVERY)
 
 
-async def _look(address, servers):
+def _free(listen, used):
+    for port in PORTS:
+        if port not in used:
+            with contextlib.suppress(OSError):
+                return listen(port)
+    raise OSError(f"each of the ports {PORTS[0]} to {PORTS[-1]} is taken")
+
+
+async def _look(listen, servers):
     now = live()
     for demo in own.keys() - now.keys():
         del own[demo]
@@ -55,7 +71,7 @@ async def _look(address, servers):
             servers.pop(demo).close()
     for demo in now.keys() - servers.keys():
         try:
-            sock = socket.create_server((address, 0), family=socket.AF_INET6 if ":" in address else socket.AF_INET)
+            sock = _free(listen, {port for port in own.values() if isinstance(port, int)})
             servers[demo] = await asyncio.start_server(functools.partial(_relay, demo), sock=sock)
             own[demo] = sock.getsockname()[1]
         except OSError as e:

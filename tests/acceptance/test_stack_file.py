@@ -265,13 +265,13 @@ def test_STK_14_SEC_111_the_sandbox_service_has_the_brokers_directory_and_no_mor
     assert not wrong, f"STK-14: the check does not name sandbox and the key: {wrong}"
 
 
-@pytest.mark.parametrize("name, value", [("agent", "127.0.0.1:17811:17811"), ("poll", "127.0.0.1:17816:17816"), ("sweep", "127.0.0.1:17817:17817"), ("sandbox", "17810:17810"), ("sandbox", "127.0.0.1:17811:17811")],
+@pytest.mark.parametrize("name, value", [("agent", "127.0.0.1:17811:17811"), ("credentials", "127.0.0.1:17812:17812"), ("sweep", "127.0.0.1:17817:17817"), ("sandbox", "17810:17810"), ("sandbox", "127.0.0.1:17811:17811")],
                          ids=["a service's own", "another service's own", "one of the sweep's", "the sandbox service's on every address", "a second one of the sandbox service's"])
 def test_STK_14_STK_10_a_published_port_beside_the_sandbox_services_fails_the_check(copy, name, value):
     """STK-14, STK-10, SEC-96: the template publishes the port of another service, at 127.0.0.1 and as its manifest declares it, as it did until step 5.12, or one of the sweep's, or the sandbox service's on every address or beside it another: the check fails, naming the container and `ports`."""
     file, kept = copy / TEMPLATE, template(copy)
     assert re.search(rf"^  {name}:\s*$", kept, re.M), f"STK-30: the template has no container `{name}`"
-    file.write_text(opened(kept, name, "ports", f'"{value}"'))
+    file.write_text(opened(kept.replace(f'    ports: ["{value}"]\n', ""), name, "ports", f'"{value}"'))  # once, also where the template has it
     try:
         verdict = arch.run_check(copy)
     finally:

@@ -1,4 +1,4 @@
-"""What install.sh hands root's program about the stack (REQUIREMENTS.md › Services › The services' containers: STK-28; › The user's own files: USR-20, USR-25; › Installation and running: INST-61, INST-88, INST-89, INST-140), over a host of stand-ins (installers.py) whose stack is stack_stub.py's: the
+"""What install.sh hands root's program about the stack (REQUIREMENTS.md › Services › The services' containers: STK-28; › The user's own files: USR-20, USR-22, USR-25; › Installation and running: INST-61, INST-88, INST-89, INST-140), over a host of stand-ins (installers.py) whose stack is stack_stub.py's: the
 options of `stack.up` (ARCHITECTURE.md, The stack's options), and what install.sh says and refuses of them. What root's program makes of them, on a real Docker: test_stack_beside.py."""
 import json
 import os
@@ -224,3 +224,107 @@ def test_USR_20_a_directory_of_the_settings_that_cannot_be_mounted_is_left_out_w
     assert set(mounts(user)) == {str(user.home / ".config/claude-sandbox"), str(user.home / ".claude")}, f"USR-20: {mounts(user)}"
     warned = [ln for ln in done.stderr.splitlines() if "⚠️" in ln and re.search(rf"{re.escape(str(user.home))}(?![/\w])", ln)]
     assert warned and "home" in warned[0].replace(str(user.home), ""), f"USR-20: no warning that says why {user.home} is left out:\n{done.stderr[-2000:]}"
+
+
+def test_USR_20_what_lies_in_a_directory_that_is_left_out_is_mounted_all_the_same(user):
+    """USR-20, USR-22, USR-11: the settings have copilot's config directory at the home itself, which is left out with a warning that names it; ~/.claude.json and gcloud's directory, which lie in it, are mounted, to read alone, with a line for each, and no warning names them."""
+    (user.home / ".config/gcloud").mkdir(parents=True)
+    (user.home / ".claude.json").write_text("{}")
+    configured(user, "settings.json", {"agents": {"copilot": {"homeDir": str(user.home)}}})
+    done = ok(user.go())
+    inner = [user.home / ".claude.json", user.home / ".config/gcloud"]
+    assert mounts(user) == {**{str(user.home / d): (str(user.home / d), True) for d in (".config/claude-sandbox", ".claude")}, **{str(p): (str(p), False) for p in inner}}, f"USR-20: {mounts(user)}"
+    for path in inner:
+        assert "read" in said_of(done, path)
+    assert warned(done, user.home) and not [p for p in inner if warned(done, p)], f"USR-20: {done.stderr[-2000:]}"
+
+
+def test_USR_20_what_lies_in_a_directory_that_roots_program_refuses_is_mounted_all_the_same(user):
+    """USR-20, SEC-122: copilot's config directory is one that root's program alone can tell is not to be, for what the image has there; ca-certs' lies in it: the first is left out with a warning that names it, the second is mounted, with its line."""
+    outer, inner = user.tmp / "outer", user.tmp / "outer/certificates"
+    inner.mkdir(parents=True)
+    configured(user, "settings.json", {"agents": {"copilot": {"homeDir": str(outer)}}, "plugins": {"ca-certs": {"dir": str(inner)}}})
+    user.stack.refuses[str(outer)] = "the host image has something of its own there"
+    done = ok(user.go())
+    found = {m["path"]: (m["source"], m["write"]) for m in user.stack.options["mounts"]}
+    assert str(outer) not in found and found.get(str(inner)) == (str(inner), False), f"USR-20: {found}"
+    assert warned(done, outer) and not warned(done, inner), f"USR-20: {done.stderr[-2000:]}"
+    assert "read" in said_of(done, inner)
+
+
+# --- SEC-122, USR-20, USR-22: a home that is a link --------------------------------------------------------------------------------------------------------------------------
+
+def warned(done, path) -> list:
+    """The warnings that name `path` itself, not what lies below it."""
+    return [ln for ln in done.stderr.splitlines() if "⚠️" in ln and re.search(rf"(?<![\w./-]){re.escape(str(path))}(?![\w/-]|\.\w)", ln)]
+
+
+@pytest.fixture
+def elsewhere(user):
+    """Where the user's home really is: what HOME names is a link to it, as /home/alice to /data/alice. The sandbox's state and a key of the user's are in it."""
+    real = user.tmp / "data/alice"
+    (real / ".local/state/claude-sandbox").mkdir(parents=True, mode=0o700)
+    (real / ".local/state/claude-sandbox/service.key").write_text("k" * 64)
+    (real / ".ssh").mkdir()
+    (real / ".ssh/id").write_text("of-the-home")
+    user.home.symlink_to(real)
+    return real
+
+
+def nothing_of_its_own(user, real: Path) -> None:
+    """No mount that was handed over has, by where its source really is, the home, the sandbox's state or ~/.ssh in it."""
+    for m in handed(user)["mounts"]:
+        source = Path(os.path.realpath(m["source"]))
+        for own in (real / ".ssh/id", real / ".local/state/claude-sandbox/service.key"):
+            assert source != own and source not in own.parents, f"SEC-122: the user's executor is handed {own}: {m}"
+
+
+REALLY = {"the home": lambda u, real: real, "above the home": lambda u, real: real.parent, "the sandbox's state": lambda u, real: real / ".local/state/claude-sandbox", "above the sandbox's state": lambda u, real: real / ".local",
+          "another link to the home": lambda u, real: u.tmp / "another"}
+
+
+@pytest.mark.parametrize("which", REALLY)
+def test_SEC_122_USR_20_a_home_that_is_a_link_is_not_mounted_by_where_it_really_is(user, elsewhere, which):
+    """SEC-122, USR-20: `--mount` names, by its real path or through another link, the home that HOME names by a link, a directory above it, the sandbox's state with the service key, or one above that: exit status 1, naming it, before the stack is changed."""
+    (user.tmp / "another").symlink_to(elsewhere)
+    path = str(REALLY[which](user, elsewhere))
+    refused(user, path, args=("--mount", path))
+
+
+@pytest.mark.parametrize("which", REALLY)
+def test_SEC_122_USR_20_a_setting_that_names_a_linked_homes_real_path_is_left_out_with_a_warning(user, elsewhere, which):
+    """SEC-122, USR-20: the same named by a setting (copilot's config directory): left out with a warning that names it; the settings and claude's directory are mounted, each at the path HOME gives it and from where it really is."""
+    (user.tmp / "another").symlink_to(elsewhere)
+    path = str(REALLY[which](user, elsewhere))
+    configured(user, "settings.json", {"agents": {"copilot": {"homeDir": path}}})
+    done = ok(user.go())
+    assert mounts(user) == {str(user.home / d): (str(elsewhere / d), True) for d in (".config/claude-sandbox", ".claude")}, f"USR-20: {mounts(user)}"
+    nothing_of_its_own(user, elsewhere)
+    assert warned(done, path), f"USR-20: no warning names {path}:\n{done.stderr[-2000:]}"
+
+
+@pytest.mark.parametrize("how", ["a federated credential", "the application default credentials"])
+def test_USR_22_SEC_122_a_credentials_file_directly_in_the_real_home_is_mounted_alone(user, elsewhere, how):
+    """USR-22, USR-12, USR-11, SEC-122: a federated credential's token, or the application default credentials, is a file directly in the home, named by where the home really is: that file alone is mounted, to read alone, and not the home."""
+    file = elsewhere / "subject"
+    file.write_text("{}")
+    env = {}
+    if how == "a federated credential":
+        configured(user, "auth.json", {"cloud": {"type": "gcp-service-account"}})
+        configured(user, "auth-files/cloud/credential", {"type": "external_account", "audience": "//iam.googleapis.com/x", "token_url": "https://sts.googleapis.com/v1/token", "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+                                                         "credential_source": {"file": str(file)}})
+    else:
+        env = {"GOOGLE_APPLICATION_CREDENTIALS": str(file)}
+    ok(user.go(*(x for name in env for x in ("--env", name)), **env))
+    nothing_of_its_own(user, elsewhere)
+    assert str(elsewhere) not in mounts(user) and mounts(user).get(str(file)) == (str(file), False), f"USR-22: {mounts(user)}"
+
+
+def test_SEC_122_a_state_that_is_a_link_is_not_mounted_by_where_it_really_is(user):
+    """SEC-122: ~/.local/state is a link to another disk: `--mount` of where the sandbox's state really is, or of a directory above it: exit status 1, naming it, before the stack is changed."""
+    there = user.tmp / "disk/state"
+    (there / "claude-sandbox").mkdir(parents=True)
+    (user.home / ".local").mkdir(parents=True)
+    (user.home / ".local/state").symlink_to(there)
+    for path in (there / "claude-sandbox", there.parent):
+        refused(user, str(path), args=("--mount", str(path)))

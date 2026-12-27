@@ -12,6 +12,7 @@ itself, in a real Docker under a real systemd: stack_host.py.
       .services       {name: its container, as `stack.status` gives it}, of each container of the stack (EVERY)
       .options        what the last `stack.up` handed over (STK-28), None before the first
       .fails          {op: an answer in place of its own}, `{"error": …}`
+      .refuses        {path: why} of the mounts that a `stack.up` is refused for, as root's program does where the host image has something of its own there (SEC-122)
       .silent(name)   from now on the container `name` is not ready, and answers nobody where it is a service's
 
 The broker's operations for the stack, as these tests pin them (ARCHITECTURE.md › The Docker broker, The stack's options; its wire, {"v": 1, "op", "args"}), on a socket of their own (SEC-123), `/run/claude-sandbox-host/stack.sock`, which a process
@@ -71,7 +72,7 @@ class Service(StandIn):
 
 class Stack:
     def __init__(self, home: Path, value: str):
-        self.asked, self.built, self.images, self.containers, self.fails = [], [], [], [], {}
+        self.asked, self.built, self.images, self.containers, self.fails, self.refuses = [], [], [], [], {}, {}
         self.template, self.engine = template_version() or 1, "28.0.4"
         self.services = {n: {"running": True, "ready": True, "since": "2026-12-25T10:00:00Z", "image": "sha256:" + "0" * 64} for n in EVERY}
         self.options: dict | None = None
@@ -162,6 +163,8 @@ class Stack:
         if op.startswith("stack."):
             if self.template is None:
                 return {"error": "refused: there is no compose file", "refused": True}
+            if wrong := [m["path"] for m in args.get("mounts") or [] if m["path"] in self.refuses]:
+                return {"error": f"refused: the option mounts: {wrong[0]!r}: {self.refuses[wrong[0]]}", "refused": True}
             if op == "stack.up" and args:
                 self.options = args
             return {"result": {"template": self.template, "docker": self.engine, "options": {k: v for k, v in (self.options or {}).items() if k != "environment"}, "containers": self.services} if op == "stack.status" else None}

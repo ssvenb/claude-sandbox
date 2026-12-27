@@ -1,7 +1,10 @@
 """drivers/web/api: each route, the domain behind it stood in for, and how an error becomes its answer."""
+import ast
 import asyncio
+import json
 import time
 import warnings
+from pathlib import Path
 
 import pytest
 
@@ -82,7 +85,9 @@ def api(tmp_path, monkeypatch):
     """The API, as the server it runs in puts it, with one project, "proj", and one chat, "c1"."""
     listing = tmp_path / "projects"
     listing.mkdir()
-    (listing / "proj.json").write_text("{}")
+    (listing / "proj.json").write_text(json.dumps({"group": "home"}))
+    (tmp_path / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))
     c = Conf({"testserver"}, False, listing)
 
     async def app(scope, receive, send):
@@ -205,10 +210,9 @@ def test_sessions_are_listed_started_and_read(api, monkeypatch):
 
 @pytest.mark.parametrize("body", [{"project": "/etc", "kind": "run"}, {"project": "proj", "kind": "shell"},
                                   {"project": "proj", "kind": "run", "ui": "terminal"}, {"kind": "run"},
-                                  {"project": "proj", "group": "work", "kind": "run"}, {"group": "play", "kind": "run"}])
+                                  {"project": "proj", "group": "work", "kind": "run"},  # proj is of home (ORC-233)
+                                  {"group": "play", "kind": "run"}])
 def test_a_session_of_no_project_or_not_a_chat_is_not_started(api, monkeypatch, body):
-    monkeypatch.setattr(projects, "groups", lambda: ["work"])
-    monkeypatch.setattr(projects, "group_of", lambda p: "home")  # proj is not of work: no run of work on it (ORC-233)
     monkeypatch.setattr(sessions, "start", lambda *_, **__: pytest.fail("started"))
     assert api.post("/api/sessions", json=body).status_code == 400
 
@@ -216,7 +220,6 @@ def test_a_session_of_no_project_or_not_a_chat_is_not_started(api, monkeypatch, 
 def test_a_project_groups_session_is_started_for_a_configured_group(api, monkeypatch):
     """An orchestrator: a session of a project group rather than of a project."""
     started = []
-    monkeypatch.setattr(projects, "groups", lambda: ["work"])
     monkeypatch.setattr(sessions, "start", lambda *args, **kw: started.append((*args, kw)) or Chat("c2"))
     got = api.post("/api/sessions", json={"group": "work", "kind": "run", "task": "split it up", "role": "lead"})
     assert got.status_code == 201
@@ -226,12 +229,10 @@ def test_a_project_groups_session_is_started_for_a_configured_group(api, monkeyp
 def test_a_project_groups_session_is_started_on_one_of_its_projects(api, monkeypatch):
     """ORC-231, ORC-74: the group's run on proj, of the group, on a branch of it."""
     started = []
-    monkeypatch.setattr(projects, "groups", lambda: ["work"])
-    monkeypatch.setattr(projects, "group_of", lambda p: "work")
     monkeypatch.setattr(sessions, "start", lambda *args, **kw: started.append((*args, kw)) or Chat("c2"))
-    got = api.post("/api/sessions", json={"group": "work", "project": "proj", "kind": "run", "role": "lead", "branch": "fix/x"})
+    got = api.post("/api/sessions", json={"group": "home", "project": "proj", "kind": "run", "role": "lead", "branch": "fix/x"})
     assert got.status_code == 201
-    assert started == [("proj", "run", None, None, None, {"role": "lead", "branch": "fix/x", "group": "work", "base": None})]
+    assert started == [("proj", "run", None, None, None, {"role": "lead", "branch": "fix/x", "group": "home", "base": None})]
 
 
 def group_chat(sid="g1"):
@@ -351,12 +352,10 @@ def test_a_plugins_command_answers_what_it_printed(api, monkeypatch):
 
 
 def test_the_dashboards_state_is_one_call(api, monkeypatch):
-    monkeypatch.setattr(roles, "about", lambda: [{"name": "coder", "label": "Coder"}])
-    monkeypatch.setattr(projects, "groups", lambda: ["work"])
-    monkeypatch.setattr(projects, "group_of", lambda name: "work")
+    monkeypatch.setattr(roles, "about", lambda there: [{"name": "coder", "label": "Coder"}])
     got = api.get("/api/state").json()
-    assert got["groups"] == ["work"]  # an orchestrator may be started for each
-    assert got["project_groups"] == {"proj": "work"}  # the start box picks a group, then one of its projects
+    assert got["groups"] == ["work", "home"]  # an orchestrator may be started for each
+    assert got["project_groups"] == {"proj": "home"}  # the start box picks a group, then one of its projects
     assert got["projects"] == ["proj"] and got["projects_file"].endswith("/projects") and [s["id"] for s in got["sessions"]] == ["c1"]
     assert got["roles"] == [{"name": "coder", "label": "Coder"}]  # every project's
     assert got["runs"] == []  # no run's record on this machine
@@ -366,10 +365,8 @@ def test_the_dashboards_state_lists_the_runs_records(api, monkeypatch):
     """WEB-44, WEB-312: the runs whose records this machine keeps, as the dashboard reads them."""
     run = {"run_id": "0a1b2c", "project": "proj", "group": "", "branch": "feat/x", "own": True, "role": "coder",
            "parent": "", "started": 5.0, "deleted": True}
-    monkeypatch.setattr(roles, "about", lambda: [])
-    monkeypatch.setattr(projects, "groups", lambda: ["work"])
-    monkeypatch.setattr(projects, "group_of", lambda name: "work")
-    monkeypatch.setattr(recorded, "listed", lambda recs: [run])
+    monkeypatch.setattr(roles, "about", lambda there: [])
+    monkeypatch.setattr(recorded, "listed", lambda recs, of, there: [run])
     assert api.get("/api/state").json()["runs"] == [run]
 
 
@@ -390,9 +387,9 @@ def test_this_machines_settings_are_read_and_written(api, monkeypatch):
     done = []
     shown = {"file": "/settings.json", "exists": False, "config": {}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
     monkeypatch.setattr(roles, "read_system", lambda: shown)
-    monkeypatch.setattr(roles, "write_system", lambda config, names: done.append((config, names)))
+    monkeypatch.setattr(roles, "write_system", done.append)
     assert api.get("/api/settings").json() == shown
-    assert api.put("/api/settings", json={"groups": []}).json() == shown and done == [({"groups": []}, ["proj"])]
+    assert api.put("/api/settings", json={"groups": []}).json() == shown and done == [{"groups": []}]
 
 
 def test_WEB_335_the_server_says_the_commit_it_runs_and_the_commands_that_update_it(api, monkeypatch):
@@ -424,14 +421,14 @@ def test_a_projects_view_says_how_each_sources_last_call_went(api, monkeypatch):
 def test_the_groups_are_read_added_and_deleted(api, monkeypatch):
     done = []
     listed = [{"name": "work", "projects": ["proj"]}]
-    monkeypatch.setattr(roles, "read_groups", lambda names: done.append(("read", names)) or listed)
+    monkeypatch.setattr(roles, "read_groups", lambda: listed)
     monkeypatch.setattr(roles, "add_group", lambda name: done.append(("add", name)))
-    monkeypatch.setattr(roles, "delete_group", lambda name, names: done.append(("delete", name, names)))
+    monkeypatch.setattr(roles, "delete_group", lambda name: done.append(("delete", name)))
     assert api.get("/api/groups").json() == {"groups": listed}
     got = api.post("/api/groups", json={"name": "home"})
     assert (got.status_code, got.json()) == (201, {"groups": listed})
     assert api.delete("/api/groups/home").json() == {"groups": listed}
-    assert [d for d in done if d[0] != "read"] == [("add", "home"), ("delete", "home", ["proj"])]
+    assert done == [("add", "home"), ("delete", "home")]
 
 
 def test_projects_are_listed_added_and_deleted(api, monkeypatch):
@@ -541,3 +538,32 @@ def test_a_plugins_page_is_served_under_a_policy_that_loads_nothing_from_elsewhe
     assert "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com" in policy
     for page in ("/", "/chat", "/panel"):
         assert "Content-Security-Policy" not in api.get(page).headers
+
+
+def test_the_routes_go_through_the_domain_for_what_the_driver_interface_has():
+    """ARCHITECTURE.md, rule 30: api/ → domain/ → infra/; of the driver interface a route has the refusal it answers alone (Die)."""
+    found = set()
+    for path in Path(api_app.__file__).parent.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            names = [f"{node.module}.{a.name}" for a in node.names] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names] if isinstance(node, ast.Import) else []
+            found |= {(path.name, n) for n in names if n.startswith("interfaces")}
+    assert found == {("app.py", "interfaces.driver.host.Die")}
+
+
+@pytest.mark.parametrize("declared", [True, False], ids=["by the length it declares", "as it comes"])
+def test_USR_19_an_upload_of_more_than_a_file_may_hold_is_refused_without_being_read_on(api, monkeypatch, declared):
+    """640 KiB: one that declares more is not read at all, one that declares nothing (chunked) not past the limit."""
+    monkeypatch.setattr(authentications, "put_auth_file", lambda *_: pytest.fail("handed on"))
+    scope = {"type": "http", "method": "PUT", "path": "/api/auth/app/files/privateKeyFile", "raw_path": b"", "query_string": b"", "http_version": "1.1", "scheme": "http",
+             "headers": [(b"host", b"testserver"), *([(b"content-length", b"10485760")] if declared else [])], "sandbox": Conf({"testserver"}, False, "")}
+    read, said = [], []
+
+    async def receive():
+        read.append(1)
+        return {"type": "http.request", "body": b"x" * (64 << 10), "more_body": len(read) < 160}
+
+    async def send(message):
+        said.append(message)
+    asyncio.run(api_app.app(scope, receive, send))
+    assert said[0]["status"] == 400 and b"640 KiB" in said[1]["body"]
+    assert len(read) == (0 if declared else 11)

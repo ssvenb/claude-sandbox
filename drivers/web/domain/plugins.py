@@ -1,7 +1,7 @@
 """What a project's plugins do for the web UI: the items they list, the sessions they start, what
 they are told and run, the servers they serve. All of it is the project's view, which the polling
-service composes (the driver interface's `views`): this server wants every project of its projects
-directory from it and subscribes to each (WEB-232), and runs no source of a plugin itself (WEB-233).
+service composes (the driver interface's `views`): this server wants every project there is
+from it and subscribes to each (WEB-232), and runs no source of a plugin itself (WEB-233).
 """
 import os
 import socket
@@ -18,7 +18,7 @@ log = get_logger("web UI server")
 
 OFFERS = ("model", "effort", "commands")  # what an agent offers on `ready`; see agent_offers()
 NOT_DESCRIBED = "Not described yet: the polling service has not told this server its view."
-WATCH_EVERY = 2  # seconds between looks at the projects directory, and between tries to reach the service
+WATCH_EVERY = 2  # seconds between looks at which projects there are, and between tries to reach the service
 
 _client, _client_lock = None, threading.Lock()
 
@@ -42,8 +42,8 @@ def viewed(project, view):
             state.described[project] = drawable(view)
 
 
-def watch(projects_file, stop=None):
-    """While the server runs: every project of its projects directory wanted from the polling
+def watch(stop=None):
+    """While the server runs: every project there is wanted from the polling
     service, naming no interval, and subscribed to (WEB-232), its views kept as they are pushed.
     A project added is wanted within WATCH_EVERY seconds; a service lost is reached again, every
     project wanted anew, its views as they last came meanwhile."""
@@ -52,7 +52,7 @@ def watch(projects_file, stop=None):
     try:
         while True:
             try:
-                w.want(projects.projects(projects_file))
+                w.want(projects.projects())
             except Exception as e:  # noqa: BLE001 - whatever it was, it is tried again
                 w.error = str(e) or type(e).__name__
             if stop.wait(WATCH_EVERY):

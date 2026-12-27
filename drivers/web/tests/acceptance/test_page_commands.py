@@ -139,7 +139,7 @@ def pages(tmp_path, ui_dist):
     # And its polling service's, which makes the project's catalog the page commands come from (POLL-01:
     # no client starts one), of the server's checkout, whose plugins it runs (SEC-28).
     polling = service_daemon(tmp_path, POLL, env, root=own.root)
-    proc = subprocess.Popen([sys.executable, own.root / "drivers/web/main.py", "--port", "0", "--projects", listing],
+    proc = subprocess.Popen([sys.executable, own.root / "drivers/web/main.py", "--port", "0"],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1].rstrip("/")
 

@@ -8,6 +8,8 @@ drivers/cli, the web UI's server in drivers/web) uses, and where a run is put to
     runs.py     a run: its arguments, the run itself, and what a driver may ask without starting one
     delegation.py the delegation service, for the driver that does what an orchestrator run's agent asks,
                 and the group's projects and roles
+    settings.py the settings as a driver shows and saves them: asked of the sandbox service, which has the user's executor read and save them
+    offered.py  the settings that the sandbox, its agents and its plugins declare, as a settings form offers them
     installer.py the drivers' manifests (drivers/*/driver.json) as install.sh and install-host.sh take
                 them, and what they install of each (run on its own, with the system's python3 -I)
     kept.py     what it keeps on this machine, each a record of the sandbox service: the runs' records, and
@@ -28,7 +30,8 @@ Apart from these, which no driver and no run's process imports (SVC-83): what ru
     executor.py the job executor, the user's and each run's: it takes the services' jobs and starts each
     jobs.py     the job commands it starts (views.py job KIND ARG…), by their kinds: view_jobs.py, run_jobs.py and
                 agent_jobs.py, user_jobs.py (the user's own files, read for the services; versions.py: what tells that one changed), plan_job.py (a run worked
-                out from what its driver handed over: its plan, and what its session is known by), and stages.py, the run's job: its host stages, in order (no shell);
+                out from what its driver handed over: its plan, and what its session is known by), settings_job.py (the settings read and saved for a
+                driver; checks.py: what is saved, checked), and stages.py, the run's job: its host stages, in order (no shell);
                 stage.py that job's exit hooks, once each, a signal waiting for them
 
 It uses the plugin and agent interfaces (layer 4) to learn which plugins and which agent there

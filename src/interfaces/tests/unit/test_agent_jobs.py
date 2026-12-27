@@ -272,6 +272,11 @@ def test_an_agent_that_takes_no_model_is_not_the_groups_or_a_group_there_is_not_
         agent_jobs.models("a", "gone")
 
 
+def test_WEB_189_a_group_whose_profile_there_is_not_says_so(listing, monkeypatch):
+    monkeypatch.setattr(agent_jobs.config, "load_group_agent", lambda env, group: (_ for _ in ()).throw(Die("names the profile 'gone'")))
+    assert agent_jobs.models("a", "work") == {"agent": "a", "error": "names the profile 'gone'"}
+
+
 # --- a plugin's suggest (POLL-45, TOK-41) --------------------------------------------------------------------
 
 @pytest.fixture

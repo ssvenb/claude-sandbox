@@ -214,19 +214,6 @@ def test_WEB_13_bind_off_loopback_without_insecure_no_login_is_refused(server, b
     assert "serve-oauth.py" in started.said and "--insecure-no-login" in started.said, started.said
 
 
-def test_WEB_235_projects_naming_another_directory_exits_with_status_2(server, home):
-    """WEB-235: --projects naming another directory than the environment file's projects directory:
-    the server refuses to start with exit status 2, naming both directories and the environment file."""
-    other = home / "other"
-    other.mkdir()
-    started = server("--port", 0, "--projects", other)
-    assert started.port is None, started.line
-    assert started.proc.returncode == 2, started.said
-    said = started.said.replace("\n", " ")
-    assert str(other) in said and str(home / ".config/claude-sandbox/projects") in said, said
-    assert str(home / ".config/claude-sandbox/environment") in said, said
-
-
 # --- Network exposure: the Host and Origin it answers (SEC-75) -------------------------------------
 
 @pytest.fixture

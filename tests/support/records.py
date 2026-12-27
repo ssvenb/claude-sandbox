@@ -1,9 +1,11 @@
-"""What the driver interface keeps (interfaces/driver/host/kept.py) for a unit test that runs no service daemon."""
+"""What the driver interface keeps (interfaces/driver/host/kept.py), and the user's settings (settings.py), for a unit test that runs no service daemon."""
+import base64
 import json
+import os
 
 import pytest
 
-from interfaces.driver.host import kept
+from interfaces.driver.host import kept, settings, settings_job
 from interfaces.service.host.client import Error
 from orchestration.host import PortError
 from orchestration.host.storage import Storage
@@ -48,6 +50,42 @@ def records_here(monkeypatch):
     """kept.py asks Records above: no daemon, the records under the HOME of the env it is handed."""
     monkeypatch.setattr(kept, "Records", Records)
     return Records
+
+
+class Settings:
+    """The service client's Settings, answered by the job `settings` in this process, in the settings directory of `env`: what is asked and
+    answered through JSON, as over the wire, each refusal the client's Error."""
+    asked: list = []  # what each asked for
+
+    def __init__(self, env=None):
+        self.env = dict(os.environ if env is None else env)
+
+    def _ask(self, **what):
+        self.asked.append(what)
+        said = json.loads(json.dumps(settings_job.answer(self.env, json.loads(json.dumps(what)))))
+        if "error" in said:
+            raise Error(said["error"]["kind"], said["error"]["message"])
+        return said["ok"]
+
+    def read(self, what):
+        return self._ask(read=what)
+
+    def save(self, what, value):
+        self._ask(save=what, value=value)
+
+    def save_file(self, entry, field, data):
+        self._ask(file=[entry, field], data=base64.b64encode(data).decode())
+
+    def remove(self, what):
+        self._ask(remove=what)
+
+
+@pytest.fixture
+def settings_here(monkeypatch):
+    """settings.py asks Settings above: no daemon and no executor, the settings of the env it is handed."""
+    monkeypatch.setattr(settings, "Settings", Settings)
+    monkeypatch.setattr(Settings, "asked", [])
+    return Settings
 
 
 def keep(env, run_id, record: dict) -> None:

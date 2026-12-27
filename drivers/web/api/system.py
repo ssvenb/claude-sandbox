@@ -14,10 +14,10 @@ def get_state(c: Conf = Depends(conf)):
     recs = recorded.every()
     with state.lock:
         live = [s.json(recs) for s in state.sessions.values()]
-    names = projects.projects(c.projects_file)
-    return {"projects": names, "groups": projects.groups(), "project_groups": {n: projects.group_of(n) for n in names},
-            "roles": roles.about(), "default_role": roles.default_role(), "projects_file": str(c.projects_file),
-            "sessions": live, "runs": recorded.listed(recs)}
+    of, there = projects.grouped(), projects.all_roles()
+    return {"projects": list(of), "groups": list(projects.groups()), "project_groups": of,
+            "roles": roles.about(there), "default_role": roles.default_role(there), "projects_file": str(c.projects_file),
+            "sessions": live, "runs": recorded.listed(recs, of, there)}
 
 
 @router.get("/api/server", response_model=m.ServerInfo)

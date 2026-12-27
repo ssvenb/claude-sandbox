@@ -16,13 +16,13 @@ import main
 import pytest
 from api import chat as chat_api
 from domain import (
-    authentications,
     plugins,
     sessions,
     state,
 )
 
 from interfaces.driver.host import config, runs
+from interfaces.driver.host.settings_job import MASKED
 from acceptance.services import AGENT, SANDBOX, close_run, host_environment, service_daemon, until
 from acceptance import real_docker
 from support import plans
@@ -324,7 +324,7 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
     files = file.parent / "auth-files"
     assert (got["file"], got["exists"], got["config"], got["files"]) == (str(file), False, {}, {})
     entries = {"coder": {"type": "github-app", "appId": "1"}, "openai": {"type": "api-key", "key": "sk"}}
-    masked = {"coder": entries["coder"], "openai": {"type": "api-key", "key": authentications.MASKED}}
+    masked = {"coder": entries["coder"], "openai": {"type": "api-key", "key": MASKED}}
     # A path is not saved: a file has its one place (auth.file_path), however the entry was sent.
     sent = {**entries, "coder": {**entries["coder"], "privateKeyFile": "~/k.pem"}}
     assert json.load(post("/api/auth", sent, "PUT"))["config"] == masked  # a secret is never sent back
@@ -539,7 +539,7 @@ def test_claudes_suggestions_over_http_are_your_configs_servers_and_why_no_conne
 
 
 def test_the_server_refuses_to_listen_off_loopback_without_a_login(tmp_path, own_services, request):
-    cmd = [sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "projects", "--bind", "0.0.0.0"]
+    cmd = [sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--bind", "0.0.0.0"]
     env = {**os.environ, "HOME": str(tmp_path), "SANDBOX_SETTINGS_DIR": str(tmp_path)}
     host_environment(tmp_path, env)
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, env=env)
@@ -567,35 +567,11 @@ def test_the_server_refuses_to_start_without_a_safe_environment_file_naming_it(t
         else:
             file.write_text(real.read_text())
             file.chmod(0o646)
-    done = subprocess.run([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path],
+    done = subprocess.run([sys.executable, REPO / "drivers/web/main.py", "--port", "0"],
                           capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
                           env={**os.environ, "HOME": str(tmp_path)})
     assert done.returncode == 1 and done.stdout == ""
     assert f" ERROR web UI server: cannot start: {file}" in done.stderr and "./install.sh" in done.stderr  # LOG-17
-
-
-def test_the_server_refuses_to_start_on_projects_the_polling_service_does_not_serve_naming_both(tmp_path, own_services):
-    """WEB-04, WEB-235 (POLL-22): --projects another directory than the environment file's: no
-    dashboard without views, but a refusal at the start; the same directory, by another path, is it."""
-    (tmp_path / "theirs/projects").mkdir(parents=True)
-    (tmp_path / "mine").mkdir()
-    (tmp_path / "link").symlink_to(tmp_path / "theirs/projects")
-    env = {**os.environ, "HOME": str(tmp_path)}
-    host_environment(tmp_path, {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp_path / "theirs")})
-    sandbox = service_daemon(tmp_path, SANDBOX, env)  # its sessions are asked for as it starts
-    done = subprocess.run([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "mine"],
-                          capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, env=env)
-    assert done.returncode == 2 and done.stdout == ""
-    assert f"--projects {tmp_path / 'mine'} is not the projects directory the polling service serves, {tmp_path / 'theirs/projects'}" in done.stderr
-    assert f"SANDBOX_SETTINGS_DIR in {tmp_path / '.config/claude-sandbox/environment'}" in done.stderr
-    proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "link"],
-                            stdout=subprocess.PIPE, text=True, env=env)
-    try:
-        assert proc.stdout.readline().startswith("Sandboxes: http://127.0.0.1:")  # it starts
-    finally:
-        proc.terminate()
-        proc.wait(10)
-        sandbox.stop()
 
 
 def test_the_server_takes_its_projects_from_the_environment_file_over_its_own(tmp_path, own_services):

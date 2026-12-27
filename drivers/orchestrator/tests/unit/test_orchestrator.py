@@ -119,7 +119,8 @@ class PollHeld:
 
 
 @pytest.fixture
-def orch(tmp_path):
+def orch(tmp_path, monkeypatch):
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # the driver's own, by which it asks for the settings (USR-19)
     (tmp_path / "projects").mkdir()
     for name, group in (("app", "work"), ("api", "work"), ("blog", "home")):
         (tmp_path / f"projects/{name}.json").write_text(json.dumps({"group": group}))
@@ -134,6 +135,18 @@ def orch(tmp_path):
     orch.polling_, orch.polling_asked = polling, asked
     return orch
 
+
+
+def test_USR_19_the_settings_are_asked_for_with_the_drivers_own_environment_whatever_the_runs_starters_is(orch, monkeypatch, tmp_path):
+    """The starter's may have another HOME, whose token proves nothing to this one's services; what the sessions run with stays the starter's."""
+    asked = []
+    monkeypatch.setattr(main.settings, "Settings", lambda env, made=main.settings.Settings: asked.append(env) or made(env))
+    orch.env = {"HOME": str(tmp_path / "another"), "SANDBOX_SETTINGS_DIR": str(tmp_path / "another/settings")}
+    assert orch.group_()["projects"] == ["api", "app"] and [r["name"] for r in orch.group_()["roles"]] == ["coder", "reviewer"]
+    with pytest.raises(delegation.Refused, match="has no repo"):
+        orch._provided("app", "forge.merge", {})
+    orch.start("app", "coder", "x")
+    assert orch.held.asked[-1][4]["env"] == orch.env and asked and all(env is None or env["HOME"] != orch.env["HOME"] for env in asked)
 
 
 TOOL = {method: tool for tool, method in main.TOOLS.items()}  # an Orchestrator's method: its tool (ORC-55)
@@ -1199,6 +1212,48 @@ def test_a_live_sessions_triggers_are_taken_at_its_start_and_kept_in_its_runs_re
     orch.held.sessions["s1"]["exit"] = 0
     orch.held.add("s2", "111111", parent="")  # resumed: a new session of the run
     assert trig.triggers(orch.held.sessions["s2"]) == [{"event": PASSED, "message": "after"}]
+
+
+def test_ORC_270_while_nobody_can_read_the_roles_no_triggers_are_kept_and_the_next_look_takes_them(trig, orch, monkeypatch):
+    """USR-19: the user's executor is away: a session is not taken for one without triggers. A roles file that is none is one without any."""
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}})
+    trig.keep("111111", works_on="fix/x")
+    orch.held.add("s1", "111111", parent="")
+
+    def away(*_):
+        raise main.Die("the user's job executor is not connected")
+    with monkeypatch.context() as m:
+        m.setattr(main.settings, "read", away)
+        with pytest.raises(main.Die):
+            trig.look()
+    assert "triggers" not in trig.record("111111")
+    trig.look()
+    assert trig.record("111111")["triggers"]["list"] == [{"event": PASSED, "message": "m"}]
+    trig.roles([])
+    trig.keep("222222", works_on="fix/x")
+    assert trig.triggers(orch.held.add("s2", "222222", parent="")) == []
+
+
+def test_USR_19_a_session_whose_role_cannot_be_read_now_keeps_no_other_from_its_events(trig, orch, monkeypatch, caplog):
+    """ORC-271, ORC-272: the user's executor is away: the first session's triggers are not taken yet; the project of the other, whose record has them, is wanted, and
+    the event on both their branch reaches it."""
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}})
+    trig.keep("222222", works_on="fix/x")
+    orch.held.add("s2", "222222", parent="", project="app")
+    assert trig.triggers(orch.held.sessions["s2"])  # kept in its record
+    trig.keep("111111", works_on="fix/x")
+    orch.held.sessions = {"s1": orch.held.add("s1", "111111", parent="", project="app"), **orch.held.sessions}  # the first that is looked at
+    orch.held.sessions["s1"]["started"] = -1
+
+    def away(*_):
+        raise main.Die("the user's job executor is not connected")
+    monkeypatch.setattr(main.settings, "read", away)
+    with pytest.raises(main.Die, match="is not connected"):  # which the looking says, once
+        trig.look()
+    assert orch.polling_.open() == [[("app", None, None, None)]]
+    trig.deliver("app", ev())
+    assert [sid for sid, _ in prompts(orch.held)] == ["s2"]
+    assert "session s1" in caplog.text and "is not connected" in caplog.text
 
 
 def test_a_run_without_a_record_has_no_triggers_yet(trig, orch):

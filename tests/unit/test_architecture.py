@@ -1717,18 +1717,19 @@ def test_STO_14_a_reach_past_the_storage_port_is_reported_with_its_line(path, te
 # The settings directory (by its variable or at its place under HOME), what is in it, and a path a setting names are install.sh's
 # and the user's executor's to open. Each path expression is worked out as for STO-14 (UserPlaces: a variable of an environment too). Held to it are
 # the services, but for the environment file (SVC-07); the run's process and its executor's jobs in the driver interface (OF_A_RUN), but what
-# is the plan's; what a driver starts a run with (STARTS_A_RUN); and the plugins' and agents' host code, which finds the plan's files by the variables that the plan sets: SANDBOX_SETTINGS_DIR, and
+# is the plan's; the drivers, and what they have of the driver interface (DRIVERS), which ask for the settings (USR-19); and the plugins' and agents' host code, which finds the plan's files by the variables that the plan sets: SANDBOX_SETTINGS_DIR, and
 # those a manifest of its own declares in `hostFiles` (USR-03).
 
 SETTINGS_PLACE = re.compile(r"^~/+\.config/+claude-sandbox(?:/+(.*))?$", re.S)
 OF_A_RUN = {f"src/interfaces/driver/host/{name}.py" for name in (
     "run_job", "stages", "stage", "container", "holds", "run_jobs", "credentials", "plugin_data", "executor")}
-# What a driver starts a run with: run.sh's own code, and what asks the sandbox service for a run for every driver. The web UI and the orchestrator driver
-# still read the settings they show themselves (until stage 5's step 5.5).
-STARTS_A_RUN = ("drivers/cli/", "src/interfaces/driver/host/sessions.py")
-# What reads the user's files, by the functions of the driver interface that do: called by none of OF_A_RUN or STARTS_A_RUN, nor by what of runs.py
+# The drivers, and what of the driver interface asks a service for them: for a run, the settings, the runs' records, an agent, an orchestrator's projects and roles.
+ASKED_BY_DRIVERS = tuple(f"src/interfaces/driver/host/{name}.py" for name in ("sessions", "settings", "offered", "records", "agents", "delegation", "suggest", "pages", "views"))
+DRIVERS = ("drivers/", *ASKED_BY_DRIVERS)
+# What reads the user's files, by the functions of the driver interface that do: called by none of OF_A_RUN or DRIVERS, nor by what of runs.py
 # is the run's process's (carry_out and what it calls).
-READERS = {"config.load_project", "config.load_group_agent", "config.project_file", "config.project_group", "config.project_names", "config.projects_dir",
+READERS = {"config.load_project", "config.load_group_agent", "config.group_agent", "config.project_file", "config.project_group", "config.project_names",
+           "checks.check_config", "checks.check_role", "checks.groups", "checks.known", "settings_job.answer",
            "scopes.load_system", "scopes.load_group", "scopes.load_roles", "auth.load", "auth.files_of", "auth.apply_auth", "auth.read_file",
            "plan.gathered", "plan.known", "runs.plan_of"}
 IN_RUNS_PY = {"carry_out", "_run_staged"}
@@ -1804,7 +1805,7 @@ def opened_of_the_users(path: str, text: str, named: set, planned: set = frozens
 
 
 def reads_as_a_driver(path: str, text: str) -> list[str]:
-    """Each line of the run's own code in the driver interface, or of a driver's that starts one, that does the user's executor's work: "path:line what it calls"."""
+    """Each line of the run's own code in the driver interface, or of a driver's, that does the user's executor's work: "path:line what it calls"."""
     tree, found = ast.parse(text), set()
     aliases = {}
     for node in ast.walk(tree):
@@ -1813,7 +1814,7 @@ def reads_as_a_driver(path: str, text: str) -> list[str]:
                 within = (node.module or "").rsplit(".", 1)[-1]
                 aliases[a.asname or a.name] = a.name if within in ("", "host") else f"{within}.{a.name}"
     module = Path(path).stem
-    parts = [tree] if path in OF_A_RUN or path.startswith(STARTS_A_RUN) else [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in IN_RUNS_PY]
+    parts = [tree] if path in OF_A_RUN or path.startswith(DRIVERS) else [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in IN_RUNS_PY]
     for part in parts:
         for node in ast.walk(part):
             if isinstance(node, ast.Call):
@@ -1824,10 +1825,10 @@ def reads_as_a_driver(path: str, text: str) -> list[str]:
     return [f"{path}:{line} {what}" for line, what in sorted(found)]
 
 
-def test_USR_01_no_service_no_start_of_a_run_no_runs_process_and_no_run_s_executor_opens_the_users_files():
-    starts = {p for p in tracked() if is_host_python(p) and p.startswith(STARTS_A_RUN)}
-    host = [*starts, *(p for p in tracked() if is_host_program(p) and (p in OF_A_RUN or p.startswith(("src/services/", "plugins/", "agents/"))))]
-    assert OF_A_RUN | {"drivers/cli/main.py", STARTS_A_RUN[1]} <= set(host) and all((REPO / p).is_file() for p in OPENS_WHAT_IT_IS_NAMED)
+def test_USR_01_no_service_no_driver_no_runs_process_and_no_run_s_executor_opens_the_users_files():
+    drivers = {p for p in tracked() if is_host_python(p) and p.startswith(DRIVERS)}
+    host = [*drivers, *(p for p in tracked() if is_host_program(p) and (p in OF_A_RUN or p.startswith(("src/services/", "plugins/", "agents/"))))]
+    assert OF_A_RUN | {"drivers/cli/main.py", "drivers/web/main.py", "drivers/orchestrator/main.py", *ASKED_BY_DRIVERS} <= set(host) and all((REPO / p).is_file() for p in OPENS_WHAT_IT_IS_NAMED)
     owners = {p.split("/", 2)[0] + "/" + p.split("/", 2)[1]: manifest_of(p) for p in host if p.startswith(("plugins/", "agents/"))}
     named, wrong = named_paths(list(owners.values())), []
     for path in host:
@@ -1835,7 +1836,7 @@ def test_USR_01_no_service_no_start_of_a_run_no_runs_process_and_no_run_s_execut
         planned = {f["env"] for f in mine.get("hostFiles") or [] if isinstance(f, dict) and f.get("env")}
         wrong += opened_of_the_users(path, (REPO / path).read_text(), named, planned)
     runs = "src/interfaces/driver/host/runs.py"
-    wrong += [w for path in sorted(OF_A_RUN | starts | {runs}) for w in reads_as_a_driver(path, (REPO / path).read_text())]
+    wrong += [w for path in sorted(OF_A_RUN | drivers | {runs}) for w in reads_as_a_driver(path, (REPO / path).read_text())]
     assert IN_RUNS_PY <= set(re.findall(r"^def (\w+)", (REPO / runs).read_text(), re.M))
     daemon = (REPO / "src/services/credproxy/host/daemon.py").read_text()
     wrong += [f"src/services/credproxy/host/daemon.py:{n} names proxy.py a file of the user's" for n, line in enumerate(daemon.split("\n"), 1)
@@ -1858,11 +1859,12 @@ def test_USR_01_a_user_s_file_opened_is_reported_with_its_line(path, text, lines
 
 
 def test_USR_01_a_driver_that_works_a_run_out_or_opens_a_file_for_one_is_reported():
-    cli, asks = "drivers/cli/main.py", STARTS_A_RUN[1]
+    cli, asks = "drivers/cli/main.py", ASKED_BY_DRIVERS[0]
     assert reads_as_a_driver(cli, "from interfaces.driver.host import runs, scopes\nruns.parse([])\nruns.plan_of({}, {})\nscopes.load_roles({})\n") == [
         f"{cli}:3 calls runs.plan_of, which reads the user's files", f"{cli}:4 calls scopes.load_roles, which reads the user's files"]
     assert [w.split(" ")[0] for w in reads_as_a_driver(asks, "from . import runs\ndef planned(a, env):\n    return runs.plan_of(runs.parse(a), env)\n")] == [f"{asks}:3"]
-    for path in (cli, asks):
+    for path in (cli, asks, "drivers/web/domain/x.py", "drivers/orchestrator/main.py", "src/interfaces/driver/host/records.py"):
+        assert reads_as_a_driver(path, "from interfaces.driver.host import auth\nauth.load({})\n") == [f"{path}:2 calls auth.load, which reads the user's files"]
         assert len(opened_of_the_users(path, 'import os\nopen(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json"))\n', set())) == 1
 
 

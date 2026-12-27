@@ -300,7 +300,7 @@ def test_JOB_09_a_kind_there_is_not_or_arguments_it_does_not_take_start_nothing(
 # Which service has which kinds (ARCHITECTURE.md, Jobs and their executors), of the user's executor and of a run's, each with arguments its kind takes. (`agents`, which the agent service has asked for since stage 3, that table leaves out.)
 OF_THE_USERS = {
     "paths": ({"poll"}, []), "catalog": ({"poll", "credentials"}, [PROJECT]), "action": ({"poll"}, [PROJECT, "worker", "act", "{}"]), "status": ({"poll"}, [PROJECT, "worker"]), "suggest": ({"poll"}, ["worker", "test"]),
-    "worker": ({"poll"}, [PROJECT, "worker", "s"]), "view-provide": ({"credentials"}, [PROJECT, "worker", "t", "w"]), "user-files": ({"poll", "credentials", "credproxy", "sandbox"}, []), "plan": ({"sandbox"}, []),
+    "worker": ({"poll"}, [PROJECT, "worker", "s"]), "view-provide": ({"credentials"}, [PROJECT, "worker", "t", "w"]), "user-files": ({"poll", "credentials", "credproxy", "sandbox"}, []), "plan": ({"sandbox"}, []), "settings": ({"sandbox"}, []),
     "user-tree": ({"agent"}, ["{login}"]), "user-login": ({"agent"}, ["{login}"]), "agents": ({"agent"}, []), "agent-signed-in": ({"agent"}, ["claude"]), "agent-suggest": ({"agent"}, ["claude"]),
     "agent-models": ({"agent"}, ["claude", "test"]), "agent-forget": ({"agent"}, ["claude", "0a1b2c"]), "agent-sign-in": ({"agent"}, ["claude"]),
 }
@@ -337,7 +337,7 @@ def asked_of_all(services: dict, kinds: dict, theirs: dict, home, ex) -> dict:
 
 def test_JOB_09_the_users_executor_takes_from_each_service_the_kinds_that_are_its_alone(home, tree, marks):
     """JOB-09: each service that has jobs for the user's executor sends it every kind that is another's, and those of a run's executor: `bad_request`, naming the kind, no exit status and nothing printed (of `user-tree` and `user-login`, which
-    would give the sandbox service or the credential proxy whatever file of the user's they name, no byte), and no plugin's code ran; a kind that is its own each of them still has run, the sandbox service a run's `plan` (SEC-129)."""
+    would give the sandbox service or the credential proxy whatever file of the user's they name, no byte), and no plugin's code ran; a kind that is its own each of them still has run, the sandbox service a run's `plan` and the `settings` (SEC-129)."""
     with every_service(home, ("poll", "credentials", "credproxy", "agent", "sandbox")) as services:
         ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}, root=tree.root).start()
         try:
@@ -351,6 +351,10 @@ def test_JOB_09_the_users_executor_takes_from_each_service_the_kinds_that_are_it
                 args = [a.format(login=home / ".claude/.credentials.json") for a in OF_THE_USERS[kind][1]]
                 job = services[name].start(kind, *args, timeout=60)
                 assert services[name].said(job, b'"', 60), f"JOB-09: {name} is not given its {kind}: {services[name].told.get(job)}"
+            # The sandbox service alone has the settings read and saved, by a worker that reads on (USR-19, SEC-129), and nothing is there to be read yet but the project's.
+            job = services["sandbox"].start("settings")
+            services["sandbox"].send({"say": {"id": job, "line": json.dumps({"id": "1", "read": f"project:{PROJECT}"})}})
+            assert services["sandbox"].said(job, b'"group"', 60), f"JOB-09, USR-19: the sandbox service is not given its settings: {services['sandbox'].told.get(job)}"
             # The sandbox service alone has a run's plan worked out (USR-02): of an input that is none the job is started, and says so itself.
             said = services["sandbox"].over(services["sandbox"].start("plan", timeout=60, input="no JSON"))
             assert said.get("exit") not in (None, 0) and not said.get("error") and said["err"].strip(), f"JOB-09, USR-02: the sandbox service is not given its plan: {said}"

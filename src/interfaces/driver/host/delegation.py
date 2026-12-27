@@ -1,6 +1,7 @@
 """The delegation contract, for the driver that does what it asks (drivers/orchestrator): the delegation
-service, which hands the driver the orchestrator runs' requests (ORC-295); and what of the configuration
-the driver needs to answer them: the group's projects, the roles there are. The sessions themselves a
+service, which hands the driver the orchestrator runs' requests (ORC-295); and what of the settings
+the driver needs to answer them: the group's projects, the roles there are, asked of the sandbox service (settings.py: USR-19; a Die
+where it, or the user's executor, does not answer). The sessions themselves a
 driver asks the driver interface's `sessions` for.
 
     service = connect(env)  the delegation service (interfaces/service/host/delegation.py's Delegation):
@@ -25,15 +26,12 @@ run's starter's, as the driver interface had it before it added anything of the 
 """
 from __future__ import annotations
 
-import json
-
 from interfaces.service.host.client import Error
 from interfaces.service.host.delegation import (  # noqa: F401  the contract's names, as a driver speaks it
     BRANCH, OPS, Delegation, Refused, check)
 
-from . import config, scopes
+from . import config, settings
 from .holds import Hold
-from common.host import Die
 
 
 def connect(env: dict | None = None, wait: float = 0.0) -> Delegation:
@@ -43,27 +41,29 @@ def connect(env: dict | None = None, wait: float = 0.0) -> Delegation:
 
 def projects(env: dict, group: str) -> list[str]:
     """The projects whose file names `group` as theirs, by name."""
-    return [name for name in config.project_names(config.projects_dir(env)) if config.project_group(env, name) == group]
+    return [name for name, of in settings.projects(env).items() if of == group]
 
 
 def repo(env: dict, project: str) -> str:
     """The repo a project's file names (its `repo`, the sandbox's own setting: CFG-04), "" for none."""
     try:
-        found = json.loads((config.projects_dir(env) / f"{project}.json").read_text())
-    except (OSError, ValueError, UnicodeDecodeError):
+        value = (settings.read(f"project:{project}", env) or {}).get("repo")
+    except ValueError:  # a file that is none
         return ""
-    value = found.get("repo") if isinstance(found, dict) else None
     return value.strip() if isinstance(value, str) else ""
 
 
 def roles(env: dict) -> dict:
     """Every role, by name, with what it is called and says of itself."""
-    try:
-        found = scopes.load_roles(env)
-    except Die:
-        return {}
     return {name: {"label": str(r.get("label") or name), "description": str(r.get("description") or "")}
-            for name, r in found.items()}
+            for name, r in _roles(env).items()}
+
+
+def _roles(env: dict) -> dict:
+    try:
+        return settings.read("roles", env) or {}
+    except ValueError:  # a file that is none
+        return {}
 
 
 def orchestrates(role) -> list[str]:
@@ -79,11 +79,7 @@ def orchestrates(role) -> list[str]:
 
 def orchestrators(env: dict, group: str) -> set[str]:
     """The roles that orchestrate `group`: an orchestrator starts none of them (ORC-65, ORC-73)."""
-    try:
-        found = scopes.load_roles(env)
-    except Die:
-        return set()
-    return {name for name, r in found.items() if group in orchestrates(r)}
+    return {name for name, r in _roles(env).items() if group in orchestrates(r)}
 
 
 class RunDelegation:

@@ -56,7 +56,7 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
     source emitting `events` on each call, called again every second until `until()` holds;
     `hub.sent(sid)`: what the session was sent after its task; `hub.restart()`: the delegation
     service and the orchestrator driver started anew (`hub.service`, a Delegating); `hub.err()`: the
-    driver's log so far; `hub.served`: the polling service."""
+    driver's log so far; `hub.served`: the polling service; `hub.executed(env)`: another user's executor in the place of the one there, its environment `env`."""
     needs_services()
     settings = tmp_path / "settings"
     (settings / "projects").mkdir(parents=True)
@@ -76,7 +76,8 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
         monkeypatch.delenv(name, raising=False)
     host_environment(home, os.environ)
     prepare(home, dict(os.environ))  # the service key (SVC-29)
-    request.addfinalizer(Planner(home).stop)  # the user's executor for the runs' plans (USR-02); for the polling service `served` has another
+    executors = [Planner(home)]  # the user's executor for the runs' plans (USR-02) and the settings (USR-19); for the polling service `served` has another
+    request.addfinalizer(lambda: executors[-1].stop())
     daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}, executor=False)  # what the stand-in run goes by is in its container's environment
     if daemon is not None:
         request.addfinalizer(daemon.stop)
@@ -181,6 +182,12 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
         """The delegation service and the orchestrator driver stopped and started again, in the same HOME."""
         h.service.restart()
     h.restart = restart
+
+    def executed(env):
+        """The user's executor stopped, and another started with `env` in its place."""
+        executors[-1].stop()
+        executors.append(Planner(home, env))
+    h.executed = executed
 
     h.err = h.service.orchestrator.said
     yield h

@@ -1,6 +1,8 @@
 """Acceptance: REQUIREMENTS.md › Web UI › Claude sign-in state (WEB-47, WEB-48, WEB-49, WEB-250) and a sign-in that waits for its image (WEB-339), in a
 real browser on the dashboard (`board`, web/tests/e2e/conftest.py's, as it is). Claude's program runs in a container that the
 sandbox service is asked for (AGS-16), which is played here (acceptance/sign_ins.py): its `claude auth status` exits 0 (signed in) or 1 (signed out)."""
+import json
+
 import pytest
 
 from acceptance.sign_ins import CODE, LOGIN, signing
@@ -195,7 +197,8 @@ def test_WEB_339_a_first_sign_in_shows_the_build_in_its_dialog_and_offers_the_li
     dialog.get_by_role("textbox", name="Code").fill(CODE)
     dialog.locator("button[type=submit]").click()
     dialog.wait_for(state="hidden", timeout=30000)
-    assert (tmp_path / ".claude/.credentials.json").read_bytes() and LOGIN[:20].decode() in (tmp_path / ".claude/.credentials.json").read_text().replace("\n", "")
+    left = json.loads((tmp_path / ".claude/.credentials.json").read_text())
+    assert left.get("claudeAiOauth") == json.loads(LOGIN)["claudeAiOauth"], f"USR-23: {left}"
 
 
 def test_WEB_339_a_build_that_fails_is_said_in_the_dialog_with_its_last_lines(board, container, tmp_path):

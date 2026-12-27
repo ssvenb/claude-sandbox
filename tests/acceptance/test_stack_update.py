@@ -4,7 +4,9 @@ repository's history, with sessions that run (REQUIREMENTS.md › install-host.s
 From each version the update may come from (stack_host.EARLIER): the first step of the part, whose sandbox service is a user unit that speaks version 2 of the wire; and the default branch's of before stage 4, whose services listen on unix sockets and speak version 1, and whose sessions hang on the Docker
 broker: they end as install-host.sh restarts it, which it warns of (INST-155). And from the first with its sandbox service not answering, where the new service alone ends the sessions (SBX-49).
 
-Each update is one test on a host of its own, which says all that is wrong with it at once. What install.sh does in which order, and what it does when a session does not end: test_stack_install.py."""
+Each update is one test on a host of its own, which says all that is wrong with it at once. In which order it is done, and what when a session does not end: test_migration.py.
+
+What moves an installation over is migrating.py's to say, and no other file depends on this one: the user has decided that a script of its own is to do it, whose requirements are being written."""
 import json
 import re
 import shlex
@@ -13,6 +15,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.installers import EXECUTOR_UNIT, SWEEP_UNITS
+from acceptance.migrating import moved_over_there
 from acceptance.stack_host import EARLIER, HOME, NAME, STATE, answering
 from acceptance.stack_runs import PROJECT, Runs, lay_out, names
 from acceptance.stack_stub import EVERY, IN_THE_STACK
@@ -60,7 +63,7 @@ def test_STK_12_STK_19_STK_20_SBX_49_INST_155_the_update_ends_the_sessions_of_be
         assert all(host.there(cid) for cid in of_before.values()), "ARCHITECTURE.md: between install-host.sh and ./install.sh the sessions of an installation of step 1 go on"
     if not answers:
         host.sh(f"systemctl --user stop {SANDBOX_UNIT}", user=NAME)
-    done = host.install()
+    done = moved_over_there(host)
 
     wrong = []
 
@@ -114,6 +117,29 @@ def test_STK_12_STK_19_STK_20_SBX_49_INST_155_the_update_ends_the_sessions_of_be
         again = runs.start(s.run, resume=True, ui=ui).up()
         assert {again.own, again.executor, again.agent} <= set(names(host)), f"SBX-32: {names(host)}"
     runs.end()
+
+
+def test_STK_12_the_user_units_of_before_go_and_what_they_ran_ends():
+    """STK-12, STK-01, STK-30: the user unit of an earlier version of each of the seven services and of the user's executor, each running, and the sweep's timer with its service, planted on a fresh host: moved over, all are stopped, disabled and removed, nothing of them left; and what a service had kept is there."""
+    stack_host.needed()
+    host = stack_host.Host()
+    try:
+        units, folder = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)], f"{HOME}/.config/systemd/user"
+        host.sh(f"mkdir -p {folder} {STATE}/credentials && chmod 700 {STATE} {STATE}/credentials && echo of-before >{STATE}/credentials/kept", user=NAME)
+        for unit in units:
+            does = "[Timer]\nOnCalendar=hourly\n[Install]\nWantedBy=timers.target\n" if unit.endswith(".timer") else "[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=default.target\n"
+            host.sh(f"cat >{folder}/{unit}", user=NAME, input=f"[Unit]\nDescription=of an earlier version\n{does}")
+        host.sh(f"systemctl --user daemon-reload && systemctl --user enable --now {' '.join(units)} 2>&1", user=NAME)
+        prepared = host.install_host()
+        assert prepared.status == 0, prepared.said[-2500:]
+        done = moved_over_there(host)
+        assert done.status == 0, done.said[-2500:]
+        left = host.sh(f"systemctl --user list-units --all --no-legend --plain 'claude-sandbox-*'; systemctl --user list-unit-files --no-legend 'claude-sandbox-*'; find {folder}", user=NAME)
+        assert not [unit for unit in units if unit in left], f"STK-12: there still:\n{left}"
+        assert not host.run(f"pgrep -u {NAME} -x sleep").said.strip(), "STK-12: what a unit of before ran runs on"
+        assert host.sh(f"cat {STATE}/credentials/kept", user=NAME) == "of-before\n", "STK-12: what the service had kept is gone"
+    finally:
+        host.close()
 
 
 def processes(host, pattern: str) -> list[str]:

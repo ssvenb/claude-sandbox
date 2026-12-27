@@ -77,13 +77,13 @@ def broker(op, **args):
 
 def installed():
     """What install.sh started runs: each service answers at its address with its proof; the stack runs every one, the user's
-    job executor and the sweep (STK-30), each ready, and no other; and of these two there is no systemd user unit (STK-12)."""
+    job executor and the sweep (STK-30), each ready, and no other; and of these two there is no systemd user unit (STK-30)."""
     for manifest in sorted(SERVICES.glob("*/service.json")):
         connected(manifest.parent.name)[0].close()
         print(f"{manifest.parent.name}: answers at {address(manifest.parent.name)}", flush=True)
     units = subprocess.run(["systemctl", "--user", "list-unit-files", "--no-legend", "claude-sandbox-jobs.service", "claude-sandbox-sweep-runs.*"], capture_output=True, text=True,
                            env={"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", **os.environ})
-    assert not units.stdout.strip(), f"STK-12: there are the user units {units.stdout}"
+    assert not units.stdout.strip(), f"STK-30: there are the user units {units.stdout}"
     said = broker("stack.status")
     print(f"stack.status: {said}", flush=True)
     running = {name for name, its in said.get("result", {}).get("containers", {}).items() if its["running"] and its["ready"]}

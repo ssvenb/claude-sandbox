@@ -91,7 +91,7 @@ PARTS = {
         {"part": "the stack's host: the networks of 20 runs", "take": "tests/acceptance/test_stack_many_networks.py"},
         {"part": "the stack's host: the update from earlier versions", "dist": "load", "take": "tests/acceptance/test_stack_update.py"},
         {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
-            "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "services_install", "stack_install", "stack_options", "units"))])},
+            "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "migration", "migration_install_host", "services_install", "stack_install", "stack_options", "units"))])},
         # The host image for the container registry (host_image.py): one test builds it on the runner's own Docker, for minutes.
         {"part": "the host image for the registry", "dist": "load", "take": "tests/acceptance/test_ci_host_image.py"},
         # What the code and the workflows are to keep to: each check over a copy of the repository, some tens of seconds a file.

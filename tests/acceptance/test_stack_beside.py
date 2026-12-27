@@ -108,7 +108,7 @@ def test_SEC_129_no_other_container_has_a_directory_of_the_home_that_is_the_user
 
 
 def test_JOB_03_no_process_of_the_users_executor_or_the_sweep_is_on_the_host_itself(stack):
-    """JOB-03, STK-30, STK-12: the programs of both run in their containers alone: no process of NAME's of theirs is outside."""
+    """JOB-03, STK-30: the programs of both run in their containers alone: no process of NAME's of theirs is outside."""
     inner = {pid for c in names(stack) for pid in stack.run(f"docker top {shlex.quote(c)} -eo pid").said.split()[1:]}
     there = [line for line in stack.sh("ps -eo pid,args --no-headers").splitlines() if re.search(r"driver/host/executor\.py|--sweep-runs", line) and line.split()[0] not in inner and "ps -eo" not in line]
     assert not there, f"JOB-03: on the host itself: {there}"

@@ -1,4 +1,4 @@
-"""The services' stack on a real Docker under a real systemd (REQUIREMENTS.md › Services › The services' containers: STK-01 to STK-13, STK-16, STK-17, STK-30, STK-33; ›
+"""The services' stack on a real Docker under a real systemd (REQUIREMENTS.md › Services › The services' containers: STK-01 to STK-11, STK-13, STK-16, STK-17, STK-30, STK-33; ›
 Service daemons: SVC-01, SVC-04, SVC-07, SVC-08, SVC-10, SVC-12, SVC-38, SVC-71; › The sandbox service: SBX-43; › The runs' networks: NET-09; › Logging: LOG-20; › install-host.sh: INST-10; SECURITY.md:
 SEC-28, SEC-96, SEC-107 to SEC-111, SEC-116, SEC-123), for stage 4 and steps 5.3, 5.6 and 5.7 of stage 5: the seven services in containers, and what the image has. The runs beside them: test_stack_runs.py; the user's executor and the options: test_stack_beside.py; the sweep: there too.
 
@@ -22,24 +22,18 @@ OTTO = "otto"
 # What each service has mounted to write to (SVC-10; ARCHITECTURE.md, The stack).
 KEEPING = {**{n: [f"{STATE}/{n}"] for n in ("agent", "credentials", "plugin-data", "credproxy", "delegation")}, "poll": [],
            "sandbox": [*(f"{STATE}/{d}" for d in ("sessions", "runs", "volumes", "agent/homes")), f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox"]}
-UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what an earlier version had (STK-12)
+UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what no installation has any more
 AUTHORITY = "stand-in authority of the host"  # a certificate authority that this host trusts, and nobody else (STK-16)
 
 @pytest.fixture(scope="module")
 def bare():
-    """The host with nothing of the sandbox's on it but the checkout, a unit of each service's as an earlier version registered them, and an authority of its own."""
+    """The host with nothing of the sandbox's on it but the checkout, and an authority of its own."""
     stack_host.needed()
     h = stack_host.Host()
     try:
         h.sh(f"""openssl req -x509 -newkey rsa:2048 -nodes -keyout /root/ca.key -out /usr/local/share/ca-certificates/stand-in.crt -days 3 -subj '/CN={AUTHORITY}' \\
                    -addext keyUsage=critical,keyCertSign,cRLSign 2>/dev/null
                  update-ca-certificates >/dev/null 2>&1""")
-        units = f"{HOME}/.config/systemd/user"
-        h.sh(f"mkdir -p {units}", user=NAME)
-        for unit in UNITS:
-            does = "[Timer]\nOnCalendar=hourly\n[Install]\nWantedBy=timers.target\n" if unit.endswith(".timer") else "[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=default.target\n"
-            h.sh(f"cat >{units}/{unit}", user=NAME, input=f"[Unit]\nDescription=of an earlier version\n{does}")
-        h.sh(f"systemctl --user daemon-reload && systemctl --user enable --now {' '.join(UNITS)} 2>&1", user=NAME)
         h.sh(f"mkdir -p {STATE}/credentials && chmod 700 {STATE} {STATE}/credentials && echo of-before >{STATE}/credentials/kept", user=NAME)
         yield h
     finally:
@@ -105,7 +99,7 @@ def test_STK_03_roots_unit_is_enabled_and_runs_nothing_NAME_can_write(host):
             assert uid == "0" and not int(mode, 8) & 0o022, f"SEC-28: {name}, which root runs, is {uid}'s, mode {mode}"
 
 
-# --- STK-05, STK-06, STK-10, STK-12: what install.sh sets up ---------------------------------------------------------------------------------------
+# --- STK-05, STK-06, STK-10, STK-30: what install.sh sets up ---------------------------------------------------------------------------------------
 
 def test_STK_06_STK_01_SVC_01_install_sh_brings_the_stack_up_and_every_service_answers(stack):
     """STK-06, STK-01, STK-30, SVC-01: install.sh ends with exit status 0; each of the seven services, the user's executor and the sweep run as exactly one container of the project claude-sandbox, from the host image,
@@ -119,22 +113,21 @@ def test_STK_06_STK_01_SVC_01_install_sh_brings_the_stack_up_and_every_service_a
 
 
 def test_STK_06_the_directories_the_stack_mounts_are_NAMEs_and_what_was_in_them_is_there(stack):
-    """STK-06, SVC-10, STK-12: each directory of a service's that was missing was made as NAME's, 0700 (Docker, which would have made it root's, found it there); one that
+    """STK-06, SVC-10: each directory of a service's that was missing was made as NAME's, 0700 (Docker, which would have made it root's, found it there); one that
     was there has what was in it."""
     folders = [d for its in KEEPING.values() for d in its]
     said = stack.run(f"stat -c '%U %a %n' {' '.join(folders)}").said.splitlines()
     assert all(line.startswith(f"{NAME} 700 ") for line in said) and len(said) == len(folders), f"STK-06: {said}"
-    assert stack.sh(f"cat {STATE}/credentials/kept", user=NAME) == "of-before\n", "STK-12: what the service had kept is gone"
+    assert stack.sh(f"cat {STATE}/credentials/kept", user=NAME) == "of-before\n", "STK-06: what the service had kept is gone"
     assert not stack.sh(f"find {STATE} {HOME}/.config -user root"), "STK-06: something in NAME's directories is root's"
 
 
-def test_STK_12_the_user_units_of_before_are_gone(stack):
-    """STK-12, STK-01, STK-30: the user unit of an earlier version of each of the seven services, the user's executor's and the sweep's timer with its service are stopped, disabled and removed, nothing of them left."""
+def test_STK_01_STK_30_no_user_unit_of_a_service_the_users_executor_or_the_sweep_is_there(stack):
+    """STK-01, STK-30, JOB-03, SVC-63: a fresh installation has registered no user unit of any of them, nor a timer."""
     left = stack.sh("systemctl --user list-units --all --no-legend --plain 'claude-sandbox-*'; systemctl --user list-unit-files --no-legend 'claude-sandbox-*'; "
-                    f"find {HOME}/.config/systemd/user", user=NAME)
+                    f"find {HOME}/.config/systemd/user 2>/dev/null; true", user=NAME)
     there = [unit for unit in UNITS if unit in left]
-    assert not there, f"STK-12: {there} are there still:\n{left}"
-    assert not stack.run("pgrep -u nina -x sleep").said.strip(), "STK-12: what a unit of before ran runs on"
+    assert not there, f"STK-30: there are {there}:\n{left}"
 
 
 def test_STK_10_SEC_96_each_service_is_published_on_loopback_alone_at_its_manifests_port(stack):

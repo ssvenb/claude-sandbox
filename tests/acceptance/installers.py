@@ -270,7 +270,7 @@ def service_units(root=REPO) -> set:
     return set()
 
 
-# What an earlier version registered beside the drivers' units, which install.sh ends and removes (STK-12): the user's job executor's, and the timer of the sweep of kept runs with its service.
+# What an earlier version registered beside the drivers' units, which an update ends and removes (STK-12; test_migration.py): the user's job executor's, and the timer of the sweep of kept runs with its service.
 EXECUTOR_UNIT = "claude-sandbox-jobs.service"
 SWEEP_UNITS = {"claude-sandbox-sweep-runs.timer", "claude-sandbox-sweep-runs.service"}
 

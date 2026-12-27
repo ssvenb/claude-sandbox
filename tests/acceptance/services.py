@@ -89,9 +89,9 @@ AGENT = ("agent", "agent")  # the agent service (part 3): its folder, its direct
 POLL = ("poll", "poll")  # the polling service (part 4): its folder in src/services/, its name (it keeps no directory, SVC-10)
 CREDPROXY = ("credproxy", "credproxy")  # the credential proxy (part 4): its folder, its directory (CPX-01)
 EXECUTOR = "src/interfaces/driver/host/executor.py"  # the job executor (JOB-01): the user's, or the run's its token names
-EXECUTOR_UNIT = "claude-sandbox-jobs.service"  # the user's executor's of before step 5.6, which install.sh ends and removes (STK-12)
+EXECUTOR_UNIT = "claude-sandbox-jobs.service"  # the user's executor's of before step 5.6, which an update ends and removes (STK-12)
 EXECUTORS_LINES = "sudo journalctl -t claude-sandbox-user-executor"  # what an error message names where the user's executor is not there (JOB-06): its container's lines (STK-11, STK-30)
-SANDBOX_UNIT = "claude-sandbox-sandbox.service"  # the sandbox service's of before stage 4's part 4.3b2, a systemd user unit, which install.sh ends and removes (STK-12, STK-19)
+SANDBOX_UNIT = "claude-sandbox-sandbox.service"  # the sandbox service's of before stage 4's part 4.3b2, a systemd user unit, which an update ends and removes (STK-12, STK-19)
 
 
 def where_to_look(name: str) -> list[str]:

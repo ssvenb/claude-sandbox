@@ -9,7 +9,7 @@ import shlex
 import pytest
 
 from acceptance import stack_host
-from acceptance.stack_host import DATA, KEPT, KEYS, NAME, PARTS, STATE, UID, VOLUME, WORKSPACES, Up, answering, kept
+from acceptance.stack_host import DATA, GID, KEPT, KEYS, NAME, PARTS, STATE, UID, VOLUME, WORKSPACES, Up, answering, kept
 from acceptance.stack_runs import Runs, inside, lay_out, mounted, project
 from acceptance.stack_stub import IN_THE_STACK
 from acceptance.test_stack_docker_restart import MARKS, holds
@@ -69,7 +69,7 @@ def test_STK_21_a_first_installation_starts_with_an_empty_volume_and_keeps_nothi
 
 def test_STK_21_SEC_109_what_lies_in_the_home_at_these_paths_is_nothing_to_the_stack(stack):
     """STK-21, SEC-109, SEC-128: NAME has directories with files in the home at the paths by which the sandbox calls its own, and then links to root's in their place: `stack.up`, a service made anew and root's unit mind neither: the services have the volume's, with what they kept there, and nothing of the home comes into it."""
-    stack.sh(f"mkdir -p {kept(DATA)}/data/new && echo of-a-run >{kept(DATA)}/data/new/file && chown -R {UID} {kept(DATA)}/data/new; mkdir -m 755 /srv/trap && echo of-roots >/srv/trap/of-roots")
+    stack.sh(f"install -d -o {UID} -g {GID} -m 700 {kept(DATA)}/data {kept(DATA)}/data/new && echo of-a-run >{kept(DATA)}/data/new/file && chown {UID}:{GID} {kept(DATA)}/data/new/file; mkdir -m 755 /srv/trap && echo of-roots >/srv/trap/of-roots")
     stack.sh(f"mkdir -p {DATA}/data/new {WORKSPACES} {STATE}/plugin-data && touch {DATA}/data/new/of-the-home {WORKSPACES}/of-the-home {STATE}/plugin-data/of-the-home", user=NAME)
     ways = {"stack.up": lambda: stack.ask("stack.up").get("error"), "a restart": lambda: stack.ask("stack.restart", service="sandbox").get("error"),
             "root's unit": lambda: done.said if (done := stack.run(f"systemctl restart {UNIT}")).status else ""}

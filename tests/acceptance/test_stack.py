@@ -447,10 +447,10 @@ def test_SBX_43_a_plugin_of_a_run_reaches_no_services_container_and_not_its_key(
 
 def test_STK_08_stack_status_says_of_each_service_whether_it_runs_since_when_and_from_which_image(stack):
     """STK-08, STK-09: `stack.status`, asked by NAME, who is not in the docker group: the file's template version, the checkout's; Docker's version; of each service's container whether
-    it runs, since when and from which image. What it says of the stack's volume: test_migration.py."""
+    it runs, since when and from which image."""
     assert "docker" not in stack.sh(f"id -nG {NAME}").split(), "the check itself"
     said = stack.ask("stack.status").get("result")
-    assert isinstance(said, dict) and set(said) - {"volume"} == {"template", "docker", "services"}, f"STK-08: {said}"
+    assert isinstance(said, dict) and set(said) == {"template", "docker", "services"}, f"STK-08: {said}"
     assert said["template"] == template_version() and said["docker"] == stack.docker("version", "--format", "{{.Server.Version}}").strip(), said
     for name in stack.services:
         c = stack.service(name)

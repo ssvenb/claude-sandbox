@@ -332,7 +332,7 @@
 (clause PLG-17@67790c577bb0 (and in-cat raises) (plugin-parts left-out) (reg-note named) (others shown))
 (not-modelled PLG-18@bb99141ec4ac "the order of the host stages: no outcome of the model")
 (not-modelled PLG-19@99734e4892ae "the order of after_host_stages: no outcome of the model")
-(not-modelled PLG-20@f107c110fdb0 "when on_exit hooks run: the model's MIR-04 is the one it speaks of, its sigkill where none runs")
+(not-modelled PLG-20@613427364075 "when on_exit hooks run: the model's MIR-04 is the one it speaks of, its sigkill where none runs")
 (not-modelled PLG-41@a7e50b836313 "timing of a signal's exit hooks: no outcome of the model")
 (not-modelled PLG-42@dacbeb21479c "timing of the job's and the process's end after a signal: no outcome of the model")
 (not-modelled PLG-21@6e7f933ac474 "which helpers a host hook is given: a standalone fact")

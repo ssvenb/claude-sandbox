@@ -1,7 +1,7 @@
 {
   "name": "vs-code",
   "title": "VS Code",
-  "description": "Has the core mirror the container's /workspace into ~/.agent-workspaces/<project>-<date>-<RUN_ID> on the host, so you can watch and open the agent's checkout in a local editor. Its VS Code button opens the mirror in VS Code in the browser, one container per run, on a network that only this machine reaches it on and that leads to nothing outside but what this machine serves on all its addresses. Security: the agent writes everything in the mirror, including .vscode/ tasks, settings and launch configs and .git/config. Nothing stops you from opening the mirror in your own editor or running git there, and those run on this machine: an accepted risk. Don't, or never grant it workspace trust.",
+  "description": "Has the sandbox mirror the run's /workspace, and its VS Code button opens that mirror in VS Code in the browser, one container per run, on a network that only this machine reaches it on and that leads to nothing outside but what this machine serves on all its addresses. Security: the agent writes everything in the mirror, including .vscode/ tasks, settings and launch configs and .git/config: never grant it workspace trust, and neither open the mirror in an editor of your own nor run git in it on this machine.",
   "scope": "project",
   "priority": 15,
   "requiredEnv": []

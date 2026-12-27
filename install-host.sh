@@ -63,6 +63,12 @@ id "$USER_NAME" >/dev/null 2>&1 || die "--user $USER_NAME: no such user."
 [ "$(id -u "$USER_NAME")" != 0 ] || die "--user $USER_NAME is root (uid 0): name an ordinary user, whom the sandboxes' containers run as."
 [ -z "$SYSBOX_SHA256" ] || [ -n "$SYSBOX_VERSION" ] || die "--sysbox-sha256 needs --sysbox-version: the hash is of one release's .deb."
 [ "$(uname -s)" = Linux ] || die "install-host.sh sets up Linux hosts; on $(uname -s), install git, jq, curl and Docker yourself."
+# The broker of the version before the services' stack is moved over by the migration script alone (MIG-02). A copy that this script began and did not
+# finish (.unfinished) is none of that version's.
+broker_dir=${SANDBOX_BROKER_DIR:-/usr/local/lib/claude-sandbox}
+if [ -e "$broker_dir/broker.py" ] && [ ! -e "$broker_dir/stack.py" ] && [ ! -e "$broker_dir/.unfinished" ]; then
+  die "$broker_dir is the Docker broker of an earlier version, which is to be moved over first. Run: sudo $here/migrate-to-stack.py --user $USER_NAME, then this again."
+fi
 
 # The drivers' manifests, this copy's: checked before anything changes (INST-59). No driver's code
 # runs here (INST-81). Read with the system's python3, which a host without it gets in the packages
@@ -215,7 +221,6 @@ trap - EXIT
 # the broker instead, a root service that runs only what claude-sandbox needs (src/broker/broker.py).
 # Root's copy of it, never the checkout's, which NAME may write.
 step "Docker broker"
-broker_dir=${SANDBOX_BROKER_DIR:-/usr/local/lib/claude-sandbox}
 # Without a broker each user's own docker makes the networks, from the range their environment says.
 range_unset() {
   [ -z "${NETWORK_RANGE+x}" ] || warn "--network-range is the broker's, and there is none here: set CLAUDE_SANDBOX_NETWORK_RANGE=$range in the environment sandboxes are started in."
@@ -241,16 +246,6 @@ else
   if [ -n "$before" ] && [ "$before" != "$(id -u "$USER_NAME")" ]; then
     whose=$(id -nu "$before" 2>/dev/null) || whose="uid $before"
     warn "this machine's Docker broker and the services' stack are $USER_NAME's from now on, one user's at a time: the sandbox of $whose no longer works."
-  fi
-  # The sessions of a broker of before the services' stack hang on their connection to it: they end as it is restarted below (INST-155).
-  if [ -e "$broker_dir/broker.py" ] && [ ! -e "$broker_dir/stack.py" ]; then
-    lost="the running sessions end now, as Docker's broker is restarted, and what their agents have not pushed from /workspace is lost"
-    if names=$(docker ps --filter label=claude-sandbox.owner --format '{{.Names}}' 2>/dev/null); then
-      runs=$(sed -nE 's/^sandbox-([0-9a-f]{6})$/\1/p' <<<"$names" | paste -sd ' ')
-      [ -z "$runs" ] || warn "$lost: $runs. Each can be resumed once ./install.sh is through."
-    else
-      warn "$lost. Docker does not say which containers run, so which sessions run cannot be told."
-    fi
   fi
   mkdir -p "$broker_dir" && chmod 755 "$broker_dir"
   # There from the first file that changes until systemd has all of it: what a run that was cut short in between wrote is as good as new to the next.

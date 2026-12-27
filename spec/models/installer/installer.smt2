@@ -12,6 +12,9 @@
 ; the first error that stops it" and the requirements give no order, its clause excludes every stop
 ; (the model cannot tell which come first); "and go on" says the requirement's own trigger stops
 ; nothing, so it demands no outcome of the run's end.
+;
+; The host of the model is one without an installation of the default branch's version of before the
+; restructuring: on such a one both scripts stop before they change anything (MIG-02, MIG-03, exempt).
 
 (sections
   "REQUIREMENTS.md: Installation and running › install-host.sh"
@@ -48,8 +51,6 @@
 (declare-const pin Bool)             ; --sysbox-version VERSION --sysbox-sha256 HASH
 (declare-const sysbox-ok Bool)       ; Sysbox is installed (with pin: the pinned version)
 (declare-const sysbox-half Bool)     ; the package manager has Sysbox's package as begun, not as installed (INST-153)
-(declare-const broker-old Bool)      ; root's copy of the broker is of a version before the services' stack (INST-155)
-(declare-const old-sessions Bool)    ; a session's agent's container runs, or Docker does not say which containers run
 (declare-const cut-short Bool)       ; the run before was cut short (INST-154)
 (declare-const services-gone Bool)   ; it had removed the services' containers and not brought them up again
 (declare-const remove-group Bool)    ; --remove-from-docker-group
@@ -87,10 +88,6 @@
 (declare-const prev-bind Bool)       ; the last run that passed its checks was given --bind (HOST)
 (declare-const sign-in Bool)         ; --sign-in HOST
 (declare-const prev-sign-in Bool)    ; the last run that passed its checks was given --sign-in
-(declare-const systemd-runs Bool)    ; systemd runs (on this host, for anyone)
-(declare-const old-units Bool)       ; user units of an earlier version are there (STK-12)
-(declare-const lingers Bool)         ; lingering is on for NAME
-(declare-const old-launcher Bool)    ; claude-sandbox-web in ~/.local/bin links to a file of this checkout (INST-160)
 (declare-const rerun Bool)           ; INST-25's re-run: same arguments, checkout, environment, unchanged host since a run with status 0
 
 (assert (=> (or bind sign-in) web-flag))
@@ -99,7 +96,6 @@
 (assert (=> (not (= docker d-runs)) (and (not containers) (not services-run))))  ; no container without Docker
 (assert (=> no-python3 tools-missing))
 (assert (=> sysbox-half (not sysbox-ok)))
-(assert (=> (and old-sessions (= docker d-runs)) containers))
 (assert (=> services-gone (and cut-short (not services-run))))
 (assert (=> (not project) (not project-file)))
 
@@ -123,7 +119,7 @@
 ; INST-18's re-run: the previous run, with the same arguments on this unchanged host, exited 0, so
 ; none of its stops applied, and it did what the requirements say: what it would change is as it left it,
 ; but for a Docker that did not start again (INST-149), which ends with status 0 too.
-(assert (=> ih-rerun (and ih ih-no-stop (not cut-short) (not broker-old)
+(assert (=> ih-rerun (and ih ih-no-stop (not cut-short)
   (or sysbox-ok containers)
   (or (not (= cache low)) containers)
   (=> remove-group (not in-group))
@@ -143,8 +139,6 @@
 (define-fun is-no-stop () Bool (and is-checks-pass (not env-newline) (not hook-fails)))
 (define-fun installs-web () Bool web-reached)
 (define-fun web-applies () Bool (and is-checks-pass (not web-skipped)))
-; The user units of an earlier version are removed before the stack is brought up (STK-12): by a run that systemd is there for.
-(define-fun units-removed () Bool (and is (not root) is-no-stop systemd-runs old-units))
 
 ; INST-25's re-run: the previous run, with the same arguments, checkout and environment on this
 ; unchanged host, exited 0, so none of its stops applied, and what it set up is as it left it.
@@ -155,9 +149,7 @@
   (=> project project-file)
   (=> group group-known)
   env-current
-  (=> (not no-launchers) launchers-linked)
-  (not (and systemd-runs old-units))
-  (=> (not web-skipped) (not old-launcher)))))
+  (=> (not no-launchers) launchers-linked))))
 (assert (=> (not is) (not rerun)))
 (assert (=> (not ih) (not ih-rerun)))
 
@@ -169,7 +161,6 @@
 (outcome sysbox-version (pinned) false)
 (outcome sysbox-said (left-as-is) false)
 (outcome sysbox-runtime (listed) false)       ; Docker lists the runtime after the run
-(outcome sessions-said (ending) false)        ; that the running sessions end, and what is lost with them
 (outcome broker (of-this-run) false)          ; the code and the unit the Docker broker runs with
 (outcome daemon (set as-was) (and ih-checks-pass (not daemon-bad)))
 (outcome daemon-said (unchanged-containers) false)
@@ -197,10 +188,7 @@
 (outcome login (off on) (and web-applies (not root) is-no-stop))
 (outcome flag-dropped (said) false)           ; a flag of the run before that this one lacks (INST-161)
 (outcome launchers (linked none) installs-web)
-(outcome old-launcher-link (removed) (and installs-web old-launcher))
-(outcome user-units (none) units-removed)      ; the sandbox's systemd user units after the run
-(outcome lingering (as-was) false)
-(outcome lingering-said (not-needed) false)
+(outcome user-units (none) (and is (not root) is-no-stop))      ; the sandbox's systemd user units after the run
 (outcome env-file (written as-was) false)      ; the stack's environment file
 (outcome cache-hint (named) false)
 
@@ -218,7 +206,6 @@
 (clause INST-108@c2c02383c5fc (and ih-checks-pass (not sysbox-ok) containers) (sysbox as-was) (sysbox-said left-as-is))
 (clause INST-153@954d200f8991 (and ih-checks-pass sysbox-half (not containers))
   (sysbox installed) (sysbox-runtime listed) (ih-changes some))
-(clause INST-155@6d4356a6606e (and ih-checks-pass systemd broker-old old-sessions) (sessions-said ending))
 (clause INST-18@9643eb3a9498 ih-rerun
   (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was))
 (clause INST-18@9643eb3a9498 (and ih-rerun (not ih-starts-docker))
@@ -257,8 +244,8 @@
 (clause INST-109@5dd7ac1386ea (and web-applies (not bind) (not sign-in) (or prev-bind prev-sign-in)) (is-changes some))
 (clause INST-30@6602d95ee894 (and web-applies bind) (login off))
 (clause INST-102@7d9c785bff4b (and web-applies (not bind)) (login on))
-(clause INST-157@814dff0aa6bd (and web-applies sign-in (not bind)) (listen sign-in-alone))
-(clause INST-157@814dff0aa6bd (and web-applies sign-in (not bind) (not prev-sign-in)) (is-changes some))
+(clause INST-157@ec51822631ae (and web-applies sign-in (not bind)) (listen sign-in-alone))
+(clause INST-157@ec51822631ae (and web-applies sign-in (not bind) (not prev-sign-in)) (is-changes some))
 (clause INST-161@a0948f8e7727 (and web-applies (or (and prev-bind (not bind)) (and prev-sign-in (not sign-in)))) (flag-dropped said))
 
 ; --- Drivers ---------------------------------------------------------------------------------------------
@@ -280,14 +267,11 @@
 (not-modelled INST-65@b2502d073c11 "the order of a run's steps, not their outcome")
 (not-modelled INST-66@ededcdfd11b3 "what a hook is handed, not whether it runs")
 (clause INST-67@4acd7dd3e34f (and is hook-fails) (is-stops yes) (is-status one))
-(clause INST-160@b1bccf7ddc48 (and installs-web old-launcher) (old-launcher-link removed) (is-changes some))
 (not-modelled INST-76@9a46ea12ca3b "a fact of the cli driver's manifest, not of an installer run")
 
 ; --- Drivers › Systemd units -----------------------------------------------------------------------------
 
-(clause INST-158@69feb1b75607 units-removed (user-units none) (is-changes some))
-(clause INST-159@de3756b2f0d0 units-removed (lingering as-was))
-(clause INST-159@de3756b2f0d0 (and units-removed lingers) (lingering-said not-needed))
+(clause INST-158@69feb1b75607 (and is (not root) is-no-stop) (user-units none))
 
 ; --- The host services' environment ----------------------------------------------------------------------
 
@@ -300,7 +284,7 @@
 (not-modelled INST-92@2148bd3aedc2 "run.sh's start, not an installer run")
 (not-modelled INST-93@3a2a77888173 "the file's mode, not whether it is written")
 (not-modelled INST-94@c99233110011 "a service's start, not an installer run")
-(not-modelled INST-95@4210564f8f11 "how the services read the file, not an installer run")
+(not-modelled INST-95@d368c92d65d6 "how the services read the file, not an installer run")
 
 ; --- Docker's build cache --------------------------------------------------------------------------------
 

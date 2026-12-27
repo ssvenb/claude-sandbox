@@ -9,7 +9,6 @@
                 them: .run(*args, **env)
 """
 import json
-import os
 import subprocess
 from pathlib import Path
 
@@ -23,15 +22,6 @@ from acceptance.services import agents_creates, needs_services, settings_of
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 TOK = {"tok": {"type": "claude-token", "token": "t"}}
-
-
-def kill_proxies(tmp: Path) -> None:
-    """The credential proxies runs left behind (one per run's routes), stopped."""
-    for pid_file in Path(tmp).glob("credential-proxy-*/proxy.pid"):
-        try:
-            os.kill(int(pid_file.read_text()), 9)
-        except (OSError, ValueError):
-            pass
 
 
 @pytest.fixture
@@ -72,8 +62,7 @@ def sandbox(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the
         def view(config, **env):
             sb.config({**BASE, **config})
             return view_of(view_env(sb, env))
-    yield Sandbox
-    kill_proxies(short_tmp)
+    return Sandbox
 
 
 class Done:
@@ -154,8 +143,7 @@ def runs_command():
 
 @pytest.fixture
 def configured(sb, short_tmp):
-    yield Configured(sb, short_tmp)
-    kill_proxies(short_tmp)
+    return Configured(sb, short_tmp)
 
 
 @pytest.fixture
@@ -169,3 +157,4 @@ def own_checkout(sb, credentials_service):  # noqa: F811  the fixture, by name
 
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+from acceptance.test_agent_settings import machine  # noqa: E402,F401  the fixture, as it is

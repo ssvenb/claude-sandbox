@@ -6,15 +6,8 @@ user, at start.
     environment.load()               this process's environment from the file: PATH and the
                                      sandbox's settings over those it inherited (INST-90); Refused
                                      where the file is missing or unsafe (INST-91, INST-94)
-    environment.start("orchestrator")  the same for a service's start: a refusal ends the process,
+    environment.start(log)           the same for a service's start: a refusal ends the process,
                                      the file named
-    python -I environment.py NAME CMD...
-                                     the same for service NAME, then this process becomes
-                                     `python CMD...`: how the driver interface starts the session
-                                     daemon and the polling service (layer 3), which may not use
-                                     this module, so that each reads the file itself
-
-The standard library alone: it runs as a script of its own, too.
 """
 from __future__ import annotations
 
@@ -24,10 +17,7 @@ import stat
 import sys
 from pathlib import Path
 
-if __name__ == "__main__":  # run as a script: src, for common.host
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from common.host import get_logger, say  # noqa: E402
-from interfaces.service.host.client import ADDRESSES  # noqa: E402
+from interfaces.service.host.client import ADDRESSES
 
 FILE = ".config/claude-sandbox/environment"
 NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", ADDRESSES, "CLAUDE_SANDBOX_LOG")
@@ -87,26 +77,11 @@ def load(environ=None, file: Path | None = None) -> dict[str, str]:
     return values
 
 
-def start(service: str, log=None) -> None:
+def start(log) -> None:
     """load() at a service's start; a refusal ends it, logged as one error line naming why (LOG-17)
     with the service's diagnostics logger `log`."""
     try:
         load()
     except Refused as e:
-        if log is not None:
-            log.error(f"cannot start: {e}")
-        else:
-            get_logger("environment").error(f"{service} cannot start: {e}")
+        log.error(f"cannot start: {e}")
         sys.exit(1)
-
-
-def main(argv: list[str]) -> int:
-    if len(argv) < 2:
-        say("usage: environment.py NAME SCRIPT [ARG]...", file=sys.stderr)
-        return 2
-    start(argv[0])
-    os.execv(sys.executable, [sys.executable, *argv[1:]])
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

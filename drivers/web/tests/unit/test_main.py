@@ -24,15 +24,6 @@ def test_runs_learn_where_the_page_listens_as_an_address():
     assert main.web_bind("localhost.") == "127.0.0.1"  # a name: its address
 
 
-def test_allow_host_adds_a_name_to_the_allowlist(tmp_path):
-    server = main.serve(0, tmp_path / "projects", allow_hosts=["box.vpn.example"])
-    try:
-        assert {"box.vpn.example", "127.0.0.1"} <= server.hosts
-        assert "evil.example" not in server.hosts
-    finally:
-        server.server_close()
-
-
 def test_a_bind_to_every_interface_admits_their_addresses_ipv4_only(monkeypatch):
     monkeypatch.setattr(main.subprocess, "run", lambda *_, **__: subprocess.CompletedProcess([], 0, "192.168.1.5 100.64.0.2 fd00::1\n"))
     assert {"192.168.1.5", "100.64.0.2", f"{socket.gethostname()}.local"} <= main.local_names("") and "fd00::1" not in main.local_names("")

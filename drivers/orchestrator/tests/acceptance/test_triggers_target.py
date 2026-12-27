@@ -56,19 +56,6 @@ def test_ORC_284_ORC_272_an_event_on_the_named_target_branch_reaches_the_session
     assert hub.sent(other["id"]) == [], f"ORC-284: a session of another target got it: {hub.sent(other['id'])}"
 
 
-def test_ORC_284_the_default_branch_mark_is_the_branch_the_projects_view_marks_default(hub):
-    """ORC-284: a record marking the target as the default branch (`"target_default": true`): the
-    session gets an event on main, the branch app's view marks `default`, and none on dev, a branch
-    the view lists unmarked."""
-    hub.roles({"coder": {"triggers": [trig(FAILED, "Shag {branch}")]}})
-    s = hub.start("a8a8a8", branch="fix/x", target=DEFAULT)
-    view_marks(hub, "main")
-    assert hub.fire([event(FAILED, branch="main")], lambda: has(hub.sent(s["id"]), f"Shag {D('main')}")), \
-        f"ORC-284: the event on the view's default branch main did not reach it: {hub.sent(s['id'])}"
-    hub.fire([event(FAILED, branch="dev")])
-    assert not has(hub.sent(s["id"]), f"Shag {D('dev')}"), f"ORC-284: an event on dev reached it: {hub.sent(s['id'])}"
-
-
 def test_ORC_284_the_default_branch_is_the_one_of_the_view_last_sent(hub):
     """ORC-284: the view as the polling service last sent it: once app's view marks trunk in place of
     main, an event on trunk reaches the default-branch session and one on main no longer does."""

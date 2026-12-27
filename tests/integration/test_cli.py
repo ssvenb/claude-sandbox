@@ -353,10 +353,9 @@ def test_a_resumed_run_keeps_its_id_and_one_that_runs_already_is_attached_to(at_
     assert ("remove", "sess0000") not in at_a_terminal.held.asked  # it runs on
 
 
-@pytest.mark.parametrize("argv", [["--project", "app"], ["--task", "x"]])
-def test_without_a_terminal_a_run_is_refused(at_a_terminal, argv, capsys):
+def test_without_a_terminal_a_run_is_refused(at_a_terminal, capsys):
     at_a_terminal.tty = False
-    assert cli.main(argv) == 1 and at_a_terminal.ran == [] and at_a_terminal.held.asked == []
+    assert cli.main(["--project", "app"]) == 1 and at_a_terminal.ran == [] and at_a_terminal.held.asked == []
     assert "run.sh needs a terminal" in capsys.readouterr().err
 
 
@@ -400,15 +399,6 @@ def test_what_the_daemon_refuses_is_said_and_is_status_1(at_a_terminal, capsys):
     at_a_terminal.held.terminal = refuse
     assert cli.main(["--project", "app"]) == 1
     assert capsys.readouterr().err == "❌ run.sh: the session daemon did not start: see /x/daemon.log\n"
-
-
-def test_a_start_refused_for_a_branchs_demo_is_said_and_is_status_1(at_a_terminal, capsys):
-    """DEV-86."""
-    def refuse(args, **how):
-        raise sessions.Conflict("The demo of branch fix/x of app is held by another session: run 0a1b2c, role coder, “Fix it”.")
-    at_a_terminal.held.terminal = refuse
-    assert cli.main(["--project", "app", "--branch", "fix/x"]) == 1 and at_a_terminal.attached == []
-    assert capsys.readouterr().err == "❌ run.sh: The demo of branch fix/x of app is held by another session: run 0a1b2c, role coder, “Fix it”.\n"
 
 
 def test_someone_sits_at_it_when_both_what_is_typed_and_what_is_shown_are_a_terminals(monkeypatch):

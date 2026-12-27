@@ -18,7 +18,7 @@ home = Path(os.environ.get("HOME") or Path.home())
 WEB = HERE / "web.json"
 
 
-if kind == "worker":  # the source's job worker (POLL-10): ready, then each call a line, answered as `source` is
+if kind == "worker":  # the source's job worker (POLL-10): ready, then each call a line, its "ok" the view's parts
     out = os.fdopen(os.dup(1), "w")
     out.write(json.dumps({"ready": True}) + "\n")
     out.flush()
@@ -32,7 +32,7 @@ if kind == "worker":  # the source's job worker (POLL-10): ready, then each call
 sys.path.insert(0, str(HERE / "src"))  # the checkout it lies in, whose user-files worker watches it
 from interfaces.driver.host.versions import version  # noqa: E402
 sign = version(WEB)  # before it is read (USR-09)
-said = json.loads(WEB.read_text()) if kind in ("catalog", "source") and WEB.exists() else {}
+said = json.loads(WEB.read_text()) if kind == "catalog" and WEB.exists() else {}
 DECLARED = ("commands", "servers", "on_status")
 if kind == "paths":
     settings = Path(os.environ.get("SANDBOX_SETTINGS_DIR") or home / ".config/claude-sandbox")
@@ -44,14 +44,8 @@ elif kind == "catalog":
                   "plugins": [{"name": n, "filters": [], "notes": [], "actions": ["close-pr"] if n == "github" else [],
                                "declarations": {k: {n: said[k][n]} for k in DECLARED if n in (said.get(k) or {})}} for n in names],
                   "sources": [{"plugin": "github", "name": "web", "seconds": 1, "timeout": 10}]}}
-elif kind == "source" and not WEB.exists():
-    out = {"error": "no web.json yet"}
-elif kind == "source":
-    out = {"ok": {k: v for k, v in said.items() if k not in ("agent", "plugins", "checkout", "repo", *DECLARED)}}
-elif kind == "action":
+else:  # an action
     with open(HERE / "actions", "a") as f:
         f.write(" ".join(args[1:4]) + "\n")
     out = {"ok": {}}
-else:
-    out = {"error": f"no such job: {kind}"}
 print(json.dumps(out))

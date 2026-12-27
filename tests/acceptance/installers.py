@@ -166,10 +166,6 @@ class Host:
         self.stub("docker", 'case "$1" in network) ' + (f'exec "{networks}" "$@"' if networks else "exit 0") + ' ;; compose|image|rmi|system) exit 0 ;; esac\n'
                             f'exec /usr/bin/python3 -I -B "{self.tmp}/docker-stand-in.py" "{self.tmp}/containers.json" "{version}" "$@"\n')
 
-    def containers(self) -> list:
-        """The names of the containers there are."""
-        return [c["name"] for c in json.loads((self.tmp / "containers.json").read_text())]
-
     def root(self, user="svc"):
         """`id` as root sees itself, with a service user `user`."""
         quoted = user.replace("'", "'\\''")

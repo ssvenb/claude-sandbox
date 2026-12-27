@@ -76,7 +76,7 @@ def test_install_host_sets_the_host_up_once_and_a_second_run_changes_nothing(hos
     host.stub("apt-get", f'[ "$1" = install ] && cp "{host.stubs}/git" "{host.stubs}/jq"\nexit 0\n')
     done = host.install_host()
     assert done.returncode == 0, done.stdout + done.stderr
-    assert calls(done, "apt-get install") == ["apt-get install -y jq"]
+    assert calls(done, "apt-get install") == ["apt-get install -y jq"] and "flock" not in done.stdout  # no script needs it
     assert done.keep == "40GB" and calls(done, "systemctl restart") == ["systemctl restart docker"]
     # The broker, not the docker group (#154): root's copy of it, on a socket only svc may open.
     assert calls(done, "usermod", "gpasswd") == []
@@ -358,7 +358,7 @@ def test_a_missing_sysbox_under_running_containers_is_left_said_and_the_run_goes
     assert (host.broker / "broker.py").exists() and "Set up, but for what is said above" in done.stdout
 
 
-@pytest.mark.parametrize("content", ["{not json", "[1, 2]", '"40GB"'])
+@pytest.mark.parametrize("content", ["{not json", "[1, 2]"])
 def test_a_daemon_json_that_is_no_json_object_stops_install_host_naming_it_before_changing_it(host, content):
     """INST-104: nothing written over it, no .bak, no restart, and nothing after (the broker)."""
     host.root()

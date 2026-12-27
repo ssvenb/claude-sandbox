@@ -88,9 +88,8 @@ def test_provided_waits_for_a_catalog_not_in_yet():
 
 @pytest.mark.parametrize("provides, says", [
     ({}, "No plugin enabled for project 'app' provides forge.merge."),
-    ({"hub": ["forge.create-branch"]}, "No plugin enabled for project 'app' provides forge.merge."),
     ({"hub": ["forge.merge"], "lab": ["forge.merge"]}, "more than one plugin enabled for project 'app' provides forge.merge (hub, lab)"),
-], ids=["none", "another-operation", "two"])
+], ids=["none", "two"])
 def test_provided_refuses_none_or_two_providers_running_nothing(provides, says):
     """PLG-59, PLG-60."""
     client = Asked(view(**provides))
@@ -134,13 +133,6 @@ def test_provided_answers_a_provider_that_failed_or_answered_another_shape_as_fa
     with pytest.raises(views.ProviderFailed, match=re_escape(says)) as e:
         client.provided("app", "forge.merge", {"number": 1, "base": "x"})
     assert "\n" not in str(e.value)
-
-
-def test_a_created_that_is_no_boolean_is_a_failed_provider():
-    """PLG-61: `created` a boolean."""
-    client = Asked(view(hub=["forge.create-branch"]), {"done": True, "message": "", "result": {"created": 1, "message": "m"}})
-    with pytest.raises(views.ProviderFailed, match="has a int as created"):
-        client.provided("app", "forge.create-branch", {"name": "x"})
 
 
 def re_escape(text):

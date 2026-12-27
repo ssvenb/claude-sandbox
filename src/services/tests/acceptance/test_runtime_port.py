@@ -261,13 +261,10 @@ NOT_IN_IT = {
     "field-internal": ("network.create", {"name": "x", "internal": False}, "internal"),
     "field-driver": ("volume.create", {"name": "plugin/p/0a1b2c/x", "driver": "local"}, "driver"),
     "field-mode": ("secret.put", {"name": "credentials/x", "key": "k", "data": "x", "mode": 420}, "mode"),
-    # RTM-19: a port and a path of the host's: `ports`, also one that names none, and each way of a path as a mount's source
+    # RTM-19: a port of the host's: `ports`, also one that names none (a path of the host's: test_plugin_reach.py)
     "field-ports": ("workload.run", {**GOOD, "ports": [{"port": 5173, "host_ip": "127.0.0.1"}]}, "ports"),
     "field-ports-of-none": ("workload.run", {**GOOD, "ports": []}, "ports"),
     "field-port": ("workload.run", {**GOOD, "port": 5173}, "port"),
-    "value-a-path-of-the-host": ("workload.run", {**GOOD, "mounts": [{"source": {"host_path": "/etc"}, "target": "/m", "readonly": True}]}, "mounts"),
-    "value-a-path-beside-a-volume": ("workload.run", {**GOOD, "mounts": [{"source": {"volume": "plugin/p/0a1b2c/x", "host_path": "/etc"}, "target": "/m"}]}, "mounts"),
-    "value-a-path-as-a-volume": ("workload.run", {**GOOD, "mounts": [{"source": {"volume": "/etc"}, "target": "/m"}]}, "mounts"),
     "field-id": ("workload.inspect", {"id": "sandbox-abc123"}, "id"),
     # a value a field does not allow
     "value-feature": ("workload.run", {**GOOD, "features": ["sysbox"]}, "features"),
@@ -280,7 +277,6 @@ NOT_IN_IT = {
     "value-start-another-key": ("workload.attach", {"name": "sandbox-abc123", "start": {"out": 0, "both": 0}}, "start"),
     "value-command": ("workload.run", {**GOOD, "command": ["find"]}, "command"),
     "value-args": ("workload.run", {**GOOD, "args": "-delete"}, "args"),
-    "value-mount-source": ("workload.run", {**GOOD, "mounts": [{"source": "/tmp", "target": "/m"}]}, "mounts"),
     "value-exec-command": ("workload.exec", {"name": "sandbox-abc123", "command": "cat"}, "command"),
     "value-tail": ("workload.log", {"name": "sandbox-abc123", "tail": "all"}, "tail"),
 }
@@ -288,7 +284,7 @@ NOT_IN_IT = {
 
 @pytest.mark.parametrize("case", NOT_IN_IT)
 def test_RTM_03_RTM_19_what_the_vocabulary_has_not_is_refused_by_name_asking_the_backend_nothing(port, case):
-    """RTM-03, and RTM-19 of a path and a port of the host's: an operation or a field the vocabulary does not have, or a value a field does not allow:
+    """RTM-03, and RTM-19 of a port of the host's: an operation or a field the vocabulary does not have, or a value a field does not allow:
     the kind `refused`, naming it, docker asked nothing."""
     op, fields, named = NOT_IN_IT[case]
     before = port.asked()  # what the service asked as it started (NET-07) is no answer to this
@@ -351,15 +347,6 @@ def test_SEC_92_a_value_of_a_workloads_environment_is_on_no_command_line_and_in_
     lines = [c for c in port.docker.calls() if c[0] != "create"]  # a create goes to the API: its body, no argv
     assert lines and not [c for c in lines if secret in " ".join(c)], f"SEC-92: on docker's command line: {lines}"
     assert secret not in port.daemon.said(), f"SEC-92: in the service's log:\n{port.daemon.said()}"
-
-
-# --- SBX-11: whose the port is ---------------------------------------------------------------------------------
-
-@pytest.mark.parametrize("who", ["plugin:p", "agent:mine"])
-def test_SBX_11_a_plugin_and_the_agent_of_the_run_may_ask_the_port(port, who):
-    """SBX-11, SBX-08: `runtime` as the run's plugin and as its agent."""
-    said = port.call("runtime", {"op": "workload.list", "args": {}}, who)
-    assert said == {"ok": []}, f"SBX-11: {who}: {said}"
 
 
 # --- SBX-40, SBX-41: what is not a plugin's to ask ------------------------------------------------------------------

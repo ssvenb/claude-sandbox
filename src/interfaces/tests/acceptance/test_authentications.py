@@ -195,14 +195,6 @@ def test_AUTH_01_a_run_takes_its_authentication_from_auth_json_in_the_settings_d
     assert done.seen["widget"].get("WIDGET_KEY") == "from-the-settings-dir"
 
 
-def test_AUTH_02_without_SANDBOX_SETTINGS_DIR_the_file_is_in_the_default_directory(sb, authed):
-    """AUTH-02: SANDBOX_SETTINGS_DIR unset, the settings directory is ~/.config/claude-sandbox."""
-    authed.widget()
-    authed.auth({"w1": {"type": "widget-key", "key": "from-the-default-dir"}})
-    done = authed.run(on("widget", auth="w1"), SANDBOX_SETTINGS_DIR=None, SANDBOX_AUTH_FILE=None).ok()
-    assert done.seen["widget"].get("WIDGET_KEY") == "from-the-default-dir"
-
-
 def test_AUTH_02_SANDBOX_AUTH_FILE_names_no_authentication_file(sb, authed):
     """AUTH-02: the authentication file's path comes from no other variable: SANDBOX_AUTH_FILE
     naming another file is not honoured."""

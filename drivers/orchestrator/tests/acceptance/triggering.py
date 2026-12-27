@@ -70,7 +70,6 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
     for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:/usr/bin:/bin")
-    monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(settings))
     for name in ("XDG_STATE_HOME", "SANDBOX_DELEGATION_DIR", "PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):

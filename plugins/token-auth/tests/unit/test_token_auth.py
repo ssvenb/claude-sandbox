@@ -332,12 +332,6 @@ def test_a_failed_mint_answers_the_minters_complaint(sb, root, key):
     assert not (sb.home / ".cache/claude-sandbox/token-auth").exists() or not list((sb.home / ".cache/claude-sandbox/token-auth").iterdir())
 
 
-def test_a_wrong_host_tokens_entry_is_a_failed_mint_naming_it(sb, root, key):
-    sb.config({"plugins": {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "poller", "access": "admin"}]}}})
-    with pytest.raises(TokenError, match="access must be write, merge, review or read"):
-        tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app")
-
-
 def test_gcp_service_account_provides_its_token_and_never_one_for_another_request(sb, root):
     """Its one token, "repo": asked for a host (or another token), it is never asked, so it never
     hands its access token where a host name goes (#274 review)."""

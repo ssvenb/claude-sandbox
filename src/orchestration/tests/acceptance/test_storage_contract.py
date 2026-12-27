@@ -152,14 +152,12 @@ def test_STO_06_a_put_or_a_removal_takes_effect_only_on_the_version_it_expects(s
     assert store.ok("record.get", **at) is None
 
 
-@pytest.mark.parametrize("there", [True, False], ids=["a version", "that there is none"])
-@pytest.mark.parametrize("other", ["record.put", "record.remove"])
+@pytest.mark.parametrize("there, other", [(True, "record.put"), (False, "record.put"), (True, "record.remove")],
+                         ids=["a version, two puts", "that there is none, two puts", "a version, a put and a removal"])
 def test_STO_06_of_two_processes_that_expect_the_same_exactly_one_succeeds(store, there, other):
     """STO-06: 40 times over, two processes at once put different values expecting the same version (or that
     there is none), or one puts and one removes: one is answered, the other told `conflict`, and the record is
     what the one answered made of it."""
-    if other == "record.remove" and not there:
-        pytest.skip("a removal that expects no record changes nothing")
     a, b = store.worker(), store.worker()
     for n in range(40):
         at = {"collection": "things", "key": [f"r{n}"]}

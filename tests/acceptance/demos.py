@@ -64,9 +64,6 @@ class Entries:
         keys = sorted(k for k in self.kept if k.startswith(prefix or ""))
         return keys if run or not self.run else {self.run: keys}
 
-    def runs(self):
-        return {self.run: True}
-
 
 class Run:
     """What the plugin's hook is handed of a run, its containers as the runtime port answers them (ARCHITECTURE.md › The runtime port)."""
@@ -75,12 +72,10 @@ class Run:
         config = {"plugins": {"dev-server": {"command": f"serve --port {port}", "port": port}}}
         self.address, self.data, self.registered = address, Entries(), []
         self.env = {**os.environ, "RUN_ID": run_id, "SANDBOX_ROLE": "coder", "SANDBOX_DEMO": "1", "PROJECT_CONFIG_JSON": json.dumps(config)}
-        self.name, self.dir, self.who = "dev-server", PLUGIN, "Plugin 'dev-server'"
+        self.who = "Plugin 'dev-server'"
 
     def config(self, filter=".", default=None):
         return plugin_config(self.env, "dev-server", filter, default)
-
-    plugin_config = config
 
     def die(self, message):
         raise AssertionError(f"dev-server refuses the run: {message}")
@@ -108,7 +103,7 @@ class Run:
         assert op == "workload.inspect", f"the check itself: dev-server asks for {op}, which the stand-in does not answer"
         beside = args["name"] in [s["name"] for s in self.registered]
         return {"id": "c" * 64, "name": args["name"], "image": "sha256:" + "a" * 64, "state": "running", "exit": None, "started": "2026-12-01T00:00:00Z", "labels": {},
-                "networks": {"0a1b2c3d-demo-out": self.address} if beside else {"0a1b2c3d-agent-out": "198.18.255.1"}, "mounts": [], "ports": []}
+                "networks": {"0a1b2c3d-demo-out": self.address} if beside else {"0a1b2c3d-agent-out": "198.18.255.1"}, "mounts": []}
 
     def on_exit(self, fn):
         pass

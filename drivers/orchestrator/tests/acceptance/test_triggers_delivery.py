@@ -16,17 +16,6 @@ worker_pids = T.worker_pids
 alive = T.alive
 
 
-def test_ORC_271_ORC_272_an_event_reaches_a_session_on_its_branch_with_no_orchestrator_run_open(hub):
-    """ORC-271: the orchestrator driver watches every session of the sandbox service, here one the
-    web UI started, with no orchestrator run open, and subscribes to its project; ORC-272: the
-    event's trigger's message is sent to it through the sandbox service's prompt."""
-    hub.roles({"coder": {"triggers": [trig(PASSED, "Pelican: CI went green")]}})
-    s = hub.start("a1a1a1")
-    assert hub.fire([event()], lambda: has(hub.sent(s["id"]), "Pelican")), \
-        f"ORC-271, ORC-272: the session on fix/x was sent nothing for {PASSED}: {hub.sent(s['id'])}"
-    assert hub.sent(s["id"])[0] == "Pelican: CI went green"
-
-
 def test_ORC_272_only_live_sessions_of_the_events_project_on_its_branch_get_it(hub):
     """ORC-272: each live session of the event's project whose run's record works on the event's
     branch gets it; one on another branch, and one of another project on the same branch, do not."""

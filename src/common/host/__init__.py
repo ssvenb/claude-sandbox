@@ -182,9 +182,6 @@ class Logger(logging.LoggerAdapter):
         kwargs.setdefault("extra", {})["component"] = self.component
         return msg, kwargs
 
-    def debug_on(self) -> bool:
-        return debug_on()
-
 
 def get_logger(component: str) -> Logger:
     """LOG-08: the diagnostics logger of `component` (lower case, as the user knows it)."""

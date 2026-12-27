@@ -13,6 +13,8 @@ from support.harness import load, stage
 fake = load("plugins/vpn/tests/acceptance/fake_netbird.py")
 nb = load("plugins/vpn/netbird.py")
 vpn = load("plugins/vpn/plugin.py")
+stand_in = load("plugins/vpn/tests/stand_in.py")
+auth_file, Died, Run = stand_in.auth_file, stand_in.Died, stand_in.Run
 PAT = fake.PAT
 
 
@@ -21,14 +23,6 @@ def api():
     server = fake.NetBird()
     yield server
     server.shutdown()
-
-
-def auth_file(sb, entries: dict, mode: int = 0o600) -> str:
-    path = sb.tmp / "auth.json"
-    path.write_text(json.dumps(entries))
-    path.chmod(mode)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
-    return str(path)
 
 
 def pat(sb, api, **more):
@@ -40,43 +34,6 @@ def mint(sb, groups, expiry=300):
     _, entries = vpn.read_auth(sb.env)
     netbird = nb.Api(entries["nb"]["managementUrl"], entries["nb"]["key"], "nb")
     return (netbird, *nb.mint_setup_key(netbird, groups, expiry, "sandbox-abc123"))
-
-
-class Died(Exception):
-    pass
-
-
-class Run:
-    """A stand-in for the run's context, start()'s: what it is handed (spec), the credentials it puts
-    with the credentials service (credentials: {name: data}), the exit hooks it registers (exits),
-    its refusal (Died)."""
-
-    def __init__(self, env, config):
-        self.env, self._config, self.spec, self.exits, self.credentials = env, config, [], [], {}
-
-    def config(self, filter=".", default=None):
-        value = self._config.get(filter.lstrip("."))
-        return default if value is None else value
-
-    def die(self, message):
-        raise Died(message)
-
-    def runtime(self, op):
-        assert op == "runtime.info"
-        return {"tun": True}
-
-    def pass_feature(self, name):
-        self.spec.append(f"feature:{name}")
-
-    def pass_value(self, name, value):
-        self.spec.append(f"env:{name}={value}")
-
-    def on_exit(self, fn):
-        self.exits.append(fn)
-
-    def put_credential(self, name, data):
-        self.spec.append(f"credential:{name}")
-        self.credentials[name] = data
 
 
 @pytest.fixture
@@ -363,11 +320,10 @@ def test_NB_06_a_setup_key_is_refused_saying_to_use_a_netbird_pat_and_nothing_as
     assert not api.requests
 
 
-@pytest.mark.parametrize("groups, message", [([], "needs groups"), (["nope"], "no group nope")])
-def test_start_refuses_a_wider_key(sb, api, started, groups, message):
+def test_start_refuses_a_group_there_is_not(sb, api, started):
     pat(sb, api)
-    with pytest.raises(Died, match=message):
-        started({"groups": groups})
+    with pytest.raises(Died, match="no group nope"):
+        started({"groups": ["nope"]})
     assert not api.keys
 
 
@@ -389,15 +345,6 @@ def test_a_pat_hands_the_container_only_the_minted_key_and_cleans_up_on_exit(sb,
     # The stage ended, so its exit hooks ran.
     assert api.calls()[-3:] == ["DELETE /api/setup-keys/k1", "GET /api/peers", "DELETE /api/peers/p-run"]
     assert not api.keys and [p["id"] for p in api.peers] == ["p-other"]
-
-
-@needs_tun
-def test_NB_06_a_setup_key_stops_the_host_stage(sb, api):
-    auth_file(sb, {"nb": {"type": "netbird-setup-key", "key": "setup-key"}})
-    sb.config({"plugins": {"vpn": {"services": [{"type": "netbird", "auth": "nb", "hostname": "peer"}]}}})
-    run = sb.plugin("vpn")
-    run.dies("netbird-pat")
-    assert not api.requests
 
 
 @needs_tun

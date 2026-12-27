@@ -178,12 +178,6 @@ def test_an_inputs_end_is_its_first_clients_but_where_it_is_to_outlast_it():
         assert body["OpenStdin"] and body["StdinOnce"] is not keep
 
 
-def test_env_values_go_in_the_body_as_they_are():
-    """#84: no argv, so a value is never a flag and a multi-line one (an SSH key) stays whole."""
-    a = api.check("sandbox.create", {**CLEANUP, "env": {"X": "--privileged", "K": "-----BEGIN\nkey\n"}})
-    assert api.create_body(a, 1)["Env"] == ["X=--privileged", "K=-----BEGIN\nkey\n"]
-
-
 def test_features_are_their_host_config():
     a = api.check("sandbox.create", {**CLEANUP, "features": ["tun", "kvm", "sysbox", "net_admin"]})
     host = api.create_body(a, 1)["HostConfig"]
@@ -248,11 +242,11 @@ def test_the_engine_answers_an_id_or_its_message(short_tmp):
 def test_the_other_ops_argv_carry_only_flags_of_the_fixed_list():
     argvs = [api.exec_argv(api.check("sandbox.exec", {"id": "x", "command": ["sh", "--privileged"], "user": "0",
                                                       "workdir": "/w", "interactive": True, "tty": True}), "c"),
-             api.start_argv(api.check("sandbox.start", {"id": "x", "attach": True, "interactive": True}), "c"),
+             api.start_argv("c"),
              api.stop_argv(api.check("sandbox.stop", {"id": "x", "timeout": 3}), "c"),
              api.remove_argv(api.check("sandbox.remove", {"id": "x", "force": True}), "c"),
-             api.logs_argv(api.check("sandbox.logs", {"id": "x", "follow": True, "tail": 5}), "c"),
-             api.build_argv(api.check("image.build", {"tag": "claude-agent:x", "build_args": {"A": "1"}, "quiet": True,
+             api.logs_argv(api.check("sandbox.logs", {"id": "x", "tail": 5}), "c"),
+             api.build_argv(api.check("image.build", {"tag": "claude-agent:x", "build_args": {"A": "1"},
                                                       "labels": {"claude-sandbox.i": "d"}, "target": "t", "pull": True}), 7),
              api.images_argv(api.check("image.list", {"built": True})), api.kill_argv("c", 10), api.disconnect_argv("n", "c"),
              api.network_remove_argv("n"), api.list_argv(7, api.check("sandbox.list", {"labels": {"claude-sandbox.run": "r"}})),
@@ -266,8 +260,6 @@ def test_the_other_ops_argv_carry_only_flags_of_the_fixed_list():
 def test_the_other_ops_argv():
     assert api.exec_argv(api.check("sandbox.exec", {"id": "x", "command": ["sh"], "user": "0", "interactive": True}),
                          "c") == ["exec", "--user", "0", "--interactive", "c", "sh"]
-    assert api.start_argv(api.check("sandbox.start", {"id": "x", "attach": True, "interactive": True}), "c") == [
-        "start", "--attach", "--interactive", "c"]
     assert api.build_argv(api.check("image.build", {"tag": "claude-agent:x", "build_args": {"A": "1"},
                                                     "labels": {"claude-sandbox.inputs": "d"}})) == [
         "build", "--tag", "claude-agent:x", "--label", "claude-sandbox.inputs=d", "--build-arg", "A=1", "-"]

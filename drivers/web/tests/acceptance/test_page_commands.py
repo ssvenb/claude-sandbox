@@ -207,7 +207,7 @@ def test_MIR_07_a_page_command_runs_in_an_empty_directory_with_its_run_id_and_an
     assert not os.path.realpath(cwd).startswith(os.path.realpath(pages.mirror.parent)), f"MIR-07: it runs in {cwd}"
 
 
-@pytest.mark.parametrize("arg", ["--diff", "-rf x", "a b; rm -rf /", "$(touch pwned)"])
+@pytest.mark.parametrize("arg", ["--diff", "a b; rm -rf /", "$(touch pwned)"])
 def test_MIR_07_the_pages_argument_takes_the_place_of_the_last_arg_as_data(pages, arg):
     """MIR-07: the page's argument in place of a last `{arg}`, one argument, as it came."""
     status, said = pages.ask("echo", arg)

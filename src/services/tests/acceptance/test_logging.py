@@ -9,15 +9,13 @@ INST-90) says CLAUDE_SANDBOX_LOG=debug."""
 import os
 import re
 import socket
-import subprocess
 import time
 from pathlib import Path
 
 import pytest
-from support.harness import REPO
 
 from acceptance.credproxy import Forwarding, Upstream, request, served
-from acceptance.services import (AGENT, BLOCKS, CREDPROXY, DATA, POLL, PORTS, SANDBOX, Daemon, close_run, data_folder, open_run,
+from acceptance.services import (AGENT, BLOCKS, CREDPROXY, DATA, POLL, PORTS, SANDBOX, Daemon, close_run, commit, data_folder, open_run,
                                  shown, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -32,11 +30,6 @@ def lines(text: str, level: str | None = None) -> list[tuple]:
     """The diagnostic lines (LOG-10) of what a daemon wrote: [(timestamp, LEVEL, component, message)]."""
     found = [m.groups() for m in map(STAMPED.match, text.splitlines()) if m]
     return [f for f in found if level is None or f[1] == level]
-
-
-def commit() -> str:
-    return subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True,
-                          check=True).stdout.strip()
 
 
 def daemon_of(home: Path, which, debug: bool = False) -> Daemon:

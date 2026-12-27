@@ -52,9 +52,9 @@ import sys
 from common.host import say
 
 from . import docker
+from .volumes import DATE, REPO  # noqa: F401  a mirror's labels (volume workspace/<RUN_ID>): what MIR-01 names it after
 from . import Failed, NotFound, Overflow, PortError, Refused  # noqa: F401  what a caller of the port catches
 
-REPO, DATE = "claude-sandbox.repo", "claude-sandbox.date"  # a mirror's labels (volume workspace/<RUN_ID>): what MIR-01 names it after
 FEATURES = ("tun", "net_admin", "kvm", "nested_containers")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
@@ -284,10 +284,12 @@ class Runtime:
         return getattr(self.backend, op.replace(".", "_"))(given)
 
     def attached(self, op: str, args: dict) -> int:
-        """workload.run or image.build on this process's own standard input, output and error (its
-        terminal, where it has one): the exit status. A signal this process gets while the workload runs
-        (docker.RELAYED) is handed on to it."""
-        return self.backend.attached(op, check(op, args))
+        """image.build, what it prints on this process's own standard output and error: the exit status. A signal this process gets
+        meanwhile (docker.RELAYED) is handed on to the build."""
+        given = check(op, args)
+        if op != "image.build":
+            raise Refused(f"{op}: image.build alone is run on its caller's output")
+        return self.backend.attached(op, given)
 
 
 def main() -> int:

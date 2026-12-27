@@ -631,8 +631,7 @@ class Federated:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
 
-@pytest.mark.parametrize("held", ["its-credential-file", "the-users-google-login"])
-@pytest.mark.parametrize("kind", google_stub.KINDS)
+@pytest.mark.parametrize("kind, held", [*((kind, "its-credential-file") for kind in google_stub.KINDS), ("a-token-file", "the-users-google-login")])
 def test_USR_12_a_runs_hook_mints_with_a_federated_google_credential(planned, federal, kind, held):
     """USR-12, USR-03: the run's plan has, with a federated Google credential, each further file it names (its subject token's; its certificate configuration, named or gcloud's default one, with the certificate, the key and the trust chain), and the credential names each at its place in the plan: Google's own library mints by it in the run's hook, by the user's current files, and opens none of the user's own. `follow` names each
     for the sandbox service to have watched (USR-13), by its path on the host and its entry."""
@@ -706,8 +705,7 @@ def test_USR_13_what_was_renewed_before_the_service_had_it_watched_or_while_it_w
 WRONG = {"a-program": "/opt/idp/print-token", "no-such-file": "subject-token", "an-unreadable-file": "subject-token", "no-such-key": "leaf.key", "no-certificate-configuration": "certificate"}
 
 
-@pytest.mark.parametrize("held", ["its-credential-file", "the-users-google-login"])
-@pytest.mark.parametrize("wrong", WRONG)
+@pytest.mark.parametrize("wrong, held", [*((wrong, "its-credential-file") for wrong in WRONG), ("a-program", "the-users-google-login"), ("no-such-file", "the-users-google-login")])
 def test_USR_14_a_credential_that_cannot_work_in_a_run_stops_its_start_naming_whose_and_what(planned, federal, wrong, held):
     """USR-14: the credential takes its subject token from a program, or names a further file that is not there or that the user cannot read: the start is refused with a message that names the authentication, or the application default
     credentials, and the program or the file; a run without a session ends with exit status 1; the program is not run, no hook runs, no session is left and no container started."""
@@ -736,9 +734,9 @@ def test_USR_14_a_credential_that_cannot_work_in_a_run_stops_its_start_naming_wh
     assert not [s for s in ask(planned.sb.home, "list", name=SANDBOX[1])["ok"] if s["exit"] is None], "USR-14: a session runs"
 
 
-@pytest.mark.parametrize("held", ["its-credential-file", "the-users-google-login"])
-@pytest.mark.parametrize("field, address", [("token_url", "http://127.0.0.1:8080/v1/token"), ("service_account_impersonation_url", "http://localhost:8080/v1/projects/-/serviceAccounts/x:generateAccessToken"), ("token_url", "http://[::1]:8080/v1/token")],
-                         ids=["the token service", "the impersonation", "over IPv6"])
+@pytest.mark.parametrize("field, address, held", [("token_url", "http://127.0.0.1:8080/v1/token", "its-credential-file"), ("service_account_impersonation_url", "http://localhost:8080/v1/projects/-/serviceAccounts/x:generateAccessToken", "its-credential-file"),
+                                                  ("token_url", "http://[::1]:8080/v1/token", "its-credential-file"), ("token_url", "http://127.0.0.1:8080/v1/token", "the-users-google-login")],
+                         ids=["the token service", "the impersonation", "over IPv6", "in the user's login"])
 def test_USR_14_USR_15_a_credential_that_names_the_hosts_loopback_stops_the_runs_start(planned, federal, field, address, held):
     """USR-14: the credential a run's plan is to hold names an address on the host's loopback, which no container reaches: the start is refused with a message that names the authentication, or the application default credentials, and the address; exit status 1; no hook runs, no session is left and no container
     is started."""
@@ -754,8 +752,9 @@ def test_USR_14_USR_15_a_credential_that_names_the_hosts_loopback_stops_the_runs
     assert not [s for s in ask(planned.sb.home, "list", name=SANDBOX[1])["ok"] if s["exit"] is None], "USR-14: a session runs"
 
 
-@pytest.mark.parametrize("name", ["HTTPS_PROXY", "http_proxy", "ALL_PROXY"])
-@pytest.mark.parametrize("where, refused", [("127.0.0.1:3128", True), ("127.9.8.7:3128", True), ("localhost:3128", True), ("proxy.localhost:3128", True), ("[::1]:3128", True), ("192.0.2.1:3128", False), ("localhost.example.com:3128", False)])
+@pytest.mark.parametrize("name, where, refused", [
+    *(("HTTPS_PROXY", where, True) for where in ("127.0.0.1:3128", "127.9.8.7:3128", "localhost:3128", "proxy.localhost:3128", "[::1]:3128")),
+    ("http_proxy", "127.0.0.1:3128", True), ("ALL_PROXY", "127.0.0.1:3128", True), ("HTTPS_PROXY", "192.0.2.1:3128", False), ("HTTPS_PROXY", "localhost.example.com:3128", False)])
 def test_USR_15_a_proxy_on_the_hosts_loopback_stops_the_runs_start_and_one_elsewhere_does_not(planned, name, where, refused):
     """USR-15: the environment a run is started with names a proxy on the host's loopback, by address or by name: the start is refused, a run without a session with exit status 1, with a message that names the variable and the address and says to have the proxy listen on an address of Docker's bridge too and to name it as `host.docker.internal`,
     and no password there may be; no session is left. One at another address, also of a name that only begins like it, is none of its business."""

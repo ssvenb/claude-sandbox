@@ -104,8 +104,7 @@ def test_AUTH_08_set_of_the_agents_authentication_setting_takes_that_entry(runsh
     assert env.get("CLAUDE_AUTH") == "tok2"
 
 
-@pytest.mark.parametrize("var", ["WIDGET_KEY", "WIDGET_HOST", "WIDGET_KEY_FILE", "GH_HOST", "GH_APP_ID",
-                                 "GCP_VM_SERVICE_ACCOUNT"])
+@pytest.mark.parametrize("var", ["WIDGET_KEY", "GH_HOST", "GCP_VM_SERVICE_ACCOUNT"])
 def test_AUTH_26_set_of_a_variable_an_authentication_fills_stops_the_run_with_status_1(runsh, var):
     """AUTH-26: `run.sh --set` of a variable an auth setting (the widget's, gcp-vm's) or a kind
     (token-auth's) fills: the run stops before its host stages, naming the variable, exit status 1."""

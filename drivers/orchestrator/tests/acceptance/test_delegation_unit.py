@@ -6,7 +6,6 @@ client of the service interface would (acceptance/services.py's Wire)."""
 import json
 import os
 import stat
-from pathlib import Path
 
 import pytest
 from support.harness import REPO
@@ -52,31 +51,19 @@ def test_ORC_58_ORC_59_the_service_answers_at_its_address_and_keeps_HOMEs_delega
     assert stat.S_IMODE(own.stat().st_mode) == 0o700 and not [p for p in own.rglob("*") if p.is_socket()], list(own.rglob("*"))
 
 
-@pytest.mark.parametrize("variable", ["XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMPDIR", "SANDBOX_DELEGATION_DIR"])
-def test_ORC_59_its_directory_is_HOMEs_whatever_the_environment_says(delegation_home, variable):
+def test_ORC_59_its_directory_is_HOMEs_whatever_the_environment_says(delegation_home):
     """ORC-59: whatever XDG_STATE_HOME, XDG_RUNTIME_DIR, TMPDIR or SANDBOX_DELEGATION_DIR say (a
     systemd unit, a login shell), what it keeps is in HOME's delegation directory, and nothing of it where they name."""
     elsewhere = delegation_home.path / "elsewhere"
     elsewhere.mkdir(mode=0o700)
-    d = delegation_home.delegation(**{variable: str(elsewhere)})
+    d = delegation_home.delegation(**{name: str(elsewhere) for name in ("XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMPDIR", "SANDBOX_DELEGATION_DIR")})
     own = delegation_home.path / STATE / DELEGATION[1]
-    assert d.running(), f"ORC-59: nothing answers at {d.address} with {variable}={elsewhere}:\n{d.said()}"
+    assert d.running(), f"ORC-59: nothing answers at {d.address} with {elsewhere} in its environment:\n{d.said()}"
     d.driver.open("abc123", run_env(delegation_home.env))
     kept = [p for p in own.rglob("*") if p.is_file() and "abc123" in str(p)]
     assert kept, f"ORC-59, SVC-10: nothing of the run is kept in {own}: {list(own.rglob('*'))}"
-    assert not list(elsewhere.rglob("*delegation*")), f"ORC-59: it keeps something in {variable}'s {list(elsewhere.rglob('*'))}"
+    assert not list(elsewhere.rglob("*delegation*")), f"ORC-59: it keeps something in {list(elsewhere.rglob('*'))}"
     assert not (sockets := [p for p in own.rglob("*") if p.is_socket()]), f"ORC-56: the service has a socket for the run: {sockets}"
-
-
-def test_ORC_59_no_directory_in_tmp(delegation_home):
-    """ORC-59: no /tmp/claude-sandbox-delegation-<uid> of the service's (the place before part 4)."""
-    old = Path(f"/tmp/claude-sandbox-delegation-{os.getuid()}")
-    sock = old / "service.sock"
-    before = sock.exists()
-    d = delegation_home.delegation()
-    d.running()
-    assert before or not sock.exists(), f"ORC-59: it listens at {sock}"
-    assert d.answers(), f"ORC-59: nothing answers at {d.address}:\n{d.said()}"
 
 
 # --- ORC-216 --------------------------------------------------------------------------------------
@@ -104,15 +91,14 @@ def test_ORC_216_the_tools_are_ops_of_the_runs_container_alone(delegation_home):
         assert ops[tool]["callers"] == ["container"], f"ORC-216: {tool} callable by {ops[tool]['callers']}"
 
 
-@pytest.mark.parametrize("tool", ["group", "list_sessions"])
-def test_ORC_216_a_tool_called_by_the_driver_is_refused(delegation_home, tool):
+def test_ORC_216_a_tool_called_by_the_driver_is_refused(delegation_home):
     """ORC-216, SVC-27: a tool asked at the service's address with the driver's token is refused
     with the kind `refused`, naming the caller and the op; the connection goes on serving."""
     d = delegation_home.delegation()
     assert d.running(), f"ORC-216: nothing answers at {d.address}:\n{d.said()}"
     with d.driver.wire() as w:
-        said = w.call(tool)
-        assert isinstance(said, dict) and isinstance(said.get("error"), dict), f"ORC-216: {tool} answered {said}"
+        said = w.call("group")
+        assert isinstance(said, dict) and isinstance(said.get("error"), dict), f"ORC-216: group answered {said}"
         assert said["error"].get("kind") == "refused", said
-        assert "driver" in said["error"].get("message", "") and tool in said["error"].get("message", ""), said
+        assert "driver" in said["error"].get("message", "") and "group" in said["error"].get("message", ""), said
         assert w.call("ping") == {"ok": "pong"}

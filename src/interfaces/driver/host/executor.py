@@ -609,7 +609,7 @@ def main() -> int:
     own = own_token()
     os.environ.pop(TOKEN_VARIABLE, None)
     if own is None:
-        environment.start("the job executor", log)  # JOB-04
+        environment.start(log)  # JOB-04
         try:
             own = file_token("executor")
         except Error as e:  # SEC-100

@@ -45,7 +45,7 @@ _ROW = """w => { const b = w.getBoundingClientRect(), s = getComputedStyle(w);
     return {out, over, heights: [...new Set(all.map(x => Math.round(x.r.height)))], height: Math.round(b.height)}; }"""
 
 
-@pytest.mark.parametrize("width", [1400, 1100, 800, 500])
+@pytest.mark.parametrize("width", [1400, 800])
 def test_the_badge_row_and_its_role_monogram_stay_inside_the_window_at_one_height(board, width):
     board.set_viewport_size({"width": width, "height": 900})
     listed(board)

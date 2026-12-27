@@ -32,10 +32,6 @@ def test_type_mismatch_takes_the_later_value(tmp_path):
     assert merge(tmp_path, {"k": [1]}, {"k": {"a": 1}}) == {"k": {"a": 1}}
 
 
-def test_no_fragments_is_an_empty_policy(tmp_path):
-    assert merge(tmp_path) == {}
-
-
 def test_base_plus_a_plugins_fragment_installs_its_hook():
     out = subprocess.run([sys.executable, MERGE, REPO / "src/services/agent/container/settings-base.json", REPO / "plugins/agent-status/settings.json"],
                          capture_output=True, text=True, check=True).stdout

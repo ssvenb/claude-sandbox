@@ -112,10 +112,12 @@ def test_every_client_of_a_home_reaches_its_one_daemon(held):
 
 
 def test_prompts_typed_while_the_sandbox_starts_wait_and_reach_the_agent_in_order(held):
-    s = held.start_run(STUB_BOOT="0.2")["session"]
+    (held.tmp / "hold").touch()  # its agent not started until both are typed
+    s = held.start_run()["session"]
     assert s["status"] == "starting"
     assert held.prompt(s["id"], "first, please")["waiting"] == 1
     assert held.prompt(s["id"], "then ask me")["waiting"] == 2 and prompts(held) == []  # nothing sent yet
+    (held.tmp / "hold").unlink()
     done = held.until(s["id"], lambda snap: snap["status"] == "question")
     assert prompts(held) == ["first, please", "then ask me"]
     assert not any(e.get("queued") for e in done["events"]) and held.get(s["id"])["waiting"] == 0

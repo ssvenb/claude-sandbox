@@ -757,7 +757,7 @@ class Service:
     # --- the daemon -------------------------------------------------------------------------------
 
     def bind(self) -> None:
-        """SVC-12, SVC-74: the port taken, on every address of the service's own container, whose published port is on loopback alone
+        """SVC-12, SVC-74: the port taken, on every address of the service's own container, of which the sandbox service's alone is published, on loopback
         (STK-10, SEC-96). Tried for IN_USE seconds where something else listens
         there; nobody is answered there before listen()."""
         until = time.monotonic() + IN_USE

@@ -136,7 +136,7 @@ def address(service: str, env=None) -> Address:
 
 
 def default(service: str) -> Address:
-    """Where it is on the host unless ADDRESSES says otherwise: its manifest's port, published on loopback (STK-10). The daemon's own port, always."""
+    """Where it is unless ADDRESSES says otherwise: at its manifest's port, on loopback, where the stack publishes the sandbox service's, for run.sh (STK-10). The daemon's own port, always."""
     return Address(HOST, int(manifest(service)["port"]))
 
 

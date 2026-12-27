@@ -71,8 +71,7 @@ def service(sb):
     (ORC-58, ORC-76) in the run's HOME, with the environment file and service key install.sh leaves
     there (acceptance/delegation_service.py's Delegating); `.root` the service's directory (ORC-59)."""
     host_environment(sb.home, {"PATH": sb.env["PATH"]})  # the stand-in docker first on it: the services go by their own (RTM-02)
-    env = {k: v for k, v in os.environ.items() if k != "SANDBOX_DELEGATION_DIR"}
-    both = Delegating(sb.home, {**env, "HOME": str(sb.home), "XDG_STATE_HOME": str(sb.tmp / "state")}, begin=False)
+    both = Delegating(sb.home, {**os.environ, "HOME": str(sb.home), "XDG_STATE_HOME": str(sb.tmp / "state")}, begin=False)
     both.root = sb.home / DELEGATION
     both.start()
     yield both

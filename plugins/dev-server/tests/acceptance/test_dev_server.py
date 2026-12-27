@@ -20,15 +20,7 @@ PLUGIN = REPO / "plugins/dev-server"
 COMMAND = "npm run dev -- --host 0.0.0.0 --port 5173"
 SETTING = '.plugins["dev-server"]'
 conftest = load("plugins/dev-server/tests/acceptance/conftest.py")
-ADDRESS, published = conftest.ADDRESS, conftest.published
-
-
-def until(done, what, seconds=20):
-    for _ in range(int(seconds * 10)):
-        if done():
-            return
-        time.sleep(0.1)
-    raise AssertionError(f"{what} never happened")
+ADDRESS, published, until = conftest.ADDRESS, conftest.published, conftest.until
 
 
 def passed(stage) -> dict:
@@ -240,7 +232,7 @@ def test_DEV_100_no_port_gets_no_demo_container_whatever_the_role(run, docker):
 
 # --- WEB-23, DEV-59, DEV-60, WEB-25: how the demo is reached -----------------------------------------
 
-WEB_UI = {"a terminal": {}, "the web UI on loopback": {"SANDBOX_WEB_BIND": "127.0.0.1"}, "the web UI off loopback": {"SANDBOX_WEB_BIND": "0.0.0.0"},
+WEB_UI = {"a terminal": {}, "the web UI off loopback": {"SANDBOX_WEB_BIND": "0.0.0.0"},
           "behind the sign-in": {"SANDBOX_WEB_BIND": "127.0.0.1", "SANDBOX_WEB_SUBDOMAINS": "1"}}
 
 

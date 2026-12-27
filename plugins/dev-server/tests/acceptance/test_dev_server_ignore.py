@@ -13,20 +13,13 @@ import time
 
 import pytest
 from common.host import Die
-from support.harness import REPO, git
+from support.harness import REPO, git, load
 
 PLUGIN = REPO / "plugins/dev-server"
 COMMAND = "npm run dev -- --host 0.0.0.0 --port 5173"
 SETTING = '.plugins["dev-server"].ignore'
+until = load("plugins/dev-server/tests/acceptance/conftest.py").until
 LOOKS = 3.5  # seconds in which the loop, which looks every 2, has looked and would have restarted
-
-
-def until(done, what, seconds=20):
-    for _ in range(int(seconds * 10)):
-        if done():
-            return
-        time.sleep(0.1)
-    raise AssertionError(f"{what} never happened")
 
 
 @pytest.fixture

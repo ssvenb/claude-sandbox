@@ -10,10 +10,10 @@ import shlex
 import pytest
 
 from acceptance import stack_host
-from acceptance.migrating import ORCHESTRATOR, SANDBOX_UNIT, SCRIPT, STAYS, SWEEP, at_home, differ, differs, in_volume, installed, left, migrate, plant, snapshot
+from acceptance.migrating import ORCHESTRATOR, SANDBOX_UNIT, SCRIPT, STAYS, UNITS, WEB, at_home, differ, differs, in_volume, installed, left, migrate, plant, snapshot
 from acceptance.stack_host import BEFORE, NAME, STATE, answering
 from acceptance.stack_runs import PROJECT, Runs, lay_out, names
-from acceptance.stack_stub import IN_THE_STACK
+from acceptance.stack_stub import EVERY, OF_DRIVERS
 
 
 @pytest.fixture
@@ -33,7 +33,7 @@ def refused(done) -> bool:
 @pytest.mark.parametrize("answers", [True, False], ids=["its sandbox service answering", "its sandbox service stopped"])
 def test_MIG_02_MIG_03_MIG_14_SBX_49_STO_12_the_three_commands_move_it_and_its_sessions_can_be_resumed(host, answers):
     """MIG-02, MIG-03, MIG-08 to MIG-10, MIG-13 to MIG-15, SBX-49, STO-12, WEB-37: a chat and a terminal session of the version before run. install-host.sh and ./install.sh are refused, naming the script, and the sessions run on. The script ends them and says so: how many, and what is lost, first (where the sandbox service of before is stopped: that it cannot tell), then each by its id, project and title; the
-    `on_exit` hook of each run has run once, no process, container, unit or credential of before is left. Then install-host.sh and ./install.sh go on, with exit status 0: the seven services run in the stack, the orchestrator driver's unit and the sweep's timer run again; both sessions are listed as ended, not lost, with their conversations (MIG-11), and each is resumed; what else the home held is in the stack's volume as it was. The script run once more, with those
+    `on_exit` hook of each run has run once, no process, container, unit or credential of before is left. Then install-host.sh and ./install.sh go on, with exit status 0: the seven services, the user's executor and the sweep run in the stack (STK-30), the orchestrator driver's unit runs again, and of the units that the script removed none is registered anew but a driver's; both sessions are listed as ended, not lost, with their conversations (MIG-11), and each is resumed; what else the home held is in the stack's volume as it was. The script run once more, with those
     running, changes nothing, says so and ends with status 0."""
     installed(host, lay_out=lambda: lay_out(host), update=False)
     runs = Runs(host)
@@ -77,10 +77,12 @@ def test_MIG_02_MIG_03_MIG_14_SBX_49_STO_12_the_three_commands_move_it_and_its_s
 
     for command, done in (("MIG-02: install-host.sh", host.install_host()), ("MIG-03: ./install.sh", host.install())):
         assert done.status == 0, f"{command} after the migration: exit status {done.status}:\n{done.said[-3000:]}"
-    assert set(host.ids()) == set(IN_THE_STACK), f"STK-01: in the stack there run {sorted(host.ids())}"
+    assert set(host.ids()) == set(EVERY) - set(OF_DRIVERS["web"]), f"STK-01, STK-30: in the stack there run {sorted(host.ids())}"
     answering(host, 120)
-    units = host.sh(f"systemctl --user is-active {ORCHESTRATOR} {SWEEP[0]}; true", user=NAME).split()
-    assert units == ["active", "active"], f"MIG-13: after ./install.sh the orchestrator driver's unit and the sweep's timer are {units}: what the script leaves of them stands in install.sh's way"
+    unit = host.sh(f"systemctl --user is-active {ORCHESTRATOR}; true", user=NAME).strip()
+    assert unit == "active", f"MIG-13: after ./install.sh the orchestrator driver's unit is {unit}: what the script leaves of it stands in install.sh's way"
+    units = {name.removesuffix(".d") for name in host.sh(f"find {UNITS} -name 'claude-sandbox-*' -printf '%f\\n'", user=NAME).split()}
+    assert units <= {ORCHESTRATOR, WEB}, f"STK-30, JOB-03, SVC-63: ./install.sh registered {sorted(units - {ORCHESTRATOR, WEB})}"
     listed = host.until(lambda: (now := runs.sessions()) and all(now.get(s.id, {}).get("exit") is not None for s in sessions) and now, 120, 1) or runs.sessions()
     for s in sessions:
         summary = listed.get(s.id)

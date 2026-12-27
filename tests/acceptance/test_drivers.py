@@ -1,6 +1,7 @@
 """The drivers as both installers install them (REQUIREMENTS.md › Installation and running ›
 Drivers): what each driver's manifest declares, in a checkout of drivers of its own (a, b, and c
 without a manifest; installers.drivers), and this repository's cli driver."""
+import json
 import os
 import re
 
@@ -15,7 +16,7 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a u
 # --- INST-57, INST-58 ------------------------------------------------------------------------------
 
 def test_inst_57_inst_58_install_sh_installs_of_each_driver_what_its_manifest_declares_and_nothing_else(host):
-    """INST-57: a's and b's launchers and units, and their hooks; INST-58: nothing of c, which has
+    """INST-57: a's and b's launchers, and their hooks, and no user unit; INST-58: nothing of c, which has
     no manifest (not even its hook run)."""
     host.session()
     root = drivers(host)
@@ -23,12 +24,12 @@ def test_inst_57_inst_58_install_sh_installs_of_each_driver_what_its_manifest_de
     assert done.returncode == 0, done.stdout + done.stderr
     assert {p.name: os.readlink(p) for p in host.bin().iterdir()} == {
         "a-cmd": f"{root}/drivers/a/run.sh", "b-cmd": f"{root}/drivers/b/b.sh"}
-    assert drivers_units(host.user_units(), root) == ["a.service", "b.service"]  # the user's executor's aside (JOB-03)
+    assert drivers_units(host.user_units(), root) == [] and not calls(done, "systemctl --user enable", "systemctl --user start"), done.log
     assert sorted(c.split()[1] for c in calls(done, "hook ")) == ["a", "b"]
 
 
 def test_inst_57_inst_58_install_host_installs_nothing_the_manifests_do_not_declare(host):
-    """INST-57, INST-58: install-host.sh, from a copy with drivers a and b (their units user units)
+    """INST-57, INST-58: install-host.sh, from a copy with drivers a and b
     and c (no manifest): no unit of any of them, no hook run."""
     host.root()
     root = drivers(host)
@@ -41,7 +42,7 @@ def test_inst_57_inst_58_install_host_installs_nothing_the_manifests_do_not_decl
 # --- INST-59 ---------------------------------------------------------------------------------------
 
 BAD = [("{not json", "not valid JSON"),
-       ({**A, "units": [{"name": "a.service", "command": "serve.sh", "user": "root"}]}, "user"),
+       ({**A, "units": [{"name": "a.service", "command": "run.sh"}]}, "units"),
        ({**A, "launchers": "a-cmd"}, "launchers")]
 
 
@@ -86,14 +87,12 @@ def test_inst_59_install_host_without_python3_installs_its_packages_then_checks_
 
 @pytest.mark.parametrize("a, b, names", [
     ({**A, "launchers": [{"name": "b-cmd", "command": "run.sh"}]}, B, ("drivers/a/driver.json", "drivers/b/driver.json", "b-cmd")),
-    ({**A, "units": [{"name": "b.service", "command": "serve.sh"}], "flags": []}, B,
-     ("drivers/a/driver.json", "drivers/b/driver.json", "b.service")),
     (A, {**B, "flags": [{"name": "--a-opt", "help": "x"}]}, ("drivers/a/driver.json", "drivers/b/driver.json", "--a-opt")),
     (A, {**B, "flags": [{"name": "--dev", "help": "x"}]}, ("drivers/b/driver.json", "--dev", "install.sh")),
     (A, {**B, "flags": [{"name": "--skip", "value": "X", "help": "x"}]}, ("drivers/b/driver.json", "--skip", "install.sh")),
-], ids=["a launcher", "a unit", "a flag", "install.sh's --dev", "install.sh's --skip"])
+], ids=["a launcher", "a flag", "install.sh's --dev", "install.sh's --skip"])
 def test_inst_60_two_drivers_declaring_one_thing_stop_install_sh_naming_both(host, a, b, names):
-    """INST-60: the same launcher, unit or flag in two drivers, or one of install.sh's own flags in
+    """INST-60: the same launcher or flag in two drivers, or one of install.sh's own flags in
     a driver: an error naming both, before changing anything."""
     root = drivers(host, a=a, b=b)
     done = host.install(root=root)
@@ -126,12 +125,17 @@ def test_inst_62_help_lists_each_drivers_flag_with_its_driver_and_help(host):
         assert text in named[0] and re.search(rf"\b{driver}\b", rest), named[0]
 
 
-def test_inst_62_help_lists_this_repositorys_web_driver_flag(host):
-    """INST-62: the web driver's --bind, with its driver's name and its manifest's help."""
+def test_inst_62_help_lists_this_repositorys_web_drivers_flags(host):
+    """INST-62: each flag of the web driver's (WEB-336, WEB-16, WEB-120, WEB-276), with its driver's name and the help its manifest gives."""
     done = host.run(REPO / "install.sh", "--help")
     assert done.returncode == 0
-    [line] = [it for it in done.stdout.splitlines() if it.lstrip().startswith("--bind")]
-    assert "web" in line and "listens on HOST" in done.stdout
+    lines = done.stdout.splitlines()
+    for flag in ("--bind", "--port", "--allow-host", "--sign-in", "--sign-in-port", "--sign-in-domain", "--sign-in-flag", "--tls-cert", "--tls-key"):
+        named = [line for line in lines if line.split()[:1] == [flag]]
+        assert len(named) == 1 and re.search(r"\bweb\b", named[0]), f"INST-62: {flag}: {named}\n{done.stdout}"
+    declared = {f["name"]: f.get("help") for f in json.loads((REPO / "drivers/web/driver.json").read_text())["flags"]}
+    said = " ".join(done.stdout.split())
+    assert not [flag for flag, text in declared.items() if not text or " ".join(text.split()) not in said], "INST-62: the manifest's help is not there"
 
 
 def test_inst_103_help_changes_nothing(host):
@@ -168,12 +172,12 @@ def test_inst_64_no_launchers_links_none(host):
     done = host.install("--no-launchers", root=root)
     assert done.returncode == 0, done.stdout + done.stderr
     assert not host.bin().exists() or list(host.bin().iterdir()) == []
-    assert (host.user_units() / "a.service").exists()
+    assert calls(done, "hook a "), "the check itself: the driver is not installed"
 
 
 # --- INST-65, INST-66, INST-67 ---------------------------------------------------------------------
 
-def test_inst_65_a_hook_runs_as_name_after_the_environment_before_its_launchers_and_units(host):
+def test_inst_65_a_hook_runs_as_name_after_the_environment_before_its_launchers(host):
     """INST-65."""
     host.session()
     root = drivers(host)
@@ -182,9 +186,8 @@ def test_inst_65_a_hook_runs_as_name_after_the_environment_before_its_launchers_
     [hook_a] = calls(done, "hook a ")
     assert hook_a.split()[2] == ME
     assert not hook_a.rstrip().endswith("linked")
-    at = {p: next(i for i, c in enumerate(done.log) if c.startswith(p))
-          for p in ("uv sync", "hook a", "systemctl --user enable --now a.service")}
-    assert at["uv sync"] < at["hook a"] < at["systemctl --user enable --now a.service"]
+    at = {p: next(i for i, c in enumerate(done.log) if c.startswith(p)) for p in ("uv sync", "hook a")}
+    assert at["uv sync"] < at["hook a"] and (host.bin() / "a-cmd").is_symlink()
 
 
 def test_inst_66_a_hook_gets_the_checkout_yes_dev_and_its_own_flags_alone(host):
@@ -212,7 +215,7 @@ def test_inst_67_a_failing_hook_stops_install_sh_naming_its_driver_with_status_1
     root = drivers(host, a_hook="exit 3\n")
     done = host.install(root=root)
     assert done.returncode == 1 and ("the a driver" in done.stderr or "drivers/a/" in done.stderr), done.stderr
-    assert calls(done, "systemctl --user enable") == []
+    assert not host.bin().exists() and "stack.up" not in host.stack.ops(), host.stack.ops()
 
 
 # --- INST-76 ---------------------------------------------------------------------------------------

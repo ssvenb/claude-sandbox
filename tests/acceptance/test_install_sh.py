@@ -15,7 +15,7 @@ from acceptance.installers import ME, calls, changes, drivers_units, file_hosts
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 
 HOST_HINT = f"run: sudo {REPO}/install-host.sh --user {ME}"
-WEB = "claude-sandbox-web.service"
+ADDRESS = "0.0.0.0"  # for `--bind`: one that every host has (STK-32)
 
 
 def home_state(host):
@@ -28,40 +28,24 @@ def home_state(host):
 
 
 def ready(host):
-    """A host with what install.sh needs: a systemd user session, Node for the web driver's hook,
+    """A host with what install.sh needs: a systemd user session, root's part and the stack,
     git (a checkout's origin) and jq for real."""
     host.session()
-    host.node()
     host.stub("jq", 'exec /usr/bin/jq "$@"\n')
     host.stub("git", 'echo https://github.com/o/app.git\n')
-
-
-def effective_exec_start(host, unit):
-    """The command systemd runs for a user unit: its ExecStart=, as its drop-ins (in order) set it."""
-    lines = (host.user_units() / unit).read_text().splitlines()
-    dropins = host.user_units() / f"{unit}.d"
-    for conf in sorted(dropins.glob("*.conf")) if dropins.is_dir() else []:
-        lines += conf.read_text().splitlines()
-    command = None
-    for line in lines:
-        if line.startswith("ExecStart="):
-            command = line[len("ExecStart="):] or None
-    return command
 
 
 # --- INST-19, INST-20 ------------------------------------------------------------------------------
 
 def test_inst_19_install_sh_installs_the_environment_and_every_driver(host):
     """INST-19: as NAME, without root: the Python environment, and every driver under drivers/
-    (cli, orchestrator, web): their hooks, launchers and units."""
+    (cli, orchestrator, web): the launcher one of them has, and no unit; the others are containers (INST-57, STK-30: test_web_options.py)."""
     ready(host)
     done = host.install()
     assert done.returncode == 0, done.stdout + done.stderr
     assert [c for c in calls(done, "uv sync") if f"--project {REPO}" in c]
-    assert sorted(p.name for p in host.bin().iterdir()) == ["claude-sandbox", "claude-sandbox-web"]
-    assert [n for n in drivers_units(host.user_units()) if n.endswith(".service")] == [
-        "claude-sandbox-orchestrator.service", WEB]  # beside the user's executor's (JOB-03)
-    assert "npm run build" in done.log  # the web driver's hook
+    assert sorted(p.name for p in host.bin().iterdir()) == ["claude-sandbox"]
+    assert drivers_units(host.user_units()) == [] and "stack.up" in host.stack.ops()
 
 
 def test_inst_20_install_sh_installs_nothing_machine_wide(host):
@@ -115,31 +99,34 @@ def test_inst_21_a_missing_host_tool_stops_install_sh_naming_it_and_install_host
 
 def test_inst_25_inst_107_a_second_run_changes_nothing_the_first_set_up_and_exits_0(host):
     """INST-25, INST-107: every driver, --dev, a project and its group, --bind: run again with the
-    same arguments and environment, nothing in HOME differs, no unit is enabled, reloaded or
-    restarted, and the run exits 0."""
+    same arguments and environment, nothing in HOME differs, no image is built, the stack is handed the
+    same options, and the run exits 0."""
     ready(host)
     (app := host.tmp / "app").mkdir()
-    args = ("--dev", "--group", "work", "--project", app, "--bind", "box.vpn.example")
+    args = ("--dev", "--group", "work", "--project", app, "--bind", ADDRESS)
     first = host.install(*args)
     assert first.returncode == 0, first.stdout + first.stderr
     before = home_state(host)
-    assert any(p.endswith("bind.conf") for p in before) and any(p.endswith("app.json") for p in before)
+    options = host.stack.options
+    assert options and any(p.endswith("app.json") for p in before)
+    host.stack.asked.clear()
     again = host.install(*args)
     assert again.returncode == 0, again.stdout + again.stderr
     assert [c for c in changes(again) if c.startswith("systemctl")] == []
     assert home_state(host) == before
+    assert "image.build" not in host.stack.ops() and host.stack.options == options, host.stack.ops()
 
 
 # --- INST-26, INST-53, INST-54, INST-55 ------------------------------------------------------------
 
 def test_inst_26_a_skipped_driver_gets_nothing(host):
-    """INST-26: --skip web (repeatable, with --skip orchestrator): no hook, launcher or unit of either."""
+    """INST-26: --skip web (repeatable, with --skip orchestrator): no hook, launcher or unit of either; their containers: test_web_options.py."""
     ready(host)
     done = host.install("--skip", "web", "--skip", "orchestrator")
     assert done.returncode == 0, done.stdout + done.stderr
     assert sorted(p.name for p in host.bin().iterdir()) == ["claude-sandbox"]
-    assert drivers_units(host.user_units()) == []  # the user's executor's aside (JOB-03)
-    assert [c for c in done.log if c.startswith("npm") or WEB in c or "orchestrator" in c] == []
+    assert drivers_units(host.user_units()) == []
+    assert [c for c in done.log if c.startswith("npm") or "claude-sandbox-web" in c or "orchestrator" in c] == []
 
 
 def test_inst_53_skip_naming_no_driver_stops_naming_the_drivers_before_changing_anything(host):
@@ -152,28 +139,24 @@ def test_inst_53_skip_naming_no_driver_stops_naming_the_drivers_before_changing_
 
 
 def test_inst_54_a_skipped_driver_keeps_what_an_earlier_run_installed(host):
-    """INST-54: its launcher, unit and drop-in, as they were; its unit neither restarted nor
-    repointed."""
+    """INST-54: the launcher an earlier run linked, of another checkout even, is as it was. Its containers: test_web_options.py."""
     ready(host)
-    assert host.install("--bind", "box").returncode == 0
-    unit = host.user_units() / WEB
-    unit.write_text(unit.read_text().replace(f"{REPO}/drivers/web/serve.sh", "/elsewhere/drivers/web/serve.sh"))
-    before = home_state(host)
-    done = host.install("--skip", "web")
+    assert host.install().returncode == 0
+    launcher = host.bin() / "claude-sandbox"
+    launcher.unlink()
+    launcher.symlink_to("/elsewhere/run.sh")
+    done = host.install("--skip", "cli")
     assert done.returncode == 0, done.stdout + done.stderr
-    after = home_state(host)
-    web = [p for p in before if "web" in p and "environment" not in p]
-    assert web and {p: after.get(p) for p in web} == {p: before[p] for p in web}
-    assert [c for c in done.log if WEB in c] == []
+    assert launcher.is_symlink() and os.readlink(launcher) == "/elsewhere/run.sh"
 
 
 def test_inst_55_a_flag_of_a_skipped_driver_is_ignored_and_said(host):
-    """INST-55: --bind with --skip web: said, ignored, and the run goes on."""
+    """INST-55: --bind with --skip web: said, ignored (a HOST that is no address of the host's stops nothing: STK-32), and the run goes on."""
     ready(host)
-    done = host.install("--skip", "web", "--bind", "box")
+    done = host.install("--skip", "web", "--bind", "no-such-name.invalid")
     assert done.returncode == 0, done.stdout + done.stderr
     assert "--bind" in done.stderr and "ignored" in done.stderr
-    assert not (host.user_units() / f"{WEB}.d").exists() and not (host.user_units() / WEB).exists()
+    assert not host.stack.options.get("web"), host.stack.options
 
 
 # --- INST-27 ---------------------------------------------------------------------------------------
@@ -230,31 +213,3 @@ def test_inst_51_a_project_without_a_group_stops_before_changing_anything(host):
     done = host.install("--project", app)
     assert done.returncode != 0 and "--group" in done.stderr
     assert done.log == [] and not host.home.exists()
-
-
-# --- INST-29, INST-109; SECURITY.md: INST-30, INST-102 --------------------------------------------
-
-def test_inst_29_inst_30_bind_has_the_web_service_listen_on_host_without_a_login(host):
-    """INST-29, INST-30: the web unit (a user unit) runs its server with --bind HOST and
-    --insecure-no-login."""
-    ready(host)
-    done = host.install("--bind", "box.vpn.example")
-    assert done.returncode == 0, done.stdout + done.stderr
-    command = effective_exec_start(host, WEB).split()
-    assert command[0] == f"{REPO}/drivers/web/serve.sh"
-    at = command.index("--bind")
-    assert command[at + 1] == "box.vpn.example" and "--insecure-no-login" in command
-
-
-def test_inst_109_inst_102_without_bind_the_web_service_is_on_loopback_with_its_login(host):
-    """INST-109, INST-102: whatever an earlier run was given, a run without --bind has the web
-    unit run its server without --bind (its default, loopback) and without --insecure-no-login,
-    and restarts it onto that."""
-    ready(host)
-    assert host.install("--bind", "box.vpn.example").returncode == 0
-    done = host.install()
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert effective_exec_start(host, WEB) == f"{REPO}/drivers/web/serve.sh"
-    assert f"systemctl --user restart {WEB}" in done.log
-    fresh = host.install()
-    assert fresh.returncode == 0 and effective_exec_start(host, WEB) == f"{REPO}/drivers/web/serve.sh"

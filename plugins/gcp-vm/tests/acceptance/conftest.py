@@ -255,10 +255,11 @@ class Gcp:
         container = self.broker(run_id)
         folder = self.sb.tmp / f"agent-{run_id}"
         folder.mkdir(exist_ok=True)
-        file = folder / SECRET
-        if "secret" in (held := container.secret()):
-            file.write_text(held["secret"])
-            file.chmod(0o600)
+        if "secret" in (held := container.secret()):  # renamed into place: a `vm` that runs already reads the old one or the new one, never an empty one
+            fresh = self.sb.tmp / f"agent-{run_id}-{os.urandom(4).hex()}"
+            fresh.write_text(held["secret"])
+            fresh.chmod(0o600)
+            fresh.replace(folder / SECRET)
         passed = dict(e.removeprefix("env:").split("=", 1) for e in self.stages[run_id].spec.entries if e.startswith("env:")) if run_id in self.stages else {}
         return names_env({**os.environ, **passed, "SANDBOX_HANDED": str(folder), "HOME": str(self.agent_home), "PATH": self.sb.env["PATH"], **env},
                          gcp_vm=container.address if broker else NOWHERE)

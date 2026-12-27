@@ -59,14 +59,15 @@ OWNER = "claude-sandbox.owner"  # the label of each container the broker started
 
 STATE, SHARE, MIRRORS = ".local/state/claude-sandbox", ".local/share/claude-sandbox", ".agent-workspaces"  # what the version before kept, in the home
 LIVE = ("service.key", "driver.token", "executor.token")  # of STATE what the new version goes by still (until step 5.11 of stage 5)
+OPEN = r"(run\.json|\.run\.json\..*)"  # a service's record of an open run, which has its environment and so its secrets; and one that was being written
 # What is copied: where it is in the home, where in the volume, and what of it is left out, by its path in there: what the services had there of
-# themselves and of runs that were open (whose environment has secrets), all of which the new ones make anew.
+# themselves and of runs that were open, all of which the new ones make anew.
 COPIED = [
     (f"{STATE}/sessions", "state/sessions", re.compile(r"runs|daemon\.sock|[^/]+/sock")),
     (f"{STATE}/runs", "state/runs", None),
     (f"{STATE}/agent/homes", "state/agent/homes", None),
-    (f"{STATE}/agent/runs", "state/agent/runs", re.compile(r"[^/]+/run\.json")),
-    (f"{STATE}/plugin-data", "state/plugin-data", re.compile(r"daemon\.sock|runs/[^/]+/run\.json")),
+    (f"{STATE}/agent/runs", "state/agent/runs", re.compile(rf"[^/]+/{OPEN}")),
+    (f"{STATE}/plugin-data", "state/plugin-data", re.compile(rf"daemon\.sock|runs/[^/]+/{OPEN}")),
     (f"{SHARE}/data", "data/data", None),
 ]
 MARK = ".migrating"  # in the volume, from before the copy until all else is done: what is in there is this script's own, to be copied anew
@@ -324,19 +325,21 @@ class Copy:
     def add(self, source: int, target: str | None, left_out=None, change=None, under: str = "") -> None:
         """All that is in the directory open as `source`; `target` a directory that is there. `change(path in here, data)` answers a file's data as it is to be."""
         for name in os.listdir(source):
-            path, to = f"{under}{name}", None if target is None else f"{target}/{name}"
+            path, to = f"{under}{name}", None if target is None else f"{target}/{name}"  # an agent may have chosen it: printable() before it is said
             if left_out is not None and left_out.fullmatch(path):
                 continue
             self.at = path
             try:
                 its = os.stat(name, dir_fd=source, follow_symlinks=False)
                 kind = stat.S_IFMT(its.st_mode)
-                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=source) if kind in (stat.S_IFDIR, stat.S_IFREG) else None
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=source) if kind == stat.S_IFDIR or kind == stat.S_IFREG and to is not None else None
             except FileNotFoundError:
                 continue  # it went meanwhile
             try:
                 if fd is not None and os.fstat(fd)[:3] != its[:3]:  # its mode, inode and device
-                    raise Stop(f"{path} was replaced as it was copied")
+                    if to is None:
+                        continue  # the services run still, and write theirs
+                    raise Stop(f"{printable(path)} was replaced as it was looked at")
                 self.one(name, source, fd, its, kind, to, left_out, change, path)
             finally:
                 if fd is not None:
@@ -364,7 +367,7 @@ class Copy:
         elif kind in (stat.S_IFIFO, stat.S_IFSOCK):
             os.mknod(to, kind | 0o600)
         else:
-            warn(f"{path} is a device, which is not copied.")
+            warn(f"{printable(path)} is a device, which is not copied.")
             return
         if to is not None:
             self.alike(to, its)
@@ -460,6 +463,7 @@ class Migration:
         self.volume = f"claude-sandbox-{user.pw_uid}"  # the stack's, by the name root's stack.py has for it
         self.kept = 0  # bytes that what is to be copied takes
         self.old = True  # whether the version before runs, or can again: until all is copied
+        self.copied = False
         self.answers = False  # whether the old sandbox service says which sessions run
         self.there: list[dict] = []  # the sessions that ran as it began
         self.ended: list[dict] = []
@@ -546,7 +550,7 @@ class Migration:
             finally:
                 os.close(fd)
         if (name := linked(self.home, f"{SHARE}/data")) is not None:  # copied as a link, a project's data would stay behind
-            raise Stop(f"{self.home / SHARE / 'data' / name} is a symbolic link: this follows none, and the data of that project would not be copied. Put the directory itself there")
+            raise Stop(f"{self.home / SHARE / 'data' / printable(name)} is a symbolic link: this follows none, and the data of that project would not be copied. Put the directory itself there")
         self.kept = self.counted(*((place, left_out) for place, _, left_out in COPIED))
         room = os.statvfs(volume or Path(self.docker("info", "--format", "{{.DockerRootDir}}"), "volumes"))
         free = room.f_bavail * room.f_frsize + there
@@ -626,11 +630,11 @@ class Migration:
                 copy.add(fd, str(top / to), left_out, as_now if to == "state/sessions" else None)
                 copy.alike(str(top / to), os.fstat(fd))
             except OSError as e:
-                raise Stop(f"{self.home / place}/{copy.at} could not be copied: {e.strerror or e}") from None
+                raise Stop(f"{self.home / place}/{printable(copy.at)} could not be copied: {e.strerror or e}") from None
             finally:
                 os.close(fd)
         os.sync()  # on the disk, before anything of the version before goes
-        self.old = False
+        self.old, self.copied = False, True
 
     @staticmethod
     def empty(top: Path) -> None:
@@ -647,16 +651,16 @@ class Migration:
                 os.chown(top, self.user.pw_uid, self.user.pw_gid)
 
     def put_back(self) -> str:
-        """The units that this stopped started again, once nothing cuts this short any more; and the volume emptied, which may have filled the disk: what
-        became of it, for whoever reads why this stopped."""
+        """The volume emptied, which may have filled the disk, and then the units that this stopped started again, once nothing cuts this short any more:
+        what became of it, for whoever reads why this stopped."""
         for sig in SIGNALS:
             signal.signal(sig, signal.SIG_IGN)
-        left = self.ran
-        with suppress(Stop, OSError):
-            left = self.as_user(start_user_units, self.ran) if self.ran else []
         with suppress(Stop, OSError):
             if (top := self.lies()) is not None and (top / MARK).exists():
                 self.empty(top)
+        left = self.ran
+        with suppress(Stop, OSError):
+            left = self.as_user(start_user_units, self.ran) if self.ran else []
         if not self.ran:
             return "Nothing of the version before ran as this began"
         if left:
@@ -718,6 +722,11 @@ class Migration:
     def say_left(self) -> None:
         """What stays in the home, which nothing reads any more, and how it is removed; but for what the new version goes by there still."""
         there = [place for place in (STATE, MIRRORS, SHARE) if (self.home / place).is_dir()]
+        if not self.copied:
+            say(f"  Nothing was copied: {SANDBOX} was not there, so there was no whole installation of the version before.")
+            if there:
+                say(f"  What lies in {', '.join(str(self.home / place) for place in there)} is there alone, and stays as it is: keep it.")
+            return
         if not there:
             return
         whole = " ".join(shlex.quote(str(self.home / place)) for place in there if place != STATE)

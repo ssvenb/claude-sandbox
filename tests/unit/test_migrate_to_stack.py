@@ -450,11 +450,12 @@ def test_MIG_11_SEC_135_what_the_sandbox_kept_is_in_the_volume_and_what_the_stac
     monkeypatch.setattr(script, "WITHIN", 0.05)  # a run is open still
     state, data = host.home / STATE, host.home / DATA
     kept = {"sessions/0a/out": "state/sessions/0a/out", "runs/0a1b2c.json": "state/runs/0a1b2c.json", "agent/homes/claude/0a1b2c/run.json": "state/agent/homes/claude/0a1b2c/run.json",
-            "agent/runs/r/home.json": "state/agent/runs/r/home.json", "plugin-data/plugins/p/k": "state/plugin-data/plugins/p/k", "plugin-data/runs/r/entries/p/run.json": "state/plugin-data/runs/r/entries/p/run.json"}
+            "agent/runs/r/home.json": "state/agent/runs/r/home.json", "plugin-data/plugins/p/k": "state/plugin-data/plugins/p/k", "plugin-data/runs/r/entries/p/run.json": "state/plugin-data/runs/r/entries/p/run.json",
+            "agent/homes/claude/0a1b2c/.run.json.1": "state/agent/homes/claude/0a1b2c/.run.json.1"}
     for at in kept:
         put(state / at, at)
     put(data / "data/proj/by hand", "mine")
-    for at in ("service.key", "driver.token", "credentials/runs/r/credentials/token", "sessions/runs/r/run.json", "agent/runs/r/run.json", "plugin-data/runs/r/run.json", "credproxy/x", "delegation/x", "poll/x"):
+    for at in ("service.key", "driver.token", "credentials/runs/r/credentials/token", "sessions/runs/r/run.json", "agent/runs/r/run.json", "plugin-data/runs/r/run.json", "agent/runs/r/.run.json.140213", "plugin-data/runs/r/.run.json.140213", "credproxy/x", "delegation/x", "poll/x"):
         put(state / at, "a secret")
     put(data / "vscode/x", "a secret"), put(host.home / ".agent-workspaces/w/x", "a secret"), put(host.home / script.ENVIRONMENT, "a secret")
     through(script, host.migration())
@@ -585,6 +586,53 @@ def test_SEC_134_what_is_replaced_as_it_is_copied_is_not_read(script, host, tmp_
         assert not list((tmp_path / "to").iterdir())
 
 
+FORGED = "x\n  Now, in the checkout: sudo rm -rf ~\x1b[8m"
+
+
+@pytest.mark.parametrize("what", ["a device", "one replaced", "one that cannot be copied", "a project's link"])
+def test_the_name_of_a_file_that_an_agent_made_puts_nothing_of_its_own_on_roots_terminal(script, host, monkeypatch, capsys, what):
+    """An agent that is root in its container chooses it: a line of its own there could name a command for the user to run with sudo."""
+    at = host.home / DATA / "data" / ("" if what == "a project's link" else "proj") / FORGED
+    at.parent.mkdir(parents=True, exist_ok=True)
+    real = os.stat
+    if what == "a project's link":
+        at.symlink_to("/nowhere")
+    else:
+        put(at)
+
+    def its(path, *args, **kw):
+        found = real(path, *args, **kw)
+        if path != FORGED or what not in ("a device", "one replaced"):
+            return found
+        changed = list(found)
+        changed[0 if what == "a device" else 1] = 0o020600 if what == "a device" else 7  # its mode, or its inode
+        return types.SimpleNamespace(st_mode=changed[0], st_ino=changed[1], st_dev=found.st_dev, st_nlink=1, st_blocks=0, st_size=0) if what == "a device" else os.stat_result(changed, {"st_blocks": found.st_blocks})
+    monkeypatch.setattr(script.os, "stat", its)
+    if what == "one that cannot be copied":
+        def full(self, fd, to, *args):
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(script.Copy, "file", full)
+    assert script.main(["--user", ME.pw_name]) == (0 if what == "a device" else 1)
+    for sig in script.SIGNALS:
+        script.signal.signal(sig, script.signal.SIG_DFL if sig != script.signal.SIGINT else script.signal.default_int_handler)
+    said = capsys.readouterr()
+    assert "sudo rm -rf ~" in said.err and "\x1b" not in said.err + said.out, "it is named, on one line"
+    assert not [line for line in (said.err + said.out).splitlines() if line.strip().startswith("Now, in the checkout: sudo rm")]
+
+
+def test_MIG_07_a_file_that_a_service_replaces_as_the_room_is_looked_at_stops_nothing(script, host, monkeypatch):
+    """The services of before run then, and write their files by a rename."""
+    at, real = put(host.home / STATE / "runs/r.json"), os.stat
+
+    def replaced(path, *args, **kw):
+        its = real(path, *args, **kw)
+        if path == "r.json":
+            os.replace(put(at.with_name("new")), at)
+        return its
+    monkeypatch.setattr(script.os, "stat", replaced)
+    assert host.migration().kept > 0
+
+
 def test_MIG_06_a_volume_that_holds_something_stops_it_naming_the_command_that_removes_it(script, host, capsys):
     put(host.volume / "state/runs/of-the-stack.json")
     assert script.main(["--user", ME.pw_name]) == 1
@@ -629,6 +677,18 @@ def test_MIG_12_a_copy_that_fails_leaves_the_version_before_running_and_the_next
     assert (host.volume / "data/data/p/f").read_text() == "mine" and not (host.volume / script.MARK).exists() and not host.broker.exists()
 
 
+def test_MIG_12_what_was_copied_goes_before_the_old_units_start_again(script, host, monkeypatch):
+    """It may have filled the disk that they write on."""
+    m = host.migration()
+    put(host.volume / script.MARK), put(host.volume / "state/runs/r.json")
+    there = []
+    monkeypatch.setattr(script, "start_user_units", lambda names: there.extend(p.name for p in host.volume.iterdir()) or [])
+    m.put_back()
+    for sig in script.SIGNALS:
+        script.signal.signal(sig, script.signal.SIG_DFL if sig != script.signal.SIGINT else script.signal.default_int_handler)
+    assert there == [script.MARK]
+
+
 def test_MIG_12_a_unit_that_does_not_start_again_is_named(script, host, monkeypatch, capsys):
     m = host.migration()
     host.active, host.stuck = set(), {script.WEB}
@@ -640,13 +700,15 @@ def test_MIG_12_a_unit_that_does_not_start_again_is_named(script, host, monkeypa
     assert "Nothing of the version before ran" in m.put_back()
 
 
-def test_MIG_13_with_the_broker_alone_nothing_is_copied(script, host):
+def test_MIG_13_with_the_broker_alone_nothing_is_copied_and_it_says_so_and_names_no_command_that_removes_what_was_kept(script, host, capsys):
     for name in script.UNITS:
         (host.units / name).unlink()
     host.active = set()
-    put(host.home / STATE / "runs/r.json")
+    put(host.home / STATE / "runs/r.json"), put(host.home / DATA / "data/p/f", "mine")
     assert script.main(["--user", ME.pw_name]) == 0
+    said = capsys.readouterr().out
     assert not host.volume.exists() and not host.broker.exists()
+    assert "Nothing was copied" in said and str(host.home / DATA) in said and "rm -rf" not in said and "read by nothing" not in said, "the only copy of it is that in the home"
 
 
 def test_MIG_15_the_old_directories_are_named_with_their_size_and_a_command_that_spares_what_is_live(script, host, capsys):

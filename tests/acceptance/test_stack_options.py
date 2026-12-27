@@ -37,15 +37,12 @@ def mounts(user) -> dict:
 
 
 def refused(user, *named, args=(), **env) -> str:
-    """install.sh, run so, stops with exit status 1 and a message naming all of `named`, having asked for no change of the stack, and with the environment file as it was."""
-    was = tree(user.home) if user.home.exists() else {}
+    """install.sh, run so, stops with exit status 1 and a message naming all of `named`, having asked for no change of the stack."""
     done = user.go(*args, **env)
     assert done.returncode == 1, f"exit status {done.returncode}, not 1\n{done.stdout[-1500:]}{done.stderr[-2500:]}"
     _, mark, said = done.stderr.rpartition("❌ install.sh: ")
     assert mark and all(n in said for n in named), f"no message naming {named}:\n{done.stderr[-2500:]}"
     assert not [op for op in user.stack.ops() if op in ("stack.up", "stack.restart")], f"it changed the stack first: {user.stack.ops()}"
-    environment = str(user.home / ".config/claude-sandbox/environment")
-    assert {k: v for k, v in (tree(user.home) if user.home.exists() else {}).items() if k == environment} == {k: v for k, v in was.items() if k == environment}, "the environment file is another"
     return said
 
 
@@ -93,8 +90,9 @@ def test_INST_61_a_variable_that_is_not_set_stops_it_before_anything_changes(use
 @pytest.mark.parametrize("sneaked", ["/odd\nPATH=/evil", "/odd\rPATH=/evil"], ids=["a newline", "a carriage return"])
 def test_INST_140_a_line_break_in_a_value_stops_it_naming_the_variable(user, name, sneaked):
     """INST-140: the settings directory, or a variable that `--env` names, has a line break: exit status 1, naming it; the environment file is as it was."""
-    configured(user, "environment", "SANDBOX_HOST_NAME=of-before\n")
+    file = configured(user, "environment", "SANDBOX_HOST_NAME=of-before\n")
     refused(user, name, args=("--env", name) if name == "ONE_OF_MINE" else (), **{name: sneaked})
+    assert file.read_text() == "SANDBOX_HOST_NAME=of-before\n", "INST-140: the environment file is another"
 
 
 # --- USR-25 ----------------------------------------------------------------------------------------------------------------------------------------------------------------

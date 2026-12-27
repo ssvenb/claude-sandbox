@@ -109,11 +109,11 @@ def tags(done) -> list:
     return [c[c.index("--tag") + 1] for c in done.calls if c[0] == "build" and "--tag" in c]
 
 
-# --- ORC-51, CFG-24, CFG-22: run.sh --group --role --project ---------------------------------------
+# --- ORC-51, ORC-232, CFG-24, CFG-22: run.sh --group --role --project ---------------------------------------
 
-def test_ORC_51_CFG_24_group_role_and_project_of_an_orchestrating_role_start_the_groups_run(lead):
+def test_ORC_51_ORC_232_CFG_24_group_role_and_project_of_an_orchestrating_role_start_the_groups_run(lead):
     """ORC-51, CFG-24: `--group g --role r --project p`, r orchestrating g: not refused; the project
-    group's run of g as r starts (ORCHESTRATES=1, ORC-222; the group's run said)."""
+    group's run of g as r starts, and stays that (ORC-232): ORCHESTRATES=1 (ORC-222), the group's run said."""
     done = lead.run(*on_p("--run-id", "0c0001"))
     assert done.returncode == 0, f"ORC-51: the group's run on p was refused (exit {done.returncode}):\n{done.stderr}"
     assert done.env.get("ORCHESTRATES") == "1", done.env
@@ -143,12 +143,13 @@ def test_CFG_22_ORC_52_group_without_project_is_still_the_groups_own_run_with_no
     assert "git-workspace" not in done.plugins, done.plugins
 
 
-# --- ORC-231, ORC-50, ORC-232: the run on the project ---------------------------------------------
+# --- ORC-231, ORC-50, ORC-238: the run on the project ---------------------------------------------
 
-def test_ORC_231_ORC_50_the_groups_run_on_p_gets_ps_repo_its_branch_and_ps_settings(lead):
+def test_ORC_231_ORC_50_ORC_238_the_groups_run_on_p_gets_ps_repo_its_branch_and_ps_settings(lead):
     """ORC-231, ORC-50: `--group g --role r --project p --branch feature/a`: the run has p's repo
     (REPO_URL, git-workspace runs to clone it into /workspace), works on feature/a (RUN_BRANCH), and is
-    configured as r's run on p: p's file read (its permissions tool, project-setup's tools)."""
+    configured as r's run on p: p's file read (its permissions tool, project-setup's tools).
+    ORC-238 (PLG-59): though no plugin enabled for p provides forge.create-branch."""
     done = lead.run(*on_p("--branch", "feature/a", "--run-id", "0c0003"))
     assert done.returncode == 0, f"the group's run on p was refused (exit {done.returncode}):\n{done.stderr}"
     assert done.env.get("REPO_URL") == REPO_P, done.env
@@ -156,15 +157,6 @@ def test_ORC_231_ORC_50_the_groups_run_on_p_gets_ps_repo_its_branch_and_ps_setti
     assert "git-workspace" in done.plugins, done.plugins
     assert done.env.get("PERMISSIONS_TOOLS") == "apt", done.env          # p's file: permissions
     assert done.build_args.get("BUILD_TOOLS") == "ruff", done.build_args  # p's file: project-setup's tools
-
-
-def test_ORC_232_the_groups_run_on_p_stays_the_orchestrator_of_the_group(lead):
-    """ORC-232: started on p, the run is still g's run of r: an orchestrator (ORCHESTRATES=1), the
-    project group g said as its group."""
-    done = lead.run(*on_p("--run-id", "0c0004"))
-    assert done.returncode == 0, f"the group's run on p was refused (exit {done.returncode}):\n{done.stderr}"
-    assert done.env.get("ORCHESTRATES") == "1", done.env
-    assert "🗂️  Project group: g" in done.stdout, done.stdout
 
 
 # --- INST-33: the image's tag ---------------------------------------------------------------------
@@ -224,7 +216,7 @@ def test_ORC_235_a_resumed_group_run_on_p_resumes_on_p_and_its_branch(lead, give
     assert again.env.get("RUN_BRANCH") == "feature/r", again.env
 
 
-# --- ORC-236, ORC-237, ORC-238: the branch made on the forge ---------------------------------------
+# --- ORC-236, ORC-237: the branch made on the forge ---------------------------------------
 
 def test_ORC_236_the_runs_branch_is_created_on_the_forge_before_the_container(forge):
     """ORC-236: g's run on p on feature/f: forge.create-branch asked on p with name feature/f, before
@@ -277,12 +269,3 @@ def test_ORC_237_two_providers_stop_the_run_with_the_configuration_error(forge, 
     lead.projects["p"]["plugins"]["smith"] = {"enabled": True}
     done = forge.run(*on_p("--branch", "feature/i", "--run-id", "0c000b")).refused()
     assert [line for line in done.said.splitlines() if "forger" in line and "smith" in line], done.said
-
-
-def test_ORC_238_no_provider_goes_on_without_asking(lead):
-    """ORC-238 (PLG-59): no plugin enabled for p provides forge.create-branch: g's run on p starts as
-    though nothing were asked, on its branch, git-workspace cutting it."""
-    done = lead.run(*on_p("--branch", "feature/j", "--run-id", "0c000c"))
-    assert done.returncode == 0, f"exit {done.returncode}:\n{done.stderr}"
-    assert done.env.get("RUN_BRANCH") == "feature/j" and done.env.get("REPO_URL") == REPO_P, done.env
-    assert "git-workspace" in done.plugins, done.plugins

@@ -551,10 +551,6 @@ class _Route:
     def auth_names(self) -> list[str]:
         return self.injector.names()
 
-    @property
-    def rewrites(self) -> bool:
-        return bool(self._out_pairs)
-
     def permits(self, method: str, path: str) -> bool:
         if self.methods is not None and method.upper() not in self.methods:
             return False

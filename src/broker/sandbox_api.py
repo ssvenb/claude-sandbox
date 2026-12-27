@@ -128,14 +128,6 @@ def _counts(v):
     return {which: _int(0, 1 << 62, f"start: {which}")(n) for which, n in v.items()}
 
 
-def _choice(allowed, what):
-    def check(v):
-        if v not in allowed:
-            raise Refused(f"{what} {v!r} (allowed: {', '.join(sorted(allowed))})")
-        return v
-    return check
-
-
 def _optional(check):
     return lambda v: None if v is None else check(v)
 
@@ -1227,7 +1219,7 @@ class Executor:
     def created(self, cid):
         pass
 
-    def started(self, cid, proc_done=None):  # a container started: its staged mounts may go
+    def started(self, cid):  # a container started: its staged mounts may go
         pass
 
     def removed(self, cid):

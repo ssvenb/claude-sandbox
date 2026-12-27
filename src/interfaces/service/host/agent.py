@@ -42,7 +42,6 @@ from .client import Client, Error, Stream, token_of  # noqa: F401  what a caller
 
 SERVICE = "agent"  # its name (SVC-71)
 COPY = 660.0  # seconds a copy of a directory of the user's may take: its job's 600 (AGS-03), its executor's 10 to be there, and to be told
-SIGN_IN = 150.0  # seconds a sign-in's code may take: its command, then its follow-up hooks
 
 
 class AgentService:

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S python3 -I
+#!/usr/bin/python3 -I
 """Moves this machine's claude-sandbox over to the services' stack, once.
 
     from  the default branch's version of before the stack (its commit 4aba9d06): its services and drivers are systemd user units of one user's
@@ -22,6 +22,7 @@ import argparse
 import json
 import os
 import pwd
+import re
 import shlex
 import shutil
 import signal
@@ -52,7 +53,7 @@ WITHIN = 120.0  # seconds the sessions have to end
 AGAIN = 0.5  # seconds between two looks at whether something has ended
 ANSWER = 10.0  # seconds an answer of the sandbox service may take
 GONE = 60.0  # seconds a container has to be gone once Docker was told to remove it
-PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"  # directories of root's alone
 
 
 class Stop(Exception):
@@ -70,6 +71,12 @@ def warn(text: str) -> None:
 def printable(text) -> str:
     """`text` on one line, without what a terminal takes as a command: a session's title comes from its agent."""
     return "".join(c if c.isprintable() else " " for c in str(text))
+
+
+def own_environment() -> None:
+    """Nothing left of the caller's environment: what root runs is not found through a PATH of the user's, nor led to another Docker."""
+    os.environ.clear()
+    os.environ.update(PATH=PATH, HOME="/root", LANG="C.UTF-8")
 
 
 def command(*argv: str) -> subprocess.CompletedProcess:
@@ -118,21 +125,32 @@ def web_address(folder: Path) -> str | None:
     return found
 
 
-def stop_user_units(names: list[str], left_too: bool = False) -> None:
-    """These user units stopped, and with `left_too` every process of a session or of a job that the services had started beside themselves."""
+def stop_user_units(names: list[str], home: Path | None = None) -> None:
+    """These user units stopped, and then, with the `home` of the services among them, every process of a session or of a job that these had started
+    beside themselves, which they do until they have stopped."""
     if not Path(os.environ["XDG_RUNTIME_DIR"], "systemd").is_dir():
         return  # NAME's systemd does not run, so nothing of NAME's units does
-    if left_too:  # a session's holder waits in a scope of its own until the service has heard of its end, which it no longer can
-        listed = command("systemctl", "--user", "list-units", "--type=scope", "--plain", "--no-legend", "--no-pager", "--full").stdout.splitlines()
-        names = [*names, *(line.split()[0] for line in listed if line.startswith("claude-sandbox-job-") or "/src/services/sandbox/host/holder.py" in line)]
     if names:
         command("systemctl", "--user", "stop", *names)
         if left := still_running(names, "--user"):
             raise Stop(f"{', '.join(left)} did not stop: see journalctl --user")
+    if home is not None:
+        stop_user_units(scopes_left(home))
+
+
+def scopes_left(home: Path) -> list[str]:
+    """The scopes of the services' jobs and of the sessions' holders. A holder waits in its own until the service has heard of its end, which it no
+    longer can; systemd describes that scope by its command line, `<python> <checkout>/src/…/holder.py <the session's directory> …`, a word with a
+    space in quotes or, an older one, as it is."""
+    holder = re.compile(rf'run-\S+\.scope +\S+ +\S+ +\S+ +(\[systemd-run\] )?"?/[^"]*?python[0-9.]*"? "?/[^"]*/src/services/sandbox/host/holder\.py"? "?{re.escape(str(home / SESSIONS))}/')
+    listed = command("systemctl", "--user", "list-units", "--type=scope", "--plain", "--no-legend", "--no-pager", "--full").stdout.splitlines()
+    return [line.split()[0] for line in listed if line.startswith("claude-sandbox-job-") or holder.match(line)]
 
 
 def remove_user_units(home: Path, names: list[str]) -> list[str]:
     """These units, which have stopped, disabled and removed with their drop-ins, the unit's own file last."""
+    if not names:  # `reset-failed` without one is for every unit of NAME's
+        return []
     folder, removed = units_folder(home), []
     for name in names:
         file, dropins = folder / name, folder / f"{name}.d"
@@ -238,6 +256,7 @@ class Migration:
         self.units: list[str] = []  # those of the version before that are there
         self.bind: str | None = None
         self.answers = False  # whether the old sandbox service says which sessions run
+        self.there: list[dict] = []  # the sessions that ran as it began
         self.ended: list[dict] = []
         self.removed: list[str] = []
 
@@ -288,12 +307,12 @@ class Migration:
     def say_what_ends(self) -> None:
         lost = "what their agents have not pushed from /workspace is lost"
         try:
-            count = len(self.as_user(running, self.home))
+            there = self.as_user(running, self.home)
         except Stop as e:
             say(f"  How many sessions run cannot be told ({e}): this ends every one there is, and {lost}.")
             return
-        self.answers = True
-        say(f"  This ends {count} running session{'' if count == 1 else 's'}: {lost}.")
+        self.answers, self.there = True, there
+        say(f"  This ends {len(there)} running session{'' if len(there) == 1 else 's'}: {lost}.")
 
     def stop_starters(self) -> None:
         """The drivers and the sweep, so that none starts a session meanwhile."""
@@ -303,6 +322,7 @@ class Migration:
         """As a driver's stop does, while the other services still answer the exit hooks."""
         if not self.answers:
             return
+        self.ended = self.there  # for a run that is cut short meanwhile
         done = self.as_user(end_all, self.home, WITHIN)
         self.ended = done["sessions"]
         if not done["over"]:
@@ -327,11 +347,11 @@ class Migration:
             time.sleep(AGAIN)
 
     def stop_services(self) -> None:
-        self.as_user(stop_user_units, [name for name in (*SERVICES, SANDBOX) if name in self.units], True)
+        self.as_user(stop_user_units, [name for name in (*SERVICES, SANDBOX) if name in self.units], self.home)
 
     def remove_units(self) -> None:
-        """All but the sandbox service's, by which install.sh and the next run of this know that the migration is not through."""
-        self.removed += self.as_user(remove_user_units, self.home, [name for name in self.units if name != SANDBOX])
+        """All but the last two (remove_last_units)."""
+        self.removed += self.as_user(remove_user_units, self.home, [name for name in self.units if name not in (WEB, SANDBOX)])
 
     def remove_files(self) -> None:
         self.removed += self.as_user(remove_files, self.home)
@@ -358,8 +378,10 @@ class Migration:
         BROKER.rmdir()
         self.removed += [*BROKER_UNITS, str(BROKER)]
 
-    def remove_sandbox_unit(self) -> None:
-        self.removed += self.as_user(remove_user_units, self.home, [name for name in self.units if name == SANDBOX])
+    def remove_last_units(self) -> None:
+        """The web UI's, which has the address that a run after one that was cut short is to say still, and then the sandbox service's, by which
+        install.sh and the next run of this know that the migration is not through."""
+        self.removed += self.as_user(remove_user_units, self.home, [name for name in (WEB, SANDBOX) if name in self.units])
 
     def run(self) -> None:
         for title, step in STEPS:
@@ -368,12 +390,15 @@ class Migration:
             step(self)
         self.report()
 
-    def report(self) -> None:
-        say("\n▸ Done")
+    def say_ended(self) -> None:
         if self.ended:
             say("  Ended, and each can be resumed with its conversation once ./install.sh is through:")
         for s in self.ended:
             say("    " + "  ".join(printable(s[key]) for key in ("id", "project", "title") if s[key]))
+
+    def report(self) -> None:
+        say("\n▸ Done")
+        self.say_ended()
         say("  Removed:")
         for what in self.removed:
             say(f"    {what}")
@@ -395,7 +420,7 @@ STEPS = [
     ("The units, the command and the Docker broker of the version before", Migration.remove_units),
     (None, Migration.remove_files),
     (None, Migration.remove_broker),
-    (None, Migration.remove_sandbox_unit),
+    (None, Migration.remove_last_units),
 ]
 
 
@@ -429,6 +454,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="migrate-to-stack.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--user", metavar="NAME", required=True, help="who runs the sandboxes")
     name = parser.parse_args(argv).user
+    own_environment()
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, cut)
     m = None
@@ -443,6 +469,8 @@ def main(argv: list[str]) -> int:
         why = str(e)
     except KeyboardInterrupt:
         why = "it was cut short"
+    if m:
+        m.say_ended()  # the next run finds them ended, and could not name them
     print(f"❌ migrate-to-stack.py: {why}{'. Run it again: it does what is left.' if m else ''}", file=sys.stderr)
     return 1
 

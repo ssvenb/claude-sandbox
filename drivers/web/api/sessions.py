@@ -1,9 +1,8 @@
 """The sessions: started, listed, stopped, deleted (with what of their run to tidy up), and their plugins' commands."""
 from typing import Optional
 
-from domain import plugins, recorded, sessions, state
+from domain import plugins, projects, recorded, sessions, state
 from fastapi import APIRouter
-from interfaces.driver.host import settings
 
 from api import models as m
 from api.common import Route, dumps, session
@@ -22,10 +21,10 @@ def list_sessions():
 def create_session(req: m.NewSession):
     if not (req.project or req.group):
         raise ValueError("a session is a project's or a project group's")
-    of = settings.projects()
+    of = projects.grouped()
     if req.project and req.project not in of:
         raise ValueError("not a configured project")
-    if req.group and req.group not in settings.groups():
+    if req.group and req.group not in projects.groups():
         raise ValueError("not a configured project group")
     if req.group and req.project and of[req.project] != req.group:  # ORC-233
         raise ValueError("a project group's run is started on one of the group's projects")

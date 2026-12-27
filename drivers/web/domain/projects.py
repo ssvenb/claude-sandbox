@@ -14,7 +14,17 @@ from interfaces.driver.host import config as project_config
 
 def projects():
     """The configured projects' names."""
-    return list(settings.projects())
+    return list(grouped())
+
+
+def grouped():
+    """{each configured project: the group its file names, "" for none}."""
+    return settings.projects()
+
+
+def groups():
+    """{each project group this machine's settings define: the agent its runs take}, in their order."""
+    return settings.groups()
 
 
 def known():

@@ -37,10 +37,15 @@ class TooLarge(ValueError):
 KINDS = {"not_found": NotFound, "conflict": Conflict, "too_large": TooLarge, "bad_request": ValueError}
 
 
+def fits(size: int) -> None:
+    """TooLarge where a file of the settings may not hold that many bytes."""
+    if size > MOST:
+        raise TooLarge(f"this is more than a file of the settings may hold: {MOST >> 10} KiB")
+
+
 def within(data: bytes) -> bytes:
     """`data`, what a file is to hold; TooLarge where that is too much."""
-    if len(data) > MOST:
-        raise TooLarge(f"{len(data)} bytes are more than a file of the settings may hold: {MOST >> 10} KiB")
+    fits(len(data))
     return data
 
 

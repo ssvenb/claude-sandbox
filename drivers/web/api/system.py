@@ -1,7 +1,6 @@
 """The dashboard's one-call view, and what the server says of itself."""
 from domain import projects, recorded, roles, state, system
 from fastapi import APIRouter, Depends
-from interfaces.driver.host import settings
 
 from api import models as m
 from api.common import Conf, Route, conf
@@ -15,8 +14,8 @@ def get_state(c: Conf = Depends(conf)):
     recs = recorded.every()
     with state.lock:
         live = [s.json(recs) for s in state.sessions.values()]
-    of, there = settings.projects(), projects.all_roles()
-    return {"projects": list(of), "groups": list(settings.groups()), "project_groups": of,
+    of, there = projects.grouped(), projects.all_roles()
+    return {"projects": list(of), "groups": list(projects.groups()), "project_groups": of,
             "roles": roles.about(there), "default_role": roles.default_role(there), "projects_file": str(c.projects_file),
             "sessions": live, "runs": recorded.listed(recs, of, there)}
 

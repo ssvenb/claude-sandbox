@@ -72,7 +72,7 @@ def read_system():
 def read_groups():
     """The project groups in their order, each with its projects; projects in none of
     them (a file naming none, or one there is not) last, under the name ""."""
-    there, of = settings.groups(), settings.projects()
+    there, of = projects.groups(), projects.grouped()
     found = [{"name": g, "agent": agent, "projects": [p for p, group in of.items() if group == g]} for g, agent in there.items()]
     if loose := [p for p, group in of.items() if group not in there]:
         found.append({"name": "", "projects": loose})
@@ -80,7 +80,7 @@ def read_groups():
 
 
 def _there(name):
-    if name not in settings.groups():
+    if name not in projects.groups():
         raise errors.NotFound(f"no project group {name!r}")
 
 
@@ -98,7 +98,7 @@ def add_group(name):
     """A new project group, last in this machine's settings."""
     if not isinstance(name, str) or not scopes.ROLE_NAME.fullmatch(name):
         raise ValueError("a group's name is letters, digits, '_', '-' and '.', not starting with '.' or '-'")
-    there = list(settings.groups())
+    there = list(projects.groups())
     if name in there:
         raise errors.Conflict(f"there is a project group '{name}' already")
     write_system({**(settings.read("system") or {}), "groups": [*there, name]})
@@ -107,7 +107,7 @@ def add_group(name):
 def delete_group(name):
     """A project group goes, its settings with it; refused while a project or a role is still in it."""
     _there(name)
-    write_system({**settings.read("system"), "groups": [g for g in settings.groups() if g != name]})
+    write_system({**settings.read("system"), "groups": [g for g in projects.groups() if g != name]})
     try:
         settings.remove(f"group:{name}")
     except errors.NotFound:  # it had none of its own

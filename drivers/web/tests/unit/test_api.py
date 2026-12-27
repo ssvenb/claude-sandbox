@@ -1,8 +1,10 @@
 """drivers/web/api: each route, the domain behind it stood in for, and how an error becomes its answer."""
+import ast
 import asyncio
 import json
 import time
 import warnings
+from pathlib import Path
 
 import pytest
 
@@ -536,3 +538,32 @@ def test_a_plugins_page_is_served_under_a_policy_that_loads_nothing_from_elsewhe
     assert "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com" in policy
     for page in ("/", "/chat", "/panel"):
         assert "Content-Security-Policy" not in api.get(page).headers
+
+
+def test_the_routes_go_through_the_domain_for_what_the_driver_interface_has():
+    """ARCHITECTURE.md, rule 30: api/ → domain/ → infra/; of the driver interface a route has the refusal it answers alone (Die)."""
+    found = set()
+    for path in Path(api_app.__file__).parent.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            names = [f"{node.module}.{a.name}" for a in node.names] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names] if isinstance(node, ast.Import) else []
+            found |= {(path.name, n) for n in names if n.startswith("interfaces")}
+    assert found == {("app.py", "interfaces.driver.host.Die")}
+
+
+@pytest.mark.parametrize("declared", [True, False], ids=["by the length it declares", "as it comes"])
+def test_USR_19_an_upload_of_more_than_a_file_may_hold_is_refused_without_being_read_on(api, monkeypatch, declared):
+    """640 KiB: one that declares more is not read at all, one that declares nothing (chunked) not past the limit."""
+    monkeypatch.setattr(authentications, "put_auth_file", lambda *_: pytest.fail("handed on"))
+    scope = {"type": "http", "method": "PUT", "path": "/api/auth/app/files/privateKeyFile", "raw_path": b"", "query_string": b"", "http_version": "1.1", "scheme": "http",
+             "headers": [(b"host", b"testserver"), *([(b"content-length", b"10485760")] if declared else [])], "sandbox": Conf({"testserver"}, False, "")}
+    read, said = [], []
+
+    async def receive():
+        read.append(1)
+        return {"type": "http.request", "body": b"x" * (64 << 10), "more_body": len(read) < 160}
+
+    async def send(message):
+        said.append(message)
+    asyncio.run(api_app.app(scope, receive, send))
+    assert said[0]["status"] == 400 and b"640 KiB" in said[1]["body"]
+    assert len(read) == (0 if declared else 11)

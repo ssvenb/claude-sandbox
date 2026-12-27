@@ -6,7 +6,8 @@ A worker, as long as its service: {"ready": true} first, then for each line it i
 
     read: what              what the file holds: `system`, `group:<name>`, `project:<name>`, `roles`; not_found where there is none. Of `projects` {each
                             project: the group its file names, "" for none}, of `groups` {each project group: the agent its runs take}, in their order; of
-                            `auth` {exists, config, files}: the entries, each secret as MASKED (AUTH-13), and what each file in place is (AUTH-21)
+                            `auth` {exists, config, files}: the entries, MASKED for each value but those that
+                            their type declares as no secret (AUTH-13), and what each file in place is (AUTH-21)
     save: what, value       the file replaced in one step by `value`, once that is one the sandbox takes (checks.py) and holds no more than
                             settings.MOST bytes; of `role:<name>`, that role alone put in the roles' file. A secret of an entry sent as MASKED
                             keeps the value that is saved
@@ -87,18 +88,24 @@ def read(env: dict, what: str):
 
 
 def authentications(env: dict) -> dict:
-    held = auth.load(env)
     try:
         known = auth.types(env)
-        secrets = auth.secrets(known)  # of every type: an entry of a type no longer declared is masked too
-    except Die:  # a manifest that cannot be read: which fields are secret nobody can say
-        known, secrets = {}, {k for e in held.values() for k in e} - {"type"}
-    entries = {name: {k: MASKED if k in secrets and v not in (None, "") else v for k, v in e.items()} for name, e in held.items()}
+    except Die:  # a manifest that cannot be read: what each type holds nobody can say
+        known = {}
+    entries = {name: shown(e, known) for name, e in auth.load(env).items()}
     files = {}
     for d in sorted(auth.files_dir(env).glob("*/")):
         if auth.NAME.fullmatch(d.name) and (have := {f: described(p, f) for f in file_fields(known) if (p := auth.file_path(env, d.name, f)).is_file()}):
             files[d.name] = have
     return {"exists": auth.auth_file(env).exists(), "config": entries, "files": files}
+
+
+def shown(entry: dict, known: dict) -> dict:
+    """An entry as a driver is shown it: a field's value only where the entry's own type declares the field as one that is no secret. Of any other (of a type
+    that nobody declares, of a name its type has not) nobody can say that it is none."""
+    kind = known.get(entry["type"]) if isinstance(entry.get("type"), str) else None
+    clear = {"type", *(set(auth.fields(kind)) - set(kind["secrets"]) if kind else ())}
+    return {k: v if k in clear or v in (None, "") else MASKED for k, v in entry.items()}
 
 
 def file_fields(known: dict) -> list[str]:

@@ -579,15 +579,21 @@ class Triggers:
 
     def look(self):
         """Each live session's triggers taken where they are not yet (ORC-270), and the projects of
-        those with triggers wanted, those of no such session any more no longer (ORC-271, ORC-111)."""
-        wanted = set()
+        those with triggers wanted, those of no such session any more no longer (ORC-271, ORC-111). A Die, once
+        that is done, where nobody could say a session's triggers: it is looked at again next time."""
+        wanted, unread = set(), None
         for s in latest(self.held.list()).values():
             project = (s.get("meta") or {}).get("project") or ""
-            if s["exit"] is None and project and self.triggers(s):
-                wanted.add(project)
+            try:
+                if s["exit"] is None and project and self.triggers(s):
+                    wanted.add(project)
+            except Die as e:
+                unread = e
         with self.watching:
             if not self.stopping.is_set():
                 self.want(frozenset(wanted))
+        if unread is not None:
+            raise unread
 
     def triggers(self, s):
         """A live session's triggers, as its run's record keeps them for it; where the record keeps
@@ -690,7 +696,11 @@ class Triggers:
                     log.info(f"session {s['id']} has ended: event {bare(name)} on branch {bare(branch)} is not "
                              "delivered to it (nothing sent, nothing resumed)")
                 continue
-            messages = [t["message"] for t in self.triggers(s) if t["event"] == name]
+            try:
+                messages = [t["message"] for t in self.triggers(s) if t["event"] == name]
+            except Die as e:
+                log.warning(f"session {s['id']}: its role's triggers cannot be read now: {e}; event {bare(name)} on branch {bare(branch)} is not delivered to it")
+                continue
             for message in messages:
                 self.held.prompt(s["id"], filled(message, event))
             if messages:

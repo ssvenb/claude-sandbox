@@ -71,9 +71,15 @@ def test_SEC_126_with_a_manifest_that_cannot_be_read_every_field_is_masked_but_t
     assert json.loads((held.dir / "auth.json").read_text()) == {"app": {"type": "github-app", "appId": "7"}}
 
 
-def test_SEC_126_a_secret_of_a_type_no_longer_declared_is_masked_too(held):
-    held.put("auth.json", {"old": {"type": "gone", "token": "s3cret", "host": "h", "key": ""}}, 0o600)
-    assert held.ask(read="auth")["ok"]["config"] == {"old": {"type": "gone", "token": settings_job.MASKED, "host": "h", "key": ""}}
+@pytest.mark.parametrize("entry, clear", [
+    ({"type": "vault-token", "secretId": "s3cret", "host": "h", "key": ""}, {"type", "key"}),  # whose plugin is gone: nobody declares the type
+    ({"type": "api-key", "apiKey": "s3cret"}, {"type"}),  # misnamed by hand: its type has no such field
+    ({"type": "github-app", "appId": "7", "token": "s3cret"}, {"type", "appId"}),
+    ({"type": ["api-key"], "key": "s3cret"}, {"type"}),
+], ids=["a type nobody declares", "a field its type has not", "a field of another type", "no type"])
+def test_SEC_126_a_field_is_shown_only_where_the_entrys_own_type_declares_it_as_no_secret(held, entry, clear):
+    held.put("auth.json", {"e": entry}, 0o600)
+    assert held.ask(read="auth")["ok"]["config"] == {"e": {k: v if k in clear else settings_job.MASKED for k, v in entry.items()}}
 
 
 @pytest.mark.parametrize("field, data, kind", [

@@ -16,6 +16,9 @@ def write_auth(entries):
     settings.save("auth", entries)
 
 
+fits = settings.fits  # refuses the size of a file that is too large to be saved
+
+
 def put_auth_file(name, field, data):
     """Stores an uploaded file at its place for the entry `name`, readable by you alone; `data`
     None deletes it. Whether it is there now (never where: that is no business of the page)."""

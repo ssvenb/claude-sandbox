@@ -1234,6 +1234,28 @@ def test_ORC_270_while_nobody_can_read_the_roles_no_triggers_are_kept_and_the_ne
     assert trig.triggers(orch.held.add("s2", "222222", parent="")) == []
 
 
+def test_USR_19_a_session_whose_role_cannot_be_read_now_keeps_no_other_from_its_events(trig, orch, monkeypatch, caplog):
+    """ORC-271, ORC-272: the user's executor is away: the first session's triggers are not taken yet; the project of the other, whose record has them, is wanted, and
+    the event on both their branch reaches it."""
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}})
+    trig.keep("222222", works_on="fix/x")
+    orch.held.add("s2", "222222", parent="", project="app")
+    assert trig.triggers(orch.held.sessions["s2"])  # kept in its record
+    trig.keep("111111", works_on="fix/x")
+    orch.held.sessions = {"s1": orch.held.add("s1", "111111", parent="", project="app"), **orch.held.sessions}  # the first that is looked at
+    orch.held.sessions["s1"]["started"] = -1
+
+    def away(*_):
+        raise main.Die("the user's job executor is not connected")
+    monkeypatch.setattr(main.settings, "read", away)
+    with pytest.raises(main.Die, match="is not connected"):  # which the looking says, once
+        trig.look()
+    assert orch.polling_.open() == [[("app", None, None, None)]]
+    trig.deliver("app", ev())
+    assert [sid for sid, _ in prompts(orch.held)] == ["s2"]
+    assert "session s1" in caplog.text and "is not connected" in caplog.text
+
+
 def test_a_run_without_a_record_has_no_triggers_yet(trig, orch):
     trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}})
     orch.held.add("s1", "111111", parent="")

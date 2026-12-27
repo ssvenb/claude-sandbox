@@ -1,0 +1,1803 @@
+diff --git a/.github/host_image.py b/.github/host_image.py
+index f544799e..8ad71d05 100644
+--- a/.github/host_image.py
++++ b/.github/host_image.py
+@@ -1,17 +1,18 @@
+ #!/usr/bin/env python3
+-"""The sandbox's host image, built and pushed to GitHub's container registry (REQUIREMENTS.md, "Tests in CI": CI-32, CI-33, CI-35,
+-CI-37, CI-40 to CI-44; SECURITY.md: CI-38, CI-39). Run by tests.yml on a push to the default branch alone, in a checkout of the pushed commit.
++"""The sandbox's two images of its own, the host image and the web server's, built and pushed to GitHub's container registry (REQUIREMENTS.md, "Tests in CI": CI-32,
++CI-33, CI-35, CI-37, CI-40 to CI-44, CI-46; SECURITY.md: CI-38, CI-39). Run by tests.yml on a push to the default branch alone, in a checkout of the pushed commit.
+ 
+-    host_image.py            builds the image, looks at what is in it and pushes it, where what it is built from has changed: the job host-image, once
+-                             the other jobs have succeeded (CI-34, CI-36)
+-    host_image.py changed    prints `true` where it has, or where nobody can say, else `false`: before them, for the unit tests they then run (CI-44)
++    host_image.py IMAGE      builds IMAGE (claude-sandbox-host, which it is without one, or claude-sandbox-web-server), looks at what is in it and pushes it, where what it
++                             is built from has changed: the job host-image, for each by itself, once the other jobs have succeeded (CI-34, CI-36)
++    host_image.py changed    prints `true` where it has for one of them, or where nobody can say, else `false`: before them, for the unit tests they then run (CI-44)
+ 
+     GH_TOKEN     the run's own GITHUB_TOKEN: signs in to the registry and asks GitHub for the branch's head; the build never has it
+ 
+-What the image is made of, its digest and whether that is another than the last one's are install.sh's own code
+-(src/orchestration/host/stack.py's build), with what is the machine's put aside: the registry stands where the runtime port does, a
+-user of nobody's for whoever runs this, and no certificate authorities. What the image may hold (CI-43): licences.json beside this
+-file, the licences that let anybody pass on what is under them, those of packages that do not say their own, and of each program the recipe fetches. The standard library alone."""
++What an image is made of, its digest and whether that is another than the last one's are install.sh's own code
++(src/orchestration/host/stack.py's build and build_web_server), with what is the machine's put aside: the registry stands where the runtime port does, a
++user of nobody's for whoever runs this, and no certificate authorities. What an image holds: image_contents.py beside this; what it may hold (CI-43): licences.json,
++the licences that let anybody pass on what is under them, those that Alpine's own packages may be under besides, as Debian's of `main` are, those of packages that do not say
++their own, and of each program that is no package's. The standard library alone."""
+ import contextlib
+ import json
+ import os
+@@ -23,12 +24,15 @@ from pathlib import Path
+ from types import SimpleNamespace
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+-sys.path.insert(0, str(ROOT / "src"))
++sys.path[:0] = [str(ROOT / "src"), str(ROOT / ".github")]
+ from common.host import Die, ok, refuse, say  # noqa: E402
++from image_contents import contents  # noqa: E402
+ from orchestration.host import stack  # noqa: E402
+ 
+ REGISTRY = "ghcr.io"
+-IMAGE = f"{REGISTRY}/{os.environ['GITHUB_REPOSITORY_OWNER'].lower()}/{stack.HOST_REPOSITORY}"  # a registry's names have no capitals
++OWNERS = f"{REGISTRY}/{os.environ['GITHUB_REPOSITORY_OWNER'].lower()}"  # a registry's names have no capitals
++WEB_SERVER = "claude-sandbox-web-server"
++BUILDS = {stack.HOST_REPOSITORY: "build", WEB_SERVER: "build_web_server"}  # each image's name, and stack.py's function that builds it
+ COMMIT, BRANCH = os.environ["GITHUB_SHA"], os.environ["GITHUB_REF_NAME"]
+ TOKEN = os.environ.pop("GH_TOKEN")  # so that no program started here has it but those handed it
+ MAY = json.loads(Path(__file__).with_name("licences.json").read_text())
+@@ -54,72 +58,55 @@ def signed_in(*commands, **more) -> str:
+ 
+ 
+ class Registry:
+-    """The runtime port as stack.build asks it: the image there is, is the one the tag `main` names; one it has built is `.built`."""
++    """The runtime port as stack.py's build of the image `name` asks it: the image there is, is the one the tag `main` names; one it has built is `.built`."""
+     built = False
+ 
+-    def __init__(self, asked=False):
+-        self.asked = asked  # whether alone it is to be known if there is something to build
++    def __init__(self, name: str, asked: bool = False):
++        self.name, self.at, self.asked = name, f"{OWNERS}/{name}", asked  # asked: whether alone it is to be known if there is something to build
+ 
+     def ask(self, op, args) -> list:
+-        assert op == "image.list", op
++        assert (op, args["name"]) == ("image.list", self.name), (op, args)
+         try:
+-            image = json.loads(signed_in(("buildx", "imagetools", "inspect", "--format", "{{json .Image}}", f"{IMAGE}:main"), timeout=60))
+-            return [{"names": [f"{stack.HOST_REPOSITORY}:latest"], "labels": image["config"]["Labels"] or {}}]
++            image = json.loads(signed_in(("buildx", "imagetools", "inspect", "--format", "{{json .Image}}", f"{self.at}:main"), timeout=60))
++            return [{"names": [f"{self.name}:latest"], "labels": image["config"]["Labels"] or {}}]
+         except (Die, ValueError, KeyError, TypeError) as e:  # CI-42
+-            say(f"  no label to read of {IMAGE}:main, so the image is built: {e!r}")
++            say(f"  no label to read of {self.at}:main, so the image is built: {e!r}")
+             return []
+ 
+     def attached(self, op, args) -> int:
+-        assert op == "image.build", op
++        assert (op, args["name"]) == ("image.build", self.name), (op, args)
+         if self.asked:
+             self.built = True
+             return 0
+         options = [word for flag, given in (("--build-arg", args["args"]), ("--label", args["labels"])) for k, v in given.items() for word in (flag, f"{k}={v}")]
+-        status = subprocess.run(["docker", "build", "--platform", "linux/amd64", "--provenance=false", "--tag", f"{IMAGE}:{COMMIT}", *options, args["context"]]).returncode
++        status = subprocess.run(["docker", "build", "--platform", "linux/amd64", "--provenance=false", "--tag", f"{self.at}:{COMMIT}", *options, args["context"]]).returncode
+         self.built = status == 0
+         return status
+ 
+ 
+-# Run in a container of the image, by its own Python, as root: what is in it, as JSON on its output.
+-INSIDE = r"""
+-import importlib.metadata, json, os, shutil, stat, subprocess, sys
+-def licence(d):
+-    said = [d.metadata.get("License-Expression"), (d.metadata.get("License") or "").strip()]
+-    said += [c.rpartition(" :: ")[2] for c in d.metadata.get_all("Classifier") or [] if c.startswith("License ::")]
+-    return next((s for s in said if s and len(s) < 80 and "\n" not in s), "")
+-packages = subprocess.run(["dpkg-query", "-W", "-f", "${Package}\t${Section}\n"], check=True, capture_output=True, text=True).stdout
+-listed = {}
+-for at, _, files in os.walk("/var/lib/dpkg/info"):
+-    for f in files:
+-        if f.endswith(".list"):
+-            for line in open(os.path.join(at, f), errors="replace"):
+-                path = line.rstrip("\n")
+-                listed[os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))] = True
+-own, seen, npm, others = ("/opt/venv", "/opt/claude-sandbox", "/var/lib/dpkg", "/proc", "/sys", "/dev"), 0, [], []
+-for at, folders, files in os.walk("/"):
+-    if os.path.basename(at) == "node_modules":
+-        for f in folders:
+-            npm += [f"{f}/{g}" for g in os.listdir(os.path.join(at, f))] if f.startswith("@") else [f]
+-    if at in ("/proc", "/sys", "/dev", "/var/lib/dpkg"):
+-        folders[:] = []
+-        continue
+-    for f in files:
+-        path = os.path.join(at, f)
+-        st = os.lstat(path)
+-        if not stat.S_ISREG(st.st_mode) or path in listed or path.startswith(own) or path == "/.dockerenv":
+-            continue
+-        with open(path, "rb") as g:
+-            elf = g.read(4) == b"\x7fELF"
+-        if elf or st.st_mode & 0o111:
+-            others.append(path)
+-print(json.dumps({"programs": {n: p for n in sys.argv[1:] if (p := shutil.which(n))}, "npm": sorted(set(npm)), "others": others, "pages": os.path.isdir("/opt/claude-sandbox/web/dist"),
+-                  "debian": [line.split("\t") for line in packages.splitlines()], "python": {d.metadata["Name"]: licence(d) for d in importlib.metadata.distributions()}}))
+-"""
+-
+-
+-def passed_on(licence: str) -> bool:
+-    """Whether a licence, an SPDX expression or a name alone, is among those of licences.json: of `OR` one, of `AND` each."""
+-    if licence in MAY["licences"]:
++def asked_to_build(name: str, asked: bool = False) -> Registry:
++    """The image built as install.sh builds it, where what it is made of is another than the last one's."""
++    if (build := getattr(stack, BUILDS[name], None)) is None:
++        raise Die(f"this checkout has no {BUILDS[name]}() in src/orchestration/host/stack.py, which builds {name}")
++    registry = Registry(name, asked)
++    stack.runtime, stack.pwd, stack.STORES = SimpleNamespace(Runtime=lambda: registry), SimpleNamespace(getpwuid=lambda uid: USER), ()
++    build(ROOT)
++    return registry
++
++
++def changed(name: str) -> bool:
++    """Whether there is something to build; also where that cannot be said: more tests, never fewer, and the other image waits for none of it (CI-46)."""
++    try:
++        return asked_to_build(name, asked=True).built
++    except (Die, OSError, ValueError) as e:
++        say(f"  whether {name} is to be built cannot be said: {e}")
++        return hasattr(stack, BUILDS[name])  # a checkout without such an image has none to push
++
++
++def passed_on(licence: str, besides=()) -> bool:
++    """Whether a licence, an SPDX expression or a name alone, is among those of licences.json, or `besides`: of `OR` one, of `AND` each."""
++    may = {*MAY["licences"], *besides}
++    if licence in may:
+         return True
+     words = re.findall(r"\(|\)|[^\s()]+", licence)
+     if not {"AND", "OR", "WITH", "("} & set(words):
+@@ -132,7 +119,7 @@ def passed_on(licence: str) -> bool:
+             return (words.pop(0) if words else "") == ")" and found
+         if words[:1] == ["WITH"]:
+             word = " ".join([word, words.pop(0), words.pop(0) if words else ""])
+-        return word in MAY["licences"]
++        return word in may
+ 
+     def each() -> bool:
+         found = one()
+@@ -161,47 +148,60 @@ def of_the_pages() -> dict:
+     return found
+ 
+ 
+-def not_to_be_pushed(image: str) -> list[str]:
++def not_to_be_pushed(name: str, image: str) -> list[str]:
+     """CI-43: each thing in the image that is not to be passed on."""
+     manifests = [json.loads(file.read_text()) for file in sorted(ROOT.glob("agents/*/agent.json"))]
+     programs = sorted({manifest[key][0] for manifest in manifests for key in ("signIn", "signedIn") if manifest.get(key)})
+-    has = json.loads(run("docker", "run", "--rm", "--network", "none", "--user", "0", "--entrypoint", "/opt/venv/bin/python", image, "-I", "-c", INSIDE, *programs, timeout=300))
+-    found = [f"the agent's program {name} ({path})" for name, path in has["programs"].items()]
+-    found += [f"the agent's package {name}" for name in sorted({m["npmPackage"] for m in manifests if m.get("npmPackage")} & set(has["npm"]))]
+-    found += [f"the Debian package {name}, of the section {section}" for name, section in has["debian"] if "/" in section and not section.startswith("main/")]
+-    for kind, of in (("Python package", {name: licence or MAY["packages"].get(name, "") for name, licence in has["python"].items()}), ("package of the web pages", of_the_pages() if has["pages"] else {}),
+-                     ("program that is no package's", {path: MAY["programs"].get(path, "") for path in has["others"]})):
+-        found += [f"the {kind} {name}, under {licence or 'no licence that it or licences.json names'}" for name, licence in sorted(of.items()) if not passed_on(licence)]
++    has = contents(image, programs, docker=lambda *command: run("docker", *command, timeout=300))
++
++    def under(names, own=None) -> dict:
++        """{name: its licence}: its own word on it, unless that is none or no licence's name, else licences.json's."""
++        said = {n: (own or {}).get(n, "") for n in names}
++        return {n: its if its and (passed_on(its) or n not in MAY["packages"]) else MAY["packages"].get(n, "") for n, its in said.items()}
++    found = [f"the agent's program {program} ({path})" for program, path in has["programs"].items()]
++    found += [f"the agent's package {package}" for package in sorted({m["npmPackage"] for m in manifests if m.get("npmPackage")} & set(has["npm"]))]
++    found += [f"the Debian package {package}, of the section {section}" for package, section in has["debian"] if "/" in section and not section.startswith("main/")]
++    for kind, of, besides in (("Python package", under(has["python"], has["python"]), ()), ("package of the web pages", of_the_pages() if has["pages"] or name == WEB_SERVER else {}, ()),
++                              ("package that is not Debian's own", under(has["vendors"]), ()), ("Alpine package", under(has["alpine"], has["alpine"]), MAY["alpine"]),
++                              ("program that is no package's", {path: MAY["programs"].get(path, "") for path in has["others"] if path not in has["programs"].values()}, ())):
++        found += [f"the {kind} {one}, under {licence or 'no licence that it or licences.json names'}" for one, licence in sorted(of.items()) if not passed_on(licence, besides)]
+     return found
+ 
+ 
+-def main() -> None:
++def push(name: str) -> None:
+     if (there := stack.commit(ROOT)) != COMMIT:
+         raise Die(f"the checkout is of {there}, not of the pushed commit {COMMIT}")
+-    registry = Registry(asked=sys.argv[1:] == ["changed"])
+-    stack.runtime, stack.pwd, stack.STORES = SimpleNamespace(Runtime=lambda: registry), SimpleNamespace(getpwuid=lambda uid: USER), ()
+-    with contextlib.redirect_stdout(sys.stderr if registry.asked else sys.stdout):
+-        stack.build(ROOT)
+-    if registry.asked:
+-        print(json.dumps(registry.built))
+-        return
++    registry = asked_to_build(name)
+     if not registry.built:
+         return
+-    if found := not_to_be_pushed(f"{IMAGE}:{COMMIT}"):
+-        raise Die("the image is not pushed, for it holds what may not be passed on (STK-33, CI-43):" + "".join(f"\n   {one}" for one in found))
+-    signed_in(("push", f"{IMAGE}:{COMMIT}"))
+-    ok(f"{IMAGE}:{COMMIT} (pushed)")
++    image = registry.at
++    if found := not_to_be_pushed(name, f"{image}:{COMMIT}"):
++        raise Die("the image is not pushed, for it holds what may not be passed on (STK-33, STK-34, CI-43):" + "".join(f"\n   {one}" for one in found))
++    signed_in(("push", f"{image}:{COMMIT}"))
++    ok(f"{image}:{COMMIT} (pushed)")
+     head = run("gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/git/ref/heads/{BRANCH}", "--jq", ".object.sha", env={**os.environ, "GH_TOKEN": TOKEN}).strip()
+     if head != COMMIT:  # CI-33
+-        ok(f"{IMAGE}:main (left where it is: {BRANCH} is at {head} by now)")
++        ok(f"{image}:main (left where it is: {BRANCH} is at {head} by now)")
+         return
+-    run("docker", "tag", f"{IMAGE}:{COMMIT}", f"{IMAGE}:main")
+-    signed_in(("push", f"{IMAGE}:main"))
+-    ok(f"{IMAGE}:main (moved to {COMMIT})")
++    run("docker", "tag", f"{image}:{COMMIT}", f"{image}:main")
++    signed_in(("push", f"{image}:main"))
++    ok(f"{image}:main (moved to {COMMIT})")
++
++
++def main(argv: list[str]) -> None:
++    [what] = argv or [stack.HOST_REPOSITORY]
++    if what == "changed":
++        with contextlib.redirect_stdout(sys.stderr):
++            found = [changed(name) for name in BUILDS]
++        print(json.dumps(any(found)))
++    elif what in BUILDS:
++        push(what)
++    else:
++        raise Die(f"{what} is none of the images it builds: {', '.join(BUILDS)}")
+ 
+ 
+ if __name__ == "__main__":
+     try:
+-        main()
++        main(sys.argv[1:])
+     except Die as e:
+         sys.exit(refuse(e, "host_image.py"))
+diff --git a/.github/licences.json b/.github/licences.json
+index 75df25fc..1bc2e543 100644
+--- a/.github/licences.json
++++ b/.github/licences.json
+@@ -1,10 +1,24 @@
+ {
+-  "comment": "What the host image may hold beside the sandbox's own code (STK-33, CI-43): .github/host_image.py goes by it, and pushes no image that has anything else. A licence belongs here where it lets anybody pass on what is under it.",
++  "comment": "What the host image and the web server's may hold beside the sandbox's own code (STK-33, STK-34, CI-43): .github/host_image.py goes by it, and pushes no image that has anything else. A licence belongs into `licences` where it lets anybody pass on what is under it; into `alpine` where it lets anybody pass on what Alpine itself distributes, as it is and with its source there; `packages`: of those that name none, or none by its name, among them nginx.org's own.",
+   "licences": ["0BSD", "Apache 2.0", "Apache-2.0", "BSD", "BSD-2-Clause", "BSD-3-Clause", "EPL-2.0", "ISC", "MIT", "MIT License", "MIT-0", "MPL-2.0", "PSF-2.0", "Unlicense"],
++  "alpine": ["curl", "FTL", "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-or-later", "IJG", "LGPL-2.1-or-later", "LGPL-3.0-or-later", "Libpng", "libtiff", "Public-Domain", "X11", "Zlib", "bzip2-1.0.6", "GD"],
+   "packages": {
+-    "khroma": "MIT"
++    "aom-libs": "BSD-2-Clause",
++    "khroma": "MIT",
++    "libmd": "BSD-3-Clause",
++    "nginx": "BSD-2-Clause",
++    "nginx-module-acme": "Apache-2.0",
++    "nginx-module-geoip": "BSD-2-Clause",
++    "nginx-module-image-filter": "BSD-2-Clause",
++    "nginx-module-njs": "BSD-2-Clause",
++    "nginx-module-xslt": "BSD-2-Clause"
+   },
+   "programs": {
++    "/docker-entrypoint.d/10-listen-on-ipv6-by-default.sh": "BSD-2-Clause",
++    "/docker-entrypoint.d/15-local-resolvers.envsh": "BSD-2-Clause",
++    "/docker-entrypoint.d/20-envsubst-on-templates.sh": "BSD-2-Clause",
++    "/docker-entrypoint.d/30-tune-worker-processes.sh": "BSD-2-Clause",
++    "/docker-entrypoint.sh": "BSD-2-Clause",
+     "/usr/sbin/policy-rc.d": "Apache-2.0"
+   }
+ }
+diff --git a/.github/runtime_check.py b/.github/runtime_check.py
+index 7c117d21..a682c39f 100644
+--- a/.github/runtime_check.py
++++ b/.github/runtime_check.py
+@@ -4,13 +4,14 @@ through the broker"): asked as a plugin of a run asks it, at the address of the
+ install.sh started (REQUIREMENTS.md › Runtime port; SBX-11): a build from a recipe, a container, a volume of a plugin's (SBX-37) and a container with a way out (NET-04), the broker as root, its mounts staged,
+ what is refused (a path and a port of the host's, RTM-19; the names, the labels and the images of the sandbox's own, SBX-46, SBX-51, SBX-53), what the broker itself refuses its user of a service's container (SEC-119), and that no container but the run's own is reached,
+ a service's least of all (SBX-43); before it, that every service install.sh started answers at its address, each in its container of the stack (STK-01, STK-06, STK-08), and that
+-the user's job executor and the sweep run beside them (STK-30), and no systemd user unit of either. The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
++the user's job executor, the sweep, the orchestrator driver and the web UI's two run beside them (STK-30), with no systemd user unit of the sandbox's at all (INST-158); and that the web UI answers where install.sh without a flag has it (INST-109). The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
+ interface's (SVC-14), in its TLS 1.3 connection with the key of the caller's token (SEC-97).
+ 
+     runtime_check.py CONTEXT     a build context, which a plugin may neither build from nor mount; exit status 1 and why where something is wrong
+ """
+ import hashlib
+ import hmac
++import http.client
+ import json
+ import os
+ import socket
+@@ -75,20 +76,44 @@ def broker(op, **args):
+         return json.loads(s.makefile("rb").readline())
+ 
+ 
++BESIDE = {"user-executor", "sweep", "orchestrator", "web", "web-server"}  # STK-30: the containers of the stack that are no service's, without --sign-in
++
++
+ def installed():
+-    """What install.sh started runs: each service answers at its address with its proof; the stack runs every one, the user's
+-    job executor and the sweep (STK-30), each ready, and no other; and of these two there is no systemd user unit (STK-30)."""
++    """What install.sh started runs: each service answers at its address with its proof; the stack runs every one, and those of
++    BESIDE, each ready, and no other; and there is no systemd user unit of the sandbox's (INST-158)."""
+     for manifest in sorted(SERVICES.glob("*/service.json")):
+         connected(manifest.parent.name)[0].close()
+         print(f"{manifest.parent.name}: answers at {address(manifest.parent.name)}", flush=True)
+-    units = subprocess.run(["systemctl", "--user", "list-unit-files", "--no-legend", "claude-sandbox-jobs.service", "claude-sandbox-sweep-runs.*"], capture_output=True, text=True,
++    units = subprocess.run(["systemctl", "--user", "list-unit-files", "--no-legend", "claude-sandbox*"], capture_output=True, text=True,
+                            env={"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", **os.environ})
+-    assert not units.stdout.strip(), f"STK-30: there are the user units {units.stdout}"
++    assert not units.stdout.strip(), f"INST-158: there are the user units {units.stdout}"
+     said = broker("stack.status")
+     print(f"stack.status: {said}", flush=True)
+     running = {name for name, its in said.get("result", {}).get("containers", {}).items() if its["running"] and its["ready"]}
+-    wanted = {m.parent.name.replace("_", "-") for m in SERVICES.glob("*/service.json")} | {"user-executor", "sweep"}
+-    assert running == wanted, f"STK-01: in the stack run {sorted(running)}, not {sorted(wanted)}: {said}"
++    wanted = {m.parent.name.replace("_", "-") for m in SERVICES.glob("*/service.json")} | BESIDE
++    assert running == wanted, f"STK-01, STK-30: in the stack run {sorted(running)}, not {sorted(wanted)}: {said}"
++
++
++def at_the_web_ui(path, host="127.0.0.1:8787"):
++    """(status, content type, body) of a request at the address that the web UI has where install.sh was given no flag for it."""
++    c = http.client.HTTPConnection("127.0.0.1", 8787, timeout=60)
++    try:
++        c.request("GET", path, headers={"Host": host})
++        r = c.getresponse()
++        return r.status, r.getheader("Content-Type", ""), r.read().decode(errors="replace")
++    finally:
++        c.close()
++
++
++def web_ui():
++    """INST-109, WEB-340, SEC-75: the web server hands out the page, and passes the API's requests on to the web driver, which answers a name that is not its own with 403."""
++    page, state, strange = at_the_web_ui("/"), at_the_web_ui("/api/state"), at_the_web_ui("/api/state", host="elsewhere.example")
++    for name, (status, kind, body) in (("/", page), ("/api/state", state), ("/api/state under another name", strange)):
++        print(f"the web UI, {name}: {status} {kind} {body[:120]!r}", flush=True)
++    assert page[0] == 200 and page[1].startswith("text/html") and "<script" in page[2], f"WEB-340: the page is {page[:2]}"
++    assert state[0] == 200 and isinstance(json.loads(state[2]), dict), f"WEB-340: the API is not behind it: {state[:2]}"
++    assert strange[0] == 403, f"SEC-75: a request under another name is answered with {strange[0]}"
+ 
+ 
+ def there():
+@@ -159,8 +184,8 @@ def out_of_reach(others: list) -> None:
+ 
+ 
+ def images():
+-    """The IDs of the services' image and of the sandbox's others, as the broker has them."""
+-    return sorted((i["id"], sorted(i["tags"])) for i in broker("image.list")["result"] if any(t.startswith(("claude-sandbox-host", "claude-agent")) for t in i["tags"]))
++    """The IDs of the stack's two images and of the sandbox's others, as the broker has them."""
++    return sorted((i["id"], sorted(i["tags"])) for i in broker("image.list")["result"] if any(t.startswith(("claude-sandbox-host", "claude-sandbox-web-server", "claude-agent")) for t in i["tags"]))
+ 
+ 
+ def not_a_plugins(context: str) -> None:
+@@ -172,6 +197,7 @@ def not_a_plugins(context: str) -> None:
+         "a build from a directory": ("image.build", {"name": IMAGE, "context": context}, "context"),
+         "a build under the services' image's name": ("image.build", {"name": "claude-sandbox-host", "recipe": recipe}, "name"),
+         "one with a tag": ("image.build", {"name": "docker.io/library/claude-sandbox-host:latest", "recipe": recipe}, "name"),
++        "a build under the web server's image's name": ("image.build", {"name": "claude-sandbox-web-server", "recipe": recipe}, "name"),
+         "a label of the sandbox's": ("image.build", {"name": IMAGE, "recipe": recipe, "labels": {"claude-sandbox.service": "agent"}}, "labels"),
+         "Docker Compose's label of the stack": ("image.build", {"name": IMAGE, "recipe": f"{recipe}LABEL com.docker.compose.project=claude-sandbox\n"}, "recipe"),
+         "the same, from a build argument": ("image.build", {"name": IMAGE, "recipe": f"{recipe}ARG OF\nLABEL com.docker.compose.project=$OF\n", "args": {"OF": "claude-sandbox"}}, "com.docker.compose.project"),
+@@ -207,6 +233,7 @@ def not_the_brokers_users() -> None:
+ 
+ def main(context: str) -> None:
+     installed()
++    web_ui()
+     said = ask("open_run", {"run": RUN, "env": {**os.environ, "RUN_ID": RUN[:6]}, "agent": "ci", "plugins": [{"name": "ci", "sibling": False}]})
+     assert "ok" in said, f"open_run: {said}"
+     held, connection = ask("hold_run", {"run": RUN}, keep=True)  # as a run's process does (SVC-76)
+diff --git a/.github/workflows/tests.yml b/.github/workflows/tests.yml
+index 201bbe74..b8a3618c 100644
+--- a/.github/workflows/tests.yml
++++ b/.github/workflows/tests.yml
+@@ -34,7 +34,7 @@ jobs:
+     permissions:
+       contents: read
+       pull-requests: read
+-      packages: read  # the host image's label in the registry (CI-44)
++      packages: read  # the images' labels in the registry (CI-44)
+     outputs:
+       # A draft pull request runs no integration stage (CI-05), nor the model check (SPEC-10).
+       core: ${{ !github.event.pull_request.draft && steps.filter.outputs.core || '' }}
+@@ -50,7 +50,7 @@ jobs:
+       spec: ${{ steps.push.outputs.spec || !github.event.pull_request.draft && steps.filter.outputs.spec || '' }}
+       # On a push: the unit folders (pytest's, the page test runner's) of the components it changes and
+       # each job's acceptance/ folders, space-separated; on a pull request that is not a draft, every
+-      # unit folder (CI-05) and no acceptance folders alone; and every unit folder on a push that a host image is to be pushed for (CI-44).
++      # unit folder (CI-05) and no acceptance folders alone; and every unit folder on a push that an image is to be pushed for (CI-44).
+       unit: ${{ steps.image.outputs.unit || steps.push.outputs.unit || steps.units.outputs.unit }}
+       vitest: ${{ steps.image.outputs.vitest || steps.push.outputs.vitest || steps.units.outputs.vitest }}
+       core_acceptance: ${{ steps.push.outputs.core_acceptance }}
+@@ -88,14 +88,14 @@ jobs:
+         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+         run: python3 -I .github/ci.py units | tee -a "$GITHUB_OUTPUT"
+       # CI-44: no image is pushed of code whose unit tests failed on an earlier push and were not run again on this one.
+-      - name: Every unit test (a push whose host image is another than the registry's)
++      - name: Every unit test (a push one of whose images is another than the registry's)
+         id: image
+         if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+         env:
+           GH_TOKEN: ${{ github.token }}
+         run: |
+           differs=$(python3 -I .github/host_image.py changed)
+-          echo "the host image is to be built: $differs"
++          echo "one of the images is to be built: $differs"
+           if [ "$differs" != false ]; then python3 -I .github/ci.py units | tee -a "$GITHUB_OUTPUT"; fi
+       - name: The parts with tests to run
+         id: parts
+@@ -158,6 +158,8 @@ jobs:
+               - install-host.sh
+               - .github/ci.py  # with host_image.py: their tests are among them (CI-45)
+               - .github/host_image.py
++              - .github/image_contents.py
++              - .github/licences.json
+               - tests/integration/**
+               - tests/acceptance/**
+               - examples/roles/**  # the example roles' acceptance tests (tests/acceptance/test_example_role*.py)
+@@ -606,16 +608,20 @@ jobs:
+         run: uv run --frozen --only-group spec python -I spec/check.py
+ 
+   # On a push to the default branch alone (CI-36), once every other job of the run has succeeded or had nothing to do (CI-34: a new
+-  # job goes into `needs`): the host image, built and pushed to GitHub's container registry where what it is built from has changed
+-  # (.github/host_image.py: CI-32 to CI-42). The only job that may write packages (CI-38).
++  # job goes into `needs`): the host image and the web server's, each built and pushed to GitHub's container registry where what it is built from has changed
++  # (.github/host_image.py: CI-32 to CI-44, CI-46), by itself, so that neither waits for the other or falls with it. The only job that may write packages (CI-38).
+   host-image:
+-    name: Host image to the registry
++    name: ${{ matrix.image }} to the registry
+     needs: [changes, lint, trace, unit-commands, unit, core, plugins-agents, cross, web, image, spec]
+     if: >-
+       !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+       && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+     runs-on: ubuntu-latest
+     timeout-minutes: 30
++    strategy:
++      fail-fast: false
++      matrix:
++        image: [claude-sandbox-host, claude-sandbox-web-server]
+     permissions:
+       contents: read
+       packages: write
+@@ -623,6 +629,6 @@ jobs:
+       - uses: actions/checkout@v5
+         with:
+           persist-credentials: false
+-      - run: python3 -I .github/host_image.py
++      - run: python3 -I .github/host_image.py ${{ matrix.image }}
+         env:
+           GH_TOKEN: ${{ github.token }}
+diff --git a/tests/acceptance/installers.py b/tests/acceptance/installers.py
+index a0ba950e..58394fca 100644
+--- a/tests/acceptance/installers.py
++++ b/tests/acceptance/installers.py
+@@ -234,7 +234,7 @@ class Host:
+         environment `uv sync`, a stand-in here, would have made."""
+         root = self.tmp / name
+         root.mkdir()
+-        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock", "agents", "plugins", "Dockerfile", ".dockerignore", ".venv"):
++        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock", "agents", "plugins", "Dockerfile", ".dockerignore", ".venv", "web"):
+             (root / link).symlink_to(REPO / link)
+         (root / "drivers").mkdir()
+         for driver, (manifest, files) in drivers.items():
+@@ -318,18 +318,15 @@ def file_hosts(host, *extra) -> dict:
+ 
+ 
+ A = {"name": "a",
+-     "flags": [{"name": "--a-opt", "value": "V", "help": "a's option",
+-                "unitArgs": {"unit": "a.service", "args": ["--opt", "{value}"]}}],
+-     "launchers": [{"name": "a-cmd", "command": "run.sh"}],
+-     "units": [{"name": "a.service", "description": "a's service", "command": "serve.sh"}]}
++     "flags": [{"name": "--a-opt", "value": "V", "help": "a's option"}],
++     "launchers": [{"name": "a-cmd", "command": "run.sh"}]}
+ B = {"flags": [{"name": "--b-switch", "help": "b's switch"}],
+-     "launchers": [{"name": "b-cmd", "command": "b.sh"}],
+-     "units": [{"name": "b.service", "description": "b's service", "command": "b.sh"}]}
++     "launchers": [{"name": "b-cmd", "command": "b.sh"}]}
+ 
+ 
+ def drivers(host, a=A, b=B, a_hook=None, name="checkout"):
+-    """A checkout with drivers `a` (a hook, a flag to its unit, a launcher, a user unit), `b` (a
+-    switch, a launcher, a user unit) and `c` (no manifest). Each hook says
++    """A checkout with drivers `a` (a hook, a flag, a launcher), `b` (a switch, a launcher) and `c`
++    (no manifest). Each hook says
+     in the log what it was run with: its driver, SANDBOX*, INSTALL_*, DRIVER_FLAG_*, and `linked`
+     where a's launcher is linked already."""
+     said = (f'echo "hook $(basename "$(dirname "$0")") $(id -un) $(env | grep -E "^(SANDBOX|INSTALL_|DRIVER_FLAG_)" | sort | tr "\\n" " ")'
+diff --git a/tests/acceptance/stack_stub.py b/tests/acceptance/stack_stub.py
+index 944e6b9a..d25f7ba8 100644
+--- a/tests/acceptance/stack_stub.py
++++ b/tests/acceptance/stack_stub.py
+@@ -11,7 +11,8 @@ itself, in a real Docker under a real systemd: stack_host.py.
+       .engine         Docker's version, as the broker says it
+       .services       {name: its container, as `stack.status` gives it}, of each container of the stack (EVERY)
+       .options        what the last `stack.up` handed over (STK-28), None before the first
+-      .fails          {op: an answer in place of its own}, `{"error": …}`
++      .secrets        values that `stack.status` leaves out of the options (STK-08): a test's, of the sign-in's
++      .fails          {op: an answer in place of its own}, `{"error": …}`; of one image's build alone: "image.build <its name>"
+       .silent(name)   from now on the container `name` is not ready, and answers nobody where it is a service's
+ 
+ The broker's operations for the stack, as these tests pin them (ARCHITECTURE.md › The Docker broker, The stack's options; its wire, {"v": 1, "op", "args"}), on a socket of their own (SEC-123), `/run/claude-sandbox-host/stack.sock`, which a process
+@@ -20,6 +21,7 @@ that is to find another in its place has in CLAUDE_SANDBOX_STACK, as CLAUDE_SAND
+     stack.status   {}                    {"template": <the file's template version, an integer>, "docker": <the engine's version>, "options": <those it was brought up with, no secret among them>,
+                                           "containers": {<name>: {"running": true | false, "ready": true | false, "since": <RFC 3339>, "image": <the image's id>}}}, and what later steps add
+     stack.up       {<option>: …} | {}    null: every container of the stack is there and runs, by these options; {}: by those it has
++                                         "without": the drivers skipped, "web": where the web UI is published, or its sign-in (test_web_options.py, test_web_options_sign_in.py),
+                                          "mounts": [{"path", "source", "write"}]: the executor's of the user's own files (USR-20), "environment": the environment file's text (INST-88)
+     stack.restart  {"container": <name>} null
+     an error                             {"error": <text>}, with "refused": true where the request or the file is not to be taken (RTM-04's `refused`);
+@@ -44,8 +46,9 @@ from support.harness import REPO
+ from acceptance.services import ADDRESSES, CALLERS, KEY, PORTS, StandIn
+ 
+ IN_THE_STACK = list(PORTS)  # STK-01, SVC-01: every service of layer 3
+-BESIDE = ["sweep", "user-executor"]  # STK-30: the containers of the stack that are no service's, so far
+-EVERY = [*IN_THE_STACK, *BESIDE]
++BESIDE = ["sweep", "user-executor"]  # STK-30: the containers of the stack that are no service's and no driver's
++OF_DRIVERS = {"web": ["web", "web-server"], "orchestrator": ["orchestrator"]}  # STK-30: each driver's, left out where it is skipped (INST-26); the web driver's `sign-in` besides, with `--sign-in` alone
++EVERY = [*IN_THE_STACK, *BESIDE, *(n for its in OF_DRIVERS.values() for n in its)]
+ TEMPLATE = "src/broker/compose.yml"  # ARCHITECTURE.md, The stack
+ VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)  # the template's own line, which the file rendered from it keeps
+ HOST_IMAGE = "claude-sandbox-host"
+@@ -73,8 +76,10 @@ class Stack:
+     def __init__(self, home: Path, value: str):
+         self.asked, self.built, self.images, self.containers, self.fails = [], [], [], [], {}
+         self.template, self.engine = template_version() or 1, "28.0.4"
+-        self.services = {n: {"running": True, "ready": True, "since": "2026-12-25T10:00:00Z", "image": "sha256:" + "0" * 64} for n in EVERY}
++        self.services = {}
++        self._bring_up({})
+         self.options: dict | None = None
++        self.secrets: set[str] = set()
+         self.folder = Path(tempfile.mkdtemp(prefix="stk-", dir="/tmp"))
+         self.path = self.folder / "broker.sock"
+         self.stacks = self.folder / "stack.sock"
+@@ -135,7 +140,7 @@ class Stack:
+                             break
+                         context += base64.b64decode(said.get("in", ""))
+                 self.asked.append({"op": op, "args": args})
+-                conn.sendall(json.dumps(self.fails.get(op) or self._answer(op, args, context)).encode() + b"\n")
++                conn.sendall(json.dumps(self.fails.get(f"{op} {_tagged(args.get('tag') or '').partition(':')[0]}") or self.fails.get(op) or self._answer(op, args, context)).encode() + b"\n")
+             except (OSError, ValueError, KeyError):
+                 return
+ 
+@@ -162,11 +167,25 @@ class Stack:
+         if op.startswith("stack."):
+             if self.template is None:
+                 return {"error": "refused: there is no compose file", "refused": True}
+-            if op == "stack.up" and args:
+-                self.options = args
+-            return {"result": {"template": self.template, "docker": self.engine, "options": {k: v for k, v in (self.options or {}).items() if k != "environment"}, "containers": self.services} if op == "stack.status" else None}
++            if op == "stack.up":
++                self.options = args or self.options
++                self._bring_up(self.options or {})
++            return {"result": {"template": self.template, "docker": self.engine, "options": self._told({k: v for k, v in (self.options or {}).items() if k != "environment"}), "containers": self.services} if op == "stack.status" else None}
+         return {"error": f"refused: {op}", "refused": True}
+ 
++    def _bring_up(self, options: dict) -> None:
++        """The containers that these options have the stack consist of; one that is there already stays as it is."""
++        wanted = [n for n in EVERY if not [d for d in options.get("without") or () if n in OF_DRIVERS.get(d, ())]]
++        if "web-server" in wanted and "sign_in" in (options.get("web") or {}):
++            wanted.append("sign-in")
++        self.services = {n: self.services.get(n) or {"running": True, "ready": True, "since": "2026-12-25T10:00:00Z", "image": "sha256:" + "0" * 64} for n in wanted}
++
++    def _told(self, what):
++        """`what` without the secrets."""
++        if isinstance(what, dict):
++            return {k: self._told(v) for k, v in what.items() if str(v) not in self.secrets}
++        return [self._told(v) for v in what] if isinstance(what, list) else what
++
+     def close(self) -> None:
+         for server in self.servers:
+             server.close()
+diff --git a/tests/acceptance/test_ci_host_image.py b/tests/acceptance/test_ci_host_image.py
+index 9fcb9ce0..d9f55d49 100644
+--- a/tests/acceptance/test_ci_host_image.py
++++ b/tests/acceptance/test_ci_host_image.py
+@@ -2,7 +2,7 @@
+ to CI-44, STK-33; SECURITY.md, "Tests in CI": CI-38, CI-39), through the one job of .github/workflows that may write packages, as GitHub runs it:
+ its `if:` for an event and for how the run's other jobs ended, then its steps, their scripts run for real in a checkout of a repository
+ of their own (this one's code). `docker` and `gh` are stand-ins (Registry): a registry that is private, as one is before its owner says
+-otherwise, and GitHub's answer to which commit the branch's head is. What the built image holds the stand-in says too (inside.json). The last two tests are on a real Docker and a registry of their own on this
++otherwise, and GitHub's answer to which commit the branch's head is. What the built image holds the stand-in says too (inside.json), as files that Docker would export. The last two tests are on a real Docker and a registry of their own on this
+ machine, under the name ghcr.io to the job alone: none reaches GitHub's."""
+ import base64
+ import hashlib
+@@ -32,7 +32,7 @@ RECIPE = "src/orchestration/host/host-image.Dockerfile"
+ SOURCE = "src/common/host/__init__.py"  # code of the image's
+ 
+ # docker and gh, by the name they are called under. HERE holds: registry.json {ref: image}, local.json {ref: image}, faults.json (what
+-# fails: a pattern of its command line, and what it says), head (the default branch's), inside.json (what a look into an image finds), calls.jsonl (what was asked for, with its environment).
++# fails: a pattern of its command line, and what it says), head (the default branch's), inside.json (what an image holds, of which `export` makes its files), calls.jsonl (what was asked for, with its environment).
+ STAND_IN = r'''#!@PYTHON@ -I
+ import hashlib, json, os, re, sys
+ from pathlib import Path
+@@ -48,6 +48,10 @@ def end(status=0, says=""):
+         f.write(json.dumps(call) + "\n")
+     print(says, file=sys.stderr if status else sys.stdout)
+     sys.exit(status)
++def end_quietly():
++    with open(HERE / "calls.jsonl", "a") as f:
++        f.write(json.dumps(call) + "\n")
++    sys.exit(0)
+ def tree(top):
+     return {p.relative_to(top).as_posix(): ["link", os.readlink(p)] if p.is_symlink() else [oct(p.stat().st_mode & 0o777), hashlib.sha256(p.read_bytes()).hexdigest(), p.read_text(errors="replace") if p.stat().st_size < 300 else ""]
+             for p in sorted(Path(top).rglob("*")) if p.is_symlink() or p.is_file()}
+@@ -90,9 +94,41 @@ if argv[0] == "build":
+     call["build"] = {"options": given, "args": pairs("--build-arg"), "labels": pairs("--label"), "files": tree(context)}
+     write("local.json", {**read("local.json"), **{ref: {"config": {"Labels": call["build"]["labels"]}, "of": call["build"]["files"].get("commit", ["", "", ""])[2].strip()} for ref in given["--tag"]}})
+     end()
+-if argv[0] == "run":
++if argv[:2] == ["image", "inspect"]:
++    end(0, json.dumps(["PATH=/opt/venv/bin:/usr/local/bin:/usr/bin"]))
++if argv[0] == "create":
+     call["looked"] = [ref for ref in read("local.json") if ref in argv]
+-    end(0, (HERE / "inside.json").read_text())
++    end(0, "the-container")
++if argv == ["export", "the-container"]:
++    import io, tarfile
++    its, out = read("inside.json"), tarfile.open(fileobj=sys.stdout.buffer, mode="w|")
++    def add(path, text="", mode=0o644):
++        entry = tarfile.TarInfo(path.lstrip("/"))
++        entry.size, entry.mode = len(text.encode()), mode
++        out.addfile(entry, io.BytesIO(text.encode()))
++    def folder(path):
++        entry = tarfile.TarInfo(path.lstrip("/"))
++        entry.type, entry.mode = tarfile.DIRTYPE, 0o755
++        out.addfile(entry)
++    for path in [*its["programs"].values(), *its["others"], "/usr/bin/git"]:
++        add(path, "#!/bin/sh\n", 0o755)
++    for name in its["npm"]:
++        folder(f"/usr/lib/node_modules/{name}")
++    add("/usr/lib/os-release", "ID=debian\nVERSION_CODENAME=trixie\n")
++    if its["debian"]:
++        add("/var/lib/dpkg/status", "".join(f"Package: {n}\nStatus: install ok installed\nSection: {of}\nVersion: {version[0] if version else '1.0-1'}\nDescription: x\n y\n\n" for n, of, *version in its["debian"]))
++        add("/var/lib/dpkg/info/git.list", "/.\n/usr\n/usr/bin\n/usr/bin/git\n")
++    if its.get("alpine"):
++        add("/lib/apk/db/installed", "".join(f"C:x\nP:{n}\nV:1\nL:{of}\nF:usr/bin\nR:git\na:0:0:755\n\n" for n, of in its["alpine"].items()))
++    for n, of in its["python"].items():
++        add(f"/opt/venv/lib/python3.13/site-packages/{n}-1.dist-info/METADATA", f"Metadata-Version: 2.4\nName: {n}\n" + (f"License-Expression: {of}\n" if of else "") + "\nLicense: a word of its description\n")
++    if its["pages"]:
++        add("/opt/claude-sandbox/web/dist/index.html")
++    out.close()
++    sys.stdout.flush()
++    end_quietly()
++if argv[0] == "rm":
++    end()
+ if argv[0] == "tag":
+     write("local.json", {**read("local.json"), argv[2]: read("local.json")[argv[1]]})
+     end()
+@@ -108,8 +144,8 @@ end(1, f"{tool}: unexpected call: {line}")
+ '''
+ 
+ 
+-# What the job's look into the image finds in one that may be passed on, as the program it runs in there prints it (.github/host_image.py's INSIDE).
+-CLEAN = {"programs": {}, "npm": [], "debian": [["git", "vcs"], ["libc6", "libs"]], "python": {"fastapi": "MIT", "cryptography": "Apache-2.0 OR BSD-3-Clause"}, "others": ["/usr/sbin/policy-rc.d"], "pages": False}
++# What the job's look into the image finds in one that may be passed on; a package of Debian's may have its version as a third (.github/image_contents.py).
++CLEAN = {"programs": {}, "npm": [], "debian": [["git", "vcs"], ["libc6", "libs"]], "python": {"fastapi": "MIT", "cryptography": "Apache-2.0 OR BSD-3-Clause"}, "others": ["/usr/sbin/policy-rc.d"], "pages": False}  # and /usr/bin/git, a program that its package has brought
+ 
+ 
+ # --- the workflow -----------------------------------------------------------------------------------------------------
+@@ -443,8 +479,8 @@ def test_CI_43_every_thing_found_is_named_at_once_and_what_is_allowed_is_not(reg
+ def test_CI_43_the_image_looked_at_is_the_one_that_is_pushed(registry):
+     """CI-43: the look is into the very image the job has built, after the build and before the first push."""
+     done = registry.runs()
+-    order = [(c["argv"][0], c.get("looked")) for c in done.calls if c["argv"][0] in ("build", "run", "push")]
+-    assert [o[0] for o in order] == ["build", "run", "push", "push"] and order[1][1] == [f"{IMAGE}:{registry.commit}"], f"CI-43: {order}"
++    order = [(c["argv"][0], c.get("looked")) for c in done.calls if c["argv"][0] in ("build", "create", "push")]
++    assert [o[0] for o in order] == ["build", "create", "push", "push"] and order[1][1] == [f"{IMAGE}:{registry.commit}"], f"CI-43: {order}"
+ 
+ 
+ # --- every unit test before an image is pushed (CI-44) -----------------------------------------------------------------------
+@@ -482,12 +518,13 @@ def every_unit_folder(registry) -> tuple:
+ 
+ @pytest.fixture
+ def pushed(registry):
+-    """The repository with the tests across components too, its image in the registry."""
++    """The repository with the tests across components too, its images in the registry (that of the web server where the checkout has one: test_ci_web_image.py says where it has none)."""
+     def tests(root):
+         (root / "tests/unit").mkdir(parents=True)
+         (root / "tests/unit/test_architecture.py").write_text("def test_it():\n    pass\n")
+     registry.push(tests)
+     registry.runs()
++    registry.run("claude-sandbox-web-server")
+     return registry
+ 
+ 
+@@ -499,7 +536,7 @@ def test_CI_44_a_push_whose_image_is_another_runs_every_unit_test(pushed):
+     units, vitest = every_unit_folder(pushed)
+     assert {"tests/unit", "src/broker/tests/unit", "src/services/tests/unit", "plugins/github/tests/unit", "drivers/web/tests/unit"} <= set(units) and vitest, f"the check itself: {units}, {vitest}"
+     assert not done.failed and (done.unit, done.vitest) == (units, vitest), f"CI-44: the unit tests run are {done.unit}, {done.vitest}\n{done.said}"
+-    assert not [c["argv"] for c in done.calls if c["argv"][0] in ("build", "push", "tag", "run")], "CI-44, CI-34: something is built or pushed before the tests"
++    assert not [c["argv"] for c in done.calls if c["argv"][0] in ("build", "push", "tag", "create", "run")], "CI-44, CI-34: something is built or pushed before the tests"
+ 
+ 
+ def test_CI_44_CI_08_a_push_whose_image_is_the_same_runs_those_of_what_it_changes(pushed):
+@@ -577,7 +614,7 @@ def test_CI_36_only_a_push_to_the_default_branch_builds_pushes_or_moves_anything
+ 
+ 
+ def test_CI_36_CI_37_nothing_else_in_ci_pushes_an_image(registry):
+-    """CI-36, CI-37: no other job names a registry or pushes; and the job itself pushes the host image alone."""
++    """CI-36, CI-37: no other job names a registry or pushes; and the job itself pushes the host image alone where it is that one's turn (the web server's: test_ci_web_image.py)."""
+     job = pushing_job()
+     pushes = re.compile(r"docker push|push:\s*true|--push|imagetools create|ghcr\.io|docker/login-action|docker login|type=registry")
+     found = [f"{name}: {key}: {line.strip()}" for name, key, lines in every_job() if (name, key) != (job.workflow, job.key) for line in lines if pushes.search(line)]
+diff --git a/tests/acceptance/test_documented.py b/tests/acceptance/test_documented.py
+index 75af27ac..30a518a3 100644
+--- a/tests/acceptance/test_documented.py
++++ b/tests/acceptance/test_documented.py
+@@ -1,18 +1,47 @@
+-"""What the sandbox is to document of its limits for its user (SECURITY.md › What the agent can reach): SEC-113; and of what it sees of the user's files: USR-22."""
++"""What the sandbox is to document of its limits for its user (SECURITY.md › What the agent can reach): SEC-113; of who reaches what it publishes: SEC-130; of what of the environment file can be read elsewhere: INST-95; and of what it sees of the user's files: USR-22."""
+ import json
+ import re
+ 
++import pytest
++
+ from support.harness import REPO
+ 
+ 
++def said_together(texts: dict, *wanted: str) -> list[str]:
++    """The texts that have a paragraph, or an item of a list, in which each of the patterns is found."""
++    return [name for name, text in texts.items() for part in re.split(r"\n\s*\n|\n(?=[-*] )", text) if all(re.search(w, " ".join(part.split()), re.I) for w in wanted)]
++
++
++ANYBODY = r"\b(local|other|every|any) (local )?users?\b"  # of the machine
++README = {"README.md": (REPO / "README.md").read_text()}
++
++
+ def test_SEC_113_that_every_local_user_reaches_what_a_runs_containers_listen_on_is_documented():
+     """SEC-113: the repository's README, or the manifest of the plugin whose container it is, says in one place that every local user of the machine can open connections to what an agent's
+-    container, a demo's and VS Code's listen on, at the container's own address."""
+-    texts = {str(p.relative_to(REPO)): p.read_text() for p in (REPO / "README.md", REPO / "plugins/dev-server/plugin.json", REPO / "plugins/vs-code/plugin.json")}
+-    who = r"\b(local|other|every|any) (local )?users?\b"
+-    found = [name for name, text in texts.items() for part in re.split(r"\n\s*\n", text)
+-             if re.search(who, part, re.I) and "container" in part and "address" in part and all(re.search(w, part, re.I) for w in (r"\bagent", r"\bdemo", r"VS Code"))]
+-    assert found, f"SEC-113: none of {sorted(texts)} documents that every local user can connect to what a run's containers listen on"
++    container and a demo's listen on, at the container's own address; and VS Code's is nowhere said to be reached so, since it has no address that they reach (RTM-08)."""
++    texts = {**README, **{name: (REPO / name).read_text() for name in ("plugins/dev-server/plugin.json", "plugins/vs-code/plugin.json")}}
++    assert said_together(texts, ANYBODY, "container", "address", r"\bagent", r"\bdemo"), f"SEC-113: none of {sorted(texts)} documents that every local user can connect to what an agent's and a demo's container listen on"
++    paragraphs = [" ".join(part.split()) for text in texts.values() for part in re.split(r"\n\s*\n", text)]
++    stale = [s for part in paragraphs if re.search(ANYBODY, part, re.I) and "own address" in part for s in re.split(r"(?<=[.;:]) ", part) if "VS Code" in s and not re.search(r"\b(no|not|none|nobody|never|cannot|but)\b", s)]
++    assert not stale, f"SEC-113: VS Code's container is said to be reached by every local user still: {stale}"
++
++
++@pytest.mark.parametrize("what, wanted", [
++    ("the web UI by default", [ANYBODY, r"\bweb UI\b", r"(without a|no) (login|sign-in)", r"127\.0\.0\.1|loopback|by default"]),
++    ("the web UI with --bind", [r"--bind", r"\bwhoever|\bany(body|one)|\bevery(body|one)", r"\bagent", r"\bdemo", r"container", r"(without a|no) (login|sign-in)"]),
++    ("the web UI with --sign-in", [r"--sign-in", r"\bwhoever|\bany(body|one)|\bevery(body|one)", r"no further|only as far as|not past|stops? at|nothing but the sign-in"]),
++    ("the sandbox service's port", [ANYBODY, r"17810|sandbox service's port|port of the sandbox service", r"\bkey\b|\btoken\b"]),
++    ("the host's own firewall", [r"\bufw\b|\bfirewall", r"\bDocker\b", r"\bport", r"\baddress"]),
++], ids=lambda v: v if isinstance(v, str) else "")
++def test_SEC_130_who_can_reach_what_the_sandbox_publishes_is_documented(what, wanted):
++    """SEC-130: the README says, each in one paragraph or item: that every local user of the machine has the web UI by default, without a login; that with `--bind HOST` whoever reaches HOST has it, the agents' and the demos' containers among them, without a login; that with `--sign-in` whoever reaches the machine gets to the sign-in and no
++    further; that every local user can connect to the sandbox service's port, which answers nothing without the key; and that Docker publishes a port past the rules of the host's own firewall, so that only the address keeps anybody out."""
++    assert said_together(README, *wanted), f"SEC-130: the README has no paragraph on {what}: none with all of {wanted}"
++
++
++def test_INST_95_that_a_proxys_password_can_be_read_in_the_sign_ins_container_is_documented():
++    """INST-95: the README says that whoever may look at the definition of the sign-in's container, which takes root or the `docker` group, reads there a password that a proxy's address holds."""
++    assert said_together(README, r"sign-in", r"\bprox(y|ies)", r"password", r"\broot\b", r"docker.{0,3} group"), "INST-95: the README does not say it"
+ 
+ 
+ def test_USR_22_that_a_changed_claude_json_counts_from_the_next_start_of_the_stack_on_is_documented():
+diff --git a/tests/acceptance/test_drivers.py b/tests/acceptance/test_drivers.py
+index 9ba736b6..65eb28b4 100644
+--- a/tests/acceptance/test_drivers.py
++++ b/tests/acceptance/test_drivers.py
+@@ -1,6 +1,7 @@
+ """The drivers as both installers install them (REQUIREMENTS.md › Installation and running ›
+ Drivers): what each driver's manifest declares, in a checkout of drivers of its own (a, b, and c
+ without a manifest; installers.drivers), and this repository's cli driver."""
++import json
+ import os
+ import re
+ 
+@@ -15,7 +16,7 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a u
+ # --- INST-57, INST-58 ------------------------------------------------------------------------------
+ 
+ def test_inst_57_inst_58_install_sh_installs_of_each_driver_what_its_manifest_declares_and_nothing_else(host):
+-    """INST-57: a's and b's launchers and units, and their hooks; INST-58: nothing of c, which has
++    """INST-57: a's and b's launchers, and their hooks, and no user unit; INST-58: nothing of c, which has
+     no manifest (not even its hook run)."""
+     host.session()
+     root = drivers(host)
+@@ -23,12 +24,12 @@ def test_inst_57_inst_58_install_sh_installs_of_each_driver_what_its_manifest_de
+     assert done.returncode == 0, done.stdout + done.stderr
+     assert {p.name: os.readlink(p) for p in host.bin().iterdir()} == {
+         "a-cmd": f"{root}/drivers/a/run.sh", "b-cmd": f"{root}/drivers/b/b.sh"}
+-    assert drivers_units(host.user_units(), root) == ["a.service", "b.service"]
++    assert drivers_units(host.user_units(), root) == [] and not calls(done, "systemctl --user enable", "systemctl --user start"), done.log
+     assert sorted(c.split()[1] for c in calls(done, "hook ")) == ["a", "b"]
+ 
+ 
+ def test_inst_57_inst_58_install_host_installs_nothing_the_manifests_do_not_declare(host):
+-    """INST-57, INST-58: install-host.sh, from a copy with drivers a and b (their units user units)
++    """INST-57, INST-58: install-host.sh, from a copy with drivers a and b
+     and c (no manifest): no unit of any of them, no hook run."""
+     host.root()
+     root = drivers(host)
+@@ -41,7 +42,7 @@ def test_inst_57_inst_58_install_host_installs_nothing_the_manifests_do_not_decl
+ # --- INST-59 ---------------------------------------------------------------------------------------
+ 
+ BAD = [("{not json", "not valid JSON"),
+-       ({**A, "units": [{"name": "a.service", "command": "serve.sh", "user": "root"}]}, "user"),
++       ({**A, "units": [{"name": "a.service", "command": "run.sh"}]}, "units"),
+        ({**A, "launchers": "a-cmd"}, "launchers")]
+ 
+ 
+@@ -86,14 +87,12 @@ def test_inst_59_install_host_without_python3_installs_its_packages_then_checks_
+ 
+ @pytest.mark.parametrize("a, b, names", [
+     ({**A, "launchers": [{"name": "b-cmd", "command": "run.sh"}]}, B, ("drivers/a/driver.json", "drivers/b/driver.json", "b-cmd")),
+-    ({**A, "units": [{"name": "b.service", "command": "serve.sh"}], "flags": []}, B,
+-     ("drivers/a/driver.json", "drivers/b/driver.json", "b.service")),
+     (A, {**B, "flags": [{"name": "--a-opt", "help": "x"}]}, ("drivers/a/driver.json", "drivers/b/driver.json", "--a-opt")),
+     (A, {**B, "flags": [{"name": "--dev", "help": "x"}]}, ("drivers/b/driver.json", "--dev", "install.sh")),
+     (A, {**B, "flags": [{"name": "--skip", "value": "X", "help": "x"}]}, ("drivers/b/driver.json", "--skip", "install.sh")),
+-], ids=["a launcher", "a unit", "a flag", "install.sh's --dev", "install.sh's --skip"])
++], ids=["a launcher", "a flag", "install.sh's --dev", "install.sh's --skip"])
+ def test_inst_60_two_drivers_declaring_one_thing_stop_install_sh_naming_both(host, a, b, names):
+-    """INST-60: the same launcher, unit or flag in two drivers, or one of install.sh's own flags in
++    """INST-60: the same launcher or flag in two drivers, or one of install.sh's own flags in
+     a driver: an error naming both, before changing anything."""
+     root = drivers(host, a=a, b=b)
+     done = host.install(root=root)
+@@ -126,12 +125,17 @@ def test_inst_62_help_lists_each_drivers_flag_with_its_driver_and_help(host):
+         assert text in named[0] and re.search(rf"\b{driver}\b", rest), named[0]
+ 
+ 
+-def test_inst_62_help_lists_this_repositorys_web_driver_flag(host):
+-    """INST-62: the web driver's --bind, with its driver's name and its manifest's help."""
++def test_inst_62_help_lists_this_repositorys_web_drivers_flags(host):
++    """INST-62: each flag of the web driver's (WEB-336, WEB-16, WEB-120, WEB-276), with its driver's name and the help its manifest gives."""
+     done = host.run(REPO / "install.sh", "--help")
+     assert done.returncode == 0
+-    [line] = [it for it in done.stdout.splitlines() if it.lstrip().startswith("--bind")]
+-    assert "web" in line and "listens on HOST" in done.stdout
++    lines = done.stdout.splitlines()
++    for flag in ("--bind", "--port", "--allow-host", "--sign-in", "--sign-in-port", "--sign-in-domain", "--sign-in-flag", "--tls-cert", "--tls-key"):
++        named = [line for line in lines if line.split()[:1] == [flag]]
++        assert len(named) == 1 and re.search(r"\bweb\b", named[0]), f"INST-62: {flag}: {named}\n{done.stdout}"
++    declared = {f["name"]: f.get("help") for f in json.loads((REPO / "drivers/web/driver.json").read_text())["flags"]}
++    said = " ".join(done.stdout.split())
++    assert not [flag for flag, text in declared.items() if not text or " ".join(text.split()) not in said], "INST-62: the manifest's help is not there"
+ 
+ 
+ def test_inst_103_help_changes_nothing(host):
+@@ -168,12 +172,12 @@ def test_inst_64_no_launchers_links_none(host):
+     done = host.install("--no-launchers", root=root)
+     assert done.returncode == 0, done.stdout + done.stderr
+     assert not host.bin().exists() or list(host.bin().iterdir()) == []
+-    assert (host.user_units() / "a.service").exists()
++    assert calls(done, "hook a "), "the check itself: the driver is not installed"
+ 
+ 
+ # --- INST-65, INST-66, INST-67 ---------------------------------------------------------------------
+ 
+-def test_inst_65_a_hook_runs_as_name_after_the_environment_before_its_launchers_and_units(host):
++def test_inst_65_a_hook_runs_as_name_after_the_environment_before_its_launchers(host):
+     """INST-65."""
+     host.session()
+     root = drivers(host)
+@@ -182,9 +186,8 @@ def test_inst_65_a_hook_runs_as_name_after_the_environment_before_its_launchers_
+     [hook_a] = calls(done, "hook a ")
+     assert hook_a.split()[2] == ME
+     assert not hook_a.rstrip().endswith("linked")
+-    at = {p: next(i for i, c in enumerate(done.log) if c.startswith(p))
+-          for p in ("uv sync", "hook a", "systemctl --user enable --now a.service")}
+-    assert at["uv sync"] < at["hook a"] < at["systemctl --user enable --now a.service"]
++    at = {p: next(i for i, c in enumerate(done.log) if c.startswith(p)) for p in ("uv sync", "hook a")}
++    assert at["uv sync"] < at["hook a"] and (host.bin() / "a-cmd").is_symlink()
+ 
+ 
+ def test_inst_66_a_hook_gets_the_checkout_yes_dev_and_its_own_flags_alone(host):
+@@ -212,7 +215,7 @@ def test_inst_67_a_failing_hook_stops_install_sh_naming_its_driver_with_status_1
+     root = drivers(host, a_hook="exit 3\n")
+     done = host.install(root=root)
+     assert done.returncode == 1 and ("the a driver" in done.stderr or "drivers/a/" in done.stderr), done.stderr
+-    assert calls(done, "systemctl --user enable") == []
++    assert not host.bin().exists() and "stack.up" not in host.stack.ops(), host.stack.ops()
+ 
+ 
+ # --- INST-76 ---------------------------------------------------------------------------------------
+diff --git a/tests/acceptance/test_environment.py b/tests/acceptance/test_environment.py
+index e5c67e73..37a430e1 100644
+--- a/tests/acceptance/test_environment.py
++++ b/tests/acceptance/test_environment.py
+@@ -1,11 +1,10 @@
+ """The environment file (REQUIREMENTS.md and SECURITY.md › Installation and running ›
+-The host services' environment): the one install.sh writes into the home for the drivers that are still there (ARCHITECTURE.md, The steps of stage 5: until 5.9), and how the web UI
+-server, the orchestrator driver (ORC-301), the user's job executor (JOB-04) and the sweep start from theirs; each a process of the test's, started by its own command. What install.sh puts into it and hands to root's program: test_stack_options.py; the file in the containers: test_stack_beside.py. The services of layer 3 take nothing of it but whether they write debug lines (SVC-07: src/services' test_service_interface.py)."""
++The host services' environment): how the web UI
++server, the orchestrator driver (ORC-301), the user's job executor (JOB-04) and the sweep start from theirs; each a process of the test's, started by its own command. What install.sh puts into it and hands to root's program, and that it writes none into the home: test_stack_options.py, test_web_options.py; the file in the containers: test_stack_beside.py. The services of layer 3 take nothing of it but whether they write debug lines (SVC-07: src/services' test_service_interface.py)."""
+ import contextlib
+ import os
+ import secrets
+ import shutil
+-import stat
+ import subprocess
+ import sys
+ import tempfile
+@@ -15,7 +14,6 @@ import pytest
+ from support.harness import REPO
+ 
+ from acceptance.delegation_service import OrchestratorDriver, needs_split
+-from acceptance.installers import drivers
+ from acceptance.sweeping import Sweeper
+ from acceptance.services import (ADDRESSES, EXECUTOR, KEY, SANDBOX, StandIn, UsersExecutor,
+                                  drop_block, has_executor, host_environment, new_block, service_daemon, until, write_tokens)
+@@ -34,30 +32,6 @@ def env_file(home: Path) -> Path:
+     return home / FILE
+ 
+ 
+-# --- INST-93 (install.sh) ---------------------------------------------------------------------------
+-
+-@pytest.mark.parametrize("before", ["none", "group and world writable", "a link"])
+-def test_inst_93_install_sh_writes_the_environment_file_for_the_user_alone(host, before):
+-    """INST-93: the home's: a regular file of the user's own that no other reads or writes; a link there is replaced, never written
+-    through."""
+-    host.session()
+-    file = env_file(host.home)
+-    elsewhere = host.tmp / "elsewhere"
+-    elsewhere.write_text("theirs\n")
+-    if before != "none":
+-        file.parent.mkdir(parents=True)
+-        if before == "a link":
+-            file.symlink_to(elsewhere)
+-        else:
+-            file.write_text("PATH=/x\n")
+-            file.chmod(0o666)
+-    done = host.install(root=drivers(host))
+-    assert done.returncode == 0, done.stdout + done.stderr
+-    st = file.lstat()
+-    assert stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) in (0o600, 0o400) and st.st_uid == os.getuid()
+-    assert elsewhere.read_text() == "theirs\n"
+-
+-
+ # --- the host services' start ----------------------------------------------------------------------
+ 
+ @pytest.fixture
+@@ -90,8 +64,7 @@ def greeted_by(home: Path):
+ 
+ 
+ def start(service: str, home: Path, inherited: dict, named=None) -> dict:
+-    """`service` started in HOME `home` with `inherited` over this process's environment, as its user unit does (the web UI server,
+-    WEB-210; the orchestrator driver, ORC-76; the user's job executor, JOB-03): {"env": its environment} once it runs,
++    """`service` started in HOME `home` with `inherited` over this process's environment, as its container does (STK-30): {"env": its environment} once it runs,
+     or {"status", "said"} where it does not start. The web UI server's "env" is its environment as it was exec'd (what it took from the file is not in /proc's
+     copy), and as "_dir" the settings directory it goes by, `named()` (greeted_by)."""
+     # Started as from a terminal (no INVOCATION_ID: not in a systemd unit, as CI's runner is), with
+@@ -136,8 +109,7 @@ def service_key(home: Path) -> None:
+ 
+ 
+ def driver_started(home: Path, env: dict) -> dict:
+-    """The orchestrator driver started as its user unit starts it (ORC-76: the command
+-    drivers/orchestrator/driver.json gives, run from /): {"env": {}} once it runs on (it
++    """The orchestrator driver started as its container starts it (ORC-76: its program, run from /): {"env": {}} once it runs on (it
+     refused nothing within 30 s, whether or not a delegation service answers it, ORC-300), {"status",
+     "said"} where it does not start."""
+     service_key(home)
+@@ -243,19 +215,13 @@ def test_inst_94_an_unsafe_file_stops_each_service_naming_it(home, service, how)
+ 
+ # --- INST-95 ---------------------------------------------------------------------------------------
+ 
+-def test_inst_95_no_unit_has_systemd_read_the_environment_file(host):
+-    """INST-95: neither the user units install.sh writes (this repository's drivers, a flag's drop-in
+-    among them) nor the units install-host.sh writes (the broker's, the stack's) have systemd read it, nor does the compose file name it as `env_file`."""
+-    host.session()
+-    host.node()
+-    done = host.install("--bind", "box")
+-    assert done.returncode == 0, done.stdout + done.stderr
++def test_inst_95_neither_a_unit_nor_the_compose_file_reads_the_environment_file(host):
++    """INST-95: the units install-host.sh writes (the broker's, the stack's) do not have systemd read it, nor does the compose file name it as `env_file`."""
+     host.root()
+     system = host.install_host()
+     assert system.returncode == 0, system.stdout + system.stderr
+-    units = [p for p in [*host.user_units().rglob("*"), *host.units.rglob("*")] if p.is_file()]
+-    assert {p.name for p in units} >= {"claude-sandbox-web.service", "claude-sandbox-orchestrator.service", "bind.conf",
+-                                       "claude-sandbox-broker.service", "claude-sandbox-stack.service"}
++    units = [p for p in host.units.rglob("*") if p.is_file()]
++    assert {p.name for p in units} >= {"claude-sandbox-broker.service", "claude-sandbox-stack.service"}
+     assert [p for p in units if "EnvironmentFile" in p.read_text()] == []
+     compose = host.compose / "compose.yml"
+     assert compose.is_file(), f"STK-02: install-host.sh wrote no {compose}"
+diff --git a/tests/acceptance/test_install_sh.py b/tests/acceptance/test_install_sh.py
+index 5a76ef78..c4a2c9ce 100644
+--- a/tests/acceptance/test_install_sh.py
++++ b/tests/acceptance/test_install_sh.py
+@@ -15,7 +15,7 @@ from acceptance.installers import ME, calls, changes, drivers_units, file_hosts
+ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
+ 
+ HOST_HINT = f"run: sudo {REPO}/install-host.sh --user {ME}"
+-WEB = "claude-sandbox-web.service"
++ADDRESS = "0.0.0.0"  # for `--bind`: one that every host has (STK-32)
+ 
+ 
+ def home_state(host):
+@@ -28,40 +28,24 @@ def home_state(host):
+ 
+ 
+ def ready(host):
+-    """A host with what install.sh needs: a systemd user session, Node for the web driver's hook,
++    """A host with what install.sh needs: a systemd user session, root's part and the stack,
+     git (a checkout's origin) and jq for real."""
+     host.session()
+-    host.node()
+     host.stub("jq", 'exec /usr/bin/jq "$@"\n')
+     host.stub("git", 'echo https://github.com/o/app.git\n')
+ 
+ 
+-def effective_exec_start(host, unit):
+-    """The command systemd runs for a user unit: its ExecStart=, as its drop-ins (in order) set it."""
+-    lines = (host.user_units() / unit).read_text().splitlines()
+-    dropins = host.user_units() / f"{unit}.d"
+-    for conf in sorted(dropins.glob("*.conf")) if dropins.is_dir() else []:
+-        lines += conf.read_text().splitlines()
+-    command = None
+-    for line in lines:
+-        if line.startswith("ExecStart="):
+-            command = line[len("ExecStart="):] or None
+-    return command
+-
+-
+ # --- INST-19, INST-20 ------------------------------------------------------------------------------
+ 
+ def test_inst_19_install_sh_installs_the_environment_and_every_driver(host):
+     """INST-19: as NAME, without root: the Python environment, and every driver under drivers/
+-    (cli, orchestrator, web): their hooks, launchers and units."""
++    (cli, orchestrator, web): the launcher one of them has, and no unit; the others are containers (INST-57, STK-30: test_web_options.py)."""
+     ready(host)
+     done = host.install()
+     assert done.returncode == 0, done.stdout + done.stderr
+     assert [c for c in calls(done, "uv sync") if f"--project {REPO}" in c]
+-    assert sorted(p.name for p in host.bin().iterdir()) == ["claude-sandbox", "claude-sandbox-web"]
+-    assert [n for n in drivers_units(host.user_units()) if n.endswith(".service")] == [
+-        "claude-sandbox-orchestrator.service", WEB]
+-    assert "npm run build" in done.log  # the web driver's hook
++    assert sorted(p.name for p in host.bin().iterdir()) == ["claude-sandbox"]
++    assert drivers_units(host.user_units()) == [] and "stack.up" in host.stack.ops()
+ 
+ 
+ def test_inst_20_install_sh_installs_nothing_machine_wide(host):
+@@ -115,31 +99,34 @@ def test_inst_21_a_missing_host_tool_stops_install_sh_naming_it_and_install_host
+ 
+ def test_inst_25_inst_107_a_second_run_changes_nothing_the_first_set_up_and_exits_0(host):
+     """INST-25, INST-107: every driver, --dev, a project and its group, --bind: run again with the
+-    same arguments and environment, nothing in HOME differs, no unit is enabled, reloaded or
+-    restarted, and the run exits 0."""
++    same arguments and environment, nothing in HOME differs, no image is built, the stack is handed the
++    same options, and the run exits 0."""
+     ready(host)
+     (app := host.tmp / "app").mkdir()
+-    args = ("--dev", "--group", "work", "--project", app, "--bind", "box.vpn.example")
++    args = ("--dev", "--group", "work", "--project", app, "--bind", ADDRESS)
+     first = host.install(*args)
+     assert first.returncode == 0, first.stdout + first.stderr
+     before = home_state(host)
+-    assert any(p.endswith("bind.conf") for p in before) and any(p.endswith("app.json") for p in before)
++    options = host.stack.options
++    assert options and any(p.endswith("app.json") for p in before)
++    host.stack.asked.clear()
+     again = host.install(*args)
+     assert again.returncode == 0, again.stdout + again.stderr
+     assert [c for c in changes(again) if c.startswith("systemctl")] == []
+     assert home_state(host) == before
++    assert "image.build" not in host.stack.ops() and host.stack.options == options, host.stack.ops()
+ 
+ 
+ # --- INST-26, INST-53, INST-54, INST-55 ------------------------------------------------------------
+ 
+ def test_inst_26_a_skipped_driver_gets_nothing(host):
+-    """INST-26: --skip web (repeatable, with --skip orchestrator): no hook, launcher or unit of either."""
++    """INST-26: --skip web (repeatable, with --skip orchestrator): no hook, launcher or unit of either; their containers: test_web_options.py."""
+     ready(host)
+     done = host.install("--skip", "web", "--skip", "orchestrator")
+     assert done.returncode == 0, done.stdout + done.stderr
+     assert sorted(p.name for p in host.bin().iterdir()) == ["claude-sandbox"]
+     assert drivers_units(host.user_units()) == []
+-    assert [c for c in done.log if c.startswith("npm") or WEB in c or "orchestrator" in c] == []
++    assert [c for c in done.log if c.startswith("npm") or "claude-sandbox-web" in c or "orchestrator" in c] == []
+ 
+ 
+ def test_inst_53_skip_naming_no_driver_stops_naming_the_drivers_before_changing_anything(host):
+@@ -152,28 +139,24 @@ def test_inst_53_skip_naming_no_driver_stops_naming_the_drivers_before_changing_
+ 
+ 
+ def test_inst_54_a_skipped_driver_keeps_what_an_earlier_run_installed(host):
+-    """INST-54: its launcher, unit and drop-in, as they were; its unit neither restarted nor
+-    repointed."""
++    """INST-54: the launcher an earlier run linked, of another checkout even, is as it was. Its containers: test_web_options.py."""
+     ready(host)
+-    assert host.install("--bind", "box").returncode == 0
+-    unit = host.user_units() / WEB
+-    unit.write_text(unit.read_text().replace(f"{REPO}/drivers/web/serve.sh", "/elsewhere/drivers/web/serve.sh"))
+-    before = home_state(host)
+-    done = host.install("--skip", "web")
++    assert host.install().returncode == 0
++    launcher = host.bin() / "claude-sandbox"
++    launcher.unlink()
++    launcher.symlink_to("/elsewhere/run.sh")
++    done = host.install("--skip", "cli")
+     assert done.returncode == 0, done.stdout + done.stderr
+-    after = home_state(host)
+-    web = [p for p in before if "web" in p and "environment" not in p]
+-    assert web and {p: after.get(p) for p in web} == {p: before[p] for p in web}
+-    assert [c for c in done.log if WEB in c] == []
++    assert launcher.is_symlink() and os.readlink(launcher) == "/elsewhere/run.sh"
+ 
+ 
+ def test_inst_55_a_flag_of_a_skipped_driver_is_ignored_and_said(host):
+-    """INST-55: --bind with --skip web: said, ignored, and the run goes on."""
++    """INST-55: --bind with --skip web: said, ignored (a HOST that is no address of the host's stops nothing: STK-32), and the run goes on."""
+     ready(host)
+-    done = host.install("--skip", "web", "--bind", "box")
++    done = host.install("--skip", "web", "--bind", "no-such-name.invalid")
+     assert done.returncode == 0, done.stdout + done.stderr
+     assert "--bind" in done.stderr and "ignored" in done.stderr
+-    assert not (host.user_units() / f"{WEB}.d").exists() and not (host.user_units() / WEB).exists()
++    assert not host.stack.options.get("web"), host.stack.options
+ 
+ 
+ # --- INST-27 ---------------------------------------------------------------------------------------
+@@ -230,31 +213,3 @@ def test_inst_51_a_project_without_a_group_stops_before_changing_anything(host):
+     done = host.install("--project", app)
+     assert done.returncode != 0 and "--group" in done.stderr
+     assert done.log == [] and not host.home.exists()
+-
+-
+-# --- INST-29, INST-109; SECURITY.md: INST-30, INST-102 --------------------------------------------
+-
+-def test_inst_29_inst_30_bind_has_the_web_service_listen_on_host_without_a_login(host):
+-    """INST-29, INST-30: the web unit (a user unit) runs its server with --bind HOST and
+-    --insecure-no-login."""
+-    ready(host)
+-    done = host.install("--bind", "box.vpn.example")
+-    assert done.returncode == 0, done.stdout + done.stderr
+-    command = effective_exec_start(host, WEB).split()
+-    assert command[0] == f"{REPO}/drivers/web/serve.sh"
+-    at = command.index("--bind")
+-    assert command[at + 1] == "box.vpn.example" and "--insecure-no-login" in command
+-
+-
+-def test_inst_109_inst_102_without_bind_the_web_service_is_on_loopback_with_its_login(host):
+-    """INST-109, INST-102: whatever an earlier run was given, a run without --bind has the web
+-    unit run its server without --bind (its default, loopback) and without --insecure-no-login,
+-    and restarts it onto that."""
+-    ready(host)
+-    assert host.install("--bind", "box.vpn.example").returncode == 0
+-    done = host.install()
+-    assert done.returncode == 0, done.stdout + done.stderr
+-    assert effective_exec_start(host, WEB) == f"{REPO}/drivers/web/serve.sh"
+-    assert f"systemctl --user restart {WEB}" in done.log
+-    fresh = host.install()
+-    assert fresh.returncode == 0 and effective_exec_start(host, WEB) == f"{REPO}/drivers/web/serve.sh"
+diff --git a/tests/acceptance/test_services_install.py b/tests/acceptance/test_services_install.py
+index 7fe8ac41..d19a2298 100644
+--- a/tests/acceptance/test_services_install.py
++++ b/tests/acceptance/test_services_install.py
+@@ -1,55 +1,28 @@
+-"""The systemd user units install.sh registers, the drivers' that are still on the host, and the service key, as it installs them (REQUIREMENTS.md › Services › Service daemons: SVC-04, SVC-05;
+-the drivers' ORC-76, INST-152; SECURITY.md: SVC-29, SEC-99), over a host of stand-ins (installers.py): the unit files it writes and the systemctl and
+-loginctl calls it makes. The services, the user's executor and the sweep have no unit of the user's: they all run in containers (STK-01, STK-30; test_stack_install.py, test_stack.py)."""
++"""The service key and the tokens as install.sh writes them, and that it registers no systemd user unit (REQUIREMENTS.md › Services › Service daemons: SVC-04, SVC-05; › Installation and running: INST-158;
++SECURITY.md: SVC-29, SEC-99), over a host of stand-ins (installers.py): the files it writes and the systemctl and loginctl calls it makes. The services, the drivers, the user's executor and the sweep
++all run in containers (STK-01, STK-30; test_stack_install.py, test_web_options.py, test_stack.py)."""
+ import os
+-import shutil
+ import stat
+-import time
+ 
+ import pytest
+-from support.harness import REPO
+ 
+-from acceptance.installers import EXECUTOR_UNIT, ME, SWEEP_UNITS, calls, drivers
+-from acceptance.services import PORTS, token
++from acceptance.installers import ME, calls, drivers
++from acceptance.services import token
+ 
+ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
+ 
+ 
+ # --- STK-01, SVC-01: no unit of a service's ---------------------------------------------------------------
+ 
+-def test_STK_01_STK_30_no_service_is_a_user_unit_nor_the_users_executor_nor_the_sweep(host):
+-    """STK-01, STK-30, SVC-01, JOB-03, SVC-63: on a host without any unit install.sh registers the drivers' (INST-68), and none of any service's, the user's executor's or the sweep's: no file, no call."""
++def test_STK_01_STK_30_INST_158_there_is_no_user_unit(host):
++    """STK-01, STK-30, SVC-01, JOB-03, SVC-63: INST-158, ORC-76: on a host without any unit install.sh registers none: no service's, driver's, the user's executor's or the sweep's, no file, no call of systemd's user manager that changes something."""
+     host.session()
+     done = host.install(root=drivers(host))
+     assert done.returncode == 0, done.stdout + done.stderr
+-    services = {*(f"claude-sandbox-{name}.service" for name in PORTS), EXECUTOR_UNIT, *SWEEP_UNITS}
++    assert "stack.up" in host.stack.ops(), "the check itself: the stack was not brought up"
+     there = {p.name for p in host.user_units().rglob("*")}
+-    assert {"a.service", "b.service"} <= there, f"the check itself: {sorted(there)}"
+-    called = [c for c in calls(done, "systemctl --user enable", "systemctl --user start", "systemctl --user restart") if services & set(c.split())]
+-    assert not services & there and not called, f"STK-01: a service's unit is registered: {sorted(services & there)} {called}"
+-
+-
+-ORC = "claude-sandbox-orchestrator.service"
+-
+-
+-def with_the_orchestrator_driver(host):
+-    """A checkout whose one driver is the repository's orchestrator driver: its driver.json as it is,
+-    a serve.sh."""
+-    return host.checkout(orchestrator=((REPO / "drivers/orchestrator/driver.json").read_text(), {"serve.sh": ""}))
+-
+-
+-def test_ORC_76_install_sh_registers_the_orchestrator_driver_as_a_user_unit_enabled_and_started(host):
+-    """ORC-76: the orchestrator driver is the user unit claude-sandbox-orchestrator.service, running its
+-    serve.sh in this checkout, enabled and started."""
+-    host.session()
+-    root = with_the_orchestrator_driver(host)
+-    done = host.install(root=root)
+-    assert done.returncode == 0, done.stdout + done.stderr
+-    unit = host.user_units() / ORC
+-    assert unit.is_file(), f"ORC-76: no {unit}"
+-    [start] = [it for it in unit.read_text().splitlines() if it.startswith("ExecStart=")]
+-    assert f"{root}/drivers/orchestrator/serve.sh" in start, start
+-    assert f"systemctl --user enable --now {ORC}" in calls(done, "systemctl --user enable"), done.log
++    called = calls(done, "systemctl --user enable", "systemctl --user start", "systemctl --user restart", "systemctl --user daemon-reload")
++    assert not there and not called, f"INST-158: a unit is registered: {sorted(there)} {called}"
+ 
+ 
+ # --- SVC-04 ----------------------------------------------------------------------------------------
+@@ -78,29 +51,6 @@ def test_SVC_05_without_systemd_install_sh_registers_no_service_unit_says_why_an
+         f"SVC-05: not said that the services need systemd and no run starts without them:\n{done.stdout}{done.stderr}"
+ 
+ 
+-# --- a unit whose files changed (INST-152) ------------------------------------------------------
+-
+-def own_src(root):
+-    """The checkout's src/ a copy of its own (not a link to this one's), to change a service's file in."""
+-    (root / "src").unlink()
+-    shutil.copytree(REPO / "src", root / "src", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+-
+-
+-def running_since(host, started: float):
+-    """systemctl --user: the units install.sh registered there, each active, started at `started`
+-    (as `show` says it, every way it may be asked)."""
+-    stamp = time.strftime("%a %Y-%m-%d %H:%M:%S UTC", time.gmtime(started))
+-    usec = int(started * 1_000_000)
+-    host.stub("systemctl", 'case "$1 $2" in\n'
+-                           '  "--user cat") [ -e "$HOME/.config/systemd/user/$3" ] ;;\n'
+-                           '  "--user is-active") echo active ;;\n'
+-                           '  "--user show") for p in ActiveEnterTimestamp ExecMainStartTimestamp StateChangeTimestamp '
+-                           f'InactiveExitTimestamp; do echo "$p={stamp}"; echo "${{p}}Realtime={usec}"; done; '
+-                           'echo ActiveState=active; echo SubState=running ;;\n'
+-                           '  cat*) exit 1 ;;\n'
+-                           'esac\n')
+-
+-
+ # --- SVC-29 ----------------------------------------------------------------------------------------
+ 
+ def test_SVC_29_install_sh_writes_a_service_key_of_32_random_bytes_for_the_user_alone_and_keeps_it(host):
+@@ -171,88 +121,3 @@ def test_SEC_99_install_sh_writes_the_drivers_and_the_users_executors_tokens_for
+     assert elsewhere.read_text() == "theirs", "SEC-99: written through a link"
+     said = done.stdout + done.stderr + "\n".join(done.log)
+     assert token(host.home, identity).rpartition(".")[2] not in said, "SVC-32: the token is on a command line or in what is said"
+-
+-
+-# --- INST-152: the drivers' units ------------------------------------------------------------------------
+-
+-def of_drivers(host):
+-    """A checkout with the drivers a and b (installers.py's), installed once, with every file of it two hours old and each unit running since one hour ago."""
+-    host.session()
+-    root = drivers(host)
+-    own_src(root)
+-    for test in ("drivers/a/tests/unit/test_x.py", "drivers/a/__pycache__/x.pyc"):
+-        (root / test).parent.mkdir(parents=True)
+-        (root / test).write_text("x")
+-    done = host.install(root=root)
+-    assert done.returncode == 0, done.stdout + done.stderr
+-    old = time.time() - 7200
+-    for top in ("src", "drivers"):
+-        for f in (root / top).rglob("*"):
+-            if f.is_file():
+-                os.utime(f, (old, old))
+-    running_since(host, time.time() - 3600)
+-    return root
+-
+-
+-def restarted(done) -> list:
+-    """The drivers' units a run restarted, each as often as it did."""
+-    return sorted(c.split()[-1] for c in calls(done, "systemctl --user restart", "systemctl --user try-restart", "systemctl --user start") if c.split()[-1] in ("a.service", "b.service"))
+-
+-
+-# A file that changed since the units started: which of the drivers' units it restarts (ARCHITECTURE.md, The update: their own directory, src/interfaces, src/services/interface, src/common).
+-STARTED_FROM = {"drivers/a/serve.sh": ["a.service"], "src/interfaces/driver/host/sessions.py": ["a.service", "b.service"], "src/interfaces/service/host/client.py": ["a.service", "b.service"],
+-                "src/services/interface/wire.py": ["a.service", "b.service"], "src/common/host/__init__.py": ["a.service", "b.service"],
+-                "nothing": [], "src/services/poll/host/daemon.py": [], "drivers/a/tests/unit/test_x.py": [], "drivers/a/__pycache__/x.pyc": []}
+-
+-
+-@pytest.mark.parametrize("file", STARTED_FROM)
+-def test_INST_152_install_sh_restarts_the_drivers_units_whose_code_changed_since_they_started(host, file):
+-    """INST-152: a plain ./install.sh after one file was written anew: the running units of the drivers that were started from it are restarted, once each, and no other's: a driver's own code its own, what every driver asks the services with each; not for a service's own code, which runs
+-    elsewhere, a test or a compiled file; nothing changed: none."""
+-    root = of_drivers(host)
+-    if file != "nothing":
+-        assert (root / file).is_file(), f"the check itself: there is no {file}"
+-        os.utime(root / file)
+-    done = host.install(root=root)
+-    assert done.returncode == 0, done.stdout + done.stderr
+-    assert restarted(done) == STARTED_FROM[file], f"INST-152: {file} changed, and restarted were {restarted(done)}"
+-
+-
+-def test_INST_152_the_drivers_are_restarted_only_once_the_services_are_there(host):
+-    """INST-152, STK-06: the drivers' code changed, and the stack does not come up: exit status 1, and no driver's unit is restarted, to find no service; the next run, which brings it up, restarts them, after it asked for `stack.up`."""
+-    root = of_drivers(host)
+-    os.utime(root / "src/common/host/__init__.py")
+-    host.stack.fails["stack.up"] = {"error": "port 17813 of 127.0.0.1, the plugin-data service's, is taken by another program"}
+-    failed = host.install(root=root)
+-    assert failed.returncode == 1 and restarted(failed) == [], f"INST-152: {restarted(failed)}\n{failed.stderr[-800:]}"
+-    del host.stack.fails["stack.up"]
+-    by_then, answer = [], host.stack._answer
+-    host.stack._answer = lambda op, *a: (by_then.append([ln for ln in host.logfile.read_text().splitlines() if " restart " in ln and ln.endswith(("a.service", "b.service"))]) if op == "stack.up" else None) or answer(op, *a)
+-    done = host.install(root=root)
+-    assert done.returncode == 0, done.stdout + done.stderr
+-    assert by_then == [[]] and restarted(done) == ["a.service", "b.service"], f"INST-152: restarted before the stack was up: {by_then}, in the end: {restarted(done)}"
+-
+-
+-def test_INST_152_while_a_service_does_not_answer_no_driver_is_restarted(host):
+-    """INST-152, STK-06: the stack is up and one service answers no `ping`: install.sh stops after its 60 s with exit status 1, the drivers' units as they were."""
+-    root = of_drivers(host)
+-    os.utime(root / "drivers/a/serve.sh")
+-    host.stack.silent("poll")
+-    done = host.install(root=root)
+-    assert done.returncode == 1 and "claude-sandbox-poll" in done.stderr, f"STK-06: {done.stderr[-1500:]}"
+-    assert restarted(done) == [], f"INST-152: restarted though a service does not answer: {restarted(done)}"
+-
+-
+-def test_INST_152_a_unit_that_does_not_run_or_whose_driver_is_not_installed_is_left_as_it_is(host):
+-    """INST-152: "a running unit of a driver it installs": with `--skip a`, a's unit is not restarted, b's is; and units that somebody stopped are not started."""
+-    root = of_drivers(host)
+-    os.utime(root / "drivers/a/serve.sh")
+-    os.utime(root / "drivers/b/b.sh")
+-    done = host.install("--skip", "a", root=root)
+-    assert done.returncode == 0 and restarted(done) == ["b.service"], f"INST-152: with --skip a: {restarted(done)}"
+-    systemctl = host.stubs / "systemctl"
+-    text = systemctl.read_text()
+-    assert "echo active ;;" in text and "ActiveState=active" in text, "the check itself: running_since() has another form"
+-    systemctl.write_text(text.replace("echo active ;;", "echo inactive; exit 3 ;;").replace("ActiveState=active", "ActiveState=inactive").replace("SubState=running", "SubState=dead"))
+-    done = host.install(root=root)
+-    assert done.returncode == 0 and restarted(done) == [], f"INST-152: units that somebody stopped: {restarted(done)}"
+diff --git a/tests/acceptance/test_stack.py b/tests/acceptance/test_stack.py
+index 02daaaf8..8918a071 100644
+--- a/tests/acceptance/test_stack.py
++++ b/tests/acceptance/test_stack.py
+@@ -16,9 +16,10 @@ from acceptance import stack_host
+ from acceptance.installers import EXECUTOR_UNIT, SWEEP_UNITS
+ from acceptance.services import PORTS
+ from acceptance.stack_host import COMPOSE, DATA, HOME, KEPT, KEYS, NAME, SOCKET, STACKS, STATE, UID, GID, WORKSPACES, Up, answering, confined, host_image, kept, pings, places
+-from acceptance.stack_stub import EVERY, IN_THE_STACK, template_version
++from acceptance.stack_stub import EVERY, IN_THE_STACK, OF_DRIVERS, template_version
+ 
+ OTTO = "otto"
++HERE = [n for n in EVERY if n not in OF_DRIVERS["web"]]  # this file's host is installed without the web driver, whose containers are test_stack_web.py's
+ # What each service has mounted to write to (SVC-10; ARCHITECTURE.md, The stack).
+ KEEPING = {**{n: [f"{STATE}/{n}"] for n in ("agent", "credentials", "plugin-data", "credproxy", "delegation")}, "poll": [],
+            "sandbox": [*(f"{STATE}/{d}" for d in ("sessions", "runs", "volumes", "agent/homes")), f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox"]}
+@@ -101,12 +102,12 @@ def test_STK_03_roots_unit_is_enabled_and_runs_nothing_NAME_can_write(host):
+ # --- STK-05, STK-06, STK-10, STK-30: what install.sh sets up ---------------------------------------------------------------------------------------
+ 
+ def test_STK_06_STK_01_SVC_01_install_sh_brings_the_stack_up_and_every_service_answers(stack):
+-    """STK-06, STK-01, STK-30, SVC-01: install.sh ends with exit status 0; each of the seven services, the user's executor and the sweep run as exactly one container of the project claude-sandbox, from the host image,
++    """STK-06, STK-01, STK-30, SVC-01: install.sh ends with exit status 0; each of the seven services, the user's executor, the sweep and the orchestrator driver run as exactly one container of the project claude-sandbox, from the host image,
+     and no other container is there; each answers a driver's `ping` at 127.0.0.1 and its manifest's port."""
+     listed = [line.split("|") for line in stack.docker("ps", "--all", "--format", '{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}|{{.State}}').splitlines()]
+-    assert sorted(listed) == sorted(["claude-sandbox", n, "running"] for n in EVERY), f"STK-01, STK-30: {listed}"
++    assert sorted(listed) == sorted(["claude-sandbox", n, "running"] for n in HERE), f"STK-01, STK-30: {listed}"
+     image = host_image(stack)
+-    for name in EVERY:
++    for name in HERE:
+         assert stack.service(name)["Image"] == image, f"STK-05: {name} runs another image than claude-sandbox-host"
+     answering(stack)
+ 
+@@ -533,7 +534,7 @@ def test_SEC_123_the_stacks_operations_are_answered_on_their_own_socket_alone_wh
+     for op, args in (("host.info", {}), ("sandbox.list", {}), ("image.list", {})):
+         assert stack.ask(op, at=STACKS, **args).get("refused") is True, f"SEC-123: {op} is answered on the stack's socket"
+     assert stack.ids() == ids, "SEC-123: refused, and done all the same"
+-    for name in EVERY:
++    for name in HERE:
+         seen = inside(stack, name, "sh", "-c", "find / -xdev -name 'stack.sock' 2>/dev/null; ls -d /run/claude-sandbox-host 2>/dev/null; cat /proc/self/mounts; true")
+         assert "stack.sock" not in seen and "claude-sandbox-host" not in seen, f"SEC-123: {name}: {seen[-600:]}"
+ 
+diff --git a/tests/acceptance/test_stack_beside.py b/tests/acceptance/test_stack_beside.py
+index 985435b2..e77381e0 100644
+--- a/tests/acceptance/test_stack_beside.py
++++ b/tests/acceptance/test_stack_beside.py
+@@ -129,7 +129,7 @@ def test_JOB_03_no_process_of_the_users_executor_or_the_sweep_is_on_the_host_its
+ # --- INST-88, INST-90, INST-93, INST-95: the environment file ------------------------------------------------------------------------------------------------------
+ 
+ def test_INST_93_INST_95_SEC_122_the_environment_file_is_its_readers_alone_and_in_no_definition(stack):
+-    """INST-93, INST-95, STK-28: in the executor's and the sweep's container the environment file is NAME's to read, mode 0400, with the variable that `--env` named, each character as it is; on the host it lies where root alone can reach it (beside the drivers' own, in the home until step 5.9); neither the variable nor its value is in a container's
++    """INST-93, INST-95, STK-28: in the executor's and the sweep's container the environment file is NAME's to read, mode 0400, with the variable that `--env` named, each character as it is; on the host it lies where root alone can reach it; neither the variable nor its value is in a container's
+     definition, in what `stack.status` says or in a file of the stack's that NAME can read; no service's container has the file."""
+     for name in (EXECUTOR, SWEEP):
+         [at] = [at for at in its_mounts(stack, name) if at.endswith("/environment")]
+@@ -145,7 +145,7 @@ def test_INST_93_INST_95_SEC_122_the_environment_file_is_its_readers_alone_and_i
+     for path in kept:
+         for who in (NAME, OTTO):
+             assert stack.run(f"cat {shlex.quote(path)}", user=who).status != 0, f"INST-93: {who} reads {path}"
+-    services = [n for n in names(stack) if n not in (EXECUTOR, SWEEP)]
++    services = [n for n in names(stack) if n not in (EXECUTOR, SWEEP, "claude-sandbox-orchestrator-1")]
+     assert not [n for n in services if [at for at in its_mounts(stack, n) if at.endswith("/environment")]], "INST-95, SVC-07: a service has the environment file"
+ 
+ 
+@@ -237,7 +237,7 @@ def test_USR_21_a_file_outside_the_mounts_refuses_the_run_naming_it_and_mount(st
+ # --- JOB-03, STK-06, STK-28: when it is made anew ----------------------------------------------------------------------------------------------------------------------------
+ 
+ def test_JOB_03_STK_06_STK_28_another_option_or_directory_makes_the_containers_that_have_it_anew_and_no_other(stack):
+-    """JOB-03, STK-06, STK-28: nothing changed: no container made anew. Another value of a variable that `--env` names: the two that have the environment file, and no service's. One more directory mounted: the executor's alone, which has it then; and as long as install.sh hands over no others, `stack.up` without options goes by these. A mounted
++    """JOB-03, STK-06, STK-28: nothing changed: no container made anew. Another value of a variable that `--env` names: those that have the environment file, the orchestrator driver's among them, and no service's. One more directory mounted: the executor's alone, which has it then; and as long as install.sh hands over no others, `stack.up` without options goes by these. A mounted
+     directory replaced by another one: the executor's alone, with the new one."""
+     def changed(do) -> set:
+         before = stack.ids()
+@@ -251,7 +251,7 @@ def test_JOB_03_STK_06_STK_28_another_option_or_directory_makes_the_containers_t
+     stack.sh(f"mkdir -p {shlex.quote(more)}", user=NAME)
+     try:
+         assert changed(installed) == set(), "INST-25: made anew though nothing changed"
+-        assert changed(lambda: installed(secret="another")) == {"user-executor", "sweep"}, "JOB-03: the environment file is another"
++        assert changed(lambda: installed(secret="another")) == {"user-executor", "sweep", "orchestrator"}, "JOB-03: the environment file is another"
+         assert changed(lambda: installed("--mount", more, secret="another")) == {"user-executor"}, "JOB-03: what is mounted is another"
+         assert changed(lambda: stack.ask("stack.up")) == set() and its_mounts(stack, EXECUTOR).get(more) is False, "STK-28: `stack.up` without options does not go by those it has"
+         stack.sh(f"mv {CLAUDE} {CLAUDE}.aside && cp -a {CLAUDE}.aside {CLAUDE} && echo of-another >{CLAUDE}/file", user=NAME)
+diff --git a/tests/acceptance/test_stack_boundaries.py b/tests/acceptance/test_stack_boundaries.py
+index 8dcea148..f9d5629a 100644
+--- a/tests/acceptance/test_stack_boundaries.py
++++ b/tests/acceptance/test_stack_boundaries.py
+@@ -13,7 +13,7 @@ from acceptance import stack_host, stack_runs, vscode_code
+ from acceptance.services import ADDRESSES, PORTS, addresses
+ from acceptance.stack_host import HOME, NAME, STATE, UID, Up, places
+ from acceptance.stack_runs import Runs, container, lay_out, names, token_of
+-from acceptance.stack_stub import BESIDE
++from acceptance.stack_stub import BESIDE, OF_DRIVERS
+ from acceptance.test_stack_runs import everywhere
+ from acceptance.test_stack_tunnels import recipe
+ from acceptance.test_stack_vscode import where
+@@ -128,7 +128,7 @@ PLACES = (r"{home}/\.agent-workspaces/[^/]+-{run}", r"{home}/\.local/share/claud
+ def test_SVC_13_RTM_19_no_container_of_a_run_has_a_path_or_a_port_of_the_host(host, every):
+     """SVC-13, RTM-19, SVC-40, SEC-128: of every kind of container of a run, each thing mounted lies at a volume's or a secret's place of this run's or its project's in the stack's volume, never the volume or more of it, so it is no service's directory, no directory of the run's and none of the user's or of the system's; Docker publishes no port of it. These, the services' and the two of the stack that are no service's (STK-30), are all the containers there are."""
+     s = every()
+-    assert set(names(host)) == services() | {f"claude-sandbox-{name}-1" for name in BESIDE} | set(s.kinds.values()), f"the check itself: a kind of container that this test does not know: {names(host)}"
++    assert set(names(host)) == services() | {f"claude-sandbox-{name}-1" for name in (*BESIDE, *OF_DRIVERS["orchestrator"])} | set(s.kinds.values()), f"the check itself: a kind of container that this test does not know: {names(host)}"
+     allowed = [re.compile(p.format(home=re.escape(HOME), state=re.escape(STATE), run=s.run) + "(/.*)?") for p in PLACES]
+     has = mounted(host)
+     assert all(has[name] for name in s.kinds.values()), f"the check itself: a container with nothing mounted: {has}"
+diff --git a/tests/acceptance/test_stack_file.py b/tests/acceptance/test_stack_file.py
+index 9ae28773..046d3bae 100644
+--- a/tests/acceptance/test_stack_file.py
++++ b/tests/acceptance/test_stack_file.py
+@@ -17,6 +17,7 @@ from acceptance.services import PORTS
+ from acceptance.stack_stub import BESIDE, EVERY, IN_THE_STACK, TEMPLATE, template_version
+ 
+ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the stand-ins make a user that is not root look like root")
++OTHERS = [*IN_THE_STACK, *BESIDE]  # what this file is about; the drivers' containers, the web server's and the sign-in's: test_stack_file_web.py
+ KEEPING = {n: (n,) for n in IN_THE_STACK if n not in ("poll", "sandbox")}  # SVC-10: each one's directory; the polling service has none
+ STATE, BROKER = ".local/state/claude-sandbox", "/run/claude-sandbox"
+ STAGED = "/run/claude-sandbox-stack/"  # where root's program mounts what it opened of the user's (ARCHITECTURE.md, The stack)
+@@ -50,12 +51,12 @@ def mounts_of(name: str) -> dict:
+     return its | ({f"{STATE}/sessions", f"{STATE}/runs", f"{STATE}/volumes", f"{STATE}/agent/homes", ".agent-workspaces", ".local/share/claude-sandbox"} if name == "sandbox" else set())
+ 
+ 
+-def test_STK_02_STK_01_STK_30_the_file_has_the_seven_services_the_users_executor_and_the_sweep_and_no_other_container(host):
+-    """STK-01, STK-02, STK-30, SVC-01: the project `claude-sandbox`; a service by each name of SVC-71, and `user-executor` and `sweep`; its image the host image, its command its daemon's or a program
++def test_STK_02_STK_01_STK_30_the_file_has_the_seven_services_and_the_containers_of_STK_30_and_no_other(host):
++    """STK-01, STK-02, STK-30, SVC-01: the project `claude-sandbox`; a service by each name of SVC-71, `user-executor` and `sweep`, the drivers' and the web server's, and the sign-in's, which runs with an option alone; of the first nine the image the host image, the command the daemon's or a program
+     in that image; its template's version kept. The file is root's to write alone (0644)."""
+     found = written(host)
+-    assert found["name"] == "claude-sandbox" and set(found["services"]) == set(EVERY), f"STK-02: {sorted(found['services'])}"
+-    for name, s in found["services"].items():
++    assert found["name"] == "claude-sandbox" and set(found["services"]) - {"sign-in"} == set(EVERY), f"STK-02: {sorted(found['services'])}"
++    for name, s in ((n, found["services"][n]) for n in OTHERS):
+         assert s["image"].partition(":")[0] == "claude-sandbox-host" and "build" not in s, f"STK-02: {name}: {s['image']}"
+         words = [*(s.get("entrypoint") or []), *(s.get("command") or [])]
+         assert any(f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/" in w if name in IN_THE_STACK else w.startswith("/opt/claude-sandbox/") for w in words), f"STK-02: {name} runs {words}"
+@@ -65,7 +66,7 @@ def test_STK_02_STK_01_STK_30_the_file_has_the_seven_services_the_users_executor
+     assert (host.compose / "compose.yml").stat().st_mode & 0o777 == 0o644 and host.compose.stat().st_mode & 0o022 == 0
+ 
+ 
+-@pytest.mark.parametrize("name", EVERY)
++@pytest.mark.parametrize("name", OTHERS)
+ def test_STK_02_SEC_110_a_container_is_NAMEs_with_nothing_to_gain(host, name):
+     """STK-02, SEC-110, SEC-107, STK-10, STK-11: NAME's uid, gid and home; no capability, none to be had, a read-only root with a /tmp, an init process, no forwarding; a service's manifest's port published on
+     127.0.0.1 alone, and none of the others' (SEC-129); its lines in the host's journal as claude-sandbox-<name>; none of the keys that open a container."""
+@@ -139,11 +140,12 @@ def test_STK_03_SEC_111_roots_unit_comes_after_the_brokers_socket(host):
+ 
+ 
+ def test_STK_02_NET_09_INST_144_the_services_are_on_one_network_of_the_sandboxs_range(host):
+-    """STK-02, STK-22, INST-144, NET-09: the file declares no volume, the stack's being none of Compose's (ARCHITECTURE.md, The stack's volume); the services are on one network, `services`, with a way out, whose addresses are of the range the broker takes the runs' networks from, the one `--network-range` gives; the credential proxy's
+-    container and the user's executor's alone have the name host.docker.internal for the host."""
++    """STK-02, STK-22, INST-144, NET-09: the file declares no volume, the stack's being none of Compose's (ARCHITECTURE.md, The stack's volume); the services are on one network, `services`, and on no other, with a way out, whose addresses are of the range the broker takes the runs' networks from, the one `--network-range` gives; the credential proxy's
++    container and the user's executor's alone of these have the name host.docker.internal for the host."""
+     found = written(host, "--network-range", "10.77.0.0/16")
+     assert not found.get("volumes"), f"STK-22: Compose knows of a volume, which a command of its own could remove: {found['volumes']}"
+-    assert {tuple(s["networks"]) for s in found["services"].values()} == {("services",)} and set(found["networks"]) == {"services"}, f"STK-02: {found['networks']}"
++    found["services"] = {n: found["services"][n] for n in OTHERS}
++    assert {tuple(s["networks"]) for s in found["services"].values()} == {("services",)}, f"STK-02: {found['networks']}"
+     net = found["networks"]["services"]
+     assert not net.get("internal") and not net.get("external") and not net.get("enable_ipv6"), f"ARCHITECTURE.md, The stack: {net}"
+     [config] = net["ipam"]["config"]
+diff --git a/tests/acceptance/test_stack_install.py b/tests/acceptance/test_stack_install.py
+index 72e2a69c..3b0d75e5 100644
+--- a/tests/acceptance/test_stack_install.py
++++ b/tests/acceptance/test_stack_install.py
+@@ -19,12 +19,17 @@ STATE, WORKSPACES, DATA = ".local/state/claude-sandbox", ".agent-workspaces", ".
+ 
+ 
+ def built(user) -> dict:
+-    """The one image the last install.sh had the broker build."""
+-    found = user.stack.built
+-    assert len(found) == 1 and found[0]["args"]["tag"].partition(":")[0] == "claude-sandbox-host", f"STK-05: install.sh had {len(found)} images built: {[b['args'] for b in found]}"
++    """The one host image the last install.sh had the broker build."""
++    found = host_images(user)
++    assert len(found) == 1, f"STK-05: install.sh had {len(found)} host images built: {[b['args'] for b in user.stack.built]}"
+     return found[0]
+ 
+ 
++def host_images(user) -> list:
++    """Each host image the last install.sh had the broker build; the web server's, beside them, is test_web_options.py's (STK-34)."""
++    return [b for b in user.stack.built if b["args"]["tag"].partition(":")[0] == "claude-sandbox-host"]
++
++
+ def ok(done):
+     assert done.returncode == 0, f"exit status {done.returncode}\n{done.stdout[-1500:]}{done.stderr[-2500:]}"
+     return done
+@@ -45,8 +50,9 @@ def test_STK_06_STK_05_install_sh_builds_the_host_image_then_brings_the_stack_up
+     options in it (SEC-108, STK-28; test_stack_options.py); what the services keep is in the stack's volume, so in the home install.sh makes the service key and the two tokens and nothing else of it (STK-21). No image of the agent's is built or removed."""
+     ok(user.go())
+     asked = [a for a in user.stack.asked if a["op"] in CHANGES]
+-    assert [a["op"] for a in asked] == ["image.build", "stack.up"], f"STK-06: {[a['op'] for a in asked]}"
+-    assert asked[0]["args"]["tag"].partition(":")[0] == "claude-sandbox-host" and set(asked[1]["args"]) <= {"without", "web", "mounts", "environment"} and {"mounts", "environment"} <= set(asked[1]["args"]), f"STK-28: {asked[1]}"
++    assert [a["op"] for a in asked if a["args"].get("tag", "").partition(":")[0] != "claude-sandbox-web-server"] == ["image.build", "stack.up"] and asked[-1]["op"] == "stack.up", f"STK-06: {[a['op'] for a in asked]}"
++    asked = [asked[0], asked[-1]]
++    assert asked[0]["args"]["tag"].partition(":")[0] in ("claude-sandbox-host", "claude-sandbox-web-server") and set(asked[1]["args"]) <= {"without", "web", "mounts", "environment"} and {"mounts", "environment"} <= set(asked[1]["args"]), f"STK-28: {asked[1]}"
+     context = built(user)["context"]
+     assert "Dockerfile" in context, context[:20]
+     there = sorted(p.name for p in (user.home / STATE).rglob("*"))
+@@ -74,7 +80,7 @@ def test_STK_05_an_image_of_the_same_inputs_is_kept_and_one_of_others_is_not(use
+     """STK-05, STK-06, INST-25: run again with nothing changed: no build, though the files are newer; a file of the code, of a driver's among it, a plugin's `hostPackages` or the environment's lock changed: one build each time; a file the image has nothing of
+     (a test, the web UI's pages) changed: none. Each run brings the stack up: only root's program knows what of it is to be made anew."""
+     ok(user.go())
+-    assert len(user.stack.built) == 1
++    assert len(host_images(user)) == 1
+     for f in (user.root_ / "src").rglob("*.py"):
+         os.utime(f)
+     ok(user.go())
+@@ -93,18 +99,20 @@ def test_STK_05_an_image_of_the_same_inputs_is_kept_and_one_of_others_is_not(use
+                          ("a plugin's hostPackages", package), ("the environment's lock", lambda: lock.write_text(text + "\n# changed\n"))):
+         change()
+         ok(user.go())
+-        assert len(user.stack.built) == 1, f"STK-05: {what} changed, and {len(user.stack.built)} images were built"
++        assert len(host_images(user)) == 1, f"STK-05: {what} changed, and {len(host_images(user))} host images were built"
++    (user.root_ / "web").unlink(missing_ok=True)  # a link to the repository's: a directory of its own, to put a file into
+     for name in ("src/services/tests/unit/test_new.py", "plugins/vpn/tests/unit/test_new.py", "drivers/a/tests/unit/test_new.py", "web/new.ts"):
+         (user.root_ / name).parent.mkdir(parents=True, exist_ok=True)
+         (user.root_ / name).write_text("x")
+     ok(user.go())
+-    assert user.stack.built == [], "STK-05: built again for a file it has nothing of"
++    assert host_images(user) == [], "STK-05: built again for a file it has nothing of"
+ 
+ 
+ def test_STK_05_STK_33_the_context_has_the_drivers_code_and_no_web_pages_and_the_recipe_no_agents_program(user):
+     """STK-05, STK-33 (ARCHITECTURE.md, The host image): the context has the drivers' code, each file of it, without its tests, and nothing of `web/`, the built pages among it; the recipe and its arguments name no npm package of an agent's, no oauth2-proxy and no image or package of Node's."""
+     (user.root_ / "drivers/b/tests/unit").mkdir(parents=True)
+     (user.root_ / "drivers/b/tests/unit/test_b.py").write_text("of a test")
++    (user.root_ / "web").unlink(missing_ok=True)
+     (user.root_ / "web/dist").mkdir(parents=True)
+     (user.root_ / "web/dist/index.html").write_text("of the pages")
+     ok(user.go())
+@@ -189,13 +197,13 @@ def test_STK_05_a_build_that_fails_stops_it_and_leaves_the_stack(user):
+ 
+ 
+ def test_STK_06_SVC_08_containers_that_do_not_answer_within_60_s_are_each_named(user):
+-    """STK-06: the stack is up, and two services and the user's executor are not ready (`stack.status`): after 60 s install.sh stops with exit status 1 and a message that names the three, with the commands that say more of each, and no other container."""
+-    for name in ("poll", "plugin-data", "user-executor"):
++    """STK-06: the stack is up, and two services, the user's executor, the web server and the orchestrator driver are not ready (`stack.status`): after 60 s install.sh stops with exit status 1 and a message that names the five, with the commands that say more of each, and no other container."""
++    for name in ("poll", "plugin-data", "user-executor", "web-server", "orchestrator"):
+         user.stack.silent(name)
+     began = time.monotonic()
+-    said = stops(user.go(), *where_to_look("poll"), *where_to_look("plugin-data"), EXECUTORS_LINES)
++    said = stops(user.go(), *where_to_look("poll"), *where_to_look("plugin-data"), EXECUTORS_LINES, "sudo journalctl -t claude-sandbox-web-server", "sudo journalctl -t claude-sandbox-orchestrator")
+     took = time.monotonic() - began
+-    assert "claude-sandbox-agent" not in said and "claude-sandbox-credentials" not in said and "claude-sandbox-sweep" not in said, f"STK-06: {said}"
++    assert "claude-sandbox-agent" not in said and "claude-sandbox-credentials" not in said and "claude-sandbox-sweep" not in said and not re.search(r"claude-sandbox-web(?!-)", said), f"STK-06: {said}"
+     assert 55 <= took < 150, f"STK-06: it waited {took:.0f} s"
+ 
+ 
+diff --git a/tests/acceptance/test_stack_options.py b/tests/acceptance/test_stack_options.py
+index 28471474..160a16ec 100644
+--- a/tests/acceptance/test_stack_options.py
++++ b/tests/acceptance/test_stack_options.py
+@@ -58,23 +58,20 @@ def configured(user, file: str, content) -> Path:
+ 
+ def test_INST_88_STK_28_the_environment_file_is_handed_over_with_each_variable_named(user):
+     """INST-88: `SANDBOX_HOST_NAME` with the host's name, `SANDBOX_SETTINGS_DIR` and `CLAUDE_SANDBOX_LOG=debug` as install.sh's environment sets them, and each variable `--env` names (repeatable), as it has it; one line each, each character as it is; no other variable of its, PATH and the services' addresses among
+-    them. The drivers still on the host find the same in the home (ARCHITECTURE.md, The steps of stage 5), for the user alone."""
++    them. None is written into the home (INST-93: test_web_options.py)."""
+     settings = user.tmp / "settings here"
+     settings.mkdir(mode=0o700)
+     odd = "a b=c $HOME 'q' \"d\" %h \\e # \x0c\u2028\x85\x1c."  # the last four end a line for Python's splitlines() alone
+     ok(user.go("--env", "GITHUB_API_URL", "--env=ODD", SANDBOX_SETTINGS_DIR=str(settings), CLAUDE_SANDBOX_LOG="debug", GITHUB_API_URL="https://ghe.example/api", ODD=odd, NOT_NAMED="x", SANDBOX_DELEGATION_DIR="/not/this"))
+     text = handed(user)["environment"]
+     assert text.endswith("\n") and sorted(text.removesuffix("\n").split("\n")) == sorted([f"SANDBOX_HOST_NAME={socket.gethostname()}", f"SANDBOX_SETTINGS_DIR={settings}", "CLAUDE_SANDBOX_LOG=debug", "GITHUB_API_URL=https://ghe.example/api", f"ODD={odd}"]), f"INST-88: {text!r}"
+-    file = user.home / ".config/claude-sandbox/environment"
+-    assert file.read_text() == text and stat.S_IMODE(file.stat().st_mode) in (0o600, 0o400) and not file.is_symlink()
+ 
+ 
+ def test_INST_88_INST_89_what_is_not_set_is_not_there_and_nothing_of_before_is_kept(user):
+-    """INST-88, INST-89: with none of them set the file is the host's name alone, whatever the file and the options of before had; a log level that is not `debug` is none (LOG-12)."""
++    """INST-88, INST-89: with none of them set the file is the host's name alone, whatever the options of before had; a log level that is not `debug` is none (LOG-12)."""
+     ok(user.go("--env", "ODD", ODD="1", CLAUDE_SANDBOX_LOG="debug"))
+     ok(user.go(CLAUDE_SANDBOX_LOG="info"))
+     assert handed(user)["environment"] == f"SANDBOX_HOST_NAME={socket.gethostname()}\n", f"INST-89: {handed(user)['environment']!r}"
+-    assert (user.home / ".config/claude-sandbox/environment").read_text() == handed(user)["environment"]
+ 
+ 
+ def test_INST_61_a_variable_that_is_not_set_stops_it_before_anything_changes(user):
+@@ -89,10 +86,9 @@ def test_INST_61_a_variable_that_is_not_set_stops_it_before_anything_changes(use
+ @pytest.mark.parametrize("name", ["SANDBOX_SETTINGS_DIR", "ONE_OF_MINE"])
+ @pytest.mark.parametrize("sneaked", ["/odd\nPATH=/evil", "/odd\rPATH=/evil"], ids=["a newline", "a carriage return"])
+ def test_INST_140_a_line_break_in_a_value_stops_it_naming_the_variable(user, name, sneaked):
+-    """INST-140: the settings directory, or a variable that `--env` names, has a line break: exit status 1, naming it; the environment file is as it was."""
+-    file = configured(user, "environment", "SANDBOX_HOST_NAME=of-before\n")
++    """INST-140: the settings directory, or a variable that `--env` names, has a line break: exit status 1, naming it, and nothing of it is handed over."""
+     refused(user, name, args=("--env", name) if name == "ONE_OF_MINE" else (), **{name: sneaked})
+-    assert file.read_text() == "SANDBOX_HOST_NAME=of-before\n", "INST-140: the environment file is another"
++    assert user.stack.options is None, "INST-140: the environment file is another"
+ 
+ 
+ # --- USR-25 ----------------------------------------------------------------------------------------------------------------------------------------------------------------
+diff --git a/tests/acceptance/test_stack_runs.py b/tests/acceptance/test_stack_runs.py
+index 9076fb2f..8bcaa4fc 100644
+--- a/tests/acceptance/test_stack_runs.py
++++ b/tests/acceptance/test_stack_runs.py
+@@ -12,7 +12,6 @@ import pytest
+ from acceptance import stack_host
+ from acceptance.services import ADDRESSES, PORTS, addresses
+ from acceptance.stack_host import HOME, NAME, STATE, Up, confined, host_image, kept
+-from acceptance.stack_stub import EVERY
+ from acceptance.stack_runs import TOKEN, Runs, container, inside, lay_out, names, secret_of, token_of
+ 
+ CODE = "/opt/claude-sandbox"  # ARCHITECTURE.md, The host image
+@@ -70,7 +69,7 @@ def test_SBX_32_a_run_has_a_container_of_its_own_and_one_of_its_executors_of_the
+         assert (labels.get("claude-sandbox.kind"), labels.get("claude-sandbox.session")) == (kind, s.id) and str(labels.get("claude-sandbox.run", "")).startswith(s.run), f"SBX-32: {labels}"
+         assert "com.docker.compose.project" not in labels, f"SVC-38: {c['Name']} is the stack's"
+         assert c["HostConfig"]["RestartPolicy"]["Name"] in ("", "no"), f"SBX-32: Docker starts {c['Name']} again: {c['HostConfig']['RestartPolicy']}"
+-    assert set(names(host)) == {*(f"claude-sandbox-{n}-1" for n in EVERY), s.own, s.executor, s.agent}, f"SBX-32: {names(host)}"
++    assert set(names(host)) == {*(f"claude-sandbox-{n}-1" for n in host.services), s.own, s.executor, s.agent}, f"SBX-32: {names(host)}"
+ 
+ 
+ def test_SBX_32_nothing_of_a_run_is_a_process_of_the_host_beside_its_containers(host, one):
+diff --git a/tests/acceptance/test_stack_runs_end.py b/tests/acceptance/test_stack_runs_end.py
+index 9657e0e8..fe6da58d 100644
+--- a/tests/acceptance/test_stack_runs_end.py
++++ b/tests/acceptance/test_stack_runs_end.py
+@@ -11,7 +11,6 @@ from acceptance import stack_host
+ from acceptance.services import PORTS
+ from acceptance.stack_host import NAME, Up, answering
+ from acceptance.stack_runs import Runs, container, ended, inside, lay_out, names, networks
+-from acceptance.stack_stub import EVERY
+ from acceptance.test_stack_runs import REACHES, members
+ 
+ SANDBOX = "claude-sandbox-sandbox-1"
+@@ -37,7 +36,7 @@ def stack(host):
+     up, host.runs = Up(host), Runs(host)
+     yield up
+     if up.looked and host.installed.status == 0 and set(host.ids()) >= {"sandbox"}:
+-        if set(host.ids()) != set(EVERY):
++        if set(host.ids()) != set(host.services):
+             host.ask("stack.up")
+         answering(host)
+         host.runs.end()
+diff --git a/tests/acceptance/test_stack_update.py b/tests/acceptance/test_stack_update.py
+index 390bb3bc..6b976541 100644
+--- a/tests/acceptance/test_stack_update.py
++++ b/tests/acceptance/test_stack_update.py
+@@ -13,7 +13,7 @@ from acceptance import stack_host
+ from acceptance.migrating import ORCHESTRATOR, SANDBOX_UNIT, SCRIPT, STAYS, UNITS, WEB, at_home, differ, differs, in_volume, installed, left, migrate, plant, snapshot
+ from acceptance.stack_host import BEFORE, NAME, STATE, answering
+ from acceptance.stack_runs import PROJECT, Runs, lay_out, names
+-from acceptance.stack_stub import EVERY
++from acceptance.stack_stub import EVERY, OF_DRIVERS
+ 
+ 
+ @pytest.fixture
+@@ -77,7 +77,7 @@ def test_MIG_02_MIG_03_MIG_14_SBX_49_STO_12_the_three_commands_move_it_and_its_s
+ 
+     for command, done in (("MIG-02: install-host.sh", host.install_host()), ("MIG-03: ./install.sh", host.install())):
+         assert done.status == 0, f"{command} after the migration: exit status {done.status}:\n{done.said[-3000:]}"
+-    assert set(host.ids()) == set(EVERY), f"STK-01, STK-30: in the stack there run {sorted(host.ids())}"
++    assert set(host.ids()) == set(EVERY) - set(OF_DRIVERS["web"]), f"STK-01, STK-30: in the stack there run {sorted(host.ids())}"
+     answering(host, 120)
+     unit = host.sh(f"systemctl --user is-active {ORCHESTRATOR}; true", user=NAME).strip()
+     assert unit == "active", f"MIG-13: after ./install.sh the orchestrator driver's unit is {unit}: what the script leaves of it stands in install.sh's way"
+diff --git a/tests/acceptance/test_stack_volume.py b/tests/acceptance/test_stack_volume.py
+index e1fc883a..483453ff 100644
+--- a/tests/acceptance/test_stack_volume.py
++++ b/tests/acceptance/test_stack_volume.py
+@@ -11,7 +11,6 @@ import pytest
+ from acceptance import stack_host
+ from acceptance.stack_host import DATA, GID, KEPT, KEYS, NAME, PARTS, STATE, UID, VOLUME, WORKSPACES, Up, answering, kept
+ from acceptance.stack_runs import Runs, inside, lay_out, mounted, project
+-from acceptance.stack_stub import EVERY
+ from acceptance.test_stack_docker_restart import MARKS, holds
+ 
+ UNIT = "claude-sandbox-stack.service"
+@@ -43,7 +42,7 @@ def host():
+ @pytest.fixture
+ def stack(host):
+     """The host with its stack up, whatever the test before left."""
+-    if host.installed.status == 0 and set(host.ids()) != set(EVERY):
++    if host.installed.status == 0 and set(host.ids()) != set(host.services):
+         host.ask("stack.up")
+     yield Up(host)
+ 
+@@ -115,7 +114,7 @@ def test_STK_22_the_volume_outlives_what_happens_to_the_stack(stack, event):
+         stack.sh(f"mkdir -p {kept(file).rpartition('/')[0]} && echo of-before >{kept(file)} && chown -R {UID} {kept(file).rpartition('/')[0]}")
+     try:
+         EVENTS[event](stack)
+-        assert stack.until(lambda: set(stack.ids()) == set(EVERY), 90), f"STK-03: after {event} there run {sorted(stack.ids())}"
++        assert stack.until(lambda: set(stack.ids()) == set(stack.services), 90), f"STK-03: after {event} there run {sorted(stack.ids())}"
+         answering(stack, 90)
+         holds(stack, event)
+     finally:
+diff --git a/tests/acceptance/test_stack_whose.py b/tests/acceptance/test_stack_whose.py
+index a01410cb..540b1866 100644
+--- a/tests/acceptance/test_stack_whose.py
++++ b/tests/acceptance/test_stack_whose.py
+@@ -286,7 +286,7 @@ def test_INST_152_an_install_that_runs_in_the_unit_itself_does_not_restart_it(st
+         stack.sh(f"echo '# an update' >>{shlex.quote(stack.checkout)}/drivers/orchestrator/main.py", user=NAME)
+         stack.committed("an update of the driver")
+         stack.sh(f"touch {said}.go", user=NAME)
+-        assert stack.until(lambda: stack.run(f"test -e {said}.status").status == 0 or main_pid(stack) != pid, 600, 1), "the check itself: install.sh did not end"  # it builds the image anew, which has the drivers' code (STK-05)
++        assert stack.until(lambda: stack.run(f"test -e {said}.status").status == 0 or main_pid(stack) != pid, 120), "the check itself: install.sh did not end"
+         assert main_pid(stack) == pid, "INST-152: install.sh ended the unit it runs in, and itself with it"
+         assert stack.sh(f"cat {said}.status").strip() == "0", stack.sh(f"tail -c 2500 {said}.said")
+     finally:
+diff --git a/tests/acceptance/test_unit_commands.py b/tests/acceptance/test_unit_commands.py
+index 2e37749e..80d154e2 100644
+--- a/tests/acceptance/test_unit_commands.py
++++ b/tests/acceptance/test_unit_commands.py
+@@ -1,7 +1,6 @@
+-"""SVC-52: the sandbox's CI fails, naming the unit or the service and the file, if a file that the `ExecStart` command of a
+-systemd unit declared by a driver manifest (drivers/*/driver.json, ORC-76), or the command a service manifest (src/services/*/service.json, SVC-02)
+-declares, names is missing from the tree or is not executable there; and so for the program of each container of the stack that is no service's (STK-30), as
+-the compose file's template names it.
++"""SVC-52: the sandbox's CI fails, naming the container or the manifest and the file, if a file that the command of a container in the compose file's
++template (STK-02), or the command a service manifest (src/services/*/service.json, SVC-02) declares, names is missing from the tree or is not executable there. A container of
++an image of its own (the web server's, the sign-in's) names none of the sandbox's.
+ 
+ "The tree" is what git holds (`git ls-files -s`): a file executable only in one's working copy is not.
+ CI runs this file on every push (.github/workflows/tests.yml, the "Unit commands" job)."""
+@@ -13,7 +12,7 @@ from pathlib import Path
+ import pytest
+ 
+ REPO = Path(__file__).resolve().parents[2]
+-BESIDE = ("sweep", "user-executor")  # STK-30: of no manifest
++BESIDE = ("sweep", "user-executor", "orchestrator", "web")  # STK-30: of no manifest
+ 
+ 
+ def tree() -> dict[str, str]:
+@@ -29,9 +28,6 @@ def declared_units() -> list[tuple[str, str]]:
+         m = json.loads(manifest.read_text())
+         if "command" in m:
+             units.append((f"the {manifest.parent.name.replace('_', '-')} service", manifest.parent / m["command"].split()[0]))
+-    for manifest in sorted(REPO.glob("drivers/*/driver.json")):
+-        for u in json.loads(manifest.read_text()).get("units", []):
+-            units.append((u["name"], manifest.parent / u["command"].split()[0]))
+     template = (REPO / "src/broker/compose.yml").read_text()
+     for name in BESIDE:  # its first file under the code's place in the image; none where the template has no such container, which the first test says
+         block = re.search(rf"^  {name}:\n((?:    .*\n|\s*\n)+)", template, re.M)
+@@ -43,18 +39,17 @@ def declared_units() -> list[tuple[str, str]]:
+ UNITS = declared_units()
+ 
+ 
+-def test_SVC_52_the_manifests_declare_units():
+-    """SVC-52: the check has something to check: each service's command (SVC-02), the drivers' units (ORC-76), and the containers of the stack that are no service's (STK-30)."""
++def test_SVC_52_the_manifests_and_the_template_name_files():
++    """SVC-52: the check has something to check: each service's command (SVC-02), and the containers of the stack that are no service's (STK-30)."""
+     names = {n for n, _ in UNITS}
+     assert {f"the {n} service" for n in ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "delegation", "poll")} <= names, names
+-    assert "claude-sandbox-orchestrator.service" in names, names
+     assert {f"the container {n}" for n in BESIDE} <= names, f"STK-30: the compose file's template gives no command of the sandbox's to {[n for n in BESIDE if f'the container {n}' not in names]}"
+ 
+ 
+ @pytest.mark.parametrize(("unit", "file"), UNITS, ids=[n for n, _ in UNITS])
+-def test_SVC_52_a_units_ExecStart_file_is_in_the_tree_and_executable(unit, file):
+-    """SVC-52: the file the unit's ExecStart command names is in the tree, as an executable file;
+-    the failure names the unit and the file."""
++def test_SVC_52_a_commands_file_is_in_the_tree_and_executable(unit, file):
++    """SVC-52: the file the container's or the manifest's command names is in the tree, as an executable file;
++    the failure names the container or the service, and the file."""
+     mode = tree().get(file)
+     assert mode is not None, f"SVC-52: {unit}: {file} is missing from the tree"
+     assert mode == "100755", f"SVC-52: {unit}: {file} is not executable in the tree (mode {mode})"

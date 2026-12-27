@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -102,7 +103,7 @@ def host_environment(home, env) -> Path:
     reads before anything else, and refuses to start without."""
     file = Path(home) / ".config/claude-sandbox/environment"
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text("SANDBOX_HOST_NAME=box\n" + "".join(f"{n}={env[n]}\n" for n in ("SANDBOX_SETTINGS_DIR",) if n in env))
+    file.write_text(f"SANDBOX_HOST_NAME={socket.gethostname()}\n" + "".join(f"{n}={env[n]}\n" for n in ("SANDBOX_SETTINGS_DIR",) if n in env))
     file.chmod(0o600)
     # And the service key beside it (SVC-29), which install.sh writes too: every service daemon reads it.
     key = Path(home) / ".local/state/claude-sandbox/service.key"

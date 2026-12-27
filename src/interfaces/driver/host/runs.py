@@ -33,7 +33,6 @@ import re
 import secrets
 import shutil
 import signal
-import socket
 import sys
 import time
 from pathlib import Path
@@ -52,7 +51,7 @@ from . import plugin_data, records
 from .plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from .delegation import RunDelegation
 from .auth import apply_auth
-from . import plan, scopes
+from . import environment, plan, scopes
 from .proxies import check_proxies
 from .stage import Stage, with_python
 from .config import (apply_settings, branch_of, declared, keep_service_run, load_project, check_repo, new_record, own_branch, pin, pinned_of, project_file,
@@ -181,7 +180,7 @@ def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
     it says itself is its own alone: whatever `env` held under those names is dropped first, never merged."""
     context = {"PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
                "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume,
-               "SANDBOX_HOST_NAME": os.environ.get("SANDBOX_HOST_NAME") or socket.gethostname()}  # as the environment file has it, not the run's starter (USR-10)
+               "SANDBOX_HOST_NAME": environment.host_name()}  # not as the run's starter has it (USR-10)
     return {**{k: v for k, v in with_python(env).items() if k not in context}, **context}
 
 

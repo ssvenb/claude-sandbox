@@ -5,6 +5,7 @@ program, from which the user's executor and the sweep each have it in their cont
                                      where the file is missing or unsafe (INST-91, INST-94)
     environment.start(log)           the same for a program's start: a refusal ends the process,
                                      the file named
+    environment.host_name()          the host's name, as the file has it (USR-10)
     environment.ready(connected)     what such a program's container is known to be ready by (STK-06)
 """
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import socket
 import stat
 import sys
 from pathlib import Path
@@ -75,6 +77,14 @@ def load(environ=None, file: Path | None = None) -> dict[str, str]:
             environ.pop(name, None)
     environ.update(values)
     return values
+
+
+def host_name() -> str:
+    """USR-10: the host's name as the file has it, which a container's own is not; this machine's where there is no sound file."""
+    try:
+        return read().get("SANDBOX_HOST_NAME") or socket.gethostname()
+    except Refused:
+        return socket.gethostname()
 
 
 def ready(connected: bool) -> bool:

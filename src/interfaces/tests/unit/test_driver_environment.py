@@ -38,6 +38,17 @@ def test_INST_90_what_is_the_images_or_the_compose_files_stays(home):
     assert environment.load(env) == {} and env == {"PATH": "/image", "SSL_CERT_FILE": "/image.crt"}
 
 
+def test_USR_10_the_hosts_name_is_the_files_whatever_this_process_was_started_with(home, monkeypatch):
+    """Regression: a run without a session works its plan out itself, in the environment of whoever started it: a name forged there was taken."""
+    monkeypatch.setenv("SANDBOX_HOST_NAME", "forged")
+    monkeypatch.setattr(environment.socket, "gethostname", lambda: "its-own")
+    assert environment.host_name() == "its-own"
+    write(home, "SANDBOX_HOST_NAME=box\n")
+    assert environment.host_name() == "box"
+    write(home, "SANDBOX_HOST_NAME=box\n", 0o666)
+    assert environment.host_name() == "its-own"
+
+
 def test_STK_06_a_program_says_by_a_file_whether_it_is_connected(tmp_path, monkeypatch):
     monkeypatch.setattr(environment, "READY", tmp_path / "ready")
     for connected in (False, True, True, False, False):

@@ -300,6 +300,41 @@ def test_SEC_122_SEC_109_an_option_that_is_not_to_be_is_refused_and_nothing_is_a
     assert "result" in stack.ask("stack.up") and stack.ids() == before, f"SEC-122: {which}: what was refused is gone by all the same"
 
 
+REAL = "/data/alice"  # where NAME's home really is while it is a link
+
+
+@pytest.fixture
+def linked(stack):
+    """The host with NAME's home a link to REAL: the very directory, which the containers that run have their mounts from still."""
+    classic = "export LIBMOUNT_FORCE_MOUNT2=always; "  # the mount call that root's program uses: a machine may allow a container that one alone
+    stack.sh(f"{classic}mkdir -p -m 755 /data {REAL} && mount --bind {HOME} {REAL} && mount -t tmpfs -o mode=755 none /home && ln -s {REAL} {HOME}")
+    try:
+        yield stack
+    finally:
+        stack.sh(f"umount /home && umount {REAL} && rm -d {REAL} /data")
+
+
+REALLY = {"the home": mount(REAL), "above the home": mount("/data"), "the home by its source alone": mount(EXTRA, REAL), "the sandbox's state": mount(f"{REAL}/.local/state/claude-sandbox"), "above the sandbox's state": mount(f"{REAL}/.local"),
+          "the service key alone": mount(f"{REAL}/notes", f"{REAL}/.local/state/claude-sandbox/service.key")}
+
+
+@pytest.mark.parametrize("which", REALLY)
+def test_SEC_122_a_home_that_is_a_link_is_not_mounted_by_where_it_really_is(linked, which):
+    """SEC-122, SEC-129: NAME's home is a link; NAME asks root's program, past install.sh, for a mount of the home, of what is above it or of the sandbox's state, by where these really are: refused, naming the path, the options and the containers those of before."""
+    before, had = linked.ids(), options(linked)
+    said = linked.ask("stack.up", environment="SANDBOX_HOST_NAME=box\n", **REALLY[which])
+    assert said.get("refused") is True and REALLY[which]["mounts"][0]["path"] in said["error"], f"SEC-122: {which}: {said}"
+    assert options(linked) == had and linked.ids() == before, f"SEC-122: {which}: refused, and something is another"
+
+
+def test_USR_20_USR_22_with_a_home_that_is_a_link_what_may_be_is_mounted(linked):
+    """SEC-122's other side, USR-20, USR-22: the same home: claude's directory, by the path that HOME gives it and from where it really is, and a file directly in the real home by itself: mounted, and of the home nothing else is in the container."""
+    said = linked.ask("stack.up", environment="SANDBOX_HOST_NAME=box\n", mounts=[{"path": CLAUDE, "source": f"{REAL}/.claude", "write": True}, {"path": f"{REAL}/notes.txt", "source": f"{REAL}/notes.txt", "write": False}])
+    assert "result" in said, f"SEC-122: {said}"
+    assert run_in(linked, EXECUTOR, "cat", f"{CLAUDE}/file", f"{REAL}/notes.txt").said == "of-claude\nof-the-home\n"
+    assert run_in(linked, EXECUTOR, "ls", "-A", REAL).said.split() == ["notes.txt"], "USR-22: more of the home than the file"
+
+
 def test_SEC_122_a_path_puts_nothing_but_itself_into_what_docker_is_asked_to_do(stack):
     """SEC-122: a directory of NAME's whose name is what YAML, Docker Compose and a shell would read otherwise: mounted at that very path, read-only, and nothing else is."""
     odd = f"{HOME}/odd ${{HOME}} $(id) \"q\": 'x', {{a: [b]}} #c:rw"

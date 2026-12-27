@@ -148,7 +148,7 @@ STRAYS = {
     "the project's label alone": ("claude-sandbox-stranger", {}),
     "a one-off's labels": ("claude-sandbox-stranger", {**AGENTS, "oneoff": "True"}),
     "what Compose left half made": ("0123456789ab_claude-sandbox-agent-1", AGENTS),
-    "another service's name": ("claude-sandbox-agent-11", {**AGENTS, "service": "poll"}),
+    "another service's name": ("claude-sandbox-agent-11", {**AGENTS, "service": "poll", "container_number": "11"}),
     "the number 0": ("claude-sandbox-agent-0", {**AGENTS, "container_number": "0"}),
     "a number with a zero in front": ("claude-sandbox-agent-01", {**AGENTS, "container_number": "01"}),
     # Under a name that Compose would give, so that no name tells it from the service's own: each lacks one thing alone, and the last nothing but the lowest number.
@@ -230,6 +230,16 @@ def test_SEC_121_of_several_that_pass_for_one_services_the_lowest_number_counts(
     stack.docker("rm", "--force", "claude-sandbox-agent-1")
     said = stack.ask("stack.status")["result"]["containers"]["agent"]
     assert (said["running"], said["since"]) == (True, starts["2"]), f"SEC-121: not number 2's start of these: {starts}: {said}"
+
+
+@pytest.mark.parametrize("which", ["another service's name", "all but the service's label", "all, but another number than its name's"])
+def test_SEC_121_status_counts_none_whose_labels_and_name_do_not_agree(stack, which):
+    """SEC-121: such a container runs, and the services whose name or label it has have none of their own: `stack.status` says of each that it does not run."""
+    name, labels = STRAYS[which]
+    stack.stray(name, **labels)
+    stack.docker("rm", "--force", "claude-sandbox-agent-1", "claude-sandbox-poll-1")
+    said = stack.ask("stack.status")["result"]["containers"]
+    assert [n for n in ("agent", "poll") if said[n]["running"]] == [], f"SEC-121: a container with {which} is counted as a service's: {said}"
 
 
 @pytest.mark.parametrize("number", ["0", "01"])

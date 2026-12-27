@@ -61,7 +61,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Installation and running › The migration script
 
-- **SEC-134** The migration script shall do as NAME all that it does in NAME's home and NAME's systemd session, but for reading what it copies (MIG-11), which takes root, and shall open that without following a symbolic link, neither on the way to it nor in it, so that nothing that a process of NAME's puts there meanwhile has it read or write another file of the host.
+- **SEC-134** The migration script shall do as NAME all that it does in NAME's home and NAME's systemd session, but for reading what it copies (MIG-11), which takes root, and shall open that without following a symbolic link, neither on the way to it nor in it, so that nothing that a process of NAME's puts there meanwhile has it read or write another file of the host; if a directory that it is to copy, one on the way to it or a single project's data directory is itself a symbolic link, then it shall stop with an error message naming that link, and exit status 1, before it ends a session or stops a unit.
 - **SEC-135** The migration script shall copy into the stack's volume no key, no token, no credential of a run (`/run/credentials`) and not the environment file, and shall print none of them.
 
 ## Authentications › The authentication file
@@ -71,7 +71,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Authentications › Authentication types
 
-- **AUTH-13** The web UI shall send the page a secret field (one a declared type lists in `secrets`) that holds a value only as `(saved, not shown)`, never its value.
+- **AUTH-13** The web UI shall send the page a field of an authentication's entry that holds a value only as `(saved, not shown)`, never its value, unless the entry's own `type` is one that a manifest declares and that type has the field and does not list it in `secrets`: a field that its type does not have, and every field of an entry whose type nobody declares, counts as a secret.
 - **SEC-48** When the web UI's menu General saves an entry whose secret field is `(saved, not shown)`, the web UI shall keep the value saved under that entry's name, and if none is saved under it, then refuse the save with an error message naming the entry and the field.
 
 ## Settings › Sandbox and agent settings
@@ -175,7 +175,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Services › Jobs
 
-- **SVC-43** If a job answers or writes to its standard error more than 64 MiB (a source's job worker, POLL-10: during one call, counted anew from its next call; a copy of a directory of the user's, USR-04: 4 GiB, passed on as it comes and never held whole; any other job: over its whole life), then its executor shall kill it and every process it started (as SVC-42), and the service shall answer the call it ran for with the kind `too_large`.
+- **SVC-43** If a job answers or writes to its standard error more than 64 MiB (a source's job worker, POLL-10: during one call, counted anew from its next call; the worker of a driver's settings, USR-19: during one request, counted anew from the next; a copy of a directory of the user's, USR-04: 4 GiB, passed on as it comes and never held whole; any other job: over its whole life), then its executor shall kill it and every process it started (as SVC-42), and the service shall answer the call it ran for with the kind `too_large`.
 - **SEC-81** No service daemon, no driver and no process of a run other than its executor's jobs shall import plugin or agent code, call it in its own process or start it: each such call shall run as a job of a job executor (SVC-41, JOB-01), so that a plugin's call can neither hold a service or a driver, nor read another run's or project's state or tokens from its memory, nor act with the driver's token from a driver's environment.
 - **SEC-129** The user's executor shall listen on no address, take jobs from the services alone, of each service the kinds that JOB-09 leaves it, and do for a driver only what the sandbox service asks of it for one (USR-02, USR-19), which that service shall do for the driver alone (SVC-27) and never for a run's plugin, agent or container; no container of the sandbox but the user's executor's shall have a directory or a file of the user's home mounted.
 - **SEC-126** The user's executor shall answer a driver that reads the settings (USR-19) with no secret's value but with `(saved, not shown)` in its place (AUTH-13), and with nothing of what a file under `auth-files/` or an agent's login file holds but what AUTH-21 shows of it, so that no container of a driver ever holds one that the user did not type into the web UI just then.

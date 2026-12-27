@@ -164,6 +164,6 @@
 
 ; --- SECURITY.md: Authentications › Authentication types -------------------------------------------------
 
-(clause AUTH-13@87e3089f85d2 (and general secret-set) (secret placeholder))
+(clause AUTH-13@4e64d1ea5211 (and general secret-set) (secret placeholder))
 (clause SEC-48@1f54909f6655 (and general save-back saved-there) (save-back-result kept))
 (clause SEC-48@1f54909f6655 (and general save-back (not saved-there)) (save-back-result refused))

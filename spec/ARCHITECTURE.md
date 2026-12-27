@@ -50,7 +50,7 @@ lies on the host; the sections on stage 4 say how that stage was built.
 **Services**
 
 27. **The polling service is the one place a project's sources run** (`src/services/poll`). It knows no plugin.
-28. **The broker takes typed operations, never a `docker` command line** (`src/broker`). Its clients are the runtime port's Docker adapter (layer 2), in the sandbox service's container, and, on the stack's own socket, install.sh and run.sh, which gets its token there (SEC-123, SEC-125). It builds every option of a network or a mount itself and reads back what it made (SEC-105).
+28. **The broker takes typed operations, never a `docker` command line** (`src/broker`). Its clients are the runtime port's Docker adapter (layer 2), in the sandbox service's container, and, on the stack's own socket, install.sh, through that adapter, and run.sh, which gets its token there by one module of the driver interface that does nothing else (SEC-123, SEC-125, SVC-88). It builds every option of a network or a mount itself and reads back what it made (SEC-105).
 29. **Secrets never appear on a command line.** Container env goes in the API body or on stdin; a caller's token in the environment, on an inherited descriptor, on an executor's connection or in a secret of the runtime port (SVC-32), and never goes to a service.
 30. **The web driver has its own three layers** (`drivers/web`: `api/` → `domain/` → `infra/`). Modules are referenced by module name, and `async` stays at the edge.
 31. **Container scripts use the standard library only.** Host code runs in the uv environment (`pyproject.toml`, `uv.lock`).
@@ -534,8 +534,11 @@ the files and the masking are the driver interface's, in the job (`config.py`, `
 
 | The service says | The worker prints |
 |---|---|
-| `{"id", "read": what}`: `system`, `groups`, `group:<name>`, `projects`, `project:<name>`, `roles`, `auth` | `{"id", "ok": the file's content}`, of `auth` with `(saved, not shown)` for each secret, and of each `File` field its kind, size and time (AUTH-21) |
-| `{"id", "save": what, "value"}`, `{"id", "remove": what}` | `{"id", "ok": true}` once the file is replaced in one step, or `{"id", "error": {kind, message}}` |
+| `{"id", "read": what}`: `system`, `group:<name>`, `project:<name>`, `roles` | `{"id", "ok": the file's content}`; `not_found` where there is none |
+| the same of `projects`, `groups` | of `projects` `{<project>: <the group its file names, "" for none>}`, of `groups` `{<group>: <the agent its runs take>}`, in their order |
+| the same of `auth` | `{"exists", "config", "files"}`: whether there is an authentication file; its entries, with `(saved, not shown)` for each field but those that the entry's own type declares as no secret (AUTH-13); `files`: `{<entry>: {<field>: {kind, size, modified}}}` for each file in place (AUTH-21) |
+| `{"id", "save": what, "value"}`: a file as `read` names it, or `role:<name>`, that role alone put in the roles' file | `{"id", "ok": true}` once the file is replaced in one step, or `{"id", "error": {kind, message}}`; `too_large` where the file would hold more than 640 KiB of its own |
+| `{"id", "remove": what}`: `group:<name>`, `project:<name>`, `role:<name>`, or `file:<entry>/<field>`, an authentication's file | the same; `not_found` where there is none |
 | `{"id", "file": [entry, field], "data": base64}` | the same, for an authentication's file (AUTH-20) |
 
 - **What a job is given.** A run's job gets the run's environment with the `start`, and finds the files of [the run's plan](#a-runs-plan) (USR-03) in its
@@ -1338,7 +1341,7 @@ Steps 1 to 5 needed nothing new of the broker: it made the three kinds of networ
 | SBX-08, PLG-21, AGT-77 | `pass_mount` is an op, a helper and one `sibling_pass` takes, and refuses every path; `pass_port` is the same and still publishes a port | both are gone |
 | SBX-50, SEC-120 (removed) | every path of the host is refused, by its name; no directory of a run on the host is mounted into a container of it | `host_path` is refused as a field that there is not (RTM-03), so the tests that wait for the path's name, `.github/runtime_check.py` among them, wait for the field's, `mounts` |
 | SEC-118 | nothing is mounted from `credproxy/runs` and `delegation` any more, but the broker still allows it | the two are off its list; the template's version went from 3 to 4 |
-| SVC-88 | host code keeps to it but for `host_path` | the check in `tests/unit/test_architecture.py`, which leaves out the broker and the Docker adapter; `src/interfaces/driver/host/ending.py` (install.sh's end of an earlier version's sessions) too, until step 5.14 removes it |
+| SVC-88 | host code keeps to it but for `host_path` | the check in `tests/unit/test_architecture.py`, which leaves out the broker and the Docker adapter |
 | SVC-13, SEC-111 | the code meets both | tests that look at every kind of container of a run, VS Code's and a plugin's process's among them |
 
 **To be shown first** in part 4.4, each before the step that rests on it is built, on the tests' own host (`tests/acceptance/stack_host.py`) unless the row says otherwise:
@@ -1654,11 +1657,10 @@ flowchart TD
 | **not**: `~/.local/share/claude-sandbox/vscode/` | VS Code's extensions and settings of the runs that are kept, which lie otherwise in the stack: such a run starts VS Code afresh |
 
 - **How the old service is asked.** It listens on `sessions/daemon.sock` and speaks version 1 of the wire: one line of JSON for each request, the driver's without a token: `{"v":1,"op":"hello","args":{}}`, then `list` or `stop` with `{"id"}`. That no run is open or ending any more is seen by its records, `sessions/runs/<run>/run.json`: the last one goes once the run's job has ended.
-  `src/interfaces/driver/host/ending.py` has all this for the script to take over.
 - **Before install-host.sh, not after**: the old broker's restart alone ends every session within some 8 s, whoever does it. So install-host.sh refuses while that broker is there (MIG-02).
 - **How each tells.** install-host.sh by root's copy of the broker: a `broker.py` with neither a `stack.py` nor `.unfinished` beside it, the mark of a run of this version's install-host.sh that was cut short; it opens nothing of the home (INST-16). install.sh by the user unit `claude-sandbox-sandbox.service`, which no version of the stack has.
 - **A copy cut short.** The script makes a mark in the volume before it copies (`.migrating`, which nothing of the product reads), and removes it last. With the mark and the unit there, the next run empties the volume and copies anew, since the old version may have run in between. Without the mark, what is in the volume is somebody's, and the script stops (MIG-06).
-- **The copy as root** (SEC-134) opens every directory by its descriptor and follows no link (`os.fwalk` with `dir_fd` does). It needs no container and no image.
+- **The copy as root** (SEC-134) opens every directory by its descriptor and follows no link (`os.fwalk` with `dir_fd` does). It needs no container and no image. A directory to copy that is itself a link, and a project's data directory that is one, stop the script before anything ends, since the copy would leave out what they lead to; the link is named.
 - **Another form.** What a session's or a run's record of the version before says otherwise than the stack writes it (that prompts wait, say, in a session that has ended), the script puts right in the copy, so that no service has to know of it (MIG-01).
 - **How long nothing runs**: from the end of the sessions until install.sh is through, the copy and the images' first build among it, so some minutes. The old version cannot serve on beside it: it has the ports and the broker.
 - **A session the script could not end** is copied as one that runs. It has no container in the stack, so the new sandbox service takes it as stopped at its start (SBX-49), and it can be resumed like the others.
@@ -2004,15 +2006,15 @@ A project that is polled needs no `look`, so `get` is answered from memory as ev
 ```
  request, from the web server → front.py (guard · plugin servers · demo subdomains)
          → api/     HTTP only; shapes in api/models.py → web/src/api/schema.ts (generated)
-         → domain/  plain Python, no HTTP; shared state in domain/state.py
-         → infra/   paths, processes, sockets, atomic files
+         → domain/  plain Python, no HTTP; shared state in domain/state.py; the settings asked for here
+         → infra/   where the checkout and the built pages are
          → driver interface
 ```
 
 The API lives under `/api` (`/api/openapi.json`, `/api/docs`), as JSON in and out; an error is `{"error": …}` with status 400, 404, 405, 409 or 500.
 Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model`, `effort`, `questions`, `tasks`, `sides` and plugin `commands`), `roles`, `groups`, `settings`, `auth`, `agents/<name>/sign-in` and `server` (the commit it runs and the commands that update it, WEB-335).
 
-It runs in [its container](#the-web-uis-container) behind the web server, which has the pages, and has no file of the user's: its `infra/` asks the sandbox service for the settings (USR-19).
+It runs in [its container](#the-web-uis-container) behind the web server, which has the pages, and has no file of the user's: its `domain/` asks the sandbox service for the settings, through the driver interface's `settings` (USR-19).
 Started from a checkout by `serve.sh` it hands out the pages of `web/dist` itself (WEB-343): for a developer, the pages' tests in a browser, and this repository as a session's demo. The host image has none.
 
 ## The runtime port

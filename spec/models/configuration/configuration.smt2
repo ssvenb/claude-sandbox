@@ -200,8 +200,8 @@
 (clause CFG-19@f4c12465c3d9 (and pfile (not (= file-group fg-known))) (run refused))
 (not-modelled CFG-29@0b38ef187722 "where the settings are kept: a standalone fact, no outcome of a run")
 (not-modelled CFG-30@a9cab478bd6f "what an import changes: no outcome of a run")
-(not-modelled CFG-31@8cd9f1245c01 "what an export holds: no outcome of a run")
-(not-modelled CFG-32@ca5b6d6dfee5 "which import is refused: it changes nothing, so no outcome of a run")
+(not-modelled CFG-31@001378f6e49c "what an export holds: no outcome of a run")
+(not-modelled CFG-32@9b574a1f1f41 "which import is refused: it changes nothing, so no outcome of a run")
 (not-modelled CFG-33@1f600a783f32 "which options there are: a standalone fact")
 
 ; --- Configuration › Plugin access to configuration -------------------------------------------------------

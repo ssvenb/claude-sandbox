@@ -40,7 +40,7 @@ stateDiagram-v2
     Checking --> Stopped : authTypes malformed (AUTH-29) or a type declared differently (AUTH-15)
     Checking --> Stopped : entry missing, of another type, lacking a required field, or its type undeclared (AUTH-27)
     Checking --> Filling : the entry is complete
-    Filling --> Stages : a field's value or unset (AUTH-23), a required file's path (AUTH-25), an optional file's path where it is in place (AUTH-03, AUTH-04)
+    Filling --> Stages : a field's value or unset (AUTH-23), a required file's path (AUTH-25), an optional file's path where it is in place, or the credential that the sandbox's own identity has in its place (AUTH-03, AUTH-04)
     Stages --> [*]
     Stopped --> [*]
 
@@ -52,9 +52,10 @@ stateDiagram-v2
     General --> Shown : a set secret as (saved, not shown) (AUTH-13), files in place or not (AUTH-21)
     Shown --> Saved : a save, the masked secret kept (SEC-48), an upload kept for its entry and field (AUTH-20)
     Shown --> SaveRefused : not an object of entries (AUTH-28)
+    Shown --> SaveRefused : an uploaded Google credential that rests on the host (AUTH-43)
     Shown --> SaveRefused : the masked secret has no value saved under that name (SEC-48)
     Saved --> [*]
     SaveRefused --> [*]
 ```
 
-The renewers (AUTH-31 to AUTH-36), the default credential (AUTH-30) and the export (SEC-136 to SEC-138) are no step of a run, of the settings form or of a save, and are not drawn.
+The signing key with what is registered at Google and its check (AUTH-37 to AUTH-42, AUTH-44 to AUTH-46, SEC-140 to SEC-142) and the export (SEC-136 to SEC-138) are no step of a run, of the settings form or of a save, and are not drawn.

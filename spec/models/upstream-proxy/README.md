@@ -57,6 +57,6 @@ stateDiagram-v2
 
 How the credential is sent on a relayed request: an `api-key` in `auth.header`, else as
 `Authorization: Bearer` (UPX-04); an `oauth2-client`'s token as `Authorization: Bearer` (UPX-37); a
-`gcp-service-account`'s token, minted with its `credentialFile` or else the application default
-credentials (UPX-13), downscoped where the route sets `accessBoundary` (UPX-15); none where the route
+`gcp-service-account`'s token, minted with its `credentialFile` or else on the sandbox's own
+identity (UPX-13), downscoped where the route sets `accessBoundary` (UPX-15); none where the route
 names no credential (UPX-09).

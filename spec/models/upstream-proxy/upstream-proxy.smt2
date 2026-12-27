@@ -89,7 +89,7 @@
 (outcome container-credential (placeholder-only) false) ; what of a credential the container's SDK holds
 (outcome credential-kept (proxy-memory) false)         ; where the credential and its tokens are kept
 (outcome credential-read (every-request) false)        ; when the proxy reads the credential
-(outcome mint-with (credential-file adc) (and up gcp)) ; what a GCP token is minted with
+(outcome mint-with (credential-file own-identity) (and up gcp)) ; what a GCP token is minted with
 (outcome downscoped (yes) false)                       ; a GCP token exchanged through its access boundary
 (outcome allowlist (passes refuses) request)           ; the route's method and path rules on the request
 (outcome answer (upstreams r400 r403 r413 r502) request)    ; what the client gets: the upstream's answer, or the proxy's
@@ -112,7 +112,7 @@
 (clause UPX-37@6d2cd0b14b51 (and relayed (= cred c-oauth2)) (sent token-bearer))
 (clause UPX-05@d5ac7d4e6558 up (container-env expanded))
 (clause UPX-06@1de75fec4e6e up (credential-env placeholder))
-(clause UPX-08@d33a2c0df8bd (and runs cred-bad) (startup stops))
+(clause UPX-08@7ef2565a1ea5 (and runs cred-bad) (startup stops))
 (clause UPX-09@eac9d65315a6 (and relayed (not named)) (sent nothing))
 (clause UPX-36@8ff981820380 relayed (own-auth dropped))
 (clause UPX-10@c334c48a6403 (and up (not (= side s-siblings))) (sandbox-route yes))
@@ -121,12 +121,12 @@
 (clause UPX-10@c334c48a6403 (and up (= side s-sandbox)) (siblings-route no))
 (clause UPX-11@00befe5735c4 up (separation per-side))
 (not-modelled UPX-12@f5fd436ae57c "how the user is to treat the sides' separation, a guidance: no outcome of a run")
-(clause UPX-13@1e225a1ddaf5 (and up gcp cred-file) (mint-with credential-file))
-(clause UPX-13@1e225a1ddaf5 (and up gcp (not cred-file)) (mint-with adc))
-(clause UPX-13@1e225a1ddaf5 (and relayed gcp) (sent token-bearer))
-(not-modelled UPX-14@27d6b866d269 "a precondition in Google Cloud's IAM, not the sandbox's behaviour; a missing grant is UPX-23's stop")
+(clause UPX-13@c7fe4ebd1601 (and up gcp cred-file) (mint-with credential-file))
+(clause UPX-13@c7fe4ebd1601 (and up gcp (not cred-file)) (mint-with own-identity))
+(clause UPX-13@c7fe4ebd1601 (and relayed gcp) (sent token-bearer))
+(not-modelled UPX-14@7e26921faee9 "a precondition in Google Cloud's IAM, not the sandbox's behaviour; a missing grant is UPX-23's stop")
 (clause UPX-15@3801fdabe983 (and up gcp boundary) (downscoped yes))
-(clause UPX-23@adb5b231b72b (and runs gcp (not mint-ok)) (startup stops))
+(clause UPX-23@fe4eae45e0f0 (and runs gcp (not mint-ok)) (startup stops))
 (clause UPX-16@ee405656763b (and request lists permitted) (allowlist passes))
 (clause UPX-16@ee405656763b (and request lists (not permitted)) (allowlist refuses) (answer r403))
 (clause UPX-17@41291bbf347b (and request (not lists) (not dot)) (allowlist passes))

@@ -48,6 +48,7 @@
 (declare-const built Bool)        ; web/dist holds the built pages
 (declare-const deps-ok Bool)      ; every plugin web part's own dependencies install as its lock file pins them (WEB-289, WEB-291)
 (declare-const stack Bool)        ; the web UI is the stack's: a request comes to the web server, not to a web UI server started from a checkout
+(declare-const path-ok Bool)      ; the request's path is a valid one (WEB-340)
 (declare-const driver-up Bool)    ; the web UI server answers the web server (WEB-342)
 (declare-const subdomains Bool)   ; the web UI is behind the sign-in (SANDBOX_WEB_SUBDOMAINS=1)
 
@@ -135,6 +136,7 @@
 (assert (=> request (and (not sh-stops) (not bind-refused))))
 ; Behind the sign-in: the stack's, without --bind, its HOST accepted as --allow-host's NAME (WEB-337).
 (assert (=> subdomains stack))
+(assert (=> (not path-ok) (= path p-other)))   ; a page's path, a demo's or a page server's is valid
 (assert (=> stack (not self-demo)))   ; a web UI server that is itself a session's demo is one started from a checkout (WEB-25)
 (assert (=> subdomains (and (not off-lo) (not bind-given) allow-given)))
 (assert (not (and tls tls-half)))
@@ -145,7 +147,7 @@
 (assert (=> demo-under (and (= hk hk-demo) allow-dot (not self-demo) (not subdomains))))   ; WEB-25 and the sign-in know whole names alone
 ; What the web server hands out itself, and what the web UI server gets (WEB-340, WEB-343).
 (define-fun at-web () Bool (and request stack (= path p-page) (not (= hk hk-demo))))
-(define-fun asked () Bool (and request (not at-web) (or (not stack) driver-up)))
+(define-fun asked () Bool (and request (not at-web) (or (not stack) (and driver-up path-ok))))
 (define-fun relayed () Bool   ; WEB-20, WEB-22, WEB-330, WEB-249: before the guard; a listed demo under WEB-122's names is the guard's to refuse
   (and asked (= hk hk-demo) (not self-demo) (not (and demo-under (or published left-over)))))
 (define-fun passes () Bool (and asked (not relayed) accepted (not origin-bad)))
@@ -167,7 +169,7 @@
 (outcome listen-host (loopback given) serving)
 (outcome login (none) false)                                         ; the server's own login
 (outcome page-from (web-server web-ui-server) (or at-web (and passes (= path p-page) built)))   ; who hands out a page
-(outcome web-server (passes-on r502) (and request stack (not at-web)))  ; what the web server does with a request that is not for a page
+(outcome web-server (passes-on r502 r400) (and request stack (not at-web)))  ; what the web server does with a request that is not for a page
 (outcome host-name (accepted refused) (and asked (not relayed)))   ; the request's Host
 (outcome answer (r403 r502 r503 vscode) (and asked (not relayed) (= path p-vscode))) ; the web UI server's answer
 (outcome demo (relayed r502) relayed)                                ; a demo subdomain's request
@@ -228,10 +230,11 @@
 (clause WEB-245@b1c8675b8e26 (and serve (not uv) (not venv)) (start stops) (serve-exit s1))
 (clause WEB-09@b6fe62a535a5 (and passes (not stack) (= path p-page) (not built)) (answer r503))
 (clause WEB-10@f3817918a299 (and builds deps-ok) (pages built))
-(clause WEB-340@66eb010eda18 at-web (page-from web-server))
-(clause WEB-340@66eb010eda18 (and request stack (not at-web) driver-up) (web-server passes-on))
-(not-modelled WEB-341@10b3285e0e0c "how a request, its answer and a WebSocket are passed on, unchanged and unhurried: a standalone fact, cannot conflict")
-(clause WEB-342@70ee86ae951d (and request stack (not at-web) (not driver-up)) (web-server r502))
+(clause WEB-340@55663881c13f at-web (page-from web-server))
+(clause WEB-340@55663881c13f (and request stack (not at-web) driver-up path-ok) (web-server passes-on))
+(clause WEB-340@55663881c13f (and request stack (not path-ok)) (web-server r400))
+(not-modelled WEB-341@4124841eec44 "how a request, its answer and a WebSocket are passed on, unchanged and unhurried: a standalone fact, cannot conflict")
+(clause WEB-342@aac81d2fb68d (and request stack (not at-web) (not driver-up) path-ok) (web-server r502))
 (clause WEB-343@192fd49627db (and passes (not stack) (= path p-page) built) (page-from web-ui-server))
 (not-modelled WEB-289@b456657df3b7 "what the build installs and bundles: a standalone fact, cannot conflict")
 (not-modelled WEB-290@8f35e1d90e49 "what the core's package files name: a standalone fact, cannot conflict")
@@ -313,7 +316,7 @@
 (clause WEB-144@d950331eadfe (and serve (not bind-given)) (listen-host loopback))
 (clause WEB-13@73b67126d361 (and server-runs bind-refused) (bind-check refuses) (start stops) (serve-exit s2))
 (clause WEB-14@6bb06da9a8f6 (and server-runs off-lo insecure) (bind-check passes))
-(clause SEC-127@56547cdca966 (= ev e-run-net) (run-net refused))
+(clause SEC-127@7b24b62e1b85 (= ev e-run-net) (run-net refused))
 (clause SEC-133@c4574f03cf18 (= ev e-web-net) (web-net refused))
 (not-modelled SEC-130@3e3eed7b816c "what the documentation says of the published ports: a standalone fact, cannot conflict")
 (clause SEC-75@36f14eb8df0c (and asked (not relayed) (not accepted)) (host-name refused) (answer r403))

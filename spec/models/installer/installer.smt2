@@ -82,11 +82,12 @@
 (declare-const web-flag Bool)        ; a flag the web driver declares is given (--bind)
 (declare-const bind Bool)            ; --bind HOST
 (declare-const prev-bind Bool)       ; the last run that passed its checks was given --bind (HOST)
+(declare-const port-given Bool)      ; --port N
 (declare-const sign-in Bool)         ; --sign-in HOST
 (declare-const prev-sign-in Bool)    ; the last run that passed its checks was given --sign-in
 (declare-const rerun Bool)           ; INST-25's re-run: same arguments, checkout, environment, unchanged host since a run with status 0
 
-(assert (=> (or bind sign-in) web-flag))
+(assert (=> (or bind sign-in port-given) web-flag))
 (assert (=> (and bind sign-in) bad-arg))   ; INST-61: flags that exclude each other
 (assert (not (and prev-bind prev-sign-in)))
 (assert (=> (not (= docker d-runs)) (and (not containers) (not services-run))))  ; no container without Docker
@@ -233,7 +234,8 @@
 (clause INST-102@71a7211674e5 (and web-applies (not bind)) (login on))
 (clause INST-157@70b794a39819 (and web-applies sign-in (not bind)) (listen sign-in-alone))
 (clause INST-157@70b794a39819 (and web-applies sign-in (not bind) (not prev-sign-in)) (is-changes some))
-(clause INST-161@15c3d5537b3b (and web-applies (or (and prev-bind (not bind)) (and prev-sign-in (not sign-in)))) (flag-dropped said))
+(clause INST-161@b955e516da7e (and web-applies (or (and prev-bind (not bind)) (and prev-sign-in (not sign-in)))) (flag-dropped said))
+(clause INST-164@79143e064457 (and web-applies sign-in port-given) (flag-ignored said))
 
 ; --- Drivers ---------------------------------------------------------------------------------------------
 

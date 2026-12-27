@@ -159,7 +159,7 @@
 (outcome earlier-broker (ended) false)                  ; a broker of the same run from before, before the new one starts
 (outcome broker-start (exits) false)                    ; the broker exits during its start, naming the cause
 (outcome start-error (holds-log) false)                 ; what the run's stop at the broker's start says
-(outcome mint-with (credential-file adc) started)       ; what the broker's token is minted with
+(outcome mint-with (credential-file own-identity) started)       ; what the broker's token is minted with
 (outcome container-gets (address-and-secret-only) false)            ; what of the broker the container gets
 (outcome agent-identity (none-of-its-own) false)        ; a Google identity of the plugin's that the agent holds
 (outcome sweep (deletes) false)                         ; the orphaned VMs of this host and user
@@ -300,7 +300,7 @@
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › Setup and required permissions ----------------------------------
 
-(not-modelled VM-89@b76ee5af3440 "a precondition in Google Cloud the user sets up once, not the sandbox's behaviour")
+(not-modelled VM-89@0fa6d187c3f1 "a precondition in Google Cloud the user sets up once, not the sandbox's behaviour")
 (not-modelled VM-90@e71b308fa7b0 "the broker's IAM permissions: a precondition in Google Cloud, not an outcome of a run")
 (clause VM-91@8dba7f843216 (and creating (= zones z-refused)) (zone-order all-zones-by-name))
 (not-modelled VM-92@9861d5261620 "the names of the VM and its disk: a standalone fact, cannot conflict")
@@ -314,8 +314,8 @@
 
 ; --- SECURITY.md: Plugins › gcp-vm -----------------------------------------------------------------------
 
-(clause VM-59@625e895ae092 (and started cred-file) (mint-with credential-file))
-(clause VM-59@625e895ae092 (and started (not cred-file)) (mint-with adc))
+(clause VM-59@7f6fce89754d (and started cred-file) (mint-with credential-file))
+(clause VM-59@7f6fce89754d (and started (not cred-file)) (mint-with own-identity))
 (clause VM-101@7ae8fff77696 on (container-gets address-and-secret-only))
 (clause VM-107@2507ba2c550d on (agent-identity none-of-its-own))
 (clause SEC-69@0adc027cad27 self-refused (vm-exit e1) (vm-after none))

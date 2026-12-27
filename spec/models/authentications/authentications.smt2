@@ -56,6 +56,8 @@
 (declare-const kind-wo Bool)      ; that list is marked `withoutRole` (token-auth's hostTokens)
 
 (declare-const secret-set Bool)   ; an entry's secret field holds a value
+(declare-const own-id Bool)       ; the entry is on the sandbox's own identity, and the setting mints with it (AUTH-38, USR-12)
+(declare-const upload-host Bool)  ; the uploaded file is a Google credential that rests on the host, or none at all (AUTH-43)
 (declare-const upload-given Bool) ; a File field's file is uploaded
 (declare-const saving Bool)       ; the menu General saves the authentications
 (declare-const save-back Bool)    ; that save sends a secret back as `(saved, not shown)`
@@ -79,6 +81,8 @@
 (assert (=> (not (or (= field f-req-file) (= field f-opt-file))) (not file-in)))
 (assert (=> (and list-set (not kind-wo)) (and (= setting st-one) has-fills)))
 (assert (=> (not general) (and (not secret-set) (not upload-given) (not saving))))
+(assert (=> upload-host upload-given))
+(assert (=> own-id (and (= field f-opt-file) (not file-in))))   ; the file that is in place comes first (AUTH-38)
 (assert (=> save-back saving))
 (assert (=> (not save-back) (not saved-there)))
 
@@ -105,7 +109,7 @@
 (outcome page-contents (none) false)                 ; entries' contents sent to the page outside menu General
 (outcome secret (placeholder) false)                 ; how a set secret reaches the page
 (outcome save-back-result (kept refused) (and general save-back))
-(outcome upload (kept) (and general upload-given))   ; an uploaded File field's file
+(outcome upload (kept refused) (and general upload-given))   ; an uploaded File field's file
 (outcome save-result (refused) false)                ; a save of the authentication file
 (outcome file-state (shown) false)                   ; whether a File field's file is in place, its kind, size, time
 
@@ -113,10 +117,10 @@
 
 (clause AUTH-01@5fd921da0a70 true (file-at auth-json))
 (clause AUTH-03@f95301a4b9aa (and fills-one (or (= field f-req-file) (= field f-opt-file))) (file-from own-file))
-(clause AUTH-20@c27df28e10e1 (and general upload-given) (upload kept))
+(clause AUTH-20@e7a9f44c68bc (and general upload-given (not upload-host)) (upload kept))
 (clause AUTH-21@da09b281276d general (file-state shown))
-(clause AUTH-04@ac6f0953c811 (and fills-one (= field f-opt-file) file-in) (fill path))
-(clause AUTH-04@ac6f0953c811 (and fills-one (= field f-opt-file) (not file-in)) (fill unset))
+(clause AUTH-04@cda85b1721c8 (and fills-one (= field f-opt-file) (or file-in own-id)) (fill path))
+(clause AUTH-04@cda85b1721c8 (and fills-one (= field f-opt-file) (not file-in) (not own-id)) (fill unset))
 (clause AUTH-25@f3e6b6b046c5 (and fills-one (= field f-req-file)) (fill path))
 (not-modelled AUTH-06@3f0151525a8d "what the manifests and projects may hold: a standalone fact of the declarations, no outcome of a run")
 (clause AUTH-07@845d656a3829 form (form-offers names))
@@ -126,13 +130,16 @@
 (clause AUTH-27@4444d2ec4553 (and named1 (or undeclared (not (= entry e-ok)))) (startup stops))
 (clause AUTH-28@6be05a359c8b (and general file-bad) (save-result refused))
 (clause AUTH-09@31cfe0eafbfa run (container plugin-handed))
-(not-modelled AUTH-30@da6d60e24567 "where the default credential is entered and kept: a standalone fact; whether a run has one is its plan's (USR-11)")
-(not-modelled AUTH-31@27dc87680cd1 "a renewer's container, no outcome of a run, the settings form or a save")
-(not-modelled AUTH-32@035b5f5a4ebf "what a renewer's push does: no outcome of a run, the settings form or a save")
-(not-modelled AUTH-33@f7161d83b0d7 "the program that pushes: a standalone fact of the image")
-(not-modelled AUTH-34@5836eea6d7a6 "which push is refused: AUTH-32's other side, no outcome of a run, the settings form or a save")
-(not-modelled AUTH-35@6eb3e2aff80b "which renewer is not started: AUTH-31's other side, no outcome of a run or a save")
-(not-modelled AUTH-36@90d6b14b8a59 "what menu General shows of a renewer: a standalone fact")
+(not-modelled AUTH-37@9cca688b20e5 "the signing key and the issuer: a standalone fact of the credentials service")
+(not-modelled AUTH-38@d27fdf53c38b "which entry is on the sandbox's own identity is the situation's own-id; what a provider's name looks like is a standalone fact")
+(not-modelled AUTH-39@65873fda81cc "what a signed token holds and when another is signed: no outcome of a run's start, the settings form or a save")
+(not-modelled AUTH-40@6b0fc1840767 "an entry's subject: a standalone fact; a run that names an entry without one is USR-14's stop")
+(not-modelled AUTH-41@ef8844e76bff "what menu General shows to register with Google: a standalone fact")
+(not-modelled AUTH-42@d5f67fa52036 "what menu General shows of an entry's subject: a standalone fact")
+(clause AUTH-43@a3b3019b4dd1 (and general upload-host) (upload refused))
+(not-modelled AUTH-44@1c29ffc7be3b "the check that the user starts: it changes nothing, no outcome of a run, the settings form or a save")
+(not-modelled AUTH-45@90deb6bdb8b8 "the second signing key and the key sets shown with it: no outcome of a run, the settings form or a save")
+(not-modelled AUTH-46@b9baa8b8466d "the change of the signing key, its two ends in one sentence: no outcome of a run, the settings form or a save")
 (not-modelled AUTH-10@841b5374afc6 "where tokens are minted: a standalone fact (SEC-09), the token providers' models' outcome")
 
 ; --- REQUIREMENTS.md: Authentications › Authentication types ---------------------------------------------
@@ -161,6 +168,9 @@
 (not-modelled SEC-136@7f350d93da10 "who can call an export: a standalone fact, no outcome of a run, the settings form or a save")
 (not-modelled SEC-137@a8fde4ce94e4 "where an export's file may lie: no outcome of a run, the settings form or a save")
 (not-modelled SEC-138@98265dd83098 "what an export says: a standalone fact")
+(not-modelled SEC-140@cf0b16a7b5fb "that the signing key stays in its service, and what it signs: a standalone fact, no outcome of a run, the settings form or a save")
+(not-modelled SEC-141@33a3867e3182 "who is given a signed token: a standalone fact of the services' callers; what of the file reaches the container is AUTH-09's")
+(not-modelled SEC-142@8cea67006677 "what is documented: a standalone fact")
 
 ; --- SECURITY.md: Authentications › Authentication types -------------------------------------------------
 

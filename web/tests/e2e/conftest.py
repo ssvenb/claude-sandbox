@@ -13,6 +13,7 @@ import time
 import urllib.request
 
 import pytest
+from interfaces.service.host.sandbox import Client
 from support.browser import DOCKER, RUN, tool
 from acceptance.services import ADDRESSES, AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon as ServiceDaemon, data_folder, service_daemon, until
 from support.records import put_beside
@@ -220,8 +221,9 @@ def board(tmp_path, browser, ui_dist):
     page.project, page.hold, page.commands = project, sandbox / "hold", sandbox / "commands"
     yield page
     context.close()
-    for s in json.load(urllib.request.urlopen(base + "/api/state"))["sessions"]:  # they would outlive the server
-        urllib.request.urlopen(urllib.request.Request(f"{base}/api/sessions/{s['id']}", method="DELETE"))
+    held = Client(env)  # not the server's list, which needs the settings, and so the user's executor, which a test may have stopped (sign_ins.signing)
+    for s in held.list():  # they would outlive the server
+        held.remove(s["id"])
     for _ in range(100):  # each one's folder goes once it has ended
         if not any(tmp_path.glob(".local/state/claude-sandbox/sessions/*/meta.json")):
             break

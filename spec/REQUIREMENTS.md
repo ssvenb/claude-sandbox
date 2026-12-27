@@ -2654,7 +2654,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 
 ### Models and their sections
 
-- **SPEC-06** The model check shall check each area's model, the root's and every component's (CMP-02),, written in SMT-LIB 2, with the version of the Z3 solver the repository pins, over every situation the model's variables and constraints allow.
+- **SPEC-06** The model check shall check each area's model, the root's and every component's (CMP-02), written in SMT-LIB 2, with the version of the Z3 solver the repository pins, over every situation the model's variables and constraints allow.
 - **SPEC-07** The model check shall take as a model's modelled sections the headings the model names, each by its file and its heading path, the file being one of the `spec/` folder that the model lies in (`SECURITY.md: Installation and running › install.sh`), one of a component that this one is built on (CI-53), by its path (`drivers/<name>/spec/SECURITY.md: Web UI › Network exposure`), or, in a model of the root's, one of any component; if a component's model names another, then the model check shall fail, naming it.
 - **SPEC-08** If a model names a heading its file does not have, then the model check shall fail, naming the heading.
 - **SPEC-48** If a heading of a `REQUIREMENTS.md` or `SECURITY.md`, the root's or a component's, that directly holds at least one requirement is named by no model of the repository and is not on the exempt list of the same `spec/` folder (`models/exempt.txt`), then the model check shall fail, naming each such heading.

@@ -57,10 +57,10 @@ stateDiagram-v2
     Setup --> Drivers: --dev: test tools (INST-27) · daemon cache low: hint (INST-43)
     Drivers --> [*]: run as root / web driver not installed
     Drivers --> [*]: a driver's install hook fails / status 1 (INST-67)
-    Drivers --> [*]: web skipped / nothing installed, no container of its in the stack, an earlier run's launchers left (INST-26, INST-54), flag ignored (INST-55; without --skip web a --port beside --sign-in is, INST-164), status 0
+    Drivers --> [*]: web skipped / nothing installed, no container of its in the stack, an earlier run's launchers left (INST-26, INST-54), flag ignored (INST-55), status 0
     Drivers --> Stack: web driver installed (INST-19), launchers linked unless --no-launchers (INST-63, INST-64)
     Stack --> Published: no unit of the user's (INST-158), a flag the last run had is left out / said (INST-161) · none left out
     Published --> [*]: --bind HOST / the web UI at HOST, login off (INST-29, INST-30), status 0
-    Published --> [*]: --sign-in HOST / the sign-in's port alone (INST-157, INST-102), status 0
+    Published --> [*]: --sign-in HOST / the sign-in's port alone (INST-157, INST-102), a --port beside it ignored with a warning (INST-164), status 0
     Published --> [*]: neither / the web UI on loopback, login on (INST-109, INST-102), status 0
 ```

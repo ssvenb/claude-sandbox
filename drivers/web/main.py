@@ -144,7 +144,7 @@ def parse_args(argv=None):
 
 
 if __name__ == "__main__":
-    environment.start("web UI server", get_logger("web UI server"))  # PATH and the sandbox's settings, from install.sh's file (INST-90)
+    environment.start(get_logger("web UI server"))  # PATH and the sandbox's settings, from install.sh's file (INST-90)
     args = parse_args()
     # For every run.sh this starts.
     os.environ["SANDBOX_WEB_BIND"] = web_bind(args.bind)

@@ -46,10 +46,6 @@ class Failed(Exception):
     """The daemon could not be reached, or what it was asked failed."""
 
 
-class Hung(Failed):
-    """It hung up before it answered."""
-
-
 def _error(e: Error) -> Exception:
     """The service's error as the sessions' own exception (NotFound, Conflict, ValueError) or Failed."""
     kind = {"not_found": NotFound, "conflict": Conflict, "bad_request": ValueError}.get(e.kind, Failed)

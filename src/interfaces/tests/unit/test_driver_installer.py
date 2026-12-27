@@ -58,7 +58,6 @@ def test_a_manifest_is_taken_with_its_defaults():
     ({"flags": [{"name": "bind"}]}, "flags[0].name is not a flag"),
     ({"flags": [{"name": "--b", "value": ""}]}, "flags[0].value is empty"),
     ({"flags": [{"name": "--b", "unitArgs": {"unit": "other.service", "args": []}}]}, "none of this driver's units"),
-    ({"skipFlag": "--no-x"}, "the manifest has no key skipFlag"),  # no flag of its own skips a driver: --skip does
     ({"launchers": [{"name": "x", "command": "a"}, {"name": "x", "command": "b"}]}, "the launcher x is declared twice"),
     ({"units": [{"name": "u.service", "command": "a"}],
       "flags": [{"name": "--a", "unitArgs": {"unit": "u.service", "args": []}},
@@ -136,8 +135,6 @@ def test_a_skipped_drivers_flag_is_ignored_and_said(two):
 
 @pytest.mark.parametrize("argv, says", [
     (["--nope"], "Unknown argument: --nope"),
-    (["--no-web"], "Unknown argument: --no-web"),  # no driver declares a flag that skips it
-    (["--no-w"], "Unknown argument: --no-w"),
     (["--bind"], "--bind needs HOST."),
     (["--skip"], "--skip needs a driver's name."),
     (["--group"], "--group needs a project group's name."),

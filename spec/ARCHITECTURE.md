@@ -1637,10 +1637,10 @@ flowchart TD
   check["checks: root, whose broker, the volume, free space (MIG-05 to MIG-07)"] --> say["one line says what ends (MIG-08)"]
   say --> drv["the drivers' and the sweep's units stopped"]
   drv --> ses["the old sandbox service stops each session, exit hooks run, 120 s at most (MIG-09)"]
-  ses --> left["what is left of the runs' containers removed, the services' units stopped (MIG-10)"]
+  ses --> left["what is left of the runs' containers removed, the services' units stopped, the processes they had started beside them ended: the sessions' holders, the jobs' (MIG-10)"]
   left --> copy["the volume made, the copy (MIG-11)"]
   copy -->|"fails, or a signal"| back["the units started again, everything of before as it was (MIG-12)"]
-  copy --> gone["units, old broker, launcher, key, environment file removed; the sandbox service's unit last (MIG-13)"]
+  copy --> gone["units, old broker, launcher, environment file removed, from step 5.11 on the service key and the two tokens too; the sandbox service's unit last (MIG-13)"]
   gone --> rest["what it did, what it left, what comes next (MIG-15)"]
   rest --> next["install-host.sh, then install.sh: a fresh installation that finds the volume filled"]
 ```
@@ -1656,7 +1656,7 @@ flowchart TD
 - **How the old service is asked.** It listens on `sessions/daemon.sock` and speaks version 1 of the wire: one line of JSON for each request, the driver's without a token: `{"v":1,"op":"hello","args":{}}`, then `list` or `stop` with `{"id"}`. That no run is open or ending any more is seen by its records, `sessions/runs/<run>/run.json`: the last one goes once the run's job has ended.
   `src/interfaces/driver/host/ending.py` has all this for the script to take over.
 - **Before install-host.sh, not after**: the old broker's restart alone ends every session within some 8 s, whoever does it. So install-host.sh refuses while that broker is there (MIG-02).
-- **How each tells.** install-host.sh by root's copy of the broker, which has no `stack.py` beside it; it opens nothing of the home (INST-16). install.sh by the user unit `claude-sandbox-sandbox.service`, which no version of the stack has.
+- **How each tells.** install-host.sh by root's copy of the broker: a `broker.py` with neither a `stack.py` nor `.unfinished` beside it, the mark of a run of this version's install-host.sh that was cut short; it opens nothing of the home (INST-16). install.sh by the user unit `claude-sandbox-sandbox.service`, which no version of the stack has.
 - **A copy cut short.** The script makes a mark in the volume before it copies (`.migrating`, which nothing of the product reads), and removes it last. With the mark and the unit there, the next run empties the volume and copies anew, since the old version may have run in between. Without the mark, what is in the volume is somebody's, and the script stops (MIG-06).
 - **The copy as root** (SEC-134) opens every directory by its descriptor and follows no link (`os.fwalk` with `dir_fd` does). It needs no container and no image.
 - **Another form.** What a session's or a run's record of the version before says otherwise than the stack writes it (that prompts wait, say, in a session that has ended), the script puts right in the copy, so that no service has to know of it (MIG-01).

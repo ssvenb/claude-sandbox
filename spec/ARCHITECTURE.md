@@ -4,7 +4,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 [tests/unit/test_architecture.py](../tests/unit/test_architecture.py) and [tests/unit/test_manifests.py](../tests/unit/test_manifests.py) hold the code to these rules.
 
 It describes the sandbox as it is once [stage 5](#stage-5) of the restructuring is built. Until then the table of [its steps](#the-steps-of-stage-5) says what still
-lies on the host; the sections on stage 4 say how that stage was built.
+lies on the host; the sections on stage 4 say how that stage was built. What stage 6 makes of it is in [its own section](#stage-6).
 
 ## Rules
 
@@ -1462,162 +1462,239 @@ flowchart LR
 
 That a published port reaches a container, that a container starts again after a crash and that the unit brings the stack up without a login needs no row: stage 4 has it. Nor does the broker's knowing its caller's uid (lab/001).
 
+<a id="stage-6"></a>
 <a id="what-stage-5-leaves-to-stage-6"></a>
-### What stage 5 leaves to stage 6
+### Stage 6: components on their own, the user's files in the sandbox, images from the registry
 
-An outline, no requirements yet, so that stage 5 builds nothing that stands in its way. The aim: nothing of the sandbox is tied to the host but root's layer 1 (Docker, Sysbox, the broker, the compose file, the stack's unit). It is to be built right after stage 5.
-
-| What stage 5 still has | Stage 6 | What of stage 5 it takes up |
-|---|---|---|
-| the authentications in the user's settings directory: `auth.json`, `auth-files/`, and Google's application default credentials in gcloud's | the credentials service keeps them, in the stack's volume through the storage port, and entered through the web UI and the command line; imported once from the files | the drivers never open them, and are shown no secret (USR-19, SEC-126): only who answers changes |
-| a federated Google credential's token or certificate, read where it is renewed | whatever renews it pushes it to the credentials service. No mount for it, not even an optional one | USR-13's way of putting a new value into a run's plan stays |
-| the agents' logins in the user's config directories, with a lock both sides take and the login written back | a login of the sandbox's own, in a volume of the agent service; no lock with, and no write into, the user's home. What is left to do is where the login is kept and who writes it | [the sign-in](#an-agents-sign-in) is a job in a container already, which has nothing of the home and gives the login back (AGS-16, SBX-57) |
-| the copy of the user's `~/.claude` (settings, instructions, memory, MCP servers) that a run's home gets, and `~/.claude.json` | dropped: neither imported nor uploaded. A run's agent has what the sandbox's own settings give it | nothing: USR-22 is the simplest thing that works until then |
-| the settings and the projects as files of the home | kept by the sandbox, edited through the web UI and the command line; imported once | the job `settings` has the reading, the checks and the saving in one place |
-| the user's executor, for what opens a file of the home | removed once nothing does. What it runs beside that, plugin and agent code without a run, needs an executor still, with nothing of the user's mounted | its jobs name kinds, not files |
-| install.sh's `mounts`, `--mount` | gone with it | an option of the stack among others, not a line of the compose file |
-| the images built on the host from a checkout | the images of [the split](#one-image-for-each-trust-boundary) and the web server's pulled from the registry by the compose file, with no checkout | CI builds and pushes it already, as `ghcr.io/<owner>/claude-sandbox-host`, under its commit and, for the newest, `main`, wherever what it is built from has changed (step 5.13: CI-32, CI-33, CI-41). The package may be public: the user decided so, and its owner sets it on GitHub by hand; the image holds nothing that is not to be passed on, no agent's program among it (STK-33, CI-43), so a pull needs no login then; nothing in a container names the checkout; the pages are built in the web server's image, which CI pushes too (STK-34, CI-46); the version is the image's |
-| the host image made for one user (name, uid, home, the host's certificates) | each image for everybody: what is the host's is handed to the container as it starts | the host image CI pushes has a user of nobody's and no host's certificates (CI-32); the volume and the secrets are the uid's, not the image's |
-| the runs' own logs read through the journal, which drops lines in a burst | through Docker's own log driver | `workload.log` hides which it is |
-| the host image, one for everything that is the sandbox's own | [three, one for each trust boundary](#one-image-for-each-trust-boundary) | below |
-| the documents of the whole project in `spec/`, tests that run for more than they concern | [each component with its own documents, and its own tests](#each-component-on-its-own) | below |
-
-<a id="one-image-for-each-trust-boundary"></a>
-**One image for each trust boundary.** The user decided: the host image is split into three, each with its own code and packages alone; the web server's image and oauth2-proxy's stay as they are.
-
-| Image | Containers | Holds | Boundary |
-|---|---|---|---|
-| 1, the services | the seven services | `src/services`, the runtime and the storage port with their backends, `src/common`; no plugin's or agent's package | holds the service key; runs no plugin or agent code (SEC-81) |
-| 2, the runs' helpers | a run's own container, its executor's, the plugins' processes; **the user's executor** | the driver interface with its jobs, the plugin and the agent interface, `plugins/`, `agents/`, the service client, `src/common`; every `hostPackages` | the plugins' and agents' code |
-| 3, the drivers | `orchestrator`, `web`; **the sweep** | `drivers/orchestrator`, `drivers/web`, the part of the driver interface that drivers import (rule 13), the service client, `src/common` | holds the driver's token; runs no plugin or agent code |
-
-- **The user's executor belongs to 2.** It does what a run's executor does, with the same program and the same code: plugin and agent code as jobs, for which it needs their packages. What sets it apart, the user's files, is mounted, not in the image.
-- **The sweep belongs to 3.** It is a client of the services with the driver's token, calls the driver interface alone, and must not have plugin code beside it. The hooks it causes run in the user's executor.
-- **"Only its own"** is the closure of what an image's commands import, by the layers: worked out from the code, and a test fails where an image holds a file outside it or lacks one within. So shared code is in each image that uses it, copied, never mounted: `src/common`, the wire and the service client in all three, the driver interface in 2 and 3. The storage port with its
-  file backend and the runtime port are in 1 alone. The Python packages are divided in the same way, a group of `uv.lock` for each image.
-- **What does not divide by itself**: a session's holder runs in the run's container, but its program lies with the sandbox service: it moves to where image 2 has it. And the sandbox service builds the agents' images from the code it has beside it (INST-134): so image 1 carries the agents' Dockerfile, `agents/`, `plugins/` and the container sides, as
-  data that no process of it loads, unless [the agent's image](#open-for-stage-6) gets a base from the registry.
-- **CI** builds and pushes each where its own inputs changed and only then, by the rules it has for each image already (CI-40, CI-41, CI-46). So the newest of the three may be of three commits, and the compose file has to name which three go together: by their digests, one list for each commit.
-- **What it needs of stage 5**, none of which changes a requirement of stage 5:
-  - each container of the compose file's template names its image itself, though most name the same;
-  - the sandbox service learns the image for the runs' containers from one place, which today says "the one my own container runs from" (SBX-32, SBX-38, SBX-57), and has it nowhere else in its code;
-  - no container's command names a program of another container's component, and nothing new is imported across two of the images;
-  - a new package goes into a group of `pyproject.toml` that says what it is for.
-
-<a id="each-component-on-its-own"></a>
-**Each component on its own.** The user decided: whatever is said of a component lies with it, each component can be tested by itself, and the root describes the framework of the project alone, with no logic of a component's.
-
-| Component, as the tree has them | Its `spec/` beside its `tests/` |
-|---|---|
-| each of the 16 plugins, `plugins/<name>`; each of the 3 agents, `agents/<name>`; each driver, `drivers/cli`, `drivers/orchestrator`, `drivers/web`; `web` | there is a `tests/` for each already |
-| each service, `src/services/{agent,credentials,credproxy,delegation,plugin_data,poll,sandbox}`, and their base, `src/services/interface` | today one `src/services/tests` for all of them, to be divided |
-| the interfaces of layers 4 and 5, `src/interfaces/{service,plugin,agent,driver}` | today one `src/interfaces/tests`, to be divided |
-| `src/orchestration` (the runtime and the storage port), `src/storage` and `src/broker` (their backends, the broker with root's program), `src/common` | there is a `tests/` for each already |
-
-| | Moves to the component | Stays at the root |
-|---|---|---|
-| requirements, security requirements | those of that component alone, in its `spec/REQUIREMENTS.md` and `spec/SECURITY.md` | those that span several components: the security model, the installers, the stack, logging, CI, the example roles |
-| formal models | a model of its requirements, in `spec/models/`, with its check and its entries of the exempt list | the models of what stays, and the check's program |
-| architecture | its part, in `spec/ARCHITECTURE.md`, where it has one: the plugins' mechanics, the credential proxy, the ports, the broker | the rules, the layers, the stack, the networks |
-| README | what a user has to know of it: a README of its own | what the project is, its quick start, where to find the rest |
-
-- **IDs stay as they are**, and unique in the whole repository. An area's numbers lie in several files from then on (`SEC` in nearly all), so the next number not yet used is asked of the check, over all files and the removed ones, and an ID that two files have fails.
-- **The checks work for one component and for all.** The model check takes a component's folder: its texts, its models, its headings covered. A model names sections of its own component; one of the root's may name any. The trace check (CI-23) reads every `spec/` for what a `lab/` experiment is cited by. Links between documents are
-  relative, and a check follows each, anchors too. An ID without a link is found by a list of all IDs that is made, not written.
-- **`spec/` is no part of the product**: like `tests/`, it stays out of every image and out of the inputs by which one is built anew (`.dockerignore`, INST-134, CI-40).
-
-**Nobody names another.** The user decided: neither the root, nor the core, nor another plugin, agent or driver mentions a plugin, an agent or a driver: in code, documents, tests and CI alike. What the core has to know of one it learns from its manifest. A component may name itself, the core and what it is built on.
-
-A deterministic check of `tests/unit/test_architecture.py` enforces it, in place of the two there are: PLG-63 (no plugin in a string of `src/`, `drivers/` and `web/src`) and the one on drivers in the core and the installers. Both leave out comments and tests, and neither looks at agents, documents or CI.
-
-| | |
-|---|---|
-| Scans | every tracked file, comments, documents, tests and `.github/` among them, but what is a record of its time (`lab/`, `research/`, the README's release notes) and lock files |
-| The names | from the tree: each folder under `plugins/`, `agents/` and `drivers/`; from its manifest: its label, launchers, flags, variables and settings; from its `spec/`: the IDs of the requirements in it. So a new component is covered without a change of the check |
-| A mention | in a file outside that component: its folder's path; one of its requirement IDs; its section of the settings (`plugins.<name>`); its name as a whole word. A name that is a word of the language or of others too (`web`, `cli`, `github`, `permissions`, `mermaid`, `orchestrator`, `virtualization`) counts only in quotes or backticks, or beside "plugin", "agent" or "driver": which these are, the check lists |
-| Is none | the project's own name, `claude-sandbox`, and what is made of it |
-| Says | the file, the line, the component named; each exception it has by file and name, and fails for one that nothing needs any more |
-
-**The exceptions that are expected**, each in the check's list:
-
-| Who names whom | Why | How to be rid of it |
-|---|---|---|
-| the default agent, `claude`: one line of `src/interfaces/driver/host/kernel.json`, and the default of `AGENT` in the `Dockerfile` | a group that names no agent has one | the five other places in `src/` read that line; a manifest that says it is the default would end this one too |
-| `drivers/orchestrator`, `plugins/orchestrator` and the delegation service, `src/services/delegation` | they belong together: the tools, the requests and what is done for them. The service names its driver where none is connected (ORC-296) | the driver could say its name as it connects |
-| `web` and `drivers/web` | the pages are built on the driver's API, and a driver started from a checkout hands them out (WEB-343) | none needed: `web` may name what it is built on, and the driver names one folder |
-| `examples/` | example projects, groups and roles switch plugins and agents on: they are settings, not the framework | none; nothing of the product reads them |
-| the tests that run real plugins and agents together, in one folder of the root's `tests/` | they are there to find what two break together | none; every other test of the root and the core has a stand-in plugin or agent |
-
-What is no exception: a list of the components in a document or in CI is made from the tree; the compose file's drivers come from their manifests; a plugin that is for one agent (`requiredAgent` of agent-status) asks for what an agent offers, not for its name; and a plugin's description names no other to use it with.
-
-**How far the tree is from it**, by a quick count of files that name another (a pattern as above, so near, not exact):
-
-| | Code and settings | Tests | Which most |
-|---|---|---|---|
-| the root, with `.github/`, the installers, the `Dockerfile` and `examples/` | 18 of 29 | 94 of 145 | claude, token-auth, orchestrator |
-| the core, `src/` | 37 of 135 | 97 of 183 | claude, dev-server, orchestrator |
-| the plugins | 28 of 117 | 41 of 130 | claude, dev-server, token-auth |
-| the agents | 15 of 28 | 11 of 27 | each other |
-| the drivers | 9 of 40 | 42 of 68 | claude, dev-server |
-| `web` | 15 of 121 | 50 of 136 | claude, dev-server |
-
-So about 120 files of code, most of them in a comment alone: in the Python of `src/` and `drivers/` no string names a plugin already, and six name `claude`. The tests are the bulk, about 335 files, nearly half of which take `claude` as the agent of a run where a stand-in would do. Of the documents, all four at the root name components, and of the 1744 requirements
-151 do outside a section of that component's own, most in Settings, the web UI and the plugins' own sections. 683 requirements lie in the sections of plugins and agents, whose IDs some 210 files outside them cite, about 155 of these tests. In CI, `ci.py` shares out tests by the names of five plugins, and `tests.yml` names all three agents.
-
-**Which tests run when**, as the user gave it. A component's change runs its own tests and those of what is built on it, by the layers:
+Three pull requests, with their requirements in [REQUIREMENTS.md](REQUIREMENTS.md#stage-6-of-the-restructuring-in-three-steps): 6.1 first and alone, then 6.2 and 6.3 beside each other. When all three are in, nothing of the sandbox is tied to the host but
+root's layer 1 (Docker, Sysbox, the broker, the compose file, the stack's unit) and `run.sh`. The rest of this document describes the sandbox as stage 5 leaves it; each step of stage 6 brings the parts of it in line that the step changes, and with 6.1 each part lies where [the move](#the-move) puts it.
 
 ```mermaid
 flowchart LR
-  l1["src/broker, src/storage"] --> l2["src/orchestration"] --> l3["src/services/interface, and what a service shares with its callers"] --> l4["src/interfaces: service, then plugin and agent"] --> l5["src/interfaces/driver"]
-  l3 --> svc["each service"]
-  common["src/common"] --> l1 & l2 & l3 & l4 & l5
-  l4 --> plugins["each plugin, each agent"]
-  l5 --> cli["drivers/cli"]
-  l5 --> webd["drivers/web"] --> web["web"]
-  l5 --> orc["drivers/orchestrator"] --> orcp["plugins/orchestrator"]
+  subgraph host["host"]
+    arc["the archive: installers, run.sh, broker, compose template, images.json"]
+    rs["run.sh"]
+    bk["Docker broker, root's program"]
+  end
+  reg[("registry: services, runs, drivers, web-server")]
+  subgraph stack["the stack"]
+    drv["image drivers: web, orchestrator, sweep"]
+    svc["image services: sandbox (settings), credentials (authentications), agent (logins), 4 more"]
+    jobs["image runs: jobs, the stack's executor"]
+    vol[("the stack's volume")]
+  end
+  ren["image runs: a renewer"]
+  arc -. "digests" .-> bk
+  reg -- "pulled by digest" --> bk
+  bk -. "starts" .-> stack
+  rs -- "token, export, import" --> bk
+  rs -- "127.0.0.1:17810" --> svc
+  drv --> svc
+  jobs -- "takes jobs, asks for settings and authentications" --> svc
+  svc --- vol
+  ren -- "push, on a network with credentials alone" --> svc
 ```
 
-| Event | The user's rule | Today |
-|---|---|---|
-| a push | the unit tests of the changed components, and the acceptance folders that changed | the same, and the unit tests across components (`tests/unit`) with every change of a component (CI-03); a change of the shared harness runs all (CI-17) |
-| a pull request that is a draft | nothing more | the same (CI-11) |
-| a pull request that is ready | unit, integration and acceptance tests of the changed components and of those built on them | the unit tests of **every** component (CI-05); the others by a few broad groups of paths: a change anywhere in `src/`, or in the CLI or the orchestrator driver, runs all of the core, the plugins and the agents; into the default branch any plugin's, agent's or service's change runs the image's tests and those across components (CI-21) |
-| a pull request that is ready, its change confined to one service | that service's unit, integration and acceptance tests alone. The other services' run only where a lower layer (the ports, their backends) or a component they share (`src/common`, the service interface) changed | every service's, with all of the core, the plugins and the agents: they have one folder of tests |
-| a change of `web`, a plugin, an agent or the CLI driver | their own tests alone | `web`: its own. A plugin or an agent: every plugin's and agent's, those across components and the image's; with a page's part every test of the pages, with its manifest the web driver's too. The CLI driver: what a change of the core does |
+<a id="each-component-on-its-own"></a>
+#### Step 6.1: each component on its own
 
-- **What a service shares** is the part of it that others import: its ops' names, arguments and limits, which the service client takes from it. A change of that is one of a shared component and runs what is built on it. A change behind it is the service's own, and its acceptance tests, through the interface it names, are what holds it to its word. So each service has the two parts apart, and a test
-  of its own that its ops are what that part says.
-- **From one place.** What is built on what is read from the layers' rules as `tests/unit/test_architecture.py` checks them, not kept a second time in the workflow's filters.
-- **What stage 5 should avoid**: a requirement that says things of two components in one sentence where two would do; a heading, a model or a test file for two components; a test of one component in the repository's `tests/`; test helpers that one component takes from another's tests; new code or text that has the path `spec/REQUIREMENTS.md` fixed in it. Nothing is moved before stage 6.
+<a id="the-move"></a>
+**The move.** The step's first commits move the documents and change nothing else, by a script that goes by `spec/models/move.txt`: for each heading of the two requirements documents, the component of each of its requirements. 1919 requirements under 164 headings: 119 headings go whole, 45 are divided; 471 requirements stay at the root, 1448 go to 38 components.
 
-**The web component merges by itself too.** The user decided: CI merges into the default branch a pull request that changes `web/` alone, once it is approved and green, as it does for one that changes `plugins/` alone. Whoever approves today does then: the reviewer app, or a person with write access.
+1. **Requirements.** For each component the script writes `spec/REQUIREMENTS.md` and `spec/SECURITY.md` with one line that says whose they are, and below it each heading that something of the component's stands under, **at the level and in the words it had, with the headings above it**, so that every heading path and every anchor stays. A bullet goes with what belongs to it (the code block, the table, the indented note right after it). What stands under a heading before its first bullet goes with the heading's `*` line. Order stays.
+2. **Nothing is reworded** but where a link leads: the target of each relative link is worked out anew from the file it stands in.
+3. **Checked** by the same script on the tree before and after: the same IDs, each once; for each the same hash by SPEC-02 as it now reads, which leaves out a link's target; the same text of all that is no requirement, but for headings that now stand in several files; `test_links.py` finds each link and anchor (CMP-06); the model check passes on every folder. A requirement added after the list was made is not in it, and the script stops and names it.
+4. **After the move**, in commits of their own: the README's parts, the tests, the check of names, CI, the roles.
 
-| Governs it today | Would change to |
+By which rule the list was made, for what comes later:
+
+| A requirement | Goes to |
 |---|---|
-| CI-24, CI-25: only files under `plugins/` | under `plugins/`, or under `web/` |
-| CI-26: green means that the tests of CI-05, CI-12 and CI-21 ran | the tests that the rule above names for such a change |
-| CI-31 and `CODEOWNERS`: one person owns every file outside `plugins/` | outside `plugins/` and `web/` |
-| SECURITY.md, "Tests in CI": what comes in so is plugin code with no person's approval | and the pages' code |
-| CI-28, CI-29, CI-30: whose approval counts, no fork, the rule from the default branch | nothing |
+| of one component | that component |
+| of the web UI | `web`, which is built on the web driver, but `drivers/web` where its sentence says what "the web UI server shall" do. So the open point is settled by the sentence's actor |
+| of the orchestrator | the plugin; `drivers/orchestrator` where "the orchestrator driver shall"; the delegation service what stands under its heading |
+| of a service and its callers | whoever the sentence says shall do it; what every service does: `src/services/interface` |
+| of a rule over the code that `test_architecture.py` checks, of the stack, the installers, logging, CI, the example roles, the security model | the root: it holds for several |
 
-What comes in with it: the pages run in the user's browser with all that the web UI may do, start sessions and change settings among it. And `web/` names the npm packages that are built into them: such a merge builds and pushes the web server's image (CI-46), with no person having looked. Plugin code has had the same way into the host image since step 5.13. The agents, the drivers and the core stay a person's to approve.
+<a id="the-move-table"></a>
+| Section of REQUIREMENTS.md | To | But |
+|---|---|---|
+| the document's beginning; Installation and running, its Host prerequisites, install-host.sh, install.sh, The migration script, Drivers, Systemd units, The host services' environment, Docker's build cache | root: installers and stack serve all | INST-76: `drivers/cli` |
+| › Sessions | `drivers/cli` | INST-02, INST-05, INST-141, INST-142, INST-147, INST-148: sandbox service; INST-04: `web` |
+| › Image build | sandbox service | INST-38, INST-47, INST-131: `project-setup` |
+| Configuration › Project file | `src/interfaces/driver` | CFG-16: `git-workspace`; CFG-29: sandbox service; CFG-30..CFG-33: root (run.sh, the broker and two services) |
+| › Plugin access to configuration | `src/interfaces/plugin` | |
+| Authentications › The authentication file | credentials service | what the page shows and takes: `web`; AUTH-08, AUTH-26, AUTH-27: `src/interfaces/driver`; AUTH-31, AUTH-35: sandbox service; AUTH-33: `src/interfaces/service` |
+| › Authentication types, › Authentication settings | `src/interfaces/driver` | |
+| Settings, but Mounts and ownership (`src/orchestration`) | `src/interfaces/driver` | what is one agent's: that agent; SET-70: `src/interfaces/agent`; SET-16, SET-20..SET-22, SET-38, SET-39: `git-workspace`; SET-19, SET-65: `token-auth`; SET-32, SET-34, SET-40: `drivers/web`; SET-33: `src/interfaces/plugin` |
+| Web UI, all but the next two | `web` | "the web UI server shall": `drivers/web` |
+| › Google sign-in | root: the stack's | |
+| › VS Code | `vs-code` | |
+| Agents, › The agent interface; › claude, › copilot, › deepseek | `src/interfaces/agent`; the agent named | AGT-03: root, a list of all |
+| Workspace mirror | sandbox service | MIR-07, MIR-09, MIR-12, MIR-13: `drivers/web` |
+| Services: its beginning, the stage 6 table, The services' containers, Files belong to their service | root | STK-08, STK-18: `src/broker` |
+| › Service daemons, › The service interface's wire, › Callers | `src/services/interface` | |
+| › Runs | `src/services/interface` | the kept runs and what a run's process does (SVC-53..SVC-60, SVC-62, SVC-65, SVC-66, SVC-69, SVC-70, SVC-76, SVC-78): `src/interfaces/driver`; SVC-61: `drivers/cli` |
+| › Jobs | `src/interfaces/driver` | SVC-41, SVC-45, SVC-46, JOB-06, JOB-07, JOB-10: `src/services/interface`; JOB-02, JOB-12, JOB-14: sandbox service |
+| › The client half | `src/interfaces/service` | SVC-68, SVC-82..SVC-84, SVC-88: root |
+| › A run's plan and what the user has entered | `src/interfaces/driver` | USR-01, USR-25: root; USR-13: sandbox service; USR-23: agent service |
+| › The runs' networks | sandbox service | NET-05, NET-09..NET-11: root |
+| › the six services with a heading of their own; Polling service | each its service | |
+| Runtime port, Storage port | `src/orchestration` | RTM-06, STO-14: root; STO-12: `src/storage` |
+| Plugins › Enabling plugins, › The plugin interface with its three | `src/interfaces/plugin` | PLG-05: root, a list; PLG-32: `drivers/web` |
+| Plugins › each plugin | that plugin | orchestrator › Delegation service: that service; › Example roles: root (`examples/`) |
+| Logging; The requirements' formal model; Components; Tests in CI | root | LOG-07: `web`; LOG-23: `gcp-vm` |
+
+| Section of SECURITY.md | To | But |
+|---|---|---|
+| Security model; the installers' four; The authentication file (the export); Google sign-in; Logging; Tests in CI | root | |
+| Authentication types | credentials service | AUTH-13: `web` |
+| Settings › Sandbox and agent settings; Agents; Plugins | the agent or plugin named | orchestrator: ORC-111, ORC-283: `drivers/orchestrator`; ORC-190..ORC-192, ORC-302, SEC-59: delegation service |
+| Web UI › Installation and launch, › Development server; › Network exposure, › Roles, › Demo servers; › VS Code | `web`; `drivers/web`; `vs-code` | SEC-127, SEC-130, SEC-133: root |
+| Services › Service daemons, › wire, › Callers | `src/services/interface` | SEC-96, SEC-99, SEC-101, SEC-103, SEC-104, SEC-124, SEC-125: root; SEC-98, SEC-100: `src/interfaces/service`; SEC-116, SEC-117: sandbox service |
+| › Jobs | `src/interfaces/driver` | SEC-81, SEC-126: root; SEC-139: sandbox service |
+| › The services' containers; › The runs' networks | `src/broker`; root | SEC-110, SEC-111, SEC-128: root; SEC-107: sandbox service |
+| › each service; Polling service; Runtime port; Storage port | that service; `src/broker`; `src/storage` | SEC-82: `gcp-vm`; SEC-92, SEC-95: `src/orchestration` |
+
+| Section of ARCHITECTURE.md | To |
+|---|---|
+| Rules; Layers, Where new code goes, Host processes; The stack with its volume, options and secrets; The host image and The web server's image (one part each from 6.3 on); The runs' networks; The web UI's containers; Stage 6; Migrations; How a run boots | root: they say how the parts stand together |
+| Whose a container is; What the sandbox service can reach; Docker's own restart; The Docker broker | `src/broker` |
+| Jobs and their executors, The worker `settings`, The driver interface, Settings with Declaring settings; from The sandbox service: A run's plan, A run without a session | `src/interfaces/driver` |
+| The sandbox service, the rest; An agent's sign-in | sandbox service |
+| The delegation service and the orchestrator driver | delegation service |
+| The service interface | `src/services/interface` |
+| The agent interface; `agent.py`; `userFiles` (gone with 6.2) | `src/interfaces/agent` |
+| The plugin interface, `plugin.py`, The token interface, The provider interface, The project's view | `src/interfaces/plugin` |
+| The credential proxy; The polling service; The web driver | each its component |
+| The runtime port; The storage port; What each service keeps; What stays out of the port | `src/orchestration` |
+| Feature mechanics: each row | the component it names; Image build, Docker build cache, uid: root |
+| What crossed into a container before stage 4; What stage 4 leaves to stage 5; Stage 5; and in REQUIREMENTS.md the tables of the five parts, of stage 4 and of stage 5 | nowhere: they go, being built, and the history has them |
+
+FORMAL_MODEL.md stays at the root whole, as the model check's description; its list of the models goes, since the check prints it. `spec/check.py` and its tests stay.
+
+| Model | To | How |
+|---|---|---|
+| `dev-server`, `gcp-vm`, `upstream-proxy`; `chat-bridge` | their plugin; `agents/claude` | whole |
+| `web-sessions`, `web-settings` | `web` | whole; each names the few sections of `drivers/web` too, on which it is built |
+| `small-plugins` | `ca-certs`, `vpn`, `agent-status`, `data-mounts`, `virtualization` | divided |
+| `workspace` | `git-workspace`, `vs-code`, `project-setup` | divided |
+| `agents` | `src/interfaces/agent`, `agents/claude`, `agents/copilot`, `agents/deepseek` | divided; an agent's part has one constraint more, `(assert (= agent …))` |
+| `tokens` | `token-auth`, with the token interface's clauses; `github` | divided |
+| `polling` | the mirror's part to the sandbox service and `drivers/web`; the rest stays at the root | divided |
+| `installer`, `ci`, `security-model`, `example-roles` | root | whole: their sections are the root's |
+| `sessions`, `image`, `configuration`, `agent-settings`, `authentications`, `orchestrator`, `web-access`, and `polling`'s rest | root | whole: each asks whether requirements of several components contradict each other, which no part of it could |
+
+- **Divided** means: a clause, a mark or a waiver goes where its requirement goes, unchanged; with it go the declarations it uses, those that these use, and every constraint that speaks of a variable among them, copied where two parts need one. This was tried on the solver: every part above passes, with the same clauses in all as before. The parts of `orchestrator`, `web-access` and of the polling service apart from the plugin interface do not: outcomes of theirs are decided by clauses of both.
+- **Each entry of the exempt list** goes with its heading; one whose heading is divided goes with each part.
+- **How the checks find their files afterwards**: by the tree, never by a list. The model check takes every folder `spec/` that Git tracks, or one component's; the trace check (CI-23) reads the requirements documents of each; the Mermaid check the models' READMEs of each; `test_architecture.py` has the component of a file from its path and its rules where they are, which CI reads too (CI-53).
+
+| Part of README.md | To |
+|---|---|
+| what the project is; Quick start; what the host needs and what `install.sh` does; the volume; who can connect to what; The auto-merge's settings on GitHub; Release notes | root, without what is said of a plugin, an agent or a driver beyond a link |
+| the settings of a group, a role and a project in the Quick start's comments | `src/interfaces/driver` |
+| run.sh's commands | `drivers/cli` |
+| where the logs are of each service; what a run's containers are | the service or the root's part on the stack |
+| `/data` and who can put a file there | `data-mounts` |
+
+**Tests** go with what they test: `src/services/tests` and `src/interfaces/tests` are divided by the component whose requirement a test names, and what tests of several share lies in `tests/support/`. The tests that need the real plugins, agents and drivers together go to `tests/real/`.
+
+**Nobody names another** (CMP-07 to CMP-11). A deterministic check in place of the two there were (PLG-63, and the one on drivers in `test_architecture.py`), which both left out comments, tests, agents, documents and CI.
+
+- **How far the tree is from it**, by a count of files before stage 5 was through: some 120 of code, most in a comment alone; some 335 of tests, nearly half of which take `claude` where a stand-in agent would do; and some 150 requirements outside a section of the component they name.
+- **What 6.1 clears**: code, comments, CI, the installers, the compose file's template and the root's documents but for requirements. The tests and the requirements left are in the list of CMP-11, which may only grow shorter. Without that list the step would be a rewording of 150 requirements and of hundreds of tests in the same pull request that moves them, and nobody could check the move; or a fourth pull request.
+- **The compose file's drivers** come from their manifests (CMP-14): `driver.json` gets `containers`. Root renders the file from the host's part it runs from, as it reads the manifests' flags today, and what may stand in the result is checked as ever (STK-14).
+
+**Which tests run when** (CI-03, CI-05, CI-52 to CI-55):
+
+| Event | Runs |
+|---|---|
+| a push | the unit tests of the changed components; the acceptance folders that changed; the checks of the architecture |
+| a pull request that is a draft | nothing more |
+| ready: a plugin, an agent, `web` or `drivers/cli` alone | its own unit, integration and acceptance tests |
+| ready: `drivers/web`; `drivers/orchestrator` | its own and `web`'s; its own and the orchestrator plugin's |
+| ready: a service, behind its shared part | that service's own |
+| ready: a lower layer, an interface, `src/common`, a service's shared part | its own, those of all that is built on it, and the tests across components with the real plugins and agents |
+| ready: a file of the root's that is no document | the tests across components |
+
+So what two plugins break between them, or a plugin and the image, is found with the next change of the core or the root: the user decided so, for the time it saves. The auto-merge rests on a component's own tests (CI-26).
+
+**`web` merges by itself too**, and what lies in the `spec/` of a component that does is no exception: the user decided that CI merges it on approval. So a plugin's or the pages' security requirements can change with no person having looked, but for the reviewer app, whose briefing names it (ORC-304). SECURITY.md says so.
+
+#### Step 6.2: what the user has entered is the sandbox's
+
+| What | Kept by | Its shape in the storage port | Answered to |
+|---|---|---|---|
+| this machine's settings, roles, project groups, projects | sandbox service | `settings` (`system`, `roles`, `group/<name>`, `project/<name>`): records | a driver; the stack's executor |
+| the authentications; their files; Google's default credentials; what was pushed | credentials service | `authentications` (one record), `authentication-files` (entry, field), `pushed` (entry, path): blobs | the stack's executor; a driver, with no secret (SEC-126) |
+| an agent's login | agent service | `logins` (agent): a blob | the agent's own code, in a job |
+
+- **Only who reads changes.** The jobs `plan`, `settings` and `catalog` of the driver interface have the reading, the checks and the saving in one place each. They ask the two services in place of the file system: the service that is asked hands `settings` what it has and keeps what comes back; `plan` and `catalog` ask as `executor`. No service asks another. A run's plan holds what it held (USR-03), so plugins and agents see no difference.
+- **What goes**: the container `user-executor` with its mounts and the option `mounts`; the jobs `user-tree`, `user-login` and `paths`; `hostFiles`, `userFiles`; `--mount`, `--project` and `--group` of install.sh; `SANDBOX_SETTINGS_DIR` and `PROJECT_CONFIG_FILE` as the user's variables. The worker `user-files` becomes `watch`: it follows both services' streams of changes and tells the service that asked.
+- **An executor stays, and is not the user's**: `jobs`, the stack's executor. The polling sources, actions and status commands, the agents' suggestions, models, sign-ins and forget hooks are plugin and agent code that runs without a run, which no service and no driver may run (SEC-81). It has nothing mounted but its token, the environment file and the certificates. Its identity, `executor`, stays.
+- **The sign-in** is [the one of step 5.6](#an-agents-sign-in), its last step another: the job hands the login to the agent service. Copilot gets one too (AGT-93): its program shows a code instead of taking one, which the manifest says (`signInCode`).
+- **The lock of a refreshed login** is the agent service's, between the providers of several runs; the file lock with the user's own program goes, since the two have a login each.
+
+<a id="a-renewer"></a>
+**A renewer** (AUTH-31 to AUTH-36, NET-12, SEC-139). A federated Google credential goes by a token or a certificate that something else renews. That something runs in the sandbox too, in the smallest form that what exists allows: a container that the sandbox service starts through the runtime port, as it does an agent's sign-in's, from the image of the runs' own containers, which has `curl`, `jq`, `git`, `openssl` and Python, with a command that this machine's settings name.
+
+```json
+{"renewers": {"data": {"command": ["sh", "-c", "while :; do curl -sf https://idp.example.com/token -d client_secret=$SECRET | jq -r .id_token | push-credential /var/run/token -; sleep 1800; done"],
+                       "env": {"SECRET": "…"}}}}
+```
+
+The path it pushes for is the one that the credential itself names; no file lies there. It reaches the internet and the credentials service and nothing else, and its token lets it do the one thing. With an image of the user's own, which the machine has to have under a name `claude-sandbox-…`, whoever builds it copies `push-credential` in.
+
+**What a renewer cannot cover**: one that rests on the host's own identity: a certificate or a key issued to the machine (in a TPM, in root's files), an agent of the host that hands out tokens over a socket (SPIFFE's, say), a domain login. No container has any of it, and there is neither a mount nor a port for it. It would take one of: a program of the host that pushes with the renewer's token, for which the credentials service would have to be reachable from the host; or that agent's own way of serving containers over a network. Open, until it is known what renews the user's.
+
+**Export and import** (CFG-30 to CFG-33, SEC-136 to SEC-138). Two operations on the stack's own socket, which NAME alone opens and no container has. For `stack.export` root's program runs, in the sandbox service's container and in the credentials service's, a command of that service's that reads its own collections, and hands what both print to run.sh; neither service has an op for it, so whoever holds the driver's token, or the executor's, cannot ask. `stack.import` goes the other way by the sweep's container, which is a driver: it saves as the web UI does, checks included, once all of it has been checked. So a secret crosses no network on the way out, and root's program reads none of it as a path or a command.
+
+**The migration's part** (MIG-17 to MIG-19): the script writes the collections above into the volume itself, as it does the sessions.
+
+#### Step 6.3: images and logs
+
+<a id="one-image-for-each-trust-boundary"></a>
+**One image for each trust boundary** (STK-38). The web server's image and oauth2-proxy's stay as they are.
+
+| Image | Holds | Boundary |
+|---|---|---|
+| `claude-sandbox-services` | `src/services`, the runtime and the storage port with their backends' client side, `src/common`; as data: the `Dockerfile`, `agents/`, `plugins/`, the container sides, from which it builds the agents' images | holds the service key; runs no plugin or agent code (SEC-81) |
+| `claude-sandbox-runs` | the driver interface with its jobs, the plugin and the agent interface, `plugins/`, `agents/`, the service client, a session's holder, `push-credential`, `src/common`; every `hostPackages` | the plugins' and agents' code |
+| `claude-sandbox-drivers` | `drivers/orchestrator`, `drivers/web`, the part of the driver interface that drivers import (rule 13), the service client, `src/common`; the manifests | holds the driver's token; runs no plugin or agent code |
+
+- **The sweep belongs to the drivers.** It is a client of the services with the driver's token and calls the driver interface alone, so no plugin code may lie beside it. The hooks that it causes run in `jobs`.
+- **"Only its own"** (STK-38, STK-41) is the closure of what an image's commands import, worked out from the code by the layers, not a directory each. So shared code is in each image that uses it, copied, never mounted: `src/common`, the wire and the service client in all three, the driver interface in two. The Python packages are divided in the same way, a group of `uv.lock` for each.
+- **A holder's program** lies with the sandbox service today and moves to the driver interface's side, since it runs in the runs' image.
+- **One recipe, three targets**, so that the layers with Debian's and Python's packages are shared where they are the same.
+- **Nobody's user** (STK-40). In the images the user is `sandbox`, 1000. Compose and the broker start each container with NAME's uid, and mount over `/etc/passwd` a file of root's with that uid as `sandbox`, since `ssh` starts for no uid without an entry; `/home/sandbox` is open to every uid to pass through, and what lies in it is mounted and NAME's own. No path in a container has the user's name any more, so none can be the user's.
+- **The host's certificates** go to root's program with `stack.up` and from there into each container, in place of the bundle that the image had; an image without a host's certificates is one for everybody.
+
+**From the registry** (STK-05, STK-39, CI-32 to CI-51). install.sh hands over digests; root's program knows the registry and the names from its own template, and pulls. So NAME can have the stack run any image that was ever pushed under these names and, as today, one built on the machine from a clone (the broker builds for NAME), and no image of another registry.
+
+| | |
+|---|---|
+| **The archive** | `claude-sandbox.tar.gz` on the GitHub release `main`: the host's part, and `images.json` with the digest of each image. It names which images go together, also where they were built for different commits; the commit without an image of its own needs no rule |
+| **Install and update** | download, unpack, `sudo ./install-host.sh --user NAME`, `./install.sh`; the second only where the template changed (STK-09) |
+| **Debian's security updates** | the weekly build, which takes every package's newest version; the machine has them with its next `./install.sh`, for which the General sheet shows the commands (WEB-335) |
+| **An ARM machine** | builds from a clone, as whoever develops the sandbox does: CI pushes `linux/amd64` alone |
+| **The packages on GitHub** | the owner makes the four public by hand, once; CI-50 fails until they are |
+| **What is still built on the machine** | a session's image and what a plugin builds (VS Code's holds Microsoft's server, which is not ours to pass on) |
+
+**Logs.** The runs' containers log into Docker's own log files (the driver `local`, two files of 10 MiB), which `workload.log` reads, in place of the journal, which drops lines in a burst. Since a removed container's log goes with it, the sandbox service keeps the end of it with the session (SBX-60), and `run.sh --log` shows it (INST-163). The stack's own containers go on in the journal.
+
+#### To be shown first in stage 6
+
+| Step | Rests on | Show | If it does not hold |
+|---|---|---|---|
+| 6.2 | Copilot's sign-in in a container (AGT-93) | in a container of a copilot session's image, without a terminal and with an empty home but for a `config.json` that asks for plain text: `copilot login` prints its address and code within 30 s, ends with status 0 once the code was typed in, and leaves a token in `config.json` that the credential proxy can send. Needs a person with an account | the container gets a terminal; where the token is in no file, Copilot stays with `copilot-token` alone, and the user is asked |
+| 6.2 | the token's life (AGS-08) | whether Copilot's token of `copilot login` lapses, and what refreshes it | the provider refreshes it as Claude's |
+| 6.2 | the dashboard is not slower than in stage 5 | `GET /api/state` with 30 projects: no slower than with step 5.5's worker | the sandbox service answers what needs no check without the job |
+| 6.3 | an `/etc/passwd` mounted for a uid the image does not know (STK-40) | as uid 1234, read-only root, no capability: `ssh`, `git`, `openconnect --version` and Python's `Path.home()` in each image | an entry for every uid from 1000 to 65535 in the image |
+| 6.3 | what each image needs (STK-41) | the closure worked out from the code, each image started with it alone: every service answers, a run with every plugin starts, each driver is ready | a module imported by its name as a text is declared where it is imported |
+| 6.3 | the weekly build finds newer packages | an image built on a base of two months ago against one built today: `openssl`'s version differs | the base image's digest is raised by the weekly run too |
 
 <a id="open-for-stage-6"></a>
-**Open**, for stage 6 to settle:
-
-- **Who approves the requirements of a component that merges by itself**, a plugin's and the web component's. CI merges a pull request that changes `plugins/` alone, and then one that changes `web/` alone, once the reviewer app approves, and nobody owns the files there (CI-24, CI-25, CI-31). With its documents in its own `spec/`, such a component's security requirements could change with
-  no person's approval. Recommended: a pull request that changes a file of a `spec/` is none that CI merges by itself, and `CODEOWNERS` names the person for `plugins/*/spec/` and `web/spec/`.
-- **When the tests across components run**, the image's and those of runs from end to end with the real plugins among them, if a plugin's or an agent's change runs its own alone. Only they find what two components break together, and CI's own merge of a plugin's pull request rests on them today (CI-26). Recommended: with a change of the core or the root, and for every pull
-  request into the default branch, as now (CI-21).
-- **Where a requirement goes that speaks of a page and of the web driver**, as most of the web UI's do. Recommended: to `web`, which is built on the driver, wherever the page shows what is required; to `drivers/web` what its API or its relay does by itself.
-- **When the documents move.** Every open branch meets it. Recommended: first of all in stage 6, in a pull request that moves and changes nothing else, while no other is open.
-- **Which image belongs to a commit that has none of its own**, since nothing its image is built from had changed (CI-41): the one of the last commit before it that has one, which `main` names for the default branch's head.
-- **When the image gets Debian's newer packages**: they are no input that CI compares (CI-40), so an image stays as it was built until something else changes, such as the recipe's pinned base image.
-- **Which platforms** the image is pushed for beside `linux/amd64`, the only one so far (CI-32): a host with an ARM processor has to go on building its own.
-- **What becomes of VS Code's image**, which its plugin has built on the machine (CI-37): it holds Microsoft's server, which is not the sandbox's to pass on, so as it is it can be pushed to no public registry.
-- **What becomes of the agent's image**, which is built for each project with the tools that project names (INST-33): a base from the registry with the project's own layer built on the host, or everything on the host as now.
-- **How the settings are edited from the command line**, and whether files can still be kept in a repository of the user's and imported again.
-- **A database** in place of the file backend may come later through the storage port. Nothing of stage 5 or 6 waits for it, and none is planned.
+**Open**: what renews the user's federated credentials, where that rests on the host ([above](#a-renewer)). **Not planned**: a database in place of the file backend, which may come later through the storage port.
 
 What each service keeps, and where it lies, is in [What each service keeps](#what-each-service-keeps); its working
 files are in [What stays out of the port](#what-stays-out-of-the-port).
@@ -1844,7 +1921,7 @@ An operation, or a source given an events function, that the plugin's manifest d
 refused at `register` (PLG-57). `tests/unit/test_architecture.py`
 holds the core to rule 1 here too: no plugin name, and no path to a plugin's section of the settings
 (`plugins.<name>`), as a string literal in the code under `src/`, `drivers/` or `web/src`; comments,
-docstrings and test code may name them (PLG-63).
+docstrings and test code may name them, until step 6.1 of [stage 6](#stage-6) puts one check of every name in its place (CMP-07).
 
 ### Settings
 

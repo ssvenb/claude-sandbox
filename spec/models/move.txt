@@ -1,0 +1,232 @@
+; Where each requirement goes in step 6.1 (ARCHITECTURE.md, The move), for the script that makes the move and the check after it; this file goes with that step.
+; FILE: heading path | component | its requirements. `*`: every one of that heading that no other line of it names.
+
+REQUIREMENTS.md: Installation and running › Sessions | drivers/cli | *
+REQUIREMENTS.md: Installation and running › Sessions | src/services/sandbox | INST-147 INST-148 INST-02 INST-05 INST-141 INST-142
+REQUIREMENTS.md: Installation and running › Sessions | web | INST-04
+REQUIREMENTS.md: Installation and running › Host prerequisites | root | *
+REQUIREMENTS.md: Installation and running › install-host.sh | root | *
+REQUIREMENTS.md: Installation and running › install.sh | root | *
+REQUIREMENTS.md: Installation and running › The migration script | root | *
+REQUIREMENTS.md: Installation and running › Drivers | root | *
+REQUIREMENTS.md: Installation and running › Drivers | drivers/cli | INST-76
+REQUIREMENTS.md: Installation and running › Drivers › Systemd units | root | *
+REQUIREMENTS.md: Installation and running › The host services' environment | root | *
+REQUIREMENTS.md: Installation and running › Image build | src/services/sandbox | *
+REQUIREMENTS.md: Installation and running › Image build | plugins/project-setup | INST-38 INST-47 INST-131
+REQUIREMENTS.md: Installation and running › Docker's build cache | root | *
+REQUIREMENTS.md: Configuration › Project file | src/interfaces/driver | *
+REQUIREMENTS.md: Configuration › Project file | plugins/git-workspace | CFG-16
+REQUIREMENTS.md: Configuration › Project file | src/services/sandbox | CFG-29
+REQUIREMENTS.md: Configuration › Project file | root | CFG-30 CFG-31 CFG-32 CFG-33
+REQUIREMENTS.md: Configuration › Plugin access to configuration | src/interfaces/plugin | *
+REQUIREMENTS.md: Authentications › The authentication file | src/services/credentials | *
+REQUIREMENTS.md: Authentications › The authentication file | web | AUTH-21 AUTH-07 AUTH-22 AUTH-30 AUTH-36
+REQUIREMENTS.md: Authentications › The authentication file | src/interfaces/driver | AUTH-08 AUTH-26 AUTH-27
+REQUIREMENTS.md: Authentications › The authentication file | src/services/sandbox | AUTH-31 AUTH-35
+REQUIREMENTS.md: Authentications › The authentication file | src/interfaces/service | AUTH-33
+REQUIREMENTS.md: Authentications › Authentication types | src/interfaces/driver | *
+REQUIREMENTS.md: Authentications › Authentication settings | src/interfaces/driver | *
+REQUIREMENTS.md: Settings › Sandbox and agent settings | src/interfaces/driver | SET-02 SET-72
+REQUIREMENTS.md: Settings › Sandbox and agent settings | agents/claude | *
+REQUIREMENTS.md: Settings › Sandbox and agent settings | agents/copilot | SET-09 SET-10
+REQUIREMENTS.md: Settings › Sandbox and agent settings | src/interfaces/agent | SET-70
+REQUIREMENTS.md: Settings › Agent profiles | src/interfaces/driver | *
+REQUIREMENTS.md: Settings › Target branch | src/interfaces/driver | *
+REQUIREMENTS.md: Settings › Target branch | plugins/git-workspace | SET-16 SET-38
+REQUIREMENTS.md: Settings › Run branch | src/interfaces/driver | *
+REQUIREMENTS.md: Settings › Model and reasoning effort | src/interfaces/driver | *
+REQUIREMENTS.md: Settings › Model and reasoning effort | agents/claude | SET-59 SET-60
+REQUIREMENTS.md: Settings › Plugin settings | plugins/token-auth | SET-19 SET-65
+REQUIREMENTS.md: Settings › Plugin settings | plugins/git-workspace | *
+REQUIREMENTS.md: Settings › Plugin settings | src/interfaces/driver | SET-30
+REQUIREMENTS.md: Settings › Environment | src/interfaces/driver | SET-31
+REQUIREMENTS.md: Settings › Environment | drivers/web | *
+REQUIREMENTS.md: Settings › Environment | src/interfaces/plugin | SET-33
+REQUIREMENTS.md: Settings › Mounts and ownership | src/orchestration | *
+REQUIREMENTS.md: Web UI › Installation and launch | drivers/web | WEB-02 WEB-03 WEB-255 WEB-05 WEB-242
+REQUIREMENTS.md: Web UI › Installation and launch | web | *
+REQUIREMENTS.md: Web UI › Google sign-in | root | *
+REQUIREMENTS.md: Web UI › Demo servers behind sign-in | web | WEB-20 WEB-23 WEB-332 WEB-26
+REQUIREMENTS.md: Web UI › Demo servers behind sign-in | root | WEB-21
+REQUIREMENTS.md: Web UI › Demo servers behind sign-in | drivers/web | *
+REQUIREMENTS.md: Web UI › Dashboard: starting a session | web | *
+REQUIREMENTS.md: Web UI › Dashboard: running sessions and projects | web | *
+REQUIREMENTS.md: Web UI › Dashboard: plugin-provided project content | web | *
+REQUIREMENTS.md: Web UI › Dashboard: plugin-provided project content | drivers/web | WEB-233
+REQUIREMENTS.md: Web UI › Claude sign-in state | web | *
+REQUIREMENTS.md: Web UI › Project settings form | web | *
+REQUIREMENTS.md: Web UI › Settings menu | web | *
+REQUIREMENTS.md: Web UI › Settings menu › General | web | *
+REQUIREMENTS.md: Web UI › Settings menu › Projects | web | *
+REQUIREMENTS.md: Web UI › Settings menu › Projects | drivers/web | WEB-293
+REQUIREMENTS.md: Web UI › Settings menu › Agents | web | *
+REQUIREMENTS.md: Web UI › Settings menu › Agents | drivers/web | WEB-72
+REQUIREMENTS.md: Web UI › Settings menu › Roles | web | *
+REQUIREMENTS.md: Web UI › Settings menu › Roles | drivers/web | WEB-327 WEB-281
+REQUIREMENTS.md: Web UI › Session chat | web | *
+REQUIREMENTS.md: Web UI › Session chat | drivers/web | WEB-218
+REQUIREMENTS.md: Web UI › Session start-up | web | *
+REQUIREMENTS.md: Web UI › Session start-up | drivers/web | WEB-88
+REQUIREMENTS.md: Web UI › Side chats | web | *
+REQUIREMENTS.md: Web UI › Layout and appearance | web | *
+REQUIREMENTS.md: Web UI › Session lifecycle | web | *
+REQUIREMENTS.md: Web UI › VS Code | plugins/vs-code | *
+REQUIREMENTS.md: Web UI › Development server | web | *
+REQUIREMENTS.md: Agents | src/interfaces/agent | *
+REQUIREMENTS.md: Agents | root | AGT-03
+REQUIREMENTS.md: Agents › The agent interface | src/interfaces/agent | *
+REQUIREMENTS.md: Agents › claude | agents/claude | *
+REQUIREMENTS.md: Agents › claude › MCP servers | agents/claude | *
+REQUIREMENTS.md: Agents › claude › Chat bridge | agents/claude | *
+REQUIREMENTS.md: Agents › copilot | agents/copilot | *
+REQUIREMENTS.md: Agents › deepseek | agents/deepseek | *
+REQUIREMENTS.md: Workspace mirror | src/services/sandbox | *
+REQUIREMENTS.md: Workspace mirror | drivers/web | MIR-07 MIR-09 MIR-12 MIR-13
+REQUIREMENTS.md: Services › Service daemons | src/services/interface | *
+REQUIREMENTS.md: Services › The service interface's wire | src/services/interface | *
+REQUIREMENTS.md: Services › Callers | src/services/interface | *
+REQUIREMENTS.md: Services › Runs | src/services/interface | SVC-34 SVC-77 SVC-79 SVC-35 SVC-36 SVC-37 SVC-38 SVC-40
+REQUIREMENTS.md: Services › Runs | src/interfaces/driver | *
+REQUIREMENTS.md: Services › Runs | drivers/cli | SVC-61
+REQUIREMENTS.md: Services › Jobs | src/services/interface | SVC-41 SVC-45 SVC-46 JOB-06 JOB-07 JOB-10
+REQUIREMENTS.md: Services › Jobs | src/interfaces/driver | *
+REQUIREMENTS.md: Services › Jobs | src/services/sandbox | JOB-02 JOB-12 JOB-14
+REQUIREMENTS.md: Services › The client half | src/interfaces/service | *
+REQUIREMENTS.md: Services › The client half | root | SVC-68 SVC-82 SVC-83 SVC-84 SVC-88
+REQUIREMENTS.md: Services › The services' containers | root | *
+REQUIREMENTS.md: Services › The services' containers | src/broker | STK-08 STK-18
+REQUIREMENTS.md: Services › A run's plan and what the user has entered | root | USR-01 USR-25
+REQUIREMENTS.md: Services › A run's plan and what the user has entered | src/interfaces/driver | *
+REQUIREMENTS.md: Services › A run's plan and what the user has entered | src/services/sandbox | USR-13
+REQUIREMENTS.md: Services › A run's plan and what the user has entered | src/services/agent | USR-23
+REQUIREMENTS.md: Services › The runs' networks | src/services/sandbox | *
+REQUIREMENTS.md: Services › The runs' networks | root | NET-05 NET-09 NET-10 NET-11
+REQUIREMENTS.md: Services › Files belong to their service | root | *
+REQUIREMENTS.md: Services › The credentials service | src/services/credentials | *
+REQUIREMENTS.md: Services › The plugin data service | src/services/plugin_data | *
+REQUIREMENTS.md: Services › The sandbox service | src/services/sandbox | *
+REQUIREMENTS.md: Services › The agent service | src/services/agent | *
+REQUIREMENTS.md: Services › The credential proxy | src/services/credproxy | *
+REQUIREMENTS.md: Runtime port | src/orchestration | *
+REQUIREMENTS.md: Runtime port | root | RTM-06
+REQUIREMENTS.md: Storage port | src/orchestration | *
+REQUIREMENTS.md: Storage port | src/storage | STO-12
+REQUIREMENTS.md: Storage port | root | STO-14
+REQUIREMENTS.md: Polling service | src/services/poll | *
+REQUIREMENTS.md: Plugins › Enabling plugins | src/interfaces/plugin | *
+REQUIREMENTS.md: Plugins › Enabling plugins | root | PLG-05
+REQUIREMENTS.md: Plugins › The plugin interface | src/interfaces/plugin | *
+REQUIREMENTS.md: Plugins › The plugin interface | drivers/web | PLG-32
+REQUIREMENTS.md: Plugins › The plugin interface › The token interface | src/interfaces/plugin | *
+REQUIREMENTS.md: Plugins › The plugin interface › The provider interface | src/interfaces/plugin | *
+REQUIREMENTS.md: Plugins › The plugin interface › No bash host side | src/interfaces/plugin | *
+REQUIREMENTS.md: Plugins › ca-certs | plugins/ca-certs | *
+REQUIREMENTS.md: Plugins › vpn | plugins/vpn | *
+REQUIREMENTS.md: Plugins › vpn › NetBird | plugins/vpn | *
+REQUIREMENTS.md: Plugins › vpn › AnyConnect | plugins/vpn | *
+REQUIREMENTS.md: Plugins › token-auth | plugins/token-auth | *
+REQUIREMENTS.md: Plugins › token-auth › Choosing a role's GitHub permissions | plugins/token-auth | *
+REQUIREMENTS.md: Plugins › github | plugins/github | *
+REQUIREMENTS.md: Plugins › upstream-proxy | plugins/upstream-proxy | *
+REQUIREMENTS.md: Plugins › git-workspace | plugins/git-workspace | *
+REQUIREMENTS.md: Plugins › vs-code | plugins/vs-code | *
+REQUIREMENTS.md: Plugins › permissions | plugins/permissions | *
+REQUIREMENTS.md: Plugins › project-setup | plugins/project-setup | *
+REQUIREMENTS.md: Plugins › dev-server | plugins/dev-server | *
+REQUIREMENTS.md: Plugins › dev-server › In the sandbox | plugins/dev-server | *
+REQUIREMENTS.md: Plugins › dev-server › The demo container | plugins/dev-server | *
+REQUIREMENTS.md: Plugins › dev-server › Which roles get a demo | plugins/dev-server | *
+REQUIREMENTS.md: Plugins › dev-server › One demo per branch | plugins/dev-server | *
+REQUIREMENTS.md: Plugins › dev-server › Host access | plugins/dev-server | *
+REQUIREMENTS.md: Plugins › orchestrator | plugins/orchestrator | *
+REQUIREMENTS.md: Plugins › orchestrator › Orchestrator runs | plugins/orchestrator | *
+REQUIREMENTS.md: Plugins › orchestrator › Tools | plugins/orchestrator | *
+REQUIREMENTS.md: Plugins › orchestrator › Delegation service | src/services/delegation | *
+REQUIREMENTS.md: Plugins › orchestrator › Delegation service | drivers/orchestrator | ORC-76 ORC-183 ORC-299 ORC-300 ORC-301 ORC-270 ORC-271 ORC-272 ORC-273 ORC-274 ORC-284 ORC-275 ORC-276
+REQUIREMENTS.md: Plugins › orchestrator › Sessions it starts | plugins/orchestrator | *
+REQUIREMENTS.md: Plugins › orchestrator › Example roles | root | *
+REQUIREMENTS.md: Plugins › gcp-vm | plugins/gcp-vm | *
+REQUIREMENTS.md: Plugins › gcp-vm › VM and agent tools | plugins/gcp-vm | *
+REQUIREMENTS.md: Plugins › gcp-vm › Broker | plugins/gcp-vm | *
+REQUIREMENTS.md: Plugins › gcp-vm › Zones | plugins/gcp-vm | *
+REQUIREMENTS.md: Plugins › gcp-vm › Web UI | plugins/gcp-vm | *
+REQUIREMENTS.md: Plugins › gcp-vm › SSH | plugins/gcp-vm | *
+REQUIREMENTS.md: Plugins › gcp-vm › VM lifetime | plugins/gcp-vm | *
+REQUIREMENTS.md: Plugins › gcp-vm › VM service account | plugins/gcp-vm | *
+REQUIREMENTS.md: Plugins › gcp-vm › Setup and required permissions | plugins/gcp-vm | *
+REQUIREMENTS.md: Plugins › agent-status | plugins/agent-status | *
+REQUIREMENTS.md: Plugins › data-mounts | plugins/data-mounts | *
+REQUIREMENTS.md: Plugins › virtualization | plugins/virtualization | *
+REQUIREMENTS.md: Plugins › mermaid | plugins/mermaid | *
+REQUIREMENTS.md: Logging › User output | root | *
+REQUIREMENTS.md: Logging › User output | web | LOG-07
+REQUIREMENTS.md: Logging › Diagnostics | root | *
+REQUIREMENTS.md: Logging › When to log | root | *
+REQUIREMENTS.md: Logging › When to log | plugins/gcp-vm | LOG-23
+REQUIREMENTS.md: Logging › Repeated failures | root | *
+REQUIREMENTS.md: Logging › Shell scripts | root | *
+REQUIREMENTS.md: Components | root | *
+REQUIREMENTS.md: The requirements' formal model › A requirement's text and hash | root | *
+REQUIREMENTS.md: The requirements' formal model › Models and their sections | root | *
+REQUIREMENTS.md: The requirements' formal model › Model and text in step | root | *
+REQUIREMENTS.md: The requirements' formal model › What the model check finds | root | *
+REQUIREMENTS.md: Tests in CI | root | *
+SECURITY.md: Security model | root | *
+SECURITY.md: Installation and running › The host services' environment | root | *
+SECURITY.md: Installation and running › install-host.sh | root | *
+SECURITY.md: Installation and running › install.sh | root | *
+SECURITY.md: Installation and running › The migration script | root | *
+SECURITY.md: Authentications › The authentication file | root | *
+SECURITY.md: Authentications › Authentication types | web | *
+SECURITY.md: Authentications › Authentication types | src/services/credentials | SEC-48
+SECURITY.md: Settings › Sandbox and agent settings | agents/claude | *
+SECURITY.md: Settings › Sandbox and agent settings | agents/copilot | SET-44
+SECURITY.md: Web UI › Installation and launch | web | *
+SECURITY.md: Web UI › Network exposure | drivers/web | *
+SECURITY.md: Web UI › Network exposure | root | SEC-127 SEC-133 SEC-130
+SECURITY.md: Web UI › Google sign-in | root | *
+SECURITY.md: Web UI › Settings menu › Roles | drivers/web | *
+SECURITY.md: Web UI › Demo servers behind sign-in | drivers/web | *
+SECURITY.md: Web UI › VS Code | plugins/vs-code | *
+SECURITY.md: Web UI › Development server | web | *
+SECURITY.md: Agents › copilot | agents/copilot | *
+SECURITY.md: Agents › deepseek | agents/deepseek | *
+SECURITY.md: Plugins › token-auth | plugins/token-auth | *
+SECURITY.md: Plugins › github | plugins/github | *
+SECURITY.md: Services › Service daemons | src/services/interface | *
+SECURITY.md: Services › Service daemons | root | SEC-96
+SECURITY.md: Services › The service interface's wire | src/services/interface | *
+SECURITY.md: Services › Callers | src/services/interface | *
+SECURITY.md: Services › Callers | src/interfaces/service | SEC-98 SEC-100
+SECURITY.md: Services › Callers | root | SEC-99 SEC-101 SEC-124 SEC-125 SEC-103 SEC-104
+SECURITY.md: Services › Callers | src/services/sandbox | SEC-116 SEC-117
+SECURITY.md: Services › Jobs | src/interfaces/driver | *
+SECURITY.md: Services › Jobs | root | SEC-81 SEC-126
+SECURITY.md: Services › Jobs | src/services/sandbox | SEC-139
+SECURITY.md: Services › The services' containers | src/broker | *
+SECURITY.md: Services › The services' containers | root | SEC-110 SEC-111 SEC-128
+SECURITY.md: Services › The runs' networks | src/services/sandbox | *
+SECURITY.md: Services › The runs' networks | root | SEC-113
+SECURITY.md: Services › The credentials service | src/services/credentials | *
+SECURITY.md: Services › The plugin data service | src/services/plugin_data | *
+SECURITY.md: Services › The agent service | src/services/agent | *
+SECURITY.md: Services › The sandbox service | plugins/gcp-vm | SEC-82
+SECURITY.md: Services › The sandbox service | src/services/sandbox | *
+SECURITY.md: Runtime port | src/orchestration | SEC-92
+SECURITY.md: Runtime port | src/broker | *
+SECURITY.md: Storage port | src/storage | *
+SECURITY.md: Storage port | src/orchestration | SEC-95
+SECURITY.md: Polling service | src/services/poll | *
+SECURITY.md: Plugins › upstream-proxy | plugins/upstream-proxy | *
+SECURITY.md: Plugins › permissions | plugins/permissions | *
+SECURITY.md: Plugins › dev-server | plugins/dev-server | *
+SECURITY.md: Plugins › orchestrator | plugins/orchestrator | ORC-56 ORC-87
+SECURITY.md: Plugins › orchestrator | drivers/orchestrator | ORC-111 ORC-283
+SECURITY.md: Plugins › orchestrator | src/services/delegation | *
+SECURITY.md: Plugins › gcp-vm | plugins/gcp-vm | *
+SECURITY.md: Plugins › vpn | plugins/vpn | *
+SECURITY.md: Plugins › virtualization | plugins/virtualization | *
+SECURITY.md: Plugins › mermaid | plugins/mermaid | *
+SECURITY.md: Logging | root | *
+SECURITY.md: Tests in CI | root | *

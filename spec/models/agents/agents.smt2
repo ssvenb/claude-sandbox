@@ -203,7 +203,7 @@
 (clause AGT-14@36c2943a7dce (and up claude own-cred) (container-env proxied))
 (clause AGT-15@51cf5f5600b7 (and up claude by-plugin) (api-route none) (container-env none))
 (clause AGT-85@833a0cd5eea1 (and loaded claude by-login (not login-ok)) (startup stops))
-(clause AGT-94@5240f8de6dd4 (and up (or claude copilot) (not resumed)) (home-from sandbox-alone))
+(clause AGT-94@fa340c40e7a0 (and up claude (not resumed)) (home-from sandbox-alone))
 
 ; --- REQUIREMENTS.md: Agents › claude › MCP servers ------------------------------------------------------
 
@@ -249,6 +249,7 @@
 (clause AGT-48@1b899c1f3b9a (and up copilot own-cred) (container-env proxied))
 (clause AGT-50@a3993d825397 (and up copilot by-plugin) (api-route none) (github-route none) (container-env none))
 (not-modelled AGT-93@82f53ad86c63 "which command signs in to Copilot and where its login lies: a standalone fact; a sign-in's outcome is the services'")
+(clause AGT-95@ca92b5f4bcee (and up copilot (not resumed)) (home-from sandbox-alone))
 
 ; --- REQUIREMENTS.md: Agents › deepseek ------------------------------------------------------------------
 

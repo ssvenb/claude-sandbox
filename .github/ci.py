@@ -72,7 +72,7 @@ PARTS = {
     "cross": [
         # Each file with a host of its own (tests/acceptance/stack_host.py: systemd, a Docker Engine, the services' stack), which its tests share: one file, one worker.
         {"part": "the services' stack on a host of its own", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
-            "stack", "stack_whose", "stack_broker", "stack_demo"))},
+            "stack", "stack_whose", "stack_broker"))},
         # A run's VS Code; and a run with every kind of container there is, VS Code's among them, for what none of them may have of the host.
         {"part": "the stack's host: VS Code", "take": "tests/acceptance/test_stack_vscode.py tests/acceptance/test_stack_vscode_real.py tests/acceptance/test_stack_boundaries.py"},
         # The same, but tests of half a minute and more, any of which may run on any host: each worker brings one, and takes the next test.

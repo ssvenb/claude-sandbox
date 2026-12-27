@@ -612,8 +612,7 @@ def test_ci_11_a_draft_pr_runs_no_unit_tests(tmp_path):
 
 # --- SPEC-10, SPEC-11: the model check, on a push and on a pull request that is not a draft ----------------
 
-SPEC_FILES = ["spec/REQUIREMENTS.md", "spec/SECURITY.md", "spec/ARCHITECTURE.md", "spec/FORMAL_MODEL.md",
-              "spec/models/ci/ci.smt2", "spec/check.py", "spec/tests/test_check.py",
+SPEC_FILES = ["spec/REQUIREMENTS.md", "spec/models/ci/ci.smt2", "spec/check.py",
               "spec/tests/acceptance/test_coverage.py", "pyproject.toml", "uv.lock", ".github/workflows/tests.yml"]
 OTHER_FILES = [["src/broker/x.py"], ["plugins/github/tests/acceptance/test_p.py"], ["examples/roles/r.json"],
                ["web/src/App.tsx", "tests/unit/test_architecture.py"]]

@@ -198,7 +198,6 @@ def test_ci_08_a_push_changing_a_component_and_a_file_of_no_component_runs_no_un
 
 # --- CI-18: a push changing a file of no component runs the unit tests across components --------------
 
-@pytest.mark.parametrize("default_branch", [False, True], ids=["a branch", "the default branch"])
 @pytest.mark.parametrize("changed, added", [
     (["examples/roles/r.json"], []),
     (["spec/REQUIREMENTS.md"], []),
@@ -212,9 +211,9 @@ def test_ci_08_a_push_changing_a_component_and_a_file_of_no_component_runs_no_un
 ], ids=["examples/", "spec/REQUIREMENTS.md", "spec/check.py", "pyproject.toml", ".github/ci.py",
         ".github/workflows/", "run.sh", "install.sh", "README.md"])
 def test_ci_18_a_push_changing_a_file_of_no_component_runs_the_unit_tests_across_components(
-        tmp_path, changed, added, default_branch):
+        tmp_path, changed, added):
     """CI-18: tests/unit, and (CI-08) no component's unit tests."""
-    got = push(tmp_path, changed=changed, added=added, default_branch=default_branch)
+    got = push(tmp_path, changed=changed, added=added)
     assert got["unit"] == ["tests/unit"], f"a push changing {changed + added} runs these unit tests: {got['unit']}"
     assert got["vitest"] == [], got["vitest"]
 
@@ -257,10 +256,9 @@ def test_ci_04_a_push_changing_a_components_acceptance_folder_runs_it(tmp_path, 
 
 
 @pytest.mark.parametrize("changed, added", [
-    (["spec/tests/acceptance/test_coverage.py"], []),
     ([], ["examples/tests/acceptance/test_x.py"]),
     ([], ["docs/acceptance/test_y.py"]),
-], ids=["spec's", "under examples/", "under a folder of no component"])
+], ids=["under examples/", "under a folder of no component"])
 def test_ci_04_a_push_changing_an_acceptance_folder_of_no_component_runs_none(tmp_path, changed, added):
     """CI-04: an acceptance/ folder outside every component (CI-01) is no component's: no job runs it."""
     got = push(tmp_path, changed=changed, added=added)

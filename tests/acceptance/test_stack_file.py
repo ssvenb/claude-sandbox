@@ -253,8 +253,3 @@ def test_STK_09_SEC_118_the_templates_version_is_past_that_of_the_broker_that_mo
 def test_STK_09_STK_21_the_templates_version_is_past_that_of_the_programs_that_mounted_the_home():
     """STK-09, STK-21, SEC-118: root's stack.py and broker that go by the stack's volume come with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 4, stage 4's last."""
     assert template_version() > 4, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with root's programs of before, which know of no volume"
-
-
-def test_STK_09_SEC_119_SEC_121_the_templates_version_is_another_than_that_of_the_program_that_lacked_the_checks():
-    """STK-09 (ARCHITECTURE.md, The steps of part 4.3b2): root's broker and stack.py of step 1 come with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: it is past 1, part 4.3a's, whose broker and stack.py take a stranger's container for the stack's."""
-    assert template_version() > 1, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with root's programs of before"

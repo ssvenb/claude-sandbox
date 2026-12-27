@@ -9,7 +9,7 @@ import re
 import pytest
 
 from acceptance.installers import tree
-from acceptance.web_installing import built, handed, ok, own, refused, said_of, web  # noqa: F401,F811  own: a fixture
+from acceptance.web_installing import built, flags, handed, ok, own, refused, said_of, web  # noqa: F401,F811  own: a fixture
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 HOST = "box.example.com"
@@ -83,6 +83,18 @@ def test_WEB_338_SEC_124_no_secret_is_said_kept_in_the_home_or_on_a_command_line
     others = json.dumps([a for a in own.stack.asked if a["op"] != "stack.up"]) + "".join(str(b["args"]) for b in own.stack.built)
     assert not [s for s in secrets if s in others or any(s.encode() in (t or b"") for b in own.stack.built for t in b["files"].values())], "SEC-124: a secret is in what an image is built from"
     assert not [s for s in secrets if s in json.dumps({k: v for k, v in handed(own).items() if k != "web"})], "SEC-124: a secret is among the other options"
+
+
+def test_STK_28_SEC_122_the_flags_have_the_files_paths_and_nothing_that_is_a_secret(own, tls):
+    """STK-28, INST-161, SEC-122, SEC-124: `flags` has the sign-in's flags as they were typed: HOST, the port, the domain, the flag of oauth2-proxy's, and of the certificate and its key the paths; what the two files hold is not in it, nor a value of the three variables."""
+    (cert, key), texts = tls
+    ok(own.go("--sign-in", HOST, "--sign-in-port", "4443", "--sign-in-domain", "example.org", "--sign-in-flag=--banner=hello", "--tls-cert", str(cert), "--tls-key", str(key), **SECRETS))
+    its = flags(own)
+    assert {HOST, "4443", "example.org", "--banner=hello", str(cert), str(key)} <= set(its), f"INST-161: {its}"
+    assert {"sign-in", "sign-in-port", "sign-in-domain", "sign-in-flag", "tls-cert", "tls-key"} <= {t.lstrip("-") for t in its}, f"INST-161: {its}"
+    wrong = [s for s in (*SECRETS.values(), "of-the-box", "PRIVATE KEY", "CERTIFICATE") if [t for t in its if s in t]]
+    assert not wrong, f"SEC-122, SEC-124: in the flags: {wrong}"
+    assert texts[1] in sign_in(own), "the check itself: the key is not handed over"
 
 
 # --- WEB-120, SEC-77: oauth2-proxy's own flags --------------------------------------------------------------------------------------------------------------------------------------
@@ -188,14 +200,15 @@ def test_INST_55_INST_26_the_web_driver_skipped_its_sign_in_is_ignored(own):
 
 # --- INST-161 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-def test_INST_161_INST_157_a_run_without_it_says_what_is_left_out_and_puts_the_web_ui_back_on_loopback(own):
-    """INST-161, INST-109: a run with the sign-in, its port, its domain and a flag, then a plain one: a line for each with its value, that it is to be given again; no secret in any; the web UI is on loopback, without a sign-in."""
-    own.stack.secrets = set(SECRETS.values())
-    ok(own.go("--sign-in", HOST, "--sign-in-port", "4443", "--sign-in-domain", "example.org", "--sign-in-flag=--banner=hello", **SECRETS))
+def test_INST_161_INST_157_a_run_without_it_says_what_is_left_out_and_puts_the_web_ui_back_on_loopback(own, tls):
+    """INST-161, INST-109: a run with the sign-in, its port, its domain, a flag, a certificate and its key, then a plain one: a line for each with its value, that it is to be given again; no secret in any; the web UI is on loopback, without a sign-in."""
+    (cert, key), texts = tls
+    own.stack.secrets = {*SECRETS.values(), *texts}
+    ok(own.go("--sign-in", HOST, "--sign-in-port", "4443", "--sign-in-domain", "example.org", "--sign-in-flag=--banner=hello", "--tls-cert", str(cert), "--tls-key", str(key), **SECRETS))
     done = ok(own.go())
-    for flag, value in (("--sign-in", HOST), ("--sign-in-port", "4443"), ("--sign-in-domain", "example.org"), ("--sign-in-flag", "--banner=hello")):
+    for flag, value in (("--sign-in", HOST), ("--sign-in-port", "4443"), ("--sign-in-domain", "example.org"), ("--sign-in-flag", "--banner=hello"), ("--tls-cert", str(cert)), ("--tls-key", str(key))):
         lines = [ln for ln in said_of(done, flag, value) if re.search(r"\bagain\b", ln)]
         assert len(lines) == 1, f"INST-161: not one line for {flag} {value}: {lines}\n{done.stdout[-2000:]}{done.stderr[-800:]}"
-    assert not [v for v in SECRETS.values() if v in done.stdout + done.stderr], "INST-161: a secret is said"
+    assert not [v for v in (*SECRETS.values(), "of-the-box-alone") if v in done.stdout + done.stderr], "INST-161: a secret is said"
     its = web(own)
     assert (its.get("address"), its.get("port")) == ("127.0.0.1", 8787) and "sign_in" not in its, f"INST-109: {its}"

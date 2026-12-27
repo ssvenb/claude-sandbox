@@ -587,14 +587,14 @@ def test_SEC_108_no_file_of_NAMEs_is_ever_compose_input(stack):
     planted = f"COMPOSE_FILE={HOME}/planted/compose.yml\nCOMPOSE_PROJECT_NAME=mine\nDOCKER_HOST=tcp://127.0.0.1:1\nCOMPOSE_ENV_FILES={HOME}/planted/env\n"
     try:
         stack.sh(f"tee -a {HOME}/.env {HOME}/planted/env {file} >/dev/null", user=NAME, input=planted)
-        options = {"mounts": stack.ask("stack.status")["result"]["options"]["mounts"], "environment": f"SANDBOX_HOST_NAME=box\n{planted}"}
+        options = stack.options_with(environment=f"SANDBOX_HOST_NAME=box\n{planted}")
         for op, args in (("stack.up", {}), ("stack.up", options), ("stack.restart", {"container": "poll"})):
             assert "result" in stack.ask(op, **args), f"SEC-108: {op}"
         names = {line.split()[0] for line in stack.docker("ps", "--all", "--format", "{{.Label \"com.docker.compose.service\"}}").splitlines() if line}
         assert names == set(stack.services) and len(stack.docker("ps", "--all", "--quiet").split()) == len(stack.services), f"SEC-108: {names}"
     finally:
         stack.sh(f"rm -rf {HOME}/planted {HOME}/.env {HOME}/compose.yml {HOME}/compose.override.yml {HOME}/docker-compose.yml /tmp/compose.yml; cat >{file}", user=NAME, input=kept)
-        stack.ask("stack.up", mounts=options["mounts"], environment=kept)
+        stack.ask("stack.up", **stack.options_with(environment=kept))
 
 
 @pytest.mark.parametrize("how", ["the file NAME's", "the file writable by its group", "the file writable by others", "the directory NAME's", "the directory writable by others", "a link", "gone"])

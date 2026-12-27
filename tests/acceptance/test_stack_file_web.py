@@ -148,9 +148,9 @@ def test_NET_06_SEC_119_each_is_the_users_and_none_but_the_web_driver_is_put_on_
     assert not [n for n in NEW if n != "web" and "claude-sandbox.service" in labels[n]], f"NET-11: {labels}"
 
 
-def test_STK_09_the_templates_version_is_past_that_of_steps_5_3_5_6_and_5_7():
-    """STK-09: the containers, networks and options more come with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 5, that of the steps before."""
-    assert template_version() > 5, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with the compose file and root's programs of before"
+def test_STK_09_the_templates_version_is_past_that_of_the_steps_before():
+    """STK-09: the containers, networks and options more come with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 6, that of steps 5.3, 5.6 and 5.7."""
+    assert template_version() > 6, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with the compose file and root's programs of before"
 
 
 # --- STK-14: the check on the template --------------------------------------------------------------------------------------------------------------------------------------------------------------

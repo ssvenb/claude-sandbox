@@ -4,18 +4,20 @@ INST-102, INST-161; SECURITY.md: INST-30, SEC-122, SEC-127). On a host of the te
 It shows what step 5.9 rests on (ARCHITECTURE.md, To be shown first in stage 5): an address that is not there at a boot; 32 published ports; and, at one of them, a demo's page and its WebSocket."""
 import json
 import re
+import shlex
 import time
 
 import pytest
 
 from acceptance import stack_host, web_stack
-from acceptance.stack_host import Up
-from acceptance.stack_runs import container
+from acceptance.stack_host import HOME, NAME, Up
+from acceptance.stack_runs import container, names
 from acceptance.test_stack_web import socket_said
-from acceptance.web_stack import DEMO, DEMOS, MARK, PORT, SERVER, WEB, addresses, answered, asked, listening, opens, published, web_run
+from acceptance.web_stack import DEMO, DEMOS, MARK, PORT, SERVER, WEB, addresses, answered, asked, has, listening, opens, published, update_command, web_run
 
 ADDRESS, HOST, OTHER = "10.98.7.6", "vpn.box", "other.box"
-FLAGS = ("--bind", HOST, "--allow-host", OTHER)
+EXTRA = f"{HOME}/files of $a project's"  # a name that a shell takes for something else unless it is quoted
+FLAGS = ("--bind", HOST, "--allow-host", OTHER, "--mount", EXTRA)
 THERE = f"ip address replace {ADDRESS}/32 dev eth0; grep -q {HOST} /etc/hosts || echo {ADDRESS} {HOST} >>/etc/hosts"
 
 
@@ -26,6 +28,7 @@ def host():
     try:
         web_stack.with_a_run(h)
         h.sh(THERE)
+        h.sh(f"mkdir -p {shlex.quote(EXTRA)}", user=NAME)
         h.prepared = h.install_host()
         assert h.prepared.status == 0, h.prepared.said
         h.installed = h.install_web(*FLAGS)
@@ -88,10 +91,26 @@ def test_WEB_331_the_port_of_a_demo_that_is_over_is_closed(stack):
 
 
 def test_WEB_335_the_command_that_updates_it_has_the_flags(stack):
-    """WEB-335: `./install.sh` as the web UI gives it has `--bind`, `--allow-host` and their values, so that the web UI is where it was after it."""
-    said = asked(stack, "/api/server", f"{HOST}:{PORT}", ADDRESS).body
-    command = re.search(r"\./install\.sh[^\"\\]*", said)
-    assert command and re.search(rf"--bind[ =]({HOST}|{re.escape(ADDRESS)})\b", command[0]) and re.search(rf"--allow-host[ =]{OTHER}\b", command[0]), f"WEB-335: {said}"
+    """WEB-335, INST-161: `./install.sh` as the web UI gives it has `--bind`, `--allow-host` and `--mount`, each value as it was typed, HOST by its name; pasted into a shell, a value with a space, a `$` and a quote is that value again."""
+    words = update_command(at_host(stack, "/api/server"))
+    lacking = [f for f, v in zip(FLAGS[::2], FLAGS[1::2]) if not has(words, f, v)]
+    assert not lacking, f"WEB-335: without {lacking}: {words}"
+
+
+def test_SEC_122_STK_28_the_flags_reach_no_container_but_the_web_uis(stack):
+    """SEC-122, STK-28: with a run up, whose containers are the agent's, its executor's, a demo's and VS Code's: a value that the flags alone have is in the definition, the environment, the command line or a file that is mounted of no container but the web UI's: none of the run's, and none other of the stack's."""
+    web_run(stack)
+    others = [n for n in names(stack) if n not in (WEB, SERVER)]
+    assert len(others) > len(stack.services) - 2, f"the check itself: no container of the run's is there: {others}"
+    found = {}
+    for name in others:
+        c = container(stack, name)
+        pid = c["State"]["Pid"]
+        its = json.dumps(c) + stack.sh(f"tr '\\0' '\\n' </proc/{pid}/environ; tr '\\0' '\\n' </proc/{pid}/cmdline")
+        there = [m["Destination"] for m in c["Mounts"] if m["Type"] == "bind" and stack.run(f"grep -rqsF -- {OTHER} /proc/{pid}/root{shlex.quote(m['Destination'])}").status == 0]
+        if OTHER in its or there:
+            found[name] = there or "its definition, environment or command line"
+    assert not found, f"SEC-122: the flags are in {found}"
 
 
 def test_STK_32_a_host_that_is_no_address_of_this_machine_stops_install_sh(stack):
@@ -154,15 +173,18 @@ def test_STK_31_at_a_boot_without_the_address_all_but_the_web_server_run_and_it_
 
 
 def test_INST_102_INST_161_WEB_336_the_next_run_goes_by_its_own_flags_alone(stack):
-    """INST-102, INST-161, INST-109, STK-28: `./install.sh` without a flag: one line for each flag left out, with its value, that it holds no longer; the web UI is on loopback alone, with no port for a demo; the web driver takes HOST's name no more. Then `--port`: there alone. (Last: the web UI is where it is no more.)"""
+    """INST-102, INST-161, INST-109, STK-28, WEB-335: `./install.sh` without a flag: one line for each flag left out, with its value as it was typed, that it holds no longer; the web UI is on loopback alone, with no port for a demo; the web driver takes HOST's name no more. Then `--port`: there alone, and the command that updates it has that flag alone. (Last: the web UI is where it is no more.)"""
     done = stack.install_web()
     assert done.status == 0, done.said[-2500:]
-    for flag, value in (("--bind", f"({HOST}|{re.escape(ADDRESS)})"), ("--allow-host", OTHER)):
+    for flag, value in (("--bind", HOST), ("--allow-host", OTHER)):
         lines = [ln for ln in done.said.splitlines() if re.search(rf"(^|\W){flag}\W+{value}\b", ln)]
         assert len(lines) == 1, f"INST-161: {flag}: {lines}\n{done.said[-1500:]}"
+    assert len([ln for ln in done.said.splitlines() if re.search(r"(^|\W)--mount\W.*project", ln)]) == 1, f"INST-161: --mount: {done.said[-1500:]}"
     assert published(stack, SERVER) == {PORT: {"127.0.0.1"}}, f"INST-102: {published(stack, SERVER)}"
     assert asked(stack, "/api/state").status == 200 and asked(stack, "/api/state", f"{HOST}:{PORT}").status == 403, "INST-102: HOST's name is taken still"
     assert "--insecure-no-login" not in json.dumps(container(stack, WEB)["Config"]["Cmd"]), "INST-102"
     done = stack.install_web("--port", "9443")
     assert done.status == 0 and published(stack, SERVER) == {9443: {"127.0.0.1"}}, f"WEB-336: {published(stack, SERVER)}: {done.said[-1500:]}"
     assert asked(stack, "/api/state", port=9443).status == 200 and opens(stack, [("127.0.0.1", PORT)]) == [], "WEB-336: --port"
+    words = update_command(asked(stack, "/api/server", port=9443))
+    assert has(words, "--port", "9443") and not [w for w in words if w.partition("=")[0] in FLAGS[::2]], f"WEB-335: {words}"

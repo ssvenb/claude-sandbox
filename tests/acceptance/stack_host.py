@@ -240,6 +240,10 @@ rm -rf {new} {new}.index""", user=NAME)
         """The broker's answer to one request; {"error": why, "unreached": True} where its socket is not to be had."""
         return json.loads(self.python(ASK, at or (STACKS if op.startswith("stack.") else SOCKET), json.dumps({"v": 1, "op": op, "args": args}), user=who))
 
+    def options_with(self, **others) -> dict:
+        """All of the stack's options, which are handed over together (STK-28): those it has, as `stack.status` says them, and an environment file, less what `others` says otherwise. Not for a stack with the sign-in, whose secrets nobody says."""
+        return {**self.ask("stack.status")["result"]["options"], "environment": "SANDBOX_HOST_NAME=box\n", **others}
+
     def docker(self, *args: str) -> str:
         return self.sh(shlex.join(["docker", *args]))
 

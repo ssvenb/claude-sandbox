@@ -13,7 +13,7 @@ from acceptance import stack_host, web_google, web_stack
 from acceptance.stack_host import HOME, NAME, UID, Up
 from acceptance.stack_runs import container, names
 from acceptance.vscode_code import WS as VSCODES_WORD
-from acceptance.web_stack import DEMO, DEMOS, DRIVER, MARK, SERVER, SIGN_IN, WEB, Answer, addresses, answered, asked, beside, bounded, mounts, network, opens, places, published, web_run
+from acceptance.web_stack import DEMO, DEMOS, DRIVER, MARK, SERVER, SIGN_IN, WEB, Answer, addresses, answered, asked, beside, bounded, has, mounts, network, opens, places, published, update_command, web_run
 
 HOST, PORT, DOMAIN = "box.example.com", 4443, "example.org"
 AT = f"{HOST}:{PORT}"
@@ -153,8 +153,9 @@ def test_SEC_133_WEB_15_who_is_not_signed_in_gets_nothing_whatever_the_request_b
 # --- signed in -----------------------------------------------------------------------------------------------------------------------------------------------------------
 
 def test_WEB_15_WEB_20_signed_in_the_web_ui_and_a_demos_subdomain_work(stack, cookie, run):
-    """WEB-15, WEB-16, WEB-20, WEB-22, WEB-337: signed in once: the page and the API, which takes the browser's Host and Origin; and on `<RUN_ID>-<port>.<HOST>` the demo, by the same cookie, which it does not get: a request has its other cookies alone, in every spelling of the sign-in's; its Host as the browser sent it. A WebSocket of the demo's too."""
+    """WEB-15, WEB-16, WEB-20, WEB-22, WEB-337, SET-34, SET-40: signed in once: the page and the API, which takes the browser's Host and Origin; and on `<RUN_ID>-<port>.<HOST>` the demo, by the same cookie, which it does not get: a request has its other cookies alone, in every spelling of the sign-in's; its Host as the browser sent it. A WebSocket of the demo's too."""
     assert MARK in at_sign_in(stack, "/", cookie=cookie).body and at_sign_in(stack, "/api/state", cookie=cookie, headers=[("Origin", f"https://{AT}")]).status == 200, "WEB-15"
+    assert "SANDBOX_WEB_SUBDOMAINS=1" in container(stack, WEB)["Config"]["Env"], "SET-34"
     name = f"{run.run}-{DEMO}.{AT}"
     more = f"{cookie}; mine=1; _oauth2_proxy_0=x; _oauth2_proxy_csrf_ab=y; other=2"
     got = answered(stack, "/x", name, port=PORT, tls=True, headers=[("Cookie", more)])
@@ -169,10 +170,12 @@ def test_WEB_15_WEB_20_signed_in_the_web_ui_and_a_demos_subdomain_work(stack, co
 
 def test_WEB_335_the_command_that_updates_it_has_the_flags_and_no_secret(stack, cookie):
     """WEB-335, SEC-124: `./install.sh` as the web UI gives it has the sign-in's flags with their values, the names of the three variables that it takes besides and of those that `--env` named, and the value of none."""
-    said = at_sign_in(stack, "/api/server", cookie=cookie).body
-    lacking = [w for w in (f"--sign-in {HOST}", f"--sign-in-port {PORT}", f"--sign-in-domain {DOMAIN}", "--cookie-expire=1h", *CLIENT, *(f"--env {n}" for n in PROXIED)) if not re.search(re.escape(w).replace(r"\ ", "[ =]"), said)]
-    assert "./install.sh" in said and not lacking, f"WEB-335: without {lacking}: {said}"
-    assert not [v for v in (*CLIENT.values(), PROXIED["MY_SECRET"]) if v in said], f"SEC-124: a secret is in {said}"
+    answer = at_sign_in(stack, "/api/server", cookie=cookie)
+    words = update_command(answer)
+    given = [("--sign-in", HOST), ("--sign-in-port", str(PORT)), ("--sign-in-domain", DOMAIN), ("--sign-in-flag", "--cookie-expire=1h"), ("--tls-cert", TLS[0]), ("--tls-key", TLS[1]), *(("--env", n) for n in PROXIED)]
+    lacking = [*(g for g in given if not has(words, *g)), *(n for n in CLIENT if n not in answer.body)]
+    assert not lacking, f"WEB-335: without {lacking}: {answer.body}"
+    assert not [v for v in (*CLIENT.values(), PROXIED["MY_SECRET"], "PRIVATE KEY") if v in answer.body], f"SEC-124: a secret is in {answer.body}"
 
 
 def test_WEB_22_vs_code_gets_no_cookie_of_the_sign_ins(stack, cookie, run):
@@ -216,6 +219,21 @@ def test_WEB_120_a_flag_that_is_allowed_reaches_the_sign_in(stack):
     [until] = [m[1] for k, v in done.headers if k.lower() == "set-cookie" and v.startswith("_oauth2_proxy=") and (m := re.search(r"(?i)max-age=(\d+)", v) or re.search(r"(?i)expires=([^;]+)", v))]
     left = int(until) if until.isdigit() else int(stack.sh(f"echo $(( $(date -d '{until}' +%s) - $(date +%s) ))"))
     assert 0 < left <= 3600, f"WEB-120: the cookie is good for {left} s"
+
+
+def test_STK_06_STK_08_the_web_server_and_the_sign_in_are_ready_as_long_as_each_answers(stack):
+    """STK-06, STK-08: every process of the web server's container and of the sign-in's is stopped in its tracks (SIGSTOP), so that neither answers at its port: both run still, and `stack.status` says of both, and of no other container, that it is not ready; going on, they are ready again."""
+    say = lambda: {n: (c["running"], c["ready"]) for n, c in stack.ask("stack.status")["result"]["containers"].items()}  # noqa: E731
+    everyone = say()
+    assert set(everyone.values()) == {(True, True)} and {"web-server", "sign-in"} <= set(everyone), f"STK-06: {everyone}"
+    pids = " ".join(p for name in (SERVER, SIGN_IN) for p in stack.sh(f"docker top {name} -eo pid").split()[1:])
+    stack.sh(f"kill -STOP {pids}")
+    try:
+        wanted = {**everyone, "web-server": (True, False), "sign-in": (True, False)}
+        assert stack.until(lambda: say() == wanted, 180, 2), f"STK-06: neither answers, and `stack.status` says {say()}"
+    finally:
+        stack.sh(f"kill -CONT {pids}")
+    assert stack.until(lambda: say() == everyone, 180, 2), f"STK-06: not ready again: {say()}"
 
 
 # --- what its container is and has -----------------------------------------------------------------------------------------------------------------------------------------------

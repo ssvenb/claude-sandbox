@@ -318,7 +318,7 @@ The paths in the containers are those the code always had, so the file backend, 
 says where it lies. A later backend of the storage port (a database) takes `state/` over without any of this.
 
 <a id="the-stacks-options"></a>
-**The stack's options** (STK-28, SEC-122). All that install.sh may say about the stack, handed over with `stack.up` as JSON. `stack.py` checks each and keeps them in `/var/lib/claude-sandbox/<uid>/options.json`, so that a boot brings up the same:
+**The stack's options** (STK-28, SEC-122). All that install.sh may say about the stack, five options, handed over together with `stack.up` as JSON. `stack.py` checks each and keeps them in `/var/lib/claude-sandbox/<uid>/options.json`, so that a boot brings up the same:
 
 | Option | From | Becomes |
 |---|---|---|
@@ -326,6 +326,7 @@ says where it lies. A later backend of the storage port (a database) takes `stat
 | `web`: `{address, port, names, demo_ports}` or `{sign_in: {…}}` | `--bind`, `--port`, `--allow-host`; `--sign-in` and what goes with it | the published ports, of `web-server` or of `sign-in`; the command of `web`; the sign-in's settings, networks and that it is there at all |
 | `mounts`: `[{path, source, write}]` | what install.sh works out, and `--mount` | [what the user's executor has mounted](#what-the-users-executor-has-mounted). An empty directory that the image has on the way to a mount (`~/.config/claude-sandbox`) is nothing of its own (SEC-122) |
 | `environment`: the environment file's text | INST-88 | the secret `environment` |
+| `flags`: `[[flag, value]]` | the flags of this `./install.sh` that hold for as long as they are given, `--skip` among them, as they were typed (INST-161) | nothing of the stack. `stack.status` gives them back to the next `./install.sh`, and `web` is started with them, for the update command in the menu's General (WEB-335). Each is a name and one line of text: a file's path, a variable's name, never what the file holds or the secret. No other container has them, a run's and an agent's least of all |
 
 It goes over a socket of its own, `/run/claude-sandbox-host/stack.sock`, which no container has: with the operations of the stack on the broker's socket, whoever took over the sandbox service could have had `~/.ssh` mounted into the user's executor's container.
 
@@ -431,7 +432,8 @@ version than the image is one whose checkout was edited since the last `./instal
 ### The web server's image
 
 `claude-sandbox-web-server` (STK-34), built by install.sh as the host image is, and by CI by the same rules, each of the two when its own inputs change (CI-46). Two stages, both from official images pinned by digest: Node, which builds the pages from `web/` and the plugins' and agents' `web/` parts (WEB-10) and stays behind;
-and nginx, with the pages and one configuration file. No user's name, no certificate and no option is in it, so CI's is the one install.sh builds. nginx is under a BSD licence and its image may be passed on.
+and nginx, with the pages and one configuration file. No user's name, no certificate and no option is in it, so CI's is the one install.sh builds.
+The page build fetches its packages from where the host does, which may be behind a proxy that opens TLS: so install.sh lays the host's certificates (STK-16) into the build's context, and the recipe mounts them into the page build's stage alone, for the one step. No layer has them, nor the finished image, and they are left out of the digest of its inputs, so that a renewed certificate builds nothing anew. nginx is under a BSD licence and its image may be passed on.
 
 <a id="jobs-and-their-executors"></a>
 ### Jobs and their executors
@@ -576,7 +578,7 @@ the files and the masking are the driver interface's, in the job (`config.py`, `
   not the driver's token, not the service key, no other file of the user's (SVC-33, SEC-116).
 
 <a id="what-the-users-executor-has-mounted"></a>
-**What the user's executor has mounted** (USR-20..USR-22, SEC-109). install.sh works the list out with the driver interface's own functions, as the user, each time it runs, prints it and hands it to root's program as the option `mounts`:
+**What the user's executor has mounted** (USR-20..USR-22, USR-26, SEC-109, SEC-122). install.sh works the list out with the driver interface's own functions, as the user, each time it runs, prints it and hands it to root's program as the option `mounts`:
 
 | What | Which | |
 |---|---|---|
@@ -592,6 +594,8 @@ the files and the masking are the driver interface's, in the job (`config.py`, `
 - **Always the directory, never the file.** Programs replace a file by a rename, and a container that has a single file mounted keeps the one that was there. A lock on the directory (AGS-13) and a renewed file in it hold on both sides, since it is the same directory.
 - **The one exception: a file that lies directly in the home** (USR-22), `~/.claude.json` with the user's MCP servers. Its directory is the home, which is never mounted. So it is mounted alone, as it was when the container was last started from new, and a server added on the host after that is known
   with the next `./install.sh` or restart of the stack. The user chose this over the whole home and over a copy at each run, as [stage 6](#what-stage-5-leaves-to-stage-6) drops the user's Claude settings altogether.
+- **What is refused is known by where it really is** (SEC-122): the home, the directories above it and the sandbox's state (`~/.local/state/claude-sandbox`, with its keys) as they are spelled and with every link resolved, so that a home that is a link is no way round it; and the directories of the broker's sockets, `/run/claude-sandbox` and `/run/claude-sandbox-host`. A home that is a bind mount of another path is not recognised by that other path.
+- **A mount that is gone at a start** (USR-26): one to read alone is left out, with a warning in the journal, and is back with the next start at which it is there; the options stay as they are. A link in its place, another owner or a missing directory that is to be written to stops the stack.
 - **Each at its path as it is written**, its source with every link on the way resolved by install.sh. So `~/.claude` may be a link into a dotfiles repository; a link *in* a directory that leads out of all of these leads nowhere in the container.
 - **A path that is not there** is not mounted either. The container cannot tell it from one that is there and not mounted, so there is one message for both.
 - **A sign-in** needs the login file's directory alone: the job writes what [the sign-in's container](#an-agents-sign-in) left into the file, under its lock (USR-23). The agent's program never runs beside the user's own directories.
@@ -668,6 +672,7 @@ The sandbox service has the login in its memory as it passes it on. That gives w
 ```
 
 There are two kinds of session: a *chat* (on pipes, conversation understood) and a *terminal* (raw bytes, kept by the holder).
+A session's summary, which `list` and `watch` give a driver, has beside who it is and how it stands its run's `mirror`: the name of the volume of the run's mirror while the run is open and has one, else `null`. A driver sees none of the mirrors itself, and learns from this alone whether the run's page commands can be asked for (MIR-09).
 
 <a id="a-runs-plan"></a>
 **A run's plan** (USR-02, USR-03). A driver hands `start` the run's arguments, as run.sh takes them (`args`), and the environment the run is started with (`env`), and nothing it has read. A run without a project is known by the directory it is started in (INST-01), which run.sh alone hands over (`directory`). The sandbox service has the user's executor work the plan out with the driver interface's code (the job `plan`),
@@ -1227,7 +1232,8 @@ port of the range through to a stand-in for the driver, which was found again wi
   service. With `--sign-in` it is not on `front`, so that not even a process of the host gets past the sign-in (SEC-133). `signed` and `web` are made as [isolated networks](#the-runs-networks) are; their blocks of addresses are the next below that of `services`.
 - **What is published**, on the host alone or to others, says STK-10 and SEC-130. No firewall rule keeps another local user out, and no secret rests on one: without `--sign-in` every local user has the web UI, as ever.
 - **What of the sign-in goes further than `sign-in`**: not the client's three values, nor the TLS key. The cookie that it gives a browser comes along with each of that browser's requests to the web server and the web driver, as until now, and ends there (WEB-22).
-- **The web driver made anew** has another address. The web server asks Docker's resolver for its name again every few seconds, and answers 502 meanwhile (WEB-342).
+- **The web driver made anew** has another address. The web server asks Docker's resolver for its name again every few seconds, and answers 502 meanwhile (WEB-342). It takes the answer of the stack's own networks alone: Docker's resolver would ask the host's for a name that no container has, and a resolver that answers every name would be handed the request with its cookies (SEC-127). For a demo the dot at the end of the name does it.
+- **What nginx answers itself** beside the pages: 400 to a path that is not valid, which it has to read before it can pass it on (WEB-340), and 502.
 - **A proxy to the internet** (STK-36). oauth2-proxy takes one from its environment alone, so root's program puts the proxy variables of the environment file there, as it does the log level of the services. It is the one place where a line of that file can be read in a container's definition, by root and the `docker` group: a password in a
   proxy's address too. The user decided so.
 
@@ -1427,7 +1433,6 @@ flowchart LR
 |---|---|---|
 | 5.1 | 5.11 | the service key, the tokens and the environment file stay in the home, and root's program mounts them from there as in stage 4; every process of the host finds its token where it was |
 | 5.4, 5.5 | 5.6 | the user's executor is still a user unit; the drivers ask it through the sandbox service already, so nothing changes for them when it moves |
-| 5.6 | 5.5 | where 5.6 is there first, the drivers on the host go on reading and saving the settings themselves, in the directory that the user's executor has mounted: both see the same files |
 | 5.6 | 5.9 | install.sh writes the environment file into the home too, for the drivers still there. The mounts of 5.6 are the whole reach of the plans and the settings from then on |
 | 5.6 to 5.9 | 5.11 | the new containers have their token mounted from the file in the home |
 | 5.7 to 5.9 | 5.12 | every service's port is still published, for the drivers still on the host |

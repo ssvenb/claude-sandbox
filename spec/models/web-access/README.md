@@ -55,6 +55,7 @@ stateDiagram-v2
     state "The web server, in the stack" as WebServer
     state "Page, handed out by the web server" as Handed
     state "Answered 502 by the web server" as Away
+    state "Answered 400 by the web server" as Invalid
     state "The web UI server" as Server
     state "Relayed to the demo, sign-in cookies removed" as Demo
     state "Answered 502" as Demo502
@@ -73,6 +74,7 @@ stateDiagram-v2
     Request --> Server : to a server started from a checkout
     WebServer --> Handed : a page or a file of theirs, whatever the Host but a demo's form (WEB-340)
     WebServer --> Server : anything else, passed on unchanged (WEB-340, WEB-341)
+    WebServer --> Invalid : a path that is not valid (WEB-340)
     WebServer --> Away : anything else, while the web UI server does not answer (WEB-342)
     Server --> Demo : behind the sign-in, a live demo's subdomain (WEB-20, WEB-22, WEB-24)
     Server --> Demo : not behind it, a live demo's name under localhost or another accepted name (WEB-330)
@@ -90,6 +92,7 @@ stateDiagram-v2
     Vsc --> Vsc503 : a session of the run runs, view not come within 20 s (WEB-253)
     Handed --> [*]
     Away --> [*]
+    Invalid --> [*]
     Demo --> [*]
     Demo502 --> [*]
     R403 --> [*]

@@ -286,7 +286,7 @@ def test_INST_152_an_install_that_runs_in_the_unit_itself_does_not_restart_it(st
         stack.sh(f"echo '# an update' >>{shlex.quote(stack.checkout)}/drivers/orchestrator/main.py", user=NAME)
         stack.committed("an update of the driver")
         stack.sh(f"touch {said}.go", user=NAME)
-        assert stack.until(lambda: stack.run(f"test -e {said}.status").status == 0 or main_pid(stack) != pid, 120), "the check itself: install.sh did not end"
+        assert stack.until(lambda: stack.run(f"test -e {said}.status").status == 0 or main_pid(stack) != pid, 600, 1), "the check itself: install.sh did not end"  # it builds the image anew, which has the drivers' code (STK-05)
         assert main_pid(stack) == pid, "INST-152: install.sh ended the unit it runs in, and itself with it"
         assert stack.sh(f"cat {said}.status").strip() == "0", stack.sh(f"tail -c 2500 {said}.said")
     finally:

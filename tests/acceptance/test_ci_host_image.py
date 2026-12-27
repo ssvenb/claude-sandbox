@@ -88,7 +88,7 @@ if argv[0] == "build":
     given, [context] = options(argv[1:], {"--pull", "--no-cache", "--quiet"})
     pairs = lambda name: dict(v.split("=", 1) for v in given.get(name, []))
     call["build"] = {"options": given, "args": pairs("--build-arg"), "labels": pairs("--label"), "files": tree(context)}
-    write("local.json", {**read("local.json"), **{ref: {"config": {"Labels": call["build"]["labels"]}, "of": call["build"]["files"]["commit"][2].strip()} for ref in given["--tag"]}})
+    write("local.json", {**read("local.json"), **{ref: {"config": {"Labels": call["build"]["labels"]}, "of": call["build"]["files"].get("commit", ["", "", ""])[2].strip()} for ref in given["--tag"]}})
     end()
 if argv[0] == "tag":
     write("local.json", {**read("local.json"), argv[2]: read("local.json")[argv[1]]})
@@ -212,11 +212,11 @@ class Registry:
     def fails(self, *faults) -> None:
         (self.here / "faults.json").write_text(json.dumps(faults))
 
-    def run(self, **env) -> SimpleNamespace:
-        """The job's steps, for a push of the commit checked out: whether one failed, what they said, and the calls."""
+    def run(self, image: str = "claude-sandbox-host", **env) -> SimpleNamespace:
+        """The job's steps as it runs them for that one of its images (CI-46), for a push of the commit checked out: whether one failed, what they said, and the calls."""
         job, github = pushing_job(), event(sha=self.commit)
         (self.here / "calls.jsonl").write_text("")
-        context = {"github": github, "needs": {}, "matrix": {}, "env": {}, "steps": {}, "secrets": {"GITHUB_TOKEN": TOKEN}}
+        context = {"github": github, "needs": {}, "matrix": {"image": image}, "env": {}, "steps": {}, "secrets": {"GITHUB_TOKEN": TOKEN}}
         said, failed = "", False
         for step in steps("\n".join(job.lines)):
             keys = mapping(step)
@@ -238,8 +238,8 @@ class Registry:
         return SimpleNamespace(failed=failed, said=said, calls=calls, builds=[c["build"] for c in calls if "build" in c],
                                pushed=[c["argv"][-1] for c in calls if c["argv"][0] == "push"])
 
-    def runs(self) -> SimpleNamespace:
-        done = self.run()
+    def runs(self, image: str = "claude-sandbox-host") -> SimpleNamespace:
+        done = self.run(image)
         assert not done.failed, done.said
         return done
 
@@ -492,9 +492,9 @@ exec '{shutil.which("docker")}' "$@"
         with urllib.request.urlopen(urllib.request.Request(f"http://{self.at}{path}", headers={"Authorization": f"Basic {basic}", "Accept": manifests}), timeout=30) as answer:
             return answer.headers.get("Docker-Content-Digest"), json.loads(answer.read() or b"null")
 
-    def tags(self) -> dict:
+    def tags(self, image: str = "claude-sandbox-host") -> dict:
         """Each tag of the image's, and its manifest's digest."""
-        return {tag: self.ask(f"/v2/an-owner/claude-sandbox-host/manifests/{tag}")[0] for tag in self.ask("/v2/an-owner/claude-sandbox-host/tags/list")[1]["tags"]}
+        return {tag: self.ask(f"/v2/an-owner/{image}/manifests/{tag}")[0] for tag in self.ask(f"/v2/an-owner/{image}/tags/list")[1]["tags"]}
 
     def asked(self) -> list:
         file = self.here / "asked"
@@ -504,7 +504,7 @@ exec '{shutil.which("docker")}' "$@"
 
     def close(self):
         real_docker.docker("rm", "--force", "--volumes", self.id)
-        images = real_docker.docker("images", "--format", "{{.Repository}}:{{.Tag}}", f"{self.at}/an-owner/claude-sandbox-host").split()
+        images = [ref for image in ("claude-sandbox-host", "claude-sandbox-web-server") for ref in real_docker.docker("images", "--format", "{{.Repository}}:{{.Tag}}", f"{self.at}/an-owner/{image}").split()]
         if images:
             real_docker.docker("rmi", "--force", *images, check=False)
 

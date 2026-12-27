@@ -2,8 +2,8 @@
 Network exposure: SEC-75, SEC-112): through the web UI server alone, by the demo's name, or, where the server listens off loopback without a login, at a port of its own for each demo.
 
 The server is a process as its unit starts it (test_access.py's `home` and `server`), asked over HTTP and by WebSockets with the Host and Origin a browser would send. The demo is one of a
-session that runs (vscode_run.py's Running), listed as the dev-server plugin lists it (acceptance/demos.py: with the address its container has, no port of this machine), and a server on this
-machine in its container's place. That a real demo's container is reached so: tests/acceptance/test_stack_demo.py; the links the page shows: web/tests/e2e/acceptance/test_demo_links.py."""
+session that runs (vscode_run.py's Running), listed as the dev-server plugin lists it (acceptance/demos.py), and a server on this machine in its container's place, which the web UI server finds as it finds
+that one, by the container's name. That a real demo's container is reached so: tests/acceptance/test_stack_demo.py; the links the page shows: web/tests/e2e/acceptance/test_demo_links.py."""
 import json
 import os
 
@@ -17,11 +17,12 @@ from acceptance.services import ask as ask_service
 
 access = load("drivers/web/tests/acceptance/test_access.py")
 vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
-home, server, ask = access.home, access.server, access.ask  # the first two fixtures, by name
+home, ask = access.home, access.ask  # the first a fixture, by name
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 RUN, OTHER = "0a1b2c", "0d1e2f"
 WITHIN = 60  # seconds an effect is waited for: no requirement's limit
+PORTS = range(17840, 17872)  # WEB-331
 
 
 class Session:
@@ -32,7 +33,7 @@ class Session:
         self.running = vscode_run.Running(home, env, run_id=run_id, wait=lambda sid: vscode_run.listed(lambda path: json.loads(ask(port, path, host=f"{address}:{port}", address=address)[1]), sid))
         opened = open_run(home, self.running.service_run, {"HOME": str(home), "PATH": os.environ["PATH"]}, DATA)
         assert "ok" in opened, f"open_run: {opened}"
-        self.entries = demos.listed(run_id, self.demo.port, self.demo.address)
+        self.entries = demos.listed(run_id, self.demo.port)
         for key, text in self.entries.items():
             self._data("put", key=key, data=text)
 
@@ -50,6 +51,15 @@ class Session:
 
     def close(self):
         self.demo.close()
+
+
+server_as_it_is = access.server  # a fixture, by name
+
+
+@pytest.fixture
+def server(server_as_it_is):  # noqa: F811
+    """test_access.py's, on the network of the demos' containers: it knows each by its name (demos.names)."""
+    return lambda *args, env=None, **how: server_as_it_is(*args, env={**demos.names({RUN: demos.ADDRESS, OTHER: demos.ADDRESS}), **(env or {})}, **how)
 
 
 @pytest.fixture
@@ -78,7 +88,7 @@ def session(home):  # noqa: F811  the fixture, by name
 
 @pytest.fixture
 def loopback(server):  # noqa: F811
-    """The server on loopback, not behind serve-oauth.py, with a name of the user's own (WEB-05) and any under .example.com (WEB-122)."""
+    """The server on loopback, not behind the sign-in, with a name of the user's own (WEB-05) and any under .example.com (WEB-122)."""
     started = server("--port", 0, "--allow-host", "a.test", "--allow-host", ".example.com")
     assert started.port, started.said
     return started
@@ -86,7 +96,7 @@ def loopback(server):  # noqa: F811
 
 @pytest.fixture
 def behind_sign_in(server):  # noqa: F811
-    """The server as serve-oauth.py starts it: on 127.0.0.1, its public name allowed, relaying demos."""
+    """The server as it runs behind the sign-in: its public name allowed (WEB-337), relaying demos."""
     started = server("--port", 0, "--bind", "127.0.0.1", "--allow-host", "box.example.com", env={"SANDBOX_WEB_SUBDOMAINS": "1"})
     assert started.port, started.said
     return started
@@ -111,7 +121,7 @@ def reached(port, host, says, **kw) -> dict:
 # --- WEB-330: by the demo's name, without a sign-in -----------------------------------------------------------------------------------------------------------------------
 
 def test_WEB_330_WEB_24_a_live_demo_is_reached_by_its_name_under_each_name_of_the_servers(loopback, session):
-    """WEB-330: not behind serve-oauth.py, a request whose Host, without its port, is <RUN_ID>-<port>.<name> for a name the server accepts (localhost, 127.0.0.1, one of --allow-host) is relayed
+    """WEB-330: not behind the sign-in, a request whose Host, without its port, is <RUN_ID>-<port>.<name> for a name the server accepts (localhost, 127.0.0.1, one of --allow-host) is relayed
     to that run's demo, whatever port the Host names (one forwarded over SSH is another); with its path. WEB-24: the demo gets the Host as it came."""
     s = session(loopback.port)
     for name in (f"localhost:{loopback.port}", "localhost", "localhost:9443", f"127.0.0.1:{loopback.port}", "a.test", "a.test:8443"):
@@ -152,7 +162,7 @@ def never_the_servers_own(port, host, run_id, demo_port):
 
 @pytest.mark.parametrize("name", ["localhost", "localhost:{port}", "127.0.0.1", "a.test", "a.test:8443", "box.example.com"])
 def test_WEB_249_SEC_112_a_demos_name_with_no_live_demo_is_answered_502_never_with_the_web_uis_own(loopback, name):
-    """WEB-249, SEC-112: not behind serve-oauth.py, <RUN_ID>-<port>.<name>, `name` one the server accepts, that no live session's demo has, is answered 502, saying so: neither a page nor the API
+    """WEB-249, SEC-112: not behind the sign-in, <RUN_ID>-<port>.<name>, `name` one the server accepts, that no live session's demo has, is answered 502, saying so: neither a page nor the API
     of the web UI's own, whatever its Origin (SEC-75 leaves it to WEB-249); nothing asked so is acted on, and no WebSocket is opened."""
     host = f"0a1b2c-3000.{name.format(port=loopback.port)}"
     never_the_servers_own(loopback.port, host, "0a1b2c", 3000)
@@ -194,6 +204,24 @@ def test_WEB_249_SEC_112_a_demo_that_has_ended_is_answered_502(loopback, session
     never_the_servers_own(loopback.port, host, RUN, s.demo.port)
 
 
+def test_WEB_249_SEC_112_a_demo_whose_container_is_gone_and_still_listed_is_answered_502_whatever_its_name_leads_to_elsewhere(server_as_it_is, session):  # noqa: F811
+    """WEB-249, SEC-112: a demo that ended without its exit hooks: its session runs and lists it, and its container is gone, so the network knows it no more; the host's name server answers every name of the host's search domain,
+    the container's among them, and at that address something listens at the demo's port. Asked for by the container's name as the network alone answers it (ARCHITECTURE.md, The runs' networks: with a dot at its end), the demo is reached nowhere: 502, and
+    nothing of what is at the other address."""
+    started = server_as_it_is("--port", 0, env=demos.names({}, {demos.container(RUN): "127.0.0.3"}))
+    assert started.port, started.said
+    s = session(started.port)
+    stranger = demos.Demo("somebody else's", "127.0.0.3", s.demo.port)
+    try:
+        assert until(lambda: f"{RUN}-{s.demo.port}." in ask(started.port, "/api/state")[1], WITHIN), "the check itself: the server never lists the demo"
+        for path in PATHS:
+            status, said = asked(started.port, s.named("localhost"), path)
+            assert status == 502, f"WEB-249: {path} is answered {status}: {said[:300]}"
+        assert echoed(started.port, s.named("localhost")) in (403, 502), "WEB-249: a WebSocket was opened"
+    finally:
+        stranger.close()
+
+
 # --- WEB-25: the server as a session's demo itself ------------------------------------------------------------------------------------------------------------------------
 
 def test_WEB_25_a_server_that_is_a_demo_itself_answers_on_its_own_subdomain_alone(server):  # noqa: F811
@@ -214,7 +242,7 @@ def test_WEB_25_a_server_that_is_a_demo_itself_answers_on_its_own_subdomain_alon
 
 @pytest.mark.parametrize("everywhere", [False, True], ids=["one address", "0.0.0.0"])
 def test_WEB_331_off_loopback_each_live_demo_has_a_port_of_its_own_for_as_long_as_it_is_live(server, session, everywhere):  # noqa: F811
-    """WEB-331: with --bind HOST off loopback and --insecure-no-login, the server listens, for each live demo, on a port more of that address, and relays every connection there to that demo: a
+    """WEB-331: with --bind HOST off loopback and --insecure-no-login, the server listens, for each live demo, on a port more of that address, one from 17840 to 17871, and relays every connection there to that demo: a
     page, whatever Host and Origin it is asked with, and a WebSocket. Two demos have one each, none the other's. A demo over, its port is closed, and the other's is not."""
     address = demos.own_address()
     if address is None:
@@ -235,6 +263,7 @@ def test_WEB_331_off_loopback_each_live_demo_has_a_port_of_its_own_for_as_long_a
     of = {first: ports, second: opened(ports)}
     assert all(len(found) == 1 and {at for at, _ in found} == {bind} for found in of.values()), f"WEB-331: not one port of {bind} for each demo: {of.values()}"
     of = {s: port for s, [(_, port)] in of.items()}
+    assert all(port in PORTS for port in of.values()), f"WEB-331: not from {PORTS[0]} to {PORTS[-1]}, which alone the stack publishes: {sorted(of.values())}"
     for s, port in of.items():
         host = f"{address}:{port}"
         assert reached(port, host, s.demo.says, address=address)["host"] == host
@@ -246,6 +275,37 @@ def test_WEB_331_off_loopback_each_live_demo_has_a_port_of_its_own_for_as_long_a
     reached(of[second], f"{address}:{of[second]}", second.demo.says, address=address)
     second.running.stop()  # its session over, its item left behind: no live demo either
     assert until(lambda: not opened(), WITHIN), "WEB-331: the session is over, and its demo's port is open still"
+
+
+def test_WEB_331_a_demo_gets_the_port_that_is_free_and_one_for_which_none_is_gets_it_once_it_is(server, session):  # noqa: F811
+    """WEB-331: 31 of the 32 ports are taken by other programs (so it is in the server's process alone: every other test has them): the first demo gets the one that is free. The second gets none, neither the first's nor one that the stack does not
+    publish, and the first goes on; where it has none and why is on the page (web/tests/e2e/acceptance/test_demo_links.py). The first over, the second gets its port."""
+    address = demos.own_address()
+    if address is None:
+        pytest.skip("this machine has no IPv4 address off loopback")
+    free = PORTS[-1]
+    started = server("--port", 0, "--bind", address, "--insecure-no-login", env=demos.taken([p for p in PORTS if p != free], demos.names({RUN: demos.ADDRESS, OTHER: demos.ADDRESS})))
+    assert started.port, started.said
+    its_own = {(address, started.port)}
+    if not demos.vacant(address, free):
+        pytest.skip(f"another program of this machine has {address}:{free}")
+    first = session(started.port, address=address)
+    assert until(lambda: listening(started.proc.pid) - its_own, WITHIN), "WEB-331: the server listens on no port for the live demo"
+    assert listening(started.proc.pid) - its_own == {(address, free)}, f"WEB-331: not at the one that is free, {free}: {listening(started.proc.pid) - its_own}"
+    second = session(started.port, OTHER, address)
+    assert until(lambda: "unavailable" in ask(started.port, "/api/state", host=f"{address}:{started.port}", address=address)[1], WITHIN), "WEB-331: the server does not say of the second demo that it is unavailable"
+    assert listening(started.proc.pid) == {*its_own, (address, free)}, "WEB-331: more ports than the one that is free"
+    reached(free, f"{address}:{free}", first.demo.says, address=address)
+    first.demo_over()
+    last = []
+    assert until(lambda: last.__setitem__(slice(None), _tried(free, address)) or second.demo.says in last[1], WITHIN), f"WEB-331: the port is free again, and the second demo is not there: {last}"
+
+
+def _tried(port, address) -> tuple:
+    try:
+        return asked(port, f"{address}:{port}", address=address)
+    except OSError as e:
+        return None, repr(e)
 
 
 @pytest.mark.parametrize("which", ["loopback", "behind_sign_in"])
@@ -260,7 +320,7 @@ def test_WEB_331_SEC_75_on_loopback_no_port_more_is_opened_for_a_demo(request, s
 # --- Behind the sign-in ------------------------------------------------------------------------------------------------------------------------------------------------------
 
 def test_WEB_22_SEC_75_a_demo_gets_its_request_without_the_sign_ins_cookies(behind_sign_in, session):
-    """WEB-22: behind serve-oauth.py, a request for a demo's subdomain is relayed to that demo after removing every cookie whose name begins with _oauth2_proxy (the sign-in's, its split parts,
+    """WEB-22: behind the sign-in, a request for a demo's subdomain is relayed to that demo after removing every cookie whose name begins with _oauth2_proxy (the sign-in's, its split parts,
     its CSRF cookie); the others reach it. SEC-75: the guard does not stand in its way (the demo's page is on an origin of its own)."""
     s = session(behind_sign_in.port)
     host = s.named("box.example.com")
@@ -274,5 +334,5 @@ def test_WEB_22_SEC_75_a_demo_gets_its_request_without_the_sign_ins_cookies(behi
 
 
 def test_WEB_249_a_demo_subdomain_of_no_live_demo_is_answered_502(behind_sign_in):
-    """WEB-249: behind serve-oauth.py, a request for a demo's subdomain naming a run and port that no live session's demo has is answered 502, saying so."""
+    """WEB-249: behind the sign-in, a request for a demo's subdomain naming a run and port that no live session's demo has is answered 502, saying so."""
     never_the_servers_own(behind_sign_in.port, "0a1b2c-3000.box.example.com", "0a1b2c", 3000)

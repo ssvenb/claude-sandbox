@@ -3,7 +3,7 @@ CODE as `code`. All else is as it is in the real one: the plugin's program that 
 
     CODE      `code serve-web`: serves on `--host` and `--port` (127.0.0.1 and 8000 without them, as the real one), under `--server-base-path` alone, but only two seconds after it was started, as the real one
               takes its time: who says before that that VS Code is there has its first request fail. Answers a request with its head as it came, less the page server's header (SEC-114), and a WebSocket with one
-              message, WS; each it got is a line of LOG in its container: {"method", "path", "secret": the header's values}
+              message, WS; each it got is a line of LOG in its container: {"method", "path", "secret": the header's values, "cookie": its Cookie headers'}
     BASE      the image it runs in; RECIPE  a Dockerfile with both"""
 import base64
 
@@ -27,7 +27,7 @@ class Code(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def any(self):
         with open("%(log)s", "a") as f:
-            f.write(json.dumps({"method": self.command, "path": self.path, "secret": self.headers.get_all(page) or []}) + "\n")
+            f.write(json.dumps({"method": self.command, "path": self.path, "secret": self.headers.get_all(page) or [], "cookie": self.headers.get_all("Cookie") or []}) + "\n")
         if self.headers.get("Upgrade", "").lower() == "websocket":
             accept = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
             self.send_response(101)

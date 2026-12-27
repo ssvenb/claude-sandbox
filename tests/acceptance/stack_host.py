@@ -151,6 +151,7 @@ class Done:
 
 class Host:
     checkout = f"{HOME}/sandbox checkout"  # a space in it, as a user's may have
+    left_out: tuple[str, ...] = ("web", "web-server", "sign-in")  # of the compose file's containers those that install.sh's flags leave out: `.install()` skips the web driver (INST-26); web_stack.py's hosts have it
 
     def __init__(self, of: str | None = None):
         tar = earlier(of) if of else None
@@ -261,7 +262,8 @@ rm -rf {new} {new}.index""", user=NAME)
     def services(self) -> list[str]:
         """The services of the compose file that root has there, by which a test that is about none of them in particular knows whether the stack is up; which it has to have is STK-01's (test_stack.py)."""
         text = self.sh(f"cat {COMPOSE}")
-        return re.findall(r"^  ([a-z-]+):$", text.partition("\nservices:\n")[2].partition("\nnetworks:\n")[0], re.M)
+        found = re.findall(r"^  ([a-z-]+):$", text.partition("\nservices:\n")[2].partition("\nnetworks:\n")[0], re.M)
+        return [name for name in found if name not in self.left_out]
 
     def ids(self) -> dict:
         """{service: its container's id} of the stack."""

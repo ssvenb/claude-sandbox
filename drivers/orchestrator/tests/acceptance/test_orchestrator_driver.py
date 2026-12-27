@@ -1,7 +1,7 @@
 """REQUIREMENTS.md › Plugins › orchestrator › Delegation service (ORC-76, ORC-295, ORC-297..ORC-300) and
 SECURITY.md › Plugins › orchestrator (ORC-302): the delegation service (layer 3: the orchestrator runs'
 requests, taken by the key of each run's container, and their shape) and the orchestrator driver (drivers/orchestrator: what the
-tools do, the events' delivery) as two processes, each started as its unit starts it, stopped, killed
+tools do, the events' delivery) as two processes, each started as its container starts it, stopped, killed
 and started again under an orchestrator's open requests. Requests are sent with the key of the run's
 container as anything in it may send them (acceptance/delegation_service.py's Asked)."""
 import json
@@ -92,10 +92,10 @@ def test_ORC_295_a_request_is_answered_with_the_drivers_result_or_its_errors_kin
     assert unknown.get("error", {}).get("kind") == "not_found", f"ORC-295: {unknown}"
 
 
-def test_ORC_297_ORC_159_without_a_driver_a_request_fails_after_10_s_naming_its_unit(apart):
+def test_ORC_297_ORC_159_without_a_driver_a_request_fails_after_10_s_naming_where_its_lines_are(apart):
     """ORC-297: no orchestrator driver connected: each request that is to be handed over (list_sessions,
     start_session, a wait_sessions of timeout 0, whatever ORC-96 says of it) is answered `failed` 10 s
-    after it came, naming claude-sandbox-orchestrator.service; ORC-159: one of a bad shape, never handed
+    after it came, naming the command that shows the driver's lines; ORC-159: one of a bad shape, never handed
     to a driver, is refused at once all the same."""
     apart.service.start()
     container = apart.open()

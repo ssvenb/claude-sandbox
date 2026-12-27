@@ -237,10 +237,10 @@ WEB_UI = {"a terminal": {}, "the web UI off loopback": {"SANDBOX_WEB_BIND": "0.0
 
 
 @pytest.mark.parametrize("web", WEB_UI.values(), ids=WEB_UI)
-def test_WEB_23_DEV_59_no_port_of_the_demo_is_published_and_its_containers_address_is_listed(sb, run, docker, web):
+def test_WEB_23_DEV_59_no_port_of_the_demo_is_published_and_its_containers_name_is_listed(sb, run, docker, web):
     """WEB-23, DEV-59: from wherever the run was started, the demo's container is made with no port published
-    on the host; the run's live item, marked as its demo (DEV-60), has the demo's `port` and the address the
-    container has on its outbound network, and nothing of the host's: neither 127.0.0.1 nor another port."""
+    on the host; the run's live item, marked as its demo (DEV-60), has the demo's `port` and the container's
+    name, by which alone the web UI server finds it, and no address: neither one that the container has, which another's may be later, nor 127.0.0.1."""
     stage = run({"command": COMMAND, "port": 5173}, **web)
     until(lambda: items(sb), "the demo's item")
     [item] = items(sb)
@@ -249,8 +249,24 @@ def test_WEB_23_DEV_59_no_port_of_the_demo_is_published_and_its_containers_addre
     assert published(created) == {}, f"WEB-23: the demo's container publishes {published(created)}"
     assert (item.get("run_id"), item.get("demo"), item.get("port")) == ("abc123", True, 5173), f"DEV-59, DEV-60: {item}"
     said = json.dumps(item)
-    assert ADDRESS in said, f"DEV-59: the address of the demo's container, {ADDRESS}, is not listed: {item}"
+    named = [value for value in item.values() if isinstance(value, str) and value.rstrip(".") == "sandbox-demo-abc123"]
+    assert named, f"DEV-59: the demo's container's name is no field of its item: {item}"
+    assert ADDRESS not in said, f"DEV-59: an address of the demo's container is listed: {item}"
     assert "127.0.0.1" not in said and "0.0.0.0" not in said, f"DEV-59: an address of the host's is listed: {item}"
+
+
+def test_DEV_59_NET_03_NET_04_the_demos_container_is_on_a_network_that_leads_nowhere_and_on_one_that_leads_out(sb, run, docker):
+    """DEV-59, SBX-13: the plugin has the web UI's container reach the demo (`served`, NET-03) and gives it a way out (`outbound`, NET-04): Docker has its container on a network that leads nowhere and on an outbound one."""
+    stage = run({"command": COMMAND, "port": 5173})
+    until(lambda: items(sb), "the demo's item")  # its container runs by then
+    [mine] = [c["Id"] for c in json.loads((docker.dir / "containers.json").read_text()) if c["Name"] == "/sandbox-demo-abc123"]
+    [created] = docker.created()
+    first, on = {created["HostConfig"]["NetworkMode"], *created["NetworkingConfig"]["EndpointsConfig"]}, {}
+    for n in json.loads((docker.dir / "networks.json").read_text()).values():
+        if n["Name"] in first or mine in n["Containers"]:
+            on[n["Name"]] = n["Internal"]
+    stage.finish()
+    assert sorted(on.values()) == [False, True], f"DEV-59, NET-03, NET-04: on {on}, whether each is internal"
 
 
 def test_WEB_25_the_demos_container_is_told_whose_demo_it_is(sb, run, docker):

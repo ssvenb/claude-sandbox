@@ -64,35 +64,55 @@ def networks(port) -> dict:
     return {n["Name"]: n for n in json.loads(file.read_text()).values()} if file.exists() else {}
 
 
-def test_SBX_13_RTM_08_a_container_that_asks_for_host_access_is_on_a_network_of_its_own_that_the_host_reaches(port):
-    """SBX-13, WEB-111, NET-07: `host_access` in what is registered: the container is on one network, made for it alone, that leads nowhere outside but which the host's processes reach (Docker's `Internal` without the
-    isolated gateway, RTM-08), with no port published; another container that asks for it has another; the network is gone once the run is over."""
+def ways_of(port, body: dict) -> dict:
+    """The networks the container of that definition is on: {name: as the stand-in docker has it}."""
+    made, on = networks(port), {body["HostConfig"].get("NetworkMode") or "none", *((body.get("NetworkingConfig") or {}).get("EndpointsConfig") or {})}
+    [cid] = [c["Id"] for c in json.loads((port.docker.dir / "containers.json").read_text()) if c["Name"].lstrip("/") == body["name"]]
+    on |= {name for name, n in made.items() if any(cid.startswith(member) or member in (cid, body["name"]) for member in n["Containers"] or ())}  # connected after it was made
+    return {name: made[name] for name in on if name not in ("none", "default", "bridge")}
+
+
+def isolated(network: dict) -> bool:
+    """RTM-08: it leads nowhere outside, and no process of the host reaches a member."""
+    return network["Internal"] is True and "isolated" in (network.get("Options") or {}).values()
+
+
+def test_SBX_13_NET_03_a_container_that_is_served_is_on_a_network_of_its_own_that_the_host_does_not_reach(port):
+    """SBX-13, NET-03, WEB-111, NET-07: `served` in what is registered: the container is on one network, made for it alone, that leads nowhere outside and that no process of the host reaches (RTM-08), with no port published; another container that asks for it has
+    another; one that asks for `served: false`, or not at all, has none; the network is gone once the run is over."""
     port.open()
-    for name in ("claude-sandbox-page-0a1b2c", "claude-sandbox-other-0a1b2c"):
-        assert port.register(demo(name, host_access=True)) == name
-    bodies = port.docker.created()
-    on = [body["HostConfig"]["NetworkMode"] for body in bodies]
-    made = networks(port)
-    assert len(set(on)) == 2 and set(on) <= set(made), f"SBX-13: on {on}, of {sorted(made)}"
-    for body, name in zip(bodies, on):
-        assert list(body["NetworkingConfig"]["EndpointsConfig"]) == [name], f"SBX-13: on more networks than its own: {body['NetworkingConfig']}"
-        assert not made[name]["Containers"], f"NET-03: others were put on the network: {made[name]['Containers']}"
-        options = made[name].get("Options") or {}
-        assert made[name]["Internal"] is True, f"WEB-111: the network leads outside: {made[name]}"
-        assert "isolated" not in [v for k, v in options.items() if "gateway_mode" in k], f"RTM-08: the host does not reach the network's members: {options}"
+    asked = {"claude-sandbox-page-0a1b2c": {"served": True}, "claude-sandbox-other-0a1b2c": {"served": True, "outbound": False}, "claude-sandbox-not-0a1b2c": {"served": False}, "claude-sandbox-none-0a1b2c": {}}
+    for name, how in asked.items():
+        assert port.register(demo(name, **how)) == name
+    on = {body["name"]: ways_of(port, body) for body in port.docker.created()}
+    served = [name for name, how in asked.items() if how.get("served")]
+    assert [len(on[name]) for name in asked] == [1, 1, 0, 0], f"SBX-13, NET-03: on {({n: sorted(w) for n, w in on.items()})}"
+    its = {name: next(iter(on[name])) for name in served}
+    assert len(set(its.values())) == 2, f"NET-03: two containers share a network: {its}"
+    assert all(isolated(on[name][net]) for name, net in its.items()), f"NET-03, RTM-08: {on}"
+    for body in port.docker.created():
         assert not body["HostConfig"].get("PortBindings") and not body["HostConfig"].get("PublishAllPorts"), body["HostConfig"]
     port.drive("close_run", run=rt.RUN)
-    assert until(lambda: not set(on) & set(networks(port)), 30), f"NET-07: left: {set(on) & set(networks(port))}"
+    assert until(lambda: not set(its.values()) & set(networks(port)), 30), f"NET-07: left: {set(its.values()) & set(networks(port))}"
 
 
-def test_SBX_13_a_container_that_asks_for_a_way_out_and_for_host_access_is_refused(port):
-    """SBX-13: `outbound` and `host_access` are not both to be had: refused, nothing started and no network made; `host_access` that is no true or false is refused too."""
+def test_SBX_13_NET_03_NET_04_a_container_may_be_served_and_have_a_way_out(port):
+    """SBX-13, NET-03, NET-04: `served` and `outbound` together, as a demo asks for them: one network that leads nowhere, for the web UI, and beside it an outbound one."""
     port.open()
-    assert port.register(demo("claude-sandbox-page-0a1b2c", host_access=True, outbound=False)), "the check itself: host_access alone is taken"
+    port.register(demo(served=True, outbound=True))
+    [body] = port.docker.created()
+    ways = ways_of(port, body)
+    assert sorted(isolated(n) for n in ways.values()) == [False, True] and [n["Internal"] for n in ways.values() if not isolated(n)] == [False], f"NET-03, NET-04: {ways}"
+
+
+@pytest.mark.parametrize("wrong", [{"served": "yes"}, {"served": 1}, {"host_access": True}], ids=lambda w: " ".join(f"{k}={v}" for k, v in w.items()))
+def test_SBX_13_served_is_true_or_false_and_no_container_is_the_hosts_to_reach_any_more(port, wrong):
+    """SBX-13, RTM-03: `served` that is no true or false, and `host_access`, by which the host's processes reached a container: refused, naming the field, nothing started and no network made. Beside it, `served: true` is taken."""
+    port.open()
+    assert port.register(demo("claude-sandbox-page-0a1b2c", served=True)), "SBX-13: `served` is not taken"
     before = sorted(networks(port))
-    for wrong in ({"outbound": True, "host_access": True}, {"host_access": "yes"}):
-        err = rt.failed(port.call("register_container", {"spec": demo(**wrong)}), "register_container")
-        assert err["kind"] == "refused" and "host_access" in err["message"], f"SBX-13: {wrong}: {err}"
+    err = rt.failed(port.call("register_container", {"spec": demo(**wrong)}), "register_container")
+    assert err["kind"] == "refused" and next(iter(wrong)) in err["message"], f"SBX-13: {wrong}: {err}"
     assert [b["name"] for b in port.docker.created()] == ["claude-sandbox-page-0a1b2c"] and sorted(networks(port)) == before, "SBX-13: refused, and made all the same"
 
 

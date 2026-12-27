@@ -1,10 +1,3 @@
-"""What a request can ask that does not hold: what it names is not there, or not now."""
-
-
-
-class NotFound(ValueError):
-    """What a request names is not there: 404."""
-
-
-class Conflict(ValueError):
-    """What a request asks does not fit the state it finds (an ended session, a name taken): 409."""
+"""What a request can ask that does not hold, the driver interface's of the settings: what it names is not there (NotFound: 404), or does not fit
+the state it finds (an ended session, a name taken; Conflict: 409)."""
+from interfaces.driver.host.settings import Conflict, NotFound  # noqa: F401

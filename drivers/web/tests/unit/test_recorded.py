@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from domain import projects, recorded
+from domain import recorded
 
 
 @pytest.fixture
@@ -12,8 +12,6 @@ def runs(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     folder = tmp_path / ".local/state/claude-sandbox/runs"
     folder.mkdir(parents=True)
-    monkeypatch.setattr(projects, "group_of", lambda project: {"proj": "work"}.get(project, ""))
-    monkeypatch.setattr(projects, "_roles", lambda: {"lead": {"groupSettings": {"work": {"orchestrates": True}}}, "coder": {}})
 
     def put(run_id, record):
         (folder / f"{run_id}.json").write_text(json.dumps(record))
@@ -51,7 +49,7 @@ def test_the_runs_are_listed_with_their_project_group_parent_and_start(runs):
     runs("000003", {"branch": "c/20261201-000003", "project": "proj", "on": {"project": "proj", "branch": ""},
                     "works_on": "c/20261201-000003", "role": "lead"})
     runs("000004", {"on": {"project": "proj", "branch": "feat/legacy"}})
-    got = {r["run_id"]: r for r in recorded.listed(recorded.every())}
+    got = {r["run_id"]: r for r in recorded.listed(recorded.every(), {"proj": "work"}, {"lead": {"groupSettings": {"work": {"orchestrates": True}}}, "coder": {}})}
     assert got["000001"] == {"run_id": "000001", "project": "proj", "group": "", "branch": "feat/a", "own": True, "role": "coder",
                              "parent": "000002", "started": 1797760800.0, "deleted": True}
     assert (got["000002"]["group"], got["000002"]["project"], got["000002"]["started"]) == ("work", "", 1797757200.0)
@@ -62,4 +60,4 @@ def test_the_runs_are_listed_with_their_project_group_parent_and_start(runs):
 
 def test_the_group_a_record_keeps_wins():
     from domain import recorded
-    assert recorded.group_of({"group": "g", "project": "", "role": "x"}) == "g"
+    assert recorded.group_of({"group": "g", "project": "", "role": "x"}, {}, {}) == "g"

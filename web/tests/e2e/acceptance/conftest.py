@@ -218,7 +218,7 @@ def settings(tmp_path, browser, ui_dist, github):
     # And the polling service with the user's job executor beside it, which run what a plugin suggests for a setting
     # (POLL-45, JOB-01): token-auth's, of what the stand-in GitHub says of the App.
     polling = service_daemon(tmp_path, POLL, env)
-    proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", projects],
+    proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0"],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
     context = browser.new_context()

@@ -24,8 +24,14 @@ def put_auth(entries: Dict[str, Any]):
 
 @router.put("/api/auth/{name}/files/{field}", response_model=m.AuthFileState)
 async def upload_auth_file(name: str, field: str, request: Request):
-    """The body: the file itself."""
-    return await run_in_threadpool(authentications.put_auth_file, name, field, await request.body())
+    """The body: the file itself, not read on once it is more than may be saved."""
+    declared = request.headers.get("content-length", "")
+    authentications.fits(int(declared) if declared.isdecimal() else 0)
+    data = bytearray()
+    async for part in request.stream():
+        data += part
+        authentications.fits(len(data))
+    return await run_in_threadpool(authentications.put_auth_file, name, field, bytes(data))
 
 
 @router.delete("/api/auth/{name}/files/{field}", response_model=m.AuthFileState)

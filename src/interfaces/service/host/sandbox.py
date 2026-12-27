@@ -17,6 +17,8 @@ calls back. No client starts the service's daemon: it is in its container (INST-
                                  a run's job's (turn, staged, exit_wait; each helper of its hooks:
                                  helpers.py), or a plugin's own process's (runtime, register_container, start_process)
 
+    s = Settings(env)            the user's settings (USR-19), which the user's executor reads and saves: s.read(what), s.save(what, value),
+                                 s.save_file(entry, field, data), s.remove(what); what each is: driver/host/settings.py. Error where refused
     k = Records(env)             what the driver interface keeps (SBX-17..SBX-19): k.get(collection, key),
                                  k.list(collection), k.put(collection, key, value, *expect),
                                  k.remove(collection, key, *expect), k.sweep(). Error where refused
@@ -151,6 +153,29 @@ class Client:
         included: what its open_run's environment said (ENABLED_PLUGINS), as the service answers it
         while the run is open (WEB-305). None where no such run is open."""
         return self.call("run_plugins", run=run) if run else None
+
+
+class Settings:
+    """The user's settings as the sandbox service has the user's executor read and save them (USR-19), as the driver."""
+
+    def __init__(self, env=None):
+        self.client = interface.Client(SERVICE, None, env)
+
+    def settings(self, **what):
+        """The op itself: one of the four below."""
+        return self.client.call("settings", **what)
+
+    def read(self, what: str):
+        return self.settings(read=what)
+
+    def save(self, what: str, value: dict) -> None:
+        self.settings(save=what, value=value)
+
+    def save_file(self, entry: str, field: str, data: bytes) -> None:
+        self.settings(file=[entry, field], data=base64.b64encode(data).decode())
+
+    def remove(self, what: str) -> None:
+        self.settings(remove=what)
 
 
 class Records:

@@ -4,12 +4,11 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 
 import pytest
 from support.harness import REPO
 
-from interfaces.driver.host import auth, config
+from interfaces.driver.host import auth, catalog, checks, config, scopes
 
 PLUGINS = sorted(p.parent.name for p in REPO.glob("plugins/*/plugin.json"))
 AGENTS = sorted(p.parent.name for p in REPO.glob("agents/*/agent.json"))
@@ -311,12 +310,9 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
                                 "gcs-reader": {"type": "gcp-service-account"}, "coder": {"type": "github-app"},
                                 "data": {"type": "gcp-service-account"}}))
     file.chmod(0o600)
-    sys.path.insert(0, str(REPO / "drivers/web"))
-    from domain import projects, roles
-
-    from interfaces.driver.host import scopes
+    env = dict(os.environ)
     example = json.loads((REPO / ".claude-sandbox.example.json").read_text())
-    parts = scopes.split(example, projects.manifest_owners())
+    parts = scopes.split(example, catalog.owners())
     (tmp_path / "settings.json").write_text(json.dumps(parts["system"]))
     group = parts["project"]["group"]
     role = {k: v for k, v in parts["role"].items() if k in scopes.OWN_KEYS["role"]}
@@ -327,10 +323,10 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     assert "git-workspace" not in role["groupSettings"][group]["plugins"]
 
     def check():
-        projects.check_config(parts["system"], "system")
-        roles.check_role(role)
-        projects.check_config(parts["group"], "group")
-        projects.check_config(parts["project"], "project")
+        checks.check_config(env, parts["system"], "system")
+        checks.check_role(env, role)
+        checks.check_config(env, parts["group"], "group")
+        checks.check_config(env, parts["project"], "project")
     check()
     file.write_text(json.dumps({"cribl": {"type": "api-key"}, "coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
     with pytest.raises(ValueError, match=r"routes\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl, data\)"):
@@ -382,7 +378,7 @@ EXAMPLES = REPO / "examples"
 
 @pytest.fixture
 def checked(tmp_path, monkeypatch):
-    """Checks a file of a scope as the server does (roles.check_role, projects.check_config), with
+    """Checks a file of a scope as it is before it is saved (checks.py), with
     the authentication the examples name configured, and the example settings' groups."""
     auth = tmp_path / "auth.json"
     auth.write_text(json.dumps({"claude-sandbox": {"type": "github-app"}, "claude-sandbox-reviewer": {"type": "github-app"}}))
@@ -391,10 +387,8 @@ def checked(tmp_path, monkeypatch):
     roles = {name: role for path in EXAMPLES.glob("roles/*.json") for name, role in json.loads(path.read_text()).items()}
     (tmp_path / "roles.json").write_text(json.dumps(roles))
     shutil.copy(EXAMPLES / "settings.json", tmp_path / "settings.json")
-    sys.path.insert(0, str(REPO / "drivers/web"))
-    from domain import projects
-    from domain import roles as role_files
-    return lambda config, scope: role_files.check_role(config) if scope == "role" else projects.check_config(config, scope)
+    env = dict(os.environ)
+    return lambda config, scope: checks.check_role(env, config) if scope == "role" else checks.check_config(env, config, scope)
 
 
 def test_every_example_is_a_file_of_its_layer(checked):

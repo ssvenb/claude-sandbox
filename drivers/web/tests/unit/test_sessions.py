@@ -136,7 +136,7 @@ def test_a_resumed_run_takes_the_ended_sessions_place_and_what_never_reached_its
 @pytest.fixture
 def roles(monkeypatch):
     """The roles coder and reviewer, in that order: any project may be started as either."""
-    monkeypatch.setattr(sessions.projects.scopes, "load_roles", lambda env: {"coder": {}, "reviewer": {}})
+    monkeypatch.setattr(sessions.projects, "all_roles", lambda: {"coder": {}, "reviewer": {}})
 
 
 def test_a_new_run_takes_the_role_asked_for_or_the_first(holds, roles):

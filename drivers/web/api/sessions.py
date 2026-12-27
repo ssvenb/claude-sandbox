@@ -2,10 +2,10 @@
 from typing import Optional
 
 from domain import plugins, projects, recorded, sessions, state
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 
 from api import models as m
-from api.common import Conf, Route, conf, dumps, session
+from api.common import Route, dumps, session
 
 router = APIRouter(route_class=Route)
 
@@ -18,14 +18,15 @@ def list_sessions():
 
 
 @router.post("/api/sessions", response_model=m.Session, status_code=201)
-def create_session(req: m.NewSession, c: Conf = Depends(conf)):
+def create_session(req: m.NewSession):
     if not (req.project or req.group):
         raise ValueError("a session is a project's or a project group's")
-    if req.project and req.project not in projects.projects(c.projects_file):
+    of = projects.grouped()
+    if req.project and req.project not in of:
         raise ValueError("not a configured project")
     if req.group and req.group not in projects.groups():
         raise ValueError("not a configured project group")
-    if req.group and req.project and projects.group_of(req.project) != req.group:  # ORC-233
+    if req.group and req.project and of[req.project] != req.group:  # ORC-233
         raise ValueError("a project group's run is started on one of the group's projects")
     s = sessions.start(req.project, req.kind, req.run_id, req.task, dumps(req.images), role=req.role, branch=req.branch,
                        group=req.group, base=req.base)

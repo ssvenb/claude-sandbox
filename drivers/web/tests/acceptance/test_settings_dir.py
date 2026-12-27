@@ -1,7 +1,7 @@
-"""Acceptance tests of REQUIREMENTS.md's Web UI (WEB-04, WEB-06) with Settings › Environment (SET-31):
+"""Acceptance tests of REQUIREMENTS.md's Web UI (WEB-06) with Settings › Environment (SET-31):
 the web UI server's projects are the <name>.json files of projects/ in the sandbox's settings directory
-(SANDBOX_SETTINGS_DIR, from the host services' environment file, INST-90); `--projects DIR` must be
-that directory. The server started as its unit starts it, asked over HTTP."""
+(SANDBOX_SETTINGS_DIR, from the host services' environment file, INST-90), as the user's executor finds them there
+(USR-19), whatever variable of the server's own names another. The server started as its unit starts it, asked over HTTP."""
 import json
 import os
 import shutil
@@ -77,10 +77,11 @@ def server():
 
     def start(home, *args, **kw):
         # HOME's polling service, as its container has it answer where the checkout has the service (POLL-01:
-        # no client starts one), its environment the file the test wrote (INST-90).
-        from acceptance.services import POLL, service_daemon
+        # no client starts one), its environment the file the test wrote (INST-90); and the sandbox service, which the server asks for
+        # the settings, with the user's executor beside it, which reads them (USR-19).
+        from acceptance.services import POLL, SANDBOX, service_daemon
         if not daemons:
-            daemons.append(service_daemon(home, POLL, {**os.environ, "HOME": str(home)}))
+            daemons.extend(service_daemon(home, which, {**os.environ, "HOME": str(home)}) for which in (SANDBOX, POLL))
         proc, line = serve(home, *args, **kw)
         started.append(proc)
         return proc, line
@@ -102,34 +103,11 @@ def test_WEB_06_SET_31_the_projects_are_the_files_of_projects_in_SANDBOX_SETTING
     environment_file(home, {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(mine)})
     proc, line = server(home)
     assert proc.poll() is None, line
-    assert f"(projects: {mine / 'projects'})" in line, line
     assert listed(line) == ["alpha", "beta"]
 
 
-def test_WEB_04_projects_naming_the_settings_directorys_projects_is_served(home, server):
-    """WEB-04: `--projects DIR`, DIR being projects/ of the environment file's SANDBOX_SETTINGS_DIR."""
-    mine = settings_dir(home / "mine", "alpha")
-    environment_file(home, {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(mine)})
-    proc, line = server(home, "--projects", mine / "projects")
-    assert proc.poll() is None, line
-    assert listed(line) == ["alpha"]
-
-
-def test_WEB_04_WEB_235_projects_naming_another_directory_is_refused(home, server):
-    """WEB-04, WEB-235: `--projects` naming ~/.config/claude-sandbox/projects while the environment
-    file's SANDBOX_SETTINGS_DIR is another directory: the server refuses to start, naming both
-    directories and where the environment file's is set."""
-    mine = settings_dir(home / "mine", "alpha")
-    default = settings_dir(home / ".config/claude-sandbox", "default-only")
-    environment_file(home, {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(mine)})
-    proc, said = server(home, "--projects", default / "projects")
-    assert proc.returncode not in (None, 0), said
-    assert str(default / "projects") in said and str(mine / "projects") in said, said
-    assert "SANDBOX_SETTINGS_DIR" in said and str(home / ".config/claude-sandbox/environment") in said, said
-
-
-def test_WEB_04_SET_31_SANDBOX_PROJECTS_DIR_is_not_honoured(home, server):
-    """WEB-04, SET-31: SANDBOX_PROJECTS_DIR, inherited, names a directory of other projects: the server
+def test_WEB_06_SET_31_SANDBOX_PROJECTS_DIR_is_not_honoured(home, server):
+    """WEB-06, SET-31: SANDBOX_PROJECTS_DIR, inherited, names a directory of other projects: the server
     serves the settings directory's projects/ (the default one, the file naming none)."""
     settings_dir(home / ".config/claude-sandbox", "default-one")
     other = settings_dir(home / "other", "other-one")

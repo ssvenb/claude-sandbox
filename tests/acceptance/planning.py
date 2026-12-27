@@ -83,7 +83,7 @@ class Planner(threading.Thread):
         if "start" in said:
             job = said["start"]
             self.jobs[job["id"]] = carried = Carried(executor, job, self.env, self.root)
-            if job["kind"] != "user-files":
+            if job["kind"] not in ("user-files", "settings"):  # workers, which read on (USR-19)
                 fed(carried.proc, job.get("input"))
         elif "say" in said and said["say"]["id"] in self.jobs:
             try:
@@ -195,7 +195,7 @@ def texts(value) -> list[str]:
 WATCH = '''
 import os, sys
 def _heard(event, args, log=os.environ.get("OPENED_LOG"), fd=[None]):
-    if event in ("open", "os.listdir", "os.scandir") and args and isinstance(args[0], (str, bytes)) and log:
+    if event in ("open", "os.listdir", "os.scandir", "os.remove", "os.rename", "os.mkdir", "os.chmod") and args and isinstance(args[0], (str, bytes)) and log:
         where = os.path.abspath(os.fsdecode(args[0]))
         if where == log:
             return
@@ -209,7 +209,7 @@ sys.addaudithook(_heard)
 
 
 class Opened:
-    """What the Python programs started with the variables `.env` open or list from then on, whether it is there or not (a look at whether there is such a file is not heard): `.below(*places)`
+    """What the Python programs started with the variables `.env` open, list, make, rename or remove from then on, whether it is there or not (a look at whether there is such a file is not heard): `.below(*places)`
     each path of these places' among them. A job, which the executor starts apart from every variable (`python -I`), is not among them."""
 
     def __init__(self, folder: Path):

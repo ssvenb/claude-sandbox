@@ -14,8 +14,8 @@ from support.harness import REPO
 
 from acceptance import stack_host, stack_runs
 from acceptance.services import ADDRESSES, PORTS, addresses
-from acceptance.stack_host import HOME, NAME, STATE, Up, answering
-from acceptance.stack_runs import Runs, container, ended, inside, lay_out, names, networks, secret_of, token_of
+from acceptance.stack_host import HOME, NAME, STATE, Up, answering, kept
+from acceptance.stack_runs import Runs, container, ended, inside, lay_out, mounted, names, networks, secret_of, token_of
 from acceptance.test_stack_agents import ASKS, SECRET
 from acceptance.test_stack_runs import REACHES, everywhere, members
 
@@ -201,8 +201,9 @@ print(json.dumps({"files": {f: open(f).read() for f, m in found.items() if stat.
         assert f"{AT}/routes" in said["files"] and said["others"] == [], f"UPX-03, SVC-12: {name}: {said}"
         assert [line.split()[:2] for line in said["files"][f"{AT}/routes"].splitlines()] == [[str(OWN), its], [str(SHARED), "both"]], f"UPX-11: {name}"
     for name in (s.agent, demo_of(s), s.own, s.executor):
-        wrong = [m for m in container(host, name)["Mounts"] if m["Source"].startswith(f"{STATE}/credproxy") or m["RW"] and "credential-proxy" in m["Destination"]]
-        assert not wrong, f"SVC-13: {name}: {wrong}"
+        has, writable = mounted(host, name), {m["Destination"] for m in container(host, name)["Mounts"] if m["RW"]}
+        wrong = {at: source for at, source in has.items() if source.startswith(f"{STATE}/credproxy") or at in writable and "credential-proxy" in at}
+        assert has and not wrong, f"SVC-13: {name}: {wrong} of {has}"
 
 
 # --- CPX-08, CPX-07: the routes -----------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -269,12 +270,12 @@ def test_NET_07_SBX_33_CPX_01_of_a_run_that_is_over_no_network_no_token_and_no_r
     assert own != own_of(host, first), "NET-03: two runs' demos share a network"
     tokens = [secret_of(host, name)["token"].strip() for name in (s.agent, demo_of(s))]
     for token in tokens:
-        assert host.run(f"grep -rqs {token} {STATE}").status == 0, "the check itself: the token is not found while the run is up"
+        assert host.run(f"grep -rqs {token} {kept(STATE)}").status == 0, "the check itself: the token is not found while the run is up"
     s.stop()
     s.over()
     assert host.until(lambda: not ended(host, s) and own not in {n["Name"] for n in networks(host)}, 60), f"NET-07: there is left {ended(host, s)}"
     assert host.until(lambda: demo_of(s) not in names(host), 60), "SBX-14: the demo's container is there still"
     for token in tokens:
-        assert host.run(f"grep -rls {token} {STATE}").status != 0, "SBX-33: a token of a run that is over lies in the services' state"
+        assert host.run(f"grep -rls {token} {kept(STATE)}").status != 0, "SBX-33: a token of a run that is over lies in the services' state"
     answering(host)
     assert not has_routes(host, first), f"NET-07: another run's routes went: {has_routes(host, first)}"

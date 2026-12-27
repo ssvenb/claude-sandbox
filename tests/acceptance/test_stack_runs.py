@@ -11,7 +11,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import ADDRESSES, PORTS, addresses
-from acceptance.stack_host import HOME, NAME, STATE, Up, confined, host_image
+from acceptance.stack_host import HOME, NAME, STATE, Up, confined, host_image, kept
 from acceptance.stack_runs import TOKEN, Runs, container, inside, lay_out, names, secret_of, token_of
 
 CODE = "/opt/claude-sandbox"  # ARCHITECTURE.md, The host image
@@ -144,7 +144,7 @@ def test_SEC_117_the_plans_files_are_in_the_executors_container_alone(host, one)
     assert TOKEN in everywhere(host, s.executor), "the check itself: the login is not found in the executor's container"
     for name in (s.own, s.agent):
         assert TOKEN not in everywhere(host, name), f"SEC-117: the login is in {name}"
-    left = host.sh(f"grep -rl {TOKEN} {STATE} 2>/dev/null; true").split()
+    left = host.sh(f"grep -rl {TOKEN} {STATE} {kept(STATE)} 2>/dev/null; true").split()
     assert left and all(s.id in path for path in left), f"SEC-117: on the host the login lies outside the secrets of this session: {left}"
 
 

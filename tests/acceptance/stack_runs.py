@@ -16,6 +16,7 @@ image: a small one whose program does nothing and ends with SIGTERM; the project
       .probe()                  what the plugin's hook found: {"env", "files": {path: text}, "uid", …}
       .left()                   how often its `on_exit` hook ran, by the plugin's own entries
     ended(host, session)        what is there still of a session that is over
+    mounted(host, container)  what it has mounted: {where in it: what the sandbox calls the source, in the stack's volume}
     inside(host, container, code, *args)   a Python program in a running container, as its user: what it prints, as JSON"""
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ import re
 import secrets
 import shlex
 
-from acceptance.stack_host import HOME, NAME, STATE
+from acceptance.stack_host import HOME, NAME, STATE, kept, places
 
 GROUP, PROJECT, TOKEN = "g", "p", "of-the-agents-login"
 CODER, LEAD, HELPER = "coder", "lead", "helper"
@@ -135,7 +136,7 @@ class Session:
         return inside(self.host, self.executor, f"print(open('/tmp/probe-{self.run}.json').read())")
 
     def left(self) -> int:
-        return int(self.host.sh(f"grep -rhoa 'the exit hook of {self.run}' {STATE}/plugin-data | wc -l"))
+        return int(self.host.sh(f"grep -rhoa 'the exit hook of {self.run}' {kept(STATE)}/plugin-data | wc -l"))
 
 
 class Runs:
@@ -191,7 +192,7 @@ def ended(host, s, but=()) -> list[str]:
     """What is there still of a session that is over, by its id or its run's: containers, networks and secrets (SBX-33, NET-07); `but`: containers that are another session's."""
     found = [n for n in names(host) if n in (s.own, s.executor, s.agent) and n not in but]
     found += [n["Name"] for n in networks(host) if (n["Labels"] or {}).get("claude-sandbox.session") == s.id]
-    return found + host.sh(f"find {STATE}/sessions {STATE}/credentials -path '*{s.id}-run*' -o -path '*{s.id}-executor*' 2>/dev/null; true").split()
+    return found + host.sh(f"find {kept(STATE)}/sessions {kept(STATE)}/credentials -path '*{s.id}-run*' -o -path '*{s.id}-executor*' 2>/dev/null; true").split()
 
 
 def names(host, *more: str) -> list[str]:
@@ -204,6 +205,15 @@ def container(host, name: str) -> dict:
     done = host.run(f"docker inspect --type container {shlex.quote(name)}")
     assert done.status == 0, f"SBX-32: there is no container {name}: there are {names(host)}"
     return json.loads(done.said)[0]
+
+
+def mounted(host, name: str) -> dict:
+    """{where in the running container: what the sandbox calls its source, a path of the stack's volume (stack_host.places), or else Docker's word on it}; Docker itself is told a place of root's."""
+    found = {m["Destination"]: f"{m['Type']} {m['Source']}" for m in container(host, name)["Mounts"] if m["Type"] != "tmpfs"}
+    its = json.loads(host.python("import json, os, sys\nprint(json.dumps({at: '%d:%d' % (os.stat(sys.argv[1] + at).st_dev, os.stat(sys.argv[1] + at).st_ino) for at in sys.argv[2:]}))",
+                                 f"/proc/{container(host, name)['State']['Pid']}/root", *found, user="root"))
+    known = places(host)
+    return {at: known.get(its[at], source) for at, source in found.items()}
 
 
 def networks(host, *labels: str) -> list[dict]:

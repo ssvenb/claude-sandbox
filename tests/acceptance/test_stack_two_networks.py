@@ -19,7 +19,7 @@ import pytest
 
 from acceptance import sealed, stack_host, vpn_servers
 from acceptance.services import PORTS
-from acceptance.stack_host import NAME, STATE, Up, answering
+from acceptance.stack_host import GID, NAME, STATE, UID, WORKSPACES, Up, answering, kept
 from acceptance.stack_runs import inside
 from acceptance.test_stack_docker_restart import PINNED, no_sysbox
 
@@ -214,3 +214,76 @@ def test_NET_02_SBX_36_a_container_on_two_networks_reaches_a_service_by_its_name
             assert re.search(r"dev tun\d+", host.docker("exec", one.name, "ip", "route", "get", where)), f"AC-10: {where} is not routed through the tunnel: {found}"
     elif "Sysbox" in kind:
         assert host.docker("exec", one.name, "docker", "info", "--format", "{{.ServerVersion}}").strip(), f"VIRT-02: its Docker does not answer: {one.said()[-2000:]}"
+
+
+# --- ARCHITECTURE.md, To be shown first in stage 5, step 5.1: a volume and a secret of the stack's volume in a container ------------------------------------------------------------------
+
+def has_both(host, runtime: str, volume: str, secret: str, start) -> None:
+    """A container that `start(its name)` starts, with the directory `volume` of the host at /workspace, to write, and `secret` at /run/secret, to read, sees what lies in both, writes as NAME in the first alone, where the file is NAME's on the host, and sees what is put later: in the secret's directory by a rename, as a secret is."""
+    name = f"sandbox-{secrets.token_hex(3)}"
+
+    def put(folder: str, text: str) -> None:
+        host.sh(f"mkdir -p -m 700 {folder} && printf %s {text} >{folder}/.new && chmod 600 {folder}/.new && chown {UID}:{GID} {folder} {folder}/.new && mv {folder}/.new {folder}/value")
+
+    def of(command: str) -> str:
+        return host.run(shlex.join(["docker", "exec", "-u", f"{UID}:{GID}", name, "sh", "-c", command])).said.strip()
+    put(volume, "one"), put(secret, "one")
+    try:
+        start(name)
+        assert json.loads(host.docker("inspect", name))[0]["HostConfig"]["Runtime"] == RUNTIMES[runtime], "the check itself: its runtime"
+        assert of("cat /workspace/value /run/secret/value") == "oneone", f"RTM-13: {of('ls -lan /workspace /run/secret; id')}"
+        assert not (said := of("echo written >/workspace/its")), f"RTM-13: {said}"
+        assert host.sh(f"stat -c '%u %g' {volume}/its; cat {volume}/its").split() == [str(UID), str(GID), "written"], "RTM-13: what it wrote is not NAME's on the host"
+        assert "Read-only" in of("echo x >/run/secret/value"), "RTM-14: it writes in the secret"
+        put(volume, "two"), put(secret, "two")
+        assert of("cat /workspace/value /run/secret/value") == "twotwo", "RTM-14: it does not see what was put later"
+    finally:
+        host.run(f"docker rm --force {name}; rm -rf {volume} {secret}")
+
+
+RUNTIMES = {"as Docker runs it": "runc", "under Sysbox": "sysbox-runc"}
+
+
+@pytest.mark.parametrize("runtime", RUNTIMES)
+def test_STK_21_docker_mounts_parts_of_a_volume_that_root_opened(host, runtime):
+    """STK-21, to be shown first: no code of step 5.1 is in it, so it holds before that is built: a volume of Docker's, and two directories in it that root opened and mounted at places of its own, as root's program does: a container that has these mounted, an ordinary one and one under Sysbox, reads, writes and sees what is put later."""
+    if "Sysbox" in runtime:
+        once(host, "sysbox", lambda: sysbox(host))
+    host.docker("volume", "create", "cs-test-parts")
+    top = host.docker("volume", "inspect", "--format", "{{.Mountpoint}}", "cs-test-parts").strip()
+
+    def start(name: str) -> None:
+        for part in ("a-volume", "a-secret"):
+            host.sh(f"mkdir -p /run/cs-test-parts/{part}")
+            host.python(BOUND, f"{top}/{part}", f"/run/cs-test-parts/{part}", user="root")
+        host.docker("run", "--detach", "--name", name, "--runtime", RUNTIMES[runtime], "--mount", "type=bind,source=/run/cs-test-parts/a-volume,target=/workspace",
+                    "--mount", "type=bind,source=/run/cs-test-parts/a-secret,target=/run/secret,readonly", "--entrypoint", "sleep", "claude-sandbox-host", "600")
+    try:
+        has_both(host, runtime, f"{top}/a-volume", f"{top}/a-secret", start)
+    finally:
+        host.run("umount /run/cs-test-parts/*; rm -rf /run/cs-test-parts; docker volume rm cs-test-parts")
+
+
+# A directory opened and what was opened mounted at a place of root's (src/broker/mounts.py).
+BOUND = """import ctypes, os, sys
+fd = os.open(sys.argv[1], os.O_PATH | os.O_NOFOLLOW | os.O_DIRECTORY)
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.mount(f"/proc/self/fd/{fd}".encode(), sys.argv[2].encode(), None, 4096, None):
+    sys.exit(os.strerror(ctypes.get_errno()))
+"""
+
+
+@pytest.mark.parametrize("runtime", RUNTIMES)
+def test_STK_21_RTM_13_RTM_14_SEC_118_a_container_of_the_brokers_has_a_volume_and_a_secret_of_the_stacks_volume(host, runtime):
+    """STK-21, RTM-13, RTM-14, SEC-118, to be shown first: the same with the stack's volume and a container that root's broker makes, asked for the two by the paths the sandbox calls them by."""
+    stack = Up(host)
+    assert stack.installed.status == 0
+    if "Sysbox" in runtime:
+        once(host, "sysbox", lambda: sysbox(host))
+    volume, secret = f"{WORKSPACES}/of-{secrets.token_hex(3)}", f"{STATE}/sessions/secrets/of-{secrets.token_hex(3)}"
+
+    def start(name: str) -> None:
+        made = [host.ask("sandbox.create", name=name, image="claude-sandbox-host", features=["sysbox"] if "Sysbox" in runtime else [], entrypoint="sleep", command=["600"],
+                         mounts=[{"source": volume, "target": "/workspace"}, {"source": secret, "target": "/run/secret", "readonly": True}]), host.ask("sandbox.start", id=name)]
+        assert not [m for m in made if "error" in m], f"SEC-118, RTM-13: {made}"
+    has_both(host, runtime, kept(volume), kept(secret), start)

@@ -15,7 +15,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.google_stub import token_of as minted_for
-from acceptance.stack_host import HOME, NAME, STATE, Up, answering
+from acceptance.stack_host import HOME, NAME, STATE, Up, answering, kept
 from acceptance.stack_runs import RECIPE, TOKEN, Runs, container, ended, lay_out, names, project, secret_of, token_of
 from acceptance.test_stack_runs import everywhere, members
 
@@ -170,7 +170,7 @@ def agent(host, s, command: str, input: str | None = None):
 
 def entries(host, s) -> list[str]:
     """The files of gcp-vm's entries of the run in the plugin data service's directory."""
-    return host.sh(f"grep -rlaE 'PRIVATE KEY|{s.run}' {STATE}/plugin-data | grep -a gcp-vm; true").split()
+    return host.sh(f"grep -rlaE 'PRIVATE KEY|{s.run}' {kept(STATE)}/plugin-data | grep -a gcp-vm; true").split()
 
 
 def left(host, s) -> list[str]:
@@ -187,7 +187,7 @@ def test_VM_58_SEC_82_VM_101_SBX_39_the_broker_has_a_container_of_its_own_and_th
     assert not c["HostConfig"]["PortBindings"] and not any(c["NetworkSettings"]["Ports"].values()), f"SEC-82: it publishes {c['NetworkSettings']['Ports']}"
     assert [m["Destination"] for m in c["Mounts"] if m["Type"] != "tmpfs"] == ["/run/claude-sandbox"], f"SEC-82: it has mounted {c['Mounts']}"
     listening = stack.sh("ss --no-header --listening --tcp --unix --processes")
-    assert "gcp-vm" not in listening and "vm.sock" not in listening and not stack.sh(f"find {STATE} -name '*.sock' -path '*vm*'"), f"SEC-82: the host listens for it: {listening}"
+    assert "gcp-vm" not in listening and "vm.sock" not in listening and not stack.sh(f"find {STATE} {kept(STATE)} -name '*.sock' -path '*vm*'"), f"SEC-82: the host listens for it: {listening}"
     shared = set(c["NetworkSettings"]["Networks"]) & set(a["NetworkSettings"]["Networks"])
     assert [members(stack, n) for n in shared] == [{s.agent, name, "claude-sandbox-credproxy-1"}], f"SBX-39, NET-02: {[members(stack, n) for n in shared]}"
     held, secret = secret_of(stack, s.agent), secret_of(stack, name)["secret"].strip()

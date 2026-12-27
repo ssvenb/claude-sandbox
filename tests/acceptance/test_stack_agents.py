@@ -10,8 +10,8 @@ import pytest
 
 from acceptance import sealed, stack_host
 from acceptance.services import ADDRESSES, PORTS, addresses
-from acceptance.stack_host import STATE, Up, answering
-from acceptance.stack_runs import CODER, GROUP, HELPER, LEAD, Runs, container, ended, inside, lay_out, networks, roles, secret_of, token_of
+from acceptance.stack_host import STATE, Up, answering, kept
+from acceptance.stack_runs import CODER, GROUP, HELPER, LEAD, Runs, container, ended, inside, lay_out, mounted, networks, roles, secret_of, token_of
 from acceptance.test_stack_runs import REACHES, everywhere, members
 
 SECRET = "/run/claude-sandbox"  # SBX-36
@@ -131,7 +131,8 @@ def test_SBX_36_SVC_13_the_agents_container_has_its_own_token_and_the_addresses_
     assert addresses(env[ADDRESSES]) == {n: (n, PORTS[n]) for n in there}, f"SBX-36, SVC-71: {env[ADDRESSES]}"
     assert set(token_of(everywhere(host, s.agent))) == {f"container@{of}"}, f"SVC-13: it has the tokens of {set(token_of(everywhere(host, s.agent)))}"
     assert not token_of(json.dumps(c)), "SBX-36: the token is in the container's definition"
-    assert not [m for m in c["Mounts"] if m["Destination"] == "/run/delegation" or m["Source"].startswith(f"{STATE}/delegation")], f"SVC-13: {c['Mounts']}"
+    has = mounted(host, s.agent)
+    assert has and "/run/delegation" not in has and not [at for at in has.values() if at.startswith(f"{STATE}/delegation")], f"SVC-13: {has}"
 
 
 # --- ORC-56, ORC-216, ORC-295, SVC-26: the delegation service over it --------------------------------------------------------------------------------------------------------------------------
@@ -202,10 +203,10 @@ def test_NET_07_SBX_36_of_an_orchestrators_run_that_is_over_no_network_and_no_to
     other, s = run("a project's run"), host.runs.group(LEAD).up()
     own, _ = nets(host, s)
     token = secret_of(host, s.agent)["token"].strip()
-    assert host.run(f"grep -rqs {token} {STATE}").status == 0, "the check itself: the token is not found while the run is up"
+    assert host.run(f"grep -rqs {token} {kept(STATE)}").status == 0, "the check itself: the token is not found while the run is up"
     s.stop()
     s.over()
     assert host.until(lambda: not ended(host, s) and own["Name"] not in {n["Name"] for n in networks(host)}, 60), f"NET-07: there is left {ended(host, s)}"
-    assert host.run(f"grep -rls {token} {STATE}").status != 0, "SBX-33: the token of a run that is over lies in the services' state"
+    assert host.run(f"grep -rls {token} {kept(STATE)}").status != 0, "SBX-33: the token of a run that is over lies in the services' state"
     answering(host)
     assert back(host, other, ALWAYS), "NET-07: another run's network lost a service"

@@ -10,14 +10,16 @@ itself, in a real Docker under a real systemd: stack_host.py.
       .template       the compose file's version (`stack.status`); None: there is no compose file, and every `stack.*` is refused
       .engine         Docker's version, as the broker says it
       .services       {name: its container, as `stack.status` gives it}
+      .volume         the stack's volume, as `stack.status` gives it: {"complete", "free"}; a `stack.up` that adopts completes it
       .fails          {op: an answer in place of its own}, `{"error": …}`
       .silent(name)   from now on the service `name` answers nobody
 
 The broker's operations for the stack, as these tests pin them (ARCHITECTURE.md › The Docker broker names them; its wire, {"v": 1, "op", "args"}):
 
     stack.status   {}                    {"template": <the file's template version, an integer>, "docker": <the engine's version>,
-                                          "services": {<name>: {"running": true | false, "since": <RFC 3339>, "image": <the image's id>}}}
-    stack.up       {}                    null: every service's container is there and runs
+                                          "services": {<name>: {"running": true | false, "since": <RFC 3339>, "image": <the image's id>}},
+                                          "volume": {"complete": <whether it has its content>, "free": <bytes free where it lies>}}
+    stack.up       {}                    null: every service's container is there and runs; with the option `adopt` (ADOPTS), once what the home holds is copied into the volume
     stack.restart  {"service": <name>}   null
     an error                             {"error": <text>}, with "refused": true where the request or the file is not to be taken (RTM-04's `refused`);
                                          without: `failed`"""
@@ -44,6 +46,7 @@ IN_THE_STACK = list(PORTS)  # STK-01, SVC-01: every service of layer 3
 TEMPLATE = "src/broker/compose.yml"  # ARCHITECTURE.md, The stack
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)  # the template's own line, which the file rendered from it keeps
 HOST_IMAGE = "claude-sandbox-host"
+ADOPTS = ({"adopt": True}, {"options": {"adopt": True}})  # `stack.up`'s args as install.sh has the home copied (ARCHITECTURE.md, The stack's options, which does not say whether they are the args themselves)
 
 
 def template_version(root=REPO) -> int | None:
@@ -69,6 +72,7 @@ class Stack:
         self.asked, self.built, self.images, self.containers, self.fails = [], [], [], [], {}
         self.template, self.engine = template_version() or 1, "28.0.4"
         self.services = {n: {"running": True, "since": "2026-12-25T10:00:00Z", "image": "sha256:" + "0" * 64} for n in IN_THE_STACK}
+        self.volume = {"complete": True, "free": 1 << 40}
         self.folder = Path(tempfile.mkdtemp(prefix="stk-", dir="/tmp"))
         self.path = self.folder / "broker.sock"
         self.env = {"CLAUDE_SANDBOX_BROKER": str(self.path), ADDRESSES: value}
@@ -148,7 +152,9 @@ class Stack:
         if op.startswith("stack."):
             if self.template is None:
                 return {"error": "refused: there is no compose file", "refused": True}
-            return {"result": {"template": self.template, "docker": self.engine, "services": self.services} if op == "stack.status" else None}
+            if op == "stack.up" and args in ADOPTS:
+                self.volume["complete"] = True
+            return {"result": {"template": self.template, "docker": self.engine, "services": self.services, "volume": dict(self.volume)} if op == "stack.status" else None}
         return {"error": f"refused: {op}", "refused": True}
 
     def close(self) -> None:

@@ -23,7 +23,7 @@ from support.harness import load
 from acceptance import google_stub, services
 from acceptance.checkout import checkout
 from acceptance.credproxy import Upstream, ok, open_run, request, served
-from acceptance.services import (CREDPROXY, EXECUTOR_UNIT, POLL, Daemon, Executor, Processes, RunsExecutor, UsersExecutor, address_of, greeted, holds, state_dir,
+from acceptance.services import (CREDPROXY, EXECUTORS_LINES, POLL, Daemon, Executor, Processes, RunsExecutor, UsersExecutor, address_of, greeted, holds, state_dir,
                                  token, until)
 
 jobs_tests = load("src/services/tests/acceptance/test_jobs.py")
@@ -276,7 +276,7 @@ def test_POLL_48_JOB_06_with_no_executor_a_project_that_is_not_polled_is_neither
     polled.executor.close()
     time.sleep(1)  # noticed by now
     asking = polled.ask()
-    failed(asking.answer(40), "failed", EXECUTOR_UNIT)
+    failed(asking.answer(40), "failed", EXECUTORS_LINES)
     assert asking.took >= 8, f"JOB-06: failed after {asking.took:.1f} s"  # 10 s from when the service had something for it
     polled.executor = back(polled.home, POLL[1], FILES)
     asking = polled.ask()

@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from acceptance import real_docker
-from acceptance.services import (agent_files, AGENT, EXECUTOR_UNIT, SANDBOX, STATE, Carried, Executor, Processes, UsersExecutor, address_of, ask, close_run, greeted, holds,
+from acceptance.services import (agent_files, AGENT, EXECUTORS_LINES, SANDBOX, STATE, Carried, Executor, Processes, UsersExecutor, address_of, ask, close_run, greeted, holds,
                                  manifest_file, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -466,7 +466,7 @@ def test_AGS_03_a_file_and_a_link_are_copied_as_they_are_and_nothing_without_the
         said = Asking(opened, "agent_home_copy", source=str(src / "file.txt"), target="two.txt", exclude=[]).answer()
         return None if "may have been carried out" in error(said, "failed")["message"] else said
     said = until(asked, 10)
-    assert EXECUTOR_UNIT in error(said, "failed")["message"], said
+    assert EXECUTORS_LINES in error(said, "failed")["message"], said
     assert not (copy / "two.txt").exists(), "USR-04: the service read the user's file itself"
 
 

@@ -196,6 +196,7 @@ def test_WEB_343_STK_05_the_web_driver_in_the_stack_has_no_page(stack):
 @contextlib.contextmanager
 def in_the_web_drivers_place(host):
     """web_stack.ECHO where the web server looks for the web driver, by its names and at its port, and the web driver gone: what the web server alone makes of a request. The web driver is back after it."""
+    assert host.until(lambda: listening(host, WEB), 60), "the check itself: the web driver does not listen"  # it may have been brought up a moment ago
     [port], its = listening(host, WEB), json.loads(host.docker("inspect", WEB))[0]["NetworkSettings"]["Networks"]
     [shared] = set(its) & set(addresses(host, SERVER))
     names_ = {"web", *(its[shared].get("Aliases") or ())}
@@ -208,6 +209,7 @@ def in_the_web_drivers_place(host):
             yield
     finally:
         host.ask("stack.up")
+        host.until(lambda: asked(host, "/api/state").status == 200, 60)
 
 
 # --- what goes through it (WEB-341) ---------------------------------------------------------------------------------------------------------------------------------

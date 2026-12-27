@@ -167,6 +167,14 @@ def test_WEB_15_WEB_20_signed_in_the_web_ui_and_a_demos_subdomain_work(stack, co
     assert at_sign_in(stack, "/", f"0a1b2c-1.{AT}", cookie=cookie).status == 502, "SEC-112"
 
 
+def test_WEB_335_the_command_that_updates_it_has_the_flags_and_no_secret(stack, cookie):
+    """WEB-335, SEC-124: `./install.sh` as the web UI gives it has the sign-in's flags with their values, the names of the three variables that it takes besides and of those that `--env` named, and the value of none."""
+    said = at_sign_in(stack, "/api/server", cookie=cookie).body
+    lacking = [w for w in (f"--sign-in {HOST}", f"--sign-in-port {PORT}", f"--sign-in-domain {DOMAIN}", "--cookie-expire=1h", *CLIENT, *(f"--env {n}" for n in PROXIED)) if not re.search(re.escape(w).replace(r"\ ", "[ =]"), said)]
+    assert "./install.sh" in said and not lacking, f"WEB-335: without {lacking}: {said}"
+    assert not [v for v in (*CLIENT.values(), PROXIED["MY_SECRET"]) if v in said], f"SEC-124: a secret is in {said}"
+
+
 def test_WEB_22_vs_code_gets_no_cookie_of_the_sign_ins(stack, cookie, run):
     """WEB-22, WEB-108: VS Code, under the web UI's own name, answers a request and a WebSocket; what comes to it has the browser's other cookies alone."""
     got = answered(stack, f"{run.page}?folder=/workspace", AT, within=180, port=PORT, tls=True, headers=[("Cookie", f"{cookie}; mine=1; _oauth2_proxy_csrf=y")])
@@ -306,6 +314,9 @@ def test_WEB_338_STK_06_a_renewed_certificate_takes_effect_with_the_next_install
 
 def test_STK_35_STK_28_after_a_boot_it_is_there_and_without_its_image_the_others_are(stack):
     """STK-35, STK-28, SEC-133: the machine boots: the sign-in is there, by the options and secrets it had, and no other way to the web UI. Its image gone, root's unit started as at a boot fetches nothing and starts every other container, and still publishes the web server nowhere."""
+    if stack.h.one is not None:  # what a boot makes of a run is no matter here
+        stack.h.one.stop(), stack.h.one.over()
+        stack.h.one = None
     stack.reboot()
     web_google.play(stack.h)
     assert stack.until(lambda: at_sign_in(stack.h, "/ping").status == 200, 120), f"STK-28: no sign-in after the boot: {stack.h.sh('journalctl --no-pager -b -o cat -u claude-sandbox-stack.service')[-1500:]}"
@@ -326,5 +337,7 @@ def test_INST_161_WEB_19_without_tls_it_listens_over_http_and_without_the_flag_i
     assert got.status == 302 and "accounts.google.com" in got.get("Location"), f"WEB-19: {got}"
     done = stack.h.install_web()
     assert done.status == 0, done.said[-2000:]
-    assert [ln for ln in done.said.splitlines() if re.search(rf"--sign-in\W+{re.escape(HOST)}", ln)] and not [s for s in CLIENT.values() if s in done.said], f"INST-161: {done.said[-1500:]}"
+    for flag, value in (("--sign-in", re.escape(HOST)), ("--env", "HTTPS_PROXY")):
+        assert len([ln for ln in done.said.splitlines() if re.search(rf"(^|\W){flag}\W+{value}\b", ln)]) == 1, f"INST-161: {flag}: {done.said[-1500:]}"
+    assert not [s for s in (*CLIENT.values(), web_google.PROXY) if s in done.said], "INST-161: a value is said"
     assert SIGN_IN not in names(stack.h) and MARK in asked(stack.h, "/").body, f"STK-30: {names(stack.h)}"

@@ -243,6 +243,14 @@ class Stack:
         self.rid(lambda: self.containers()[1])
         return self.containers()[0]
 
+    def stranded(self):
+        """The stack's own containers that Docker starts no more: down as a network went that they were on, a run's that is over (the broker has each member leave first, but one may be
+        starting just then). Compose makes others in their place, with which nothing is lost."""
+        down = {c["Id"]: (c, ids) for c in self.containers()[0].values() if not c["State"]["Running"]
+                and (ids := {n["NetworkID"] for n in ((c.get("NetworkSettings") or {}).get("Networks") or {}).values() if n.get("NetworkID")})}
+        there = set(self.run(["network", "ls", "--quiet", "--no-trunc"]).split()) if down else set()
+        return [c for c, ids in down.values() if ids - there]
+
     def rid(self, listed):
         """Every container of `listed()` removed, by its ID; DockerFailed where one stays."""
         why = ""
@@ -579,7 +587,9 @@ class Stack:
             missing = self.missing(config, options)
             services = [name for name in config["services"] if name not in missing]
             said = self.mount(config, user, services, options)
-            running = {name: c for name, c in self.cleared().items() if c["State"]["Running"]}
+            self.cleared()
+            self.rid(self.stranded)
+            running = {name: c for name, c in self.containers()[0].items() if c["State"]["Running"]}
             ours = {port for c in running.values() for port in published_by(c)}  # one that moves from one container of the stack to another is not taken
             for service, address, port in ports(config):
                 if service in services and service not in running and port not in ours and in_use(address, port):

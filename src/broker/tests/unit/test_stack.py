@@ -291,6 +291,18 @@ def test_SEC_121_one_that_cannot_be_removed_stops_it_before_compose_changes_anyt
     assert world.calls() == [] and "claude-sandbox-poll-1" in world.there()
 
 
+def test_STK_03_NET_07_one_that_does_not_run_and_was_on_a_network_that_is_gone_is_made_anew(world):
+    """Regression: Docker starts it no more ("network … not found"), and the whole stack failed to come up. One that runs is left, and so is one whose networks are all there or that never had one."""
+    def on(name, running, *ids):
+        return {**container(name, running=running), "NetworkSettings": {"Networks": {f"n{i}": {"NetworkID": i} for i in ids}}}
+    world.says["ls"] = (0, "there\n", "")
+    world.containers = [on("claude-sandbox-agent-1", False, "there", "gone"), on("claude-sandbox-poll-1", False, "there", ""), on("claude-sandbox-user-executor-1", True, "gone")]
+    world.stack().restart("poll")
+    assert len(world.there()) == 3, "STK-08: a restart touches no other"
+    world.stack().up()
+    assert world.there() == ["claude-sandbox-poll-1", "claude-sandbox-user-executor-1"] and len(world.calls("up")) == 2
+
+
 def test_a_container_that_goes_while_it_is_looked_at_fails_nothing(world, monkeypatch):
     """A one-off's, say: Docker lists it, and has none of that id a moment later."""
     world.containers = [container("claude-sandbox-agent-1"), container("mine")]

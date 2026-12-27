@@ -89,6 +89,8 @@ PARTS = {
         {"part": "the stack's host: the update from earlier versions", "dist": "load", "take": "tests/acceptance/test_stack_update.py"},
         {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
             "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "services_install", "stack_install", "sweep_timer", "units"))])},
+        # The host image for the container registry (host_image.py): one test builds it on the runner's own Docker, for minutes.
+        {"part": "the host image for the registry", "dist": "load", "take": "tests/acceptance/test_ci_host_image.py"},
         # What the code and the workflows are to keep to: each check over a copy of the repository, some tens of seconds a file.
         {"part": "the repository's own checks", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
             "ci_auto_merge", "ci_lab", "ci_mermaid", "ci_parts", "ci_pull_request", "ci_push", "ci_trace", "code_owners", "core_names_no_plugin", "layers", "logging_code", "logging_container_code",

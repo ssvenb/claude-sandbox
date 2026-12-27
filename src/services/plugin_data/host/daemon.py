@@ -31,7 +31,6 @@ The standard library alone.
 """
 from __future__ import annotations
 
-import shutil
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -45,7 +44,6 @@ from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Service  # noqa: E402
 from services.plugin_data.host.entries import ENTRY_MAX, SCOPES, SERVICE, key_ok  # noqa: E402
 
-FILES = "files"  # in the service's directory and in a run's: see restore()
 CALLERS = ("plugin", "poll")
 
 
@@ -98,12 +96,6 @@ class PluginData(Service):
 
     def namespace(self, env):
         return Storage("plugin-data", {**RUNS, "run-entries": ("log", 3), "entries": ("log", 2)}, env)
-
-    def restore(self) -> None:
-        """The working copies a service of before stage 4's part 4.3b2 made of entries, keys among them, are nobody's any more."""
-        for folder in (self.dir / FILES, *self.dir.glob(f"runs/*/{FILES}")):
-            shutil.rmtree(folder, ignore_errors=True)
-        super().restore()
 
     def forgetting(self, run_id: str) -> None:
         for key in self.of_run(run_id):

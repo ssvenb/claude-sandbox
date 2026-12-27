@@ -4,8 +4,9 @@ on this machine. It connects to the services that have jobs for it, takes the jo
 process of its own (the driver interface's job command: `views.py job KIND ARG…`) under a supervisor that ends it with
 everything it started, and sends back what it prints and how it ended (JOB-05). It listens nowhere.
 
-    executor.py          the user's, which its systemd user unit runs (JOB-03): its environment is the environment
-                         file's (JOB-04), its token its own file's (SEC-99): the jobs without a run
+    executor.py          the user's, the container `user-executor` of the stack (JOB-03): its environment is the environment
+                         file's over its image's (JOB-04), its token its own file's (SEC-99): the jobs without a run. It says that it is
+                         ready (STK-06) by a file, there while it is connected to each service
     executor.py          a run's, the program of a container of the run's own (JOB-02, SBX-32), handed the token of `executor@<run>` and the run's plan,
                          which it lays out for its jobs: the run's job and its other jobs, until the run's job has ended
 
@@ -191,7 +192,7 @@ import threading  # noqa: E402
 from pathlib import Path  # noqa: E402
 from typing import NamedTuple  # noqa: E402
 
-if __name__ == "__main__":  # as its unit, or its container, runs it: the core's packages, from the same checkout
+if __name__ == "__main__":  # as its container runs it: the core's packages, from the same checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import SANDBOX, Repeated, get_logger  # noqa: E402
@@ -586,7 +587,10 @@ class Executor:
         for link in self.links:
             link.start()
         log.info(f"takes the jobs of {f'the run {self.run}' if self.run else 'the user'}")
+        ready = False
         while not self.ending.wait(0.1):
+            if self.run is None and ready is not (now := all(link.connected.is_set() for link in self.links)):
+                ready = environment.ready(now)
             if self.stage is not None and self.stage.gone.is_set():
                 self.stage.told.wait(SAY_SO)
                 break
@@ -616,7 +620,7 @@ def main() -> int:
             log.error(f"cannot start: {e.message}")
             return 1
     else:
-        from interfaces.driver.host import plan  # a run's alone: the user's executor is restarted for what it loads itself (JOB-03)
+        from interfaces.driver.host import plan  # a run's alone: the user's executor needs none of it
         if (planned := plan.handed()) is not None:
             plan.laid_out(planned)
     executor = Executor(own, dict(os.environ))

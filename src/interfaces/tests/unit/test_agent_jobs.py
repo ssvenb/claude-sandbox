@@ -14,6 +14,7 @@ from common.host import Die
 from interfaces.agent.host import agents as agent_interface
 from interfaces.driver.host import agent_jobs
 from interfaces.plugin.host import plugins as plugin_interface
+from support import sign_ins
 from support.harness import REPO
 
 # The job command (views.py job KIND ARG…) over agents of the test's own.
@@ -23,7 +24,10 @@ from pathlib import Path
 sys.path.insert(0, sys.argv.pop(1))
 from interfaces.agent.host import agents
 agents.ROOT = Path(sys.argv.pop(1))
-from interfaces.driver.host import jobs
+from interfaces.driver.host import agent_jobs, jobs
+sys.path.insert(0, sys.argv.pop(1))
+from support import sign_ins
+agent_jobs.agent_command = sign_ins.agent_command
 sys.exit(jobs.main(["job", *sys.argv[1:]]))
 """
 
@@ -32,7 +36,16 @@ sys.exit(jobs.main(["job", *sys.argv[1:]]))
 def agent(signing_agent, tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("SANDBOX_SETTINGS_DIR", raising=False)
+    (tmp_path / "home/.a").mkdir(parents=True)
+    monkeypatch.setattr(agent_jobs, "agent_command", sign_ins.agent_command)
     return signing_agent
+
+
+@pytest.fixture
+def login(tmp_path):
+    """Agent a's login file of the user."""
+    return tmp_path / "home/.a/login.json"
 
 
 @pytest.fixture
@@ -40,7 +53,7 @@ def sign_in(agent, tmp_path):
     """sign_in(name, code): the sign-in's job, a process of its own handed `code`: its status, the JSON values it
     answered, its complaint."""
     def run(name, code="good"):
-        done = subprocess.run([sys.executable, "-c", JOB, str(REPO / "src"), str(tmp_path / "agents"), "agent-sign-in", name],
+        done = subprocess.run([sys.executable, "-c", JOB, str(REPO / "src"), str(tmp_path / "agents"), str(REPO / "tests"), "agent-sign-in", name],
                               input=f"{code}\n", capture_output=True, text=True, timeout=60)
         return done.returncode, [json.loads(line) for line in done.stdout.splitlines()], done.stderr.strip()
     return run
@@ -60,20 +73,60 @@ LINK = "https://claude.com/x?a=1"
 
 def test_an_agents_sign_in_gives_the_link_and_signs_in_with_its_code(sign_in):
     """The link as it is printed, out of its hyperlink; then what failed of the follow-up ("": nothing)."""
-    assert sign_in("a") == (0, [LINK, ""], "")
+    assert sign_in("a") == (0, [{"link": LINK}, ""], "")
     status, said, why = sign_in("a", "bad")
-    assert (status, said, why) == (1, [LINK], "Bad code")
+    assert (status, said, why) == (1, [{"link": LINK}], "Bad code")
+
+
+def test_USR_23_the_login_is_in_the_users_file_beside_what_else_it_has_theirs_alone(sign_in, login):
+    login.write_text('{"token": "old", "other": 1}')
+    assert sign_in("a", "bad")[0] == 1 and json.loads(login.read_text()) == {"token": "old", "other": 1}
+    assert sign_in("a")[0] == 0 and json.loads(login.read_text()) == {"token": "new", "other": 1}
+    assert login.stat().st_mode & 0o777 == 0o600 and [p.name for p in login.parent.iterdir()] == ["login.json"]
+
+
+def test_USR_23_a_sign_in_that_leaves_no_login_or_no_json_has_failed(sign_in, agent, login):
+    for leaves, why in (("", "the sign-in left no login"), ("mkdir -p ~/.a; echo nothing >~/.a/login.json", "no JSON object")):
+        agent.write_text(f"#!/bin/sh\necho {LINK}\nread c\n{leaves}\nexit 0\n")
+        status, said, complaint = sign_in("a")
+        assert (status, said) == (1, [{"link": LINK}]) and why in complaint and not login.exists()
+
+
+def test_USR_23_a_login_file_that_is_a_link_is_left_as_it_is(sign_in, login, tmp_path):
+    (tmp_path / "elsewhere").write_text("{}")
+    login.symlink_to(tmp_path / "elsewhere")
+    status, _, why = sign_in("a")
+    assert status == 1 and "is a link" in why and (tmp_path / "elsewhere").read_text() == "{}"
+
+
+def test_SBX_58_what_the_build_prints_comes_before_the_link(sign_in, tmp_path, monkeypatch):
+    monkeypatch.setenv("PLAYED", str(tmp_path))
+    (tmp_path / "build").write_text("Step 1\n")
+    assert sign_in("a") == (0, [{"building": "Step 1\n"}, {"link": LINK}, ""], "")
+
+
+def test_AGS_16_the_login_is_where_this_machines_settings_have_the_config_directory(agent, tmp_path, monkeypatch):
+    manifest = {"signedIn": ["cli"], "settings": [{"key": "dir", "env": "A_DIR", "scope": "system"}],
+                "userFiles": [{"env": "A_DIR", "default": "~/.a", "kind": "directory", "writes": ["login.json"]}, {"default": "~/.a.json", "kind": "file"}]}
+    assert agent_jobs._login("a", manifest) == (tmp_path / "home/.a/login.json", ".a/login.json")
+    (tmp_path / "home/.config/claude-sandbox").mkdir(parents=True)
+    (tmp_path / "home/.config/claude-sandbox/settings.json").write_text(json.dumps({"agents": {"a": {"dir": "~/else"}}}))
+    assert agent_jobs._login("a", manifest) == (tmp_path / "home/else/login.json", ".a/login.json")
+    with pytest.raises(Die, match="no login file"):
+        agent_jobs._login("a", {"userFiles": [{"default": "~/.a", "kind": "directory"}]})
 
 
 @pytest.mark.parametrize("code", ["", "  "])
 def test_a_sign_in_takes_a_code(sign_in, code):
-    assert sign_in("a", code) == (1, [LINK], "no code")
+    assert sign_in("a", code) == (1, [{"link": LINK}], "no code")
 
 
 @pytest.mark.parametrize("name", ["b", "nope", "../agents/b", ""])
-def test_an_agent_without_a_sign_in_says_so(agent, name):
+def test_an_agent_without_a_sign_in_says_so(agent, name, tmp_path):
+    with pytest.raises(Die, match="has no suggestions"):
+        agent_jobs._command(name, "suggest", "suggestions")
     with pytest.raises(Die, match="has no sign-in"):
-        agent_jobs._command(name, "signIn", "sign-in")
+        agent_jobs._in_a_container(name, "signIn", "sign-in", agent_jobs.Login(tmp_path, "x"))
 
 
 def test_a_sign_in_that_prints_no_link_says_what_it_printed(sign_in, agent):
@@ -84,31 +137,14 @@ def test_a_sign_in_that_prints_no_link_says_what_it_printed(sign_in, agent):
 
 def test_a_sign_in_that_fails_without_a_word_says_it_failed(sign_in, agent):
     agent.write_text("#!/bin/sh\necho https://x\nread c\nexit 1\n")
-    assert sign_in("a") == (1, ["https://x"], "the sign-in failed")
-
-
-def test_a_sign_in_that_cannot_run_says_why(sign_in, agent):
-    agent.write_text("#!/no/such/shell\n")
-    status, said, why = sign_in("a")
-    assert (status, said) == (1, []) and "cannot run" in why and "No such file" in why
+    assert sign_in("a") == (1, [{"link": "https://x"}], "the sign-in failed")
 
 
 def test_an_agents_command_is_a_list_of_strings(agent, tmp_path):
     for command in ("cli login", [], ["cli", 1]):
         (tmp_path / "agents/a/agent.json").write_text(json.dumps({"signIn": command}))
         with pytest.raises(Die, match="has no sign-in"):
-            agent_jobs._command("a", "signIn", "sign-in")
-
-
-def test_an_agents_cli_is_found_in_local_bin_off_the_path(agent, tmp_path, monkeypatch):
-    """A service's PATH may lack ~/.local/bin, where installers put CLIs."""
-    (tmp_path / "home/.local/bin").mkdir(parents=True)
-    there = agent.rename(tmp_path / "home/.local/bin/cli")
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    assert agent_jobs._command("a", "signIn", "sign-in") == (tmp_path / "agents/a", [str(there), "login"])
-    monkeypatch.setenv("HOME", str(tmp_path / "none"))
-    with pytest.raises(Die, match="cli is not installed on the server"):
-        agent_jobs._command("a", "signIn", "sign-in")
+            agent_jobs._in_a_container("a", "signIn", "sign-in", agent_jobs.Login(tmp_path, "x"))
 
 
 # --- after_sign_in (AGS-12) ----------------------------------------------------------------------------
@@ -121,7 +157,7 @@ def test_an_agents_sign_in_runs_its_after_sign_in_hooks_once_signed_in(sign_in, 
     agent_py(tmp_path, "a", f"{RAN}\napi.after_sign_in(lambda: open(here('ran'), 'a').write('and again\\n'))")
     assert sign_in("a", "bad")[0] == 1
     assert not (tmp_path / "agents/a/ran").exists()
-    assert sign_in("a") == (0, [LINK, ""], "")
+    assert sign_in("a") == (0, [{"link": LINK}, ""], "")
     assert (tmp_path / "agents/a/ran").read_text() == "ran\nand again\n"
 
 
@@ -130,7 +166,7 @@ def test_an_agents_sign_in_runs_its_after_sign_in_hooks_once_signed_in(sign_in, 
 def test_an_after_sign_in_hook_that_fails_leaves_the_agent_signed_in_and_is_said(sign_in, tmp_path, fails, why):
     """AGT-81, WEB-277 (#392): the sign-in done, the failing hook's report, naming the agent and why, is its answer."""
     agent_py(tmp_path, "a", f"api.after_sign_in(lambda: {fails})")
-    assert sign_in("a") == (0, [LINK, f"a: the after-sign-in hook failed: {why}"], "")
+    assert sign_in("a") == (0, [{"link": LINK}, f"a: the after-sign-in hook failed: {why}"], "")
 
 
 @pytest.mark.parametrize("bash", ["after-sign-in.sh", "home.sh"])
@@ -145,18 +181,24 @@ def test_an_agent_with_a_bash_host_side_runs_no_follow_up(sign_in, tmp_path, bas
 def test_what_a_follow_up_hook_prints_is_no_answer_of_the_jobs(sign_in, tmp_path):
     """SVC-46: its standard output is the job's standard error."""
     agent_py(tmp_path, "a", "api.after_sign_in(lambda: (print('from the hook', flush=True), os.system('echo from what it starts')))")
-    assert sign_in("a") == (0, [LINK, ""], "from the hook\nfrom what it starts")
+    assert sign_in("a") == (0, [{"link": LINK}, ""], "from the hook\nfrom what it starts")
 
 
 # --- whether it is signed in, what it suggests -----------------------------------------------------------
 
-def test_an_agents_sign_in_check_is_its_signed_in_command_exiting_0(agent, tmp_path):
-    (tmp_path / "agents/a/agent.json").write_text(json.dumps({"signedIn": ["cli", "status"]}))
-    agent.write_text('#!/bin/sh\n[ -e "$0.in" ]\n')
+def test_an_agents_sign_in_check_is_its_signed_in_command_exiting_0_with_the_login(agent, tmp_path, login, monkeypatch):
+    """AGS-16, AGS-17: without a login file no container is asked for; with one the command has it at its default place."""
+    manifest = json.loads((tmp_path / "agents/a/agent.json").read_text())
+    (tmp_path / "agents/a/agent.json").write_text(json.dumps({**manifest, "signedIn": ["cli", "status"]}))
+    agent.write_text("#!/bin/sh\ngrep -q good ~/.a/login.json\n")
+    with monkeypatch.context() as m:
+        m.setattr(agent_jobs, "agent_command", None)
+        assert agent_jobs.signed_in("a") is False
+    login.write_text('"lapsed"')
     assert agent_jobs.signed_in("a") is False
-    (tmp_path / "cli.in").touch()
+    login.write_text('"good"')
     assert agent_jobs.signed_in("a") is True
-    with pytest.raises(Die, match="has no sign-in check"):
+    with pytest.raises(Die, match="no login file"):
         agent_jobs.signed_in("b")
 
 

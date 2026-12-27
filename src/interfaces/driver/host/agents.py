@@ -39,14 +39,22 @@ def _asked(env, op: str, *args):
 
 
 def signed_in(name: str, env=None) -> bool:
-    """Whether the agent's CLI on this machine is signed in: its `signedIn` command exits 0."""
+    """Whether the agent's program takes the user's login: its `signedIn` command, in a container of the agent's image, exits 0. False without a login file (AGS-17)."""
     return _asked(env, "signed_in", name)
 
 
-def sign_in(name: str, env=None) -> str:
-    """Starts the agent's sign-in (its `signIn` command), dropping one of it still under way, and
-    gives the link it prints: the page to sign in at, which ends on a code for sign_in_code."""
-    return _asked(env, "sign_in", name)
+def sign_in(name: str, env=None):
+    """Starts the agent's sign-in (its `signIn` command, in a container of its image), dropping one of it still under way: {"building": text} each as that image is built
+    first, where there is none (WEB-339), last {"link": what it prints}: the page to sign in at, which ends on a code for sign_in_code."""
+    with _asked(env, "sign_in", name) as stream:
+        for said in stream:
+            if "error" in said:
+                raise HookFailed(said["error"]["message"])
+            if "event" in said:
+                yield said["event"]
+                if "link" in said["event"]:
+                    return
+    raise HookFailed("the agent service went before the sign-in gave its link: start it again")
 
 
 def sign_in_code(name: str, code: str, env=None) -> str:

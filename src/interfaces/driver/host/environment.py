@@ -1,18 +1,19 @@
-"""The host services' environment file (INST-88..INST-95): ~/.config/claude-sandbox/environment,
-which install.sh writes (one NAME=VALUE line each, the value as it is), and which the web UI server,
-the orchestrator driver, the user's job executor and every service daemon each read themselves, as the
-user, at start.
+"""The environment file (INST-88..INST-95): ~/.config/claude-sandbox/environment, one NAME=VALUE line each, the value as it is. install.sh hands it to root's
+program, from which the user's executor and the sweep each have it in their container, and writes it for the drivers that are still on the host; each reads it itself at its start.
 
-    environment.load()               this process's environment from the file: PATH and the
-                                     sandbox's settings over those it inherited (INST-90); Refused
+    environment.load()               this process's environment from the file, over what it inherited (INST-90): Refused
                                      where the file is missing or unsafe (INST-91, INST-94)
-    environment.start(log)           the same for a service's start: a refusal ends the process,
+    environment.start(log)           the same for a program's start: a refusal ends the process,
                                      the file named
+    environment.host_name()          the host's name, as the file has it (USR-10)
+    environment.ready(connected)     what such a program's container is known to be ready by (STK-06)
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
+import socket
 import stat
 import sys
 from pathlib import Path
@@ -20,13 +21,14 @@ from pathlib import Path
 from interfaces.service.host.client import ADDRESSES
 
 FILE = ".config/claude-sandbox/environment"
-NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", ADDRESSES, "CLAUDE_SANDBOX_LOG")
-# What the file lacks of these is unset; PATH, which install.sh always writes, is kept.
-UNSET = NAMES[1:]
+READY = Path("/tmp/claude-sandbox-ready")  # as src/broker/compose.yml looks for it
+# What stays as the container, or the driver's unit, has it, whatever the file says: where programs, the services and the certificate authorities are.
+OWN = ("PATH", "HOME", ADDRESSES, "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE")
+UNSET = ("SANDBOX_SETTINGS_DIR", "CLAUDE_SANDBOX_LOG")  # what the file lacks of these is unset
 
 
 class Refused(Exception):
-    """The file is missing, or not one to take PATH from."""
+    """The file is missing, or not one to take an environment from."""
 
 
 def path() -> Path:
@@ -34,8 +36,8 @@ def path() -> Path:
 
 
 def read(file: Path | None = None) -> dict[str, str]:
-    """The file's NAMES, as it gives them. Refused where it is missing (INST-91), a link, not the
-    user's own, or writable by its group or others (INST-94): whoever can write it picks PATH."""
+    """The file's variables but OWN, as it gives them. Refused where it is missing (INST-91), a link, not the
+    user's own, or writable by its group or others (INST-94): whoever can write it chooses what its readers go by."""
     file = file or path()
     try:
         fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -60,13 +62,13 @@ def read(file: Path | None = None) -> dict[str, str]:
     values = {}
     for line in data.split("\n"):
         name, eq, value = line.partition("=")
-        if eq and name in NAMES:
+        if eq and name and name not in OWN:
             values[name] = value
     return values
 
 
 def load(environ=None, file: Path | None = None) -> dict[str, str]:
-    """Takes the file's NAMES into `environ` (this process's), over what it inherited, and unsets
+    """Takes the file's variables into `environ` (this process's), over what it inherited, and unsets
     each setting the file lacks (INST-90). What it took."""
     environ = os.environ if environ is None else environ
     values = read(file)
@@ -77,9 +79,24 @@ def load(environ=None, file: Path | None = None) -> dict[str, str]:
     return values
 
 
+def host_name() -> str:
+    """USR-10: the host's name as the file has it, which a container's own is not; this machine's where there is no sound file."""
+    try:
+        return read().get("SANDBOX_HOST_NAME") or socket.gethostname()
+    except Refused:
+        return socket.gethostname()
+
+
+def ready(connected: bool) -> bool:
+    """STK-06: whether this program of a container of the stack is connected to each service it uses, said to the container's health check."""
+    with contextlib.suppress(OSError):  # a test's, beside another's
+        READY.touch() if connected else READY.unlink(missing_ok=True)
+    return connected
+
+
 def start(log) -> None:
-    """load() at a service's start; a refusal ends it, logged as one error line naming why (LOG-17)
-    with the service's diagnostics logger `log`."""
+    """load() at a program's start; a refusal ends it, logged as one error line naming why (LOG-17)
+    with its diagnostics logger `log`."""
     try:
         load()
     except Refused as e:

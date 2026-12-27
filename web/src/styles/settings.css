@@ -37,6 +37,8 @@
   /* A window still being read: its head, and a spinner in its middle. */
   dialog .loading-sheet { display: flex; flex-direction: column; height: min(420px, calc(100vh - 50px)); }
   dialog .loading-sheet .body { display: grid; place-items: center; }
+  dialog pre.build { margin: 0 0 14px; padding: 10px 14px 12px; height: 34vh; overflow: auto; border: 1px solid var(--rule); border-radius: 12px; background: var(--sunk);
+                     color: var(--muted); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
   dialog .hint { margin: 0; padding: 12px 0; color: var(--muted); font-size: 13px; }
 
   /* The sheet's path: one line of type, the layers above lighter than the sheet's own name. */

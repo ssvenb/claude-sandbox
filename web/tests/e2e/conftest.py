@@ -5,6 +5,7 @@ web/index.html links a stylesheet from fonts.googleapis.com, and a page's load e
 slow or failed request there would fail a test. Every browser context the tests open serves it from a
 stand-in, an empty stylesheet: the pages fall back to their local fonts (#409)."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -12,12 +13,13 @@ import time
 import urllib.request
 
 import pytest
+from interfaces.service.host.sandbox import Client
 from support.browser import DOCKER, RUN, tool
-from acceptance.services import AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon as ServiceDaemon, data_folder, service_daemon, until
+from acceptance.services import ADDRESSES, AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon as ServiceDaemon, data_folder, service_daemon, until
 from support.records import put_beside
 from support.harness import REPO, host_environment, fake_engine
 from support.poll import write_whole
-from support.web import FAKE_DOCKER, STUB, vscode_engine
+from support.web import FAKE_DOCKER, STUB, signed_in, vscode_engine
 
 FONTS = "https://fonts.googleapis.com/**"
 
@@ -130,8 +132,10 @@ def board(tmp_path, browser, ui_dist):
     env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
            "SHELL": "/bin/sh", "STUB_BOOT": "0.02", "STUB_OPENS_RUN": "1", "STUB_KEEPS_NO_RECORD": "1", "STUB_DIR": str(sandbox),
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
+           ADDRESSES: os.environ[ADDRESSES],  # the environment file does not say it (INST-90)
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")}
     host_environment(tmp_path, env)
+    signed_in(tmp_path)
     # HOME's session daemon: the sandbox service's, of this checkout, as its unit has it answer (INST-142).
     daemon = service_daemon(tmp_path, SANDBOX, env, root=sandbox)
     # And the other services a run is opened on, as their units have them answer: deleting a run's last
@@ -217,8 +221,9 @@ def board(tmp_path, browser, ui_dist):
     page.project, page.hold, page.commands = project, sandbox / "hold", sandbox / "commands"
     yield page
     context.close()
-    for s in json.load(urllib.request.urlopen(base + "/api/state"))["sessions"]:  # they would outlive the server
-        urllib.request.urlopen(urllib.request.Request(f"{base}/api/sessions/{s['id']}", method="DELETE"))
+    held = Client(env)  # not the server's list, which needs the settings, and so the user's executor, which a test may have stopped (sign_ins.signing)
+    for s in held.list():  # they would outlive the server
+        held.remove(s["id"])
     for _ in range(100):  # each one's folder goes once it has ended
         if not any(tmp_path.glob(".local/state/claude-sandbox/sessions/*/meta.json")):
             break

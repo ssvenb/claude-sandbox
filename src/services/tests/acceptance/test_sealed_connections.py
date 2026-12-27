@@ -46,9 +46,8 @@ def each(home, request):
 @pytest.fixture
 def debugging(home):
     """The credentials service, its diagnostics at debug."""
-    file = home / ".config/claude-sandbox/environment"
-    file.write_text(file.read_text() + "CLAUDE_SANDBOX_LOG=debug\n")
     d = Daemon(home)
+    d.env["CLAUDE_SANDBOX_LOG"] = "debug"  # its container's (SVC-07)
     yield d.start()
     d.stop()
 

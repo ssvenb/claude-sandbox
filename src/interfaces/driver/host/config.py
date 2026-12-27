@@ -515,7 +515,7 @@ def project_file(env: dict, name: str) -> Path:
         raise Die(f"No project '{name}': there is no {path} (a project's name is that of a file in {projects_dir(env)},"
                   " without .json, neither empty nor holding '/' nor starting with '.')")
     if not path.is_file():
-        raise Die(f"No project '{name}': there is no {path}")
+        raise Die(f"No project '{name}': there is no {path}" + (f" but a link that leads to no file here: {scopes.SEEN}" if path.is_symlink() else ""))
     return path
 
 

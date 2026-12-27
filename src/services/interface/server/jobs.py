@@ -41,7 +41,7 @@ LOOK = 0.2  # seconds between two looks of an executor's stream at whether it is
 FIRST_LINE = 2000  # characters of a failed job's first line of standard error kept for its message
 SAID = 1 << 16  # bytes of a job's standard error kept
 USERS = "executor"  # the user's executor's identity
-UNIT = "claude-sandbox-jobs.service"  # its systemd user unit (JOB-03)
+LINES = "sudo journalctl -t claude-sandbox-user-executor"  # what says more of it (JOB-06)
 
 
 class Failed(Error):
@@ -194,7 +194,7 @@ class Jobs:
 
     def absent(self, identity: str) -> Error:
         """JOB-06."""
-        who = f"the user's job executor is not connected to the {self.service.name} service: see systemctl --user status {UNIT}" \
+        who = f"the user's job executor is not connected to the {self.service.name} service: see {LINES}" \
             if identity == USERS else f"the run's job executor {identity} is not connected to the {self.service.name} service"
         return Error("failed", who)
 

@@ -210,7 +210,7 @@ def test_SBX_23_JOB_08_the_same_server_answers_once_the_sandbox_service_was_made
     started."""
     s = vscode()
     before = container(host, s.name)
-    assert "result" in host.ask("stack.restart", service="sandbox")
+    assert "result" in host.ask("stack.restart", container="sandbox")
     answering(host)
     said = []
     assert host.until(lambda: said.__setitem__(slice(None), [where(host, s)]) or "ok" in said[0], 90, 1), f"SBX-23: {said}"

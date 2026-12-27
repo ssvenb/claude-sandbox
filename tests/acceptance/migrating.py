@@ -1,7 +1,7 @@
 """The migration script (REQUIREMENTS.md › Installation and running › The migration script: MIG-01 to MIG-16; SECURITY.md: SEC-134, SEC-135; ARCHITECTURE.md › Migrations), for the files that test it and for no other: test_migration.py, test_migration_cases.py, test_migration_code.py, test_migration_install.py,
 test_migration_install_host.py and test_stack_update.py. They go with it, and this file too (MIG-16).
 
-It moves an installation of the version before to what the integration branch has: it ends its sessions, copies what is kept of it in the three directories of the home into the stack's volume (MIG-06, MIG-07, MIG-11, MIG-12), and removes its Docker broker, all of its units, the web UI's launcher and the environment file; ./install.sh registers anew what is a unit still. The three
+It moves an installation of the version before to what the integration branch has: it ends its sessions, copies what is kept of it in the three directories of the home into the stack's volume (MIG-06, MIG-07, MIG-11, MIG-12), and removes its Docker broker, all of its units, the web UI's launcher and the environment file; ./install.sh registers anew what is a unit still, a driver's alone: the sweep is a container of the stack. The three
 directories stay, and it names them with the command that removes them (MIG-15), but for the service key and the two tokens in one of them, by which the stack goes until step 5.11.
 
     migrate(host, …)            the command that migrates, on a host of the test's own (stack_host.py), as root: what it said. Named here alone

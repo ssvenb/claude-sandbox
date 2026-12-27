@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from acceptance.services import (ADDRESSES, AGENT, CREDPROXY, EXECUTOR_UNIT, POLL, SANDBOX, Daemon, Executor, address_of, ask,
+from acceptance.services import (ADDRESSES, AGENT, CREDPROXY, EXECUTORS_LINES, POLL, SANDBOX, Daemon, Executor, address_of, ask,
                                  close_run, greeted, let_go, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -157,11 +157,11 @@ def test_SVC_44_SVC_45_a_job_without_a_run_goes_to_the_users_executor_with_no_en
 
 def test_JOB_06_without_the_executor_for_10_s_the_call_fails_naming_it(daemon):
     """JOB-06, side by side: a run's mint while its executor is not connected, and a token without a run while the user's
-    is not: each is answered `failed` after 10 s, naming executor@<run> and claude-sandbox-jobs.service."""
+    is not: each is answered `failed` after 10 s, naming executor@<run> and the command that shows the user's executor's lines."""
     home = daemon.home
     opened(home)
     asked = [Asked(home, "mint", {"run": RUN}), Asked(home, "token", {"type": "widget-key", "project": "p"}, "plugin:asker")]
-    for a, named in zip(asked, (f"executor@{RUN}", EXECUTOR_UNIT)):
+    for a, named in zip(asked, (f"executor@{RUN}", EXECUTORS_LINES)):
         failed(a.answer(60), "failed", named)
         assert a.took >= 9.9, f"JOB-06: answered after {a.took:.1f} s"
 
@@ -558,7 +558,7 @@ def test_POLL_47_with_no_executor_a_get_fails_after_10_s_and_one_that_connects_l
     answered with the view."""
     began = time.monotonic()  # before the service can have asked for its paths
     unasked.daemon.start()
-    failed(unasked.get().answer(60), "failed", EXECUTOR_UNIT)
+    failed(unasked.get().answer(60), "failed", EXECUTORS_LINES)
     assert time.monotonic() - began >= 9.9, f"JOB-06: no executor waited for: failed after {time.monotonic() - began:.1f} s"
     unasked.serves()
     with unasked.executor() as executor:

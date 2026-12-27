@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from common.host import Die
-from interfaces.driver.host import plan_job, runs, views
+from interfaces.driver.host import plan_job, runs, scopes, views
 
 IN_ITS_CONTAINER = ["/opt/venv/bin/python", "/opt/claude-sandbox/src/interfaces/driver/host/__main__.py"]  # a run's process there: the host image's (STK-07)
 RUN = ["--run-id", "0a1b2c"]
@@ -168,4 +168,4 @@ def test_USR_02_the_job_answers_a_run_worked_out_from_its_input_or_why_there_can
     said = json.loads(done.stdout)
     assert said["plan"]["run"]["env"]["OF_THE_STARTER"] == "1" and said["key"] == f"{tmp_path}/0a1b2c" and said["argv"] == [*IN_ITS_CONTAINER, "--run-id", "0a1b2c"]
     done = job(env={**env, "PROJECT_CONFIG_FILE": "/nope.json"})
-    assert (done.returncode, done.stdout, done.stderr) == (1, "", "No project file /nope.json (PROJECT_CONFIG_FILE).\n")
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", "No project file /nope.json (PROJECT_CONFIG_FILE): " + scopes.SEEN + ".\n")

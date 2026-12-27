@@ -183,7 +183,7 @@ def test_NET_06_ORC_64_a_service_made_anew_is_on_the_agents_networks_again_and_t
         host.docker("rm", "--force", *ids.values())
         assert "result" in host.ask("stack.up")
     else:
-        assert "result" in host.ask("stack.restart", service=which)
+        assert "result" in host.ask("stack.restart", container=which)
     answering(host)
     now = host.ids()
     assert all(now[n] != ids[n] for n in ([which] if which in ids else ids)), "the check itself: the container is the one of before"

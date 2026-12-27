@@ -83,7 +83,7 @@ def test_NET_06_the_credential_proxy_made_anew_is_on_the_60_networks_of_20_runs_
     late = []
     for _ in range(TRIES):
         since = host.sh("date +%s.%N").strip()
-        assert "result" in host.ask("stack.restart", service="credproxy")
+        assert "result" in host.ask("stack.restart", container="credproxy")
         assert host.until(lambda: set(on(host)) >= set(before), 240), f"NET-06: the credential proxy is not on {len(set(before) - set(on(host)))} of {len(before)} networks again"
         assert on(host) == before, f"NET-06: it was on {sorted(before)} and is on {sorted(on(host))}"
         connects = took(host, since)

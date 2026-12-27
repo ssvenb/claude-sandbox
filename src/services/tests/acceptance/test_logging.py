@@ -4,8 +4,8 @@ Logging as the credential proxy does it (SEC-86..SEC-88).
 
 Each daemon is started as its container starts it (acceptance/services.py's Daemon), its standard output
 and error a file the test reads: no journal's stream, so its diagnostic lines are
-`TIMESTAMP LEVEL COMPONENT: MESSAGE` (LOG-10). Debug is on where the environment file (INST-88,
-INST-90) says CLAUDE_SANDBOX_LOG=debug."""
+`TIMESTAMP LEVEL COMPONENT: MESSAGE` (LOG-10). Debug is on where the service's container has
+CLAUDE_SANDBOX_LOG=debug (SVC-07)."""
 import os
 import re
 import socket
@@ -35,9 +35,7 @@ def lines(text: str, level: str | None = None) -> list[tuple]:
 def daemon_of(home: Path, which, debug: bool = False) -> Daemon:
     env = {"PATH": os.environ["PATH"], "HOME": str(home)}
     if debug:
-        env["CLAUDE_SANDBOX_LOG"] = "debug"
-        file = home / ".config/claude-sandbox/environment"
-        file.write_text(file.read_text() + "CLAUDE_SANDBOX_LOG=debug\n")  # INST-88, INST-90
+        env["CLAUDE_SANDBOX_LOG"] = "debug"  # its container's (SVC-07)
     folder, name = which
     return Daemon(home, env, name=name, folder=folder)
 
@@ -144,7 +142,7 @@ def test_SEC_86_SEC_87_SEC_88_LOG_30_the_credential_proxy_logs_no_secret_query_o
     for word in ("AUTHSECRET", "COOKIESECRET", "PROXYSECRET", "QUERYSECRET", "FRAGSECRET", "REQUESTBODYSECRET",
                  "RESPONSEBODYSECRET"):
         assert word not in said, f"SEC-86..SEC-88: {word} in the credential proxy's diagnostics:\n{said}"
-    assert lines(said, "DEBUG"), f"LOG-12: CLAUDE_SANDBOX_LOG=debug in the environment file, yet no debug line:\n{said}"
+    assert lines(said, "DEBUG"), f"LOG-12: CLAUDE_SANDBOX_LOG=debug, yet no debug line:\n{said}"
     assert ten == one, f"LOG-30: one request wrote {one} lines above debug, ten wrote {ten}:\n{said}"
 
 

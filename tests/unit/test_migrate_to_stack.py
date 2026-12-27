@@ -167,6 +167,35 @@ def test_MIG_14_a_broker_of_the_stacks_and_units_of_the_drivers_are_nothing_of_t
     assert "Nothing of the version before" in capsys.readouterr().out and did(host, "stop", "disable") == [] and (host.units / script.WEB).exists()
 
 
+def test_MIG_02_a_folder_left_empty_by_an_install_host_sh_that_was_cut_short_is_not_the_version_befores(script, host, capsys):
+    """Regression: install-host.sh went on with it, and this took it for the version before and removed it."""
+    for file in list(host.broker.iterdir()):
+        file.unlink()
+    (host.units / script.SANDBOX).unlink()
+    assert script.main(["--user", ME.pw_name]) == 0
+    assert "Nothing of the version before" in capsys.readouterr().out and host.broker.is_dir()
+
+
+@pytest.mark.parametrize("name", ["broker.py", "sandbox_api.py", "__pycache__"])
+def test_MIG_14_a_removal_of_the_broker_that_was_cut_short_leaves_what_tells_it_to_the_last(script, host, monkeypatch, name):
+    """Cut short as it comes to each of them in turn."""
+    (host.broker / "__pycache__").mkdir()
+    m, real, rmtree = host.migration(), Path.unlink, script.shutil.rmtree
+
+    def cut(path, *args, **kw):
+        if Path(path).name == name:
+            raise KeyboardInterrupt
+        return (rmtree if Path(path).is_dir() else real)(path, *args, **kw)
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "unlink", cut)
+        patched.setattr(script.shutil, "rmtree", cut)
+        with pytest.raises(KeyboardInterrupt):
+            m.remove_broker()
+    assert script.broker_before()
+    m.remove_broker()
+    assert not host.broker.exists()
+
+
 # --- the sessions -------------------------------------------------------------------------------------------------------------------------------
 
 
@@ -227,14 +256,16 @@ def test_MIG_09_MIG_10_MIG_13_it_ends_and_removes_all_in_order_and_says_what_com
     launcher.symlink_to("/another checkout/drivers/web/serve.sh")
     environment.parent.mkdir(parents=True)
     environment.write_text("PATH=/secret\n")
-    key.write_text("the key")
+    live = [key, key.with_name("driver.token"), key.with_name("executor.token")]
+    for file in live:
+        file.write_text("the key")
     assert script.main(["--user", ME.pw_name]) == 0
     said = capsys.readouterr()
     assert [set(units) for units in did(host, "stop")] == [set(script.STARTERS), {*script.SERVICES, script.SANDBOX, "claude-sandbox-job-1.scope", "run-r1.scope"}]
     order = [c[0] if c[0] == "docker" else c[2] for c in host.calls if c[:2] == ("docker", "rm") or c[:3] == ("systemctl", "--user", "stop")]
     assert order == ["stop", "docker", "stop"], "the drivers, the containers, the services"
     assert not list(host.units.rglob("claude-sandbox-*")) and not host.broker.exists() and not list(host.system.iterdir())
-    assert not launcher.is_symlink() and not environment.exists() and key.read_text() == "the key"
+    assert not launcher.is_symlink() and not environment.exists() and all(file.read_text() == "the key" for file in live)
     lines = said.out.splitlines()
     assert "  This ends 1 running session: what their agents have not pushed from /workspace is lost." in lines and "    0a  app  Fix [2J it now" in lines
     assert "resumed" in said.out and "./install.sh --bind my.vpn" in lines[-1] and "sudo ./install-host.sh --user" in lines[-2]

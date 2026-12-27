@@ -217,8 +217,9 @@ def end_all(home: Path, within: float) -> dict:
 
 
 def broker_before() -> bool:
-    """Whether root's copy of the broker is the version before's: it has no stack.py, and is none that install-host.sh is about to finish."""
-    return BROKER.is_dir() and not (BROKER / "stack.py").exists() and not (BROKER / ".unfinished").exists()
+    """Whether root's copy of the broker is the version before's, as install-host.sh tells it too: it has no stack.py, and is none that install-host.sh
+    began and is to finish."""
+    return (BROKER / "broker.py").exists() and not (BROKER / "stack.py").exists() and not (BROKER / ".unfinished").exists()
 
 
 def broker_user() -> str | None:
@@ -336,8 +337,10 @@ class Migration:
         self.removed += self.as_user(remove_files, self.home)
 
     def remove_broker(self) -> None:
-        """Its units, and root's copy of it last, by which install-host.sh and the next run of this know it."""
+        """Its units, and root's copy of it last, broker.py after all else in there: by that install-host.sh and the next run of this know it."""
         if not broker_before():
+            with suppress(OSError):  # empty, as a run that was cut short right before the last line of this left it
+                BROKER.rmdir()
             return
         command("systemctl", "disable", "--now", *BROKER_UNITS)
         if left := still_running(BROKER_UNITS):
@@ -346,7 +349,13 @@ class Migration:
             file.unlink(missing_ok=True)
         command("systemctl", "daemon-reload")
         command("systemctl", "reset-failed", *BROKER_UNITS)
-        shutil.rmtree(BROKER)
+        for left in BROKER.iterdir():
+            if left.is_dir() and not left.is_symlink():
+                shutil.rmtree(left)
+            elif left.name != "broker.py":
+                left.unlink()
+        (BROKER / "broker.py").unlink()
+        BROKER.rmdir()
         self.removed += [*BROKER_UNITS, str(BROKER)]
 
     def remove_sandbox_unit(self) -> None:

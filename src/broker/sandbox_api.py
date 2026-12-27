@@ -160,9 +160,11 @@ def _text(v):
 
 def _option(name, kind):
     """An option of the stack's (SEC-122): of that type; its value is not repeated, since the environment file's is a secret."""
+    what = {list: "a list", dict: "an object", str: "a text"}[kind]
+
     def check(v):
         if not isinstance(v, kind):
-            raise Refused(f"the option {name}: not a {'list' if kind is list else 'text'}")
+            raise Refused(f"the option {name}: not {what}")
         return v
     return check
 
@@ -304,7 +306,8 @@ OPS = {
     "host.info": {},
     # The stack (SEC-108): root's own compose file, and nothing of the caller's but the name of a container in it and the stack's options (STK-28), of
     # which stack.py says what each may be (SEC-122). The broker answers these on a socket of their own alone (STACK, SEC-123).
-    "stack.up": {"mounts": (_option("mounts", list), None), "environment": (_option("environment", str), None)},
+    "stack.up": {"mounts": (_option("mounts", list), None), "environment": (_option("environment", str), None),
+                 "without": (_option("without", list), None), "web": (_option("web", dict), None), "flags": (_option("flags", list), None)},
     "stack.restart": {"container": (_str(NAME, "container"), REQUIRED)},
     "stack.status": {},
 }

@@ -8,7 +8,7 @@ install-host.sh wrote for the one user the broker serves, and from the stack's o
                                                      INST-151); else exit status 1, and nothing is touched
     stack.py back                                    those that make-way removed, made anew by root's unit; nothing where it removed none
 
-    Stack(uid).up(mounts, environment) · .restart(container) · .status()  the same for the broker, whose caller `uid` is (STK-08)
+    Stack(uid).up(mounts, environment, without, web, flags) · .restart(container) · .status()  the same for the broker, whose caller `uid` is (STK-08)
 
 This is root's code acting for somebody who is not (SEC-108): it goes by root's file alone, which it refuses where anybody but
 root could have written it or put it there, takes nothing of its caller but the name of a container in it and the options, each checked (SEC-122), and hands Docker Compose
@@ -18,8 +18,19 @@ names (SEC-109). It lies in the stack's volume (STK-21), one of Docker's, which 
 alone is not: the service key and the tokens are the home's still, the environment file root's own (KEPT), and the options' mounts are where they say. They stay there: Docker finds them as it starts a container again that crashed. One path it names as it is, BROKER, which is
 root's: that nobody else can write on the way to it is looked at each time.
 
-The options are kept in KEPT/<uid>, which root alone can enter: `options.json`, and by itself the environment file, which is mounted and may hold secrets.
-What of them Docker Compose is to know, the user's executor's mounts, goes into a file beside root's, STAGE/options.yml.
+The options are kept in KEPT/<uid>, which root alone can enter: `options.json`, and by themselves the environment file and what the web UI's sign-in is handed, which are mounted and
+hold secrets. What of them Docker Compose is to know goes into a file beside root's, STAGE/options.yml:
+
+    without        drivers of DRIVERS, whose containers are not there (INST-26)
+    web            how the web UI is reached: {address, port, names, demo_ports}, the web server published at that address and port, and with `demo_ports` at DEMO_PORTS too,
+                   `names` what else the web driver is called; or {sign_in: {host, port, domain, flags, names, client_id, client_secret, cookie_secret, tls_cert?, tls_key?}},
+                   the sign-in in front of the web server and alone published (STK-10)
+    mounts         [{path, source, write}]: what the user's executor has mounted (USR-20)
+    environment    the environment file's text (INST-88)
+    flags          [[flag, value]]: those of install.sh's of the last run, as they were given: told again by `status` and to the web driver, and used for nothing else (INST-161, WEB-335)
+
+An address that is not there as the machine boots (STK-31) leaves the web server out until it is: up() notes that under STAGE (WAITS), and the broker, which runs as long as the stack does,
+calls it again.
 
 Docker Compose finds the stack's containers by their labels, which another's container may have from its image. So whose one is goes by its name too,
 and what has the project's label alone is removed before Compose changes anything: beside it Compose may end with a service down and status 0 (SEC-121).
@@ -28,13 +39,16 @@ The standard library and common.host, which uses that alone: root runs its own c
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
 import re
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -54,6 +68,7 @@ STAGE = "/run/claude-sandbox-stack"
 BROKER = "/run/claude-sandbox"  # the directory of the Docker broker's socket, which the sandbox service has mounted (SEC-111)
 UNIT = "claude-sandbox-stack.service"  # root's, which brings the stack up (STK-03)
 DOWN = "containers.down"  # under STAGE, and so for as long as the machine runs: make_way() removed them, and back() has not brought them back
+NETWORKS = ("SERVICES", "WEB", "SIGNED", "FRONT")  # the template's words for their blocks
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)
 KEPT = "/var/lib/claude-sandbox"  # what root keeps of the stack, in a directory for each uid: OPTIONS and ENVIRONMENT
 OPTIONS, ENVIRONMENT = "options.json", "environment"
@@ -65,6 +80,24 @@ STATE = ".local/state/claude-sandbox"
 SOCKETS = (BROKER, "/run/claude-sandbox-host")
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=[^\0\r]*")  # a line of the environment file (INST-88)
 LOG = "CLAUDE_SANDBOX_LOG"
+WEB, WEB_SERVER, SIGN_IN = "web", "web-server", "sign-in"
+DRIVERS = {"web": (WEB, WEB_SERVER, SIGN_IN), "orchestrator": ("orchestrator",)}  # the containers of each driver that has any (INST-26)
+INNER = {WEB_SERVER: 8080, SIGN_IN: 4180}  # the ports they listen at in their containers
+DEMO_PORTS = range(17840, 17872)  # WEB-331: in the web server's container the same
+WAITS = "web-server.waits"  # under STAGE: the web server is left out until its address is there (STK-31)
+HOST_NAME = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?")
+GIVEN = ("settings", "certificate", "key", "authorities")
+HANDED = f"{SIGN_IN}."  # what the sign-in has mounted, under STAGE: each of GIVEN, a file of KEPT/<uid>/sign-in
+AUTHORITIES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem")  # where systems keep those they trust: the first there is (STK-16)
+SECRETS = ("client_id", "client_secret", "cookie_secret", "tls_cert", "tls_key")  # of the option's `sign_in`: kept in those files alone
+# What may go on to oauth2-proxy (SEC-77): `--NAME=VALUE` of these, `--NAME` alone of the switches. None says who may sign in, or where a request goes.
+SWITCHES = ("reverse-proxy", "request-logging", "auth-logging", "standard-logging", "silence-ping-logging")
+MAY_SAY = ("cookie-expire", "cookie-refresh", "prompt", "banner", "footer", *SWITCHES)
+PROXIES = tuple(n for name in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY") for n in (name, name.lower()))  # what the sign-in has of the environment file (STK-36)
+# INST-161: the flags of install.sh that hold for as long as they are given.
+FLAGS = ("--env", "--mount", "--bind", "--port", "--allow-host", "--sign-in", "--sign-in-port", "--sign-in-domain", "--sign-in-flag", "--tls-cert", "--tls-key")
+LONG, MANY, BIG = 4096, 200, 1 << 18  # characters of a value, values of a list, bytes of a certificate's or a key's file, at most
+FETCH = 600  # seconds the sign-in's image may take to be fetched
 # Run in the host image, as the user: of each path whether the image has something of its own there. An empty directory is none (SEC-122).
 HAS = """import json, os, sys
 def has(path):
@@ -85,18 +118,18 @@ def quoted(text):
 
 
 def render(template, uid, gid, home, within):
-    """The compose file of `template` for the user of these IDs and home directory; the services' block of addresses is the last
-    of the range `within`, whose first ones the broker gives the runs' networks."""
+    """The compose file of `template` for the user of these IDs and home directory; its networks' blocks of addresses are the last
+    of the range `within`, the services' the very last, whose first ones the broker gives the runs' networks."""
     if int(uid) == 0:
         raise Refused("the stack is an ordinary user's, not root's")
     if not home.startswith("/") or re.search(r"[\x00-\x1f\x7f]", home):
         raise Refused(f"the home directory {home!r} is no path the stack can mount from")
     last = ipaddress.ip_network(within).broadcast_address
     values = {"UID": str(int(uid)), "GID": str(int(gid)), "HOME": quoted(os.path.normpath(home)),
-              "SUBNET": str(ipaddress.ip_network(f"{last}/{BLOCK}", strict=False))}
+              **{name: str(ipaddress.ip_network(f"{last - (n << 32 - BLOCK)}/{BLOCK}", strict=False)) for n, name in enumerate(NETWORKS)}}
     lines = [line for line in template.splitlines(keepends=True) if not line.lstrip().startswith("#")]
     return "# install-host.sh's: written anew each time it runs.\n" + \
-        re.sub(r"@(UID|GID|HOME|SUBNET)@", lambda m: values[m[1]], "".join(lines))
+        re.sub(rf"@({'|'.join(values)})@", lambda m: values[m[1]], "".join(lines))
 
 
 # --- the stack -------------------------------------------------------------------------------------------
@@ -163,12 +196,12 @@ class Stack:
         return {"PATH": os.environ.get("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"), "HOME": os.environ.get("HOME", "/root"),
                 "LANG": "C.UTF-8", "DOCKER_CLI_HINTS": "false", **said}
 
-    def run(self, argv, said=MappingProxyType({})):
+    def run(self, argv, said=MappingProxyType({}), wait=WAIT):
         try:
             done = subprocess.run([self.docker, *argv], env=self.env(said), cwd="/", stdin=subprocess.DEVNULL, capture_output=True,
-                                  text=True, errors="replace", timeout=WAIT, check=False)
+                                  text=True, errors="replace", timeout=wait, check=False)
         except subprocess.TimeoutExpired:
-            raise DockerFailed(f"docker {argv[0]} took more than {WAIT} s") from None
+            raise DockerFailed(f"docker {argv[0]} took more than {wait} s") from None
         except OSError as e:
             raise DockerFailed(f"{self.docker} cannot be run: {e.strerror}") from None
         if done.returncode:
@@ -247,20 +280,33 @@ class Stack:
         return self.roots_own(path, stat.S_ISDIR, "") if os.path.lexists(path) else None
 
     def keep(self, user, options):
-        """Theirs from now on, in place of those there were."""
+        """Theirs from now on, in place of those there were. What the sign-in is handed is another only where `web` was handed over: it is told by its secrets."""
         for path in (self.kept, os.path.join(self.kept, str(user))):
             with contextlib.suppress(FileExistsError):
                 os.makedirs(path, mode=0o700)
+        web, files = options["web"], {}
+        sign_in = (web or {}).get("sign_in")
+        if sign_in and "client_id" in sign_in:
+            files = handed(sign_in)
+            web = {"sign_in": {k: v for k, v in sign_in.items() if k not in SECRETS}}
         folder = self.kept_dir(user)
         try:
             os.fchmod(folder, 0o700)
-            for name, text, mode, whose in ((ENVIRONMENT, options["environment"].encode("utf-8", "surrogateescape"), 0o400, user),
-                                            (OPTIONS, json.dumps({"mounts": options["mounts"]}).encode(), 0o600, -1)):
-                new = f".{name}.new"
+            if sign_in:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(SIGN_IN, 0o700, dir_fd=folder)
+            else:
+                for name in GIVEN:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(f"{SIGN_IN}/{name}", dir_fd=folder)
+            for name, data, mode, whose in (*((f"{SIGN_IN}/{name}", data, 0o400, user) for name, data in files.items()),
+                                            (ENVIRONMENT, options["environment"].encode("utf-8", "surrogateescape"), 0o400, user),
+                                            (OPTIONS, json.dumps({"without": options["without"], "web": web, "mounts": options["mounts"], "flags": options["flags"]}).encode(), 0o600, -1)):
+                new = f"{name}.new"
                 with contextlib.suppress(FileNotFoundError):  # one that was cut short
                     os.unlink(new, dir_fd=folder)
                 with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600, dir_fd=folder), "wb") as f:
-                    f.write(text)
+                    f.write(data)
                     os.fchown(f.fileno(), whose, -1)
                     os.fchmod(f.fileno(), mode)
                 os.replace(new, name, src_dir_fd=folder, dst_dir_fd=folder)
@@ -268,8 +314,9 @@ class Stack:
             os.close(folder)
 
     def checked(self, given, config, user):
-        """SEC-122: the options as handed over, or Refused naming the one that is not to be; nothing is changed. They come together."""
-        home = config["services"][EXECUTOR]["environment"]["HOME"]
+        """SEC-122: the options to go by from now on, or Refused naming the one that is not to be; nothing is changed. The environment and the mounts come together; of
+        the others one that is not handed over stays as it was."""
+        home = home_of(config)
         if (text := given["environment"]) is not None:
             for n, line in enumerate(text.removesuffix("\n").split("\n") if text else [], 1):
                 if not VARIABLE.fullmatch(line) or not _encodes(line):  # never repeated: a secret, maybe
@@ -285,10 +332,39 @@ class Stack:
             paths.append(path)
         if paths and (own := self.images_own(paths, user)):
             raise Refused(f"the option mounts: {own[0]!r}: the host image has something of its own there")
-        for name, value in given.items():
-            if value is None:
+        had = self.options(user) or {}
+        without = had.get("without") or [] if given["without"] is None else given["without"]
+        for name in without:
+            if not isinstance(name, str) or name not in DRIVERS:
+                raise Refused(f"the option without: {name!r} is no driver that has a container ({', '.join(DRIVERS)})")
+        if (web := given["web"]) is not None:
+            if why := unfit_web(web, {port for _, _, port in ports(config)}):
+                raise Refused(f"the option web: {why[0]}: {why[1]}")
+            if "address" in web and not is_there(web["address"]):
+                raise Refused(f"the option web: address: {web['address']} is no address of this machine's")
+        flags = had.get("flags") or [] if given["flags"] is None else given["flags"]
+        if why := unfit_flags(flags):
+            raise Refused(f"the option flags: {why}")
+        for name in ("mounts", "environment"):
+            if given[name] is None:
                 raise Refused(f"the option {name} is missing: the stack's options are handed over together")
-        return given
+        if web is None and "web" not in without and not (web := had.get("web")):
+            raise Refused("the option web is missing: it says where the web UI is published")
+        return {"without": without, "web": None if "web" in without else web, "mounts": given["mounts"], "environment": given["environment"], "flags": flags}
+
+    def fetched(self, config, options):
+        """STK-35: the sign-in's image there, fetched from its registry where it is not; DockerFailed naming it where it cannot be."""
+        if "sign_in" in (options["web"] or {}) and not self.has_image(image := config["services"][SIGN_IN]["image"]):
+            try:
+                self.run(["pull", "--quiet", image], wait=FETCH)
+            except DockerFailed as e:
+                raise DockerFailed(f"the sign-in's image {image} cannot be fetched: {e}") from None
+
+    def has_image(self, image):
+        try:
+            return bool(self.run(["image", "inspect", "--format", "{{.Id}}", image]))
+        except DockerFailed:
+            return False
 
     def images_own(self, paths, user):
         """Those of the paths at which the host image has something of its own. The image is the user's to build: what it says keeps nobody but them from a mistake."""
@@ -303,7 +379,9 @@ class Stack:
 
     @staticmethod
     def without_image(e):
-        return DockerFailed("there is no host image yet: ./install.sh builds it") if "No such image" in str(e) else e
+        if "No such image" not in str(e):
+            return e
+        return DockerFailed(f"there is no {'image of the web server' if WEB_SERVER in str(e) else 'host image'} yet: ./install.sh builds it")
 
     @staticmethod
     def option_opened(m, user, home):
@@ -315,7 +393,7 @@ class Stack:
             raise Refused(f"the option mounts: {m['path']!r}: {e}") from None
 
     @staticmethod
-    def is_there(m, user):
+    def has_mount(m, user):
         """False, with a warning in the journal, for a mount to read alone that is gone since it was handed over: a boot goes on without it. What else is wrong with one stops
         it, in mount()."""
         try:
@@ -330,15 +408,32 @@ class Stack:
         return True
 
     def with_options(self, config, options, user):
-        """`config` with the options in it, and as a file for Docker Compose: its path."""
+        """`config` with the options in it, the containers that they leave out gone, and as a file for Docker Compose: its path."""
+        services, web = config["services"], options.get("web") or {}
         its = [{"type": "bind", "source": f"{STAGE}/{OPTIONAL}{hashlib.sha256(m['path'].encode()).hexdigest()[:24]}", "target": m["path"], "read_only": not m["write"],
-                "bind": {"create_host_path": False}} for m in options["mounts"] if self.is_there(m, user)]
-        executor = config["services"][EXECUTOR]
-        executor["volumes"] = [*(executor.get("volumes") or []), *its]
+                "bind": {"create_host_path": False}} for m in options["mounts"] if self.has_mount(m, user)]
+        more = {EXECUTOR: {"volumes": its}, **dict.fromkeys(left_out(options))}
+        if web:
+            more[WEB] = {"command": [*services[WEB]["command"], *arguments(web), f"--installed-with={json.dumps(options.get('flags') or [])}"]}
+            more[WEB_SERVER] = {"networks": {"signed" if "sign_in" in web else "front": {}}}
+            if sign_in := web.get("sign_in"):
+                more[WEB]["environment"] = {"SANDBOX_WEB_SUBDOMAINS": "1"}  # SET-34
+                more[SIGN_IN] = {"command": [*services[SIGN_IN]["command"], *sign_in["flags"]], "environment": self.proxies(user), "ports": [published(None, sign_in["port"], INNER[SIGN_IN])]}
+            else:
+                more[WEB_SERVER]["ports"] = [published(web["address"], web["port"], INNER[WEB_SERVER]), *(published(web["address"], p, p) for p in (DEMO_PORTS if web["demo_ports"] else ()))]
+        for name, own in more.items():
+            if own is None:
+                del services[name]
+                continue
+            for key in ("volumes", "ports"):
+                if key in own:
+                    services[name][key] = [*(services[name].get(key) or []), *own[key]]
         file = os.path.join(self.stage_dir, "options.yml")
-        with open(file, "w", encoding="utf-8") as f:  # JSON is YAML; Compose takes a `$` for a variable's
-            f.write(json.dumps({"services": {EXECUTOR: {"volumes": its}}}, ensure_ascii=False).replace("$", "$$"))
+        with open(file, "w", encoding="utf-8") as f:  # JSON is YAML; Compose takes a `$` for a variable's, and `!reset` has a container of the file before it be none
+            f.write("{\"services\": {" + ", ".join(f"{json.dumps(name)}: " + ("!reset null" if own is None else json.dumps(own, ensure_ascii=False).replace("$", "$$"))
+                                                   for name, own in more.items()) + "}}")
         return file
+
     # the stack's volume (STK-21)
     def volume(self, user):
         """Where it lies on the host: made where it is missing, for good, since nothing removes it (STK-22), and root's alone to look into."""
@@ -370,12 +465,11 @@ class Stack:
         by Compose's variables: the log level the environment file asks for, and of each container which secrets, directories and files it
         has mounted. A container goes on with those it was started with, and Compose makes one anew whose labels are others, whichever
         attempt mounted them."""
-        optional = {m["path"]: m for m in options["mounts"]}
+        optional, home, gid = {m["path"]: m for m in options["mounts"]}, home_of(config), int(config["services"][EXECUTOR]["user"].partition(":")[2])
         opened, are, said, volume = {}, {}, {LOG: self.log_level(user)}, self.volume(user)
         try:
             for service in services:
                 its = []
-                home, gid = config["services"][service]["environment"]["HOME"], int(config["services"][service]["user"].partition(":")[2])
                 sources = Sources([home])
                 for m in config["services"][service].get("volumes") or []:
                     if m["type"] != "bind":
@@ -399,8 +493,8 @@ class Stack:
                             raise Refused(f"{e}: put it back, or run ./install.sh, which works out anew what is mounted") from None
                         are[name] = os.fstat(opened[name]).st_ino  # of a file too: the user's programs replace theirs (USR-22)
                         continue
-                    if name == ENVIRONMENT:
-                        opened[name] = self.environment(user)
+                    if name == ENVIRONMENT or name.startswith(HANDED):
+                        opened[name] = self.kept_file(name, user)
                     elif m.get("read_only"):
                         opened[name] = sources.open(m["target"], user)
                     elif place := in_volume(os.path.relpath(m["target"], home)):
@@ -419,20 +513,30 @@ class Stack:
                 os.close(fd)
         return said
 
-    def environment(self, user):
-        """The environment file that root keeps, opened."""
+    def kept_file(self, name, user):
+        """A file that root keeps, by its name under STAGE, opened."""
         if (folder := self.kept_dir(user)) is None:
             raise Refused(NO_OPTIONS)
         try:
-            return os.open(ENVIRONMENT, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder)
+            return os.open(name.replace(HANDED, f"{SIGN_IN}/"), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder)
+        except FileNotFoundError:
+            raise Refused(f"{name} is missing among what root keeps of the stack: run ./install.sh") from None
         finally:
             os.close(folder)
 
+    def variables(self, user):
+        """The environment file's, {name: value}, in bytes."""
+        with open(self.kept_file(ENVIRONMENT, user), "rb") as f:
+            return dict(line.split(b"=", 1) for line in f.read().split(b"\n") if b"=" in line)
+
     def log_level(self, user):
-        """`debug` where the environment file asks for debug lines (LOG-12), else nothing: no other word of the user's reaches a container's definition (INST-95)."""
-        with open(self.environment(user), "rb") as f:
-            lines = f.read().split(b"\n")
-        return "debug" if [ln for ln in lines if ln.startswith(LOG.encode() + b"=")][-1:] == [LOG.encode() + b"=debug"] else ""
+        """`debug` where the environment file asks for debug lines (LOG-12), else nothing: but for the sign-in's proxies, no other word of the user's reaches a container's
+        definition from there (INST-95)."""
+        return "debug" if self.variables(user).get(LOG.encode()) == b"debug" else ""
+
+    def proxies(self, user):
+        """STK-36: what the sign-in has of the environment file, which oauth2-proxy takes from its environment alone."""
+        return {name: value.decode(errors="replace") for name in PROXIES if (value := self.variables(user).get(name.encode())) is not None}
 
     def put(self, name, fd):
         """The open file `fd` mounted at its place under STAGE, unless it is there already."""
@@ -465,34 +569,69 @@ class Stack:
             raise Refused(NO_OPTIONS)
         return options
 
-    def up(self, mounts=None, environment=None):
+    def up(self, mounts=None, environment=None, without=None, web=None, flags=None):
         """STK-06, STK-08: every container of the stack there and running, one whose image, definition, log level or mounts are others made anew. With
-        options, by these from now on; without, by those it has."""
+        options, by these from now on; without, by those it has, and then fetching nothing: a sign-in without its image and a web server without its address are left out (STK-35, STK-31)."""
+        given = {"mounts": mounts, "environment": environment, "without": without, "web": web, "flags": flags}
         with self.alone():
             _, config, user = self.read()
-            if mounts is not None or environment is not None:
-                self.keep(user, self.checked({"mounts": mounts, "environment": environment}, config, user))
+            if any(v is not None for v in given.values()):
+                options = self.checked(given, config, user)
+                self.fetched(config, options)
+                self.keep(user, options)
             options = self.its_options(user)
             file = self.with_options(config, options, user)
-            said = self.mount(config, user, config["services"], options)
-            running = {name for name, c in self.cleared().items() if c["State"]["Running"]}
-            for service, port in ports(config):
-                if service not in running and in_use(port):
-                    raise DockerFailed(taken(port, service))
-            self.start(config, file, said, "--remove-orphans")
-            wanted = {os.path.basename(v["source"]) for v in config["services"][EXECUTOR]["volumes"]}
+            missing = self.missing(config, options)
+            services = [name for name in config["services"] if name not in missing]
+            said = self.mount(config, user, services, options)
+            running = {name: c for name, c in self.cleared().items() if c["State"]["Running"]}
+            ours = {port for c in running.values() for port in published_by(c)}  # one that moves from one container of the stack to another is not taken
+            for service, address, port in ports(config):
+                if service in services and service not in running and port not in ours and in_use(address, port):
+                    raise DockerFailed(taken(address, port, service))
+            self.start(config, file, said, "--remove-orphans", *(services if missing else ()))
+            self.waits(options, WEB_SERVER in missing)
+            wanted = {os.path.basename(v["source"]) for name in services for v in config["services"][name].get("volumes") or []}
             for name in os.listdir(self.stage_dir):
-                if name.startswith(OPTIONAL) and name not in wanted:
+                if name.startswith((OPTIONAL, HANDED)) and name not in wanted:
                     self.drop(os.path.join(self.stage_dir, name))
+
+    def missing(self, config, options):
+        """The containers that cannot be there as things are, each of which every other goes on without."""
+        found, web = set(), options.get("web") or {}
+        if "address" in web and not is_there(web["address"]):
+            found.add(WEB_SERVER)
+        if "sign_in" in web and not self.has_image(image := config["services"][SIGN_IN]["image"]):
+            log.warning(f"the {SIGN_IN} container is left out, and with it every way to the web UI: its image {image} is gone. Run ./install.sh with --sign-in again, which has it fetched.")
+            found.add(SIGN_IN)
+        return found
+
+    def waits(self, options, waiting):
+        """STK-31: noted for the broker, which calls up() again; said once."""
+        note = os.path.join(self.stage_dir, WAITS)
+        if waiting and not os.path.exists(note):
+            log.warning(f"the {WEB_SERVER} container is left out: {options['web']['address']}, at which the web UI is published, is no address of this machine yet. It is tried again until it is.")
+            with open(note, "w"):
+                pass
+        elif not waiting and os.path.exists(note):
+            log.info(f"the {WEB_SERVER} container is there: its address has come up")
+            os.unlink(note)
+
+    def follow(self):
+        """Whether the web server is still to come (waits), which is then tried again."""
+        if not os.path.exists(os.path.join(self.stage_dir, WAITS)):
+            return False
+        self.up()
+        return True
 
     def restart(self, container):
         """STK-08: that container made anew, and no other touched."""
         with self.alone():
             _, config, user = self.read()
-            if container not in config["services"]:
-                raise Refused(f"the stack has no container {container!r} (it has: {', '.join(sorted(config['services']))})")
             options = self.its_options(user)
             file = self.with_options(config, options, user)
+            if container not in config["services"]:
+                raise Refused(f"the stack has no container {container!r} (it has: {', '.join(sorted(config['services']))})")
             said = self.mount(config, user, [container], options)
             self.cleared()
             self.start(config, file, said, "--no-deps", "--force-recreate", container)
@@ -501,24 +640,32 @@ class Stack:
         try:
             self.compose("up", "--detach", "--no-build", "--pull", "never", *argv, files=[file], said=said)
         except DockerFailed as e:
-            for service, port in ports(config):  # taken meanwhile, or by a program that this process does not see (STK-17)
-                if re.search(rf"\b127\.0\.0\.1:{port}\b", str(e)) and re.search("already (in use|allocated)", str(e)):
-                    raise DockerFailed(taken(port, service)) from None
+            for service, address, port in ports(config):  # taken meanwhile, or by a program that this process does not see (STK-17)
+                if re.search(rf"(?<![\d.]){re.escape(address)}\]?:{port}\b", str(e)) and re.search("already (in use|allocated)", str(e)):
+                    raise DockerFailed(taken(address, port, service)) from None
             raise self.without_image(e) from None
 
     def status(self):
-        """STK-08, STK-09: the file's template version, Docker's own, the options but for the environment file, which holds secrets, and of each
+        """STK-08, STK-09: the file's template version, Docker's own, the options but for what of them is secret, and of each
         container whether it runs and says that it is ready, since when and from which image."""
         version, config, user = self.read()
         found, _ = self.containers()
-        containers = {}
+        options, containers = self.options(user) or {}, {}
         for name in config["services"]:
+            if name in left_out(options):
+                continue
             c = found.get(name)
             containers[name] = {"running": False, "ready": False, "since": None, "image": None} if c is None else \
-                {"running": bool(c["State"]["Running"]), "ready": bool(c["State"]["Running"]) and (c["State"].get("Health") or {}).get("Status") == "healthy",
+                {"running": bool(c["State"]["Running"]), "ready": bool(c["State"]["Running"]) and self.ready(name, c, options),
                  "since": c["State"]["StartedAt"], "image": c["Image"]}
-        return {"template": version, "docker": self.run(["version", "--format", "{{.Server.Version}}"]).strip(), "options": self.options(user) or {}, "containers": containers}
+        return {"template": version, "docker": self.run(["version", "--format", "{{.Server.Version}}"]).strip(), "options": options, "containers": containers}
 
+    @staticmethod
+    def ready(name, c, options):
+        """Whether its health check says so; the sign-in, whose image has no program for one, is asked at its port (STK-06)."""
+        if name == SIGN_IN:
+            return pings(options["web"]["sign_in"]["port"])
+        return (c["State"].get("Health") or {}).get("Status") == "healthy"
 
     # Docker's restart (INST-15, INST-151): root's alone
     def make_way(self):
@@ -620,23 +767,183 @@ def unfit(path, home):
     return None
 
 
+# --- how the web UI is reached (STK-10, SEC-122) ------------------------------------------------------------
+
+def _text(value, most=LONG):
+    return None if isinstance(value, str) and 0 < len(value) <= most and value.isprintable() else "not a line of text"
+
+
+def _name(value):
+    return None if isinstance(value, str) and len(value) < 254 and HOST_NAME.fullmatch(value) else "not a host's name"
+
+
+def _names(value):
+    """Host names, one with a dot in front for any under it (WEB-122), or an address in its brackets."""
+    if not isinstance(value, list) or len(value) > MANY:
+        return "not a list of names"
+    return next((f"{v!r}: {why}" for v in value if (why := _name(v.removeprefix(".") if isinstance(v, str) else v)) and not (isinstance(v, str) and re.fullmatch(r"\[[0-9A-Fa-f:.]{2,60}\]", v))), None)
+
+
+def _address(value):
+    try:
+        return None if isinstance(value, str) and str(ipaddress.ip_address(value)) == value else "not an address"
+    except ValueError:
+        return "not an address"
+
+
+def _file(value):
+    return None if isinstance(value, str) and "\0" not in value and _encodes(value) and 0 < len(value.encode()) <= BIG else "not a certificate's or a key's file"
+
+
+def _flags(value):
+    """SEC-77: the first that may not go on to oauth2-proxy."""
+    if not isinstance(value, list) or len(value) > MANY:
+        return "not a list of flags"
+    for flag in value:
+        name, eq, _ = flag.removeprefix("--").partition("=") if isinstance(flag, str) and flag.startswith("--") else ("", "", "")
+        if _text(flag) or not (name in MAY_SAY and eq or name in SWITCHES and not eq):
+            return f"{flag if not isinstance(flag, str) else (flag.partition('=')[0] or flag)!r} is not let through to oauth2-proxy: only --NAME=VALUE of {', '.join(MAY_SAY)}, and --NAME alone of the last five"
+    return None
+
+
+def unfit_web(web, own=()):
+    """(the field, why) of the first thing in the option `web` that is not to be, None where it may be. `own`: the ports that the stack publishes besides."""
+    def _port(value):
+        if not isinstance(value, int) or isinstance(value, bool) or not 1024 <= value <= 65535:
+            return "not a port from 1024 to 65535"
+        return f"{value} is a port of the sandbox's own" if value in own or value in DEMO_PORTS else None
+
+    def _switch(value):
+        return None if isinstance(value, bool) else "not true or false"
+    has, within = {"address": _address, "port": _port, "names": _names, "demo_ports": _switch}, ""
+    if "sign_in" in web:
+        if set(web) != {"sign_in"} or not isinstance(web["sign_in"], dict):
+            return "sign_in", "it is there alone: the web UI is published in one way"
+        web, within = web["sign_in"], "sign_in."
+        has = {"host": _name, "port": _port, "domain": _name, "flags": _flags, "names": _names, **dict.fromkeys(("client_id", "client_secret", "cookie_secret"), _text)}
+        if {"tls_cert", "tls_key"} & set(web):
+            has.update(tls_cert=_file, tls_key=_file)
+    for field in sorted(set(web) ^ set(has)):
+        return within + field, "there is no such field" if field in web else "it is missing"
+    return next(((within + field, why) for field, check in has.items() if (why := check(web[field]))), None)
+
+
+def unfit_flags(flags):
+    """Why these are not flags of install.sh's as somebody gave them, None where they are."""
+    if len(flags) > MANY:
+        return f"more than {MANY}"
+    for one in flags:
+        if not isinstance(one, list) or len(one) != 2 or one[0] not in FLAGS:
+            return "each is a flag of ./install.sh's that holds for as long as it is given, and its value"
+        if why := _text(one[1]):
+            return f"{one[0]}: {why}"
+    return None
+
+
+def left_out(options):
+    """The containers of the file's that these options have the stack do without; the web UI's too where nothing says how it is reached."""
+    web = options.get("web") or {}
+    return {*(c for name in options.get("without") or () for c in DRIVERS[name]), *(() if "sign_in" in web else (SIGN_IN,) if web else DRIVERS["web"])}
+
+
+def arguments(web):
+    """What the web driver is started with besides: what it is called, and how it is reached (WEB-336, WEB-337)."""
+    if sign_in := web.get("sign_in"):
+        return [f"--allow-host={name}" for name in (sign_in["host"], *sign_in["names"])]
+    open_ = ["--insecure-no-login"] if web["demo_ports"] else []  # off loopback, which install.sh was asked for with --bind alone (INST-30)
+    return [f"--bind={web['address']}", f"--port={web['port']}", *open_, *(f"--allow-host={name}" for name in web["names"])]
+
+
+def handed(sign_in):
+    """What the sign-in's container has mounted, {name: its bytes}: oauth2-proxy's settings, with its secrets, the certificate and its key, empty where there are none, and the
+    authorities that this host trusts (STK-36)."""
+    host, tls = sign_in["host"], "tls_cert" in sign_in
+    at = f"0.0.0.0:{INNER[SIGN_IN]}"
+    settings = {
+        "provider": "google", "client_id": sign_in["client_id"], "client_secret": sign_in["client_secret"], "cookie_secret": sign_in["cookie_secret"],
+        "email_domains": [sign_in["domain"]], "skip_provider_button": True, "redirect_url": f"https://{host}/oauth2/callback",
+        # The whole domain's, for the demos on its subdomains (WEB-20, WEB-21); by its name the web driver takes it out of what it relays (WEB-22).
+        "cookie_domains": [f".{host}"], "cookie_name": "_oauth2_proxy",
+        "upstreams": [f"http://{WEB_SERVER}:{INNER[WEB_SERVER]}/"], "upstream_timeout": "200s",  # WEB-300: longer than the web UI waits for a plugin's server
+        "request_logging": False,  # its lines have each request's whole address (SEC-87)
+        **({"http_address": "", "https_address": at, "tls_cert_file": "/run/sign-in/tls.crt", "tls_key_file": "/run/sign-in/tls.key"} if tls else {"http_address": at}),  # WEB-276
+    }
+    store = next((s for s in AUTHORITIES if os.path.isfile(s)), None)
+    if store is None:
+        log.warning("this host has no store of certificate authorities, so the sign-in trusts none and does not reach Google: install its ca-certificates")
+    with open(store or os.devnull, "rb") as f:
+        authorities = f.read()
+    return {"settings": "".join(f"{name} = {json.dumps(value, ensure_ascii=False)}\n" for name, value in settings.items()).encode(),  # what JSON writes here is TOML
+            "certificate": sign_in.get("tls_cert", "").encode(), "key": sign_in.get("tls_key", "").encode(), "authorities": authorities}
+
+
+def own_ports(text):
+    """Those that a compose file's text publishes, or its template's: the services'."""
+    return {int(port) for port in re.findall(r'"127\.0\.0\.1:(\d+):\d+"', text)}
+
+
+def home_of(config):
+    return config["services"][EXECUTOR]["environment"]["HOME"]
+
+
+def published(address, port, inner):
+    """A port as Compose has it; without an address at each of the host's."""
+    return {**({"host_ip": address} if address else {}), "published": str(port), "target": inner, "protocol": "tcp"}
+
+
 def ports(config):
-    """(service, port) of each port the file publishes."""
-    return [(name, int(p["published"])) for name, s in config["services"].items() for p in s.get("ports") or []]
+    """(service, address, port) of each port the file publishes."""
+    return [(name, p.get("host_ip") or "0.0.0.0", int(p["published"])) for name, s in config["services"].items() for p in s.get("ports") or []]
 
 
-def in_use(port):
-    with socket.socket() as s:
+def published_by(c):
+    """The ports of the host that a container has."""
+    return {int(b["HostPort"]) for bindings in ((c.get("HostConfig") or {}).get("PortBindings") or {}).values() for b in bindings or () if b.get("HostPort")}
+
+
+def bound_at(address, port):
+    """A socket that has that address and port, or OSError."""
+    s = socket.socket(socket.AF_INET6 if ":" in address else socket.AF_INET)
+    try:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # a connection that is closing is no use of it
-        try:
-            s.bind(("127.0.0.1", port))
-            return False
-        except OSError:
-            return True
+        s.bind((address, port))
+        return s
+    except BaseException:
+        s.close()
+        raise
 
 
-def taken(port, service):
-    return f"port {port} of 127.0.0.1, the {service} service's, is taken by another program: end that, or have it listen elsewhere"
+def is_there(address):
+    """Whether the host has it now."""
+    try:
+        bound_at(address, 0).close()
+        return True
+    except OSError:
+        return False
+
+
+def in_use(address, port):
+    try:
+        bound_at(address, port).close()
+        return False
+    except OSError as e:
+        return e.errno == errno.EADDRINUSE
+
+
+def taken(address, port, service):
+    return f"port {port} of {address}, the {service} container's, is taken by another program: end that, or have it listen elsewhere"
+
+
+def pings(port):
+    """Whether oauth2-proxy answers at that port of the host, over TLS or without."""
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE  # its certificate is the user's, for another name than this
+    for conn in (http.client.HTTPSConnection("127.0.0.1", port, timeout=2, context=context), http.client.HTTPConnection("127.0.0.1", port, timeout=2)):
+        with contextlib.closing(conn), contextlib.suppress(OSError, http.client.HTTPException):
+            conn.request("GET", "/ping")
+            if conn.getresponse().status == 200:
+                return True
+    return False
 
 
 def main(argv):

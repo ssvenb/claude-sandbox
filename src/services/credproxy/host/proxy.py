@@ -187,7 +187,6 @@ class _Proxied(urllib.request.BaseHandler):
     def _through(self, req):
         kind, user, password, hostport = urllib.request._parse_proxy(self.proxy)
         if user and password:
-            import base64  # noqa: PLC0415
             creds = f"{urllib.parse.unquote(user)}:{urllib.parse.unquote(password)}"
             req.add_header("Proxy-authorization", "Basic " + base64.b64encode(creds.encode()).decode("ascii"))
         original = req.type
@@ -238,14 +237,13 @@ class _Injector:
     `given(name)`: the entry as it is now, {entry, files: {field: base64}, host_files: {variable: base64}} (the daemon's: the user's
     executor's to say, UPX-29), in place of a file of this process's."""
 
-    def __init__(self, spec: dict, auth_file: str | None = None, provider=None, opener=None, env=None, given=None):
+    def __init__(self, spec: dict, provider=None, opener=None, env=None, given=None):
         self.given = given
         self._of = None  # what the token kept was minted from: another entry's is no use to this one (USR-05)
         self.spec = spec
         self.name = spec.get("credential")
-        self.auth_file = auth_file  # None: AUTH_FILE
         self.open = opener  # how the tokens it mints are asked for (None: urlopen, this process's own way)
-        self.env = env  # where a GCP login is looked for (None: this process's own)
+        self.env = env  # through whose proxies a GCP token is asked for (None: this process's own)
         self._lock = threading.Lock()
         self._token = None
         self._expires = 0.0
@@ -267,7 +265,7 @@ class _Injector:
     def kind(self) -> str:
         if self.provider is not None:
             return "provider"
-        return credential(self.name, auth_file=self.auth_file)["type"] if self.name else "none"
+        return credential(self.name)["type"] if self.name else "none"
 
     def headers(self) -> dict:
         if self.provider is not None:
@@ -276,7 +274,7 @@ class _Injector:
             return {}
         found = {}
         if self.given is None:
-            entry = credential(self.name, auth_file=self.auth_file)
+            entry = credential(self.name)
         else:
             found = self.given(self.name)
             entry = usable_entry(self.name, found["entry"])
@@ -338,9 +336,7 @@ class _Injector:
             from google.auth import impersonated_credentials
             account = entry.get("serviceAccount", "")
             scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-            file = "" if found else credential_file(self.name, self.auth_file)
-            env = self.env
-            adc = env.get("GOOGLE_APPLICATION_CREDENTIALS") if env is not None else None
+            file = "" if found else credential_file(self.name)
             own = tempfile.TemporaryDirectory(prefix="credproxy-", ignore_cleanup_errors=True)  # of the length of this mint (USR-12)
             try:
                 if found:
@@ -348,14 +344,12 @@ class _Injector:
                     creds = _google(held, scopes, found.get("more") or {}, own.name)
                 elif os.path.isfile(file):  # the entry's credentialFile, in place: instead of your login
                     creds, _ = google.auth.load_credentials_from_file(file, scopes=scopes)
-                elif adc:  # the route set's environment's application default credentials
-                    creds, _ = google.auth.load_credentials_from_file(adc, scopes=scopes)
                 else:
                     creds, _ = google.auth.default(scopes=scopes)
                 if account:
                     creds = impersonated_credentials.Credentials(source_credentials=creds, target_principal=account,
                                                                  target_scopes=scopes)
-                creds.refresh(google.auth.transport.requests.Request(session=_session(env)))
+                creds.refresh(google.auth.transport.requests.Request(session=_session(self.env)))
             except google.auth.exceptions.GoogleAuthError as e:
                 raise RuntimeError(f"no Google token{' for ' + account if account else ''} "
                                    f"(gcloud auth application-default login?): {e}") from e
@@ -477,7 +471,7 @@ class _Route:
     variables from the serving run's environment `env` (CPX-02), its credentials asked of `given(name)` (UPX-29),
     its provider run by `provider(path, options)` (CPX-03)."""
 
-    def __init__(self, cfg: dict, env=None, auth_file: str | None = None, provider=None, given=None):
+    def __init__(self, cfg: dict, env=None, provider=None, given=None):
         self.name = cfg["name"]
         # A word of the container's routes file.
         if not isinstance(self.name, str) or not NAME.fullmatch(self.name):
@@ -517,7 +511,7 @@ class _Route:
             raise ValueError(f"route '{self.name}': auth.{', auth.'.join(unknown)} is not a key auth reads; "
                              "name an authentication in auth.credential")
         self.open = opener_for(self.upstream, env)
-        self.injector = _Injector(auth, auth_file, provider, None if env is None else self.open, env, given)
+        self.injector = _Injector(auth, provider, None if env is None else self.open, env, given)
         # Fail at startup, not on the agent's first request: a bad login or a missing
         # tokenCreator grant should stop run.sh while the user is still watching (the daemon's
         # route sets were checked so by the run that served them: serve.py).

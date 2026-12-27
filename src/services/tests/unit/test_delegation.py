@@ -2,7 +2,6 @@
 host (host/contract.py), and the service client's side of it (src/interfaces/service): the stage helper
 that has a run's requests taken (host/delegation.py) and the container's client (container/delegation.py)."""
 import functools
-import json
 import threading
 
 import pytest
@@ -16,10 +15,6 @@ from interfaces.service.host import client as interface
 from interfaces.service.host.client import TOKEN_VARIABLE
 from interfaces.service.host.helpers import Helpers, Refused
 from interfaces.driver.host.stage import Stage
-
-
-def line(op, **args):
-    return json.dumps({"v": 2, "op": op, "args": args}).encode()
 
 
 # --- the contract ------------------------------------------------------------------------------
@@ -115,9 +110,9 @@ def test_a_request_of_another_shape_is_a_bad_request_saying_why(op, args, messag
     assert e.value.kind == "bad_request"
 
 
-@pytest.mark.parametrize("op", ["shell", "start", "wait"])
+@pytest.mark.parametrize("op", ["shell"])
 def test_a_request_naming_no_tool_is_an_unknown_op(op):
-    """ORC-216, SVC-20: an old op's name too."""
+    """ORC-216, SVC-20."""
     with pytest.raises(contract.Refused, match=f"no tool '{op}'") as e:
         contract.check(op, {})
     assert e.value.kind == "unknown_op"

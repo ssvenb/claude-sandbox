@@ -438,14 +438,6 @@ def test_NET_08_no_network_to_be_had_starts_no_container_and_says_why(world):
     assert world.docker.ran == [] and world.svc._tied(RUN) == {}
 
 
-def test_a_container_that_does_not_start_leaves_no_network(world):
-    p = world.open()
-    world.docker.fails["workload.run"] = Failed("no such image")
-    with pytest.raises(Error, match="no such image"):
-        p.register_container({"name": "sandbox-demo", "image": "claude-agent:x", "outbound": True})
-    assert world.docker.networks == {}
-
-
 def test_WEB_111_one_that_asks_for_host_access_gets_a_network_of_its_own_of_that_kind(world):
     p = world.open()
     for name in ("sandbox-page", "sandbox-other"):

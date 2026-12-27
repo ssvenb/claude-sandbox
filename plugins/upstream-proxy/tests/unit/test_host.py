@@ -12,6 +12,12 @@ from support.stages import handed
 
 # --- upstream-proxy ------------------------------------------------------------------------
 
+def test_its_description_says_how_the_agent_reaches_the_routes():
+    """Through tunnels to the credential proxy (CPX-08): no socket is mounted."""
+    said = json.loads((REPO / "plugins/upstream-proxy/plugin.json").read_text())["description"]
+    assert "socket" not in said and "tunnels" in said
+
+
 @pytest.fixture
 def proxy_sb(sb, short_tmp):
     sb.env["TMPDIR"] = str(short_tmp)

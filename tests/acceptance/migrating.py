@@ -127,8 +127,8 @@ def differs(home: dict, volume: dict) -> list[str]:
     return wrong + [f"{path!r} was not there" for path in volume if held(path) and path not in home]
 
 
-# Waits for the container that copies (STK-23), of the host's Docker the one that runs and is none of the stack's, stops it where it is, and says in /root/caught whether it was in the middle of it; then does `then`: "copier" ends that container, "broker" kills root's program and lets the container go on, "nothing" leaves
-# it as it stands.
+# Waits for the container that copies (STK-23), of the host's Docker the one that runs and is none of the stack's, stops it where it is, and says in /root/caught whether it was in the middle of it, and whether the volume had its mark then already; then does `then`: "copier" ends that container, "broker" kills root's program, "nothing" does nothing: with these two the container
+# stays as it stands, in the middle of its work for as long as the test needs.
 CATCH = r"""
 import json, os, re, subprocess, sys, time
 kept, then, end = sys.argv[1], sys.argv[2], time.monotonic() + 300
@@ -139,14 +139,14 @@ while time.monotonic() < end:
     others = [cid for cid, name in others if not re.fullmatch(r"claude-sandbox-[a-z-]+-[0-9]+", name)]
     if others:
         stopped = docker("pause", others[0]).returncode == 0
-        middle = stopped and not os.path.exists(kept + "/complete") and bool(os.listdir(kept))
+        middle = stopped and bool(os.listdir(kept))
         with open("/root/caught.new", "w") as f:
-            json.dump({"container": others[0], "middle": middle}, f)
+            json.dump({"container": others[0], "middle": middle, "marked": middle and os.path.exists(kept + "/complete")}, f)
         if then == "broker" and middle:
             subprocess.run(["systemctl", "kill", "--signal", "KILL", "claude-sandbox-broker.service"])
-        if then != "nothing" or not middle:
-            if then == "copier" and middle:
-                docker("kill", others[0])
+        if then == "copier" and middle:
+            docker("kill", others[0])
+        if then == "copier" or not middle:
             docker("unpause", others[0])
         os.rename("/root/caught.new", "/root/caught")
         break
@@ -160,10 +160,12 @@ def catch(host, then: str) -> None:
     host.sh(f"systemd-run --quiet --collect --unit cs-test-catch python3 -I /root/catch.py {KEPT} {shlex.quote(then)}")
 
 
-def caught(host) -> bool:
-    """Whether it was caught in the middle of the copy; the test fails where no container ever copied."""
+def caught(host) -> str:
+    """The ID of the container, caught in the middle of the copy; "" where it was not. The test fails where no container ever copied, or the volume had the mark of a complete copy already."""
     assert host.until(lambda: host.run("test -e /root/caught").status == 0, 30), "ARCHITECTURE.md, The update to stage 5: no container that copies was ever there"
-    return json.loads(host.sh("cat /root/caught"))["middle"]
+    said = json.loads(host.sh("cat /root/caught"))
+    assert not said["marked"], "STK-24: the volume has the mark of its content while it is being copied"
+    return said["container"] if said["middle"] else ""
 
 
 SIZES = {"": 1, "b": 1, "bytes": 1, "byte": 1, **{f"{p}{b}": of ** n for n, p in enumerate("kmgt", 1) for b, of in (("", 1024), ("b", 1000), ("ib", 1024))}}

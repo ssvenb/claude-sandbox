@@ -135,11 +135,11 @@ def occupied(host) -> int:
 
 # --- STK-24: a copy that fails or is cut short -----------------------------------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("what", ["the container that copies is killed", "root's program is killed and the container goes on", "the machine goes down"])
+@pytest.mark.parametrize("what", ["the container that copies is killed", "root's program is killed and the container stays at its work", "the machine goes down"])
 def test_STK_24_a_copy_cut_short_starts_nothing_and_the_next_run_makes_it_good(before, what):
-    """STK-24, STK-27, to be shown first: in the middle of the copy the container that makes it is killed, or root's program is (its container copying on, with nobody waiting for it), or the machine goes down: install.sh, where it still runs, stops with a message and exit status 1; no container of the stack is started, by root's
-    unit neither, nor after a boot; the home is as it was. The next ./install.sh copies from nothing: what the half copy left is gone, and all is as in the home."""
-    then = {"the container that copies is killed": "copier", "root's program is killed and the container goes on": "broker", "the machine goes down": "nothing"}[what]
+    """STK-24, STK-27, to be shown first: in the middle of the copy the container that makes it is killed, or root's program is (its container still at it, with nobody waiting for it), or the machine goes down: install.sh, where it still runs, stops with a message and exit status 1; no container of the stack is started, by root's
+    unit neither, nor after a boot; the home is as it was. The next ./install.sh copies from nothing: what the half copy left is gone, a container that was still at it too, and all is as in the home."""
+    then = {"the container that copies is killed": "copier", "root's program is killed and the container stays at its work": "broker", "the machine goes down": "nothing"}[what]
     for _ in range(5):
         catch(before, then)
         with ThreadPoolExecutor(1) as beside:
@@ -167,6 +167,7 @@ def test_STK_24_a_copy_cut_short_starts_nothing_and_the_next_run_makes_it_good(b
     good(before, migrate(before), f"the next run after {what}")
     left = before.sh(f"find {KEPT} -name of-the-half").split()
     assert not left, f"STK-24: it did not copy from nothing: {left}"
+    assert not before.there(middle), "STK-24: the container of the copy that was cut short is there still, and would go on writing into the volume"
 
 
 @pytest.mark.parametrize("how", ["a link", "somebody else's"])

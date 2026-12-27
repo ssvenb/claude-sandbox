@@ -58,7 +58,6 @@ def test_a_manifest_is_taken_with_its_defaults():
     ({"flags": [{"name": "bind"}]}, "flags[0].name is not a flag"),
     ({"flags": [{"name": "--b", "value": ""}]}, "flags[0].value is empty"),
     ({"flags": [{"name": "--b", "unitArgs": {"unit": "other.service", "args": []}}]}, "none of this driver's units"),
-    ({"skipFlag": "--no-x"}, "the manifest has no key skipFlag"),  # no flag of its own skips a driver: --skip does
     ({"launchers": [{"name": "x", "command": "a"}, {"name": "x", "command": "b"}]}, "the launcher x is declared twice"),
     ({"units": [{"name": "u.service", "command": "a"}],
       "flags": [{"name": "--a", "unitArgs": {"unit": "u.service", "args": []}},
@@ -136,8 +135,6 @@ def test_a_skipped_drivers_flag_is_ignored_and_said(two):
 
 @pytest.mark.parametrize("argv, says", [
     (["--nope"], "Unknown argument: --nope"),
-    (["--no-web"], "Unknown argument: --no-web"),  # no driver declares a flag that skips it
-    (["--no-w"], "Unknown argument: --no-w"),
     (["--bind"], "--bind needs HOST."),
     (["--skip"], "--skip needs a driver's name."),
     (["--group"], "--group needs a project group's name."),
@@ -258,16 +255,14 @@ SERVICE = {"name": "sandbox", "description": "d", "command": "host/daemon.py", "
 
 def test_the_services_manifests_are_read_and_checked(tmp_path, monkeypatch):
     """SVC-02, SVC-73: {name, description, command, port}, the command a path in the service's folder, the port one an
-    unprivileged user has and the kernel gives no outgoing connection; `runtime` and `storage` true or false. A service names no
+    unprivileged user has and the kernel gives no outgoing connection. A service names no
     job command, and does not say that it has jobs (SVC-41)."""
-    good = {**SERVICE, "runtime": True, "storage": False}
-    i = install_of(tmp_path, monkeypatch, {"credentials": good})
-    assert i.service_manifests() == [("credentials", good)]
+    i = install_of(tmp_path, monkeypatch, {"credentials": SERVICE})
+    assert i.service_manifests() == [("credentials", SERVICE)]
     without = lambda key: {k: v for k, v in SERVICE.items() if k != key}  # noqa: E731
     for bad, says in ((({**SERVICE, "name": "c.service"}), "name is not a service's name"), (without("description"), "lacks description"),
                       (without("port"), "lacks port"), ({**SERVICE, "command": "../x"}, "command is not a path inside"),
                       ({**SERVICE, "more": 1}, "has no key more"), ({**SERVICE, "jobs": True}, "has no key jobs"),
-                      ({**SERVICE, "runtime": 1}, "runtime is true or false, not 1"),
                       *(({**SERVICE, "port": port}, "port is a number from 1024 to 32767") for port in (80, 32768, "17812", True, 17812.0))):
         (tmp_path / "src/services/credentials/service.json").write_text(json.dumps(bad))
         with pytest.raises(installer.Refused, match="service.json") as e:
@@ -394,20 +389,19 @@ def test_SVC_05_without_systemd_no_unit_is_written_and_the_executors_is_named_wi
     assert units.calls == [] and not units.units.exists() and f"without them: poll, sandbox, and the job executor {JOBS}" in capsys.readouterr().err
 
 
-# --- the services' containers (STK-06, STK-09, STK-12) ---------------------------------------------------
+# --- the services' containers (STK-06, STK-09) ---------------------------------------------------
 
 @pytest.fixture
 def stack(units, monkeypatch, tmp_path):
     """`units` with the install's own programs stood in for, each a call of `.calls`, the last part of its path and its arguments, among systemctl's; `.fails` those that
-    fail; `.running` what ending.py says of the sessions of before."""
-    units.fails, units.running = set(), None
+    fail."""
+    units.fails = set()
 
     def run(argv, **how):
         units.calls.append(("program", Path(argv[2]).name, *argv[3:-1]))
         assert argv[-1] == str(units.root) and argv[1] == "-I"
-        assert Path(argv[0]) == (tmp_path / ".venv/bin/python" if units.calls[-1][1] in ("ending.py", "answering.py") else Path(sys.executable))  # SVC-86
-        assert ("stdout" in how and how["stdout"] == subprocess.PIPE) is (units.calls[-1][1:] == ("ending.py", "running"))
-        return Completed(json.dumps(units.running), returncode=1 if units.calls[-1][1:] in units.fails else 0)
+        assert Path(argv[0]) == (tmp_path / ".venv/bin/python" if units.calls[-1][1] == "answering.py" else Path(sys.executable))  # SVC-86
+        return Completed(returncode=1 if units.calls[-1][1:] in units.fails else 0)
     monkeypatch.setattr(installer.subprocess, "run", run)
     monkeypatch.setattr(installer.Install, "lingering", lambda self: None)
     monkeypatch.setattr(installer.Install, "systemd", lambda self: units.runs)
@@ -416,80 +410,21 @@ def stack(units, monkeypatch, tmp_path):
     return units
 
 
-OLD = "claude-sandbox-poll.service"
+def programs(stack) -> list:
+    return [c[1:] for c in stack.calls if c[0] == "program"]
 
 
-def test_STK_12_an_earlier_versions_units_go_between_the_images_build_and_the_stack(stack):
-    """The files, their links and their drop-ins; none of the sandbox service's being there, no session is looked for."""
-    installer.write(stack.units / OLD, "[Service]\n")
-    wants = stack.units / "default.target.wants"
-    wants.mkdir()
-    (wants / OLD).symlink_to(stack.units / OLD)
-    installer.write(stack.units / f"{OLD}.d/x.conf", "[Service]\n")
+def test_STK_06_the_image_is_built_and_the_stack_brought_up_and_then_each_service_answers(stack):
     stack.run()
-    done = [c for c in stack.calls if c[0] == "program" or OLD in c]
-    assert done == [("program", "stack.py", "check"), ("program", "stack.py", "build"), ("disable", "--now", OLD), ("reset-failed", OLD),
-                    ("program", "stack.py", "up"), ("program", "answering.py")]
-    assert not [p for p in stack.units.rglob("*") if OLD in p.name]
+    assert programs(stack) == [("stack.py", "check"), ("stack.py", "build"), ("stack.py", "up"), ("answering.py",)]
 
 
-RUNNING = [{"id": "0a", "project": "app", "title": "Fix\x1b[2J it\nnow"}, {"id": "0b", "project": "@team", "title": ""}]
-LOST = "what their agents have not pushed from /workspace is lost"
-
-
-def of_before(stack) -> list:
-    """What was done of the sessions, the units and the stack."""
-    return [c[1:] if c[0] == "program" else c for c in stack.calls if c[0] in ("program", "disable")]
-
-
-def test_STK_19_STK_20_the_sessions_of_before_end_before_any_unit_does_and_are_named_once_the_stack_is_up(stack, capsys, monkeypatch):
-    for name in (OLD, UNIT):
-        installer.write(stack.units / name, "[Service]\n")
-    stack.running, said = RUNNING, {}
-    ran = installer.subprocess.run
-
-    def run(argv, **how):
-        said[tuple(argv[3:-1])] = capsys.readouterr().out
-        return ran(argv, **how)
-    monkeypatch.setattr(installer.subprocess, "run", run)
-    stack.run()
-    assert of_before(stack)[:8] == [("stack.py", "check"), ("stack.py", "build"), ("ending.py", "running"), ("ending.py", "stop", "0a", "0b"), ("disable", "--now", OLD), ("disable", "--now", UNIT),
-                                    ("stack.py", "up"), ("answering.py",)]
-    assert said["stop", "0a", "0b"] == f"  This update ends 2 running sessions: {LOST}\n"
-    assert "0a" not in said["up",]
-    assert "  Each session that ended can be resumed, with its conversation:\n    0a  app  Fix [2J it now\n    0b  @team\n" in said[()]
-    assert [p.name for p in stack.units.iterdir() if p.name in (OLD, UNIT)] == []
-
-
-@pytest.mark.parametrize("running, then", [([], [("ending.py", "stop")]), (None, [])], ids=["none runs", "it does not answer"])
-def test_STK_20_with_no_session_to_end_nothing_is_said_of_any(stack, capsys, running, then):
-    """A run may be ending still, its session over: that is waited for; where nobody answers there is nobody to wait for."""
-    installer.write(stack.units / UNIT, "[Service]\n")
-    stack.running = running
-    stack.run()
-    assert [c for c in of_before(stack) if c[0] == "ending.py"] == [("ending.py", "running"), *then]
-    assert "resumed" not in (said := capsys.readouterr().out) and "/workspace" not in said and not (stack.units / UNIT).exists()
-
-
-def test_STK_20_the_sessions_that_ended_are_named_also_where_the_stack_does_not_come_up(stack, capsys):
-    """The next install finds none of them running, and could not say it."""
-    installer.write(stack.units / UNIT, "[Service]\n")
-    stack.running, stack.fails = RUNNING[:1], {("stack.py", "up")}
+@pytest.mark.parametrize("failing", [("stack.py", "check"), ("stack.py", "build"), ("stack.py", "up")])
+def test_STK_09_a_step_that_fails_ends_the_install(stack, failing):
+    stack.fails = {failing}
     with pytest.raises(installer.Stopped):
         stack.run()
-    said = capsys.readouterr().out
-    assert f"This update ends 1 running session: {LOST}" in said and "0a  app  Fix" in said
-
-
-@pytest.mark.parametrize("failing, left", [(("stack.py", "check"), True), (("stack.py", "build"), True), (("stack.py", "up"), False)])
-def test_STK_09_a_step_that_fails_ends_the_install_and_the_units_of_before_serve_until_there_is_an_image(stack, failing, left):
-    for name in (OLD, UNIT):
-        installer.write(stack.units / name, "[Service]\n")
-    stack.running, stack.fails = RUNNING, {failing}
-    with pytest.raises(installer.Stopped):
-        stack.run()
-    assert stack.calls[-1] == ("program", *failing) and {(stack.units / n).exists() for n in (OLD, UNIT)} == {left} and not (stack.units / JOBS).exists()
-    assert left is not (("ending.py", "stop", "0a", "0b") in of_before(stack))
+    assert stack.calls[-1] == ("program", *failing) and not (stack.units / JOBS).exists()
 
 
 def test_a_new_key_reaches_the_executors_unit_though_the_install_that_wrote_it_was_stopped(stack, monkeypatch, tmp_path):
@@ -621,16 +556,6 @@ importlib.import_module(sys.argv[2])
 print(json.dumps(sorted({str(Path(m.__file__).relative_to(src.parent)) for m in list(sys.modules.values())
                          if getattr(m, "__file__", None) and Path(m.__file__).is_relative_to(src)})))
 """
-
-
-@pytest.mark.parametrize("service", sorted(p.parent.name for p in (REPO / "src/services").glob("*/service.json")))
-def test_the_ports_a_services_daemon_loads_are_those_its_manifest_says(service):
-    """SVC-02: `runtime` and `storage`, held to the daemons."""
-    data = json.loads((REPO / "src/services" / service / "service.json").read_text())
-    done = subprocess.run([sys.executable, "-I", "-c", LOADED, str(REPO / "src"), f"services.{service}.host.daemon"], capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr
-    for key, port in (("runtime", "src/orchestration/host/runtime.py"), ("storage", "src/orchestration/host/storage.py")):
-        assert data.get(key, False) is (port in json.loads(done.stdout)), key
 
 
 def test_JOB_03_what_the_job_executor_loads_is_what_an_update_restarts_it_for():

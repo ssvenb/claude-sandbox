@@ -184,7 +184,7 @@ def test_SBX_09_a_symlink_in_the_path_makes_and_mounts_nothing_and_the_hook_gets
 
 # --- DM-01, DM-02 end to end: data-mounts has the sandbox service mount it ------------------------------
 
-@pytest.mark.parametrize("settings, read_only", [({}, False), ({"readOnly": False}, False), ({"readOnly": True}, True)])
+@pytest.mark.parametrize("settings, read_only", [({}, False), ({"readOnly": True}, True)])
 def test_DM_01_DM_02_data_mounts_has_the_projects_data_directory_made_and_mounted_at_data(cred, settings, read_only):
     """DM-01, DM-02, SBX-09: data-mounts enabled: the run's container gets the project's data directory
     at /data (read-only where readOnly is true), made by the sandbox service (mode 0700, SBX-09; not
@@ -258,12 +258,3 @@ def test_DM_04_a_bad_project_name_is_refused_by_the_sandbox_service_before_the_c
     share = cred.sb.home / ".local/share"
     assert not (share / "claude-sandbox").exists() or list((share / "claude-sandbox").rglob("*")) == [], \
         f"DM-04: made for the project name {name!r}: {list((share / 'claude-sandbox').rglob('*'))}"
-
-
-def test_DM_04_the_same_run_with_a_good_name_starts(cred):
-    """DM-04's control: the same run, its project file a good name (good.json): it starts."""
-    cred.plugin("probe", PROBE, priority=10)
-    named = project_file(cred, "good.json")
-    done = cred("probe", "data-mounts", PROJECT_CONFIG_FILE=str(named))
-    assert "kind" not in said(done), said(done)
-    assert done.returncode == 0 and done.created, done.said

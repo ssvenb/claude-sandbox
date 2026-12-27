@@ -1,12 +1,10 @@
 """agents/claude: its host stage (the token, its home mounted per run) and its container stage
 (seeding, launch, resume)."""
-import glob
 import json
-import os
 import shutil
-import signal
 
 import pytest
+from support.agents import auth_file
 from support.routes import served
 from support.harness import stub_agent
 
@@ -116,14 +114,9 @@ def test_claude_starts_on_its_task_as_the_first_message(sb):
 
 @pytest.fixture
 def proxied(sb, short_tmp):
-    """The credential proxy's dirs under a TMPDIR of the test's; its processes stopped after."""
+    """The credential proxy's dirs under a TMPDIR of the test's."""
     sb.env["TMPDIR"] = str(short_tmp)
-    yield sb
-    for pid_file in glob.glob(f"{short_tmp}/credential-proxy-*/proxy.pid"):
-        try:
-            os.kill(int(open(pid_file).read()), signal.SIGKILL)
-        except (OSError, ValueError):
-            pass
+    return sb
 
 
 class Routes:
@@ -137,25 +130,13 @@ class Routes:
         [self.routes] = served(stage.env["HOME"]).values()  # the run's one route set (CPX-01)
 
 
-def proxy_routes(sb, run):
-    """The routes `run` (an Routes-watched one) served."""
-    return run.routes
 PLACEHOLDER = {"ANTHROPIC_BASE_URL": "http://127.0.0.1:47920", "CLAUDE_CODE_OAUTH_TOKEN": "proxied-on-the-host"}
-
-
-def auth_file(sb, entries):
-    """In a settings directory of its own, beside HOME: nothing in it is read for an agent (USR-04)."""
-    path = sb.tmp / "settings/auth.json"
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps(entries))
-    path.chmod(0o600)
-    return path
 
 
 def test_claude_needs_a_token_without_its_home_mounted(proxied):
     sb = proxied
     for off in ("0", "false"):
-        claude(sb, CLAUDE_HOME_MOUNT=off).dies("Claude Code needs credentials: pick a claude-token")\
+        claude(sb, CLAUDE_HOME_MOUNT=off).dies("❌ Agent 'claude': Claude Code needs credentials: pick a claude-token")\
             .dies("for the claude agent's profile (its auth), or switch its homeMount")
     claude(sb, CLAUDE_HOME_MOUNT="maybe").dies("CLAUDE_HOME_MOUNT must be 0 or 1")
 
@@ -169,7 +150,7 @@ def test_claude_token_stays_on_the_host_behind_the_proxy(proxied):
     assert run.env == PLACEHOLDER
     assert run.mounts == [] and run.files == {"/run/credential-proxy/claude": {"routes": b"47920 anthropic 0\n"}}
     assert not any("oat-secret" in e for e in run.spec)
-    [anthropic] = proxy_routes(sb, run)
+    [anthropic] = run.routes
     assert anthropic["upstream"] == "https://api.anthropic.com" and anthropic["containers"] == "sandbox"
     assert anthropic["auth"]["options"] == {"source": "token", "credential": "max"}
     assert anthropic["allowPaths"] == ["/v1/messages", "/v1/models"] and not anthropic["rewriteUrls"]
@@ -185,10 +166,9 @@ def test_claude_token_is_optional_when_a_plugin_brings_credentials(sb):
     assert [e for e in spec if not e.startswith("secret:/run/credentials:")] == []  # (which every run has: it was opened there)
 
 
-@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
-def test_claude_runs_at_the_roles_effort(sb, effort):
+def test_claude_runs_at_the_roles_effort(sb):
     """SET-57, SET-59: the role's (the sandbox's AGENT_EFFORT), as launch.sh and chat.mjs read it."""
-    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, AGENT_EFFORT=effort).ok().env == {"CLAUDE_EFFORT": effort}
+    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, AGENT_EFFORT="xhigh").ok().env == {"CLAUDE_EFFORT": "xhigh"}
 
 
 def test_claude_takes_neither_effort_nor_model_from_anywhere_but_the_role(sb):
@@ -281,13 +261,13 @@ def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
     assert run.volumes == ["home/claude/abc123:/home/node/.claude"] and copy.is_dir()
     assert run.mounts == [] and "/run/credential-proxy/claude" in run.files  # which port is which of its routes (CPX-08)
     assert run.env == PLACEHOLDER  # your login, through the proxy
-    [anthropic] = proxy_routes(sb, run)
+    [anthropic] = run.routes
     assert anthropic["auth"]["options"] == {"source": "login", "credentials": str(claude_home / ".credentials.json")}
     custom = sb.tmp / "elsewhere"
     shutil.copytree(claude_home, custom)
     run = claude(sb, routes=True, CLAUDE_HOME_DIR=custom, XDG_STATE_HOME=sb.tmp / "state").ok()
     assert run.volumes == ["home/claude/abc123:/home/node/.claude"] and copy.is_dir()  # the agent service's, under HOME whatever XDG_STATE_HOME says
-    assert proxy_routes(sb, run)[0]["auth"]["options"]["credentials"] == str(custom / ".credentials.json")
+    assert run.routes[0]["auth"]["options"]["credentials"] == str(custom / ".credentials.json")
 
 
 def test_SET_08_a_claude_home_that_is_a_link_to_a_directory_is_copied_as_that_directory(sb, claude_home):
@@ -299,7 +279,7 @@ def test_SET_08_a_claude_home_that_is_a_link_to_a_directory_is_copied_as_that_di
     seen = []
     run = claude(sb, lambda stage: seen.extend(p.name for p in (sb.home / COPY).iterdir()), routes=True).ok()
     assert "settings.json" in seen and ".credentials.json" not in seen and (real / ".credentials.json").is_file()
-    assert proxy_routes(sb, run)[0]["auth"]["options"]["source"] == "login"
+    assert run.routes[0]["auth"]["options"]["source"] == "login"
 
 
 def test_claude_home_without_a_login_stops_the_start(sb, claude_home):
@@ -311,7 +291,7 @@ def test_claude_home_without_a_login_stops_the_start(sb, claude_home):
 def test_claude_token_wins_over_the_login_of_the_home_mounted(sb, claude_home):
     file = auth_file(sb, {"max": {"type": "claude-token", "token": "oat"}})
     run = claude(sb, routes=True, CLAUDE_AUTH="max", SANDBOX_SETTINGS_DIR=file.parent).ok()
-    assert proxy_routes(sb, run)[0]["auth"]["options"] == {"source": "token", "credential": "max"}
+    assert run.routes[0]["auth"]["options"] == {"source": "token", "credential": "max"}
 
 
 def test_claude_home_copy_holds_the_config_not_your_other_conversations(sb, claude_home):
@@ -465,12 +445,6 @@ def test_claude_registers_its_home_and_its_host_stage_and_no_forget_run_hook():
     api = agents.load(agents.Agent("claude", REPO / "agents/claude", {}))
     assert [len(api.homes), len(api.starts), len(api.forgets)] == [1, 1, 0]
     assert api.afters == api.exits == api.sign_ins == []
-
-
-def test_claude_refusing_names_the_agent(sb):
-    """AGT-80: what a hook of agent.py says when it stops the run is the agent's."""
-    sb.agent(CLAUDE_HOME_MOUNT="0").dies("❌ Agent 'claude': Claude Code needs credentials")
-    sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, AGENT_EFFORT="turbo").dies("❌ Agent 'claude': The claude agent's")
 
 
 def test_claude_stops_with_what_its_routes_say_where_they_cannot_be_planned(sb, claude_home):

@@ -9,7 +9,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import PORTS
-from acceptance.stack_host import NAME, STATE, Up, answering
+from acceptance.stack_host import NAME, Up, answering
 from acceptance.stack_runs import Runs, container, ended, inside, lay_out, names, networks
 from acceptance.stack_stub import EVERY
 from acceptance.test_stack_runs import REACHES, members
@@ -224,10 +224,9 @@ def test_SBX_33_NET_07_a_service_that_starts_removes_what_no_session_of_its_has(
 
 
 def test_SBX_49_a_session_kept_as_running_without_a_container_of_its_own_was_stopped_not_lost(stack):
-    """SBX-49, as a session of before step 2 looks to the service that starts: it is kept as running and has no container of its own (they were removed while the service was away): the session is over at once, not `lost`: the web UI resumes none of these (WEB-37); its agent's container, its networks and secrets are
-    gone; no `on_exit` hook ran; its holder and its executor, should they ask, are refused for good; it is listed, and can be resumed."""
+    """SBX-49: a session is kept as running and has no container of its own as the service starts (they were removed while it was away): the session is over at once, not `lost`: the web UI resumes none of these (WEB-37); its agent's container, its networks and secrets are
+    gone; no `on_exit` hook ran; it is listed, and can be resumed."""
     s = stack.runs.start().up()
-    run = container(stack, s.own)["Config"]["Labels"]["claude-sandbox.run"]
     stack.docker("stop", SANDBOX)
     stack.docker("rm", "--force", s.own, s.executor)
     assert "result" in stack.ask("stack.up")
@@ -235,22 +234,5 @@ def test_SBX_49_a_session_kept_as_running_without_a_container_of_its_own_was_sto
     assert s.over()["lost"] is False, f"SBX-49, WEB-37: {s.get()}"
     assert stack.until(lambda: not ended(stack, s), 60), f"SBX-49: there is left {ended(stack, s)}"
     assert s.left() == 0, "SBX-49: an on_exit hook ran"
-    said = json.loads(stack.sh(f"{shlex.quote(stack.checkout)}/.venv/bin/python - {shlex.quote(stack.checkout)} {STATE}/service.key {s.id} {shlex.quote(run)}", user=NAME, input=OF_BEFORE))
-    assert said == {"holder": "refused", "executor": "refused"}, f"SBX-49, SBX-29, JOB-13: {said}"
-    assert s.id in stack.runs.sessions(), "STK-12: the session is not listed any more"
+    assert s.id in stack.runs.sessions(), "SBX-49: the session is not listed any more"
     stack.runs.start(s.run, resume=True).up()
-
-
-# A holder and an executor of before, on the host still, asking the service again.
-OF_BEFORE = """import hashlib, hmac, json, sys
-sys.path.insert(0, sys.argv[1] + "/src")
-from interfaces.service.host.client import Client, Error
-key, session, run = open(sys.argv[2], "rb").read(), sys.argv[3], sys.argv[4]
-def asked(who, op, **args):
-    try:
-        Client("sandbox", who + "." + hmac.new(key, who.encode(), hashlib.sha256).hexdigest()).stream(op, **args).close()
-        return "taken"
-    except Error as e:
-        return e.kind
-print(json.dumps({"holder": asked("holder@" + session, "hold_session", session=session, end=0), "executor": asked("executor@" + run, "jobs")}))
-"""

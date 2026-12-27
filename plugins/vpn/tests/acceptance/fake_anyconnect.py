@@ -117,7 +117,6 @@ class AnyConnect(ThreadingHTTPServer):
         self.logins: list[tuple] = []
         self.logouts: list[str] = []
         self.connects: list[str] = []
-        self.requests: list[dict] = []
         self.split_include = ["10.20.0.0/16", "172.30.5.0/24"]
         self.split_include6: list[str] = []
         self.split_dns = ["lab.example"]
@@ -131,7 +130,7 @@ class AnyConnect(ThreadingHTTPServer):
         """Present certificate `name` ("a", "b") from the next connection on."""
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(certs()[name]["cert"], certs()[name]["key"])
-        self.context, self.cert = context, name
+        self.context = context
 
     def get_request(self):
         sock, addr = super().get_request()
@@ -155,10 +154,6 @@ class AnyConnect(ThreadingHTTPServer):
 
     def alive(self, cookie: str) -> bool:
         return bool(self.sessions.get(cookie, {}).get("alive"))
-
-    def full_tunnel(self) -> None:
-        """Push no split-include network and no split-DNS domain: everything through the tunnel."""
-        self.split_include, self.split_include6, self.split_dns = [], [], []
 
 
 def _form(*inputs: str, error: str = "", message: str = "") -> str:
@@ -192,9 +187,6 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         return self.rfile.read(length).decode(errors="replace") if length else ""
 
-    def _record(self, method: str, body: str):
-        self.server.requests.append({"method": method, "path": self.path, "headers": dict(self.headers), "body": body})
-
     def _logout(self, body: str) -> bool:
         s = self.server
         if "logout" not in self.path.lower() and 'type="logout"' not in body:
@@ -210,14 +202,12 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self):
-        self._record("GET", "")
         if not self._logout(""):
             self._answer(200, "")
 
     def do_POST(self):
         s = self.server
         body = self._body()
-        self._record("POST", body)
         if self._logout(body):
             return
         field = lambda name: (re.search(rf"<{name}>([^<]*)</{name}>", body) or [None, None])[1]  # noqa: E731
@@ -247,13 +237,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         body = self._body()
-        self._record("DELETE", body)
         if not self._logout(body):
             self._answer(404)
 
     def do_CONNECT(self):
         s = self.server
-        self._record("CONNECT", "")
         cookie = cookie_of(self.headers)
         if not cookie or not s.alive(cookie):
             return self._answer(401, "")

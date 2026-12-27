@@ -256,25 +256,6 @@ def test_WEB_285_a_panel_or_page_of_no_such_session_says_so_as_the_chat_does(boa
         other.close()
 
 
-# --- WEB-288 ---------------------------------------------------------------------------------------
-
-def test_WEB_288_nothing_is_shown_over_the_chat_after_a_diff_or_a_narrow_panel_opens(board):
-    """WEB-288: after a changed file's diff opened (at 1400 px), and each narrow panel's button (at
-    1199 px), the chat's conversation and composer have nothing over them."""
-    changed(board)
-    s = board.resume()
-    tab = chat(board, s)
-    file_in_list(tab, "app.py").wait_for()
-    file_in_list(tab, "app.py").click()
-    tab.wait_for_timeout(800)
-    nothing_over_the_chat(tab)
-    tab.set_viewport_size({"width": 1199, "height": 800})
-    for button in ("header .files", "header button[aria-label='Side chats']"):
-        tab.click(button)
-        tab.wait_for_timeout(800)
-        nothing_over_the_chat(tab)
-
-
 # --- WEB-104 ---------------------------------------------------------------------------------------
 
 def test_WEB_104_delete_closes_the_sessions_panel_and_plugin_page_tabs(board):

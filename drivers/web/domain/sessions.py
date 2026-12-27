@@ -349,12 +349,6 @@ def drop(s):
         pass
 
 
-def remove(s):
-    """Stops a session and forgets it: a deleted one, with nothing of its run tidied up."""
-    with state.lock:
-        drop(s)
-
-
 def start(project, kind, run_id, task=None, images=None, role=None, branch=None, group=None, base=None):
     """A new session, or the live one it would double. A new run takes `role`, any (the first
     without one: named here, so resuming it takes the same); a resumed one the role it ran as.

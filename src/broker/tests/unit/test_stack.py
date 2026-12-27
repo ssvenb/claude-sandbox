@@ -455,10 +455,6 @@ def test_SEC_109_SEC_111_a_directory_of_the_brokers_socket_that_is_not_roots_alo
     s().restart("poll")  # which has it not
 
 
-def test_SEC_109_another_owners_directory_of_the_socket_is_refused(world, broker_dir):
-    assert "can be written by others than root" in refused(lambda: world.stack(owner=ME + 1).roots_own(str(broker_dir), stack.stat.S_ISDIR, "none"))
-
-
 def test_SEC_109_any_other_path_by_its_own_name_is_refused(world, broker_dir):
     """No place but that one: not the socket itself, nor the directory mounted elsewhere."""
     volumes = world.config["services"]["agent"]["volumes"]

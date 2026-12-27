@@ -39,15 +39,6 @@ def marked_default(record):
     return record.get("target_default") is True and "target" not in record
 
 
-def test_SET_88_the_target_the_run_is_given_is_kept_by_name(configured):
-    """SET-88, SET-76: `--target rel/given` (over the role's targetBranch dev): the record keeps
-    `"target": "rel/given"`, no default-branch mark."""
-    setup(configured, target="dev")
-    configured.run("--project", PROJECT, "--run-id", "0b8801", "--branch", BRANCH, "--target", "rel/given").ok()
-    record = record_of(configured, "0b8801")
-    assert named(record, "rel/given"), f"SET-88: the given target is not kept as target: {record}"
-
-
 def test_SET_88_the_roles_target_branch_is_kept_with_branch_expanded(configured):
     """SET-88, SET-13, SET-16: the role's targetBranch `integration/{branch}`, the run on feature/tt8 with
     no git-workspace plugin: the record keeps `"target": "integration/feature/tt8"`."""

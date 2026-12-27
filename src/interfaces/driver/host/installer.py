@@ -12,9 +12,8 @@ environment exists, and install-host.sh as root from its own copy, which needs n
     installer.py args ROOT [ARG]...            install.sh's arguments: shell assignments, or why not
     installer.py help ROOT                     the drivers' flags, for install.sh --help
     installer.py install ROOT [ARG]...         install.sh's part for the drivers (hooks, launchers, user units)
-                                               and the services (their key, their stack in containers, the sessions of an earlier
-                                               version's ended for it, and the user unit of the job executor), and the sweep of
-                                               kept runs' timer (SVC-63)
+                                               and the services (their key, their stack in containers, and the user unit of the
+                                               job executor), and the sweep of kept runs' timer (SVC-63)
     installer.py check ROOT                    install-host.sh: the manifests checked (INST-59)
 """
 from __future__ import annotations
@@ -334,11 +333,6 @@ def exec_start(command: str, args=()) -> str:
     return "ExecStart=" + " ".join(systemd_quote(w) for w in [command, *args])
 
 
-def service_unit(name: str) -> str:
-    """The systemd user unit that the service `name` had in an earlier version (STK-12): all run in the stack now (STK-01)."""
-    return f"claude-sandbox-{name}.service"
-
-
 def user_unit(unit: dict, command: str, path: str) -> str:
     """A user unit: the unit's command in this checkout, with install.sh's PATH (INST-69)."""
     after = f"After={' '.join(unit['after'])}\n" if unit["after"] else ""
@@ -441,7 +435,6 @@ def write(path: Path, text: str) -> bool:
 
 STACK = "src/orchestration/host/stack.py"  # the runtime's part of the stack: the host image, and root's broker asked
 ANSWERING = "src/interfaces/driver/host/answering.py"  # whether each service answers (STK-06)
-ENDING = "src/interfaces/driver/host/ending.py"  # the sessions of a sandbox service that is a user unit still, ended (STK-19)
 EXECUTOR = {"name": "claude-sandbox-jobs.service", "after": [],  # JOB-03: the user's job executor, of no manifest
             "description": "claude-sandbox job executor (the services' jobs without a run: plugin and agent code, a process each)"}
 EXECUTOR_COMMAND = "src/interfaces/driver/host/executor.py"
@@ -467,11 +460,6 @@ def holds(path: Path, data: bytes) -> bool:
         return stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077 and path.read_bytes() == data
     except OSError:
         return False
-
-
-def printable(text) -> str:
-    """`text` on one line, without what a terminal takes as a command: a session's title comes from its agent."""
-    return "".join(c if c.isprintable() else " " for c in str(text))
 
 
 def flag_env(flag: str) -> str:
@@ -506,7 +494,7 @@ class Install:
         self.services()
         services = self.service_manifests()
         if systemd and services:
-            self.stack(services)
+            self.stack()
         self.executor_unit(systemd, services)
         self.sweep_timer(systemd)
         if systemd and services:
@@ -556,57 +544,18 @@ class Install:
             raise Refused(f"lingering is not on for {self.user}: the sandbox's services would stop when you log out. "
                           f"Run: sudo loginctl enable-linger {self.user}, then ./install.sh again")
 
-    def program(self, path: str, *args, python=sys.executable, stdout=None) -> str | None:
-        """A program of this checkout's run to its end, on this process's own output, or with what it prints as the result (`stdout` a PIPE);
-        one that fails has said why, and ends this."""
+    def program(self, path: str, *args, python=sys.executable) -> None:
+        """A program of this checkout run to its end, on this process's own output; one that fails has said why, and ends this."""
         sys.stdout.flush()
-        done = subprocess.run([str(python), "-I", str(self.root / path), *args, str(self.root)], stdin=subprocess.DEVNULL, stdout=stdout, text=True)
+        done = subprocess.run([str(python), "-I", str(self.root / path), *args, str(self.root)], stdin=subprocess.DEVNULL)
         if done.returncode:
             raise Stopped(done.returncode)
-        return done.stdout
 
-    def stack(self, services: list[tuple[str, dict]]) -> None:
-        """STK-05, STK-06, STK-12: the host image, then the services' containers, in place of the user units of an earlier version,
-        which have their ports; those serve until the image is there and the sessions they have are ended."""
+    def stack(self) -> None:
+        """STK-05, STK-06: the host image, then the services' containers."""
         step("The sandbox's services (containers)")
         self.program(STACK, "build")
-        ended = self.end_sessions()
-        try:
-            for _, data in services:
-                self.unregister(service_unit(data["name"]))
-            self.program(STACK, "up")
-        finally:  # also where the stack does not come up: the next install finds none of them running
-            if ended:
-                say("  Each session that ended can be resumed, with its conversation:")
-            for s in ended:
-                say("    " + "  ".join(printable(s[key]) for key in ("id", "project", "title") if s[key]))
-
-    def end_sessions(self) -> list[dict]:
-        """STK-19, STK-20: the sessions of a sandbox service that is a user unit still, none of which can move into the stack: ended, as a driver's stop
-        does, while every service is there for their exit hooks to ask. Which they were ([]: none ran, or the service does not answer)."""
-        file = self.units / service_unit("sandbox")
-        if not (file.exists() or file.is_symlink()):
-            return []
-        running = json.loads(self.program(ENDING, "running", python=self.python, stdout=subprocess.PIPE))
-        if running is None:
-            return []
-        if running:
-            say(f"  This update ends {len(running)} running session{'s' if len(running) > 1 else ''}: what their agents have not pushed from /workspace is lost")
-        self.program(ENDING, "stop", *(s["id"] for s in running), python=self.python)  # with none to stop too: a run may be ending still
-        return running
-
-    def unregister(self, unit: str) -> None:
-        """A user unit of an earlier version's stopped, disabled and removed."""
-        file = self.units / unit
-        if not (file.exists() or file.is_symlink()):
-            return
-        systemctl("--user", "disable", "--now", unit)
-        for left in (file, *self.units.glob(f"*.wants/{unit}")):
-            left.unlink(missing_ok=True)
-        shutil.rmtree(self.units / f"{unit}.d", ignore_errors=True)
-        systemctl("--user", "daemon-reload")
-        systemctl("--user", "reset-failed", unit)
-        ok(f"{unit} (removed: the service runs in a container now)")
+        self.program(STACK, "up")
 
     def service_manifests(self) -> list[tuple[str, dict]]:
         """Each service (SVC-02): (its folder's name, its service.json)."""
@@ -618,14 +567,9 @@ class Install:
                 raise Refused(f"{file}: not JSON ({e})") from None
             path = str(file.relative_to(self.root))
             # `port`: where it is, on loopback, unless CLAUDE_SANDBOX_SERVICES says otherwise (SVC-73).
-            # `runtime`, `storage`: whether its daemon loads that port.
-            _keys(path, "the manifest", data, {"name", "description", "command", "port", "runtime", "storage"},
-                  ("name", "description", "command", "port"))
+            _keys(path, "the manifest", data, {"name", "description", "command", "port"}, ("name", "description", "command", "port"))
             if isinstance(data["port"], bool) or not isinstance(data["port"], int) or not 1024 <= data["port"] <= 32767:
                 raise Refused(f"{path}: port is a number from 1024 to 32767, not {json.dumps(data['port'])}")
-            for key in ("runtime", "storage"):
-                if key in data and not isinstance(data[key], bool):
-                    raise Refused(f"{path}: {key} is true or false, not {json.dumps(data[key])}")
             _match(path, "name", data["name"], SERVICE, "a service's name")
             _text(path, "description", data["description"])
             _command(path, "command", data["command"])

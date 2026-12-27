@@ -43,7 +43,7 @@
 (declare-const mermaid-wf Bool)     ; it changes the Mermaid check's workflow
 (declare-const m-bad Bool)          ; a Mermaid block of m does not parse or has a `;` in a transition label
 
-; The host image CI pushes to the container registry (CI-32 to CI-37, CI-40 to CI-44).
+; The image CI pushes to the container registry (CI-32 to CI-37, CI-40 to CI-44): the host image, or in the same way the web server's (CI-46).
 (declare-datatype Inputs ((i-same) (i-changed) (i-unknown)))
 (declare-const inputs Inputs)       ; what it is built from, against the image `main` names (CI-41); unknown: its label cannot be read (CI-42)
 (declare-const to-trunk Bool)       ; the push is to the default branch
@@ -157,8 +157,9 @@
 (clause CI-34@4f8cdcc8fcf4 (and to-trunk (not checks-ok)) (image none) (main-tag stays))
 (clause CI-35@1e8dc2ec0662 (and image-due image-fails) (main-tag stays) (image-check failed))
 (clause CI-36@701a9ea77556 (not to-trunk) (image none) (main-tag stays))
-(not-modelled CI-37@4fb29325a8b6 "which images are never pushed: a standalone fact, the model's image is the host image alone")
-(clause CI-43@a8053dbeb518 (and image-due foreign) (image none) (main-tag stays) (image-check failed))
+(not-modelled CI-37@53072dd47d21 "which images are never pushed: a standalone fact, the model's image is one of the two that are")
+(not-modelled CI-46@64c87a5c2d8e "the web server's image goes by the same rules, by itself: the model's image, its inputs and its tag stand for either")
+(clause CI-43@bb0055ac08c2 (and image-due foreign) (image none) (main-tag stays) (image-check failed))
 (clause CI-44@ab7a20949c07 whole-unit (c-unit runs) (cross-unit runs))
 
 ; The auto-merge.

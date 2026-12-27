@@ -22,8 +22,8 @@ from interfaces.driver.host import sessions as held
 from services.sandbox.host import sessions as service
 
 
-def test_prompts_typed_while_the_sandbox_starts_wait_and_reach_the_agent_in_order(chat, monkeypatch):
-    monkeypatch.setenv("STUB_BOOT", "0.2")
+def test_prompts_typed_while_the_sandbox_starts_wait_and_reach_the_agent_in_order(chat):
+    (chat.tmp / "hold").touch()  # its agent not started until both are typed
     s = chat(task="first, please")  # a task is simply the first message
     assert (s.shown(), s.json(s.records())["title"]) == ("starting", "first, please")
     s.prompt("then ask me")
@@ -31,8 +31,9 @@ def test_prompts_typed_while_the_sandbox_starts_wait_and_reach_the_agent_in_orde
     assert [(e["text"], e.get("queued")) for e in real.events if e["type"] == "user"] == [
         ("first, please", True), ("then ask me", True)]
     assert s.json(s.records())["waiting"] == 2 and not (chat.tmp / "commands").exists()  # nothing sent yet
-    commands = chat.tmp / "commands"  # what the stand-in agent was sent, as it reads it
-    chat.until(s, lambda r: r.ready and commands.exists() and len(commands.read_text().splitlines()) == 2)
+    (chat.tmp / "hold").unlink()
+    commands = chat.tmp / "commands"  # what the stand-in agent was sent, as it reads it; that it has a prompt, the daemon hears by itself
+    chat.until(s, lambda r: r.ready and commands.exists() and len(commands.read_text().splitlines()) == 2 and not any(e.get("queued") for e in r.events))
     sent = [json.loads(line) for line in commands.read_text().splitlines()]
     assert sent == [{"type": "prompt", "text": "first, please"}, {"type": "prompt", "text": "then ask me"}]
     assert not any(e.get("queued") for e in real.events) and s.json(s.records())["waiting"] == 0

@@ -47,7 +47,6 @@ from . import Failed, NotFound, Overflow, Refused  # noqa: E402
 from .volumes import Secrets, Volumes, entered  # noqa: E402
 
 DEFAULT_SOCKET = "/run/claude-sandbox/broker.sock"
-INHERIT = "inherit"  # a stream's stdin: this process's own
 RELAYED = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 REPEAT = 0.5  # seconds within which a signal that comes again is the same one
 
@@ -72,13 +71,13 @@ def connect(env=None):
 
 class Docker:
     """The sandbox API's operations, one at a time. A streaming one (api.STREAMS) takes `stdin` (None,
-    INHERIT, an fd, bytes, or a function writing to a file it is handed), `stdout` and `stderr` (fds;
+    bytes, or a function writing to a file it is handed), `stdout` and `stderr` (fds;
     this process's own by default), and answers the exit status; end() ends it from another thread."""
 
     def describe(self):
         raise NotImplementedError
 
-    def op(self, op, args, stdin=None, stdout=1, stderr=2, tty_in=False):
+    def op(self, op, args, stdin=None, stdout=1, stderr=2):
         raise NotImplementedError
 
     def end(self):
@@ -109,7 +108,7 @@ class LocalDocker(Docker, api.Executor):
     def describe(self):
         return "this user's own (docker)"
 
-    def op(self, op, args, stdin=None, stdout=1, stderr=2, tty_in=False):
+    def op(self, op, args, stdin=None, stdout=1, stderr=2):
         self.io = (stdin, stdout, stderr)
         return self.execute(op, args)
 
@@ -151,15 +150,11 @@ class LocalDocker(Docker, api.Executor):
             raise api.failed(argv, done.stderr)
         return done.stdout
 
-    def stream(self, argv, tty, interactive, started=None):
+    def stream(self, argv, tty, interactive):
         stdin, stdout, stderr = self.io
         feed = None
         if not interactive or stdin is None:
             stdin_arg = subprocess.DEVNULL
-        elif stdin == INHERIT:
-            stdin_arg = 0
-        elif isinstance(stdin, int):
-            stdin_arg = stdin
         else:
             stdin_arg, feed = subprocess.PIPE, _writer(stdin)
         with _relayed(self._signal):
@@ -241,7 +236,7 @@ class BrokerDocker(Docker):
     def lasting(self, op, args):
         return Lasting(self._connected(op, args), op, args, self.path)
 
-    def op(self, op, args, stdin=None, stdout=1, stderr=2, tty_in=False):
+    def op(self, op, args, stdin=None, stdout=1, stderr=2):
         conn = self._connected(op, args)
         with conn:
             send_lock = threading.Lock()
@@ -253,7 +248,7 @@ class BrokerDocker(Docker):
                 send(api.request(op, args))
             except OSError:
                 pass  # turned away before it read the request: said below
-            return self._answer(conn, send, op, stdin, stdout, stderr, tty_in)
+            return self._answer(conn, send, op, stdin, stdout, stderr)
 
     def end(self):
         """The connection shut: the broker ends what runs for it."""
@@ -262,21 +257,13 @@ class BrokerDocker(Docker):
         except (AttributeError, OSError):
             pass
 
-    def _answer(self, conn, send, op, stdin, stdout, stderr, tty_in):
+    def _answer(self, conn, send, op, stdin, stdout, stderr):
         if op not in api.STREAMS:
             return self._read(conn, stdout, stderr)
-        restore = None
-        in_fd = 0 if stdin == INHERIT else stdin if isinstance(stdin, int) else None
-        if tty_in and in_fd is not None and os.isatty(in_fd):
-            restore = _raw(in_fd, send)
-        try:
-            if stdin is not None:
-                threading.Thread(target=_feed, args=(stdin, in_fd, send), daemon=True).start()
-            with _relayed(lambda signum: _try(send, {"signal": signum})):
-                return self._read(conn, stdout, stderr)
-        finally:
-            if restore is not None:
-                restore()
+        if stdin is not None:
+            threading.Thread(target=_feed, args=(stdin, send), daemon=True).start()
+        with _relayed(lambda signum: _try(send, {"signal": signum})):
+            return self._read(conn, stdout, stderr)
 
     def _read(self, conn, stdout, stderr):
         for line in _lines(conn):
@@ -360,8 +347,8 @@ def _try(send, obj):
         pass
 
 
-def _feed(stdin, fd, send):
-    """The input of a stream, as frames: an fd read to its end, or what a function writes."""
+def _feed(stdin, send):
+    """The input of a stream, as frames: bytes, or what a function writes."""
     class Frames(io.RawIOBase):
         def writable(self):
             return True
@@ -370,43 +357,10 @@ def _feed(stdin, fd, send):
             send(api.chunk("in", bytes(b)))
             return len(b)
     try:
-        if fd is not None:
-            while True:
-                data = os.read(fd, 65536)
-                if not data:
-                    break
-                send(api.chunk("in", data))
-        else:
-            _writer(stdin)(Frames())
+        _writer(stdin)(Frames())
     except OSError:
         pass
     _try(send, {"in_eof": True})
-
-
-def _raw(fd, send):
-    """This terminal in raw mode for the stream (keys go to the container as they are), its size
-    sent now and on every change; what undoes both."""
-    import termios
-    import tty
-    saved = termios.tcgetattr(fd)
-    tty.setraw(fd)
-
-    def resize(*_):
-        try:
-            size = os.get_terminal_size(fd)
-            _try(send, {"resize": [size.lines, size.columns]})
-        except OSError:
-            pass
-    resize()
-    previous = None
-    if threading.current_thread() is threading.main_thread():
-        previous = signal.signal(signal.SIGWINCH, resize)
-
-    def undo():
-        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
-        if previous is not None:
-            signal.signal(signal.SIGWINCH, previous)
-    return undo
 
 
 def _write_all(fd, data):
@@ -575,46 +529,35 @@ class Adapter:
                     raise Failed(f"workload.run: mounts: no place for {target} in what is mounted at {outer}: {e.strerror}") from None
         return found
 
-    def _create(self, w: dict, attached: bool = False) -> str:
-        """The workload's container made: its id. `attached`: its input is its caller's own, and ends with it."""
+    def _create(self, w: dict) -> str:
+        """The workload's container made: its id."""
         body = {"name": w["name"], "image": w["image"], "labels": w.get("labels") or {}, "env": w.get("env") or {},
                 "entrypoint": w.get("command"), "command": w.get("args") or [], "user": w.get("user"),
                 "workdir": w.get("workdir"),
                 "mounts": self._mounts(w),
                 "features": [FEATURES.get(f, f) for f in w.get("features") or []],
                 "networks": [{"name": n["name"], "aliases": n.get("aliases") or []} for n in w.get("networks") or []],
-                "tty": w.get("terminal", False), "interactive": w.get("input", False), "keep_input": not attached, "init": w.get("reaper", False),
+                "tty": w.get("terminal", False), "interactive": w.get("input", False), "keep_input": True, "init": w.get("reaper", False),
                 "drop_capabilities": w.get("unprivileged", False), "remove": w.get("cleanup", False),
                 "host_gateway": w.get("host_services", False)}
         return self._op("sandbox.create", body)["id"]
 
-    def _started(self, cid: str, start):
-        """`start()`; where it could not, the container made is gone again: the port knows no workload
-        that is made and not started."""
+    def workload_run(self, w: dict) -> str:
+        """The container made and started; where it could not be, it is gone again: the port knows no workload that is made and not started."""
+        cid = self._create(w)
         try:
-            with _errors():
-                return start()
+            self._op("sandbox.start", {"id": cid})
         except BaseException:
             try:
                 self._op("sandbox.remove", {"id": cid, "force": True})
             except Exception:  # noqa: BLE001 - gone already, or its daemon is: what failed first is said
                 pass
             raise
-
-    def workload_run(self, w: dict) -> str:
-        cid = self._create(w)
-        self._started(cid, lambda: connect(self.env).op("sandbox.start", {"id": cid}))
         return w["name"]
 
     def attached(self, op: str, given: dict) -> int:
-        if op == "image.build":
-            with _errors():
-                return connect(self.env).op("image.build", self._build(given), stdin=self._context(given))
-        cid = self._create(given, attached=True)
-        interactive = given.get("input", False)
-        return self._started(cid, lambda: connect(self.env).op(
-            "sandbox.start", {"id": cid, "attach": True, "interactive": interactive},
-            stdin=INHERIT if interactive else None, tty_in=True))
+        with _errors():
+            return connect(self.env).op(op, self._build(given), stdin=self._context(given))
 
     def execute(self, given: dict, limit=None, gone=None) -> dict:
         """The command in the workload, its input handed whole, its two outputs apart."""

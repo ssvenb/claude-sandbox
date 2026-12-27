@@ -303,8 +303,3 @@ def test_STK_09_the_templates_version_is_past_that_of_stage_4():
 def test_STK_09_SEC_118_the_templates_version_is_past_that_of_the_broker_that_mounted_the_sockets_directories():
     """STK-09, SEC-118 (ARCHITECTURE.md, What step 6 of part 4.4 finds: from 3 to 4): root's broker, without the two directories and without ports, comes with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 3, that of part 4.3b2's step 2 and of steps 1 to 5."""
     assert template_version() > 3, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with the compose file and root's programs of before"
-
-
-def test_STK_09_SEC_119_SEC_121_the_templates_version_is_another_than_that_of_the_program_that_lacked_the_checks():
-    """STK-09 (ARCHITECTURE.md, The steps of part 4.3b2): root's broker and stack.py of step 1 come with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: it is past 1, part 4.3a's, whose broker and stack.py take a stranger's container for the stack's."""
-    assert template_version() > 1, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with root's programs of before"

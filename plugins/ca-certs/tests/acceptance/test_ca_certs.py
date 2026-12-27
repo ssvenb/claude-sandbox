@@ -75,15 +75,9 @@ def handed(sb, run) -> list[str]:
     return sorted(subjects("".join(p.read_text() for p in store.iterdir())))
 
 
-def test_CA_02_the_host_stage_hands_the_container_every_certificate_of_the_directory(sb, certs):
-    """CA-02, PLG-70: every certificate of the directory CA_CERTS_DIR names, PEM or DER, is handed the container as a
-    file at /opt/ca-certs, from where its root stage takes them all into the trust store; no path of the host is mounted."""
-    run = sb.plugin("ca-certs", CA_CERTS_DIR=certs).ok()
-    assert handed(sb, run) == ["DER CA", "PEM CA"]
-
-
 def test_CA_02_certificates_whose_files_differ_in_their_extension_or_have_odd_names_all_arrive(sb, certs):
-    """CA-02: every certificate: also two whose files' names differ in the extension alone, and one whose name
+    """CA-02, PLG-70: every certificate, PEM or DER, is handed the container as a file at /opt/ca-certs, from where its root stage takes them all into
+    the trust store, no path of the host mounted: also two whose files' names differ in the extension alone, and one whose name
     pass_files takes none such (PLG-70, CRED-04: a space, a letter that is not ASCII)."""
     certificate(certs / "pem.pem", "Same Stem CA", sb)
     certificate(certs / "Büro Root CA.crt", "Odd Name CA", sb)

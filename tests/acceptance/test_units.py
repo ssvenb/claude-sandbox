@@ -22,11 +22,6 @@ def no_systemd_user_session(host):
     host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')
 
 
-def no_systemd(host):
-    no_systemd_user_session(host)
-    host.systemd.rmdir()
-
-
 # --- INST-68, INST-69 ------------------------------------------------------------------------------
 
 def test_inst_68_each_unit_is_a_user_unit_of_this_checkout_enabled_and_started(host):
@@ -120,7 +115,7 @@ def test_inst_74_no_user_session_each_unit_is_said_not_registered_and_the_run_go
 def test_inst_75_where_systemd_does_not_run_each_unit_is_only_said_with_its_command(host):
     """INST-75: each unit said not registered, with the command to start it by hand; nothing
     registered, and the run goes on."""
-    no_systemd(host)
+    host.no_systemd()
     root = drivers(host)
     done = host.install(root=root)
     assert done.returncode == 0, done.stdout + done.stderr
@@ -132,7 +127,7 @@ def test_inst_75_where_systemd_does_not_run_each_unit_is_only_said_with_its_comm
 
 def test_inst_75_where_systemd_does_not_run_a_unit_not_repointed_is_left_as_it_is(host):
     """INST-75: a user unit file of this checkout's command, without systemd: left, only said."""
-    no_systemd(host)
+    host.no_systemd()
     root = drivers(host)
     host.user_units().mkdir(parents=True)
     (host.user_units() / "b.service").write_text(kept := f"[Service]\nExecStart={root}/drivers/b/b.sh\nX=mine\n")

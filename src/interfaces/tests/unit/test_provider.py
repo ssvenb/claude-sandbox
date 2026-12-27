@@ -85,8 +85,6 @@ def test_AGS_13_a_login_is_the_agent_services_as_the_caller_this_job_is(service)
         held.put("key", {"a": 1}, "entry")
         assert held.version == "v2"
     assert service.log == ["agent:a@r.sig", ("lock", "/home/.claude/l.json"), ("put", "/home/.claude/l.json", "key", {"a": 1}, "entry"), "let go"]
-    service.log.clear()
-    assert provider.read_login("/l") == ("{}", "v1") and service.log[-1] == "let go"
 
 
 @pytest.mark.parametrize("token", ["agent:a@r.other", None])

@@ -3,18 +3,17 @@
 `web-access.smt2` models REQUIREMENTS.md's Web UI › Installation and launch, › Google sign-in, › Demo
 servers behind sign-in, › Claude sign-in state, › VS Code and › Development server, and SECURITY.md's
 Web UI › Installation and launch, › Network exposure, › Google sign-in, › Demo servers behind sign-in,
-› VS Code and › Development server (SPEC-39). It covers how the host image's build builds the
-pages, how `serve.sh` and the server start or refuse to, which requests the server lets through and
-what it answers them, how `serve-oauth.py` puts Google sign-in in front of it and relays the demo
-subdomains, how the dashboard checks Claude's sign-in and warns of a failed after-sign-in hook, how a
+› VS Code and › Development server (SPEC-39). It covers how the web server's image's build builds the
+pages, how `serve.sh` and the web UI server start or refuse to, what the web server in front of it hands out itself and passes on, which
+requests the web UI server lets through and what it answers them, how `--sign-in` puts the Google sign-in in front of both, how the dashboard checks Claude's sign-in and warns of a failed after-sign-in hook, how a
 run's VS Code opens and goes, and what the development server passes on.
 
 Each situation is one event, and the diagrams show one event each. Each transition is labelled with
 its condition and the requirements whose clauses give it. Some facts hold wherever their event
 happens, and are not drawn: the server has no login (WEB-12), and the sign-in proxy's cookie is the
-whole domain's (WEB-21). Under that proxy, only accounts of the one domain get through (WEB-17). No
+whole domain's (WEB-21). Behind the sign-in, only accounts of the one domain get through (WEB-17). No
 port of a demo is published on the host (WEB-23); off loopback without a login the server has one of
-32 published ports for each live demo (WEB-331). Its container takes no connection over a network of a run's (SEC-127). A started VS Code runs in a container of the run's own, as the user,
+32 published ports for each live demo (WEB-331). Its container takes no connection but the web server's (SEC-127), and behind the sign-in the web server's none but the sign-in's (SEC-133). A started VS Code runs in a container of the run's own, as the user,
 with no capabilities, on a network of its own that leads nowhere outside, with the web UI's container alone, and cannot open a connection
 to the host (SEC-131). It sees only the run's mirror,
 its own data and what the plugin hands it (WEB-109, WEB-111, WEB-142, WEB-113), opens in restricted mode (WEB-114), has its AI chat off (WEB-115) and listens on
@@ -33,7 +32,7 @@ stateDiagram-v2
     state "Refused to start, exit status 2" as Exit2
     state "Serving" as Serving
 
-    [*] --> Built : the host image's build, or npm ci and npm run build in web, plugin web parts' own dependencies bundled (WEB-10, WEB-289)
+    [*] --> Built : the web server's image's build, or npm ci and npm run build in web, plugin web parts' own dependencies bundled (WEB-10, WEB-289)
     [*] --> BuildStopped : the same, a plugin web part's dependencies not installable as its lock file pins them (WEB-291)
     [*] --> Sh : serve.sh, in a checkout
     Sh --> Exit1 : uv sync fails (WEB-08)
@@ -48,38 +47,49 @@ stateDiagram-v2
     Exit2 --> [*]
 ```
 
-## A request to the server
+## A request to the web UI
 
 ```mermaid
 stateDiagram-v2
     state "Request arrives" as Request
+    state "The web server, in the stack" as WebServer
+    state "Page, handed out by the web server" as Handed
+    state "Answered 502 by the web server" as Away
+    state "The web UI server" as Server
     state "Relayed to the demo, sign-in cookies removed" as Demo
     state "Answered 502" as Demo502
     state "Guard" as Guard
     state "Refused with 403" as R403
-    state "Page" as Page
+    state "Page, handed out by the web UI server" as Page
     state "Answered 503, pages not built" as Unbuilt
     state "VS Code of the run" as Vsc
-    state "Relayed to VS Code" as VscOk
+    state "Relayed to VS Code, sign-in cookies removed" as VscOk
     state "Answered 502 with the reason" as Vsc502
     state "Answered 503, Retry-After 5" as Vsc503
     state "The API" as Api
 
     [*] --> Request
-    Request --> Demo : behind serve-oauth.py, a live demo's subdomain (WEB-20, WEB-22, WEB-24)
-    Request --> Demo : not behind it, a live demo's name under localhost or another accepted name (WEB-330)
-    Request --> Demo502 : a demo's name with no live demo, one still listed after a crash included, never a page of the server's own or another container's answer (WEB-249, SEC-112)
-    Request --> Guard : a live demo's name under a name of WEB-122 alone (WEB-330), which it refuses (SEC-75)
-    Request --> Guard : the name of the demo this server itself is (WEB-25)
-    Request --> Guard : any other
+    Request --> WebServer : in the stack, past the sign-in where there is one (SEC-133)
+    Request --> Server : to a server started from a checkout
+    WebServer --> Handed : a page or a file of theirs, whatever the Host but a demo's form (WEB-340)
+    WebServer --> Server : anything else, passed on unchanged (WEB-340, WEB-341)
+    WebServer --> Away : anything else, while the web UI server does not answer (WEB-342)
+    Server --> Demo : behind the sign-in, a live demo's subdomain (WEB-20, WEB-22, WEB-24)
+    Server --> Demo : not behind it, a live demo's name under localhost or another accepted name (WEB-330)
+    Server --> Demo502 : a demo's name with no live demo, one still listed after a crash included, never a page of the server's own or another container's answer (WEB-249, SEC-112)
+    Server --> Guard : a live demo's name under a name of WEB-122 alone (WEB-330), which it refuses (SEC-75)
+    Server --> Guard : the name of the demo this server itself is (WEB-25)
+    Server --> Guard : any other
     Guard --> R403 : Host not accepted, or a foreign Origin (SEC-75)
-    Guard --> Page : accepted Host (127.0.0.1, localhost or the IPv6 loopback in brackets, and the machine's names unless --bind is 127.0.0.1, the IPv6 loopback or localhost, WEB-242, WEB-05, WEB-122, WEB-25), path / or /chat
+    Guard --> Page : accepted Host (127.0.0.1, localhost or the IPv6 loopback in brackets, and the machine's names unless --bind is 127.0.0.1, the IPv6 loopback or localhost, WEB-242, WEB-05, WEB-122, WEB-25), path / or /chat, from a checkout alone (WEB-343)
     Guard --> Vsc : accepted Host, under /plugins/vs-code/
     Guard --> Api : accepted Host, any other path
     Page --> Unbuilt : web/dist not built (WEB-09)
-    Vsc --> VscOk : its server answers (WEB-143)
+    Vsc --> VscOk : its server answers (WEB-143, WEB-22)
     Vsc --> Vsc502 : no run, no running session of it, plugin off, server exits (WEB-252)
     Vsc --> Vsc503 : a session of the run runs, view not come within 20 s (WEB-253)
+    Handed --> [*]
+    Away --> [*]
     Demo --> [*]
     Demo502 --> [*]
     R403 --> [*]
@@ -91,29 +101,24 @@ stateDiagram-v2
     Api --> [*]
 ```
 
-## serve-oauth.py
+## The Google sign-in
 
 ```mermaid
 stateDiagram-v2
-    state "serve-oauth.py run" as Run
-    state "Stopped, exit status 2" as S2
-    state "Stopped, exit status 1" as S1
-    state "Server on 127.0.0.1 at 8786, oauth2-proxy on 0.0.0.0 at 4180" as Up
-    state "As Up, oauth2-proxy on HTTPS alone" as UpTls
-    state "One child ended, the other stopped" as Ended
+    state "install.sh run with --sign-in or a flag that goes with it" as Run
+    state "Stopped, exit status 1, the stack as it was" as S1
+    state "The sign-in in front of the web server, at 4180 or --sign-in-port" as Up
+    state "As Up, over HTTPS alone" as UpTls
 
     [*] --> Run
-    Run --> S2 : no --host, only one of --tls-cert and --tls-key, or an unknown argument (WEB-247)
-    Run --> S2 : a flag after -- or an OAUTH2_PROXY_* variable not on the allowlist (SEC-77)
-    Run --> S1 : oauth2-proxy not installed (WEB-248)
-    Run --> S2 : a secret variable not set (WEB-256)
-    Run --> Up : all checks passed (WEB-15, WEB-16), flags after -- passed on (WEB-120), --upstream-timeout=200s (WEB-300)
-    Run --> UpTls : all checks passed, --tls-cert and --tls-key given (WEB-15, WEB-276), flags after -- passed on (WEB-120), --upstream-timeout=200s (WEB-300)
-    Up --> Ended : server or oauth2-proxy ends (WEB-246)
-    UpTls --> Ended : server or oauth2-proxy ends (WEB-246)
-    Ended --> [*] : its status, or 128 plus the signal (WEB-246)
+    Run --> S1 : only one of --tls-cert and --tls-key, or a flag of the sign-in's without --sign-in (WEB-247)
+    Run --> S1 : a --sign-in-flag or an OAUTH2_PROXY_* variable not on the allowlist (SEC-77)
+    Run --> S1 : a secret variable not set, or a certificate's file not readable (WEB-338)
+    Run --> Up : all checks passed (WEB-15, WEB-16), each --sign-in-flag passed on (WEB-120), 200 s for an answer (WEB-300)
+    Run --> UpTls : the same, --tls-cert and --tls-key given (WEB-276)
     S1 --> [*]
-    S2 --> [*]
+    Up --> [*]
+    UpTls --> [*]
 ```
 
 ## The dashboard's Claude sign-in check

@@ -1,14 +1,16 @@
 ; The web UI's access and served tools' model (SPEC-39): how the web UI's server is installed and
-; started, who may reach it and what it answers, the Google sign-in in front of it with the sessions'
+; started, what the web server in front of it answers itself, who may reach either and what the web UI's
+; server answers, the Google sign-in in front of both with the sessions'
 ; demo servers behind it, the dashboard's Claude sign-in check, a run's VS Code, and the development
 ; server, as clauses "condition over situation variables → outcome values". FORMAL_MODEL.md says how
 ; it is read.
 ;
-; A situation is one event (`ev`) and what it meets: the host image's build, a build in web/, a start
-; of serve.sh, one request to the running server, a start of serve-oauth.py or the end of one of its
-; two children, one sign-in check of the dashboard, a sign-in on the dashboard that succeeded, a
-; click on the VS Code button, a session's page going away, a run's last session deleted, a run's VS Code server started, a connection over a
-; network of a run's (SEC-127), and one request to the development server. The server's own start (its flags and checks) stays in the situation of a
+; A situation is one event (`ev`) and what it meets: the web server's image's build, a build in web/, a start
+; of serve.sh, one request to the web UI (in the stack to its web server, which may pass it on to the web
+; UI server; else to a web UI server started from a checkout), a run of install.sh with --sign-in or a flag
+; that goes with it, one sign-in check of the dashboard, a sign-in on the dashboard that succeeded, a
+; click on the VS Code button, a session's page going away, a run's last session deleted, a run's VS Code server started, a connection to the
+; web UI's container that does not come from the web server's (SEC-127) or to the web server's, behind the sign-in, not from the sign-in's (SEC-133), and one request to the development server. The server's own start (its flags and checks) stays in the situation of a
 ; request, as the start that succeeded. Where a server "listens" on what, the model decides only for a
 ; start that went on (WEB-02, WEB-03, WEB-144, WEB-255 against the stops of WEB-08, WEB-245, WEB-13), as different outcomes, so a stop never meets them.
 
@@ -28,8 +30,8 @@
 
 ; --- the situation ---------------------------------------------------------------------------------------
 
-(declare-datatype Ev ((e-image) (e-build) (e-serve) (e-request) (e-oauth) (e-oauth-end) (e-check) (e-signed-in)
-                      (e-click) (e-leave) (e-delete) (e-vsc-start) (e-dev) (e-run-net)))
+(declare-datatype Ev ((e-image) (e-build) (e-serve) (e-request) (e-oauth) (e-check) (e-signed-in)
+                      (e-click) (e-leave) (e-delete) (e-vsc-start) (e-dev) (e-run-net) (e-web-net)))
 (declare-const ev Ev)
 
 ; A start of serve.sh and the server's own checks; for a request, the start that succeeded.
@@ -45,9 +47,11 @@
 (declare-const allow-dot Bool)    ; some --allow-host .<host>
 (declare-const built Bool)        ; web/dist holds the built pages
 (declare-const deps-ok Bool)      ; every plugin web part's own dependencies install as its lock file pins them (WEB-289, WEB-291)
-(declare-const subdomains Bool)   ; the server is serve-oauth.py's (SANDBOX_WEB_SUBDOMAINS=1)
+(declare-const stack Bool)        ; the web UI is the stack's: a request comes to the web server, not to a web UI server started from a checkout
+(declare-const driver-up Bool)    ; the web UI server answers the web server (WEB-342)
+(declare-const subdomains Bool)   ; the web UI is behind the sign-in (SANDBOX_WEB_SUBDOMAINS=1)
 
-; One request to the running server: its Host (without its port), Origin and path.
+; One request to the web UI: its Host (without its port), Origin and path.
 (declare-datatype HostKind (
   (hk-local)     ; 127.0.0.1, localhost or [::1]
   (hk-machine)   ; the host name, <host name>.local, the --bind name or address, an IPv4 address of 0.0.0.0's
@@ -57,7 +61,7 @@
   (hk-other)))
 (declare-const hk HostKind)
 (declare-const origin-bad Bool)   ; an Origin other than http(s)://<its Host>
-(declare-datatype Path ((p-page) (p-vscode) (p-other)))   ; /, /chat, /panel, /page; under /plugins/vs-code/; the rest
+(declare-datatype Path ((p-page) (p-vscode) (p-other)))   ; a GET or HEAD of /, /chat, /panel, /page or of a file of theirs; under /plugins/vs-code/; the rest
 (declare-const path Path)
 (declare-const self-demo Bool)    ; the server is itself, as a session's demo, the run and port the Host names (WEB-25)
 (declare-const port-free Bool)    ; one of the 32 ports published for the demos is free (WEB-331)
@@ -70,18 +74,15 @@
 (declare-datatype Vsc ((v-ok) (v-late) (v-bad)))
 (declare-const vsc Vsc)
 
-; A start of serve-oauth.py, and the end of one of its children.
-(declare-const host-given Bool)   ; --host NAME
-(declare-const bad-arg Bool)      ; an argument before -- that is none of --host, --port, --domain, --tls-cert, --tls-key with its value
+; A run of install.sh with --sign-in or a flag that goes with it, the web driver not skipped.
+(declare-const host-given Bool)   ; --sign-in HOST
+(declare-const flag-alone Bool)   ; one of --sign-in-port, --sign-in-domain, --sign-in-flag, --tls-cert, --tls-key without --sign-in
 (declare-const tls Bool)          ; both --tls-cert FILE and --tls-key FILE
 (declare-const tls-half Bool)     ; only one of --tls-cert and --tls-key
-(declare-const override Bool)     ; an argument after --, or an OAUTH2_PROXY_* variable, that SEC-77 does not allow
-(declare-const proxy-installed Bool) ; oauth2-proxy is installed
-(declare-const secrets-set Bool)  ; the three variables of WEB-16 are set
-(declare-const oport-given Bool)  ; serve-oauth.py's --port
-(declare-const upstream-env Bool) ; SANDBOX_WEB_UPSTREAM_PORT is set
-(declare-const extra-args Bool)   ; arguments after --, all of them of those SEC-77 allows
-(declare-const by-signal Bool)    ; the child that ended was ended by a signal
+(declare-const override Bool)     ; a --sign-in-flag, or an OAUTH2_PROXY_* variable, that SEC-77 does not allow
+(declare-const secrets-ok Bool)   ; the three variables of WEB-16 are set, and the files of --tls-cert and --tls-key can be read
+(declare-const oport-given Bool)  ; --sign-in-port
+(declare-const extra-args Bool)   ; some --sign-in-flag, all of them of those SEC-77 allows
 
 ; The dashboard's sign-in check.
 (declare-const dialog-open Bool)  ; one of its sign-in dialogs is open
@@ -104,6 +105,8 @@
 (declare-const dev-origin-bad Bool) ; an Origin other than the development server's own
 
 (define-fun builds () Bool (or (= ev e-image) (= ev e-build)))   ; WEB-10's two
+(assert (= (= ev e-oauth) (or host-given flag-alone)))
+(assert (not (and host-given flag-alone)))
 (define-fun serve () Bool (= ev e-serve))
 (define-fun request () Bool (= ev e-request))
 (define-fun oauth () Bool (= ev e-oauth))
@@ -130,22 +133,24 @@
 (assert (=> allow-dot allow-given))
 ; A request meets a server that started: serve.sh and the server's checks passed.
 (assert (=> request (and (not sh-stops) (not bind-refused))))
-; serve-oauth.py's server: on 127.0.0.1, with --allow-host NAME.
+; Behind the sign-in: the stack's, without --bind, its HOST accepted as --allow-host's NAME (WEB-337).
+(assert (=> subdomains stack))
+(assert (=> stack (not self-demo)))   ; a web UI server that is itself a session's demo is one started from a checkout (WEB-25)
 (assert (=> subdomains (and (not off-lo) (not bind-given) allow-given)))
 (assert (not (and tls tls-half)))
 
 (define-fun accepted () Bool
   (or (= hk hk-local) (and (= hk hk-machine) bind-other) (= hk hk-listed) (= hk hk-under) (and (= hk hk-demo) self-demo)))
 (assert (not (and left-over published)))
-(assert (=> demo-under (and (= hk hk-demo) allow-dot (not self-demo) (not subdomains))))   ; WEB-25 and serve-oauth.py know whole names alone
+(assert (=> demo-under (and (= hk hk-demo) allow-dot (not self-demo) (not subdomains))))   ; WEB-25 and the sign-in know whole names alone
+; What the web server hands out itself, and what the web UI server gets (WEB-340, WEB-343).
+(define-fun at-web () Bool (and request stack (= path p-page) (not (= hk hk-demo))))
+(define-fun asked () Bool (and request (not at-web) (or (not stack) driver-up)))
 (define-fun relayed () Bool   ; WEB-20, WEB-22, WEB-330, WEB-249: before the guard; a listed demo under WEB-122's names is the guard's to refuse
-  (and request (= hk hk-demo) (not self-demo) (not (and demo-under (or published left-over)))))
-(define-fun passes () Bool (and request (not relayed) accepted (not origin-bad)))
+  (and asked (= hk hk-demo) (not self-demo) (not (and demo-under (or published left-over)))))
+(define-fun passes () Bool (and asked (not relayed) accepted (not origin-bad)))
 
-(define-fun stop247 () Bool (or (not host-given) bad-arg tls-half))
-(define-fun stop248 () Bool (and (not proxy-installed) (not stop247) (not override)))
-(define-fun stop256 () Bool (and (not secrets-set) (not stop247) (not override) proxy-installed))
-(define-fun oauth-runs () Bool (and oauth (not stop247) (not override) proxy-installed secrets-set))
+(define-fun oauth-runs () Bool (and oauth host-given (not tls-half) (not override) secrets-ok))
 (define-fun behind () Bool (or oauth-runs (and request subdomains)))
 
 (define-fun checked () Bool (and check (not dialog-open)))
@@ -161,27 +166,27 @@
 (outcome listen-port (p8787 given) serving)
 (outcome listen-host (loopback given) serving)
 (outcome login (none) false)                                         ; the server's own login
-(outcome host-name (accepted refused) (and request (not relayed)))   ; the request's Host
-(outcome answer (r403 r502 r503 vscode) (and request (not relayed) (= path p-vscode))) ; the server's answer
+(outcome page-from (web-server web-ui-server) (or at-web (and passes (= path p-page) built)))   ; who hands out a page
+(outcome web-server (passes-on r502) (and request stack (not at-web)))  ; what the web server does with a request that is not for a page
+(outcome host-name (accepted refused) (and asked (not relayed)))   ; the request's Host
+(outcome answer (r403 r502 r503 vscode) (and asked (not relayed) (= path p-vscode))) ; the web UI server's answer
 (outcome demo (relayed r502) relayed)                                ; a demo subdomain's request
 (outcome demo-signin (same) false)                                  ; the demo's sign-in: the web UI's
-(outcome demo-cookies (signin-removed) false)                        ; the sign-in's cookies, for the demo
+(outcome run-cookies (signin-removed) false)                         ; the sign-in's cookies, for a demo and a run's VS Code
 (outcome demo-host-header (unchanged) false)
 (outcome demo-published (none) false)                                ; which ports of the demos are published on the host
 (outcome demo-own (never) false)                                     ; the server's own page or API at a demo's name
-(outcome run-net (refused) (= ev e-run-net))                         ; a connection to the web UI's container over a network of a run's
+(outcome run-net (refused) (= ev e-run-net))                         ; a connection to the web UI's container that is not the web server's
+(outcome web-net (refused) (= ev e-web-net))                         ; one to the web server's container, behind the sign-in, that is not the sign-in's
 (outcome demo-port (opened none) false)                              ; a port of the server's own for a demo
 (outcome signin-cookie (domain-wide) false)                          ; the sign-in proxy's cookie
 (outcome accounts (domain-only) false)                               ; who gets through the sign-in
-(outcome oauth-servers (started none) oauth)                         ; what serve-oauth.py starts
-(outcome oauth-exit (s1 s2) (and oauth (not oauth-runs)))            ; its exit status when it stops
-(outcome proxy-port (p4180 given) oauth-runs)                        ; oauth2-proxy's port
-(outcome proxy-scheme (https-only) (and oauth-runs tls))             ; what oauth2-proxy serves at its port
-(outcome upstream-port (p8786 env) oauth-runs)                       ; the web UI server's port behind it
-(outcome passed-on (passed) false)                                   ; arguments after -- for oauth2-proxy
-(outcome upstream-timeout (t200s) false)                             ; oauth2-proxy's --upstream-timeout
-(outcome oauth-end (other-stopped) (= ev e-oauth-end))               ; one child ended: the other
-(outcome oauth-end-exit (childs signal128) (= ev e-oauth-end))       ; serve-oauth.py's status then
+(outcome sign-in (runs none) oauth)                                  ; the sign-in's container after the run of install.sh
+(outcome oauth-exit (s1) (and oauth (not oauth-runs)))               ; install.sh's exit status when it stops
+(outcome proxy-port (p4180 given) oauth-runs)                        ; the sign-in's port
+(outcome proxy-scheme (https-only) (and oauth-runs tls))             ; what the sign-in serves at its port
+(outcome passed-on (passed) false)                                   ; --sign-in-flag, for oauth2-proxy
+(outcome upstream-timeout (t200s) false)                             ; how long the sign-in waits for an answer
 (outcome sign-check (runs) false)                                    ; claude auth status asked
 (outcome ask (asks silent) (and checked (not (= res r-in))))         ; the dashboard asks to sign in
 (outcome declined-after (cleared) false)                             ; a Not now forgotten
@@ -213,16 +218,21 @@
 (clause WEB-02@612913c79ea8 (and serve (not port-given)) (listen-port p8787))
 (clause WEB-03@49f96500300b (and serve port-given) (listen-port given))
 (clause WEB-255@766798bce966 (and serve bind-given (not bind-refused)) (listen-host given))
-(not-modelled WEB-336@fb1051653c45 "where the flags of a server in its container come from and that the stack publishes it there: the model takes its --bind and --port as given")
-(clause WEB-05@8718c100a9ed (and request (= hk hk-listed)) (host-name accepted))
-(clause WEB-242@7d90f27aef67 (and request (or (= hk hk-local) (and (= hk hk-machine) bind-other))) (host-name accepted))
+(not-modelled WEB-336@bf2504a47768 "where the flags of a server in its container come from and where the stack publishes the web server: the model takes its --bind and --port as given")
+(clause WEB-05@8718c100a9ed (and asked (= hk hk-listed)) (host-name accepted))
+(clause WEB-242@7d90f27aef67 (and asked (or (= hk hk-local) (and (= hk hk-machine) bind-other))) (host-name accepted))
 (not-modelled WEB-06@61eaba9f1c1e "which files are projects, a standalone fact: no outcome of the model")
 (not-modelled WEB-07@7fb8fb36a83d "what the host needs, a standalone fact: no outcome of the model")
 (clause WEB-08@a515e3f69e57 (and serve uv (not sync-fails)) (sync synced))
 (clause WEB-08@a515e3f69e57 (and serve uv sync-fails) (start stops) (serve-exit s1))
 (clause WEB-245@b1c8675b8e26 (and serve (not uv) (not venv)) (start stops) (serve-exit s1))
-(clause WEB-09@febea51f96de (and passes (= path p-page) (not built)) (answer r503))
-(clause WEB-10@1dd18a91cbfb (and builds deps-ok) (pages built))
+(clause WEB-09@b6fe62a535a5 (and passes (not stack) (= path p-page) (not built)) (answer r503))
+(clause WEB-10@f3817918a299 (and builds deps-ok) (pages built))
+(clause WEB-340@66eb010eda18 at-web (page-from web-server))
+(clause WEB-340@66eb010eda18 (and request stack (not at-web) driver-up) (web-server passes-on))
+(not-modelled WEB-341@10b3285e0e0c "how a request, its answer and a WebSocket are passed on, unchanged and unhurried: a standalone fact, cannot conflict")
+(clause WEB-342@70ee86ae951d (and request stack (not at-web) (not driver-up)) (web-server r502))
+(clause WEB-343@192fd49627db (and passes (not stack) (= path p-page) built) (page-from web-ui-server))
 (not-modelled WEB-289@b456657df3b7 "what the build installs and bundles: a standalone fact, cannot conflict")
 (not-modelled WEB-290@8f35e1d90e49 "what the core's package files name: a standalone fact, cannot conflict")
 (clause WEB-291@7e1d833487c9 (and builds (not deps-ok)) (pages none) (build-exit b1))
@@ -230,39 +240,33 @@
 
 ; --- REQUIREMENTS.md: Web UI › Google sign-in ------------------------------------------------------------
 
-(clause WEB-15@7b7b11c5ccc1 oauth-runs (oauth-servers started))
-(clause WEB-15@7b7b11c5ccc1 (and oauth-runs (not upstream-env)) (upstream-port p8786))
-(clause WEB-15@7b7b11c5ccc1 (and oauth-runs upstream-env) (upstream-port env))
-(clause WEB-16@eb9cee243383 (and oauth-runs (not oport-given)) (proxy-port p4180))
-(clause WEB-16@eb9cee243383 (and oauth-runs oport-given) (proxy-port given))
-(clause WEB-120@97a83b5a68e4 (and oauth-runs extra-args) (passed-on passed))
-(clause WEB-300@88fcaf54852d oauth-runs (upstream-timeout t200s))
-(clause WEB-276@6c3741bc898a (and oauth-runs tls) (proxy-scheme https-only))
-(clause WEB-247@843fc3e1ce0a (and oauth stop247) (oauth-servers none) (oauth-exit s2))
-(clause WEB-248@9bffdffc6c9c (and oauth stop248) (oauth-servers none) (oauth-exit s1))
-(clause WEB-256@7bd798bd0187 (and oauth stop256) (oauth-servers none) (oauth-exit s2))
-(not-modelled WEB-337@c761619d0219 "what install.sh hands serve-oauth.py in the web UI's container: the model takes its arguments as given")
-(not-modelled WEB-338@09c5dd713685 "where the sign-in's secrets come from, and what install.sh refuses before: no outcome of serve-oauth.py")
-(clause WEB-246@127b0b083d24 (and (= ev e-oauth-end) (not by-signal)) (oauth-end other-stopped) (oauth-end-exit childs))
-(clause WEB-246@127b0b083d24 (and (= ev e-oauth-end) by-signal) (oauth-end other-stopped) (oauth-end-exit signal128))
-(clause WEB-17@be1cb6bce6fc behind (accounts domain-only))
+(clause WEB-15@eac76d23e72e oauth-runs (sign-in runs))
+(clause WEB-16@c5325ce18bb7 (and oauth-runs (not oport-given)) (proxy-port p4180))
+(clause WEB-16@c5325ce18bb7 (and oauth-runs oport-given) (proxy-port given))
+(clause WEB-120@6c8a1fb7b867 (and oauth-runs extra-args) (passed-on passed))
+(clause WEB-300@50290cd01640 oauth-runs (upstream-timeout t200s))
+(clause WEB-276@667c372dd005 (and oauth-runs tls) (proxy-scheme https-only))
+(clause WEB-247@e129652c2fa3 (and oauth (or tls-half flag-alone)) (sign-in none) (oauth-exit s1))
+(not-modelled WEB-337@762335e72f76 "which port the stack publishes, the installer's model's (INST-157), and that HOST is a name of WEB-05's: the model takes it as --allow-host's")
+(clause WEB-338@2cd955d6f29f (and oauth host-given (not secrets-ok)) (sign-in none) (oauth-exit s1))
+(clause WEB-17@1551c2e00ea4 behind (accounts domain-only))
 (not-modelled WEB-18@91f5b068be56 "how the OAuth client is made in Google's Console, the operator's: no outcome of the model")
 (not-modelled WEB-121@0a6b3230750d "what Google's sign-in does for an Internal consent screen: Google's behaviour, not the model's")
-(not-modelled WEB-19@3547e7faf27b "how the operator serves the signed-in UI over HTTPS, a guidance: no outcome of the model")
+(not-modelled WEB-19@79872bce7e36 "how the operator serves the signed-in UI over HTTPS, a guidance: no outcome of the model")
 
 ; --- REQUIREMENTS.md: Web UI › Demo servers behind sign-in -----------------------------------------------
 
-(clause WEB-20@85f99e6bce3f (and relayed subdomains published) (demo relayed) (demo-signin same))
+(clause WEB-20@3813cde15492 (and relayed subdomains published) (demo relayed) (demo-signin same))
 (clause WEB-21@3751920df0fd oauth-runs (signin-cookie domain-wide))
 (clause WEB-23@68a5fd44eb2a true (demo-published none))
 (clause WEB-24@4dbc7065a00a (and relayed published) (demo-host-header unchanged))
-(clause WEB-25@c223470b64b7 (and request (= hk hk-demo) self-demo) (host-name accepted))
-(clause WEB-122@2523f43db0c8 (and request (= hk hk-under)) (host-name accepted))
+(clause WEB-25@c223470b64b7 (and asked (= hk hk-demo) self-demo) (host-name accepted))
+(clause WEB-122@2523f43db0c8 (and asked (= hk hk-under)) (host-name accepted))
 (clause WEB-249@273a45415bd4 (and relayed (not published)) (demo r502))
-(clause WEB-330@8d9ae3b1cfea (and relayed (not subdomains) published) (demo relayed))   ; under WEB-122's names none: `relayed`, and SEC-75 refuses
-(clause WEB-331@b4995ffc48e1 (and serving off-lo published port-free) (demo-port opened))
-(clause WEB-331@b4995ffc48e1 (and serving off-lo published (not port-free)) (demo-port none))
-(not-modelled WEB-332@8d4784b2dbfd "which address the page links a demo at, decided in the page: no outcome of the server")
+(clause WEB-330@28827acbbdac (and relayed (not subdomains) published) (demo relayed))   ; under WEB-122's names none: `relayed`, and SEC-75 refuses
+(clause WEB-331@2906e36506a4 (and serving off-lo published port-free) (demo-port opened))
+(clause WEB-331@2906e36506a4 (and serving off-lo published (not port-free)) (demo-port none))
+(not-modelled WEB-332@9c5772d52477 "which address the page links a demo at, decided in the page: no outcome of the server")
 (not-modelled WEB-26@8ea897ef5582 "where oauth2-proxy sends the user after signing in: oauth2-proxy's redirect, no outcome of the model")
 
 ; --- REQUIREMENTS.md: Web UI › Claude sign-in state ------------------------------------------------------
@@ -301,27 +305,29 @@
 
 ; --- SECURITY.md: Web UI › Installation and launch -------------------------------------------------------
 
-(not-modelled SEC-85@255dc06358cf "where the pages load plugin dependencies from: a standalone fact, cannot conflict")
+(not-modelled SEC-85@760f99343554 "where the pages load plugin dependencies from: a standalone fact, cannot conflict")
 
 ; --- SECURITY.md: Web UI › Network exposure --------------------------------------------------------------
 
 (clause WEB-12@6924e300ed02 serve (login none))
 (clause WEB-144@d950331eadfe (and serve (not bind-given)) (listen-host loopback))
-(clause WEB-13@06bafb44de68 (and server-runs bind-refused) (bind-check refuses) (start stops) (serve-exit s2))
+(clause WEB-13@73b67126d361 (and server-runs bind-refused) (bind-check refuses) (start stops) (serve-exit s2))
 (clause WEB-14@6bb06da9a8f6 (and server-runs off-lo insecure) (bind-check passes))
-(clause SEC-127@68d0dae50b3d (= ev e-run-net) (run-net refused))
+(clause SEC-127@56547cdca966 (= ev e-run-net) (run-net refused))
+(clause SEC-133@c4574f03cf18 (= ev e-web-net) (web-net refused))
 (not-modelled SEC-130@3e3eed7b816c "what the documentation says of the published ports: a standalone fact, cannot conflict")
-(clause SEC-75@defb79fddf2f (and request (not relayed) (not accepted)) (host-name refused) (answer r403))
-(clause SEC-75@defb79fddf2f (and request (not relayed) origin-bad) (answer r403))
+(clause SEC-75@36f14eb8df0c (and asked (not relayed) (not accepted)) (host-name refused) (answer r403))
+(clause SEC-75@36f14eb8df0c (and asked (not relayed) origin-bad) (answer r403))
 
 ; --- SECURITY.md: Web UI › Google sign-in ----------------------------------------------------------------
 
-(clause SEC-77@12a979d1677c (and oauth override) (oauth-servers none) (oauth-exit s2))
+(clause SEC-77@3be37dcc22ad (and oauth host-given override) (sign-in none) (oauth-exit s1))
 
 ; --- SECURITY.md: Web UI › Demo servers behind sign-in ---------------------------------------------------
 
 (clause SEC-112@159f7d4a1a6d (and relayed (not published)) (demo-own never))
-(clause WEB-22@185d366303bd (and relayed subdomains published) (demo relayed) (demo-cookies signin-removed))
+(clause WEB-22@190d08d5a24a (and relayed subdomains published) (demo relayed) (run-cookies signin-removed))
+(clause WEB-22@190d08d5a24a (and passes subdomains (= path p-vscode) (= vsc v-ok)) (run-cookies signin-removed))
 
 ; --- SECURITY.md: Web UI › VS Code -----------------------------------------------------------------------
 

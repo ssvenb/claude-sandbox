@@ -3,7 +3,6 @@ map filters (no tie: PLG-67) and declarations, as register(api) registers them; 
 service's jobs (driver/host/view_jobs.py, tested in test_view_jobs.py) call a source with: the view's
 context (view_env), a process of its own (in_process), its part of the view (part) (PLG-23..PLG-28,
 PLG-32, CFG-14, SEC-30)."""
-import builtins
 import json
 import os
 import subprocess
@@ -12,6 +11,8 @@ import time
 from pathlib import Path
 
 import pytest
+
+from acceptance.services import alive
 
 from common.host import Die
 from interfaces.plugin.host import api, plugins
@@ -270,35 +271,6 @@ def test_a_call_that_ended_in_time_counts_however_late_and_large_its_result():
     assert [len(n) for n in api._wait(started)["notes"]] == [200_000, 3]
 
 
-def _gone(pid):
-    """Whether a process is gone, or a zombie no one reaped (a container's init may not). Reaped
-    before the open: no such file; after it, before the read: ESRCH (#338)."""
-    try:
-        with open(f"/proc/{pid}/stat") as f:
-            return f.read().rsplit(")", 1)[1].split()[0] == "Z"
-    except (FileNotFoundError, ProcessLookupError):
-        return True
-
-
-def test_a_process_reaped_between_gone_opening_its_stat_and_reading_it_is_gone(monkeypatch):
-    """#338: /proc/PID/stat opened while the process lives and read once it is reaped fails with
-    ESRCH (ProcessLookupError), not FileNotFoundError: that, too, is a process gone."""
-    child = subprocess.Popen(["sleep", "60"])
-    try:
-        assert not _gone(child.pid)
-
-        def opened_then_reaped(path, *args, **kwargs):
-            f = builtins.open(path, *args, **kwargs)
-            child.kill()
-            child.wait()
-            return f
-        monkeypatch.setitem(globals(), "open", opened_then_reaped)
-        assert _gone(child.pid)
-    finally:
-        child.kill()
-        child.wait()
-
-
 @pytest.mark.parametrize("slow", [False, True])
 def test_a_child_that_leaves_the_calls_session_neither_holds_the_call_nor_outlives_it(sb, slow):
     """SEC-30 (#271 review 2): a call's child that calls setsid() and never execs (out of the call's
@@ -326,7 +298,7 @@ def test_a_child_that_leaves_the_calls_session_neither_holds_the_call_nor_outliv
     assert time.monotonic() - began < 5
     pid = int(pidfile.read_text())
     for _ in range(30):
-        if _gone(pid):
+        if not alive(pid):
             break
         time.sleep(0.1)
     else:
@@ -388,7 +360,7 @@ def test_a_supervisor_that_never_answers_is_killed_once_and_the_call_with_it(sb,
         time.sleep(0.1)
     worker = int(pidfile.read_text())
     for _ in range(30):
-        if _gone(worker):
+        if not alive(worker):
             break
         time.sleep(0.1)
     else:
@@ -427,7 +399,6 @@ SRC = Path(api.__file__).resolve().parents[3]
 def _python(script: str) -> str:
     """What `script` prints, run by a Python of its own (one that has imported nothing yet), with
     the core's packages on its path."""
-    import subprocess
     import sys
     done = subprocess.run([sys.executable, "-I", "-W", "ignore", "-c", textwrap.dedent(script), str(SRC)],
                           capture_output=True, text=True, timeout=60)

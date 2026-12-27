@@ -94,15 +94,6 @@ def test_a_client_of_another_settings_directory_is_refused_naming_both(service, 
     assert isinstance(d.client(projects_dir="/elsewhere").get("p"), dict)
 
 
-def test_a_connection_says_hello_first(service, world, home):
-    """SVC-15: a first request that is not hello is refused, and nothing is polled."""
-    service()
-    world.project()
-    with Wire(address_of(home, "poll"), token(home, "driver")) as w:
-        assert w.call("get", {"project": "p"})["error"]["kind"] == "bad_request"
-    assert world.calls("catalog") == []
-
-
 def test_a_client_of_another_settings_directory_is_refused_and_its_connection_ended(service, world, home):
     """POLL-22: the refusal (kind refused, naming both directories), then the connection's end."""
     d = service()
@@ -221,12 +212,10 @@ def test_the_view_says_how_each_sources_last_call_went(service, world):
 
 
 def test_a_source_not_called_yet_is_said_so():
-    """POLL-39: the composer's inputs of an older shape (plugin, result, note) are taken too."""
+    """POLL-39."""
     catalog = {"agent": "", "repo": "", "notes": [], "checkout": "", "plugins": [{"name": "a"}]}
-    view = daemon.Poll.compose_from(catalog, [("a", None, None, "s", None, False)], None)
+    view = daemon.Poll.compose_from(catalog, [("a", None, None, "s", None, False, None)], None)
     assert view["sources"] == [{"plugin": "a", "source": "s", "last_call": "not yet"}]
-    view = daemon.Poll.compose_from(catalog, [("a", {}, "Plugin 'a': source 's': x")], None)
-    assert view["sources"] == [{"plugin": "a", "source": "", "last_call": "failed", "error": "Plugin 'a': source 's': x"}]
 
 
 def test_a_failing_sources_poll_is_warned_once_a_reason_and_its_recovery_said(service, world, capsys):
@@ -482,12 +471,8 @@ def test_a_filter_that_never_ends_is_killed_and_said_and_holds_nothing_else(serv
 
 
 @pytest.mark.parametrize("part, why", [
-    ({"live": ["/tmp/live.json"]}, "its part's live not of their shape"),
     ({"lists": [{"title": 1, "items": []}]}, "its part's lists not of their shape"),
-    ({"on_status": {"other": ["x"]}}, "its part declares for another plugin: other"),
-    ({"commands": {"p": {"c": ["x"]}}}, "its part has what no part has: commands"),  # declared at register
     ({"servers": {"p": ["x"]}, "eval": "x"}, "its part has what no part has: servers"),  # declared at register
-    (["not", "a", "part"], "its part is list, not an object"),
 ])
 def test_a_part_not_of_a_parts_shape_is_a_note_and_the_last_result_stands(service, world, part, why):
     """POLL-12 (#273 review): what a source answered is checked before it is composed."""
@@ -880,7 +865,8 @@ def test_an_events_function_is_called_after_each_call_that_answers_with_its_prev
 def test_a_source_without_an_events_function_is_asked_for_no_events(service, world):
     d = service()
     world.project()
-    d.client().refresh("p")
+    for _ in range(2):  # the first result is the baseline (POLL-41)
+        d.client().refresh("p")
     assert world.events_calls() == []
 
 

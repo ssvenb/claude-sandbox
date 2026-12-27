@@ -1,7 +1,10 @@
-"""What the agents' tests share: a chat bridge run under `node` against the SDKs' stand-ins."""
+"""What the agents' tests share: a chat bridge run under `node` against the SDKs' stand-ins, and a models API that redirects."""
+import contextlib
+import http.server
 import json
 import os
 import subprocess
+import threading
 
 import pytest
 from support.harness import REPO
@@ -101,3 +104,51 @@ def wrapped_sdk(tmp_path):
         (pkg / "package.json").write_text(json.dumps({"name": name, "type": "module", "exports": {".": "./index.mjs"}}))
         (pkg / "index.mjs").write_text(code)
     return str(root)
+
+
+@contextlib.contextmanager
+def redirecting():
+    """A server that answers 302 to a second one, and what each was asked: (first's URL, asked)."""
+    asked = {"first": [], "second": []}
+
+    def handler(name, answer):
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked[name].append((self.path, {k.lower(): v for k, v in self.headers.items()}))
+                answer(self)
+
+            def log_message(self, *args):
+                pass
+        return H
+
+    def ok(h):
+        h.send_response(200)
+        h.send_header("Content-Type", "application/json")
+        h.end_headers()
+        h.wfile.write(b'{"data": [{"id": "elsewhere"}]}')
+
+    second = http.server.HTTPServer(("127.0.0.1", 0), handler("second", ok))
+
+    def moved(h):
+        h.send_response(302)
+        h.send_header("Location", f"http://127.0.0.1:{second.server_port}/models")
+        h.end_headers()
+
+    first = http.server.HTTPServer(("127.0.0.1", 0), handler("first", moved))
+    for server in (first, second):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{first.server_port}", asked
+    finally:
+        for server in (first, second):
+            server.shutdown()
+            server.server_close()
+
+
+def auth_file(sb, entries):
+    """In a settings directory of its own, beside HOME: nothing in it is read for an agent (USR-04)."""
+    path = sb.tmp / "settings/auth.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(entries))
+    path.chmod(0o600)
+    return path

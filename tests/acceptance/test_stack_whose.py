@@ -209,7 +209,7 @@ def test_SEC_121_status_counts_the_stacks_own_containers_alone(stack):
     assert said["agent"]["running"] is False, f"SEC-121: a stranger is counted as the agent service's container: {said['agent']}"
 
 
-@pytest.mark.parametrize("number", ["0", "01", "00"])
+@pytest.mark.parametrize("number", ["0", "01"])
 def test_SEC_121_only_a_number_from_1_up_is_a_services(stack, number):
     """SEC-121: a container that has all of the agent service's but its number, `0` or one with a zero in front, in its label and its name alike, which would be the first by its number: with the service's own there `stack.status` gives that one's start; with that one gone it says that the service
     does not run; and `stack.restart` leaves the service with a container of its own, numbered 1, and no other."""

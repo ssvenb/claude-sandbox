@@ -431,16 +431,12 @@ def test_RTM_02_a_runs_environment_does_not_choose_the_backend(make, tmp_path):
 
 
 def test_RTM_02_no_caller_names_a_backend(port):
-    """RTM-02: `runtime_ready` takes no environment (ARCHITECTURE.md, its row): it answers for the runtime of the service's own; and `remove_container`, handed another's, does not go by it."""
+    """RTM-02: `runtime_ready` takes no environment (ARCHITECTURE.md, its row): it answers for the runtime of the service's own; and `remove_container` takes the container's name alone."""
     with port.daemon.wire() as w:
         ops = w.call("hello")["ok"]["ops"]
     assert ops["runtime_ready"]["args"] == {}, f"RTM-02: runtime_ready takes {ops['runtime_ready']['args']}"
+    assert set(ops["remove_container"]["args"]) == {"container"}, f"RTM-02: remove_container takes {ops['remove_container']['args']}"
     assert port.drive("runtime_ready") is True
     port.add("sandbox-ffffff")
-    broker = rt.Broker()
-    try:
-        more = {"env": {**port.env, "CLAUDE_SANDBOX_BROKER": str(broker.path)}} if "env" in ops["remove_container"]["args"] else {}
-        port.drive("remove_container", container="sandbox-ffffff", **more)
-        assert broker.asked == [] and port.containers() == [], f"RTM-02: {broker.asked}, {port.containers()}"
-    finally:
-        broker.close()
+    port.drive("remove_container", container="sandbox-ffffff")
+    assert port.containers() == [], port.containers()

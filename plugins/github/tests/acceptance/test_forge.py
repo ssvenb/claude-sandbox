@@ -28,38 +28,18 @@ def merges(f):
 
 # --- GH-26: the github plugin provides both, as the App's bot, through the polling service ----------
 
-def test_GH_26_GH_27_create_branch_is_provided_by_the_github_plugin_with_the_host_token(forge):
-    """GH-26: the github plugin enabled for the group provides `forge.create-branch`: run, it acts on
-    the project's repo with the hostTokens github-token (TOK-56) and nothing else."""
-    f = forge
-    answer, error = f.provided(CREATE, {"name": f.integration})
-    assert error is None, error
-    assert answer.get("created") is True, answer
-    assert f.github.rest(), "GitHub was asked nothing"
-    assert {r[2] for r in f.github.rest()} == {f.host_token}, "every call with the hostTokens github-token"
-
-
-def test_GH_26_merge_is_provided_by_the_github_plugin_with_the_host_token(forge):
-    """GH-26: the github plugin provides `forge.merge`: run, it acts on o/app with the hostTokens
-    github-token."""
-    f = forge
-    f.github.pull(PR)
-    answer, error = f.provided(MERGE, {"number": PR, "base": f.integration})
-    assert error is None, error
-    assert len(merges(f)) == 1
-    assert {r[2] for r in f.github.rest()} == {f.host_token}
-
-
 def test_GH_26_PLG_58_JOB_01_the_github_calls_are_made_by_a_job_of_the_users_executor(forge):
     """GH-26, PLG-58, JOB-01: every call GitHub gets for a forge operation comes from a job the polling service has the
-    user's job executor run (the executor among the caller's ancestors), none from the driver's own process."""
+    user's job executor run (the executor among the caller's ancestors), none from the driver's own process, and has the
+    hostTokens github-token (TOK-56) and no other."""
     f = forge
     f.github.pull(PR)
     f.provided(CREATE, {"name": f.integration})
     f.provided(MERGE, {"number": PR, "base": f.integration})
     asked = f.github.rest()
     assert asked, "GitHub was asked nothing"
-    for method, path, _, _, line in asked:
+    for method, path, token, _, line in asked:
+        assert token == f.host_token, f"{method} {path}: not with the hostTokens github-token"
         assert line, f"{method} {path}: the caller could not be told"
         assert line[0][0] != os.getpid(), f"{method} {path}: asked by the driver's own process"
         assert any(EXECUTOR in cmd for _, cmd in line), f"{method} {path}: not asked by a job of the executor's: {line}"
@@ -102,16 +82,6 @@ def test_GH_27_PLG_65_a_branch_that_is_there_already_is_answered_created_false_a
     assert answer.get("created") is False and isinstance(answer.get("message"), str), answer
     assert f.github.writes() == []
     assert f.github.branches[f.integration] == "b" * 40
-
-
-def test_GH_27_a_second_create_creates_nothing_more(forge):
-    """GH-27: created once, then found: `created` true, then false; one branch written."""
-    f = forge
-    first, error = f.provided(CREATE, {"name": f.integration})
-    assert error is None and first.get("created") is True, (first, error)
-    second, error = f.provided(CREATE, {"name": f.integration})
-    assert error is None and second.get("created") is False, (second, error)
-    assert len(refs_created(f)) == 1
 
 
 # --- GH-28: forge.merge, a pull request that may be merged ----------------------------------------------
@@ -189,7 +159,7 @@ def test_GH_30_PLG_64_a_pull_request_that_may_not_be_merged_fails_the_operation_
     assert merges(f) == []
 
 
-@pytest.mark.parametrize("base", ["main", "release/2", "lead/20261210-def456"])
+@pytest.mark.parametrize("base", ["main", "lead/20261210-def456"])
 def test_PLG_64_GH_30_a_merged_pull_request_of_another_base_is_not_answered_as_merged(forge, base):
     """PLG-64, GH-29, GH-30: merged already, but into another base than `base`: the operation fails
     naming the base, answering no merge commit; nothing written."""

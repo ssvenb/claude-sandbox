@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENTS, LEAVE, openPage, openPanel, PLUGINS } from '@ui/plugins';
+import { AGENTS, openPage, openPanel, PLUGINS } from '@ui/plugins';
 import * as tabs from '@ui/lib/tabs';
 
 describe('plugins', () => {
@@ -20,9 +20,5 @@ describe('plugins', () => {
     expect(AGENTS.map(a => a.name)).toEqual(['claude']);
     expect(AGENTS[0]!.Always).toBeTypeOf('function');
     expect(AGENTS[0]!.Rows).toHaveLength(1);
-  });
-
-  it('names the event a page sends as it goes away with its session', () => {
-    expect(LEAVE).toBe('sandbox:leave');
   });
 });

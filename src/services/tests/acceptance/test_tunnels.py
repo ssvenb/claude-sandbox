@@ -6,9 +6,10 @@ import os
 import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import pytest
+
+from support.harness import load
 
 from acceptance import sealed, services
 from acceptance.credproxy import NAME, Closed, Door, Tunnel, Upstream, call, close_run, declared, exchange, ok, open_run, request, served
@@ -400,21 +401,13 @@ def declared_ping(home) -> dict:
 
 # --- SVC-12: where it listens -------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-def listening(pid: int) -> tuple[set, list]:
-    """The TCP ports a process listens at, and the unix sockets it does (their addresses)."""
-    mine = {os.readlink(fd) for fd in Path(f"/proc/{pid}/fd").iterdir() if fd.is_symlink()}
-    tcp = {int(w[1].rpartition(":")[2], 16) for file in ("tcp", "tcp6") for w in map(str.split, Path(f"/proc/{pid}/net/{file}").read_text().splitlines()[1:]) if w[3] == "0A" and f"socket:[{w[9]}]" in mine}
-    unix = [" ".join(w[7:]) or "(unnamed)" for w in map(str.split, Path(f"/proc/{pid}/net/unix").read_text().splitlines()[1:]) if int(w[3], 16) & 0x10000 and f"socket:[{w[6]}]" in mine]
-    return tcp, unix
-
-
 def test_SVC_12_with_routes_served_the_service_listens_at_its_port_alone_and_on_no_unix_socket(home, proxyd, upstream):
     """SVC-12: with route sets of two runs served, for each kind of container, and used: the daemon listens at its port and nowhere else, on no unix socket, and there is none in its directory."""
     for run in (RUN, OTHER):
         doors = served(home, f"plugin:upstream-proxy@{run}", SET, [route(upstream), route(upstream, "mine", "sandbox", 18081), route(upstream, "theirs", "siblings", 18081)], env(home))
         assert request(doors["api"]).status == 200
-    tcp, unix = listening(proxyd.proc.pid)
-    assert tcp == {address_of(home, NAME)[1]}, f"SVC-12: it listens at {tcp}"
-    assert unix == [], f"SVC-12: it listens on the unix sockets {unix}"
+    tcp, unix = load("src/services/tests/acceptance/test_addresses.py").listening(proxyd.proc.pid)
+    assert {port for _, port in tcp} == {address_of(home, NAME)[1]}, f"SVC-12: it listens at {tcp}"
+    assert unix == set(), f"SVC-12: it listens on the unix sockets {unix}"
     left = [str(p) for p in proxyd.directory.rglob("*") if p.is_socket()]
     assert left == [], f"SVC-12: {left}"

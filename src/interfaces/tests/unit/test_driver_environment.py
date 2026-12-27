@@ -2,16 +2,10 @@
 reads it at its start (INST-90, INST-91, INST-94), and the session daemon's start through it."""
 import os
 import re
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
 from interfaces.driver.host import environment
-
-SCRIPT = Path(environment.__file__).resolve()
-
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
@@ -106,7 +100,7 @@ def test_a_service_that_is_refused_ends_logging_one_error_line_naming_why(home, 
     from interfaces.driver.host import get_logger
     monkeypatch.delenv("JOURNAL_STREAM", raising=False)
     with pytest.raises(SystemExit) as stopped:
-        environment.start("web UI server", get_logger("web UI server"))
+        environment.start(get_logger("web UI server"))
     assert stopped.value.code == 1
     [line] = capsys.readouterr().err.splitlines()
     assert re.fullmatch(rf"\S+ ERROR web UI server: cannot start: {re.escape(str(home / environment.FILE))} is missing: "
@@ -123,29 +117,3 @@ def test_the_files_debug_setting_wins_over_the_inherited_one_and_is_unset_where_
     env = {"CLAUDE_SANDBOX_LOG": "debug"}
     environment.load(env)
     assert env == {"PATH": "/bin"}
-
-
-def run_script(home, *argv, **env):
-    return subprocess.run([sys.executable, "-I", SCRIPT, *argv], capture_output=True, text=True, timeout=30,
-                          env={"HOME": str(home), "PATH": "/inherited", "SANDBOX_SETTINGS_DIR": "/old", **env})
-
-
-def test_as_a_script_it_becomes_the_command_with_the_files_environment(home, tmp_path):
-    write(home, "PATH=/env/bin\nSANDBOX_SETTINGS_DIR=/p\nSANDBOX_DELEGATION_DIR=/file\n")
-    show = tmp_path / "show.py"
-    show.write_text("import os, sys\nprint(sys.argv[1:], os.getpid(), os.environ['PATH'], os.environ['SANDBOX_SETTINGS_DIR'],"
-                    " 'SANDBOX_DELEGATION_DIR' in os.environ)\n")
-    done = run_script(home, "session daemon", show, "a b")
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.split(" ", 2)[0] == "['a"  # its arguments are the command's
-    assert done.stdout.rstrip().endswith("/env/bin /p False")
-
-
-def test_as_a_script_it_refuses_to_start_the_command_without_the_file(home, tmp_path):
-    ran = tmp_path / "ran"
-    script = tmp_path / "touch.py"
-    script.write_text(f"open({str(ran)!r}, 'w')\n")
-    done = run_script(home, "session daemon", script)
-    assert done.returncode == 1 and not ran.exists()
-    assert f"ERROR environment: session daemon cannot start: {home / environment.FILE} is missing: run ./install.sh" in done.stderr
-

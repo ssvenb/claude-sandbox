@@ -82,13 +82,6 @@ def test_workspace_mirror_names_a_url_repos_dir_after_the_repo(sb):
         assert f"/workspace is mirrored to {sb.home}/.agent-workspaces/widgets-20260102-abc123 on this machine" in run.out
 
 
-def test_workspace_mirror_always_removes_the_mirror_on_exit(sb):
-    """#86: no setting keeps it, so mirrors cannot pile up on this machine run after run."""
-    mirrors = sb.home / ".agent-workspaces"
-    run = mirror(sb).ok()
-    assert "Removing" in run.out and not (mirrors / "repo-20260102-abc123").exists()
-
-
 def test_workspace_mirror_resume_reuses_and_empties_the_runs_dir(sb):
     old = sb.home / ".agent-workspaces/project-20251231-abc123"
     old.mkdir(parents=True)

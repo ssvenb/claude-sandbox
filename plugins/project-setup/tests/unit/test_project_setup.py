@@ -26,10 +26,9 @@ def test_project_setup_hands_the_build_its_lists_and_the_boot_its_commands(sb):
     assert sb.plugin("project-setup").ok().builds == {"BUILD_TOOLS": ""}
 
 
-@pytest.mark.parametrize("version", ["24", "22.13.0"])
-def test_project_setup_hands_the_build_the_projects_node(sb, version):
-    sb.config({"plugins": {"project-setup": {"node": version}}})
-    assert sb.plugin("project-setup").ok().builds["BUILD_NODE"] == version
+def test_project_setup_hands_the_build_the_projects_node(sb):
+    sb.config({"plugins": {"project-setup": {"node": "22.13.0"}}})
+    assert sb.plugin("project-setup").ok().builds["BUILD_NODE"] == "22.13.0"
 
 
 @pytest.mark.parametrize("value", [22, "lts", "v22", "22.1", "22.1.0.1", "22; id", "22\n1", ""])

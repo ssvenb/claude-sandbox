@@ -320,7 +320,7 @@ exit 0
         # The plugin's files as the image has them (/opt/plugins/vpn), their container paths moved too.
         plugin = root / "opt/plugins/vpn"
         source = REPO / "plugins/vpn"
-        for f in sorted(source.rglob("*")) if source.is_dir() else []:
+        for f in sorted(source.rglob("*")):
             rel = f.relative_to(source)
             if rel.parts[0] == "tests" or "__pycache__" in rel.parts or not f.is_file():
                 continue
@@ -330,13 +330,8 @@ exit 0
             except UnicodeDecodeError:
                 shutil.copy(f, plugin / rel)
             (plugin / rel).chmod(f.stat().st_mode & 0o777)
-        copies = []
-        for name in ("root-init.sh", "agent-init.sh"):
-            if not (plugin / name).exists():
-                pytest.fail(f"plugins/vpn/{name}: the vpn plugin has no such container stage")
-            copies.append(plugin / name)
         try:
-            done = sb.sh(f". {copies[0]}\n. {copies[1]}\necho BOOT-GOES-ON",
+            done = sb.sh(f". {plugin}/root-init.sh\n. {plugin}/agent-init.sh\necho BOOT-GOES-ON",
                          **{**handed, "PLUGIN_DIR": plugin, "SSL_CERT_FILE": fake_anyconnect.CA, **env})
         finally:
             sock.close()
@@ -386,26 +381,5 @@ def driven(sb, short_tmp):
                                      plugins=(created or {}).get("ENABLED_PLUGINS", "").split())
     return run
 
-
-@pytest.fixture
-def hosted(hosted):
-    """support.plugins' `hosted`, failing the test (not erroring it) where there is no vpn plugin."""
-    def run(names, **env):
-        if "vpn" in names.split() and not (REPO / "plugins/vpn/plugin.json").exists():
-            pytest.fail("no vpn plugin (plugins/vpn/plugin.json)")
-        return hosted(names, **env)
-    return run
-
-
-@pytest.fixture(autouse=True)
-def vpn_plugin_or_fail(sb, monkeypatch):
-    """sb.plugin("vpn") where there is no vpn plugin: the test fails saying so (not a KeyError)."""
-    plugin = sb.plugin
-
-    def checked(name, *args, **kwargs):
-        if name == "vpn" and not (REPO / "plugins/vpn/plugin.json").exists():
-            pytest.fail("no vpn plugin (plugins/vpn/plugin.json)")
-        return plugin(name, *args, **kwargs)
-    monkeypatch.setattr(sb, "plugin", checked)
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

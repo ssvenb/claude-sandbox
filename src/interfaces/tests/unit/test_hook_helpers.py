@@ -133,17 +133,6 @@ def test_later_hooks_are_kept_in_order_and_run_by_whoever_holds_the_spec():
     assert said == ["one", "two"]
 
 
-def test_a_failing_exit_hook_is_said_naming_its_caller(capsys):
-    h = helpers()
-    h.on_exit(lambda: 1 / 0)
-    h.spec.exits[0]()
-    assert "⚠️  demo: its exit hook failed: division by zero" in capsys.readouterr().err
-
-
-def test_nothing_later_by_default():
-    assert (Spec().afters, Spec().exits) == ([], [])
-
-
 @pytest.mark.parametrize("call, message", [
     (lambda h: h.sibling_pass("echo", "hi"),
      "sibling_pass takes a pass_ helper (pass_env, pass_value, pass_volume, pass_files, pass_feature), not 'echo'"),
@@ -274,13 +263,6 @@ def test_a_refusal_of_the_runtime_keeps_its_kind():
         with pytest.raises(Error) as raised:
             call()
         assert (raised.value.kind, raised.value.message) == ("bad_request", "no")
-
-
-def test_what_the_sandbox_service_refuses_stops_the_run_with_its_message():
-    from interfaces.service.host.helpers import RemoteSpec
-    spec = RemoteSpec(lambda identity: FakeService([], identity, {"pass_value": "Plugin 'demo': no"}))
-    with pytest.raises(Refused, match="Plugin 'demo': no"):
-        Hook(spec, "Plugin 'demo'", {}).pass_value("X", "1")
 
 
 def test_a_spec_is_taken_back_as_it_was_left(tmp_path):

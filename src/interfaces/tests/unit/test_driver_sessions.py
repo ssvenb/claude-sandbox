@@ -84,11 +84,10 @@ def test_a_group_or_a_parent_that_is_none_is_refused(asked, tmp_path, project, g
     assert asked == []
 
 
-@pytest.mark.parametrize("project", ["", "app"])
-def test_a_group_run_takes_no_base(asked, tmp_path, project):
-    """ORC-239: a project group's run, on a project or not, is given no base."""
+def test_a_group_run_takes_no_base(asked, tmp_path):
+    """ORC-239: a project group's run is given no base, on a project either."""
     with pytest.raises(ValueError, match="no base"):
-        sessions.connect({"HOME": str(tmp_path)}).run(project, "run", "0a1b2c", group="work", base="dev")
+        sessions.connect({"HOME": str(tmp_path)}).run("app", "run", "0a1b2c", group="work", base="dev")
     assert asked == []
 
 

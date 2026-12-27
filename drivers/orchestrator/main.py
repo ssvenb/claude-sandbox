@@ -856,7 +856,7 @@ def main(argv=None):
     if argv:
         say("usage: main.py   (the orchestrator driver takes no arguments)", file=sys.stderr)
         return 2
-    environment.start("orchestrator driver", log)  # ORC-301
+    environment.start(log)  # ORC-301
     connection = Connection()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: connection.stop())

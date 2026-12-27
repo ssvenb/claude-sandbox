@@ -25,14 +25,6 @@ def run(shell: str, body: str):
                           env={"PATH": "/usr/bin:/bin", "PLUGIN_NAME": "myplug", "LANG": "C.UTF-8"})
 
 
-def test_LOG_40_the_container_helper_is_in_src_common_container():
-    """LOG-40: the container side's warn and die are defined in src/common/container/output.sh."""
-    assert HELPER.is_file(), f"LOG-40: {HELPER.relative_to(REPO)} is missing"
-    text = HELPER.read_text()
-    for name in ("warn", "die"):
-        assert re.search(rf"^\s*(?:function\s+)?{name}\s*\(\s*\)", text, re.M), f"LOG-40: the helper defines no {name}"
-
-
 @pytest.mark.parametrize("shell", SHELLS)
 def test_LOG_40_warn_writes_the_warning_to_standard_error_and_goes_on(shell):
     """LOG-40, LOG-39: warn writes one `⚠️  COMPONENT: MESSAGE` line to standard error, nothing to

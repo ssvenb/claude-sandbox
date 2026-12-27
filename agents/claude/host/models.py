@@ -27,11 +27,10 @@ PAGES = 20
 ON, OFF = ("1", "true", "yes", "on"), ("0", "false", "no", "off")  # agent.py's
 
 
-def token(env: dict, core=None) -> str:
+def token(env: dict) -> str:
     """The credential the group's runs use. ValueError says why there is none."""
-    if core is None:
-        core = routes.load_core()
-        core.AUTH_FILE = core.auth_file_in(env)
+    core = routes.load_core()
+    core.AUTH_FILE = core.auth_file_in(env)
     credentials = routes.load_credentials()
     if env.get("CLAUDE_AUTH"):
         return credentials.Token({"credential": env["CLAUDE_AUTH"]}, core).token()

@@ -10,17 +10,14 @@ the test's own (SSL_CERT_FILE, REQUESTS_CA_BUNDLE). What each host was asked is 
 sees which host a credential went to."""
 from __future__ import annotations
 
-import base64
 import datetime
 import glob
 import http.client
 import json
 import os
-import signal
 import socketserver
 import ssl
 import threading
-import time
 import urllib.parse
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
@@ -31,7 +28,6 @@ from acceptance.credproxy import Door
 from acceptance.services import STATE, agents_creates, settings_of
 
 MOUNT = "/run/credential-proxy/upstream-proxy"
-PLACEHOLDER = "proxied-on-the-host"
 GOOGLE_HOSTS = ("oauth2.googleapis.com", "iamcredentials.googleapis.com", "sts.googleapis.com", "*.googleapis.com")
 
 
@@ -186,10 +182,6 @@ class Net:
         with self.lock:
             return [s for s in self.seen if s.host == host]
 
-    def hosts_reached(self) -> set:
-        with self.lock:
-            return {s.host for s in self.seen}
-
 
 def echo(seen: Seen):
     """An upstream that answers 200 with what it was asked."""
@@ -284,12 +276,7 @@ def proxy_sb(sb, short_tmp, net):
     settings_of(sb)
     sb.auth = lambda entries, mode=0o600: write_auth(sb, entries, mode)
     sb.auth({})
-    yield sb
-    for pid_file in glob.glob(f"{short_tmp}/credential-proxy-*/proxy.pid"):
-        try:
-            os.kill(int(open(pid_file).read()), signal.SIGKILL)
-        except (OSError, ValueError):
-            pass
+    return sb
 
 
 def write_auth(sb, entries: dict, mode: int = 0o600) -> Path:
@@ -388,19 +375,6 @@ def ask(to: Door, method: str = "GET", target: str = "/", headers: dict | None =
         conn.close()
 
 
-def wait_for(check, timeout: float = 10.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if check():
-            return True
-        time.sleep(0.05)
-    return False
-
-
-def basic(user: str, password: str) -> str:
-    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
-
-
 def serve(sb, *routes, asks=(), during=None, settings=None, **env):
     """A run of the project with these routes (and the plugin's other `settings`): while it lasts,
     each of `asks` (ask()'s arguments, `route` the route's name, the first's by default) is sent over
@@ -423,7 +397,7 @@ def upx():
     """The helpers above, for the tests (a conftest is not theirs to import)."""
     import types
     return types.SimpleNamespace(route=route, config=routes_config, ask=ask, door=door, handed=handed, run_of=run_of, dirs=proxy_dirs,
-                                 wait_for=wait_for, basic=basic, serve=serve, MOUNT=MOUNT, PLACEHOLDER=PLACEHOLDER)
+                                 serve=serve, MOUNT=MOUNT)
 
 
 @pytest.fixture

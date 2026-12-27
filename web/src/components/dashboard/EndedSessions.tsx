@@ -13,7 +13,7 @@ export interface EndedSession {
   resumable: boolean;
 }
 
-/** A project's ended sessions (or a project group's), at the foot of its panel: to read, to resume, to delete. */
+/** A project's ended sessions, at the foot of its panel: to read, to resume, to delete. */
 export function EndedSessions({ ended }: { ended: EndedSession[] }) {
   const { show, start, remove } = useDashboardActions();
   if (!ended.length) return null;

@@ -33,23 +33,10 @@ def passed(hosted):
 
 def test_git_workspace_hands_over_the_core_repo_url_and_clones_nothing_here(sb, passed):
     """GW-02, CFG-09: the repo is the core's REPO_URL, the project's; the directory run.sh was
-    started in is nothing to it, a checkout with an origin even."""
+    started in is nothing to it, a checkout with an origin even; none where the project has no repo."""
     checkout_with_origin(sb)
     url = "https://example.com/core.git"
     assert passed(REPO_URL=url) == {"REPO_URL": url, "BRANCH_GUARD": "1"}
-    assert passed() == {"BRANCH_GUARD": "1"}
-
-
-def test_git_workspace_takes_a_url_repo_without_a_checkout(sb, passed):
-    """A project whose repo is a git URL: the container finds the default branch."""
-    url = "git@github.com:acme/w.git"
-    assert passed(REPO_URL=url) == {"REPO_URL": url, "BRANCH_GUARD": "1"}
-    assert passed(REPO_URL=url, BASE_BRANCH="dev") == {
-        "REPO_URL": url, "BASE_BRANCH": "dev", "BRANCH_GUARD": "1"}
-
-
-def test_git_workspace_without_a_repo_hands_over_none(sb, passed):
-    """A project with no repo: the container starts an empty one."""
     assert passed() == {"BRANCH_GUARD": "1"}
 
 
@@ -76,25 +63,6 @@ def test_git_workspace_neither_cuts_from_nor_requires_a_target_of_the_runs_own_b
     assert passed(REPO_URL=url, TARGET_BRANCH=target) == {
         "REPO_URL": url, "BRANCH_GUARD": "1"}
     assert passed(REPO_URL=url, TARGET_BRANCH=target, BASE_BRANCH="main")["BASE_BRANCH"] == "main"
-
-
-def test_git_workspace_asks_the_page_for_a_runs_changes_since_the_runs_own_base(sb, viewed):
-    """The view names no base (it has no role, so no targetBranch): each run's is its own,
-    BASE_BRANCH in its container (WEB-126, WEB-196)."""
-    for config in ({}, {"targetBranch": "develop"}, {"plugins": {"git-workspace": {"baseBranch": "trunk"}}}):
-        gw = {"enabled": True, **config.get("plugins", {}).get("git-workspace", {})}
-        sb.config({**config, "repo": "https://example.com/w.git", "plugins": {"git-workspace": gw}})
-        commands = viewed()["commands"]["git-workspace"]
-        assert commands["changes"][1:] == [] and commands["diff"][1:] == ["--diff", "", "{arg}"]
-
-
-def test_a_runs_base_is_the_target_its_role_cut_it_from_else_its_projects_base(sb, passed):
-    """What its host stage hands the run's container as BASE_BRANCH, which changes.py reads there."""
-    url = "https://github.com/acme/w.git"
-    base = lambda **env: passed(REPO_URL=url, **env).get("BASE_BRANCH")  # noqa: E731
-    assert base(TARGET_BRANCH="develop") == "develop"
-    assert base(TARGET_BRANCH="develop", BASE_BRANCH="trunk") == "trunk"
-    assert base(TARGET_BRANCH="integration/{branch}") is None and base() is None
 
 
 def test_a_run_cut_from_its_roles_target_branch_shows_only_its_own_changes(tmp_path, sb, passed):

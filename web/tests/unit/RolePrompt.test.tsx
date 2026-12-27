@@ -1,12 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RolePrompt } from '@ui/components/dashboard/RolePrompt';
 
 describe('RolePrompt', () => {
-  beforeEach(() => {
-    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };  // jsdom has no dialogs
-  });
-
   const roles = [{ name: 'coder', label: 'Coder', description: 'Codes, tests first.' }, { name: 'reviewer' }];
 
   it('lists every role by its label and description, and answers the one clicked (WEB-177)', () => {

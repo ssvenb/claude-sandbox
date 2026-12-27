@@ -184,11 +184,6 @@ def test_the_jobs_pytest_runs_in_four_workers_each_file_on_one(job):
     assert text.count("-n 4") == 1 and text.count("--dist") == 1, "the flags anywhere but XDIST"
 
 
-def test_the_tests_on_a_real_docker_are_dealt_out_one_by_one_and_those_with_global_state_file_by_file():
-    """The part of the ports and their backends, whose containers' waiting is in one file, and those of the services' prompts and a plugin's reach and of a run's plan, each of whose tests has services of its own; the services' other files keep their state each."""
-    assert {p["part"]: p["dist"] for p in ci.PARTS["core"] if "dist" in p} == {"the ports and their backends": "load", "services' prompts and a plugin's reach": "load", "a run's plan": "load"}
-
-
 @pytest.mark.parametrize("job", ("image", "spec"))
 def test_the_image_and_model_check_jobs_stay_serial(job):
     """Issue #461, proposal 2: the image's and the model check's tests one after another."""
@@ -313,7 +308,7 @@ def test_a_jobs_xdist_set_empty_runs_its_tests_one_after_another(tmp_path):
     assert _run_cross_step(tmp_path / "serial", "") == ["run", "pytest", "-q", "-rs", "--durations=60", *files]
 
 
-SPREAD = {f"tests/acceptance/test_{name}.py" for name in ("stack_docker_restart", "stack_runs", "stack_runs_end", "stack_update")}
+SPREAD = {f"tests/acceptance/test_{name}.py" for name in ("migration_cases", "stack_docker_restart", "stack_runs", "stack_runs_end", "stack_update")}
 
 
 def test_a_file_whose_tests_share_a_host_is_one_workers_to_run_but_those_whose_every_test_is_worth_one():

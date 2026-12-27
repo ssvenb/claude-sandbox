@@ -5,7 +5,6 @@ a tar) and `user-login` (an agent's login file, locked).
 
 The user's executor is the real one, a process of its own; the service that hands it the jobs is the test's (test_job_executor.py's Service). What
 the services do with these jobs is in test_user_files.py."""
-import base64
 import contextlib
 import fcntl
 import io
@@ -19,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from acceptance import google_stub
+from acceptance.google_stub import b64
 
 from support.harness import load
 
@@ -288,10 +288,6 @@ def test_USR_09_a_change_while_no_executor_was_connected_is_told_once_one_is_bac
         assert told(poll, job, file) == [version(poll, job, file)] and not told(poll, job, still)
     finally:
         ex.stop()
-
-
-def b64(text: str) -> str:
-    return base64.b64encode(text.encode()).decode()
 
 
 def test_USR_04_UPX_29_the_worker_gives_an_entry_of_the_authentication_file_as_it_is_with_its_files_and_nothing_else(executor, poll, settings):

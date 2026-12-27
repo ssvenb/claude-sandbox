@@ -1,5 +1,5 @@
 """What install.sh hands root's program about the stack (REQUIREMENTS.md › Services › The services' containers: STK-28; › The user's own files: USR-20, USR-25; › Installation and running: INST-61, INST-88, INST-89, INST-140), over a host of stand-ins (installers.py) whose stack is stack_stub.py's: the
-options of `stack.up` (ARCHITECTURE.md, The stack's options), and what install.sh says and refuses of them. What root's program makes of them, on a real Docker: test_stack_user_executor.py."""
+options of `stack.up` (ARCHITECTURE.md, The stack's options), and what install.sh says and refuses of them. What root's program makes of them, on a real Docker: test_stack_beside.py."""
 import json
 import os
 import re
@@ -211,7 +211,7 @@ UNFIT = {"the home itself": lambda u: u.home, "a directory above the home": lamb
 
 @pytest.mark.parametrize("which", UNFIT)
 def test_USR_20_a_mount_that_cannot_be_stops_it_naming_the_directory(user, which):
-    """USR-20, SEC-109, SEC-122: `--mount` names the home, a directory above it, one that is not there, or one at whose path the image has its own: exit status 1, naming it, before the stack is changed. One of another user's: test_stack_user_executor.py, where there is one."""
+    """USR-20, SEC-109, SEC-122: `--mount` names the home, a directory above it, one that is not there, or one at whose path the image has its own: exit status 1, naming it, before the stack is changed. One of another user's: test_stack_beside.py, where there is one."""
     user.home.mkdir(exist_ok=True)
     refused(user, str(UNFIT[which](user)), args=("--mount", str(UNFIT[which](user))))
 

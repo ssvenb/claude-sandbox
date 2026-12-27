@@ -1,5 +1,5 @@
 """The sweep's container (REQUIREMENTS.md › Services › The services' containers: STK-30; › Service daemons: SVC-61, SVC-63; › The sandbox service: SBX-55), as a process of the test's: what a
-sweep does needs no container; the container itself, in the stack: test_stack_sweep.py.
+sweep does needs no container; the container itself, in the stack: test_stack_beside.py.
 
     program(name, root)     the command that the compose file's template gives the container `name` (STK-02, STK-30), of the checkout `root` as the host image has it, in this Python
     Sweeper(home, env, root)    the sweep's, a process in HOME `home` with the driver's token and the environment file there, as its container has them: `.start()`, `.stop()`, `.kill()`, `.said()`

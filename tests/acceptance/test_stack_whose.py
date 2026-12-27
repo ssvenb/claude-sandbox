@@ -17,7 +17,7 @@ from acceptance.stack_host import HOME, NAME, STATE, UID, Up, answering, pings
 
 STACK_UNIT = "claude-sandbox-stack.service"
 HASH = "0" * 64
-AGENTS = {"service": "agent", "config_hash": HASH, "oneoff": "False", "container_number": "1"}  # what Compose's own container of the agent service is labelled with, but for the project
+AGENTS = {"container": "agent", "config_hash": HASH, "oneoff": "False", "container_number": "1"}  # what Compose's own container of the agent service is labelled with, but for the project
 
 
 @pytest.fixture(scope="module")
@@ -131,7 +131,7 @@ def test_SEC_119_NAME_gets_no_container_that_compose_would_take_for_a_services(s
     assert said.get("refused") is True, f"SEC-119: while the agent service has no container, its name is had: {said}"
     assert "result" in stack.ask("stack.up")
     sound(stack, when="after what was refused")
-    assert "result" in stack.ask("stack.restart", service="agent")
+    assert "result" in stack.ask("stack.restart", container="agent")
     sound(stack, when="after what was refused, and a restart")
     for image in ("claude-sandbox-mine:on-top", "claude-sandbox-mine"):
         stack.docker("rmi", image)
@@ -142,7 +142,7 @@ def test_SEC_119_NAME_gets_no_container_that_compose_would_take_for_a_services(s
 # Containers with the label by which Compose finds the stack's project that are none of the stack's: (their name, their other labels). ARCHITECTURE.md, Whose a container is, has what Compose does with each.
 STRAYS = {
     "a service's labels and a hash": ("claude-sandbox-stranger", AGENTS),
-    "a service's label and no hash": ("claude-sandbox-stranger", {"service": "agent"}),
+    "a service's label and no hash": ("claude-sandbox-stranger", {"container": "agent"}),
     "a hash and a service the file does not have": ("claude-sandbox-stranger", {**AGENTS, "service": "nosuch"}),
     "the project's label alone": ("claude-sandbox-stranger", {}),
     "a one-off's labels": ("claude-sandbox-stranger", {**AGENTS, "oneoff": "True"}),
@@ -159,7 +159,7 @@ def test_SEC_121_a_container_that_has_only_the_projects_label_is_removed_and_eve
     and each of the six services has its own container, which runs and answers; no other service's was touched by the restart."""
     name, labels = STRAYS[which]
     before, cid = running(stack), stack.stray(name, **labels)
-    said = stack.ask("stack.restart", service="agent")
+    said = stack.ask("stack.restart", container="agent")
     assert "result" in said, f"SEC-121: stack.restart beside {which}: {said}"
     now = sound(stack, cid, when=f"stack.restart beside a container with {which}")
     assert now.pop("agent") not in (before.pop("agent"), cid) and now == before, "STK-08: not the agent service's container alone was made anew"
@@ -202,10 +202,10 @@ def test_SEC_121_status_counts_the_stacks_own_containers_alone(stack):
     since = stack.service("agent")["State"]["StartedAt"]
     stack.stray("claude-sandbox-stranger", **AGENTS)
     stack.stray("claude-sandbox-stranger-2", service="nosuch")
-    said = stack.ask("stack.status")["result"]["services"]
+    said = stack.ask("stack.status")["result"]["containers"]
     assert set(said) == set(stack.services) and said["agent"]["running"] is True and said["agent"]["since"] == since, f"SEC-121: {said['agent']}, the agent service's own runs since {since}"
     stack.docker("rm", "--force", "claude-sandbox-agent-1")
-    said = stack.ask("stack.status")["result"]["services"]
+    said = stack.ask("stack.status")["result"]["containers"]
     assert said["agent"]["running"] is False, f"SEC-121: a stranger is counted as the agent service's container: {said['agent']}"
 
 
@@ -215,12 +215,12 @@ def test_SEC_121_only_a_number_from_1_up_is_a_services(stack, number):
     does not run; and `stack.restart` leaves the service with a container of its own, numbered 1, and no other."""
     since = stack.service("agent")["State"]["StartedAt"]
     cid = stack.stray(f"claude-sandbox-agent-{number}", **{**AGENTS, "container_number": number})
-    said = stack.ask("stack.status")["result"]["services"]["agent"]
+    said = stack.ask("stack.status")["result"]["containers"]["agent"]
     assert (said["running"], said["since"]) == (True, since), f"SEC-121: the container numbered {number} is taken for the agent service's: {said}, whose own runs since {since}"
     stack.docker("rm", "--force", "claude-sandbox-agent-1")
-    said = stack.ask("stack.status")["result"]["services"]["agent"]
+    said = stack.ask("stack.status")["result"]["containers"]["agent"]
     assert said["running"] is False, f"SEC-121: the container numbered {number} stands in for the agent service: {said}"
-    assert "result" in stack.ask("stack.restart", service="agent")
+    assert "result" in stack.ask("stack.restart", container="agent")
     sound(stack, cid, when=f"stack.restart beside a container numbered {number}")
 
 
@@ -243,7 +243,7 @@ def test_SEC_121_no_container_without_the_stacks_label_is_touched(stack):
     theirs = [stack.stray("widget-agent-1", **{**AGENTS, "project": "widget"}), stack.stray("claude-sandbox-stranger", **{**AGENTS, "project": "claude-sandbox-2"}),
               stack.docker("run", "--detach", "--name", "sandbox-0a1b2c", "--label", f"claude-sandbox.owner={UID}", "--entrypoint", "sleep", "claude-sandbox-host", "3600").strip(),
               stack.docker("run", "--detach", "--name", "somebodys", "--entrypoint", "sleep", "claude-sandbox-host", "3600").strip()]
-    for op, args in (("stack.up", {}), ("stack.restart", {"service": "agent"})):
+    for op, args in (("stack.up", {}), ("stack.restart", {"container": "agent"})):
         assert "result" in stack.ask(op, **args)
         there = stack.docker("ps", "--quiet", "--no-trunc").split()
         assert set(theirs) <= set(there), f"SEC-121: {op} touched a container that has not the stack's label:\n{stack.docker('ps', '--all')}"

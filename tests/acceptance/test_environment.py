@@ -1,6 +1,6 @@
 """The environment file (REQUIREMENTS.md and SECURITY.md › Installation and running ›
 The host services' environment): the one install.sh writes into the home for the drivers that are still there (ARCHITECTURE.md, The steps of stage 5: until 5.9), and how the web UI
-server, the orchestrator driver (ORC-301), the user's job executor (JOB-04) and the sweep start from theirs; each a process of the test's, started by its own command. What install.sh puts into it and hands to root's program: test_stack_options.py; the file in the containers: test_stack_user_executor.py. The services of layer 3 take nothing of it but whether they write debug lines (SVC-07: src/services' test_service_interface.py)."""
+server, the orchestrator driver (ORC-301), the user's job executor (JOB-04) and the sweep start from theirs; each a process of the test's, started by its own command. What install.sh puts into it and hands to root's program: test_stack_options.py; the file in the containers: test_stack_beside.py. The services of layer 3 take nothing of it but whether they write debug lines (SVC-07: src/services' test_service_interface.py)."""
 import os
 import secrets
 import shutil

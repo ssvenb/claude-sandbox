@@ -11,7 +11,7 @@ from acceptance import stack_host
 from acceptance.services import PORTS
 from acceptance.stack_host import NAME, STATE, Up, answering
 from acceptance.stack_runs import Runs, container, ended, inside, lay_out, names, networks
-from acceptance.stack_stub import IN_THE_STACK
+from acceptance.stack_stub import EVERY
 from acceptance.test_stack_runs import REACHES, members
 
 SANDBOX = "claude-sandbox-sandbox-1"
@@ -37,7 +37,7 @@ def stack(host):
     up, host.runs = Up(host), Runs(host)
     yield up
     if up.looked and host.installed.status == 0 and set(host.ids()) >= {"sandbox"}:
-        if set(host.ids()) != set(IN_THE_STACK):
+        if set(host.ids()) != set(EVERY):
             host.ask("stack.up")
         answering(host)
         host.runs.end()
@@ -185,7 +185,7 @@ def test_SVC_38_NET_06_a_run_goes_on_when_a_services_container_ends(stack, how):
         stack.docker("rm", "--force", *stack.ids().values())
         assert "result" in stack.ask("stack.up")
     else:
-        assert "result" in stack.ask("stack.restart", service=how.split()[1])
+        assert "result" in stack.ask("stack.restart", container=how.split()[1])
     goes_on(stack, s, before, how)
     s.stop()
     assert s.over()["lost"] is False and s.left() == 1, f"SVC-37: after {how} the on_exit hook ran {s.left()} times: {s.get()}"
@@ -217,7 +217,7 @@ def test_SBX_33_NET_07_a_service_that_starts_removes_what_no_session_of_its_has(
         assert "somebodys" in names(stack) and "somebodys" in stack.docker("network", "ls", "--format", "{{.Name}}").split(), "SBX-33: what is somebody's was removed"
         # NET-07 speaks of the run's networks: the run of this one is open still, by another session, so it goes with the end of that at the latest.
         s.stop(), s.over()
-        assert "result" in stack.ask("stack.restart", service="sandbox")
+        assert "result" in stack.ask("stack.restart", container="sandbox")
         assert stack.until(lambda: left not in [n["Name"] for n in networks(stack)], 60), "NET-07: the network of a session that is not kept is there still"
     finally:
         stack.run(f"docker rm --force somebodys claude-sandbox-run-deadbeef claude-sandbox-executor-deadbeef; docker network rm somebodys {left}")

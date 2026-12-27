@@ -154,14 +154,14 @@ def test_SVC_07_a_daemon_takes_its_environment_from_its_container_and_none_of_it
         d.stop()
 
 
-@pytest.mark.parametrize("file, inherited, debug", [("debug", None, True), (None, "debug", False), ("info", None, False), ("debug", "info", True)],
-                         ids=["the-files", "inherited-alone", "another-value", "over-the-inherited"])
-def test_SVC_07_LOG_12_debug_lines_are_on_where_the_users_file_says_so_as_the_daemon_starts(home, file, inherited, debug):
-    """SVC-07, LOG-12: of the user's environment file a daemon takes CLAUDE_SANDBOX_LOG alone, over what it was started with: `debug` there has it write debug
-    lines (of a caller whose key is not valid, SVC-28); nothing there, or another value, and it writes none."""
+@pytest.mark.parametrize("given, file, debug", [("debug", None, True), (None, "debug", False), ("info", None, False), ("debug", "info", True)],
+                         ids=["the-containers", "the-files-alone", "another-value", "over-the-files"])
+def test_SVC_07_LOG_12_debug_lines_are_on_where_its_container_says_so(home, given, file, debug):
+    """SVC-07, LOG-12: whether a daemon writes debug lines is its container's environment's to say, where the stack puts it as it makes the container: CLAUDE_SANDBOX_LOG=debug there has it write debug
+    lines (of a caller whose key is not valid, SVC-28); nothing there, or another value, and it writes none, whatever a user's environment file at its place in the home says, which it does not read."""
     path = home / ".config/claude-sandbox/environment"
     path.write_text(path.read_text() + (f"CLAUDE_SANDBOX_LOG={file}\n" if file else ""))
-    d = Daemon(home, {"PATH": os.environ["PATH"], **({"CLAUDE_SANDBOX_LOG": inherited} if inherited else {})})
+    d = Daemon(home, {"PATH": os.environ["PATH"], **({"CLAUDE_SANDBOX_LOG": given} if given else {})})
     try:
         d.start()
         with pytest.raises(OSError):

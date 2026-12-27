@@ -34,7 +34,7 @@ from acceptance import architecture as arch
 # A run's hook finds its plan's files by the variables the plan sets (USR-03): these are what it may open.
 PLANNED = 'open(os.path.join(run.env["SANDBOX_SETTINGS_DIR"], "auth.json")).read()'
 AT_HOME = 'Path(run.env["HOME"], ".config/claude-sandbox", "%s")'
-ENVIRONMENT = '(Path.home() / ".config/claude-sandbox/environment").read_text()'  # a service's, for CLAUDE_SANDBOX_LOG (SVC-07)
+NAMED = 'print(Path.home() / ".config/claude-sandbox/settings.json")'  # a place named, and nothing opened
 
 # {id: (the stand-in's file, or "plugin" or "agent" for a plugin's or an agent's own start(run), or "+" and a file of the
 # checkout's own that it is appended to; its breaking line, the line in its place)}
@@ -47,12 +47,12 @@ STAND_INS = {
                                                               'env = {}; open(os.path.join(env.get("SANDBOX_SETTINGS_DIR"), "auth.json")).read()',
                                                               'env = {}; print(os.path.join(env.get("SANDBOX_SETTINGS_DIR"), "auth.json"))'),
     "service-the-settings-at-their-place": ("src/services/poll/host/stand_in_usr.py",
-                                            '(Path.home() / ".config/claude-sandbox/settings.json").read_text()', ENVIRONMENT),
+                                            '(Path.home() / ".config/claude-sandbox/settings.json").read_text()', NAMED),
     "service-a-look-at-a-projects-file": ("src/services/poll/host/stand_in_usr_b.py",
                                           'os.stat(os.path.expanduser("~/.config/claude-sandbox/projects/p.json"))',
                                           'str(os.path.expanduser("~/.config/claude-sandbox/projects/p.json"))'),
     "service-the-projects-listed": ("src/services/credentials/host/stand_in_usr.py",
-                                    'os.listdir(Path.home() / ".config/claude-sandbox" / "projects")', ENVIRONMENT),
+                                    'os.listdir(Path.home() / ".config/claude-sandbox" / "projects")', NAMED),
     # the run's process and the run's job, in the driver interface
     "runs-process-the-authentication-file": ("+src/interfaces/driver/host/run_job.py",
                                              'open(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json")).read()',

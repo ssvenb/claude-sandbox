@@ -6,7 +6,7 @@ libfaketime (conftest.py's `faketime`), whose clock the test moves forward as a 
 it on waking. The run's "container" lasts until the test is done with it; the test reads the run's
 directory of tokens and the credentials service's diagnostics meanwhile: its daemon's standard error,
 which is no journal's stream here, so each line is `TIMESTAMP LEVEL credentials: MESSAGE` (LOG-10),
-with debug on through the environment file (CLAUDE_SANDBOX_LOG=debug, INST-88, INST-90)."""
+with debug on (CLAUDE_SANDBOX_LOG=debug in its container, SVC-07)."""
 import json
 import re
 import threading
@@ -14,7 +14,6 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from acceptance.services import ENVIRONMENT
 
 GH = {"kind": "github-app", "auth": "coder"}
 RUN_ID = "7e57a1"
@@ -87,9 +86,7 @@ def deadline_named(line) -> bool:
 def test_TOK_14_TOK_15_TOK_16_TOK_17_TOK_19_TOK_74_LOG_22_LOG_34_LOG_35_LOG_36_LOG_37_SEC_86_a_runs_tokens_are_minted_again_every_40_minutes_and_logged(
         run, sb, github_api, faketime, credentials_service):
     assert credentials_service is not None, "CRED-06: the credentials service refreshes a run's tokens"
-    env_file = sb.home / ENVIRONMENT
-    env_file.write_text(env_file.read_text() + "CLAUDE_SANDBOX_LOG=debug\n")  # INST-88: install.sh's line
-    credentials_service.restart(**faketime.env)  # its mints' deadlines are its clock's
+    credentials_service.restart(**faketime.env, CLAUDE_SANDBOX_LOG="debug")  # its mints' deadlines are its clock's
     daemon = credentials_service.daemon
     done_file = sb.tmp / "container-done"
     sb.docker(on_start=f'while [ ! -e "{done_file}" ]; do sleep 1; done\n')

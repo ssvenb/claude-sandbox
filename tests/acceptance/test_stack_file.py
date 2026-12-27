@@ -84,11 +84,11 @@ def test_STK_02_SEC_110_a_container_is_NAMEs_with_nothing_to_gain(host, name):
 
 @pytest.mark.parametrize("name", IN_THE_STACK)
 def test_STK_02_SEC_109_SEC_111_a_service_mounts_its_own_and_only_through_roots_places(host, name):
-    """ARCHITECTURE.md's list, SEC-109, SEC-111: mounted are the service key and the environment file, read-only, and the service's own directories, each at its path on the host; the file names none of
+    """ARCHITECTURE.md's list, SEC-109, SEC-111, INST-95: mounted are the service key, read-only, and the service's own directories, each at its path on the host; the file names none of
     NAME's paths as a source, but what root's program mounted under /run/claude-sandbox-stack/, and has Docker make no missing one; no socket. The sandbox service alone has, read-only and by its own path, the directory of the Docker broker's socket, never the socket itself, which is another file after a restart."""
     s = of(written(host), name)
     binds = {v["target"]: v for v in s["volumes"] if v["type"] != "tmpfs"}
-    wanted = {f"{host.svc_home}/{STATE}/service.key": True, f"{host.svc_home}/.config/claude-sandbox/environment": True, **{f"{host.svc_home}/{d}": False for d in mounts_of(name)},
+    wanted = {f"{host.svc_home}/{STATE}/service.key": True, **{f"{host.svc_home}/{d}": False for d in mounts_of(name)},
               **({BROKER: True} if name == "sandbox" else {})}
     assert {t: v.get("read_only", False) for t, v in binds.items()} == wanted, f"STK-14: {sorted(binds)}"
     for target, v in binds.items():

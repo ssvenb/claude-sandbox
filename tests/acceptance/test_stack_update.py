@@ -12,9 +12,10 @@ import shlex
 import pytest
 
 from acceptance import stack_host
+from acceptance.installers import EXECUTOR_UNIT, SWEEP_UNITS
 from acceptance.stack_host import EARLIER, HOME, NAME, STATE, answering
 from acceptance.stack_runs import PROJECT, Runs, lay_out, names
-from acceptance.stack_stub import IN_THE_STACK
+from acceptance.stack_stub import EVERY, IN_THE_STACK
 
 FIRST_STEP, DEFAULT = EARLIER
 SANDBOX_UNIT = "claude-sandbox-sandbox.service"
@@ -34,7 +35,7 @@ def host(request):
 @pytest.mark.parametrize("host, answers, hang_on_the_broker", [(name, answers, version == DEFAULT) for name, (version, answers) in UPDATES.items()], ids=list(UPDATES), indirect=["host"])
 def test_STK_12_STK_19_STK_20_SBX_49_INST_155_the_update_ends_the_sessions_of_before_which_can_be_resumed(host, answers, hang_on_the_broker):
     """INST-155, STK-19, STK-20, STK-12, SBX-49, STO-12, SVC-01: a chat and a terminal session of the earlier version run. install-host.sh leaves them running and warns of nothing; but those of the default branch's version end then, by themselves, and it warned of it, naming each run: of these install.sh has nothing to say. Then install.sh, asked nothing and answering nothing, ends with status 0. It said, before it ended them, how many sessions end and that what is not pushed from /workspace
-    is lost, and then named each, by its id, project and title, as one to resume. Both are over, listed, not lost; the `on_exit` hook of each run ran once, unless the old service did not answer: then none did; no process, unit, agent's container, credential or plan of before is left; the seven services run in the
+    is lost, and then named each, by its id, project and title, as one to resume. Both are over, listed, not lost; the `on_exit` hook of each run ran once, unless the old service did not answer: then none did; no process, unit, agent's container, credential or plan of before is left; the seven services, the user's executor and the sweep run in the
     stack; and each run is resumed with its conversation."""
     prepared = host.install_host()
     assert prepared.status == 0, f"the check itself: the earlier version's install-host.sh: {prepared.said[-2500:]}"
@@ -76,10 +77,11 @@ def test_STK_12_STK_19_STK_20_SBX_49_INST_155_the_update_ends_the_sessions_of_be
         hold(not announced or after and before and min(after) > before[0], f"STK-20: the session {s.id} of {PROJECT} is not named after that")
     hold(not announced or "resume" in done.said, "STK-20: it is not said that the sessions can be resumed")
     hold(not hang_on_the_broker or not [line for line in lines if "/workspace" in line], "STK-19, STK-20: it speaks of sessions that it ends, and none ran any more")
-    hold(set(host.ids()) == set(IN_THE_STACK), f"STK-01, SVC-01: in the stack there run {sorted(host.ids())}")
+    hold(set(host.ids()) == set(EVERY), f"STK-01, SVC-01: in the stack there run {sorted(host.ids())}")
     units = host.run(f"systemctl --user list-units --all --no-legend --plain 'claude-sandbox-*'; systemctl --user list-unit-files --no-legend 'claude-sandbox-*'; find {HOME}/.config/systemd/user", user=NAME).said
-    hold(not [n for n in IN_THE_STACK if f"claude-sandbox-{n}.service" in units], f"STK-12: a service's user unit is there still:\n{units}")
-    updated = set(host.ids()) == set(IN_THE_STACK)
+    of_before = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *SWEEP_UNITS]
+    hold(not [u for u in of_before if u in units], f"STK-12: a user unit of a service's, the user's executor's or the sweep's is there still:\n{units}")
+    updated = set(host.ids()) == set(EVERY)
     if updated:
         answering(host, 120)
 
@@ -115,9 +117,8 @@ def test_STK_12_STK_19_STK_20_SBX_49_INST_155_the_update_ends_the_sessions_of_be
 
 
 def processes(host, pattern: str) -> list[str]:
-    """The processes of the host's own, in no container, whose command line fits: a run's of the version before. The user's executor, a unit's, is none."""
-    found = json.loads(host.sh(f"python3 -I - {shlex.quote(pattern)}", input=PROCESSES))
-    return [p for p in found if "claude-sandbox-jobs.service" not in p]
+    """The processes of the host's own, in no container, whose command line fits: a run's of the version before, or its user's executor's unit's."""
+    return json.loads(host.sh(f"python3 -I - {shlex.quote(pattern)}", input=PROCESSES))
 
 
 PROCESSES = """import json, os, re, sys

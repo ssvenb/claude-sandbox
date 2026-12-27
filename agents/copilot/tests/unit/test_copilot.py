@@ -1,9 +1,6 @@
 """agents/copilot: its host stage (the token, its home mounted per run) and its container stage."""
-import glob
 import json
-import os
 import shutil
-import signal
 
 import pytest
 from support.agents import auth_file
@@ -102,29 +99,20 @@ def copilot(sb, during=None, routes=False, **env):
 
 @pytest.fixture
 def proxied(sb, short_tmp):
-    """The credential proxy's dirs under a TMPDIR of the test's, its processes stopped after; GitHub
+    """The credential proxy's dirs under a TMPDIR of the test's; GitHub
     unreachable, so the Copilot API is the default one."""
     sb.env.update(TMPDIR=str(short_tmp), https_proxy="http://127.0.0.1:9", HTTPS_PROXY="http://127.0.0.1:9")
-    yield sb
-    for pid_file in glob.glob(f"{short_tmp}/credential-proxy-*/proxy.pid"):
-        try:
-            os.kill(int(open(pid_file).read()), signal.SIGKILL)
-        except (OSError, ValueError):
-            pass
+    return sb
 
 
 PLACEHOLDER = {"COPILOT_DEBUG_GITHUB_API_URL": "http://127.0.0.1:47930", "COPILOT_API_URL": "http://127.0.0.1:47931",
                "COPILOT_GITHUB_TOKEN": "proxied-on-the-host"}
 
 
-def routes_of(run):
-    return run.routes
-
-
 def test_copilot_needs_its_own_token_without_its_home_mounted(proxied):
     sb = proxied
     for off in ("0", "false"):
-        copilot(sb, COPILOT_HOME_MOUNT=off).dies("Copilot needs credentials: pick a copilot-token")\
+        copilot(sb, COPILOT_HOME_MOUNT=off).dies("❌ Agent 'copilot': Copilot needs credentials: pick a copilot-token")\
             .dies("for the copilot agent's profile (its auth), or switch its homeMount")
     assert copilot(sb, COPILOT_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1).ok().spec == []
     copilot(sb, COPILOT_HOME_MOUNT="maybe").dies("COPILOT_HOME_MOUNT must be 0 or 1")
@@ -137,12 +125,13 @@ def test_copilot_token_stays_on_the_host_behind_the_proxy(proxied):
     assert run.env == PLACEHOLDER
     assert run.mounts == [] and run.files == {"/run/credential-proxy/copilot": {"routes": b"47930 github 0\n47931 copilot-api 0\n"}}
     assert not any("github_pat_secret" in e for e in run.spec)
-    github, capi = routes_of(run)
+    github, capi = run.routes
     assert (github["upstream"], github["allowPaths"]) == ("https://api.github.com", ["/copilot_internal/"])
     assert capi["upstream"] == "https://api.githubcopilot.com"
     assert github["auth"]["options"] == capi["auth"]["options"] == {"source": "token", "credential": "pat"}
     assert "could not ask GitHub" in run.err
-    copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_SETTINGS_DIR=file.parent).dies("has no authentication of that name")
+    died = copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_SETTINGS_DIR=file.parent).dies("has no authentication of that name")
+    assert "❌ Agent 'copilot': " in died.err and "❌ copilot:" not in died.err and "Agent 'copilot': copilot:" not in died.err  # AGT-80: the agent named, once
 
 
 LOGIN = {"theme": "dark", "lastLoggedInUser": {"host": "https://github.com", "login": "me"},
@@ -169,7 +158,7 @@ def test_copilot_home_mounts_a_copy_per_run_without_the_login(proxied):
     run = copilot(sb, agent, routes=True).ok()
     assert run.volumes == ["home/copilot/abc123:/home/node/.copilot"]
     assert run.mounts == [] and "/run/credential-proxy/copilot" in run.files and run.env == PLACEHOLDER
-    assert routes_of(run)[0]["auth"]["options"] == {"source": "login", "config": str(home / "config.json")}
+    assert run.routes[0]["auth"]["options"] == {"source": "login", "config": str(home / "config.json")}
     seen = json.loads((sb.tmp / "seen").read_text())  # your settings and who you are, not your tokens
     assert seen == {k: v for k, v in LOGIN.items() if k not in ("copilotTokens", "authTokens")}
     assert (sb.tmp / "sessions").read_text() == ""
@@ -194,7 +183,7 @@ def test_copilot_home_is_copied_from_the_directory_named(proxied):
     run = copilot(sb, lambda stage: (sb.tmp / "seen").write_text((copy / "config.json").read_text()), routes=True,
                   COPILOT_HOME_DIR=custom, XDG_STATE_HOME=sb.tmp / "state").ok()
     assert run.volumes == ["home/copilot/abc123:/home/node/.copilot"] and "gho_secret" not in (sb.tmp / "seen").read_text()
-    assert routes_of(run)[0]["auth"]["options"]["config"] == str(custom / "config.json")
+    assert run.routes[0]["auth"]["options"]["config"] == str(custom / "config.json")
 
 
 def test_copilot_config_that_is_not_json_is_left_out_of_the_copy(proxied):
@@ -230,15 +219,6 @@ def test_copilot_registers_its_home_and_its_host_stage_and_no_forget_run_hook():
     api = agents.load(agents.Agent("copilot", REPO / "agents/copilot", {}))
     assert [len(api.homes), len(api.starts), len(api.forgets)] == [1, 1, 0]
     assert api.afters == api.exits == api.sign_ins == []
-
-
-def test_copilot_refusing_names_the_agent(proxied):
-    """AGT-80: the run stops with the agent named, and with what host/routes.py said where it refused."""
-    sb = proxied
-    copilot(sb, COPILOT_HOME_MOUNT="0").dies("❌ Agent 'copilot': Copilot needs credentials")
-    file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "t"}})
-    died = copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_SETTINGS_DIR=file.parent).dies("❌ Agent 'copilot': ")
-    assert "❌ copilot:" not in died.err and "Agent 'copilot': copilot:" not in died.err  # the agent named once
 
 
 # --- its chat bridge, chat.mjs, against the SDK's stand-in -----------------------------------

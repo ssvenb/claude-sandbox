@@ -2,12 +2,14 @@
 import asyncio
 import errno
 import os
+import random
 import socket
 from types import SimpleNamespace as NS
 
 import pytest
 from domain import demos, state
 
+HERE = f"127.{random.randint(1, 254)}.{random.randint(1, 254)}.{random.randint(1, 254)}"  # where the demos' ports are, which no test beside these listens at
 DEMO = {"run_id": "0a1b2c", "demo": True, "port": 5173, "container": "sandbox-demo-0a1b2c", "title": "Its demo"}
 
 
@@ -60,16 +62,14 @@ async def echo(reader, writer):
 
 def ports(monkeypatch, body):
     """Runs body(look, live): `live` which demos there are, to change; `look()` a look of the server's at them, `look.servers` what listens for each then."""
-    with socket.socket() as one, socket.socket() as two:  # the test's own two, which no other test beside it has
-        one.bind(("127.0.0.1", 0)), two.bind(("127.0.0.1", 0))
-        monkeypatch.setattr(demos, "PORTS", [one.getsockname()[1], two.getsockname()[1]])
+    monkeypatch.setattr(demos, "PORTS", [20001, 20002])
 
     async def go():
         servers, there = {}, {}
 
         def look():
             return demos._look(look.listen, servers)
-        look.servers, look.listen = servers, lambda port: socket.create_server(("127.0.0.1", port))
+        look.servers, look.listen = servers, lambda port: socket.create_server((HERE, port))
         monkeypatch.setattr(demos, "live", lambda: dict(there))
         monkeypatch.setattr(demos, "own", {})
         try:
@@ -91,7 +91,7 @@ def test_each_live_demo_has_a_port_every_connection_to_which_is_passed_on_for_as
         assert at.keys() == {one, two} and len(set(at.values())) == 2
         await look()
         assert demos.own == at  # its port stays its own
-        reader, writer = await asyncio.open_connection("127.0.0.1", at[one])
+        reader, writer = await asyncio.open_connection(HERE, at[one])
         writer.write(b"hello\n")
         assert await reader.readline() == b"demo: hello\n"
         writer.write(b"bye\n")
@@ -105,7 +105,7 @@ def test_each_live_demo_has_a_port_every_connection_to_which_is_passed_on_for_as
         assert demos.own == {two: at[two]}
         assert not its.is_serving() and its.sockets == ()
         try:  # and nothing goes to the demo any more; whether anybody answers there says nothing, since the port may be another program's by now
-            reader, writer = await asyncio.open_connection("127.0.0.1", at[one])
+            reader, writer = await asyncio.open_connection(HERE, at[one])
             writer.write(b"hello\n")
             assert await asyncio.wait_for(reader.readline(), 1) != b"demo: hello\n"
         except (OSError, TimeoutError):
@@ -123,7 +123,7 @@ def test_a_connection_to_a_demo_that_does_not_listen_or_is_over_is_closed(monkey
             live[demo] = s.getsockname()
         await look()  # nothing listens at its address
         for _ in range(2):
-            reader, writer = await asyncio.open_connection("127.0.0.1", demos.own[demo])
+            reader, writer = await asyncio.open_connection(HERE, demos.own[demo])
             assert await reader.read() == b""
             writer.close()
             live.clear()  # and over, before the next look
@@ -145,7 +145,7 @@ def test_a_connection_the_browser_breaks_off_ends_the_demos_too(monkeypatch):
         served = await asyncio.start_server(waits, "127.0.0.1", 0)
         live[("0a1b2c", 5173)] = served.sockets[0].getsockname()
         await look()
-        reader, writer = await asyncio.open_connection("127.0.0.1", demos.own[("0a1b2c", 5173)])
+        reader, writer = await asyncio.open_connection(HERE, demos.own[("0a1b2c", 5173)])
         assert await reader.readexactly(5) == b"hello"
         writer.transport.abort()
         await ended.wait()
@@ -176,7 +176,7 @@ def test_WEB_331_where_every_port_is_taken_why_is_kept_and_said_once_and_it_is_t
 
 def test_WEB_331_one_that_is_taken_is_passed_over(monkeypatch):
     async def body(look, live):
-        with socket.create_server(("127.0.0.1", demos.PORTS[0])):
+        with socket.create_server((HERE, demos.PORTS[0])):
             live[("0a1b2c", 5173)] = live[("ffffff", 1)] = ("127.0.0.1", 1)
             await look()
             [refused] = [why for why in demos.own.values() if why != demos.PORTS[1]]

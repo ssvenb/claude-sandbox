@@ -95,7 +95,6 @@ def test_DM_01_data_mounts_passes_no_host_path_and_makes_no_directory(tmp_path, 
 # --- what is said of it: DM-05, SEC-20 ---------------------------------------------------------------------------------------------------
 
 DESCRIPTION, README = json.loads((PLUGIN / "plugin.json").read_text())["description"], (REPO / "README.md").read_text()
-OLD = "~/.local/share/claude-sandbox/data"  # where a project's data lay before step 5.1 of stage 5
 
 
 def passages(text: str) -> list[str]:
@@ -106,11 +105,10 @@ def passages(text: str) -> list[str]:
 
 @pytest.mark.parametrize("text", [DESCRIPTION, README], ids=["the plugin's description", "the README"])
 def test_DM_05_where_a_projects_data_lies_and_who_can_get_at_it_from_the_host_is_said(text):
-    """DM-05: the plugin's description and the README say that a project's data lies in the stack's volume, that from the host nobody but root can put a file there or take one out, and that what lay in ~/.local/share/claude-sandbox/data before is copied in once, at the update."""
+    """DM-05: the plugin's description and the README say that a project's data lies in the stack's volume, that from the host nobody but root can put a file there or take one out, (What it says of what lay in the home before: tests/acceptance/test_migration_install.py.)"""
     said = " ".join(passages(text))
     assert re.search(r"\bvolume\b", said), f"DM-05: not said that it lies in the stack's volume: {said[:1500]}"
     assert re.search(r"\broot\b", said) and re.search(r"\bhost\b", said), f"DM-05: not said that from the host root alone gets at it: {said[:1500]}"
-    assert OLD in said and re.search(r"\bcop(y|ied|ies)\b", said) and re.search(r"\bonce\b", said) and re.search(r"\bupdat", said), f"DM-05: not said that what lay in {OLD} is copied in once, at the update: {said[:1500]}"
 
 
 def test_DM_03_the_description_does_not_say_that_the_data_lands_on_the_host():

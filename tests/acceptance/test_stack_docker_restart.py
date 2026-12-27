@@ -36,7 +36,7 @@ def host():
         h.installed = h.install()
         h.kept = h.sh(f"cat {DAEMON}")
         for file in MARKS:
-            h.run(f"install -d -o {UID} -g {GID} {shlex.quote(kept(file).rpartition('/')[0])} && echo of-before >{kept(file)} && chown {UID}:{GID} {kept(file)}")
+            h.sh(f"mkdir -p {kept(file).rpartition('/')[0]} && echo of-before >{kept(file)} && chown {UID}:{GID} {kept(file).rpartition('/')[0]} {kept(file)}")  # a directory that is there keeps its mode
         yield h
     finally:
         h.close()

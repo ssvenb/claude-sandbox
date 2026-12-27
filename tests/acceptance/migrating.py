@@ -1,12 +1,16 @@
-"""What an earlier version of the sandbox kept in the user's home, for the tests of the one-time copy into the stack's volume (REQUIREMENTS.md › The services' containers: STK-21 to STK-27; ARCHITECTURE.md, The update to stage 5), on a host of the test's own (stack_host.py).
+"""What an earlier version of the sandbox kept in the user's home, and the command that moves it into the stack's volume, for the tests of that alone (test_migration.py, test_migration_install.py, test_stack_update.py), on a host of the test's own (stack_host.py).
+
+    migrate(host)           the command that moves it, run as its user: what it said. The one place to change once a migration script does it
 
     plant(host, bulk)       such files in the three directories of NAME's home (HELD): NAME's own, and what containers left there as root and as another uid, with modes, times, names and links of every kind; `bulk` MB of a run's home copy
     listing(host, where)    {path the sandbox calls it by: what it is} of all there is in the three directories, `where` "home" or "volume": its kind and mode, owner, time, and content or where it leads; the service key and the tokens left out
     differs(home, volume)   what of `home` is not in `volume` as it was; [] where all is
+    about(size, text)       whether a text names that size, in whichever unit; sizes(text) those it names, in bytes
     CATCH                   a program that stops the container that copies in the middle of it (catch(host, then))"""
 from __future__ import annotations
 
 import json
+import re
 import shlex
 
 from acceptance.stack_host import DATA, GID, KEPT, KEYS, PARTS, STATE, UID, WORKSPACES
@@ -16,6 +20,10 @@ RUN = "0a1b2c"
 COPY = f"{STATE}/agent/homes/claude/{RUN}"
 # The directories no service changes anything in while no run is started: in the volume each is as it was, its times too.
 HELD = (COPY, f"{STATE}/plugin-data/plugins/of-before", f"{DATA}/data/kept", f"{WORKSPACES}/the-users-own")
+
+def migrate(host):
+    return host.install()
+
 
 PLANT = r"""
 import json, os, socket, stat, sys
@@ -156,3 +164,16 @@ def caught(host) -> bool:
     """Whether it was caught in the middle of the copy; the test fails where no container ever copied."""
     assert host.until(lambda: host.run("test -e /root/caught").status == 0, 30), "ARCHITECTURE.md, The update to stage 5: no container that copies was ever there"
     return json.loads(host.sh("cat /root/caught"))["middle"]
+
+
+SIZES = {"": 1, "b": 1, "bytes": 1, "byte": 1, **{f"{p}{b}": of ** n for n, p in enumerate("kmgt", 1) for b, of in (("", 1024), ("b", 1000), ("ib", 1024))}}
+
+
+def sizes(text: str) -> list[float]:
+    """The sizes a text names, in bytes: a number with a unit."""
+    return [float(n.replace(",", "")) * SIZES[unit.lower()] for n, unit in re.findall(r"(?<![\w./-])(\d[\d,]*(?:\.\d+)?)\s?(bytes?|[KMGTkmgt]i?B?|B)\b", text)]
+
+
+def about(size: float, text: str) -> bool:
+    """Whether the text names that size: rounded, by whichever unit."""
+    return any(abs(one - size) <= size * 0.12 for one in sizes(text))

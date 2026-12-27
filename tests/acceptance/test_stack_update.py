@@ -1,10 +1,13 @@
 """The update from an earlier version, as a user makes it: `git pull`, `sudo ./install-host.sh --user NAME`, `./install.sh`, on a host of the test's own (stack_host.py) that has an earlier version installed, that version's own code and installers from this
 repository's history, with sessions that run (REQUIREMENTS.md › install-host.sh: INST-155; › The services' containers: STK-12, STK-19, STK-20, STK-21, STK-23; › The sandbox service: SBX-49; › Web UI: WEB-37; › Storage: STO-12; ARCHITECTURE.md › The update to part 4.3b2, The update to stage 5). What the earlier version kept in the home is in the stack's volume after it.
 
+**This file waits for its requirements**, as test_migration.py says: the command that moves the installation is `migrating.migrate` alone, and nothing else depends on this file.
+
 From each version the update may come from (stack_host.EARLIER): the first step of the part, whose sandbox service is a user unit that speaks version 2 of the wire; and the default branch's of before stage 4, whose services listen on unix sockets and speak version 1, and whose sessions hang on the Docker
 broker: they end as install-host.sh restarts it, which it warns of (INST-155). And from the first with its sandbox service not answering, where the new service alone ends the sessions (SBX-49).
 
 Each update is one test on a host of its own, which says all that is wrong with it at once. What install.sh does in which order, and what it does when a session does not end: test_stack_install.py."""
+import base64
 import json
 import re
 import shlex
@@ -12,10 +15,10 @@ import shlex
 import pytest
 
 from acceptance import stack_host
+from acceptance.migrating import differs, held, listing, migrate, plant
 from acceptance.stack_host import EARLIER, HOME, KEPT, NAME, STATE, answering, kept
 from acceptance.stack_runs import PROJECT, Runs, lay_out, names
 from acceptance.stack_stub import IN_THE_STACK
-from acceptance.stack_volume import differs, held, listing, plant
 
 FIRST_STEP, DEFAULT = EARLIER
 SANDBOX_UNIT = "claude-sandbox-sandbox.service"
@@ -44,8 +47,7 @@ def test_STK_12_STK_19_STK_20_SBX_49_INST_155_the_update_ends_the_sessions_of_be
     assert installed.status == 0, f"the check itself: the earlier version's install.sh: {installed.said[-2500:]}"
     runs = Runs(host)
     sessions = [runs.start().up(), runs.start(ui="terminal").up()]
-    printed = "the agent runs"  # stack_runs.RECIPE: what each conversation has
-    assert all(host.until(lambda: printed in s.said(), 60) for s in sessions), f"the check itself: {[s.said()[-800:] for s in sessions]}"  # noqa: B023
+    assert all(host.until(lambda: printed(s), 60) for s in sessions), f"the check itself: {[s.said()[-800:] for s in sessions]}"  # noqa: B023
     plant(host)
     of_before_home = {path: its for path, its in listing(host, "home").items() if held(path)}
     of_before = {s.run: host.docker("inspect", "--format", "{{.Id}}", s.agent).strip() for s in sessions}
@@ -66,7 +68,7 @@ def test_STK_12_STK_19_STK_20_SBX_49_INST_155_the_update_ends_the_sessions_of_be
         host.sh(f"systemctl --user stop {SANDBOX_UNIT}", user=NAME)
     ran_before = set(host.ids().values())  # an earlier version's services that are in the stack already
     host.sh("systemd-run --quiet --collect --unit cs-test-events sh -c \"docker events --filter type=container --filter event=start --filter event=die --format '{{json .}}' >/root/events\"")
-    done = host.install()
+    done = migrate(host)
 
     wrong = []
 
@@ -110,7 +112,7 @@ def test_STK_12_STK_19_STK_20_SBX_49_INST_155_the_update_ends_the_sessions_of_be
         hold(summary is not None, f"STK-12, STO-12: the session {s.id} is not listed any more: {after}")
         hold(summary and summary["exit"] is not None and summary["lost"] is False, f"STK-19, SBX-49, WEB-37: the session {s.id} is {summary}")
         hold(s.left() == (1 if answers else 0), f"STK-19: the on_exit hook of {s.run} ran {s.left()} times")
-        hold(summary and printed in s.said(), f"STK-23, STO-12: the conversation of {s.id} is gone: {s.said()[-800:]}")
+        hold(summary and printed(s), f"STK-23, STO-12: the conversation of {s.id} is gone: {s.said()[-800:]}")
     of_a_run = "holder\\.py|driver/host/(__main__|executor|run_job)\\.py|views\\.py job stage"
     # A holder hangs up its process and gives it 75 s (SBX-29).
     once(lambda: not processes(host, of_a_run), 120)
@@ -125,6 +127,12 @@ def test_STK_12_STK_19_STK_20_SBX_49_INST_155_the_update_ends_the_sessions_of_be
         again = runs.start(s.run, resume=True, ui=ui).up()
         assert {again.own, again.executor, again.agent} <= set(names(host)), f"SBX-32: {names(host)}"
     runs.end()
+
+
+def printed(s) -> bool:
+    """Whether the session's conversation has what the run's agent printed (stack_runs.RECIPE); a terminal's is kept as its bytes."""
+    said = s.said()
+    return any("the agent runs" in text for text in (said, *(base64.b64decode(part).decode(errors="replace") for part in re.findall(r'"([A-Za-z0-9+/]{40,}={0,2})"', said) if len(part) % 4 == 0)))
 
 
 def while_it_copied(host, before: set) -> list[str]:

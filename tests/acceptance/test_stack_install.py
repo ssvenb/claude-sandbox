@@ -1,4 +1,4 @@
-"""What install.sh does of the services' stack, and in which order (REQUIREMENTS.md › Services › The services' containers: STK-05, STK-06, STK-09, STK-12, STK-13, STK-15, STK-17, STK-19, STK-20, STK-21, STK-23, STK-25, STK-26; ›
+"""What install.sh does of the services' stack, and in which order (REQUIREMENTS.md › Services › The services' containers: STK-05, STK-06, STK-09, STK-12, STK-13, STK-15, STK-17, STK-19, STK-20, STK-21; ›
 Service daemons: SVC-04, SVC-05; › Image build: INST-135; › Jobs: JOB-03), for parts 4.3a and 4.3b2 of stage 4, over a host of stand-ins (installers.py) whose Docker broker and services are
 stack_stub.py's: every request the broker had is known there, so what is done before it stops is too. The same on a real Docker: test_stack.py, and the update that ends the sessions, from real earlier versions: test_stack_update.py."""
 import json
@@ -15,7 +15,7 @@ from support.harness import REPO
 
 from acceptance.installers import EXECUTOR_UNIT, calls, drivers, tree
 from acceptance.services import SANDBOX_UNIT, where_to_look
-from acceptance.stack_stub import ADOPTS, IN_THE_STACK, Service, template_version
+from acceptance.stack_stub import IN_THE_STACK, Service, template_version
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 OLD_UNITS = [f"claude-sandbox-{n}.service" for n in IN_THE_STACK]  # an earlier version's (STK-12), the sandbox service's among them
@@ -323,114 +323,20 @@ def test_STK_19_an_install_after_the_update_ends_no_session(before):
     assert "/workspace" not in done.stdout, done.stdout[-1500:]
 
 
-def held(home, size: int = 12_000_000) -> None:
-    """What an earlier version kept in the three directories, `size` bytes of it, in each a third."""
-    for at in (f"{STATE}/agent/homes/claude/0a1b2c", f"{WORKSPACES}/widget-20261201-0a1b2c", f"{DATA}/data/widget"):
-        (home / at).mkdir(parents=True, exist_ok=True)
-        (home / at / "file").write_bytes(os.urandom(size // 3))
-    for folder in (home / STATE, home / WORKSPACES, home / DATA):
-        folder.chmod(0o700)
-
-
-def too_little(user) -> None:
-    held(user.home)
-    user.stack.volume.update(complete=False, free=3_000_000)
-
-
-STOPS = {"too little free space for the stack's volume": too_little, "no Docker broker": lambda u: u.stack.env.update(CLAUDE_SANDBOX_BROKER=str(u.tmp / "none.sock")), "no compose file": lambda u: setattr(u.stack, "template", None),
+STOPS = {"no Docker broker": lambda u: u.stack.env.update(CLAUDE_SANDBOX_BROKER=str(u.tmp / "none.sock")), "no compose file": lambda u: setattr(u.stack, "template", None),
          "a compose file of before": lambda u: setattr(u.stack, "template", u.stack.template - 1), "an older engine": lambda u: setattr(u.stack, "engine", "27.5.1"),
          "a build that fails": lambda u: u.stack.fails.update({"image.build": {"exit": 1}}), "no lingering": lambda u: u.linger("no")}
 
 
 @pytest.mark.parametrize("why", STOPS)
 def test_STK_19_an_install_that_stops_before_the_image_is_built_ends_no_session(before, why):
-    """STK-19 ("once the host image is built"), STK-09 ("before it ends a session"), STK-15, STK-05, STK-25, SVC-04: install.sh stops, for each reason it may have before there is a new image: exit status 1, no session was told to stop, and the sandbox service's unit of before is as it was."""
+    """STK-19 ("once the host image is built"), STK-09 ("before it ends a session"), STK-15, STK-05, SVC-04: install.sh stops, for each reason it may have before there is a new image: exit status 1, no session was told to stop, and the sandbox service's unit of before is as it was."""
     units, old = with_units(before), OfBefore(before, 2)
     STOPS[why](before)
     done = before.go()
     assert done.returncode == 1, f"the check itself: with {why}: exit status {done.returncode}\n{done.stderr[-1500:]}"
     assert not old.did("stop"), f"STK-19: with {why} the sessions were ended for nothing: {old.log}"
     assert (units / SANDBOX_UNIT).exists() and not [c for c in calls(done, "systemctl --user stop", "systemctl --user disable") if SANDBOX_UNIT in c], f"STK-12: with {why} the unit was ended"
-
-
-# --- STK-23, STK-25, STK-26: the stack's volume ----------------------------------------------------------------------------------------------------------------
-
-UNITS = {"": 1, "b": 1, "bytes": 1, "byte": 1, **{f"{p}{b}": of ** n for n, p in enumerate("kmgt", 1) for b, of in (("", 1024), ("b", 1000), ("ib", 1024))}}
-
-
-def sizes(text: str) -> list[float]:
-    """The sizes a text names, in bytes: a number with a unit."""
-    return [float(n.replace(",", "")) * UNITS[unit.lower()] for n, unit in re.findall(r"(?<![\w./-])(\d[\d,]*(?:\.\d+)?)\s?(bytes?|[KMGTkmgt]i?B?|B)\b", text)]
-
-
-def about(size: float, text: str) -> bool:
-    """Whether the text names that size: rounded, by whichever unit."""
-    return any(abs(one - size) <= size * 0.12 for one in sizes(text))
-
-
-def test_STK_25_too_little_free_space_stops_it_naming_both_sizes_before_the_stack_or_a_unit_changes(user):
-    """STK-25: the stack's volume has not its content yet, the home holds 12 MB and 3 MB are free where Docker keeps its volumes: exit status 1 and a message that names both sizes; the units of before are as they were and no `stack.up` was asked for, nor anything of the home changed. With enough free, or with the content there already,
-    however little is free, it goes on."""
-    too_little(user)
-    units = with_units(user)
-    before = tree(user.home / WORKSPACES) | tree(user.home / DATA)
-    done = user.go()
-    said = stops(done)
-    assert about(12_000_000, said) and about(3_000_000, said), f"STK-25: it names {sizes(said)}, and there are 12 MB, and 3 MB free:\n{said}"
-    assert "stack.up" not in user.stack.ops() and "stack.restart" not in user.stack.ops(), f"STK-25: {user.stack.ops()}"
-    assert all((units / u).exists() for u in OLD_UNITS) and not [c for c in calls(done, "systemctl --user stop", "systemctl --user disable") if any(u in c for u in OLD_UNITS)], "STK-25: a unit was ended"
-    assert tree(user.home / WORKSPACES) | tree(user.home / DATA) == before, "STK-25: something in the home is another"
-    user.stack.volume["free"] = 50_000_000
-    ok(user.go())
-    user.stack.volume.update(complete=True, free=1000)
-    ok(user.go())
-
-
-def test_STK_23_install_sh_has_the_home_copied_while_the_volume_has_not_its_content_and_never_after(user):
-    """STK-23, STK-12 (ARCHITECTURE.md, The stack's options: `adopt`): the volume has not its content yet: install.sh asks for `stack.up` with `adopt`, once, with the units of before gone by then; run again, the volume complete, it asks for `stack.up` and does not say so. It copies nothing itself: what the home holds is as it was."""
-    held(user.home, 3000)
-    units, there, answer = with_units(user), [], user.stack._answer
-    user.stack.volume["complete"] = False
-    before = tree(user.home / WORKSPACES) | tree(user.home / DATA)
-    user.stack._answer = lambda op, *a: (there.append([u for u in OLD_UNITS if (units / u).exists()]) if op == "stack.up" else None) or answer(op, *a)
-    ok(user.go())
-    ups = [a["args"] for a in user.stack.asked if a["op"] == "stack.up"]
-    assert len(ups) == 1 and ups[0] in ADOPTS and there == [[]], f"STK-23: asked for were {ups}, with these units there: {there}"
-    ok(user.go())
-    ups = [a["args"] for a in user.stack.asked if a["op"] == "stack.up"]
-    assert len(ups) == 1 and "adopt" not in json.dumps(ups).replace("false", ""), f"STK-23: with the content there it asked for {ups}"
-    assert tree(user.home / WORKSPACES) | tree(user.home / DATA) == before, "STK-24, STK-26: something in the home is another"
-
-
-def test_STK_24_a_copy_that_fails_is_what_install_sh_stops_with(user):
-    """STK-24: the broker answers `stack.up` with why the copy failed: install.sh stops with that and exit status 1, and the home is as it was; it says of nothing that it may be removed."""
-    held(user.home, 3000)
-    user.stack.volume["complete"] = False
-    before = tree(user.home / WORKSPACES) | tree(user.home / DATA)
-    user.stack.fails["stack.up"] = {"error": "the copy ended early: of-the-test"}
-    done = user.go()
-    stops(done, "of-the-test")
-    assert tree(user.home / WORKSPACES) | tree(user.home / DATA) == before and "rm -rf" not in done.stdout + done.stderr, f"STK-24, STK-26: {done.stdout[-1500:]}"
-
-
-def test_STK_26_the_old_directories_are_named_with_their_size_and_how_to_remove_them_for_as_long_as_they_are_there(user):
-    """STK-26: the content copied, install.sh prints one line with the paths of the three directories, their size and `sudo rm -rf` with each path, in that run and the next, and leaves all in them as it is, the service key and the tokens, which the processes of the host go by until step 5.11, among it; with two of the three gone, those are not
-    named."""
-    ok(user.go())
-    held(user.home)
-    user.stack.volume["complete"] = False
-    before = tree(user.home / STATE) | tree(user.home / WORKSPACES) | tree(user.home / DATA)
-    for when in ("the run that copied", "the next"):
-        done = ok(user.go())
-        lines = [line for line in (done.stdout + done.stderr).splitlines() if "sudo rm -rf" in line]
-        assert len(lines) == 1, f"STK-26: {when}: not one line with the command: {lines}"
-        command = lines[0].partition("sudo rm -rf")[2]
-        assert all(str(user.home / at) in command for at in (STATE, WORKSPACES, DATA)), f"STK-26: {when}: the command does not name each: {lines[0]}"
-        assert about(12_000_000, lines[0]), f"STK-26: {when}: they hold 12 MB: {lines[0]}"
-        assert tree(user.home / STATE) | tree(user.home / WORKSPACES) | tree(user.home / DATA) == before, f"STK-26: {when} changed something in them"
-    shutil.rmtree(user.home / WORKSPACES), shutil.rmtree(user.home / DATA)
-    [line] = [line for line in ok(user.go()).stdout.splitlines() if "sudo rm -rf" in line] or [""]
-    assert str(user.home / STATE) in line and str(user.home / WORKSPACES) not in line and str(user.home / DATA) not in line, f"STK-26: named is what is gone: {line!r}"
 
 
 def test_STK_13_INST_135_earlier_host_images_go_but_one_that_is_used_and_no_other_image(user):

@@ -84,11 +84,12 @@ PARTS = {
         # Tunnels, and the containers beside the agents'; and 20 runs at once on a runner of their own, on which a time is taken (NET-06).
         {"part": "the stack's host: tunnels to the credential proxy", "take": "tests/acceptance/test_stack_tunnels.py"},
         {"part": "the stack's host: the networks of 20 runs", "take": "tests/acceptance/test_stack_many_networks.py"},
-        # The copy of an earlier version's home into the stack's volume, and what that outlives: one host, whose 600 MB each copy takes anew.
+        # What the stack's volume outlives, and runs that write in it; and an earlier version's home moved into it, 600 MB of it, which is caught in the middle: a host each.
         {"part": "the stack's host: the stack's volume", "take": "tests/acceptance/test_stack_volume.py"},
+        {"part": "the stack's host: an earlier version's home moved into the volume", "take": "tests/acceptance/test_migration.py"},
         {"part": "the stack's host: the update from earlier versions", "dist": "load", "take": "tests/acceptance/test_stack_update.py"},
         {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
-            "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "services_install", "stack_install", "sweep_timer", "units"))])},
+            "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "migration_install", "services_install", "stack_install", "sweep_timer", "units"))])},
         # The host image for the container registry (host_image.py): one test builds it on the runner's own Docker, for minutes.
         {"part": "the host image for the registry", "dist": "load", "take": "tests/acceptance/test_ci_host_image.py"},
         # What the code and the workflows are to keep to: each check over a copy of the repository, some tens of seconds a file.

@@ -39,7 +39,6 @@ def bare():
         for unit in UNITS:
             h.sh(f"cat >{units}/{unit}", user=NAME, input="[Unit]\nDescription=of an earlier version\n[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=default.target\n")
         h.sh(f"systemctl --user daemon-reload && systemctl --user enable --now {' '.join(UNITS)} 2>&1", user=NAME)
-        h.sh(f"mkdir -p {STATE}/credentials && chmod 700 {STATE} {STATE}/credentials && echo of-before >{STATE}/credentials/kept", user=NAME)
         yield h
     finally:
         h.close()
@@ -118,14 +117,13 @@ def test_STK_06_STK_01_SVC_01_install_sh_brings_the_stack_up_and_every_service_a
 
 
 def test_STK_21_SVC_10_the_directories_the_stack_mounts_are_NAMEs_in_the_volume_and_nothing_of_them_in_the_home(stack):
-    """STK-21, SVC-10, STK-12, STK-23: each directory of a service's is in the stack's volume, NAME's, 0700: those that were missing root's program made (Docker would have made them root's); one that was in the home has what was in it; and in the home none was made: there are the service key, the tokens and what was there before."""
+    """STK-21, SVC-10: each directory of a service's is in the stack's volume, NAME's, 0700: root's program made it (Docker would have made it root's); and in the home none was made: there are the service key and the tokens alone."""
     folders = [kept(d) for its in KEEPING.values() for d in its]
     said = stack.run(f"stat -c '%U %a %n' {' '.join(folders)}").said.splitlines()
     assert all(line.startswith(f"{NAME} 700 ") for line in said) and len(said) == len(folders), f"STK-21: {said}"
-    assert stack.sh(f"cat {kept(STATE)}/credentials/kept") == "of-before\n", "STK-12: what the service had kept is gone"
     assert not stack.sh(f"find {STATE} {HOME}/.config -user root"), "STK-21: something in NAME's directories is root's"
     there = set(stack.sh(f"find {STATE} {WORKSPACES} {DATA} -mindepth 1 2>/dev/null; true").splitlines())
-    assert there == {*KEYS, f"{STATE}/credentials", f"{STATE}/credentials/kept"}, f"STK-21, STK-26: in the home there is {sorted(there)}"
+    assert there == set(KEYS), f"STK-21: in the home there is {sorted(there)}"
 
 
 def test_STK_12_the_user_units_of_the_services_are_gone(stack):
@@ -456,12 +454,11 @@ def test_SBX_43_a_plugin_of_a_run_reaches_no_services_container_and_not_its_key(
 # --- STK-08, SEC-108, SEC-109: the broker's operations ----------------------------------------------------------------------------------------------------
 
 def test_STK_08_stack_status_says_of_each_service_whether_it_runs_since_when_and_from_which_image(stack):
-    """STK-08, STK-09, STK-25: `stack.status`, asked by NAME, who is not in the docker group: the file's template version, the checkout's; Docker's version; of each service's container whether
-    it runs, since when and from which image; of the stack's volume, whether it has its content and how many bytes are free where it lies."""
+    """STK-08, STK-09: `stack.status`, asked by NAME, who is not in the docker group: the file's template version, the checkout's; Docker's version; of each service's container whether
+    it runs, since when and from which image. What it says of the stack's volume: test_migration.py."""
     assert "docker" not in stack.sh(f"id -nG {NAME}").split(), "the check itself"
     said = stack.ask("stack.status").get("result")
-    assert isinstance(said, dict) and set(said) == {"template", "docker", "services", "volume"}, f"STK-08: {said}"
-    assert said["volume"].get("complete") is True and isinstance(said["volume"].get("free"), int) and said["volume"]["free"] > 0, f"STK-25: {said['volume']}"
+    assert isinstance(said, dict) and set(said) - {"volume"} == {"template", "docker", "services"}, f"STK-08: {said}"
     assert said["template"] == template_version() and said["docker"] == stack.docker("version", "--format", "{{.Server.Version}}").strip(), said
     for name in stack.services:
         c = stack.service(name)

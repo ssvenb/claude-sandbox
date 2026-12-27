@@ -136,7 +136,7 @@ class Session:
         return inside(self.host, self.executor, f"print(open('/tmp/probe-{self.run}.json').read())")
 
     def left(self) -> int:
-        return int(self.host.sh(f"grep -rhoa 'the exit hook of {self.run}' {kept(STATE)}/plugin-data | wc -l"))
+        return int(self.host.sh(f"grep -rhoa 'the exit hook of {self.run}' {kept(STATE)}/plugin-data 2>/dev/null | wc -l"))
 
 
 class Runs:

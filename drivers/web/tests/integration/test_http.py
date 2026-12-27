@@ -359,15 +359,15 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
     post = lambda path, method="POST": urllib.request.urlopen(urllib.request.Request(  # noqa: E731
-        base + path, b"", headers={"Origin": base}, method=method), timeout=5)
+        base + path, b"", headers={"Origin": base}, method=method), timeout=30)  # a deletion is answered once a job of the agent service's has run
     # As the session daemon has them: the server only mirrors what it is told of them.
     stopped = session_daemon.of(sessions.start(str(tmp_path), "resume", "0a1b2c"))
     deleted = session_daemon.of(sessions.start(str(tmp_path), "resume", "3d4e5f"))
     try:
+        assert until(lambda: stopped.held and deleted.held, 20)  # both run: one deleted before is forgotten at once, its end heard of by nobody
         urllib.request.urlopen(f"{base}/api/sessions/{stopped.id}/events", timeout=5).close()
-        for _ in range(10):  # a few keepalives: the closed tab is long noticed
-            time.sleep(0.1)
-        assert (stopped.exit, stopped.listeners) == (None, [])  # the tab is let go, the session runs on
+        assert until(lambda: not stopped.listeners, 20)  # the closed tab is let go, a keepalive or two later
+        assert stopped.exit is None  # the session runs on
 
         post(f"/api/sessions/{stopped.id}/stop")
         post(f"/api/sessions/{deleted.id}", "DELETE")  # still running: stopped first

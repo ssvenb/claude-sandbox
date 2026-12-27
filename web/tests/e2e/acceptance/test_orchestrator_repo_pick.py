@@ -7,94 +7,15 @@ group home, served with the stand-in run.sh and the stand-in polling job, web.js
 The repo's default branch, as the github plugin names it in the project's view (GH-33), is the branch
 of the view's `branches` marked `"default": true`."""
 import json
-import urllib.request
 
-from support.poll import write_whole
+from support.browser import choices, choose, opens_tab, state
+from support.harness import load
 
-# --- helpers, as test_web_sessions.py's ---------------------------------------------------------------
+# The dashboard's helpers, test_web_sessions.py's.
+sessions = load("web/tests/e2e/acceptance/test_web_sessions.py")
+ORCHESTRATING, home, project, said, session, listed, pick, panel, roles = (
+    sessions.ORCHESTRATING, sessions.home, sessions.project, sessions.said, sessions.session, sessions.listed, sessions.pick, sessions.panel, sessions.roles)
 
-ORCHESTRATING = {
-    "lead": {"label": "Lead", "groupSettings": {"work": {"orchestrates": True}}},  # orchestrates work
-    "helper": {"label": "Helper", "groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True}}}}},
-    "coder": {"label": "Coder"},
-}
-
-
-def home(board):
-    return board.project.parent / ".config/claude-sandbox"
-
-
-def project(board, name, group):
-    """A project file of the settings directory: `name` in `group`."""
-    (home(board) / f"projects/{name}.json").write_text(json.dumps({"group": group, "repo": f"https://github.com/o/{name}.git"}))
-
-
-def said(board, **changes):
-    """What the stand-in polling job says of the projects (web.json), changed; read again within a second."""
-    view = json.loads(board.web_json.read_text())
-    view.update(changes)
-    write_whole(board.web_json, json.dumps(view))
-
-
-def state(board):
-    return json.load(urllib.request.urlopen(board.base + "/api/state"))["sessions"]
-
-
-def session(**over):
-    """A session as /api/state lists one: an ended one of proj unless `over` says otherwise."""
-    return {"id": "s-" + (over.get("run_id") or over.get("title") or "x"), "project": "proj", "group": "", "parent": "",
-            "kind": "run", "run_id": None, "role": "", "branch": "", "started": 1765000000.0, "exit": 0, "status": None,
-            "workspace": None, "plugins": [], "items": [], "title": "", "activity": "", "said": "", "agent": "claude",
-            "model": None, "cost": None, "context": None, "waiting": 0, "todos": None, **over}
-
-
-def listed(board, *extra):
-    """The page's /api/state answers list `extra` sessions after the server's own; the page reloaded."""
-    def answer(route):
-        got = route.fetch()
-        body = got.json()
-        body["sessions"] = body["sessions"] + [dict(s) for s in extra]
-        route.fulfill(response=got, json=body)
-    board.route("**/api/state", answer)
-    board.reload()
-    board.wait_for_selector("a .num")
-
-
-def opens_tab(page, click):
-    with page.context.expect_page() as new:
-        click()
-    tab = new.value
-    tab.wait_for_url(lambda url: url != "about:blank")
-    tab.wait_for_load_state()
-    return tab
-
-
-def pick(board, name):
-    """What a start box pick shows (Role, Group, Repo, Branch); None where there is no such pick."""
-    p = board.query_selector(f".starter .pick[aria-label='{name}']")
-    return " ".join(p.inner_text().split()) if p else None
-
-
-def choose(board, name, text):
-    board.click(f".starter .pick[aria-label='{name}']")
-    board.click(f".starter .choices [role=option]:has(.name:text-is('{text}'))")
-
-
-def choices(board, name, part=".name"):
-    board.click(f".starter .pick[aria-label='{name}']")
-    texts = board.eval_on_selector_all(f".starter .choices [role=option] {part}", "ns => ns.map(n => n.textContent)")
-    board.keyboard.press("Escape")
-    return texts
-
-
-def panel(board, name):
-    return f".project:has(.head h3:text-matches('^{name}'))"
-
-
-def roles(board, value=ORCHESTRATING):
-    (home(board) / "roles.json").write_text(json.dumps(value))
-    board.reload()
-    board.wait_for_selector(".starter .pick[aria-label='Role']")
 
 def orchestrating(board):
     """Roles lead (orchestrates work), helper and coder; group work of projects proj and other, group

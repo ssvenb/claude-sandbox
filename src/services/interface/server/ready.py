@@ -8,6 +8,7 @@ from pathlib import Path
 
 if __name__ == "__main__":  # run as a script: src, for this package
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from common.host import say  # noqa: E402
 from services.interface import wire  # noqa: E402
 from services.interface.connection import greet  # noqa: E402
 
@@ -23,7 +24,7 @@ def main(service: str) -> int:
         finally:
             conn.close()
     except (wire.Error, wire.Unsafe, OSError) as e:
-        sys.stderr.write(f"{e}\n")
+        say(str(e), file=sys.stderr)
         return 1
     return 0
 

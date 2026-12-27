@@ -33,7 +33,7 @@ def test_SBX_55_a_request_is_swept_and_each_line_and_the_end_told_to_who_asked(m
     assert ready == [False, True, False, False], "STK-06: ready while it is connected"
 
 
-@pytest.mark.parametrize("fails, said", [(Die("no service"), "no service"), (RuntimeError("x"), "The sweep failed: RuntimeError: x")])
+@pytest.mark.parametrize("fails, said", [(Die("no service"), "no service"), (RuntimeError("x"), "The sweep failed: see sudo journalctl -t claude-sandbox-sweep")])
 def test_a_sweep_that_fails_ends_with_1_and_says_why(monkeypatch, fails, said):
     def sweep(env, say):
         raise fails

@@ -22,6 +22,7 @@ from interfaces.service.host.sandbox import sweep_requests, sweep_said  # noqa: 
 
 FIRST = 600.0  # seconds after its start until the first sweep of its own accord
 EVERY = 3600.0  # and between two
+LINES = "sudo journalctl -t claude-sandbox-sweep"  # where its own lines are
 AGAIN = 0.5  # seconds between two tries to reach the sandbox service
 
 log = get_logger("sweep")
@@ -38,7 +39,8 @@ def sweep(say) -> int:
         said(str(e))
     except Exception as e:  # noqa: BLE001 - logged; the next one comes in its time
         log.error(f"the sweep failed: {type(e).__name__}: {e}")
-        say(f"The sweep failed: {type(e).__name__}: {e}")
+        log.debug("the sweep failed", exc_info=True)  # LOG-06
+        say(f"The sweep failed: see {LINES}")
     return 1
 
 

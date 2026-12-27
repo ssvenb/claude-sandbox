@@ -1,6 +1,7 @@
 """The environment file (REQUIREMENTS.md and SECURITY.md › Installation and running ›
 The host services' environment): the one install.sh writes into the home for the drivers that are still there (ARCHITECTURE.md, The steps of stage 5: until 5.9), and how the web UI
 server, the orchestrator driver (ORC-301), the user's job executor (JOB-04) and the sweep start from theirs; each a process of the test's, started by its own command. What install.sh puts into it and hands to root's program: test_stack_options.py; the file in the containers: test_stack_beside.py. The services of layer 3 take nothing of it but whether they write debug lines (SVC-07: src/services' test_service_interface.py)."""
+import contextlib
 import os
 import secrets
 import shutil
@@ -16,14 +17,14 @@ from support.harness import REPO
 from acceptance.delegation_service import OrchestratorDriver, needs_split
 from acceptance.installers import drivers
 from acceptance.sweeping import Sweeper
-from acceptance.services import (ADDRESSES, EXECUTOR, KEY, StandIn, UsersExecutor,
-                                 drop_block, has_executor, host_environment, new_block, until, write_tokens)
+from acceptance.services import (ADDRESSES, EXECUTOR, KEY, SANDBOX, StandIn, UsersExecutor,
+                                 drop_block, has_executor, host_environment, new_block, service_daemon, until, write_tokens)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh and the services run as a user that is not root")
 
 FILE = ".config/claude-sandbox/environment"
 SERVICES = ["web UI server", "orchestrator driver", "job executor", "sweep"]
-# What one took from the file shows where it can be seen: the web UI server says what it serves; what the orchestrator driver
+# What one took from the file shows where it can be seen: the web UI server names its settings directory to the polling service (POLL-22); what the orchestrator driver
 # took (ORC-301), in the triggers it keeps (drivers/orchestrator/tests/acceptance/test_orchestrator_driver.py); what the job executor
 # took (JOB-04), in the environment it hands its jobs (src/services/tests/acceptance/test_job_executor.py).
 TAKES = ["web UI server"]
@@ -73,12 +74,26 @@ def environ_of(pid: int) -> dict:
     return dict(e.split("=", 1) for e in Path(f"/proc/{pid}/environ").read_text().split("\0") if "=" in e)
 
 
-def start(service: str, home: Path, inherited: dict) -> dict:
+@contextlib.contextmanager
+def greeted_by(home: Path):
+    """HOME's sandbox service with the user's executor beside it, which the web UI server asks for the settings (USR-19), and a stand-in for the polling service: `named()` the settings
+    directory that the server's hello names there (POLL-22), once it said one."""
+    sandbox = service_daemon(home, SANDBOX, {**os.environ, "HOME": str(home)})
+    try:
+        with StandIn(home, "poll") as poll:
+            def named():
+                return next((d for who, r in poll.asked_by("hello") if who == "driver" and (d := (r.get("args") or {}).get("settings_dir"))), None)
+            yield named
+    finally:
+        if sandbox is not None:
+            sandbox.stop()
+
+
+def start(service: str, home: Path, inherited: dict, named=None) -> dict:
     """`service` started in HOME `home` with `inherited` over this process's environment, as its user unit does (the web UI server,
     WEB-210; the orchestrator driver, ORC-76; the user's job executor, JOB-03): {"env": its environment} once it runs,
-    or {"status", "said"} where it does not start. The web UI server's "env" is what it says it
-    serves too, and its environment as it was exec'd (what it took from the file is not in /proc's
-    copy)."""
+    or {"status", "said"} where it does not start. The web UI server's "env" is its environment as it was exec'd (what it took from the file is not in /proc's
+    copy), and as "_dir" the settings directory it goes by, `named()` (greeted_by)."""
     # Started as from a terminal (no INVOCATION_ID: not in a systemd unit, as CI's runner is), with
     # HOME's own config directory (no XDG_CONFIG_HOME, which CI's runner sets to its own).
     env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME")}
@@ -91,7 +106,7 @@ def start(service: str, home: Path, inherited: dict) -> dict:
             if not line:
                 proc.wait(30)
                 return {"status": proc.returncode, "said": proc.stderr.read()}
-            return {"env": environ_of(proc.pid) | {"_said": line}}
+            return {"env": environ_of(proc.pid) | {"_dir": named and until(named, 30)}}
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -179,11 +194,11 @@ def test_inst_90_each_service_takes_the_files_settings_over_those_it_inherited(h
     (theirs := home / "theirs").mkdir()
     (theirs / "projects").mkdir()
     environment_file(home, {"SANDBOX_SETTINGS_DIR": str(theirs)})
-    got = start(service, home, {"SANDBOX_SETTINGS_DIR": str(home / "inherited")})
+    (theirs / "projects/p.json").write_text("{}")
+    with greeted_by(home) as named:
+        got = start(service, home, {"SANDBOX_SETTINGS_DIR": str(home / "inherited")}, named)
     assert "env" in got, got
-    env = got["env"]
-    # What it serves, and hands its runs: the file's settings directory's projects.
-    assert f"(projects: {theirs / 'projects'})" in env["_said"], env["_said"]
+    assert got["env"]["_dir"] == str(theirs), f"INST-90: it goes by the settings directory {got['env']['_dir']}"
 
 
 def unsafe(home: Path, how: str):

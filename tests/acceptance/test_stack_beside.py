@@ -14,7 +14,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import EXECUTORS_LINES
-from acceptance.stack_host import GID, HOME, NAME, STATE, UID, Up, confined
+from acceptance.stack_host import GID, HOME, NAME, STATE, UID, Up, confined, kept
 from acceptance.stack_runs import GROUP, PROJECT, Runs, inside, lay_out, names
 from acceptance.sweeping import LINES
 
@@ -363,8 +363,8 @@ def a_kept_run(stack, runs) -> str:
     """A run that is over, its record marked as that of a kept run (SVC-54): its RUN_ID."""
     s = runs.start().up()
     s.stop(), s.over()
-    file = f"{STATE}/runs/{s.run}.json"
-    stack.sh(f"jq '.deleted = true' {file} >{file}.new && mv {file}.new {file}", user=NAME)
+    file = kept(f"{STATE}/runs/{s.run}.json")
+    stack.sh(f"cp -p {file} {file}.new && jq '.deleted = true' {file} >{file}.new && mv {file}.new {file}")  # NAME's still
     return s.run
 
 
@@ -381,14 +381,14 @@ def test_SVC_61_SBX_55_run_sh_has_the_sweeps_container_sweep(stack, runs):
     run = a_kept_run(stack, runs)
     done = swept(stack)
     assert done.status == 0 and run in done.said, f"SVC-61: exit status {done.status}: {done.said[-1500:]}"
-    assert stack.run(f"test -e {STATE}/runs/{run}.json").status != 0, "SVC-57: its record is there still"
+    assert stack.run(f"test -e {kept(STATE)}/runs/{run}.json").status != 0, "SVC-57: its record is there still"
     assert stack.until(lambda: run in stack.sh(LINES.removeprefix("sudo ") + " --no-pager -o cat"), 20), "SVC-65, STK-11: the sweep's container says nothing of it"
     another = a_kept_run(stack, runs)
     stack.docker("stop", SWEEP)
     try:
         done = swept(stack)
         assert done.status == 1 and LINES in done.said, f"SBX-55: exit status {done.status}: {done.said[-1500:]}"
-        assert stack.run(f"test -e {STATE}/runs/{another}.json").status == 0, "SVC-65: run.sh swept by itself"
+        assert stack.run(f"test -e {kept(STATE)}/runs/{another}.json").status == 0, "SVC-65: run.sh swept by itself"
     finally:
         assert "result" in stack.ask("stack.up")
     done = swept(stack)

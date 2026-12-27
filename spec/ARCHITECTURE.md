@@ -1523,11 +1523,50 @@ An outline, no requirements yet, so that stage 5 builds nothing that stands in i
   relative, and a check follows each, anchors too. An ID without a link is found by a list of all IDs that is made, not written.
 - **`spec/` is no part of the product**: like `tests/`, it stays out of every image and out of the inputs by which one is built anew (`.dockerignore`, INST-134, CI-40).
 
+**Nobody names another.** The user decided: neither the root, nor the core, nor another plugin, agent or driver mentions a plugin, an agent or a driver: in code, documents, tests and CI alike. What the core has to know of one it learns from its manifest. A component may name itself, the core and what it is built on.
+
+A deterministic check of `tests/unit/test_architecture.py` enforces it, in place of the two there are: PLG-63 (no plugin in a string of `src/`, `drivers/` and `web/src`) and the one on drivers in the core and the installers. Both leave out comments and tests, and neither looks at agents, documents or CI.
+
+| | |
+|---|---|
+| Scans | every tracked file, comments, documents, tests and `.github/` among them, but what is a record of its time (`lab/`, `research/`, the README's release notes) and lock files |
+| The names | from the tree: each folder under `plugins/`, `agents/` and `drivers/`; from its manifest: its label, launchers, flags, variables and settings; from its `spec/`: the IDs of the requirements in it. So a new component is covered without a change of the check |
+| A mention | in a file outside that component: its folder's path; one of its requirement IDs; its section of the settings (`plugins.<name>`); its name as a whole word. A name that is a word of the language or of others too (`web`, `cli`, `github`, `permissions`, `mermaid`, `orchestrator`, `virtualization`) counts only in quotes or backticks, or beside "plugin", "agent" or "driver": which these are, the check lists |
+| Is none | the project's own name, `claude-sandbox`, and what is made of it |
+| Says | the file, the line, the component named; each exception it has by file and name, and fails for one that nothing needs any more |
+
+**The exceptions that are expected**, each in the check's list:
+
+| Who names whom | Why | How to be rid of it |
+|---|---|---|
+| the default agent, `claude`: one line of `src/interfaces/driver/host/kernel.json`, and the default of `AGENT` in the `Dockerfile` | a group that names no agent has one | the five other places in `src/` read that line; a manifest that says it is the default would end this one too |
+| `drivers/orchestrator`, `plugins/orchestrator` and the delegation service, `src/services/delegation` | they belong together: the tools, the requests and what is done for them. The service names its driver where none is connected (ORC-296) | the driver could say its name as it connects |
+| `web` and `drivers/web` | the pages are built on the driver's API, and a driver started from a checkout hands them out (WEB-343) | none needed: `web` may name what it is built on, and the driver names one folder |
+| `examples/` | example projects, groups and roles switch plugins and agents on: they are settings, not the framework | none; nothing of the product reads them |
+| the tests that run real plugins and agents together, in one folder of the root's `tests/` | they are there to find what two break together | none; every other test of the root and the core has a stand-in plugin or agent |
+
+What is no exception: a list of the components in a document or in CI is made from the tree; the compose file's drivers come from their manifests; a plugin that is for one agent (`requiredAgent` of agent-status) asks for what an agent offers, not for its name; and a plugin's description names no other to use it with.
+
+**How far the tree is from it**, by a quick count of files that name another (a pattern as above, so near, not exact):
+
+| | Code and settings | Tests | Which most |
+|---|---|---|---|
+| the root, with `.github/`, the installers, the `Dockerfile` and `examples/` | 18 of 29 | 94 of 145 | claude, token-auth, orchestrator |
+| the core, `src/` | 37 of 135 | 97 of 183 | claude, dev-server, orchestrator |
+| the plugins | 28 of 117 | 41 of 130 | claude, dev-server, token-auth |
+| the agents | 15 of 28 | 11 of 27 | each other |
+| the drivers | 9 of 40 | 42 of 68 | claude, dev-server |
+| `web` | 15 of 121 | 50 of 136 | claude, dev-server |
+
+So about 120 files of code, most of them in a comment alone: in the Python of `src/` and `drivers/` no string names a plugin already, and six name `claude`. The tests are the bulk, about 335 files, nearly half of which take `claude` as the agent of a run where a stand-in would do. Of the documents, all four at the root name components, and of the 1744 requirements
+151 do outside a section of that component's own, most in Settings, the web UI and the plugins' own sections. 683 requirements lie in the sections of plugins and agents, whose IDs some 210 files outside them cite, about 155 of these tests. In CI, `ci.py` shares out tests by the names of five plugins, and `tests.yml` names all three agents.
+
 **Which tests run when**, as the user gave it. A component's change runs its own tests and those of what is built on it, by the layers:
 
 ```mermaid
 flowchart LR
-  l1["src/broker, src/storage"] --> l2["src/orchestration"] --> l3["src/services: interface, then each service"] --> l4["src/interfaces: service, then plugin and agent"] --> l5["src/interfaces/driver"]
+  l1["src/broker, src/storage"] --> l2["src/orchestration"] --> l3["src/services/interface, and what a service shares with its callers"] --> l4["src/interfaces: service, then plugin and agent"] --> l5["src/interfaces/driver"]
+  l3 --> svc["each service"]
   common["src/common"] --> l1 & l2 & l3 & l4 & l5
   l4 --> plugins["each plugin, each agent"]
   l5 --> cli["drivers/cli"]
@@ -1540,16 +1579,31 @@ flowchart LR
 | a push | the unit tests of the changed components, and the acceptance folders that changed | the same, and the unit tests across components (`tests/unit`) with every change of a component (CI-03); a change of the shared harness runs all (CI-17) |
 | a pull request that is a draft | nothing more | the same (CI-11) |
 | a pull request that is ready | unit, integration and acceptance tests of the changed components and of those built on them | the unit tests of **every** component (CI-05); the others by a few broad groups of paths: a change anywhere in `src/`, or in the CLI or the orchestrator driver, runs all of the core, the plugins and the agents; into the default branch any plugin's, agent's or service's change runs the image's tests and those across components (CI-21) |
+| a pull request that is ready, its change confined to one service | that service's unit, integration and acceptance tests alone. The other services' run only where a lower layer (the ports, their backends) or a component they share (`src/common`, the service interface) changed | every service's, with all of the core, the plugins and the agents: they have one folder of tests |
 | a change of `web`, a plugin, an agent or the CLI driver | their own tests alone | `web`: its own. A plugin or an agent: every plugin's and agent's, those across components and the image's; with a page's part every test of the pages, with its manifest the web driver's too. The CLI driver: what a change of the core does |
 
+- **What a service shares** is the part of it that others import: its ops' names, arguments and limits, which the service client takes from it. A change of that is one of a shared component and runs what is built on it. A change behind it is the service's own, and its acceptance tests, through the interface it names, are what holds it to its word. So each service has the two parts apart, and a test
+  of its own that its ops are what that part says.
 - **From one place.** What is built on what is read from the layers' rules as `tests/unit/test_architecture.py` checks them, not kept a second time in the workflow's filters.
 - **What stage 5 should avoid**: a requirement that says things of two components in one sentence where two would do; a heading, a model or a test file for two components; a test of one component in the repository's `tests/`; test helpers that one component takes from another's tests; new code or text that has the path `spec/REQUIREMENTS.md` fixed in it. Nothing is moved before stage 6.
+
+**The web component merges by itself too.** The user decided: CI merges into the default branch a pull request that changes `web/` alone, once it is approved and green, as it does for one that changes `plugins/` alone. Whoever approves today does then: the reviewer app, or a person with write access.
+
+| Governs it today | Would change to |
+|---|---|
+| CI-24, CI-25: only files under `plugins/` | under `plugins/`, or under `web/` |
+| CI-26: green means that the tests of CI-05, CI-12 and CI-21 ran | the tests that the rule above names for such a change |
+| CI-31 and `CODEOWNERS`: one person owns every file outside `plugins/` | outside `plugins/` and `web/` |
+| SECURITY.md, "Tests in CI": what comes in so is plugin code with no person's approval | and the pages' code |
+| CI-28, CI-29, CI-30: whose approval counts, no fork, the rule from the default branch | nothing |
+
+What comes in with it: the pages run in the user's browser with all that the web UI may do, start sessions and change settings among it. And `web/` names the npm packages that are built into them: such a merge builds and pushes the web server's image (CI-46), with no person having looked. Plugin code has had the same way into the host image since step 5.13. The agents, the drivers and the core stay a person's to approve.
 
 <a id="open-for-stage-6"></a>
 **Open**, for stage 6 to settle:
 
-- **Who approves a plugin's requirements.** CI merges a pull request that changes files under `plugins/` alone by itself, once the reviewer app approves (CI-24, CI-25), and nobody owns the code there (CI-31). With its documents in `plugins/<name>/spec/`, a plugin's security requirements could change with no person's approval. Recommended: a pull request that
-  changes a file of a `spec/` is none that CI merges by itself, and `CODEOWNERS` names the person for `plugins/*/spec/`.
+- **Who approves the requirements of a component that merges by itself**, a plugin's and the web component's. CI merges a pull request that changes `plugins/` alone, and then one that changes `web/` alone, once the reviewer app approves, and nobody owns the files there (CI-24, CI-25, CI-31). With its documents in its own `spec/`, such a component's security requirements could change with
+  no person's approval. Recommended: a pull request that changes a file of a `spec/` is none that CI merges by itself, and `CODEOWNERS` names the person for `plugins/*/spec/` and `web/spec/`.
 - **When the tests across components run**, the image's and those of runs from end to end with the real plugins among them, if a plugin's or an agent's change runs its own alone. Only they find what two components break together, and CI's own merge of a plugin's pull request rests on them today (CI-26). Recommended: with a change of the core or the root, and for every pull
   request into the default branch, as now (CI-21).
 - **Where a requirement goes that speaks of a page and of the web driver**, as most of the web UI's do. Recommended: to `web`, which is built on the driver, wherever the page shows what is required; to `drivers/web` what its API or its relay does by itself.

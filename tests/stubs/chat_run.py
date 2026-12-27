@@ -104,9 +104,6 @@ for line in ("🤖 Agent: claude", "🔌 Plugins: token-auth git-workspace", "#1
     time.sleep(BOOT)
 while (HERE / "hold").exists():  # a test holds the boot here, to act while the sandbox still starts
     time.sleep(0.02)
-if os.environ.get("STUB_BOOT_FAILS"):
-    print("❌ GH_PRIVATE_KEY_FILE not found: /nowhere/key.pem", flush=True)
-    sys.exit(1)
 if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run's process opens and holds it: its plugins then reach it
     RUN = PLAN.get("id") or f"{run_id}-{os.getpid():08x}"  # its own on the services, the same each time it is resumed, which its plan has
     PLUGINS = ["git-workspace", "vs-code"]

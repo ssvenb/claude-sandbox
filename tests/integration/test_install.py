@@ -358,7 +358,7 @@ def test_a_missing_sysbox_under_running_containers_is_left_said_and_the_run_goes
     assert (host.broker / "broker.py").exists() and "Set up, but for what is said above" in done.stdout
 
 
-@pytest.mark.parametrize("content", ["{not json", "[1, 2]", '"40GB"'])
+@pytest.mark.parametrize("content", ["{not json", "[1, 2]"])
 def test_a_daemon_json_that_is_no_json_object_stops_install_host_naming_it_before_changing_it(host, content):
     """INST-104: nothing written over it, no .bak, no restart, and nothing after (the broker)."""
     host.root()

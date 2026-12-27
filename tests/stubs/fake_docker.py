@@ -7,7 +7,7 @@ in $FAKE_DOCKER (a directory; tests/support/harness.py's Sandbox.docker sets it 
                   comes through Docker's API (tests/stubs/fake_engine.py's fake_docker_create), is
                   ["create", NAME, BODY]
   containers.json what a create made: name, image, labels, tty, the create's body
-  images.json     [{Id, RepoTags, Config: {Labels}}]: what `images` (--filter label=…, dangling=…),
+  images.json     [{Id, RepoTags, Config: {Labels}}]: what `images` (--filter label=…),
                   `image inspect` and `rmi` know (and what `build` built, its tag's earlier image untagged)
   networks.json   what the API made of networks (fake_engine.py's Networks): `network rm`, `network disconnect`
   runtimes        `info`'s runtimes, space-separated (runc); info-fails: `info` fails
@@ -173,8 +173,6 @@ elif verb == "images":
         labels = i.get("Config", {}).get("Labels") or {}
         for key, value in filters:
             if key == "label" and not (value in labels or "=" in value and labels.get(value.split("=", 1)[0]) == value.split("=", 1)[1]):
-                return False
-            if key == "dangling" and (value == "true") != (not i.get("RepoTags")):
                 return False
         return not refs or any(t == refs[0] or t.startswith(refs[0] + ":") for t in i.get("RepoTags", []))
     for i in images:

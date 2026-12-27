@@ -7,7 +7,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.migrating import BROKER, ENVIRONMENT, LAUNCHER, PLACE, SANDBOX_UNIT, SERVICES, SESSIONS, UNITS, container, differ, events, installed, left, listing, migrate, snapshot
-from acceptance.stack_host import BEFORE, HOME, NAME, STATE, UID
+from acceptance.stack_host import BEFORE, HOME, NAME, STATE, UID, VOLUME
 
 
 @pytest.fixture
@@ -163,6 +163,7 @@ def test_SEC_134_what_a_link_in_the_home_leads_to_is_not_removed_for_it(host):
     traps = {f"{HOME}/.config/claude-sandbox": ["environment"], STATE: ["service.key", "sessions/runs/x/run.json"], UNITS: [*SERVICES, f"{SERVICES[1]}.d/x.conf"], f"{HOME}/.local/bin": ["claude-sandbox-web"]}
     for n, (folder, files) in enumerate(traps.items()):
         host.sh(f"cp -an {HOME}/units.kept/. {UNITS}/", user=NAME)  # what the run before removed: without it there is nothing to migrate
+        host.docker("volume", "rm", "--force", VOLUME)  # and what it copied, which would have the next one stop at once (MIG-06)
         for name in files:
             host.sh(f"install -D -m 600 /dev/null /srv/trap{n}/{name} && echo of-roots >/srv/trap{n}/{name}")
         if folder.endswith("/bin"):

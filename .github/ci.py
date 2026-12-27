@@ -84,10 +84,11 @@ PARTS = {
         # Tunnels, and the containers beside the agents', and the one whole run of the migration script; and 20 runs at once on a runner of their own, on which a time is taken (NET-06).
         {"part": "the stack's host: tunnels to the credential proxy, and a migration", "take": "tests/acceptance/test_stack_tunnels.py tests/acceptance/test_migration.py"},
         {"part": "the stack's host: the networks of 20 runs", "take": "tests/acceptance/test_stack_many_networks.py"},
-        # What the stack's volume outlives, and runs that write in it: a host of its own.
-        {"part": "the stack's host: the stack's volume", "take": "tests/acceptance/test_stack_volume.py"},
+        # What the stack's volume outlives, and runs that write in it; and what the migration script copies into it: a host each.
+        {"part": "the stack's host: the stack's volume, and what a migration copies into it", "take": "tests/acceptance/test_stack_volume.py tests/acceptance/test_migration_copy.py"},
         # The migration script (REQUIREMENTS.md, The migration script), until it goes (MIG-16): each update and each case on a host of its own; its one whole run beside the tunnels.
         {"part": "the stack's host: the migration from the version before", "dist": "load", "take": "tests/acceptance/test_stack_update.py tests/acceptance/test_migration_cases.py"},
+        {"part": "the stack's host: a migration's copy that does not go through at once", "dist": "load", "take": "tests/acceptance/test_migration_copy_cases.py"},
         {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
             "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "migration_install", "migration_install_host", "services_install", "stack_install", "sweep_timer", "units"))])},
         # The host image for the container registry (host_image.py): one test builds it on the runner's own Docker, for minutes.

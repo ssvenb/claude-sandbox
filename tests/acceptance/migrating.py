@@ -1,8 +1,8 @@
 """The migration script (REQUIREMENTS.md › Installation and running › The migration script: MIG-01 to MIG-16; SECURITY.md: SEC-134, SEC-135; ARCHITECTURE.md › Migrations), for the files that test it and for no other: test_migration.py, test_migration_cases.py, test_migration_code.py, test_migration_install.py,
 test_migration_install_host.py and test_stack_update.py. They go with it, and this file too (MIG-16).
 
-Today it moves an installation of the version before to what the integration branch has: it ends its sessions and removes its Docker broker, all of its units, the web UI's launcher and the environment file; ./install.sh registers anew what is a unit still. The three directories of the home that the sandbox keeps things in are the stack's too until step 5.1 of stage 5, and
-the service key in one of them until step 5.11: until then the script leaves them alone and says nothing of them. With step 5.1 come the copy into the stack's volume (MIG-06, MIG-07, MIG-11, MIG-12) and the line of MIG-15 that names the directories, with their tests beside these.
+It moves an installation of the version before to what the integration branch has: it ends its sessions, copies what is kept of it in the three directories of the home into the stack's volume (MIG-06, MIG-07, MIG-11, MIG-12), and removes its Docker broker, all of its units, the web UI's launcher and the environment file; ./install.sh registers anew what is a unit still. The three
+directories stay, and it names them with the command that removes them (MIG-15), but for the service key and the two tokens in one of them, by which the stack goes until step 5.11.
 
     migrate(host, …)            the command that migrates, on a host of the test's own (stack_host.py), as root: what it said. Named here alone
     names_the_script(…)         whether a refusal names that command (MIG-02, MIG-03)
@@ -10,13 +10,23 @@ the service key in one of them until step 5.11: until then the script leaves the
                                 when they are stopped: events(host)
     container(host, …)          one of root's making, as a run or a demo of before has them, or somebody else
     left(host)                  what of the version before there is still, of what the script is to have ended and removed (MIG-10, MIG-13); [] for none
-    snapshot(host)              all that the script could change, for a run that is to change nothing"""
+    snapshot(host)              all that the script could change, for a run that is to change nothing
+
+The copy (test_migration_copy.py, test_migration_copy_cases.py, test_stack_update.py):
+
+    plant(host, bulk)           files in the three directories of NAME's home, as such a version leaves them: NAME's own, and what containers wrote there as root and as another uid, with modes, times, names and links of every kind (HELD), and what is not to be copied (WORKSPACES, STAYS); `bulk` MB of a run's home copy, beside 4000 small files
+    at_home(host), in_volume(host, top)   {path in the home: its kind and mode, owner, time, and content or where it leads} of what there is of HELD in the home, and in the volume, whose place is `top`; without sockets and pipes, which are no files to keep
+    differs(home, volume)       what of the one is not in the other as it was; [] where all is
+    hold(host, top)             from now on: the processes that copy are stopped (SIGSTOP) in the middle of it; held(host) once they are, let(host, signal) sends the script one, if any, and has them go on
+    small_disk(host)            Docker's data on a file system of 64 MB from now on: where its volumes lie then
+    about(size, text)           whether a text names that size, in whichever unit"""
 from __future__ import annotations
 
 import json
+import re
 import shlex
 
-from acceptance.stack_host import BEFORE, HOME, NAME, STATE, UID, Done, Host  # noqa: F401  (BEFORE: for the files that use this one)
+from acceptance.stack_host import BEFORE, DATA, GID, HOME, KEPT, NAME, PARTS, STATE, UID, VOLUME, WORKSPACES, Done, Host  # noqa: F401  (BEFORE: for the files that use this one)
 
 SCRIPT = "migrate-to-stack.py"
 SANDBOX_UNIT = "claude-sandbox-sandbox.service"
@@ -28,7 +38,7 @@ UNITS = f"{HOME}/.config/systemd/user"
 BROKER = "/usr/local/lib/claude-sandbox"  # root's copy of the Docker broker
 KEY, ENVIRONMENT = f"{STATE}/service.key", f"{HOME}/.config/claude-sandbox/environment"
 LAUNCHER = f"{HOME}/.local/bin/claude-sandbox-web"
-DIRECTORIES = (STATE, f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox")  # what the sandbox keeps in the home
+DIRECTORIES = (STATE, WORKSPACES, DATA)  # what the sandbox keeps in the home
 PLACE = "/opt/of-before"  # the stand-in's: SERVICE, NOTE and what they tell
 
 
@@ -224,3 +234,213 @@ def snapshot(host) -> dict:
 
 def differ(before: dict, after: dict) -> list[str]:
     return [f"{name}: {before.get(name)} and then {after.get(name)}" for name in sorted({*before, *after}) if before.get(name) != after.get(name)]
+
+
+# --- the copy (MIG-11) ----------------------------------------------------------------------------------------------------------------
+
+RUN = "0a1b2c"
+COPY = f"{STATE}/agent/homes/claude/{RUN}"
+# What is copied and no service of before or of the stack changes by itself: in the volume each is as it was, its times too.
+HELD = (COPY, f"{STATE}/plugin-data/plugins/of-before", f"{STATE}/agent/runs/{RUN}", f"{DATA}/data/kept")
+SECRET = "of-the-secrets-of-before"
+# What stays in the home alone (ARCHITECTURE.md, The migration to the stack): each of these files has SECRET in it.
+STAYS = (f"{STATE}/credentials/runs/{RUN}-1a2b3c4d/credentials/token", f"{STATE}/credproxy/runs/x/of-before", f"{STATE}/delegation/of-before", f"{STATE}/poll/of-before", f"{STATE}/sessions/runs/{RUN}-1a2b3c4d/of-before",
+         f"{WORKSPACES}/the-users-own/file", f"{DATA}/vscode/of-before/file")
+
+PLANT = r"""
+import json, os, socket, stat, sys
+state, workspaces, data, copy = sys.argv[1:5]
+uid, gid, bulk = map(int, sys.argv[5:])
+OTHER = (4321, 4322)
+os.umask(0)
+def folder(path, owner=(uid, gid), mode=0o700):
+    way = path.split("/")
+    for n in range(2, len(way)):  # what is missing above it, NAME's own
+        at = "/".join(way[:n])
+        if at and not os.path.isdir(at):
+            os.mkdir(at, 0o700), os.chown(at, uid, gid)
+    if not os.path.isdir(path):
+        os.mkdir(path)
+    os.chown(path, *owner), os.chmod(path, mode)
+    return path
+def file(path, text, owner=(uid, gid), mode=0o600):
+    with open(path, "wb") as f:
+        f.write(text if isinstance(text, bytes) else text.encode())
+    os.chown(path, *owner), os.chmod(path, mode)
+for top in (state, workspaces, data):
+    folder(top)
+folder(copy)
+file(copy + "/settings.json", "{}", mode=0o644)
+file(copy + "/of root's", "of-roots", (0, 0), 0o600)
+file(copy + "/program", "#!/bin/sh\n", (0, 0), 0o4755)
+folder(copy + "/locked", (0, 0), 0o000)
+file(copy + "/locked/in it", "of-roots", (0, 0), 0o000)
+folder(copy + "/of another", OTHER, 0o2750)
+file(copy + "/of another/file", "of-another", OTHER, 0o640)
+file(os.fsencode(copy) + b"/a line\nbreak, \xff and 'quotes\" $(id)", "odd", mode=0o604)
+file(copy + "/.hidden", "", mode=0o400)
+file(copy + "/-rf", "no option", mode=0o600)
+folder(copy + "/empty", mode=0o755)
+os.link(copy + "/settings.json", copy + "/the same file")
+for name, to in (("to-nothing", "/nowhere/at/all"), ("to-shadow", "/etc/shadow"), ("to-the-host", "/root"), ("beside", "settings.json"), ("round", "round")):
+    os.symlink(to, f"{copy}/{name}")
+    os.lchown(f"{copy}/{name}", *((0, 0) if name == "to-shadow" else (uid, gid)))
+os.mkfifo(copy + "/pipe", 0o600)
+os.chdir(copy)
+with socket.socket(socket.AF_UNIX) as s:
+    s.bind("socket")
+os.chdir("/")
+if bulk:
+    many = folder(copy + "/many")
+    for n in range(4000):
+        file(f"{many}/{n}", f"{n}\n")
+    with open(copy + "/bulk", "wb") as f:
+        for _ in range(bulk):
+            f.write(os.urandom(1 << 20))
+file(folder(state + "/plugin-data/plugins/of-before") + "/entry", "an entry of a plugin's")
+file(folder(data + "/data/kept") + "/by-hand", "put there by hand before the update")
+file(folder(data + "/data/kept/sub", mode=0o755) + "/of-a-container", "of-roots", (0, 0), 0o644)
+file(folder(state + "/agent/runs/0a1b2c") + "/home.json", "{}")
+# Each with a time of its own, the directories last.
+n = 0
+for top in (copy, state + "/plugin-data/plugins/of-before", state + "/agent/runs/0a1b2c", data + "/data/kept"):
+    for at, folders, files in os.walk(os.fsencode(top), topdown=False):
+        for path in [*(os.path.join(at, f) for f in (*files, *(d for d in folders if os.path.islink(os.path.join(at, d))))), at]:
+            n += 1
+            when = 1_600_000_000_000_000_000 + n * 86_400_000_000_123
+            os.utime(path, ns=(when, when), follow_symlinks=False)
+"""
+
+HOLDS = r"""
+import hashlib, json, os, stat, sys
+found = {}
+for named, at in json.loads(sys.argv[1]).items():
+    if not os.path.isdir(at) or os.path.islink(at):
+        continue
+    top = os.fsencode(at)
+    for folder, folders, files in os.walk(top):
+        for path in [folder, *(os.path.join(folder, f) for f in files), *(p for d in folders if os.path.islink(p := os.path.join(folder, d)))]:
+            its = os.lstat(path)
+            holds = os.fsdecode(os.readlink(path)) if stat.S_ISLNK(its.st_mode) else ""
+            if stat.S_ISSOCK(its.st_mode) or stat.S_ISFIFO(its.st_mode):
+                continue
+            if stat.S_ISREG(its.st_mode):
+                with open(path, "rb") as f:
+                    holds = hashlib.file_digest(f, "sha256").hexdigest()
+            found[named + os.fsdecode(path[len(top):])] = [stat.filemode(its.st_mode), its.st_uid, its.st_gid, its.st_mtime_ns, holds]
+print(json.dumps({name: its for name, its in found.items() if name not in sys.argv[2:]}))
+"""
+
+
+def plant(host, bulk: int = 0) -> None:
+    host.python(PLANT, STATE, WORKSPACES, DATA, COPY, UID, GID, bulk, user="root", timeout=600)
+    for file in STAYS:
+        host.sh(f"umask 077; mkdir -p {file.rpartition('/')[0]} && echo {SECRET} >{file}", user=NAME)
+
+
+def at_home(host) -> dict:
+    return json.loads(host.python(HOLDS, json.dumps({at: at for at in HELD}), user="root", timeout=600))
+
+
+def there(path: str, top: str = KEPT) -> str:
+    """Where what lies in the home at `path` lies in the volume whose place is `top`."""
+    [(of, part)] = [(of, part) for of, part in PARTS.items() if path == of or path.startswith(of + "/")]
+    return f"{top}/{part}{path[len(of):]}"
+
+
+def in_volume(host, top: str = KEPT) -> dict:
+    return json.loads(host.python(HOLDS, json.dumps({at: there(at, top) for at in HELD}), user="root", timeout=600))
+
+
+def differs(home: dict, volume: dict) -> list[str]:
+    return [*(f"{path!r} is not there" for path in home if path not in volume), *(f"{path!r}: {volume[path]} and was {its}" for path, its in home.items() if path in volume and volume[path] != its),
+            *(f"{path!r} was not there" for path in volume if path not in home)]
+
+
+# Stops every process that has something of the volume open once part of what is to be copied is there and part is not, and says in /root/held which these are and which is the script's first; where all was there already, lets them go on and says that.
+HOLD = r"""
+import json, os, signal, time
+top, wanted, end = *json.load(open("/root/hold.json")), time.monotonic() + 600
+def words(pid):
+    with open(f"/proc/{pid}/cmdline", "rb") as f:
+        return f.read().split(b"\0")
+def parent(pid):
+    with open(f"/proc/{pid}/stat") as f:
+        return f.read().rpartition(")")[2].split()[1]
+def every():
+    return [pid for pid in os.listdir("/proc") if pid.isdigit() and int(pid) != os.getpid()]
+def copying():
+    for pid in every():
+        try:
+            if any(os.readlink(f"/proc/{pid}/fd/{fd}").startswith(top + "/") for fd in os.listdir(f"/proc/{pid}/fd")):
+                yield int(pid)
+        except OSError:
+            pass
+def ours():
+    its = {}
+    for pid in every():
+        try:
+            if any(w.endswith(b"/migrate-to-stack.py") for w in words(pid)[1:3]) and words(pid)[0].rpartition(b"/")[2].startswith(b"python"):
+                its[pid] = parent(pid)
+        except OSError:
+            pass
+    return [int(pid) for pid, of in its.items() if of not in its]
+said = None
+while said is None and time.monotonic() < end:
+    if (pids := list(copying())) and any(map(os.path.lexists, wanted)):
+        for pid in pids:
+            os.kill(pid, signal.SIGSTOP)
+        missing = [path for path in wanted if not os.path.lexists(path)]
+        if not missing:
+            for pid in pids:
+                os.kill(pid, signal.SIGCONT)
+        said = {"pids": pids, "script": ours(), "missing": missing}
+    else:
+        time.sleep(0.002)
+with open("/root/held.new", "w") as f:
+    json.dump(said, f)
+os.rename("/root/held.new", "/root/held")
+"""
+
+
+def hold(host, top: str = KEPT) -> None:
+    host.sh("rm -f /root/held; cat >/root/hold.json", input=json.dumps([top, [there(path, top) for path, its in at_home(host).items() if its[0][0] != "d"]]))
+    host.sh("cat >/root/hold.py", input=HOLD)
+    host.sh("systemd-run --quiet --collect --unit cs-test-hold python3 -I /root/hold.py")
+
+
+def held(host, running) -> dict:
+    """`running`: the script's run, a future: the test fails with what it said where it ended and nothing was ever copied."""
+    assert host.until(lambda: host.run("test -e /root/held").status == 0 or running.done(), 300, 0.2) and host.until(lambda: host.run("test -e /root/held").status == 0, 3), \
+        f"MIG-11: the script ended, and copied nothing: {running.result().said[-2500:]}"
+    said = json.loads(host.sh("cat /root/held"))
+    assert said and said["missing"], "the check itself: the copy was not caught in the middle"
+    assert len(said["script"]) == 1, f"the check itself: {said['script']} are the script's"
+    return said
+
+
+def let(host, its: dict, signal: str = "") -> None:
+    if signal:
+        host.sh(f"kill -{signal} {its['script'][0]}")
+    host.run(f"kill -CONT {' '.join(map(str, its['pids']))}")
+
+
+def small_disk(host) -> str:
+    config = json.loads(host.sh("cat /etc/docker/daemon.json"))
+    host.sh("cat >/etc/docker/daemon.json", input=json.dumps({**config, "data-root": "/dev/shm/docker"}))
+    host.sh("systemctl restart docker.service")
+    assert int(host.sh("df --output=size -B1 /dev/shm").split()[-1]) <= 1 << 26, "the check itself: /dev/shm holds more than 64 MB"
+    return f"/dev/shm/docker/volumes/{VOLUME}/_data"
+
+
+SIZES = {"": 1, "b": 1, "bytes": 1, "byte": 1, **{f"{p}{b}": of ** n for n, p in enumerate("kmgt", 1) for b, of in (("", 1024), ("b", 1000), ("ib", 1024))}}
+
+
+def sizes(text: str) -> list[float]:
+    """The sizes a text names, in bytes: a number with a unit."""
+    return [float(n.replace(",", "")) * SIZES[unit.lower()] for n, unit in re.findall(r"(?<![\w./-])(\d[\d,]*(?:\.\d+)?)\s?(bytes?|[KMGTkmgt]i?B?|B)\b", text)]
+
+
+def about(size: float, text: str) -> bool:
+    """Whether the text names that size: rounded, by whichever unit."""
+    return any(abs(one - size) <= size * 0.12 for one in sizes(text))

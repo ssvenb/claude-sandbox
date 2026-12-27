@@ -81,17 +81,18 @@ PARTS = {
         {"part": "the stack's host: the plugins' processes", "take": "tests/acceptance/test_stack_plugin_processes.py tests/acceptance/test_stack_gcp_vm.py"},
         # A host each, side by side: the runs' agents on theirs; and an agent's image built there, with the vpn and the virtualization plugin's programs, two VPNs' servers and Sysbox's package.
         {"part": "the stack's host: the agents' networks, beside a VPN and Sysbox", "take": "tests/acceptance/test_stack_agents.py tests/acceptance/test_stack_two_networks.py"},
-        # Tunnels, and the containers beside the agents'; and 20 runs at once on a runner of their own, on which a time is taken (NET-06).
-        {"part": "the stack's host: tunnels to the credential proxy", "take": "tests/acceptance/test_stack_tunnels.py"},
+        # Tunnels, and the containers beside the agents', and the one whole run of the migration script; and 20 runs at once on a runner of their own, on which a time is taken (NET-06).
+        {"part": "the stack's host: tunnels to the credential proxy, and a migration", "take": "tests/acceptance/test_stack_tunnels.py tests/acceptance/test_migration.py"},
         {"part": "the stack's host: the networks of 20 runs", "take": "tests/acceptance/test_stack_many_networks.py"},
-        {"part": "the stack's host: the update from earlier versions", "dist": "load", "take": "tests/acceptance/test_stack_update.py"},
+        # The migration script (REQUIREMENTS.md, The migration script), until it goes (MIG-16): each update and each case on a host of its own; its one whole run beside the tunnels.
+        {"part": "the stack's host: the migration from the version before", "dist": "load", "take": "tests/acceptance/test_stack_update.py tests/acceptance/test_migration_cases.py"},
         {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
-            "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "services_install", "stack_install", "sweep_timer", "units"))])},
+            "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "migration_install", "migration_install_host", "services_install", "stack_install", "sweep_timer", "units"))])},
         # The host image for the container registry (host_image.py): one test builds it on the runner's own Docker, for minutes.
         {"part": "the host image for the registry", "dist": "load", "take": "tests/acceptance/test_ci_host_image.py"},
         # What the code and the workflows are to keep to: each check over a copy of the repository, some tens of seconds a file.
         {"part": "the repository's own checks", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
-            "ci_auto_merge", "ci_lab", "ci_mermaid", "ci_parts", "ci_pull_request", "ci_push", "ci_trace", "code_owners", "core_names_no_plugin", "layers", "logging_code", "logging_container_code",
+            "ci_auto_merge", "ci_lab", "ci_mermaid", "ci_parts", "ci_pull_request", "ci_push", "ci_trace", "code_owners", "core_names_no_plugin", "layers", "logging_code", "logging_container_code", "migration_code",
             "documented", "plugin_web_dependencies", "service_contracts", "service_files", "stack_file", "storage_layers", "unit_commands", "user_files_code"))},
         {"part": "run.sh, the launch, the chat bridges and the rest", "take": ""},
     ],

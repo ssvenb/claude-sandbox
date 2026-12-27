@@ -158,7 +158,7 @@ def test_MIR_03_one_there_is_emptied_where_it_is_and_MIR_10_stops_the_run_where_
     folder.chmod(0o500)
     p = world.open()
     try:
-        with pytest.raises(Error, match=f"{folder} has to be empty for the run to start.*sudo rm -rf '{folder}'"):
+        with pytest.raises(Error, match=f"{folder} has to be empty for the run to start.*sudo rm -rf .*claude-sandbox-{os.getuid()}.*/workspaces/{folder.name}"):
             p.workspace_mirror()
         assert world.svc.specs[RUN].entries == []
     finally:

@@ -12,16 +12,14 @@ def part(owner, filters=(), **view):
     return {"owner": owner, "view": view, "filters": [list(f) for f in filters]}
 
 
-def test_the_parts_are_laid_together_in_their_order_over_the_base():
+def test_the_parts_are_laid_together_in_their_order():
     view = compose.compose([part("a", lists=[{"title": "A", "items": [{"title": "a", "url": "ua"}]}], notes=["n1"],
                                  commands={"a": {"c": ["x"]}}),
                             part("b", lists=[{"title": "B", "items": []}], run_items=[{"title": "r", "url": "ur"}],
                                  session_items=[{"title": "s", "url": "us", "run_id": "0a1b2c"}], notes=["n2"],
                                  live=[{"title": "demo", "url": "ud", "run_id": "0a1b2c"}], servers={"b": ["srv"]},
-                                 on_status={"b": ["notify"]})],
-                           base={"checkout": "/m/*-{run_id}"})
-    assert view == {"checkout": "/m/*-{run_id}",
-                    "lists": [{"title": "A", "items": [{"title": "a", "url": "ua"}]}, {"title": "B", "items": []}],
+                                 on_status={"b": ["notify"]})])
+    assert view == {"lists": [{"title": "A", "items": [{"title": "a", "url": "ua"}]}, {"title": "B", "items": []}],
                     "run_items": [{"title": "r", "url": "ur"}],
                     "session_items": [{"title": "s", "url": "us", "run_id": "0a1b2c"}],
                     "live": [{"title": "demo", "url": "ud", "run_id": "0a1b2c"}],
@@ -93,12 +91,12 @@ def test_a_filter_that_is_none_is_said_not_raised():
     assert view["notes"] == ["b's map filter failed: not a filter: 'oops'", "b's map filter failed: not a filter: ['map']"]
 
 
-def test_a_parts_other_keys_are_kept_in_the_view_a_later_parts_over_an_earlier_s_never_the_bases():
+def test_a_parts_other_keys_are_kept_in_the_view_a_later_parts_over_an_earlier_s():
     """PLG-23: a key no part has, and an item's other fields, kept as the source returned them."""
     part = {"run_items": [{"title": "a", "url": "u", "sha": "c0", "reviews": [{"id": 1}]}], "raw": {"k": 1}}
     assert compose.check(part, "p") is part
-    view = compose.merge([part, {"raw": {"k": 2}, "checkout": "x"}, {"other": [1]}], base={"checkout": "/c"})
-    assert view["raw"] == {"k": 2} and view["other"] == [1] and view["checkout"] == "/c"
+    view = compose.merge([part, {"raw": {"k": 2}}, {"other": [1]}])
+    assert view["raw"] == {"k": 2} and view["other"] == [1]
     assert view["run_items"] == part["run_items"]
 
 

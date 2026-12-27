@@ -902,7 +902,8 @@ class Session:
                 "started": self.started, "exit": self.exit, "status": self.shown(), "ready": self.ready,
                 "title": self.title, "tool": self.tool, "said": self.said, "cost": self.cost,
                 "context": self.context, "waiting": len(self.waiting), "todos": self.todos, "info": self.info,
-                "lost": self.revive, "events": len(self.events)}
+                "lost": self.revive, "events": len(self.events),
+                "mirror": self.all.mirrored(self.id) if self.exit is None else None}
 
 
 def event_of(command) -> dict:
@@ -953,13 +954,13 @@ class Sessions:
     the service's namespace of the storage port (this process's HOME's, by default), in
     `folder`, the service's directory. `home` is the HOME `store` is of. The daemon's: `starts(session, argv, size)` has the process
     of a session that is kept started, by its holder in its container; `absent(session)` is told of one whose holder never connected (SBX-35);
-    `over(id)` of each session that has ended or is forgotten, `lock` held.
+    `over(id)` of each session that has ended or is forgotten, `lock` held; `mirrored(id)` answers the mirror of a session's run, None without one.
     `lock` guards them all, and every session's events, listeners, holder and exit."""
 
-    def __init__(self, folder, store=None, home=None, starts=lambda s, argv, size: None, absent=None, over=lambda sid: None):
+    def __init__(self, folder, store=None, home=None, starts=lambda s, argv, size: None, absent=None, over=lambda sid: None, mirrored=lambda sid: None):
         self.dir, self.home = Path(folder), Path(home or os.environ.get("HOME") or Path.home())
         self.store = store or Storage("sandbox", {**KEEPS, **OF_RUNS}, {"HOME": str(self.home)})
-        self.starts, self.tidy = starts, over
+        self.starts, self.tidy, self.mirrored = starts, over, mirrored
         self.absent = absent or (lambda s: s.failed("its process never connected"))
         self.lock = threading.RLock()
         self.sessions = {}

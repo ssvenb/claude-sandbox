@@ -361,7 +361,7 @@ export interface Session {
   exit: number | null;
   /** Null once it has ended */
   status: "starting" | "working" | "idle" | "question" | null;
-  /** Where its checkout is mirrored on this machine, if anywhere */
+  /** The mirror of its run's checkout, if it has one */
   workspace: string | null;
   /** Its project's enabled plugins */
   plugins: string[];

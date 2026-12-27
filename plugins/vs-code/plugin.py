@@ -1,5 +1,4 @@
-"""The vs-code plugin's host side: the run's /workspace mirrored on this machine, so you can open
-what the agent is doing in an editor while it works, and the page's VS Code in the browser.
+"""The vs-code plugin's host side: the run's /workspace mirrored, for the page's VS Code in the browser to show what the agent is doing while it works.
 
     on_start      the run's mirror of /workspace (the core's workspace_mirror); the user's settings of VS Code and the
                   program that starts it, for its container (sibling_pass), which host/vscode.py mounts there

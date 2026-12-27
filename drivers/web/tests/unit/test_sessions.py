@@ -276,16 +276,18 @@ def test_what_its_agent_offers_is_kept_for_the_projects_next_session(holds):
     assert again.info["effort"] == "low" and again.json(again.records())["model"] == "fable" and holds.real(again).ready is False
 
 
-def test_a_session_is_drawn_from_what_it_and_its_projects_plugins_say(holds, monkeypatch, tmp_path):
-    state.described["/p"] = {"plugins": ["git-workspace"], "checkout": f"{tmp_path}/*-{{run_id}}"}
+def test_a_session_is_drawn_from_what_it_and_its_projects_plugins_say(holds, monkeypatch):
+    state.described["/p"] = {"plugins": ["git-workspace"]}
     good = {"url": "http://{host}:3000/", "title": "Port 3000", "run_id": "0a1b2c"}
     demo = {"run_id": "0a1b2c", "demo": True, "port": 5173, "address": "198.18.0.2", "title": "Its demo"}  # no url: the link is made here (WEB-332)
     monkeypatch.setattr(plugins, "live_items", lambda project, run_id: [good, {"run_id": run_id, "url": "no title"}, demo])
     monkeypatch.setattr(plugins, "answering", lambda item: {**item, "up": True})
-    (tmp_path / "x-0a1b2c").mkdir()
     s = start("resume", "0a1b2c")
+    assert s.json(s.records())["workspace"] is None
+    monkeypatch.setattr(holds.all, "mirrored", {s.id: "workspace/0a1b2c"}.get)  # its run has one, the daemon says (WEB-108)
+    sessions.sync()
     got = s.json(s.records())
-    assert (got["plugins"], got["workspace"], got["items"]) == (["git-workspace"], str(tmp_path / "x-0a1b2c"), [{**good, "up": True}, {**demo, "url": "//0a1b2c-5173.{hostport}/", "up": True}])
+    assert (got["plugins"], got["workspace"], got["items"]) == (["git-workspace"], "workspace/0a1b2c", [{**good, "up": True}, {**demo, "url": "//0a1b2c-5173.{hostport}/", "up": True}])
     assert set(got) == {"id", "project", "group", "parent", "kind", "run_id", "role", "branch", "resumable", "started", "exit", "status", "workspace", "plugins",
                         "run_plugins", "items", "title", "activity", "said", "agent", "model", "cost", "context", "waiting", "todos"}
     ended(holds, s)
@@ -331,8 +333,7 @@ def test_a_project_groups_session_is_a_run_of_the_group_with_no_project(holds, r
 
 
 def test_a_project_groups_session_draws_on_no_plugin_of_a_project(holds, monkeypatch):
-    state.described[""] = {"plugins": ["git-workspace"], "checkout": "/*-{run_id}", "live": ["/x"]}
-    monkeypatch.setattr(plugins, "checkout", lambda *_: pytest.fail("no checkout"))
+    state.described[""] = {"plugins": ["git-workspace"], "live": ["/x"]}
     monkeypatch.setattr(plugins, "live_items", lambda *_: pytest.fail("no items"))
     s = sessions.start("", "run", None, group="work")
     say(holds.real(s), {"type": "ready", "agent": "claude", "model": "fable"})

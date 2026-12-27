@@ -1,8 +1,9 @@
 """The Docker adapter's volumes and secrets (ARCHITECTURE.md › Volumes and secrets on Docker): directories of the
-user's in `env`'s HOME, where the sandbox kept those files before there were volumes, so that an installation's are used
-where they lie (RTM-13). Docker is handed the directory as a mount's source.
+user's in `env`'s HOME, where the sandbox service's container has them of the stack's volume, at the places at which the sandbox kept those files before
+there were volumes (RTM-13). Docker is handed the directory as a mount's source.
 
-    volumes = Volumes(env, cleared)    `cleared(folder)` removes what other users wrote in a directory of the user's
+    volumes = Volumes(env, cleared, by_hand)    `cleared(folder)` removes what other users wrote in a directory of the user's; `by_hand(folder)`
+                                                is the command with which root removes it on the host
     volumes.create(name, labels), .list(labels), .within(name, path), .remove(name)
     secrets = Secrets(env)
     secrets.put(name, key, data), .remove(name, key), .mounted(name, keys)
@@ -115,8 +116,8 @@ def _said(what: str):
 
 
 class Volumes:
-    def __init__(self, env, cleared):
-        self.home, self.cleared = home_of(env), cleared
+    def __init__(self, env, cleared, by_hand):
+        self.home, self.cleared, self.by_hand = home_of(env), cleared, by_hand
 
     def _place(self, name: str, labels=None) -> tuple[Path, tuple] | None:
         """Where the volume is: a folder and the folders from there on; None for a mirror that is not there, but with
@@ -253,7 +254,7 @@ class Volumes:
             why = f" ({e})"
         shutil.rmtree(folder, ignore_errors=True)
         if os.path.lexists(folder):
-            raise Failed(f"could not remove everything in {folder}, the volume {name}{why}; remove it with: sudo rm -rf '{folder}'")
+            raise Failed(f"could not remove everything in {folder}, the volume {name}{why}; remove it with: {self.by_hand(str(folder))}")
 
 
 class Secrets:

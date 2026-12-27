@@ -18,7 +18,7 @@ const FILES = (
   </svg>
 );
 
-/** The files, null while the run has no checkout on this machine (or no session is there). */
+/** The files, null while the run has no mirror of its checkout (or no session is there). */
 function useChangedFiles(session: Session | null): ChangedFile[] | null {
   const [files, setFiles] = useState<ChangedFile[] | null>(null);
   const id = session?.workspace ? session.id : null;

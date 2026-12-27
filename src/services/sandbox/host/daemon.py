@@ -412,7 +412,7 @@ class Sandbox(Service):
             run.lapse = float("inf")
         for folder in (f for name in PLANS for f in self.dir.glob(f"runs/*/{name}") if f.parent.name not in self.runs):  # what a service of before left
             shutil.rmtree(folder, ignore_errors=True)
-        self.sessions = held.Sessions(self.dir, self.store, self.home, self._launching, self._never_connected, self._over)
+        self.sessions = held.Sessions(self.dir, self.store, self.home, self._launching, self._never_connected, self._over, self._mirrored)
         self.sessions.restore()
         self.taken_back.set()
         for run_id in sorted(tied - runs):
@@ -656,6 +656,10 @@ class Sandbox(Service):
             self.sessions.save()
 
     # --- the sessions (SBX-07) ------------------------------------------------------------------------
+
+    def _mirrored(self, sid: str) -> str | None:
+        """The mirror (a volume) of the open run that is the session `sid`'s, for its summary: a driver sees none of the mirrors itself."""
+        return next((r.state.get("mirror") for r in list(self.runs.values()) if r.state.get("session") == sid), None)
 
     def _summary(self, s):
         with self.sessions.lock:
@@ -1115,7 +1119,7 @@ class Sandbox(Service):
     def page_command(self, call, run, plugin, name, arg=None):
         found = self._of_run(run, plugin, "page_command")
         if not found.state.get("mirror"):
-            raise Error("not_found", f"page_command: run {run} has no mirror of its /workspace on this machine")
+            raise Error("not_found", f"page_command: run {run} has no mirror of its /workspace")
         said = self.jobs.run("page-command", [plugin, name, *([] if arg is None else [arg])], caller=f"plugin:{plugin}@{run}",
                              run=found, timeout=PAGE_COMMAND)
         if not isinstance(said, dict) or "ok" not in said:
@@ -1957,6 +1961,10 @@ class Sandbox(Service):
             if made:
                 spec.add(volume_entry(volume, "/workspace", False))
             self._keep(run, spec)
+        if made:
+            with self.sessions.lock:
+                if s := self.sessions.sessions.get(run.state["session"]):
+                    self.sessions.changed(s)  # its summary says so (_mirrored)
         return volume
 
 

@@ -891,7 +891,7 @@ def test_a_session_is_kept_before_its_process_is_started_and_in_a_folder_of_its_
     assert s.summary() == {"id": s.id, "ui": "chat", "run_id": "0a1b2c", "key": "/p/0a1b2c", "meta": {"project": "/p", "role": "coder"},
                            "started": s.started, "exit": None, "status": "starting", "ready": False, "title": "", "tool": None,
                            "said": "", "cost": None, "context": None, "waiting": 0, "todos": [], "info": {}, "lost": False,
-                           "events": 0}
+                           "events": 0, "mirror": None}
 
 
 def test_sessions_without_a_key_are_never_the_same_run():

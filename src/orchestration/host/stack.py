@@ -6,8 +6,7 @@ from root's compose file (src/broker/stack.py); nothing here says what is in it.
     stack.py check ROOT    whether root has set up a broker and a compose file of the version of the checkout ROOT's, on an
                            Engine that will do (STK-09, STK-15): changes nothing
     stack.py build ROOT    the host image, `claude-sandbox-host`, unless there is one of the same inputs (STK-05)
-    stack.py up ROOT       the directories the stack mounts, made where missing; the stack brought up; then earlier host images
-                           that no container uses, removed (STK-06, STK-13)
+    stack.py up ROOT       the stack brought up; then earlier host images that no container uses, removed (STK-06, STK-13)
 
 Exit status 1, and why on standard error, where it cannot. The standard library alone.
 """
@@ -34,7 +33,6 @@ from orchestration.host.image import HOST_LABEL, HOST_REPOSITORY, LABEL, OWNER  
 COMPONENT = "install.sh"  # who speaks (LOG-03)
 TEMPLATE = "src/broker/compose.yml"
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)
-MOUNTED = re.compile(r'target: "@HOME@/([^"]+)", bind:')  # what the template has mounted to be written to: a service's directory
 ENGINE = (28, 0)  # Docker's oldest (STK-15)
 RECIPE = Path(__file__).with_name("host-image.Dockerfile")
 CODE = ("Dockerfile", ".dockerignore", "src", "agents", "plugins")  # what an agent's image is built from, and nothing else
@@ -162,13 +160,6 @@ def build(root: Path) -> None:
 # --- the stack (STK-06, STK-13) ------------------------------------------------------------------------------
 
 def up(root: Path) -> None:
-    home = Path(os.environ["HOME"])
-    for name in sorted(MOUNTED.findall(template(root))):
-        way = [home / part for part in (*reversed(Path(name).parents), name)]  # each its own: mkdir gives `mode` to the last alone
-        # A link on it, or what is not the user's, is left for root's program to refuse, by its name (SEC-109).
-        if not any(folder.is_symlink() for folder in way[1:]):
-            for folder in way:
-                folder.mkdir(mode=0o700, exist_ok=True)
     docker.stack("up")
     ok("the services' containers (claude-sandbox-stack.service)")
     try:

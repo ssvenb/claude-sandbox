@@ -507,6 +507,25 @@ def paged(sb):
     return sb
 
 
+def test_a_running_session_is_listed_with_its_runs_mirror_and_whoever_watches_is_told_as_it_is_made(sb):
+    """WEB-108: a driver sees none of the mirrors, which lie in the stack's volume: the service says whether a run has one, after a restart of its own too."""
+    held = sb.svc.sessions
+    mine, other = (held.start(argv=["x"], run_id=run_id)[0].id for run_id in ("0a1b2c", "ffffff"))
+    sb.open(session=mine)
+    sb.executor().ok().job()
+    sb.agent.turn("plugin:p", "Plugin 'p'")
+    said, q = held.watch()
+    assert {s["id"]: s["mirror"] for s in said} == {mine: None, other: None}
+    assert sb.plugin.workspace_mirror() == "workspace/0a1b2c"
+    assert q.get(timeout=5) == mine and {s["id"]: s["mirror"] for s in held.list()} == {mine: "workspace/0a1b2c", other: None}
+    sb.svc.stop()
+    held = sb.start().sessions
+    assert held.summary(mine)["mirror"] == "workspace/0a1b2c"
+    with held.lock:
+        held.sessions[mine].exit = 0
+    assert held.summary(mine)["mirror"] is None
+
+
 def test_SBX_22_a_page_command_is_a_job_of_the_runs_as_the_plugin_told_nothing_of_the_mirror(paged):
     for arg, args in ((None, ["p", "diff"]), ("x y", ["p", "diff", "x y"])):
         asking = asked(paged.driver.page_command, RUN, "p", "diff", arg)
@@ -531,7 +550,7 @@ def test_SBX_22_a_page_of_a_run_that_is_not_open_a_plugin_not_in_it_or_no_mirror
     e.job()
     for ask in ((sb.driver.page_command, RUN, "q", "diff"), (sb.driver.page_server, RUN, "q")):
         assert kind(*ask)[0] == "not_found" and "did not start with the plugin q" in kind(*ask)[1]
-    assert kind(sb.driver.page_command, RUN, "p", "diff") == ("not_found", f"page_command: run {RUN} has no mirror of its /workspace on this machine")
+    assert kind(sb.driver.page_command, RUN, "p", "diff") == ("not_found", f"page_command: run {RUN} has no mirror of its /workspace")
     assert kind(sb.plugin.page_command, RUN, "p", "diff")[0] == "refused"  # the driver's
     assert e.said(0.1) is None
 

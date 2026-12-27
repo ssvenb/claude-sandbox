@@ -2,6 +2,7 @@
 that asks for it, made once and removed with the run; here through a host stage in this process and the service's daemon.
 Which mirrors of other runs go: src/services' test_own.py."""
 import json
+import os
 
 VOLUME = "workspace/abc123:/workspace"
 
@@ -72,14 +73,14 @@ def test_workspace_mirror_says_how_to_remove_what_it_cannot(sb):
     run_dir = _undeletable_mirror(sb)
     sb.stub("docker", "exit 1")
     run = mirror(sb, RESUME=1).dies("has to be empty")
-    assert f"sudo rm -rf '{run_dir}'" in run.err and "Permission denied" not in run.err
+    assert f"""sudo rm -rf "$(sudo docker volume inspect --format '{{{{.Mountpoint}}}}' claude-sandbox-{os.getuid()})"/workspaces/{run_dir.name}""" in run.err and "Permission denied" not in run.err
     (run_dir / "neo4j/data").chmod(0o755)
 
 
 def test_workspace_mirror_names_a_url_repos_dir_after_the_repo(sb):
     for url in ("https://github.com/acme/widgets.git", "git@github.com:widgets.git"):
         run = mirror(sb, REPO_URL=url).ok()
-        assert f"/workspace is mirrored to {sb.home}/.agent-workspaces/widgets-20260102-abc123 on this machine" in run.out
+        assert f"/workspace is mirrored to {sb.home}/.agent-workspaces/widgets-20260102-abc123 in the sandbox's Docker volume" in run.out
 
 
 def test_workspace_mirror_resume_reuses_and_empties_the_runs_dir(sb):
@@ -100,4 +101,4 @@ def test_workspace_mirror_resume_reuses_and_empties_the_runs_dir(sb):
 def test_workspace_mirror_mirrors_into_one_place_that_nothing_moves(sb):
     """Its directory is no setting, nor anything else: ~/.agent-workspaces, whatever your environment exports."""
     run = mirror(sb, AGENT_WORKSPACE_DIR=sb.tmp / "elsewhere", VS_CODE_DIR=sb.tmp / "elsewhere").ok()
-    assert f"{sb.home}/.agent-workspaces/repo-20260102-abc123 on this machine" in run.out and not (sb.tmp / "elsewhere").exists()
+    assert f"{sb.home}/.agent-workspaces/repo-20260102-abc123 in the sandbox's Docker volume" in run.out and not (sb.tmp / "elsewhere").exists()

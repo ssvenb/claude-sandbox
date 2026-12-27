@@ -1435,6 +1435,7 @@ NAME = rf"(?!(?:{'|'.join(map(re.escape, ITEMS))})(?:/|$))[^/]*"  # what a `*` s
 # Files that name a place there and may, each with why.
 NAMES_A_PLACE = {
     "src/interfaces/driver/host/installer.py": "install.sh's (STO-14 leaves it and what it runs out): it writes the service key and the tokens",
+    "src/broker/sandbox_api.py": "root's too: which directory of the stack's volume is which of the user's home in a container (STK-21)",
     "src/broker/broker.py": "root's (STO-14 is about drivers, plugins and agents): the directories a mount may come from (SEC-118)",
 }
 READ_CALLS = {"open", "io.open", "os.open", "os.listdir", "os.scandir", "os.walk", "os.stat", "os.lstat", "os.readlink", "os.access",

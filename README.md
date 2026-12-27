@@ -71,6 +71,10 @@ journal takes a limited number of lines of all containers together (`RateLimitBu
 10000 in 30 s, more on a disk with much free space) and drops what is beyond: a run that prints more at once loses lines there, never in its session. The
 job executor and the drivers' own services (the web UI's, the orchestrator driver) are NAME's systemd user units, which `install.sh` registers.
 
+What the sandbox keeps (the sessions with their conversations, the runs' records, the copies of `/workspace`, the projects' data at `/data`) is in one Docker volume,
+`claude-sandbox-<NAME's uid>`, which outlives every update and restart; nothing of the sandbox's removes it, and a backup of the home does not have it. On the host root alone gets at it:
+nobody else can put a file into a project's `/data` (the `data-mounts` plugin) or take one out. As root, `docker volume inspect -f '{{.Mountpoint}}' claude-sandbox-<uid>` says where it lies.
+
 `install.sh` also writes `~/.config/claude-sandbox/environment` (yours alone) from the shell you run it
 in: its `PATH`, and `SANDBOX_SETTINGS_DIR` (the directory of the sandbox's settings, projects and
 authentications; default `~/.config/claude-sandbox`) and `CLAUDE_SANDBOX_SERVICES` (the services' addresses) where set. The web UI's server, the orchestrator driver and the job executor take those from it
@@ -115,6 +119,9 @@ missing secret, and without the write permission its `Merge` job fails.
 
 ## Release notes
 
+- **What the sandbox keeps is in one Docker volume**, no longer in your home: run `sudo ./install-host.sh --user NAME` and then `./install.sh` after updating. A file for a
+  project's `/data` can no longer be put into `~/.local/share/claude-sandbox/data` by hand: from the host, root alone gets at a project's data. The copy of a run's `/workspace` is no longer in
+  `~/.agent-workspaces` either: the web UI's VS Code button shows it.
 - **Demos are reached through the web UI alone**: run `./install.sh` after updating. No port of a demo's container is published on this machine
   any more. Opened at `localhost`, the web UI links a demo at `http://<RUN_ID>-<port>.localhost:<the web UI's port>/`; behind `serve-oauth.py`
   as before. Started with `--bind HOST --insecure-no-login`, it opens a free port of that address for each demo while it is live: a firewall

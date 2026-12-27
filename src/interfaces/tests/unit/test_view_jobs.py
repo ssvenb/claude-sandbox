@@ -53,7 +53,7 @@ def test_the_catalog_lists_the_plugins_in_priority_order_with_their_sources_acti
     # The files the configuration was read from (POLL-05), each as it was then.
     assert set(said["files"]) == {str(polled.file), str(sb.tmp / "settings/settings.json"), str(sb.tmp / "settings/groups/test.json")}
     assert said["files"] == {f: versions.version(f) for f in said["files"]}
-    assert said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}" and said["agent"] == "claude"
+    assert said["agent"] == "claude" and str(sb.home) not in json.dumps({k: v for k, v in said.items() if k != "files"})  # no place of the home is another's to look in
 
 
 def test_POLL_27_the_files_of_a_settings_directory_behind_a_link_are_named_as_the_service_names_them(sb, polled):

@@ -27,6 +27,10 @@ if words[0] == "ps":  # the containers there are: those that run, or with --all 
     wanted = [w[len("label="):].split("=", 1) for w in words if w.startswith("label=")]
     print("\n".join(c["Id"] for c in there if ("--all" in words or c["State"]["Running"]) and all(c["Config"]["Labels"].get(k) == v for k, v in wanted)))
     sys.exit(0)
+if words[0] == "volume":  # one alone, which stays once it is made
+    os.makedirs(here + "/../volume/_data", exist_ok=True)
+    print(here + "/../volume/_data" if words[1] == "inspect" else words[-1])
+    sys.exit(0)
 if words[0] in ("inspect", "rm", "stop"):
     ids = [w for w in words[1:] if not w.startswith("-") and w != "container"]
     for cid in ids:
@@ -50,13 +54,12 @@ for key, (status, out, err) in said.items():
 
 
 class World:
-    """The user's home and root's file; `.says[word]` (status, stdout, stderr) of a docker command with that word; `.config` what Compose reads in the file."""
+    """The user's home, the stack's volume and root's file; `.says[word]` (status, stdout, stderr) of a docker command with that word; `.config` what Compose reads in the file."""
 
     def __init__(self, tmp):
         self.tmp, self.home, self.docker = tmp, tmp / "home", tmp / "bin/docker"
-        self.state = self.home / ".local/state/claude-sandbox"
-        for name in ("agent", "poll-is-none", "credentials"):
-            (self.state / name).mkdir(parents=True)
+        self.state, self.volume = self.home / ".local/state/claude-sandbox", tmp / "volume/_data"
+        self.state.mkdir(parents=True)
         (self.state / "service.key").write_text("key")
         self.environment = self.home / ".config/claude-sandbox/environment"
         self.environment.parent.mkdir(parents=True)
@@ -77,8 +80,8 @@ class World:
     def service(self, own, port):
         def bind(name, target, **more):
             return {"type": "bind", "source": f"{stack.STAGE}/{name}", "target": f"{self.home}/{target}", **more}
-        return {"user": f"{ME}:{ME}", "environment": {"HOME": str(self.home)}, "ports": [{"host_ip": "127.0.0.1", "published": str(port)}],
-                "volumes": [bind("service.key", ".local/state/claude-sandbox/service.key"), bind("environment", stack.ENVIRONMENT),
+        return {"user": f"{ME}:{os.getgid()}", "environment": {"HOME": str(self.home)}, "ports": [{"host_ip": "127.0.0.1", "published": str(port)}],
+                "volumes": [bind("service.key", ".local/state/claude-sandbox/service.key", read_only=True), bind("environment", stack.ENVIRONMENT, read_only=True),
                             *([bind(own, f".local/state/claude-sandbox/{own}")] if own else [])]}
 
     def stack(self, uid=ME, **how):
@@ -401,7 +404,7 @@ def test_what_compose_fails_with_is_said_in_words(world, err, said):
 
 # --- the mounts (SEC-109) ----------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("path", [".local/state/claude-sandbox/agent", ".local/state/claude-sandbox/service.key", ".local/state", ".config/claude-sandbox/environment"])
+@pytest.mark.parametrize("path", [".local/state/claude-sandbox/service.key", ".local/state", ".config/claude-sandbox/environment"])
 def test_SEC_109_a_link_in_a_mounts_place_or_on_the_way_stops_it_naming_the_path(world, path):
     there = world.home / path
     there.rename(there.with_name("aside"))
@@ -422,6 +425,64 @@ def test_SEC_109_what_is_missing_or_no_file_or_directory_or_mounted_elsewhere_st
     world.config["services"]["poll"]["volumes"][0]["source"] = "/etc/passwd"
     assert "/etc/passwd, which is not under" in refused(world.stack().up)
     assert "not yours" in refused(lambda: world.stack().mount(world.config, ME + 1, ["agent"]))
+
+
+# --- the stack's volume (STK-21, STK-22, SEC-128) -----------------------------------------------------------
+
+def test_STK_21_the_volume_is_made_where_it_is_missing_with_its_owners_label_and_is_never_named_to_compose(world):
+    world.stack().up()
+    world.stack().restart("agent")
+    every = [json.loads(line)[0] for line in (world.docker.parent / "calls").read_text().splitlines()]
+    made = ["volume", "create", "--label", f"claude-sandbox.owner={ME}", f"claude-sandbox-{ME}"]
+    assert [c for c in every if c[0] == "volume"] == [made, ["volume", "inspect", "--format", "{{.Mountpoint}}", f"claude-sandbox-{ME}"]] * 2
+    assert not [c for c in every if c[0] == "compose" and f"claude-sandbox-{ME}" in " ".join(c)]
+    assert world.volume.stat().st_mode & 0o777 == 0o700
+
+
+def test_STK_21_SVC_10_a_directory_of_a_services_is_made_in_the_volume_the_users_alone_and_one_there_is_kept(world, mounted):
+    (world.state / "agent").mkdir()
+    (world.state / "agent/of-the-home").touch()
+    old = os.umask(0o002)
+    try:
+        world.stack(binding=True).up()
+    finally:
+        os.umask(old)
+    made = {str(p.relative_to(world.volume)): (p.stat().st_mode & 0o777, p.stat().st_uid) for p in world.volume.rglob("*")}
+    assert made == {"state": (0o700, ME), "state/agent": (0o700, ME)}
+    assert mounted[f"{world.tmp}/stage/agent"].st_ino == (world.volume / "state/agent").stat().st_ino
+    (world.volume / "state/agent/kept").touch()
+    (world.volume / "state/agent").chmod(0o750)
+    world.stack().up()
+    assert (world.volume / "state/agent/kept").exists() and (world.volume / "state/agent").stat().st_mode & 0o777 == 0o750
+
+
+@pytest.mark.parametrize("which", ["state/agent", "state"])
+def test_SEC_128_a_link_in_the_volume_stops_it_naming_the_directory_and_nothing_is_made_through_it(world, which):
+    """The user's containers write in some of what is above a service's directory."""
+    world.stack().up()
+    before, elsewhere = len(world.calls()), world.tmp / "elsewhere"
+    elsewhere.mkdir()
+    (world.volume / which).rename(world.tmp / "aside")
+    (world.volume / which).symlink_to(elsewhere)
+    for op in (lambda s: s.up(), lambda s: s.restart("agent")):
+        assert f"{which.rpartition('/')[2]} is a link" in refused(lambda: op(world.stack()))
+    assert len(world.calls()) == before and not list(elsewhere.iterdir())
+
+
+def test_a_directory_that_a_program_of_roots_cut_short_left_as_roots_is_the_users_the_next_time(world, monkeypatch):
+    given = []
+    monkeypatch.setattr(mounts.os, "fchown", lambda fd, uid, gid: given.append((os.path.basename(os.readlink(f"/proc/self/fd/{fd}")), uid, gid)))
+    world.volume.mkdir(parents=True)
+    os.close(mounts.make(str(world.volume), "state/agent", ME, 7))
+    assert given == []
+    os.close(mounts.make(str(world.volume), "state/agent", ME + 1, 7))
+    assert given == [("state", ME + 1, 7), ("agent", ME + 1, 7)]
+
+
+def test_SEC_128_nothing_of_the_home_is_mounted_to_be_written_to(world):
+    world.config["services"]["agent"]["volumes"][-1]["target"] = f"{world.home}/.ssh"
+    (world.home / ".ssh").mkdir()
+    assert f"{world.home}/.ssh to be written to, which is no place of the stack's volume" in refused(world.stack().up)
 
 
 @pytest.fixture
@@ -550,7 +611,7 @@ def test_another_directory_of_the_brokers_socket_reaches_the_service_that_has_it
 
 
 def test_the_template_names_places_that_the_program_takes(world, mounted):
-    """Each mount of compose.yml's, of the sandbox service's nested ones too, is opened at its place on the host."""
+    """Each mount of compose.yml's, of the sandbox service's nested ones too, is opened at its place in the stack's volume, but for the two of the home."""
     import yaml
     config = yaml.safe_load(stack.render(TEMPLATE, "1234", "1235", str(world.home), "10.77.0.0/16"))
     folder = world.tmp / "run-claude-sandbox"
@@ -559,18 +620,20 @@ def test_the_template_names_places_that_the_program_takes(world, mounted):
         for v in s["volumes"]:
             if v["source"] == stack.BROKER:
                 v["source"] = v["target"] = str(folder)
-            elif not v.get("read_only"):
-                Path(v["target"]).mkdir(parents=True, exist_ok=True)
+        s["user"] = f"{ME}:{os.getgid()}"
     s = world.stack(binding=True, broker=str(folder))
     os.mkdir(s.stage_dir)
     said = s.mount(config, ME, list(config["services"]))
     assert set(said) == {stack.LOG, *map(stack.variable, config["services"])}
-    assert {Path(p).name: st.st_ino for p, st in mounted.items()} == {v["source"].rpartition("/")[2]: os.stat(v["target"]).st_ino for s in config["services"].values() for v in s["volumes"] if v["source"] != str(folder)}
+    own = {name: f"{world.volume}/state/{name}" for name in ("agent", "credentials", "plugin-data", "credproxy", "delegation", "sessions", "runs", "volumes")}
+    wanted = {**own, "homes": f"{world.volume}/state/agent/homes", "mirrors": f"{world.volume}/workspaces", "data": f"{world.volume}/data",
+              "service.key": world.state / "service.key", "environment": world.environment}
+    assert {Path(p).name: st.st_ino for p, st in mounted.items()} == {name: os.stat(at).st_ino for name, at in wanted.items()}
 
 
 def test_a_directory_that_is_another_reaches_its_own_service_alone(world, mounted):
     world.stack(binding=True).up()
-    replaced(world.state / "agent")
+    replaced(world.volume / "state/agent")
     world.stack(binding=True).up()
     before, now = world.calls()
     assert made_anew(now, before, "agent") and not made_anew(now, before, "poll")

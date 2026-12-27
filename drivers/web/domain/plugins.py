@@ -3,7 +3,6 @@ they are told and run, the servers they serve. All of it is the project's view, 
 service composes (the driver interface's `views`): this server wants every project of its projects
 directory from it and subscribes to each (WEB-232), and runs no source of a plugin itself (WEB-233).
 """
-import glob
 import os
 import socket
 import threading
@@ -248,23 +247,14 @@ def answering(item):
     return {**item, "up": up}
 
 
-def checkout(project, run_id):
-    """A run's /workspace on this machine, where a plugin of the project says it keeps one."""
-    pattern = state.described.get(project, {}).get("checkout")
-    if not pattern or not run_id:
-        return None
-    return next(iter(sorted(glob.glob(pattern.replace("{run_id}", run_id)))), None)
-
-
 def plugin_command(project, run_id, plugin, name, arg=None):
     """What a plugin's page code asks of a run (api.command): the JSON the plugin's command prints, which the
-    sandbox service has the run's executor run in the run's checkout (SBX-22), the page's `arg` in place of its last
-    argument where that is `{arg}`. None when the project's plugin has no such command, the run
-    has no checkout here, the command failed, or it takes an arg it was not given or was given one
-    it does not take (MIR-09, MIR-12, MIR-13)."""
+    sandbox service has the run's executor run (SBX-22), the page's `arg` in place of its last
+    argument where that is `{arg}`. None when the project's plugin has no such command, the command failed, it takes an arg it
+    was not given or was given one it does not take, or the run has no mirror, which the service says (MIR-09, MIR-12, MIR-13)."""
     command = state.described.get(project, {}).get("commands", {}).get(plugin, {}).get(name)
     takes = command[-1:] == ["{arg}"] if command else False
-    if not command or not checkout(project, run_id) or takes != (arg is not None):
+    if not command or takes != (arg is not None):
         return None
     try:
         return pages.command(run_id, plugin, name, arg)

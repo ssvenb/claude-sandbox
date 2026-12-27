@@ -1499,7 +1499,7 @@ flowchart LR
 #### Step 6.1: each component on its own
 
 <a id="the-move"></a>
-**The move.** The step's first commits move the documents and change nothing else, by a script that goes by `spec/models/move.txt`: for each heading of the two requirements documents, the component of each of its requirements. 1919 requirements under 164 headings: 119 headings go whole, 45 are divided; 471 requirements stay at the root, 1448 go to 38 components.
+**The move.** The step's first commits move the documents and change nothing else, by a script that goes by `spec/models/move.txt`: for each heading of the two requirements documents, the component of each of its requirements. 1920 requirements under 164 headings: 119 headings go whole, 45 are divided; 471 requirements stay at the root, 1449 go to 38 components.
 
 1. **Requirements.** For each component the script writes `spec/REQUIREMENTS.md` and `spec/SECURITY.md` with one line that says whose they are, and below it each heading that something of the component's stands under, **at the level and in the words it had, with the headings above it**, so that every heading path and every anchor stays. A bullet goes with what belongs to it (the code block, the table, the indented note right after it). What stands under a heading before its first bullet goes with the heading's `*` line. Order stays.
 2. **Nothing is reworded** but where a link leads: the target of each relative link is worked out anew from the file it stands in.

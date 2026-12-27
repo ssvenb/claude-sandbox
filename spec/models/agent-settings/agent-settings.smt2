@@ -148,5 +148,5 @@
 
 ; --- Mounts and ownership --------------------------------------------------------------------------------
 
-(clause SET-36@945f06d6cf71 (not root) (node-uid host-user))
+(clause SET-36@bbe6ded78113 (not root) (node-uid host-user))
 (clause SET-74@3bacf0a16333 root (node-uid image))

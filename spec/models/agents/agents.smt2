@@ -204,6 +204,7 @@
 (clause AGT-15@51cf5f5600b7 (and up claude by-plugin) (api-route none) (container-env none))
 (clause AGT-85@833a0cd5eea1 (and loaded claude by-login (not login-ok)) (startup stops))
 (clause AGT-94@fa340c40e7a0 (and up claude (not resumed)) (home-from sandbox-alone))
+(not-modelled AGT-96@e2f65081d01e "where the run's home copy is mounted: a standalone fact, cannot conflict")
 
 ; --- REQUIREMENTS.md: Agents › claude › MCP servers ------------------------------------------------------
 

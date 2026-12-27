@@ -140,7 +140,7 @@
 ; A session.
 (declare-const chat Bool)            ; a chat, else a session started in a terminal (run.sh without --chat)
 (declare-const running Bool)         ; it runs
-(declare-const mounted Bool)         ; the agent's home directory is mounted from the host (WEB-106)
+(declare-const transcript Bool)      ; the run's home copy holds the agent's conversation (WEB-106)
 (declare-const offered Bool)         ; its agent still offers the model it last ran with
 (declare-const role-model Bool)      ; its role sets a model for the group (SET-58)
 (declare-const mid Bool)             ; stopped mid-turn or mid-question
@@ -394,7 +394,7 @@
 (clause WEB-138@5bb16bc3e290 (and (= event e-open) chat running) (tab-shows conversation))
 (clause WEB-102@2ae0d8afd555 (= event e-stop) (session stopped-listed) (container-removed yes))
 (not-modelled WEB-139@bb24ce2f13d4 "what an ended session's tab says: a standalone fact, cannot conflict")
-(not-modelled WEB-103@6e24af0fa369 "a resumed chat carries on: WEB-105's clauses give what comes back, WEB-140 and WEB-141 the rest")
+(not-modelled WEB-103@14b28e9a0658 "a resumed chat carries on: WEB-105's clauses give what comes back, WEB-140 and WEB-141 the rest")
 (clause WEB-140@8b11a368aa79 (and resume mid) (told-agent resume-tag))
 (clause WEB-141@8d52eab12ddf (and resume typed) (early-input reaches-agent))
 (clause WEB-104@688db7de2048 (= event e-delete) (session removed))
@@ -405,7 +405,7 @@
 (not-modelled WEB-298@3adbd358ccc9 "the dialog when offers cannot be fetched: a standalone fact, cannot conflict")
 (not-modelled WEB-299@81bf278ce193 "how notices are drawn: a standalone fact, cannot conflict")
 (not-modelled WEB-278@e7a9fe43d0af "a spinner while Stop or Delete runs: a standalone fact, cannot conflict")
-(clause WEB-105@23afb8cb4b52 resume (branch-back yes))
-(clause WEB-105@23afb8cb4b52 (and resume mounted) (conversation restored))
-(not-modelled WEB-106@bc46e1dd57c4 "where the transcript lives: the agent settings' model (mounts)")
-(clause WEB-107@5f5e66a69693 (and resume (not mounted)) (conversation new) (branch-back yes))
+(clause WEB-105@20148dddd20e resume (branch-back yes))
+(clause WEB-105@20148dddd20e (and resume transcript) (conversation restored))
+(not-modelled WEB-106@b4505d7976dc "where the transcript lives: the agent service keeps it: a standalone fact")
+(clause WEB-107@8655b1e76bb7 (and resume (not transcript)) (conversation new) (branch-back yes))

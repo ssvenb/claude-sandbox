@@ -153,7 +153,7 @@ stack (STK-30), which root's compose file names.
 
 ### The host services' environment
 
-The drivers' containers (the web UI server's, the orchestrator driver's, the sweep's) and the user's executor all
+The drivers' containers (the web UI server's, the orchestrator driver's, the sweep's) and the stack's executor all
 run with one environment beside their image's: the **environment file**, which install.sh hands the Docker broker and
 root's program keeps as a secret of the stack (STK-29). It is not in the user's home. A run that the web UI or the
 orchestrator starts takes this environment. The services of layer 3 have the compose file's (SVC-07).
@@ -460,7 +460,7 @@ base = run.config(".baseBranch", "")
 
 ### Mounts and ownership
 
-- **SET-36** Where whoever runs the sandbox's run is not root, the sandbox shall give the agent's user, `node`, that user's uid, so that what is mounted from the host is the agent's own and what the agent writes in `/workspace` belongs to the user.
+- **SET-36** Where whoever runs the sandbox's run is not root, the sandbox shall give the agent's user, `node`, that user's uid, so that the volumes mounted for it are the agent's own and what the agent writes in `/workspace` belongs to the user.
 - **SET-74** Where root (uid 0) runs the sandbox's run, the sandbox shall leave the agent's user, `node`, at the image's uid.
 
 ## Web UI
@@ -781,7 +781,7 @@ export OAUTH2_PROXY_CLIENT_ID=... OAUTH2_PROXY_CLIENT_SECRET=... \
 - **WEB-138** When the user clicks a running session, the web UI shall open it again with the whole conversation, up to its last 20,000 events.
 - **WEB-102** When the user clicks **Stop** (the red square, on its window and in its tab), the web UI shall remove the session's container and keep it listed among its project's ended sessions, so it can be read and resumed with the play button.
 - **WEB-139** When a session has ended, its tab shall say **Session ended**, with its exit status where that is not 0.
-- **WEB-103** Where the agent's home directory is mounted from the host (WEB-106), when a stopped chat is resumed, it shall carry on as it was stopped.
+- **WEB-103** When a stopped chat is resumed, it shall carry on as it was stopped (WEB-107 aside).
 - **WEB-140** When a chat stopped mid-turn or mid-question is resumed, the web UI shall tell its agent so (in a tag its replay leaves out).
 - **WEB-141** When a stopped chat is resumed, what was typed or picked before its agent was ready shall still reach it.
 - **WEB-104** When the user picks **Close Session** or an offer's option (WEB-294) in the delete dialog of a session, the web UI shall stop the session if it still runs, remove it from the list and close its tabs: its chat, its panels' tabs (WEB-97), its plugins' pages' tabs (WEB-283), VS Code and its pull request (the last two only while the page that opened them has not been reloaded).
@@ -792,9 +792,9 @@ export OAUTH2_PROXY_CLIENT_ID=... OAUTH2_PROXY_CLIENT_SECRET=... \
 - **WEB-298** If the web UI cannot fetch the offers to tidy up for a session's delete, then it shall show the delete dialog with **Cancel** and **Close Session** alone.
 - **WEB-299** While the delete dialog or any other confirmation or message of the web UI (`<Notices />`) is shown, the web UI shall draw it opaque and in front of everything else on the page, at every viewport width from 320 px, so that none of the page behind it (a chat's header, its title, its status pill, its buttons or their spinners) shows through or overlaps its text or its options.
 - **WEB-278** When the user clicks **Stop** (WEB-102) or **Delete** (WEB-294) of a session, on its window, in the ended sessions list or in its tab's header, the web UI shall show a spinner in place of the button's icon and ignore further clicks on that button from then on, while the offers to tidy up are fetched (WEB-234) and the dialog is open included, until the stop or delete has finished, failed or been cancelled in its dialog.
-- **WEB-105** When a run is resumed, the web UI shall bring back its branch and, where the agent's home directory is mounted from the host (WEB-106), the agent's conversation, each run's conversation being keyed to its RUN_ID (Claude Code `--session-id`, Copilot `--name`).
-- **WEB-106** Where Claude's `CLAUDE_HOME_MOUNT` / Copilot's `COPILOT_HOME_MOUNT` (the run's copy) mounts the agent's home directory from the host (both on by default), the transcript shall outlive the container.
-- **WEB-107** If the agent's home directory is not mounted from the host, then a resumed run shall start a new conversation on the old branch.
+- **WEB-105** When a run is resumed, the web UI shall bring back its branch and, where the run's home copy holds it (WEB-106), the agent's conversation, each run's conversation being keyed to its RUN_ID (Claude Code `--session-id`, Copilot `--name`).
+- **WEB-106** An agent's transcript of a run's conversation shall outlive the run's container, in the run's home copy that the agent service keeps (AGS-06).
+- **WEB-107** If a run's home copy does not hold the agent's conversation (its agent never came to write it, say), then the resumed run shall start a new conversation on the old branch.
 
 ### VS Code
 
@@ -861,6 +861,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 - **AGT-15** Where a plugin supplies Claude's credentials itself (`agent_auth_provide`), the run's profile sets no `auth` and the agent service keeps no login of Claude, the claude agent shall declare no `anthropic` route, and its container shall get neither `ANTHROPIC_BASE_URL` nor `CLAUDE_CODE_OAUTH_TOKEN` from the claude agent.
 - **AGT-85** If the claude agent is to run Claude Code on the login of the dashboard's sign-in (AGT-06) and the one that the agent service keeps has no `claudeAiOauth` with an access and a refresh token, then the sandbox shall stop the start with an error message saying to sign in to Claude on the dashboard or to pick a `claude-token`.
 - **AGT-94** The claude agent shall start a run that is not resumed on a `~/.claude` that holds what the sandbox's settings, the enabled plugins and the agent's own files give the run, and nothing of the user's own home on the host.
+- **AGT-96** The claude agent shall mount the run's home copy (AGS-02) at `/home/node/.claude`, so that the run's conversations and settings are there again when it is resumed.
 
 #### MCP servers
 
@@ -1047,7 +1048,7 @@ here is stage 6's already. How the steps are built, the move's table and what is
 | Step | What | Requirements it adds or changes | Removed | Needs | To update to it |
 |---|---|---|---|---|---|
 | 6.1 | **Components on their own**: requirements, security requirements, models, architecture and README of each lie with it; nobody names another, by a check; CI runs the tests of what changed and of what is built on it; `web` merges by itself as a plugin does; the example roles know the components' `spec/` | CMP-01..CMP-14; SPEC-02, SPEC-06, SPEC-07, SPEC-10, SPEC-12, SPEC-48, SPEC-50; CI-01, CI-03, CI-05, CI-08, CI-12, CI-16, CI-18, CI-23..CI-26, CI-31, CI-52..CI-55; GW-12; ORC-116, ORC-131, ORC-133, ORC-165, ORC-198, ORC-200, ORC-241, ORC-242, ORC-303, ORC-304 | CI-20, CI-21, CI-45, PLG-63, SPEC-09, SPEC-26..SPEC-39, SPEC-41..SPEC-47 | stage 5 | `install-host.sh`, `./install.sh` (the compose file's drivers come from their manifests) |
-| 6.2 | **What the user has entered is the sandbox's**: settings and projects kept by the sandbox service, authentications by the credentials service, logins by the agent service, all entered in the web UI; one command imports, one exports; Copilot has a sign-in too; what renews a federated credential runs in the stack; nothing of the home is opened or mounted, and the user's executor gives way to the stack's; the migration script imports what there was | CFG-01, CFG-03, CFG-19..CFG-22, CFG-29..CFG-33; AUTH-01, AUTH-03, AUTH-07, AUTH-20, AUTH-24, AUTH-27, AUTH-28, AUTH-30..AUTH-36; SET-03, SET-04, SET-09, SET-10, SET-31, SET-43, SET-44, SET-52, SET-55, SET-70; USR-01, USR-03..USR-05, USR-09, USR-11..USR-14, USR-19, USR-23; AGS-08..AGS-10, AGS-13, AGS-16, AGS-17; AGT-06, AGT-10..AGT-13, AGT-15, AGT-16, AGT-18, AGT-19, AGT-21, AGT-22, AGT-25, AGT-31..AGT-33, AGT-38, AGT-39, AGT-43, AGT-44, AGT-46, AGT-47, AGT-50, AGT-84..AGT-86, AGT-90..AGT-95; WEB-06, WEB-47..WEB-49, WEB-62, WEB-71..WEB-73, WEB-132, WEB-188, WEB-232, WEB-250, WEB-344; CA-02, CA-04, CA-05; CPX-03; DEV-66; INST-88, INST-140, INST-161, INST-162; JOB-01, JOB-03, JOB-05, JOB-06; NET-06, NET-12; POLL-03, POLL-25, POLL-48; SBX-17; STK-08, STK-14, STK-28, STK-30, STK-37; SVC-25, SVC-27, SVC-31, SVC-33, SVC-41, SVC-43, SVC-50, SVC-88; SEC-09, SEC-48, SEC-108, SEC-109, SEC-122, SEC-123, SEC-126, SEC-129, SEC-135..SEC-139; MIG-07, MIG-16..MIG-19. In AGS-11, AGS-12, CPX-09, INST-90, INST-91, INST-94, JOB-04, NET-09, POLL-05, POLL-21, POLL-27, POLL-31, POLL-36, SBX-57, SEC-30, SEC-99..SEC-101, SEC-124, STK-03, STK-06, STK-29, SVC-44, UPX-07, USR-02, USR-25, WEB-55, WEB-185 "the stack's executor" alone is new; in INST-27, INST-29, INST-30, INST-102, INST-109, INST-157 INST-51 has gone | AGS-03, AGS-14, AGS-15; AGT-27..AGT-30, AGT-40..AGT-42, AGT-51; AUTH-02, AUTH-05; CFG-11, CFG-25; DEV-72; INST-28, INST-45, INST-50, INST-51; POLL-22, POLL-46, POLL-47; SEC-13, SEC-24, SEC-47; SET-07, SET-08, SET-11, SET-12, SET-29, SET-68; USR-07, USR-08, USR-17, USR-20..USR-22, USR-24 | 6.1 | `install-host.sh`, `./install.sh`; from the default branch's version the migration script first |
+| 6.2 | **What the user has entered is the sandbox's**: settings and projects kept by the sandbox service, authentications by the credentials service, logins by the agent service, all entered in the web UI; one command imports, one exports; Copilot has a sign-in too; what renews a federated credential runs in the stack; nothing of the home is opened or mounted, and the user's executor gives way to the stack's; the migration script imports what there was | CFG-01, CFG-03, CFG-19..CFG-22, CFG-29..CFG-33; AUTH-01, AUTH-03, AUTH-07, AUTH-20, AUTH-24, AUTH-27, AUTH-28, AUTH-30..AUTH-36; SET-03, SET-04, SET-09, SET-10, SET-31, SET-36, SET-43, SET-44, SET-52, SET-55, SET-70; USR-01, USR-03..USR-05, USR-09, USR-11..USR-14, USR-19, USR-23; AGS-08..AGS-10, AGS-13, AGS-16, AGS-17; AGT-06, AGT-10..AGT-13, AGT-15, AGT-16, AGT-18, AGT-19, AGT-21, AGT-22, AGT-25, AGT-31..AGT-33, AGT-38, AGT-39, AGT-43, AGT-44, AGT-46, AGT-47, AGT-50, AGT-84..AGT-86, AGT-90..AGT-96; WEB-06, WEB-47..WEB-49, WEB-62, WEB-71..WEB-73, WEB-132, WEB-188, WEB-232, WEB-250, WEB-344; CA-02, CA-04, CA-05; CPX-03; DEV-66; INST-88, INST-140, INST-161, INST-162; JOB-01, JOB-03, JOB-05, JOB-06; NET-06, NET-12; POLL-03, POLL-25, POLL-48; SBX-17; STK-08, STK-14, STK-28, STK-30, STK-37; SVC-25, SVC-27, SVC-31, SVC-33, SVC-41, SVC-43, SVC-50, SVC-88; WEB-103, WEB-105..WEB-107; SEC-09, SEC-48, SEC-108, SEC-109, SEC-122, SEC-123, SEC-126, SEC-129, SEC-135..SEC-139; MIG-07, MIG-16..MIG-19. In AGS-11, AGS-12, CPX-09, INST-90, INST-91, INST-94, JOB-04, NET-09, POLL-05, POLL-21, POLL-27, POLL-31, POLL-36, SBX-57, SEC-30, SEC-99..SEC-101, SEC-124, STK-03, STK-06, STK-29, SVC-44, UPX-07, USR-02, USR-25, WEB-55, WEB-185 "the stack's executor" alone is new; in INST-27, INST-29, INST-30, INST-102, INST-109, INST-157 INST-51 has gone | AGS-03, AGS-14, AGS-15; AGT-27..AGT-30, AGT-40..AGT-42, AGT-51; AUTH-02, AUTH-05; CFG-11, CFG-25; DEV-72; INST-28, INST-45, INST-50, INST-51; POLL-22, POLL-46, POLL-47; SEC-13, SEC-24, SEC-47; SET-07, SET-08, SET-11, SET-12, SET-29, SET-68; USR-07, USR-08, USR-17, USR-20..USR-22, USR-24 | 6.1 | `install-host.sh`, `./install.sh`; from the default branch's version the migration script first |
 | 6.3 | **Images and logs**: three images by trust boundary and the web server's, pulled by digest; the host's part as an archive on a GitHub release; a weekly build; the runs' containers log through Docker | STK-02, STK-05..STK-07, STK-11, STK-13, STK-15, STK-16, STK-21, STK-28, STK-30, STK-33, STK-34, STK-38..STK-41; CI-32..CI-34, CI-36..CI-38, CI-40..CI-42, CI-44, CI-46..CI-51; INST-37, INST-134, INST-135, INST-163; LOG-20; SBX-32, SBX-38, SBX-51, SBX-60; SEC-28, SEC-122, SEC-124; USR-16; WEB-335 | | 6.1 | `install-host.sh`, `./install.sh`, both out of the new archive |
 
 6.2 and 6.3 meet in the compose file's template (each raises its version by one, STK-09; the later to be merged takes the next number), in the stack's options, and in the image of the
@@ -1157,14 +1158,14 @@ stack's executor and of the renewers: "the image of the runs' own containers" is
 ### The services' containers
 
 The services run as containers, one for each, all started from one compose file that root alone may
-write, and so do the web UI server, the web server and the sign-in in front of it, the orchestrator driver, the sweep and the user's executor. A user who is not in the
+write, and so do the web UI server, the web server and the sign-in in front of it, the orchestrator driver, the sweep and the stack's executor. A user who is not in the
 `docker` group restarts and updates them through the Docker broker, which acts on that file and on the few **options** of
 STK-28 and nothing else. `run.sh` alone is a process of the host: a thin client of the sandbox service. **Root's program** is
 the broker with its `stack.py`. What the sandbox keeps is in one Docker volume, and its keys in a directory of root's.
 
-These requirements go on calling the places in that volume by the paths they had in the user's home, `~/.local/state/claude-sandbox`,
-`~/.agent-workspaces` and `~/.local/share/claude-sandbox`: that is where the containers of the stack see them (STK-21). Nothing is
-kept there on the host any more.
+These requirements go on calling the places in that volume by the paths that the stack's containers have them at, below their own home directory (STK-40), `~/.local/state/claude-sandbox`,
+`~/.agent-workspaces` and `~/.local/share/claude-sandbox`. Nothing is
+kept at these places on the host any more (STK-21).
 
 **Known limit: one user of a machine.** Since part 4.3a two users of one machine can no longer each run the sandbox. The services' ports
 are the manifests' (SVC-73, STK-10), and there is one Docker broker, one compose file, one compose project, one block of addresses for the

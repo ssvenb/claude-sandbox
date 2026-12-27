@@ -162,8 +162,8 @@ stateDiagram-v2
     Running --> Removed : Close Session or an offer's option in the delete dialog (WEB-294, WEB-104)
     Ended --> Removed : Close Session or an offer's option in the delete dialog (WEB-294, WEB-104)
     Ended --> Resumed : Resume where its run's record keeps its own branch name (WEB-127), tag if stopped mid-turn, early input kept (WEB-105, WEB-140, WEB-141)
-    Resumed --> Restored : agent home mounted (WEB-105)
-    Resumed --> Fresh : not mounted (WEB-107)
+    Resumed --> Restored : the run's home copy holds the conversation (WEB-105, WEB-106)
+    Resumed --> Fresh : it does not (WEB-107)
     Restored --> Running
     Fresh --> Running
     Running --> Resumed : server start after a reboot, holder silent (WEB-37)

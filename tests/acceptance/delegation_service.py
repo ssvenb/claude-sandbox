@@ -36,6 +36,7 @@ from support.harness import REPO
 from acceptance.services import (ADDRESSES, STATE, Daemon, Wire, address_of, close_run, driver_token, greeted, manifest, manifest_file,
                                  open_run, prepare, shown, token)
 from acceptance.services import until as waiting
+from acceptance.planning import runs_as
 
 DIRECTORY = f"{STATE}/delegation"  # ORC-59, SVC-10
 
@@ -223,9 +224,9 @@ def driver_command() -> list[str]:
 
 class OrchestratorDriver:
     """The orchestrator driver, a process of its own in HOME `home` with `env`: as its unit starts it
-    (driver.json's command, run from /), or, with stand-ins (`command`: the argv of a session's run,
-    `set`: {name: value} of its module), its main() in a process that has them
-    (orchestrator_driver.py). `.said()` what it wrote (its log is its standard error), over every start."""
+    (driver.json's command, run from /), or, with `set` ({name: value} of its module), its main() in a process that has them
+    (orchestrator_driver.py). `command`: the argv of a session's run from now on (planning.py's runs_as, which the sandbox service of the
+    test's block goes by). `.said()` what it wrote (its log is its standard error), over every start."""
 
     def __init__(self, home, env: dict, command: list[str] | None = None, set: dict | None = None):
         self.home, self.env = Path(home), {k: v for k, v in env.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME")}
@@ -235,15 +236,16 @@ class OrchestratorDriver:
         self.out, self.stand_ins = folder / "out", folder / "stand-ins.json"
         self.out.touch()
         self.set, self.proc = dict(set or {}), None
-        self.command(command)
+        self.stand_ins.write_text(json.dumps({"set": self.set}))
+        if command:
+            self.command(command)
 
-    def command(self, argv: list[str] | None) -> None:
-        """The argv of a session's run from now on, in the running driver too."""
-        self.argv = argv
-        self.stand_ins.write_text(json.dumps({"command": argv, "set": self.set}))
+    def command(self, argv: list[str]) -> None:
+        """The argv of a session's run from now on, whether the driver runs or not."""
+        runs_as(argv)
 
     def start(self, **extra) -> "OrchestratorDriver":
-        argv = [sys.executable, str(STAND_INS), str(self.stand_ins)] if self.argv or self.set else driver_command()
+        argv = [sys.executable, str(STAND_INS), str(self.stand_ins)] if self.set else driver_command()
         with open(self.out, "a") as out:
             self.proc = subprocess.Popen(argv, env={**self.env, **extra}, cwd="/", stdin=subprocess.DEVNULL, stdout=out,
                                          stderr=subprocess.STDOUT, start_new_session=True)

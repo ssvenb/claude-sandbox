@@ -22,6 +22,7 @@ import pytest
 from support.harness import REPO
 
 from acceptance.delegation_service import Delegating, reaching, run_env
+from acceptance.planning import Planner
 from acceptance.polling import Served
 from acceptance.services import host_environment, SANDBOX, STATE, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
 from interfaces.driver.host import sessions
@@ -76,8 +77,8 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
         monkeypatch.delenv(name, raising=False)
     host_environment(home, os.environ)
     prepare(home, dict(os.environ))  # the service key (SVC-29)
-    monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])
-    daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)})  # what the stand-in run goes by is in its container's environment
+    request.addfinalizer(Planner(home).stop)  # the user's executor for the runs' plans (USR-02); for the polling service `served` has another
+    daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}, executor=False)  # what the stand-in run goes by is in its container's environment
     if daemon is not None:
         request.addfinalizer(daemon.stop)
     (tmp_path / "poll").mkdir()

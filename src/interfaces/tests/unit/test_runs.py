@@ -609,7 +609,7 @@ def test_a_resumed_run_keeps_the_day_it_was_created_as_run_created(sb, orchestra
     assert orchestrate("--run-id", "0a1b2c", config=BASE) == 0
     env = orchestrate.stages[0].env
     assert (env["RUN_DATE"], env["RUN_CREATED"]) == ("20261210", "20261210")
-    assert config.read_pinned(sb._env({}), "0a1b2c")["created"] == "20261210"
+    assert kept.run(sb._env({}), "0a1b2c")["created"] == "20261210"
     Day.today_ = "2026-12-11"
     assert orchestrate("--resume", "0a1b2c", config=BASE) == 0
     env = orchestrate.stages[0].env
@@ -684,23 +684,17 @@ def test_SET_88_a_new_run_keeps_its_target_and_a_resume_leaves_it(sb, orchestrat
     assert rec["target_default"] is True and "target" not in rec
 
 
-def test_SET_84_SET_85_kept_role_is_the_records_role_and_parent_where_it_keeps_them(sb):
-    env = sb._env({})
-    keep(env, "0a1b2c", {"agent": "claude", "profile": "", "role": "rev", "parent": "0c0c0c"})
-    assert runs.kept_role(env, "0a1b2c") == {"role": "rev", "parent": "0c0c0c"}
-    keep(env, "0a1b2c", {"agent": "claude", "profile": "", "role": "", "parent": ""})
-    assert runs.kept_role(env, "0a1b2c") == {"parent": ""}
-    keep(env, "0a1b2c", {"agent": "claude", "profile": "", "parent": "nope"})
-    assert runs.kept_role(env, "0a1b2c") == {}
-    assert runs.kept_role(env, "0d0d0d") == {}
+def test_SET_84_SET_85_kept_role_is_the_records_role_and_parent_where_it_keeps_them():
+    rec = {"agent": "claude", "profile": ""}
+    assert runs.kept_role({**rec, "role": "rev", "parent": "0c0c0c"}) == {"role": "rev", "parent": "0c0c0c"}
+    assert runs.kept_role({**rec, "role": "", "parent": ""}) == {"parent": ""}
+    assert runs.kept_role({**rec, "parent": "nope"}) == {} and runs.kept_role({}) == {}
 
 
-def test_SVC_66_kept_where_is_the_records_group_else_its_project(sb):
-    env = sb._env({})
+def test_SVC_66_kept_where_is_the_records_group_else_its_project():
     for rec, where in (({"group": "g", "project": "p"}, {"group": "g"}), ({"group": "", "project": "p"}, {"project": "p"}),
                        ({"group": "../x"}, {}), ({}, {})):
-        keep(env, "0a1b2c", {"agent": "claude", "profile": "", **rec})
-        assert runs.kept_where(env, "0a1b2c") == where
+        assert runs.kept_where({"agent": "claude", "profile": "", **rec}) == where
 
 
 def test_SET_81_a_run_that_kept_no_branch_is_not_resumed(sb, orchestrate, capsys):
@@ -1204,13 +1198,12 @@ def test_SVC_70_a_run_being_deleted_for_good_is_not_resumed(sb, orchestrate, cap
 
 def test_SVC_60_SVC_70_a_sweep_that_marks_the_run_as_it_is_resumed_wins(sb, orchestrate, capsys, monkeypatch):
     assert orchestrate("--run-id", "0a1b2c", config=BASE) == 0
-    own = runs.kept_branch
+    own, env = runs.branch_of, sb._env({})
 
-    def swept_meanwhile(env, run_id):
-        found = own(env, run_id)
-        keep(env, run_id, {**kept.run(env, run_id), "deleted": True, "deleting": True})
-        return found
-    monkeypatch.setattr(runs, "kept_branch", swept_meanwhile)
+    def swept_meanwhile(rec):
+        keep(env, "0a1b2c", {**kept.run(env, "0a1b2c"), "deleted": True, "deleting": True})
+        return own(rec)
+    monkeypatch.setattr(runs, "branch_of", swept_meanwhile)
     assert orchestrate("--resume", "0a1b2c", config=BASE) == 1
     assert "is being deleted for good" in capsys.readouterr().err
     [opened] = orchestrate.stages  # on the sandbox service alone (INST-147), and closed again: no hook has run

@@ -234,10 +234,10 @@ def taken_settings(owners) -> list[dict]:
 def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: bool = True) -> None:
     """A resumed run's model and effort as it last ran with them (SET-75): those it started with
     (none: the agent's default), over what the role sets by now (one the orchestrator started at an
-    effort gets that effort again from sessions.py, ORC-86). What was picked in its composer since wins.
+    effort gets that effort again from plan_job.py, ORC-86). What was picked in its composer since wins.
 
     Behind the chat bridge the model it last ran with (picked, else started on: last_model) reaches
-    the agent as a command (sessions.py), which warns of a model no longer offered and leaves the
+    the agent as a command (plan_job.py), which warns of a model no longer offered and leaves the
     agent on the one it started on — so a chat starts on the role's current model here, else the
     agent's default (WEB-219). On a terminal (not `chat`) there is no such command: a pick the agent
     `takes` is laid here, one that is no value of the setting left out."""
@@ -307,11 +307,10 @@ def check_agent_takes(env: dict, project: Project, owners) -> None:
 DELETING = "deleting"
 
 
-def resumable(env: dict, run_id: str) -> dict:
-    """A run's record as its resume takes it, {} for none; refused where the run is being deleted for good."""
-    found = kept.run(env, run_id) or {}
-    not_deleting(run_id, found)
-    return found
+def resumable(run_id: str, rec: dict | None) -> dict:
+    """The record `rec` of a run as its resume takes it, {} for none; refused where the run is being deleted for good."""
+    not_deleting(run_id, rec or {})
+    return rec or {}
 
 
 def not_deleting(run_id: str, rec: dict) -> None:
@@ -320,20 +319,20 @@ def not_deleting(run_id: str, rec: dict) -> None:
         raise Die(f"Run {run_id} is being deleted for good and cannot be resumed: start a new run instead.")
 
 
-def read_pinned(env: dict, run_id: str) -> dict | None:
-    """The agent, profile, model and effort a run started with, and what was picked since; None for
+def pinned_of(rec: dict) -> dict | None:
+    """The agent, profile, model and effort a run started with, and what was picked since, as its record has them; None for
     one that kept none."""
-    found = resumable(env, run_id)
-    return found if isinstance(found.get("agent"), str) and isinstance(found.get("profile"), str) else None
+    return rec if isinstance(rec.get("agent"), str) and isinstance(rec.get("profile"), str) else None
 
 
 def read_picked(env: dict, run_id: str) -> dict:
+    """picked_of() a run's record."""
+    return picked_of(resumable(run_id, kept.run(env, run_id)))
+
+
+def picked_of(rec: dict) -> dict:
     """The model and the effort last picked in a run's composer ({"model"?, "effort"?}): {} for none;
     one that is no name (the file edited by hand) left out."""
-    return _picked(resumable(env, run_id))
-
-
-def _picked(rec: dict) -> dict:
     found = rec.get("picked")
     return {k: v for k, v in found.items() if _fair(k, v)} if isinstance(found, dict) else {}
 
@@ -377,9 +376,13 @@ def own_branch(env: dict, run_id: str, agent) -> str:
 
 
 def kept_branch(env: dict, run_id: str) -> str:
+    """branch_of() a run's record."""
+    return branch_of(resumable(run_id, kept.run(env, run_id)))
+
+
+def branch_of(rec: dict) -> str:
     """The own branch name a run kept when it was created (SET-79): "" for one that kept none."""
-    found = resumable(env, run_id).get("branch")
-    return found if isinstance(found, str) else ""
+    return rec["branch"] if isinstance(rec.get("branch"), str) else ""
 
 
 def new_record(env: dict, project: Project, branch: str = "", on: dict | None = None, record: dict | None = None) -> dict:
@@ -397,8 +400,8 @@ def new_record(env: dict, project: Project, branch: str = "", on: dict | None = 
 def pin(env: dict, run_id: str, kept_: dict) -> None:
     """A new run's record: what new_record() said, with what its composer picked meanwhile and the ids it has on the services, if any."""
     def change(rec):
-        picked, services = _picked(rec or {}), _services(rec or {})
-        return {**({"picked": picked} if picked else {}), **({"services": services} if services else {}), **kept_}
+        found, services = picked_of(rec or {}), _services(rec or {})
+        return {**({"picked": found} if found else {}), **({"services": services} if services else {}), **kept_}
     kept.change_run(env, run_id, change)
 
 

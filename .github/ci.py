@@ -55,7 +55,9 @@ PARTS = {
         # The runtime port's contract test and the broker's networks, on the runner's own Docker: containers waited for, minutes in
         # one file, each test with names and an address range of its own.
         {"part": "the ports and their backends", "components": "src/broker src/orchestration src/storage", "dist": "load"},
-        {"part": "the other layers", "components": "src/common src/interfaces"},
+        {"part": "the other layers", "components": "src/common src/interfaces", "take": ""},
+        # A run's plan: runs end to end, minutes in each file, every test with a HOME, services and a stand-in docker of its own.
+        {"part": "a run's plan", "components": "src/common src/interfaces", "dist": "load", "take": " ".join(f"src/interfaces/tests/acceptance/test_{name}.py" for name in ("run_plan", "run_plan_job"))},
     ],
     "plugins": [
         {"part": "token-auth's refresh", "take": "plugins/token-auth/tests/acceptance/test_refresh.py"},

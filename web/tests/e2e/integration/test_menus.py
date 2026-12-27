@@ -241,6 +241,8 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     choose(board, "Branch", "fix/by-hand")
     with board.context.expect_page() as tab:
         board.click("button[aria-label='Start session']")
+    # Its run is worked out before it is a session (USR-02): until then the list goes without it.
+    board.wait_for_function("() => document.querySelectorAll('.window .badge.role').length === 2")
     tab.value.close()
     started = json.loads(board.evaluate("fetch('/api/sessions').then(r => r.text())"))["sessions"]
     assert sorted(s["branch"] for s in started if s["kind"] == "run") == ["", "fix/by-hand"]

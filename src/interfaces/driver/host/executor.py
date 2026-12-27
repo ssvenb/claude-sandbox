@@ -240,6 +240,7 @@ OF_THE_USER = {  # the user's
     "agent-suggest": Kind(("agent",), (1,)), "agent-models": Kind(("agent",), (2,)), "agent-forget": Kind(("agent",), (2,)),
     "user-files": Kind(("poll", "credentials", "credproxy", "sandbox"), (0,), lines=True),
     "user-tree": Kind(("agent",), range(1, 1001), limit=4 << 30), "user-login": Kind(("agent",), (1,), lines=True),
+    "plan": Kind(("sandbox",), (0,)),
 }
 KINDS = {**OF_A_RUN, **OF_THE_USER}
 USERS = ("poll", "credentials", "credproxy", "agent", "sandbox")  # the services with jobs for the user's executor

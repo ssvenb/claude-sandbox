@@ -1,7 +1,7 @@
 """Acceptance tests of REQUIREMENTS.md's Authentications › The authentication file and › Authentication
 settings, through the command line driver: `run.sh --set` of an authentication setting's variable
 (AUTH-08), of a variable an authentication fills (AUTH-26), and what run.sh hands the host stages
-(AUTH-24).
+(AUTH-24); and that run.sh reads none of the user's files for it (USR-01, USR-02; stage 5, step 5.4).
 
 run.sh runs from a copy of this checkout, with a plugin of the test's own beside the shipped ones
 (the sandbox runs plugin code only from the checkout it runs from: SEC-28), from a script: as its
@@ -15,6 +15,7 @@ import subprocess
 import pytest
 from support.harness import REPO, FakeDocker
 
+from acceptance.planning import Opened
 from acceptance.services import agents_creates, settings_of
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
@@ -126,3 +127,24 @@ def test_AUTH_24_USR_03_run_sh_hands_every_host_stage_a_settings_directory_with_
         assert handed.startswith("/") and "tok" in (env["ENTRIES"] or []) and "w1" in env["ENTRIES"], f"AUTH-24: {handed}: {env['ENTRIES']}"
         assert env["ENTRIES"] == ["tok", "w1"], f"USR-03: entries the run does not name: {env['ENTRIES']}"
         assert handed not in (str(settings_of(sb)), str(sb.home / ".config/claude-sandbox")), f"USR-03: the user's own directory: {handed}"
+
+
+def test_USR_01_USR_02_run_sh_opens_none_of_the_users_files_for_a_run_it_starts(sb, runsh):
+    """USR-01, USR-02: a run that run.sh starts, with a project's file and authentications, goes on as ever, and run.sh's process has opened and listed nothing in the settings directory, nor
+    the project's file, which its environment names: the user's executor works the plan out."""
+    opened = Opened(sb.tmp / "heard")
+    done, env, created = runsh(**opened.env)
+    assert done.returncode == 0 and created and env.get("WIDGET_KEY") == "k1", done.stdout + done.stderr
+    found = opened.below(settings_of(sb), sb.home / ".config/claude-sandbox", runsh.project)
+    assert not found, f"USR-01: run.sh, or the run's process, opened the user's own files: {found}"
+
+
+def test_USR_24_run_sh_of_another_settings_directory_stops_naming_both_and_starts_nothing(sb, runsh):
+    """USR-24: run.sh from a shell whose SANDBOX_SETTINGS_DIR names another directory than the sandbox's: exit status 1 and an error message that names both and ./install.sh; no host stage ran, nothing was started."""
+    other = sb.tmp / "other-settings"
+    shutil.copytree(settings_of(sb), other)
+    done, env, created = runsh(SANDBOX_SETTINGS_DIR=str(other))
+    said = done.stdout + done.stderr
+    assert done.returncode == 1, f"USR-24: exit {done.returncode}:\n{said}"
+    assert str(other) in said and (str(settings_of(sb)) in said or str(sb.home / ".config/claude-sandbox") in said) and "./install.sh" in said, f"USR-24: {said}"
+    assert env is None and not created, "USR-24: a run of another settings directory was started"

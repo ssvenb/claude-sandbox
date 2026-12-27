@@ -53,8 +53,13 @@ def sb(home, env, serve, monkeypatch):
         s.fake = service.fake
         return service
 
-    def session(ui="chat", argv=ARGV, up=True, **more):
-        sid = s.client.start(argv=argv, ui=ui, run_id=RID, key=KEY, **more)["session"]["id"]
+    def session(ui="chat", argv=ARGV, up=True, plan=None, **more):
+        what = {"argv": argv, "ui": ui, "key": KEY}
+        if plan is not None:  # a run's: what the user's executor answers of it, which test_work_out.py asks for (USR-02)
+            answer = {**what, "plan": plan, "meta": {}, "locks": {}, "model": None, "effort": None}
+            monkeypatch.setattr(s.svc.jobs, "run", lambda kind, args, **_: answer)
+            what = {"args": ["--run-id", RID], "env": {}}
+        sid = s.client.start(run_id=RID, **what, **more)["session"]["id"]
         until(lambda: not up or s.own(sid) in s.fake.workloads)
         return sid
 

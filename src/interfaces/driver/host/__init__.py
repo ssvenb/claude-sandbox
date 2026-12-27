@@ -21,13 +21,14 @@ drivers/cli, the web UI's server in drivers/web) uses, and where a run is put to
                 of a plugin for a setting: each a service's to have run
     run_job.py  a run on the sandbox service, as the run's process has it; holds.py: held open on each service
     container.py a run's container, as the run's process has it: asked for of the sandbox service, its output, input and signals carried
-    plan.py     what a run is handed of the user's files, worked out by the driver that starts it
+    plan.py     what a run is handed of the user's files
 
 Apart from these, which no driver and no run's process imports (SVC-83): what runs plugin and agent code.
 
     executor.py the job executor, the user's and each run's: it takes the services' jobs and starts each
     jobs.py     the job commands it starts (views.py job KIND ARG…), by their kinds: view_jobs.py, run_jobs.py and
-                agent_jobs.py, user_jobs.py (the user's own files, read for the services; versions.py: what tells that one changed), and stages.py, the run's job: its host stages, in order (no shell);
+                agent_jobs.py, user_jobs.py (the user's own files, read for the services; versions.py: what tells that one changed), plan_job.py (a run worked
+                out from what its driver handed over: its plan, and what its session is known by), and stages.py, the run's job: its host stages, in order (no shell);
                 stage.py that job's exit hooks, once each, a signal waiting for them
 
 It uses the plugin and agent interfaces (layer 4) to learn which plugins and which agent there

@@ -1,9 +1,11 @@
-"""The checks of stage 4's part 4.2 on the code (REQUIREMENTS.md › Services › A run's plan and the user's own files): what
+"""The checks of stage 4's part 4.2, and of stage 5's step 5.4, on the code (REQUIREMENTS.md › Services › A run's plan and the user's own files): what
 `tests/unit/test_architecture.py` fails on, naming the file and the line, and `tests/unit/test_manifests.py`, naming the
 manifest and the entry:
 
     USR-01   code of a service, of a run's process or of a run's executor (its job: the plugins' and the agent's hooks) that
-             reads the settings directory, the projects directory or a path a setting names, other than in its plan
+             reads the settings directory, the projects directory or a path a setting names, other than in its plan; and, from step 5.4 on,
+             what a driver starts a run with: run.sh's own code, and the driver interface's part that asks for a run, `sessions.py`. (The web UI and
+             the orchestrator driver read the settings they show themselves until step 5.5: of their code nothing is checked here, neither way)
     USR-08   a `hostFiles` or `userFiles` entry, of a manifest or of the core's kernel.json, without a variable (a `userFiles` entry with a `default` may leave it out), of
              another kind than `file` and `directory`, or of a variable that another manifest's `hostFiles` declares, or a `userFiles` entry whose `writes` lead out of it
 
@@ -11,7 +13,7 @@ Read through the checks themselves, as test_service_contracts.py reads SVC-82's:
 stand-ins, and the check run on it. Two copies for each check, made once for the module:
 - BREAKING: every stand-in below with its breaking line;
 - ALLOWED: the same stand-ins, each with a line in its place that does the like and may (same files, same line numbers), and
-  what these requirements do not hold: a driver, a comment, a docstring and test code that do or name all of it.
+  what these requirements do not hold: a comment, a docstring and test code that do or name all of it.
 The check passes on ALLOWED, so what it fails on in BREAKING is those lines.
 
 The run's process and the run's job are known here by the modules that are theirs in the driver interface today: `run_job.py` (the run
@@ -58,6 +60,12 @@ STAND_INS = {
     "runs-process-the-settings-at-their-place": ("+src/interfaces/driver/host/stages.py",
                                                  '(Path.home() / ".config/claude-sandbox/roles.json").read_text()',
                                                  'str(Path.home() / ".config/claude-sandbox/roles.json")'),
+    # what a driver starts a run with (step 5.4): the user's executor works the plan out, so neither run.sh nor who asks for a run for any driver reads them
+    "run-sh-the-authentication-file": ("+drivers/cli/main.py",
+                                       'open(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json")).read()',
+                                       'print(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json"))'),
+    "run-sh-a-module-of-its-own": ("drivers/cli/stand_in_usr.py", '(Path.home() / ".config/claude-sandbox/roles.json").read_text()', 'str(Path.home() / ".config/claude-sandbox/roles.json")'),
+    "asking-for-a-run-the-projects-listed": ("+src/interfaces/driver/host/sessions.py", 'os.listdir(Path.home() / ".config/claude-sandbox" / "projects")', 'str(Path.home() / ".config/claude-sandbox" / "projects")'),
     # a run's hooks: past the variables of the plan, by the place the files have on the user's machine
     "hook-the-authentication-file-at-its-place": ("plugin", AT_HOME % "auth.json" + ".read_text()", PLANNED),
     "hook-the-projects-directory": ("plugin", f"list({AT_HOME % 'projects'}.iterdir())", f"str({AT_HOME % 'projects'})"),
@@ -84,8 +92,6 @@ def test_x():
     assert not (Path.home() / ".config/claude-sandbox/auth.json").exists()
     assert not os.path.exists(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json"))
 '''
-# What may open them, in both copies: a driver (it works out the plan, USR-02).
-DRIVERS_LINE = 'open(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json")).read()'
 
 
 def variable(key: str) -> str:
@@ -119,7 +125,6 @@ def build(root, breaking: bool) -> dict[str, arch.Placed]:
     # In both copies: a hook that opens what a setting names where its manifest has the plan carry it.
     arch.plugin(root, "usr01-planned", 'open(os.path.join(run.env["STAND_IN_PLANNED_DIR"], "ca.pem")).read()')
     declared(root, "plugins", "usr01-planned", "STAND_IN_PLANNED_DIR", host_files=True)
-    arch.module(root, "drivers/web/infra/stand_in_usr.py", DRIVERS_LINE)
     arch.plugin(root, "usr01-unchecked", "pass")
     arch.write(root / "plugins/usr01-unchecked/host/reach.py", UNCHECKED)
     arch.write(root / "plugins/usr01-unchecked/tests/unit/test_reach.py", TEST_CODE)
@@ -140,15 +145,14 @@ def breaking(tmp_path_factory):
 
 def test_USR_01_the_check_passes_on_the_like_that_may_and_on_comments_and_tests(allowed):
     """USR-01: a service that hands on the settings directory's path as a text or reads the environment file; a hook that opens
-    auth.json in the plan's settings directory (SANDBOX_SETTINGS_DIR), or what `hostFiles` had the plan carry; a driver that opens
-    the user's files; and comments, docstrings and test code that name them, pass the check."""
+    auth.json in the plan's settings directory (SANDBOX_SETTINGS_DIR), or what `hostFiles` had the plan carry; and comments, docstrings and test code that name them, pass the check."""
     _, verdict = allowed
     assert verdict.code == 0, verdict.out[-6000:]
 
 
 @pytest.mark.parametrize("key", STAND_INS)
 def test_USR_01_the_check_fails_naming_the_file_and_the_line(key, breaking):
-    """USR-01: a service, the run's process or the run's job that opens, lists or looks at the settings directory or the
+    """USR-01: a service, the run's process, the run's job, or the code by which a driver starts a run (run.sh's, and the driver interface's that asks for one) that opens, lists or looks at the settings directory or the
     projects directory (by its variable, or at its place under HOME), and a plugin's or the agent's hook that does so past its plan,
     or opens a path a setting names that `hostFiles` does not declare: the check fails, naming the file and the line."""
     placed, verdict = breaking
@@ -160,11 +164,11 @@ def test_USR_01_the_check_fails_naming_the_file_and_the_line(key, breaking):
 
 
 def test_USR_01_the_check_names_nothing_that_may(breaking):
-    """USR-01: beside the lines that break it, the check of BREAKING names neither the driver nor the hook whose manifest has
-    the plan carry what it opens."""
+    """USR-01: beside the lines that break it, the check of BREAKING does not name the hook whose manifest has
+    the plan carry what it opens, nor what only names the user's files."""
     _, verdict = breaking
     assert verdict.code != 0, "USR-01: the check passes on the breaking stand-ins"
-    for path in ("drivers/web/infra/stand_in_usr.py", "plugins/usr01-planned/plugin.py", "plugins/usr01-unchecked/"):
+    for path in ("plugins/usr01-planned/plugin.py", "plugins/usr01-unchecked/"):
         named = [s for s in verdict.out.splitlines() if f"{path}:" in s or (path.endswith("/") and path in s and ".py:" in s)]
         assert not named, f"USR-01: {path} is named, which may:\n" + "\n".join(named)[:2000]
 

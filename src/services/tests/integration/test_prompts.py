@@ -61,12 +61,12 @@ while data := os.read(0, 65536):
 '''
 
 
-# What a driver of the checkout hands the sandbox service's `start` for the run its arguments ask for: the command in the run's own container, and its plan.
-PLANS = """
+# A driver of the checkout, which starts the run its arguments ask for as a chat session, as run.sh --chat does (USR-02): the session, printed.
+STARTS = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
-from interfaces.driver.host import runs
-print(json.dumps({"argv": runs.in_the_image([*runs.command(), *sys.argv[2:]]), "plan": runs.plan_of(runs.parse(sys.argv[2:]))}))
+from interfaces.driver.host import sessions
+print(json.dumps(sessions.connect().chat(sys.argv[3:], run_id=sys.argv[2])["session"]))
 """
 
 
@@ -75,13 +75,9 @@ class Planned(prompts.Chat):
 
     def __init__(self, cred, folder, name, *args, run_id, **env):
         needs_services(cred.copy.root)
-        done = subprocess.run([sys.executable, "-c", PLANS, str(cred.copy.root / "src"), *args, "--chat"], cwd=cred.sb.cwd, env=cred.sb._env(env), capture_output=True, text=True, timeout=60, check=False)
+        done = subprocess.run([sys.executable, "-c", STARTS, str(cred.copy.root / "src"), run_id, *args, "--chat"], cwd=cred.sb.cwd, env=cred.sb._env(env), capture_output=True, text=True, timeout=60, check=False)
         assert done.returncode == 0, done.stderr
-        self.started = json.loads(done.stdout.splitlines()[-1])
-        super().__init__(cred.sb.home, folder, name, argv=self.started["argv"], run_id=run_id)
-
-    def ask(self, op, **args):
-        return super().ask(op, **args, **({"plan": self.started["plan"]} if op == "start" else {}))
+        super().__init__(cred.sb.home, folder, name, session=json.loads(done.stdout.splitlines()[-1]))
 
 
 class Between:

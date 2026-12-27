@@ -8,7 +8,7 @@ import subprocess
 import pytest
 from support.harness import GIT_ENV, REPO, checkout_with_origin, git
 
-from interfaces.driver.host import sessions
+from interfaces.driver.host import plan_job
 
 OWN = "claude-code/20260102-abc123"  # the run's own branch, as the core names it and hands every stage (RUN_BRANCH, SET-80)
 
@@ -360,15 +360,15 @@ def test_git_workspace_clones_and_branches_off_the_default_branch(sb, relocated)
 
 
 def test_the_branch_a_run_works_on_of_its_own_carries_its_run_id_as_the_core_finds_it(sb, relocated):
-    """DEV-82: the core takes a per-run branch for its run's (sessions.PER_RUN), and so for its demo
+    """DEV-82: the core takes a per-run branch for its run's (plan_job.PER_RUN), and so for its demo
     lock: the branch git-workspace works on, the core's RUN_BRANCH under the agent's prefix or an
     explicit one, is one."""
     origin = origin_with(sb, "main")
     for branch in (OWN, "feature/20260102-abc123", "team/bots/20260102-abc123"):
         assert provision(sb, relocated, REPO_URL=origin, RUN_BRANCH=branch)[1][2] == branch
-        found = sessions.PER_RUN.fullmatch(branch)
+        found = plan_job.PER_RUN.fullmatch(branch)
         assert found and found[1] == "abc123", branch
-        assert set(sessions.demo_locks("app", "ffffff", branch)) == {f"demo app branch {branch}", "demo app run abc123"}
+        assert set(plan_job.demo_locks("app", "ffffff", branch)) == {f"demo app branch {branch}", "demo app run abc123"}
 
 
 def test_git_workspace_guards_the_branch_after_hooks_already_configured(sb, relocated):

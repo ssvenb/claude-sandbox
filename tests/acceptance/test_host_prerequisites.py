@@ -22,12 +22,17 @@ COREUTILS = ("arch", "base64", "basename", "cat", "chgrp", "chmod", "chown", "cp
              "tail", "tee", "test", "timeout", "touch", "tr", "true", "uname", "uniq", "wc", "whoami", "yes")
 
 
+@pytest.fixture(autouse=True)
+def the_sandboxs_settings(sb):
+    """The test's settings directory is the sandbox's, by its environment file, and not run.sh's alone (USR-24): named before the services start, as install.sh would have it."""
+    settings_of(sb)
+
+
 def setup(sb, config, runtimes="runc"):
     sb.docker(on_start="echo agent up; exit 5", runtimes=runtimes)
     auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    settings_of(sb)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
     sb.config(config)
 
 

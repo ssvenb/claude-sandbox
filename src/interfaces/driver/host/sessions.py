@@ -16,65 +16,44 @@ other driver sees it and may talk to it.
     held.plugins_of(project, run_id, group)   the plugins that run started with, its role's included
                                         (WEB-305): None where it is not open on the sandbox service
 
-A summary's `meta` is what run() was given: {project, kind, role, branch}, and of a project group's
+A summary's `meta` is what the run was asked for with (plan_job.py): {project, kind, role, branch}, and of a project group's
 run its `group` (its project is ""), of one another run's agent started its `parent` (that run's id),
 of one started at a reasoning effort its `effort` (start_session's; a pick in its composer is kept
-with the run instead, config.pick()), of one with a demo (DEV-74) `demo`. A refusal is NotFound,
+with the run instead, config.pick()), of one with a demo (DEV-74) `demo`, of one run.sh started its `cwd`. A refusal is NotFound,
 Conflict or a ValueError; Failed when the daemon cannot be reached.
 
 A session with a demo holds its branch's demo lock while it runs (DEV-80): the daemon refuses to
 start another that would hold it (Conflict, naming the holder: DEV-83, DEV-84), whichever driver
 asks, before anything of it starts.
 
-A run is worked out here, in the driver's process, and its plan goes with the start (USR-02): a run that cannot be (a setting that is wrong, a login
-that is not there) is refused with a ValueError before there is a session.
+A driver hands over a run's arguments and the environment it is started with, and nothing of the user's files, which it does not open (USR-01): the sandbox
+service has the user's executor work the run out from them (USR-02; plan_job.py). A run that cannot be (a setting that is wrong, a login that is not there) is
+refused with a ValueError before there is a session.
 """
 from __future__ import annotations
 
 import os
-import re
 import time
-from pathlib import Path
-
-from common.host import Die
 
 from interfaces.service.host import sandbox as _client
 from interfaces.service.host.sandbox import RUN_ID, Conflict, NotFound, pictures  # noqa: F401  what a driver hears a refusal as, and checks a first message with
 
-from . import BRANCH, config, runs
+from . import BRANCH
 from .credentials import service_run
 from .scopes import ROLE_NAME
 
 Failed = _client.Failed
 
-# A run's own branch (the sandbox's, SET-78: <prefix>/<yyyymmdd>-<RUN_ID>) carries its run's id.
 AGAIN = 0.5  # seconds between two tries to reach the daemon again
-PER_RUN = re.compile(r".+/[0-9]{8}-([0-9a-f]{6})")
 
 
-def demo_locks(project, run_id, branch=""):
-    """The demo lock of a project's branch, which a session with a demo holds ({name: what it is}),
-    keyed on the project's name and the branch's (DEV-80). A session on a branch of its own (none
-    given) holds its run's: the branch carries the run's id (PER_RUN), so whoever names that branch
-    later contends with it (DEV-82), and nobody can before it is pushed. Its lock says nothing of
-    what it is ("": its branch is not known here), so a refusal names the branch as the holder,
-    started on it, does (DEV-84)."""
-    if not branch:
-        return {f"demo {project} run {run_id}": ""}
-    what = f"The demo of branch {branch} of {project}"
-    locks = {f"demo {project} branch {branch}": what}
-    if own := PER_RUN.fullmatch(branch):
-        locks[f"demo {project} run {own[1]}"] = what
-    return locks
-
-
-def command(project, kind, run_id, role="", branch="", group="", parent="", base="", target=""):
-    """A chat session's run, as a process of its own: its agent behind its chat bridge, as `role`,
+def arguments(project, kind, run_id, role="", branch="", group="", parent="", base="", target=""):
+    """A chat session's run, as run.sh's arguments ask for it: its agent behind its chat bridge, as `role`,
     on `branch` if it has one, else on a branch of its own cut from `base` where given (GW-40), its
     work landing on `target` where given (SET-76); a project group's (`group`) instead of a project's, on
     `project` where given (ORC-231); started by the run `parent`'s agent. Its task goes as its first prompt."""
     of = (["--group", group] + (["--project", project] if project else [])) if group else ["--project", project]
-    return [*runs.command(), *of, "--resume" if kind == "resume" else "--run-id", run_id, "--chat"] \
+    return [*of, "--resume" if kind == "resume" else "--run-id", run_id, "--chat"] \
         + (["--role", role] if role else []) + (["--branch", branch] if branch else []) \
         + (["--base", base] if base else []) + (["--target", target] if target else []) \
         + (["--parent", parent] if parent else [])
@@ -84,16 +63,6 @@ def key(project, run_id, group=""):
     """What makes two sessions the same run: the daemon hands back the live one rather than start
     a second container on its branch. A project group's run is its group's, apart from any project's."""
     return f"@{group}/{run_id}" if group else f"{project}/{run_id}"
-
-
-def planned(args, env):
-    """The plan of the run that run.sh's arguments `args` ask for, started with `env` (runs.plan_of), and whether the run would have a demo
-    (DEV-74). ValueError with why there can be none."""
-    try:
-        plan = runs.plan_of(runs.parse([str(a) for a in args]), dict(env))
-    except (Die, runs.Usage) as e:
-        raise ValueError(str(e)) from None
-    return plan, plan["run"]["env"]["SANDBOX_DEMO"] == "1"
 
 
 class Sessions(_client.Client):
@@ -112,7 +81,7 @@ class Sessions(_client.Client):
         (SET-76, kept in its meta, for whoever resumes it); with `effort`, at that reasoning effort (kept in its meta, for
         whoever resumes it to start it at the same again). A resumed one runs on the model and at the
         effort last picked in its composer, where one was (SET-75, ORC-86: the later pick wins over
-        `effort`), and on the model it last ran with (picked, else started on: config.last_model):
+        `effort`), and on the model it last ran with (picked, else started on), as its record has them (plan_job.py):
         its agent is told them ahead of its first message, and warns of a model it no longer offers,
         staying on its role's current one (WEB-219)."""
         if kind not in ("run", "resume") or not RUN_ID.fullmatch(run_id or ""):
@@ -127,54 +96,33 @@ class Sessions(_client.Client):
             raise ValueError("a target is a branch's name")
         if parent and not RUN_ID.fullmatch(parent):
             raise ValueError("a parent is a run's id")
-        env = dict(os.environ) if env is None else env
-        picked = config.read_picked(env, run_id) if kind == "resume" else {}
-        model = config.last_model({**(config.read_pinned(env, run_id) or {}), "picked": picked}) if kind == "resume" else None
         if live := self.live(key(project, run_id, group)):
             return {"session": live, "new": False}
-        argv = command(project, kind, run_id, role, branch, group, parent, base, target)
-        plan, demo = planned(argv[len(runs.command()):], env)
-        meta = {"project": project, "kind": kind, "role": role, "branch": branch,
-                **({"group": group} if group else {}), **({"parent": parent} if parent else {}),
-                **({"effort": effort} if effort else {}), **({"base": base} if base else {}),
-                **({"target": target} if target else {}), **({"demo": True} if demo else {})}
-        return self.start(argv=runs.in_the_image(argv), plan=plan,
-                          effort=picked.get("effort") or effort or None, model=model, ui="chat", run_id=run_id,
-                          key=key(project, run_id, group), meta=meta, info=info,
-                          prompt={"text": task or "", "images": images} if task or images else None,
-                          locks=demo_locks(project, run_id, branch) if demo and project else None)
-
+        return self.start(args=arguments(project, kind, run_id, role, branch, group, parent, base, target), env=dict(os.environ if env is None else env),
+                          run_id=run_id, effort=effort or None, info=info, prompt={"text": task or "", "images": images} if task or images else None)
 
     def live(self, key_):
-        """The live session of the run that `key_` is, None for none: what start() would answer, before its plan is worked out for nothing."""
+        """The live session of the run that `key_` is, None for none: what start() would answer, asked first, for its settings may be gone by now (INST-116)."""
         return next((s for s in self.list() or () if s.get("key") == key_ and s.get("exit") is None), None)
 
     def terminal(self, args, *, size=None, title="", **of):
         """A run on a terminal of its own, to attach to (terminal.attach): `args` are run.sh's, the
         run's id among them, and it starts in this process's directory with
-        its environment; `of`: what they say of the run (_own's). {"session": its summary, "new": whether it was started now}. Without a
+        its environment; `of`: what they say of the run, whose `run_id`, `project` and `group` tell which one it is. {"session": its summary, "new": whether it was started now}. Without a
         project the directory is what makes it one run."""
-        return self._own(args, "terminal", size=size, title=title, **of)
+        return self._own(args, size=size, title=title, **of)
 
     def chat(self, args, **of):
         """The same as a chat session (`args` with run.sh's --chat among them), which outlives this process as each does (INST-111)."""
-        return self._own(args, "chat", **of)
+        return self._own(args, **of)
 
-    def _own(self, args, ui, *, project="", kind="run", run_id, role="", branch="", group="", parent="", **more):
+    def _own(self, args, *, run_id, project="", group="", size=None, title="", **_):
         if not RUN_ID.fullmatch(run_id or ""):
             raise ValueError("a run id is 6 hex chars")
         where = os.getcwd()
         if live := self.live(key(project or where, run_id, group)):
             return {"session": live, "new": False}
-        plan, demo = planned(args, os.environ)
-        # Without --project, the project's file (PROJECT_CONFIG_FILE) names it.
-        name = project or Path(os.environ.get("PROJECT_CONFIG_FILE") or "").stem
-        return self.start(argv=runs.in_the_image([*runs.command(), *args]), ui=ui, run_id=run_id, plan=plan,
-                          key=key(project or where, run_id, group), **more,
-                          meta={"project": project, "kind": kind, "role": role or plan["run"]["env"]["SANDBOX_ROLE"], "branch": branch, "cwd": where,
-                                **({"group": group} if group else {}), **({"parent": parent} if parent else {}),
-                                **({"demo": True} if demo else {})},
-                          locks=demo_locks(name, run_id, branch) if demo and name and not group else None)
+        return self.start(args=args, env=dict(os.environ), directory=where, run_id=run_id, size=size, title=title)
 
     def wait(self, sid):
         """Until the session has ended: its exit status, as a shell has it. A daemon that goes meanwhile (an update) is waited for;

@@ -49,7 +49,7 @@ def test_INST_111_a_chat_is_a_session_whose_id_is_printed_while_it_runs(monkeypa
     monkeypatch.setattr(main, "in_a_terminal", lambda: False)
     assert main.main(["--project", "app", "--chat", "--role", "coder", "--run-id", "0a1b2c"]) == 7
     assert asked == [(["--project", "app", "--chat", "--role", "coder", "--run-id", "0a1b2c"], {
-        "project": "app", "kind": "run", "run_id": "0a1b2c", "role": "coder", "branch": "", "group": "", "parent": ""})]
+        "project": "app", "run_id": "0a1b2c", "group": ""})]
     [out] = printed
     assert out.out == "s1\n" and ("is running already" in out.err) is not new
     assert capsys.readouterr().out == ("🤖 Agent: claude\n❌ no Sysbox\n" if new else "")  # what the run said, once it is over

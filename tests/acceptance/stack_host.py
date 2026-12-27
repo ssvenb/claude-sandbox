@@ -121,6 +121,14 @@ def earlier(commit: str) -> bytes:
     return subprocess.run([*git, "archive", commit, "--", ".", ":(exclude)lab", ":(exclude)research", ":(exclude)web"], capture_output=True, check=True).stdout
 
 
+def present() -> bytes:
+    """What this checkout holds, as a tar: the files git knows, and those it does not that are not ignored."""
+    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=REPO, capture_output=True, check=True).stdout
+    there = b"\0".join(f for f in listed.split(b"\0") if f and os.path.lexists(REPO / os.fsdecode(f)) and not f.startswith((b"lab/", b"research/", b"web/", b".venv")))
+    return subprocess.run(["tar", "--create", "--null", "--files-from=-", "--file=-", f"--owner={UID}", f"--group={GID}", "--numeric-owner"], cwd=REPO, input=there,
+                          capture_output=True, check=True).stdout
+
+
 def cleared() -> None:
     """What a test process that is no more (killed) left behind."""
     for cid, pid in (line.split() for line in docker("ps", "--all", "--filter", f"label={LABEL}", "--format", "{{.ID}} {{.Label \"" + LABEL + "\"}}").splitlines()):
@@ -159,20 +167,30 @@ class Host:
         raise AssertionError(f"the test's host did not boot: {self.run('systemctl --failed; journalctl -b --no-pager | tail -40').said}")
 
     def _checkout(self, tar: bytes | None = None) -> None:
-        if tar is None:
-            listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=REPO, capture_output=True, check=True).stdout
-            there = b"\0".join(f for f in listed.split(b"\0") if f and os.path.lexists(REPO / os.fsdecode(f)) and not f.startswith((b"lab/", b"research/", b"web/", b".venv")))
-            tar = subprocess.run(["tar", "--create", "--null", "--files-from=-", "--file=-", f"--owner={UID}", f"--group={GID}", "--numeric-owner"], cwd=REPO, input=there,
-                                 capture_output=True, check=True).stdout
-        self.sh(f"mkdir -p {shlex.quote(self.checkout)}", user=NAME)
-        done = subprocess.run(["docker", "exec", "-i", "-u", NAME, self.id, "tar", "-xf", "-", "-C", self.checkout], input=tar, capture_output=True)
-        assert done.returncode == 0, done.stderr
+        self._unpacked(tar or present(), self.checkout)
         self.committed("the checkout")
 
+    def _unpacked(self, tar: bytes, folder: str) -> None:
+        self.sh(f"mkdir -p {shlex.quote(folder)}", user=NAME)
+        done = subprocess.run(["docker", "exec", "-i", "-u", NAME, self.id, "tar", "-xf", "-", "-C", folder], input=tar, capture_output=True)
+        assert done.returncode == 0, done.stderr
+
     def updated(self) -> None:
-        """This checkout in the place of an earlier version's, as `git pull` leaves it: what the earlier one had and this one has not is gone, what git does not know (.venv) stays."""
-        self.sh(f"cd {shlex.quote(self.checkout)} && git ls-files -z | xargs -0 rm -f", user=NAME)
-        self._checkout()
+        """This checkout in the place of an earlier version's, as `git pull` leaves it, by git's own hand: a commit of it on top of what the checkout has, to which that is fast-forwarded. So a file that is another now is written then, and has
+        the time of it, by which install.sh knows which units run code of before (JOB-03, INST-152); one that is as it was keeps its time, one that is no more is gone, and what git does not know (.venv) stays."""
+        new, place = "/tmp/the-next-version", shlex.quote(self.checkout)
+        self._unpacked(present(), new)
+        self.sh(f"""set -e
+cd {new}
+export GIT_DIR={place}/.git GIT_WORK_TREE={new} GIT_INDEX_FILE={new}.index GIT_AUTHOR_NAME=n GIT_AUTHOR_EMAIL=n@x GIT_COMMITTER_NAME=n GIT_COMMITTER_EMAIL=n@x
+git add -A
+next=$(git commit-tree -p HEAD -m 'the next version' "$(git write-tree)")
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+cd {place}
+git merge --quiet --ff-only "$next"
+[ -z "$(git status --porcelain)" ]
+rm -rf {new} {new}.index""", user=NAME)
+        self.commit = self.sh(f"git -C {place} rev-parse HEAD", user=NAME).strip()
 
     def committed(self, message: str) -> str:
         """What the checkout holds now, committed: `.commit`."""

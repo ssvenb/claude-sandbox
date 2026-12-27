@@ -6,6 +6,7 @@ run's deletion: for good, or kept while something keeps it.
     amend(env, run_id, change)     a run's record changed in place by change(rec), no other's change in
                                    between lost: whether it has one
     works_on(rec), project_of(rec) the branch the run works on (SET-82, SET-86) and its project
+    project_files(recs)            the projects' files elsewhere that these records name (INST-138)
     target_keys(target, works_on)  what a new run's record keeps of its target branch (SET-88)
     resumed(env, run_id)           a run resumed: the time kept (SET-87), its deleted mark cleared (SVC-66);
                                    whether it has a record; refused where it is being deleted (SVC-70)
@@ -73,6 +74,11 @@ def amend(env: dict, run_id: str, change) -> bool:
 
 def _text(value) -> str:
     return value if isinstance(value, str) else ""
+
+
+def project_files(recs) -> list[str]:
+    """The projects' files that these records name: those of runs on a project's file elsewhere than among the projects' (INST-138)."""
+    return sorted({rec["file"] for rec in recs if isinstance(rec.get("file"), str)})
 
 
 def works_on(rec: dict) -> str:

@@ -17,6 +17,7 @@ from support.locks import Watched
 from support.records import keep
 from support.web import restart, sent_prompts
 
+from interfaces.driver.host import config, runs
 from interfaces.driver.host import sessions as held
 from services.sandbox.host import sessions as service
 
@@ -75,7 +76,7 @@ def test_a_resumed_chat_runs_on_the_model_and_effort_last_picked_in_its_composer
         {"type": "model", "id": "opus"}, {"type": "effort", "level": "high"}]
     assert (real.info["model"], real.info["effort"]) == ("opus", "high")
     # The model it last ran with, no longer offered by the time it is resumed.
-    held.config.pick(dict(os.environ), s.run_id, "model", "fable-old")
+    config.pick(dict(os.environ), s.run_id, "model", "fable-old")
     again.stop()
     chat.until(again, lambda r: r.exit is not None)
     third = chat("resume", s.run_id)
@@ -184,7 +185,7 @@ def demos(chat, monkeypatch):
     (tmp / "settings.json").write_text(json.dumps({"groups": ["work"]}))
     (tmp / "roles.json").write_text(json.dumps({"coder": {"label": "Coder", "demo": True}, "reviewer": {"label": "Reviewer"}}))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp))  # projects/, settings.json, roles.json, groups/ (SET-31)
-    monkeypatch.setattr(held, "planned", chat.planned)  # it is a project there is
+    monkeypatch.setattr(runs, "plan_of", chat.plans.real)  # it is a project there is
     return chat
 
 

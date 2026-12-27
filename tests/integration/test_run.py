@@ -148,8 +148,7 @@ def test_the_view_describes_the_project_and_starts_nothing(sb, run_sh):
     assert said["agent"] == "claude" and "dev-server" in said["plugins"] and said["described"]
     # No demo running: dev-server's source of them (every 2 s) has none.
     assert said["live"] == [] and {"plugin": "dev-server", "name": "demos", "seconds": 2, "timeout": 30} in said["catalog"]["sources"]
-    # Where a run's mirror would be, the core's: a run of this project has none (no plugin asks for it).
-    assert said["lists"] == [] and said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
+    assert said["lists"] == []
     assert makes(FakeDocker(sb.tmp / "fake-docker").calls()) == []
 
 
@@ -618,7 +617,6 @@ def test_the_view_composes_the_plugins_with_their_maps(sb, run_sh, mixed):
     assert said["live"] == [{"title": "demo", "url": "ud", "run_id": "09fc4c"}]
     assert said["notes"] == ["hello", "Plugin 'broken': register(api) failed: no App key"]
     assert said["commands"] == {"mapper": {"changes": [f"{sb.tmp}/test-checkout/plugins/mapper/host/changes.py", "{arg}"]}}
-    assert said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
     seconds = {(s["plugin"], s["name"]): s["seconds"] for s in said["catalog"]["sources"]}
     assert seconds == {("lister", "pulls"): 60, ("tier", "listed"): 120, ("after", "listed"): 60}
     assert makes(FakeDocker(sb.tmp / "fake-docker").calls()) == []
@@ -665,10 +663,8 @@ def register(api):
 
 
 def test_the_mirrors_place_is_no_setting_whatever_run_sh_is_exported(sb, run_sh, mixed):
-    """MIR-06 (#271 review 2): a WORKSPACE_MIRRORS exported to run.sh changes neither where a run's mirror is nor what the
-    view says of it."""
+    """MIR-06 (#271 review 2): a WORKSPACE_MIRRORS exported to run.sh does not change where a run's mirror is."""
     (sb.tmp / "plugins/broken/plugin.py").write_text("def register(api):\n    api.on_start(lambda run: run.workspace_mirror())\n")
-    assert viewed(sb, WORKSPACE_MIRRORS="/elsewhere", **mixed)["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
     done = run_sh(WORKSPACE_MIRRORS="/elsewhere", **mixed)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")

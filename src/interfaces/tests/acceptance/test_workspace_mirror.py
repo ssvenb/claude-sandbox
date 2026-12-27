@@ -134,7 +134,8 @@ def test_MIR_04_the_mirror_is_removed_once_the_container_is_gone(run):
 def test_MIR_04_MIR_05_a_mirror_that_cannot_be_removed_is_named_with_how_to_remove_it(run, sb):
     """MIR-04, MIR-05: what is left in the mirror cannot be removed (a folder without write
     permission, and no image of the sandbox's to remove it as root): the run names the directory on
-    its standard error and says `sudo rm -rf '<dir>'`."""
+    its standard error and says how to remove it as root: in the stack's volume, `claude-sandbox-<uid>`, in whose `workspaces/`
+    it lies (STK-21); not at the path that the sandbox calls it by, at which there is nothing on the host. That the command does it: tests/acceptance/test_stack_volume.py."""
     run.sandbox.plugin("asker", ASKER.replace(
         'print("SAW mirror " + at(run), flush=True)',
         'm = at(run); print("SAW mirror " + m, flush=True)\n'
@@ -143,7 +144,8 @@ def test_MIR_04_MIR_05_a_mirror_that_cannot_be_removed_is_named_with_how_to_remo
     mirror = done.saw.get("mirror")
     try:
         assert mirror and os.path.isdir(mirror), done.stdout + done.stderr
-        assert mirror in done.stderr and f"sudo rm -rf '{mirror}'" in done.stderr, done.stderr[-2000:]
+        command = done.stderr.rpartition(mirror)[2].partition("sudo ")[2].partition("\n")[0]  # after the last word on the directory
+        assert f"claude-sandbox-{os.getuid()}" in command and f"workspaces/{os.path.basename(mirror)}" in command and mirror not in command, f"MIR-05: {command!r}\n{done.stderr[-2000:]}"
     finally:
         if mirror and os.path.isdir(f"{mirror}/locked"):
             os.chmod(f"{mirror}/locked", 0o700)

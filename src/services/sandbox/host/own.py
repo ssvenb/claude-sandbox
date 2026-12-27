@@ -117,7 +117,7 @@ class Own:
                     labels = there["labels"]  # the folder it was in (MIR-03)
                 self.ask("volume.create", {"name": volume, "labels": labels})
                 run.state["mirror"] = volume
-            said("out", f"📂 /workspace is mirrored to {self.ask('volume.path', {'name': volume})} on this machine")
+            said("out", f"📂 /workspace is mirrored to {self.ask('volume.path', {'name': volume})} in the sandbox's Docker volume")
         self.hand(run, who, volume)
         return volume, made
 

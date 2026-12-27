@@ -406,7 +406,7 @@ def test_a_projects_view_is_what_the_page_draws_of_it(api, monkeypatch):
     monkeypatch.setattr(plugins, "refresh", lambda *_: pytest.fail("refreshed"))
     monkeypatch.setattr(plugins, "view", lambda name: {
         "lists": [{"title": "PRs", "items": [item]}], "notes": [], "agent": "claude", "plugins": ["git-workspace"],
-        "run_items": [], "live": ["/f"], "commands": {"x": {"y": ["rm", "-rf"]}}, "on_status": {}, "checkout": "/x"})
+        "run_items": [], "live": ["/f"], "commands": {"x": {"y": ["rm", "-rf"]}}, "on_status": {}})
     got = api.get("/api/projects/proj").json()
     assert got == {"lists": [{"title": "PRs", "items": [item]}], "notes": [], "agent": "claude", "plugins": ["git-workspace"], "run_items": []}
     assert api.get("/api/projects/etc").status_code == api.get("/api/projects/%2Fetc").status_code == 404

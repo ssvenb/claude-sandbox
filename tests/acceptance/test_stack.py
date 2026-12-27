@@ -14,7 +14,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import PORTS
-from acceptance.stack_host import COMPOSE, HOME, NAME, SOCKET, STATE, UID, GID, Up, answering, confined, host_image, pings
+from acceptance.stack_host import COMPOSE, DATA, HOME, KEPT, KEYS, NAME, SOCKET, STATE, UID, GID, WORKSPACES, Up, answering, confined, host_image, kept, pings, places
 from acceptance.stack_stub import IN_THE_STACK, template_version
 
 OTTO = "otto"
@@ -26,14 +26,13 @@ AUTHORITY = "stand-in authority of the host"  # a certificate authority that thi
 
 @pytest.fixture(scope="module")
 def bare():
-    """The host with nothing of the sandbox's on it but the checkout, what a service kept there once, and an authority of its own."""
+    """The host with nothing of the sandbox's on it but the checkout and an authority of its own."""
     stack_host.needed()
     h = stack_host.Host()
     try:
         h.sh(f"""openssl req -x509 -newkey rsa:2048 -nodes -keyout /root/ca.key -out /usr/local/share/ca-certificates/stand-in.crt -days 3 -subj '/CN={AUTHORITY}' \\
                    -addext keyUsage=critical,keyCertSign,cRLSign 2>/dev/null
                  update-ca-certificates >/dev/null 2>&1""")
-        h.sh(f"mkdir -p {STATE}/credentials && chmod 700 {STATE} {STATE}/credentials && echo of-before >{STATE}/credentials/kept", user=NAME)
         yield h
     finally:
         h.close()
@@ -111,14 +110,14 @@ def test_STK_06_STK_01_SVC_01_install_sh_brings_the_stack_up_and_every_service_a
     answering(stack)
 
 
-def test_STK_06_the_directories_the_stack_mounts_are_NAMEs_and_what_was_in_them_is_there(stack):
-    """STK-06, SVC-10: each directory of a service's that was missing was made as NAME's, 0700 (Docker, which would have made it root's, found it there); one that
-    was there has what was in it."""
-    folders = [d for its in KEEPING.values() for d in its]
+def test_STK_21_SVC_10_the_directories_the_stack_mounts_are_NAMEs_in_the_volume_and_nothing_of_them_in_the_home(stack):
+    """STK-21, SVC-10: each directory of a service's is in the stack's volume, NAME's, 0700: root's program made it (Docker would have made it root's); and in the home none was made: there are the service key and the tokens alone."""
+    folders = [kept(d) for its in KEEPING.values() for d in its]
     said = stack.run(f"stat -c '%U %a %n' {' '.join(folders)}").said.splitlines()
-    assert all(line.startswith(f"{NAME} 700 ") for line in said) and len(said) == len(folders), f"STK-06: {said}"
-    assert stack.sh(f"cat {STATE}/credentials/kept", user=NAME) == "of-before\n", "STK-06: what the service had kept is gone"
-    assert not stack.sh(f"find {STATE} {HOME}/.config -user root"), "STK-06: something in NAME's directories is root's"
+    assert all(line.startswith(f"{NAME} 700 ") for line in said) and len(said) == len(folders), f"STK-21: {said}"
+    assert not stack.sh(f"find {STATE} {HOME}/.config -user root"), "STK-21: something in NAME's directories is root's"
+    there = set(stack.sh(f"find {STATE} {WORKSPACES} {DATA} -mindepth 1 2>/dev/null; true").splitlines())
+    assert there == set(KEYS), f"STK-21: in the home there is {sorted(there)}"
 
 
 def test_STK_01_JOB_03_no_service_has_a_user_unit_and_the_users_executor_has(stack):
@@ -343,12 +342,14 @@ BROKER = "/run/claude-sandbox"  # the directory of the Docker broker's socket (S
 
 @pytest.mark.parametrize("name", IN_THE_STACK)
 def test_SEC_111_SEC_116_SVC_50_a_services_container_has_its_own_directories_the_key_and_no_token(stack, name):
-    """ARCHITECTURE.md's list of mounts (STK-14), SEC-111, SVC-33: what is mounted from the host is the service key and the environment file, read-only, and the service's own directories,
-    each at its place on the host: no socket but the Docker broker's in the sandbox service's alone, whose directory it has read-only, and never Docker's; no driver's or executor's token (SEC-116), no settings, no other service's directory, nothing else of NAME's; its environment has no token."""
+    """ARCHITECTURE.md's list of mounts (STK-14), SEC-111, SVC-33: what is mounted is the service key and the environment file, read-only, and the service's own directories of the stack's volume (SEC-128, by their devices and inodes),
+    each at its place in the home: no socket but the Docker broker's in the sandbox service's alone, whose directory it has read-only, and never Docker's; no driver's or executor's token (SEC-116), no settings, no other service's directory, nothing else of NAME's; its environment has no token."""
     c = there(stack, name)
     mounts = {m["Destination"]: m["RW"] for m in c["Mounts"] if m["Type"] == "bind"}
     wanted = {f"{STATE}/service.key": False, f"{HOME}/.config/claude-sandbox/environment": False, **dict.fromkeys(KEEPING[name], True), **({BROKER: False} if name == "sandbox" else {})}
     assert mounts == wanted, f"STK-14: {name} has mounted {mounts}"
+    from_, its = places(stack), json.loads(inside(stack, name, "python3", "-I", "-c", "import json, os, sys; print(json.dumps({at: '%d:%d' % (os.stat(at).st_dev, os.stat(at).st_ino) for at in sys.argv[1:]}))", *KEEPING[name]))
+    assert {at: from_.get(it) for at, it in its.items()} == {at: at for at in KEEPING[name]}, f"SEC-128: {name} has mounted as its own what in the stack's volume is {({at: from_.get(it) for at, it in its.items()})}"
     seen = inside(stack, name, "sh", "-c", f"find {HOME} /run /var/run -mindepth 1 2>/dev/null; true").splitlines()
     assert [s for s in seen if s.endswith((".sock", ".token", "auth.json"))] == ([SOCKET] if name == "sandbox" else []), f"SEC-111, SVC-33: {seen}"
     tokens = [stack.sh(f"cat {STATE}/{who}.token").strip().rpartition(".")[2] for who in ("driver", "executor")]
@@ -357,10 +358,12 @@ def test_SEC_111_SEC_116_SVC_50_a_services_container_has_its_own_directories_the
 
 
 def test_SEC_96_SVC_33_another_user_of_the_machine_reads_no_key_no_token_and_opens_no_broker(stack):
-    """SVC-33, SVC-29, SEC-99, SEC-111: OTTO, a user of the machine, can read neither the service key nor a token, nor what root's program staged of NAME's (SEC-109), nor open the broker's
+    """SVC-33, SVC-29, SEC-99, SEC-111, STK-21: OTTO, a user of the machine, can read neither the service key nor a token, nor look into the stack's volume (NAME cannot either), nor what root's program staged of NAME's (SEC-109), nor open the broker's
     socket; what OTTO can do is connect to a published port, which answers nothing without a key (SEC-97)."""
     for path in (f"{STATE}/service.key", f"{STATE}/driver.token", f"{STATE}/executor.token", f"{HOME}/.config/claude-sandbox/environment"):
         assert stack.run(f"cat {path}", user=OTTO).status != 0, f"SVC-33: OTTO reads {path}"
+    for who in (OTTO, NAME):
+        assert stack.sh(f"ls {KEPT}/state") and stack.run(f"ls {KEPT}/state", user=who).status != 0, f"STK-21: {who} looks into the stack's volume"
     keys = stack.sh("mount | grep -c claude-sandbox-stack; find / -xdev -name service.key 2>/dev/null; find /run -name '*key*' 2>/dev/null; true").splitlines()
     for path in [k for k in keys if k.startswith("/")]:
         assert stack.run(f"cat {shlex.quote(path)}", user=OTTO).status != 0, f"SEC-109: OTTO reads {path}, NAME's key where root staged it"
@@ -537,15 +540,15 @@ def test_SEC_108_a_compose_file_that_is_not_roots_alone_is_refused(stack, how):
         stack.sh(back)
 
 
-@pytest.mark.parametrize("what, to", [("credentials", "/root"), ("credentials", "/etc"), ("service.key", "/etc/shadow"), ("the state directory", "/root/state"), ("credentials", "of-otto")])
+@pytest.mark.parametrize("what, to", [("service.key", "/root/secret"), ("service.key", "/etc/shadow"), ("the state directory", "/root/state"), ("the state directory", "of-otto")])
 def test_SEC_109_what_NAME_links_or_puts_in_a_mounts_place_mounts_nothing_of_the_host(stack, what, to):
-    """SEC-109: NAME, who owns the directories the stack mounts, puts a link in the place of a service's directory, of the key, or of a directory on the way there, or a directory that is not theirs, and asks for
+    """SEC-109: NAME, who owns the directory with the service key, which the stack has mounted from the home until step 5.11, puts a link in the place of the key, or of that directory, or a directory that is not theirs, and asks for
     the service anew: nothing of what it leads to is ever in a container; the operation is refused or fails, and says which path; put back, the service comes up."""
     path = STATE if what == "the state directory" else f"{STATE}/{what}"
     stack.sh(f"mkdir -p /root/state/credentials && echo of-roots >/root/state/credentials/secret && cp -a {STATE}/service.key /root/state/ && echo of-roots >/root/secret")
     stack.sh(f"mv {path} {path}.aside", user=NAME)
     if to == "of-otto":
-        stack.sh(f"mkdir -m 755 {path} && echo of-ottos >{path}/secret && chown -R {OTTO} {path}")
+        stack.sh(f"mkdir -m 755 {path} && cp {path}.aside/service.key {path}/ && echo of-ottos >{path}/secret && chown -R {OTTO} {path}")
     else:
         stack.sh(f"ln -s {to} {path}", user=NAME)
     try:
@@ -666,7 +669,7 @@ def test_STK_06_a_service_that_does_not_answer_within_60_s_is_named_with_where_t
 def test_STK_03_after_a_boot_the_services_run_without_a_login_of_NAME(stack):
     """STK-03, SEC-109: the machine boots anew, NAME logs in nowhere (their user manager does not run): root's unit is active and each service's container runs, with NAME's directories
     mounted in it, not what Docker would find at their staged places before the unit ran."""
-    stack.sh(f"echo of-now >{STATE}/plugin-data/kept", user=NAME)
+    stack.sh(f"echo of-now >{kept(STATE)}/plugin-data/kept; chown {UID}:{GID} {kept(STATE)}/plugin-data/kept")
     stack.sh(f"rm -f /var/lib/systemd/linger/{NAME}")
     before = stack.sh("cat /proc/sys/kernel/random/boot_id; stat -c %Y /proc/1").split()[-1]
     try:

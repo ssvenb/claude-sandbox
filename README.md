@@ -71,6 +71,10 @@ journal takes a limited number of lines of all containers together (`RateLimitBu
 10000 in 30 s, more on a disk with much free space) and drops what is beyond: a run that prints more at once loses lines there, never in its session. The
 job executor and the drivers' own services (the web UI's, the orchestrator driver) are NAME's systemd user units, which `install.sh` registers.
 
+What the sandbox keeps (the sessions with their conversations, the runs' records, the copies of `/workspace`, the projects' data at `/data`) is in one Docker volume,
+`claude-sandbox-<NAME's uid>`, which outlives every update and restart; nothing of the sandbox's removes it, and a backup of the home does not have it. On the host root alone gets at it:
+nobody else can put a file into a project's `/data` (the `data-mounts` plugin) or take one out. As root, `docker volume inspect -f '{{.Mountpoint}}' claude-sandbox-<uid>` says where it lies.
+
 `install.sh` also writes `~/.config/claude-sandbox/environment` (yours alone) from the shell you run it
 in: its `PATH`, and `SANDBOX_SETTINGS_DIR` (the directory of the sandbox's settings, projects and
 authentications; default `~/.config/claude-sandbox`) and `CLAUDE_SANDBOX_SERVICES` (the services' addresses) where set. The web UI's server, the orchestrator driver and the job executor take those from it
@@ -115,6 +119,8 @@ missing secret, and without the write permission its `Merge` job fails.
 
 ## Release notes
 
+- **What the sandbox keeps is in one Docker volume**, no longer in your home. A file for a project's `/data` can no longer be put into `~/.local/share/claude-sandbox/data` by hand:
+  from the host, root alone gets at a project's data. The copy of a run's `/workspace` is no longer in `~/.agent-workspaces` either: the web UI's VS Code button shows it.
 - **Demos are reached through the web UI alone**: run `./install.sh` after updating. No port of a demo's container is published on this machine
   any more. Opened at `localhost`, the web UI links a demo at `http://<RUN_ID>-<port>.localhost:<the web UI's port>/`; behind `serve-oauth.py`
   as before. Started with `--bind HOST --insecure-no-login`, it opens a free port of that address for each demo while it is live: a firewall
@@ -123,8 +129,12 @@ missing secret, and without the write permission its `Merge` job fails.
   repository's root, and then set up like a fresh one: after updating the checkout, run
   `sudo ./migrate-to-stack.py --user NAME`, `sudo ./install-host.sh --user NAME` and `./install.sh`, in this order. The two installers stop, and name the script, until it was run.
   - **The script ends the running sessions**, says how many and which, and stops them in order, their exit hooks included. Each can be resumed; what is only in its
-    `/workspace` is lost: **push your work first**. It then removes the systemd user units, the command `claude-sandbox-web` and the Docker broker of
-    before, and says with which `--bind HOST` to run `./install.sh` where the web UI had one.
+    `/workspace` is lost: **push your work first**. It then copies the sessions, the runs' records, the agents' home copies and the plugins' and projects' data into the
+    Docker volume (it checks first that there is room), removes the systemd user units, the command `claude-sandbox-web` and the Docker broker of
+    before, and says with which `--bind HOST` to run `./install.sh` where the web UI had one. Where the copy fails, the version before runs on.
+  - **What was in the home stays there** (`~/.local/state/claude-sandbox`, `~/.agent-workspaces`, `~/.local/share/claude-sandbox`), and nothing reads it any more but the services' key and
+    tokens: the script names the command that removes the rest. It follows no link in there: a directory of these, or one project's data in there, that you moved elsewhere and linked has to be in its place again first.
+    Where `XDG_DATA_HOME` was set, move `claude-sandbox/data` from there to `~/.local/share` first.
   - The credential proxy's container does not reach the host's loopback: a route (`upstream-proxy`) or a `tokenUrl` at `localhost` or `127.0.0.1`
     stops the run. Have that service listen on an address of Docker's bridge too, and name it as `host.docker.internal`.
   - The proxy checks upstreams against the certificates of the host's system store as `./install.sh` last found it, whatever `SSL_CERT_FILE` says in the shell a run is started in.

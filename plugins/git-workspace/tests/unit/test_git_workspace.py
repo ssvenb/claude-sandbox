@@ -259,12 +259,11 @@ def test_git_workspace_leaves_out_a_nested_repository(tmp_path):
     assert json.loads(done.stdout) == [{"path": "new.txt", "status": "A", "added": 1, "removed": 0}]
 
 def test_git_workspace_tells_the_page_how_to_list_a_runs_changes(sb, viewed):
-    """MIR-07: commands the web UI runs in a run's mirror, the view's `checkout`."""
+    """MIR-07: commands the web UI has run for a run with a mirror."""
     sb.config({"repo": "https://example.com/w.git", "plugins": {"git-workspace": {"enabled": True}}})
     said = viewed()
     assert said["commands"]["git-workspace"] == {"changes": [str(REPO / "plugins/git-workspace/host/changes.py")],
                                                  "diff": [str(REPO / "plugins/git-workspace/host/changes.py"), "--diff", "", "{arg}"]}
-    assert said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
     sb.config({"targetBranch": "develop", "plugins": {"git-workspace": {"enabled": True, "baseBranch": "trunk"}}})
     assert viewed()["commands"]["git-workspace"]["changes"][1:] == []  # the run's own base, in its container
 

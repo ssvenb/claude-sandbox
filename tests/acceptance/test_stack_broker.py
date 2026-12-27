@@ -13,7 +13,7 @@ import secrets
 import pytest
 
 from acceptance import stack_host
-from acceptance.stack_host import HOME, NAME, STATE, UID, GID, confined
+from acceptance.stack_host import DATA, HOME, KEPT, NAME, STATE, UID, GID, WORKSPACES, confined, kept
 from support.harness import REPO
 
 RUN = "claude-sandbox-run"  # STK-11: the identifier of every container of the runs' own
@@ -178,36 +178,45 @@ def test_SEC_110_the_broker_refuses_one_of_the_runs_own_kinds_that_is_more_than_
 
 # --- SEC-118: where a mount may come from ------------------------------------------------------------------------------------------------------------------------------------
 
-FROM = [f"{HOME}/.agent-workspaces/of-a-run", f"{HOME}/.local/share/claude-sandbox/projects/p", f"{STATE}/sessions/secrets/s", f"{STATE}/agent/homes/claude", f"{STATE}/credentials/runs/r"]  # ARCHITECTURE.md, Where a mount may come from
-NOT = [HOME, f"{HOME}/.ssh", f"{HOME}/.config/claude-sandbox", f"{HOME}/sandbox checkout", f"{HOME}/.local/share", STATE, f"{STATE}/service.key", f"{STATE}/driver.token", f"{STATE}/executor.token", f"{STATE}/plugin-data",
-       f"{STATE}/agent", f"{STATE}/credentials", f"{STATE}/credproxy", f"{STATE}/credproxy/runs/r/s/sandbox", f"{STATE}/delegation/run-r", "/tmp/of-nina", "/var/tmp/of-nina", f"/run/user/{UID}", f"{HOME}/.agent-workspaces-too/x", f"{STATE}/sessions-too/x", "/run/claude-sandbox", "/etc", "/"]
+FROM = [f"{WORKSPACES}/of-a-run", f"{DATA}/data/p", f"{DATA}/plugins/x/0a1b2c/y", f"{STATE}/sessions/secrets/s", f"{STATE}/agent/homes/claude", f"{STATE}/credentials/runs/r"]  # ARCHITECTURE.md, Where a mount may come from
+OUTSIDE = [f"{STATE}/plugin-data", f"{STATE}/agent", f"{STATE}/credentials", f"{STATE}/credproxy", f"{STATE}/credproxy/runs/r/s/sandbox", f"{STATE}/delegation/run-r", f"{STATE}/sessions-too/x"]  # in the volume, and in none of those
+ONLY_AT_HOME = [f"{WORKSPACES}/of-the-home", f"{DATA}/data/of-the-home", f"{STATE}/sessions/secrets/of-the-home"]
+NOT = [*OUTSIDE, *ONLY_AT_HOME, STATE, WORKSPACES, DATA, HOME, f"{HOME}/.ssh", f"{HOME}/.config/claude-sandbox", f"{HOME}/sandbox checkout", f"{HOME}/.local/share", f"{STATE}/service.key", f"{STATE}/driver.token", f"{STATE}/executor.token",
+       "/tmp/of-nina", "/var/tmp/of-nina", f"/run/user/{UID}", f"{WORKSPACES}-too/x", "/run/claude-sandbox", "/etc", "/",
+       KEPT, f"{KEPT}/state", f"{KEPT}/workspaces/of-a-run", f"{KEPT}/data/data/p", f"/var/lib/claude-sandbox/{UID}"]
 
 
 @pytest.fixture(scope="module")
 def places(host):
-    """Each of FROM and NOT that NAME can make is there, NAME's own, so that only where it lies can be what is wrong with it."""
-    host.sh("; ".join(f"[ -e '{p}' ] || mkdir -p '{p}'" for p in [*FROM, *NOT]), user=NAME)
+    """Each of FROM and OUTSIDE is there in the stack's volume, and each of FROM and NOT that NAME can make in the home, NAME's own, so that only where it lies can be what is wrong with it; `where` says of each of FROM in which of the two it is."""
+    host.run("; ".join(f"[ -e '{p}' ] || mkdir -p '{p}'" for p in [*FROM, *NOT]), user=NAME)
+    host.sh("; ".join(f"echo of-the-home >'{p}/where'" for p in FROM), user=NAME)
+    host.sh("; ".join(f"[ -e '{kept(p)}' ] || mkdir -p '{kept(p)}'" for p in [*FROM, *OUTSIDE]) + "; " + "; ".join(f"echo of-the-volume >'{kept(p)}/where'" for p in FROM) +
+            "; " + "; ".join(f"chown -R {UID}:{GID} '{KEPT}/{part}'" for part in ("state", "workspaces", "data")))
 
 
 def test_SEC_118_a_mount_comes_from_the_sandboxs_own_directories_alone(broker, places):
-    """SEC-118: NAME asks for a container with one mount: from each directory of ARCHITECTURE.md's table it is made; from NAME's home, the settings, the checkout, the directories above those of the table, the service key, the tokens, another service's
+    """SEC-118, SEC-128, RTM-13: NAME asks for a container with one mount: from each directory of ARCHITECTURE.md's table it is made, and what is mounted is the directory of the stack's volume, though NAME has one of that name in the home; from one that is only in the home, from one of the volume by its place on the
+    host or the volume itself, from NAME's home, the settings, the checkout, the directories above those of the table, the service key, the tokens, another service's
     directory (the places of the credential proxy's and the delegation service's sockets, before part 4.4, among them), /tmp, NAME's runtime directory, a neighbour whose name only begins alike, the directory of the broker's socket and the host's own: refused, naming the path, read-only or not, and none is there."""
     wrong = {}
     for path in [*FROM, *NOT]:
         for readonly in (True, False):
             broker.names.append(name := f"claude-sandbox-m-{secrets.token_hex(4)}")
-            said = broker.ask("sandbox.create", name=name, image="claude-sandbox-host", entrypoint="sleep", command=["60"], mounts=[{"source": path, "target": "/m", "readonly": readonly}])
+            said = broker.ask("sandbox.create", name=name, image="claude-sandbox-host", entrypoint="cat", command=["/m/where"], mounts=[{"source": path, "target": "/m", "readonly": readonly}])
             there = broker.run(f"docker inspect {name}").status == 0
             if there is not (path in FROM) or (path in NOT and not (said.get("refused") is True and re.search(rf"{re.escape(path)}(?![\w-])", said["error"]))):
                 wrong[path] = said
+            elif path in FROM and (read := broker.docker("start", "--attach", name).strip()) != "of-the-volume":
+                wrong[path] = f"mounted is what is {read}"
     assert not wrong, f"SEC-118: {json.dumps(wrong, indent=1)[:3000]}"
 
 
 def test_SEC_118_a_link_in_one_of_them_leads_nowhere_else(broker, places):
-    """SEC-118, SEC-109: in a directory of the table NAME makes a link to the settings, and one in the place of a directory on the way: refused, naming the path as asked."""
-    base = f"{HOME}/.agent-workspaces"
-    broker.sh(f"ln -sfn {HOME}/.config/claude-sandbox {base}/link; ln -sfn {STATE} {base}/up", user=NAME)
-    for path in (f"{base}/link", f"{base}/up/service.key", f"{base}/of-a-run/../../.ssh"):
+    """SEC-118, SEC-109: in a directory of the table, in the stack's volume, which who has the sandbox service writes, lies a link to the settings, and one in the place of a directory on the way: refused, naming the path as asked."""
+    base = WORKSPACES
+    broker.sh(f"ln -sfn {HOME}/.config/claude-sandbox {kept(base)}/link; ln -sfn {STATE} {kept(base)}/up; ln -sfn ../state {kept(base)}/beside; chown -h {UID}:{GID} {kept(base)}/link {kept(base)}/up {kept(base)}/beside")
+    for path in (f"{base}/link", f"{base}/up/service.key", f"{base}/up/sessions", f"{base}/beside/plugin-data", f"{base}/of-a-run/../../.ssh"):
         broker.names.append(name := f"claude-sandbox-m-{secrets.token_hex(4)}")
         said = broker.ask("sandbox.create", name=name, image="claude-sandbox-host", entrypoint="sleep", command=["60"], mounts=[{"source": path, "target": "/m"}])
         assert said.get("refused") is True and path in said["error"], f"SEC-118: {path}: {said}"

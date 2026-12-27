@@ -21,7 +21,7 @@ def mode(path) -> int:
 
 @pytest.fixture
 def volumes(tmp_path):
-    made = Volumes({"HOME": str(tmp_path)}, lambda folder: made.asked.append(folder))
+    made = Volumes({"HOME": str(tmp_path)}, lambda folder: made.asked.append(folder), lambda folder: f"rm it-{folder}")
     made.asked = []
     return made
 
@@ -175,7 +175,7 @@ def test_MIR_05_what_nobody_could_remove_is_named_with_how_to_and_is_still_a_vol
     try:
         with pytest.raises(Failed) as e:
             volumes.remove("data/p")
-        assert "there is no image" in str(e.value) and f"sudo rm -rf '{folder.parent}'" in str(e.value)
+        assert "there is no image" in str(e.value) and str(e.value).endswith(f"remove it with: rm it-{folder.parent}")
         assert volumes.list({}) == [{"name": "data/p", "labels": {}}]
     finally:
         folder.chmod(0o700)

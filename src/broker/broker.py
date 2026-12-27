@@ -31,8 +31,8 @@ Beyond what sandbox_api checks of a request's fields, the broker holds:
   - The containers of a run's own processes (sandbox_api.OWN_KINDS) are of the host image, the caller's, and have nothing to
     gain (SEC-110).
   - Mounts (SOURCES): an absolute, normalized path below one of the directories in which the sandbox keeps what a container
-    is handed (MOUNTED, in the home directory of the unit's user: SEC-118) or below --allow-root, owned by the caller, no symlink on
-    the way: opened component by component with O_NOFOLLOW, and that open file bind-mounted (as
+    is handed (MOUNTED: SEC-118), as the caller's container sees them, in the home directory of the unit's user, and opened in the stack's volume,
+    where they lie; or below --allow-root; owned by the caller, no symlink on the way: opened component by component with O_NOFOLLOW, and that open file bind-mounted (as
     root, from /proc/self/fd) onto a path in the root-only --stage-dir, which is what docker is
     handed. What docker mounts is the very file that was checked, whatever the caller renames or
     swaps in meanwhile. The staged mount goes once its container has started (its own mount
@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import functools
 import json
 import os
 import pwd
@@ -67,7 +68,7 @@ from sandbox_api import NoSuchContainer, Refused, DockerFailed  # noqa: E402
 
 SOCKET = "/run/claude-sandbox/broker.sock"
 STAGE = "/run/claude-sandbox-broker"
-# Where a mount may come from, in the user's home directory (SEC-118; ARCHITECTURE.md › Where a mount may come from): mirrors; projects' data
+# Where a mount may come from, as the containers call it, in the user's home directory (SEC-118; ARCHITECTURE.md › Where a mount may come from): mirrors; projects' data
 # and plugins' volumes; the sandbox service's secrets; home copies; the runs' credentials.
 MOUNTED = (".agent-workspaces", ".local/share/claude-sandbox",
            *(f".local/state/claude-sandbox/{d}" for d in ("sessions", "agent/homes", "credentials/runs")))
@@ -351,11 +352,15 @@ class Connection(api.Executor):
             return found
         raise Refused(f"image {image!r}: neither claude-sandbox's nor one of your containers'")
 
+    def volume(self):
+        """Where the stack's volume lies on the host, as Docker says; stack.py makes it."""
+        return os.path.realpath(self.run(["volume", "inspect", "--format", "{{.Mountpoint}}", api.volume_name(self.owner)]).strip())
+
     def stage(self, mounts):
         self.stage_ = Stage(self.broker.stage_dir, self.broker.binding)
-        out = []
+        out, volume = [], functools.cache(self.volume)
         for m in mounts:
-            fd = self.broker.sources.open(m["source"], self.owner)
+            fd = self.broker.sources.open(m["source"], self.owner, volume)
             try:
                 out.append(self.stage_.add(fd, m["source"]))
             finally:

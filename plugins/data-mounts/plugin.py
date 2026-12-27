@@ -1,7 +1,7 @@
 """data-mounts' host side: give the project one persistent data directory, the same one every
 session (DM-01, SEC-18):
 
-    ~/.local/share/claude-sandbox/data/<project>  →  /data
+    ~/.local/share/claude-sandbox/data/<project>, as the sandbox calls it, in its Docker volume  →  /data
 
 The sandbox service names it after the project, makes it where it is missing and mounts it, a volume
 (run.pass_data_dir, SBX-09): the plugin hands no host path and makes nothing (SVC-50). Read-write

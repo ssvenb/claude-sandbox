@@ -52,6 +52,19 @@ KIND = "claude-sandbox.kind"  # what a container of the sandbox's own is
 SERVICES = ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "delegation", "poll")
 SERVICES_NAME = re.compile(rf"([0-9a-f]{{12}}_)?{PROJECT}-({'|'.join(SERVICES)})-[0-9]+\Z")
 
+# The stack's volume (ARCHITECTURE.md › The stack's volume): what the sandbox's containers see at these places of the user's home, and its directory in the volume.
+KEPT = {".local/state/claude-sandbox": "state", ".agent-workspaces": "workspaces", ".local/share/claude-sandbox": "data"}
+
+
+def volume_name(uid):
+    return f"claude-sandbox-{uid}"
+
+
+def in_volume(place):
+    """Where in the stack's volume that is which the containers see at `place` of the home, one of KEPT or below it; None for any other."""
+    return next((part + place[len(of):] for of, part in KEPT.items() if place == of or place.startswith(f"{of}/")), None)
+
+
 # What a run's own processes run in (SEC-110): containers of these kinds, from the host image alone.
 OWN_KINDS = ("run", "executor", "plugin")
 HOST_IMAGE = "claude-sandbox-host"

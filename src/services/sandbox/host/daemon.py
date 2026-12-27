@@ -407,7 +407,7 @@ class Sandbox(Service):
         super().restore()
         for run in self.runs.values():
             run.lapse = float("inf")
-        self.sessions = held.Sessions(self.dir, self.store, self.home, self._launching, self._never_connected, self._over)
+        self.sessions = held.Sessions(self.dir, self.store, self.home, self._launching, self._never_connected, self._over, self._mirrored)
         self.sessions.restore()
         self.taken_back.set()
         for run_id in sorted(tied - runs):
@@ -648,6 +648,10 @@ class Sandbox(Service):
 
     # --- the sessions (SBX-07) ------------------------------------------------------------------------
 
+    def _mirrored(self, sid: str) -> str | None:
+        """The mirror (a volume) of the open run that is the session `sid`'s, for its summary: a driver sees none of the mirrors itself."""
+        return next((r.state.get("mirror") for r in list(self.runs.values()) if r.state.get("session") == sid), None)
+
     def _summary(self, s):
         with self.sessions.lock:
             return s.summary()
@@ -865,7 +869,7 @@ class Sandbox(Service):
         ending = self.ending.get(run.id)  # looked up once: the thread that ends it may take it out at any moment
         before = ending.finished if ending is not None else None
         if restored and before is None and run.state.get("before"):  # its earlier job was still ending as the daemon went
-            before = self._ending_again(run, run.state["before"] if isinstance(run.state["before"], dict) else {"job": run.state["before"]})
+            before = self._ending_again(run, run.state["before"])
         if run.args.get("executor") and not run.state.get("job"):
             if not restored and before is not None:
                 run.state["before"] = {k: ending.state.get(k) for k in KEEPS}
@@ -1103,7 +1107,7 @@ class Sandbox(Service):
     def page_command(self, call, run, plugin, name, arg=None):
         found = self._of_run(run, plugin, "page_command")
         if not found.state.get("mirror"):
-            raise Error("not_found", f"page_command: run {run} has no mirror of its /workspace on this machine")
+            raise Error("not_found", f"page_command: run {run} has no mirror of its /workspace")
         said = self.jobs.run("page-command", [plugin, name, *([] if arg is None else [arg])], caller=f"plugin:{plugin}@{run}",
                              run=found, timeout=PAGE_COMMAND)
         if not isinstance(said, dict) or "ok" not in said:
@@ -1942,6 +1946,10 @@ class Sandbox(Service):
             if made:
                 spec.add(volume_entry(volume, "/workspace", False))
             self._keep(run, spec)
+        if made:
+            with self.sessions.lock:
+                if s := self.sessions.sessions.get(run.state["session"]):
+                    self.sessions.changed(s)  # its summary says so (_mirrored)
         return volume
 
 

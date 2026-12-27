@@ -258,7 +258,7 @@ class Session(Shape):
     started: float
     exit: Optional[int] = Field(description='Its exit code once it has ended')
     status: Optional[SessionStatus] = Field(description='Null once it has ended')
-    workspace: Optional[str] = Field(description='Where its checkout is mirrored on this machine, if anywhere')
+    workspace: Optional[str] = Field(description="The mirror of its run's checkout, if it has one")
     plugins: List[str] = Field(description="Its project's enabled plugins")
     run_plugins: List[str] = Field(description="The plugins its run started with, its role's included, whose web parts get it; its project's where its run's are not known")
     items: List[Item]

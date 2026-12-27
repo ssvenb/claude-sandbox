@@ -848,16 +848,6 @@ def test_a_prompt_kept_as_it_was_typed_is_not_sent_to_a_holder_that_is_gone(monk
     assert [(e["text"], e["undelivered"]) for e in back.events if e["type"] == "user"] == [("long", True)]
 
 
-def test_a_session_the_web_server_wrote_before_they_were_the_daemons_is_taken_back(held):
-    """Regression: meta.json named its project, role and branch itself; an update must not lose a session."""
-    s = start("resume", "0a1b2c")
-    old = {"id": s.id, "project": "/p", "kind": "resume", "run_id": "0a1b2c", "started": 5.0, "role": "reviewer", "branch": "fix/x"}
-    back = restored(s, meta=old, saved={"title": "Kept", "activity": "Bash: ls"})
-    assert (back.id, back.ui, back.run_id, back.started, back.key, back.title) == (s.id, "chat", "0a1b2c", 5.0, "/p/0a1b2c", "Kept")
-    assert back.meta == {"project": "/p", "kind": "resume", "role": "reviewer", "branch": "fix/x"}
-    assert start("resume", "0a1b2c") is s  # the same run as one started now: its key is the same
-
-
 def test_a_snapshot_is_everything_a_page_draws_the_session_from():
     s = ready(start())
     snap = s.snapshot()
@@ -891,7 +881,7 @@ def test_a_session_is_kept_before_its_process_is_started_and_in_a_folder_of_its_
     assert s.summary() == {"id": s.id, "ui": "chat", "run_id": "0a1b2c", "key": "/p/0a1b2c", "meta": {"project": "/p", "role": "coder"},
                            "started": s.started, "exit": None, "status": "starting", "ready": False, "title": "", "tool": None,
                            "said": "", "cost": None, "context": None, "waiting": 0, "todos": [], "info": {}, "lost": False,
-                           "events": 0}
+                           "events": 0, "mirror": None}
 
 
 def test_sessions_without_a_key_are_never_the_same_run():

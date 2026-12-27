@@ -146,7 +146,7 @@ def board(tmp_path, browser, ui_dist):
     base = proc.stdout.readline().split()[1]
     # Items on another origin, as GitHub's are: localhost is the same server, another origin.
     elsewhere = base.replace("127.0.0.1", "localhost")
-    (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude", "checkout": f"{tmp_path}/.agent-workspaces/*-{{run_id}}",
+    (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude",
         "plugins": ["vs-code", "github", "git-workspace", "token-auth"],
         "commands": {"git-workspace": {"changes": [str(sandbox / "plugins/git-workspace/host/changes.py")],
                                        "diff": [str(sandbox / "plugins/git-workspace/host/changes.py"), "--diff", "", "{arg}"]}},

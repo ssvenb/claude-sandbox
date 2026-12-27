@@ -22,6 +22,8 @@ Its Docker has a runtime `sysbox-runc` (runc by that name) and the build cache i
 the image store of an Engine that was updated to 29, where an image that has lost its name stays until it is removed (STK-13). Sysbox's own package can be installed there: what it
 depends on is there, and `docker` where a package's scripts look for it.
 
+    kept(path)               where on the host what the sandbox calls `path`, one of STATE, WORKSPACES and DATA or below it, lies: in the stack's volume; places(host) what each directory and file there is called, by its device and inode
+
     confined(host, name)     what the process of a container finds of itself: its uid, capabilities, where it can write, whether it forwards (CONFINED)"""
 from __future__ import annotations
 
@@ -48,6 +50,12 @@ from acceptance.services import PORTS
 NAME, UID, GID = "nina", 1234, 1235  # an ordinary user, whose IDs are no image's own
 HOME = f"/home/{NAME}"
 STATE = f"{HOME}/.local/state/claude-sandbox"
+# The stack's volume on that host (STK-21; ARCHITECTURE.md, The stack's volume): root's alone to look into. In the home itself STATE has the service key and the tokens alone, until step 5.11.
+VOLUME = f"claude-sandbox-{UID}"
+KEPT = f"/var/lib/docker/volumes/{VOLUME}/_data"
+WORKSPACES, DATA = f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox"
+PARTS = {STATE: "state", WORKSPACES: "workspaces", DATA: "data"}
+KEYS = tuple(f"{STATE}/{name}" for name in ("service.key", "driver.token", "executor.token"))
 COMPOSE = "/etc/claude-sandbox/compose.yml"  # STK-01
 SOCKET = "/run/claude-sandbox/broker.sock"
 PROJECT = "claude-sandbox"
@@ -306,6 +314,23 @@ with socket.socket(socket.AF_UNIX) as s:
     said = [json.loads(line) for line in s.makefile("rb")]
 print(json.dumps(said[-1].get("exit", said[-1])))
 """
+
+
+# --- the stack's volume (STK-21) ------------------------------------------------------------------------------------------------
+
+def kept(path: str) -> str:
+    [(of, part)] = [(of, part) for of, part in PARTS.items() if path == of or path.startswith(of + "/")]
+    return f"{KEPT}/{part}{path[len(of):]}"
+
+
+def places(host) -> dict:
+    """{"<device>:<inode>": the path the sandbox calls it by} of all that is in the volume: a bind mount of it has these of its source, whatever path Docker was told."""
+    found = {}
+    for of, part in PARTS.items():
+        for line in host.sh(f"find {KEPT}/{part} -printf '%D:%i %P\\n' 2>/dev/null; true").splitlines():
+            its, _, below = line.partition(" ")
+            found[its] = f"{of}/{below}".rstrip("/")
+    return found
 
 
 # --- the stack on it, as the tests ask -------------------------------------------------------------------------------------------

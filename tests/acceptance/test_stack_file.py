@@ -84,7 +84,7 @@ def test_STK_02_SEC_110_a_service_is_NAMEs_with_nothing_to_gain(host, name):
 
 @pytest.mark.parametrize("name", IN_THE_STACK)
 def test_STK_02_SEC_109_SEC_111_a_service_mounts_its_own_and_only_through_roots_places(host, name):
-    """ARCHITECTURE.md's list, SEC-109, SEC-111: mounted are the service key and the environment file, read-only, and the service's own directories, each at its path on the host; the file names none of
+    """ARCHITECTURE.md's list, SEC-109, SEC-111, SEC-128: mounted are the service key and the environment file, read-only, and the service's own directories, each at its path on the host; the file names none of
     NAME's paths as a source, but what root's program mounted under /run/claude-sandbox-stack/, and has Docker make no missing one; no socket. The sandbox service alone has, read-only and by its own path, the directory of the Docker broker's socket, never the socket itself, which is another file after a restart."""
     s = of(written(host), name)
     binds = {v["target"]: v for v in s["volumes"] if v["type"] != "tmpfs"}
@@ -92,7 +92,7 @@ def test_STK_02_SEC_109_SEC_111_a_service_mounts_its_own_and_only_through_roots_
               **({BROKER: True} if name == "sandbox" else {})}
     assert {t: v.get("read_only", False) for t, v in binds.items()} == wanted, f"STK-14: {sorted(binds)}"
     for target, v in binds.items():
-        assert v["type"] == "bind" and (v["source"].startswith(STAGED) or target == v["source"] == BROKER), f"SEC-109: {target} is mounted from {v['source']}"
+        assert v["type"] == "bind" and (v["source"].startswith(STAGED) or target == v["source"] == BROKER), f"SEC-109, STK-21: {target} is mounted from {v}"
         assert v.get("bind", {}).get("create_host_path") is False, f"SEC-109: Docker makes {v['source']} where it is missing"
     assert "docker.sock" not in json.dumps(s) and "broker.sock" not in json.dumps(s), "SEC-111"
 
@@ -119,9 +119,10 @@ def test_STK_03_SEC_111_roots_unit_comes_after_the_brokers_socket(host):
 
 
 def test_STK_02_NET_09_INST_144_the_services_are_on_one_network_of_the_sandboxs_range(host):
-    """STK-02, INST-144, NET-09: the services are on one network, `services`, with a way out, whose addresses are of the range the broker takes the runs' networks from, the one `--network-range` gives; the credential proxy's
+    """STK-02, STK-22, INST-144, NET-09: the file declares no volume, the stack's being none of Compose's (ARCHITECTURE.md, The stack's volume); the services are on one network, `services`, with a way out, whose addresses are of the range the broker takes the runs' networks from, the one `--network-range` gives; the credential proxy's
     container alone has the name host.docker.internal for the host."""
     found = written(host, "--network-range", "10.77.0.0/16")
+    assert not found.get("volumes"), f"STK-22: Compose knows of a volume, which a command of its own could remove: {found['volumes']}"
     assert {tuple(s["networks"]) for s in found["services"].values()} == {("services",)} and set(found["networks"]) == {"services"}, f"STK-02: {found['networks']}"
     net = found["networks"]["services"]
     assert not net.get("internal") and not net.get("external") and not net.get("enable_ipv6"), f"ARCHITECTURE.md, The stack: {net}"
@@ -247,3 +248,8 @@ def test_STK_14_SEC_111_the_sandbox_service_has_the_brokers_directory_and_no_mor
 def test_STK_09_SEC_118_the_templates_version_is_past_that_of_the_broker_that_mounted_the_sockets_directories():
     """STK-09, SEC-118 (ARCHITECTURE.md, What step 6 of part 4.4 finds: from 3 to 4): root's broker, without the two directories and without ports, comes with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 3, that of part 4.3b2's step 2 and of steps 1 to 5."""
     assert template_version() > 3, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with the compose file and root's programs of before"
+
+
+def test_STK_09_STK_21_the_templates_version_is_past_that_of_the_programs_that_mounted_the_home():
+    """STK-09, STK-21, SEC-118: root's stack.py and broker that go by the stack's volume come with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 4, stage 4's last."""
+    assert template_version() > 4, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with root's programs of before, which know of no volume"

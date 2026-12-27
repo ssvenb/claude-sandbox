@@ -1,4 +1,4 @@
-"""What install.sh does of the services' stack, and in which order (REQUIREMENTS.md › Services › The services' containers: STK-05, STK-06, STK-09, STK-13, STK-15, STK-17; ›
+"""What install.sh does of the services' stack, and in which order (REQUIREMENTS.md › Services › The services' containers: STK-05, STK-06, STK-09, STK-13, STK-15, STK-17, STK-21; ›
 Service daemons: SVC-04, SVC-05; › Image build: INST-135), for parts 4.3a and 4.3b2 of stage 4, over a host of stand-ins (installers.py) whose Docker broker and services are
 stack_stub.py's: every request the broker had is known there, so what is done before it stops is too. The same on a real Docker: test_stack.py. What moves an installation of the version before over is the migration script's (test_migration.py)."""
 import json
@@ -12,11 +12,11 @@ from support.harness import REPO
 
 from acceptance.installers import calls, drivers, tree
 from acceptance.services import where_to_look
-from acceptance.stack_stub import IN_THE_STACK, template_version
+from acceptance.stack_stub import template_version
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 CHANGES = ("image.build", "image.remove", "stack.up", "stack.restart")
-STATE = ".local/state/claude-sandbox"
+STATE, WORKSPACES, DATA = ".local/state/claude-sandbox", ".agent-workspaces", ".local/share/claude-sandbox"
 
 
 @pytest.fixture
@@ -66,16 +66,15 @@ def stops(done, *named) -> str:
 
 def test_STK_06_STK_05_install_sh_builds_the_host_image_then_brings_the_stack_up(user):
     """STK-05, STK-06: with no host image yet: the broker is asked for one build, of `claude-sandbox-host`, from a context whose recipe is its Dockerfile, and then for `stack.up`, with nothing of the
-    caller's in it (SEC-108); before that install.sh made each directory the stack mounts, the user's alone. No image of the agent's is built or removed."""
+    caller's in it (SEC-108), the stack's volume having its content; what the services keep is in that, so in the home install.sh makes the service key and the two tokens and nothing else of it (STK-21). No image of the agent's is built or removed."""
     ok(user.go())
     asked = [a for a in user.stack.asked if a["op"] in CHANGES]
     assert [a["op"] for a in asked] == ["image.build", "stack.up"], f"STK-06: {[a['op'] for a in asked]}"
     assert asked[0]["args"]["tag"].partition(":")[0] == "claude-sandbox-host" and asked[1]["args"] == {}, asked
     context = built(user)["context"]
     assert "Dockerfile" in context, context[:20]
-    for name in ("sessions", "runs", "volumes", "agent/homes", *(n for n in IN_THE_STACK if n not in ("sandbox", "poll")), "../../../.agent-workspaces", "../../share/claude-sandbox"):  # ARCHITECTURE.md, The stack: what is mounted
-        folder = user.home / STATE / name
-        assert folder.is_dir() and folder.stat().st_mode & 0o777 == 0o700, f"STK-06: {folder} was not made"
+    there = sorted(p.name for p in (user.home / STATE).rglob("*"))
+    assert there == ["driver.token", "executor.token", "service.key"] and not (user.home / WORKSPACES).exists() and not (user.home / DATA).exists(), f"STK-21: made in the home: {there}"
 
 
 def test_STK_05_the_image_is_built_from_the_checkout_less_what_no_image_is_to_have(user):

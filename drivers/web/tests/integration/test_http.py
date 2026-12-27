@@ -71,9 +71,10 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     env = {"PATH": f"{ui.tmp}/bin:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
     # A run that runs, open on the sandbox service: what a plugin's server starts is tied to its session (SBX-13).
     run = vscode_run.Running(ui.tmp, env, wait=lambda sid: vscode_run.listed(lambda path: json.load(ui(path)), sid))
-    [s], mirror = [s for s in json.load(ui("/api/state"))["sessions"] if s["id"] == run.id], run.mirror
+    mirror = run.mirror
+    s = until(lambda: next((s for s in json.load(ui("/api/state"))["sessions"] if s["id"] == run.id and s["workspace"]), None), 20)  # the service tells of it
     (ui.tmp / ".agent-workspaces/proj-20261112-ffffff").mkdir()  # another run's
-    assert s["workspace"] == str(mirror) and "vs-code" in s["plugins"]
+    assert s["workspace"] == "workspace/0a1b2c" and "vs-code" in s["plugins"]
 
     def docker_is(script):
         """For all but the run's own containers, which run on."""

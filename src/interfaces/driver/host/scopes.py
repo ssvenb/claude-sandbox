@@ -49,6 +49,10 @@ WHERE = {"system": "the sandbox's settings", "group": "the project group's setti
          "project": "the project's file", "profile": "an agent's profile (.agents[\"<agent>\"].profiles in the sandbox's settings)"}
 
 
+# USR-21: what a message about one of the user's own files that cannot be read ends with. Whether it is not there or not mounted, a container cannot tell.
+SEEN = "the sandbox sees only what ./install.sh mounted: run ./install.sh to have it mount the path, with --mount DIR where no setting names it"
+
+
 def settings_dir(env: dict) -> Path:
     """The sandbox's settings directory (SET-31): SANDBOX_SETTINGS_DIR, else ~/.config/claude-sandbox.
     Every file of it has a fixed name: settings.json, roles.json, auth.json, groups/<name>.json,
@@ -70,6 +74,8 @@ def _read(path: Path, what: str) -> dict:
     try:
         found = json.loads(path.read_text())
     except FileNotFoundError:
+        if path.is_symlink():
+            raise Die(f"{what} '{path}' is a link that leads to no file here: {SEEN}.") from None
         return {}
     except (OSError, ValueError, UnicodeDecodeError):
         found = None

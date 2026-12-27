@@ -37,7 +37,7 @@
       "env": "CLAUDE_MCP",
       "type": "object",
       "label": "MCP servers",
-      "description": "What a run may reach over MCP, per project group: the claude.ai connectors and the MCP servers of your Claude config (~/.claude.json) ticked. Their OAuth tokens stay on this machine, and the credential proxy lets through only these. None: none.",
+      "description": "What a run may reach over MCP, per project group: the claude.ai connectors and the MCP servers of your Claude config (~/.claude.json) ticked. A server you add there is known here with the next ./install.sh, or restart of this machine: the sandbox has that file as it was then. Their OAuth tokens stay on this machine, and the credential proxy lets through only these. None: none.",
       "fields": [
         {
           "key": "connectors",

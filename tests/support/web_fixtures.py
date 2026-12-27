@@ -1,6 +1,7 @@
 """The web's fixtures: its pages built, the server in a subprocess, chats on the stand-in run.sh, an
 agent that signs in. Registered for every test by the root conftest.py."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from support.harness import REPO, fake_engine
 
 sys.path.insert(0, str(REPO / "drivers/web"))
 from domain import sessions, state
-from support.web import STUB, UI, build_ui, vscode_engine  # noqa: F401
+from support.web import STUB, UI, build_ui, signed_in, vscode_engine  # noqa: F401
 
 from interfaces.driver.host import runs
 from interfaces.driver.host import sessions as held
@@ -45,8 +46,10 @@ def ui(tmp_path, ui_dist):
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
     env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
+           ADDRESSES: os.environ[ADDRESSES],  # the environment file does not say it (INST-90)
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")}
     host_environment(tmp_path, env)
+    signed_in(tmp_path)
     # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer (INST-142).
     sandbox = service_daemon(tmp_path, SANDBOX, env)
     # And its polling service, as its container has it answer (POLL-01: no client starts one).
@@ -173,16 +176,16 @@ def chat(tmp_path, monkeypatch, session_daemon):
 @pytest.fixture
 def signing_agent(tmp_path, monkeypatch):
     """An agent whose `signIn` is `cli login`: like `claude auth login`, it prints its link (in an OSC 8
-    hyperlink), then takes the code from stdin. `cli` is put in tmp_path; the caller puts it on a PATH."""
+    hyperlink), then takes the code from stdin, and leaves its login in ~/.a/login.json. `cli` is put in tmp_path; the caller puts it on a PATH."""
     agents = tmp_path / "agents"
     (agents / "a").mkdir(parents=True)
-    (agents / "a/agent.json").write_text(json.dumps({"signIn": ["cli", "login"]}))
+    (agents / "a/agent.json").write_text(json.dumps({"signIn": ["cli", "login"], "userFiles": [{"default": "~/.a", "kind": "directory", "writes": ["login.json"]}]}))
     (agents / "b").mkdir()
     (agents / "b/agent.json").write_text("{}")
     from interfaces.agent.host import agents as agent_interface
     monkeypatch.setattr(agent_interface, "ROOT", agents)  # where the driver interface's catalog finds agents (SEC-28: no AGENT_ROOT)
     cli = tmp_path / "cli"
     cli.write_text("#!/bin/sh\nprintf 'Opening\\nvisit: \\033]8;;https://claude.com/x?a=1\\007https://claude.com/x?a=1\\033]8;;\\007\\n'\n"
-                   "printf 'Paste code here if prompted > '\nread c\n[ \"$c\" = good ] || { echo 'Bad code'; exit 1; }\n")
+                   "printf 'Paste code here if prompted > '\nread c\n[ \"$c\" = good ] || { echo 'Bad code'; exit 1; }\nmkdir -p ~/.a && echo '{\"token\": \"new\"}' >~/.a/login.json\n")
     cli.chmod(0o755)
     return cli

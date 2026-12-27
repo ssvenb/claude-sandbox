@@ -31,6 +31,10 @@ jobs:
   changes:
     name: What changed
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: read  # the host image's label in the registry (CI-44)
     outputs:
       # A draft pull request runs no integration stage (CI-05), nor the model check (SPEC-10).
       core: ${{ !github.event.pull_request.draft && steps.filter.outputs.core || '' }}
@@ -46,9 +50,9 @@ jobs:
       spec: ${{ steps.push.outputs.spec || !github.event.pull_request.draft && steps.filter.outputs.spec || '' }}
       # On a push: the unit folders (pytest's, the page test runner's) of the components it changes and
       # each job's acceptance/ folders, space-separated; on a pull request that is not a draft, every
-      # unit folder (CI-05) and no acceptance folders alone.
-      unit: ${{ steps.push.outputs.unit || steps.units.outputs.unit }}
-      vitest: ${{ steps.push.outputs.vitest || steps.units.outputs.vitest }}
+      # unit folder (CI-05) and no acceptance folders alone; and every unit folder on a push that a host image is to be pushed for (CI-44).
+      unit: ${{ steps.image.outputs.unit || steps.push.outputs.unit || steps.units.outputs.unit }}
+      vitest: ${{ steps.image.outputs.vitest || steps.push.outputs.vitest || steps.units.outputs.vitest }}
       core_acceptance: ${{ steps.push.outputs.core_acceptance }}
       plugins_acceptance: ${{ steps.push.outputs.plugins_acceptance }}
       cross_acceptance: ${{ steps.push.outputs.cross_acceptance }}
@@ -83,6 +87,16 @@ jobs:
         id: units
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         run: python3 -I .github/ci.py units | tee -a "$GITHUB_OUTPUT"
+      # CI-44: no image is pushed of code whose unit tests failed on an earlier push and were not run again on this one.
+      - name: Every unit test (a push whose host image is another than the registry's)
+        id: image
+        if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          differs=$(python3 -I .github/host_image.py changed)
+          echo "the host image is to be built: $differs"
+          if [ "$differs" != false ]; then python3 -I .github/ci.py units | tee -a "$GITHUB_OUTPUT"; fi
       - name: The parts with tests to run
         id: parts
         env:
@@ -142,6 +156,8 @@ jobs:
               - Dockerfile
               - install.sh
               - install-host.sh
+              - .github/ci.py  # with host_image.py: their tests are among them (CI-45)
+              - .github/host_image.py
               - tests/integration/**
               - tests/acceptance/**
               - examples/roles/**  # the example roles' acceptance tests (tests/acceptance/test_example_role*.py)
@@ -397,6 +413,8 @@ jobs:
         run: |
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- . drivers/cli)}
           set -- $(python3 -I .github/ci.py share cross "$PART" "$@")
+          # libfaketime, by which the sweep's container has its hour in a minute (SVC-63).
+          case " $* " in *" drivers/cli/tests/acceptance/test_sweep_runs.py "*) sudo apt-get update -qq && sudo apt-get install -y -qq faketime ;; esac
           if [ $# -gt 0 ]; then uv run pytest -q -rs --durations=60 "$@" $XDIST; fi
 
   # Parts side by side, the tests of the one job they were split from, none twice and none left

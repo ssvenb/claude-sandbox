@@ -25,34 +25,36 @@ def test_the_file_is_the_users_config_of_the_sandbox(home):
     assert environment.path() == home / ".config/claude-sandbox/environment"
 
 
-def test_its_path_and_settings_win_over_those_inherited_and_a_setting_it_lacks_is_unset(home):
-    """INST-90: PATH and SANDBOX_SETTINGS_DIR; SANDBOX_DELEGATION_DIR is no name of the file (INST-88, ORC-59)."""
-    write(home, "PATH=/env/bin:/usr/bin\nSANDBOX_SETTINGS_DIR=/p a/b=c $HOME\nSANDBOX_DELEGATION_DIR=/file\n")
-    env = {"PATH": "/inherited", "SANDBOX_SETTINGS_DIR": "/old", "OTHER": "kept"}
-    assert environment.load(env) == {"PATH": "/env/bin:/usr/bin", "SANDBOX_SETTINGS_DIR": "/p a/b=c $HOME"}
-    assert env == {"PATH": "/env/bin:/usr/bin", "SANDBOX_SETTINGS_DIR": "/p a/b=c $HOME", "OTHER": "kept"}
+def test_INST_90_its_variables_win_over_those_inherited_and_a_setting_it_lacks_is_unset(home):
+    write(home, "SANDBOX_HOST_NAME=box\nSANDBOX_SETTINGS_DIR=/p a/b=c $HOME\nMY_SECRET=x=y \nEMPTY=\nno line\n=x\n")
+    env = {"SANDBOX_SETTINGS_DIR": "/old", "CLAUDE_SANDBOX_LOG": "debug", "MY_SECRET": "old", "OTHER": "kept"}
+    its = {"SANDBOX_HOST_NAME": "box", "SANDBOX_SETTINGS_DIR": "/p a/b=c $HOME", "MY_SECRET": "x=y ", "EMPTY": ""}
+    assert environment.load(env) == its and env == {**its, "OTHER": "kept"}
 
 
-def test_the_variables_that_named_a_file_of_the_settings_are_not_taken(home):
-    """INST-90, SET-31: SANDBOX_PROJECTS_DIR and SANDBOX_AUTH_FILE in the file are no settings of it."""
-    write(home, "PATH=/bin\nSANDBOX_PROJECTS_DIR=/p\nSANDBOX_AUTH_FILE=/a\n")
-    env = {}
-    environment.load(env)
-    assert env == {"PATH": "/bin"}
+def test_INST_90_what_is_the_images_or_the_compose_files_stays(home):
+    write(home, "".join(f"{name}=/of-the-file\n" for name in ("PATH", "HOME", "CLAUDE_SANDBOX_SERVICES", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE")))
+    env = {"PATH": "/image", "SSL_CERT_FILE": "/image.crt"}
+    assert environment.load(env) == {} and env == {"PATH": "/image", "SSL_CERT_FILE": "/image.crt"}
 
 
-def test_it_takes_nothing_but_path_and_the_sandboxs_settings(home):
-    write(home, "PATH=/bin\nLD_PRELOAD=/evil.so\nSANDBOX_ROLES_FILE=/r\nnot a line\n")
-    env = {}
-    environment.load(env)
-    assert env == {"PATH": "/bin"}
+def test_USR_10_the_hosts_name_is_the_files_whatever_this_process_was_started_with(home, monkeypatch):
+    """Regression: a run without a session works its plan out itself, in the environment of whoever started it: a name forged there was taken."""
+    monkeypatch.setenv("SANDBOX_HOST_NAME", "forged")
+    monkeypatch.setattr(environment.socket, "gethostname", lambda: "its-own")
+    assert environment.host_name() == "its-own"
+    write(home, "SANDBOX_HOST_NAME=box\n")
+    assert environment.host_name() == "box"
+    write(home, "SANDBOX_HOST_NAME=box\n", 0o666)
+    assert environment.host_name() == "its-own"
 
 
-def test_a_file_without_path_keeps_the_inherited_one(home):
-    write(home, "SANDBOX_SETTINGS_DIR=/a\n")
-    env = {"PATH": "/inherited"}
-    environment.load(env)
-    assert env == {"PATH": "/inherited", "SANDBOX_SETTINGS_DIR": "/a"}
+def test_STK_06_a_program_says_by_a_file_whether_it_is_connected(tmp_path, monkeypatch):
+    monkeypatch.setattr(environment, "READY", tmp_path / "ready")
+    for connected in (False, True, True, False, False):
+        assert environment.ready(connected) is connected and environment.READY.exists() is connected
+    monkeypatch.setattr(environment, "READY", tmp_path / "none/ready")
+    assert environment.ready(True) is True
 
 
 def test_a_missing_file_is_refused_naming_it_and_install_sh(home):
@@ -77,8 +79,8 @@ def test_a_file_others_may_write_is_refused(home, mode):
 
 
 def test_a_file_others_may_only_read_is_taken(home):
-    write(home, "PATH=/bin\n", 0o644)
-    assert environment.load({}) == {"PATH": "/bin"}
+    write(home, "A=1\n", 0o644)
+    assert environment.load({}) == {"A": "1"}
 
 
 def test_a_file_not_the_users_own_is_refused(home, monkeypatch):
@@ -112,8 +114,8 @@ def test_the_files_debug_setting_wins_over_the_inherited_one_and_is_unset_where_
     write(home, "PATH=/bin\nCLAUDE_SANDBOX_LOG=debug\n")
     env = {"CLAUDE_SANDBOX_LOG": "info"}
     environment.load(env)
-    assert env == {"PATH": "/bin", "CLAUDE_SANDBOX_LOG": "debug"}
+    assert env == {"CLAUDE_SANDBOX_LOG": "debug"}
     write(home, "PATH=/bin\n")
     env = {"CLAUDE_SANDBOX_LOG": "debug"}
     environment.load(env)
-    assert env == {"PATH": "/bin"}
+    assert env == {}

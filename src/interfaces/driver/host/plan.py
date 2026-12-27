@@ -184,7 +184,7 @@ def _readable(path: Path, out: Gathered, warned: bool = True) -> bool:
             return stat.S_ISREG(os.fstat(f.fileno()).st_mode)
     except OSError as e:
         if warned:
-            out.notes.append(f"{path} cannot be read: {e.strerror}; the run goes on without it")
+            out.notes.append(f"{path} cannot be read: {e.strerror}; the run goes on without it ({scopes.SEEN})")
         return False
 
 
@@ -203,6 +203,7 @@ def _host_files(out: Gathered, env: dict, owners) -> dict:
             had = path.is_absolute() and (_directory(out, path, place) if declared["kind"] == "directory" else _readable(path, out, warned=False))
             if not had:
                 left[var] = str(path)
+                out.notes.append(f"{var}: {path} is not there, or cannot be read: {scopes.SEEN}")
                 continue
             if declared["kind"] == "file":
                 out.add(place, path)

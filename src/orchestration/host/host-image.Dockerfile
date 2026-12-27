@@ -48,6 +48,6 @@ own = [home, *(os.path.join(home, d) for d in (".local", ".local/state", ".local
 # The code, as the checkout has it: the files' modes are part of what an agent's image is built from. It is the user's to read,
 # as in the checkout, and nobody's to write: a container's root file system is read-only.
 COPY --chown=$USER_UID:$USER_GID checkout/ /opt/claude-sandbox/
-RUN python3 -m compileall -q /opt/claude-sandbox/src
+RUN python3 -m compileall -q /opt/claude-sandbox/src /opt/claude-sandbox/drivers
 COPY commit /opt/claude-sandbox.commit
 WORKDIR /

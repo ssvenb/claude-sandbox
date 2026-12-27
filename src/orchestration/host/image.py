@@ -27,9 +27,16 @@ def tag(agent: str, kind: str, name: str) -> str:
     return f"{REPOSITORY}:{part[:128 - len(digest) - 1]}-{digest}"
 
 
+def sign_in_tag(agent: str) -> str:
+    """The tag of an image built for a sign-in of the agent, which has none of a session's yet (SBX-58)."""
+    digest = hashlib.sha256(f"{agent}:sign-in".encode()).hexdigest()[:12]
+    return f"{REPOSITORY}:{re.sub(r'[^A-Za-z0-9_.-]', '-', agent)[:100]}-sign-in-{digest}"
+
+
 LABEL = "claude-sandbox.inputs"
 OWNER = "claude-sandbox.owner"  # whose it is, by uid: the backend's own, set as it builds one
-# Whose a session's image is (INST-136, INST-138): its agent, "project" or "group", and the name.
+# Whose a session's image is (INST-136, INST-138): its agent, "project" or "group", and the name. One built for a sign-in (SBX-58) has its agent's alone, and
+# "sign-in" for a kind.
 AGENT_LABEL, KIND_LABEL, NAME_LABEL = "claude-sandbox.agent", "claude-sandbox.kind", "claude-sandbox.name"
 FILE_LABEL = "claude-sandbox.file"  # a project's: its file's absolute path, wherever it is
 HOST_REPOSITORY = "claude-sandbox-host"  # the host image (STK-05), which the services run

@@ -16,7 +16,8 @@ run's deletion: for good, or kept while something keeps it.
                                    or a run it started has a record (SVC-54..SVC-56): then kept, its
                                    record marked `"deleted": true`. What failed, as agents.forget_run says it
     sweep_deleted_runs(env, say)   the kept runs that nothing keeps any more deleted for good (SVC-57..
-                                   SVC-60, SVC-62): run.sh --sweep-runs (SVC-61); its exit status
+                                   SVC-60, SVC-62): the sweep's container's alone (sweeper.py, SVC-65); its exit status
+    sweep_now(env, say)            one asked of that container (SBX-55): each line it says, its exit status: run.sh --sweep-runs (SVC-61)
 
 A record's keys besides pin's (config.pin): "project" (its project, a project group's run's the one it
 was started on, else ""), "group" (a project group's run's group, else ""), "works_on" (the branch it works on), "role", "parent" (the RUN_ID of the
@@ -32,7 +33,10 @@ from __future__ import annotations
 import datetime
 import re
 
-from . import config, get_logger, kept as store
+from interfaces.service.host.client import Error
+from interfaces.service.host.sandbox import sweep_now as asks_for_a_sweep
+
+from . import Die, config, get_logger, kept as store
 
 LOG = get_logger("driver interface")
 
@@ -237,6 +241,21 @@ def sweep_deleted_runs(env: dict, say) -> int:
     except store.Busy:
         say("Another sweep of the kept runs is running already: this one deletes nothing.")
         return 0
+
+
+def sweep_now(env: dict, say) -> int:
+    try:
+        with asks_for_a_sweep(env) as stream:
+            for said in stream:
+                if "error" in said:
+                    raise Die(said["error"]["message"])
+                if "line" in (event := said.get("event") or {}):
+                    say(event["line"])
+                elif "exit" in event:
+                    return event["exit"]
+    except Error as e:
+        raise Die(e.message) from None
+    raise Die("the sandbox service went before the sweep was over")
 
 
 def _sweep(env: dict, say) -> int:

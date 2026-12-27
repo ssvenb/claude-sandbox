@@ -4,7 +4,7 @@ import os
 import pytest
 
 from acceptance.installers import ME, calls, changes, drivers, tree
-from acceptance.migrating import SANDBOX_UNIT, SERVICES, names_the_script
+from acceptance.migrating import SANDBOX_UNIT, SERVICES, SWEEP, names_the_script
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 OF_BEFORE = "[Service]\nExecStart=/of/the/version/before\n"
@@ -52,14 +52,14 @@ def test_MIG_03_help_is_shown_all_the_same(host):
 
 
 def test_MIG_01_install_sh_touches_no_other_unit_of_the_version_before_and_ends_no_session(host):
-    """MIG-01: units of the services of before are there, without the sandbox service's: install.sh, which goes by that one alone (MIG-03), goes on, leaves each as it is, tells systemd nothing of them and speaks of no session that ends."""
+    """MIG-01, STK-30: units of the services and of the sweep of before are there, without the sandbox service's: install.sh, which goes by that one alone (MIG-03), goes on, leaves each as it is, tells systemd nothing of them and speaks of no session that ends."""
     host.session()
-    others = [unit for unit in SERVICES if unit != SANDBOX_UNIT]
+    others = [unit for unit in (*SERVICES, *SWEEP) if unit != SANDBOX_UNIT]
     folder = with_units(host, *others)
     done = host.install(root=drivers(host))
     assert done.returncode == 0, done.stdout[-1000:] + done.stderr[-2000:]
     another = [unit for unit in others if not (folder / unit).is_file() or (folder / unit).read_text() != OF_BEFORE or not (folder / "default.target.wants" / unit).is_symlink()]
     assert not another, f"MIG-01: install.sh removed or wrote units of the version before: {another}"
-    told = [c for c in calls(done, "systemctl --user") if any(unit in c for unit in SERVICES)]
+    told = [c for c in calls(done, "systemctl --user") if any(unit in c for unit in (*SERVICES, *SWEEP))]
     assert not told, f"MIG-01: install.sh told systemd of the version before's units: {told}"
     assert "/workspace" not in done.stdout + done.stderr and "resume" not in done.stdout, done.stdout[-1500:]

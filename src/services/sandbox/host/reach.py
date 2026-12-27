@@ -16,8 +16,9 @@ import re
 
 from services.interface import wire
 
-NAMES = re.compile(rf"sandbox-[0-9a-f]{{6}}|claude-sandbox-(?:run|executor|plugin)-.*|claude-sandbox-(?:{'|'.join(wire.SERVICES)})-[0-9]+")
-KEPT = r"claude-sandbox\.(?:owner|kind|service|session|run|home|container|tied|log|mounted|inputs|agent|name|file|host-image|arg\.)"
+BESIDE = "web|web-server|orchestrator|sweep|user-executor"  # the stack's containers beside the services' (STK-30); its sign-in's goes with an agent's (SBX-57)
+NAMES = re.compile(rf"sandbox-[0-9a-f]{{6}}|claude-sandbox-(?:run|executor|plugin|sign-in)-.*|claude-sandbox-(?:{'|'.join(wire.SERVICES)}|{BESIDE})-[0-9]+")
+KEPT = r"claude-sandbox\.(?:owner|kind|service|session|run|home|container|tied|log|mounted|inputs|agent|name|file|host-image|sign-in|arg\.)"
 LABEL = re.compile(rf"{KEPT}(?:(?<=arg\.).*)?", re.DOTALL)
 COMPOSE = ("com.docker.compose.project", "claude-sandbox")  # by which Docker Compose finds the services' containers; another project's is anybody's
 IMAGES = ("claude-sandbox-host", "claude-agent")

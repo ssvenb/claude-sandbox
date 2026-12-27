@@ -16,7 +16,8 @@ import shlex
 
 from support.harness import REPO
 
-PORT, MANAGEMENT, SIGNAL, KEYS = 4443, 33080, 33081, 33082  # ocserv's; NetBird's servers'; where the test's own key is to be had
+# Below 32768: from there on Linux gives ports to the connections that are opened, one of which may have it.
+PORT, MANAGEMENT, SIGNAL, KEYS = 4443, 23080, 23081, 23082  # ocserv's; NetBird's servers'; where the test's own key is to be had
 CORP_DNS, CORP = "10.99.0.1", {"intranet.corp.test": "10.77.1.2"}
 OCSERV = f"""auth = "plain[passwd=/etc/ocserv/test.passwd]"
 tcp-port = {PORT}
@@ -117,9 +118,9 @@ def netbird(host) -> None:
     host.sh(f"systemd-run --quiet --unit cs-test-keys python3 -I -m http.server {KEYS} --bind 0.0.0.0 --directory /root/netbird/www")
     for image in ("management", "signal"):
         host.sh(f"docker pull --quiet netbirdio/{image}:{version()}", timeout=600)
-    host.docker("run", "--detach", "--name", "cs-test-signal", "--network", "host", f"netbirdio/signal:{version()}", "--port", str(SIGNAL), "--metrics-port", "33091", "--log-file", "console")
+    host.docker("run", "--detach", "--name", "cs-test-signal", "--network", "host", f"netbirdio/signal:{version()}", "--port", str(SIGNAL), "--metrics-port", "23091", "--log-file", "console")
     host.docker("run", "--detach", "--name", "cs-test-management", "--network", "host", "--env", "NB_DISABLE_GEOLOCATION=true", "--volume", "/root/netbird/etc:/etc/netbird", f"netbirdio/management:{version()}", "--port", str(MANAGEMENT),
-                "--metrics-port", "33090", "--log-file", "console", "--disable-anonymous-metrics", "--dns-domain", "mesh.test")
+                "--metrics-port", "23090", "--log-file", "console", "--disable-anonymous-metrics", "--dns-domain", "mesh.test")
     assert host.until(lambda: api(host, "GET", "groups") is not None, 90, 1), f"the check itself: NetBird's management server does not answer: {host.run('docker logs --tail 40 cs-test-management').said}"
 
 

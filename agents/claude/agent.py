@@ -81,7 +81,7 @@ def home(run):
     except Error as e:
         if e.kind != "not_found":
             raise
-        run.die(f"there is no Claude config directory at {source} (CLAUDE_HOME_DIR), or turn CLAUDE_HOME_MOUNT off.")
+        run.die(f"there is no Claude config directory at {source} (CLAUDE_HOME_DIR), or turn CLAUDE_HOME_MOUNT off: {e.message}")
     # The memory of a container before goes; and where the agent left something else than a directory on its way (a link out
     # of the copy, say), that goes first: the service writes and removes through none (AGS-10).
     for path in ("projects/-workspace/memory", "projects/-workspace", "projects"):

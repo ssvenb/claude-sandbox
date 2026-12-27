@@ -1,5 +1,6 @@
 """src/orchestration/host/stack.py: install.sh's part of the services' stack over the runtime port, the broker stood in for: what the host image is made
 of (STK-05, STK-16), when it is built and which images go (STK-13), and what stops it (STK-09, STK-15)."""
+import io
 import json
 import os
 import shutil
@@ -21,7 +22,7 @@ def root(tmp_path):
     root = tmp_path / "a checkout"
     for file, text in {"Dockerfile": "FROM x\n", "src/a/host/x.py": "1\n", "src/a/tests/unit/test_x.py": "t\n", "src/a/host/__pycache__/x.pyc": "c\n", "plugins/p/plugin.json": '{"hostPackages": ["openssl", "jq"]}',
                        "plugins/p/tests/test_p.py": "t\n", "plugins/p/.env.local": "SECRET\n", "plugins/p/k.private-key.pem": "SECRET\n", "plugins/q/plugin.json": "{}",
-                       "agents/a/agent.json": '{"hostPackages": ["openssl", "git"]}', "web/x.ts": "w\n", "uv.lock": "l\n", "pyproject.toml": "p\n", ".git/config": "SECRET\n", ".env": "SECRET\n",
+                       "agents/a/agent.json": '{"hostPackages": ["openssl", "git"]}', "drivers/d/main.py": "d\n", "drivers/d/tests/unit/test_d.py": "t\n", "web/x.ts": "w\n", "uv.lock": "l\n", "pyproject.toml": "p\n", ".git/config": "SECRET\n", ".env": "SECRET\n",
                        "src/broker/compose.yml": (REPO / "src/broker/compose.yml").read_text()}.items():
         (root / file).parent.mkdir(parents=True, exist_ok=True)
         (root / file).write_text(text)
@@ -68,7 +69,7 @@ def test_STK_05_the_image_is_made_of_the_checkouts_code_its_lock_the_hosts_certi
     [built] = port.built
     assert built["args"]["HOST_PACKAGES"] == "git jq openssl" and built["args"]["USER_UID"] == ME and built["labels"][image.HOST_LABEL]
     code = {f.removeprefix("checkout/") for f in built["files"] if f.startswith("checkout/")}
-    assert code == {"Dockerfile", ".dockerignore", "src/a/host/x.py", "src/broker/compose.yml", "plugins/p/plugin.json", "plugins/p/link", "plugins/q/plugin.json", "agents/a/agent.json"}
+    assert code == {"Dockerfile", ".dockerignore", "src/a/host/x.py", "src/broker/compose.yml", "plugins/p/plugin.json", "plugins/p/link", "plugins/q/plugin.json", "agents/a/agent.json", "drivers/d/main.py"}
     assert {k: v for k, v in built["files"].items() if not k.startswith("checkout/") and k != "Dockerfile"} == {
         "environment/uv.lock": b"l\n", "environment/pyproject.toml": b"p\n", "certificates/host.crt": b"CERTIFICATES", "commit": b"unknown\n"}
     assert built["files"]["Dockerfile"] == stack.RECIPE.read_bytes() and b"SECRET" not in b"".join(v for v in built["files"].values() if isinstance(v, bytes))
@@ -125,17 +126,31 @@ def test_STK_13_INST_135_the_users_earlier_host_images_go_and_no_other(port):
 
 @pytest.fixture
 def broker(monkeypatch):
-    """The broker: `.said` what `stack.status` answers, or raises; `.ops` what it was asked."""
-    b = types.SimpleNamespace(said=None, ops=[], there="/run/x.sock")
+    """The broker: `.said` what `stack.status` answers, or raises (of a list, the next); `.ops` what it was asked, `.options` what each `stack.up` was handed; `.refuses` {a mount's path: why}."""
+    b = types.SimpleNamespace(said=None, ops=[], there="/run/x.sock", options=[], refuses={})
 
-    def ask(op, env=None):
+    def ask(op, args=None, env=None):
         b.ops.append(op)
-        if isinstance(b.said, Exception):
-            raise b.said
-        return b.said if op == "status" else None
+        if op == "up":
+            b.options.append(args)
+            for m in args["mounts"]:
+                if m["path"] in b.refuses:
+                    raise Refused(f"refused: the option mounts: {m['path']!r}: {b.refuses[m['path']]}")
+        said = b.said.pop(0) if isinstance(b.said, list) else b.said
+        if isinstance(said, Exception):
+            raise said
+        return said if op == "status" else None
     monkeypatch.setattr(stack.docker, "stack", ask)
     monkeypatch.setattr(stack.docker, "broker_socket", lambda env=None: b.there)
     return b
+
+
+def options(monkeypatch, *mounts, environment="A=1\n"):
+    monkeypatch.setattr(stack.sys, "stdin", io.StringIO(json.dumps({"mounts": list(mounts), "environment": environment})))
+
+
+def mount(path, named=False, write=False, **more):
+    return {"path": str(path), "source": str(path), "write": write, "named": named, **more}
 
 
 VERSION = int(stack.VERSION.search((REPO / "src/broker/compose.yml").read_text())[1])
@@ -168,6 +183,7 @@ def test_STK_21_the_stack_is_brought_up_and_nothing_is_made_in_the_home(root, br
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     port.fails = Failed("Docker is busy")
+    options(monkeypatch)
     stack.up(root)
     assert broker.ops == ["up"] and not list(home.iterdir())
     assert "earlier host images not removed: Docker is busy" in capsys.readouterr().err
@@ -181,6 +197,96 @@ def test_what_fails_is_said_as_install_shs(root, broker, capsys):
 
 def test_the_adapter_asks_the_broker_and_without_one_says_there_is_no_stack(monkeypatch):
     from orchestration.host import docker
-    with pytest.raises(Refused, match="Docker broker's"):
-        docker.stack("up", {"CLAUDE_SANDBOX_BROKER": "", "PATH": ""})
+    with pytest.raises(Refused, match="Docker broker"):
+        docker.stack("up", env={"CLAUDE_SANDBOX_STACK": "", "PATH": ""})
     assert json.dumps(sorted(docker.api.OPS)).count('"stack.') == 3
+
+
+# --- what the user's executor has mounted (USR-20), and whether all are ready (STK-06) ---------------------------------
+
+def fitted(root, monkeypatch, capsys, *mounts):
+    monkeypatch.setattr(stack.sys, "stdin", io.StringIO(json.dumps(list(mounts))))
+    stack.fit(root)
+    said = capsys.readouterr()
+    return json.loads(said.out), said.err
+
+
+def test_USR_20_what_cannot_be_mounted_is_left_out_with_a_warning_or_stops_it_where_mount_names_it(root, monkeypatch, capsys, tmp_path):
+    home = tmp_path / "home"
+    (home / "a").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    good = mount(home / "a", write=True)
+    for bad, why in ((mount(home), "the home directory"), (mount(tmp_path), "above the home directory"), (mount("/etc"), "the sandbox's image has"), (mount("/opt/claude-sandbox/src"), "the sandbox's image has"),
+                     (mount(home / "none"), "No such file"), (mount("/usr/share/doc", write=True), "read alone"), (mount(home / "b", why="it could not be made: x"), "it could not be made: x")):
+        found, said = fitted(root, monkeypatch, capsys, good, bad)
+        assert found == [{**good, "inside": False}] and bad["path"] in said and why in said, said
+        with pytest.raises(Die) as e:
+            fitted(root, monkeypatch, capsys, good, {**bad, "named": True})
+        assert f"--mount {bad['path']}: " in str(e.value) and why in str(e.value)
+
+
+def test_SEC_122_a_home_that_is_a_link_is_known_by_where_it_really_is(root, monkeypatch, capsys, tmp_path):
+    """Regression: `--mount` with the home's real path had all of it mounted."""
+    home, real = tmp_path / "home", tmp_path / "data/alice"
+    (real / ".local/state/claude-sandbox").mkdir(parents=True)
+    home.symlink_to(real)
+    monkeypatch.setenv("HOME", str(home))
+    for path, why in ((real, "the home directory"), (real.parent, "above the home directory"), (real / ".local/state/claude-sandbox", "the sandbox's own state")):
+        found, said = fitted(root, monkeypatch, capsys, mount(path))
+        assert found == [] and why in said, said
+
+
+def test_USR_20_what_lies_in_one_that_is_left_out_is_mounted_and_in_one_that_is_mounted_not_twice(root, monkeypatch, capsys, tmp_path):
+    """Regression: what lay in one that was then left out was lost with it, and no warning named it."""
+    home = tmp_path / "home"
+    (home / ".claude/sub").mkdir(parents=True)
+    (home / ".claude.json").write_text("{}")
+    monkeypatch.setenv("HOME", str(home))
+    written, file, sub = mount(home / ".claude", write=True), mount(home / ".claude.json"), mount(home / ".claude/sub")
+    found, said = fitted(root, monkeypatch, capsys, mount(home), written, file, sub, {**sub, "path": str(home / ".claude/elsewhere")})
+    assert {m["path"].removeprefix(str(home)): m["inside"] for m in found} == {"/.claude": False, "/.claude.json": False, "/.claude/sub": True, "/.claude/elsewhere": False}
+    assert f"{home}, which your settings name, is not mounted" in said and ".claude" not in said
+    assert [m["inside"] for m in fitted(root, monkeypatch, capsys, written, {**sub, "named": True})[0]] == [False, False], "`--mount` names it"
+
+
+def test_USR_20_what_lies_in_one_that_root_leaves_out_is_mounted(root, broker, port, monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    options(monkeypatch, mount("/b"), mount("/b/c"), mount("/a"))
+    stack.up(root)
+    handed = lambda: [[m["path"] for m in o["mounts"]] for o in broker.options]  # noqa: E731
+    assert handed() == [["/b", "/a"]] and "/b/c" not in capsys.readouterr().out
+    broker.options.clear()
+    broker.refuses = {"/b": "the host image has something of its own there"}
+    options(monkeypatch, mount("/b"), mount("/b/c"), mount("/a"))
+    stack.up(root)
+    said = capsys.readouterr()
+    assert handed() == [["/b", "/a"], ["/b/c", "/a"]] and "/b, which your settings name, is not mounted" in said.err and "/b/c (read alone)" in said.out
+
+
+def test_SEC_122_what_only_root_can_tell_is_left_out_with_a_warning_or_stops_it(root, broker, port, monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    broker.refuses = {"/b": "the host image has something of its own there"}
+    options(monkeypatch, mount("/a"), mount("/b"))
+    stack.up(root)
+    assert broker.options[-1] == {"environment": "A=1\n", "mounts": [{"path": "/a", "source": "/a", "write": False}]} and broker.ops == ["up", "up"]
+    assert "/b, which your settings name, is not mounted" in capsys.readouterr().err
+    options(monkeypatch, mount("/b", named=True))
+    with pytest.raises(Die, match="--mount /b: .*of its own"):
+        stack.up(root)
+    broker.said = Refused("refused: something else")
+    options(monkeypatch, mount("/a"))
+    with pytest.raises(Refused, match="something else"):
+        stack.up(root)
+
+
+def test_STK_06_it_is_waited_for_until_every_container_is_ready_and_those_that_are_not_are_named(root, broker, monkeypatch, capsys):
+    monkeypatch.setattr(stack, "LOOK", 0.01)
+    of = lambda **ready: {"containers": {n: {"ready": r} for n, r in ready.items()}}  # noqa: E731
+    broker.said = [of(agent=False, sweep=False), of(agent=True, sweep=False), of(agent=True, sweep=True)]
+    stack.ready(root)
+    assert broker.ops == ["status"] * 3 and "every container is ready" in capsys.readouterr().out
+    monkeypatch.setattr(stack, "READY", 0.05)
+    broker.said = of(agent=True, sweep=False)
+    with pytest.raises(Die) as e:
+        stack.ready(root)
+    assert "sudo journalctl -t claude-sandbox-sweep" in str(e.value) and "systemctl status claude-sandbox-stack.service" in str(e.value) and "-t claude-sandbox-agent" not in str(e.value)

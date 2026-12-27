@@ -46,13 +46,12 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from common.host import DEBUG_ENV, SANDBOX, get_logger
+from common.host import SANDBOX, get_logger
 
 from .. import sealed, wire
 from ..wire import Error
 from .jobs import Jobs
 
-ENVIRONMENT = ".config/claude-sandbox/environment"  # the host services' environment file (INST-88)
 CALLERS = ("driver", "plugin", "agent", "poll", "container", "sibling", "executor", "holder")  # `poll`: a plugin's or an agent's code without a run
 WATCH = 0.25  # seconds between two looks at whether each open run is still held
 UNHELD = 9.0  # seconds a run stays open that no connection holds (SVC-34: 8 to 10)
@@ -201,18 +200,6 @@ def version() -> str:
 
 
 # --- the checks before it listens ----------------------------------------------------------------------
-
-def debug_asked(home: Path) -> bool:
-    """SVC-07: whether the user's environment file asks for debug lines (LOG-12), all a service in a container takes of it: one that
-    is not there, or no file, asks for none."""
-    try:
-        fd = os.open(home / ENVIRONMENT, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-        with os.fdopen(fd, "rb") as f:
-            said = [line.partition(b"=")[2] for line in f.read().split(b"\n") if line.startswith(DEBUG_ENV.encode() + b"=")]
-    except OSError:
-        return False
-    return said[-1:] == [b"debug"]
-
 
 def _safe_directory(path: Path, own: bool) -> None:
     """SVC-11: not a link, a directory, the user's own; the service's own (`own`) closed to its
@@ -838,12 +825,9 @@ class Service:
 
     def main(self) -> int:
         """The daemon: refuses to start (exit status 1, saying why) or serves until SIGTERM or SIGINT.
-        Its environment is its container's, but for debug lines (SVC-07)."""
+        Its environment is its container's (SVC-07)."""
         os.umask(0o077)
         try:
-            os.environ.pop(DEBUG_ENV, None)
-            if debug_asked(wire.home()):
-                os.environ[DEBUG_ENV] = "debug"
             self.start()
         except (Refused, Error) as e:  # Error: what it keeps cannot be read at all
             self.log.error(f"cannot start: {e}")  # LOG-17

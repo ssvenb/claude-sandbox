@@ -632,18 +632,27 @@ def test_SEC_100_the_users_executor_without_a_sound_token_says_which_file_and_co
         ex.stop()
 
 
-def test_JOB_04_the_environment_files_settings_are_the_jobs(home, tree, poll):
-    """JOB-04, POLL-21: SANDBOX_SETTINGS_DIR inherited but not in the environment file is unset; the file's PATH is the
-    job's: the settings directory `paths` answers is HOME's default."""
-    file = home / ENVIRONMENT
-    file.write_text(f"PATH={home}/of-the-file:{os.environ['PATH']}\n{ADDRESSES}={os.environ[ADDRESSES]}\n")
-    ex = UsersExecutor(home, {"PATH": "/nowhere:" + os.environ["PATH"], "HOME": str(home), "SANDBOX_SETTINGS_DIR": str(home / "inherited")},
-                       root=tree.root).start()
+def test_JOB_04_INST_90_the_environment_files_variables_are_the_jobs_but_for_what_the_image_sets(home, tree, poll):
+    """JOB-04, INST-90, INST-88, POLL-21: the jobs have every variable of the environment file, one that `--env` named among them, each character as it is, over those of the executor's container: the settings directory `paths` answers is the
+    file's. PATH, HOME, the services' addresses and the variables that name certificates stay the container's, though the file has lines of them; the file itself is read by the program, and names no other to start."""
+    theirs = home / "theirs"
+    theirs.mkdir()
+    for name in ("projects", "groups", "settings.json", "auth.json"):
+        (home / ".config/claude-sandbox" / name).rename(theirs / name)
+    odd = "a b=c $HOME 'q' \"d\" %h \\e \x0c\u2028\x85\x1c."  # the last four end a line for Python's splitlines() alone
+    ours = {"PATH": os.environ["PATH"], "HOME": str(home), "SSL_CERT_FILE": "/of/the/image.crt", "GITHUB_API_URL": "http://of.the.container", "SANDBOX_SETTINGS_DIR": str(home / "inherited")}
+    (home / ENVIRONMENT).write_text(f"PATH=/of-the-file\nHOME=/of-the-file\nSSL_CERT_FILE=/of-the-file\nREQUESTS_CA_BUNDLE=/of-the-file\n{ADDRESSES}=poll=127.0.0.1:1\n"
+                                    f"SANDBOX_SETTINGS_DIR={theirs}\nSANDBOX_HOST_NAME=box\nGITHUB_API_URL=http://of.the.file\nMY_OWN={odd}\n")
+    ex = UsersExecutor(home, ours, root=tree.root)
+    ex.env[ADDRESSES] = os.environ[ADDRESSES]
+    ex.start()
     try:
-        assert poll.connected(), ex.said()
+        assert poll.connected(), f"INST-90: it goes by the file's addresses of the services, not its container's:\n{ex.said()}"
         said = poll.over(poll.start("paths", timeout=30))
-        assert json.loads(said["out"])["ok"]["settings_dir"] == str((home / ".config/claude-sandbox").resolve()), said
+        assert json.loads(said["out"])["ok"]["settings_dir"] == str(theirs.resolve()), said
         env = json.loads(poll.over(act(poll, say=True))["out"])["ok"]["env"]
-        assert f"{home}/of-the-file" in env["PATH"] and "/nowhere" not in env["PATH"], f"JOB-04: {env['PATH']}"
+        assert {k: env.get(k) for k in ("SANDBOX_HOST_NAME", "GITHUB_API_URL", "MY_OWN")} == {"SANDBOX_HOST_NAME": "box", "GITHUB_API_URL": "http://of.the.file", "MY_OWN": odd}, f"INST-90: {env}"
+        of_the_file = {k: v for k, v in env.items() if "/of-the-file" in v}
+        assert not of_the_file and env["HOME"] == str(home) and env.get("SSL_CERT_FILE") == "/of/the/image.crt", f"INST-90: {of_the_file or env}"
     finally:
         ex.stop()

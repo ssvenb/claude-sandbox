@@ -98,7 +98,7 @@ It describes the sandbox as it is. How it came to be so, stages 4 and 5 of the r
  ╔═══════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
  ║ L5  DRIVER INTERFACE        src/interfaces/driver/{host,container}                 composition root           ║
  ║     config: system · groups · roles · projects · scopes → resolved settings                                   ║
- ║     (auth.json in the same settings directory: its secrets read by the token providers and the proxy)         ║
+ ║     (kept by the sandbox service, the authentications by the credentials service; asked for in a job alone)   ║
  ║     which plugins and which agent run  →  their stages, in order  →  a run's sandbox                          ║
  ║     runs: start · resume · remove · the same as a process of its own                                          ║
  ║     a run's record: branch, target, project, role, parent (kept by the sandbox service); kept, marked deleted,║
@@ -141,10 +141,11 @@ It describes the sandbox as it is. How it came to be so, stages 4 and 5 of the r
  ║                                                                                                               ║
  ║   sandbox       (the session daemon) every session and its conversation · a run's host stage: its hooks as    ║
  ║                 the run's job · pass_* · pages' code · runtime · tied containers · a run's containers,        ║
- ║                 networks and image · the runs' records, for the driver interface                              ║
- ║   agent         plugins say, the agent gets (auth provided, home handed) · per-run home copies · the user's   ║
- ║                 agent login file (AGS-08) · the agents' sign-in, suggestions, models and forget-run hooks     ║
+ ║                 networks and image · the settings and the runs' records, for the driver interface             ║
+ ║   agent         plugins say, the agent gets (auth provided, home handed) · per-run home copies · each agent's   ║
+ ║                 login (AGS-08) · the agents' sign-in, suggestions, models and forget-run hooks                ║
  ║   credentials   put · remove · timed mints as jobs · token providers as jobs, cached · /run/credentials (ro)  ║
+ ║                 · the authentications with their files · the sandbox's own identity at Google                 ║
  ║   plugin data   the web UI's items · a plugin's private state (keys, known hosts, pids, logs, caches), per    ║
  ║                 run or per plugin                                                                             ║
  ║   credproxy     serve(routes) · stop: a route set per run; its data plane stays HTTP; providers as jobs       ║
@@ -203,14 +204,14 @@ layer 4's or above. A service reaches code of a higher layer only as a job it na
 | something that must know whether a run or a session lives | the service it is open on, or `data.runs()`; for a container, `workload.watch`; never a process ID |
 | a file a container is handed | a secret or a volume of the runtime port, named by the service whose it is ([volumes and secrets](../src/orchestration/spec/ARCHITECTURE.md#volumes-and-secrets-on-docker)); never a path |
 | something a container has to reach | an op of a service on that container's network, or a tunnel (SVC-87); never a socket or a published port |
-| something a service needs of the user's own files | a job of the user's executor ([jobs](../src/interfaces/driver/spec/ARCHITECTURE.md#jobs-and-their-executors)) |
-| something a driver shows or saves of the settings | the job `settings`, asked for with the sandbox service's op of that name (USR-19); never a file the driver opens |
-| a directory of the user's that the user's executor is to see | a manifest's `hostFiles` or `userFiles`, or a setting they read, from which install.sh works out [what is mounted](../src/interfaces/driver/spec/ARCHITECTURE.md#what-the-users-executor-has-mounted); never a mount of its own in the compose file |
+| something a service needs of what another keeps for the user (a setting, an authentication, a login) | a job of the stack's executor: the worker [`watch`](../src/interfaces/driver/spec/ARCHITECTURE.md#the-worker-watch), or a job that asks for it itself (USR-04); never a call of the other service |
+| something a driver shows or saves of the settings or the authentications | [the worker `settings`](../src/interfaces/driver/spec/ARCHITECTURE.md#the-settings-worker), asked for with the op of that name of the service that keeps it (USR-19); never a file the driver opens |
+| something more that the user enters | a collection of the service whose it is, saved through the worker `settings`, and in the export and the import (CFG-31); never a file in the home (USR-01) |
 | something the user says about the stack itself (where the web UI is published, say) | a flag of install.sh and an option of `stack.up` that root's program checks (STK-28, SEC-122) |
 | a driver that keeps running | a container in its manifest's `containers` (CMP-14, STK-30), with the `networks` it is on, and the version of the compose file's template; the web pages: the web server's image, never the drivers' |
 | a host program a plugin or an agent needs | a Debian package in its manifest's `hostPackages`, which the runs' image gets (STK-38) |
-| a file of the user's a plugin's or an agent's hook reads | its manifest's `hostFiles`, which the run's plan carries (USR-03); one several plugins need, with an authentication's type: the core's `kernel.json` (USR-11) |
-| a file of the user's own agent (its config directory, its login) that the agent's code has copied, read under a lock or written | the agent's manifest's `userFiles`, and in its `writes` what may be written (USR-17, AGS-14, AGS-15); it is in no plan |
+| something of the host's that a plugin's hook reads, as the certificates added to it are | an option of the stack that install.sh hands over, and a key of the manifest (`hostCertificates`) by which the run's plan carries it (STK-37, USR-03); never a path of the host |
+| an agent's login | the agent service's collection `logins`, given to that agent's own code alone (AGS-08); where its program has it in a container, the manifest's `login` says ([an agent's login](../src/interfaces/agent/spec/ARCHITECTURE.md#an-agents-login)) |
 | what a hook has to know of the host: a device, its name | `runtime.info` (RTM-05); `SANDBOX_HOST_NAME` of the plan (USR-10); never a look at the host itself |
 | a program of a plugin's that outlives its hook | `run.start_process`: a container of its own (SBX-38) |
 | a service's container, its mounts or networks | the compose file's template ([the stack](#the-stack)), and its version |
@@ -399,7 +400,7 @@ flowchart LR
   subgraph stack["services (network services)"]
     five["sandbox · agent · credentials · plugin-data · poll"]
     two["credproxy · delegation"]
-    drv["the other drivers · sweep · user-executor"]
+    drv["the other drivers · sweep · jobs"]
     web["the web UI server"]
   end
   subgraph webui["the web UI's front"]
@@ -438,7 +439,7 @@ networks of its own runs that are not open (NET-07) and none of another installa
 
 | Network | Kind | Members | Who on it, or on the way, could take a service's address or pass a connection on | What that gains |
 |---|---|---|---|---|
-| `services`, with the sandbox service's port on `127.0.0.1` | outbound | the seven services, the drivers, the user's executor; run.sh comes in by the port | any local user, who takes that port of `127.0.0.1` while the container is made anew; any local user can connect | nothing: without the key no handshake completes, and what is passed on stays encrypted (SEC-104) |
+| `services`, with the sandbox service's port on `127.0.0.1` | outbound | the seven services, the drivers, the stack's executor; run.sh comes in by the port | any local user, who takes that port of `127.0.0.1` while the container is made anew; any local user can connect | nothing: without the key no handshake completes, and what is passed on stays encrypted (SEC-104) |
 | the drivers' own, by their manifests | as the manifest says | the containers that the manifest puts there (the web UI's) | | |
 | `R-own` | isolated | the run's container, its executor's, its plugins' processes, every service | the executor's and the plugins' containers, whose code is the user's plugins: with raw packets they can draw the traffic of the run's container, whose key is the driver's, to themselves | nothing, for the same reason. Before stage 4's handshake it would have been the driver's token |
 | `R-agent` | isolated | the agent's container, credproxy, delegation where the run orchestrates, the plugins' processes that serve it | **the agent**, root in its container when it wants: it can pose as credproxy or delegation, or as the plugin's process, to the others there | nothing of a service: only `container@R`'s own connections run there, whose key the agent has anyway. The plugin's process reaches the services over `R-own` |
@@ -457,7 +458,7 @@ networks of its own runs that are not open (NET-07) and none of another installa
   rests on lab/029, nor on lab/038's firewall rule, which the user decided against.
 - **The host's own loopback** no container reaches, whatever network it is on (NET-09, CPX-10, USR-14, USR-15). The user has decided that a run whose route, proxy or credential's
   address lies there is refused at its start, with the remedy: let that program listen on an address of Docker's bridge too, and name it as `host.docker.internal`. A relay
-  through the user's executor was weighed and not taken: it would open the host's loopback to a container. A job without a run does not reach it either, being in the user's executor's container (USR-25); `./install.sh` alone is on the host.
+  through the stack's executor was weighed and not taken: it would open the host's loopback to a container. A job without a run does not reach it either, being in the stack's executor's container (USR-25); `./install.sh` alone is on the host.
 - **Cost of a start**: at most 7 networks and about 10 connects, 1.5 to 2 s one after another by lab/031's figures (0.06 s and 0.15 s each),
   less where they are made side by side.
 
@@ -836,9 +837,9 @@ flowchart TD
 
 ```
 a driver (run.sh, the web UI, the orchestrator) hands the sandbox service the run's arguments and environment
-  ├─ the user's executor, for the sandbox service (the job `plan`: the driver interface, src/interfaces/driver/host/runs.py): loads
-  │  the project's file, resolves the agent and the enabled plugins, validates config + capabilities, reads the
-  │  files the run needs: the run's plan (USR-02). The sandbox service makes the
+  ├─ the stack's executor, for the sandbox service (the job `plan`: the driver interface, src/interfaces/driver/host/runs.py): asks the
+  │  services for the settings, resolves the agent and the enabled plugins, validates config + capabilities, asks for the
+  │  authentications the run names: the run's plan (USR-02). The sandbox service makes the
   │  run's own network and starts the run's container, whose holder starts the run's process; all below happens in there
   ├─ works out the run's own branch name once when the run is created and keeps it with the run (SET-78);
   │  a resumed run takes it from there (SET-79); hands RUN_BRANCH (--branch's, else that one, SET-80)

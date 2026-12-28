@@ -1,0 +1,891 @@
+diff --git a/agents/copilot/spec/REQUIREMENTS.md b/agents/copilot/spec/REQUIREMENTS.md
+index 8a0ca428..0fbb6b6b 100644
+--- a/agents/copilot/spec/REQUIREMENTS.md
++++ b/agents/copilot/spec/REQUIREMENTS.md
+@@ -28,5 +28,5 @@ What `agents/copilot` shall do. What holds of more than one component is in [the
+ - **AGT-47** If the copilot agent is to run Copilot CLI on the login of the dashboard's sign-in (AGT-33) and the one that the agent service keeps holds no token in plain text, then the sandbox shall stop the start with an error message saying to sign in to Copilot on the dashboard or to pick a `copilot-token`.
+ - **AGT-48** Where the copilot agent declares its routes, the copilot agent's container shall get `COPILOT_DEBUG_GITHUB_API_URL=http://127.0.0.1:47930`, `COPILOT_API_URL=http://127.0.0.1:47931` and `COPILOT_GITHUB_TOKEN=proxied-on-the-host`, so that Copilot CLI (1.0.120) sends every request of both APIs through the proxy.
+ - **AGT-50** Where a plugin supplies the agent's credentials itself (`agent_auth_provide`), the run's profile sets no `auth` and the agent service keeps no login of Copilot, the copilot agent shall declare neither Copilot route, and its container shall get none of `COPILOT_DEBUG_GITHUB_API_URL`, `COPILOT_API_URL` and `COPILOT_GITHUB_TOKEN` from the copilot agent.
+-- **AGT-93** The copilot agent shall have a sign-in (AGS-11, AGS-16): `copilot login`, run in a container of its session image with a configuration that has Copilot CLI store its token in plain text, its login file being the `config.json` that this leaves, and its manifest saying that it shows a code (`signInCode`).
++- **AGT-93** The copilot agent shall have a sign-in (AGS-11, AGS-16): `copilot login`, run in a container of its session image with `CI=true` in its environment, so that it shows an address and a code and waits for no browser of its own, and with a configuration that has Copilot CLI store its token in plain text, its login file being the `config.json` that this leaves, and its manifest saying that it shows a code (`signInCode`); the sandbox shall refresh no such login: one that has lapsed another sign-in replaces.
+ - **AGT-95** The copilot agent shall start a run that is not resumed on a `~/.copilot` that holds what the sandbox's settings, the enabled plugins and the agent's own files give the run, and nothing of the user's own home on the host.
+diff --git a/agents/copilot/spec/models/copilot/copilot.smt2 b/agents/copilot/spec/models/copilot/copilot.smt2
+index a8e76988..b3f98752 100644
+--- a/agents/copilot/spec/models/copilot/copilot.smt2
++++ b/agents/copilot/spec/models/copilot/copilot.smt2
+@@ -104,7 +104,7 @@
+ (clause AGT-47@228be3f99cec (and loaded copilot by-login (not login-ok)) (startup stops))
+ (clause AGT-48@1b899c1f3b9a (and up copilot own-cred) (container-env proxied))
+ (clause AGT-50@a3993d825397 (and up copilot by-plugin) (api-route none) (github-route none) (container-env none))
+-(not-modelled AGT-93@ed1341995337 "which command signs in to Copilot and where its login lies: a standalone fact; a sign-in's outcome is the services'")
++(not-modelled AGT-93@f5201885173d "which command signs in to Copilot and where its login lies: a standalone fact; a sign-in's outcome is the services'")
+ (clause AGT-95@ca92b5f4bcee (and up copilot (not resumed)) (home-from sandbox-alone))
+ 
+ ; --- SECURITY.md: Agents › copilot -----------------------------------------------------------------------
+diff --git a/plugins/token-auth/spec/REQUIREMENTS.md b/plugins/token-auth/spec/REQUIREMENTS.md
+index 76b88455..b79ba969 100644
+--- a/plugins/token-auth/spec/REQUIREMENTS.md
++++ b/plugins/token-auth/spec/REQUIREMENTS.md
+@@ -38,7 +38,7 @@ What `plugins/token-auth` shall do. What holds of more than one component is in
+ - **TOK-36** Where a github-app token entry sets no `permissions` and its configuration has a repo and is not a project group's run (TOK-69), the github-app minter shall ask for the configuration's `github-token` with the permissions the entry's `access` names (default `write`): `write` (contents, pull requests, issues, actions and workflows: write), `merge` (contents and pull requests: write), `review` (pull requests: write) or `read`, each with read on contents, pull requests, issues, actions, checks and statuses.
+ - **TOK-37** The github-app minter shall always ask for `metadata: read`.
+ - **TOK-38** If a run's github-app token entry's `access` is not `write`, `merge`, `review` or `read`, or its `permissions` is not a map of GitHub's repository permissions to `read` or `write`, then the token-auth plugin shall stop the run with an error message naming what is wrong.
+-- **TOK-67** If a run's github-app authentication has no private key file, or the user cannot read it, then the token-auth plugin shall stop the run with an error message naming the authentication.
++- **TOK-67** If a run's github-app authentication has no private key file, then the token-auth plugin shall stop the run with an error message naming the authentication.
+ - **TOK-14** While a run lasts, the sandbox shall mint each of its tokens again every 40 minutes in the background (tokens live 1 hour).
+ - **TOK-15** The sandbox shall track each token's refresh deadline in wall-clock time, checked once a minute, so that a suspended host re-mints as soon as it wakes.
+ - **TOK-16** If a refresh fails, then the sandbox shall keep the previous token and retry a minute later.
+diff --git a/plugins/token-auth/spec/models/token-auth/token-auth.smt2 b/plugins/token-auth/spec/models/token-auth/token-auth.smt2
+index 23d4ace4..f579870c 100644
+--- a/plugins/token-auth/spec/models/token-auth/token-auth.smt2
++++ b/plugins/token-auth/spec/models/token-auth/token-auth.smt2
+@@ -187,7 +187,7 @@
+ (clause TOK-36@7ed4c33ec53c (and gh-kind has-repo (not group-run) (not perms-set) (not perms-wrong) (= access a-read)) (gh-asks acc-read))
+ (clause TOK-37@822431c0c730 gh-kind (gh-metadata read))
+ (clause TOK-38@79dc9beac133 (and stop-perms (not stop-entries)) (run-stops yes))
+-(clause TOK-67@5d6b460d9e4b (and stop-key (not stop-entries)) (run-stops yes))
++(clause TOK-67@7d255b932759 (and stop-key (not stop-entries)) (run-stops yes))
+ (not-modelled TOK-14@d60dbc43b594 "when tokens are minted again (every 40 minutes): timing, no outcome of the model")
+ (not-modelled TOK-15@d771b6421bd1 "how the refresh deadline is tracked: timing, no outcome of the model")
+ (clause TOK-16@c9063282b3df (and in-run (not stops) (or mounted gcp-kind) refresh-fails) (refresh kept))
+diff --git a/src/broker/spec/ARCHITECTURE.md b/src/broker/spec/ARCHITECTURE.md
+index 297fe902..71eef1c1 100644
+--- a/src/broker/spec/ARCHITECTURE.md
++++ b/src/broker/spec/ARCHITECTURE.md
+@@ -49,10 +49,10 @@ taken over all the same, it would have:
+ |---|---|
+ | through the broker | containers of the user's from the sandbox's images, with the features a plugin may ask for, a way out to the internet, and mounts from the sandbox's own directories alone (SEC-118); every run's containers, networks and images, which it could end or run commands in |
+ | through its mounts | the sessions, the runs' records, the mirrors, home copies, projects' data and plugins' volumes, and the secrets of the runs; nothing of the user's home |
+-| through the service key, which each service has | every identity at every service: as the driver, the agents' login refresh, the credential proxy and what the other services keep; and so, over the jobs of the user's executor, [what that has mounted](../../interfaces/driver/spec/ARCHITECTURE.md#what-the-users-executor-has-mounted): the settings with the authentications, the agents' logins. It could change the settings, and so what later runs do |
+-| not | root on the host, `privileged`, a namespace, a device beyond the features, Docker's socket or a mount of the host's own (SEC-105, SEC-118); another user's containers and networks (SEC-106); the stack's definition and options, or a command in another container of it (SEC-108, SEC-119, SEC-123); the rest of the user's home (SEC-129) |
++| through the service key, which each service has | every identity at every service: as the driver, the agents' login refresh, the credential proxy and what the other services keep; and so, as the stack's executor and as an agent's code, everything that the user has entered: the settings, the authentications with their files and the tokens signed for them (SEC-147), the agents' logins. It could change the settings, which it keeps itself, and so what later runs do |
++| not | root on the host, `privileged`, a namespace, a device beyond the features, Docker's socket or a mount of the host's own (SEC-105, SEC-118); another user's containers and networks (SEC-106); the stack's definition and options, or a command in another container of it (SEC-108, SEC-119, SEC-123); the signing key (SEC-140); anything of the user's home, which no container has (USR-01) |
+ 
+-So it is worth the user's authentications and logins, and neither the rest of the user's account nor the host. A key for each service would narrow it further; the user decided against it for stage 5.
++So it is worth the user's authentications and logins, and neither the user's account on the host nor the host. A key for each service would narrow it further; the user decided against it for stage 5.
+ 
+ ## The runtime port
+ 
+@@ -70,7 +70,7 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
+ | `sandbox.watch` | labels | your own alone: Docker's events, each answered from an `inspect` |
+ | `network.create` | name, labels, `outbound` | everything else is the broker's: the owner's label, Docker's name `cs-<uid>-<name>`, a `/28` from its range (INST-144), `EnableIPv6: false`; isolated: `Internal`, both gateway modes `isolated`. Read back before it answers: these options, and no address of the host's on an isolated bridge. Never by the recorded gateway, which some engines leave empty for an open network too (lab/030). At most 1024 networks for a user (SEC-105) |
+ | `network.connect`, `network.disconnect`, `network.remove`, `network.list` | `{network, id, aliases}`, `{network, id}`, `{network}`, `{labels}` | both the caller's by their owner's label, which the compose file gives the services' containers too (SEC-106). `remove` has every container leave first, those that do not run too, which Docker does not name as members and which could never start again without the network |
+-| `stack.up`, `stack.restart`, `stack.status`, `stack.token`, on [the stack's own socket](../../../spec/ARCHITECTURE.md#the-stacks-options) alone (SEC-123) | `up`: [the options](../../../spec/ARCHITECTURE.md#the-stacks-options), or nothing for those it has; `restart`: `{container}`, a name of the file's; the other two nothing | root's compose file alone, the name one of its containers (SEC-108); each option (SEC-122); the sources opened as a mount's (SEC-109); a published port that another program has is `failed`, naming it (STK-17), and so is an image that cannot be fetched, before anything changes. `up` and `restart` answer nothing. `status` answers `{template, docker, options, containers: {<name>: {running, ready, since, image}}}`: the version of the file's template (an integer), Docker's version, the options without a secret, and of each container whether it runs and is ready, when it started and its image's ID. `token` answers the driver's token, to a process of NAME's uid alone (SEC-125) |
++| `stack.up`, `stack.restart`, `stack.status`, `stack.token`, `stack.export`, `stack.import`, on [the stack's own socket](../../../spec/ARCHITECTURE.md#the-stacks-options) alone (SEC-123) | `up`: [the options](../../../spec/ARCHITECTURE.md#the-stacks-options), or nothing for those it has; `restart`: `{container}`, a name of the file's; `import`: what an export holds (CFG-31); the other three nothing | root's compose file alone, the name one of its containers (SEC-108); each option (SEC-122); the sources opened as a mount's (SEC-109); a published port that another program has is `failed`, naming it (STK-17), and so is an image that cannot be fetched, before anything changes. `up` and `restart` answer nothing. `status` answers `{template, docker, options, containers: {<name>: {running, ready, since, image}}}`: the version of the file's template (an integer), Docker's version, the options without a secret, and of each container whether it runs and is ready, when it started and its image's ID. `token` answers the driver's token, to a process of NAME's uid alone (SEC-125). `export` answers what the programs that the file names print in the sandbox and the credentials service's containers, `import` hands its argument to the one it names in the sweep's and answers what that put there, each as data that the broker reads nothing of (SEC-108, SEC-136) |
+ | `image.build` | tag, build_args, labels, target; the build context as a tar | as before |
+ | `image.list`, `image.remove`, `host.info` | — | `image.remove` removes an image that the sandbox's run built (INST-136), and one without a name that this broker built for the same user (SBX-53); never one a container uses. `host.info` answers `{runtimes, version, tun, kvm}`: `tun` `true` or `false`, `kvm` the ID of the device's group or `false` |
+ 
+diff --git a/src/broker/spec/SECURITY.md b/src/broker/spec/SECURITY.md
+index bde128d0..026f5f11 100644
+--- a/src/broker/spec/SECURITY.md
++++ b/src/broker/spec/SECURITY.md
+@@ -10,7 +10,7 @@ What `src/broker` shall do for security. What holds of more than one component i
+ - **SEC-119** If a caller names a container of the services' stack to the Docker broker in any operation but `sandbox.inspect`, `sandbox.list`, `sandbox.watch`, `network.connect` and `network.disconnect`, or asks for a container under the name of a service's (`claude-sandbox-<service>-<n>`, `<service>` a name of SVC-71 or of STK-30 and `<n>` any number, also with 12 hexadecimal digits and `_` in front, as Docker Compose names a new container for a moment) or for one that would have, by the request's labels or by those of its image, the ones inherited from its base images among them, a label by which the sandbox service or Docker Compose knows the services' containers ([ARCHITECTURE.md](ARCHITECTURE.md#whose-a-container-is) lists them), then the broker shall refuse it, the first as if there were no such container, make no container, and leave the stack's containers as they are.
+ - **SEC-121** When root's program brings the stack up, restarts a service of it or says which of its containers run (STK-08), it shall take for a service's only a container that has all that Docker Compose gives the one it makes for that service (the label of the stack's project, the service's label, a number from 1 up, the name `claude-sandbox-<service>-<n>` with that very service and number, and a configuration hash) and is not marked as a one-off, and of several such containers of one service only the one with the lowest number, count no other in its answer and, before Docker Compose changes anything, remove each other container that has the project's label, so that no container a user had made stands in for a service, or has a service's own removed or left stopped.
+ - **SEC-122** If an option that a caller hands with `stack.up` (STK-28) is not one of these, then the broker shall refuse the request with the kind `refused`, naming the option, and leave the stack and the options it has as they are: all the containers of a skipped driver left out; an address of the host and a port from 1024 to 65535 that is no other of STK-10's; the digest of an image of STK-38 or of one of a driver's own (STK-30), whose registry and name the compose file alone gives, which root's program has made of the template and the drivers' manifests (SEC-146); the certificates of STK-16 and STK-37, each a name without a `/` at its ends or a `..` in it and what it holds; a line of the environment file of the form of INST-88; the settings and secrets that a container of the driver that is published (STK-10) is handed, those alone that its flags give, a flag for the program in it only where root's program has it on its list; the flags of install.sh that hold for as long as they are given (INST-161), each by its name with its value as one line of text, which is never what a file holds or a secret's value, and which root's program shall hand back to install.sh and to the driver that is published alone, for the menu's General, and use for nothing else; no option shall put anything but its value into what Docker is asked to do.
+-- **SEC-146** If the drivers' manifests of which root's program is to make the compose file (CMP-14) do not hold to these, then root's program shall write no compose file and install-host.sh shall stop with an error message naming the manifest and what in it is wrong, and exit status 1, the compose file that is there staying as it is: no container and no network that a manifest declares has the name of one that another driver's manifest declares or of one that the template itself has (the services' containers, `sweep`, `user-executor`, the network `services`); a container is on no other networks than `services` and those that its own driver's manifest declares, and one from an image of the driver's own not on `services`; a network that two containers share leads nowhere outside and is open to no process of the host; one driver at most is published (STK-10), and of that one the network between its program and the container that is published, the network at which that container is published, and the network that it shares with the sign-in are three, each declared by that manifest, with the program on the first alone beside `services`, the published container on the first alone, the sign-in on the other two alone, and no further container on any of the three; and the settings, the certificate and the key of the sign-in are handed to the sign-in's container alone (SEC-124).
++- **SEC-146** If the drivers' manifests of which root's program is to make the compose file (CMP-14) do not hold to these, then root's program shall write no compose file and install-host.sh shall stop with an error message naming the manifest and what in it is wrong, and exit status 1, the compose file that is there staying as it is: no container and no network that a manifest declares has the name of one that another driver's manifest declares or of one that the template itself has (the services' containers, `sweep`, `jobs`, the network `services`), and no network the name `uid`, `gid` or `beside`, whose placeholders in the template stand for something else; a container is on no other networks than `services` and those that its own driver's manifest declares, and one from an image of the driver's own not on `services`; a network that two containers share leads nowhere outside and is open to no process of the host; one driver at most is published (STK-10), and of that one the network between its program and the container that is published, the network at which that container is published, and the network that it shares with the sign-in are three, each declared by that manifest, with the program on the first alone beside `services`, the published container on the first alone, the sign-in on the other two alone, and no further container on any of the three; and the settings, the certificate and the key of the sign-in are handed to the sign-in's container alone (SEC-124).
+ - **SEC-123** The Docker broker shall answer the stack operations (STK-08) on a socket of their own, `/run/claude-sandbox-host/stack.sock`, which NAME alone can open and which is mounted into no container, and on no other, so that whoever takes over the sandbox service's container can neither have a port published, nor a container of the stack restarted, nor an export made.
+ 
+ ## Runtime port
+diff --git a/src/interfaces/agent/spec/ARCHITECTURE.md b/src/interfaces/agent/spec/ARCHITECTURE.md
+index ea3d2c69..10583ddb 100644
+--- a/src/interfaces/agent/spec/ARCHITECTURE.md
++++ b/src/interfaces/agent/spec/ARCHITECTURE.md
+@@ -6,27 +6,25 @@ How `src/interfaces/agent` is built. How the components stand together, and the
+ 
+ | Path in `agents/<name>/` | Runs as | When |
+ |------|---------|------|
+-| `agent.json` | — | the manifest: `managedSettings`, `authTypes`, `git`, `settings`, `signIn`, `signedIn`, `suggest`, `takes`, `models`, `userFiles` ([below](#user-files-of-an-agent)) |
+-| `agent.py` | you | in the run's executor's container, or without a run in the user's: `register(api)` |
++| `agent.json` | — | the manifest: `managedSettings`, `authTypes`, `git`, `settings`, `signIn`, `signedIn`, `signInCode`, `login` ([below](#an-agents-login)), `suggest`, `takes`, `models` |
++| `agent.py` | you | in the run's executor's container, or without a run in the stack's: `register(api)` |
+ | `install.sh` | root | image build |
+ | `agent-init.sh`, `launch.sh` | `node` | container, before the plugins' agent stage / last |
+ | `chat.mjs` | `node` | the chat bridge, speaking `chat-wire.mjs` |
+ | `host/*.py` | you | the host helpers `agent.py` uses (`routes.py`, `credentials.py`) |
+ | `web/`'s `index.tsx` | browser | its part of the web UI |
+ 
+-<a id="user-files-of-an-agent"></a>
+-**`userFiles`** (USR-17, AGS-14, AGS-15; part 4.3a): what an agent's code may have the user's executor copy, read or write for a run, each `{env?, default?, kind, writes?}`. They are too large for a plan, or change while
+-the run goes on, so they are named in it and never carried:
++<a id="an-agents-login"></a>
++**An agent's login** (AGS-08, AGS-13, AGT-92). The agent service keeps one for each agent that has a sign-in, and nobody reads one in the user's home (USR-01):
+ 
+-| Agent | Declares |
++| Key of the manifest | Says |
+ |---|---|
+-| with a login that is written back | `{"env": "AN_AGENT_HOME_DIR", "default": "~/.an-agent", "kind": "directory", "writes": ["login.json"]}`, `{"default": "~/.an-agent.json", "kind": "file"}` |
+-| that is read alone | `{"env": "AN_AGENT_HOME_DIR", "default": "~/.an-agent", "kind": "directory"}` |
+-| without a home of the user's | none |
++| `signIn` | the command of the sign-in, run [in a container of the agent's image](../../../services/sandbox/spec/ARCHITECTURE.md#an-agents-sign-in) |
++| `login` | where that command leaves the login file, below the container's home: what is there once it ended with status 0 is kept |
++| `signInCode` | `asked` (the default): the page behind the link ends on a code, which the user types in on the dashboard; `shown`: the command prints a code beside the link, which the user types in at that page |
++| `signedIn` | the command that says whether the agent's program takes the login that is kept; without one, that there is a login counts |
+ 
+-The driver interface works out the paths as the run is planned (an entry without `writes` comes to `writes: []`: nothing in it may be written), and the run's process hands them to the agent service with `open_run`. The service compares names alone: a path is one of them, or lies below a directory of them as it is written, without `..`.
+-Where a link on the way leads is the user's own affair (a config directory kept in a dotfiles repository), but for the sandbox's own places, which the jobs still refuse to follow one into.
+-`writes` matters most: an agent's config directory holds hooks and settings that the user's own agent runs on the host, so whoever could write any file there could run anything there.
++What the login holds the agent's own code alone knows: its `agent.py` asks for it (`run.agent_login()`), and its credential provider reads it (`core.kept()`) and, where it can be refreshed, does that [under its lock](../../../services/credproxy/spec/ARCHITECTURE.md#the-lock-of-a-refreshed-login) (`core.login()`). To every service it is a text.
+ 
+ What the driver asks of an agent goes to the agent service, whose jobs run what the manifest declares (AGS-11, AGS-12). Its
+ ops of the driver alone, beside the runs' four:
+@@ -34,8 +32,8 @@ ops of the driver alone, beside the runs' four:
+ | Op | Takes → answers |
+ |---|---|
+ | `signed_in` | `agent` → `true` or `false` |
+-| `sign_in` | `agent` → a stream: `{"building": <text>}` while [the agent's image](../../../services/sandbox/spec/ARCHITECTURE.md#an-agents-sign-in) is built for it, last `{"link": <text>}`, the link it prints |
+-| `sign_in_code` | `agent`, `code` → once signed in, what failed of the after-sign-in hooks, a text (empty: nothing) |
++| `sign_in` | `agent` → a stream: `{"building": <text>}` while [the agent's image](../../../services/sandbox/spec/ARCHITECTURE.md#an-agents-sign-in) is built for it, then `{"link": <text>}`, the link it prints, the last; of an agent that shows a code `{"link", "code"}` and, once the user has typed that in, last `{"signed_in": <what failed of the after-sign-in hooks>}` |
++| `sign_in_code`, for an agent whose code is `asked` | `agent`, `code` → once signed in, what failed of the after-sign-in hooks, a text (empty: nothing) |
+ | `suggest` | `agent` → the JSON object it prints |
+ | `models` | `agent`, `group` → `{agent, models: [{id, name}]}`, or `{agent, error}` |
+ 
+@@ -51,12 +49,12 @@ ops of the driver alone, beside the runs' four:
+ | `after_sign_in` | in the sign-in's job, for the agent service, after a sign-in on the dashboard (AGS-11) |
+ | `forget_run` | in a job for the agent service (AGS-12), once a run is deleted for good (at its last session's delete, or by the sweep for a kept run); handed its RUN_ID |
+ 
+-`run` is a `plugin.py`'s, as `agent:<name>@<run>`, plus `agent_auth_provided` and the agent service's home copy helpers `agent_home()`, `agent_home_copy(source, target, exclude)`, `agent_home_put(path, data)`, `agent_home_remove(path)` and `agent_home_prune(keep)` (AGS-02..AGS-04); an agent writes no file of the run's itself. `home.sh`, `host.sh`, `after-sign-in.sh` and `forget-run.sh` are refused.
++`run` is a `plugin.py`'s, as `agent:<name>@<run>`, plus `agent_auth_provided`, `agent_login()` (what the login that is kept holds, or none) and the agent service's home copy helpers `agent_home()`, `agent_home_put(path, data)`, `agent_home_remove(path)` and `agent_home_prune(keep)` (AGS-02..AGS-04); an agent writes no file of the run's itself. `home.sh`, `host.sh`, `after-sign-in.sh` and `forget-run.sh` are refused.
+ 
+ ## Feature mechanics
+ 
+ | Feature | Where |
+ |---|---|
+ | Chat bridge per agent, one event set | `agents/<name>/chat.mjs` → `chat-wire.mjs` |
+-| Agent home copies without credentials | an agent's `agent.py` (`on_home`: what to copy and keep out) → the agent service's copy ops (AGS-02..AGS-04) |
++| The run's own agent home | an agent's `agent.py` (`on_home`: what it puts there, nothing of the user's home) → the agent service's home copy ops (AGS-02..AGS-04) |
+ | Agent credential-proxy routes | `agents/<name>/host/routes.py`, `host/credentials.py` (a provider: a job of the credential proxy; a refreshed login written by the agent service) |
+diff --git a/src/interfaces/driver/spec/ARCHITECTURE.md b/src/interfaces/driver/spec/ARCHITECTURE.md
+index 92bae79d..2b77f26f 100644
+--- a/src/interfaces/driver/spec/ARCHITECTURE.md
++++ b/src/interfaces/driver/spec/ARCHITECTURE.md
+@@ -9,11 +9,11 @@ How `src/interfaces/driver` is built. How the components stand together, and the
+ 
+ A **job executor** is one program of the driver interface (layer 5), on layer 4's service client. It connects to the services
+ as a client and takes their jobs, as a driver takes the delegation service's requests: no service
+-calls it, nothing has to find it, and it listens nowhere. A run's executor is a container of its own (SBX-32); the user's is a container of the stack, `user-executor`, the one
+-that opens the user's own files.
++calls it, nothing has to find it, and it listens nowhere. A run's executor is a container of its own (SBX-32); the stack's is the container `jobs` of the stack (JOB-03), for
++what runs without a run. Neither opens a file of the user's (USR-01).
+ 
+ The program is `src/interfaces/driver/host/executor.py`, without arguments. With a token of `executor@<run>` in
+-`SANDBOX_SERVICE_TOKEN` it is that run's executor, started by the sandbox service; with none it is the user's, which reads
++`SANDBOX_SERVICE_TOKEN` it is that run's executor, started by the sandbox service; with none it is the stack's, which reads
+ `executor.token`, a secret of its container. It is of no service's or driver's manifest (JOB-03).
+ 
+ ```
+@@ -27,14 +27,14 @@ The program is `src/interfaces/driver/host/executor.py`, without arguments. With
+    ▼  the call's answer                                                   ▼ everything it started (SVC-42, SVC-43)
+ ```
+ 
+-Two ops of each service that has jobs, the executors' alone:
++Two ops of each service that has jobs, the two kinds of executor's alone (`executor`, `stack-executor`: SEC-147):
+ 
+ | Op | Takes → answers |
+ |---|---|
+ | `jobs` | `running?`: the ids of the jobs it kept while the service was away (JOB-08), left out where there are none → a stream, whose events are `{"start": {id, kind, args, input?, env?, tokens, timeout?}}`, `{"say": {id, line}}` and `{"end": <id>}`; `refused` where they name a run's job the service has given up (JOB-14); `conflict` where one of its identity is connected (JOB-10) |
+ | `job` | `id`, and any of `out`, `err` (a part of what it printed, in base64), `exit` (its status, an integer; -N: killed by signal N) or `error` (`{kind, message}`: killed at its timeout, `timeout`; past 64 MiB, `too_large`; not started, `bad_request`), and `last` (`true`: the job is over) → nothing |
+ 
+-An executor takes from a service the kinds that the table below gives that service for that executor, and answers any other `bad_request` (JOB-09): of the user's executor the sandbox service has `user-files`, `plan` and `settings` alone.
++An executor takes from a service the kinds that the table below gives that service for that executor, and answers any other `bad_request` (JOB-09): of the stack's executor the sandbox service has `plan`, `settings` and `watch` alone.
+ 
+ `args` is a list of texts and `input` a text, the job's standard input; `tokens` is `{identity: token}`; `env` is there for a
+ run's job alone; `timeout` is in seconds, left out for what lasts. An executor starts `views.py job KIND ARGS…`. The `job`
+@@ -42,81 +42,74 @@ requests go in their order over a second connection.
+ 
+ | Kind of job and its arguments | For | Executor | As | Lives |
+ |---|---|---|---|---|
+-| `plan`, without arguments; its input JSON, `{args, env, directory?, effort?, record, files}` ([a run's plan](#a-runs-plan)) | sandbox | the user's | nobody: no token, no environment of a run's | 60 s |
+-| `settings`, without arguments: a worker of core code that [reads and saves the settings](#the-settings-worker) (USR-19) | sandbox | the user's | nobody: no token, no environment | as long as the service |
++| `plan`, without arguments; its input JSON, `{args, env, directory?, effort?, record}` ([a run's plan](#a-runs-plan)) | sandbox | the stack's | nobody: no token, no environment of a run's | 60 s |
++| `settings`, without arguments: a worker of core code that [checks what a driver reads and saves](#the-settings-worker) (USR-19) | sandbox, credentials | the stack's | nobody: no token, no environment | as long as the service |
+ | `stage RUN`: the run's job, its hooks (SBX-01) | sandbox | the run's | the job itself as `agent:<name>@<run>`; handed a token for the agent and each plugin | the run; kept when the service goes (JOB-08) |
+ | `page-command PLUGIN NAME [ARG]` (SBX-22), in an empty directory of its own under `/tmp`, which goes with it | sandbox | the run's | `plugin:<name>@<run>` | 20 s |
+ | `page-server PLUGIN` (SBX-23) | sandbox | the run's | `plugin:<name>@<run>` | the run, kept when the service goes |
+ | `mint plugin\|agent OWNER CREDENTIAL` (CRED-06) | credentials | the run's | `plugin:<name>@<run>`, `agent:<name>@<run>` | its timeout |
+ | `provide PLUGIN TYPE WHICH`, `gives PLUGIN TYPE` (CRED-11) | credentials | the run's | `plugin:<name>@<run>` | 30 s |
+-| `view-provide PROJECT PLUGIN TYPE WHICH`, and the `catalog` it needs | credentials | the user's | `plugin:<name>` | 30 s |
++| `view-provide PROJECT PLUGIN TYPE WHICH`, and the `catalog` it needs | credentials | the stack's | `plugin:<name>`; `catalog` nobody | 30 s |
+ | `credential-provider PATH OPTIONS` (CPX-03), `OPTIONS` as JSON; its input the [authentication its options name](../../../services/credproxy/spec/ARCHITECTURE.md#a-providers-authentication), if any | credproxy | the run's | whoever served the route | 30 s |
+-| `paths`, `catalog PROJECT` (POLL-46, POLL-10) | poll | the user's | nobody: no token | 30 s |
+-| `action PROJECT PLUGIN NAME ARG` (POLL-10) | poll | the user's | `plugin:<name>` | 30 s |
+-| `status PROJECT PLUGIN`, the change as JSON its input (POLL-44) | poll | the user's | `plugin:<name>` | 60 s |
+-| `suggest PLUGIN GROUP`, the setting's value its input (POLL-45) | poll | the user's | `plugin:<name>` | 60 s |
+-| `worker PROJECT PLUGIN SOURCE`: a source's job worker (POLL-10) | poll | the user's | `plugin:<name>` | while a want names the source |
+-| `agents`, without arguments: the names of the agents there are, before each agent's `agent-forget` (AGS-12) | agent | the user's | nobody: no token | 60 s |
+-| `agent-signed-in AGENT`: whether there is a login file, and [in a container](../../../services/sandbox/spec/ARCHITECTURE.md#an-agents-sign-in) whether the agent's program takes it (AGS-16, AGS-17) | agent | the user's | `agent:<name>` | 60 s |
+-| `agent-suggest AGENT`, `agent-models AGENT GROUP`, `agent-forget AGENT RUN_ID` (AGS-11, AGS-12) | agent | the user's | `agent:<name>` | 60 s |
+-| `user-files`, without arguments: a worker of core code that [watches files and gives entries](#the-user-files-worker) (USR-05, USR-09) | poll, credentials, credproxy, sandbox (USR-13) | the user's | nobody: no token, no environment | as long as the service |
+-| `user-tree PATH NAME…`: the path, then the names to leave out: a directory (or a file, or a link) as `cp -a` sees it, less the names (those in the path itself, not deeper), as a tar on its output, up to 4 GiB, passed on as it comes (AGS-03); a link is given as a link, `PATH/.` is the directory it leads to; exit status 4, the path on its standard error, where nothing is there | agent | the user's | nobody: no token, no environment | 600 s |
+-| `user-login PATH`: takes the exclusive lock (`flock`) on the file's directory, waiting for it, then prints the file; it replaces the file as it is told and [keeps the lock as long as it lives](../../../services/credproxy/spec/ARCHITECTURE.md#the-lock-of-a-refreshed-login) (AGS-08, AGS-13) | agent | the user's | nobody: no token, no environment | 60 s |
+-| `agent-sign-in AGENT`: has [the sign-in's container](../../../services/sandbox/spec/ARCHITECTURE.md#an-agents-sign-in) started, prints what an image's build says and then the link, takes the code as a `say`, writes the login, then runs the after-sign-in hooks (AGS-11, AGS-16) | agent | the user's | `agent:<name>` | until its code came, or another sign-in |
++| `google-check ENTRY`, the entry as it would be minted with its input: what Google says to it (AUTH-44) | credentials | the stack's | nobody: no token | 55 s |
++| `catalog PROJECT` (POLL-10) | poll | the stack's | nobody: no token | 30 s |
++| `action PROJECT PLUGIN NAME ARG` (POLL-10) | poll | the stack's | `plugin:<name>` | 30 s |
++| `status PROJECT PLUGIN`, the change as JSON its input (POLL-44) | poll | the stack's | `plugin:<name>` | 60 s |
++| `suggest PLUGIN GROUP`, the setting's value its input (POLL-45) | poll | the stack's | `plugin:<name>` | 60 s |
++| `worker PROJECT PLUGIN SOURCE`: a source's job worker (POLL-10) | poll | the stack's | `plugin:<name>` | while a want names the source |
++| `agents`, without arguments: the names of the agents there are, before each agent's `agent-forget` (AGS-12) | agent | the stack's | nobody: no token | 60 s |
++| `agent-signed-in AGENT`: whether the agent service keeps a login, and [in a container](../../../services/sandbox/spec/ARCHITECTURE.md#an-agents-sign-in) whether the agent's program takes it (AGS-16, AGS-17) | agent | the stack's | `agent:<name>` | 60 s |
++| `agent-suggest AGENT`, `agent-models AGENT GROUP`, `agent-forget AGENT RUN_ID` (AGS-11, AGS-12) | agent | the stack's | `agent:<name>` | 60 s |
++| `watch`, without arguments: a worker of core code that [tells of changes and gives entries](#the-worker-watch) (USR-04, USR-05, USR-09) | poll, credentials, credproxy, sandbox (USR-13) | the stack's | nobody: no token, no environment | as long as the service |
++| `agent-sign-in AGENT`: has [the sign-in's container](../../../services/sandbox/spec/ARCHITECTURE.md#an-agents-sign-in) started, prints what an image's build says and then the link, takes the code as a `say` or, of an agent that shows one itself, prints it with the link, hands the login to the agent service (USR-23), then runs the after-sign-in hooks (AGS-11, AGS-16) | agent | the stack's | `agent:<name>` | until the sign-in ended, or another one |
++
++The jobs in which plugin or agent code finds a settings directory (`catalog`, `action`, `worker`, `status`, `view-provide`, `suggest`, `agent-models`), and `page-command`, have an empty directory of their own below `/tmp`, which goes with them.
+ 
+ A worker prints `{"ready": true}` once its plugin is loaded, then one line for each line it is sent (`say`). What only the
+ service knows of a page server's job (the port it is to listen on and its secret, SEC-114) it hands as JSON in the job's `input`; the
+ server says where it listens with a line `{"host", "port"}`, since one may listen in a container of its own.
+ 
+-<a id="the-user-files-worker"></a>
+-**The worker `user-files`.** One for each service that has asked for one, started at its first need and again as an executor
+-connects. Each line either way is one JSON object:
++<a id="the-worker-watch"></a>
++**The worker `watch`.** What one service has to know of what the others keep, since no service asks another (rule 8). One for each service that has asked for one, started at its first need and again as an executor
++connects. It asks the services as the stack's executor (`changes`, `authentication`), and the agent service with the agent's own token (`login_changes`). A **name** is `system`, `roles`, `group:<name>` or `project:<name>` (the sandbox service's), `auth:<entry>` (the credentials
++service's) or `login:<agent>` (the agent service's). Each line either way is one JSON object:
+ 
+ | The service says | The worker prints |
+ |---|---|
+ | | `{"ready": true}`, first |
+-| `{"watch": [path, …], "seen"?: {path: version}}`: watches these files too, on top of those it watches already | `{"changed": path, "version": version}` each time one changes, is made, is replaced or goes. With `seen`, also at once for each path of `watch` whose version is not the one given, or that `seen` lacks; without it, for later changes alone |
+-| `{"look": path}` | `{"look": path, "version": version}`: the file as it is now, at once |
+-| `{"get": name, "settings_dir"?: path, "host_files"?: {VAR: path}, "plan"?: true}` | `{"get": name, "entry": {…}, "files": {field: base64}, "host_files": {VAR: base64}, "more"?: {path: base64}}`: the entry as `auth.json` has it now; what each of its files that is in place holds, by the field's name without `File` (AUTH-03); the file of USR-11, where the entry needs it and it is there; `more`, the [further files a Google credential names](#federated-google-credentials), by the paths it names them by. With `plan`: `{"get": name, "plan_files": {<path in the plan>: base64}}`, that credential and its further files as a run's plan would hold them now. Else `{"get": name, "error": why}`: no such entry, a file that others may read (AUTH-05), no JSON |
+-
+-- **A file's version** is a JSON value that is another once the file is another: its device, inode, size, mode and times (mtime, ctime), and always a digest of what it
+-  holds, so that a file has one version at any time, whenever it is looked at. A further write may leave the times as they are, which is what the digest is for; the worker
+-  reads a file again only where its times changed or are less than 2 s old. A file written again with the same content has other times, so another version, and counts as changed (USR-05): what was
+-  derived from it is made once more than needed (a project's reused token, say, once its settings are saved unchanged), which is cheaper than two rules of what a change is. `null` where there is no file, which is how a service learns that one is gone. One function of the
+-  driver interface (`versions.py`) makes it, for `catalog` as for the jobs here, and only the executor's jobs make and compare one; a service hands it on as it got it.
+-- **A version is one reading.** Its times and its digest are of one open file. Where, once that was read, its times are others or the path leads to another file, it is read again, five times at most, so that nobody is told a version that the file never had. Of a file that
+-  changes each time the last reading counts; its times are not the file's any more, so the next look tells of it.
+-- **No change goes untold between a read and its watch** (USR-09). Whatever job reads a file for a service answers its version as it was
+-  *before* it was read: `catalog` in its `files`, also where it fails (`{"error": why, "files": {…}}`), a provider in its `files` (from
+-  `login_lock`), `user-login` with the file. The service hands these on as `seen` when it has the file watched, and drops what it derived once
+-  told `changed`. That it does so at once for a file that changed meanwhile closes the gap; a second read after the watch is not needed.
+-  A file the worker watches already the service does not have watched anew: whatever changed since the worker's last look at it is told as ever.
++| `{"watch": [name, …], "seen"?: {name: version}, "as"?: {name: token}}`: watches these too, on top of those it watches already; `as`: the token by which a name's service is asked, an agent's for its login | `{"changed": name, "version": version}` each time one is another. With `seen`, also at once for each name of `watch` whose version is not the one given, or that `seen` lacks; without it, for later changes alone |
++| `{"look": name}` | `{"look": name, "version": version}`: as it is now, or `error` |
++| `{"get": entry}` | `{"get": entry, "entry": {…}, "files": {field: base64}, "version", "google"?: {provider, token}}`: the authentication as it is now, to mint with; what each of its files holds, by the field's name without `File` (AUTH-03); `google`, for one [on the sandbox's own identity](#federated-google-credentials). Else `{"get": entry, "error": why}` |
++| `{"get": entry, "token": true}` | `{"get": entry, "token": base64, "version"}`: the token signed for it alone (USR-13); `error` where it has a credential file of its own by now, or nothing is signed for it |
++
++- **A version** is a JSON value that the service that keeps the thing makes, and that is another once the thing was saved again, also with the same content (USR-05), or another token was signed for the entry (AUTH-39). `null` where there is none, which is how a service learns that one is gone. Whoever is handed one compares it and
++  reads nothing from it.
++- **No change goes untold between a read and its watch** (USR-09). A service that answers what it keeps takes the version *before* it reads the content. Whatever job reads for a service passes the versions on: `catalog` in its `files`, by the names above, also where it fails (`{"error": why, "files": {…}}`), a provider in its `files`. The service hands these on as
++  `seen` when it has the names watched, and drops what it derived once told `changed`. What is watched already is not watched anew: whatever changed since is told as ever.
++- **How it hears of one**: a stream of the service that keeps it, one for each service and token, which begins with the version of each name. Where that service goes, the stream is opened again every 0.5 s, and a version that is another by then is told, so nothing that changed meanwhile goes untold.
+ - **A job under way when a change is told** may have read the earlier content: its answer is not reused, and it is run again (USR-05).
+ - **The executor away.** The service cannot know of a change then. It goes on with what it has, and watches again with `seen` as soon as
+   one connects, which tells it of what changed meanwhile.
+-- **Where `get` looks**: in the executor's own settings directory, and for the file of USR-11 at its variable in the executor's own environment, else its
+-  default (gcloud's directory as the executor's `CLOUDSDK_CONFIG` has it), unless the service hands it `settings_dir` or `host_files`. Only the credential proxy does, and only what the driver gave it with the run
+-  ([a run's plan](#a-runs-plan)), so that a run of another settings directory keeps to its own authentications.
+-- A `get` is answered in its turn; nothing of what it gives is written to a log.
++- Questions are answered one after the other; nothing of what a `get` gives is written to a log.
+ 
+ <a id="the-settings-worker"></a>
+-**The worker `settings`** (USR-19, SEC-126). What a driver shows and saves of the settings directory, each line either way one JSON object. The sandbox service passes on what its op `settings` was asked, the driver's alone; checks of a value against its declaration, the layering of
+-the files and the masking are the driver interface's, in the job (`config.py`, `scopes.py`, `auth.py`).
++**The worker `settings`** (USR-19, SEC-126). What a driver shows and saves of what the user has entered. The sandbox and the credentials service have an op `settings` each, the driver's alone, and one worker each, to which they pass on what was asked together with all that they keep; the worker answers what the driver is told and what is to be kept from then on, and keeps nothing itself.
++Checks of a value against its declaration, the layering of the settings and the masking are the driver interface's, in the job (`settings_job.py`, with `checks.py`, `config.py`, `scopes.py`, `auth.py`). Each line either way is one JSON object:
+ 
+-| The service says | The worker prints |
++| The service says, with `id`, `of` (`settings` or `authentications`: which of the two asks) and `held` (what it keeps) | The worker prints, with the `id` |
+ |---|---|
+-| `{"id", "read": what}`: `system`, `group:<name>`, `project:<name>`, `roles` | `{"id", "ok": the file's content}`; `not_found` where there is none |
+-| the same of `projects`, `groups` | of `projects` `{<project>: <the group its file names, "" for none>}`, of `groups` `{<group>: <the agent its runs take>}`, in their order |
+-| the same of `auth` | `{"exists", "config", "files"}`: whether there is an authentication file; its entries, with `(saved, not shown)` for each field but those that the entry's own type declares as no secret; `files`: `{<entry>: {<field>: {kind, size, modified}}}` for each file in place |
+-| `{"id", "save": what, "value"}`: a file as `read` names it, or `role:<name>`, that role alone put in the roles' file | `{"id", "ok": true}` once the file is replaced in one step, or `{"id", "error": {kind, message}}`; `too_large` where the file would hold more than 640 KiB of its own |
+-| `{"id", "remove": what}`: `group:<name>`, `project:<name>`, `role:<name>`, or `file:<entry>/<field>`, an authentication's file | the same; `not_found` where there is none |
+-| `{"id", "file": [entry, field], "data": base64}` | the same, for an authentication's file (AUTH-20) |
+-
++| `{"read": what}`: `system`, `group:<name>`, `project:<name>`, `roles` | `{"ok": its content}`; `not_found` where there is none |
++| the same of `projects`, `groups` | of `projects` `{<project>: <the group it names, "" for none>}`, of `groups` `{<group>: <the agent its runs take>}`, in their order |
++| the same of `auth` | `{"config", "files"}`: the entries, with `(saved, not shown)` for each field but those that the entry's own type declares as no secret; `{<entry>: {<field>: {kind, size, modified}}}` for each file in place |
++| `{"save": what, "value"}`: a name as `read` has it, `auth`, or `role:<name>`, that role alone put among the roles | `{"ok": true, "keep": …}`, or `{"error": {kind, message}}`; `too_large` where it would hold more than 640 KiB of its own |
++| `{"remove": what}`: `group:<name>`, `project:<name>`, `role:<name>`, or `file:<entry>/<field>`, an authentication's file | the same; `not_found` where there is none |
++| `{"file": [entry, field], "data": base64}` | the same, for an authentication's file (AUTH-20, AUTH-43, AUTH-47) |
++
++- **`keep`** is, for the sandbox service, `{<name>: what it is to hold, null for gone}`; for the credentials service `{entries, renamed?}`, `renamed` saying which entry has only another name now, so that its files follow it (AUTH-03), or `{files: {<entry>: {<field>: {data, kind}, null for gone}}}`.
++- **Whole, by what there was.** The service keeps it once the answer is there. If another save came in between, the answer was worked out from what is no more, so it is asked again. An import (CFG-30) is saved by the same ops, thing by thing, once all of it was checked with the same code.
+ - **What a job is given.** A run's job gets the run's environment with the `start`, and finds the files of [the run's plan](#a-runs-plan) (USR-03) in its
+-  container, `SANDBOX_SETTINGS_DIR` pointing at a settings directory there that holds the plan's entries of `auth.json` alone (AUTH-24); a job without a run the executor's own,
+-  from the environment file, so no setting or secret of another crosses the wire (SVC-44). What a job reads of the
+-  configuration (a group's settings for `agent-models`, a kind's authentication for `suggest`) it works out itself, in
+-  its own process: the service and the driver pass names and values alone.
++  container; a job without a run has the executor's own environment, from the environment file, so no setting or secret of another crosses the wire (SVC-44). `SANDBOX_SETTINGS_DIR` names in both a directory whose `auth.json` has the entries that the configuration names and no others, each with its files (AUTH-24): the plan's, or one that the
++  job makes in the directory of its own. What a job without a run reads of the configuration (a group's settings for `agent-models`, a kind's authentication for `suggest`) it asks of the two services as the stack's executor (`entered`, `authentication`; `entered.py`) and works out itself: the service and the driver that asked pass names and values alone.
+ - **Ended with everything it started** (SVC-42). Each job has a supervisor process of its own that is a child subreaper: a
+   process that leaves its parent, its group and its session is handed to that supervisor by the kernel, which therefore finds
+   and kills it. This needs no systemd scope and no idle moment, which lab/034's sweep did. To find what is left, a
+@@ -141,72 +134,40 @@ the files and the masking are the driver interface's, in the job (`config.py`, `
+   executor given up before may come back to a run that is open anew. The run's job it names in `running` gives it away: the
+   service looks at that before it looks for another executor (`conflict`), and refuses. For the same reason the job is killed
+   without its `on_exit` hooks, which would tidy away what the resumed run now uses; what the job started still gets its
+-  SIGTERM, and 5 s (JOB-11). A run's process that still runs is told by its own hold (SVC-78). The user's executor has no run,
++  SIGTERM, and 5 s (JOB-11). A run's process that still runs is told by its own hold (SVC-78). The stack's executor has no run,
+   and is never refused for good.
+ - **What a run's executor cannot do.** Its container holds the tokens of its run's plugins and agent and the files of its plan:
+-  not the driver's token, not the service key, no other file of the user's (SVC-33, SEC-116).
++  not the driver's token, not the service key, nothing else of what the user has entered (SVC-33, SEC-116, SEC-147).
+ 
+-<a id="what-the-users-executor-has-mounted"></a>
+-**What the user's executor has mounted** (USR-20..USR-22, USR-26, SEC-109, SEC-122). install.sh works the list out with the driver interface's own functions, as the user, each time it runs, prints it and hands it to root's program as the option `mounts`:
+-
+-| What | Which | |
+-|---|---|---|
+-| the settings directory | `SANDBOX_SETTINGS_DIR`, else `~/.config/claude-sandbox`: `settings.json`, `roles.json`, `groups/`, `projects/`, `auth.json`, `auth-files/` | written; made where missing |
+-| the agents' `userFiles` with `writes` | the agent's config directory, as its setting names it, else the entry's `default` | written (the login alone, AGS-15); made where missing, for a sign-in |
+-| the agents' other `userFiles` | the same of an agent that writes nothing there; a file that lies in the home, alone | read |
+-| `hostFiles` of the core and the plugins | the directory of Google's application default credentials (`CLOUDSDK_CONFIG`, else `~/.config/gcloud`; `GOOGLE_APPLICATION_CREDENTIALS`, by `--env`); a plugin's directory, as its setting names it, else its `default` | read |
+-| what a federated Google credential names | the directory of each further file (USR-12) of the credentials in `auth-files/` and of the application default credentials | read |
+-| `--mount DIR` | whatever no setting names: a project's file of `PROJECT_CONFIG_FILE`, what a link in one of the above leads to | read |
+-
+-- **A setting that names a path** counts as every project, group, role and this machine's settings have it. So a user who changes one runs `./install.sh`, and nothing more; until then a run that needs the path is refused, and says so (USR-21). A setting of its own for this
+-  would be a second place to say the same.
+-- **Always the directory, never the file.** Programs replace a file by a rename, and a container that has a single file mounted keeps the one that was there. A lock on the directory (AGS-13) and a renewed file in it hold on both sides, since it is the same directory.
+-- **The one exception: a file that lies directly in the home** (USR-22), an agent's own file of the user's MCP servers, say. Its directory is the home, which is never mounted. So it is mounted alone, as it was when the container was last started from new, and a server added on the host after that is known
+-  with the next `./install.sh` or restart of the stack. The user chose this over the whole home and over a copy at each run, as [stage 6](../../../../spec/ARCHITECTURE.md#what-stage-5-leaves-to-stage-6) drops the user's Claude settings altogether.
+-- **What is refused is known by where it really is** (SEC-122): the home, the directories above it and the sandbox's state (`~/.local/state/claude-sandbox`, the place at which the containers have theirs with the keys) as they are spelled and with every link resolved, so that a home that is a link is no way round it; and the directories of the broker's sockets, `/run/claude-sandbox` and `/run/claude-sandbox-host`. A home that is a bind mount of another path is not recognised by that other path.
+-- **A mount that is gone at a start** (USR-26): one to read alone is left out, with a warning in the journal, and is back with the next start at which it is there; the options stay as they are. A link in its place, another owner or a missing directory that is to be written to stops the stack.
+-- **Each at its path as it is written**, its source with every link on the way resolved by install.sh. So an agent's config directory may be a link into a dotfiles repository; a link *in* a directory that leads out of all of these leads nowhere in the container.
+-- **A path that is not there** is not mounted either. The container cannot tell it from one that is there and not mounted, so there is one message for both.
+-- **A sign-in** needs the login file's directory alone: the job writes what [the sign-in's container](../../../services/sandbox/spec/ARCHITECTURE.md#an-agents-sign-in) left into the file, under its lock (USR-23). The agent's program never runs beside the user's own directories.
++**What the stack's executor has** (JOB-03, SEC-124, SEC-129). Besides what each container from the sandbox's own images is handed of itself (STK-40, STK-16) three things are mounted, each to read alone: its token, the environment file and the certificates that were added to the host by hand (STK-37), at `/run/stack/`. Nothing of the user's home is, nor of the stack's volume. What the user has entered it asks for, and it alone is answered with
++it as it is kept (SEC-147), since it works out the plans and mints for what runs without a run. [What that is worth to whoever took it over](../../../../spec/ARCHITECTURE.md#what-a-drivers-container-can-reach).
+ 
+ ### The sandbox service
+ 
+ <a id="a-runs-plan"></a>
+-**A run's plan** (USR-02, USR-03). A driver hands `start` the run's arguments, as run.sh takes them (`args`), and the environment the run is started with (`env`), and nothing it has read. A run without a project is known by the directory it is started in, which run.sh alone hands over (`directory`). The sandbox service has the user's executor work the plan out with the driver interface's code (the job `plan`),
+-whose input has these three, the reasoning effort the starter asks for (`effort`, no argument of run.sh's), the run's `record` and the project files that the runs' records name (`files`, INST-138: the one field of a record that the service reads, SBX-17), since a job without a token can ask no service for them, and starts the session with what comes back: the plan, the command of the run's process, what the session is known by (its key, its demo's locks, its meta), and the model and effort its agent is told. Where there can be none, `start` answers `refused` with the message, and there is no session.
+-From then on nothing of the user's is read for the start: files that change or go afterwards make no other run.
++**A run's plan** (USR-02, USR-03). A driver hands `start` the run's arguments, as run.sh takes them (`args`), and the environment the run is started with (`env`), and nothing it has read. run.sh alone hands over the directory it was started in too (`directory`), which picks no project (CFG-20). The sandbox service has the stack's executor work the plan out with the driver interface's code (the job `plan`),
++whose input has these three, the reasoning effort the starter asks for (`effort`, no argument of run.sh's) and the run's `record`, since a job without a token can ask no service for that, and starts the session with what comes back: the plan, the command of the run's process, what the session is known by (its key, its demo's locks, its meta), and the model and effort its agent is told. Where there can be none, `start` answers `refused` with the message, and there is no session.
++The job asks the sandbox and the credentials service for what the user has entered by its own environment, never by `env` (USR-02). From then on nothing of that is asked for the start: what is saved afterwards makes no other run.
+ 
+ | Field of `plan` | Holds |
+ |---|---|
+ | `run` | what the run's process needs of the configuration: `id` (the run's on the services), `env` (its environment, with `SANDBOX_HOST_NAME`, USR-10), `agent`, `plugins`, `resume`, `chat`, `record` (a new run's, SET-82), `starter` (the starter's environment, ORC-61), `known` (the projects and project groups there are, INST-136), `said` (what the run's user is told of how it was worked out) and `began` (for LOG-26). The driver interface's own, which the service does not interpret |
+-| `files` | `[{path, data}]`: each file of the plan by its path in the plan's directory, its content in base64: `settings/auth.json` with the entries the run names alone, `settings/auth-files/<entry>/<field>`, `host/<VAR>` for a declared file, `host/<VAR>/…` for what a declared directory holds, `further/…` for the [further files of a Google credential](#federated-google-credentials). Such a credential names them by their place in the plan's directory, `/tmp/plan` in every executor's container |
+-| `paths` | `{VAR: path}`: each variable that is to name a path in the plan's directory: `SANDBOX_SETTINGS_DIR`: `settings`, the variables an entry's files fill, those of `hostFiles` |
+-| `user` | the user's own paths as the job `plan` had them, resolved: `settings_dir`, and `host_files` (`{VAR: path}`, of USR-11's file). Texts to name a place by: nothing of the run opens them, and the run's job is not handed them. Also `entries` (the names of the authentications the run's configuration names, CPX-09) and `agent_files` (what the agent's `userFiles` come to, `[{path, kind, writes}]`, each path as written, not resolved: USR-17) |
+-| `follow` | `[{entry, path, version}]`: each further file of a Google credential (USR-12) by its path on the host, with its version as it was read, for the sandbox service to have watched (USR-13) |
++| `files` | `[{path, data}]`: each file of the plan by its path in the plan's directory, its content in base64: `settings/auth.json` with the entries the run names alone, `settings/auth-files/<entry>/<field>`, `further/<entry>/token` for the [token signed for an entry](#federated-google-credentials), `certificates/<path>` for the certificates added to the host, where an enabled plugin's manifest has `hostCertificates`. A credential names its token by the place in the plan's directory, `/tmp/plan` in every executor's container |
++| `paths` | `{VAR: path}`: each variable that is to name a path in the plan's directory: `SANDBOX_SETTINGS_DIR`: `settings`, `SANDBOX_HOST_CERTIFICATES`: `certificates`, and the variables an entry's files fill |
++| `user` | `{entries}`: the names of the authentications the run's configuration names (CPX-09) |
++| `follow` | `[{entry, path, version}]`: each signed token by its place in the plan, with the version of its entry as it was read, for the sandbox service to have watched (USR-13) |
+ 
+ - **What counts as named**: every setting of type `auth` with a value in the run's configuration, wherever it is declared: one of its own, a field of
+   an object, an entry of a list (a route's, a VPN service's, a `tokens` entry's), the agent's profile's, one given by `--set`.
+-- **`hostFiles`**: `{env, default, kind}`. The path is the variable's value (a setting's of the same manifest, which may be the one that names it,
+-  else the environment's the run is started with), else `default`. A `~` that begins it is the user's home. One that is not there or cannot be read is left out, its
+-  variable the path as configured (USR-07).
+-- **Google's application default credentials** (USR-11) are declared once, in the core's `kernel.json`: a `hostFiles` entry of the variable `GOOGLE_APPLICATION_CREDENTIALS`, the kind `file`
+-  and the `authType` `gcp-service-account`, whose default is `application_default_credentials.json` in gcloud's directory: the one `CLOUDSDK_CONFIG` names, else `~/.config/gcloud`. No manifest declares them: several
+-  plugins need them, for a mint, a process of their own or a route, each through an entry of that type, so the entry decides. A run gets them where it names
+-  such an entry without a `credentialFile` in place, and its code finds them by the variable, as Google's library does; the credential proxy gets them with
+-  the entry (`get`), and where there are none asks the host's metadata server alone, never Google's library to look for a file (USR-01); a job without a run (a view's token) finds the user's own, being the user's executor's. The variable stays
+-  unset where the user set none and the file is not there, so that a host whose identity is its metadata server works as before, from a container with a way out too.
+-- <a id="federated-google-credentials"></a>**Federated Google credentials** (USR-12..USR-14; part 4.3a). Such a credential holds no secret but says where one is, in files that are renewed while a run goes on (an hour's token, a certificate). One function of the
+-  driver interface finds them (`credential_source.file`; the certificate configuration, by default `certificate_config.json` in gcloud's directory, with its `cert_path` and `key_path`; `trust_chain_path`)
+-  and writes the credential with other paths in their place. One that impersonates a service account says so in its `service_account_impersonation_url` and names its files in the same places. One of the type
+-  `impersonated_service_account` with a federated credential as its `source_credentials` is no case of these: Google's library refuses it, on the host as in a run, so no file is looked for in there. Everyone who needs a Google token has them by it:
+-
+-  | Who | Has them |
++- <a id="federated-google-credentials"></a>**A Google credential on the sandbox's own identity** (USR-12 to USR-14; [how it works](../../../../spec/ARCHITECTURE.md#google)). For an entry without an uploaded `credentialFile` the credentials service signs a token, and `common/host/google_account.py` writes the credential that names the provider and the token's place (`external_account`). An uploaded credential needs nothing of the host (AUTH-43), so it has no
++  further file. Nobody looks for a credential elsewhere: not in gcloud's directory, not by a variable, not at the metadata address (USR-14). Everyone who needs a Google token has it so:
++
++  | Who | Has it |
+   |---|---|
+-  | a run's jobs (a mint, a plugin's own process) | in the plan, beside the credential, whose paths name them there. The sandbox service has the files of `follow` watched (`user-files`, with `seen`), and once told `changed` asks `get` with `plan` and puts each value anew (`secret.put`). Nothing else in a plan is ever put anew: where `get` answers another credential than the run has, the service puts nothing and logs it. It cannot read what it put, so it keeps with the run a digest of each file of the plan that is not under `further/` |
+-  | the credential proxy | in `more`, with each `get`. It writes them and the credential to a directory of its own under `/tmp` for the length of one mint, since Google's library takes paths alone |
+-  | a job without a run | where they lie: it is the user's executor's |
++  | a run's jobs (a mint, a plugin's own process) | in the plan, the token beside the credential. The sandbox service has the entries of `follow` watched (`watch`, with `seen`), and once told `changed` asks for the new token (`get` with `token`) and puts it anew (`secret.put`). Nothing else in a plan is ever put anew. An entry that has a credential file of its own by then, or for which nothing is signed any more, keeps the token it has, and the log says so |
++  | the credential proxy | in `google`, with each `get`. It writes credential and token to a directory of its own under `/tmp` for the length of one mint, since Google's library takes paths alone |
++  | a job without a run | in the settings directory that it makes for its plugin's code |
+ 
+-  A credential whose token a program gives (`executable`) stops the run's start: no container has the program, and running it on the host for a run would be a new door.
+ - <a id="what-a-runs-containers-are-handed"></a>**Where the files lie, and how the run's process gets the rest.** The service takes the plan apart as the session starts, and keeps none of it itself:
+ 
+   | Container, named by the session (SBX-32) | Mounted read-only at `/run/claude-sandbox` | Holds |
+@@ -220,15 +181,12 @@ From then on nothing of the user's is read for the start: files that change or g
+   What the run's own containers write themselves (a holder's or an executor's diagnostics) goes to Docker's own log of that container and not to the journal (STK-11): the broker gives a container of the kinds `run`, `executor` and `plugin` Docker's `local` driver with two files of 10 MiB, from which `workload.log` reads the
+   last 20 lines SBX-35 wants. The log goes with its container, so the sandbox service keeps the last 1 MiB of it with the session before it removes that (SBX-60). What a run's process prints is none of it: that goes over the holder's connection.
+   The environment that `start` is given is only what the plan is worked out from: the run's own is the plan's, less what the image sets (USR-16).
+-- **Which settings directory.** The executor's own, for every run. A start whose environment names another in `SANDBOX_SETTINGS_DIR` is refused (USR-24); one that does not set the variable names no other.
++- **What a starter's environment does not say**: where the settings are. `SANDBOX_SETTINGS_DIR` and `PROJECT_CONFIG_FILE` in it count for nothing (SET-31).
+ - **What a resume goes by**, whichever driver asks for it, `run.sh --chat --resume` among them: the model and effort last picked, as the record has them (SET-75).
+ - **The demo's lock** is that of the project and the branch the plan has, whatever the start named: for a project group's run on a project, and for a resume that names no project, run.sh's too; of a resumed group's run they are its record's.
+ - <a id="a-run-without-a-session"></a>**A run without a session.** `runs.command()` is also a process of its own, itself the driver: it works the plan out, does the run and exits with the run's exit status, 1 where the plan is refused (USR-06).
+   No driver of the sandbox starts one so; its tests do. Such a run has no session, so its process hands its plan with the driver's op `hand_plan`, which puts the files in the secret of an executor's container and answers an id for `open_run` to name as `session`; it is let go
+   of where no run is opened with it within 60 s. For the tests' sake too, `open_run` without a `session` gives the run such an id itself, and `start` takes a session that is no run by its `argv`, in place of `args`.
+-- **Which settings directory a run's process names to the polling service** (POLL-22): the plan's `user.settings_dir`, in its `hello`. The run needs that service to make
+-  its branch. The name gives nobody anything: the service compares it with its own and opens nothing by it, so whoever names another is refused, and
+-  whoever names the service's own is served what every client is.
+ - **`run.sh --chat`** starts such a session as every driver does, prints its id as soon as the service has answered the `start`, on a line of its own, and stays until the session has ended. Then it prints
+   the session's `boot` events, what the run printed that was no event of its chat, since with the id alone a run that failed would not say why.
+ 
+@@ -237,14 +195,14 @@ From then on nothing of the user's is read for the start: files that change or g
+ ### Settings
+ 
+ ```
+- $SANDBOX_SETTINGS_DIR (default ~/.config/claude-sandbox; no other variable names a file of it)
+- system   settings.json
++ what the services keep of what the user has entered; a message names each by its name in an export
++ system   settings.json                      the sandbox service
+    └─ group    groups/<name>.json
+         └─ project  projects/<name>.json
+  role     roles.json  →  groupSettings.<group>
+- auth     auth.json   (the authentications the settings name)
++ auth     auth.json   (the authentications the settings name)      the credentials service
+           ───────────────────────────────────────────────────────────
+-          laid side by side (scopes.py); a key in another layer's file is refused
++          laid side by side (scopes.py); a key that belongs to another layer is refused
+ ```
+ 
+ The core's own settings (`kernel.json`) include, besides the agent, its profile, the target branch, the
+diff --git a/src/interfaces/driver/spec/REQUIREMENTS.md b/src/interfaces/driver/spec/REQUIREMENTS.md
+index ec52ad0e..e94fc69e 100644
+--- a/src/interfaces/driver/spec/REQUIREMENTS.md
++++ b/src/interfaces/driver/spec/REQUIREMENTS.md
+@@ -9,7 +9,7 @@ What `src/interfaces/driver` shall do. What holds of more than one component is
+ - **CFG-01** The sandbox shall read a project's settings from its project file, `projects/<name>.json`, which the sandbox service keeps (CFG-29), the one place they are made: the sandbox's own at the top level, an agent's under `.agents["<agent>"]`, a plugin's (and a switched plugin's switch, PLG-02) under `.plugins["<plugin>"]`, each under the key its owner declares (see [Settings](ARCHITECTURE.md#settings)).
+ - **CFG-02** The sandbox shall take a run's settings only from the files of its configuration (the project file, its project group's `groups/<name>.json`, its role's part for the group in `roles.json` and `settings.json`, CFG-18) and from the run's `run.sh --set <VAR>=<value>` for a setting's variable (AUTH-08): not from the sandbox's own directory, a `.env` file or a variable of its environment (SET-31).
+ - **CFG-03** When `run.sh --project <name>` is given and there is a project file `<name>.json`, the sandbox shall start the run with that project file.
+-- **CFG-21** If `run.sh --project <name>` is given and there is no project file `<name>.json` (or `<name>` is empty, holds a `/` or starts with `.`), then run.sh shall stop with an error message naming the file and exit status 1.
++- **CFG-21** If `run.sh --project <name>` is given and there is no project file `<name>.json`, then run.sh shall stop with an error message naming the file and exit status 1; there shall be none, a save or an import of one being refused, whose `<name>` is empty, has more than 120 bytes in UTF-8, holds a `/` or a character that cannot be printed, or starts with `.`.
+ - **CFG-22** When `run.sh --group <name>` is given without `--project` and `<name>` is one of the system's `groups` (`settings.json`), run.sh shall start the project group's own run, with no project file and no repo.
+ - **CFG-23** If `run.sh --group <name>` names a group that is not one of the system's `groups`, then run.sh shall stop with an error message naming the groups there and exit status 1.
+ - **CFG-24** If `run.sh` is given both `--project` and `--group` and no `--role`, or a `--role` that does not orchestrate that group, then run.sh shall stop with an error message and exit status 1.
+@@ -191,7 +191,7 @@ files they once were: `settings.json`, `roles.json`, `groups/<name>.json`, `proj
+ The **stack's executor** is the job executor (JOB-01) of what runs without a run, one container of the stack (JOB-03). It has nothing of the user's mounted: a job
+ that needs a setting or an authentication asks the service that keeps it. What a run needs of them the sandbox puts together as the run starts: the run's **plan**.
+ 
+-- **USR-02** When a driver starts or resumes a run, it shall hand the sandbox service the run's arguments, the environment the run is started with and, where the run is known by the directory it is started in, that directory, and the sandbox service shall have the stack's executor work out from these, the settings and the run's record the run's configuration and its plan (the run's environment, its agent, its enabled plugins and the files of USR-03) and start the session with that plan, or refuse the start with the message of whatever stands in its way before there is a session; the run's process and the run's job shall take the configuration from the plan alone.
++- **USR-02** When a driver starts or resumes a run, it shall hand the sandbox service the run's arguments, the environment the run is started with and, where the run is known by the directory it is started in, that directory, and the sandbox service shall have the stack's executor work out from these, the settings and the run's record the run's configuration and its plan (the run's environment, its agent, its enabled plugins and the files of USR-03) and start the session with that plan, or refuse the start with the message of whatever stands in its way before there is a session; the job that works them out shall ask the services by its own environment (the addresses, the `HOME` with its token), never by the one the run is started with; the run's process and the run's job shall take the configuration from the plan alone.
+ - **USR-03** The run's plan shall hold, of what the user has entered, only the settings of the run's configuration and the entries of the authentication file that this configuration names (in a setting of its own or within a list), each with its files (AUTH-03) and, on the sandbox's own identity, the credential of USR-12, and, where the manifest of one of its enabled plugins asks for them (`"hostCertificates": true`), the host's certificates of STK-37, and shall give the run's job each file at a path in its own container.
+ - **USR-04** Each service shall ask the stack's executor, as a job (SVC-41), for what it needs of the settings or the authentications that another service keeps: whether a project is there, whether a document that a catalog was made from has changed or is gone, and an entry of the authentication file with its files and, on the sandbox's own identity, the credential of USR-12 where it is to mint with it.
+ - **USR-05** When a setting or an authentication that a service has asked about (USR-04) is saved, imported or removed, or an entry's token that the service was given is signed anew (AUTH-39), the stack's executor shall tell that service within 2 s, and whether it is gone, one that was saved again counting as changed also where it holds what it held before, and the service shall reuse nothing it derived from the earlier content for a request that comes after it was told.
+@@ -201,6 +201,6 @@ that needs a setting or an authentication asks the service that keeps it. What a
+ - **USR-12** Where a setting of the run's configuration names an entry on the sandbox's own identity (AUTH-38) to mint with, that is, a setting that has no `fills` (AUTH-19) or one whose `fills` names the entry's `credentialFile`, the run's plan shall hold as that `credentialFile` a Google credential of the type `external_account` that names the registered provider and, as the one file it takes its token from, the token signed for that entry (AUTH-39), which the plan shall hold beside it, at the place that the credential names in the run's executor's container; whoever asks for the entry by USR-04 shall be given both; for an entry that settings with other `fills` alone name (one whose service account is attached to something, say) nothing shall be signed.
+ - **USR-14** If a setting of the run's configuration names to mint with (USR-12) an entry of the type `gcp-service-account` whose `credentialFile` is not in place, and either no provider is registered (AUTH-38) or nothing is signed for the entry (AUTH-40), then the driver interface shall stop the run's start with an error message naming the authentication and the two ways to set it right in the web UI's menu General (register the sandbox with Google, upload a credential file for the entry), and exit status 1, starting no container; it shall look for no credential elsewhere: not in gcloud's directory, not where a variable names one, and not at an address of the host.
+ - **USR-15** If `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` (or its lower-case name) in the environment a run is started with names an address on the host's loopback (the host `localhost`, a name under `.localhost`, an address of 127.0.0.0/8 or `::1`), which no container reaches, then the driver interface shall stop the run's start with an error message naming the variable and the address and saying to have that proxy listen on an address of Docker's bridge too and to name it as `host.docker.internal` (NET-09), and exit status 1, starting no container.
+-- **USR-16** The run's container and the run's executor's container shall take `PATH`, `HOME`, the places of the sandbox's own code (`AGENT_DIR` among them), the services' addresses (SVC-71) and the variables that name certificates (STK-16) from their image, whatever the run's environment in its plan (USR-02) holds for them, and every other variable of the run from the plan.
++- **USR-16** The run's container and the run's executor's container shall take `PATH`, `HOME`, the places of the sandbox's own code (`AGENT_DIR` among them), the services' addresses (SVC-71) and the variables that name certificates (STK-16) from their image, whatever the run's environment in its plan (USR-02) holds for them, and every other variable of the run from the plan, so that nothing on the run's host side finds a file of the user's or a token by the `HOME` of whoever started the run.
+ - **USR-18** If the environment a run is started with sets `SSL_CERT_FILE`, `SSL_CERT_DIR` or `REQUESTS_CA_BUNDLE`, then the driver interface shall warn the run's user, naming the variable and saying that the run's host side goes by the host's system store of certificates as `./install.sh` last found it (STK-16), and go on with the run.
+ - **USR-19** When a driver reads or saves a setting, it shall ask the sandbox service, and for an authentication or one of its files the credentials service; that service shall have the stack's executor check what is to be saved against what the manifests declare, keep it in one step, whole or not at all, and answer the driver with what is there or why it could not be saved; a save after which a document or a file would hold more than 640 KiB, counted in its own bytes, it shall refuse with the kind `too_large`.
+diff --git a/src/interfaces/plugin/spec/ARCHITECTURE.md b/src/interfaces/plugin/spec/ARCHITECTURE.md
+index a3b2a238..c7df32ff 100644
+--- a/src/interfaces/plugin/spec/ARCHITECTURE.md
++++ b/src/interfaces/plugin/spec/ARCHITECTURE.md
+@@ -7,7 +7,7 @@ How `src/interfaces/plugin` is built. How the components stand together, and the
+ | Path in `plugins/<name>/` | Runs as | When |
+ |------|---------|------|
+ | `plugin.json` | — | the manifest, read before anything else |
+-| `plugin.py` | you | in the run's executor's container, or without a run in the user's: `register(api)` |
++| `plugin.py` | you | in the run's executor's container, or without a run in the stack's: `register(api)` |
+ | `install.sh` | root | image build, if the plugin is enabled |
+ | `root-init.sh`, `agent-init.sh` | root, `node` | container stages (POSIX `sh`, sourced) |
+ | `settings.json` | — | merged into the agent's managed policy |
+@@ -15,7 +15,7 @@ How `src/interfaces/plugin` is built. How the components stand together, and the
+ | `web/`'s `index.tsx` | browser | its part of the web UI, bundled with the pages (left out of the image): what it adds to a session's chat, and pages of its own, each shown for a session in a browser tab of its own (`/page#<id>/<plugin>/<page>`); it is given the session's tool calls with what went in and came back |
+ | `web/`'s `package.json`, `package-lock.json` | — | its web part's own JavaScript dependencies: the web build installs them as the lock file pins them and bundles them into the pages, never in the pages' own `package.json`, and the pages load nothing of them from elsewhere |
+ 
+-**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](../../driver/spec/ARCHITECTURE.md#declaring-settings)), `demo`, `authTypes`, `suggest`, `hostPackages` (the Debian packages its host code needs, STK-05), `hostFiles` (the user's files its hooks read, each `{env, default, kind}`, [in the run's plan](../../driver/spec/ARCHITECTURE.md#a-runs-plan), USR-03), `operations` (the operations the plugin provides, each with what it takes and answers: PLG-68) and `events` (for each source with an events function, the event names it emits: PLG-68).
++**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](../../driver/spec/ARCHITECTURE.md#declaring-settings)), `demo`, `authTypes`, `suggest`, `hostPackages` (the Debian packages its host code needs, STK-38), `hostCertificates` (`true`: its hooks read the certificates that were added to the host by hand, [in the run's plan](../../driver/spec/ARCHITECTURE.md#a-runs-plan), USR-03), `operations` (the operations the plugin provides, each with what it takes and answers: PLG-68) and `events` (for each source with an events function, the event names it emits: PLG-68).
+ 
+ ### `plugin.py` — `register(api)`
+ 
+@@ -26,7 +26,7 @@ How `src/interfaces/plugin` is built. How the components stand together, and the
+ | `source(name, interval, fn, timeout)`, `action(name, fn)` | in the polling service, a source's calls one at a time in its source's job worker, each action a job; handed `view` |
+ | `events(source, fn)` | in the polling service, in that source's job worker, after each of its calls that answers where a previous result exists: `fn(previous, current)`, the source's last two results as it returned them, previous kept across a new catalog; with no previous (a restart, a first poll, a new source) no call, that answer a baseline with no events (POLL-40, POLL-41, PLG-69), returns `[{name, branch, fields}]`; the names its manifest declares for the source alone are sent (POLL-42) |
+ | `map(jq)` | by the view's composer, over lower-priority plugins' items |
+-| `command`, `server`, `on_status` | as jobs: a page command or server by the run's executor, with its token as `plugin:<name>@<run>` (SVC-67), for the services' helpers below; a status command by the user's executor, for the polling service (POLL-44) |
++| `command`, `server`, `on_status` | as jobs: a page command or server by the run's executor, with its token as `plugin:<name>@<run>` (SVC-67), for the services' helpers below; a status command by the stack's executor, for the polling service (POLL-44) |
+ | `provide_token(type, mint, gives?, answers=…)` | through the token interface: a job of the credentials service per mint, its answer reused for the time it gives (CRED-11, CRED-12) |
+ | `provide(name, fn)` | an operation its manifest declares (`forge.create-branch`, `forge.merge`, say; PLG-55, PLG-68), registered as the plugin's action of that name: run by the polling service when the driver asks `views.provided` (see [The provider interface](#the-provider-interface)) |
+ 
+@@ -86,10 +86,8 @@ so that a driver asks for one by its name alone and uses a plugin's work without
+ ```
+ 
+ An operation, or a source given an events function, that the plugin's manifest does not declare is
+-refused at `register` (PLG-57). `tests/unit/test_architecture.py`
+-holds the core to rule 1 here too: no plugin name, and no path to a plugin's section of the settings
+-(`plugins.<name>`), as a string literal in the code under `src/`, `drivers/` or the pages' `src/`; comments,
+-docstrings and test code may name them, until step 6.1 of [stage 6](../../../../spec/ARCHITECTURE.md#stage-6) puts one check of every name in its place (CMP-07).
++refused at `register` (PLG-57). `tests/unit/test_mentions.py`
++holds every file of the core to rule 1, comments and documents included: none names a plugin (CMP-07).
+ 
+ ### The project's view
+ 
+diff --git a/src/orchestration/spec/ARCHITECTURE.md b/src/orchestration/spec/ARCHITECTURE.md
+index 6a28c62a..54e8a884 100644
+--- a/src/orchestration/spec/ARCHITECTURE.md
++++ b/src/orchestration/spec/ARCHITECTURE.md
+@@ -242,8 +242,15 @@ key's part is a `+` in a file's name.
+ | | `tied` (run) | record | the containers tied to a run's session | `sessions/runs/<run>/tied.json` |
+ | | `undelivered` (run) | blob | the prompts that the run's chats ended without, by chat, once the run was resumed in a terminal, until its next chat shows them (SBX-52) | `sessions/undelivered/<run>` |
+ | | `run-records` (RUN_ID) | record | a run's record, for the driver interface (SBX-17) | `runs/<RUN_ID>.json` |
++| | `settings` (`system`, `roles`, `group/<name>`, `project/<name>`; `group-b64/…`, `project-b64/…` for a name that no key can hold, in base64) | record | what the user has entered but the authentications (CFG-29) | `sessions/settings/<key>` |
++| | `containers` (session, container) | log | the end of the log of a run's own container that is gone (SBX-60) | `sessions/<session>/<container>.log` |
+ | | `offers` (`offers`) | record | what each project's agent last offered, for the web UI (SBX-17); not taken over from its place before stage 4, being remembered anew with each chat | `sessions/offers.json` |
+ | agent | `homes` (run) | record | which home copy is the run's | `agent/runs/<run>/home.json` |
++| | `logins` (agent) | blob | the agent's login, as its last sign-in or its provider left it (AGS-08) | `agent/logins/<agent>` |
++| credentials | `authentications` (`authentications`) | record | every entry (AUTH-01) | `credentials/authentications/authentications` |
++| | `authentication-files` (entry, field) | blob | a file of an entry (AUTH-03) | `credentials/authentication-files/<entry>/<field>` |
++| | `file-notes` (`files`) | record | of each of these files its kind, its size and since when it is there | `credentials/file-notes/files` |
++| | `signing` (`identity`) | record | the sandbox's own identity at Google: its issuer, the registered provider, the signing key, two of them while it is changed (AUTH-37, AUTH-45) | `credentials/signing/identity` |
+ | plugin data | `run-entries` (plugin, run, key) | log | a plugin's entry of a run | `plugin-data/runs/<run>/entries/<plugin>/<key>` |
+ | | `entries` (plugin, key) | log | a plugin's own entry | `plugin-data/plugins/<plugin>/<key>` |
+ | poll | none | | its views are in memory (POLL-20) | |
+@@ -265,8 +272,7 @@ key's part is a `+` in a file's name.
+ | What | Where | Why | Goes |
+ |---|---|---|---|
+ | volumes, their labels, and secrets: home copies, mirrors, projects' data, plugins' volumes, credentials, tokens, plans | [above](#volumes-and-secrets-on-docker) | file trees and files a container mounts: the runtime port's | stays, in the stack's volume |
+-| the user's agent login file, the settings, `auth.json` and `auth-files/` | the agent's own directory in the home, `~/.config/claude-sandbox/` | the user's own; read and written by the user's executor alone (USR-01), which has them mounted | [stage 6](../../../spec/ARCHITECTURE.md#what-stage-5-leaves-to-stage-6) |
+-| the environment file, the service key, the driver's and the user's executor's token | `/var/lib/claude-sandbox/<uid>` | [the stack's secrets](../../../spec/ARCHITECTURE.md#the-stacks-secrets), root's program's | stays |
++| the environment file, the service key, the driver's and the stack's executor's token, the certificates added to the host | `/var/lib/claude-sandbox/<uid>` | [the stack's secrets](../../../spec/ARCHITECTURE.md#the-stacks-secrets), root's program's | stays |
+ 
+ A run's own sockets, the working copies of `data.path`, the image build's lock, a holder's log and the file with a run's starter's
+ environment are gone with stage 4.
+diff --git a/src/services/credentials/spec/REQUIREMENTS.md b/src/services/credentials/spec/REQUIREMENTS.md
+index 70422be5..cc158683 100644
+--- a/src/services/credentials/spec/REQUIREMENTS.md
++++ b/src/services/credentials/spec/REQUIREMENTS.md
+@@ -17,8 +17,8 @@ What `src/services/credentials` shall do. What holds of more than one component
+ }
+ ```
+ 
+-- **AUTH-03** The sandbox shall take a field whose name ends in `File` (a private key, a credential configuration) from a file of its own that the credentials service keeps for that entry and field, never from a value in the entry.
+-- **AUTH-20** When a `File` field's file is uploaded in the web UI's menu General and AUTH-43 does not have it refused, the credentials service shall keep it for its entry and field (AUTH-03), in place of the one before.
++- **AUTH-03** The sandbox shall take a field whose name ends in `File` (a private key, a credential configuration) from a file of its own that the credentials service keeps for that entry and field, never from a value in the entry; when a save leaves the entry out, the credentials service shall remove its files, and when it has the entry under another name with nothing else in it changed, keep them under that name: an entry that is renamed and changed in one save, or that is not the only one it could be, counts as left out, and its file is to be uploaded again.
++- **AUTH-20** When a `File` field's file is uploaded in the web UI's menu General and neither AUTH-43 nor AUTH-47 has it refused, the credentials service shall keep it for its entry and field (AUTH-03), in place of the one before.
+ - **AUTH-04** Where an `auth` setting's `fills` names an optional `File` field, the sandbox shall set that variable to the file's path (AUTH-03) where the file is in place, or to the path of the credential that USR-12 has in its place, and leave it unset where there is neither (a gcp-service-account's `credentialFile`).
+ - **AUTH-25** Where an `auth` setting's `fills` names a required `File` field, the sandbox shall set that variable to the file's path (AUTH-03) whether the file is in place or not, so that the stage that needs it says where it belongs.
+ - **AUTH-06** The authentication file shall be the only place a key, a token or an identity is configured; no plugin or agent shall have a setting holding one, and a project shall only name an entry.
+@@ -28,6 +28,7 @@ What `src/services/credentials` shall do. What holds of more than one component
+ - **AUTH-38** When the user saves in the web UI's menu General the name of the provider that they have registered with Google for the sandbox, the credentials service shall keep it, and from then on each entry of the type `gcp-service-account` whose `credentialFile` is not in place shall be **on the sandbox's own identity**; if the name is not of the form `projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>` (it has the project's ID in place of its number, say), then the credentials service shall refuse it, naming the part that is wrong, and keep what it had.
+ - **AUTH-39** When the stack's executor asks for an entry on the sandbox's own identity (USR-04, USR-12), the credentials service shall answer it with a token signed for that entry, a JSON Web Token signed by `RS256` with the signing key and naming that key, that has the issuer of AUTH-37, the registered provider as its audience (AUTH-38), the entry's own subject (AUTH-40), a time of issue 60 s before it was signed and an end 1 h after; and while a service has the entry watched (USR-05), it shall sign another every 30 min.
+ - **AUTH-40** The subject of an entry in a signed token (AUTH-39) shall be the entry's name and that of no other entry; if the name is not 1 to 127 letters, digits, `.`, `_` and `-`, then the credentials service shall sign nothing for the entry, and the web UI's menu General shall say beside it that it needs another name, or a credential file of its own.
++- **AUTH-47** If an entry whose type requires a `File` field is to be saved or imported, or a file is to be uploaded or imported for an entry of any type, under a name that is not 1 to 200 letters, digits, `.`, `_` and `-`, starts with `.` or `-`, or holds `..`, then the credentials service shall refuse it, naming the entry and saying which names may have a file, and keep what it had; it shall refuse no other entry for its name.
+ - **AUTH-43** If the file that is uploaded or imported as the `credentialFile` of a `gcp-service-account` is not a Google credential that needs nothing of the host, that is, a JSON object whose `type` is `service_account` or `authorized_user`, or `external_account` with a `credential_source` that names a `url` and nothing else to take the token from, not one on the host's loopback (USR-15), then the credentials service shall refuse it, naming what it rests on (its type, or the file, the certificate, the program or the address that it names) and saying that the sandbox's own identity needs no file, and keep what it had.
+ - **AUTH-44** When the user starts in the web UI's menu General the check of a `gcp-service-account` entry, the sandbox shall ask Google for an access token for the entry's service account with the credential that a run naming the entry would have, and shall show within 60 s that Google gave one, or at which step it ended (the exchange of the signed token, the uploaded credential's own token, the service account's token), with the HTTP status and the error and its description word for word as Google gave them, or that Google did not answer, and why; it shall show nothing of a token and keep none.
+ - **AUTH-45** When the user asks in the web UI's menu General for a new signing key, the credentials service shall make a second one, in place of a second one there was, and go on signing with the first; until the change of AUTH-46 the menu General shall show two key sets with the command for each, the one with both public halves, for a change without a break, and the one with the new half alone, for a key that somebody may have read, saying that Google takes nothing signed with the first key from the moment it has the latter.
+diff --git a/src/services/credproxy/spec/ARCHITECTURE.md b/src/services/credproxy/spec/ARCHITECTURE.md
+index 0336b184..0d47c3db 100644
+--- a/src/services/credproxy/spec/ARCHITECTURE.md
++++ b/src/services/credproxy/spec/ARCHITECTURE.md
+@@ -11,53 +11,51 @@ How `src/services/credproxy` is built. How the components stand together, and th
+       allowMethods / allowPaths; HTTP data plane                 there a tunnel (CPX-07), with the container's own key
+         ▲  ◄──── the agent's network, or the container's own ────  agent sees containerEnv,
+         │                                                          credentialEnv = "proxied-on-the-host"
+-        │ auth.credential: the entry as it is now, from the user's executor (user-files)
++        │ auth.credential: the entry as it is now, from the stack's executor (the worker watch)
+         │ auth.provider (an agent's or plugin's code): a job per mint, its credential reused for the
+-        ▼ time its answer gives, until a file it names changes (CPX-03)
+-      provider job (the run's executor's) ── a refreshed user login → the agent service has it written (AGS-08)
++        ▼ time its answer gives, until a login it names is another (CPX-03)
++      provider job (the run's executor's) ── a refreshed login → the agent service keeps it (AGS-08)
+ ```
+ 
+ A route set lives from its run's `serve` until `stop` or the run's close; its `${VAR}`s and proxy variables come
+-from the run's environment handed with `serve` (CPX-02). `auth.credential` the proxy takes from the
+-authentication file as it is at each request, through the user's executor (USR-05); only `auth.provider` is plugin or agent code, and runs as a job.
+-So a changed `auth.credential` goes with the very next request, since it is asked for with each, and a changed login within 2 s, since its file is watched
+-(CPX-03): asking for the file with each request would take the login's lock each time.
++from the run's environment handed with `serve` (CPX-02). `auth.credential` the proxy takes as the credentials service keeps it
++at each request, through [the worker `watch`](../../../interfaces/driver/spec/ARCHITECTURE.md#the-worker-watch) of the stack's executor (USR-04); only `auth.provider` is plugin or agent code, and runs as a job.
++So a changed `auth.credential` goes with the very next request, since it is asked for with each, and a changed login within 2 s, since it is watched
++(CPX-03): running the provider with each request would cost a job each time.
+ 
+ <a id="a-providers-authentication"></a>
+-**A provider's authentication.** A provider whose `options` name one (`credential`: an agent's token) may not open the authentication file, and finding it in the run's plan would leave a
++**A provider's authentication.** A provider whose `options` name one (`credential`: an agent's token) is not handed what the credentials service keeps, and finding it in the run's plan would leave a
+ running run on the token of its start. So the proxy asks for the entry with each request, as for `auth.credential`, hands the job
+ what `get` answered on its standard input, where the provider's `core.credential` finds it, and reuses the job's answer only while the entry is the same.
+-A provider's `files` are `{path: version}`, or a list of paths, which it is then asked for once more as they are first watched.
++A provider's `files` are `{"login:<agent>": version}`: the login that its answer was made from.
+ 
+ <a id="the-lock-of-a-refreshed-login"></a>
+-**The lock of a refreshed login.** The provider asks for it, the user's executor takes it (AGS-08, AGS-13):
++**The lock of a refreshed login.** The providers of several runs may find the same login lapsed at once. The agent service, which keeps it, lets one after the other at it (AGS-08, AGS-13):
+ 
+ ```
+- provider job (as agent:<name>@<run>)          agent service                      user's executor: user-login
+-   │ the login lapses: login_lock {path} ────►  │ ──────────────────────────────►  │ flock on the file's directory, waiting for
+-   │ ◄─ a stream: the file, read under the lock │ ◄──────────────────────────────  │ whoever has it (the user's own CLI, too)
++ provider job (as agent:<name>@<run>)                    agent service
++   │ the login lapses: login_lock ─────────────────────►   │ waits until no other has the lock, in the order they came
++   │ ◄─ a stream: the login as it is under the lock ────   │
+    │ refreshed meanwhile? then use that, and let go
+    │ refresh it at the login's server
+-   │ ─ agent_login_put {path, key, value, entry?} ► ──────────────────────────────►  │ replaces the file, keeping its other keys
+-   ▼ the stream ends, or the provider's job does ─────────────────────────────────►  │ the lock goes with the job
++   │ ─ agent_login_put {login} ────────────────────────►   │ kept in place of the one before, in one step
++   ▼ the stream ends, or the provider's job does ──────►   │ the lock goes with it
+ ```
+ 
+-| | Takes → answers |
++| Op, of the agent's own code alone, of a run or without one | Takes → answers |
+ |---|---|
+-| `login_lock`, a stream, the agent of a run's alone | `path` → `{"ok": {"file": <the file's text, or null where there is none>, "version": <its version>, "fixed"?: <why it is not to be written: a link, not the user's>}}` once the lock is had; no event follows, and the lock goes as the stream ends |
+-| `agent_login_put`, the agent of a run's alone | `path`, `key`, `value`, `entry?` → `{"ok": {"version": <the new file's>}}`; `refused` where the caller's identity holds no lock on `path` by an open `login_lock`; `failed` where the file is a link or no JSON object, which it leaves as it is, saying nothing of what it holds |
+-| the job `user-login`, on its output | `{"file": …, "version": …, "fixed"?: why it is not to be written}`, then for each write `{"ok": true, "version": <the new file's>}` or `{"error": why}` |
+-| the same, on its input (`say`) | `{"write": {key, value, entry?}}` |
++| `agent_login` | nothing → `{"login": <its text, or null where there is none>, "version": <its version>}` |
++| `login_lock`, a stream | nothing → the same, once the lock is had; no event follows, and the lock goes as the stream ends |
++| `agent_login_put` | `login` → `{"version": <the new one's>}`; `refused` where the caller holds no lock by an open `login_lock` |
++| `login_changes`, a stream, without a run alone | `names`: `["login:<agent>"]`, its own → its version, then each other one (USR-05) |
+ 
+-A provider also reads its login so (a file beside it among them): it takes the lock, reads and lets go, since nothing in a run's executor may open the file (USR-01).
+-The paths of `user-login` and `user-tree` are the agent's code's to say. So both jobs refuse one that leads into the settings directory or the services' keys and state, and the agent service passes on
+-none but what the agent's manifest declares ([`userFiles`](../../../interfaces/agent/spec/ARCHITECTURE.md#user-files-of-an-agent)): once a run's code is in a container, any other path would be a way out of it.
++Whose login it is the service goes by the caller's identity, so no op takes a name or a path, and one agent's code never has another's. A sign-in puts its login under the same lock (USR-23). A login that nothing can refresh is replaced by another sign-in alone.
+ 
+-**Which authentications a run may use** (CPX-09; part 4.3a). A route names an entry of the authentication file, and the credential proxy puts its key on requests to an upstream the same route names; a provider's options name one too, which the job
++**Which authentications a run may use** (CPX-09). A route names an authentication, and the credential proxy puts its key on requests to an upstream the same route names; a provider's options name one too, which the job
+ is then handed. Both are the run's code's to say, so without a limit one run's plugins could spend, or read, every authentication the user has. The proxy therefore takes from a run the names in its plan alone (`user.entries`), at `serve`.
+ At `serve` too it refuses an upstream on the host's loopback (CPX-10), so that the run stops with the reason in place of answering its agent 502.
+ 
+-Nobody waits in a circle: a provider waits only for the lock, the service and the executor for no provider, and a provider that hangs is
++Nobody waits in a circle: a provider waits only for the lock, the service for no provider, and a provider that hangs is
+ killed after 30 s, its stream and so the lock going with it (CPX-04).
+ 
+ Route keys: `allowMethods`, `allowPaths`, `auth.credential` \| `auth.provider` + `auth.options`, `stream`, `brief` and `containers`.
+diff --git a/src/services/interface/spec/ARCHITECTURE.md b/src/services/interface/spec/ARCHITECTURE.md
+index bdcaf17d..f850d8e3 100644
+--- a/src/services/interface/spec/ARCHITECTURE.md
++++ b/src/services/interface/spec/ARCHITECTURE.md
+@@ -46,8 +46,7 @@ This name is `name` in the service's `service.json` (SVC-02); what is called aft
+ the journal (STK-11).
+ 
+ **A connection** begins with the handshake, then `hello`. The answer is `{service, v, ops}`: `ops` gives each op's `args`
+-(each with its `type` and whether it is `required`), whether it is a `stream` or a `tunnel`, and its `callers`. The polling service's
+-`hello` takes `settings_dir?` and `projects_dir?` too (POLL-22). One that has not done its handshake 10 s after it was opened is
++(each with its `type` and whether it is `required`), whether it is a `stream` or a `tunnel`, and its `callers`. One that has not done its handshake 10 s after it was opened is
+ ended, by either side, however it spends them (SEC-98, SEC-102); one that has is never ended for being idle.
+ 
+ <a id="the-handshake"></a>
+@@ -76,7 +75,7 @@ requests readable, and `open_run` carries the run's secrets.
+ 
+ | Op | Takes → answers |
+ |---|---|
+-| `open_run` | `run`, `env`, and what the service needs of the run → `{dir, …}`; no process ID and no job command. Credentials: `credentials` (`[{owner, name, interval, timeout}]`), `providers` (`[{plugin, type, answers, gives}]`), and it answers `credentials`, the run's directory of them. Sandbox: `agent`, `plugins` (`[{name, sibling}]`), and `executor?`, the argv of the run's executor, which the driver interface names; without it the run gets no executor (tests) and no job; `session?`, the run's, by which the service knows its containers and the secrets with its plan ([left out by tests alone](../../../interfaces/driver/spec/ARCHITECTURE.md#a-run-without-a-session)). Credential proxy: `user?`, the plan's `user`, by which it asks for entries, and for none but `entries` (CPX-09). Agent service: `agent_files?` (USR-17). Delegation: `starter?`, the environment the run's sessions get |
++| `open_run` | `run`, `env`, and what the service needs of the run → `{dir, …}`; no process ID and no job command. Credentials: `credentials` (`[{owner, name, interval, timeout}]`), `providers` (`[{plugin, type, answers, gives}]`), and it answers `credentials`, the run's directory of them. Sandbox: `agent`, `plugins` (`[{name, sibling}]`), and `executor?`, the argv of the run's executor, which the driver interface names; without it the run gets no executor (tests) and no job; `session?`, the run's, by which the service knows its containers and the secrets with its plan ([left out by tests alone](../../../interfaces/driver/spec/ARCHITECTURE.md#a-run-without-a-session)). Credential proxy: `user?`, the plan's `user`: it asks for no entry but its `entries` (CPX-09). Delegation: `starter?`, the environment the run's sessions get |
+ | `hold_run` | `run` → a stream that holds the run open as long as the connection lasts (SVC-76); `not_found` where the run is not open (SVC-78). The sandbox service's events are the run's job's output, `{"out": <base64>}` and `{"err": <base64>}` (SBX-20) |
+ | `close_run` | `run`, `why?` (the run's start was abandoned, and why: logged once, LOG-18) → nothing |
+ | `forget_run` | `run` → nothing; the agent service's: a list of what failed, `<agent>: <why>` each (AGS-12) |
+@@ -101,7 +100,7 @@ The other ops of the services that have no table of their own here:
+ | | the orchestrators' tools, the run's container | the tool's arguments → the driver's answer |
+ | agent | `agent_auth_provide`, a run's plugin; `agent_auth_provided`, both | nothing → nothing; whether one did (AGS-01) |
+ | | `agent_home_handed`, the run's agent; `agent_home_spec`, a plugin | `entries`, texts → nothing; nothing → those entries |
+-| | `agent_home`, `agent_home_copy`, `agent_home_put`, `agent_home_remove`, `agent_home_prune`, the run's agent | nothing → the volume's name; `source`, `target`, `exclude?`; `path`, `data`; `path`; `keep` → nothing (AGS-02..AGS-04). A `target` of `.` is the copy itself: each name in the source replaces that name, and the others stay |
++| | `agent_home`, `agent_home_put`, `agent_home_remove`, `agent_home_prune`, the run's agent | nothing → the volume's name; `path`, `data`; `path`; `keep` → nothing (AGS-02..AGS-04) |
+ 
+ <a id="callers-and-their-tokens"></a>
+ **Callers and their tokens.** A token is the caller's identity, a `.`, and the HMAC-SHA256 of the identity under the user's
+@@ -113,7 +112,8 @@ job or not.
+ | Identity | Caller | Who | Gets its token |
+ |---|---|---|---|
+ | `driver` | `driver` | the driver interface, for every driver and a run's process | web, orchestrator and sweep: a secret of their containers, which root's program makes (SEC-99, SEC-124); run.sh: from the Docker broker, by `stack.token` (SEC-125); a run's process: from the sandbox service, a secret of its container (SEC-116) |
+-| `executor`, `executor@<run>` | `executor` | the user's and a run's job executor | the user's: a secret of its container, which root's program makes; a run's: from the sandbox service, a secret of its container |
++| `executor` | `stack-executor` | the stack's job executor, which alone is handed what the user has entered (SEC-147) | a secret of its container, which root's program makes |
++| `executor@<run>` | `executor` | a run's job executor | from the sandbox service, a secret of its container |
+ | `holder@<session>` | `holder` | a session's holder | from the sandbox service, a secret of the run's container |
+ | `plugin:<n>@<run>`, `agent:<n>@<run>` | `plugin`, `agent` | their code for a run | from the service with the job; the executor hands it on in the environment, the run's job its several on a descriptor |
+ | `plugin:<n>`, `agent:<n>` | `poll` | their code without a run | the same |
+diff --git a/src/services/interface/spec/REQUIREMENTS.md b/src/services/interface/spec/REQUIREMENTS.md
+index 33143c91..2c43f5a3 100644
+--- a/src/services/interface/spec/REQUIREMENTS.md
++++ b/src/services/interface/spec/REQUIREMENTS.md
+@@ -36,9 +36,9 @@ What `src/services/interface` shall do. What holds of more than one component is
+ ### Callers
+ 
+ - **SVC-24** The service daemon shall take a connection made with the key of the identity `driver` (SEC-97, SEC-99) as the driver's.
+-- **SVC-25** The service daemon shall take every request of a connection as that of the caller whose identity the connection was made with (SEC-97): `driver` (SVC-24); `plugin:<name>@<run>` or `agent:<name>@<run>` (a plugin's or the agent's code for a run: its hooks, its mints, its token provider, a page command or server, a process it started); `plugin:<name>` or `agent:<name>` (its code without a run: a polling job of the plugin, in a configuration without a role; an agent's sign-in); `container@<run>` (the run's container); `sibling@<run>` (a container beside it that a plugin of the run registered, SBX-13); `executor@<run>` or `executor` (a run's or the stack's executor, JOB-01); or `holder@<session>` (a session's holder, SBX-27).
++- **SVC-25** The service daemon shall take every request of a connection as that of the caller whose identity the connection was made with (SEC-97): `driver` (SVC-24); `plugin:<name>@<run>` or `agent:<name>@<run>` (a plugin's or the agent's code for a run: its hooks, its mints, its token provider, a page command or server, a process it started); `plugin:<name>` or `agent:<name>` (its code without a run: a polling job of the plugin, in a configuration without a role; an agent's sign-in); `container@<run>` (the run's container); `sibling@<run>` (a container beside it that a plugin of the run registered, SBX-13); `executor@<run>` (a run's executor, JOB-01); `executor` (the stack's executor, JOB-01), a kind of caller of its own, which `hello` (SVC-15) names `stack-executor`; or `holder@<session>` (a session's holder, SBX-27).
+ - **SVC-26** The service daemon shall allow a run's container (`container@<run>`) and a container beside it (`sibling@<run>`) only the ops that declare them their callers: the credential proxy's tunnel to a route (CPX-07) for both, and the delegation service's tools for `container@<run>` alone.
+-- **SVC-27** Each op of a service shall declare which callers may call it (the driver, a plugin of the run, the agent of the run, a plugin's or an agent's code without a run, the run's container, a container beside it, a job executor, a session's holder); if a caller the op does not declare calls it, then the service daemon shall refuse the request with the kind `refused` and an error message naming the caller and the op.
++- **SVC-27** Each op of a service shall declare which callers may call it (the driver, a plugin of the run, the agent of the run, a plugin's or an agent's code without a run, the run's container, a container beside it, a run's executor, the stack's executor, a session's holder); if a caller the op does not declare calls it, then the service daemon shall refuse the request with the kind `refused` and an error message naming the caller and the op.
+ - **SVC-28** If a client's handshake (SEC-97) names an identity that is none of SVC-25's forms, or uses a key that is not that identity's, then the service daemon shall end the connection without answering a request, and log it at debug alone, naming the service and that the key is not valid.
+ - **SVC-75** If what connects to a service's address begins no handshake of SEC-97 (it speaks plain JSON, or offers TLS without a pre-shared key), then the service daemon shall end the connection without carrying out or answering any request.
+ - **SVC-67** When a page command or server of a plugin runs for a run (SBX-22, SBX-23), the run's executor shall hand it the token of `plugin:<name>@<run>` (SVC-45), so that it reaches the services as that plugin of that run.
+diff --git a/src/services/interface/spec/SECURITY.md b/src/services/interface/spec/SECURITY.md
+index 37c6084e..7dd3d562 100644
+--- a/src/services/interface/spec/SECURITY.md
++++ b/src/services/interface/spec/SECURITY.md
+@@ -19,5 +19,6 @@ What `src/services/interface` shall do for security. What holds of more than one
+ - **SVC-31** If a caller of a run (`plugin:<name>@<run>`, `agent:<name>@<run>`, `container@<run>`, `sibling@<run>`, `executor@<run>`) sends a request about another run, or one while its run is not open on the service, or a session's holder (`holder@<session>`) sends one about another session, then the service daemon shall refuse it with the kind `refused`, naming the caller and the op, but for one: on every service a run's executor may still report, after the run has closed there, on a job it took from that service, until that job's end (`job`; JOB-05, SVC-35), and with that take no new job and ask nothing; on the sandbox service alone, a run that has closed counts as open until its job has ended and each process that a plugin of the run started (SBX-38) is gone (SBX-04) for these ops and no other: `jobs` and `job` of `executor@<run>`, and `exit_wait`, `runtime`, `register_container` and `start_process` (the last two of which SBX-16 refuses) of the run's agent and plugins, each as far as the op declares them its callers (SVC-27).
+ - **SVC-32** The sandbox's code shall hand a token to a job executor, a session's holder, a job or a process a plugin or an agent starts only in its environment (`SANDBOX_SERVICE_TOKEN`), on a file descriptor it inherits, from a service to an executor for a job, on the executor's connection, or in a secret of the runtime port (SBX-32, SBX-36), never on a command line (rule 29 of [ARCHITECTURE.md](../../../../spec/ARCHITECTURE.md#rules)), shall send none to a service (SEC-97), and shall write none to its diagnostics (SEC-86).
+ - **SVC-33** The sandbox shall take as boundaries: the service key, which root's program and the services' containers alone have; a caller's token, without whose key no service answers anything (SEC-97), whoever reaches its port; the containers and networks of a run, which keep its plugins' and agent's code from the driver's token, from another run's tokens and data, and from what the user has entered but for its plan (USR-03) and the use, through the credential proxy, of the authentications its configuration names (CPX-09); and the container of the stack's executor, which keeps plugin and agent code without a run from the service key, the driver's token and the user's home. It shall take as a guardrail, not as a boundary, the identities of the plugins and the agent within one run, whose hooks share one process and can read each other's tokens, and those of plugin and agent code without a run, which shares the stack's executor's container and can have there, from the services that keep them, the settings, the authentications with the signed tokens of those on the sandbox's own identity (AUTH-39), and the agents' logins.
++- **SEC-147** Each op that hands out what the user has entered as a service keeps it, or tells of its changes (`entered` and `changes` of the sandbox and of the credentials service, `authentication` of the credentials service), shall declare the stack's executor alone its caller (SVC-27), and no op but `hello`, `ping`, `jobs` and `job` shall declare a run's executor (`executor@<run>`) one, so that a run's host side has of what the user has entered nothing but what the run's plan holds (USR-03).
+ - **SEC-97** When a client connects to a service, the client half and the service daemon shall, before either sends anything of a request or an answer, each prove to the other that it holds the key of the identity the client names, by a TLS 1.3 handshake with an external pre-shared key and an ephemeral key exchange, the pre-shared key's identity being the caller's (SVC-25) and the key the HMAC-SHA256 of the service's name (SVC-71) under the 64 hexadecimal digits that end that identity's token (SVC-29); everything else on the connection shall go encrypted inside it, and neither half shall ever send the token, those digits or the key.
+ - **SEC-102** If a connection to a service's address has not completed the handshake of SEC-97 within 10 s of its opening, whatever it has brought, then the service daemon shall end it; a connection that has completed it the service daemon shall not end for being idle.
+diff --git a/src/services/poll/spec/ARCHITECTURE.md b/src/services/poll/spec/ARCHITECTURE.md
+index 7279423f..98445727 100644
+--- a/src/services/poll/spec/ARCHITECTURE.md
++++ b/src/services/poll/spec/ARCHITECTURE.md
+@@ -12,7 +12,7 @@ How `src/services/poll` is built. How the components stand together, and the rul
+           ▼
+  polling service (L3, a container of the stack)   at its address (poll)
+    cache per project (memory) · schedule: min(interval, open wants) · compose.py: priority → map
+-          │ jobs of the user's executor (JOB-01), each in a session of its own:
++          │ jobs of the stack's executor (JOB-01), each in a session of its own:
+           │   catalog P, action P PLUGIN NAME ARG, status, suggest: a short-lived job each
+           │   worker P PLUGIN NAME: one long-lived job worker per source of a project with open wants,
+           │     its calls one at a time · a timeout kills that worker alone
+@@ -22,7 +22,7 @@ How `src/services/poll` is built. How the components stand together, and the rul
+           │     worker; previous kept in memory across a new catalog (none after a restart or a first poll: no call);
+           │     its events, those its manifest declares alone, sent once to the project's subscribers
+           ▼
+- views.py job: paths · catalog P · worker P PLUGIN NAME · action P PLUGIN NAME ARG · status P PLUGIN · suggest PLUGIN GROUP
++ views.py job: catalog P · worker P PLUGIN NAME · action P PLUGIN NAME ARG · status P PLUGIN · suggest PLUGIN GROUP
+           ▼
+  plugin.py  (supervised by in_process; as plugin:<name>: view.token → credentials, view.data → plugin data)
+ ```
+@@ -32,19 +32,12 @@ How `src/services/poll` is built. How the components stand together, and the rul
+ | `status` | `project`, `run_id`, `session`, `url`, `status`, `before` → nothing, once each status command has run (POLL-44) |
+ | `suggest` | `plugin`, `group`, `value` (the setting's value, a JSON text) → the JSON object the plugin's program prints (POLL-45) |
+ 
+-**Before it knows its paths.** Which directories hold the projects and the settings is the driver interface's to say, so the
+-service asks with a job, `paths`, and that needs the user's executor, which connects to the service. So the service listens
+-first and asks then: it answers `hello`, `ping`, `jobs` and `job` at once, and holds each request that needs its directories
+-until it has them (POLL-46). With no executor for 10 s, or a `paths` that fails, it answers those `failed` with why, goes on,
+-and asks again with the next one or as an executor connects (POLL-47). A client of another settings directory is refused at its
+-`hello` where the service knows its own, else at its first request held (POLL-22). A run's process names the directory its driver had ([a run's plan](../../../interfaces/driver/spec/ARCHITECTURE.md#a-runs-plan)).
+-
+-**Whether a project's file is there** the service cannot look up itself (USR-01). The user's executor says so, a version `null` meaning that it is not:
++**Whether a project is there** the service cannot know itself, since the sandbox service keeps the projects and no service asks another. The stack's executor says so, a version `null` meaning that it is not:
+ 
+ | When | By |
+ |---|---|
+-| a request names a project the service does not poll (POLL-48) | the worker `user-files`: `{"look": <the project file's path>}`, the path made of `paths`' `projects_dir` and the name, once that is a sound one. `null`: refused (POLL-25), and nothing else runs for the name. Without an executor for 10 s: `failed` (JOB-06) |
+-| the service polls the project (POLL-27) | the same worker's `{"changed": path, "version": null}` for the project's file; for the group's or this machine's settings that is a change like any other |
+-| a catalog is made meanwhile (POLL-27) | the job `catalog`, also as it fails: `null` for the project's file in its `files`. That is a project gone, not a catalog that failed (POLL-30) |
++| a request names a project the service does not poll (POLL-48) | [the worker `watch`](../../../interfaces/driver/spec/ARCHITECTURE.md#the-worker-watch): `{"look": "project:<name>"}`, once the name is a sound one. `null`: refused (POLL-25), and nothing else runs for the name. Without an executor for 10 s: `failed` (JOB-06) |
++| the service polls the project (POLL-27) | the same worker's `{"changed": "project:<name>", "version": null}`; for the group's or this machine's settings that is a change like any other |
++| a catalog is made meanwhile (POLL-27) | the job `catalog`, also as it fails: `null` for the project in its `files`. That is a project gone, not a catalog that failed (POLL-30) |
+ 
+ A project that is polled needs no `look`, so `get` is answered from memory as ever (POLL-14); one that is gone is polled no longer, so the next request that names it asks anew.
+diff --git a/src/services/sandbox/spec/ARCHITECTURE.md b/src/services/sandbox/spec/ARCHITECTURE.md
+index f606393f..136697e9 100644
+--- a/src/services/sandbox/spec/ARCHITECTURE.md
++++ b/src/services/sandbox/spec/ARCHITECTURE.md
+@@ -7,13 +7,13 @@ How `src/services/sandbox` is built. How the components stand together, and the
+ <a id="an-agents-sign-in"></a>
+ ### An agent's sign-in
+ 
+-The agent's program is in the agent's own image alone (STK-33). So its sign-in and its sign-in check run in a container made from that image (AGS-16, SBX-57). Only the sandbox service can start one, and no service calls another, so it is the job of the user's executor that asks for it, as `agent:<name>`:
++The agent's program is in the agent's own image alone (STK-33). So its sign-in and its sign-in check run in a container made from that image (AGS-16, SBX-57). Only the sandbox service can start one, and no service calls another, so it is the job of the stack's executor that asks for it, as `agent:<name>`:
+ 
+ ```mermaid
+ sequenceDiagram
+     participant W as web UI
+     participant A as agent service
+-    participant X as job in the user's executor
++    participant X as job in the stack's executor
+     participant S as sandbox service
+     participant C as sign-in's container
+     W->>A: sign_in
+@@ -24,10 +24,15 @@ sequenceDiagram
+     end
+     S->>C: started from the agent's image, with a way out
+     C-->>W: the link, the same way back
+-    W->>C: the code, the same way there
++    alt the page ends on a code (signInCode: asked)
++        W->>C: the code, the same way there
++    else the command shows one (signInCode: shown)
++        C-->>W: the code with the link, which the user types in at the page
++    end
+     C-->>S: exit status 0, the login file
+     S-->>X: both, and the container and its network removed
+-    X->>X: written into the user's login file under its lock, then the after-sign-in hooks
++    X->>A: the login, kept under its lock (agent_login_put)
++    X->>X: the after-sign-in hooks
+     X-->>W: signed in
+ ```
+ 
+@@ -35,16 +40,16 @@ sequenceDiagram
+ |---|---|
+ | **The op** | `agent_command`, of the sandbox service, for an agent's code without a run alone (`agent:<name>`, SVC-27): `command`, a list; `env`, the proxy variables of the environment file; `login`, `{path, data?}`: where in the container's home the login file belongs, and for the check what it holds; `build`: whether an image may be built. A stream both ways: `{"build"}`, `{"out"}`, last `{"exit", "login"?}`; to it `{"in"}` |
+ | **What names the command** | the job, which reads the agent's manifest. The service reads no agent's manifest and starts nothing of an agent's itself (SVC-83): it runs a command it is handed in a container, as for `run.start_process` |
+-| **The login's place** | the entry of the manifest's `userFiles` that has `writes`: on the host in the directory that this machine's settings give (the agent's own), in the container at the entry's `default` below that container's home. So nothing of the core says where an agent's program keeps its login |
++| **The login's place** | the manifest's `login`, a path below the container's home; outside such a container it is a blob of the agent service's (AGS-08), and nowhere on the host. So nothing of the core says where an agent's program keeps its login |
+ | **The image** | the newest built for a session of the agent (`image.list`, by the label of its agent). With none, a sign-in's own: `claude-agent:<agent>-sign-in-<hash>`, the same Dockerfile with `AGENT` and an `ENABLED_PLUGINS` that names no plugin. A later session's build finds its layers up to the plugins' in the build cache. It is an old image once the agent has one of a session (INST-136) |
+ | **The container** | `claude-sandbox-sign-in-<id>`, a name of the sandbox's own (SBX-46); the image's user `node` and not its entrypoint, `unprivileged`, with a `reaper`; an outbound network of its own, made for it and removed with it; `host_services`, for a proxy on the host. No mount, no token, no key (SEC-132) |
+-| **How the login gets in and out** | by `workload.exec`, on a command's input and output, while the container's own program holds it open: never as a mount, and never in what that program prints, which Docker keeps as the container's log. The user's certificate authorities (STK-16) go in the same way, and the variables that name them |
++| **How the login gets in and out** | by `workload.exec`, on a command's input and output, while the container's own program holds it open: never as a mount, and never in what that program prints, which Docker keeps as the container's log. The host's certificate authorities (STK-16), as the service's own container was handed them, go in the same way, and the variables that name them |
+ | **How long** | as long as the job: until the code came and the sign-in ended, or another sign-in of the agent took its place. The check has 60 s |
+-| **The page** | `sign_in` answers a stream: `{"building": <text>}` while an image is built, last `{"link"}`. Its 60 s for the link begin once the image is there. The tab that a click opens would stay empty for minutes, so the page closes it at the first `building`, and shows the link in the dialog |
++| **The page** | `sign_in` answers a stream: `{"building": <text>}` while an image is built, then `{"link"}`, the last, or, of a command that shows a code, `{"link", "code"}` and at the end `{"signed_in"}`. Its 60 s for the link begin once the image is there. The tab that a click opens would stay empty for minutes, so the page closes it at the first `building`, and shows the link in the dialog |
+ 
+-The sandbox service has the login in its memory as it passes it on. That gives whoever took that service over nothing new: with the service key it could have it from the agent service's jobs already ([what it can reach](../../../broker/spec/ARCHITECTURE.md#what-the-sandbox-service-can-reach)).
++The sandbox service has the login in its memory as it passes it on. That gives whoever took that service over nothing new: with the service key it could have it from the agent service already ([what it can reach](../../../broker/spec/ARCHITECTURE.md#what-the-sandbox-service-can-reach)).
+ 
+-**Limit.** An image built for a sign-in has none of the certificates that a plugin adds to a run's. Behind a proxy that opens TLS, its build cannot fetch the agent's program; the user then signs in with the agent's own program on the host, or starts a first session with a token of the agent's in a profile.
++**Limit.** An image built for a sign-in has none of the certificates that a plugin adds to a run's. Behind a proxy that opens TLS, its build cannot fetch the agent's program; the user then starts a first session with a token of the agent's in a profile, whose image the next sign-in takes.
+ 
+ <a id="the-session-daemon"></a>
+ ### The sandbox service
+@@ -52,7 +57,7 @@ The sandbox service has the login in its memory as it passes it on. That gives w
+ ```
+  driver (the web UI's server, run.sh)                the driver interface's sessions.py, terminal.py
+       │  start (arguments and environment, USR-02) · settings · list · attach · prompt · tell · stop · remove · watch    (the driver alone)
+-      ▼                                              ── plan · settings ──► the user's executor
++      ▼                                              ── plan · settings · watch ──► the stack's executor
+  sandbox service   daemon.py, sessions.py            in its container of the stack
+       │  every session: who it is (its run, its starter's project, role and branch),
+       │  and a chat's conversation: its events folded, the prompts typed before its agent
+@@ -112,7 +117,7 @@ sequenceDiagram
+ | a session's holder | the sandbox service | up to 64 MiB of output; then the process waits (SBX-27) |
+ | the run's process | each service it holds the run open on; the sandbox service for the agent's container (SBX-10) | its place in each output, and the input not taken yet |
+ | the run's executor | sandbox, credentials, credproxy | the run's job and page servers run on (JOB-08); a mint or provider job is lost with its call and asked for again |
+-| the drivers and the user's executor | every service, on `services`; run.sh the sandbox service, at `127.0.0.1` | as before |
++| the drivers and the stack's executor | every service, on `services`; run.sh the sandbox service, at `127.0.0.1` | as before |
+ 
+ - **The numbers fit together.** Docker starts a crashed container again after 0.1 s, twice as long each time it fails within 10 s, and at most after 60 s (STK-04). A service's own absence closes nothing: its time begins with its start. What could close a run is
+   another service waiting for a sandbox service that is away: 60 s until that starts, 10 s to connect, so the others wait 90 s. The sandbox service's own 30 s begin once it is on the runs' networks.
+@@ -209,12 +214,13 @@ A refused run owns nothing of that name: neither its end nor a stop of its sessi
+ | `sweep_requests` | nothing → a stream, the sweep's container's, which lives as long as it: `{"sweep": id}` for each sweep that somebody asks for (SBX-55) |
+ | `sweep_said` | `id`, `line` or `exit` → nothing: what the sweep prints, and how it ended |
+ | `sweep_now` | nothing → a stream of `{"line"}`, last `{"exit"}`: run.sh's `--sweep-runs` |
+-| `settings` | what [the worker `settings`](../../../interfaces/driver/spec/ARCHITECTURE.md#the-settings-worker) takes → what it prints, its error's kind and message (USR-19) |
++| `settings` | what [the worker `settings`](../../../interfaces/driver/spec/ARCHITECTURE.md#the-settings-worker) takes of the driver's, without `id`, `of` and `held` → its `ok`, or its error's kind and message (USR-19); the service keeps what the worker says is to be kept. The credentials service has the same op for the authentications |
++| `entered`, `changes`, the stack's executor's alone (SEC-147) | nothing → `{held: {<name>: what it holds}, versions: {<name>: its version}}`, all the settings; `names` → a stream: `{<name>: its version}`, then `{"changed", "version"}` each time one is another (USR-05) |
+ | `run_plugins` | `run` (a run's id on the services) → the names of the plugins the run started with, from the `ENABLED_PLUGINS` its `open_run` was given, or `null` where no such run is open; nothing else of the run's environment, which holds its secrets |
+ | `declarations` | `run`, `wait` (seconds, at most 60) → `{credentials, providers}`, what the run's plugins and agent declare (CRED-13), once its job has loaded them; `null` until then; `failed` with why where one could not be loaded, or the job ended first |
+ | `go` | `run` → nothing: the run is open on the services its hooks call, which may run now (SBX-01) |
+ | `host_stages` | `run`, `wait` → `true` once the job's host stages are done, `null` until then; `failed` with why where a hook stopped the run. The run's process asks for it before the first mints, which come after the host stages and before the image's build (CRED-06) |
+-| `run_container` | `run`, `tty` (whether the run's process is on a terminal), `size?` (`[rows, columns]`), `start?` (`{out, err}`: the bytes it has of each output, as `workload.attach` takes them), `known?` (the plan's, INST-136: `{projects, groups, projects_dir, files}`: the names there are, `null` for those that cannot be read, where the projects' files are, and of a project whose file is elsewhere whether it is there; the service goes by the last it was told) → [a stream both ways](#asking-for-the-runs-container) (SBX-03, SBX-10, SBX-31) |
++| `run_container` | `run`, `tty` (whether the run's process is on a terminal), `size?` (`[rows, columns]`), `start?` (`{out, err}`: the bytes it has of each output, as `workload.attach` takes them), `known?` (the plan's, INST-136: `{projects, groups}`: the names there are, `null` for those that cannot be read; the service goes by the last it was told) → [a stream both ways](#asking-for-the-runs-container) (SBX-03, SBX-10, SBX-31) |
+ | `runtime_ready` | nothing → whether the runtime answers (after a boot it may take a while); which one is the service's own to choose (RTM-02) |
+ | `remove_container` | `container` → whether there was one, removed now, running or not: what stops a run whose process cannot |
+ | `page_command` | `run`, `plugin`, `name`, `arg?` → the JSON the command prints (SBX-22) |
+diff --git a/web/spec/REQUIREMENTS.md b/web/spec/REQUIREMENTS.md
+index f79b716c..b0b34f4e 100644
+--- a/web/spec/REQUIREMENTS.md
++++ b/web/spec/REQUIREMENTS.md
+@@ -103,7 +103,7 @@ A web UI server that a developer or a test starts from a checkout (`serve.sh`) s
+ - **WEB-325** The dashboard shall show nothing in a session window's extended view (WEB-322) cut off with an ellipsis: its text shall wrap, its project and branch shall stand apart from what the session is doing in a monospaced chip of their own, and where the extended view is taller than the room beside the window it shall scroll.
+ - **WEB-171** While no run of a project group is listed, the dashboard shall omit the orchestrators band.
+ - **WEB-172** The dashboard shall order the project groups as `groups` in `settings.json` lists them, a project group's projects by name, and the projects of no defined project group (WEB-173) after all of them, by name.
+-- **WEB-173** If a project's file names no project group, or one that `groups` in `settings.json` does not define (which CFG-19 forbids), then the dashboard shall still list the project, after the project groups' projects and under no project group's heading, with an error on its panel naming the group it names (or saying it names none) and the groups `settings.json` defines.
++- **WEB-173** If a project's file names no project group, or one that `groups` in `settings.json` does not define (which no save and no import takes, CFG-19, but which a project taken over from an earlier version may have), then the dashboard shall still list the project, after the project groups' projects and under no project group's heading, with an error on its panel naming the group it names (or saying it names none) and the groups `settings.json` defines.
+ - **WEB-174** The dashboard shall show the running sessions of a project of no defined project group (WEB-173) in running now after the project groups', under its project's heading and under no project group's.
+ - **WEB-35** The web UI shall not offer a shell on the host machine, since the server runs as the user and a shell would be the user's account to anyone who reaches the page.
+ - **WEB-36** Sessions shall be held by the [session daemon](../../src/services/sandbox/spec/ARCHITECTURE.md#the-session-daemon), not the web UI server, so a restart of the server (an update, say) cuts no session off.
+diff --git a/web/spec/models/web-sessions/web-sessions.smt2 b/web/spec/models/web-sessions/web-sessions.smt2
+index 7f42ec8a..dabf241d 100644
+--- a/web/spec/models/web-sessions/web-sessions.smt2
++++ b/web/spec/models/web-sessions/web-sessions.smt2
+@@ -271,7 +271,7 @@
+ (not-modelled WEB-325@3fcc313e036d "how the extended view lays out its text: a standalone fact, cannot conflict")
+ (clause WEB-171@c6231e6b8b5b (and (= event e-board) (not runs-listed)) (band omitted))
+ (not-modelled WEB-172@83c146153e8a "an order: a standalone fact, cannot conflict")
+-(clause WEB-173@e13b0a4e5a70 (and (= event e-panel) (not group-defined)) (group-error on-panel))
++(clause WEB-173@45889d1f45ec (and (= event e-panel) (not group-defined)) (group-error on-panel))
+ (not-modelled WEB-174@bddb25e4a53b "where such sessions are listed: a standalone fact, cannot conflict")
+ (not-modelled WEB-35@08bfe29a35d9 "a feature the web UI does not have: no outcome of the model")
+ (not-modelled WEB-36@b77742a80475 "which process holds the sessions: no outcome of the model")

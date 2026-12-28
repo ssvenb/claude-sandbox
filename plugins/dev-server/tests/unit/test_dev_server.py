@@ -257,7 +257,7 @@ def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb, hos
     def demo_run(names, agent_home=False):
         docker = docker_of(sb, runtimes="runc sysbox-runc")
         docker.running("sandbox-abc123")
-        s = hosted(names, agent_home=agent_home, AN_AGENT_HOME_MOUNT="1")
+        s = hosted(names, agent_home=agent_home, AN_AGENT_KEEPS_HOME="1")
         until(lambda: published(sb), "the demo")
         s.finish()
         [create] = docker.created()

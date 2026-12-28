@@ -59,7 +59,7 @@
       "scope": "project",
       "type": "boolean",
       "label": "Agent home in the demo",
-      "description": "The demo container mounts the agent's home too, as the sandbox has it (the run's copy of your agent's config directory, its settings and conversations, never your login). Off: the demo gets none of it.",
+      "description": "The demo container mounts the agent's home too, as the sandbox has it (the run's home copy: its settings and conversations, never your login). Off: the demo gets none of it.",
       "default": false
     }
   ]

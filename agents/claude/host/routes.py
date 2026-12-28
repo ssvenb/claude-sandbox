@@ -4,32 +4,31 @@ configured with: run by agent.py on the HOST, it prints
 
     {"routes": [...], "mcpServers": {...}}
 
-routes       for credential_proxy_serve: Anthropic's API (with --token or --login), claude.ai's MCP
-             proxy for the connectors allowed, one per remote MCP server allowed. Each names
-             host/credentials.py, which the proxy loads: what authenticates them stays here.
-mcpServers   what agent-init.sh writes into the run's ~/.claude.json: the allowed ones alone, each
-             remote one (a connector too) pointed at its route's loopback port; a connector with
-             the session headers Claude Code sends its own (one id per start).
+routes       for credential_proxy_serve: Anthropic's API, unless a plugin brings the credentials, and
+             claude.ai's MCP proxy for the connectors allowed. Each names host/credentials.py, which
+             the proxy loads: what authenticates them stays here.
+mcpServers   what agent-init.sh writes into the run's ~/.claude.json: the connectors allowed alone, each
+             pointed at its route's loopback port, with the session headers Claude Code sends its own
+             (one id per start).
 
-    routes.py --port N --dir ~/.claude --home ~ [--token NAME | --login] [--mcp JSON] [--token-fd FD]
-    routes.py --suggest [--dir ~/.claude] [--home ~]
+    routes.py --port N [--token NAME] [--provided] [--mcp JSON] [--token-fd FD]
+    routes.py --suggest
+
+Claude Code runs on the claude-token NAME, else on the login of the dashboard's sign-in, where the
+agent service keeps one (AGS-08), else on what a plugin brings (--provided); with none of these it is
+refused (SET-04).
 
 --suggest, the server's (agent.json "suggest") for the settings form, prints what the "mcp" setting
-may name instead: {"connectors": [...], "servers": [...]}, either one a message saying why it is
-not there. --dir defaults to CLAUDE_HOME_DIR, else ~/.claude; --home to ~.
+may name instead: {"connectors": [...]}, or a message saying why they are not there.
 
---mcp is the claude agent's "mcp" setting (a role sets it per project group):
-{"connectors": [claude.ai connector, by name or id, ...], "servers": [MCP server of your Claude
-config, by name, ...]}. Unset, or empty: none. A connector is looked up with your Claude login in
---dir (`claude auth login`; a claude-token cannot list them); a server in your Claude config, the
-.claude.json in --dir or else in --home, whose user-scope mcpServers `claude mcp add` writes. Of a run (--token-fd) both are the
-agent service's to read (AGS-13): the run's code opens no file of yours.
+--mcp is the claude agent's "mcp" setting (a role sets it per project group): {"connectors":
+[claude.ai connector, by name or id, ...]}. Unset, or empty: none. A connector is looked up with the
+login of the dashboard's sign-in; a claude-token cannot list them.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 import urllib.parse
@@ -58,36 +57,23 @@ ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
 class Refused(Exception):
-    """What is wrong with the setting or your config, said as it is."""
+    """What is wrong with the setting, said as it is."""
 
 
-def config_file(claude_dir: Path, home: Path, core) -> tuple[Path, dict]:
-    """Your Claude config and what it holds: in the config directory when it has one, else ~/.claude.json."""
-    credentials = load_credentials()
-    path = claude_dir / ".claude.json"
-    text, _ = credentials.read(core, str(path))
-    if text is None:
-        path = home / ".claude.json"
-        text, _ = credentials.read(core, str(path))
-    return path, credentials.parsed(text)
-
-
-def parse_mcp(text: str) -> tuple[list[str], list[str]]:
+def parse_mcp(text: str) -> list[str]:
+    """The connectors the setting names, each once (AGT-86)."""
     if not text.strip():
-        return [], []
+        return []
     try:
         mcp = json.loads(text)
     except ValueError:
-        raise Refused("the claude agent's mcp setting must be JSON: {\"connectors\": [...], \"servers\": [...]}") from None
-    if not isinstance(mcp, dict) or set(mcp) - {"connectors", "servers"}:
-        raise Refused("the claude agent's mcp setting holds only connectors and servers")
-    out = []
-    for key in ("connectors", "servers"):
-        names = mcp.get(key) or []
-        if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
-            raise Refused(f"the claude agent's mcp.{key} must be a list of names")
-        out.append(list(dict.fromkeys(names)))
-    return out[0], out[1]
+        raise Refused("the claude agent's mcp setting must be JSON: {\"connectors\": [...]}") from None
+    if not isinstance(mcp, dict) or set(mcp) - {"connectors"}:
+        raise Refused("the claude agent's mcp setting holds only connectors")
+    names = mcp.get("connectors") or []
+    if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+        raise Refused("the claude agent's mcp.connectors must be a list of names")
+    return list(dict.fromkeys(names))
 
 
 def route(name: str, port: int, upstream: str, auth: dict, paths: list[str], **extra) -> dict:
@@ -124,11 +110,11 @@ def connector_name(display: str) -> str:
     return "claude_ai_" + (re.sub(r"[^A-Za-z0-9]+", "_", display).strip("_") or "connector")
 
 
-def connectors(wanted: list[str], login, port: int, credentials: str) -> tuple[list[dict], dict]:
+def connectors(wanted: list[str], login, port: int) -> tuple[list[dict], dict]:
     if not wanted:
         return [], {}
     if login is None:
-        raise Refused(f"connectors need your Claude login in {credentials} (`claude auth login`) to be listed")
+        raise Refused("claude.ai connectors need your Claude login, which a claude-token does not replace: sign in to Claude on the dashboard")
     try:
         listed = list_connectors(login.token())
     except Exception as e:
@@ -144,93 +130,46 @@ def connectors(wanted: list[str], login, port: int, credentials: str) -> tuple[l
         if not isinstance(found.get("id"), str) or not ID.fullmatch(found["id"]):
             raise Refused(f"claude.ai connector '{name}' has no usable id")
         path = f"/v1/mcp/{found['id']}"
-        paths.append(path)
-        servers[connector_name(str(found.get("display_name") or found.get("name") or found["id"]))] = \
-            {"type": "http", "url": local(port, path), "headers": dict.fromkeys(SESSION_HEADERS, session)}
-    return [route("claude-connectors", port, MCP_PROXY, {"source": "login", "credentials": credentials}, paths)], servers
-
-
-def configured_servers(config: dict) -> dict:
-    """The MCP servers of your Claude config, by name: {} without any."""
-    configured = config.get("mcpServers") or {}
-    return configured if isinstance(configured, dict) else {}
-
-
-def servers(wanted: list[str], claude_dir: Path, home: Path, credentials: str, port: int, core) -> tuple[list[dict], dict]:
-    if not wanted:
-        return [], {}
-    config, held = config_file(claude_dir, home, core)
-    configured = configured_servers(held)
-    routes, out = [], {}
-    for name in wanted:
-        found = configured.get(name)
-        if not isinstance(found, dict):
-            raise Refused(f"no MCP server '{name}' in {config} (there: {', '.join(sorted(configured)) or 'none'})")
-        kind = found.get("type") or ("stdio" if "command" in found else "")
-        if kind == "stdio":
-            # It runs in the container, as configured: what its env holds, the agent has.
-            out[name] = {k: v for k, v in found.items() if k in ("type", "command", "args", "env")}
+        if path in paths:  # by its name and by its id
             continue
-        url = found.get("url")
-        parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
-        if kind not in ("http", "sse") or parts is None or parts.scheme not in ("http", "https") or not parts.netloc:
-            raise Refused(f"MCP server '{name}' in {config} is neither stdio nor an http or sse server with a URL")
-        # An http server is its path; an sse one names the path it takes messages on itself.
-        allowed = [parts.path or "/"] if kind == "http" else ["/"]
-        name_ok = re.sub(r"[^A-Za-z0-9_.-]+", "-", name).strip("-.") or "server"
-        routes.append(route(f"mcp-{name_ok}", port, f"{parts.scheme}://{parts.netloc}",
-                            {"source": "mcp", "credentials": credentials, "config": str(config), "server": name,
-                             "url": url}, allowed))
-        out[name] = {"type": kind, "url": local(port, urllib.parse.urlunsplit(("", "", parts.path, parts.query, "")))}
-        port += 1
-    return routes, out
+        paths.append(path)
+        called = connector_name(str(found.get("display_name") or found.get("name") or found["id"]))
+        if called in servers:
+            raise Refused(f"two of the claude.ai connectors that the claude agent's mcp setting names would both be called {called}: name one of them")
+        servers[called] = \
+            {"type": "http", "url": local(port, path), "headers": dict.fromkeys(SESSION_HEADERS, session)}
+    return [route("claude-connectors", port, MCP_PROXY, {"source": "login"}, paths)], servers
 
 
 def plan(args, core=None) -> dict:
-    claude_dir, home = Path(args.dir).expanduser(), Path(args.home).expanduser()
-    credentials = str(claude_dir / ".credentials.json")
-    wanted_connectors, wanted_servers = parse_mcp(args.mcp or "")
-    routes, mcp = [], {}
-    login, core = None, core or load_core()
-    if wanted_connectors:
+    core, wanted = core or load_core(), parse_mcp(args.mcp or "")
+    login, routes = None, []
+    there = core.kept is not None and core.kept()["login"] is not None
+    if there and (wanted or not args.token):  # one with no token in it stops the start (AGT-85)
         try:
-            login = load_credentials().Login({"credentials": credentials}, core)
-        except ValueError:
-            login = None
-    if args.token or args.login:
-        auth = {"source": "token", "credential": args.token} if args.token \
-            else {"source": "login", "credentials": credentials}
+            login = load_credentials().Login({}, core)
+        except ValueError as e:
+            raise Refused(str(e)) from None
+    if args.token or login:
+        auth = {"source": "token", "credential": args.token} if args.token else {"source": "login"}
         routes.append(route("anthropic", args.port, API, auth, API_PATHS, allowMethods=["GET", "POST"],
                             containerEnv={"ANTHROPIC_BASE_URL": local(args.port)},
                             credentialEnv=["CLAUDE_CODE_OAUTH_TOKEN"]))
-    more, found = connectors(wanted_connectors, login, args.port + 1, credentials)
-    routes += more
-    mcp.update(found)
-    more, found = servers(wanted_servers, claude_dir, home, credentials, args.port + 2, core)
-    routes += more
-    clash = set(mcp) & set(found)
-    if clash:
-        raise Refused(f"a connector and an MCP server are both called {', '.join(sorted(clash))}")
-    mcp.update(found)
-    return {"routes": routes, "mcpServers": mcp}
+    elif not args.provided:
+        raise Refused("Claude Code needs credentials: sign in to Claude on the dashboard, or pick a claude-token authentication (from `claude setup-token`) as the OAuth token of the claude agent's profile")
+    more, servers = connectors(wanted, login, args.port + 1)
+    return {"routes": routes + more, "mcpServers": servers}
 
 
-def suggest(claude_dir: Path, home: Path, core=None) -> dict:
-    """What the "mcp" setting may name: your claude.ai connectors, by the name claude.ai shows, and
-    your Claude config's MCP servers; for either that cannot be listed, why not."""
-    out, core = {}, core or load_core()
-    credentials = str(claude_dir / ".credentials.json")
+def suggest(core=None) -> dict:
+    """What the "mcp" setting may name: your claude.ai connectors, by the name claude.ai shows; where they cannot be listed, why not."""
     try:
-        login = load_credentials().Login({"credentials": credentials}, core)
-        out["connectors"] = sorted({str(c.get("display_name") or c.get("name") or c.get("id"))
-                                    for c in list_connectors(login.token())})
+        login = load_credentials().Login({}, core or load_core())
+        return {"connectors": sorted({str(c.get("display_name") or c.get("name") or c.get("id")) for c in list_connectors(login.token())})}
     except ValueError:
-        out["connectors"] = (f"no Claude login in {credentials} to list your connectors with: sign in to Claude "
-                             "on this machine (`claude auth login`, or the dashboard's Sign in)")
+        return {"connectors": "no Claude login to list your connectors with: sign in to Claude on the dashboard"}
     except Exception as e:  # noqa: BLE001 — said as it is, like plan's
-        out["connectors"] = f"could not list your claude.ai connectors: {e}"
-    out["servers"] = sorted(configured_servers(config_file(claude_dir, home, core)[1]))
-    return out
+        return {"connectors": f"could not list your claude.ai connectors: {getattr(e, 'message', None) or e}"}
 
 
 def load_module(path: Path, name: str):
@@ -254,17 +193,14 @@ def load_credentials():
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--suggest", action="store_true", help="print what the mcp setting may name instead")
-    ap.add_argument("--port", type=int, help="Anthropic's; the connectors' the next, the servers' after")
-    ap.add_argument("--dir", default=os.environ.get("CLAUDE_HOME_DIR") or "~/.claude", help="your Claude config directory")
-    ap.add_argument("--home", default="~")
-    who = ap.add_mutually_exclusive_group()
-    who.add_argument("--token", help="the claude-token authentication Claude Code runs with")
-    who.add_argument("--login", action="store_true", help="Claude Code runs with your login in --dir")
+    ap.add_argument("--port", type=int, help="Anthropic's; the connectors' the next")
+    ap.add_argument("--token", help="the claude-token authentication Claude Code runs with")
+    ap.add_argument("--provided", action="store_true", help="a plugin brings Claude Code's credentials")
     ap.add_argument("--mcp", default="")
-    ap.add_argument("--token-fd", type=int, help="the descriptor the run's agent's token is on, by which your login and config are asked for")
+    ap.add_argument("--token-fd", type=int, help="the descriptor the run's agent's token is on, by which the login is asked for")
     args = ap.parse_args(argv)
     if args.suggest:
-        print(json.dumps(suggest(Path(args.dir).expanduser(), Path(args.home).expanduser())))
+        print(json.dumps(suggest()))
         return 0
     if args.port is None:
         ap.error("--port is required")

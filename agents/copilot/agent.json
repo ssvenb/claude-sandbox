@@ -6,6 +6,9 @@
   "section": "agents",
   "managedSettings": "/etc/github-copilot/managed-settings.json",
   "npmPackage": "@github/copilot",
+  "signIn": ["sh", "-c", "umask 077 && mkdir -p ~/.copilot && echo '{\"storeTokenPlaintext\": true}' >~/.copilot/config.json && exec copilot login"],
+  "signInCode": "shown",
+  "login": ".copilot/config.json",
   "git": {
     "branchPrefix": "copilot",
     "name": "GitHub Copilot CLI"
@@ -13,28 +16,7 @@
   "authTypes": {
     "copilot-token": {"required": ["token"], "optional": [], "secrets": ["token"]}
   },
-  "userFiles": [
-    {"env": "COPILOT_HOME_DIR", "default": "~/.copilot", "kind": "directory"}
-  ],
   "settings": [
-    {
-      "key": "homeMount",
-      "scope": "system",
-      "env": "COPILOT_HOME_MOUNT",
-      "type": "boolean",
-      "label": "Mount ~/.copilot",
-      "description": "Hands the agent a per-run copy of your Copilot CLI config directory, without its login: the token `copilot login` stored in config.json stays on this machine, where the credential proxy adds it to Copilot's requests. Off: the agent starts on a fresh config, with the GitHub token of the run's profile.",
-      "default": true
-    },
-    {
-      "key": "homeDir",
-      "scope": "system",
-      "env": "COPILOT_HOME_DIR",
-      "type": "path",
-      "label": "Copilot config directory",
-      "description": "Host directory copied as the agent's ~/.copilot, for each run, while it is mounted.",
-      "placeholder": "~/.copilot"
-    },
     {
       "key": "auth",
       "scope": "profile",
@@ -42,7 +24,7 @@
       "type": "auth",
       "auth": "copilot-token",
       "label": "GitHub token",
-      "description": "The copilot-token (a fine-grained PAT with \"Copilot Requests\", or a Copilot/gh OAuth token) Copilot runs with, through the credential proxy, which keeps it on this machine. Not needed while Mount ~/.copilot is on: Copilot then runs with your login."
+      "description": "The copilot-token (a fine-grained PAT with \"Copilot Requests\", or a Copilot/gh OAuth token) Copilot runs with, through the credential proxy, which keeps it out of the container. Without one Copilot runs with the login of the dashboard's Sign in to GitHub Copilot."
     }
   ]
 }

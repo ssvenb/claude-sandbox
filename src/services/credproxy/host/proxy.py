@@ -8,7 +8,7 @@ agent can *use* an upstream API without ever holding the key that authenticates 
 
 Usage: proxy.py [--auth-file FILE] --check <routes.json>   (the routes taken as a start would, then exit)
 
---auth-file is your authentications (~/.config/claude-sandbox/auth.json), where a route's
+--auth-file is the authentications of a run's plan (AUTH-24), where a route's
 `auth.credential` is looked up. It is read by THIS process alone, so a key never enters run.sh's
 environment, where a later plugin's pass_env could forward it into the container; again on every
 request (a new key takes effect at once); and refused unless only its owner can read it.

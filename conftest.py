@@ -42,8 +42,9 @@ def standins(request, monkeypatch):
 @pytest.fixture(autouse=True)
 def entered_here(standins, request, monkeypatch, tmp_path_factory):
     """In this process a unit or an integration test has what the user has entered in a directory of its own (support/entered.py)."""
+    from interfaces.driver.host import entered
+    monkeypatch.setattr(entered, "_now", None)  # what a test before has asked for in this process
     if standins or "acceptance" not in request.path.parts:
-        from interfaces.driver.host import entered
         from support.entered import authentications, standing_in
         from interfaces.driver.host import views
         from support import harness

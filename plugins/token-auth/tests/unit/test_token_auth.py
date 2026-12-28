@@ -117,7 +117,7 @@ def test_a_github_app_entrys_old_username_is_no_field_and_fills_nothing(sb):
     file.chmod(0o600)
     assert auth.types({})["github-app"]["optional"] == ("host",)
     found = {p.name: p for p in plugins.discover(REPO / "plugins")}
-    env = {"HOME": str(sb.home), "GH_AUTH": "coder"}
+    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": "/settings", "ENTERED_HERE": str(file.parent), "GH_AUTH": "coder"}
     assert auth.apply_auth(env, [("token-auth", found["token-auth"].settings)]) == ["coder"]
     assert env["GH_APP_ID"] == "7" and not any("bot" in v for v in env.values())
 

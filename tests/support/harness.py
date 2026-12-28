@@ -145,6 +145,11 @@ def settings_folder(env) -> Path:
     return folder(env)
 
 
+def planned_settings(env, into: Path) -> Path:
+    from support.entered import planned
+    return planned(env, into)
+
+
 class Sandbox:
     """A throwaway project checkout, home directory and stub bin dir for one test."""
 
@@ -299,7 +304,7 @@ class Sandbox:
         try:
             project = host_config.load_project(merged, group=group)
             host_config.apply_settings(merged, project)
-            merged["SANDBOX_SETTINGS_DIR"] = str(settings_folder(merged))  # as run.sh hands every stage (AUTH-24)
+            merged["SANDBOX_SETTINGS_DIR"] = str(planned_settings(merged, self.tmp / "planned-settings"))  # as run.sh hands every stage (AUTH-24)
         except driver.Die as e:
             return Run(1, "", f"❌ {e}\n")
         config = json.dumps(project.config) if project.config is not None else ""

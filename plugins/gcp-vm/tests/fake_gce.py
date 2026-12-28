@@ -176,17 +176,12 @@ def google_stub(root: Path) -> Path:
         "class _Creds:\n"
         "    token, valid = 'fake-token', True\n"
         "    def refresh(self, request): pass\n"
-        "def default(scopes=None):\n"
+        "def load_credentials_from_file(file, scopes=None, request=None):\n"
         "    return _Creds(), 'p'\n")
     (auth / "impersonated_credentials.py").write_text(
         "from google.auth import _Creds\n"
         "def Credentials(**kw):\n"
         "    return _Creds()\n")
-    (auth / "identity_pool.py").write_text(
-        "from google.auth import _Creds\n"
-        "class Credentials:\n"
-        "    @staticmethod\n"
-        "    def from_file(path, scopes=None): return _Creds()\n")
     (auth / "transport" / "__init__.py").write_text("")
     (auth / "transport" / "requests.py").write_text("class Request: pass\n")
     return root

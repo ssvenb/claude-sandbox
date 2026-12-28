@@ -5,9 +5,13 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 
+from common.host import google_account
 from interfaces.driver.host import auth, entered, plan, settings_job
+from interfaces.service.host.client import Error, file_token
+from interfaces.service.host.credentials import Credentials
 
 
 WHERE = "ENTERED_HERE"  # names that directory in an environment in which the product has set SANDBOX_SETTINGS_DIR for plugin code (AUTH-24) or has taken it out (SET-31)
@@ -51,11 +55,35 @@ def version(value) -> str:
 
 
 def authentication(env, name: str, mint: bool = False) -> dict:
-    """GOOGLE names what the credentials service would have signed: {provider, token} as JSON in the environment; without, nothing is registered."""
+    """GOOGLE names what the credentials service would have signed: {provider, token} as JSON in the environment; without, what the one of that HOME signs, where a test has one."""
     entry, files = (_json(folder(env) / "auth.json") or {})[name], files_of(env, name)
     signed = mint and entry.get("type") == auth.GOOGLE and auth.CREDENTIAL not in files
     return {"entry": entry, "files": files, "version": version(entry),
-            **({"google": json.loads(env["GOOGLE"]) if env.get("GOOGLE") else {"why": "the sandbox is not registered with Google"}} if signed else {})}
+            **({"google": json.loads(env["GOOGLE"]) if env.get("GOOGLE") else _signed(env, name)} if signed else {})}
+
+
+def _signed(env, name: str) -> dict:
+    try:
+        return Credentials(file_token(entered.EXECUTOR, env), env).authentication(name, True)["google"]
+    except Error:
+        return {"why": "the sandbox is not registered with Google"}
+
+
+def planned(env, into: Path) -> Path:
+    """The settings directory that a stage has of a run's plan: the test's own, or, where an authentication there is on the sandbox's own identity, a copy with its credential (USR-12)."""
+    at, entries = folder(env), _json(folder(env) / "auth.json")
+    own = [name for name, entry in (entries if isinstance(entries, dict) else {}).items() if isinstance(entry, dict) and entry.get("type") == auth.GOOGLE and auth.CREDENTIAL not in files_of(env, name)]
+    signed = {name: google for name in own if (google := authentication(env, name, True)["google"]).get("token")}
+    if not signed:
+        return at
+    shutil.rmtree(into, ignore_errors=True)
+    shutil.copytree(at, into)
+    for name, google in signed.items():
+        place = into / "auth-files" / name
+        place.mkdir(parents=True)
+        (place / "token").write_text(google["token"])
+        (place / auth.CREDENTIAL).write_bytes(google_account.federated(google["provider"], str(place / "token")))
+    return into
 
 
 def standing_in(env) -> entered.Entered:

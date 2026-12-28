@@ -28,7 +28,7 @@ jq --argjson allowed "$mcp" '.hasCompletedOnboarding = true
 unset CONFIG tmp mcp
 
 # The profile's environment variables (CLAUDE_ENV, agent.py: checked there), as Claude Code's own
-# settings carry them: over those of the copied ~/.claude/settings.json.
+# settings carry them: over those of ~/.claude/settings.json.
 if [ -n "${CLAUDE_ENV:-}" ]; then
   settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
   mkdir -p "${settings%/*}"

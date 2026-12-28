@@ -11,6 +11,7 @@ import time
 import pytest
 
 
+from acceptance.services_fixtures import made_home
 from acceptance.services import alive, until
 
 from acceptance import runtime_port as rt
@@ -21,6 +22,12 @@ IMAGE = "claude-sandbox-probe"  # an image's name the sandbox may use
 OWN = "sandbox-0a1b2c"  # the agent container of the open run (rt.RUN), one of the two kinds its plugins may name (SBX-43)
 WORKLOAD = {"id", "name", "image", "state", "exit", "started", "labels", "networks", "mounts"}
 BUILT = {"claude-sandbox.inputs": "d1"}  # what an image the sandbox's run built carries
+
+
+@pytest.fixture
+def home():
+    """As install.sh leaves one for the services."""
+    yield from made_home()
 
 
 @pytest.fixture

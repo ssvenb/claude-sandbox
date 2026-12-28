@@ -28,6 +28,11 @@ SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object":
 
 @pytest.fixture
 def home():
+    yield from made_home()
+
+
+def made_home():
+    """A HOME with a short path, as install.sh leaves it for the services, gone once the test is over."""
     path = Path(tempfile.mkdtemp(prefix="sbs-", dir="/tmp"))
     prepare(path, {"PATH": os.environ["PATH"]})
     yield path

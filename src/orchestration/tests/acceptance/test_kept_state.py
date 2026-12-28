@@ -12,6 +12,7 @@ import pytest
 
 from support.harness import load
 
+from acceptance.services_fixtures import made_home
 from acceptance.services import AGENT, CREDPROXY, DATA, SANDBOX, STATE, Daemon, ask, data_folder, open_run, started_in, until
 
 storing = load("src/orchestration/tests/acceptance/storing.py")
@@ -22,6 +23,12 @@ RUN = "0a1b2c-1a2b3c4d"
 # Each service that keeps something: its name (its namespace's), its folder and its directory.
 KEEPING = {"sandbox": SANDBOX, "agent": AGENT, "credentials": ("credentials", "credentials"), "plugin-data": (data_folder(), DATA),
            "credproxy": CREDPROXY, "delegation": ("delegation", "delegation")}
+
+
+@pytest.fixture
+def home():
+    """As install.sh leaves one for the services."""
+    yield from made_home()
 
 
 @pytest.fixture

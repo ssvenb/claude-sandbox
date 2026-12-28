@@ -1,5 +1,4 @@
-"""src/interfaces/driver/host/offered.py: the declared settings as a settings form offers them. The manifests of all there is, through the web UI:
-drivers/web/tests/unit/test_projects.py."""
+"""src/interfaces/driver/host/offered.py: the declared settings as a settings form offers them. The manifests of all there is: the driver's tests that hands them out."""
 from interfaces.driver.host import offered
 
 
@@ -8,10 +7,10 @@ def there(entries, problem=""):
 
 
 def test_an_auth_setting_without_an_authentication_of_its_type_says_so():
-    spec = {"key": "k", "type": "auth", "auth": ["api-key", "claude-token"], "description": "The key."}
+    spec = {"key": "k", "type": "auth", "auth": ["api-key", "a-token"], "description": "The key."}
     got = offered.setting(spec, there({"x": {"type": "github-app"}}))
-    assert got["choices"] == [] and got["authTypes"] == ["api-key", "claude-token"]
-    assert got["description"] == "The key. None of type api-key or claude-token in /s/auth.json yet."
+    assert got["choices"] == [] and got["authTypes"] == ["api-key", "a-token"]
+    assert got["description"] == "The key. None of type api-key or a-token in /s/auth.json yet."
 
 
 def test_an_auth_setting_inside_a_list_or_an_object_is_offered_too():

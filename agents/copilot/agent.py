@@ -14,8 +14,8 @@ The core credential proxy (credential_proxy_serve) gets two routes (host/routes.
 /copilot_internal API and the Copilot API, each adding the copilot-token COPILOT_AUTH names, else the
 login `copilot login` stored in your config.json. The container gets COPILOT_DEBUG_GITHUB_API_URL and
 COPILOT_API_URL pointed at them, and COPILOT_GITHUB_TOKEN set to the placeholder. The token is a
-fine-grained PAT with "Copilot Requests" or a Copilot/gh OAuth token; the installation tokens
-token-auth mints are NOT accepted, hence its own authentication.
+fine-grained PAT with "Copilot Requests" or a Copilot/gh OAuth token; a GitHub App's
+installation tokens are NOT accepted, hence its own authentication.
 """
 from __future__ import annotations
 
@@ -107,7 +107,7 @@ def start(run):
         run.die("Copilot needs credentials: pick a copilot-token authentication (a fine-grained PAT with the "
                 "'Copilot Requests' permission) for the copilot agent's profile (its auth), or switch its homeMount "
                 "(Mount ~/.copilot) on")
-    done = _ran(run, "routes.py", "--port", str(PROXY_PORT), *args, "--token-fd")
+    done = _ran(run, "routes.py", "--first-port", str(PROXY_PORT), *args, "--token-fd")
     if done.returncode:
         run.die(_said(done, "routes.py"))
     if done.stderr:  # its warnings (⚠️  …), passed on as they are

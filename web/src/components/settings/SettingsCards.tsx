@@ -55,7 +55,7 @@ const ROLE_FIELDS: SettingSpec[] = [
   { key: 'description', label: 'Description', description: 'What it is for, shown beside its label.' },
   { key: 'briefing', type: 'text', label: 'Briefing', description: "The text its agent starts with, before the sandbox's own briefing: what it is there to do, and how." },
   { key: 'demo', type: 'boolean', label: 'Demo', default: false,
-    description: "Its sessions get a demo: the project's dev server (dev-server's command, with its port set) in a container of its own beside the sandbox, shown on the session's branch. At most one session per branch has one: a second one on that branch is refused while the first runs." },
+    description: "Its sessions get a demo: the project's dev server (its plugin's command, with its port set) in a container of its own beside the sandbox, shown on the session's branch. At most one session per branch has one: a second one on that branch is refused while the first runs." },
 ];
 
 /** A role's triggers (ORC-269, WEB-326): a list of {event, message}, the event names offered `events`
@@ -139,7 +139,7 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
       sections.push({ key: 'group-' + g, title: `Group ${g}`, description: `What a session of this role holds, and how it works, in a project of group ${g}.`,
         fields: [...declared.kernel.settings.filter(s => mine(s) && taken(g, s)).map(s => field(part, `groupSettings.${g}`, forGroup(g, s))),
           ...owners.flatMap(([kind, o]) => [
-            // A plugin a role switches on per project group (the orchestrator, ORC-03): its switch first (WEB-275).
+            // A plugin a role switches on per project group (the orchestrator): its switch first (WEB-275).
             ...(kind === 'plugins' && (o as PluginManifest).scope === 'role' && (o as PluginManifest).enabledBy !== 'settings'
               ? [{ spec: { type: 'boolean', key: 'enabled', label: 'Enabled', description: o.description, default: false },
                   slot: slot(at(kind, o.name), 'enabled'), name: `groupSettings.${g}.${kind}.${o.name}.enabled`,

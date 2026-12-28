@@ -2,7 +2,7 @@
 map filters (no tie: PLG-67) and declarations, as register(api) registers them; and what the polling
 service's jobs (driver/host/view_jobs.py, tested in test_view_jobs.py) call a source with: the view's
 context (view_env), a process of its own (in_process), its part of the view (part) (PLG-23..PLG-28,
-PLG-32, CFG-14, SEC-30)."""
+CFG-14, SEC-30)."""
 import json
 import os
 import subprocess
@@ -181,7 +181,7 @@ def test_a_sources_part_is_of_its_shape():
 ])
 def test_a_source_may_declare_its_plugins_status_command(said, part):
     """PLG-23: what depends on the project's configuration, which register(api) never sees
-    (agent-status's webhook): by the plugin's name, its own alone."""
+    (a webhook): by the plugin's name, its own alone."""
     assert api.part("p", {"on_status": said}, WHO, Path("/plugins/p")) == {**EMPTY, **part}
 
 

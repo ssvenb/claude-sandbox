@@ -1,4 +1,4 @@
-"""src/interfaces/driver/host/mounted.py: what of the user's own files the user's executor is to have mounted, by the settings (USR-20 to USR-22), over the repository's own agents and plugins."""
+"""src/interfaces/driver/host/mounted.py: what of the user's own files the user's executor is to have mounted, by the settings (USR-20 to USR-22), over the stand-ins of tests/stubs."""
 import json
 import os
 
@@ -6,7 +6,7 @@ import pytest
 
 from interfaces.driver.host import federated, mounted
 
-CERTIFICATES = "/usr/local/share/ca-certificates"  # ca-certs' default, a directory of this machine's
+OF_THE_MACHINE = "/usr/local/share"  # where the stand-in plugin has its host files by default; the directory above where there are none
 
 
 @pytest.fixture
@@ -17,10 +17,10 @@ def home(tmp_path, monkeypatch):
 
 
 def of(home, *extra, **env) -> dict:
-    """{path: (source, write)} without this machine's certificates; what cannot be, with why."""
+    """{path: (source, write)} without this machine's own; what cannot be, with why."""
     found = mounted.wanted({"HOME": str(home), **env}, list(extra))
     assert all(set(m) <= {"path", "source", "write", "named", "why"} for m in found) and len({m["path"] for m in found}) == len(found)
-    return {m["path"]: (m["source"], m["write"], *([m["why"]] if "why" in m else [])) for m in found if m["path"] != CERTIFICATES}
+    return {m["path"]: (m["source"], m["write"], *([m["why"]] if "why" in m else [])) for m in found if not m["path"].startswith(OF_THE_MACHINE)}
 
 
 def settings(home, file, content):
@@ -31,36 +31,36 @@ def settings(home, file, content):
 
 
 def written(home):
-    return {str(home / d): (str(home / d), True) for d in (".config/claude-sandbox", ".claude")}
+    return {str(home / d): (str(home / d), True) for d in (".config/claude-sandbox", ".an-agent")}
 
 
 def test_USR_20_the_written_ones_are_made_and_what_is_read_is_there_or_left_out(home):
     assert of(home) == written(home)
-    assert all((home / d).stat().st_mode & 0o777 == 0o700 for d in (".config", ".config/claude-sandbox", ".claude"))
+    assert all((home / d).stat().st_mode & 0o777 == 0o700 for d in (".config", ".config/claude-sandbox", ".an-agent"))
     (home / ".config/gcloud").mkdir()
-    (home / ".copilot").mkdir()
-    (home / ".claude.json").write_text("{}")  # directly in the home: alone (USR-22)
-    assert of(home) == {**written(home), **{str(home / d): (str(home / d), False) for d in (".config/gcloud", ".copilot", ".claude.json")}}
+    (home / ".another-agent").mkdir()
+    (home / ".an-agent.json").write_text("{}")  # directly in the home: alone (USR-22)
+    assert of(home) == {**written(home), **{str(home / d): (str(home / d), False) for d in (".config/gcloud", ".another-agent", ".an-agent.json")}}
 
 
 def test_USR_20_a_setting_of_this_machines_stands_in_the_defaults_place_and_a_projects_beside_it(home, tmp_path, monkeypatch):
-    for name in ("claude", "copilot", "of-a-project"):
+    for name in ("an-agent", "another-agent", "of-a-project"):
         (tmp_path / name).mkdir()
-    (home / ".copilot").mkdir()
-    settings(home, "settings.json", {"agents": {"claude": {"homeDir": str(tmp_path / "claude")}, "copilot": {"homeDir": str(tmp_path / "copilot")}}})
+    (home / ".another-agent").mkdir()
+    settings(home, "settings.json", {"agents": {"an-agent": {"dir": str(tmp_path / "an-agent")}, "another-agent": {"dir": str(tmp_path / "another-agent")}}})
     found = of(home)
-    assert found[str(tmp_path / "claude")][1] and not found[str(tmp_path / "copilot")][1] and str(home / ".copilot") not in found and str(home / ".claude") not in found
-    owner = next(o for o in mounted.config.declared({"HOME": str(home)}) if o.where == ("agents", "copilot"))
+    assert found[str(tmp_path / "an-agent")][1] and not found[str(tmp_path / "another-agent")][1] and str(home / ".another-agent") not in found and str(home / ".an-agent") not in found
+    owner = next(o for o in mounted.config.declared({"HOME": str(home)}) if o.where == ("agents", "another-agent"))
     [declared] = owner.manifest["userFiles"]
     its = lambda *content: [str(p) for p in mounted.places({"HOME": str(home)}, owner, declared, list(content))]  # noqa: E731
-    assert its(("project", {"agents": {"copilot": {"homeDir": "~/x"}}})) == [str(home / "x"), str(home / ".copilot")]
-    assert its(("project", {"agents": "no object"}), ("role", {"agents": {"copilot": None}})) == [str(home / ".copilot")]
+    assert its(("project", {"agents": {"another-agent": {"dir": "~/x"}}})) == [str(home / "x"), str(home / ".another-agent")]
+    assert its(("project", {"agents": "no object"}), ("role", {"agents": {"another-agent": None}})) == [str(home / ".another-agent")]
 
 
 def test_USR_20_a_link_is_followed_for_the_source_alone(home, tmp_path):
     (tmp_path / "dotfiles").mkdir()
-    (home / ".claude").symlink_to(tmp_path / "dotfiles")
-    assert of(home)[str(home / ".claude")] == (str(tmp_path / "dotfiles"), True)
+    (home / ".an-agent").symlink_to(tmp_path / "dotfiles")
+    assert of(home)[str(home / ".an-agent")] == (str(tmp_path / "dotfiles"), True)
 
 
 def test_USR_20_settings_that_cannot_be_read_stop_nothing(home):
@@ -72,8 +72,8 @@ def test_USR_20_settings_that_cannot_be_read_stop_nothing(home):
 
 def test_USR_20_one_that_cannot_be_made_says_why(home, tmp_path):
     (tmp_path / "file").write_text("")
-    settings(home, "settings.json", {"agents": {"claude": {"homeDir": str(tmp_path / "file/claude")}}})
-    assert "it could not be made" in of(home)[str(tmp_path / "file/claude")][2]
+    settings(home, "settings.json", {"agents": {"an-agent": {"dir": str(tmp_path / "file/an-agent")}}})
+    assert "it could not be made" in of(home)[str(tmp_path / "file/an-agent")][2]
 
 
 def test_USR_12_the_directories_of_what_a_federated_credential_names_whether_or_not_the_file_is_there(home, tmp_path):
@@ -81,7 +81,7 @@ def test_USR_12_the_directories_of_what_a_federated_credential_names_whether_or_
         (tmp_path / name).mkdir()
     pairs = tmp_path / "certificates/config.json"
     pairs.write_text(json.dumps({"cert_configs": {"workload": {"cert_path": str(tmp_path / "certificates/c.pem"), "key_path": "relative"}}}))
-    settings(home, "auth.json", {"cloud": {"type": "gcp-service-account"}, "other": {"type": "claude-token"}})
+    settings(home, "auth.json", {"cloud": {"type": "gcp-service-account"}, "other": {"type": "a-token"}})
     settings(home, "auth-files/cloud/credential", {"type": "external_account", "credential_source": {"file": str(tmp_path / "tokens/none-yet")}})
     settings(home, "auth-files/other/credential", {"type": "external_account", "credential_source": {"file": "/etc/hostname"}})
     adc = tmp_path / "adc/my.json"
@@ -98,8 +98,8 @@ def test_USR_22_a_file_directly_in_a_home_that_is_a_link_is_alone_by_either_spel
     settings(home, "auth.json", {"cloud": {"type": "gcp-service-account"}})
     settings(home, "auth-files/cloud/credential", {"type": "external_account", "credential_source": {"file": str(real / "token")}})
     (real / "token").write_text("t")
-    (real / ".claude.json").write_text("{}")
-    assert {k: v for k, v in of(home).items() if not v[1]} == {str(real / "token"): (str(real / "token"), False), str(home / ".claude.json"): (str(real / ".claude.json"), False)}
+    (real / ".an-agent.json").write_text("{}")
+    assert {k: v for k, v in of(home).items() if not v[1]} == {str(real / "token"): (str(real / "token"), False), str(home / ".an-agent.json"): (str(real / ".an-agent.json"), False)}
 
 
 def test_what_a_credential_names_is_told_without_its_files():
@@ -108,13 +108,13 @@ def test_what_a_credential_names_is_told_without_its_files():
 
 
 def test_USR_20_mount_names_directories_to_read_and_what_is_within_another_is_named_too(home, tmp_path):
-    (home / ".claude/sub").mkdir(parents=True)
+    (home / ".an-agent/sub").mkdir(parents=True)
     settings(home, "auth.json", {"cloud": {"type": "gcp-service-account"}})
-    settings(home, "auth-files/cloud/credential", {"type": "external_account", "credential_source": {"file": str(home / ".claude/sub/token")}})
-    assert of(home) == {**written(home), str(home / ".claude/sub"): (str(home / ".claude/sub"), False)}, "whether the outer one may be mounted is not known here"
-    found = mounted.wanted({"HOME": str(home)}, [str(tmp_path), str(home / "none"), str(home / ".claude")])
+    settings(home, "auth-files/cloud/credential", {"type": "external_account", "credential_source": {"file": str(home / ".an-agent/sub/token")}})
+    assert of(home) == {**written(home), str(home / ".an-agent/sub"): (str(home / ".an-agent/sub"), False)}, "whether the outer one may be mounted is not known here"
+    found = mounted.wanted({"HOME": str(home)}, [str(tmp_path), str(home / "none"), str(home / ".an-agent")])
     named = {m["path"]: (m["write"], m.get("why")) for m in found if m["named"]}
-    assert named == {str(tmp_path): (False, None), str(home / "none"): (False, "there is no such directory"), str(home / ".claude"): (True, None)}
+    assert named == {str(tmp_path): (False, None), str(home / "none"): (False, "there is no such directory"), str(home / ".an-agent"): (True, None)}
 
 
 def test_it_answers_json_as_a_program_of_its_own(home):

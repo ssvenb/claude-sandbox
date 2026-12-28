@@ -3,7 +3,7 @@
 whatever their enabled plugins have to show (each project's view, which the polling service keeps:
 open pull requests with their CI and issues, say);
 a chat page per session, each in its own tab; and what a
-plugin serves itself (api.server: VS Code in the browser, say), on our origin under /plugins/<name>/<run id>/, one for each run.
+plugin serves itself (api.server: an editor in the browser, say), on our origin under /plugins/<name>/<run id>/, one for each run.
 
 Runs as you, in a container of the stack, `web`, behind the web server, which hands out the pages and passes everything else on (server/nginx.conf); from a checkout (serve.sh)
 it stands alone and hands them out itself (WEB-343). A session is `run.sh --project <name> --chat`: the agent behind its chat bridge (agents/<name>/chat.mjs). It is not this server's process: the sandbox's session daemon

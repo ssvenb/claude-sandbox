@@ -10,7 +10,7 @@ from support.harness import GIT_ENV, REPO, checkout_with_origin, git
 
 from interfaces.driver.host import plan_job
 
-OWN = "claude-code/20260102-abc123"  # the run's own branch, as the core names it and hands every stage (RUN_BRANCH, SET-80)
+OWN = "an-agent/20260102-abc123"  # the run's own branch, as the core names it and hands every stage (RUN_BRANCH, SET-80)
 
 
 @pytest.fixture
@@ -66,7 +66,7 @@ def test_git_workspace_neither_cuts_from_nor_requires_a_target_of_the_runs_own_b
 
 
 def test_a_run_cut_from_its_roles_target_branch_shows_only_its_own_changes(tmp_path, sb, passed):
-    """Regression (WEB-126, WEB-196; #274 review): the view has no role, so it named origin's
+    """Regression (#274 review): the view has no role, so it named origin's
     default branch as the base, and a run cut from develop listed develop's own commits too."""
     origin, work = tmp_path / "origin.git", tmp_path / "work"
     git("init", "-q", "--bare", "-b", "main", origin, cwd=tmp_path)
@@ -79,7 +79,7 @@ def test_a_run_cut_from_its_roles_target_branch_shows_only_its_own_changes(tmp_p
         git("commit", "-qm", file, cwd=work)
         git("push", "-q", "origin", f"HEAD:{branch}", cwd=work)
     git("remote", "set-head", "origin", "main", cwd=work)
-    git("switch", "-qc", "claude-code/20261211-abc123", cwd=work)  # the run's branch, cut from its role's target
+    git("switch", "-qc", "an-agent/20261211-abc123", cwd=work)  # the run's branch, cut from its role's target
     (work / "run.txt").write_text("r\n")
     git("add", ".", cwd=work)
     git("commit", "-qm", "the run's", cwd=work)
@@ -175,7 +175,7 @@ def test_git_workspace_lists_everything_in_a_repo_with_no_branch_to_have_left(tm
                                     check=True, capture_output=True)
     changes = lambda: json.loads(subprocess.run([REPO / "plugins/git-workspace/host/changes.py"],  # noqa: E731
                                                 cwd=tmp_path, check=True, capture_output=True).stdout)
-    git("init", "-q", "-b", "claude/20260102-abc123")
+    git("init", "-q", "-b", "an-agent/20260102-abc123")
     (tmp_path / "staged.txt").write_text("a\n")
     git("add", ".")
     assert changes() == [{"path": "staged.txt", "status": "A", "added": 1, "removed": 0}]  # before any commit
@@ -259,11 +259,12 @@ def test_git_workspace_leaves_out_a_nested_repository(tmp_path):
     assert json.loads(done.stdout) == [{"path": "new.txt", "status": "A", "added": 1, "removed": 0}]
 
 def test_git_workspace_tells_the_page_how_to_list_a_runs_changes(sb, viewed):
-    """MIR-07: commands the web UI has run for a run with a mirror."""
+    """Commands the web UI has run for a run with a mirror."""
     sb.config({"repo": "https://example.com/w.git", "plugins": {"git-workspace": {"enabled": True}}})
     said = viewed()
-    assert said["commands"]["git-workspace"] == {"changes": [str(REPO / "plugins/git-workspace/host/changes.py")],
-                                                 "diff": [str(REPO / "plugins/git-workspace/host/changes.py"), "--diff", "", "{arg}"]}
+    commands = said["commands"]["git-workspace"]
+    program, = commands["changes"]
+    assert program.endswith("plugins/git-workspace/host/changes.py") and commands == {"changes": [program], "diff": [program, "--diff", "", "{arg}"]}
     sb.config({"targetBranch": "develop", "plugins": {"git-workspace": {"enabled": True, "baseBranch": "trunk"}}})
     assert viewed()["commands"]["git-workspace"]["changes"][1:] == []  # the run's own base, in its container
 
@@ -274,7 +275,7 @@ def test_git_workspace_hands_no_pull_request_to_a_run(sb, viewed, polled):
     (polled.root / "git-workspace").symlink_to(REPO / "plugins/git-workspace")
     sb.config({"repo": "https://example.com/w.git", "plugins": {"lister": {"enabled": True}, "git-workspace": {"enabled": True}}})
     [item] = viewed()["run_items"]
-    assert item["branch"] == "claude-code/20261112-09fc4c" and "run_id" not in item
+    assert item["branch"] == "an-agent/20261112-09fc4c" and "run_id" not in item
 
 
 # --- agent-init.sh: the run's clone and branch, in /workspace (here a directory of the test's) ---
@@ -308,18 +309,18 @@ def origin_with(sb, *branches):
 
 def test_git_workspace_without_a_repo_puts_the_cores_empty_one_on_the_runs_branch(sb, relocated):
     run, said = provision(sb, relocated, BRANCH_GUARD="1")
-    assert said == ["claude-code/20260102-abc123", "claude-code", "claude-code/20260102-abc123",
-                    "Claude Code", "claude@sandbox.local", "1"]
+    assert said == ["an-agent/20260102-abc123", "an-agent", "an-agent/20260102-abc123",
+                    "An Agent", "an-agent@sandbox.local", "1"]
     assert git("remote", cwd=sb.tmp / "ws") == ""
     assert run.prompt.startswith(f"You are working in a new git repository at {sb.tmp}/ws, with no remote, "
-                                 "on the branch claude-code/20260102-abc123")
+                                 "on the branch an-agent/20260102-abc123")
     assert run.prompt.endswith(" Stay on this branch for all of your work.\n")  # no remote: nothing to guard
 
 
 def test_git_workspace_clones_and_branches_off_the_default_branch(sb, relocated):
     origin = origin_with(sb, "trunk", "main")
     run, said = provision(sb, relocated, REPO_URL=origin)
-    assert said[2] == "claude-code/20260102-abc123" and said[5] == ""  # no guard asked for
+    assert said[2] == "an-agent/20260102-abc123" and said[5] == ""  # no guard asked for
     assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "trunk\n"
     assert "created for this sandbox run (RUN_ID=abc123) off trunk." in run.prompt
     _, said = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main")  # into a fresh /workspace
@@ -327,7 +328,7 @@ def test_git_workspace_clones_and_branches_off_the_default_branch(sb, relocated)
 
 
 def test_the_branch_a_run_works_on_of_its_own_carries_its_run_id_as_the_core_finds_it(sb, relocated):
-    """DEV-82: the core takes a per-run branch for its run's (plan_job.PER_RUN), and so for its demo
+    """The core takes a per-run branch for its run's (plan_job.PER_RUN), and so for its demo
     lock: the branch git-workspace works on, the core's RUN_BRANCH under the agent's prefix or an
     explicit one, is one."""
     origin = origin_with(sb, "main")
@@ -352,37 +353,37 @@ def test_git_workspace_names_a_runs_identity_after_its_explicit_prefix_unless_th
         "feature/20260102-abc123", "feature", "feature/20260102-abc123", "feature", "feature@sandbox.local"]
     assert provision(sb, relocated, BRANCH_PREFIX="feature", GIT_USER_NAME="Bot", GIT_USER_EMAIL="bot@x")[1][3:5] == [
         "Bot", "bot@x"]
-    assert provision(sb, relocated, AGENT="copilot", RUN_BRANCH="copilot/20260102-abc123")[1][:2] == [
-        "copilot/20260102-abc123", "copilot"]
+    assert provision(sb, relocated, AGENT="another-agent", RUN_BRANCH="another-agent/20260102-abc123")[1][:2] == [
+        "another-agent/20260102-abc123", "another-agent"]
 
 
 def test_git_workspace_resumes_the_runs_branch_and_points_at_its_pull_request(sb, relocated):
-    origin = origin_with(sb, "main", "claude-code/20251231-abc123")
+    origin = origin_with(sb, "main", "an-agent/20251231-abc123")
     sb.stub("gh", 'echo "$*" >>"$HOME/gh-calls"; echo "#7 https://github.com/o/r/pull/7"')
-    run, said = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", RESUME="1", RUN_BRANCH="claude-code/20251231-abc123")
-    assert said[0] == said[2] == "claude-code/20251231-abc123"  # the name the core kept: the day it was created
-    assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "claude-code/20251231-abc123\n"
+    run, said = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", RESUME="1", RUN_BRANCH="an-agent/20251231-abc123")
+    assert said[0] == said[2] == "an-agent/20251231-abc123"  # the name the core kept: the day it was created
+    assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "an-agent/20251231-abc123\n"
     assert run.prompt.startswith("You are resuming an existing sandbox run (RUN_ID=abc123) on its existing branch "
-                                 "claude-code/20251231-abc123. A pull request is already open for this branch: "
+                                 "an-agent/20251231-abc123. A pull request is already open for this branch: "
                                  "#7 https://github.com/o/r/pull/7.")
-    assert (sb.home / "gh-calls").read_text().startswith("pr view claude-code/20251231-abc123 --json number,url,state")
+    assert (sb.home / "gh-calls").read_text().startswith("pr view an-agent/20251231-abc123 --json number,url,state")
     sb.stub("gh", "exit 1")  # none open, or no gh at all
-    run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", RESUME="1", RUN_BRANCH="claude-code/20251231-abc123")
+    run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", RESUME="1", RUN_BRANCH="an-agent/20251231-abc123")
     assert "pull request" not in run.prompt
 
 
 def test_git_workspace_resuming_a_run_that_never_pushed_starts_its_branch_afresh(sb, relocated):
     run, said = provision(sb, relocated, REPO_URL=origin_with(sb, "main"), BASE_BRANCH="main", RESUME="1")
-    assert said[2] == "claude-code/20260102-abc123" and "off main" in run.prompt
+    assert said[2] == "an-agent/20260102-abc123" and "off main" in run.prompt
 
 
 def test_git_workspace_tells_no_run_to_commit_push_or_open_a_pull_request(sb, relocated):
     """Where the clone is and on which branch is git-workspace's to say; what to do with it is the
     role's briefing's: a reviewer's token cannot push (#185)."""
-    origin = origin_with(sb, "main", "claude-code/20251231-abc123")
+    origin = origin_with(sb, "main", "an-agent/20251231-abc123")
     sb.stub("gh", 'echo "#7 https://github.com/o/r/pull/7"')
     for env in ({}, {"REPO_URL": origin, "BRANCH_GUARD": "1"},
-                {"REPO_URL": origin, "RESUME": "1", "RUN_BRANCH": "claude-code/20251231-abc123"}):
+                {"REPO_URL": origin, "RESUME": "1", "RUN_BRANCH": "an-agent/20251231-abc123"}):
         prompt = provision(sb, relocated, BASE_BRANCH="main", **env)[0].prompt.lower()
         assert "commit" not in prompt and "push it" not in prompt and "push your" not in prompt
         assert "push follow-up" not in prompt and "open a new pr" not in prompt
@@ -391,7 +392,7 @@ def test_git_workspace_tells_no_run_to_commit_push_or_open_a_pull_request(sb, re
 def test_git_workspace_puts_a_run_started_on_a_branch_on_that_branch_and_guards_it(sb, relocated):
     """run.sh --branch (a pull request's): the run works on that existing branch, fresh or resumed,
     and it is the one branch the guard lets it push."""
-    origin = origin_with(sb, "main", "fix/login", "claude-code/20251231-abc123")
+    origin = origin_with(sb, "main", "fix/login", "an-agent/20251231-abc123")
     sb.stub("gh", 'echo "$*" >>"$HOME/gh-calls"; echo "#9 https://github.com/o/r/pull/9"')
     for resume in ("0", "1"):
         run, said = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", RUN_BRANCH="fix/login",
@@ -433,7 +434,7 @@ def test_git_workspace_stops_a_run_the_core_named_no_branch_for(sb, relocated):
 def test_git_workspace_tells_the_run_where_its_work_lands(sb, relocated):
     """The target branch (the core's TARGET_BRANCH): the run's branch is cut from it (the host stage hands it over as
     BASE_BRANCH too), and the agent hears where a pull request of it goes. Forge-neutral: no gh."""
-    origin = origin_with(sb, "main", "develop", "claude-code/20251231-abc123")
+    origin = origin_with(sb, "main", "develop", "an-agent/20251231-abc123")
     sb.stub("gh", "exit 1")
     run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="develop", TARGET_BRANCH="develop")
     assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "develop\n"
@@ -449,17 +450,17 @@ def test_git_workspace_tells_the_run_where_its_work_lands(sb, relocated):
 
 def test_git_workspace_expands_a_target_of_the_runs_own_branch(sb, relocated):
     """integration/{branch}: {branch} is the run's branch, and TARGET_BRANCH the expanded name for the
-    agent's tools (token-auth's gh), the agent told it does not exist yet (#199)."""
+    agent's tools (a forge's command line), the agent told it does not exist yet (#199)."""
     origin = origin_with(sb, "main", "fix/login")
     sb.stub("gh", "exit 1")
     shutil.rmtree(sb.tmp / "ws", ignore_errors=True)
     run = relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, after='sh -c \'echo "$TARGET_BRANCH"\'',
                     REPO_URL=origin, BASE_BRANCH="main", TARGET_BRANCH="integration/{branch}").ok()
-    assert run.out.endswith("integration/claude-code/20260102-abc123\n")  # exported
+    assert run.out.endswith("integration/an-agent/20260102-abc123\n")  # exported
     assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "main\n"  # cut from the base
-    assert (" Its work lands on integration/claude-code/20260102-abc123: a pull or merge request for it targets "
-            "integration/claude-code/20260102-abc123, not the repository's default branch. "
-            "integration/claude-code/20260102-abc123 does not exist yet: it is created once this branch's unit "
+    assert (" Its work lands on integration/an-agent/20260102-abc123: a pull or merge request for it targets "
+            "integration/an-agent/20260102-abc123, not the repository's default branch. "
+            "integration/an-agent/20260102-abc123 does not exist yet: it is created once this branch's unit "
             "tests pass, so open the pull request after that.") in run.prompt
     shutil.rmtree(sb.tmp / "ws", ignore_errors=True)
     run = relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, after='echo "$TARGET_BRANCH"', REPO_URL=origin,

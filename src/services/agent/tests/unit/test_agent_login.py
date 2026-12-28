@@ -21,15 +21,15 @@ RUN = "0a1b2c-1a2b3c4d"
 def svc(home, env, serve):
     service = serve(agent_daemon.Agent())
     AgentService(None, env).open_run(RUN, {**env, "RUN_ID": "0a1b2c"}, [
-        {"path": f"{home}/.claude", "kind": "directory", "writes": [".credentials.json", "another.json"]}])
-    login = home / ".claude/.credentials.json"
+        {"path": f"{home}/.an-agent", "kind": "directory", "writes": ["login.json", "another.json"]}])
+    login = home / ".an-agent/login.json"
     login.parent.mkdir()
     login.write_text(json.dumps({"claudeAiOauth": {"accessToken": "old"}, "mcpOAuth": {"a|1": {"accessToken": "a"}},
                                  "other": [1]}))
     login.chmod(0o600)
     executor = user_executor(home, env)
     yield types.SimpleNamespace(home=home, env=env, executor=executor, login=login, service=service,
-                                agent=AgentService(token(home, f"agent:claude@{RUN}"), env),
+                                agent=AgentService(token(home, f"agent:an-agent@{RUN}"), env),
                                 plugin=AgentService(token(home, f"plugin:p@{RUN}"), env))
     executor.stop()
 
@@ -65,7 +65,7 @@ def test_the_login_is_written_its_other_keys_kept_replacing_the_file_0600(svc):
     saved = json.loads(svc.login.read_text())
     assert saved == {"claudeAiOauth": {"accessToken": "new"}, "mcpOAuth": {"a|1": {"accessToken": "a"}}, "other": [1]}
     assert svc.login.stat().st_ino != before and stat.S_IMODE(svc.login.stat().st_mode) == 0o600
-    assert os.listdir(svc.login.parent) == [".credentials.json"]  # nothing left beside it
+    assert os.listdir(svc.login.parent) == ["login.json"]  # nothing left beside it
 
 
 def test_an_entry_of_a_key_is_written_its_others_kept(svc):

@@ -1,6 +1,6 @@
 """src/interfaces/driver/host/views.py's Watch: projects' views as the polling service pushes them,
-for a driver that reads them while it runs (the web UI server: WEB-232; the delegation service's
-wait: ORC-111), on a service of its own process (as its unit starts it) with a job command of the test's own."""
+for a driver that reads them while it runs (the web UI server; the delegation service's
+wait), on a service of its own process (as its unit starts it) with a job command of the test's own."""
 import threading
 
 import pytest
@@ -29,7 +29,7 @@ def listed(view):
 
 
 def test_a_project_wanted_is_subscribed_to_and_its_views_come_as_they_change(served):
-    """WEB-232, POLL-06, POLL-16: wanted naming no interval, its view at once, then each change."""
+    """POLL-06, POLL-16: wanted naming no interval, its view at once, then each change."""
     served.world.project("p", sources=(("lister", "pulls", 2),))
     w = watched(served)
     w.want(["p"])
@@ -111,7 +111,7 @@ def test_a_not_described_view_replaces_no_described_one_but_one_not_described_ye
 
 
 def test_a_view_whose_sources_were_all_called_and_failed_replaces_a_described_one():
-    """GH-21, WEB-329, POLL-39: no source has a result (not described, POLL-15), but each says why: the
+    """POLL-39: no source has a result (not described, POLL-15), but each says why: the
     driver gets it; while one was not called yet, the last view stays."""
     def view(*calls):
         return {"lists": [], "described": False, "sources": [{"plugin": "p", "source": str(n), "last_call": c} for n, c in enumerate(calls)]}
@@ -146,7 +146,7 @@ def test_a_service_that_cannot_be_reached_is_an_error_and_no_connection(served, 
 
 
 def test_once_closed_its_wants_end_and_it_asks_nothing_more(served):
-    """POLL-07: a want lasts while its connection is open; a wait's ends with it (ORC-111)."""
+    """POLL-07: a want lasts while its connection is open; a wait's ends with it."""
     served.world.project("p")
     w = watched(served)
     w.want(["p"])
@@ -236,7 +236,7 @@ def test_the_driver_is_never_told_an_older_view_after_a_newer_one(served):
 
 
 def test_a_projects_events_are_told_to_events_and_no_view_of_them(served):
-    """POLL-40, ORC-272: the events the service sends of a project wanted are told `events(project,
+    """POLL-40: the events the service sends of a project wanted are told `events(project,
     events)`; its view stays what it was."""
     served.world.project("p", sources=(("lister", "pulls", 3600),))
     one = {"name": "x.y", "branch": "b", "fields": {"head": "c0ffee"}}

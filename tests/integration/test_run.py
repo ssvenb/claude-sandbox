@@ -16,83 +16,32 @@ import time
 import pytest
 from support import routes
 from support import plans
-from support.harness import REPO, FakeDocker, host_environment
-from support.plugins import job, view_env, view_of
+from support.harness import FakeDocker
+from support.plugins import job, view_env
+from support.runs import BASE, calls, env_of, makes, viewed
+from support.standins import AGENTS, AN_AGENT, PLUGINS
 
-from acceptance.services import ADDRESSES, agents_creates
+from acceptance.services import ADDRESSES
 
-from interfaces.driver.host import runs
-
-# A plugin is off until a project switches it on: these are the ones that need neither the network,
-# a GitHub App nor a Docker socket.
-# The agent runs on a token: an authentication of the fixture's auth.json the project only names.
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {
-    name: {"enabled": True} for name in ("dev-server", "agent-status")}}  # project-setup and the proxy: off with nothing set
-
-
-@pytest.fixture
-def run_sh(sb, short_tmp):
-    sb.docker()
-    sb.env["TMPDIR"] = str(short_tmp)
-    settings = sb.tmp / "settings"  # the settings directory (SET-31), beside HOME: auth.json, and where sb.config writes
-    settings.mkdir()
-    auth = settings / "auth.json"
-    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"},
-                                "max": {"type": "claude-token", "token": "oauth-tok"}}))
-    auth.chmod(0o600)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(settings)
-    command = runs.command()
-
-    def run(*args, config=BASE, timeout=60, **env):
-        if config is not None:
-            sb.config(config)
-        done = subprocess.run([*command, *args], cwd=sb.cwd, env=sb._env(env),
-                              capture_output=True, text=True, timeout=timeout, check=False)
-        done.calls = FakeDocker(sb.tmp / "fake-docker").calls()
-        return done
-
-    def own(plugins_dir=None, agents_dir=None):
-        """Runs of a checkout of the test's own, these its plugins or agents: the sandbox runs plugin
-        and agent code only from the checkout it runs from (SEC-28)."""
-        nonlocal command
-        command = sb.own_checkout(plugins_dir, agents_dir).command
-    run.own = own
-    return run
-
-
-def calls(done, command):
-    """Its docker calls of `command`; "run": the body of the sandbox's create, through Docker's API
-    (its start follows it), not those of the run's own containers (SBX-32)."""
-    if command == "run":
-        return [c[2] for c in agents_creates(done.calls)]
-    return [c for c in done.calls if c[0] == command]
-
-
-def makes(calls):
-    """Those of the calls that make, start or build something: the sandbox service looks at what there is on its own."""
-    return [c for c in calls if c[0] in ("create", "start", "build")]
-
-
-def env_of(create):
-    return dict(e.split("=", 1) for e in create["Env"])
+from orchestration.host.image import REPOSITORY
 
 
 def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     sb.dotenv("API_SECRET=hunter2\nAGENT_EFFORT=low\n")  # the repo's own: not read
-    done = run_sh(config={**BASE, "effort": "high", "model": "claude-fable-5-2", "agents": {"claude": {"homeMount": False, "auth": "max"}}},
-                  AGENT_EFFORT="low", CLAUDE_EFFORT="low", CLAUDE_MODEL="haiku")  # your shell's: not read
+    done = run_sh(config={**BASE, "effort": "high", "model": "large", "agents": {AN_AGENT: {"auth": "max"}}},
+                  AGENT_EFFORT="low", AN_AGENT_EFFORT="low", AN_AGENT_MODEL="small")  # your shell's: not read
     assert done.returncode == 0, done.stderr
     [build], [run] = calls(done, "build"), calls(done, "run")
-    plugins = "dev-server agent-status"  # project-setup and the proxy: nothing of theirs set, so off
+    plugins = "a-plugin another-plugin"  # the token provider: nothing of its settings set, so off
     image = build[3]
     # The agent's and the project's (its file's name), and their hash (INST-33).
-    assert image == "claude-agent:claude-project-" + hashlib.sha256(b"claude:project:project").hexdigest()[:12]
+    assert image == f"{REPOSITORY}:{AN_AGENT}-project-" + hashlib.sha256(f"{AN_AGENT}:project:project".encode()).hexdigest()[:12]
     assert build[4] == "--label" and re.fullmatch(r"claude-sandbox\.inputs=[0-9a-f]{64}", build[5])
-    assert build[:4] + build[6:] == ["build", "--pull", "--tag", image, "--label", "claude-sandbox.agent=claude",
+    assert build[:4] + build[6:] == ["build", "--pull", "--tag", image, "--label", f"claude-sandbox.agent={AN_AGENT}",
                                      "--label", "claude-sandbox.kind=project", "--label", "claude-sandbox.name=project",
                                      "--label", f"claude-sandbox.file={sb.tmp / 'project.json'}",
                                      "--label", "claude-sandbox.arg.agent_version=1.2.3",
-                                     "--label", f"claude-sandbox.owner={os.getuid()}", "--build-arg", "AGENT=claude",
+                                     "--label", f"claude-sandbox.owner={os.getuid()}", "--build-arg", f"AGENT={AN_AGENT}",
                                      "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}", "-"]
     built = ["images", "--all", "--quiet", "--no-trunc", "--filter", "label=claude-sandbox.inputs"]  # for old images
     assert calls(done, "images") == [["images", "--all", "--quiet", "--no-trunc", image], built, built]
@@ -103,9 +52,9 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     # Networks of its own, not Docker's shared bridge: the one it is made on has the services it may call (NET-02), its way out is connected after (NET-04). It publishes nothing.
     assert re.fullmatch(rf"cs-{os.getuid()}-\S+-agent", run["HostConfig"]["NetworkMode"])
     assert not {"PortBindings", "ExposedPorts"} & {*run, *run["HostConfig"]}  # RTM-19: not a word of a port
-    # Claude's token stays with the host's credential proxy: the container gets its address and a placeholder.
-    assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["ANTHROPIC_BASE_URL"]) == ("proxied-on-the-host", "http://127.0.0.1:47920")
-    assert (env["CLAUDE_EFFORT"], env["CLAUDE_MODEL"]) == ("high", "claude-fable-5-2")  # the role's for the group (SET-57, SET-77)
+    # The agent's token stays with the host's credential proxy: the container gets its address and a placeholder.
+    assert (env["AN_AGENT_TOKEN"], env["AN_AGENT_URL"]) == ("proxied-on-the-host", "http://127.0.0.1:47900")
+    assert (env["AN_AGENT_EFFORT"], env["AN_AGENT_MODEL"]) == ("high", "large")  # the role's for the group (SET-57, SET-77)
     assert "oauth-tok" not in json.dumps(done.calls)
     # The repo's own secret is neither a sandbox setting nor forwarded anywhere.
     assert "hunter2" not in json.dumps(done.calls)
@@ -118,37 +67,34 @@ def test_resume_reuses_the_run_id(sb, run_sh):
     assert (env_of(run)["RUN_ID"], env_of(run)["RESUME"]) == ("0a1b2c", "1")
 
 
+ROUTED = """
+def register(api):
+    api.on_start(lambda run: run.credential_proxy_serve("routed", [{"name": "api", "port": PORT, "upstream": "http://192.0.2.1:9", "containers": "sandbox"}]))
+"""
+
+
 def test_host_proxy_runs_exactly_as_long_as_the_container(sb, run_sh, short_tmp):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    config = json.loads(json.dumps(BASE))
-    config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port,
-                                                       "upstream": "http://192.0.2.1:9"}]}
-    done = run_sh(config=config)
+    run_sh.own(plugins_dir=python_plugins(sb, routed={"plugin.py": ROUTED.replace("PORT", str(port))}))
+    done = run_sh(config={**BASE, "plugins": {**BASE["plugins"], "routed": {"enabled": True}}})
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
     targets = [b.split(":")[1] for b in run["HostConfig"]["Binds"]]
-    assert {"/run/credential-proxy/upstream-proxy", "/run/credential-proxy/claude"} <= set(targets)
+    assert {"/run/credential-proxy/routed", f"/run/credential-proxy/{AN_AGENT}"} <= set(targets)
     sources = [b.split(":")[0] for b in run["HostConfig"]["Binds"] if b.split(":")[1].startswith("/run/credential-proxy/")]
-    assert len(sources) == 2  # upstream-proxy's route set, and the claude agent's (CPX-01)
+    assert len(sources) == 2  # the plugin's route set, and the agent's (CPX-01)
     assert not any(os.path.exists(s) for s in sources), "a route set outlived its run"
 
 
-def viewed(sb, config=BASE, **env):
-    """The project's view as the polling service composes it from the driver interface's jobs
-    (support.plugins.view_of): what `run.sh --web` printed before it was removed."""
-    if config is not None:
-        sb.config(config)
-    return view_of(view_env(sb, env))
-
-
 def test_the_view_describes_the_project_and_starts_nothing(sb, run_sh):
+    run_sh.own()
     said = viewed(sb)
-    assert said["agent"] == "claude" and "dev-server" in said["plugins"] and said["described"]
-    # No demo running: dev-server's source of them (every 2 s) has none.
-    assert said["live"] == [] and {"plugin": "dev-server", "name": "demos", "seconds": 2, "timeout": 30} in said["catalog"]["sources"]
-    assert said["lists"] == []
+    assert said["agent"] == AN_AGENT and "a-plugin" in said["plugins"] and said["described"]
+    # The plugin's source (every 10 s) has nothing to list.
+    assert said["live"] == [] and ("a-plugin", "things", 10, 30) in [(s["plugin"], s["name"], s["seconds"], s["timeout"]) for s in said["catalog"]["sources"]]
+    assert said["lists"] == [{"title": "Things", "items": []}]
     assert makes(FakeDocker(sb.tmp / "fake-docker").calls()) == []
 
 
@@ -164,11 +110,11 @@ def test_one_image_build_at_a_time(sb, run_sh, tmp_path):
             if test():
                 return
             time.sleep(0.1)
-        raise AssertionError([out.read_text() for out in outs])
+        raise AssertionError([out.read_text() for out in outs if out.exists()])
     try:
         for out in outs:
             with open(out, "w") as f:
-                procs.append(subprocess.Popen(runs.command(), cwd=sb.cwd, env=sb._env({}), stdout=f, stderr=subprocess.STDOUT))
+                procs.append(subprocess.Popen(run_sh.command(), cwd=sb.cwd, env=sb._env({}), stdout=f, stderr=subprocess.STDOUT))
             until(lambda out=out: "Building the image" in outs[0].read_text() and (out is outs[0] or "Waiting for another session's image build" in out.read_text()))
         assert len(docker.calls("build")) == 1
         go.write_text("")  # the first build is done
@@ -211,12 +157,11 @@ def test_a_hangup_cleans_up_though_the_container_goes_on(sb, run_sh, short_tmp):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    config = json.loads(json.dumps(BASE))  # upstream-proxy: a proxy on this machine, stopped by an exit hook
-    config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port, "upstream": "http://192.0.2.1:9"}]}
-    sb.config(config)
+    run_sh.own(plugins_dir=python_plugins(sb, routed={"plugin.py": ROUTED.replace("PORT", str(port))}))  # its routes: taken back by an exit hook
+    sb.config({**BASE, "plugins": {**BASE["plugins"], "routed": {"enabled": True}}})
     env = sb._env({"TMPDIR": str(short_tmp)})
     out, err = open(sb.tmp / "out", "w"), open(sb.tmp / "err", "w")
-    proc = subprocess.Popen([*runs.command(), "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
+    proc = subprocess.Popen([*run_sh.command(), "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
                             stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True)
     try:
         for _ in range(300):
@@ -225,7 +170,7 @@ def test_a_hangup_cleans_up_though_the_container_goes_on(sb, run_sh, short_tmp):
             time.sleep(0.1)
         else:
             raise AssertionError((sb.tmp / "err").read_text())
-        assert {name for _, name in routes.served(sb.home)} == {"claude", "upstream-proxy"}  # the run's route sets (CPX-01)
+        assert {name for _, name in routes.served(sb.home)} == {AN_AGENT, "routed"}  # the run's route sets (CPX-01)
         os.killpg(proc.pid, signal.SIGHUP)
         assert proc.wait(timeout=30) == 128 + signal.SIGHUP, (sb.tmp / "err").read_text()
         assert routes.served(sb.home) == {}  # the stage's exit hooks stopped them
@@ -249,8 +194,9 @@ def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
     agent works on."""
     listing = sb.tmp / "settings/projects"
     listing.mkdir(parents=True)
-    # vs-code names its mirror after the repo; git-workspace, switched on, clones it (GW-01).
-    plugins = {**BASE["plugins"], "vs-code": {"enabled": True}, "git-workspace": {"enabled": True}}
+    # The mirror of what the agent works on is named after the repo.
+    run_sh.own(plugins_dir=python_plugins(sb, mirrors={"plugin.py": "def register(api):\n    api.on_start(lambda run: run.workspace_mirror())\n"}))
+    plugins = {**BASE["plugins"], "mirrors": {"enabled": True}}
     sb.config({**BASE, "repo": "https://github.com/acme/repo.git", "plugins": plugins}).rename(listing / "app.json")  # its role's where they go
     done = run_sh("--project", "app", config=None)
     assert done.returncode == 0, done.stderr
@@ -258,71 +204,11 @@ def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
     assert any("/repo-" in a and a.endswith(":/workspace:rw") for a in run["HostConfig"]["Binds"]) and f"📄 Project config: {listing / 'app.json'}" in done.stdout
 
 
-def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
-    """The tokens list, end to end: the entry resolved and filled, only its kind built in, its token
-    minted on the host after every host stage and mounted read-only."""
-    root = sb.tmp / "plugins"
-    root.mkdir()
-    for p in (REPO / "plugins").iterdir():
-        (root / p.name).symlink_to(p)
-    (root / "token-auth").unlink()
-    shutil.copytree(REPO / "plugins/token-auth", root / "token-auth")
-    (root / "token-auth/gcp-service-account/mint.py").write_text('#!/bin/sh\necho "ya29.for-$GCP_SERVICE_ACCOUNT"\n')
-    auth = json.loads((sb.tmp / "settings/auth.json").read_text())
-    (sb.tmp / "settings/auth.json").write_text(json.dumps({**auth, "data": {"type": "gcp-service-account",
-                                                                   "serviceAccount": "sa@p.iam.gserviceaccount.com"}}))
-    config = json.loads(json.dumps(BASE))
-    config["plugins"]["token-auth"] = {"tokens": [{"kind": "gcp-service-account", "auth": "data"}]}
-    run_sh.own(plugins_dir=root)
-    done = run_sh(config=config)
-    assert done.returncode == 0, done.stderr
-    [build], [run] = calls(done, "build"), calls(done, "run")
-    assert "TOKEN_AUTH_KINDS=gcp-service-account" in build
-    env = env_of(run)
-    assert (env["GCP_SERVICE_ACCOUNT"], env["GCP_PROJECT"]) == ("sa@p.iam.gserviceaccount.com", "p")
-    assert any(re.fullmatch(r"\S+/credentials:/run/credentials:ro", a) for a in run["HostConfig"]["Binds"])
-    assert "🔑 Credentials: gcp-token" in done.stdout and "🔐 Authentication: data" in done.stdout
-
-
-
-def test_an_orchestrator_is_a_project_groups_run_whose_requests_the_users_service_takes(sb, run_sh, short_tmp):
-    """run.sh --group, the role orchestrating the group (ORC-222) with the orchestrator plugin switched on: the user's
-    delegation service and orchestrator driver (each started as its systemd unit starts it, in HOME's
-    directory: ORC-59) take the requests of its container, which has the service's address and a token, and nothing of it mounted (SBX-36, SVC-13)."""
-    from acceptance.delegation_service import Delegating
-    host_environment(sb.home, os.environ)  # install.sh's, which the service reads at its start (INST-90)
-    root = sb.home / ".local/state/claude-sandbox/delegation"
-    both = Delegating(sb.home, {**os.environ, "HOME": str(sb.home), "XDG_STATE_HOME": str(sb.tmp / "state")})
-    try:
-        done = run_sh("--group", "test", config={**BASE, "orchestrates": True,
-                                                 "plugins": {**BASE["plugins"], "orchestrator": {"enabled": True, "maxSessions": 2}}},
-                      SOMETHING_OF_YOURS="kept")
-        assert done.returncode == 0, done.stderr
-        [run] = calls(done, "run")
-        env = env_of(run)
-        assert env["ENABLED_PLUGINS"] == "orchestrator"  # the project's plugins are not a group's run's
-        assert [entry.partition("=")[0] for entry in env[ADDRESSES].split(",")] == ["credproxy", "delegation"]
-        assert [b for b in run["HostConfig"]["Binds"] if b.endswith(":/run/claude-sandbox:ro")] and not [b for b in run["HostConfig"]["Binds"] if str(root) in b]
-        assert "🗂️  Project group: test" in done.stdout and "🎼 orchestrator: up to 2 sessions at once in the project group test" in done.stdout
-        assert list((root / "runs").iterdir()) == []  # closed with the run
-        assert list(short_tmp.glob("claude-sandbox-starter-*")) == []  # and its starter's environment gone
-    finally:
-        both.stop()
-
-
-def test_without_the_delegation_service_an_orchestrator_does_not_start_and_says_why(sb, run_sh):
-    """ORC-63, SVC-08: where to look is named."""
-    done = run_sh("--group", "test", config={**BASE, "orchestrates": True, "plugins": {"orchestrator": {"enabled": True}}})
-    assert done.returncode == 1 and "the delegation service does not answer" in done.stderr
-    assert "sudo journalctl -t claude-sandbox-delegation" in done.stderr and "systemctl status claude-sandbox-stack.service" in done.stderr
-    assert calls(done, "run") == []
-
-
 def python_plugins(sb, **files):
-    """The repo's plugins, and plugins of the test's own: {name: {file: text}}."""
+    """The stand-in plugins, and plugins of the test's own: {name: {file: text}}."""
     root = sb.tmp / "plugins"
     root.mkdir()
-    for p in (REPO / "plugins").iterdir():
+    for p in PLUGINS.iterdir():
         (root / p.name).symlink_to(p)
     for name, texts in files.items():
         (root / name).mkdir()
@@ -358,7 +244,7 @@ def test_a_plugin_py_runs_in_the_host_stage(sb, run_sh):
     assert done.returncode == 0, done.stderr
     assert log.read_text().splitlines() == ["py-start", "container", "py-exit"]
     [build], [create] = calls(done, "build"), calls(done, "run")
-    assert "PY_ARG=1" in build and "ENABLED_PLUGINS=dev-server agent-status py-demo" in build
+    assert "PY_ARG=1" in build and "ENABLED_PLUGINS=a-plugin another-plugin py-demo" in build
     env = env_of(create)
     assert (env["FROM_PY"], env["SETTLED"]) == ("a b", "hi")
     [credentials] = [b for b in create["HostConfig"]["Binds"] if b.endswith(":/run/credentials:ro")]
@@ -397,7 +283,7 @@ def test_a_plugin_with_a_host_sh_or_a_web_sh_is_refused_and_never_run(sb, run_sh
     assert not calls(done, "build") and not calls(done, "run")
 
 
-def test_a_hangup_runs_a_plugin_pys_exit_hooks(sb, short_tmp):
+def test_a_hangup_runs_a_plugin_pys_exit_hooks(sb, run_sh, short_tmp):
     """The web UI stops a session with a SIGHUP to its process group: a plugin.py's exit hooks run
     as the agent's do."""
     started, log = sb.tmp / "started", sb.tmp / "log"
@@ -405,15 +291,11 @@ def test_a_hangup_runs_a_plugin_pys_exit_hooks(sb, short_tmp):
     root = python_plugins(sb, **{"py-demo": {"plugin.py": PY_PLUGIN}})
     config = json.loads(json.dumps(BASE))
     config["plugins"]["py-demo"] = {"enabled": True}
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp / "settings")  # auth.json, and where sb.config writes (SET-31)
+    run_sh.own(plugins_dir=root)
     sb.config(config)
-    auth = sb.tmp / "settings/auth.json"
-    auth.parent.mkdir(exist_ok=True)
-    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
-    auth.chmod(0o600)
     env = sb._env({"TMPDIR": str(short_tmp), "LOG": str(log)})
     out, err = open(sb.tmp / "out", "w"), open(sb.tmp / "err", "w")
-    proc = subprocess.Popen([*sb.own_checkout(plugins_dir=root).command, "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
+    proc = subprocess.Popen([*run_sh.command(), "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
                             stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True)
     try:
         for _ in range(300):
@@ -456,7 +338,7 @@ BLOCKS = {"in a hook": "time.sleep(600)", "in what a hook started": "subprocess.
 
 @pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM], ids=["HUP", "INT", "TERM"])
 @pytest.mark.parametrize("block", BLOCKS)
-def test_a_signal_runs_the_exit_hooks_within_5_s_whatever_the_stage_does_and_the_run_ends_5_s_after(sb, short_tmp, sig, block):
+def test_a_signal_runs_the_exit_hooks_within_5_s_whatever_the_stage_does_and_the_run_ends_5_s_after(sb, run_sh, short_tmp, sig, block):
     """PLG-41, PLG-42 (#339: a signal never waits for an unfinished step): the run's process, told
     to go in a plugin.py's hook, in what that hook started, or while it waits for the container,
     starts its exit hooks at once, and ends once the last has returned, the second signal that came
@@ -466,15 +348,11 @@ def test_a_signal_runs_the_exit_hooks_within_5_s_whatever_the_stage_does_and_the
     root = python_plugins(sb, **{"hung": {"plugin.py": HUNG.replace("BLOCK", BLOCKS[block])}})
     config = json.loads(json.dumps(BASE))
     config["plugins"]["hung"] = {"enabled": True}
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp / "settings")  # auth.json, and where sb.config writes (SET-31)
+    run_sh.own(plugins_dir=root)
     sb.config(config)
-    auth = sb.tmp / "settings/auth.json"
-    auth.parent.mkdir(exist_ok=True)
-    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
-    auth.chmod(0o600)
     env = sb._env({"TMPDIR": str(short_tmp), "LOG": str(log)})
     out, err = open(sb.tmp / "out", "w"), open(sb.tmp / "err", "w")
-    proc = subprocess.Popen([*sb.own_checkout(plugins_dir=root).command, "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
+    proc = subprocess.Popen([*run_sh.command(), "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
                             stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True)
     try:
         ready = (lambda: started.exists() and started.read_text().strip()) if block == "waiting for the container" \
@@ -533,15 +411,15 @@ def test_an_agent_py_runs_in_the_host_stage_around_the_plugins(sb, run_sh):
     log = sb.tmp / "log"
     sb.docker(on_start=f'echo container >>"{log}"\n')
     agents = sb.tmp / "agents"
-    shutil.copytree(REPO / "agents/claude", agents / "mine", ignore=shutil.ignore_patterns("tests", "agent.py"))
+    shutil.copytree(AGENTS / AN_AGENT, agents / "mine", ignore=shutil.ignore_patterns("agent.py"))
     (agents / "mine/agent.py").write_text(AGENT_PY)
-    for shipped in (REPO / "agents").iterdir():
-        (agents / shipped.name).symlink_to(shipped)
+    for other in AGENTS.iterdir():
+        (agents / other.name).symlink_to(other)
     root = python_plugins(sb, **{"py-demo": {"plugin.py": PY_PLUGIN}})
     run_sh.own(plugins_dir=root, agents_dir=agents)
     config = json.loads(json.dumps(BASE))
     config["agent"] = "mine"
-    config["agents"] = {"mine": {"homeMount": False}}
+    config["agents"] = {}
     config["plugins"]["py-demo"] = {"enabled": True, "greeting": "hi"}
     done = run_sh(config=config, LOG=log)
     assert done.returncode == 0, done.stderr
@@ -569,7 +447,7 @@ def mixed(sb, run_sh):
 import json
 def pulls(view):
     close = {"action": "close", "arg": "7", "ask": "Close #7?"}
-    return {"run_items": [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c", "on_delete": close}],
+    return {"run_items": [{"title": "pr", "url": "u7", "branch": "an-agent/20261112-09fc4c", "on_delete": close}],
             "live": [{"title": "demo", "url": "ud", "run_id": "09fc4c"}], "notes": [view.config(".greeting", "hi")]}
 def close(view, arg):
     if arg != "7":
@@ -602,13 +480,13 @@ def register(api):
 
 
 def test_the_view_composes_the_plugins_with_their_maps(sb, run_sh, mixed):
-    """PLG-23, PLG-30..PLG-32, PLG-17, PLG-67: each plugin's part in priority order; a map applies
+    """PLG-23, PLG-30, PLG-31, PLG-17, PLG-67: each plugin's part in priority order; a map applies
     to the plugins before its own alone, and no item is handed to a run (no tie); a register that raises is a note, the others' parts
     shown."""
     said = viewed(sb, **mixed)
     assert said["plugins"] == ["lister", "tier", "mapper", "broken", "after"]
     # lister's pull request: mapped by mapper's filter, handed to no run.
-    assert said["run_items"] == [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c",
+    assert said["run_items"] == [{"title": "pr", "url": "u7", "branch": "an-agent/20261112-09fc4c",
                                   "mapped": True, "on_delete": {"action": "close", "arg": "7", "ask": "Close #7?",
                                                                 "plugin": "lister"}}]
     # tier's own section: mapped (mapper comes after it); after's: not.
@@ -700,8 +578,9 @@ def test_POLL_24_a_runs_container_is_handed_no_address_of_the_polling_service_an
     assert "poll=" in where and len(texts) == 8
     (sb.tmp / "mounted.py").write_text(MOUNTED)
     (sb.tmp / "fake-docker/on-start").write_text(f'"{sys.executable}" -I "{sb.tmp}/mounted.py" "{sb.tmp}/mounted.json" {" ".join(texts)}\n')
-    (sb.home / ".claude").mkdir()
-    done = run_sh(config={**BASE, "agents": {"claude": {"homeMount": True, "auth": "tok"}}})
+    (sb.home / ".an-agent").mkdir()
+    (sb.home / ".an-agent/settings.json").write_text("{}")
+    done = run_sh(config={**BASE, "agents": {AN_AGENT: {"mount": True, "auth": "tok"}}})
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
     assert re.fullmatch(r"credproxy=credproxy:\d+", env_of(run)[ADDRESSES]) and not [t for t in texts if t in json.dumps(run)]
@@ -718,8 +597,8 @@ def test_a_run_removes_the_old_images_and_keeps_the_others(sb, run_sh):
 
     def built(n, tags, **labels):
         return {"Id": f"sha256:{n:064x}", "RepoTags": tags, "Config": {"Labels": {inputs: "x", **labels}}}
-    gone = {"kind": "project", "name": "gone", "agent": "claude", "file": str(sb.tmp / "gone.json")}
-    tag = "claude-agent:claude-project-" + hashlib.sha256(b"claude:gone:project").hexdigest()[:12]
+    gone = {"kind": "project", "name": "gone", "agent": AN_AGENT, "file": str(sb.tmp / "gone.json")}
+    tag = f"{REPOSITORY}:{AN_AGENT}-project-" + hashlib.sha256(f"{AN_AGENT}:gone:project".encode()).hexdigest()[:12]
     seeded = [built(0xa1, []),  # untagged: old
               built(0xa2, [tag], **{f"claude-sandbox.{k}": v for k, v in gone.items()}),  # its file is gone: old
               built(0xa3, []),  # untagged, but a stopped container uses it

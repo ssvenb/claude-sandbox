@@ -13,8 +13,7 @@ under the key it declares: the sandbox's own at the top, an agent's under "agent
       "group": "work",
       "repo": "https://github.com/me/my-app.git",
       "plugins": {
-        "upstream-proxy": { "routes": [ ... ] },
-        "git-workspace": { "enabled": true, "baseBranch": "trunk" }
+        "<plugin>": { "enabled": true, "<setting>": "..." }
       }
     }
 
@@ -26,9 +25,9 @@ role's, per project group ("model", "effort" at the top of its part), for an age
 (its manifest's "takes").
 
 A setting the stages read as a variable also declares that variable's name ("env"): run.sh hands
-the stages its value under that name, so the plugins' scripts read $BASE_BRANCH, while nothing
+the stages its value under that name, so the plugins' scripts read it there, while nothing
 of the kind is taken from your environment. A list of {kind, auth} entries
-declares "kinds" instead (token-auth's tokens): one variable per kind, holding the name of the
+declares "kinds" instead: one variable per kind, holding the name of the
 authentication its entry names, whose fields fill that kind's variables (auth.py), as an "auth"
 setting of its own would. `run.sh --set NAME=VALUE`, by those
 names, sets one for a single run.
@@ -40,7 +39,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from interfaces.agent.host.agents import agent_root
@@ -80,15 +79,15 @@ class Project:
     group: str = ""                        # its project group ("": none)
     role: str = ""                         # the role it runs as ("": none)
     briefing: str = ""                     # that role's briefing
-    demo: bool = False                     # whether that role's runs get a demo (its `demo`, DEV-74; off by default)
-    agent: str = "claude"                  # the agent it runs (its group's)
+    demo: bool = False                     # whether that role's runs get a demo (its `demo`; off by default)
+    agent: str = field(default_factory=lambda: default_agent())  # the agent it runs (its group's)
     profile: str = ""                      # the agent's profile it runs with ("": none, the settings' defaults)
     without_role: bool = False             # the project's configuration without a role (its view's, POLL-04), not a run's
 
     def takes(self, spec: dict) -> bool:
         """Whether a list setting declaring kinds counts in this configuration (AUTH-18): one marked
-        `withoutRole` (token-auth's hostTokens) only without a role, any other only in a run (with
-        its role's), so a run never takes the first and a view never the second (TOK-55)."""
+        `withoutRole` only without a role, any other only in a run (with
+        its role's), so a run never takes the first and a view never the second."""
         return bool(spec.get("withoutRole")) == self.without_role
 
     def plugin_setting(self, plugin: str, key: str) -> str:
@@ -209,13 +208,18 @@ def load_group_agent(env: dict, group: str) -> Project:
     return project
 
 
+def default_agent() -> str:
+    """The agent of a group that names none: the default that the sandbox's own manifest gives its agent setting (SET-48)."""
+    return next(s["default"] for s in _read(KERNEL)["settings"] if s.get("key") == "agent")
+
+
 def group_agent(env: dict, group: str) -> str:
-    """The agent a project group's runs take: its settings' "agent", else claude (lay_profile's default)."""
+    """The agent a project group's runs take: its settings' "agent", else the sandbox's default (lay_profile's)."""
     try:
         agent = scopes.load_group(env, group).get("agent")
     except Die:
         agent = None
-    return agent if isinstance(agent, str) and agent else "claude"
+    return agent if isinstance(agent, str) and agent else default_agent()
 
 
 def agent_takes(env: dict, agent: str) -> list[str]:
@@ -234,12 +238,12 @@ def taken_settings(owners) -> list[dict]:
 def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: bool = True) -> None:
     """A resumed run's model and effort as it last ran with them (SET-75): those it started with
     (none: the agent's default), over what the role sets by now (one the orchestrator started at an
-    effort gets that effort again from plan_job.py, ORC-86). What was picked in its composer since wins.
+    effort gets that effort again from plan_job.py). What was picked in its composer since wins.
 
     Behind the chat bridge the model it last ran with (picked, else started on: last_model) reaches
     the agent as a command (plan_job.py), which warns of a model no longer offered and leaves the
     agent on the one it started on — so a chat starts on the role's current model here, else the
-    agent's default (WEB-219). On a terminal (not `chat`) there is no such command: a pick the agent
+    agent's default. On a terminal (not `chat`) there is no such command: a pick the agent
     `takes` is laid here, one that is no value of the setting left out."""
     if not pinned:
         return
@@ -261,7 +265,7 @@ def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: b
 
 
 def last_model(pinned: dict | None) -> str | None:
-    """The model a resumed run last ran with, to tell its chat bridge (SET-75, WEB-219): the one last
+    """The model a resumed run last ran with, to tell its chat bridge (SET-75): the one last
     picked in its composer, else the one it started on; None for the agent's default (or none kept)."""
     picked = (pinned or {}).get("picked")
     for model in ((picked or {}).get("model") if isinstance(picked, dict) else None, (pinned or {}).get("model")):
@@ -345,7 +349,7 @@ def _fair(key, value) -> bool:
     return True
 
 
-PICKS = ("model", "effort")  # what a composer picks for its session alone (WEB-216, WEB-217)
+PICKS = ("model", "effort")  # what a composer picks for its session alone
 
 
 def check_pick(key: str, value) -> None:
@@ -358,7 +362,7 @@ def check_pick(key: str, value) -> None:
 
 def pick(env: dict, run_id: str, key: str, value: str) -> None:
     """Keeps a model or an effort picked in the run's composer, for its resumption (SET-75): beside
-    what it started with, never in roles.json (WEB-217)."""
+    what it started with, never in roles.json."""
     check_pick(key, value)
 
     def change(rec):
@@ -388,7 +392,7 @@ def branch_of(rec: dict) -> str:
 def new_record(env: dict, project: Project, branch: str = "", on: dict | None = None, record: dict | None = None) -> dict:
     """What a new run's record keeps (pin): the agent, the profile, the model and the effort it starts with,
     the day it is created (its RUN_DATE), its own branch's name (`branch`, SET-78), the project and
-    the branch a project group's run was started on (`on`, ORC-235), and `record`: the run's project, the branch it works on, its role, its
+    the branch a project group's run was started on (`on`), and `record`: the run's project, the branch it works on, its role, its
     parent run (SET-82, SET-83) and when it was started (SET-87)."""
     config = project.config or {}
     taken = {s["key"]: tostring(config[s["key"]]) if s["key"] in config else "" for s in taken_settings(declared(env))}
@@ -459,16 +463,16 @@ def check_profiles(system: dict, where: str) -> None:
 
 
 def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict | None = None) -> None:
-    """Picks the run's agent (the group's "agent", default claude) and its profile (the group's
+    """Picks the run's agent (the group's "agent", else the default) and its profile (the group's
     "agentProfile"; none where it names none), or the `pinned` ones, and lays the
     profile's settings into the run's configuration where each is declared: the sandbox's own
     (agentVersion) at the top, the agent's in its section. A model or an effort a profile still
     holds (profiles once set them) is ignored, without a word."""
     config = project.config or {}
     if pinned:
-        agent, wanted = pinned.get("agent") or "claude", pinned.get("profile") or ""
+        agent, wanted = pinned.get("agent") or default_agent(), pinned.get("profile") or ""
     else:
-        agent, wanted = config.get("agent") or "claude", config.get("agentProfile") or ""
+        agent, wanted = config.get("agent") or default_agent(), config.get("agentProfile") or ""
     if not isinstance(agent, str) or not isinstance(wanted, str):
         raise Die(f"Group '{project.group}': .agent and .agentProfile must be names.")
     profiles = profiles_of(system, agent)
@@ -585,7 +589,7 @@ def kind_entries(spec: dict, value, where: str) -> dict:
 
 
 def lenient_kind_entries(spec: dict, value, where: str) -> dict:
-    """kind_entries of the entries that are well formed, skipping the others (TOK-63)."""
+    """kind_entries of the entries that are well formed, skipping the others."""
     found = {}
     for i, item in enumerate(value if isinstance(value, list) else []):
         try:
@@ -731,7 +735,7 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
     """Lays the project's settings over `env`, in place, as the variables the stages read them
     from, then this run's --set ones, before the agent and the plugins are resolved. A list of
     {kind, auth} entries fills its kinds' variables only in the configuration it is for
-    (Project.takes: a role's tokens in a run, a group's hostTokens in the view). Where each came
+    (Project.takes: a role's in a run, one `withoutRole` in the view). Where each came
     from, sorted."""
     owners = declared(env)
     config = project.config or {}
@@ -747,17 +751,18 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
                 try:
                     entries = kind_entries(spec, section[spec["key"]], "." + where)
                 except ValueError as e:
-                    if project.without_role:  # TOK-63: the view takes the well-formed entries; the plugin notes the rest
+                    if project.without_role:  # the view takes the well-formed entries; the plugin notes the rest
                         entries = lenient_kind_entries(spec, section[spec["key"]], "." + where)
                     else:
                         raise Die(f"Project config '{project.config_file}': {e}") from None
                 for kind, name in entries.items():
                     env[kinds_of(spec)[kind]["env"]] = name
                 applied.append(where)
+    env["AGENT"] = env.get("AGENT") or project.agent  # the default where the group names none (SET-48)
     # A project of the group with no such flow keeps its repo's default branch (roleTargetBranch off).
     if env.get("ROLE_TARGET_BRANCH") == "0":
         env.pop("TARGET_BRANCH", None)
-    # Handed only where set: the group's branch prefix (SET-23), and whether the role orchestrates (ORC-222).
+    # Handed only where set: the group's branch prefix (SET-23), and whether the role orchestrates.
     if not env.get("BRANCH_PREFIX", "").strip():
         env.pop("BRANCH_PREFIX", None)
     if env.get("ORCHESTRATES") != "1":

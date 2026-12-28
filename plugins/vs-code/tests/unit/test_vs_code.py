@@ -43,7 +43,8 @@ def test_WEB_114_vs_codes_settings_and_its_program_are_files_for_its_container_a
 
 def test_vs_code_opens_the_runs_mirror_in_vs_code(sb, viewed):
     sb.config({"plugins": {"vs-code": {"enabled": True}}})
-    assert viewed()["servers"]["vs-code"] == [str(REPO / "plugins/vs-code/host/vscode.py")]  # VS Code, on its first use; no path of a mirror
+    [program] = viewed()["servers"]["vs-code"]
+    assert program.endswith("/plugins/vs-code/host/vscode.py")  # VS Code, on its first use; no path of a mirror
 
 
 @pytest.fixture

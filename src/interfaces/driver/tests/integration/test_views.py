@@ -11,6 +11,7 @@ import time
 import pytest
 from acceptance.services import host_environment, settings_of
 from support.harness import REPO
+from support.standins import A_PROVIDER, AGENTS, PLUGINS
 
 from interfaces.driver.host import views
 from services.poll.host import daemon
@@ -57,7 +58,7 @@ def test_the_service_polls_a_project_and_composes_its_view(service, sb, polled):
     view = until(lambda: next(m["view"] for m in held if "view" in m and m["view"]["lists"] and m["view"]["run_items"]))
     held.close()
     assert view["described"] is True and view["plugins"] == ["lister", "tier", "broken"]
-    assert view["run_items"] == [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c",
+    assert view["run_items"] == [{"title": "pr", "url": "u7", "branch": "an-agent/20261112-09fc4c",
                                   "on_delete": {"action": "close", "arg": "7", "ask": "Close #7?", "plugin": "lister"}}]
     assert view["lists"] == [{"title": "Tier", "items": [{"title": "b", "url": "ub"}]}]
     assert view["notes"] == ["hello", "env: ", "Plugin 'broken': register(api) failed: no App key"]
@@ -105,13 +106,13 @@ def test_the_service_takes_its_environment_from_the_file_and_refuses_to_start_wi
     assert service(SANDBOX_SETTINGS_DIR=str(other)).get("elsewhere")["described"] is False
 
 
-# --- the view's token interface (PLG-34, TOK-54) -----------------------------------------------
+# --- the view's token interface (PLG-34) -----------------------------------------------
 
 READER = """
 def s(view):
-    return {"notes": ["token: %s" % view.token("github-app")]}
+    return {"notes": ["token: %s" % view.token("a-token")]}
 def close(view, arg):
-    if view.token("github-app") != "tok":
+    if view.token("a-token") != "token-of-mine-repo-view":
         raise RuntimeError("no token to close %s with" % arg)
 def register(api):
     api.source("s", 60, s)
@@ -120,13 +121,17 @@ def register(api):
 
 
 @pytest.fixture
-def reader(sb, github, monkeypatch, credentials_service):
-    """`reader(token_auth)`: project "project" of the settings directory, its group's token-auth settings
-    `token_auth`, and a plugin.py, reader, whose source says the github-app token its view gets and
-    whose action needs it; token-auth's github-app the real one, its App's minter saying "tok"
-    (support.plugins' github); then the service, started on it."""
+def reader(sb, monkeypatch, credentials_service):
+    """`reader(provider)`: project "project" of the settings directory, its group's settings `provider` of the stand-in token
+    provider, and a plugin.py, reader, whose source says the a-token its view gets and whose action needs it; then the service,
+    started on it, its jobs run from a checkout of the test's with these two plugins."""
     root = sb.tmp / "plugins"
-    (root / "reader").mkdir()
+    (root / "reader").mkdir(parents=True)
+    (root / A_PROVIDER).symlink_to(PLUGINS / A_PROVIDER)
+    auth = settings_of(sb) / "auth.json"
+    auth.write_text(json.dumps({"mine": {"type": "a-token", "key": "k"}}))
+    auth.chmod(0o600)
+    credentials_service.root = sb.own_checkout(plugins_dir=root, agents_dir=AGENTS).root
     (root / "reader/plugin.json").write_text(json.dumps({"priority": 90}))
     (root / "reader/plugin.py").write_text(READER)
     projects = settings_of(sb) / "projects"
@@ -134,30 +139,29 @@ def reader(sb, github, monkeypatch, credentials_service):
     (projects / "project.json").symlink_to(sb.tmp / "project.json")  # the file sb.config writes
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
-    def start(token_auth):
+    def start(provider):
         sb.config({"repo": "https://github.com/o/r", "plugins": {"reader": {"enabled": True},
-                               **({"token-auth": token_auth} if token_auth else {})}})
+                               **({A_PROVIDER: provider} if provider else {})}})
         return serving(sb, monkeypatch, credentials_service)()
     yield start
 
 
 def test_a_source_and_an_action_get_the_groups_poll_token_without_a_role(reader):
-    """PLG-34, TOK-54, TOK-55: the polling service's jobs hand a plugin.py's source and action the
-    token interface of the project's configuration without a role: token-auth's github-app, from
-    the group's hostTokens, never the role's tokens."""
-    v = reader({"hostTokens": [{"kind": "github-app", "auth": "coder", "access": "read"}],
-                "tokens": [{"kind": "github-app", "auth": "coder"}]})
+    """PLG-34: the polling service's jobs hand a plugin.py's source and action the
+    token interface of the project's configuration without a role: the provider's token, from
+    the group's list, never the role's."""
+    v = reader({"groupTokens": [{"kind": "a-token", "auth": "mine"}], "tokens": [{"kind": "a-token", "auth": "mine"}]})
     view = v.refresh("project")
-    assert "token: tok" in view["notes"] and view["plugins"][-1] == "reader"
+    assert "token: token-of-mine-repo-view" in view["notes"] and view["plugins"][-1] == "reader"
     assert v.action("project", "reader", "close", "7") == {"done": True, "message": "", "result": {}}
 
 
-def test_without_host_tokens_a_source_gets_none_and_the_view_says_why(reader):
-    """PLG-35: a role's tokens are no view's (TOK-55): the source gets none, the view a note."""
-    v = reader({"tokens": [{"kind": "github-app", "auth": "coder"}]})
+def test_without_the_groups_tokens_a_source_gets_none_and_the_view_says_why(reader):
+    """PLG-35: a role's tokens are no view's: the source gets none, the view a note."""
+    v = reader({"tokens": [{"kind": "a-token", "auth": "mine"}]})
     view = v.refresh("project")
     assert "token: None" in view["notes"]
-    assert any(n.startswith("Plugin 'reader': no github-app token for the project: ") for n in view["notes"])
+    assert any(n.startswith("Plugin 'reader': no a-token token for the project: ") for n in view["notes"])
     assert v.action("project", "reader", "close", "7") == {"done": False, "message": "no token to close 7 with", "result": None}
 
 

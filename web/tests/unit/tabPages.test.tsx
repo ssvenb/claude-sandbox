@@ -43,16 +43,16 @@ describe('the tabs of their own', () => {
   it("gives the session to the plugins its run started with alone, not to those its project's view lists (WEB-305, WEB-306)", () => {
     const seen = vi.fn();
     const part = (name: string) => ({ name, useChat: (s: unknown) => { seen(name, s); return { aside: s ? <i>{name} aside</i> : null, bar: s ? <b>{name} bar</b> : null }; } });
-    plugins.list = [part('shows'), part('mermaid')];
+    plugins.list = [part('shows'), part('drawer')];
     location.hash = '#ab12/left';
-    live(() => {}, { plugins: ['shows'], run_plugins: ['mermaid'] });  // mermaid its role's alone; shows not its run's
+    live(() => {}, { plugins: ['shows'], run_plugins: ['drawer'] });  // drawer its role's alone; shows not its run's
     const { unmount } = render(<Panel />);
-    expect(screen.getByText('mermaid aside')).toBeTruthy();
+    expect(screen.getByText('drawer aside')).toBeTruthy();
     expect(screen.queryByText('shows aside')).toBeNull();
     unmount();
     location.hash = '#ab12';
     render(<Chat />);
-    expect(screen.getByText('mermaid bar')).toBeTruthy();
+    expect(screen.getByText('drawer bar')).toBeTruthy();
     expect(screen.queryByText('shows bar')).toBeNull();
     expect(seen).toHaveBeenCalledWith('shows', null);
   });

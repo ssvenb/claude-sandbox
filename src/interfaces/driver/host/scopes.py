@@ -4,16 +4,16 @@ sits in one of them, as its manifest says (`"scope"` on the setting, else on the
 
     system   machine-wide: what concerns every sandbox       ~/.config/claude-sandbox/settings.json
              (an agent's config directory, its mount and
-             token, CA certificates), and the project groups
+             token, certificates), and the project groups
              ("groups")
     group    per project group: what every project of it     ~/.config/claude-sandbox/groups/<name>.json
-             shares (who works on the repo: git-workspace's
+             shares (who works on the repo: the
              branch prefix, commit author, branch guard)
     project  per project: everything else (its repo, its     ~/.config/claude-sandbox/projects/<name>.json
              group, its agent, Node, setup, dev server,
              routes, sudo, Docker)
     role     what a role assigns for each project group:     ~/.config/claude-sandbox/roles.json,
-             its authentication methods (token-auth's        a role per key, under
+             its authentication methods (the                a role per key, under
              tokens), where its work lands and on what (the  "groupSettings"
              sandbox's targetBranch, model, effort)
     profile  an agent's profile: its token, version (the     the system's file, a profile each under

@@ -47,7 +47,7 @@ def test_without_a_role_the_briefing_starts_empty(tmp_path):
 
 
 def test_what_is_said_where_no_briefing_is_open_goes_nowhere(tmp_path):
-    """A container with no agent in it (dev-server's demo) runs plugins' stages all the same."""
+    """A container with no agent in it (a demo) runs plugins' stages all the same."""
     done = sh('agent_briefing_is_open && echo open\nagent_brief "lost"\necho "also lost" | agent_brief\n'
               'agent_briefing_open\nagent_briefing_is_open && echo open', tmp_path)
     assert (done.returncode, done.stdout, done.stderr) == (0, "open\n", "")
@@ -61,10 +61,10 @@ def test_a_wrapper_replaces_the_agents_launch_command_for_what_it_starts(tmp_pat
 
 
 def test_who_the_agent_is_reaches_the_plugins_and_what_they_start(tmp_path):
-    done = sh('agent_identity_set name copilot\nagent_identity_set gitName "GitHub Copilot CLI"\nagent_identity_set gitEmail ""\n'
+    done = sh('agent_identity_set name an-agent\nagent_identity_set gitName "An Agent CLI"\nagent_identity_set gitEmail ""\n'
               'echo "$(agent_identity name)|$(agent_identity gitName)|$(agent_identity gitEmail)|$(agent_identity branchPrefix)"\n'
               f'sh -c \'. "{SERVICE}"; agent_identity gitName\'', tmp_path)
-    assert done.stdout == "copilot|GitHub Copilot CLI||\nGitHub Copilot CLI"
+    assert done.stdout == "an-agent|An Agent CLI||\nAn Agent CLI"
 
 
 @pytest.mark.parametrize("call", ['agent_identity_set "x; touch pwned" v', 'agent_identity "x; touch pwned"', "agent_identity_set '' v"])
@@ -147,7 +147,7 @@ def test_the_agents_home_is_the_runs_own(served):
 
 
 def test_a_plugin_may_bring_the_agents_credentials(served):
-    """What an agent's agent.py asks before it demands credentials of its own (AGT-50), within the run (AGS-01)."""
+    """What an agent's agent.py asks before it demands credentials of its own, within the run (AGS-01)."""
     served.open(RUN)
     served.open(OTHER)
     agent = Hook(f"agent:a@{RUN}", served.env)
@@ -244,10 +244,10 @@ def test_a_copy_of_nothing_or_of_no_file_is_none(folder, coming):
 def test_AGS_11_an_agents_command_is_a_job_of_the_users_executor_as_that_agent(served, play):
     executor = play("agent", lambda job: {"agent-signed-in": True, "agent-suggest": {"model": ["m"]}, "agent-models": {"m": 1}}[job["kind"]])
     driver = service.AgentService(None, served.env)
-    assert driver.signed_in("claude") is True and driver.suggest("claude") == {"model": ["m"]} and driver.models("claude", "work") == {"m": 1}
+    assert driver.signed_in("an-agent") is True and driver.suggest("an-agent") == {"model": ["m"]} and driver.models("an-agent", "work") == {"m": 1}
     assert [(job["kind"], job["args"], set(job["tokens"]), job["timeout"]) for job in executor.started] == [
-        ("agent-signed-in", ["claude"], {"agent:claude"}, 60), ("agent-suggest", ["claude"], {"agent:claude"}, 60),
-        ("agent-models", ["claude", "work"], {"agent:claude"}, 60)]
+        ("agent-signed-in", ["an-agent"], {"agent:an-agent"}, 60), ("agent-suggest", ["an-agent"], {"agent:an-agent"}, 60),
+        ("agent-models", ["an-agent", "work"], {"agent:an-agent"}, 60)]
     for no_agent in ("../x", "", "A"):
         with pytest.raises(Error, match="there is no agent") as e:
             driver.signed_in(no_agent)
@@ -259,13 +259,13 @@ def test_AGS_12_what_failed_of_the_agents_forget_hooks_is_answered_each_agents_n
     """The home copy is gone whatever they do (AGS-05); no agents to ask is said too."""
     def answer(job):
         if job["kind"] == "agents":
-            return ["claude", "copilot", "../x"]
-        if job["args"][0] == "copilot":
+            return ["an-agent", "another-agent", "../x"]
+        if job["args"][0] == "another-agent":
             raise SystemExit("the forge is away")
     executor = play("agent", answer)
     driver = service.AgentService(None, served.env)
-    assert driver.forget_run(RUN) == ["copilot: the forge is away"]
-    assert sorted(job["args"] for job in executor.started if job["kind"] == "agent-forget") == [["claude", "0a1b2c"], ["copilot", "0a1b2c"]]
+    assert driver.forget_run(RUN) == ["another-agent: the forge is away"]
+    assert sorted(job["args"] for job in executor.started if job["kind"] == "agent-forget") == [["an-agent", "0a1b2c"], ["another-agent", "0a1b2c"]]
 
 
 def test_without_an_executor_a_run_is_forgotten_all_the_same_and_the_hooks_that_did_not_run_are_said(served, monkeypatch):
@@ -283,12 +283,12 @@ def signing(served):
 
     def link(text):
         job = e.job()
-        assert (job["kind"], set(job["tokens"])) == ("agent-sign-in", {"agent:claude"})
+        assert (job["kind"], set(job["tokens"])) == ("agent-sign-in", {"agent:an-agent"})
         e.tell(job, out=base64.b64encode(json.dumps({"link": text}).encode() + b"\n").decode())
         return job
 
     def sign_in(agent):
-        """The events of the stream (WEB-339)."""
+        """The events of the stream."""
         with service.AgentService(None, served.env).sign_in(agent) as stream:
             return [one["event"] for one in stream if "event" in one]
     pool = concurrent.futures.ThreadPoolExecutor(4)
@@ -298,20 +298,20 @@ def signing(served):
 
 
 def test_AGS_11_a_sign_in_answers_its_link_and_waits_for_its_code(signing):
-    asked = signing.later(signing.sign_in, "claude")
+    asked = signing.later(signing.sign_in, "an-agent")
     job = signing.link("https://x/1")
     assert asked.result(10) == [{"link": "https://x/1"}]
-    asked = signing.later(signing.driver.sign_in_code, "claude", " good \n")
+    asked = signing.later(signing.driver.sign_in_code, "an-agent", " good \n")
     assert signing.e.said() == {"say": {"id": job["id"], "line": "good"}}
     signing.e.tell(job, out=base64.b64encode(b'"its hook failed"\n').decode(), exit=0, last=True)
     assert asked.result(10) == "its hook failed"
     with pytest.raises(Error, match="no sign-in under way") as e:
-        signing.driver.sign_in_code("claude", "again")
+        signing.driver.sign_in_code("an-agent", "again")
     assert e.value.kind == "conflict"
 
 
 def test_WEB_339_what_the_build_of_its_image_prints_comes_before_the_link_as_it_is_printed(signing):
-    with signing.driver.sign_in("claude") as stream:
+    with signing.driver.sign_in("an-agent") as stream:
         said = iter(stream)
         next(said)
         job = signing.e.job()
@@ -327,7 +327,7 @@ def test_WEB_339_the_time_for_the_link_begins_once_the_image_is_there(signing, m
     from services.agent.host import daemon
     waits, real = [], daemon.Talking.line
     monkeypatch.setattr(daemon.Talking, "line", lambda self, timeout, what, **more: waits.append(timeout) or real(self, timeout, what, **more))
-    asked = signing.later(signing.sign_in, "claude")
+    asked = signing.later(signing.sign_in, "an-agent")
     job = signing.e.job()
     for said in ({"building": "Step 1"}, {"building": ""}, {"link": "x"}):
         signing.e.tell(job, out=base64.b64encode(json.dumps(said).encode() + b"\n").decode())
@@ -335,23 +335,23 @@ def test_WEB_339_the_time_for_the_link_begins_once_the_image_is_there(signing, m
 
 
 def test_a_sign_in_whose_asker_went_before_the_link_is_ended(signing):
-    stream = signing.driver.sign_in("claude")
+    stream = signing.driver.sign_in("an-agent")
     job = signing.e.job()
     stream.close()
     assert signing.e.said() == {"end": job["id"]}
 
 
 def test_another_sign_in_of_an_agent_ends_the_one_before_and_a_wrong_code_says_why(signing):
-    asked = signing.later(signing.sign_in, "claude")
+    asked = signing.later(signing.sign_in, "an-agent")
     first = signing.link("https://x/1")
     asked.result(10)
-    asked = signing.later(signing.sign_in, "claude")
+    asked = signing.later(signing.sign_in, "an-agent")
     assert signing.e.said() == {"end": first["id"]}
     second = signing.link("https://x/2")
     assert asked.result(10) == [{"link": "https://x/2"}]
     with pytest.raises(Error, match="no code"):
-        signing.driver.sign_in_code("claude", "  ")
-    asked = signing.later(signing.driver.sign_in_code, "claude", "bad")
+        signing.driver.sign_in_code("an-agent", "  ")
+    asked = signing.later(signing.driver.sign_in_code, "an-agent", "bad")
     assert "say" in signing.e.said()
     signing.e.tell(second, err=base64.b64encode(b"Bad code\n").decode(), exit=1, last=True)
     with pytest.raises(Error, match="Bad code"):
@@ -363,26 +363,26 @@ def test_another_sign_in_of_an_agent_ends_the_one_before_and_a_wrong_code_says_w
 def test_mcp_servers_are_collected_for_the_agents_launch(tmp_path):
     """Each a name, a command and its arguments (dashes and spaces kept as they are); a second of a
     name replaces the first."""
-    done = sh('agent_mcp_server dev-server python3 -I "/opt/plugins/dev-server/bin/mcp-server"\n'
+    done = sh('agent_mcp_server a-server python3 -I "/opt/plugins/a-server/bin/mcp-server"\n'
               'agent_mcp_server gcp_vm first\nagent_mcp_server gcp_vm vm --flag "two words" -n\n'
               'sh -c \'echo "$AGENT_MCP_SERVERS"\'', tmp_path)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == {
-        "dev-server": {"command": "python3", "args": ["-I", "/opt/plugins/dev-server/bin/mcp-server"]},
+        "a-server": {"command": "python3", "args": ["-I", "/opt/plugins/a-server/bin/mcp-server"]},
         "gcp_vm": {"command": "vm", "args": ["--flag", "two words", "-n"]}}
 
 
 def test_an_mcp_server_may_have_the_agent_wait_longer_for_its_tool_calls(tmp_path):
-    """ORC-102: --timeout SECONDS, as the agents' configs take it (milliseconds); without, the agent's own."""
-    done = sh('agent_mcp_server --timeout 900 orchestrator python3 /opt/o\nagent_mcp_server plain cmd\n'
+    """--timeout SECONDS, as the agents' configs take it (milliseconds); without, the agent's own."""
+    done = sh('agent_mcp_server --timeout 900 a-long-poll python3 /opt/o\nagent_mcp_server plain cmd\n'
               'sh -c \'echo "$AGENT_MCP_SERVERS"\'', tmp_path)
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == {"orchestrator": {"command": "python3", "args": ["/opt/o"], "timeout": 900000},
+    assert json.loads(done.stdout) == {"a-long-poll": {"command": "python3", "args": ["/opt/o"], "timeout": 900000},
                                        "plain": {"command": "cmd", "args": []}}
 
 
 def test_an_agent_says_how_long_it_gives_a_tool_call_for_a_plugin_to_read(tmp_path):
-    """ORC-102: agent_mcp_tool_limit SECONDS (the agent's stage) and agent_mcp_tool_limit (a plugin's)."""
+    """agent_mcp_tool_limit SECONDS (the agent's stage) and agent_mcp_tool_limit (a plugin's)."""
     done = sh('printf "[%s]" "$(agent_mcp_tool_limit)"\nagent_mcp_tool_limit 60\nprintf "[%s]" "$(agent_mcp_tool_limit)"', tmp_path)
     assert done.returncode == 0 and done.stdout == "[][60]", done.stderr
     done = sh("agent_mcp_tool_limit soon", tmp_path)

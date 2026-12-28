@@ -4,6 +4,7 @@
   "description": "Anthropic's Claude Code CLI, started with --dangerously-skip-permissions.",
   "scope": "project",
   "section": "agents",
+  "features": ["settings-hooks"],
   "managedSettings": "/etc/claude-code/managed-settings.json",
   "npmPackage": "@anthropic-ai/claude-code",
   "signIn": ["claude", "auth", "login"],
@@ -11,7 +12,7 @@
   "suggest": ["python3", "host/routes.py", "--suggest"],
   "git": {
     "branchPrefix": "claude-code",
-    "userName": "Claude Code"
+    "name": "Claude Code"
   },
   "authTypes": {
     "claude-token": {"required": ["token"], "optional": [], "secrets": ["token"]}

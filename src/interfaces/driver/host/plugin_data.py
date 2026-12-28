@@ -85,7 +85,7 @@ class RunCredentialProxy(RunPluginData):
     SERVICE = "CredentialProxy"
 
     def __init__(self, stage, run: str, user: dict | None = None):
-        """`user`: the user's own places, as the run's plan names them, for the entries its routes name (UPX-29), and which those are (CPX-09)."""
+        """`user`: the user's own places, as the run's plan names them, for the entries its routes name, and which those are (CPX-09)."""
         super().__init__(stage, run)
         self.more = {"user": user} if user is not None else {}
 

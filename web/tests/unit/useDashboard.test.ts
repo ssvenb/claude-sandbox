@@ -101,7 +101,7 @@ describe('useDashboard', () => {
     const result = await loaded();
     let started: boolean | undefined;
     await act(async () => { started = await result.current.start({ project: 'demo', kind: 'run', branch: 'fix/login' }); });
-    expect(started).toBe(false);  // so the start box keeps its message (DEV-85)
+    expect(started).toBe(false);  // so the start box keeps its message
     expect(tabs.get('')!.close).toHaveBeenCalled();
     expect(notices.said).toContain(refused);
   });

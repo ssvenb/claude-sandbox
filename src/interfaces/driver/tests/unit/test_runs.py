@@ -17,6 +17,7 @@ from interfaces.driver.host.credentials import service_run
 from common.host import Die, get_logger
 from support.harness import REPO, git
 
+from support.standins import AGENTS, AN_AGENT, ANOTHER_AGENT
 from interfaces.agent.host import agents
 from interfaces.driver.host import config, kept, plan, runs, views
 from interfaces.plugin.host.api import load as api_load, providers_of as api_providers
@@ -25,7 +26,7 @@ from services.sandbox.host.spec import Refused
 from interfaces.driver.host import stage
 from services.interface.wire import HANDED, Error
 
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"auth": "tok"}}, "plugins": {"demo": {"enabled": True}}}
+BASE = {"agentVersion": "1.2.3", "agents": {"an-agent": {"auth": "tok"}}, "plugins": {"demo": {"enabled": True}}}
 NEEDY = {**BASE, "plugins": {"demo": {"enabled": True}, "needy": {"enabled": True}}}  # a plugin is off until switched on
 
 
@@ -35,7 +36,7 @@ def orchestrate(sb, monkeypatch):
     for. Read back .stages (env, finished, spec, host: what the host stages were handed), .calls (each
     docker command line, its env). Set .refuse to a message: the host stages refuse with it; .taken: the sandbox service refuses the run with it."""
     auth = sb.tmp / "auth.json"
-    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    auth.write_text(json.dumps({"tok": {"type": "an-agent-token", "token": "t"}}))
     auth.chmod(0o600)
     sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
     sb.roots(plugins_dir=sb.tmp / "plugins")  # the checkout's, for this test (SEC-28)
@@ -300,12 +301,12 @@ def test_parse_reads_the_options(argv, opts):
     (["--group"], "--group needs a project group's name."),
     (["--group", "../x"], "--group needs a project group's name."),
     (["--group", "work", "--project", "app"], "needs the role that orchestrates the group (--role)."),  # CFG-24
-    (["--group", "work", "--branch", "fix/x"], "--group: a branch needs a project (--project) whose repo it is on."),  # ORC-234
+    (["--group", "work", "--branch", "fix/x"], "--group: a branch needs a project (--project) whose repo it is on."),
     (["--base"], "--base needs a branch's name (got '')."),
     (["--target"], "--target needs a branch's name (got '')."),
     (["--target", "a..b"], "--target needs a branch's name (got 'a..b')."),
     (["--base", "a..b"], "--base needs a branch's name (got 'a..b')."),
-    (["--group", "work", "--base", "dev"], "an orchestrator's branch is cut from the repo's default branch"),  # ORC-239
+    (["--group", "work", "--base", "dev"], "an orchestrator's branch is cut from the repo's default branch"),
     (["--group", "work", "--role", "lead", "--project", "app", "--base", "dev"], "cut from the repo's default branch"),
     (["--branch", "fix/x", "--base", "dev"], "--branch works on an existing branch; --base cuts a new one: not both."),
     (["--parent", "nope"], "--parent needs the run id of the run that started this one (got 'nope')."),
@@ -402,7 +403,7 @@ def test_a_run_the_services_do_not_answer_keeps_no_id_to_forget(sb, orchestrate,
 
 
 def test_two_runs_of_one_run_id_are_two_runs_on_the_services_by_their_directory_or_project(sb, orchestrate, tmp_path):
-    """INST-01: a run is its id and its project, project group or (without either) directory: two of
+    """A run is its id and its project, project group or (without either) directory: two of
     one RUN_ID are opened on the services under two ids, each its RUN_ID and its key's digest."""
     ids = []
     for where in (tmp_path / "a", tmp_path / "b"):
@@ -430,43 +431,43 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
     assert [op for op, _ in orchestrate.asked] == ["workload.inspect", "image.list", "image.build", "image.list", "workload.run", "workload.attach", "image.list"]
     [build], [create] = asked(orchestrate, "image.build"), asked(orchestrate, "workload.run")
     image = build["name"]
-    assert image == sandbox.image_tag("claude", "project", "project")  # the agent's and the project file's name
-    assert build["args"] == {"AGENT": "claude", "AGENT_VERSION": "1.2.3", "ENABLED_PLUGINS": "demo", "B": "1"}
+    assert image == sandbox.image_tag("an-agent", "project", "project")  # the agent's and the project file's name
+    assert build["args"] == {"AGENT": "an-agent", "AGENT_VERSION": "1.2.3", "ENABLED_PLUGINS": "demo", "B": "1"}
     assert build["labels"] == {"claude-sandbox.inputs": sandbox.image_inputs(REPO, [x for k, v in build["args"].items() for x in ("--build-arg", f"{k}={v}")]),
-                               "claude-sandbox.agent": "claude", "claude-sandbox.kind": "project", "claude-sandbox.name": "project",
+                               "claude-sandbox.agent": "an-agent", "claude-sandbox.kind": "project", "claude-sandbox.name": "project",
                                "claude-sandbox.file": str(sb.tmp / "project.json"), "claude-sandbox.arg.agent_version": "1.2.3"}
     env = create["env"]
     run_id = env["RUN_ID"]
     assert len(run_id) == 6 and int(run_id, 16) >= 0
     today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
-    assert env == {"RUN_ID": run_id, "RUN_DATE": today, "RESUME": "0", "AGENT": "claude", "HOST_UID": str(os.getuid()),
-                   "ENABLED_PLUGINS": "demo", "FROM_STAGE": "1", "RUN_BRANCH": f"claude-code/{today}-{run_id}"}  # SET-78, SET-80
+    assert env == {"RUN_ID": run_id, "RUN_DATE": today, "RESUME": "0", "AGENT": "an-agent", "HOST_UID": str(os.getuid()),
+                   "ENABLED_PLUGINS": "demo", "FROM_STAGE": "1", "RUN_BRANCH": f"an-agent/{today}-{run_id}"}  # SET-78, SET-80
     assert (create["name"], create["image"], create["terminal"], create["input"]) == (f"sandbox-{run_id}", image, True, True)
     [host] = orchestrate.stages
-    assert host.finished and host.host.agent.name == "claude" and [p.name for p in host.host.enabled] == ["demo"]
+    assert host.finished and host.host.agent.name == "an-agent" and [p.name for p in host.host.enabled] == ["demo"]
     assert (host.env["RUN_ID"], host.env["AGENT"], host.env["ENABLED_PLUGINS"],
-            host.env["RESUME"], host.env["AGENT_DIR"]) == (run_id, "claude", "demo", "0", str(REPO / "agents/claude"))
+            host.env["RESUME"], host.env["AGENT_DIR"]) == (run_id, "an-agent", "demo", "0", str(AGENTS / AN_AGENT))
     assert "HOST_CWD" not in host.env  # the directory run.sh was started in is nothing to a run (CFG-20)
     # The token's name, not the token: the stage's proxy reads it from the authentications itself.
-    assert host.env["CLAUDE_AUTH"] == "tok" and json.loads((Path(host.env["SANDBOX_SETTINGS_DIR"]) / "auth.json").read_text()) == {
-        "tok": {"type": "claude-token", "token": "t"}}
+    assert host.env["AN_AGENT_AUTH"] == "tok" and json.loads((Path(host.env["SANDBOX_SETTINGS_DIR"]) / "auth.json").read_text()) == {
+        "tok": {"type": "an-agent-token", "token": "t"}}
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in host.env and "t" not in host.env.values()
     out = capsys.readouterr().out
-    for line in (f"📄 Project config: {sb.tmp / 'project.json'}", "⚙️  Project settings: agentVersion agents.claude.auth",
-                 "🔐 Authentication: tok", "🤖 Agent: claude", "🔌 Plugins: demo"):
+    for line in (f"📄 Project config: {sb.tmp / 'project.json'}", "⚙️  Project settings: agent agentVersion agents.an-agent.auth",
+                 "🔐 Authentication: tok", "🤖 Agent: an-agent", "🔌 Plugins: demo"):
         assert line in out
 
 
 def test_the_image_is_the_projects_agents(sb, orchestrate):
-    assert orchestrate(config={"agent": "copilot"}) == 0
+    assert orchestrate(config={"agent": "another-agent"}) == 0
     [build], [create] = asked(orchestrate, "image.build"), asked(orchestrate, "workload.run")
-    assert build["name"] == sandbox.image_tag("copilot", "project", "project") and build["args"]["AGENT"] == "copilot"
-    assert create["env"]["AGENT"] == "copilot" and create["image"] == build["name"]
-    assert orchestrate.stages[0].env["AGENT_DIR"] == str(REPO / "agents/copilot")
+    assert build["name"] == sandbox.image_tag("another-agent", "project", "project") and build["args"]["AGENT"] == "another-agent"
+    assert create["env"]["AGENT"] == "another-agent" and create["image"] == build["name"]
+    assert orchestrate.stages[0].env["AGENT_DIR"] == str(AGENTS / ANOTHER_AGENT)
 
 
 def test_each_project_has_an_image_of_its_own(orchestrate, projects):
-    """Regression (#146): every project built to claude-agent:<agent>, so of two sessions starting
+    """Regression (#146): every project built to an-agent-agent:<agent>, so of two sessions starting
     at once, one could run the image the other had just built (its plugins, its tools). Each agent
     and project has its own tag now, which a rebuild moves on, its old image removed."""
     def image(*argv, **kw):
@@ -475,12 +476,12 @@ def test_each_project_has_an_image_of_its_own(orchestrate, projects):
         assert create["image"] == build["name"]
         return build["name"]
     here = image()
-    assert here == sandbox.image_tag("claude", "project", "project")  # PROJECT_CONFIG_FILE: its name (project.json)
+    assert here == sandbox.image_tag("an-agent", "project", "project")  # PROJECT_CONFIG_FILE: its name (project.json)
     assert image(config={**BASE, "plugins": {"demo": {"enabled": False}}}) == here  # another plugin mix: replaced
     assert image(config={**BASE, "agentVersion": "1.2.4"}) == here  # a new CLI too
     projects(None)
-    assert image("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == sandbox.image_tag("claude", "project", "app")
-    assert image("--group", "test") == sandbox.image_tag("claude", "group", "test")
+    assert image("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == sandbox.image_tag("an-agent", "project", "app")
+    assert image("--group", "test") == sandbox.image_tag("an-agent", "group", "test")
 
 
 def test_INST_136_a_run_says_which_projects_and_groups_there_are(sb, orchestrate, projects):
@@ -522,19 +523,19 @@ def test_a_resumed_run_takes_the_agent_profile_model_and_effort_it_started_with_
     profiles = [{"name": "first", "auth": "tok"}, {"name": "second", "auth": "tok", "agentVersion": "2.0.0"}]
     sb.config({**BASE, "agentProfile": "second", "model": "sonnet", "effort": "high"})
     system = json.loads((sb.tmp / "settings.json").read_text())
-    system["agents"]["claude"]["profiles"] = profiles  # the profiles, as this machine holds them
+    system["agents"]["an-agent"]["profiles"] = profiles  # the profiles, as this machine holds them
     (sb.tmp / "settings.json").write_text(json.dumps(system))
     assert orchestrate("--run-id", "0a1b2c", config=None) == 0
     env = orchestrate.stages[0].env
     assert (env["AGENT_VERSION"], env["AGENT_MODEL"], env["AGENT_EFFORT"]) == ("2.0.0", "sonnet", "high")
-    assert "👤 Agent profile: claude second" in capsys.readouterr().out
-    (sb.tmp / "groups/test.json").write_text(json.dumps({"agent": "copilot"}))  # the group moves on
+    assert "👤 Agent profile: an-agent second" in capsys.readouterr().out
+    (sb.tmp / "groups/test.json").write_text(json.dumps({"agent": "another-agent"}))  # the group moves on
     (sb.tmp / "roles.json").write_text(json.dumps({"test": {"groupSettings": {"test": {"model": "haiku", "effort": "low"}}}}))  # the role too
     assert orchestrate("--resume", "0a1b2c", config=None) == 0
     env = orchestrate.stages[0].env
-    assert (env["AGENT"], env["AGENT_VERSION"], env["AGENT_MODEL"], env["AGENT_EFFORT"]) == ("claude", "2.0.0", "sonnet", "high")
-    # A pick in its composer since (WEB-216): on a terminal laid in; behind the chat bridge its agent is
-    # told it, so it starts on the role's current model, which an unlisted pick leaves it on (WEB-219).
+    assert (env["AGENT"], env["AGENT_VERSION"], env["AGENT_MODEL"], env["AGENT_EFFORT"]) == ("an-agent", "2.0.0", "sonnet", "high")
+    # A pick in its composer since: on a terminal laid in; behind the chat bridge its agent is
+    # told it, so it starts on the role's current model, which an unlisted pick leaves it on.
     config.pick(sb._env({}), "0a1b2c", "model", "opus")
     config.pick(sb._env({}), "0a1b2c", "effort", "max")
     assert orchestrate("--resume", "0a1b2c", config=None) == 0
@@ -543,19 +544,19 @@ def test_a_resumed_run_takes_the_agent_profile_model_and_effort_it_started_with_
     assert (orchestrate.stages[0].env["AGENT_MODEL"], orchestrate.stages[0].env["AGENT_EFFORT"]) == ("haiku", "high")
     (sb.tmp / "roles.json").write_text(json.dumps({"test": {}}))
     assert orchestrate("--run-id", "0d0d0d", config=None) == 0  # a new one: the group's
-    assert orchestrate.stages[0].env["AGENT"] == "copilot"
+    assert orchestrate.stages[0].env["AGENT"] == "another-agent"
 
 
 def test_a_run_is_refused_a_role_model_its_agent_does_not_take(sb, orchestrate, capsys):
     """SET-64, by run.sh: naming the setting."""
     sb.config({**BASE, "model": "gpt-5"})
-    (sb.tmp / "groups/test.json").write_text(json.dumps({"agent": "copilot"}))
+    (sb.tmp / "groups/test.json").write_text(json.dumps({"agent": "another-agent"}))
     assert orchestrate(config=None) == 1
-    assert ".model is set, but the copilot agent takes no model" in capsys.readouterr().err
+    assert ".model is set, but the another-agent agent takes no model" in capsys.readouterr().err
 
 
 def test_branch_reaches_the_container_fresh_or_resumed(orchestrate):
-    """The run works on that existing branch (git-workspace): a resumed run is given it again."""
+    """The run works on that existing branch : a resumed run is given it again."""
     for resume in ("--run-id", "--resume"):
         orchestrate(resume, "0a1b2c", "--branch", "fix/login")
         assert asked(orchestrate, "workload.run")[0]["env"]["RUN_BRANCH"] == "fix/login"
@@ -563,7 +564,7 @@ def test_branch_reaches_the_container_fresh_or_resumed(orchestrate):
 
 def test_the_target_branch_reaches_the_container_as_the_cores(orchestrate):
     """targetBranch, the sandbox's own setting (the role's per project group): what several plugins
-    read (git-workspace cuts from it, token-auth's gh aims pull requests at it) is the core's."""
+    read (one cuts a branch from it, one aims pull requests at it) is the core's."""
     orchestrate(config={**BASE, "targetBranch": "develop"})
     assert asked(orchestrate, "workload.run")[0]["env"]["TARGET_BRANCH"] == "develop"
     assert orchestrate.stages[0].env["TARGET_BRANCH"] == "develop"
@@ -583,15 +584,15 @@ def test_your_environment_carries_no_setting_and_set_does_for_this_run_alone(orc
 
 
 def test_base_hands_the_stages_its_branch_over_the_projects_base_branch(orchestrate):
-    """GW-40: --base is the run's BASE_BRANCH, what git-workspace cuts its branch from; none without it."""
+    """--base is the run's RUN_BASE, what its branch is cut from; none without it."""
     orchestrate("--base", "fix/by-hand", config=BASE)
-    assert orchestrate.stages[0].env["BASE_BRANCH"] == "fix/by-hand"
+    assert orchestrate.stages[0].env["RUN_BASE"] == "fix/by-hand"
     orchestrate(config=BASE)
-    assert "BASE_BRANCH" not in orchestrate.stages[0].env
+    assert "RUN_BASE" not in orchestrate.stages[0].env
 
 
 def test_a_resumed_run_keeps_the_day_it_was_created_as_run_created(sb, orchestrate, monkeypatch):
-    """ORC-180, GW-04: a run created on 2026-12-10 and resumed on 2026-12-11 hands its stages
+    """A run created on 2026-12-10 and resumed on 2026-12-11 hands its stages
     RUN_CREATED 20261210 (an orchestrator's integration branch is named by it), RUN_DATE today's."""
     monkeypatch.setattr(runs.datetime, "datetime", Day)
     Day.today_ = "2026-12-10"
@@ -631,7 +632,7 @@ def test_SET_23_without_a_group_prefix_the_agents_own_and_no_BRANCH_PREFIX(orche
     Day.today_ = "2026-12-10"
     assert orchestrate("--run-id", "0a1b2c", config={**BASE, "branchPrefix": " "}) == 0
     env = orchestrate.stages[0].env
-    assert env["RUN_BRANCH"] == "claude-code/20261210-0a1b2c" and "BRANCH_PREFIX" not in env
+    assert env["RUN_BRANCH"] == "an-agent/20261210-0a1b2c" and "BRANCH_PREFIX" not in env
     assert "BRANCH_PREFIX" not in asked(orchestrate, "workload.run")[0]["env"]
 
 
@@ -674,7 +675,7 @@ def test_SET_88_a_new_run_keeps_its_target_and_a_resume_leaves_it(sb, orchestrat
 
 
 def test_SET_84_SET_85_kept_role_is_the_records_role_and_parent_where_it_keeps_them():
-    rec = {"agent": "claude", "profile": ""}
+    rec = {"agent": "an-agent", "profile": ""}
     assert runs.kept_role({**rec, "role": "rev", "parent": "0c0c0c"}) == {"role": "rev", "parent": "0c0c0c"}
     assert runs.kept_role({**rec, "role": "", "parent": ""}) == {"parent": ""}
     assert runs.kept_role({**rec, "parent": "nope"}) == {} and runs.kept_role({}) == {}
@@ -683,12 +684,12 @@ def test_SET_84_SET_85_kept_role_is_the_records_role_and_parent_where_it_keeps_t
 def test_SVC_66_kept_where_is_the_records_group_else_its_project():
     for rec, where in (({"group": "g", "project": "p"}, {"group": "g"}), ({"group": "", "project": "p"}, {"project": "p"}),
                        ({"group": "../x"}, {}), ({}, {})):
-        assert runs.kept_where({"agent": "claude", "profile": "", **rec}) == where
+        assert runs.kept_where({"agent": "an-agent", "profile": "", **rec}) == where
 
 
 def test_SET_81_a_run_that_kept_no_branch_is_not_resumed(sb, orchestrate, capsys):
     """SET-81: nothing kept, or a record from before runs kept their branch: refused before any stage."""
-    keep(sb._env({}), "0e0e0e", {"agent": "claude", "profile": "", "created": "20261201"})
+    keep(sb._env({}), "0e0e0e", {"agent": "an-agent", "profile": "", "created": "20261201"})
     for run_id in ("0d0d0d", "0e0e0e"):
         assert orchestrate("--resume", run_id, config=BASE) == 1
         assert "created before runs kept their branch, so it cannot be resumed" in capsys.readouterr().err
@@ -696,7 +697,7 @@ def test_SET_81_a_run_that_kept_no_branch_is_not_resumed(sb, orchestrate, capsys
 
 
 def test_ORC_222_orchestrates_is_handed_as_ORCHESTRATES_1_and_false_as_none(orchestrate):
-    """ORC-222: the role's `orchestrates` for the group (here the configuration's own) on: ORCHESTRATES=1
+    """The role's `orchestrates` for the group (here the configuration's own) on: ORCHESTRATES=1
     for every stage; off: none."""
     assert orchestrate("--group", "test", config={**BASE, "orchestrates": True}) == 0
     assert orchestrate.stages[0].env["ORCHESTRATES"] == "1"
@@ -746,10 +747,10 @@ def test_a_hangup_or_a_term_ends_the_run_with_its_status(orchestrate):
 # --- what stops a run before docker ---------------------------------------------------------
 
 @pytest.mark.parametrize("config, argv, message", [
-    ({"agents": {"claude": "high"}}, [], ".agents must be an object of objects"),
+    ({"agents": {"an-agent": "high"}}, [], ".agents must be an object of objects"),
     (BASE, ["--set", "API_SECRET=1"], "--set API_SECRET: not a sandbox setting."),
     ({**BASE, "agent": "nope"}, [], "Unknown agent 'nope'"),
-    ({**BASE, "agents": {"claude": {"auth": "nobody"}}}, [], "No authentication 'nobody'"),
+    ({**BASE, "agents": {"an-agent": {"auth": "nobody"}}}, [], "No authentication 'nobody'"),
     ({**BASE, "plugins": {"demo": {"enabled": "maybe"}}}, [], "must be 0 or 1"),
     (BASE, ["--project", "nope"], "No project 'nope'"),
     (BASE, ["--project", "../app"], "No project '../app': there is no"),
@@ -820,7 +821,7 @@ def test_the_stages_are_handed_the_agents_registrations_and_the_loaded_plugins(s
     (sb.tmp / "plugins/demo/plugin.py").write_text("def register(api):\n    api.on_start(lambda run: None)\n")
     assert orchestrate() == 0
     host = orchestrate.stages[0].host
-    assert host.agent_api.name == "claude" and host.agent_api.homes and host.agent_api.starts
+    assert host.agent_api.name == "an-agent" and host.agent_api.homes and host.agent_api.starts
     assert list(host.loaded) == ["demo"] and host.root == sb.tmp / "plugins"
 
 
@@ -847,7 +848,7 @@ def projects(sb):
     listing = sb.tmp / "projects"  # the settings directory's (SET-31, CFG-01)
     listing.mkdir(parents=True)
 
-    # The repo is a plugin's setting (git-workspace's, here a stand-in's) declaring REPO_URL, which
+    # The repo is a plugin's setting (here a stand-in's) declaring REPO_URL, which
     # the core works out for every stage; setting it runs that plugin, as any of its settings would.
     (sb.tmp / "plugins/cloner").mkdir(parents=True)
     (sb.tmp / "plugins/cloner/plugin.json").write_text(json.dumps(
@@ -905,7 +906,7 @@ def test_a_project_groups_run_has_no_repo_and_the_groups_and_its_roles_settings(
     assert orchestrate("--group", "test", config=config) == 0
     env = orchestrate.stages[0].env
     assert (env["REPO_URL"], env["SANDBOX_GROUP"], env["SANDBOX_ROLE"]) == ("", "test", "test")
-    assert "PROJECT_CONFIG_FILE" not in env  # no project's file, though the shell names one (ORC-157 tells them apart)
+    assert "PROJECT_CONFIG_FILE" not in env  # no project's file, though the shell names one
     resolved = json.loads(env["PROJECT_CONFIG_JSON"])
     assert "group" not in resolved  # the project's own: not this run's
     assert "plugins" not in resolved and env["ENABLED_PLUGINS"] == ""  # nor are the plugins it switches on
@@ -956,7 +957,7 @@ def test_ORC_61_a_runs_sessions_run_with_the_environment_it_was_started_with(orc
 
 
 def test_a_runs_push_paths_are_never_your_shells(orchestrate):
-    """TOK-40, TOK-61: PUSH_PATHS and PUSH_DENIED_PATHS are the core's, from the role's token alone."""
+    """PUSH_PATHS and PUSH_DENIED_PATHS are the core's, from the role's token alone."""
     assert orchestrate(PUSH_PATHS='["x/**"]', PUSH_DENIED_PATHS='["y/**"]') == 0
     assert not {"PUSH_PATHS", "PUSH_DENIED_PATHS"} & set(orchestrate.stages[0].env)
 
@@ -984,10 +985,10 @@ def test_only_role_says_which_role(sb, orchestrate, capsys):
     assert orchestrate.stages[0].env["SANDBOX_ROLE"] == "test"
 
 
-# --- the role's demo (DEV-74) ---------------------------------------------------------------------
+# --- the role's demo ---------------------------------------------------------------------
 
 def served_plugin(sb):
-    """A plugin that gives a run a demo with its `run` (on by default) and its `port` on, as dev-server does."""
+    """A plugin that gives a run a demo with its `run` (on by default) and its `port` on."""
     (sb.tmp / "plugins/served").mkdir(parents=True, exist_ok=True)
     (sb.tmp / "plugins/served/plugin.json").write_text(json.dumps({"demo": ["run", "port"], "settings": [
         {"key": "run", "type": "boolean", "default": True}, {"key": "port", "type": "integer"}]}))
@@ -995,10 +996,10 @@ def served_plugin(sb):
 
 @pytest.mark.parametrize("role, served, demo", [
     ({"demo": True}, {"enabled": True, "port": 3000}, True),
-    ({}, {"enabled": True, "port": 3000}, False),  # unset: off (DEV-75)
+    ({}, {"enabled": True, "port": 3000}, False),  # unset: off
     ({"demo": False}, {"enabled": True, "port": 3000}, False),
     ({"demo": True}, {"enabled": True}, False),  # no port: no demo
-    ({"demo": True}, {"enabled": True, "port": 3000, "run": False}, False),  # DEV-93's switch off
+    ({"demo": True}, {"enabled": True, "port": 3000, "run": False}, False),  # its switch off
     ({"demo": True}, {"port": 3000}, False),  # the plugin is off
 ])
 def test_a_run_has_a_demo_where_its_role_and_a_plugins_settings_give_it_one(sb, orchestrate, role, served, demo):
@@ -1009,7 +1010,7 @@ def test_a_run_has_a_demo_where_its_role_and_a_plugins_settings_give_it_one(sb, 
 
 
 def test_a_resumed_run_has_a_demo_by_its_roles_demo_as_it_is_now(sb, orchestrate):
-    """DEV-77: not as it was at its start."""
+    """Not as it was at its start."""
     served_plugin(sb)
     config = {**BASE, "plugins": {**BASE["plugins"], "served": {"enabled": True, "port": 3000}}}
     assert orchestrate("--run-id", "0a1b2c", config=config) == 0
@@ -1019,7 +1020,7 @@ def test_a_resumed_run_has_a_demo_by_its_roles_demo_as_it_is_now(sb, orchestrate
 
 
 def test_a_resumed_run_has_a_demo_by_its_projects_run_as_it_is_now(sb, orchestrate):
-    """DEV-77, DEV-74: the project's `run` (DEV-93) switched off since its start takes the demo away,
+    """The project's `run` switched off since its start takes the demo away,
     and back on gives it again."""
     served_plugin(sb)
     config = {**BASE, "demo": True, "plugins": {**BASE["plugins"], "served": {"enabled": True, "port": 3000}}}
@@ -1034,7 +1035,6 @@ def test_a_resumed_run_has_a_demo_by_its_projects_run_as_it_is_now(sb, orchestra
 
 @pytest.mark.parametrize("value", ["yes", 1, 0, "true"])
 def test_a_roles_demo_that_is_not_true_or_false_refuses_the_run_naming_the_role_and_demo(sb, orchestrate, capsys, value):
-    """DEV-76."""
     assert orchestrate(config={**BASE, "demo": value}) == 1
     assert f"Role 'test' in {sb.tmp / 'roles.json'}: .demo must be true or false" in capsys.readouterr().err
     assert orchestrate.stages == []
@@ -1052,7 +1052,7 @@ def test_a_run_as_a_process_of_its_own_takes_the_command_lines_arguments(sb):
     assert bad.returncode == 1 and "Invalid RUN_ID 'nothex'" in bad.stderr
 
 
-# --- a project group's run on one of its projects (ORC-231..ORC-239) --------------------------------
+# --- a project group's run on one of its projects --------------------------------
 
 @pytest.fixture
 def branches_made(monkeypatch):
@@ -1063,7 +1063,7 @@ def branches_made(monkeypatch):
 
 
 def test_ORC_231_a_groups_run_on_a_project_has_its_repo_its_settings_and_its_image(sb, orchestrate, projects, branches_made, capsys):
-    """ORC-231, ORC-232, INST-33, ORC-236: `--group test --role test --project app`, the role
+    """INST-33: `--group test --role test --project app`, the role
     orchestrating test: app's file and repo, SANDBOX_PROJECT app, still ORCHESTRATES=1 and the group
     said; the image is app's; its branch made on the forge first."""
     projects("https://github.com/acme/app.git", orchestrates=True)
@@ -1076,14 +1076,14 @@ def test_ORC_231_a_groups_run_on_a_project_has_its_repo_its_settings_and_its_ima
     said = capsys.readouterr().out
     assert "🗂️  Project group: test" in said and "📄 Project config: " in said
     [build] = asked(orchestrate, "image.build")
-    assert build["name"] == sandbox.image_tag("claude", "project", "app")
+    assert build["name"] == sandbox.image_tag("an-agent", "project", "app")
     assert branches_made == [("app", "fix/x")]
     [opened] = orchestrate.credentials
-    assert opened.run == service_run(env["RUN_ID"], "@test")  # the group's run still (ORC-232)
+    assert opened.run == service_run(env["RUN_ID"], "@test")  # the group's run still
 
 
 def test_ORC_235_a_groups_run_on_a_project_is_resumed_on_it_and_its_branch(sb, orchestrate, projects, branches_made):
-    """ORC-235, ORC-236: resumed with no --project, or another's and another branch: on app and fix/x as
+    """Resumed with no --project, or another's and another branch: on app and fix/x as
     kept, its branch asked for again."""
     projects("https://github.com/acme/app.git", orchestrates=True)
     assert orchestrate("--group", "test", "--role", "test", "--project", "app", "--branch", "fix/x", "--run-id", "0a0b0c",
@@ -1096,7 +1096,7 @@ def test_ORC_235_a_groups_run_on_a_project_is_resumed_on_it_and_its_branch(sb, o
 
 
 def test_a_resumed_groups_run_on_no_project_stays_on_none(sb, orchestrate, projects, branches_made):
-    """ORC-235: one started on no project is resumed on none, whatever --project says."""
+    """One started on no project is resumed on none, whatever --project says."""
     projects("https://github.com/acme/app.git", orchestrates=True)
     assert orchestrate("--group", "test", "--role", "test", "--run-id", "0a0b0d", config=None, PROJECT_CONFIG_FILE=None) == 0
     assert orchestrate("--group", "test", "--role", "test", "--resume", "0a0b0d", "--project", "app", config=None,
@@ -1119,7 +1119,7 @@ def test_ORC_157_the_refusal_names_the_groups_run_on_the_project_too(sb, orchest
 
 
 def test_ORC_233_a_project_of_another_group_is_refused_naming_the_groups_projects(sb, monkeypatch):
-    """ORC-233: check_on refuses a project of another group (or none there), naming the group's."""
+    """check_on refuses a project of another group (or none there), naming the group's."""
     listing = sb.tmp / "projects"
     listing.mkdir()
     for name, group in (("a", "g"), ("b", "g"), ("x", "h")):
@@ -1147,8 +1147,8 @@ class _Views:
 
 @pytest.mark.parametrize("fails, said", [
     (None, None),
-    (views.NoProvider("none"), None),  # ORC-238
-    (views.NotProvided("A configuration error: two\nprovide it"), "A configuration error: two provide it"),  # ORC-237
+    (views.NoProvider("none"), None),
+    (views.NotProvided("A configuration error: two\nprovide it"), "A configuration error: two provide it"),
     (views.ProviderFailed("forge said no\non two lines"), "forge said no on two lines"),
     (views.Failed("polling down"), "polling down"),
 ])
@@ -1178,7 +1178,7 @@ def test_LOG_13_the_container_is_handed_the_runs_CLAUDE_SANDBOX_LOG_where_it_has
 
 def test_SVC_70_a_run_being_deleted_for_good_is_not_resumed(sb, orchestrate, capsys):
     """Refused before any stage, however the resume names it, its record as it was."""
-    rec = {"agent": "claude", "profile": "", "branch": "claude/20261201-0e0e0e", "project": "app", "deleted": True, "deleting": True}
+    rec = {"agent": "an-agent", "profile": "", "branch": "an-agent/20261201-0e0e0e", "project": "app", "deleted": True, "deleting": True}
     keep(sb._env({}), "0e0e0e", rec)
     assert orchestrate("--resume", "0e0e0e", config=BASE) == 1
     assert "Run 0e0e0e is being deleted for good and cannot be resumed" in capsys.readouterr().err
@@ -1224,9 +1224,9 @@ def test_USR_16_the_runs_containers_have_the_images_own_and_the_rest_of_the_runs
     for name, value in {**image, "OF_THE_IMAGE": "1", "TZ": "UTC"}.items():
         monkeypatch.setenv(name, value)
     planned_ = {"PATH": "/usr/local/bin", "HOME": "/elsewhere", "CLAUDE_SANDBOX_SERVICES": "sandbox=127.0.0.1:1", "SSL_CERT_FILE": "/u/ca.pem",
-                "SSL_CERT_DIR": "/u/certs", "REQUESTS_CA_BUNDLE": "/u/bundle.pem", "AGENT_DIR": "/u/checkout/agents/copilot", "AGENT": "copilot", "TZ": "CET", "OTHER": "x"}
+                "SSL_CERT_DIR": "/u/certs", "REQUESTS_CA_BUNDLE": "/u/bundle.pem", "AGENT_DIR": "/u/checkout/agents/another-agent", "AGENT": "another-agent", "TZ": "CET", "OTHER": "x"}
     kept_ = dict(planned_)
-    assert runs.of_the_container(planned_) == {**image, "AGENT": "copilot", "AGENT_DIR": str(REPO / "agents/copilot"), "TZ": "CET", "OTHER": "x"}
+    assert runs.of_the_container(planned_) == {**image, "AGENT": "another-agent", "AGENT_DIR": str(AGENTS / ANOTHER_AGENT), "TZ": "CET", "OTHER": "x"}
     assert planned_ == kept_  # the plan's stays as it is: the delegation service's starter, say
 
 
@@ -1256,7 +1256,7 @@ def test_USR_02_a_runs_process_does_the_plan_it_was_handed_whatever_its_command_
     [stage_] = orchestrate.stages
     assert (stage_.env["RUN_ID"], stage_.env["AGENT_EFFORT"], stage_.env["OTHER"]) == ("0a1b2c", "low", "kept")
     assert stage_.env["PATH"] == sb._env({})["PATH"] and stage_.job.run == made["run"]["id"] and stage_.finished
-    assert asked(orchestrate, "workload.run")[0]["env"]["RUN_ID"] == "0a1b2c" and "🤖 Agent: claude" in capsys.readouterr().out
+    assert asked(orchestrate, "workload.run")[0]["env"]["RUN_ID"] == "0a1b2c" and "🤖 Agent: an-agent" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("value", ["debug", None])
@@ -1264,7 +1264,7 @@ def test_LOG_13_a_run_that_logs_debug_lines_does_so_in_its_own_process(orchestra
     monkeypatch.setenv("CLAUDE_SANDBOX_LOG", "")  # what is set below goes with the test, also where there was none
     monkeypatch.delenv("CLAUDE_SANDBOX_LOG")
     monkeypatch.setattr(runs, "_run_staged", lambda *a: 0)
-    assert runs.carry_out({"run": {"env": {"AGENT": "claude", **({"CLAUDE_SANDBOX_LOG": value} if value else {})}, "said": [], "plugins": []}}) == 0
+    assert runs.carry_out({"run": {"env": {"AGENT": "an-agent", **({"CLAUDE_SANDBOX_LOG": value} if value else {})}, "said": [], "plugins": []}}) == 0
     assert os.environ.get("CLAUDE_SANDBOX_LOG") == value
 
 

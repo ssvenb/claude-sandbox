@@ -219,7 +219,7 @@ log = get_logger("job executor")
 class Kind(NamedTuple):
     """What the executor knows of a kind of job: which services may send it (JOB-09), how many arguments it takes, whether it outlives its
     service's connection (JOB-08), whether it reads lines from its service (`say`), how many bytes it may write (SVC-43; none: LIMIT), and
-    whether it runs in an empty directory of its own, gone with it (MIR-07)."""
+    whether it runs in an empty directory of its own, gone with it."""
     of: tuple
     args: tuple | range
     kept: bool = False

@@ -65,7 +65,7 @@ def running(tmp_path, short_tmp, request):
             (short_tmp / folder / name).write_text(value)
             (short_tmp / folder / name).chmod(0o600)
     extra = list(getattr(request, "param", ()))
-    proc = subprocess.Popen([sys.executable, str(BROKER), "--port", "7022",
+    proc = subprocess.Popen([sys.executable, str(BROKER), "--listen", "7022",
                              "--run-id", "abc123", "--project", fake.PROJECT, "--region", fake.REGION,
                              "--service-account", "vms@p.iam.gserviceaccount.com", *extra],
                             env={**names_env(env), "FAKE_CONTAINER_ADDRESS": address, "SANDBOX_HANDED": str(short_tmp / "broker")},

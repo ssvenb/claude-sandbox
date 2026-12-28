@@ -72,7 +72,7 @@ def test_a_mint_handed_no_token_asks_for_none_as_the_driver(sb, tmp_path, monkey
     run = api.JobRun("provider", tmp_path, sb._env({}))
     for ask in (run.token, run.has_token):
         with pytest.raises(api.TokenError, match="handed no token"):
-            ask("github")
+            ask("x")
 
 
 def test_the_mint_job_runs_a_timed_credentials_mint_of_a_plugin_or_the_agent(job_env, sb):
@@ -96,7 +96,7 @@ def test_the_mint_job_runs_a_timed_credentials_mint_of_a_plugin_or_the_agent(job
 @pytest.mark.parametrize("given", [None, {"entry": {"type": "api-key", "key": "k"}, "files": {}, "host_files": {}}])
 def test_a_routes_provider_is_handed_its_options_as_data(monkeypatch, given):
     """CPX-03: the provider's program and the route's options, as JSON on the job's command line; the authentication they name, if any, on its
-    input alone (UPX-29)."""
+    input alone."""
     asked = []
     monkeypatch.setattr(run_jobs.provider, "provide", lambda *args: asked.append(args) or {"headers": {}})
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(given) if given else ""))
@@ -104,7 +104,7 @@ def test_a_routes_provider_is_handed_its_options_as_data(monkeypatch, given):
     assert asked == [("/agents/a/host/credentials.py", {"home": "/h --x"}, given)]
 
 
-# --- a page command (SBX-22, MIR-07, MIR-13) -----------------------------------------------------------------
+# --- a page command (SBX-22) -----------------------------------------------------------------
 
 @pytest.fixture
 def page(sb, monkeypatch):
@@ -138,7 +138,7 @@ def register(api):
 
 
 def test_a_page_command_runs_where_its_job_does_and_answers_the_json_it_prints(page):
-    """SBX-22, MIR-07: with the run's environment and its id in WEB_RUN_ID; it has nothing to read."""
+    """SBX-22: with the run's environment and its id in WEB_RUN_ID; it has nothing to read."""
     assert page("say") == {"ok": [["plain"], page.folder, "abc123", "yes"]}
     assert page("reads") == {"ok": 0}
 
@@ -149,7 +149,7 @@ def test_a_page_commands_argument_takes_the_place_of_its_arg_as_data(page, arg):
 
 
 def test_MIR_13_a_command_there_is_not_or_an_argument_it_does_not_take_runs_nothing(page):
-    """MIR-13: answered as not found, saying which, not as a failure: a name the plugin declares none of, an argument for a
+    """Answered as not found, saying which, not as a failure: a name the plugin declares none of, an argument for a
     command that takes none, and none for one that takes one."""
     assert page("nope") == {"not_found": "the plugin p declares no page command nope"}
     assert page("say", "x") == {"not_found": "the page command say of the plugin p takes no argument"}

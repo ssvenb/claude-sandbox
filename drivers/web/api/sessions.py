@@ -26,7 +26,7 @@ def create_session(req: m.NewSession):
         raise ValueError("not a configured project")
     if req.group and req.group not in projects.groups():
         raise ValueError("not a configured project group")
-    if req.group and req.project and of[req.project] != req.group:  # ORC-233
+    if req.group and req.project and of[req.project] != req.group:
         raise ValueError("a project group's run is started on one of the group's projects")
     s = sessions.start(req.project, req.kind, req.run_id, req.task, dumps(req.images), role=req.role, branch=req.branch,
                        group=req.group, base=req.base)
@@ -47,10 +47,10 @@ def get_session(sid: str):
 def delete_session(sid: str, req: Optional[m.Tidy] = None):
     """Gone from the list, stopped first if it still runs; with `tidy`, the urls of its run's items
     the page's user said yes to tidying up too (cleanup-offers). The last session of its run takes
-    the run's plugin servers with it (VS Code's container and data), and what its agent kept of it
+    the run's plugin servers with it (its container and what it kept), and what its agent kept of it
     (its home copy), unless something keeps the run (SVC-53..SVC-56). A project group's has no
     plugins: nothing to tidy, no servers; the last session of an orchestrator's run takes the
-    sessions that run started with it, their branches and pull requests left as they are (ORC-103):
+    sessions that run started with it, their branches and pull requests left as they are:
     those first, so that whether the orchestrator's run is kept is decided on what is left of them
     (SVC-56). Says which failed."""
     s = session(sid)

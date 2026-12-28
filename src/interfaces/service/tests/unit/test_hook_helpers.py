@@ -182,19 +182,19 @@ def test_an_owner_that_called_sibling_pass_with_nothing_hands_siblings_nothing()
 def test_an_owner_owning_again_starts_afresh():
     spec = Spec()
     h = helpers(spec=spec)
-    with spec.own("claude", "Agent 'claude'", siblings=False):
+    with spec.own("an-agent", "Agent 'an-agent'", siblings=False):
         h.pass_value("HOME", 1)
-    with spec.own("claude", "Agent 'claude'", siblings=False):
+    with spec.own("an-agent", "Agent 'an-agent'", siblings=False):
         h.pass_value("HOST", 2)
-    assert spec.spec_of("claude") == ["env:HOST=2"]
+    assert spec.spec_of("an-agent") == ["env:HOST=2"]
 
 
 def test_an_owner_may_be_kept_from_handing_siblings_anything():
     """An agent's stages: the sandbox service does not know what an agent is, only that this owner
     has no say there."""
     spec = Spec()
-    h = helpers(spec=spec, who="Agent 'claude'")
-    with spec.own("claude", "Agent 'claude'", siblings=False), pytest.raises(Refused, match="sibling_pass is for a plugin's host stage"):
+    h = helpers(spec=spec, who="Agent 'an-agent'")
+    with spec.own("an-agent", "Agent 'an-agent'", siblings=False), pytest.raises(Refused, match="sibling_pass is for a plugin's host stage"):
         h.sibling_pass("pass_value", "X", 1)
     with pytest.raises(Refused, match="sibling_pass is for a plugin's host stage"):  # nor nobody
         h.sibling_pass("pass_value", "X", 1)

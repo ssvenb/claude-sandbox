@@ -7,7 +7,6 @@ import subprocess
 import threading
 import time
 import types
-from pathlib import Path
 
 import pytest
 
@@ -191,7 +190,7 @@ def test_what_is_no_command_of_an_agents_is_refused_and_nothing_made(service, po
 
 
 def test_SBX_59_a_check_without_an_image_fails_at_once(service, port):
-    port.images = [of("other"), an_image({image.AGENT_LABEL: "mine"}, "claude-agent:mine")]
+    port.images = [of("other"), an_image({image.AGENT_LABEL: "mine"}, f"{image.REPOSITORY}:mine")]
     with pytest.raises(Error, match="no image of the agent mine") as e:
         service.command("mine", ["x"], {}, {"path": "x"}, False, lambda: False)
     assert e.value.kind == "failed" and port.built == [] and port.ops("workload.run") == []
@@ -202,8 +201,8 @@ def test_SBX_58_a_first_sign_in_builds_the_image_with_no_plugin_and_says_what_th
     assert events[0] == {"build": b64(b"Step 1\n")} and said == "hi\n"
     [built] = port.built
     assert built["name"] == image.sign_in_tag("mine") and built["newest_bases"] and built["args"]["AGENT"] == "mine"
-    enabled, plugins = built["args"]["ENABLED_PLUGINS"], {p.parent.name for p in Path(sandbox.SANDBOX).glob("plugins/*/plugin.json")}
-    assert enabled and enabled not in plugins and plugins
+    enabled = built["args"]["ENABLED_PLUGINS"]
+    assert enabled.strip() and "/" in enabled  # none said would be every plugin; what has a slash is no directory's name, so no plugin's
     said, events = run(service, ["echo", "hi"], build=True)
     assert len(port.built) == 1 and not [e for e in events if "build" in e]
 

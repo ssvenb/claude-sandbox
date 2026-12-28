@@ -6,7 +6,7 @@ calls back. No client starts the service's daemon: it is in its container (INST-
     c.start(args=…, env=…, …)    {"session": summary, "new": whether it is}
     c.list(), c.get(id), c.snapshot(id), c.prompt(id, …), c.tell(id, command), c.side(id, …),
     c.stop(id), c.remove(id)
-    c.run_plugins(run)           the plugins an open run (its id on the services) started with (WEB-305),
+    c.run_plugins(run)           the plugins an open run (its id on the services) started with,
                                  None where none is open
     for message in c.attach(id): …     the snapshot first ({"ok": …}), then {"event": …}; of a
                                        terminal session {"o": base64}, and the stream takes send()
@@ -39,7 +39,7 @@ from . import client as interface
 from .client import TOKEN_VARIABLE, Error, own_token
 
 SERVICE = "sandbox"  # its name (SVC-71)
-BUILD = 3600.0  # seconds an image's build may take, a page server's among them (VS Code's)
+BUILD = 3600.0  # seconds an image's build may take, a page server's among them
 STARTED = 30.0  # seconds the service has to take a run's process's asking for its container
 PAGE = 60.0  # seconds a page command may take: its own 20 (SBX-22), and its executor's 10 to be there
 
@@ -151,7 +151,7 @@ class Client:
     def run_plugins(self, run: str) -> list[str] | None:
         """The plugins the open run `run` (its id on the services) started with, its role's
         included: what its open_run's environment said (ENABLED_PLUGINS), as the service answers it
-        while the run is open (WEB-305). None where no such run is open."""
+        while the run is open. None where no such run is open."""
         return self.call("run_plugins", run=run) if run else None
 
 

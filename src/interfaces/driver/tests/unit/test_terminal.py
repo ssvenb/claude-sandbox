@@ -18,7 +18,7 @@ import pytest
 from acceptance.services import ADDRESSES, prepare, until
 from interfaces.driver.host import sessions, terminal
 from services.interface import wire
-from services.sandbox.host import daemon as session_daemon
+from services.sandbox.host import contained, daemon as session_daemon
 from support import plans
 
 
@@ -52,6 +52,8 @@ def held(monkeypatch):
     import tempfile
     from pathlib import Path
     monkeypatch.setattr(session_daemon, "SETTLE", 0.01)
+    # What becomes of the containers is no matter here, and whoever followed that Docker's would say that it is gone, in the middle of another test.
+    monkeypatch.setattr(contained.Contained, "follow", lambda self: self.reached.set())
     home = Path(tempfile.mkdtemp(prefix="tm-", dir="/tmp"))
     prepare(home, {"PATH": os.environ["PATH"]})
     with plans.docker() as docker:
@@ -119,7 +121,7 @@ def test_what_is_typed_reaches_the_session_what_it_prints_comes_back_and_its_end
 
 
 def test_what_was_typed_before_the_terminal_is_attached_reaches_the_session(held):
-    """Regression: going raw threw it away, a line typed as run.sh said that the run is running already (INST-116)."""
+    """Regression: going raw threw it away, a line typed as run.sh said that the run is running already."""
     s, mine = start(held), Mine()
     os.write(mine.ours, b"bye\r")
     assert select.select([mine.fd], [], [], 10)[0]  # there to read before it attaches

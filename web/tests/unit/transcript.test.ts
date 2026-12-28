@@ -20,8 +20,8 @@ describe('transcript', () => {
   });
 
   it('learns about the agent once it says hello, and once it is ready', () => {
-    const t = fed({ type: 'hello', agent: 'claude' }, { type: 'ready', model: 'opus', commands: [{ name: 'compact' }] });
-    expect(t.info).toEqual({ agent: 'claude', model: 'opus', commands: [{ name: 'compact' }] });
+    const t = fed({ type: 'hello', agent: 'an-agent' }, { type: 'ready', model: 'opus', commands: [{ name: 'compact' }] });
+    expect(t.info).toEqual({ agent: 'an-agent', model: 'opus', commands: [{ name: 'compact' }] });
     expect(t.ready).toBe(true);
   });
 

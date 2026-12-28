@@ -1,5 +1,5 @@
-"""agents/deepseek/host/models.py: the models DeepSeek's API lists, for a role's model (WEB-187),
-asked with the group's profile's api-key at /models under its API URL alone (WEB-188)."""
+"""agents/deepseek/host/models.py: the models DeepSeek's API lists, for a role's model,
+asked with the group's profile's api-key at /models under its API URL alone."""
 import json
 import os
 
@@ -39,7 +39,7 @@ def test_the_profiles_key_lists_the_models_at_its_api_url(tmp_path):
 
 
 def test_no_key_a_bad_url_or_no_answer_is_said(tmp_path):
-    """WEB-189; DeepSeek has no machine login to fall back on."""
+    """DeepSeek has no machine login to fall back on."""
     get = answering({"data": []})
     assert "no API key to list them with" in models.main({}, get)["error"] and get.asked == []
     assert "not an http(s) URL" in models.main(env_with_key(tmp_path, DEEPSEEK_API_URL="ftp://x"), get)["error"]
@@ -48,7 +48,7 @@ def test_no_key_a_bad_url_or_no_answer_is_said(tmp_path):
 
 
 def test_a_redirect_is_the_lists_error_and_never_followed(tmp_path):
-    """WEB-188: the key goes to /models under the API URL alone, not to where a 3xx points."""
+    """The key goes to /models under the API URL alone, not to where a 3xx points."""
     with redirecting() as (url, asked):
         out = models.main(env_with_key(tmp_path, DEEPSEEK_API_URL=url))
     assert out == {"error": "could not list DeepSeek's models: HTTP Error 302: Found"}

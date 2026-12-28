@@ -48,7 +48,7 @@ describe('ItemSection', () => {
   });
 
   it("offers no Start from this branch on a per-run branch (WEB-274)", () => {
-    onBoard(<ItemSection project="/p" list={{ title: 'x', items: [item({ branch: 'claude-code/20261112-abc123' })] }} />);
+    onBoard(<ItemSection project="/p" list={{ title: 'x', items: [item({ branch: 'bot/20261112-abc123' })] }} />);
     expect(screen.queryByRole('button', { name: 'Start from this branch' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Continue on this branch' })).toBeTruthy();
   });

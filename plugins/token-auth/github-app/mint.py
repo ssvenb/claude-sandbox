@@ -26,8 +26,8 @@ sys.path.insert(0, next((str(up / "src") for up in Path(__file__).resolve().pare
 from common.host import warn  # noqa: E402
 
 # GitHub Enterprise Server puts the REST API under /api/v3; github.com uses api.github.com.
-GH_HOST = os.environ.get("GH_HOST") or "github.com"
-API = "https://api.github.com" if GH_HOST == "github.com" else f"https://{GH_HOST}/api/v3"
+GH_APP_HOST = os.environ.get("GH_APP_HOST") or "github.com"
+API = "https://api.github.com" if GH_APP_HOST == "github.com" else f"https://{GH_APP_HOST}/api/v3"
 
 
 # What the run's own repo's token may do: the permissions its role chooses ($GH_PERMISSIONS, a JSON

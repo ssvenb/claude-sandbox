@@ -48,7 +48,7 @@ const named = (i: Item) => tip(i).split('\n').join(', ');
 export const isPull = (i: Item) => /^#\d+$/.test(i.ref ?? '');
 
 /** A window's badges: its role, the orchestrator that started it, its pull requests (one badge, with
- *  their count, opening the open one), its servers' lamps and the rest of its items (its VM, VM-72) by their icons. */
+ *  their count, opening the open one), its servers' lamps and the rest of its items (its VM) by their icons. */
 export function badgesOf(items: Item[], role?: RoleInfo | null, by?: string): Badge[] {
   const out: Badge[] = [];
   if (role) out.push({ kind: 'role', label: `Role: ${roleName(role)}`, monogram: monogram(roleName(role)), fill: roleFill(role.name) });
@@ -99,7 +99,7 @@ export function SessionWindow({ session: s, items, role, startedBy }: Props) {
   const { show, stop, remove, start, openItem } = useDashboardActions();
   const tip = useToggletip<HTMLElement, HTMLButtonElement, HTMLDivElement>();
   const cardId = useId();
-  // A project group's run started on a project (ORC-231): that project, and the branch it works on (WEB-308).
+  // A project group's run started on a project: that project, and the branch it works on (WEB-308).
   const on = isGroupRun(s) && s.project ? [projectName(s.project), s.branch].filter(Boolean).join(' · ') : '';
   const ended = s.exit !== null;
   const says = ended ? 'ended' : s.status ? SAYS[s.status] : '';

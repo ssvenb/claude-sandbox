@@ -1,5 +1,6 @@
 """src/interfaces/plugin/host/plugins.py: discovery, enablement and validation of plugins, and the host stage
 that sources them."""
+import json
 
 import pytest
 from support.harness import driver
@@ -24,7 +25,7 @@ def resolve(sb, root, validate=False, without_role=False, **env):
         project = config.load_project(env, without_role=without_role)
         config.apply_settings(env, project)
         found = plugins.discover(root)
-        enabled = plugins.resolve(found, env, project, env.get("AGENT") or "claude")
+        enabled = plugins.resolve(found, env, project, env["AGENT"])
         if validate:
             plugins.validate(enabled, env)
     except driver.Die as e:
@@ -91,7 +92,7 @@ def test_a_plugin_run_by_its_settings_runs_by_its_groups_or_its_roles(sb, fake_p
     sb.roots(plugins_dir=fake_plugins.root)  # their settings declared to the configuration (SEC-28: the checkout's)
     root = fake_plugins.root
     sb.config({"plugins": {"git": {"prefix": "bot"}, "tokens": {"tokens": [{"kind": "k"}]}}})  # the group's file, the role's
-    assert (sb.tmp / "groups/test.json").read_text() == '{"plugins": {"git": {"prefix": "bot"}}}'
+    assert json.loads((sb.tmp / "groups/test.json").read_text())["plugins"] == {"git": {"prefix": "bot"}}
     assert resolve(sb, root) == "git tokens"
     sb.config({"plugins": {"git": {"base": "main"}}})  # the project's own settings count too
     assert resolve(sb, root) == "git"
@@ -99,29 +100,29 @@ def test_a_plugin_run_by_its_settings_runs_by_its_groups_or_its_roles(sb, fake_p
 
 def test_a_plugin_run_by_its_settings_is_not_run_by_this_machines_settings(sb, fake_plugins):
     """PLG-04: the project's file, its group's and its role's run it; a machine-wide setting
-    (github's resolveRole, GH-19) is every project's and runs it for none."""
+    (which role resolves an issue) is every project's and runs it for none."""
     fake_plugins("tokens", enabledBy="settings", settings=[{"key": "tokens", "type": "list", "scope": "role"},
-                                                            {"key": "resolveRole", "type": "role", "scope": "system"}])
+                                                            {"key": "resolvesAs", "type": "role", "scope": "system"}])
     sb.roots(plugins_dir=fake_plugins.root)  # their settings declared to the configuration (SEC-28: the checkout's)
-    sb.config({"plugins": {"tokens": {"resolveRole": "coder"}}})
-    assert '"resolveRole"' in (sb.tmp / "settings.json").read_text()
+    sb.config({"plugins": {"tokens": {"resolvesAs": "coder"}}})
+    assert '"resolvesAs"' in (sb.tmp / "settings.json").read_text()
     assert resolve(sb, fake_plugins.root) == ""
-    sb.config({"plugins": {"tokens": {"resolveRole": "coder", "tokens": [{"kind": "k"}]}}})
+    sb.config({"plugins": {"tokens": {"resolvesAs": "coder", "tokens": [{"kind": "k"}]}}})
     assert resolve(sb, fake_plugins.root) == "tokens"
 
 
 KINDS = {"k": {"env": "K_AUTH", "fills": {}}}
 TOKENS = [{"key": "tokens", "type": "list", "scope": "role", "kinds": KINDS},
-          {"key": "hostTokens", "type": "list", "scope": "group", "kinds": KINDS, "withoutRole": True}]
+          {"key": "viewTokens", "type": "list", "scope": "group", "kinds": KINDS, "withoutRole": True}]
 
 
 def test_a_role_list_runs_it_in_a_run_and_a_without_role_list_in_the_view_alone(sb, fake_plugins):
-    """PLG-05, PLG-34, TOK-55: token-auth runs in a run by its role's tokens, in the project's view
-    (without a role) by its group's hostTokens, never by the one for the other."""
+    """PLG-05, PLG-34: a plugin of two such lists runs in a run by its role's tokens, in the project's view
+    (without a role) by its group's viewTokens, never by the one for the other."""
     fake_plugins("tokens", enabledBy="settings", settings=TOKENS)
     sb.roots(plugins_dir=fake_plugins.root)  # their settings declared to the configuration (SEC-28: the checkout's)
-    sb.config({"plugins": {"tokens": {"hostTokens": [{"kind": "k", "auth": "a"}]}}})
-    assert '"hostTokens"' in (sb.tmp / "groups/test.json").read_text()
+    sb.config({"plugins": {"tokens": {"viewTokens": [{"kind": "k", "auth": "a"}]}}})
+    assert '"viewTokens"' in (sb.tmp / "groups/test.json").read_text()
     assert resolve(sb, fake_plugins.root) == ""
     assert resolve(sb, fake_plugins.root, without_role=True) == "tokens"
     sb.config({"plugins": {"tokens": {"tokens": [{"kind": "k", "auth": "a"}]}}})
@@ -130,11 +131,11 @@ def test_a_role_list_runs_it_in_a_run_and_a_without_role_list_in_the_view_alone(
 
 
 def test_a_list_of_kinds_fills_their_variables_only_in_the_configuration_it_is_for(sb, fake_plugins):
-    """AUTH-18, TOK-55: the role's entry in a run, the group's without a role in the view."""
+    """AUTH-18: the role's entry in a run, the group's without a role in the view."""
     fake_plugins("tokens", enabledBy="settings", settings=TOKENS)
     sb.roots(plugins_dir=fake_plugins.root)  # their settings declared to the configuration (SEC-28: the checkout's)
     sb.config({"plugins": {"tokens": {"tokens": [{"kind": "k", "auth": "role-auth"}],
-                                      "hostTokens": [{"kind": "k", "auth": "view-auth"}]}}})
+                                      "viewTokens": [{"kind": "k", "auth": "view-auth"}]}}})
     for without_role, expected in ((False, "role-auth"), (True, "view-auth")):
         env = sb._env({})
         project = config.load_project(env, without_role=without_role)
@@ -158,11 +159,12 @@ def test_invalid_enablement_names_its_source(sb, fake_plugins):
 
 
 def test_agent_specific_plugins_drop_out_for_other_agents(sb, fake_plugins):
-    fake_plugins("claude-only", requiredAgent="claude")
+    fake_plugins("an-agent-only", requiredAgent="an-agent")
     fake_plugins("any")
-    switch(sb, on=("claude-only", "any"))
-    assert resolve(sb, fake_plugins.root, AGENT="claude") == "any claude-only"
-    assert resolve(sb, fake_plugins.root, AGENT="copilot") == "any"
+    for agent, runs in (("an-agent", "an-agent-only any"), ("another-agent", "any")):
+        sb.env["AGENT"] = agent
+        switch(sb, on=("an-agent-only", "any"))
+        assert resolve(sb, fake_plugins.root) == runs
 
 
 def test_required_settings_must_be_set(sb, fake_plugins):
@@ -193,13 +195,13 @@ def test_a_manifest_must_be_an_object_of_the_right_types(sb, fake_plugins, manif
     ({"port": 3000}, False),
 ])
 def test_a_plugin_gives_a_run_a_demo_once_every_setting_its_manifest_names_for_one_is_on(sb, fake_plugins, section, gives):
-    """DEV-74, DEV-93: dev-server's `run`, `command` and `port`, each set (its default where unset) and not false."""
+    """Dev-server's `run`, `command` and `port`, each set (its default where unset) and not false."""
     fake_plugins("served", demo=["run", "command", "port"], settings=[
         {"key": "run", "type": "boolean", "default": True}, {"key": "command", "type": "string"}, {"key": "port", "type": "integer"}])
     fake_plugins("plain", settings=[{"key": "port", "type": "integer"}])
     switch(sb, on=("served", "plain"), served=section, plain={"port": 1})
     env = sb._env({})
     project = config.load_project(env)
-    enabled = plugins.resolve(plugins.discover(fake_plugins.root), env, project, "claude")
+    enabled = plugins.resolve(plugins.discover(fake_plugins.root), env, project, "an-agent")
     assert plugins.gives_demo(enabled, project) is gives
     assert plugins.gives_demo([p for p in enabled if p.name == "plain"], project) is False  # names none: gives none

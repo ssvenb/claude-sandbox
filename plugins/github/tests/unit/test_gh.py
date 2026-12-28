@@ -69,7 +69,7 @@ def test_another_checkout_and_no_own_repo_get_the_all_token(gh):
     (["pr", "list"], "pr list"),
 ])
 def test_a_pull_request_targets_the_groups_target_branch(gh, args, passed):
-    """git-workspace's TARGET_BRANCH, as gh spells it: --base, unless the call names its own."""
+    """TARGET_BRANCH, as gh spells it: --base, unless the call names its own."""
     gh(*args, target="develop")
     assert gh.args() == passed
 

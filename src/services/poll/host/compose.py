@@ -2,7 +2,7 @@
 gave. It knows no plugin and runs nothing of one: it is handed data, each part already in the order
 it applies in (plugin priority, ties by name), and says what the page draws.
 
-    view = compose([{"owner": "github", "view": {...}, "filters": []},
+    view = compose([{"owner": "lister", "view": {...}, "filters": []},
                     {"owner": "mapper", "view": {}, "filters": [["map", '.title |= ascii_upcase']]}])
 
 A part's `view` has any of `lists` (sections: `{title, items}`), `run_items`, `session_items`,

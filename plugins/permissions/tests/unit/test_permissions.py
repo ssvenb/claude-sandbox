@@ -22,7 +22,7 @@ def test_permissions_home_installs_and_full_sudo(sb):
 
 
 def test_permissions_home_installs_leave_npm_out_of_the_briefing_without_a_node(sb):
-    """Without project-setup's node the image has no npm on the agent's PATH: no promise of one."""
+    """Without a Node of the project's the image has no npm on the agent's PATH: no promise of one."""
     tools = sb.tmp / "tools"
     tools.mkdir()
     for tool in ("sh", "mkdir", "sudo", "sed"):

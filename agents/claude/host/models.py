@@ -34,7 +34,7 @@ def token(env: dict) -> str:
     credentials = routes.load_credentials()
     if env.get("CLAUDE_AUTH"):
         return credentials.Token({"credential": env["CLAUDE_AUTH"]}, core).token()
-    mount = env.get("CLAUDE_HOME_MOUNT") or "1"  # read as agent.py's _home_mount reads it (WEB-188)
+    mount = env.get("CLAUDE_HOME_MOUNT") or "1"  # read as agent.py's _home_mount reads it
     if mount not in ON + OFF:
         raise ValueError(f"CLAUDE_HOME_MOUNT must be 0 or 1 (got: {mount})")
     if mount in ON:
@@ -48,7 +48,7 @@ def fetch(url: str, bearer: str) -> dict:
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {bearer}", "anthropic-version": "2023-06-01",
                                                "anthropic-beta": OAUTH_BETA, "Accept": "application/json",
                                                "User-Agent": routes.load_credentials().USER_AGENT})
-    # The credential proxy's opener: a 3xx comes back as an HTTPError, its Location never asked (WEB-188).
+    # The credential proxy's opener: a 3xx comes back as an HTTPError, its Location never asked.
     with routes.load_core().open(req, timeout=routes.TIMEOUT) as resp:
         body = json.load(resp)
     if not isinstance(body, dict):

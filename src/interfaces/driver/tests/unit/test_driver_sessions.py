@@ -19,7 +19,7 @@ def test_a_session_is_a_run_as_a_chat_under_its_run_id():
     # A project group's run, and one another run's agent started.
     assert sessions.arguments("", "run", "0a1b2c", "lead", group="work") == ["--group", "work", "--run-id", "0a1b2c", "--chat", "--role", "lead"]
     assert sessions.arguments("app", "run", "0a1b2c", "coder", parent="ffffff")[-2:] == ["--parent", "ffffff"]
-    # GW-40: a branch of its own, cut from the base it is given.
+    # a branch of its own, cut from the base it is given.
     assert sessions.arguments("app", "run", "0a1b2c", base="fix/x")[-2:] == ["--base", "fix/x"]
     # SET-76: where its work lands, given.
     assert sessions.arguments("app", "run", "0a1b2c", base="fix/x", target="lead/x")[-4:] == ["--base", "fix/x", "--target", "lead/x"]
@@ -54,7 +54,7 @@ def test_USR_01_USR_02_a_driver_hands_over_a_runs_arguments_and_environment_and_
 
 
 def test_a_run_is_started_with_the_environment_and_at_the_effort_its_starter_gives(asked, tmp_path):
-    """ORC-84: an orchestrator's server hands its own run's starter's environment."""
+    """An orchestrator's server hands its own run's starter's environment."""
     sessions.connect({"HOME": str(tmp_path)}).run("app", "run", "abcdef", role="coder", parent="0a1b2c", task="fix it", env={"HOME": "/h"}, effort="high")
     [(_, args)] = asked
     assert (args["env"], args["effort"], args["args"][-2:]) == ({"HOME": "/h"}, "high", ["--parent", "0a1b2c"])
@@ -85,14 +85,14 @@ def test_a_group_or_a_parent_that_is_none_is_refused(asked, tmp_path, project, g
 
 
 def test_a_group_run_takes_no_base(asked, tmp_path):
-    """ORC-239: a project group's run is given no base, on a project either."""
+    """A project group's run is given no base, on a project either."""
     with pytest.raises(ValueError, match="no base"):
         sessions.connect({"HOME": str(tmp_path)}).run("app", "run", "0a1b2c", group="work", base="dev")
     assert asked == []
 
 
 def test_a_group_run_on_a_project_runs_with_both_and_its_branch(asked, tmp_path):
-    """ORC-231, ORC-74: a project group's run on a project: run.sh's --group and --project, and the branch picked."""
+    """A project group's run on a project: run.sh's --group and --project, and the branch picked."""
     sessions.connect({"HOME": str(tmp_path)}).run("app", "run", "0a1b2c", role="lead", branch="fix/x", group="work")
     [(_, args)] = asked
     assert args["args"][:4] == ["--group", "work", "--project", "app"] and args["args"][-2:] == ["--branch", "fix/x"]
@@ -136,7 +136,7 @@ def test_USR_02_a_start_that_is_refused_is_a_value_error_with_what_stands_in_its
 
 
 def test_a_run_in_a_terminal_is_of_the_directory_this_process_is_in_with_its_arguments_and_environment(asked, monkeypatch, tmp_path):
-    """INST-01, INST-92: its shell's environment, and never the host services' file."""
+    """INST-92: its shell's environment, and never the host services' file."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
     host_environment(tmp_path, {"PATH": "/from/the/file", "SANDBOX_SETTINGS_DIR": "/file/settings"})
@@ -210,12 +210,12 @@ def test_a_driver_starts_no_session_daemon_and_hears_where_to_look_for_the_one_t
 
 
 def test_a_runs_plugins_are_its_open_runs_under_its_id_on_the_services_else_its_run_id(monkeypatch, tmp_path):
-    """WEB-305: a project's run, a project group's, each under its id on the services (service_run)."""
+    """A project's run, a project group's, each under its id on the services (service_run)."""
     from interfaces.driver.host.credentials import service_run
-    kept = {service_run("0a1b2c", "app"): ["mermaid"], service_run("0a1b2c", "@work"): ["orchestrator"], "ffffff": ["vs-code"]}
+    kept = {service_run("0a1b2c", "app"): ["a-plugin"], service_run("0a1b2c", "@work"): ["a-third"], "ffffff": ["another-plugin"]}
     monkeypatch.setattr(client.Client, "run_plugins", lambda self, run: kept.get(run))
     held = sessions.connect({"HOME": str(tmp_path)})
-    assert held.plugins_of("app", "0a1b2c") == ["mermaid"]
-    assert held.plugins_of("", "0a1b2c", "work") == ["orchestrator"]
-    assert held.plugins_of("app", "ffffff") == ["vs-code"]  # under its RUN_ID alone
+    assert held.plugins_of("app", "0a1b2c") == ["a-plugin"]
+    assert held.plugins_of("", "0a1b2c", "work") == ["a-third"]
+    assert held.plugins_of("app", "ffffff") == ["another-plugin"]  # under its RUN_ID alone
     assert held.plugins_of("other", "0a1b2c") is None and held.plugins_of("app", "../x") is None

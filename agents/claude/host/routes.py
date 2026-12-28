@@ -11,7 +11,7 @@ mcpServers   what agent-init.sh writes into the run's ~/.claude.json: the allowe
              remote one (a connector too) pointed at its route's loopback port; a connector with
              the session headers Claude Code sends its own (one id per start).
 
-    routes.py --port N --dir ~/.claude --home ~ [--token NAME | --login] [--mcp JSON] [--token-fd FD]
+    routes.py --first-port N --dir ~/.claude --home ~ [--token NAME | --login] [--mcp JSON] [--token-fd FD]
     routes.py --suggest [--dir ~/.claude] [--home ~]
 
 --suggest, the server's (agent.json "suggest") for the settings form, prints what the "mcp" setting
@@ -200,13 +200,13 @@ def plan(args, core=None) -> dict:
     if args.token or args.login:
         auth = {"source": "token", "credential": args.token} if args.token \
             else {"source": "login", "credentials": credentials}
-        routes.append(route("anthropic", args.port, API, auth, API_PATHS, allowMethods=["GET", "POST"],
-                            containerEnv={"ANTHROPIC_BASE_URL": local(args.port)},
+        routes.append(route("anthropic", args.first_port, API, auth, API_PATHS, allowMethods=["GET", "POST"],
+                            containerEnv={"ANTHROPIC_BASE_URL": local(args.first_port)},
                             credentialEnv=["CLAUDE_CODE_OAUTH_TOKEN"]))
-    more, found = connectors(wanted_connectors, login, args.port + 1, credentials)
+    more, found = connectors(wanted_connectors, login, args.first_port + 1, credentials)
     routes += more
     mcp.update(found)
-    more, found = servers(wanted_servers, claude_dir, home, credentials, args.port + 2, core)
+    more, found = servers(wanted_servers, claude_dir, home, credentials, args.first_port + 2, core)
     routes += more
     clash = set(mcp) & set(found)
     if clash:
@@ -254,7 +254,7 @@ def load_credentials():
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--suggest", action="store_true", help="print what the mcp setting may name instead")
-    ap.add_argument("--port", type=int, help="Anthropic's; the connectors' the next, the servers' after")
+    ap.add_argument("--first-port", type=int, help="Anthropic's; the connectors' the next, the servers' after")
     ap.add_argument("--dir", default=os.environ.get("CLAUDE_HOME_DIR") or "~/.claude", help="your Claude config directory")
     ap.add_argument("--home", default="~")
     who = ap.add_mutually_exclusive_group()
@@ -266,8 +266,8 @@ def main(argv=None) -> int:
     if args.suggest:
         print(json.dumps(suggest(Path(args.dir).expanduser(), Path(args.home).expanduser())))
         return 0
-    if args.port is None:
-        ap.error("--port is required")
+    if args.first_port is None:
+        ap.error("--first-port is required")
     try:
         print(json.dumps(plan(args, load_core(args.token_fd)), separators=(",", ":")))
     except Refused as e:

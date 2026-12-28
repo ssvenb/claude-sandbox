@@ -224,7 +224,7 @@ const q = query({
 });
 
 // What it runs on and can do: its model and effort, the models and efforts it offers (the composer's
-// dropdowns, WEB-213, WEB-214), its commands and skills.
+// dropdowns), its commands and skills.
 let model = null, rows = [];
 // Its models name one by its alias (`opus`), Claude Code by its id or `default`: the alias row
 // that is the same model, so the chat shows the default as what it is.
@@ -363,8 +363,8 @@ if (resumed) {
 }
 
 // A model or an effort: a pick in the composer, start_session's effort, or what a resumed run last
-// ran with (WEB-216, SET-75). One it no longer offers leaves it on the model it started on, the
-// role's or its default (WEB-219).
+// ran with (SET-75). One it no longer offers leaves it on the model it started on, the
+// role's or its default.
 let picks = Promise.resolve();
 async function pick(c) {
   if (c.type === 'model' && typeof c.id === 'string') {

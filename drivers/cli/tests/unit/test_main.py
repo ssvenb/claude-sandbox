@@ -86,7 +86,7 @@ def test_INST_111_a_chat_is_a_session_whose_id_is_printed_while_it_runs(monkeypa
         def snapshot(self, sid):
             if not new:
                 raise main.sessions.NotFound("deleted as it ended")
-            return {"events": [{"type": "boot", "text": "🤖 Agent: claude\n❌ no Sysbox\n"}, {"type": "user", "text": "hi"}, {"type": "exit", "code": 7}]}
+            return {"events": [{"type": "boot", "text": "🤖 Agent: an-agent\n❌ no Sysbox\n"}, {"type": "user", "text": "hi"}, {"type": "exit", "code": 7}]}
     monkeypatch.setattr(main.sessions, "connect", Sessions)
     monkeypatch.setattr(main, "in_a_terminal", lambda: False)
     assert main.main(["--project", "app", "--chat", "--role", "coder", "--run-id", "0a1b2c"]) == 7
@@ -94,7 +94,7 @@ def test_INST_111_a_chat_is_a_session_whose_id_is_printed_while_it_runs(monkeypa
         "project": "app", "run_id": "0a1b2c", "group": ""})]
     [out] = printed
     assert out.out == "s1\n" and ("is running already" in out.err) is not new
-    assert capsys.readouterr().out == ("🤖 Agent: claude\n❌ no Sysbox\n" if new else "")  # what the run said, once it is over
+    assert capsys.readouterr().out == ("🤖 Agent: an-agent\n❌ no Sysbox\n" if new else "")  # what the run said, once it is over
     main.main(["--chat"])
     args, of = asked[1]
     assert args == ["--chat", "--run-id", of["run_id"]] and len(of["run_id"]) == 6

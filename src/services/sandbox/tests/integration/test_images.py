@@ -12,6 +12,7 @@ from acceptance import real_docker
 from acceptance.services import token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
+from orchestration.host.image import REPOSITORY
 from services.sandbox.host import daemon as sandbox_daemon, reach
 
 from support import daemons as fixtures  # noqa: E402
@@ -102,7 +103,7 @@ def test_SBX_51_what_an_image_inherits_is_found_though_the_recipe_is_read(plugin
 
 
 def test_SBX_51_one_built_on_an_image_of_the_sandboxs_own_goes_and_that_one_stays(plugin):
-    own = base(f"claude-agent:{plugin.name}", "LABEL claude-sandbox.inputs=digest")
+    own = base(f"{REPOSITORY}:{plugin.name}", "LABEL claude-sandbox.inputs=digest")
     said = plugin.refused(lambda: plugin.build(f"FROM {own}\n"))
     assert "claude-sandbox.inputs" in said and plugin.runtime("image.list", {"name": plugin.name}) == []
     assert [names for names, _ in left(own)] == [[own]]
@@ -154,7 +155,7 @@ def test_SBX_51_one_that_a_service_that_was_killed_in_between_left_is_started_by
     assert docker("ps", "--all", "--quiet", "--filter", f"name={plugin.name}").strip() == ""
 
 
-@pytest.mark.parametrize("tag", ["", ":v1.2_x-3", "-a.b_c:latest", "-claude-agent:claude-sandbox-host"])
+@pytest.mark.parametrize("tag", ["", ":v1.2_x-3", "-a.b_c:latest", f"-{REPOSITORY}:claude-sandbox-host"])
 def test_SBX_51_an_image_has_the_name_that_was_asked_for_and_no_other(plugin, tag):
     """What the service lets a plugin call an image is a name that Docker takes for nothing else."""
     assert plugin.build(f"FROM scratch\nLABEL of={plugin.name}\n", tag)["exit"] == 0

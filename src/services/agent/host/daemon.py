@@ -18,12 +18,12 @@ that run alone (SVC-31):
                                      what the directory holds, each replacing what is of its name at the top of the copy, whose other
                                      names stay; not_found where there is nothing at `source`
     agent_home_put(path, data), agent_home_remove(path), agent_home_prune(keep)
-    login_lock(path)                 a stream: the user's login file `path` (the claude agent's .credentials.json) as it is once the
+    login_lock(path)                 a stream: the user's login file `path` (one its manifest says is written, AGS-13) as it is once the
                                      exclusive lock on its directory is the caller's, {"file": its text, null for none, "version": its version,
                                      "fixed"?: why it is not to be written, where it is not}; the lock goes with the stream, however it ends (AGS-13)  (the agent's)
     agent_login_put(path, key, value, entry?)   that file with `value` as its `key` (or `key`'s `entry`),
                                      its other keys kept, replaced in one step (AGS-08), {"version": the new one's}: refused from a caller that does not hold its
-                                     lock. What the agent's provider refreshed (a job of the credential proxy's, AGT-12, AGT-29)  (the agent's)
+                                     lock. What the agent's provider refreshed (a job of the credential proxy's)  (the agent's)
 
 The user's own files this service opens none of (USR-01): the user's executor does, in the jobs `user-tree` and `user-login`.
 

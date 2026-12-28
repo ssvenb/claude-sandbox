@@ -9,7 +9,7 @@ import time
 
 import pytest
 from support.locks import Watched
-from support.web import PNG
+from support.sessions import PNG
 
 from services.sandbox.host import sessions
 from orchestration.host import PortError
@@ -45,7 +45,7 @@ def say(s, *events):
 
 def ready(s, **offer):
     s.holder = s.holder or queue.Queue()  # connected: _ctl keeps what it is told
-    say(s, {"type": "ready", "agent": "claude", "sides": True, "model": "fable", **offer})
+    say(s, {"type": "ready", "agent": "an-agent", "sides": True, "model": "fable", **offer})
     return s
 
 
@@ -129,13 +129,13 @@ def test_a_resumed_run_takes_the_ended_sessions_place_and_what_never_reached_its
     assert sent(again) == [{"type": "effort", "level": "high"}, {"type": "prompt", "text": "first"}, {"type": "prompt", "text": "second"}]
 
 
-# ---- the locks a session holds while it runs: a branch's demo (DEV-80) -------------------------------
+# ---- the locks a session holds while it runs: a branch's demo -------------------------------
 
 DEMO = {"demo app branch fix/x": "The demo of branch fix/x of app"}
 
 
 def test_a_start_that_would_take_a_lock_a_running_session_holds_is_refused_naming_it_and_starts_nothing(held):
-    """DEV-83, DEV-84: the error names what is held, and the holder's run, role and title."""
+    """The error names what is held, and the holder's run, role and title."""
     holder = start(locks=DEMO, meta={"project": "app", "role": "coder"})
     holder.title = "Fix the board"
     with pytest.raises(sessions.Conflict) as refused:
@@ -149,7 +149,7 @@ def test_a_start_that_would_take_a_lock_a_running_session_holds_is_refused_namin
     ({"demo app run 0a1b2c": ""}, {"demo app run 0a1b2c": "The demo of branch c/20261209-0a1b2c of app"}),
 ])
 def test_a_refusal_says_what_is_held_as_whichever_of_the_two_can(held, holds, asks):
-    """DEV-84 either way round: a run on a branch of its own, not known when it is started, and a
+    """Either way round: a run on a branch of its own, not known when it is started, and a
     session started on that branch once it is pushed."""
     holder = start(locks=holds, meta={"role": "coder"})
     holder.title = "Fix the board"
@@ -160,7 +160,7 @@ def test_a_refusal_says_what_is_held_as_whichever_of_the_two_can(held, holds, as
 
 
 def test_a_lock_is_held_only_while_its_session_runs(held):
-    """DEV-90, DEV-91: an ended session (stopped, failed, its holder gone with the machine) holds nothing."""
+    """An ended session (stopped, failed, its holder gone with the machine) holds nothing."""
     first = start(locks=DEMO)
     first._end(0)
     second = start(locks=DEMO)
@@ -170,7 +170,7 @@ def test_a_lock_is_held_only_while_its_session_runs(held):
 
 
 def test_sessions_without_a_lock_or_with_others_are_never_refused_for_one(held):
-    """DEV-89: a session without a demo starts on any branch, and holds nothing."""
+    """A session without a demo starts on any branch, and holds nothing."""
     start(locks=DEMO)
     plain = start()
     other = start(locks={"demo app branch main": "The demo of branch main of app"})
@@ -192,7 +192,7 @@ def test_a_refused_resume_leaves_the_ended_session_of_its_run_as_it_was(held):
 
 
 def test_of_two_starts_at_once_that_would_take_one_lock_one_wins(held, monkeypatch):
-    """DEV-88: the check and the start are one step, under the sessions' lock. The first start is held
+    """The check and the start are one step, under the sessions' lock. The first start is held
     in the making of its session until the second has either found the sessions' lock held (as it
     must) or got past the check to make a session of its own (as it would if the two were apart):
     only then does the first go on. So the test does not depend on how the threads are scheduled."""
@@ -265,7 +265,7 @@ def test_a_line_that_is_not_an_event_of_the_bridge_is_dropped():
 
 
 def test_once_ready_the_picks_and_effort_it_was_started_at_then_the_prompts_typed_meanwhile_reach_the_agent_in_order():
-    """A model or an effort picked before its agent is ready waits for it (WEB-216), the last pick
+    """A model or an effort picked before its agent is ready waits for it, the last pick
     winning over start's effort; the model goes first, as an effort is the model's."""
     s = start(task="first, please", effort="high")
     s.prompt("then ask me")
@@ -278,7 +278,7 @@ def test_once_ready_the_picks_and_effort_it_was_started_at_then_the_prompts_type
     assert sent(s) == [{"type": "model", "id": "opus"}, {"type": "effort", "level": "low"},
                        {"type": "prompt", "text": "first, please"}, {"type": "prompt", "text": "then ask me"}]
     assert not any(e.get("queued") for e in s.events) and s.summary()["waiting"] == 0 and s.status() == "working"
-    assert s.info == {"agent": "claude", "sides": True, "model": "opus", "effort": "low", "version": "9"}
+    assert s.info == {"agent": "an-agent", "sides": True, "model": "opus", "effort": "low", "version": "9"}
     assert [e["type"] for e in told()] == ["ready", "status", "sent", "sent"]
     # What its agent offered the last time is its starter's to hand a new one, shown until it says so itself.
     assert start("resume", "ffffff", info={"commands": []}).info == {"commands": []}
@@ -301,7 +301,7 @@ def test_a_model_that_is_none_or_a_terminals_is_refused(model, ui):
 
 
 def test_a_chat_started_at_an_effort_has_its_agent_take_it_ahead_of_its_first_message():
-    """ORC-84: in one start, so no session runs without the effort it was started at; over the pick a
+    """In one start, so no session runs without the effort it was started at; over the pick a
     resumed one carried over, as the last pick wins."""
     s = start(task="hard one", effort="high")
     assert (s.info["effort"], s.pending) == ("high", {"effort": {"type": "effort", "level": "high"}})
@@ -392,7 +392,7 @@ def test_the_conversation_is_kept_folded_for_a_page_opened_later():
         {"type": "delta", "id": "sub", "text": "inside", "parent": "s1"},
         {"type": "result", "id": "g1", "output": "src/app.py:1"},
         {"type": "todos", "items": [{"text": "Run the tests", "status": "done"}]},
-        {"type": "progress", "text": "…"}, {"type": "hello", "agent": "claude"},
+        {"type": "progress", "text": "…"}, {"type": "hello", "agent": "an-agent"},
         {"type": "turn", "cost": 0.1, "context": {"used": 3, "max": 10}})
     assert [e["type"] for e in s.events] == ["user", "text", "text", "tool", "tool", "text", "turn"]
     grep = next(e for e in s.events if e.get("id") == "g1")
@@ -401,7 +401,7 @@ def test_the_conversation_is_kept_folded_for_a_page_opened_later():
     assert (told["said"], told["tool"], told["cost"], told["context"]) == (
         "Done with it.", {"name": "Agent", "input": {"description": "Check the callers"}}, 0.1, {"used": 3, "max": 10})
     assert told["todos"] == [{"text": "Run the tests", "status": "done"}]
-    assert told["events"] == 7  # how many it keeps: what an orchestrator's wait_sessions sees grow (ORC-97)
+    assert told["events"] == 7  # how many it keeps: what an orchestrator's wait_sessions sees grow
     say(s, {"type": "todos", "items": "junk"}, {"type": "turn", "error": "The API did not answer.", "cost": "x"})
     assert s.todos == [] and s.cost == 0.1
 
@@ -700,7 +700,7 @@ def test_what_a_session_tells_its_holder_waits_for_one_in_its_order(monkeypatch)
     """SBX-27: nothing typed while its holder connects again is lost, or told twice."""
     monkeypatch.setattr(sessions.Session, "_ctl", CTL)
     s = start()
-    say(s, {"type": "ready", "agent": "claude"})
+    say(s, {"type": "ready", "agent": "an-agent"})
     s.prompt("first")
     s.tell({"type": "interrupt"})
     q, _ = s.held_by()
@@ -766,8 +766,8 @@ def test_a_session_whose_holder_went_with_the_server_is_ended_from_what_it_left(
 
 @pytest.mark.parametrize("left", [b"", b"\xff\xfe"], ids=["empty", "unreadable"])
 def test_a_session_whose_holder_was_killed_writing_its_exit_file_is_kept_ended_at_minus_one(left):
-    """WEB-240: an exit file left empty (or not a number) still says the process ended: the session
-    is taken back ended, with exit status -1, not dropped and not resumed (WEB-37)."""
+    """An exit file left empty (or not a number) still says the process ended: the session
+    is taken back ended, with exit status -1, not dropped and not resumed."""
     s = start("resume", "0a1b2d")
     s.save()
     (s.dir / "exit").write_bytes(left)
@@ -841,7 +841,7 @@ def test_a_prompt_kept_as_it_was_typed_is_not_sent_to_a_holder_that_is_gone(monk
     monkeypatch.setattr(sessions.Session, "_ctl", CTL)  # the real one
     s = start(task="long")
     assert json.loads((s.dir / "state.json").read_text())["waiting"][0][1] == {"type": "prompt", "text": "long"}
-    (s.dir / "out").write_bytes(sessions.RS + b'{"type": "ready", "agent": "claude"}\n' + sessions.RS + b'{"type": "status", "state": "working"}\n')
+    (s.dir / "out").write_bytes(sessions.RS + b'{"type": "ready", "agent": "an-agent"}\n' + sessions.RS + b'{"type": "status", "state": "working"}\n')
     [back] = taken_back(away=True).sessions.values()
     # Its agent was working as the machine went, and had not said that it has it: the resumed run's gets it (SBX-45).
     assert (back.exit, back.revive, [c["text"] for _, c in back.waiting], back.title, back.stopped_in) == (-1, True, ["long"], "long", "working")
@@ -1096,7 +1096,7 @@ def test_a_holder_that_went_without_telling_left_how_it_ended_written_down():
 
 
 def test_a_pick_once_ready_reaches_the_agent_and_shows_at_once():
-    """WEB-216: its next turn runs on it, as the agent takes commands in order; the effort a page
+    """Its next turn runs on it, as the agent takes commands in order; the effort a page
     checks next is then the picked model's."""
     s = ready(start())
     s.tell({"type": "model", "id": "opus"})

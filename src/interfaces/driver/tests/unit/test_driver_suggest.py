@@ -9,9 +9,9 @@ from services.interface.wire import Error
 
 
 def test_a_plugins_suggestions_are_the_polling_services_with_the_value_the_control_holds(services_home, stand_in):
-    service = stand_in("poll", lambda request: {"ok": {"permissions": ["contents"]} if request["op"] == "suggest" else {}})
+    service = stand_in("poll", lambda request: {"ok": {"offered": ["contents"]} if request["op"] == "suggest" else {}})
     value = {"kind": "x", "auth": "bot"}
-    assert suggest.suggest("p", "work", value, services_home.env) == {"permissions": ["contents"]}
+    assert suggest.suggest("p", "work", value, services_home.env) == {"offered": ["contents"]}
     [asked] = service.asked("suggest")
     assert (asked["args"]["plugin"], asked["args"]["group"], json.loads(asked["args"]["value"])) == ("p", "work", value)
 

@@ -40,7 +40,7 @@ declare global {
 export interface Dashboard extends Board {
   /** Reads a project's view again: what its plugins show now. */
   reload: (project: string) => Promise<void>;
-  /** Whether it started: a refusal is said (DEV-85). */
+  /** Whether it started: a refusal is said. */
   start: (what: NewSession) => Promise<boolean>;
   stop: (s: Session) => Promise<void>;
   remove: (s: Session) => Promise<void>;
@@ -102,7 +102,7 @@ export function useDashboard(): Dashboard {
         return true;
       } catch (e) {
         w?.close();
-        notify(message(e));  // why it was refused (a branch's demo held by another session: DEV-84)
+        notify(message(e));  // why it was refused (a branch's demo held by another session)
         return false;
       }
     },

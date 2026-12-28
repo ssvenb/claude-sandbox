@@ -668,7 +668,7 @@ def test_a_broker_that_was_handed_no_token_or_no_secret_says_so_and_ends(monkeyp
     monkeypatch.delenv("SANDBOX_HANDED", raising=False)
     for token in ("", "plugin:gcp-vm@abc123.mac"):
         monkeypatch.setenv("SANDBOX_SERVICE_TOKEN", token)
-        assert broker.main(["--port", "0", "--run-id", "abc123", "--project", "p", "--region", "r"]) == 2
+        assert broker.main(["--listen", "0", "--run-id", "abc123", "--project", "p", "--region", "r"]) == 2
         assert "no token or no secret" in capsys.readouterr().err
 
 

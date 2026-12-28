@@ -5,11 +5,22 @@ import json
 import os
 import subprocess
 import threading
+from pathlib import Path
 
 import pytest
 from support.harness import REPO
 
 RS = "\x1e"
+
+
+def sdk(agent) -> Path:
+    """The stand-in for the agent's SDK, beside its tests: a node_modules/, the variable that names its CLI (env.json) and, where it has one, more.mjs (wrapped_sdk)."""
+    return REPO / "agents" / agent / "tests/sdk"
+
+
+def cli(agent) -> dict:
+    """The variable that names the agent's CLI, whose value is a file of its stand-in's where there is one of that name."""
+    return {name: str(sdk(agent) / at) if (sdk(agent) / at).is_file() else at for name, at in json.loads((sdk(agent) / "env.json").read_text()).items()}
 
 
 class Bridge:
@@ -24,9 +35,7 @@ class Bridge:
             ["node", REPO / f"agents/{agent}/chat.mjs"], cwd=tmp / "work", text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env={"PATH": os.environ["PATH"], "HOME": str(tmp), "RUN_ID": "0a1b2c",
-                 "SANDBOX_LIB": str(REPO / "src"), "AGENT_SDK_DIR": str(REPO / "tests/stubs/sdk"),
-                 "CLAUDE_BIN": "/opt/claude", "COPILOT_CLI_PATH": "/opt/copilot",
-                 "DSH_CLI_PATH": str(REPO / "tests/stubs/sdk/bin/dsh"),
+                 "SANDBOX_LIB": str(REPO / "src"), "AGENT_SDK_DIR": str(sdk(agent)), **cli(agent),
                  "FAKE_LOG": str(self.log), "FAKE_SCRIPT": str(tmp / "script"), **env})
         self.events = []
 
@@ -53,52 +62,18 @@ class Bridge:
 @pytest.fixture
 def bridge():
     """Bridge(agent, tmp, script, **env): agents/<agent>/chat.mjs started in tmp/work, its SDK
-    (tests/stubs/sdk) answering each prompt with the messages in script."""
+    (the agent's tests/sdk) answering each prompt with the messages in script."""
     return Bridge
-
-
-STUB = REPO / "tests/stubs/sdk/node_modules"
-WRAPPERS = {
-    # canUseTool asked about ExitPlanMode for a script entry {"plan": text}, as the stand-in does for {"ask": …}
-    "@anthropic-ai/claude-agent-sdk": f"""
-import {{ query as base }} from '{STUB}/@anthropic-ai/claude-agent-sdk/sdk.mjs';
-export {{ getSessionMessages, deleteSession }} from '{STUB}/@anthropic-ai/claude-agent-sdk/sdk.mjs';
-export function query(args) {{
-  const q = base(args);
-  async function* run() {{
-    for await (const m of q) {{
-      if (m.plan === undefined) {{ yield m; continue; }}
-      const decided = await args.options.canUseTool('ExitPlanMode', {{ plan: m.plan }}, {{ signal: new AbortController().signal }});
-      yield {{ type: 'user', parent_tool_use_id: null,
-               message: {{ content: [{{ type: 'tool_result', tool_use_id: 'plan', content: JSON.stringify(decided) }}] }} }};
-    }}
-  }}
-  return Object.assign(run(), q);
-}}
-""",
-    # onExitPlanModeRequest asked for a script entry {"ask": {"plan": request}}, its answer reported as an ask's;
-    # a slash command answers what $FAKE_COMMANDS says for its name
-    "@github/copilot-sdk": f"""
-import {{ CopilotClient as Base }} from '{STUB}/@github/copilot-sdk/index.mjs';
-export {{ approveAll, RuntimeConnection }} from '{STUB}/@github/copilot-sdk/index.mjs';
-export class CopilotClient extends Base {{
-  async createSession(config) {{
-    const onUserInputRequest = r => r.plan ? config.onExitPlanModeRequest(r.plan) : config.onUserInputRequest(r);
-    const session = await super.createSession({{ ...config, onUserInputRequest }});
-    const invoke = session.rpc.commands.invoke;
-    session.rpc.commands.invoke = async r => JSON.parse(process.env.FAKE_COMMANDS || '{{}}')[r.name] ?? invoke(r);
-    return session;
-  }}
-}}
-""",
-}
 
 
 @pytest.fixture
 def wrapped_sdk(tmp_path):
     """An AGENT_SDK_DIR whose SDKs are the stand-ins with a little more they can be made to say."""
     root = tmp_path / "sdk"
-    for name, code in WRAPPERS.items():
+    for more in sorted(REPO.glob("agents/*/tests/sdk/more.mjs")):
+        packages = more.parent / "node_modules"
+        [name] = [str(p.parent.relative_to(packages)) for p in packages.glob("*/*/package.json")]
+        code = more.read_text().replace("SDK/", f"{packages}/")
         pkg = root / "node_modules" / name
         pkg.mkdir(parents=True)
         (pkg / "package.json").write_text(json.dumps({"name": name, "type": "module", "exports": {".": "./index.mjs"}}))

@@ -168,7 +168,7 @@ def agent_offers(offer=None, project=None):
 
 def run_items(said, run_id, branch):
     """What the project's plugins list of a run: the run items and section items on `branch`, the
-    branch the run works on as its record keeps it (GH-16, SET-82), and the session items they name
+    branch the run works on as its record keeps it (SET-82), and the session items they name
     the run in. No plugin ties an item to a run (PLG-67). Each once."""
     own = [i for i in said.get("session_items", []) if isinstance(i, dict) and run_id and i.get("run_id") == run_id]
     on = [i for i in [*said.get("run_items", []), *(i for lst in said.get("lists", []) for i in lst.get("items", []))]
@@ -234,7 +234,7 @@ def _ask(where):
 
 
 def answering(item, where):
-    """A live item whose container is asked at `where` (dev-server's demo; None: it has none), told whether that answers
+    """A live item whose container is asked at `where` (a run's demo; None: it has none), told whether that answers
     yet (`up`): as last asked, and asked again in the background once that is old."""
     if where is None:
         return item
@@ -298,7 +298,7 @@ def plugin_server(plugin, run_id):
     """Where a plugin's own HTTP server for a run is reached, {"host", "port", "secret"} (api.server), which the sandbox service has the run's executor
     start on first use (SBX-23): one for each run, its paths under /plugins/<plugin>/<run_id>, which outlives this server. One
     that is there is the run's, whatever the view says meanwhile; one to start waits for the view to
-    declare it (declared_server). ValueError for a run none of whose sessions runs (WEB-252): what a server starts
+    declare it (declared_server). ValueError for a run none of whose sessions runs: what a server starts
     goes with the session (SBX-14). The only way in for a browser is front.py's relay, behind the same guard as the chats, which
     alone has the secret each request there is to carry (SEC-114)."""
     with state.lock:
@@ -324,7 +324,7 @@ def plugin_server(plugin, run_id):
 
 def end_servers(run_id):
     """A run whose last session was deleted: its plugins' servers ended with the run (SBX-24), and are asked for no more. What
-    they kept for it goes with the run (its plugins' volumes: SBX-37, WEB-112)."""
+    they kept for it goes with the run (its plugins' volumes: SBX-37)."""
     with servers_lock:
         for key in [k for k in servers if k[1] == run_id]:
             del servers[key]

@@ -10,7 +10,7 @@ gives it (NET-02, SBX-36). Everything asked is checked.
 
 `roles`: those its agent may start ([]: any but its own). Where the service does not answer, the run stops with the client half's message
 (ORC-63, SVC-08). The sessions its agent starts run with the
-run's starter's environment, which the driver handed the service with open_run (ORC-67). They are taken
+run's starter's environment, which the driver handed the service with open_run. They are taken
 no longer once the run is over (an exit hook, ORC-62), or closed (SVC-35).
 """
 from __future__ import annotations
@@ -45,12 +45,12 @@ class Delegation:
     def forget_run(self, run: str) -> None:
         self.client.call("forget_run", run=run)
 
-    # --- the orchestrator driver's (ORC-295, ORC-302) ------------------------------------------------
+    # --- the driver's that does what is asked (ORC-295, ORC-302) ------------------------------------------------
 
     def requests(self) -> Stream:
         """What the orchestrator runs' containers ask, as the one driver that answers it: a stream, {"ok":
         {"runs": [the runs whose requests are taken]}} first, then {"event"}: {"open": run}, {"close": id},
-        {"request": {id, run, op, args}}, {"gone": id}. Error, conflict where another driver is connected (ORC-299)."""
+        {"request": {id, run, op, args}}, {"gone": id}. Error, conflict where another driver is connected."""
         return self.client.stream("requests")
 
     def answer(self, request: str, answer: dict) -> None:

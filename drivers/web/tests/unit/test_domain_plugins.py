@@ -95,10 +95,10 @@ def test_an_item_a_plugin_lists_that_the_page_cannot_draw_is_left_out_with_a_not
     """What plugins describe comes from their shell scripts: leaving out an item that is not the
     page's shape keeps every answer it is in whole."""
     said = {"lists": [{"title": "Pull requests", "items": [GOOD, {"title": "no url"}]}, {"items": "junk"}, "junk"],
-            "notes": ["fine", 7], "run_items": [GOOD, "junk", "junk"], "session_items": [{"url": 1, "title": "t"}], "agent": "claude"}
+            "notes": ["fine", 7], "run_items": [GOOD, "junk", "junk"], "session_items": [{"url": 1, "title": "t"}], "agent": "an-agent"}
     got = plugins.drawable(said)
     assert got["lists"] == [{"title": "Pull requests", "items": [GOOD]}] and got["run_items"] == [GOOD]
-    assert got["session_items"] == [] and got["agent"] == "claude"
+    assert got["session_items"] == [] and got["agent"] == "an-agent"
     assert got["notes"] == ["fine", "1 item of 'Pull requests' left out: not an item the page can draw (a url and a title)",
                             "2 lists of the project left out: not a list the page can draw (a title and items)",
                             "2 items of the run items left out: not an item the page can draw (a url and a title)",
@@ -200,7 +200,7 @@ def test_on_status_tells_each_change_of_the_status_the_page_shows(monkeypatch, p
     s = NS(id="a", project="/p", run_id="0a1b2c", role="", shown=lambda: status[0])
     other = NS(id="b", project="/q", run_id="ffffff", role="", shown=lambda: status[0])  # its plugins have no status command
     state.sessions.update(a=s, b=other)
-    state.described.update({"/p": {"on_status": {"agent-status": ["record"]}}, "/q": {"on_status": {}}})
+    state.described.update({"/p": {"on_status": {"a-plugin": ["record"]}}, "/q": {"on_status": {}}})
     last = {}
     plugins.on_status(last)
     status[0] = "idle"
@@ -259,7 +259,7 @@ def test_offers_that_cannot_be_kept_or_read_are_said_and_none(monkeypatch, recor
 
 
 def test_a_runs_items_are_its_sessions_and_those_on_the_branch_it_works_on_wherever_its_plugins_listed_them():
-    """GH-16, PLG-67: a session item naming the run, and run and section items on its branch (its
+    """PLG-67: a session item naming the run, and run and section items on its branch (its
     record's), each once; an item naming the run but on no branch of its is none of its."""
     said = {"session_items": [{"run_id": "r1", "ref": "s"}, {"run_id": "r2", "ref": "other"}],
             "run_items": [{"branch": "b1", "ref": "r", "url": "u"}, {"run_id": "r1", "ref": "tied"}, {"branch": "b2"}],
@@ -309,7 +309,7 @@ def test_a_plugin_pys_live_items_come_in_the_view():
 
 
 def test_an_item_may_name_an_icon_the_page_draws(tmp_path):
-    """gcp-vm's VM: {"icon": "vm"}; a name the page lacks still fits, drawn without one."""
+    """A plugin's VM: {"icon": "vm"}; a name the page lacks still fits, drawn without one."""
     assert plugins.fits({"url": "https://console", "title": "VM", "icon": "vm"})
     assert plugins.fits({"url": "u", "title": "t", "icon": "unknown"})
     assert not plugins.fits({"url": "u", "title": "t", "icon": 3})
@@ -405,7 +405,7 @@ def test_a_plugin_no_project_of_the_run_serves_has_no_server():
 
 
 def test_WEB_252_a_run_whose_sessions_have_all_ended_gets_no_server(asked):
-    """WEB-252: nothing asked for it, whether or not one runs still; one of its sessions running is enough."""
+    """Nothing asked for it, whether or not one runs still; one of its sessions running is enough."""
     state.described["/p"] = {"servers": {"p": ["serve"]}}
     plugins.servers[("p", "a0a0a0")] = at("x"), time.monotonic()
     state.sessions.update(old=NS(project="/p", run_id="a0a0a0", exit=0), older=NS(project="/p", run_id="a0a0a0", exit=1))
@@ -429,9 +429,9 @@ def test_a_plugins_server_is_asked_for_each_run_and_taken_for_a_while(asked, mon
 
 
 def test_a_click_before_the_plugins_part_of_the_view_came_waits_for_it(asked):
-    """#277 review: the page's VS Code button is there before vs-code's source answered (its server
+    """#277 review: a plugin's button is on the page before its source answered (its server
     is declared by it); the request waits for the declaration, then asks for the server."""
-    state.described["/p"] = {"plugins": ["git-workspace", "p"], "described": True}
+    state.described["/p"] = {"plugins": ["a-plugin", "p"], "described": True}
     runs(a0a0a0="/p")
     threading.Timer(0.3, lambda: state.described.update({"/p": {**state.described["/p"], "servers": {"p": ["serve"]}}})).start()
     started = time.monotonic()
@@ -452,7 +452,7 @@ def test_a_server_not_declared_in_time_is_not_ready_saying_to_try_again(asked, m
 
 def test_a_running_server_is_reused_whatever_the_view_says_meanwhile(asked, monkeypatch):
     """#277 review: a view without its declaration (a polling service started anew, its sources not
-    in yet) stops no VS Code that runs: its tab's requests still reach it."""
+    in yet) stops no server that runs: its tab's requests still reach it."""
     monkeypatch.setattr(plugins, "SERVER_WAIT", 0)
     monkeypatch.setattr(plugins, "ASKED", 0)  # asked for each time
     state.described["/p"] = {"servers": {"p": ["serve"]}, "plugins": ["p"]}

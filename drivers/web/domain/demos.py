@@ -1,4 +1,4 @@
-"""The live sessions' demos (dev-server's): where each is reached, which front.py relays its name to (WEB-330), the port
+"""The live sessions' demos: where each is reached, which front.py relays its name to (WEB-330), the port
 of its own it has while this server listens off loopback without a login (WEB-331), and its link (WEB-332).
 """
 import asyncio
@@ -17,7 +17,7 @@ own = None  # {(run id, port): the port of its own, or why it has none}; None: t
 
 def where(item):
     """(host, port) at which a live item's container is asked: by its name on the network it shares with this one, with a dot at its end, so that no name of the host's search
-    domains is tried in its place (WEB-249, DEV-59); None for one that has none."""
+    domains is tried in its place (WEB-249); None for one that has none."""
     name, port = item.get("container"), item.get("port")
     return (f"{name}.", port) if isinstance(name, str) and name and isinstance(port, int) else None
 

@@ -92,7 +92,7 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
   if (items.type === 'enum') return <ChoiceChips choices={items.choices ?? []} name={name} id={id} list={list} put={put} all={all} />;
   if (items.type === 'role') {
     // Every role there is but the one being edited and, in a project group's section, those that
-    // orchestrate that group (ORC-83), and what is ticked though no longer there.
+    // orchestrate that group, and what is ticked though no longer there.
     const group = /^groupSettings\.(.+)\.plugins\./.exec(name)?.[1];
     const may = (r: string) => r !== form.role && !(group && form.roleOrchestrates?.[r]?.includes(group));
     const ticked = list().filter((v): v is string => typeof v === 'string' && !(form.roles ?? []).includes(v));

@@ -47,7 +47,7 @@ def setting(spec: dict, known: Known) -> dict:
 def kernel(known: Known) -> dict:
     """The sandbox's own manifest, outside any agent or plugin: a group's agent profile the
     choice of its agent's profiles (`choicesBy` that agent, which `choicesOf` names); its agent the
-    choice of those with a chat bridge, every session of the web UI being a chat (WEB-134)."""
+    choice of those with a chat bridge, every session of the web UI being a chat."""
     found = manifest(catalog.kernel(), known)
     by, chats = profiles(known.system), catalog.chats()
     return {**found, "settings": [{**s, "choicesBy": by, "choices": sorted({n for names in by.values() for n in names})}

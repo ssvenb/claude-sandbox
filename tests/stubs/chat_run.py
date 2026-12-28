@@ -18,7 +18,6 @@ A new run's record is kept as its plan has it. With STUB_OPENS_RUN set, its run 
 It takes side chats: a question there is answered in a line ("long": once interrupted), and a
 resumed run has one from before.
 """
-import base64
 import hashlib
 import hmac
 import json
@@ -97,20 +96,21 @@ def keep_the_record(kept):
 
 PLAN = planned()
 keep_the_record(PLAN.get("record"))
-for line in ("🤖 Agent: claude", "🔌 Plugins: token-auth git-workspace", "#1 [internal] load build definition",
-             "#2 [5/9] RUN npm install -g @anthropic-ai/claude-code", "#3 exporting to image", "🔐 gh auth login",
-             f"📥 Cloning into /workspace on claude-code/20261113-{run_id}"):
+AGENT = os.environ.get("STUB_AGENT") or (PLAN.get("record") or {}).get("agent") or "an-agent"  # whose agent it plays
+PLUGINS = os.environ.get("STUB_PLUGINS", "a-plugin").split()  # what its run starts with
+for line in (f"🤖 Agent: {AGENT}", f"🔌 Plugins: {' '.join(PLUGINS)}", "#1 [internal] load build definition",
+             "#2 [5/9] RUN npm install -g the-agent", "#3 exporting to image", "🔐 signed in",
+             f"📥 Cloning into /workspace on {AGENT}/20261113-{run_id}"):
     print(line, flush=True)
     time.sleep(BOOT)
 while (HERE / "hold").exists():  # a test holds the boot here, to act while the sandbox still starts
     time.sleep(0.02)
 if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run's process opens and holds it: its plugins then reach it
     RUN = PLAN.get("id") or f"{run_id}-{os.getpid():08x}"  # its own on the services, the same each time it is resumed, which its plan has
-    PLUGINS = ["git-workspace", "vs-code"]
     executor = HERE / "src/interfaces/driver/host/executor.py"
     ours = {k: v for k, v in os.environ.items() if k not in ("SANDBOX_HANDED", "SANDBOX_SESSION")}  # its container's own, not the run's
-    opening = {"run": RUN, "agent": "claude", **({"session": os.environ["SANDBOX_SESSION"]} if "SANDBOX_SESSION" in os.environ else {}), "plugins": [{"name": n, "sibling": False} for n in PLUGINS],
-               "env": {**ours, "RUN_ID": run_id, "AGENT": "claude", "ENABLED_PLUGINS": " ".join(PLUGINS)},
+    opening = {"run": RUN, "agent": AGENT, **({"session": os.environ["SANDBOX_SESSION"]} if "SANDBOX_SESSION" in os.environ else {}), "plugins": [{"name": n, "sibling": False} for n in PLUGINS],
+               "env": {**ours, "RUN_ID": run_id, "AGENT": AGENT, "ENABLED_PLUGINS": " ".join(PLUGINS)},
                **({"executor": [sys.executable, "-I", str(executor)]} if executor.exists() else {})}
     for tries in range(100):
         try:
@@ -130,19 +130,19 @@ if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run
     for mirror in (Path.home() / ".agent-workspaces").glob(f"*-{run_id}"):  # emptied for the run (MIR-03), whose clone then fills it
         with tempfile.TemporaryDirectory() as clone:
             shutil.copytree(mirror, clone, symlinks=True, dirs_exist_ok=True)
-            ask("workspace_mirror", {}, f"plugin:git-workspace@{RUN}")
+            ask("workspace_mirror", {}, f"plugin:{PLUGINS[0]}@{RUN}")
             shutil.copytree(clone, mirror, symlinks=True, dirs_exist_ok=True)
-    # What vs-code's hook hands its container (plugins/vs-code/plugin.py), which starts with nothing it was not handed (SBX-42).
-    ask("turn", {"owner": "vs-code"}, f"agent:claude@{RUN}")
-    program = HERE / "plugins/vs-code/host/vscode.py"
-    for folder, name, data in (("/data/data/User", "settings.json", b"{}"), ("/opt/vscode", "vscode.py", program.read_bytes())):
-        ask("sibling_pass", {"helper": "pass_files", "args": [folder, {name: base64.b64encode(data).decode()}]}, f"plugin:vs-code@{RUN}")
-    ask("turn", {}, f"agent:claude@{RUN}")
+    # What a plugin's hook hands a container of its own, which starts with nothing it was not handed (SBX-42): {plugin: {directory there: {file: its bytes in base64}}}.
+    for plugin, handed in json.loads(os.environ.get("STUB_HANDS", "{}")).items():
+        ask("turn", {"owner": plugin}, f"agent:{AGENT}@{RUN}")
+        for folder, files in handed.items():
+            ask("sibling_pass", {"helper": "pass_files", "args": [folder, files]}, f"plugin:{plugin}@{RUN}")
+    ask("turn", {}, f"agent:{AGENT}@{RUN}")
     at = {"collection": "run-records", "key": [run_id]}
     record, _ = ask("records", {"op": "record.get", "args": at})
     if record:  # its id on the services, kept with the run's record as run.sh keeps it
         ask("records", {"op": "record.put", "args": {**at, "value": {**record["value"], "services": [RUN]}, "expect": record["version"]}})
-emit(type="hello", agent="claude", confirms=True)
+emit(type="hello", agent=AGENT, confirms=True)
 time.sleep(BOOT)
 if resumed:
     emit(type="user", text="What was said before the resume")
@@ -153,7 +153,7 @@ MODELS = [{"id": "fable", "name": "Fable", "description": "Fable 5.2 · Most cap
           {"id": "opus", "name": "Opus", "description": "Opus 5.5 · Everyday work"}]
 EFFORTS = ["low", "medium", "high"]
 on = {"model": "fable"}
-emit(type="ready", agent="claude", sides=True, version="9.9.9", model="fable", effort="medium", efforts=EFFORTS, models=MODELS,
+emit(type="ready", agent=AGENT, sides=True, version="9.9.9", model="fable", effort="medium", efforts=EFFORTS, models=MODELS,
      commands=[{"name": "compact", "description": "Summarise the conversation so far", "hint": "[instructions]"},
                {"name": "review", "description": "Review the changes on this branch", "hint": ""},
                {"name": "context", "description": "Show what fills the context window", "hint": ""}])
@@ -295,7 +295,7 @@ for line in sys.stdin:
     elif command["type"] == "model" and any(m["id"] == command.get("id") for m in MODELS):
         on["model"] = command["id"]
         emit(**command)
-    elif command["type"] == "model":  # one it no longer offers (WEB-219): it stays on its own
+    elif command["type"] == "model":  # one it no longer offers: it stays on its own
         emit(type="notice", level="warning", text=f"The model {command.get('id')} is no longer offered: this session runs on {on['model']}.")
         emit(type="model", id=on["model"])
     elif command["type"] == "effort" and command.get("level") in EFFORTS:  # picked, or start_session's

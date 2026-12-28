@@ -121,7 +121,7 @@ def test_a_runs_ids_on_the_services_are_kept_with_its_record_each_once(tmp_path)
     config.keep_service_run(env, "0a1b2c", "0a1b2c-22222222")
     config.keep_service_run(env, "0a1b2c", "0a1b2c-11111111")
     assert config.service_runs(env, "0a1b2c") == ["0a1b2c-22222222", "0a1b2c-11111111"]  # the one opened last, last (pages.py)
-    config.pin(env, "0a1b2c", config.new_record({**env, "RUN_DATE": "20261217"}, config.Project("", config={}, agent="claude", profile="")))
+    config.pin(env, "0a1b2c", config.new_record({**env, "RUN_DATE": "20261217"}, config.Project("", config={}, agent="an-agent", profile="")))
     assert config.service_runs(env, "0a1b2c") == ["0a1b2c-22222222", "0a1b2c-11111111"]  # a new pin keeps them
     keep(env, "0a1b2c", {"services": ["ok-1", 3]})
     assert config.service_runs(env, "0a1b2c") == ["ok-1"]
@@ -134,8 +134,8 @@ def test_a_run_deleted_for_good_is_forgotten_on_each_service_by_each_of_its_ids(
     config.keep_service_run(env, "0a1b2c", "0a1b2c-11111111")
     config.keep_service_run(env, "0a1b2c", "0a1b2c-22222222")
     services.fails["Credentials"] = "no credentials service"
-    services.said["AgentService"] = ["claude: files owned by root"]
-    assert plugin_data.forget(env, "0a1b2c") == ["credentials service: no credentials service", "claude: files owned by root"] * 2
+    services.said["AgentService"] = ["an-agent: files owned by root"]
+    assert plugin_data.forget(env, "0a1b2c") == ["credentials service: no credentials service", "an-agent: files owned by root"] * 2
     assert services.asked == [[name, "forget_run", run] for run in ("0a1b2c-11111111", "0a1b2c-22222222")
                               for name in ("Credentials", "PluginData", "AgentService")]
 

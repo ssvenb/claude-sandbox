@@ -45,7 +45,7 @@ def signed_in(name: str, env=None) -> bool:
 
 def sign_in(name: str, env=None):
     """Starts the agent's sign-in (its `signIn` command, in a container of its image), dropping one of it still under way: {"building": text} each as that image is built
-    first, where there is none (WEB-339), last {"link": what it prints}: the page to sign in at, which ends on a code for sign_in_code."""
+    first, where there is none, last {"link": what it prints}: the page to sign in at, which ends on a code for sign_in_code."""
     with _asked(env, "sign_in", name) as stream:
         for said in stream:
             if "error" in said:
@@ -60,7 +60,7 @@ def sign_in(name: str, env=None):
 def sign_in_code(name: str, code: str, env=None) -> str:
     """Hands the agent's sign-in under way the code its page showed: it signs in with it, then the
     agent's own follow-up runs (after_sign_in); or it says why not. Signed in, what failed of the
-    follow-up ("" where nothing did), for the user to be warned of (WEB-277)."""
+    follow-up ("" where nothing did), for the user to be warned of."""
     if not isinstance(code, str) or not code.strip():
         raise HookFailed("no code")
     failed = _asked(env, "sign_in_code", name, code)

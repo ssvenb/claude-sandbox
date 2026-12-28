@@ -1,5 +1,5 @@
 """src/services/sandbox/host/daemon.py: what it keeps for the driver interface (SBX-17, SBX-18), the sweep (SBX-19),
-the plugins of an open run (WEB-305), and the service client's wrappers of them; the service in this process."""
+the plugins of an open run, and the service client's wrappers of them; the service in this process."""
 import pytest
 from support.poll import until
 
@@ -58,8 +58,8 @@ def test_the_sweep_is_one_callers_until_it_lets_go_of_it(served):
 def test_the_plugins_of_an_open_run_are_the_names_it_was_opened_with_alone(served):
     held, run = Client(env=served.asks), RunSandbox(None, served.asks)
     assert held.run_plugins(RUN) is None and held.run_plugins("") is None
-    run.open_run(RUN, {"ENABLED_PLUGINS": "token-auth  github", "GH_TOKEN": "hunter2"}, agent="a", plugins=[])
-    assert held.run_plugins(RUN) == ["token-auth", "github"]
+    run.open_run(RUN, {"ENABLED_PLUGINS": "a-plugin  another-plugin", "GH_TOKEN": "hunter2"}, agent="a", plugins=[])
+    assert held.run_plugins(RUN) == ["a-plugin", "another-plugin"]
     run.open_run("0b0b0b-1", {"ENABLED_PLUGINS": ""}, agent="a", plugins=[])
     run.open_run("0c0c0c-1", {}, agent="a", plugins=[])
     assert held.run_plugins("0b0b0b-1") == [] and held.run_plugins("0c0c0c-1") is None

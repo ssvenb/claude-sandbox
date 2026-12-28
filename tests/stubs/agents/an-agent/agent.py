@@ -34,6 +34,8 @@ def home(run):
 def start(run):
     if run.env.get("AGENT_MODEL"):
         run.pass_value("AN_AGENT_MODEL", run.env["AGENT_MODEL"])
+    if run.env.get("AGENT_EFFORT"):
+        run.pass_value("AN_AGENT_EFFORT", run.env["AGENT_EFFORT"])
     if auth := run.env.get("AN_AGENT_AUTH"):
         run.credential_proxy_serve("an-agent", [{
             "name": "an-agent", "port": PORT, "upstream": "https://api.example.com", "containers": "sandbox", "allowPaths": ["/v1/"],

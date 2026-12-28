@@ -73,7 +73,7 @@ def start(run):
                 "with a serviceAccount (…@….iam.gserviceaccount.com).")
 
     # A broker of this run from before is gone (VM-58, SBX-26).
-    args = ["--port", str(PORT), "--run-id", env["RUN_ID"], "--project", project, "--region", region, "--service-account", account]
+    args = ["--listen", str(PORT), "--run-id", env["RUN_ID"], "--project", project, "--region", region, "--service-account", account]
     for flag, name in (("--credential-file", "GCP_VM_CREDENTIAL_FILE"), ("--machine-type", "GCP_VM_MACHINE_TYPE"),
                        ("--disk-gb", "GCP_VM_DISK_GB"), ("--image", "GCP_VM_IMAGE"), ("--network", "GCP_VM_NETWORK"),
                        ("--subnetwork", "GCP_VM_SUBNETWORK")):

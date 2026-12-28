@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The core credential proxy: credential-injecting reverse proxies, one per route, each an HTTP handler (_handler_for) for the connections a
 container of a run has to the route (the daemon's tunnels, daemon.py). Any agent or plugin declares routes for it (the service client's
-credential_proxy_serve, src/interfaces/service/host/credproxy.py): upstream-proxy the project's, the claude agent Anthropic's.
+credential_proxy_serve, src/interfaces/service/host/credproxy.py): a plugin the project's, an agent its model's API.
 
 Runs on the HOST, where the long-lived secrets live. The container gets only its tunnels to the routes, so the
 agent can *use* an upstream API without ever holding the key that authenticates to it.
@@ -16,7 +16,7 @@ request (a new key takes effect at once); and refused unless only its owner can 
 Each route in routes.json:
   name           what a container asks for it by
   containers     which containers reach it: sandbox (the agent's), siblings (the run's other
-                 containers beside it, dev-server's demo) or both (default)
+                 containers beside it that take routes) or both (default)
   upstream       scheme://host[:port] every request is forwarded to
   allowMethods   HTTP methods the proxy will relay (default: every method)
   allowPaths     path prefixes the proxy will relay, matched on whole segments; a path with a
@@ -158,7 +158,7 @@ def expand_vars(value: str, env) -> str:
 
 def proxy_for(url: str, env) -> str | None:
     """The proxy `env` names for `url` (its scheme's `<scheme>_proxy`, lower-case first, as urllib
-    takes them), None where it names none or its no_proxy names the url's host (UPX-41)."""
+    takes them), None where it names none or its no_proxy names the url's host."""
     parts = urllib.parse.urlsplit(url)
     scheme = parts.scheme.lower()
     proxy = env.get(f"{scheme}_proxy") or env.get(f"{scheme.upper()}_PROXY")
@@ -196,7 +196,7 @@ class _Proxied(urllib.request.BaseHandler):
 
 def opener_for(upstream: str, env=None):
     """How a route's requests go out (its credential to its upstream alone): no redirect followed,
-    through the proxy `env` names for the upstream (UPX-41), else straight; TLS trusting what this process does (in its container, the host's own
+    through the proxy `env` names for the upstream, else straight; TLS trusting what this process does (in its container, the host's own
     store and Debian's), whatever a run's environment names (STK-16). `env` None: this process's own."""
     if env is None:
         return lambda *args, **kwargs: _open(*args, **kwargs)  # this module's, as it is when asked
@@ -235,7 +235,7 @@ class _Injector:
     an oauth2-client's or a gcp-service-account's minted token as a bearer token. Or, instead of a
     credential, a `provider` (with its `options`): an agent's or a plugin's code that says itself.
     `given(name)`: the entry as it is now, {entry, files: {field: base64}, host_files: {variable: base64}} (the daemon's: the user's
-    executor's to say, UPX-29), in place of a file of this process's."""
+    executor's to say), in place of a file of this process's."""
 
     def __init__(self, spec: dict, provider=None, opener=None, env=None, given=None):
         self.given = given
@@ -375,7 +375,7 @@ class _Injector:
                 token = body["access_token"]
                 lifetime = int(body.get("expires_in", lifetime))
             self._token = token
-            # Renewed 10 minutes before it expires (UPX-13); one of less is minted for each request.
+            # Renewed 10 minutes before it expires; one of less is minted for each request.
             self._expires = time.time() + lifetime - 600
             who = account or "the host's Google account"
             log(f"minted GCP token for {who}{' (downscoped)' if boundary else ''}")
@@ -468,7 +468,7 @@ def _has_dot_segment(path: str) -> bool:
 class _Route:
     """A route, of the routes file this process was started with (`env` None: its own environment,
     AUTH_FILE), or of a route set the credential proxy's daemon serves: its `${VAR}`s and proxy
-    variables from the serving run's environment `env` (CPX-02), its credentials asked of `given(name)` (UPX-29),
+    variables from the serving run's environment `env` (CPX-02), its credentials asked of `given(name)`,
     its provider run by `provider(path, options)` (CPX-03)."""
 
     def __init__(self, cfg: dict, env=None, provider=None, given=None):
@@ -646,7 +646,7 @@ def _handler_for(route: _Route):
             route.credential.succeeded()
 
             url = route.upstream + self.path
-            if urllib.parse.urlsplit(url).netloc != route.netloc:  # never another host (UPX-20)
+            if urllib.parse.urlsplit(url).netloc != route.netloc:  # never another host
                 self._refuse(400, "the sandbox proxy takes a request target that begins with /")
                 return
             req = urllib.request.Request(url, data=body, headers=headers, method=self.command)
@@ -668,8 +668,8 @@ def _handler_for(route: _Route):
 
         def _body(self):
             """The request's body (None: none), framed by Content-Length or chunked; False where it
-            is larger than the route's maxBodyBytes (UPX-33). Raises _Unframed for a body cut short
-            or a chunked one framed wrong: nothing of it is relayed (UPX-40)."""
+            is larger than the route's maxBodyBytes. Raises _Unframed for a body cut short
+            or a chunked one framed wrong: nothing of it is relayed."""
             if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
                 body = b""
                 while True:
@@ -770,7 +770,7 @@ def main(provider=None) -> int:
                         help="your authentications, where a route's auth.credential is looked up")
     parser.add_argument("--check", action="store_true", required=True,
                         help="take the routes as a start would (their credentials read, a GCP token "
-                             "minted), and exit (UPX-08, UPX-23)")
+                             "minted), and exit")
     parser.add_argument("routes_file")
     args = parser.parse_args()
     global AUTH_FILE

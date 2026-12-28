@@ -16,8 +16,8 @@ REPOSITORY = "claude-agent"
 
 
 def tag(agent: str, kind: str, name: str) -> str:
-    """A session's image's tag (INST-33): `claude-agent:<agent>-<name>-<hash>` for a project's
-    (`kind` "project"), `claude-agent:<agent>-group-<name>-<hash>` for a project group's ("group"),
+    """A session's image's tag (INST-33): `REPOSITORY:<agent>-<name>-<hash>` for a project's
+    (`kind` "project"), `REPOSITORY:<agent>-group-<name>-<hash>` for a project group's ("group"),
     whatever its other build args. `<hash>` (the first 12 hex digits of the SHA-256 of
     `<agent>:<kind>:<name>`) keeps apart what the readable part, with what a tag may not hold
     replaced and cut to fit 128 characters, would not (`a b` and `a-b`, INST-132). A rebuild moves

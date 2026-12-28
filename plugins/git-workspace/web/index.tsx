@@ -1,7 +1,7 @@
 // The files a run's checkout changed, beside its chat on a desk and, on a smaller screen, in a tab
-// of its own from a header button (the session's left panel, WEB-97): what host/changes.py says (its
+// of its own from a header button (the session's left panel): what host/changes.py says (its
 // command, api.command in ../plugin.py), asked again every few seconds while the tab is in view. A
-// click on one opens its diff in a tab of its own (its page `diff`, WEB-195).
+// click on one opens its diff in a tab of its own (its page `diff`).
 import { useEffect, useState } from 'react';
 import { askPlugin } from '@ui/api/sessions';
 import type { Session } from '@ui/api/types';

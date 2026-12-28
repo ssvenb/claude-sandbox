@@ -8,6 +8,7 @@ import pytest
 
 from interfaces.driver.host import versions, view_jobs, views
 from support.plugins import worker_call
+from support.standins import AN_AGENT
 from interfaces.plugin.host import plugins
 
 
@@ -53,7 +54,7 @@ def test_the_catalog_lists_the_plugins_in_priority_order_with_their_sources_acti
     # The files the configuration was read from (POLL-05), each as it was then.
     assert set(said["files"]) == {str(polled.file), str(sb.tmp / "settings/settings.json"), str(sb.tmp / "settings/groups/test.json")}
     assert said["files"] == {f: versions.version(f) for f in said["files"]}
-    assert said["agent"] == "claude" and str(sb.home) not in json.dumps({k: v for k, v in said.items() if k != "files"})  # no place of the home is another's to look in
+    assert said["agent"] == AN_AGENT and str(sb.home) not in json.dumps({k: v for k, v in said.items() if k != "files"})  # no place of the home is another's to look in
 
 
 def test_POLL_27_the_files_of_a_settings_directory_behind_a_link_are_named_as_the_service_names_them(sb, polled):
@@ -149,7 +150,7 @@ def test_an_action_takes_its_argument_as_data_and_says_what_failed(sb, polled):
     assert job(sb, "action", "project", "lister", "close", "7") == {"ok": {}}
     assert job(sb, "action", "project", "lister", "close", "--8") == {"error": "no pull request --8"}
     assert job(sb, "action", "project", "lister", "merge", "7") == {"error": "Plugin 'lister' registered no action 'merge'."}
-    # What an action returns is its result (GH-26): {} for nothing.
+    # What an action returns is its result: {} for nothing.
     assert job(sb, "action", "project", "tier", "sweep", "$(touch x); -rf") == {"ok": {"swept": "$(touch x); -rf"}}
     assert job(sb, "action", "project", "tier", "close", "7") == {"error": "Plugin 'tier' registered no action 'close'."}
     assert polled.log.read_text() == "closed 7\nswept $(touch x); -rf\n"
@@ -246,11 +247,11 @@ def test_an_authentication_that_cannot_be_applied_is_a_note_of_the_project(sb, p
 
     def refuse(env, owners):
         raise Die("No authentication 'lead' in auth.json")
-    monkeypatch.setattr(view_jobs, "apply_auth", refuse)
-    said = view_jobs.catalog("project", sb._env({}))
+    with monkeypatch.context() as refusing:
+        refusing.setattr(view_jobs, "apply_auth", refuse)
+        said = view_jobs.catalog("project", sb._env({}))
     assert said["notes"] == ["Its authentications: No authentication 'lead' in auth.json"]
     assert [p["name"] for p in said["plugins"]] == ["lister", "tier", "broken"]
-    monkeypatch.undo()
     assert view_jobs.catalog("project", sb._env({}))["notes"] == []
 
 
@@ -268,14 +269,14 @@ def test_a_plugin_of_the_context_is_loaded_alone_and_one_whose_register_fails_ra
 
 
 def test_a_views_context_has_no_push_paths_of_the_services_environment(sb, polled):
-    """TOK-40, TOK-61: PUSH_PATHS and PUSH_DENIED_PATHS are a run's, never a view's."""
+    """PUSH_PATHS and PUSH_DENIED_PATHS are a run's, never a view's."""
     ctx = view_jobs.Context("project", sb._env({"PUSH_PATHS": '["x/**"]', "PUSH_DENIED_PATHS": '["y/**"]'}))
     assert not {"PUSH_PATHS", "PUSH_DENIED_PATHS"} & set(ctx.env)
 
 
 def test_the_catalog_tells_the_projects_repo_and_a_plugin_left_unset_is_still_viewed(sb, polled):
-    """WEB-182 (Resolve's first message to a project group's run takes the project's repo from its
-    view): the core's REPO_URL, from the plugin setting that declares it (git-workspace's `repo`, a
+    """(The first message that resolves an issue takes, for a project group's run, the project's repo from its
+    view): the core's REPO_URL, from the plugin setting that declares it (`repo`, a
     stand-in's here). A view is not a run: a plugin whose requiredEnv is unmet is not validated
     away, its source answers and its part shows (as `run.sh --web`'s did, #277 review)."""
     (polled.root / "cloner").mkdir()
@@ -323,7 +324,7 @@ def process(sb, *argv, given="", **env):
     "    api.source('none', 60, lambda view: None)\n    api.source('s', 60, lambda view: {'on_status': ['host/notify.sh', 'declared']})\n"],
     ids=["declared", "a-sources"])
 def test_a_status_command_becomes_the_job_the_change_on_its_input(sb, polled, register):
-    """PLG-32, PLG-40, POLL-44: the one register(api) declared, else the one a source of the plugin's returns; run from
+    """PLG-40, POLL-44: the one register(api) declared, else the one a source of the plugin's returns; run from
     the user's home, the change of status as JSON on its standard input."""
     polled.write("lister", "plugin.py", f"def register(api):\n{register}")
     (polled.root / "lister/host").mkdir()

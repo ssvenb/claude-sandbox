@@ -2,7 +2,7 @@
 """The copilot agent's routes through the core credential proxy: run by agent.py on the HOST, it
 prints the JSON array credential_proxy_serve takes.
 
-    routes.py --port N (--token NAME | --login CONFIG) [--token-fd FD]
+    routes.py --first-port N (--token NAME | --login CONFIG) [--token-fd FD]
 
 github        GitHub's API, its /copilot_internal endpoints alone (the account, its Copilot plan and
               endpoints, managed settings), at port N: COPILOT_DEBUG_GITHUB_API_URL in the container.
@@ -76,7 +76,7 @@ def route(name: str, port: int, upstream: str, auth: dict, **extra) -> dict:
 def plan(port: int, auth: dict, token: str) -> list[dict]:
     local = "http://127.0.0.1:{}"
     return [
-        route("github", port, GITHUB_API, auth, allowPaths=["/copilot_internal/"], allowMethods=["GET", "POST"],
+        route("github-api", port, GITHUB_API, auth, allowPaths=["/copilot_internal/"], allowMethods=["GET", "POST"],
               containerEnv={"COPILOT_DEBUG_GITHUB_API_URL": local.format(port)},
               credentialEnv=["COPILOT_GITHUB_TOKEN"]),
         route("copilot-api", port + 1, copilot_api(token), auth,
@@ -86,7 +86,7 @@ def plan(port: int, auth: dict, token: str) -> list[dict]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", type=int, required=True)
+    ap.add_argument("--first-port", type=int, required=True)
     who = ap.add_mutually_exclusive_group(required=True)
     who.add_argument("--token", help="the copilot-token authentication Copilot runs with")
     who.add_argument("--login", metavar="CONFIG", help="your Copilot CLI config.json, whose login it runs with")
@@ -99,7 +99,7 @@ def main(argv=None) -> int:
         return refuse(Die(str(e)), "copilot")
     except Error as e:
         return refuse(Die(e.message), "copilot")
-    print(json.dumps(plan(args.port, auth, token), separators=(",", ":")))
+    print(json.dumps(plan(args.first_port, auth, token), separators=(",", ":")))
     return 0
 
 

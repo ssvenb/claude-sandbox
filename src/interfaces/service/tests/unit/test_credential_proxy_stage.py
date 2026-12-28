@@ -1,5 +1,5 @@
 """src/interfaces/service/host/credproxy.py: credential_proxy_serve, the core credential proxy any agent's
-or plugin's host hook declares routes with. upstream-proxy's tests (plugins/upstream-proxy) cover
+or plugin's host hook declares routes with. The tests of the plugin that a project's routes are declared with cover
 what a plugin's routes get; these, what is the core's own."""
 import base64
 import json
@@ -83,10 +83,10 @@ class Owned(Helpers):
 
 def agent(stage):
     """The agent's owner: no say over the run's other containers."""
-    return stage.spec.own("claude", "Agent 'claude'", siblings=False), Owned(stage.spec, "Agent 'claude'", stage.env)
+    return stage.spec.own("an-agent", "Agent 'an-agent'", siblings=False), Owned(stage.spec, "Agent 'an-agent'", stage.env)
 
 
-def plugin(stage, name="upstream-proxy"):
+def plugin(stage, name="a-plugin"):
     return stage.spec.own(name, f"Plugin '{name}'"), Owned(stage.spec, f"Plugin '{name}'", stage.env)
 
 
@@ -96,20 +96,20 @@ def test_an_agents_routes_are_served_as_its_route_set_and_reach_the_sandbox_with
     owner, h = agent(stage)
     route = {**ROUTE, "containerEnv": {"BASE": "http://127.0.0.1:18080"}, "credentialEnv": ["TOKEN"]}
     with owner:
-        serve.credential_proxy_serve(h, "claude", [route])
+        serve.credential_proxy_serve(h, "an-agent", [route])
     [(op, token, name, routes, env)] = proxy.asked
-    assert (op, token, name, routes) == ("serve", "agent:claude@abc123-0000.sig", "claude", [route])
+    assert (op, token, name, routes) == ("serve", "agent:an-agent@abc123-0000.sig", "an-agent", [route])
     assert env["RUN_ID"] == "abc123" and env["HOME"] == stage.env["HOME"]
-    assert "🔒 claude: api (sandbox) proxied from the host" in capsys.readouterr().out
+    assert "🔒 an-agent: api (sandbox) proxied from the host" in capsys.readouterr().out
     assert files == {"s0": ("pass_files", {"routes": "18080 api 1\n"})}
-    assert stage.spec.entries == ["secret:/run/credential-proxy/claude:s0",
+    assert stage.spec.entries == ["secret:/run/credential-proxy/an-agent:s0",
                                   "env:BASE=http://127.0.0.1:18080", "env:TOKEN=proxied-on-the-host"]
     stage.finish()
-    assert proxy.asked[-1] == ("stop", "agent:claude@abc123-0000.sig", "claude")  # the run's exit stops it
+    assert proxy.asked[-1] == ("stop", "agent:an-agent@abc123-0000.sig", "an-agent")  # the run's exit stops it
 
 
 def test_a_plugins_routes_reach_a_sibling_on_their_own_not_as_a_copy(stage, proxy, files):
-    """UPX-11: a file of its own for each kind, two routes on one port among them; a route without a port has none there either."""
+    """A file of its own for each kind, two routes on one port among them; a route without a port has none there either."""
     owner, h = plugin(stage)
     routes = [{**ROUTE, "containers": "both", "containerEnv": {"URL": "http://127.0.0.1:${PORT_OF}"}},
               {**ROUTE, "name": "demo", "port": 18082, "containers": "siblings", "brief": False, "credentialEnv": ["KEY"]},
@@ -117,13 +117,13 @@ def test_a_plugins_routes_reach_a_sibling_on_their_own_not_as_a_copy(stage, prox
               {**ROUTE, "name": "agents", "port": 18082}]
     with owner:
         h.env["PORT_OF"] = "18080"
-        serve.credential_proxy_serve(h, "upstream-proxy", json.dumps(routes))
+        serve.credential_proxy_serve(h, "a-plugin", json.dumps(routes))
     assert files == {"s0": ("pass_files", {"routes": "18080 api 1\n18082 agents 1\n"}),
                      "s1": ("sibling_pass pass_files", {"routes": "18080 api 1\n18082 demo 0\n"})}
-    assert stage.spec.entries == ["secret:/run/credential-proxy/upstream-proxy:s0",
+    assert stage.spec.entries == ["secret:/run/credential-proxy/a-plugin:s0",
                                   "env:URL=http://127.0.0.1:18080"]
-    assert stage.spec.spec_of("upstream-proxy") == [
-        "secret:/run/credential-proxy/upstream-proxy:s1",
+    assert stage.spec.spec_of("a-plugin") == [
+        "secret:/run/credential-proxy/a-plugin:s1",
         "env:URL=http://127.0.0.1:18080", "env:KEY=proxied-on-the-host"]
 
 
@@ -132,18 +132,18 @@ def test_an_agents_routes_reach_no_other_container(stage, proxy):
     for containers in ("both", "siblings", None):
         route = {**ROUTE, "containers": containers} if containers else {k: v for k, v in ROUTE.items() if k != "containers"}
         owner, h = agent(stage)
-        with owner, pytest.raises(Refused, match="Agent 'claude': only a plugin's routes reach the run's other containers"):
-            serve.credential_proxy_serve(h, "claude", [route])
+        with owner, pytest.raises(Refused, match="Agent 'an-agent': only a plugin's routes reach the run's other containers"):
+            serve.credential_proxy_serve(h, "an-agent", [route])
     assert proxy.asked == []
 
 
 @pytest.mark.parametrize("instance, routes, message", [
     ("Claude", [ROUTE], "is not a credential proxy's name"),
     ("../x", [ROUTE], "is not a credential proxy's name"),
-    ("claude", [], "takes a non-empty JSON array of routes"),
-    ("claude", {"name": "api"}, "takes a non-empty JSON array of routes"),
-    ("claude", "not json", "takes a non-empty JSON array of routes"),
-    ("claude", ["api"], "takes a non-empty JSON array of routes"),
+    ("an-agent", [], "takes a non-empty JSON array of routes"),
+    ("an-agent", {"name": "api"}, "takes a non-empty JSON array of routes"),
+    ("an-agent", "not json", "takes a non-empty JSON array of routes"),
+    ("an-agent", ["api"], "takes a non-empty JSON array of routes"),
 ])
 def test_what_is_not_a_proxy_is_refused(stage, proxy, instance, routes, message):
     owner, h = plugin(stage)
@@ -153,29 +153,29 @@ def test_what_is_not_a_proxy_is_refused(stage, proxy, instance, routes, message)
 
 
 def test_routes_whose_credential_cannot_be_used_stop_the_run_before_they_are_served(stage, proxy, tmp_path):
-    """UPX-08: taken as the proxy takes them, with the run's environment, before `serve`."""
+    """Taken as the proxy takes them, with the run's environment, before `serve`."""
     auth = tmp_path / "auth.json"
     auth.write_text(json.dumps({"k": {"type": "api-key"}}))
     auth.chmod(0o600)
     stage.env["SANDBOX_SETTINGS_DIR"] = str(tmp_path)
     owner, h = plugin(stage)
-    with owner, pytest.raises(Refused, match="(?s)Plugin 'upstream-proxy': the routes cannot be served.*auth.credential 'k' lacks key"):
-        serve.credential_proxy_serve(h, "upstream-proxy", [{**ROUTE, "auth": {"credential": "k"}}])
+    with owner, pytest.raises(Refused, match="(?s)Plugin 'a-plugin': the routes cannot be served.*auth.credential 'k' lacks key"):
+        serve.credential_proxy_serve(h, "a-plugin", [{**ROUTE, "auth": {"credential": "k"}}])
     assert proxy.asked == []
 
 
 def test_a_provider_that_is_no_agents_or_plugins_stops_the_run(stage, proxy):
     owner, h = agent(stage)
-    with owner, pytest.raises(Refused, match="(?s)Agent 'claude': the routes cannot be served.*is not a provider"):
-        serve.credential_proxy_serve(h, "claude", [{**ROUTE, "auth": {"provider": "/etc/passwd"}}])
+    with owner, pytest.raises(Refused, match="(?s)Agent 'an-agent': the routes cannot be served.*is not a provider"):
+        serve.credential_proxy_serve(h, "an-agent", [{**ROUTE, "auth": {"provider": "/etc/passwd"}}])
     assert proxy.asked == []
 
 
 def test_what_the_credential_proxy_refuses_stops_the_run_saying_why(stage, proxy):
-    proxy.refuse = Error("refused", "plugin:upstream-proxy@abc123-0000 may not call serve: its run is not open")
+    proxy.refuse = Error("refused", "plugin:a-plugin@abc123-0000 may not call serve: its run is not open")
     owner, h = plugin(stage)
-    with owner, pytest.raises(Refused, match="Plugin 'upstream-proxy': the credential proxy: .*its run is not open"):
-        serve.credential_proxy_serve(h, "upstream-proxy", [ROUTE])
+    with owner, pytest.raises(Refused, match="Plugin 'a-plugin': the credential proxy: .*its run is not open"):
+        serve.credential_proxy_serve(h, "a-plugin", [ROUTE])
     assert stage.spec.entries == []
 
 
@@ -184,7 +184,7 @@ def test_the_run_is_opened_on_the_credential_proxy_first_where_it_is_not_yet(sta
     stage.spec.state[serve.OPEN] = lambda: opened.append(len(proxy.asked))
     owner, h = plugin(stage)
     with owner:
-        serve.credential_proxy_serve(h, "upstream-proxy", [ROUTE])
+        serve.credential_proxy_serve(h, "a-plugin", [ROUTE])
     assert opened == [0] and [a[0] for a in proxy.asked] == ["serve"]
 
 

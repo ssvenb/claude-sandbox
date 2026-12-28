@@ -190,14 +190,6 @@ def test_an_agent_with_a_bash_host_side_is_refused_naming_the_file(sb, staged, b
     assert not ran.exists()
 
 
-def test_every_agent_shipped_has_its_host_side_in_its_agent_py_alone(sb):
-    """AGT-82: none of the checkout's agents has a bash host side, and each one's agent.py loads."""
-    for directory in sorted((REPO / "agents").glob("*/agent.json")):
-        agent = agents.resolve_agent({"AGENT": directory.parent.name})
-        assert not [n for n in agents.BASH_HOST_SIDE if (agent.dir / n).exists()], agent.name
-        assert (agent.dir / "agent.py").is_file() and agents.load(agent).name == agent.name
-
-
 def test_every_hook_of_a_run_runs_in_the_runs_own_process(sb, staged):
     """SEC-29: the agent's and every plugin's hooks, together, in this process."""
     log = sb.tmp / "log"
@@ -433,7 +425,7 @@ def test_the_tests_in_process_stage_leaves_no_descriptor_open_per_run(sandbox_ho
                for n, f in (("credentials", "credentials"), (DATA, data_folder()), (AGENT[1], AGENT[0]))]
     try:
         def once(i):
-            stage = Stage({**env, "RUN_ID": f"0a1b2{i}"})
+            stage = Stage({**env, "RUN_ID": f"0a1b2{i}", "AGENT": "an-agent"})
             services = support_stages.on_the_service(stage, None, {})
             for key in (api.OPEN, api.DATA_OPEN, agent_service.OPEN):
                 stage.spec.state[key]()

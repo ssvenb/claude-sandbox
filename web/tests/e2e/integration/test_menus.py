@@ -1,8 +1,39 @@
 """The web UI in a real browser (the menus: a project's plugins, roles and their models, this machine's settings, groups and authentications), on the dashboard of
-web/tests/e2e/conftest.py (`board`)."""
+tests/support/board.py (`board`)."""
 import json
 
-from support.browser import RUN, choices, choose
+import pytest
+
+from support.browser import choices, choose
+
+KINDS = ["github-app", "gcp-service-account"]
+ENTRY = {"type": "object", "title": "kind", "fields": [{"key": "kind", "type": "enum", "choices": KINDS, "label": "Kind", "required": True},
+                                                       {"key": "auth", "type": "auth", "auth": KINDS, "label": "Authentication", "required": True}]}
+# Plugins with a setting of each shape the forms draw and each file one is made in, beside the stand-ins.
+SHIPPED = {
+    "cloner": {"title": "Cloner", "settings": [{"key": "from", "type": "string", "label": "Cut from"}, {"key": "guard", "scope": "group", "type": "boolean", "label": "Guard"}]},
+    "toggles": {"title": "Toggles and more", "enabledBy": "settings", "settings": [{"key": "fast", "type": "boolean", "label": "Fast"}, {"key": "deep", "type": "boolean", "label": "Deep"}]},
+    "builder": {"title": "Builder", "enabledBy": "settings", "settings": [{"key": "apt", "type": "list", "label": "apt packages"}]},
+    "routed": {"title": "Routed", "enabledBy": "settings", "settings": [{"key": "routes", "type": "list", "label": "Routes", "items": {"type": "object", "title": "name", "fields": [
+        {"key": "name", "type": "string", "label": "Name", "required": True}, {"key": "port", "type": "integer", "label": "Port", "required": True, "min": 1},
+        {"key": "upstream", "type": "string", "label": "Upstream", "required": True},
+        {"key": "auth", "type": "object", "label": "Authentication", "fields": [{"key": "credential", "type": "auth", "auth": ["api-key"], "label": "Credential"}]}]}}]},
+    "certs": {"title": "Certificates", "scope": "system", "settings": [{"key": "dir", "type": "path", "label": "Directory"}]},
+    "forge": {"title": "Forge", "scope": "group", "settings": [{"key": "resolve", "scope": "system", "type": "role", "label": "Resolve as", "placeholder": "Ask each time"}]},
+    "keys": {"title": "Keys", "enabledBy": "settings",
+             "authTypes": {"github-app": {"required": ["appId", "privateKeyFile"], "optional": ["host"], "secrets": []},
+                           "gcp-service-account": {"required": [], "optional": ["project"], "secrets": []}, "api-key": {"required": ["key"], "optional": [], "secrets": ["key"]}},
+             "settings": [{"key": key, "scope": scope, "type": "list", "label": label, "items": ENTRY, **more, "kinds": {kind: {"env": f"KEYS_{n}", "fills": {}} for n, kind in enumerate(KINDS)}}
+                          for key, scope, label, more in (("tokens", "role", "Tokens", {}), ("viewed", "group", "Tokens without a role", {"withoutRole": True}))]},
+}
+
+
+@pytest.fixture(autouse=True)
+def shipped(board):
+    """SHIPPED among the plugins of the board's checkout."""
+    for name, manifest in SHIPPED.items():
+        (board.web_json.parent / "plugins" / name).mkdir()
+        (board.web_json.parent / "plugins" / name / "plugin.json").write_text(json.dumps({"name": name, "scope": "project", **manifest}))
 
 
 def test_the_gear_configures_the_projects_plugins_in_its_file(board):
@@ -11,79 +42,79 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     picked from those there are."""
     file = board.project.parent / ".config/claude-sandbox/projects/proj.json"
     file.write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git",
-                                "plugins": {"git-workspace": {"enabled": True, "baseBranch": "dev", "extra": 1},
+                                "plugins": {"cloner": {"enabled": True, "from": "dev", "extra": 1},
                                             "retired": {"x": 1}}}))
     board.click("button[aria-label='Settings']")
-    board.wait_for_selector("dialog[open] [data-nav='plugin-virtualization']:has-text('Docker and VMs')")  # its readable name
+    board.wait_for_selector("dialog[open] [data-nav='plugin-toggles']:has-text('Toggles and more')")  # its readable name
     assert board.eval_on_selector_all("dialog[open] .path .crumb, dialog[open] .path h2", "es => es.map(e => e.textContent)") == [
         "Projects", "work", "proj"]  # where the sheet is: the layers above it, then its name
-    assert board.is_visible("select[name='group']") and not board.is_visible("input[name='plugins.git-workspace.baseBranch']")  # one section at a time
+    assert board.is_visible("select[name='group']") and not board.is_visible("input[name='plugins.cloner.from']")  # one section at a time
     assert not board.query_selector("dialog .nav .lamp")  # the nav: names alone
-    assert board.input_value("input[name='plugins.git-workspace.baseBranch']") == "dev"
+    assert board.input_value("input[name='plugins.cloner.from']") == "dev"
     assert board.input_value("input[name='repo']") == "https://github.com/o/proj.git"  # the repo it works on: the sandbox's own (CFG-04)
     assert board.input_value("select[name='group']") == "work"
     assert board.eval_on_selector_all("select[name='group'] option", "os => os.map(o => o.value)") == ["", "work", "home"]
-    assert "extra" in board.text_content("[data-card='plugin-git-workspace'] .kept")
-    assert not board.query_selector("[data-card='plugin-ca-certs']")  # this machine's
-    assert not board.query_selector("[data-card='plugin-token-auth']")  # a role's, per group: nothing of it here
-    # Run by their settings: no switch of their own; git-workspace by its own (GW-01).
-    for name in ("permissions", "virtualization", "project-setup", "upstream-proxy"):
+    assert "extra" in board.text_content("[data-card='plugin-cloner'] .kept")
+    assert not board.query_selector("[data-card='plugin-certs']")  # this machine's
+    assert not board.query_selector("[data-card='plugin-keys']")  # a role's, per group: nothing of it here
+    # Run by their settings: no switch of their own; cloner by its own.
+    for name in ("toggles", "builder", "routed"):
         assert not board.query_selector(f"button[name='enabled-{name}']"), name
-    assert board.get_attribute("button[name='enabled-git-workspace']", "aria-checked") == "true"
-    assert board.get_attribute("button[name='enabled-dev-server']", "aria-checked") == "false"  # every switch off until switched on
-    assert board.query_selector("[data-card='plugin-permissions']")  # what the agent may do: the project's now
+    assert board.get_attribute("button[name='enabled-cloner']", "aria-checked") == "true"
+    assert board.get_attribute("button[name='enabled-another-plugin']", "aria-checked") == "false"  # every switch off until switched on
+    assert board.query_selector("[data-card='plugin-toggles']")
     assert not board.query_selector("select[name='agent']")  # which agent runs: the group's (SET-48)
 
     # A plugin of toggles: switching one on is what runs it.
     board.select_option("select[name='group']", "home")
-    board.click("[data-nav='plugin-virtualization']")  # the section picked in the nav shows, the others stay in the form
+    board.click("[data-nav='plugin-toggles']")  # the section picked in the nav shows, the others stay in the form
     assert not board.is_visible("select[name='group']")
-    board.click("button[name='plugins.virtualization.kvm']")
+    board.click("button[name='plugins.toggles.fast']")
 
     # Lists: + Add a row each; one left empty is not saved.
-    deps = "[data-card='plugin-project-setup'] .field:has(label:text-is('apt packages'))"
-    board.click("[data-nav='plugin-project-setup']")
+    deps = "[data-card='plugin-builder'] .field:has(label:text-is('apt packages'))"
+    board.click("[data-nav='plugin-builder']")
     board.click(deps + " button.add")
-    board.fill("input[name='plugins.project-setup.apt.0']", "ripgrep")
+    board.fill("input[name='plugins.builder.apt.0']", "ripgrep")
     board.click(deps + " button.add")
 
     # A route: an object in a list, with what it may be called with (its credential) in it.
-    routes = "[data-card='plugin-upstream-proxy']"
-    board.click("[data-nav='plugin-upstream-proxy']")
+    routes = "[data-card='plugin-routed']"
+    board.click("[data-nav='plugin-routed']")
     board.click(routes + " .field:has(label:text-is('Routes')) > .control > .entries > button.add")
-    board.fill("input[name='plugins.upstream-proxy.routes.0.name']", "api")
-    board.fill("input[name='plugins.upstream-proxy.routes.0.upstream']", "https://api.example.com")
-    assert board.query_selector("[name^='plugins.upstream-proxy.routes.0.auth']")
+    board.fill("input[name='plugins.routed.routes.0.name']", "api")
+    board.fill("input[name='plugins.routed.routes.0.upstream']", "https://api.example.com")
+    assert board.query_selector("[name^='plugins.routed.routes.0.auth']")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog .error:has-text('routes[0].port is required')")  # the server's check
     assert json.loads(file.read_text())["group"] == "work"  # nothing saved
-    board.fill("input[name='plugins.upstream-proxy.routes.0.port']", "8081")
+    board.fill("input[name='plugins.routed.routes.0.port']", "8081")
 
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(file.read_text()) == {
         "group": "home", "repo": "https://github.com/o/proj.git",
-        "plugins": {"git-workspace": {"enabled": True, "baseBranch": "dev", "extra": 1}, "retired": {"x": 1},
-                    "virtualization": {"kvm": True}, "project-setup": {"apt": ["ripgrep"]},
-                    "upstream-proxy": {"routes": [{"name": "api", "upstream": "https://api.example.com", "port": 8081}]}}}
+        "plugins": {"cloner": {"enabled": True, "from": "dev", "extra": 1}, "retired": {"x": 1},
+                    "toggles": {"fast": True}, "builder": {"apt": ["ripgrep"]},
+                    "routed": {"routes": [{"name": "api", "upstream": "https://api.example.com", "port": 8081}]}}}
 
     board.click("button[aria-label='Settings']")  # opens on what the file holds now
     board.wait_for_selector("dialog[open] input[type=search]")  # read: the form, not the spinner
-    assert board.get_attribute("button[name='plugins.virtualization.kvm']", "aria-checked") == "true"
-    board.fill("input[type=search]", "base branch")  # the filter keeps the matching settings
-    board.wait_for_selector("input[name='plugins.git-workspace.baseBranch']", state="visible")  # its section shown
-    assert not board.is_visible("button[name='plugins.virtualization.kvm']")
+    assert board.get_attribute("button[name='plugins.toggles.fast']", "aria-checked") == "true"
+    board.fill("input[type=search]", "cut from")  # the filter keeps the matching settings
+    board.wait_for_selector("input[name='plugins.cloner.from']", state="visible")  # its section shown
+    assert not board.is_visible("button[name='plugins.toggles.fast']")
 
     # The JSON view edits the whole file; a typo there is reported, not saved.
     board.click(".modes button:has-text('JSON')")
     text = board.input_value("textarea[name='json']")
-    assert json.loads(text)["plugins"]["git-workspace"] == {"enabled": True, "baseBranch": "dev", "extra": 1}  # "extra": what no form control holds stays
+    assert json.loads(text)["plugins"]["cloner"] == {"enabled": True, "from": "dev", "extra": 1}  # "extra": what no form control holds stays
     edited = json.loads(text)
-    edited["plugins"]["git-workspace"]["baseBranch"] = "main"
+    edited["plugins"]["cloner"]["from"] = "main"
     text = json.dumps(edited)
     board.fill("textarea[name='json']", text)
     board.click(".modes button:has-text('Form')")
-    assert board.input_value("input[name='plugins.git-workspace.baseBranch']") == "main"
+    assert board.input_value("input[name='plugins.cloner.from']") == "main"
     board.click(".modes button:has-text('JSON')")
     board.fill("textarea[name='json']", "{oops")
     board.click("dialog button[type=submit]")
@@ -91,17 +122,17 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.fill("textarea[name='json']", text)
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
-    assert json.loads(file.read_text())["plugins"]["git-workspace"] == {"enabled": True, "baseBranch": "main", "extra": 1}
+    assert json.loads(file.read_text())["plugins"]["cloner"] == {"enabled": True, "from": "main", "extra": 1}
 
 
 def test_a_roles_form_offers_the_effort_and_the_listed_models_where_the_groups_agent_takes_them(board):
-    """WEB-186..WEB-189, SET-64: work runs claude (both), home copilot (neither); this HOME has no
-    Claude login, so its models cannot be listed: the form says why and keeps the saved one."""
+    """WEB-186..WEB-189, SET-64: work runs an agent that takes both, home one that takes neither; there is no
+    token of the first's, so its models cannot be listed: the form says why and keeps the saved one."""
     home = board.project.parent / ".config/claude-sandbox"
     (home / "groups").mkdir(exist_ok=True)
-    (home / "groups/home.json").write_text(json.dumps({"agent": "copilot"}))
+    (home / "groups/home.json").write_text(json.dumps({"agent": "another-agent"}))
     roles = home / "roles.json"
-    roles.write_text(json.dumps({"coder": {"groupSettings": {"work": {"model": "claude-fable-5-2"}}}}))
+    roles.write_text(json.dumps({"coder": {"groupSettings": {"work": {"model": "large-1"}}}}))
     board.click("button[aria-label='Roles']")
     board.click("button[aria-label='Edit role coder']")
     board.wait_for_selector("dialog[open] form h2:text-is('coder')")
@@ -111,53 +142,33 @@ def test_a_roles_form_offers_the_effort_and_the_listed_models_where_the_groups_a
     board.wait_for_selector("[data-card='group-work'] .models .note.error")
     assert "The models cannot be listed" in board.inner_text("[data-card='group-work'] .models .note")
     assert board.is_disabled("select[name='groupSettings.work.model']")
-    assert board.input_value("select[name='groupSettings.work.model']") == "claude-fable-5-2"
+    assert board.input_value("select[name='groupSettings.work.model']") == "large-1"
     assert not board.query_selector("[name='groupSettings.home.effort']") and not board.query_selector("[name='groupSettings.home.model']")
     board.select_option(effort, "high")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
-    assert json.loads(roles.read_text())["coder"] == {"groupSettings": {"work": {"model": "claude-fable-5-2", "effort": "high"}}}
+    assert json.loads(roles.read_text())["coder"] == {"groupSettings": {"work": {"model": "large-1", "effort": "high"}}}
 
 
 def test_saving_a_role_whose_model_is_no_longer_listed_removes_it_from_roles_json(board):
-    """WEB-190, WEB-191: group home runs deepseek, whose API (its profile's apiUrl, a local stand-in)
-    no longer lists the role's model; the form shows none picked, and saving it removes the model."""
-    import http.server
-    import threading
-
-    class Api(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802
-            body = json.dumps({"object": "list", "data": [{"id": "deepseek-v4-pro"}, {"id": "deepseek-v4-flash"}]}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *_):
-            pass
-    server = http.server.HTTPServer(("127.0.0.1", 0), Api)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        home = board.project.parent / ".config/claude-sandbox"
-        (home / "auth.json").write_text(json.dumps({"ds": {"type": "api-key", "key": "sk-ds-secret"}}))
-        (home / "auth.json").chmod(0o600)
-        (home / "settings.json").write_text(json.dumps({"groups": ["work", "home"], "agents": {"deepseek": {"profiles": [
-            {"name": "p", "auth": "ds", "apiUrl": f"http://127.0.0.1:{server.server_port}"}]}}}))
-        (home / "groups").mkdir(exist_ok=True)
-        (home / "groups/home.json").write_text(json.dumps({"agent": "deepseek", "agentProfile": "p"}))
-        roles = home / "roles.json"
-        roles.write_text(json.dumps({"coder": {"groupSettings": {"home": {"model": "deepseek-v3-retired"}, "work": {"effort": "high"}}}}))
-        board.click("button[aria-label='Roles']")
-        board.click("button[aria-label='Edit role coder']")
-        board.wait_for_selector("dialog[open] form h2:text-is('coder')")
-        board.click("[data-nav='group-home']")
-        model = "select[name='groupSettings.home.model']"
-        board.wait_for_selector(model + ":not([disabled]) option[value='deepseek-v4-flash']", state="attached")  # listed
-        assert board.input_value(model) == ""  # the saved one is not among them: none picked
-        board.click("dialog button[type=submit]")
-        board.wait_for_selector("dialog[open]", state="detached")
-    finally:
-        server.shutdown()
+    """WEB-190, WEB-191: group home runs an agent whose models, listed with its profile's token,
+    no longer have the role's; the form shows none picked, and saving it removes the model."""
+    home = board.project.parent / ".config/claude-sandbox"
+    (home / "auth.json").write_text(json.dumps({"mine": {"type": "an-agent-token", "token": "s3cret"}}))
+    (home / "auth.json").chmod(0o600)
+    (home / "settings.json").write_text(json.dumps({"groups": ["work", "home"], "agents": {"an-agent": {"profiles": [{"name": "p", "auth": "mine"}]}}}))
+    (home / "groups/home.json").write_text(json.dumps({"agent": "an-agent", "agentProfile": "p"}))
+    roles = home / "roles.json"
+    roles.write_text(json.dumps({"coder": {"groupSettings": {"home": {"model": "retired"}, "work": {"effort": "high"}}}}))
+    board.click("button[aria-label='Roles']")
+    board.click("button[aria-label='Edit role coder']")
+    board.wait_for_selector("dialog[open] form h2:text-is('coder')")
+    board.click("[data-nav='group-home']")
+    model = "select[name='groupSettings.home.model']"
+    board.wait_for_selector(model + ":not([disabled]) option[value='small']", state="attached")  # listed
+    assert board.input_value(model) == ""  # the saved one is not among them: none picked
+    board.click("dialog button[type=submit]")
+    board.wait_for_selector("dialog[open]", state="detached")
     coder = json.loads(roles.read_text())["coder"]
     assert "model" not in coder["groupSettings"].get("home", {})  # its runs start on the agent's default
     assert coder["groupSettings"]["work"] == {"effort": "high"}  # the rest of the role as it was
@@ -171,7 +182,7 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
                                                 "openai": {"type": "api-key", "key": "never-shown"}, "gcs": {"type": "gcp-service-account"}}))
     (home / "auth.json").chmod(0o600)
     roles = home / "roles.json"
-    tokens = lambda name: {"token-auth": {"tokens": [{"kind": "github-app", "auth": name}]}}  # noqa: E731
+    tokens = lambda name: {"keys": {"tokens": [{"kind": "github-app", "auth": name}]}}  # noqa: E731
     roles.write_text(json.dumps({"coder": {"label": "Coder", "description": "Writes code.", "groupSettings": {"work": {"plugins": tokens("coder")}}}}))
     board.click("button[aria-label='Roles']")
     board.wait_for_selector("dialog[open] form h2:text-is('Roles')")
@@ -198,17 +209,16 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     assert board.eval_on_selector("textarea[name='briefing']", "e => e.getBoundingClientRect().height") >= 300  # a page of text
     board.fill("textarea[name='briefing']", "You write code.")
     heads = board.eval_on_selector_all("[data-card=group-home] h4.group", "hs => hs.map(h => h.textContent)")
-    # each owner's under its name (Claude Code's MCP servers, the mermaid plugin's switch, the orchestrator's switch and limits, token-auth's
-    # methods); who works on the repo is the group's
-    assert heads == ["Claude Code", "Mermaid diagrams", "Orchestrator", "Authentication methods"]
+    # each owner's under its name; who works on the repo is the group's
+    assert heads == ["A Plugin", "A Token Provider", "Keys"]
     assert board.query_selector("[data-card=group-home] input[name='groupSettings.home.targetBranch']")  # the sandbox's own, a role's
     options = lambda sel: board.eval_on_selector_all(sel + " option", "os => os.map(o => o.value)")  # noqa: E731
-    assert board.input_value("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']") == "coder"
-    assert options("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']") == ["", "coder", "gcs", "reviewer"]  # either kind
+    assert board.input_value("select[name='groupSettings.work.plugins.keys.tokens.0.auth']") == "coder"
+    assert options("select[name='groupSettings.work.plugins.keys.tokens.0.auth']") == ["", "coder", "gcs", "reviewer"]  # either kind
     assert "never-shown" not in board.content()  # names, never what they hold
     board.click("[data-nav='group-work']")
     board.click("[data-card='group-work'] .item .head .toggle")
-    board.select_option("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']", "reviewer")
+    board.select_option("select[name='groupSettings.work.plugins.keys.tokens.0.auth']", "reviewer")
     board.click("dialog .path .crumb:text-is('Roles')")  # the path leads back to the list, dropping what was typed
     board.wait_for_selector("dialog[open] form h2:text-is('Roles')")
     board.click("button[aria-label='Edit role coder']")
@@ -217,7 +227,7 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     board.fill("textarea[name='briefing']", "You write code.")
     board.click("[data-nav='group-work']")
     board.click("[data-card='group-work'] .item .head .toggle")
-    board.select_option("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']", "reviewer")
+    board.select_option("select[name='groupSettings.work.plugins.keys.tokens.0.auth']", "reviewer")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(roles.read_text())["coder"] == {
@@ -237,7 +247,7 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     assert [s["role"] for s in started if s["kind"] == "run"] == ["reviewer"]
 
     # …and on the branch of the open pull request picked, which the run is given again (--branch).
-    assert choices(board, "Branch") == ["New branch", f"claude-code/20261112-{RUN}", "fix/by-hand"]  # #3's and #4's; #2 is merged
+    assert choices(board, "Branch") == ["New branch", board.own, "fix/by-hand"]  # #3's and #4's; #2 is merged
     choose(board, "Branch", "fix/by-hand")
     with board.context.expect_page() as tab:
         board.click("button[aria-label='Start session']")
@@ -260,42 +270,41 @@ def test_the_menus_settings_and_agents_hold_this_machines_own(board):
     board.click("button[aria-label='General settings']")
     board.wait_for_selector("dialog[open] form h2:text-is('General')")
     assert board.eval_on_selector_all("dialog[open] .nav button .name", "bs => bs.map(b => b.textContent)") == [
-        "General", "Authentications", "CA certificates", "GitHub", "Server"]
-    # GH-19: the role an issue's Resolve runs as, this machine's (github's): unset, asked each time.
-    board.click("[data-nav='plugin-github']")
-    assert board.eval_on_selector("[data-card='plugin-github'] select", "s => s.options[s.selectedIndex].textContent") == "Ask each time"
+        "General", "Authentications", "A Plugin", "Certificates", "Forge", "Server"]
+    # A plugin's setting that names a role, this machine's: unset, its placeholder.
+    board.click("[data-nav='plugin-forge']")
+    assert board.eval_on_selector("[data-card='plugin-forge'] select", "s => s.options[s.selectedIndex].textContent") == "Ask each time"
     board.click("[data-nav='server']")
     board.wait_for_selector("[data-card='server'] pre:has-text('./install.sh')")  # what updates the server
-    board.click("[data-nav='plugin-ca-certs']")
-    assert board.query_selector("[data-card='plugin-ca-certs']") and not board.query_selector("[data-card='plugin-permissions']")
-    assert not board.query_selector("[data-card='plugin-agent-status']")  # a project's
+    board.click("[data-nav='plugin-certs']")
+    assert board.query_selector("[data-card='plugin-certs']") and not board.query_selector("[data-card='plugin-toggles']")
+    assert not board.query_selector("[data-card='plugin-another-plugin']")  # a project's
     assert not board.query_selector("[data-card='agents']") and not board.query_selector("[data-card='projects']")  # the menu's own
-    board.click("button[name='enabled-ca-certs']")
+    board.click("button[name='enabled-certs']")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
-    assert json.loads(file.read_text()) == {"groups": ["work", "home"], "plugins": {"ca-certs": {"enabled": True}}}
+    assert json.loads(file.read_text()) == {"groups": ["work", "home"], "plugins": {"certs": {"enabled": True}}}
 
     # The agents: one block, each one's directory, mount and token; the rest of the file kept.
     board.click("button[aria-label='Agents']")
     board.wait_for_selector("dialog[open] form h2:text-is('Agents')")
     assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == [
-        "agents-claude-code", "agents-github-copilot", "agents-deepseek"]  # a section per agent
-    assert board.eval_on_selector_all("dialog[open] .nav .name", "hs => hs.map(h => h.textContent)") == ["Claude Code", "GitHub Copilot", "DeepSeek"]
-    assert board.is_visible("[data-card='agents-claude-code'] button[aria-label='Sign in to Claude']")  # its own row
-    for agent in ("claude", "copilot"):
-        for name in ("homeDir", "homeMount"):
+        "agents-an-agent", "agents-another-agent"]  # a section per agent
+    assert board.eval_on_selector_all("dialog[open] .nav .name", "hs => hs.map(h => h.textContent)") == ["An Agent", "Another Agent"]
+    for agent, names in (("an-agent", ("dir", "mount")), ("another-agent", ("dir",))):
+        for name in names:
             assert board.query_selector(f"[name='agents.{agent}.{name}']"), (agent, name)
         assert not board.query_selector(f"[name='agents.{agent}.auth']")  # a profile's (SET-46)
     # Its profiles: added, named, given a version (WEB-159); no model or effort, a role's now (SET-46).
-    board.click("[data-card='agents-claude-code'] .field:has(label:text-is('Profiles')) button.add")
-    board.fill("input[name='agents.claude.profiles.0.name']", "team")
-    assert not board.query_selector("[name='agents.claude.profiles.0.model']") and not board.query_selector("[name='agents.claude.profiles.0.effort']")
-    board.fill("input[name='agents.claude.profiles.0.agentVersion']", "2.1.0")
-    board.fill("input[name='agents.claude.homeDir']", "/h")
+    board.click("[data-card='agents-an-agent'] .field:has(label:text-is('Profiles')) button.add")
+    board.fill("input[name='agents.an-agent.profiles.0.name']", "team")
+    assert not board.query_selector("[name='agents.an-agent.profiles.0.model']") and not board.query_selector("[name='agents.an-agent.profiles.0.effort']")
+    board.fill("input[name='agents.an-agent.profiles.0.agentVersion']", "2.1.0")
+    board.fill("input[name='agents.an-agent.dir']", "/h")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
-    assert json.loads(file.read_text()) == {"groups": ["work", "home"], "plugins": {"ca-certs": {"enabled": True}},
-                                            "agents": {"claude": {"homeDir": "/h", "profiles": [{"name": "team", "agentVersion": "2.1.0"}]}}}
+    assert json.loads(file.read_text()) == {"groups": ["work", "home"], "plugins": {"certs": {"enabled": True}},
+                                            "agents": {"an-agent": {"dir": "/h", "profiles": [{"name": "team", "agentVersion": "2.1.0"}]}}}
 
 
 
@@ -349,19 +358,19 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     # A group's settings, behind its gear: who works on the repo, for every project of it.
     board.click("button[aria-label='Settings of group work']")
     board.wait_for_selector("dialog[open] form h2:text-is('work')")
-    # github's switch and token-auth's tokens without a role are the group's too (GH-01, TOK-54).
+    # A plugin's switch and another's tokens without a role are the group's too.
     assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == [
-        "general", "agent", "plugin-gcp-vm", "plugin-git-workspace", "plugin-github", "plugin-token-auth"]
+        "general", "agent", "plugin-a-plugin", "plugin-a-token-provider", "plugin-cloner", "plugin-forge", "plugin-keys"]
     board.click("dialog[open] [data-nav='agent']")
     assert board.is_visible("select[name='agent']") and board.query_selector("select[name='agentProfile']")  # which agent, which profile (WEB-158)
-    board.click("dialog[open] [data-nav='plugin-git-workspace']")  # its sections: one at a time
-    assert not board.query_selector("[name='plugins.git-workspace.baseBranch']")  # the project's
+    board.click("dialog[open] [data-nav='plugin-cloner']")  # its sections: one at a time
+    assert not board.query_selector("[name='plugins.cloner.from']")  # the project's
     board.click("dialog[open] [data-nav='general']")
     board.fill("input[name='branchPrefix']", "bot")  # the sandbox's own, the group's (SET-23)
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     group = board.project.parent / ".config/claude-sandbox/groups/work.json"
-    assert json.loads(group.read_text()) == {"branchPrefix": "bot"}
+    assert json.loads(group.read_text()) == {"agent": "an-agent", "branchPrefix": "bot"}
 
     # A project's settings, behind its gear.
     board.click("button[aria-label='Projects']")
@@ -419,8 +428,8 @@ def test_the_menus_settings_edit_your_authentications(board):
     board.click("button[aria-label='General settings']")
     board.click(".modes button:has-text('JSON')")
     board.fill("textarea[name='json']", json.dumps({"auth": {"openai": {"type": "api-key", "key": "sk2"}},
-                                                    "machine": {"groups": ["work"], "plugins": {"ca-certs": {"enabled": True}}}}))
+                                                    "machine": {"groups": ["work"], "plugins": {"certs": {"enabled": True}}}}))
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(auth.read_text()) == {"openai": {"type": "api-key", "key": "sk2"}}
-    assert json.loads((auth.parent / "settings.json").read_text()) == {"groups": ["work"], "plugins": {"ca-certs": {"enabled": True}}}
+    assert json.loads((auth.parent / "settings.json").read_text()) == {"groups": ["work"], "plugins": {"certs": {"enabled": True}}}

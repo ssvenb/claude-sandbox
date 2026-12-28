@@ -2,7 +2,8 @@
 import json
 
 import pytest
-from support.harness import REPO, driver
+from support.harness import driver
+from support.standins import AGENTS, AN_AGENT
 
 from interfaces.agent.host import agents
 
@@ -15,14 +16,15 @@ def agent(sb, **env):
         return f"❌ {e}"
 
 
-def test_agent_defaults_to_claude(sb):
-    found = agent(sb, AGENT=None)
-    assert (found.name, found.dir) == ("claude", REPO / "agents/claude")
+def test_the_agent_is_the_one_that_the_environment_names_and_none_by_itself(sb):
+    found = agent(sb)
+    assert (found.name, found.dir) == (AN_AGENT, AGENTS / AN_AGENT)
+    assert "Invalid AGENT ''" in agent(sb, AGENT=None)  # which of them a group without one runs is the sandbox's setting, laid in before
 
 
 @pytest.mark.parametrize("name, message", [
-    ("Bad_Name", "Invalid AGENT 'Bad_Name' (expected lowercase letters, digits and dashes). Available: claude copilot"),
-    ("nope", "Unknown agent 'nope'. Available: claude copilot"),
+    ("Bad_Name", "Invalid AGENT 'Bad_Name' (expected lowercase letters, digits and dashes). Available: an-agent another-agent"),
+    ("nope", "Unknown agent 'nope'. Available: an-agent another-agent"),
 ])
 def test_agent_must_exist(sb, name, message):
     assert message in agent(sb, AGENT=name)
@@ -52,20 +54,19 @@ def registry(monkeypatch):
 def test_a_pinned_version_is_kept(sb, registry, capsys):
     registry("9.9.9")
     assert agents.resolve_version(agent(sb), {"AGENT_VERSION": "1.2.3"}) == "1.2.3"
-    assert registry.asked == [] and "@anthropic-ai/claude-code@1.2.3 (pinned)" in capsys.readouterr().out
+    assert registry.asked == [] and "@example/an-agent@1.2.3 (pinned)" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("name, package", [("claude", "@anthropic-ai/claude-code"), ("copilot", "@github/copilot")])
-def test_latest_version_comes_from_the_npm_registry(sb, registry, capsys, name, package):
+def test_latest_version_comes_from_the_npm_registry(sb, registry, capsys):
     registry("9.9.9")
-    assert agents.resolve_version(agent(sb, AGENT=name), {}) == "9.9.9"
-    assert registry.asked == [package] and "(latest)" in capsys.readouterr().out
+    assert agents.resolve_version(agent(sb), {}) == "9.9.9"
+    assert registry.asked == ["@example/an-agent"] and "(latest)" in capsys.readouterr().out
 
 
 def test_an_unreachable_registry_keeps_the_image_version(sb, registry, capsys):
     registry(None)
     assert agents.resolve_version(agent(sb), {}) == ""
-    assert "⚠️  claude: could not reach the npm registry" in capsys.readouterr().err  # LOG-02
+    assert "⚠️  an-agent: could not reach the npm registry" in capsys.readouterr().err  # LOG-02
 
 
 def test_agent_without_npm_package_skips_version_lookup(sb, registry, capsys):

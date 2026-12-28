@@ -18,16 +18,16 @@ export interface Pick { project: string; base: string; branch?: string; n: numbe
 /** The Branch pick's value of a new branch cut from `base` (no branch's name has a colon). */
 const FROM = 'from:';
 
-/** Whether `role` is an orchestrator of the project group `group`, as the server answers for it (ORC-222, WEB-292). */
+/** Whether `role` is an orchestrator of the project group `group`, as the server answers for it (WEB-292). */
 const orchestrates = (role: RoleInfo | undefined, group: string) => !!group && !!role?.orchestrates?.includes(group);
 
 /** Starting a session is writing its first message (pictures pasted into it go along), with its
  *  picks beside the button that starts it, on the card's bottom line as in a chat, in this order:
  *  the role it runs as (the first unless another is picked), the project group, one of the group's
  *  projects, and the branch it works on (a new one of its own unless one of the project's is picked,
- *  cut from a pull request's branch where it was asked to: WEB-274, GW-40) (WEB-206). A role that orchestrates the picked group picks a
+ *  cut from a pull request's branch where it was asked to: WEB-274) (WEB-206). A role that orchestrates the picked group picks a
  *  Repo in place of the project: All, or one of the group's projects with its branch: it starts the group's run, an
- *  orchestrator, which starts sessions on the group's projects, on that project's repo where one is picked (WEB-207, ORC-74). */
+ *  orchestrator, which starts sessions on the group's projects, on that project's repo where one is picked (WEB-207). */
 export function NewSession({ projects, groups = [], projectGroups = {}, roles: offered = [], defaultRole, branches = {}, pick }: {
   projects: string[]; groups?: string[]; projectGroups?: Record<string, string>; roles?: RoleInfo[]; defaultRole?: string;
   branches?: Record<string, Branches>; pick?: Pick;
@@ -90,7 +90,7 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
       const started = await start({ ...target, kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as.name } : {}), ...(group === null && base ? { base } : on && branch ? { branch } : {}) });
       // Started: the next one is not cut from that pull request's branch unless asked again.
       if (started !== false) setBase('');
-      // Refused (a branch's demo another session holds, DEV-85): the message stays, to start it again.
+      // Refused (a branch's demo another session holds): the message stays, to start it again.
       if (started === false && !field.value && !pictures.count()) {
         field.value = task;
         pictures.put(images);

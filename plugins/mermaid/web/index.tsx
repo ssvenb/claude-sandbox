@@ -1,6 +1,6 @@
 // The mermaid plugin's web part: the chat's header gets one Diagram button while the session's tool
 // calls hold a diagram show-mermaid printed (MMD-08, MMD-09), which opens its page `diagram` for
-// the session in a tab of its own (MMD-10, WEB-283): the newest diagram, drawn (DiagramPage).
+// the session in a tab of its own (MMD-10): the newest diagram, drawn (DiagramPage).
 // Mermaid itself is this part's own dependency (package.json, pinned by package-lock.json: MMD-15),
 // loaded only by that page.
 import { useMemo } from 'react';

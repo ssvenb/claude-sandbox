@@ -33,10 +33,10 @@ def available() -> bool:
     return SERVICE in wire.addresses(os.environ.get(wire.ADDRESSES) or "")
 
 
-def ask(op: str, *, over: threading.Event | None = None, **args):  # op: the tool's name (ORC-55)
+def ask(op: str, *, over: threading.Event | None = None, **args):  # op: the tool's name
     """`over`: an event set once the call this asks for is over, answered or cancelled (mcp_tools'
     call_over()). Cancelled before its answer came, the connection is hung up: the service ends a wait
-    it holds for it, unanswered, and leaves what changed for the next (ORC-108)."""
+    it holds for it, unanswered, and leaves what changed for the next."""
     if not available():
         raise Refused(f"this run has no delegation service: {wire.ADDRESSES} names none")
     try:

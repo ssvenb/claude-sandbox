@@ -1,7 +1,7 @@
 """src/services/sandbox/host/sessions.py: what a message carries (pictures, files), checked, and streamed
 events folded into the ones they belong to."""
 import pytest
-from support.web import PNG
+from support.sessions import PNG
 
 from services.sandbox.host import sessions as messages
 

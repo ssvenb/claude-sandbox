@@ -61,15 +61,15 @@ def test_copilots_requests_get_your_login_on_the_host(tmp_path, upstream, monkey
                                   "copilotTokens": {"https://github.com:me": "gho_real"}}))
     monkeypatch.setattr(routes, "copilot_api", lambda token: "https://api.githubcopilot.com")
     planned = routes.plan(47930, {"source": "login", "config": str(config)}, "gho_real")
-    assert [(r["port"], r["name"], r["brief"]) for r in planned] == [(47930, "github", False), (47931, "copilot-api", False)]
+    assert [(r["port"], r["name"], r["brief"]) for r in planned] == [(47930, "github-api", False), (47931, "copilot-api", False)]
     parsed = {r["name"]: proxy._Route({**r, "upstream": upstream.url}) for r in planned}
 
     def request(name, method, path):
         return routes_of.ask(proxy, parsed[name], method, path, b"{}" if method == "POST" else None, {"Authorization": "Bearer proxied-on-the-host"})[0].status
-    assert request("github", "GET", "/copilot_internal/user") == 200
+    assert request("github-api", "GET", "/copilot_internal/user") == 200
     assert request("copilot-api", "POST", "/chat/completions") == 200
     # The token is good for the whole GitHub API; through the proxy it reaches Copilot's part alone.
-    assert request("github", "GET", "/user/repos") == 403
-    assert request("github", "DELETE", "/copilot_internal/user") == 403
+    assert request("github-api", "GET", "/user/repos") == 403
+    assert request("github-api", "DELETE", "/copilot_internal/user") == 403
     assert upstream.seen == [("GET", "/copilot_internal/user", "Bearer gho_real"),
                              ("POST", "/chat/completions", "Bearer gho_real")]

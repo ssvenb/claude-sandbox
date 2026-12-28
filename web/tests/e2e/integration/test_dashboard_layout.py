@@ -1,5 +1,5 @@
 """The web UI in a real browser (the dashboard's layout: its chat bar, sessions, projects and orchestrators, and how each side scrolls), on the dashboard of
-web/tests/e2e/conftest.py (`board`)."""
+tests/support/board.py (`board`)."""
 
 from support.browser import choose, drawn, icon
 
@@ -12,13 +12,12 @@ def test_the_dashboard_is_a_chat_bar_over_running_sessions_and_projects(board):
     for name in ("New session", "Settings"):  # the project's buttons, on its panel on the right
         button = board.query_selector(f".project button[aria-label='{name}']")
         assert button.inner_text() == "" and button.query_selector("svg") and button.get_attribute("title")
-    assert board.inner_text(".project .head h3 small") == "claude"  # the project's agent, as run.sh --web says
+    assert board.inner_text(".project .head h3 small") == board.agent  # the project's agent, as run.sh --web says
     assert " ".join(board.inner_text(".project h4").split()) == "Issues 1"  # what its plugins list, under it
     assert board.query_selector(".project button.session") is None  # and no sessions there
     board.resume()
     assert board.locator("h2.band").all_inner_texts() == ["Running now", "Projects"]
     assert board.inner_text(".running .group > h3") == "proj"  # a running session, under its project
-    assert board.query_selector("button[aria-label='VS Code']") is None  # that is the session's own page's
     # The left is beside the right, both under the chat bar.
     bar, left, right = (board.locator(sel).bounding_box() for sel in (".starter", ".running", ".projects"))
     assert bar["y"] + bar["height"] <= left["y"] and left["x"] + left["width"] <= right["x"]

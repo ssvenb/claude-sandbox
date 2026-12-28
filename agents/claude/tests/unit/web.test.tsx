@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ui from '../../web/index';
-import { serve } from '../../../../web/tests/unit/fixtures';
+import { serve } from '@testing/fixtures';
 
 describe('claude', () => {
   let server: ReturnType<typeof serve>;

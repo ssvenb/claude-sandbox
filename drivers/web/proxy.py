@@ -96,4 +96,4 @@ async def _relay_ws(scope, receive, send, open_socket, host, headers):
             t.cancel()
 
 
-AUTH_COOKIE = "_oauth2_proxy"  # the sign-in's (and its _N, _csrf parts): never for a demo or VS Code (WEB-22)
+AUTH_COOKIE = "_oauth2_proxy"  # the sign-in's (and its _N, _csrf parts): never for a demo or a plugin's server (WEB-22)

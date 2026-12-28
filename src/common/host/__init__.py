@@ -71,7 +71,7 @@ def warn(component: str, message: str) -> None:
 
 
 # A refusal that names who refuses first, as the sandbox's stage helpers and interfaces do ("Plugin
-# 'netbird': …", "Agent 'claude' …"): its component is that plugin or agent (LOG-03), however many
+# 'netbird': …", "Agent 'NAME' …"): its component is that plugin or agent (LOG-03), however many
 # processes its text crossed on its way (a stage job's answer, a session's).
 OWNER = re.compile(r"(?:Plugin|Agent) '([^'\n]+)'(: )?")
 

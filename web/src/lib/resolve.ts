@@ -7,7 +7,7 @@ import { projectName } from './session';
 /** The role to run as (none: with no role); the roles to ask the user to pick from; or why nothing starts. */
 export type RoleChoice = { role?: string } | { ask: RoleInfo[] } | { error: string };
 
-/** The item's own role (the plugin's that listed it: github's resolveRole) where it names one roles.json holds; without
+/** The item's own role (the plugin's that listed it, by a setting of its own) where it names one roles.json holds; without
  *  one, the user is asked while there are several roles, else it runs as the one or none. */
 export function roleFor(start: Start, roles: RoleInfo[]): RoleChoice {
   if (start.role)
@@ -29,7 +29,7 @@ export interface Places {
 }
 
 /** What `task` starts as `role` from `project`'s item: a new run of the project's group on the
- *  project, with a branch of its own (ORC-231), told the project and its repo first, where the role
+ *  project, with a branch of its own, told the project and its repo first, where the role
  *  is an orchestrator of that group; else a session on the project (a project of no defined group too). */
 export function sessionFor(project: string, task: string, role: string | undefined, at: Places): NewSession {
   const group = at.projectGroups[project] ?? '';

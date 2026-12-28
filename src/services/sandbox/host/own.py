@@ -9,7 +9,7 @@ the way out of its agent's container and a network for each beside it that asks 
     own.sweep(run, over, said)         the mirrors of runs that are over, removed (MIR-11)
     own.plugin_volume(run, plugin, name)       (SBX-37), and own.forget(run_id) once the run is deleted for good
     own.files(run, files)              the secret that holds them (PLG-70)
-    own.network(run, container, …)     a network for that container alone: an outbound one (NET-04), or one that the host's processes reach it on (WEB-111)
+    own.network(run, container, …)     a network for that container alone: an outbound one (NET-04), or one that the host's processes reach it on
     own.clear(run, said)               the run is over: its files and its mirror (MIR-04) gone; its networks go with its session (contained.clear)
 
 `said(which, text)` tells the run's user (SBX-20). What a run's record keeps of it is its state's: `volumes`, `answered`, `mirror`, `files`.

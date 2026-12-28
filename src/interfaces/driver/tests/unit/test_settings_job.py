@@ -15,7 +15,7 @@ from interfaces.service.host.client import Error
 
 
 @pytest.fixture
-def held(tmp_path):
+def held(tmp_path, shipped):
     """A settings directory with two groups, a project, a role and an authentication: `.env`, `.dir`, `.ask(**what)` the job's answer."""
     class Held:
         dir, env = tmp_path, {"HOME": str(tmp_path / "home"), "SANDBOX_SETTINGS_DIR": str(tmp_path)}
@@ -36,7 +36,7 @@ def held(tmp_path):
             return said["error"]["kind"], said["error"]["message"]
     it = Held()
     it.put("settings.json", {"groups": ["work", "home"]})
-    it.put("groups/home.json", {"agent": "copilot"})
+    it.put("groups/home.json", {"agent": "two"})
     it.put("projects/app.json", {"group": "work"})
     it.put("roles.json", {"coder": {"label": "Coder"}})
     it.put("auth.json", {"k": {"type": "api-key", "key": "s3cret"}}, 0o600)
@@ -48,7 +48,7 @@ def test_the_projects_come_with_their_groups_and_the_groups_with_their_agents(he
     held.put("projects/.app.json.x1", "")  # a save in progress
     held.put("projects/notes.txt", "")
     assert held.ask(read="projects") == {"ok": {"app": "work", "broken": ""}}
-    assert list(held.ask(read="groups")["ok"].items()) == [("work", "claude"), ("home", "copilot")]
+    assert list(held.ask(read="groups")["ok"].items()) == [("work", "one"), ("home", "two")]
 
 
 @pytest.mark.parametrize("text, said", [("{not json", "is not valid JSON"), ("[]", "must hold a JSON object")])
@@ -62,19 +62,19 @@ def test_SEC_126_with_a_manifest_that_cannot_be_read_every_field_is_masked_but_t
     """Which fields are secret nobody can say then; the settings forms go on offering the names there are."""
     (tmp_path / "agents/broken").mkdir(parents=True)
     (tmp_path / "agents/broken/agent.json").write_text("{")
-    monkeypatch.setattr(agent_interface, "ROOT", tmp_path / "agents")
-    held.put("auth.json", {"app": {"type": "github-app", "appId": "7"}}, 0o600)
-    shown = held.ask(read="auth")["ok"]["config"]
-    assert shown == {"app": {"type": "github-app", "appId": settings_job.MASKED}}
-    monkeypatch.undo()
+    held.put("auth.json", {"app": {"type": "app", "appId": "7"}}, 0o600)
+    with monkeypatch.context() as broken:
+        broken.setattr(agent_interface, "ROOT", tmp_path / "agents")
+        shown = held.ask(read="auth")["ok"]["config"]
+    assert shown == {"app": {"type": "app", "appId": settings_job.MASKED}}
     assert held.ask(save="auth", value=shown) == {"ok": True}  # once it can be read again: what was not shown is kept, secret or not
-    assert json.loads((held.dir / "auth.json").read_text()) == {"app": {"type": "github-app", "appId": "7"}}
+    assert json.loads((held.dir / "auth.json").read_text()) == {"app": {"type": "app", "appId": "7"}}
 
 
 @pytest.mark.parametrize("entry, clear", [
     ({"type": "vault-token", "secretId": "s3cret", "host": "h", "key": ""}, {"type", "key"}),  # whose plugin is gone: nobody declares the type
     ({"type": "api-key", "apiKey": "s3cret"}, {"type"}),  # misnamed by hand: its type has no such field
-    ({"type": "github-app", "appId": "7", "token": "s3cret"}, {"type", "appId"}),
+    ({"type": "app", "appId": "7", "token": "s3cret"}, {"type", "appId"}),
     ({"type": ["api-key"], "key": "s3cret"}, {"type"}),
 ], ids=["a type nobody declares", "a field its type has not", "a field of another type", "no type"])
 def test_SEC_126_a_field_is_shown_only_where_the_entrys_own_type_declares_it_as_no_secret(held, entry, clear):
@@ -120,8 +120,8 @@ def test_an_authentications_file_is_put_and_removed(held):
 
 
 def test_a_role_alone_is_saved_and_removed_and_the_others_stay(held):
-    """WEB-279, WEB-185: one that names a role that has gone is refused as it is saved again, unchanged too; and stays while another is."""
-    lead = {"groupSettings": {"work": {"plugins": {"orchestrator": {"roles": ["coder"]}}}}}
+    """One that names a role that has gone is refused as it is saved again, unchanged too; and stays while another is."""
+    lead = {"groupSettings": {"work": {"plugins": {"starts": {"roles": ["coder"]}}}}}
     assert held.ask(save="role:lead", value=lead) == {"ok": True}
     assert held.ask(remove="role:coder") == {"ok": True} and json.loads((held.dir / "roles.json").read_text()) == {"lead": lead}
     kind, message = held.error(save="role:lead", value=lead)
@@ -132,7 +132,7 @@ def test_a_role_alone_is_saved_and_removed_and_the_others_stay(held):
 
 
 def test_roles_saved_together_may_name_each_other(held):
-    lead = {"groupSettings": {"work": {"plugins": {"orchestrator": {"roles": ["new"]}}}}}
+    lead = {"groupSettings": {"work": {"plugins": {"starts": {"roles": ["new"]}}}}}
     assert held.ask(save="roles", value={"lead": lead, "new": {}}) == {"ok": True}
 
 

@@ -27,7 +27,7 @@ def host(tmp_path, monkeypatch):
         "weird": {"type": "ws", "url": "wss://x"}}}))
 
     def plan(mcp=None, token=None, login=True, listed=()):
-        args = types.SimpleNamespace(port=47920, dir=str(claude_dir), home=str(home), token=token,
+        args = types.SimpleNamespace(first_port=47920, dir=str(claude_dir), home=str(home), token=token,
                                      login=login and not token, mcp=json.dumps(mcp) if mcp is not None else "")
         monkeypatch.setattr(routes, "list_connectors", lambda tok: (seen.append(tok), list(listed))[1])
         return routes.plan(args, core=load("src/services/credproxy/host/proxy.py"))
@@ -132,7 +132,7 @@ def test_connectors_that_cannot_be_listed_say_why(host, monkeypatch):
     def down(token):
         raise OSError("network is down")
     with pytest.raises(routes.Refused, match="could not list your claude.ai connectors: network is down"):
-        args = types.SimpleNamespace(port=1, dir=str(host.dir), home=str(host.home), token=None, login=True,
+        args = types.SimpleNamespace(first_port=1, dir=str(host.dir), home=str(host.home), token=None, login=True,
                                      mcp=json.dumps({"connectors": ["Notion"]}))
         monkeypatch.setattr(routes, "list_connectors", down)
         routes.plan(args, core=load("src/services/credproxy/host/proxy.py"))
@@ -160,9 +160,9 @@ def test_connectors_are_listed_as_claude_code_lists_them(monkeypatch):
 
 
 def test_the_command_line_prints_the_plan_or_says_what_is_wrong(host, capsys):
-    assert routes.main(["--port", "47920", "--dir", str(host.dir), "--home", str(host.home), "--login"]) == 0
+    assert routes.main(["--first-port", "47920", "--dir", str(host.dir), "--home", str(host.home), "--login"]) == 0
     assert json.loads(capsys.readouterr().out)["routes"][0]["name"] == "anthropic"
-    assert routes.main(["--port", "47920", "--dir", str(host.dir), "--home", str(host.home), "--mcp", "{"]) == 1
+    assert routes.main(["--first-port", "47920", "--dir", str(host.dir), "--home", str(host.home), "--mcp", "{"]) == 1
     assert "❌ claude: the claude agent's mcp setting must be JSON" in capsys.readouterr().err
 
 

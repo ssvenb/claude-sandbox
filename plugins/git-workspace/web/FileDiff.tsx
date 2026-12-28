@@ -1,6 +1,6 @@
 // One changed file's diff, in a tab of its own (the plugin's page `diff`, DiffPage): what
 // host/changes.py --diff says (its command diff, api.command in ../plugin.py), asked once when it
-// opens, so it stays the file as it was when clicked (WEB-201). Side by side on a desk, one column
+// opens, so it stays the file as it was when clicked. Side by side on a desk, one column
 // (removed lines above added ones) on a smaller screen; a page of rows at a time.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { askPlugin } from '@ui/api/sessions';

@@ -186,12 +186,12 @@ def test_a_plugin_with_a_bash_host_side_is_refused_naming_the_file(sb, files):
     sb.roots(plugins_dir=root)
     project = type("P", (), {"config_file": "p.json", "config": {}, "plugin_setting": lambda self, p, k: "1" if k == "enabled" else ""})()
     with pytest.raises(Die) as e:
-        plugins.resolve(plugins.discover(root), {}, project, "claude")
+        plugins.resolve(plugins.discover(root), {}, project, "an-agent")
     bash = files[-1]
     assert str(e.value) == (f"Plugin 'old' has a {bash} (plugins/old/{bash}), which the sandbox does not run: "
                             "a plugin's host side is its plugin.py.")
     project.plugin_setting = lambda p, k: ""
-    assert plugins.resolve(plugins.discover(root), {}, project, "claude") == []
+    assert plugins.resolve(plugins.discover(root), {}, project, "an-agent") == []
 
 
 # --- the host stage --------------------------------------------------------------------------------
@@ -248,7 +248,7 @@ def test_a_plugin_pys_helpers_hand_the_sandbox_and_a_sibling_what_they_say(host)
 
 HOME_PY = """
 def home(run):
-    run.pass_volume("home/a/abc123", "/home/node/.claude")
+    run.pass_volume("home/a/abc123", "/home/node/.an-agent")
     run.pass_value("AGENT_HOME_SET", 1)
 def register(api):
     api.on_home(home)
@@ -499,7 +499,7 @@ class FakeData:
 def test_a_hooks_run_data_is_the_plugin_data_service_as_its_plugin_the_run_opened_there_first(host, monkeypatch):
     """PLG-53, DATA-13: run.data's put, get, list, remove, append and runs ask the plugin data service as
     `plugin:<name>@<run>`, the run opened there first (api.DATA_OPEN); token_fd opens it too, for
-    the process it starts (the gcp-vm broker's items)."""
+    the process it starts (a broker's items)."""
     FakeData.asked = []
     monkeypatch.setattr(api, "PluginData", FakeData)
     monkeypatch.setattr(api, "Credentials", FakeService)
@@ -570,12 +570,12 @@ def test_timed_credentials_are_declared_by_plugins_and_the_agent_and_handed_the_
     a.credential("x", 60, lambda run: "1")
     a.provide_token("t", lambda r: "t", gives=lambda r: True, answers=("repo", "all"))
     b.credential("y", 3600, lambda run: "2", timeout=5)
-    agent = agents.AgentApi("claude", sb.tmp)
+    agent = agents.AgentApi("an-agent", sb.tmp)
     agent.credential("z", 120, lambda run: "3")
     assert credentials.declarations(agent, {"a": a, "b": b}) == [
         {"owner": "plugin:a", "name": "x", "interval": 60, "timeout": 30},
         {"owner": "plugin:b", "name": "y", "interval": 3600, "timeout": 5},
-        {"owner": "agent:claude", "name": "z", "interval": 120, "timeout": 30}]
+        {"owner": "agent:an-agent", "name": "z", "interval": 120, "timeout": 30}]
     assert api.providers_of({"a": a, "b": b}) == [{"plugin": "a", "type": "t", "answers": ["repo", "all"], "gives": True}]
     b.credential("x", 60, lambda run: "dup")
     with pytest.raises(Die, match="Plugin 'a' and Plugin 'b' both declare the timed credential 'x'"):

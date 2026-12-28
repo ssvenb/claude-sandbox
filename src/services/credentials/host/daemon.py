@@ -12,8 +12,8 @@ Its ops, on the service interface (services/interface):
                                       providers (`providers`: [{plugin, type, answers, gives}]) (CRED-13);
                                       it answers the directory the run's credentials are in
     mint(run)                         the driver's, once every host stage is done: each timed credential
-                                      minted for the first time (TOK-09; one failing fails it, TOK-11),
-                                      then again every `interval` (TOK-14..TOK-19), each mint a job
+                                      minted for the first time (one failing fails it),
+                                      then again every `interval`, each mint a job
     put(name, data), remove(name)     a run's plugin's or agent's: a credential in place, or gone
                                       (CRED-02..CRED-05)
     token(type, which, project)       a token of a provider enabled in the caller's configuration: a
@@ -48,7 +48,7 @@ from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
 from services.interface.server.jobs import USERS, UserFiles  # noqa: E402
 from services.credentials.host import contract  # noqa: E402
 
-TICK = 60  # seconds between two looks at a run's deadlines (TOK-15)
+TICK = 60  # seconds between two looks at a run's deadlines
 PROVIDER_TIMEOUT = 30  # seconds a provider's mint has (CRED-11)
 CATALOG_TIMEOUT = 60  # seconds a project's catalog job has
 PROJECT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
@@ -57,7 +57,7 @@ CREDENTIALS = "credentials"  # in a run's directory: where its secret lies (ARCH
 
 
 def label(owner: str) -> str:
-    """How a refusal names a credential's owner: Plugin 'netbird', Agent 'claude'."""
+    """How a refusal names a credential's owner: Plugin 'NAME', Agent 'NAME'."""
     kind, _, name = owner.partition(":")
     return f"{kind.capitalize()} '{name}'"
 
@@ -93,11 +93,11 @@ class Credentials(Service):
         super().__init__("credentials", run_args={"credentials": ("array", False), "providers": ("array", False)},
                          log=get_logger("credentials"), has_jobs=True)
         self.files = UserFiles(self.jobs)  # the user's files a project's configuration is read from (USR-04, USR-05)
-        self.reused: dict = {}  # (configuration, type, which): (token, until, those files, files.mark() before): in memory alone (CRED-12, TOK-58)
+        self.reused: dict = {}  # (configuration, type, which): (token, until, those files, files.mark() before): in memory alone (CRED-12)
         self.reuse_lock = threading.Lock()
         self.catalogs: dict = {}  # project: (its configuration's providers, {file: version} it was read from, files.mark() before), as last answered
         self.refreshers: dict = {}  # run id: the Event that stops its refresher
-        self.failing: dict = {}  # (run id, credential): its refresh, a repeated operation (TOK-74, LOG-34..LOG-37)
+        self.failing: dict = {}  # (run id, credential): its refresh, a repeated operation (LOG-34..LOG-37)
         self.failing_lock = threading.Lock()  # each run's refresher and closing() use `failing`
         self.op("mint", args=contract.declared("mint"), callers=("driver",))(self.first_mint)
         self.op("put", args=contract.declared("put"), callers=("plugin", "agent"))(self.put)
@@ -238,7 +238,7 @@ class Credentials(Service):
         return True
 
     def first_mint(self, call, run):
-        """TOK-09, TOK-11: every timed credential of the run minted for the first time (each a job, side
+        """CRED-06: every timed credential of the run minted for the first time (each a job, side
         by side); one that fails fails the call, naming its owner and the credential."""
         found = self.runs.get(run)
         if found is None:
@@ -265,7 +265,7 @@ class Credentials(Service):
             if d["name"] in failures:
                 said = with_stderr(failures[d["name"]], "".join(told[d["name"]]))
                 where = f"{label(d['owner'])}: Could not mint credential '{d['name']}'"
-                # TOK-11: all the minter wrote to its standard error, its first line (SVC-46) first.
+                # All the minter wrote to its standard error, its first line (SVC-46) first.
                 raise Error(said.kind, f"{where}:\n{said.message}" if "\n" in said.message else f"{where}: {said.message}")
         now = time.time()
         with found.lock:
@@ -282,7 +282,7 @@ class Credentials(Service):
 
     @staticmethod
     def until(now: float, declared: dict) -> str:
-        """When a credential minted at `now` is minted again: its refresh deadline (LOG-22, TOK-74)."""
+        """When a credential minted at `now` is minted again: its refresh deadline (LOG-22)."""
         return f"next refresh at {now_stamp(now + declared['interval'])}"
 
     def start_refresher(self, run: Run) -> None:
@@ -292,9 +292,9 @@ class Credentials(Service):
         threading.Thread(target=self.refresh, args=(run, stop), daemon=True, name=f"refresh-{run.id}").start()
 
     def refresh(self, run: Run, stop: threading.Event) -> None:
-        """TOK-14..TOK-17, TOK-19: each timed credential minted again once its deadline (wall-clock,
+        """Each timed credential minted again once its deadline (wall-clock,
         looked at once a minute) is past; a failed one kept as it was and tried again a minute later;
-        each attempt in the service's diagnostics (TOK-74), none on the run's terminal."""
+        each attempt in the service's diagnostics (LOG-37), none on the run's terminal."""
         while not stop.wait(TICK):
             if run.closed.is_set():
                 return
@@ -316,10 +316,10 @@ class Credentials(Service):
                     self.save(run)
                 done = f"{d['name']} refreshed; {self.until(now, d)}"
                 if not repeated.succeeded(done):  # LOG-36: its recovery's line says it
-                    self.log.info(f"run {run.id}: {done}")  # TOK-74, LOG-22
+                    self.log.info(f"run {run.id}: {done}")  # LOG-22
             except Exception as e:  # noqa: BLE001 - logged, and tried again at the next look
                 why = e.message if isinstance(e, Error) else str(e) or type(e).__name__
-                # TOK-16, TOK-74, LOG-34, LOG-35: warned once a reason, the previous token kept
+                # LOG-34, LOG-35: warned once a reason, the previous token kept
                 repeated.failed(" ".join(why.split()), "the previous one is kept; it retries in a minute")
 
     # --- the token interface (CRED-11, CRED-12, CRED-15) ----------------------------------------
@@ -364,7 +364,7 @@ class Credentials(Service):
                                      said=told) if run is None else \
                     self.jobs.run("provide", [p["plugin"], type, which], caller=f"{caller}@{run.id}", run=run,
                                   timeout=PROVIDER_TIMEOUT, said=told)
-            except Error as e:  # all it wrote to its stderr, for the mint that asked (TOK-11, PLG-36)
+            except Error as e:  # all it wrote to its stderr, for the mint that asked (PLG-36)
                 raise with_stderr(e, "".join(told[before:])) from None
             try:
                 token, reuse = tokens.answer(who, type, which, said)

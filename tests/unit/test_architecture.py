@@ -299,7 +299,7 @@ def test_every_core_component_keeps_its_host_side_apart_from_its_container_side(
     both; one that only ever runs on the host (HOST_ONLY) has neither."""
     def side(p):
         return p.split("/")[len(component_of(p).split("/")) + 1]
-    core = [p for p in tracked() if p.startswith("src/") and component_of(p)]
+    core = [p for p in tracked() if p.startswith("src/") and component_of(p) and side(p) not in ("spec", "README.md")]  # what is said of it (CMP-02)
     parts = {SERVICE_INTERFACE: INTERFACE_PARTS}
     misplaced = [p for p in core if component_of(p) not in HOST_ONLY
                  and side(p) not in parts.get(component_of(p), ("host", "container", "__init__.py"))
@@ -914,7 +914,7 @@ INSTALLATION = {"install.sh", "install-host.sh", "src/orchestration/host/configu
 # The launchers (INST-101): POSIX sh that starts Python, and nothing else: a driver's run.sh and serve.sh, and run.sh at the top, a link to one of them.
 LAUNCHERS = {"run.sh", *(p for p in tracked() if re.fullmatch(r"drivers/[^/]+/(run|serve)\.sh", p))}
 # What runs in the container (the image's): a container side, a plugin's or an agent's container stages.
-CONTAINER_STAGES = {"install.sh", "root-init.sh", "agent-init.sh", "launch.sh"}
+CONTAINER_STAGES = {"install.sh", "install-first.sh", "install-last.sh", "root-init.sh", "agent-init.sh", "launch.sh"}
 
 
 def runs_in_the_container(path: str) -> bool:

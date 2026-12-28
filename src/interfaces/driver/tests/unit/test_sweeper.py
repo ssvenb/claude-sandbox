@@ -1,4 +1,4 @@
-"""src/interfaces/driver/host/sweeper.py: the program of the sweep's container (SVC-63), and records.py's sweep_now, run.sh's half (SVC-61, SBX-55); the sandbox service stood in for."""
+"""src/interfaces/driver/host/sweeper.py: the program of the sweep's container (SVC-63), and records.py's sweep_now, run.sh's half (SBX-55); the sandbox service stood in for."""
 import contextlib
 import threading
 import types

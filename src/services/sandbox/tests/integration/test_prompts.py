@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from support.harness import load
+from support.standins import AGENTS, AN_AGENT
 
 import host_engine  # tests/stubs, which support.harness puts on the path
 
@@ -27,7 +28,8 @@ from acceptance.services import needs_services, until
 prompts = load("src/services/tests/acceptance/test_prompts.py")
 contained = load("src/services/tests/acceptance/contained.py")
 fixtures = load("src/services/tests/acceptance/conftest.py")
-cred = fixtures.cred
+a_checkouts_run = fixtures.cred
+AGENTS_OWN = {"agentVersion": "1.2.3", "agents": {AN_AGENT: {"auth": "tok"}}}
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -68,6 +70,15 @@ sys.path.insert(0, sys.argv[1])
 from interfaces.driver.host import sessions
 print(json.dumps(sessions.connect().chat(sys.argv[3:], run_id=sys.argv[2])["session"]))
 """
+
+
+@pytest.fixture
+def cred(a_checkouts_run, sb):
+    """A run of a checkout of the test's own (the acceptance tests'), whose agent is the stand-in, with its token."""
+    shutil.copytree(AGENTS / AN_AGENT, a_checkouts_run.copy.agents / AN_AGENT)  # no link: its provider is to lie in the checkout
+    file = fixtures.settings_of(sb) / "auth.json"
+    file.write_text(json.dumps({"tok": {"type": "an-agent-token", "token": "t"}}))
+    return a_checkouts_run
 
 
 class Planned(prompts.Chat):
@@ -143,7 +154,7 @@ def real(cred, tmp_path):
         (told / "heard").touch()
         (told / "heard").chmod(0o666)
         cred.sb.env["RUN_ID"] = run_id
-        file = cred.sb.config({**runs.config, "plugins": {"contained": {"enabled": True}}})
+        file = cred.sb.config({**runs.config, **AGENTS_OWN, "plugins": {"contained": {"enabled": True}}})
         project = file.with_name(f"{runs.project}.json")
         shutil.copy(file, project)
         one = Planned(cred, tmp_path, "real", "--run-id", run_id, run_id=run_id, PROJECT_CONFIG_FILE=str(project))
@@ -170,7 +181,7 @@ def whole(cred, tmp_path):
     between, made = prompts.Cutting(cred.sb.home), []
     notes = tmp_path / "in-the-container.notes"
     cred.sb.docker(on_start="exec " + " ".join(f"'{word}'" for word in prompts.bridge.argv(notes)) + "\n")
-    cred.sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {}})
+    cred.sb.config({**AGENTS_OWN, "plugins": {}})
     cred.service.extra["FAKE_DOCKER_SERVICES"] = between.value
 
     def start(resume=None):

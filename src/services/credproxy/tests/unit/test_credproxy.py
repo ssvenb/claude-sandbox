@@ -53,17 +53,17 @@ def test_the_forwarder_without_a_mount_does_nothing(sb):
 
 
 def test_the_forwarder_has_each_routes_port_lead_to_that_route_of_its_set_and_lists_them(sb, mounted):
-    run = mounted.run({"claude": "47920 anthropic 0\n", "upstream-proxy": "8081 api 1\n8082 other.one 1\n"}).ok()
-    assert mounted.forwarded.read_text() == f"--log {sb.home}/.cache/credential-proxy.log 47920=claude/anthropic 8081=upstream-proxy/api 8082=upstream-proxy/other.one\n"
+    run = mounted.run({"an-agent": "47920 api.model 0\n", "another-plugin": "8081 api 1\n8082 other.one 1\n"}).ok()
+    assert mounted.forwarded.read_text() == f"--log {sb.home}/.cache/credential-proxy.log 47920=an-agent/api.model 8081=another-plugin/api 8082=another-plugin/other.one\n"
     assert "🔌 credential-proxy: 127.0.0.1:8081 → api" in run.out
     assert "- `api` at http://127.0.0.1:8081\n" in run.prompt and "- `other.one` at http://127.0.0.1:8082\n" in run.prompt
-    assert "placeholder keys" in run.prompt and "anthropic" not in run.prompt
+    assert "placeholder keys" in run.prompt and "api.model" not in run.prompt
 
 
 def test_the_forwarder_keeps_a_route_out_of_the_briefing_that_says_so(sb, mounted):
     """The agent's own route (its model's API) is forwarded, but not the agent's to call."""
-    run = mounted.run({"claude": "8081 api 0\n"}).ok()
-    assert mounted.forwarded.read_text().endswith(" 8081=claude/api\n")
+    run = mounted.run({"an-agent": "8081 api 0\n"}).ok()
+    assert mounted.forwarded.read_text().endswith(" 8081=an-agent/api\n")
     assert run.prompt == ""
 
 
@@ -159,7 +159,7 @@ def test_oauth2_token_is_fetched_once_and_cached(auth, monkeypatch):
 
 @pytest.mark.parametrize("expires_in, kept", [(600, 540), (62, 2), (30, -30)])
 def test_oauth2_token_renews_a_minute_before_expiry(auth, monkeypatch, expires_in, kept):
-    """UPX-37: a minute before it expires, however short-lived (one of a minute or less: each request)."""
+    """A minute before it expires, however short-lived (one of a minute or less: each request)."""
     auth({"idp": {"type": "oauth2-client", "tokenUrl": "https://idp/token", "clientId": "i", "clientSecret": "s"}})
     fake_urlopen(monkeypatch, {"access_token": "t", "expires_in": expires_in})
     inj = proxy._Injector({"credential": "idp"})
@@ -204,7 +204,7 @@ def test_gcp_token_impersonates_the_service_account(gcloud, auth):
 
 @pytest.mark.parametrize("in_place", [True, False])
 def test_gcp_token_is_minted_with_the_entrys_credential_file_where_it_is_in_place(gcloud, auth, in_place):
-    """UPX-13: the entry's credentialFile (auth-files/<entry>/credential), else your login."""
+    """The entry's credentialFile (auth-files/<entry>/credential), else your login."""
     auth({"gcs": {"type": "gcp-service-account", "serviceAccount": "reader@p.iam.gserviceaccount.com"}})
     file = auth.file.parent / "auth-files/gcs/credential"
     if in_place:
@@ -216,7 +216,7 @@ def test_gcp_token_is_minted_with_the_entrys_credential_file_where_it_is_in_plac
 
 @pytest.mark.parametrize("lifetime, kept", [(3600, 3000), (602, 2), (300, -300)])
 def test_gcp_token_is_renewed_10_minutes_before_it_expires(gcloud, auth, monkeypatch, lifetime, kept):
-    """UPX-13: however short-lived."""
+    """However short-lived."""
     monkeypatch.setattr(FakeCreds, "lifetime", lifetime)
     auth({"me": {"type": "gcp-service-account"}})
     inj = proxy._Injector({"credential": "me"})
@@ -452,7 +452,7 @@ def test_any_method_is_relayed_without_an_allowlist(served):
 
 @pytest.mark.parametrize("target", ["@evil.test/x", ".evil.test/x", ":80@evil.test/x", "v1/x", "http://evil.test/v1/x", "*"])
 def test_a_target_not_starting_with_a_slash_is_refused_and_goes_nowhere(served, target):
-    """UPX-20: upstream + target would name another host (https://api.example.com@evil.test/x)."""
+    """Upstream + target would name another host (https://api.example.com@evil.test/x)."""
     up = served(auth={"credential": "api"}, allowPaths=["", "v1", "/"])
     resp, _ = up.request("GET", target)
     assert resp.status == 400 and up.seen == []
@@ -474,7 +474,7 @@ def test_a_body_over_the_cap_is_refused(served):
 
 
 def test_a_chunked_body_is_read_whole_and_refused_over_the_cap(served):
-    """UPX-33: however the body is framed."""
+    """However the body is framed."""
     up = served(maxBodyBytes=10)
     assert raw_chunked(up, b"6\r\nxxxxxx\r\n5\r\nxxxxx\r\n0\r\n\r\n").startswith(b"HTTP/1.1 413")
     # http.client sends an iterable body chunked
@@ -507,7 +507,7 @@ def raw_chunked(up, chunks: bytes):
     b"5\r\nxxxxxyy0\r\n\r\n",            # a chunk not followed by its CRLF
 ], ids=["negative", "plus", "0x", "not-hex", "empty", "short-chunk", "no-last-chunk", "no-crlf"])
 def test_a_chunked_body_framed_wrong_or_cut_short_is_a_400_and_goes_nowhere(served, chunks):
-    """UPX-33: only a whole body, of hex chunk sizes, is relayed, and only within maxBodyBytes."""
+    """Only a whole body, of hex chunk sizes, is relayed, and only within maxBodyBytes."""
     up = served(maxBodyBytes=10)
     assert raw_chunked(up, chunks) == b"HTTP/1.1 400 Bad Request"
     assert up.seen == []
@@ -522,7 +522,7 @@ def test_a_whole_chunked_body_with_extensions_and_trailers_is_relayed(served):
 
 @pytest.mark.parametrize("sent", [b"", b"x" * 5, b"x" * 9])
 def test_a_body_cut_short_of_its_content_length_is_a_400_and_goes_nowhere(served, sent):
-    """UPX-40 (#379): the client stops before the length it gave: nothing of it is relayed."""
+    """#379: the client stops before the length it gave: nothing of it is relayed."""
     up = served(maxBodyBytes=100)
     assert raw(up, b"POST /x HTTP/1.1\r\nHost: h\r\nContent-Length: 10\r\n\r\n" + sent) == b"HTTP/1.1 400 Bad Request"
     assert up.seen == []
@@ -598,7 +598,7 @@ def check(monkeypatch, tmp, asked, auth_file=None) -> int:
 
 @pytest.mark.parametrize("entries, code", [({"k": {"type": "api-key", "key": "x"}}, 0), ({"k": {"type": "api-key"}}, 1)])
 def test_check_takes_the_routes_as_a_start_would(monkeypatch, tmp_path, auth, capsys, entries, code):
-    """--check: what a run asks of its routes before they are served (UPX-08, UPX-23)."""
+    """--check: what a run asks of its routes before they are served."""
     auth(entries)
     assert check(monkeypatch, tmp_path, [{"name": "api", "upstream": "https://a.example", "auth": {"credential": "k"}}], auth.file) == code
     assert ("lacks key" in capsys.readouterr().err) is bool(code)
@@ -852,6 +852,7 @@ def providers(tmp_path, monkeypatch):
     (root / "a/host").mkdir(parents=True)
     (root / "a/host/p.py").write_text(PROVIDER)
     monkeypatch.setattr(proxy, "PROVIDER_ROOTS", (f"{root}/",))
+    monkeypatch.setitem(sys.modules, proxy.__name__, proxy)  # as what it is served by is there under its name
     return root
 
 
@@ -887,12 +888,12 @@ def test_a_provider_that_cannot_be_is_refused_at_the_start(providers, auth, mess
 
 
 def test_a_provider_names_the_types_and_fields_of_credential_it_takes(auth):
-    auth({"t": {"type": "claude-token", "token": "oat"}, "empty": {"type": "claude-token"}})
-    assert proxy.credential("t", ("claude-token",), {"claude-token": ["token"]})["token"] == "oat"
+    auth({"t": {"type": "an-agent-token", "token": "oat"}, "empty": {"type": "an-agent-token"}})
+    assert proxy.credential("t", ("an-agent-token",), {"an-agent-token": ["token"]})["token"] == "oat"
     with pytest.raises(ValueError, match="a route takes an api-key"):
         proxy.credential("t")
     with pytest.raises(ValueError, match="lacks token"):
-        proxy.credential("empty", ("claude-token",), {"claude-token": ["token"]})
+        proxy.credential("empty", ("an-agent-token",), {"an-agent-token": ["token"]})
 
 
 # --- streamed answers ----------------------------------------------------------------------

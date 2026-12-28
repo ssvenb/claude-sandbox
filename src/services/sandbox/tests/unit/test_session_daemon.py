@@ -46,7 +46,7 @@ def test_a_session_is_started_listed_and_told_over_the_wire(served):
     assert not again["new"] and same is s  # the live one of that run
     assert served.client.prompt(s.id, "first", nonce="n1")["waiting"] == 1
     s.holder = queue.Queue()  # connected; what it is told is kept in `ctl`
-    say(s, {"type": "ready", "agent": "claude", "sides": True})
+    say(s, {"type": "ready", "agent": "an-agent", "sides": True})
     assert served.client.tell(s.id, {"type": "task", "id": "t1"})["status"] == "working"
     assert served.client.side(s.id, None, "why?") == "1"
     sent = [{k: v for k, v in json.loads(base64.b64decode(m["in"])).items() if k != "n"} for m in s.ctl if "in" in m]
@@ -80,7 +80,7 @@ def test_a_refusal_is_the_sessions_own_whoever_asks(served, monkeypatch):
 
 
 def test_a_start_refused_for_a_lock_another_session_holds_is_a_conflict_over_the_wire(served):
-    """DEV-83, DEV-84: whichever driver asks, the daemon refuses it, naming the holder."""
+    """Whichever driver asks, the daemon refuses it, naming the holder."""
     locks = {"demo app branch fix/x": "The demo of branch fix/x of app"}
     _, holder = started(served, meta={"project": "app", "role": "coder"}, locks=locks)
     with pytest.raises(sessions.Conflict, match="The demo of branch fix/x of app is held by another session: run 0a1b2c, role coder"):
@@ -100,7 +100,7 @@ def test_the_sessions_ops_are_the_drivers_alone(served, home):
 
 def test_an_attached_client_gets_the_conversation_then_each_event_until_it_ends(served):
     _, s = started(served)
-    say(s, {"type": "ready", "agent": "claude"})
+    say(s, {"type": "ready", "agent": "an-agent"})
     stream = iter(served.client.attach(s.id))
     first = next(stream)["ok"]
     assert first["type"] == "snapshot" and first["ready"] and s.listeners
@@ -140,7 +140,7 @@ def test_a_watcher_gets_every_summary_then_each_change_gathered_and_what_went(se
     told, s = started(served)
     watching = iter(served.client.watch())
     assert next(watching) == {"ok": [told["session"]]}
-    say(s, {"type": "ready", "agent": "claude"}, *({"type": "delta", "id": "a", "text": f"{i} "} for i in range(50)))
+    say(s, {"type": "ready", "agent": "an-agent"}, *({"type": "delta", "id": "a", "text": f"{i} "} for i in range(50)))
     change = next(watching)["session"]  # fifty words: one change, not fifty
     assert (change["id"], change["said"], change["ready"]) == (s.id, " ".join(map(str, range(50))), True)
     other, o = started(served, run_id="ffffff", key="/p/ffffff")
@@ -285,13 +285,13 @@ def test_what_a_client_sends_once_the_daemon_is_closing_is_said_not_to_be_taken(
 
 
 def test_a_summary_keeps_the_whole_title_and_the_whole_last_message(served):
-    """WEB-322: the first message (its title, whitespace squeezed) and the last one are listed whole,
+    """The first message (its title, whitespace squeezed) and the last one are listed whole,
     not cut, for the dashboard's extended view to show them all."""
     told, s = started(served, title="  " + "word " * 60)
     assert told["session"]["title"] == " ".join(["word"] * 60)
     plain, p = started(served, run_id="ffffff", key="/p/ffffff")
     served.client.prompt(p.id, "ask " * 80)
-    say(p, {"type": "ready", "agent": "claude"}, {"type": "text", "id": "a", "text": "said " * 200})
+    say(p, {"type": "ready", "agent": "an-agent"}, {"type": "text", "id": "a", "text": "said " * 200})
     got = served.client.get(p.id)
     assert got["title"] == " ".join(["ask"] * 80) and got["said"] == " ".join(["said"] * 200)
 

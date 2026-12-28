@@ -140,7 +140,7 @@ def agent_home_handed(helpers, entries) -> None:
 
 def agent_home_spec(helpers) -> list[str]:
     """What the agent's home stage handed the sandbox, for a plugin that starts a container of the
-    run's own beside it (dev-server's demo, with .agentHome true)."""
+    run's own beside it (a demo that takes the agent's home)."""
     return list(service(helpers).agent_home_spec())
 
 

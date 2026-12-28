@@ -181,7 +181,7 @@ def test_a_start_is_a_session_of_a_groups_project_as_another_role_marked_as_its_
 
 
 def test_a_start_at_an_effort_has_the_session_reason_at_it(orch):
-    """ORC-84: in the same start, so no session runs without it; without one, its role's (SET-59)."""
+    """ORC-84: in the same start, so no session runs without it; without one, its role's."""
     ask(orch, "start", project="api", role="coder", task="Hard one", effort="high")
     ask(orch, "start", project="app", role="reviewer", task="Easy one")
     assert [(op, kw["effort"]) for op, *_, kw in orch.held.asked] == [("run", "high"), ("run", "")]
@@ -747,7 +747,7 @@ def keep_record(orch, run_id, **rec):
     """A run's record on this machine (SET-82), as the driver interface keeps it."""
     folder = Path(orch.env["HOME"]) / ".local/state/claude-sandbox/runs"
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{run_id}.json").write_text(json.dumps({"agent": "claude", "profile": "", **rec}))
+    (folder / f"{run_id}.json").write_text(json.dumps({"agent": "an-agent", "profile": "", **rec}))
 
 
 def test_a_pull_requests_ci_is_no_change_nor_part_of_the_answer(orch, quick):
@@ -1119,7 +1119,7 @@ def test_resume_of_a_kept_run_it_started_resumes_it_with_its_role_on_its_branch(
     """ORC-268: resume_session by a kept run's id resumes it as a new session, as its kept role, its
     parent this orchestrator's run, on the branch it works on where that is not its own."""
     keep_record(orch, "777777", project="app", role="coder", parent="abc123", deleted=True,
-                branch="claude-code/20261220-777777", works_on="fix/x")
+                branch="a-prefix/20261220-777777", works_on="fix/x")
     view = ask(orch, "resume", id="777777")
     assert view["run_id"] == "777777" and view["status"] == "starting"
     [(_, project, kind, run_id, kw)] = orch.held.asked
@@ -1128,7 +1128,7 @@ def test_resume_of_a_kept_run_it_started_resumes_it_with_its_role_on_its_branch(
 
 def test_resume_of_a_kept_run_on_its_own_branch_names_no_branch(orch):
     keep_record(orch, "777777", project="app", role="coder", parent="abc123", deleted=True,
-                branch="claude-code/20261220-777777", works_on="claude-code/20261220-777777")
+                branch="a-prefix/20261220-777777", works_on="a-prefix/20261220-777777")
     ask(orch, "resume", id="777777")
     assert orch.held.asked[0][4]["branch"] == ""
 
@@ -1149,7 +1149,7 @@ def test_resume_of_a_kept_run_beyond_its_limit_is_refused(orch):
 
 
 def test_a_sessions_view_keeps_its_title_and_last_words_as_short_as_before(orch):
-    """The daemon lists a session's whole first and last message (for the dashboard, WEB-322); an
+    """The daemon lists a session's whole first and last message (for the dashboard); an
     orchestrator is shown its title's first 140 characters and the last 400 of what it said."""
     s = orch.held.add("s1", "111111")
     s.update(title="t" * 300, said="a" * 300 + "b" * 400)

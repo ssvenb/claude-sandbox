@@ -54,7 +54,7 @@ describe('SessionWindow', () => {
     expect(at(session({ project: '', group: 'work' })).querySelector('.branch')).toBeNull();
   });
 
-  it('opens its session on a click anywhere on it but its buttons and the badges that open something (WEB-319, VM-102)', () => {
+  it('opens its session on a click anywhere on it but its buttons and the badges that open something (WEB-319)', () => {
     const s = session({ project: 'proj', group: 'work', branch: 'lead/x', said: 'Reading' });
     const { container, actions } = onBoard(<SessionWindow session={s} items={[pr, vm]} role={{ name: 'coder' }} />);
     for (const q of ['article', '.doing', '.branch', '.badge.role']) fireEvent.click(container.querySelector(q)!);

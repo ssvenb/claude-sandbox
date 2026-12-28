@@ -38,7 +38,7 @@ def planned(sb):
             (settings / "auth-files" / name).parent.mkdir(parents=True, exist_ok=True)
             (settings / "auth-files" / name).write_text(text)
         sb.env["SANDBOX_SETTINGS_DIR"] = str(settings)
-        sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": True}}, "plugins": {"p": {"enabled": True, **(config or {})}}})
+        sb.config({"agentVersion": "1.2.3", "agents": {"an-agent": {"mount": True}}, "plugins": {"p": {"enabled": True, **(config or {})}}})
         return runs.plan_of(runs.parse([]), sb._env(env))
     return of
 
@@ -61,7 +61,7 @@ def test_USR_02_the_plan_says_the_users_own_places_as_texts(planned, sb):
     found = planned()
     assert found["user"] == {"settings_dir": str((sb.tmp / "settings").resolve()), "host_files": {
         "GOOGLE_APPLICATION_CREDENTIALS": str(sb.home.resolve() / ".config/gcloud/application_default_credentials.json")}, "entries": [], "agent_files": [
-        {"path": str(sb.home / ".claude"), "kind": "directory", "writes": [".credentials.json"]}, {"path": str(sb.home / ".claude.json"), "kind": "file", "writes": []}]}
+        {"path": str(sb.home / ".an-agent"), "kind": "directory", "writes": ["login.json"]}, {"path": str(sb.home / ".an-agent.json"), "kind": "file", "writes": []}]}
     assert set(found) == {"run", "files", "paths", "user", "follow"} and found["follow"] == []
     json.dumps(found)  # it goes over the wire as it is
 

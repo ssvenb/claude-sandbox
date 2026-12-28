@@ -3,7 +3,7 @@ import type { Item, NewSession, RunRecord, Session, Start } from '../../api/type
 
 /** What the dashboard's buttons do. Whatever opens a tab opens it inside the click. */
 export interface DashboardActions {
-  /** Starts a session, in a new tab: whether it started (a refusal is said, DEV-85). */
+  /** Starts a session, in a new tab: whether it started (a refusal is said). */
   start: (what: NewSession) => Promise<boolean>;
   /** Starts what a project's item offers (an issue's Resolve): as its role, else one the user picks. */
   startItem: (project: string, start: Start) => Promise<void>;

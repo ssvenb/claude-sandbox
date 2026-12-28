@@ -4,12 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 from domain import errors, projects, state
-from infra import paths
 
 from interfaces.agent.host import agents as agent_interface
 from interfaces.driver.host import catalog
 from interfaces.driver.host import config as project_config
 from interfaces.plugin.host import plugins as plugin_interface
+from support.standins import A_PLUGIN, PLUGINS
 
 
 def test_the_projects_are_the_files_in_their_directory(tmp_path, monkeypatch):
@@ -31,44 +31,42 @@ def shipped(tmp_path, monkeypatch):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data if isinstance(data, str) else json.dumps(data))
     put(tmp_path / "kernel.json", {"description": "The sandbox.", "sections": [{"key": "agent", "title": "Agent"}],
-                                   "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "section": "agent"}]})
-    put(tmp_path / "agents/claude/agent.json", {"description": "Claude.", "title": "Claude Code", "section": "agents", "takes": ["effort", 1],
+                                   "settings": [{"key": "agent", "type": "enum", "choices": ["an-agent"], "section": "agent"}]})
+    put(tmp_path / "agents/an-agent/agent.json", {"description": "An agent.", "title": "An Agent", "section": "agents", "takes": ["effort", 1],
                                                 "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"], "section": "agent"}]})
-    put(tmp_path / "agents/claude/chat.mjs", "")  # a chat bridge: offered here (WEB-134)
+    put(tmp_path / "agents/an-agent/chat.mjs", "")  # a chat bridge: offered here (WEB-134)
     put(tmp_path / "agents/broken/agent.json", "{")
     put(tmp_path / "plugins/kvm/plugin.json", {"description": "VMs.", "title": "Virtual machines", "scope": "project",
                                                "settings": [{"key": "briefing", "type": "text"}, {"key": "cpus", "type": "integer", "scope": "role"}, "odd"]})
-    put(tmp_path / "plugins/gh/plugin.json", {"defaultEnabled": True, "requiredAgent": "claude",  # no such key any more: not handed on
+    put(tmp_path / "plugins/gh/plugin.json", {"defaultEnabled": True, "requiredAgent": "an-agent",  # no such key any more: not handed on
                                               "events": {"pulls": ["gh.pr.merged", "", 3], "broken": "gh.x"},  # PLG-68, what is no name left out
                                               "settings": [{"key": "auth", "type": "auth", "auth": "github-app", "fills": {}}]})
     put(tmp_path / "plugins/list/plugin.json", [])
-    put(tmp_path / "example.json", {"plugins": {"kvm": {"briefing": "VMs"}}})
     # What the sandbox ships, as the driver interface's catalog finds it.
     monkeypatch.setattr(project_config, "KERNEL", tmp_path / "kernel.json")
     monkeypatch.setattr(agent_interface, "ROOT", tmp_path / "agents")
     monkeypatch.setattr(plugin_interface, "ROOT", tmp_path / "plugins")
-    monkeypatch.setattr(paths, "EXAMPLE", tmp_path / "example.json")
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # auth.json, projects/, settings.json (SET-31)
     put(tmp_path / "settings.json", {"groups": ["work", "home"]})
     (tmp_path / "projects").mkdir()
     return tmp_path
 
 
-def test_every_shipped_manifest_is_offered_with_its_settings_and_example(shipped):
+def test_every_shipped_manifest_is_offered_with_its_settings(shipped):
     # The sandbox's sections, and where each owner puts its settings (ARCHITECTURE.md, "Declaring settings").
     assert projects.kernel_manifest(projects.known()) == {"description": "The sandbox.", "sections": [{"key": "agent", "title": "Agent"}],
-                                          "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "section": "agent", "scope": "project"}]}
-    [claude] = projects.agent_manifests(projects.known())
-    *settings, profiles = claude.pop("settings")
-    assert claude == {"name": "claude", "description": "Claude.", "title": "Claude Code", "section": "agents", "takes": ["effort"]}
+                                          "settings": [{"key": "agent", "type": "enum", "choices": ["an-agent"], "section": "agent", "scope": "project"}]}
+    [agent] = projects.agent_manifests(projects.known())
+    *settings, profiles = agent.pop("settings")
+    assert agent == {"name": "an-agent", "description": "An agent.", "title": "An Agent", "section": "agents", "takes": ["effort"]}
     assert settings == [{"key": "effort", "type": "enum", "choices": ["low", "high"], "section": "agent", "scope": "project"}]
     assert (profiles["key"], profiles["scope"]) == ("profiles", "system")  # its profiles, this machine's (SET-45)
     gh, kvm = projects.plugin_manifests(projects.known())
     # Each setting says the file it is made in: its own scope, else its manifest's (scopes.py).
     assert kvm == {"name": "kvm", "description": "VMs.", "scope": "project", "enabledBy": "switch", "title": "Virtual machines", "requiredAgent": None,
-                   "example": {"briefing": "VMs"}, "events": {}, "settings": [{"key": "briefing", "type": "text", "scope": "project"},
+                   "events": {}, "settings": [{"key": "briefing", "type": "text", "scope": "project"},
                                                                 {"key": "cpus", "type": "integer", "scope": "role"}]}
-    assert (gh["name"], gh["description"], gh["scope"], gh.get("defaultEnabled"), gh["requiredAgent"], gh["example"]) == ("gh", "", "project", None, "claude", None)
+    assert (gh["name"], gh["description"], gh["scope"], gh.get("defaultEnabled"), gh["requiredAgent"]) == ("gh", "", "project", None, "an-agent")
     assert gh["events"] == {"pulls": ["gh.pr.merged"]}  # the event names it declares, which a role's triggers are offered (WEB-326)
 
 
@@ -76,16 +74,15 @@ def test_an_agent_without_a_chat_bridge_is_no_choice_of_a_groups_agent(shipped):
     """WEB-134: termonly has no chat.mjs: run.sh runs it in a terminal; the page does not offer it."""
     (shipped / "agents/termonly").mkdir()
     (shipped / "agents/termonly/agent.json").write_text("{}")
-    assert catalog.chats() == {"claude"}
+    assert catalog.chats() == {"an-agent"}
     [agent] = projects.kernel_manifest(projects.known())["settings"]
-    assert agent["choices"] == ["claude"]
+    assert agent["choices"] == ["an-agent"]
 
 
-def test_without_an_example_or_a_kernel_the_manifests_are_still_offered(shipped):
-    (shipped / "example.json").write_text("{")
+def test_without_a_kernel_the_manifests_are_still_offered(shipped):
     (shipped / "kernel.json").unlink()
     assert projects.kernel_manifest(projects.known()) == {"description": "", "sections": [], "settings": []}
-    assert [p["example"] for p in projects.plugin_manifests(projects.known())] == [None, None]
+    assert [p["name"] for p in projects.plugin_manifests(projects.known())] == ["gh", "kvm"]
 
 
 def test_an_auth_setting_is_offered_as_the_names_of_the_authentications_of_its_type(shipped):
@@ -104,9 +101,9 @@ def test_an_auth_setting_is_offered_as_the_names_of_the_authentications_of_its_t
     ({"plugins": {"kvm": "on"}}, r'.plugins\["kvm"\] must be an object'),
     ({"plugins": {"kvm": {"enabled": "maybe"}}}, "enabled must be true or false"),
     ({"agents": []}, ".agents must be an object of objects"),
-    ({"agents": {"claude": "high"}}, ".agents must be an object of objects"),
+    ({"agents": {"an-agent": "high"}}, ".agents must be an object of objects"),
     ({"agent": "codex"}, ".agent is not a valid enum"),
-    ({"agents": {"claude": {"effort": "huge"}}}, r'.agents\["claude"\].effort is not a valid enum'),
+    ({"agents": {"an-agent": {"effort": "huge"}}}, r'.agents\["an-agent"\].effort is not a valid enum'),
     ({"plugins": {"kvm": {"briefing": 1}}}, r'.plugins\["kvm"\].briefing is not a valid text'),
     ({"plugins": {"kvm": {"cpus": 2}}}, r'.plugins\["kvm"\].cpus belongs in a role'),  # a key of another file
     ({"label": "Coder"}, ".label belongs in a role"),
@@ -121,25 +118,24 @@ def test_a_configuration_run_sh_would_refuse_is_refused_before_it_is_saved(shipp
     assert not (shipped / "projects/p.json").exists()
 
 
-@pytest.mark.parametrize("key", ["run", "agentHome"])
 @pytest.mark.parametrize("value", ["false", 0])
-def test_a_dev_server_switch_that_is_not_true_or_false_is_refused_before_it_is_saved(shipped, key, value):
-    """DEV-94 (`run`), DEV-95 (`agentHome`): by the manifest dev-server ships (both booleans), naming the setting."""
-    (shipped / "plugins/dev-server").mkdir()
-    (shipped / "plugins/dev-server/plugin.json").write_text((paths.ROOT / "plugins/dev-server/plugin.json").read_text())
-    with pytest.raises(ValueError, match=rf'^\.plugins\["dev-server"\]\.{key} is not a valid boolean'):
-        projects.write_config("p", {"group": "work", "plugins": {"dev-server": {key: value}}})
+def test_a_plugins_switch_that_is_not_true_or_false_is_refused_before_it_is_saved(shipped, value):
+    """By the manifest the plugin ships, naming the setting."""
+    (shipped / "plugins" / A_PLUGIN).mkdir()
+    (shipped / "plugins" / A_PLUGIN / "plugin.json").write_text((PLUGINS / A_PLUGIN / "plugin.json").read_text())
+    with pytest.raises(ValueError, match=rf'^\.plugins\["{A_PLUGIN}"\]\.careful is not a valid boolean'):
+        projects.write_config("p", {"group": "work", "plugins": {A_PLUGIN: {"careful": value}}})
     assert not (shipped / "projects/p.json").exists()
-    projects.write_config("p", {"group": "work", "plugins": {"dev-server": {key: False}}})  # DEV-93's switch, DEV-66's off
+    projects.write_config("p", {"group": "work", "plugins": {A_PLUGIN: {"careful": False}}})
 
 
 def test_a_configuration_is_saved_with_whatever_else_it_holds(shipped):
-    config = {"group": "home", "agent": "claude", "agents": {"claude": {"effort": "high"}, "other": {"x": 1}},
+    config = {"group": "home", "agent": "an-agent", "agents": {"an-agent": {"effort": "high"}, "other": {"x": 1}},
               "plugins": {"kvm": {"enabled": True, "briefing": ["a"]}, "unknown": {"enabled": 0}}, "mine": [1]}
     projects.write_config("p", config)
     got = projects.read_config("p")
     assert (got["file"], got["exists"], got["config"]) == (str(shipped / "projects/p.json"), True, config)
-    assert [a["name"] for a in got["agents"]] == ["claude"] and len(got["plugins"]) == 2 and got["kernel"]["settings"]
+    assert [a["name"] for a in got["agents"]] == ["an-agent"] and len(got["plugins"]) == 2 and got["kernel"]["settings"]
 
 
 def test_a_project_without_its_file_holds_nothing_and_one_not_json_is_left_to_be_fixed_by_hand(shipped):
@@ -199,7 +195,7 @@ def test_an_agents_lists_that_suggest_say_where_from(shipped):
     put = {"settings": [{"key": "mcp", "type": "object", "fields": [
         {"key": "servers", "type": "list", "items": {"type": "string", "suggest": "servers"}}]},
         {"key": "plain", "type": "list"}]}
-    (shipped / "agents/claude/agent.json").write_text(json.dumps(put))
+    (shipped / "agents/an-agent/agent.json").write_text(json.dumps(put))
     mcp, plain, _profiles = projects.agent_manifests(projects.known())[0]["settings"]
-    assert mcp["fields"][0]["items"] == {"type": "string", "suggest": "servers", "suggestFrom": "/api/agents/claude/suggestions"}
+    assert mcp["fields"][0]["items"] == {"type": "string", "suggest": "servers", "suggestFrom": "/api/agents/an-agent/suggestions"}
     assert plain == {"key": "plain", "type": "list", "scope": "project"}

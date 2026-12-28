@@ -1,5 +1,5 @@
 """The token interface's words (src/services/credentials/host/tokens.py): a provider's answer checked
-(a token alone, TOK-59; a host name for "host"; a reuse time, CRED-12), why there is none (PLG-35), a
+(a token alone; a host name for "host"; a reuse time, CRED-12), why there is none (PLG-35), a
 failure's first line (PLG-36), what a provider is handed (Request)."""
 import pytest
 

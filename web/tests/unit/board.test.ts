@@ -29,12 +29,12 @@ describe('board', () => {
   });
 
   it("puts a pull request on the row of every ended run whose record keeps its head branch, once per run, and no item a plugin names a run for (WEB-161, PLG-67)", () => {
-    const pr = item({ url: 'pr', branch: 'claude-code/20261201-0a1b2c' });
+    const pr = item({ url: 'pr', branch: 'bot/20261201-0a1b2c' });
     const named = item({ url: 'named', run_id: '0a1b2c' });  // a pull request naming a run: no tie any more
     const theirs = item({ url: 'theirs', branch: 'fix/login' }), other = item({ url: 'other', branch: 'elsewhere' });
     const plugins = { demo: project({ lists: [{ title: 'Pull requests', items: [pr, named, theirs, other] }] }) };
-    const own = session({ id: 'own', branch: 'claude-code/20261201-0a1b2c', exit: 0 });
-    const onIt = session({ id: 'on', run_id: 'beef01', branch: 'claude-code/20261201-0a1b2c', exit: 0 });
+    const own = session({ id: 'own', branch: 'bot/20261201-0a1b2c', exit: 0 });
+    const onIt = session({ id: 'on', run_id: 'beef01', branch: 'bot/20261201-0a1b2c', exit: 0 });
     const older = session({ id: 'older', run_id: 'beef02', branch: 'fix/login', exit: 0, started: 1 });
     const latest = session({ id: 'latest', run_id: 'beef02', branch: 'fix/login', exit: 0, started: 2 });
     const s = state([own, onIt, older, latest]);
@@ -77,12 +77,12 @@ describe('board', () => {
     const plugins = { demo: project({ lists: [{ title: 'Pull requests', items: [pr] }] }) };
     const s = state([
       session({ id: 'on', run_id: 'bbbbbb', branch: 'fix/login', items: [demo('bbbbbb'), port], started: 3 }),
-      session({ id: 'own', run_id: 'aaaaaa', branch: 'claude-code/20261209-aaaaaa', items: [demo('aaaaaa')], started: 2 }),  // its record's branch
+      session({ id: 'own', run_id: 'aaaaaa', branch: 'bot/20261209-aaaaaa', items: [demo('aaaaaa')], started: 2 }),  // its record's branch
       session({ id: 'new', run_id: 'cccccc', items: [demo('cccccc')], started: 1 }),  // no branch known
     ]);
     const shown = branchesIn(s, plugins, 'demo');
     expect(shown.map(b => [b.branch, b.items.map(i => i.ref)])).toEqual([
-      ['fix/login', ['#3', 'demo']], ['claude-code/20261209-aaaaaa', ['demo']], ['', []]]);
+      ['fix/login', ['#3', 'demo']], ['bot/20261209-aaaaaa', ['demo']], ['', []]]);
     expect(shown[0]!.items[1]!.url).toBe(`http://bbbbbb-5173.${location.host}/`);  // where the chat's demo button opens (WEB-230)
     for (const x of s.sessions) expect(rowItems(s, plugins, x).filter(i => i.demo)).toEqual([]);  // never on a window
     expect(rowItems(s, plugins, s.sessions[0]!).map(i => i.url)).toEqual(['port']);  // what else it publishes: on its window
@@ -191,7 +191,7 @@ describe('board', () => {
     expect(rowItems(s, { '': project({ run_items: [item({ run_id: '0a1b2c' })] }) }, s.sessions[0]!)).toEqual([]);  // no plugins
   });
 
-  it("keeps a project group's run started on a project in the orchestrators band, out of the project's running and ended (ORC-232)", () => {
+  it("keeps a project group's run started on a project in the orchestrators band, out of the project's running and ended", () => {
     const s = state([session({ id: 'on', project: 'demo', group: 'work', run_id: 'r1', status: 'idle' }),
                      session({ id: 'gone', project: 'demo', group: 'work', run_id: 'r2', exit: 0 }),
                      session({ id: 'own', project: 'demo', run_id: 'r3', status: 'idle' })]);

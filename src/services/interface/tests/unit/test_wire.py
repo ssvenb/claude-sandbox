@@ -21,7 +21,7 @@ def test_a_token_is_its_identity_and_its_hmac():
 
 @pytest.mark.parametrize("identity, ok", [
     ("driver", True), ("executor", True), ("executor@0a1b2c-1", True), ("holder@0a1b2c3d", True), ("container@0a1b2c", True), ("sibling@0a1b2c", True), ("sibling", False), ("driver\n", False),
-    ("plugin:vs-code", True), ("agent:claude@0a1b2c", True), ("driver@0a1b2c", False), ("holder", False), ("container", False),
+    ("plugin:a-plugin", True), ("agent:an-agent@0a1b2c", True), ("driver@0a1b2c", False), ("holder", False), ("container", False),
     ("plugin:", False), ("plugin:p@", False), ("plugin:p@a@b", False), ("executor@../x", False), ("root", False), ("", False)])
 def test_SVC_25_the_identities_there_are(identity, ok):
     assert (wire.IDENTITY.fullmatch(identity) is not None) is ok

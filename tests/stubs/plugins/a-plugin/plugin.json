@@ -6,7 +6,7 @@
   "priority": 30,
   "sibling": true,
   "requiredEnv": [],
-  "hostFiles": [{"env": "A_PLUGIN_DIR", "default": "/usr/local/share/a-plugin", "kind": "directory"}],
+  "hostFiles": [{"env": "A_PLUGIN_DIR", "default": "/usr/local/share", "kind": "directory"}],
   "operations": {"things.close": {"takes": {"name": "string"}, "answers": {"closed": "boolean"}}},
   "events": {"things": ["a-plugin.thing.new"]},
   "settings": [
@@ -16,6 +16,6 @@
     {"key": "names", "type": "list", "label": "Names", "description": "The things its source lists."},
     {"key": "groupNote", "scope": "group", "type": "string", "label": "Note of the group"},
     {"key": "roleNote", "scope": "role", "env": "A_PLUGIN_ROLE_NOTE", "type": "string", "label": "Note of the role"},
-    {"key": "certificates", "scope": "system", "env": "A_PLUGIN_DIR", "type": "path", "label": "Directory", "placeholder": "/usr/local/share/a-plugin"}
+    {"key": "certificates", "scope": "system", "env": "A_PLUGIN_DIR", "type": "path", "label": "Directory", "placeholder": "/usr/local/share"}
   ]
 }

@@ -18,10 +18,10 @@ from services.interface.wire import Error
 from services.sandbox.host import sandbox
 from services.sandbox.host.spec import Spec
 
-ENV = {"AGENT": "claude", "AGENT_VERSION": "1.2", "ENABLED_PLUGINS": "demo", "PROJECT_CONFIG_FILE": "/settings/projects/app.json", "RUN_ID": "0a1b2c",
+ENV = {"AGENT": "an-agent", "AGENT_VERSION": "1.2", "ENABLED_PLUGINS": "demo", "PROJECT_CONFIG_FILE": "/settings/projects/app.json", "RUN_ID": "0a1b2c",
        "RUN_DATE": "20260102", "RESUME": "0", "SECRET": "never handed on"}
-ARGS = ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION=1.2", "--build-arg", "ENABLED_PLUGINS=demo"]
-TAG = sandbox.image_tag("claude", "project", "app")
+ARGS = ["--build-arg", "AGENT=an-agent", "--build-arg", "AGENT_VERSION=1.2", "--build-arg", "ENABLED_PLUGINS=demo"]
+TAG = sandbox.image_tag("an-agent", "project", "app")
 
 
 class Attachment:
@@ -179,13 +179,13 @@ def test_the_image_is_built_and_the_container_started_from_it_detached(service):
     args = [*ARGS, "--build-arg", "MORE=1"]
     # INST-133: on the newest base images; labelled whose it is (INST-138).
     assert service.of("build") == {
-        "name": TAG, "context": str(REPO), "newest_bases": True, "args": {"AGENT": "claude", "AGENT_VERSION": "1.2", "ENABLED_PLUGINS": "demo", "MORE": "1"},
-        "labels": {sandbox.INPUTS_LABEL: sandbox.image_inputs(REPO, args), sandbox.AGENT_LABEL: "claude", sandbox.KIND_LABEL: "project",
+        "name": TAG, "context": str(REPO), "newest_bases": True, "args": {"AGENT": "an-agent", "AGENT_VERSION": "1.2", "ENABLED_PLUGINS": "demo", "MORE": "1"},
+        "labels": {sandbox.INPUTS_LABEL: sandbox.image_inputs(REPO, args), sandbox.AGENT_LABEL: "an-agent", sandbox.KIND_LABEL: "project",
                    sandbox.NAME_LABEL: "app", sandbox.FILE_LABEL: "/settings/projects/app.json", sandbox.arg_label("AGENT_VERSION"): "1.2"}}
     assert service.of("run") == {
         "name": "sandbox-0a1b2c", "image": TAG, "features": ["tun"], "networks": [{"name": "own-of-5e55"}, {"name": "net-of-sandbox-0a1b2c"}], "input": True,
         "terminal": True, "host_services": True, "reaper": True,  # AGT-89: an init process as PID 1
-        "env": {"HOST_UID": str(os.getuid()), "AGENT": "claude", "ENABLED_PLUGINS": "demo", "RUN_ID": "0a1b2c", "RUN_DATE": "20260102", "RESUME": "0", "FROM_STAGE": "1", "CLAUDE_SANDBOX_SERVICES": "the-agents"},
+        "env": {"HOST_UID": str(os.getuid()), "AGENT": "an-agent", "ENABLED_PLUGINS": "demo", "RUN_ID": "0a1b2c", "RUN_DATE": "20260102", "RESUME": "0", "FROM_STAGE": "1", "CLAUDE_SANDBOX_SERVICES": "the-agents"},
         "mounts": [{"source": {"secret": "sandbox/s"}, "target": "/x", "readonly": True},
                    {"source": {"secret": "sandbox/5e55-agent"}, "target": "/run/claude-sandbox", "readonly": True},
                    {"source": {"secret": "credentials/0a1b2c-1a2b3c4d"}, "target": "/run/credentials", "readonly": True}]}
@@ -214,21 +214,21 @@ def test_what_the_build_prints_is_handed_on_and_how_long_it_took(service):
 
 def test_a_kept_build_arg_left_empty_takes_the_value_the_image_was_built_with():
     """SET-72: no version named (the registry unreachable): the image under its tag records the one it was built with; without one, none."""
-    args = ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION="]
+    args = ["--build-arg", "AGENT=an-agent", "--build-arg", "AGENT_VERSION="]
     assert sandbox.kept(args, sandbox.KEPT, [{"labels": {sandbox.arg_label("AGENT_VERSION"): "9.9.9"}}]) == [*args[:3], "AGENT_VERSION=9.9.9"]
     assert sandbox.kept(args, sandbox.KEPT, []) == args
 
 
 @pytest.mark.parametrize("env, owner", [
-    ({}, ("claude", "project", "app", "/settings/projects/app.json")),
-    ({"PROJECT_CONFIG_FILE": "", "SANDBOX_GROUP": "team"}, ("claude", "group", "team", "")),
-    ({"SANDBOX_PROJECT": "app", "SANDBOX_GROUP": "team"}, ("claude", "project", "app", "/settings/projects/app.json")),  # ORC-231
+    ({}, ("an-agent", "project", "app", "/settings/projects/app.json")),
+    ({"PROJECT_CONFIG_FILE": "", "SANDBOX_GROUP": "team"}, ("an-agent", "group", "team", "")),
+    ({"SANDBOX_PROJECT": "app", "SANDBOX_GROUP": "team"}, ("an-agent", "project", "app", "/settings/projects/app.json")),  # a group's run on a project
 ])
 def test_whose_image_a_run_has_is_read_off_its_environment(env, owner):
     assert sandbox.owner_of({**ENV, **env}) == owner
 
 
-def image(tags, agent="claude", kind="project", name="app", **labels):
+def image(tags, agent="an-agent", kind="project", name="app", **labels):
     """An image the sandbox's run built, as image.list answers it."""
     owner = {sandbox.AGENT_LABEL: agent, sandbox.KIND_LABEL: kind, sandbox.NAME_LABEL: name} if agent else {}
     return {"id": f"sha256:{len(tags)}{agent}{kind}{name}{len(labels)}", "names": tags, "labels": {sandbox.INPUTS_LABEL: "d", **owner, **labels}}
@@ -237,8 +237,8 @@ def image(tags, agent="claude", kind="project", name="app", **labels):
 def test_old_images_are_removed_and_no_other(service):
     """INST-136, INST-138: untagged, or of a project or group no longer there; not the current tag's image of a project that is, nor another user's."""
     service.old = [
-        image([TAG]), untagged := image([]), image([sandbox.image_tag("claude", "group", "team")], kind="group", name="team"),
-        deleted := image([sandbox.image_tag("copilot", "project", "old")], agent="copilot", name="old"),
+        image([TAG]), untagged := image([]), image([sandbox.image_tag("an-agent", "group", "team")], kind="group", name="team"),
+        deleted := image([sandbox.image_tag("another-agent", "project", "old")], agent="another-agent", name="old"),
         image([], name="theirs", **{sandbox.OWNER: str(os.getuid() + 1)}), mine := image([], name="mine", **{sandbox.OWNER: str(os.getuid())})]
     ended(service, a_run())
     assert [args["ids"] for name, args in service.calls if name == "remove"] == [[i["id"] for i in (untagged, deleted, mine)]] * 2

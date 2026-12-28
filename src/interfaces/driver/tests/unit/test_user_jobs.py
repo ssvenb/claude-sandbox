@@ -206,7 +206,7 @@ def test_UPX_29_USR_11_an_entry_comes_with_its_files_and_the_host_file_its_type_
     worker({"get": "none"})
     assert "No authentication 'none'" in worker.next()["error"]
     (tmp_path / "plan").mkdir()
-    worker({"get": "k", "settings_dir": str(tmp_path / "plan")})  # a run's own (UPX-29)
+    worker({"get": "k", "settings_dir": str(tmp_path / "plan")})  # a run's own
     assert "error" in worker.next()
 
 
@@ -297,7 +297,7 @@ def test_a_link_to_a_directory_is_given_as_a_link_and_with_a_dot_after_it_as_wha
 # --- user-login --------------------------------------------------------------------------------------------
 
 def test_AGS_08_AGS_13_the_login_is_given_and_written_under_the_lock(home):
-    login = home / ".claude/.credentials.json"
+    login = home / ".an-agent/login.json"
     login.parent.mkdir()
     login.write_text('{"a": {"x": 1}, "b": 2}')
     held = os.open(login.parent, os.O_RDONLY)
@@ -328,13 +328,13 @@ def test_AGS_08_AGS_13_the_login_is_given_and_written_under_the_lock(home):
 
 def test_a_login_that_is_a_link_is_given_and_not_to_be_written(home, tmp_path):
     (tmp_path / "real.json").write_text("{}")
-    (home / ".claude").mkdir()
-    (home / ".claude/l.json").symlink_to(tmp_path / "real.json")
-    done = job(home, "user-login", home / ".claude/l.json")
+    (home / ".an-agent").mkdir()
+    (home / ".an-agent/l.json").symlink_to(tmp_path / "real.json")
+    done = job(home, "user-login", home / ".an-agent/l.json")
     out, _ = done.communicate(json.dumps({"write": {"key": "a", "value": {}}}).encode() + b"\n", timeout=30)
     first, second = map(json.loads, out.splitlines())
     assert first["file"] == "{}" and first["fixed"] == "l.json is a link" and second == {"error": "l.json is a link: it is left as it is"}
     assert (tmp_path / "real.json").read_text() == "{}"
-    for path in (home / ".claude/none.json", home / ".other/none.json"):
+    for path in (home / ".an-agent/none.json", home / ".other/none.json"):
         out, _ = job(home, "user-login", path).communicate(timeout=30)
         assert json.loads(out)["file"] is None

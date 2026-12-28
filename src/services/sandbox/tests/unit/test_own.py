@@ -11,6 +11,7 @@ from acceptance.services import token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
 from orchestration.host import Failed, NotFound, docker, runtime as port
+from orchestration.host.image import REPOSITORY
 from services.sandbox.host import daemon as sandbox_daemon
 
 RUN, RID = "0a1b2c-0f0f0f0f", "0a1b2c"
@@ -221,7 +222,7 @@ def test_a_container_of_a_plugins_mounts_what_it_was_handed_writable_only_where_
     p, q, agent = world.open(), world.of(f"plugin:q@{RUN}"), world.of(f"agent:a@{RUN}")
 
     def runs(who, *mounts, **more):
-        spec = {"name": "sandbox-x", "image": "claude-agent:x", "mounts": [
+        spec = {"name": "sandbox-x", "image": f"{REPOSITORY}:x", "mounts": [
             {"source": {kind: name}, "target": f"/m{n}", "readonly": ro} for n, (kind, name, ro) in enumerate(mounts)], **more}
         return who.register_container(spec)
     agent.turn("p", "Plugin 'p'")
@@ -251,7 +252,7 @@ def test_SBX_40_SBX_41_a_plugin_asks_the_port_for_no_network_volume_secret_or_st
         assert f"may not call runtime for {op}" in refused(p.runtime, op, args)
     assert "no field 'subnet'" in refused(p.runtime, "network.create", {"name": "n", "subnet": "x"})  # what is wrong with it first (RTM-03)
     for ask in (lambda **s: p.runtime("workload.run", s), lambda **s: p.register_container(s)):
-        assert "networks" in refused(ask, name="x", image="claude-agent:x", networks=[{"name": "n"}])
+        assert "networks" in refused(ask, name="x", image=f"{REPOSITORY}:x", networks=[{"name": "n"}])
     assert world.docker.ran == []
 
 
@@ -417,7 +418,7 @@ def test_the_container_of_a_run_that_has_closed_is_waited_for(world, monkeypatch
 def test_NET_04_the_agents_container_and_one_that_asks_get_an_outbound_network_each_and_NET_07_they_go(world):
     p, agent = world.open(), world.of(f"agent:a@{RUN}")
     for name, more in (("sandbox-demo", {"outbound": True}), ("sandbox-shut", {}), ("sandbox-too", {"outbound": False})):
-        p.register_container({"name": name, "image": "claude-agent:x", **more})
+        p.register_container({"name": name, "image": f"{REPOSITORY}:x", **more})
     agent.staged()
     assert carried(world)[-1] == {"exit": 0}
     demo, shut, too, own = world.docker.ran
@@ -433,7 +434,7 @@ def test_NET_08_no_network_to_be_had_starts_no_container_and_says_why(world):
     world.docker.fails["network.create"] = Failed("the address range 10.0.0.0/27 has no free /28 left")
     agent.staged()
     with pytest.raises(Error, match="no free /28 left"):
-        p.register_container({"name": "sandbox-demo", "image": "claude-agent:x", "outbound": True})
+        p.register_container({"name": "sandbox-demo", "image": f"{REPOSITORY}:x", "outbound": True})
     [failed] = carried(world)
     assert "no free /28 left" in failed["failed"]["message"]
     assert world.docker.ran == [] and world.svc._tied(RUN) == {}
@@ -442,20 +443,20 @@ def test_NET_08_no_network_to_be_had_starts_no_container_and_says_why(world):
 def test_NET_03_WEB_111_one_that_is_served_gets_a_network_of_its_own_that_leads_nowhere(world):
     p = world.open()
     for name in ("sandbox-page", "sandbox-other"):
-        p.register_container({"name": name, "image": "claude-agent:x", "served": True, "outbound": False})
+        p.register_container({"name": name, "image": f"{REPOSITORY}:x", "served": True, "outbound": False})
     [[one], [other]] = [asked["networks"] for asked in world.docker.ran]
     assert one != other and set(world.docker.networks) == {one["name"], other["name"]}
     assert all(not n["outbound"] and not n.get("host_access") and n["labels"]["claude-sandbox.run"] == RUN for n in world.docker.networks.values())
     world.docker.fails["workload.run"] = Failed("no such image")
     with pytest.raises(Error, match="no such image"):
-        p.register_container({"name": "sandbox-third", "image": "claude-agent:x", "served": True})
+        p.register_container({"name": "sandbox-third", "image": f"{REPOSITORY}:x", "served": True})
     assert set(world.docker.networks) == {one["name"], other["name"]}
 
 
 @pytest.mark.parametrize("wrong", [{"outbound": "yes"}, {"served": "yes"}, {"served": 1}, {"host_access": True}], ids=str)
 def test_SBX_13_a_containers_way_is_true_or_false_and_the_hosts_processes_have_none(world, wrong):
     p = world.open()
-    assert next(iter(wrong)) in refused(p.register_container, {"name": "x", "image": "claude-agent:x", **wrong})
+    assert next(iter(wrong)) in refused(p.register_container, {"name": "x", "image": f"{REPOSITORY}:x", **wrong})
     assert world.docker.ran == [] and world.docker.networks == {}
 
 

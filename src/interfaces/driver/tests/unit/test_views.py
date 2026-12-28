@@ -58,7 +58,7 @@ class Asked(views.Views):
         return self.done
 
 
-# The forge operations as the github plugin's manifest declares them (PLG-55, PLG-68).
+# The forge operations as a plugin's manifest declares them (PLG-55, PLG-68).
 FORGE = {"forge.create-branch": {"takes": {"name": "string"}, "answers": {"created": "boolean", "message": "string"}},
          "forge.merge": {"takes": {"number": "integer", "base": "string"},
                          "answers": {"merge_commit": "string", "message": "string"}}}

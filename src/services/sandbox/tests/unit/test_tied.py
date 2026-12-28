@@ -11,6 +11,7 @@ from acceptance.services import Executor, token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
 from orchestration.host import Failed, NotFound, Overflow
+from orchestration.host.image import REPOSITORY
 from services.sandbox.host import daemon as sandbox_daemon
 
 RUN = "abc123-0f0f0f0f"
@@ -101,7 +102,7 @@ def until(test, within=5):
     return False
 
 
-SPEC = {"name": "demo", "image": "claude-agent:x"}
+SPEC = {"name": "demo", "image": f"{REPOSITORY}:x"}
 
 
 def refused(call, kind="refused"):
@@ -301,9 +302,9 @@ def test_SBX_46_a_container_started_by_runtime_waits_for_the_name_of_a_run_that_
 
 
 def test_SBX_51_the_image_of_its_runs_agent_is_a_plugins_to_start_by_its_id_though_it_has_no_name_any_more(daemon, runtime):
-    """dev-server's demo: another session may have built the image anew since, and its labels are the sandbox's. No other ID of that kind is."""
+    """A demo's: another session may have built the image anew since, and its labels are the sandbox's. No other ID of that kind is."""
     p, agents, other = daemon.open(), "sha256:" + "a" * 64, "sha256:" + "b" * 64
-    runtime.on["image.list"] = lambda args: [{"id": i, "names": [], "labels": {"claude-sandbox.agent": "claude"}} for i in (agents, other)]
+    runtime.on["image.list"] = lambda args: [{"id": i, "names": [], "labels": {"claude-sandbox.agent": "an-agent"}} for i in (agents, other)]
     runtime.there["sandbox-abc123"] = {}
     real = runtime.one
     runtime.one = lambda name: {**real(name), "image": agents}

@@ -5,7 +5,7 @@ set -e
 
 SANDBOX_LIB="${SANDBOX_LIB:-/usr/local/lib/sandbox}"
 
-# setpriv kept HOME=/root; reset it so gh/claude use the node home dir.
+# setpriv kept HOME=/root; reset it so the agent and its tools use the node home dir.
 export HOME=/home/node
 
 # Agent stage: what the image put there (the driver interface's), which ends by starting the agent.

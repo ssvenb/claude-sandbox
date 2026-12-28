@@ -1,6 +1,6 @@
 """The credentials service's daemon (src/services/credentials/host/daemon.py), served in this process,
 its jobs answered by job executors of the test's own (conftest.py's `play`): a run's credentials put and removed
-(CRED-02..CRED-05), its timed ones minted and refreshed (CRED-06, TOK-09..TOK-19), tokens answered and
+(CRED-02..CRED-05), its timed ones minted and refreshed (CRED-06), tokens answered and
 reused (CRED-11, CRED-12, CRED-15); and its typed wrappers (client.py, SVC-48)."""
 import stat
 import threading
@@ -80,7 +80,7 @@ def test_a_bad_name_or_data_is_a_bad_request(svc, name, data, which):
 def test_anothers_credential_is_a_conflict_naming_its_owner(svc):
     opened(svc, credentials=[{"owner": "plugin:first", "name": "timed", "interval": 60, "timeout": 5}])
     svc.as_(f"plugin:first@{RUN}").put("mine", "1")
-    other = svc.as_(f"agent:claude@{RUN}")
+    other = svc.as_(f"agent:an-agent@{RUN}")
     for call in (lambda: other.put("mine", "2"), lambda: other.remove("mine"), lambda: other.put("timed", "x")):
         with pytest.raises(Error, match="Plugin 'first'") as e:
             call()
@@ -129,7 +129,7 @@ def test_two_owners_declaring_one_name_are_a_conflict(svc):
     assert e.value.kind == "conflict"
 
 
-# --- timed credentials (CRED-06, CRED-09, TOK-09..TOK-19) -------------------------------------------------
+# --- timed credentials (CRED-06, CRED-09) -------------------------------------------------
 
 DECLARED = [{"owner": "plugin:p", "name": "tok", "interval": 120, "timeout": 10},
             {"owner": "agent:a", "name": "none", "interval": 60, "timeout": 10}]
@@ -139,7 +139,7 @@ def test_the_first_mint_runs_each_as_a_job_of_its_owner_with_the_runs_environmen
     svc.answers({"mint plugin p tok": {"warn": "heads up", "value": "t-1"}, "mint agent a none": None})
     said = opened(svc, credentials=DECLARED)
     done = svc.driver.mint(RUN)
-    assert done["credentials"] == ["tok"] and done["said"] == "heads up\n" and "log" not in done  # no refresh log (TOK-17)
+    assert done["credentials"] == ["tok"] and done["said"] == "heads up\n" and "log" not in done  # no refresh log
     assert (Path(said["credentials"]) / "tok").read_text() == "t-1" and not (Path(said["credentials"]) / "none").exists()
     jobs_ = {tuple(e["argv"]): e for e in svc.log()}
     for argv, who in ((("mint", "plugin", "p", "tok"), f"plugin:p@{RUN}"), (("mint", "agent", "a", "none"), f"agent:a@{RUN}")):
@@ -155,7 +155,7 @@ def test_a_first_mint_that_fails_fails_naming_its_owner_and_credential(svc):
 
 
 def test_a_first_mint_that_fails_stops_with_all_its_minter_wrote_to_its_stderr(svc):
-    """TOK-11: the failure holds everything the mint job wrote to its standard error, its first line
+    """The failure holds everything the mint job wrote to its standard error, its first line
     (the job's answer, SVC-46) first."""
     svc.answers({"mint plugin p tok": {"fail": "the vault is sealed\nunseal it with vault operator unseal"},
                  "mint agent a none": None})
@@ -181,7 +181,7 @@ def test_a_refresh_mints_those_due_and_keeps_a_failed_ones_file(svc, capsys):
     svc.answers({"mint plugin p tok": {"fail": "no"}, "mint agent a none": None})
     svc.service.refresh_due(run, first_due + 120)
     assert (Path(said["credentials"]) / "tok").read_text() == "t-2" and run.state["due"]["tok"] == first_due + 120
-    assert not list(Path(said["credentials"]).parent.glob("*.log"))  # no refresh log (TOK-17)
+    assert not list(Path(said["credentials"]).parent.glob("*.log"))  # no refresh log
 
 
 def logged(capsys, level: str) -> list[str]:
@@ -191,7 +191,7 @@ def logged(capsys, level: str) -> list[str]:
 
 
 def test_a_mint_and_a_refresh_are_each_one_info_line_naming_the_run_the_credential_and_its_next_refresh(svc, capsys):
-    """LOG-22, TOK-74: when it is minted again, never as an expiry (the service does not know it);
+    """LOG-22: when it is minted again, never as an expiry (the service does not know it);
     SEC-86: no token's value in them."""
     svc.answers({"mint plugin p tok": "t-SECRET-1", "mint agent a none": None})
     opened(svc, credentials=DECLARED)
@@ -208,7 +208,7 @@ def test_a_mint_and_a_refresh_are_each_one_info_line_naming_the_run_the_credenti
 
 
 def test_a_failing_refresh_warns_once_a_reason_retries_at_debug_and_says_its_recovery(svc, capsys, monkeypatch):
-    """TOK-74, LOG-34..LOG-37: a warning naming the run and that it retries in a minute; the same
+    """LOG-34..LOG-37: a warning naming the run and that it retries in a minute; the same
     failure again at debug alone; another reason warned again; its recovery one info line in seconds."""
     monkeypatch.setenv("CLAUDE_SANDBOX_LOG", "debug")
     svc.answers({"mint plugin p tok": "t-1", "mint agent a none": None})
@@ -279,7 +279,7 @@ def test_a_runs_token_is_the_first_provider_that_answers_each_a_job(svc):
 
 
 def test_a_failing_providers_token_error_holds_all_it_wrote_to_its_stderr(svc):
-    """TOK-11, PLG-36: a provider that fails: its reason the first line, its message all of it, so a
+    """PLG-36: a provider that fails: its reason the first line, its message all of it, so a
     mint that asked for the token can stop the run with all of it."""
     svc.answers({"provide a x repo": {"fail": "mint-gh-token: HTTP 401\ncheck the App ID"}})
     opened(svc, providers=PROVIDERS)

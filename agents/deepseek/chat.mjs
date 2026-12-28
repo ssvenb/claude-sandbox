@@ -60,7 +60,7 @@ function update(u) {
     case 'config_option_update':
       describe(u.configOptions);
       break;
-    // Its slash commands and skills, which the composer offers (WEB-80); a prompt starting with one runs it.
+    // Its slash commands and skills, which the composer offers; a prompt starting with one runs it.
     case 'available_commands_update':
       offered = (u.availableCommands || []).map(c => ({ name: c.name, description: c.description || '', hint: c.input?.hint || '' }));
       describe();
@@ -124,7 +124,7 @@ function current(id) {
   return options.find(o => o.id === id)?.currentValue;
 }
 
-// What it runs on, the models and efforts it offers (the composer's dropdowns, WEB-213, WEB-214) and its commands (WEB-80).
+// What it runs on, the models and efforts it offers (the composer's dropdowns) and its commands.
 function describe(configOptions) {
   options = configOptions || options;
   emit({ type: 'ready', agent: 'deepseek', version, model: current('model'), models: choices('model'),
@@ -137,7 +137,7 @@ let queue = Promise.resolve();
 const set = (configId, value) => conn.setSessionConfigOption({ sessionId, configId, value }).then(r => describe(r.configOptions));
 
 // A model or an effort: a pick in the composer, start_session's effort, or what a resumed run last
-// ran with (WEB-216, SET-75). One it no longer offers leaves it on the model it started on (WEB-219).
+// ran with (SET-75). One it no longer offers leaves it on the model it started on.
 let picks = Promise.resolve();
 async function pick(c) {
   if (c.type === 'model' && typeof c.id === 'string') {

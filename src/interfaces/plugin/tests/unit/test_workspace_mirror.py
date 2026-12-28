@@ -57,9 +57,9 @@ def test_workspace_mirror_removes_what_its_containers_wrote_as_root(sb):
     run_dir = _undeletable_mirror(sb)
     # Stands in for root in the throwaway container, who may delete anything under the mount.
     docker = sb.docker(on_detached=f'chmod -R u+w "{run_dir}" && find "{run_dir}" -mindepth 1 -delete\n',
-                       images=[{"Id": f"{n}123abcd0123", "RepoTags": [f"claude-agent:{n}"], "Created": f"2026-01-0{n}T00:00:00Z",
+                       images=[{"Id": f"{n}123abcd0123", "RepoTags": [f"an-agent-agent:{n}"], "Created": f"2026-01-0{n}T00:00:00Z",
                                 "Config": {"Labels": {"claude-sandbox.inputs": "x"}}} for n in (1, 3, 2)])
-    run = mirror(sb, AGENT="claude", RESUME=1).ok()
+    run = mirror(sb, AGENT="an-agent", RESUME=1).ok()
     assert "⚠️  workspace mirror: clearing" in run.err and "Permission denied" not in run.out + run.err
     assert not run_dir.exists()  # emptied for the run, then removed on exit
     # The newest of the images the sandbox's run built, with nothing but the mirror.

@@ -11,8 +11,8 @@ export interface FormHandle {
   role?: string;
   /** Each role's label, where it has one: what a dropdown of roles shows. */
   roleLabels?: Record<string, string>;
-  /** The project groups each role orchestrates (ORC-222), as the server answers, where it orchestrates any:
-   *  no role an orchestrator of that group may start (ORC-73, ORC-83). */
+  /** The project groups each role orchestrates, as the server answers, where it orchestrates any:
+   *  no role an orchestrator of that group may start. */
   roleOrchestrates?: Record<string, string[]>;
 }
 

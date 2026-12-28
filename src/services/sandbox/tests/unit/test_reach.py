@@ -7,6 +7,7 @@ import pytest
 from support.harness import load
 
 from orchestration.host import image as images
+from orchestration.host.image import REPOSITORY
 from services.sandbox.host import contained, own, reach, sandbox
 
 RUN = "0a1b2c-0f0f0f0f"
@@ -17,7 +18,7 @@ def test_the_names_and_labels_the_code_gives_are_the_sandboxs():
     assert reach.taken(sandbox.container_name("0a1b2c")) and all(reach.taken(contained.container(kind, "0a1b2c3d")) for kind in (contained.RUN, contained.EXECUTOR))
     given = [images.LABEL, images.OWNER, images.AGENT_LABEL, images.KIND_LABEL, images.NAME_LABEL, images.FILE_LABEL, images.HOST_LABEL, contained.KIND, contained.SESSION, contained.OF, contained.HOME, contained.SERVICE, own.TIED, sandbox.arg_label("AGENT_VERSION")]
     assert [label for label in given if reach.kept({label: "x"}) != label] == []
-    assert reach.image(sandbox.image_tag("claude", "project", "app"))
+    assert reach.image(sandbox.image_tag("mine", "project", "app"))
     assert reach.kept({"claude-sandbox.probe": "", "claude-sandbox.runs": "", "mine": ""}) is None and reach.kept(None) is None
 
 
@@ -29,7 +30,7 @@ def test_a_containers_name(name, his):
 
 
 @pytest.mark.parametrize("name, his", [
-    ("claude-agent", True), ("example.com:5000/x/claude-agent:t", True), ("Claude-Agent", True), (" claude-sandbox-host ", True), ("claude-agent@sha256:" + "0" * 64, True), ("claude-agents", False), ("claude-agent/mine", False)])
+    (REPOSITORY, True), (f"example.com:5000/x/{REPOSITORY}:t", True), (REPOSITORY.title(), True), (" claude-sandbox-host ", True), (f"{REPOSITORY}@sha256:" + "0" * 64, True), (f"{REPOSITORY}s", False), (f"{REPOSITORY}/mine", False)])
 def test_an_images_name_whatever_its_registry_tag_or_digest(name, his):
     assert reach.image(name) is his
 
@@ -50,8 +51,8 @@ GIVEN = {
     "with another escape character": f"# escape=`\nFROM x\nLABEL a=b `\n {L}=x",
     "after a here-document whose end looks as if it went on": f"RUN <<'E\\'\nx\nE\\\nLABEL {L}=x",
     "after a line that goes on with the other escape character": f"RUN echo `\nLABEL {L}=x",
-    "escaped": "LABEL claude\\-sandbox.service=x",
-    "quoted in parts": 'LABEL "claude"-sandbox.\'service\'=x',
+    "escaped": "LABEL cl\\aude-sandbox.service=x",
+    "quoted in parts": 'LABEL cl"aude-"sandbox.\'service\'=x',
     "after one with a space in its name": f"LABEL 'a b'=c {L}=x",
     "a Windows file's": f"FROM x\r\nLABEL a=b \\\r\n {L}=x\r\n",
     "after a tab, in no order of letters": f"\t lAbEl\t{L}\tx",
@@ -71,8 +72,8 @@ GIVEN = {
     "from a variable after that": f"ARG A={L}\nLABEL -- $A x",
     "after that in ONBUILD": f"ONBUILD -- LABEL {L}=x",
     "Compose's": f"LABEL a=b {C}=claude-sandbox",
-    "Compose's, quoted in parts": f'LABEL "{C}"=claude"-sandbox"',
-    "Compose's, over two lines": f"LABEL {C}=claude-\\\nsandbox",
+    "Compose's, quoted in parts": f'LABEL "{C}"=cla"ude-sandbox"',
+    "Compose's, over two lines": f"LABEL {C}=clau\\\nde-sandbox",
     "Compose's, in the older form with spaces": f"LABEL  {C}   claude-sandbox  ",
     "Compose's, one instruction in another": f"LABEL a=b \\\nLABEL {C}=claude-sandbox",
     "on one with a mark that is not the file's first": f"LABEL a=b \\\n\ufeff#=1 {L}=x",

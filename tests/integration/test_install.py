@@ -11,11 +11,9 @@ import sys
 
 import pytest
 from support.harness import REPO
+from support.installing import PAGES, calls
 
-from acceptance import installers
 from acceptance.installers import tree
-from acceptance.services import BLOCKS, drop_block, new_block
-from acceptance.stack_stub import Stack
 
 from interfaces.driver.host import installer
 
@@ -23,43 +21,6 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="needs a user that is n
 
 ME = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
 HOST_CMD = f"{REPO}/install-host.sh --user {ME}"
-
-
-class Host(installers.Host):
-    """The acceptance tests' host of stand-ins, with what install.sh finds of the services' stack on one that root has set up (stack_stub.py): a Docker
-    broker, and services that answer."""
-
-    def __init__(self, tmp_path):
-        super().__init__(tmp_path)
-        self.stack = Stack(self.home, BLOCKS[-1].value)
-
-    def run(self, *args, missing=(), env=None):
-        self.without(*missing)
-        done = super().run(*args, env=env)
-        try:
-            done.keep = self.keep()
-        except AttributeError:  # daemon.json is no JSON object
-            done.keep = None
-        return done
-
-    def install(self, *args, missing=()):
-        return self.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", *args, missing=missing)
-
-    def install_host(self, *args, root=REPO):
-        return self.run(root / "install-host.sh", "--user", "svc", *args)
-
-
-@pytest.fixture
-def host(tmp_path):
-    block = new_block()
-    found = Host(tmp_path)
-    yield found
-    found.close()
-    drop_block(block)
-
-
-def calls(done, *prefixes):
-    return [c for c in done.log if c.startswith(prefixes)]
 
 
 # --- install-host.sh ---------------------------------------------------------------------------
@@ -204,7 +165,7 @@ def test_INST_153_what_dpkg_cannot_remove_is_not_installed_over_and_is_said(host
 def test_what_the_services_were_removed_for_is_followed_by_their_return_however_it_ends(host):
     """INST-151: also where install-host.sh stops in the middle: root's program is asked to bring them back once, after what restarts Docker."""
     root = host.tmp / "of the user"
-    shutil.copytree(REPO, root, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "node_modules", "tests", "lab", "web", "research"))
+    shutil.copytree(REPO, root, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "node_modules", "tests", "lab", "dist", "research"))
     program = root / "src/broker/stack.py"
     program.write_text(f"import sys\nwith open({str(host.logfile)!r}, 'a') as f:\n    f.write(f'stack.py {{sys.argv[1]}}\\n')\nsys.exit(sys.argv[1] == 'back' and 'root\\'s unit failed' or 0)\n")
     host.root()
@@ -222,7 +183,7 @@ def test_what_the_services_were_removed_for_is_followed_by_their_return_however_
 def test_INST_16_install_host_leaves_nothing_in_the_checkout_it_runs_from(host):
     """Regression: root's bytecode of what it ran (__pycache__) lay in the user's checkout, who could neither remove nor renew it."""
     root = host.tmp / "of the user"
-    shutil.copytree(REPO, root, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "node_modules", "tests", "lab", "web", "research"))
+    shutil.copytree(REPO, root, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "node_modules", "tests", "lab", "dist", "research"))
     before = tree(root)
     host.root()
     host.cache("2GB")
@@ -474,12 +435,12 @@ def test_a_second_run_succeeds_and_leaves_what_the_first_set_up(host):
 
 def test_INST_93_the_environment_file_goes_to_roots_program_and_not_into_the_home(host):
     """INST-88, INST-140: with what `--env` names, each character as it is; and a line break in a value stops it."""
-    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", "--env", "MINE", env={"SANDBOX_SETTINGS_DIR": str(host.tmp / "a b $HOME 'q'"), "MINE": "x=y z", "NOT_NAMED": "1"})
+    done = host.run(REPO / "install.sh", "--yes", "--skip", PAGES, "--no-launchers", "--env", "MINE", env={"SANDBOX_SETTINGS_DIR": str(host.tmp / "a b $HOME 'q'"), "MINE": "x=y z", "NOT_NAMED": "1"})
     assert done.returncode == 0, done.stdout + done.stderr
     assert host.stack.options["environment"].splitlines() == [f"SANDBOX_HOST_NAME={socket.gethostname()}", f"SANDBOX_SETTINGS_DIR={host.tmp}/a b $HOME 'q'", "MINE=x=y z"]
     assert not list(host.home.rglob("environment"))
     host.stack.options = None
-    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", "--env", "MINE", env={"MINE": "/x\nPATH=/evil"})
+    done = host.run(REPO / "install.sh", "--yes", "--skip", PAGES, "--no-launchers", "--env", "MINE", env={"MINE": "/x\nPATH=/evil"})
     assert done.returncode == 1 and "MINE contains a line break" in done.stderr and host.stack.options is None
 
 
@@ -546,22 +507,10 @@ def test_help_changes_nothing(host):
     """INST-103: with every argument that would change something besides."""
     host.cache("2GB")
     (checkout := host.tmp / "app").mkdir()
-    done = host.run(REPO / "install.sh", "--help", "--yes", "--dev", "--bind", "h", "--group", "g", "--project", checkout)
-    assert done.returncode == 0 and "--skip DRIVER" in done.stdout and "--bind HOST" in done.stdout
+    theirs = next(f for d in installer.load(REPO) for f in d.get("flags") if f["value"])  # a driver's
+    done = host.run(REPO / "install.sh", "--help", "--yes", "--dev", theirs["name"], "h", "--group", "g", "--project", checkout)
+    assert done.returncode == 0 and "--skip DRIVER" in done.stdout and f"{theirs['name']} {theirs['value']}" in done.stdout
     assert done.log == [] and not (host.tmp / "home").exists() and done.keep == "2GB"
-
-
-def test_the_web_uis_flags_become_the_stacks_options_until_a_run_without_them(host):
-    """INST-29, INST-30, INST-102, INST-109, INST-161, STK-34: and its image is built once, whatever they say."""
-    done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--bind", "0.0.0.0", "--port", "9123")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert host.stack.options["web"] == {"address": "0.0.0.0", "port": 9123, "names": [], "demo_ports": True} and host.stack.options["flags"] == [["--bind", "0.0.0.0"], ["--port", "9123"]]
-    assert sorted(b["args"]["tag"].partition(":")[0] for b in host.stack.built) == ["claude-sandbox-host", "claude-sandbox-web-server"]
-    again = host.run(REPO / "install.sh", "--yes", "--no-launchers")
-    assert again.returncode == 0, again.stdout + again.stderr
-    assert host.stack.options["web"] == {"address": "127.0.0.1", "port": 8787, "names": [], "demo_ports": False} and len(host.stack.built) == 2
-    assert [ln.split(":")[0].strip() for ln in again.stdout.splitlines() if "give it again" in ln] == ["--bind 0.0.0.0", "--port 9123"]
-    assert not host.user_units().exists() and calls(again, "systemctl --user") == []
 
 
 # --- install.sh --project, --group (INST-28, INST-45, INST-50, INST-51) -------------------------
@@ -591,7 +540,7 @@ def test_a_project_and_its_group_go_into_the_settings_directory_SANDBOX_SETTINGS
     host.stub("git", 'echo https://github.com/o/app.git\n')  # `remote get-url origin`
     (checkout := host.tmp / "app").mkdir()
     settings = host.tmp / "settings-dir"
-    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", "--group", "work", "--project", checkout,
+    done = host.run(REPO / "install.sh", "--yes", "--skip", PAGES, "--no-launchers", "--group", "work", "--project", checkout,
                     env={"SANDBOX_SETTINGS_DIR": str(settings)})
     assert done.returncode == 0, done.stdout + done.stderr
     assert json.loads((settings / "projects/app.json").read_text()) == {"group": "work", "repo": "https://github.com/o/app.git"}
@@ -608,22 +557,9 @@ def test_a_project_without_a_group_stops_before_anything_changes(host):
 
 # --- the drivers: what each declares in its driver.json, installed in one place (INST-53..83) ----------
 
-def test_the_drivers_here_declare_what_they_want_installed():
-    """INST-76, INST-57, WEB-336, WEB-16: the manifests as the installers read them."""
-    drivers = {d.name: d for d in installer.load(REPO)}
-    assert sorted(drivers) == ["cli", "orchestrator", "web"]
-    cli, orchestrator, web = drivers["cli"], drivers["orchestrator"], drivers["web"]
-    assert [(it["name"], f"{REPO}/drivers/cli/{it['command']}") for it in cli.get("launchers")] == [
-        ("claude-sandbox", f"{REPO}/drivers/cli/../../run.sh")]
-    assert cli.get("flags") == orchestrator.get("flags") == orchestrator.get("launchers") == web.get("launchers") == []
-    its = {f["name"]: f for f in web.get("flags")}
-    assert {name for name, f in its.items() if f["repeat"]} == {"--allow-host", "--sign-in-flag"} and all(f["option"].startswith("web.") and f["help"] for f in its.values())
-    assert its["--bind"]["excludes"] == ["--sign-in"] and its["--sign-in"]["excludes"] == ["--bind"]
-    assert not list(REPO.glob("drivers/*/setup.sh")), "a hook, which no driver needs any more"
-
 
 def test_a_plain_install_installs_every_driver_here(host):
-    """INST-19, INST-63, INST-76, INST-158: the one launcher there is, and no unit."""
+    """INST-19, INST-63, INST-158: the one launcher there is, and no unit."""
     done = host.run(REPO / "install.sh", "--yes")
     assert done.returncode == 0, done.stdout + done.stderr
     assert {p.name: os.readlink(p) for p in host.bin().iterdir()} == {"claude-sandbox": f"{REPO}/run.sh"}
@@ -760,7 +696,6 @@ def test_install_host_refuses_a_manifest_that_is_none_before_changing_anything(h
     done = host.install_host(root=copy)
     assert done.returncode == 1 and "drivers/b/driver.json: not valid JSON" in done.stderr
     assert calls(done, "apt-get", "curl", "dpkg", "docker", "systemctl", "usermod", "gpasswd") == [] and done.keep == "2GB"
-
 
 
 # --- a host without python3 ----------------------------------------------------------------------

@@ -21,7 +21,7 @@ def shipped(tmp_path, monkeypatch):
     put("plugins/broken/plugin.json", "{")
     put("plugins/list/plugin.json", [])
     put("plugins/none/root-init.sh", "")
-    put("agents/claude/agent.json", {"signIn": ["claude", "login"]})
+    put("agents/a-first/agent.json", {"signIn": ["a-first", "login"]})
     put("agents/odd/agent.json", "nope")
     put("kernel.json", {"settings": [{"key": "agent", "env": "AGENT", "type": "enum"}]})
     monkeypatch.setattr(plugin_interface, "ROOT", tmp_path / "plugins")
@@ -33,23 +33,23 @@ def shipped(tmp_path, monkeypatch):
 def test_the_plugins_and_agents_are_listed_by_name_with_their_manifests_and_a_broken_one_left_out(shipped):
     assert catalog.plugins() == [("a", {"settings": [{"key": "x", "env": "A_X"}]}), ("b", {"description": "B"})]
     [(name, manifest)] = catalog.agents()
-    assert (name, manifest["signIn"]) == ("claude", ["claude", "login"])
-    assert catalog.kernel() == {"settings": [{"key": "agent", "env": "AGENT", "type": "enum", "choices": ["claude"]}]}
+    assert (name, manifest["signIn"]) == ("a-first", ["a-first", "login"])
+    assert catalog.kernel() == {"settings": [{"key": "agent", "env": "AGENT", "type": "enum", "choices": ["a-first"]}]}
 
 
 def test_the_agents_with_a_chat_bridge_are_those_with_a_chat_mjs(shipped):
-    """WEB-134: an agent without one runs in a terminal only."""
+    """An agent without one runs in a terminal only."""
     assert catalog.chats() == set()
-    (shipped / "agents/claude/chat.mjs").write_text("")
+    (shipped / "agents/a-first/chat.mjs").write_text("")
     (shipped / "agents/odd/chat.mjs").write_text("")  # its manifest unreadable: no agent at all
-    assert catalog.chats() == {"claude"}
+    assert catalog.chats() == {"a-first"}
 
 
 def test_each_agent_has_its_profiles_of_what_the_sandbox_and_it_declare_of_scope_profile(shipped):
     """SET-45, SET-46: a list of this machine's settings, each profile a name and the settings of a profile."""
     (shipped / "kernel.json").write_text(json.dumps({"settings": [{"key": "agentVersion", "scope": "profile"}, {"key": "agent"}]}))
-    (shipped / "agents/claude/agent.json").write_text(json.dumps(
-        {"settings": [{"key": "auth", "scope": "profile"}, {"key": "homeMount", "scope": "system"}]}))
+    (shipped / "agents/a-first/agent.json").write_text(json.dumps(
+        {"settings": [{"key": "auth", "scope": "profile"}, {"key": "mount", "scope": "system"}]}))
     [(_, manifest)] = catalog.agents()
     profiles = manifest["settings"][-1]
     assert (profiles["key"], profiles["scope"], profiles["type"], profiles["items"]["title"]) == ("profiles", "system", "list", "name")
@@ -61,14 +61,14 @@ def test_each_agent_has_its_profiles_of_what_the_sandbox_and_it_declare_of_scope
 def test_the_agent_to_pick_is_one_of_the_agents_shipped(shipped):
     """The agent setting's choices are the agents there are, not a list kept by hand: one added
     under agents/ is offered at once, the form and the scopes alike; a broken one is not."""
-    (shipped / "agents/deepseek").mkdir()
-    (shipped / "agents/deepseek/agent.json").write_text("{}")
+    (shipped / "agents/b-second").mkdir()
+    (shipped / "agents/b-second/agent.json").write_text("{}")
     for kernel in (catalog.kernel(), catalog.owners()[0].manifest):
-        assert kernel["settings"][0]["choices"] == ["claude", "deepseek"]
+        assert kernel["settings"][0]["choices"] == ["a-first", "b-second"]
 
 
 def test_a_maps_keys_from_its_plugins_file_are_read_into_keys(shipped):
-    """TOK-65: keysFrom, in a list's object, read into keys."""
+    """KeysFrom, in a list's object, read into keys."""
     (shipped / "plugins/k").mkdir()
     (shipped / "plugins/k/names.json").write_text('{"names": {"contents": "Contents"}}')
     (shipped / "plugins/k/plugin.json").write_text(json.dumps({"settings": [
@@ -113,11 +113,11 @@ def test_no_variable_names_another_place_for_the_plugins_or_agents(shipped, tmp_
     (other / "q/agent.json").write_text("{}")
     env = {"PLUGIN_ROOT": str(other), "AGENT_ROOT": str(other)}
     assert [n for n, _ in catalog.plugins(env)] == ["a", "b"]
-    assert [n for n, _ in catalog.agents(env)] == ["claude"]
+    assert [n for n, _ in catalog.agents(env)] == ["a-first"]
 
 
 def test_the_owners_are_the_sandbox_its_agents_and_its_plugins(shipped):
-    assert [o.where for o in catalog.owners()] == [(), ("agents", "claude"), ("agents", "odd"), ("plugins", "a"),
+    assert [o.where for o in catalog.owners()] == [(), ("agents", "a-first"), ("agents", "odd"), ("plugins", "a"),
                                                    ("plugins", "b"), ("plugins", "broken"), ("plugins", "list")]
 
 

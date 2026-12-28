@@ -9,7 +9,7 @@ and which methods and paths:
   { "plugins": { "upstream-proxy": { "routes": [ {"name": "llm", "port": 8082, "upstream": …,
                                                   "auth": {…}, "allowMethods": […]} ] } } }
 
-A route's .containers says who reaches it: the sandbox, its siblings (dev-server's demo) or both,
+A route's .containers says who reaches it: the sandbox, its siblings (a run's demo) or both,
 the default. A sibling takes the code the agent writes, so what it reaches the agent reaches too,
 one restart later: give it different access, not more.
 

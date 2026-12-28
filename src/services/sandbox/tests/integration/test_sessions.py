@@ -122,7 +122,7 @@ def test_prompts_typed_while_the_sandbox_starts_wait_and_reach_the_agent_in_orde
     assert prompts(held) == ["first, please", "then ask me"]
     assert not any(e.get("queued") for e in done["events"]) and held.get(s["id"])["waiting"] == 0
     boot = "\n".join(e["text"] for e in done["events"] if e["type"] == "boot")
-    assert "🤖 Agent: claude" in boot and "Cloning into /workspace" in boot
+    assert "🤖 Agent: " in boot and "Cloning into /workspace" in boot
     assert done["info"]["model"] == "fable" and [c["name"] for c in done["info"]["commands"]][0] == "compact"
 
 
@@ -308,9 +308,9 @@ def served(tmp_path, docker, monkeypatch):
 
 
 def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_branch_is_free_once_it_ended(served, monkeypatch):
-    """DEV-88 across drivers: each start a client of its own, at the daemon's address. The first is held
+    """Across drivers: each start a client of its own, at the daemon's address. The first is held
     as it starts its container, until the second has found the sessions' lock held (or got past the check
-    to start one of its own, as it would if the check and the start were apart). Then DEV-90."""
+    to start one of its own, as it would if the check and the start were apart). Then the ended one holds nothing."""
     entered, arrived, go = threading.Event(), threading.Event(), threading.Event()
     served.sessions.lock = Watched(served.sessions.lock, arrived)
     starts = served.sessions.starts

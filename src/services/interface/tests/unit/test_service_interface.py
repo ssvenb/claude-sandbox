@@ -139,8 +139,8 @@ def driver(service) -> Wire:
 # --- a request's caller and args ----------------------------------------------------------------------
 
 @pytest.mark.parametrize("identity, kind, run", [
-    ("plugin:p@0a1b2c", "plugin", "0a1b2c"), ("agent:claude@0a1b2c", "agent", "0a1b2c"), ("plugin:p", "poll", None),
-    ("agent:claude", "poll", None), ("container@0a1b2c", "container", "0a1b2c"), ("executor", "executor", None),
+    ("plugin:p@0a1b2c", "plugin", "0a1b2c"), ("agent:an-agent@0a1b2c", "agent", "0a1b2c"), ("plugin:p", "poll", None),
+    ("agent:an-agent", "poll", None), ("container@0a1b2c", "container", "0a1b2c"), ("executor", "executor", None),
     ("executor@0a1b2c", "executor", "0a1b2c"), ("sibling@0a1b2c", "sibling", "0a1b2c")])
 def test_a_tokens_identity_is_its_caller(identity, kind, run):
     c = caller_of(identity)

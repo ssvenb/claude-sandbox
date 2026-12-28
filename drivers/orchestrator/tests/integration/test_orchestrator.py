@@ -16,8 +16,10 @@ from acceptance.delegation_service import DELEGATION, Container
 from acceptance.planning import runs_as
 from acceptance.services import AGENT, SANDBOX, host_environment, service_daemon
 from support import plans
-from support.harness import REPO, load
+from support.harness import REPO, checkout, load
 from support.poll import Served
+from support.demos import demo_plugin
+from support.standins import AGENTS, AN_AGENT
 
 from interfaces.driver.host import delegation, sessions
 from interfaces.driver.host.holds import Hold
@@ -34,6 +36,12 @@ def world(tmp_path, short_tmp, monkeypatch):
     (tmp_path / "projects").mkdir()
     for name, group in (("app", "work"), ("blog", "home")):
         (tmp_path / f"projects/{name}.json").write_text(json.dumps({"group": group}))
+    (tmp_path / "groups").mkdir()
+    for group in ("work", "home"):
+        (tmp_path / f"groups/{group}.json").write_text(json.dumps({"agent": AN_AGENT}))
+    # The checkout the sandbox service runs from, and so what works a run out: its agents the stand-ins, and no plugin but a test's.
+    (tmp_path / "plugins").mkdir()
+    made = checkout(tmp_path / "checkout", tmp_path / "plugins", AGENTS)
     (tmp_path / "roles.json").write_text(json.dumps({"lead": {}, "coder": {}}))
     (tmp_path / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
     standing = plans.docker()  # whose containers the sessions' processes are in (SBX-32)
@@ -47,8 +55,8 @@ def world(tmp_path, short_tmp, monkeypatch):
     host_environment(home, os.environ)
     # HOME's session daemon: the sandbox service's, as its unit has it answer (INST-142).
     # What the stand-in run goes by is in the containers' own environment: a run's own is its plan's.
-    daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)})
-    runs_as([sys.executable, STUB])  # a run: the stand-in
+    daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}, root=made.root)
+    runs_as([sys.executable, STUB], made.root)  # a run: the stand-in
     agents = service_daemon(home, AGENT, dict(os.environ))  # which a session deleted for good is forgotten by (AGS-12)
     held = sessions.connect()
     env = dict(os.environ)
@@ -89,7 +97,7 @@ def world(tmp_path, short_tmp, monkeypatch):
             time.sleep(0.05)
         raise AssertionError(f"still: {read}")
     world = type("World", (), {})()
-    world.held, world.rpc, world.tool, world.until, world.tmp, world.container = held, rpc, tool, until, tmp_path, container
+    world.held, world.rpc, world.tool, world.until, world.tmp, world.container, world.checkout = held, rpc, tool, until, tmp_path, container, made
     world.env, world.mcp, world.executor = env, mcp, agents.beside
     yield world
     mcp.stdin.close()
@@ -150,13 +158,14 @@ def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stop
     assert again["meta"]["parent"] == "abc123" and again["meta"]["kind"] == "resume"
 
 
-def test_a_start_or_resume_on_a_branch_whose_demo_another_session_holds_is_refused_naming_it(world):
-    """DEV-87: the tool call is answered with the error (DEV-84), and nothing is started."""
+def test_a_start_or_resume_on_a_branch_whose_demo_another_session_holds_is_refused_naming_it(world, monkeypatch):
+    """The tool call is answered with the error, and nothing is started."""
+    demo_plugin(world.checkout.plugins, monkeypatch)
     (world.tmp / "projects/app.json").write_text(json.dumps({"group": "work", "plugins": {
-        "dev-server": {"enabled": True, "command": "npm run dev", "port": 3000}}}))
+        "with-demo": {"enabled": True, "command": "npm run dev", "port": 3000}}}))
     (world.tmp / "roles.json").write_text(json.dumps({"lead": {}, "coder": {"demo": True}}))
     started, failed = world.tool("start_session", project="app", role="coder", task="build it", branch="fix/x")
-    assert not failed
+    assert not failed, started
     world.until(started["id"], lambda r: r["session"]["status"] == "idle")
     world.tool("stop_session", id=started["id"])
     world.until(started["id"], lambda r: r["session"]["status"] == "ended")
@@ -208,10 +217,10 @@ def test_an_orchestrator_waits_on_its_session_counts_no_ci_and_deletes_it(world,
     world.executor.stop()
     served = Served(short_tmp, monkeypatch, env=world.env)
     world.executor.start()
-    served.world.project("app", sources=(("github", "pulls", 3600),))
+    served.world.project("app", sources=(("a-plugin", "pulls", 3600),))
 
     def pull(status):
-        served.world.answer("app", "github", "pulls", {"lists": [{"title": "Pull requests", "items": [
+        served.world.answer("app", "a-plugin", "pulls", {"lists": [{"title": "Pull requests", "items": [
             {"url": "https://github.com/o/app/pull/7", "title": "Fix", "branch": "fix/x", "status": status}]}]})
     pull("pending")
     served.client().get("app")  # the service started, with the test's job: the orchestrator's client finds it

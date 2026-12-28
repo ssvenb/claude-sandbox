@@ -4,8 +4,8 @@ import pytest
 
 from services.poll.host import compose
 
-PR = {"title": "pr", "url": "u1", "branch": "claude-code/20261112-09fc4c"}
-TIE = 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end'  # what git-workspace's tie was
+PR = {"title": "pr", "url": "u1", "branch": "mine/20261112-09fc4c"}
+TIE = 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end'  # what a plugin's tie was
 
 
 def part(owner, filters=(), **view):
@@ -37,13 +37,13 @@ def test_branches_show_only_where_a_part_lists_them_and_the_last_error_counts():
 def test_a_tie_is_no_filter_and_hands_nothing_to_a_run():
     """PLG-67: a part's tie (an older catalog's) is said as a filter that failed; no item or branch gets a run_id."""
     build = {"title": "b", "url": "ub", "branch": "x/20261112-0a1b2c"}
-    view = compose.compose([part("github", lists=[{"title": "Builds", "items": [build, {"title": "i", "url": "ui"}]}],
+    view = compose.compose([part("lister", lists=[{"title": "Builds", "items": [build, {"title": "i", "url": "ui"}]}],
                                  run_items=[PR], branches=[{"branch": PR["branch"]}, {"branch": "main"}]),
-                            part("git-workspace", [("tie", TIE)])])
+                            part("a-plugin", [("tie", TIE)])])
     assert view["run_items"] == [PR]
     assert view["lists"] == [{"title": "Builds", "items": [build, {"title": "i", "url": "ui"}]}]
     assert view["branches"] == [{"branch": PR["branch"]}, {"branch": "main"}]
-    assert view["notes"] == [f"git-workspace's tie filter failed: not a filter: tie {TIE!r}"]
+    assert view["notes"] == [f"a-plugin's tie filter failed: not a filter: tie {TIE!r}"]
 
 
 def test_a_filter_applies_to_the_parts_before_its_own_alone_in_the_parts_order():

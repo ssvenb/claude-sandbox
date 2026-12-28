@@ -282,7 +282,7 @@ def test_SBX_14_a_run_without_an_executor_is_closed_once_its_tied_containers_are
     monkeypatch.setattr(sb.svc, "_ask", ask)
     monkeypatch.setattr(sandbox_daemon, "UNTIE", 10)
     sb.open(executor=None)
-    sb.svc._tie(RUN, {"web": {"by": "plugin:p", "id": "c1"}})
+    sb.svc._tie(RUN, {"page": {"by": "plugin:p", "id": "c1"}})
     asking = closing(sb)
     assert going.wait(10)
     asking.join(0.3)
@@ -508,7 +508,7 @@ def paged(sb):
 
 
 def test_a_running_session_is_listed_with_its_runs_mirror_and_whoever_watches_is_told_as_it_is_made(sb):
-    """WEB-108: a driver sees none of the mirrors, which lie in the stack's volume: the service says whether a run has one, after a restart of its own too."""
+    """A driver sees none of the mirrors, which lie in the stack's volume: the service says whether a run has one, after a restart of its own too."""
     held = sb.svc.sessions
     mine, other = (held.start(argv=["x"], run_id=run_id)[0].id for run_id in ("0a1b2c", "ffffff"))
     sb.open(session=mine)

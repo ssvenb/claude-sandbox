@@ -41,7 +41,7 @@ describe('NewSession', () => {
     expect(actions.start).not.toHaveBeenCalled();
   });
 
-  it('keeps its message when the start is refused, to start it again (DEV-85)', async () => {
+  it('keeps its message when the start is refused, to start it again', async () => {
     const { actions } = onBoard(<NewSession projects={['/code/a']} />);
     actions.start.mockResolvedValueOnce(false);  // refused: a branch's demo another session holds; the action said why
     const container = document.body;
@@ -91,9 +91,9 @@ describe('NewSession', () => {
   const BRANCHES = {
     '/code/a': { choices: [
       { branch: 'fix/login', date: '2026-12-06T10:00:00Z', pull: '#7' },
-      { branch: 'claude-code/20261201-abcdef', date: '2026-12-01T10:00:00Z', by: 'Coder: Speed up the build' },
+      { branch: 'bot/20261201-abcdef', date: '2026-12-01T10:00:00Z', by: 'Coder: Speed up the build' },
       { branch: 'main', date: '2026-11-01T10:00:00Z' }] },
-    '/code/b': { choices: [], error: 'GitHub did not list them' },
+    '/code/b': { choices: [], error: 'Forge did not list them' },
   };
   const branchButton = () => pickButton('Branch');
   const options = () => screen.getAllByRole('option').map(o => o.textContent);
@@ -116,7 +116,7 @@ describe('NewSession', () => {
     onBoard(<NewSession projects={['/code/a']} branches={BRANCHES} />);
     fireEvent.click(branchButton());
     expect(options()[0]).toContain('New branch');
-    expect(options().slice(1).map(o => o!.split(/\d+ (?:min|h|d) ago|\d+\/\d+\/\d+/)[0])).toEqual(['fix/login', 'claude-code/20261201-abcdef', 'main']);
+    expect(options().slice(1).map(o => o!.split(/\d+ (?:min|h|d) ago|\d+\/\d+\/\d+/)[0])).toEqual(['fix/login', 'bot/20261201-abcdef', 'main']);
     expect(options()[1]).toContain('#7');
     expect(options()[2]).toContain('Coder: Speed up the build');
   });
@@ -138,7 +138,7 @@ describe('NewSession', () => {
   it('says why there are no branches, and still offers a new one (WEB-152)', () => {
     onBoard(<NewSession projects={['/code/b']} branches={BRANCHES} />);
     fireEvent.click(branchButton());
-    expect(screen.getByRole('status').textContent).toBe('Could not list the branches: GitHub did not list them');
+    expect(screen.getByRole('status').textContent).toBe('Could not list the branches: Forge did not list them');
     expect(options()).toEqual([expect.stringContaining('New branch')]);
   });
 
@@ -221,7 +221,7 @@ describe('NewSession', () => {
     expect(screen.getByText('c')).toBeTruthy();
   });
 
-  it("starts the group's run as a role that orchestrates the group picked, with no project or branch to pick (WEB-207, ORC-74)", async () => {
+  it("starts the group's run as a role that orchestrates the group picked, with no project or branch to pick (WEB-207)", async () => {
     const { actions } = onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} roles={LEADS} branches={BRANCHES} />);
     choose('Role', 'lead');
     expect(screen.queryByRole('button', { name: 'Project' })).toBeNull();
@@ -238,7 +238,7 @@ describe('NewSession', () => {
     expect(choicesOf('Project')).toEqual(['a', 'b']);
   });
 
-  it("offers an orchestrating role a Repo pick of All and the group's projects, the branch pick only with a project there (WEB-207, ORC-74)", async () => {
+  it("offers an orchestrating role a Repo pick of All and the group's projects, the branch pick only with a project there (WEB-207)", async () => {
     const { actions } = onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} roles={LEADS} branches={BRANCHES} />);
     choose('Role', 'lead');
     expect(choicesOf('Repo')).toEqual(['All', 'a', 'b']);

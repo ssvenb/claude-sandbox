@@ -14,13 +14,16 @@ from support.harness import REPO, load
 def test_agent_status_hands_its_webhook_to_the_web_server(sb, viewed, hosted):
     """Its status command where the project's configuration without a role names a webhook (a
     source's part: register(api) sees no configuration); none without one."""
-    notify = str(REPO / "plugins/agent-status/host/notify.py")
+    def told() -> list:
+        (name, (program, *args)), = viewed()["on_status"].items()
+        assert name == "agent-status" and program.endswith("/plugins/agent-status/host/notify.py")
+        return args
     sb.config({"plugins": {"agent-status": {"enabled": True}}})
     assert viewed()["on_status"] == {}  # none configured: the dot alone
     sb.config({"plugins": {"agent-status": {"enabled": True, "webhook": "https://chat.example/hook?key=k"}}})
-    assert viewed()["on_status"] == {"agent-status": [notify, "https://chat.example/hook?key=k", "generic"]}
+    assert told() == ["https://chat.example/hook?key=k", "generic"]
     sb.config({"plugins": {"agent-status": {"enabled": True, "webhook": "https://chat.example/h", "webhookType": "google-chat"}}})
-    assert viewed()["on_status"] == {"agent-status": [notify, "https://chat.example/h", "google-chat"]}
+    assert told() == ["https://chat.example/h", "google-chat"]
     assert "chat.example" not in str(hosted("agent-status").spec.entries)  # the sandbox is told nothing of it
 
 
@@ -41,7 +44,7 @@ def test_the_agent_status_hook_writes_its_state_to_the_agents_terminal(event, sa
     import pty
     hook = REPO / "plugins/agent-status/bin/agent-status.py"
     fd, tty = pty.openpty()
-    # A shell on the pty, running the hook with pipes for stdio, as Claude Code does; started by
+    # A shell on the pty, running the hook with pipes for stdio, as the agent does; started by
     # subprocess (its fork and exec in C), not pty.fork(): this process may have threads by now.
     shell = subprocess.Popen(["/bin/sh", "-c", f"echo '{json.dumps(event)}' | {hook} >/dev/null 2>&1 </dev/stdin;"
                                                " echo rc=$?"], stdin=tty, stdout=tty, stderr=tty, start_new_session=True)

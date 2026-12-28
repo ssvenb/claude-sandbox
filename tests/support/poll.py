@@ -112,7 +112,7 @@ class World:
         if not (self.keep_files and (self.projects / f"{name}.json").exists()):
             (self.projects / f"{name}.json").write_text("{}")  # (rewritten: a change to it, POLL-05)
         names = plugins or list(dict.fromkeys(s[0] for s in sources))
-        catalog = {"agent": "claude", "repo": "https://x/r",
+        catalog = {"agent": "an-agent", "repo": "https://x/r",
                    "plugins": [{"name": n, "declarations": {}, "filters": [], "notes": [], "actions": ["close"]} for n in names],
                    "sources": [{"plugin": pl, "name": nm, "seconds": sec, "timeout": 2} for pl, nm, sec in sources],
                    "files": {str(self.projects / f"{name}.json"): versions.version(self.projects / f"{name}.json")}, **more}

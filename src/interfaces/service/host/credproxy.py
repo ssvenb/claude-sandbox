@@ -5,11 +5,10 @@ with. It hands the containers what they reach the routes by through the stage he
     credential_proxy_serve(helpers, instance, routes)      # helpers: the hook's (helpers.py's Helpers)
 
 asks the credential proxy's daemon (daemon.py, one per user, on the service interface) to serve those
-routes as a route set of the run's own (`serve`, as the hook's plugin or agent of the run: CPX-01,
-UPX-24), with the run's environment (its `${VAR}`s and proxy variables: CPX-02), and hands the
+routes as a route set of the run's own (`serve`, as the hook's plugin or agent of the run: CPX-01), with the run's environment (its `${VAR}`s and proxy variables: CPX-02), and hands the
 container nothing but the list of its routes, their containerEnv, and their
 credentialEnv set to a placeholder: the keys, tokens and logins stay on the host. `instance` names it
-(upstream-proxy, claude): the list is the file /run/credential-proxy/<instance>/routes, "<port> <route> <brief>" a line, by which
+(the plugin's or the agent's name): the list is the file /run/credential-proxy/<instance>/routes, "<port> <route> <brief>" a line, by which
 the container's forwarder (src/services/credproxy/container/credential-proxy.sh) has each route at its
 loopback port. The route set is served until the run's exit hooks stop it, or the run closes.
 
@@ -21,9 +20,9 @@ auth.options): code that says what authenticates a request, e.g. a login it refr
 machine, which the proxy runs as a job of the run's (CPX-03). Before they are served the routes are
 taken as the proxy would take them, in a process of the run's own with its environment (provider.py
 --check: each credential read, each provider loaded, a GCP token minted), so that one that cannot be
-served stops the run while you watch (UPX-08, UPX-23).
+served stops the run while you watch.
 
-A route's .containers says who reaches it: the sandbox, its siblings (dev-server's demo) or both,
+A route's .containers says who reaches it: the sandbox, its siblings (a demo) or both,
 the default. Only a plugin's routes reach siblings (through sibling_pass); an agent's are the
 sandbox's. A sibling takes the code the agent writes, so what it reaches the agent reaches too, one
 restart later: give it different access, not more.
@@ -118,7 +117,7 @@ def credential_proxy_serve(helpers, instance: str, routes) -> None:
 
     env = helpers.env
     # The routes taken as the proxy takes them, with the run's environment and today's credentials
-    # (UPX-08, UPX-23): in a process of their own, as the run's environment is not this one's. It has the caller's token (SVC-32): a
+    #: in a process of their own, as the run's environment is not this one's. It has the caller's token (SVC-32): a
     # provider that reads the user's login asks the agent service for it (AGS-13).
     auth_file = auth_file_in(env) or ""
     args = ["--auth-file", auth_file] if auth_file else []
@@ -143,7 +142,7 @@ def credential_proxy_serve(helpers, instance: str, routes) -> None:
 
     _hand(helpers, "sandbox", instance, served.get("sandbox"), parsed, False)
     if siblings:
-        # Siblings (dev-server's demo) take their own routes, not a copy of the sandbox's.
+        # Siblings (a demo) take their own routes, not a copy of the sandbox's.
         helpers.sibling_pass()
         _hand(helpers, "siblings", instance, served.get("siblings"), parsed, True)
 
@@ -161,7 +160,7 @@ def _token(helpers) -> dict:
 
 def _which(helpers, instance: str) -> str:
     """Which proxy a refusal is of: its instance, but where it is its owner's own name, which the
-    refusal names already ("Agent 'claude': …")."""
+    refusal names already ("Agent '<name>': …")."""
     owner = helpers.spec.owner
     return "" if owner is not None and owner.key == instance else f"{instance}: "
 

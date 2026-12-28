@@ -2,11 +2,9 @@
 declare, as the page edits it. The files are read and saved by the user's executor, which checks what is saved (USR-19: the driver
 interface's `settings`); this server opens none of them.
 """
-import json
 import os
 
 from domain import errors, state
-from infra import paths
 
 from interfaces.driver.host import Die, auth, offered, scopes, settings, suggest
 from interfaces.driver.host import config as project_config
@@ -58,14 +56,10 @@ def _events(value):
 
 def plugin_manifests(there):
     """Every plugin the sandbox ships, as its manifest says, for the page's configuration dialog:
-    the settings it declares (`there`: known()), and its section from the example config."""
-    try:
-        example = json.loads(paths.EXAMPLE.read_text()).get("plugins", {})
-    except (OSError, ValueError):
-        example = {}
+    the settings it declares (`there`: known())."""
     return [{"name": name, "description": meta.get("description", ""), "scope": meta["scope"],
              "enabledBy": "settings" if meta.get("enabledBy") == "settings" else "switch",
-             "requiredAgent": meta.get("requiredAgent"), "example": example.get(name),
+             "requiredAgent": meta.get("requiredAgent"),
              **{k: meta[k] for k in ("title", "section") if isinstance(meta.get(k), str)},
              **({"suggest": True} if isinstance(meta.get("suggest"), str) else {}),
              "events": _events(meta.get("events")), "settings": meta["settings"]} for name, meta in offered.plugins(there)]

@@ -4,7 +4,7 @@ import { Changes, type ChangedFile } from '../../web/Changes';
 import { DiffPage } from '../../web/DiffPage';
 import { FileDiff, rows as diffRows } from '../../web/FileDiff';
 import ui from '../../web/index';
-import { serve, session } from '../../../../web/tests/unit/fixtures';
+import { serve, session } from '@testing/fixtures';
 
 const ROUTE = 'GET /api/sessions/ab12/plugins/git-workspace/commands/changes';
 const file = (path: string, added: number | null = 1, removed: number | null = 0, status = 'M'): ChangedFile => ({ path, status, added, removed });
@@ -41,7 +41,7 @@ describe('git-workspace', () => {
     expect(result.current.bar).toBe(false);
   });
 
-  it("opens a clicked file's diff in a tab of its own, its page diff for the session and the file (WEB-195)", async () => {
+  it("opens a clicked file's diff in a tab of its own, its page diff for the session and the file", async () => {
     const w = { focus: vi.fn(), location: { href: 'about:blank', replace: vi.fn() } };
     const open = vi.spyOn(window, 'open').mockReturnValue(w as unknown as Window);
     const { result } = changes();
@@ -55,7 +55,7 @@ describe('git-workspace', () => {
     open.mockRestore();
   });
 
-  it("opens the changed files in a tab of their own from the header's button (WEB-97)", async () => {
+  it("opens the changed files in a tab of their own from the header's button", async () => {
     const w = { focus: vi.fn(), location: { href: 'about:blank', replace: vi.fn() } };
     const open = vi.spyOn(window, 'open').mockReturnValue(w as unknown as Window);
     const { result } = changes();
@@ -196,7 +196,7 @@ describe('DiffPage', () => {
   afterEach(() => vi.unstubAllGlobals());
   const narrow = () => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
 
-  it("draws the file's diff as the changed-files list has it, its tab named after the file (WEB-195, WEB-201)", async () => {
+  it("draws the file's diff as the changed-files list has it, its tab named after the file", async () => {
     narrow();
     const server = serve({
       [ROUTE]: { result: [file('web/b.ts', 1, 1)] },

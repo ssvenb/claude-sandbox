@@ -16,7 +16,7 @@ SANDBOX_LIB="${SANDBOX_LIB:-/usr/local/lib/sandbox}"
 # shellcheck source=src/services/credproxy/container/credential-proxy.sh
 . "$SANDBOX_LIB/services/credproxy/container/credential-proxy.sh"
 
-AGENT="${AGENT:-claude}"
+[ -n "${AGENT:-}" ] || die "sandbox: no agent is named (AGENT)"
 AGENT_DIR="/opt/agents/$AGENT"
 export AGENT AGENT_DIR
 
@@ -24,10 +24,10 @@ export AGENT AGENT_DIR
 
 agent_meta() { jq -r "$1" "$AGENT_DIR/agent.json"; }
 
-# Who the agent is, for the plugins that work in its name (git-workspace's commits and branch).
+# Who the agent is, for the plugins that work in its name (its commits, its branch).
 agent_identity_set name "$AGENT"
-agent_identity_set gitName "$(agent_meta '.git.userName // empty')"
-agent_identity_set gitEmail "$(agent_meta '.git.userEmail // empty')"
+agent_identity_set gitName "$(agent_meta '.git.name // empty')"
+agent_identity_set gitEmail "$(agent_meta '.git.email // empty')"
 agent_identity_set branchPrefix "$(agent_meta '.git.branchPrefix // empty')"
 
 # Run one lifecycle stage ("agent-init" / "launch"). SOURCED, so exports reach the rest of boot.

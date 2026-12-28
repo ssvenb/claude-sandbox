@@ -264,7 +264,7 @@ def test_the_sweep_deletes_none_while_a_record_that_may_be_a_childs_cannot_be_re
 
 
 def test_a_project_it_cannot_trust_is_skipped_saying_why_and_the_next_swept(env, world):
-    """SVC-58, SVC-61."""
+    """SVC-58."""
     world.views["p"] = {**GOOD, "sources": [{"plugin": "l", "source": "s", "last_call": "failed", "error": "l broke"}]}
     write(env, "0a0a0a", project="p", works_on="feature/x", deleted=True)
     write(env, "0b0b0b", project="q", works_on="feature/x", deleted=True)
@@ -274,7 +274,6 @@ def test_a_project_it_cannot_trust_is_skipped_saying_why_and_the_next_swept(env,
 
 
 def test_no_polling_service_deletes_nothing_of_its_projects_and_exits_1(env, world):
-    """SVC-61."""
     world.views["p"] = records.NoAnswer("the polling service did not answer: down")
     write(env, "0a0a0a", project="p", works_on="feature/x", deleted=True)
     said = []
@@ -295,9 +294,9 @@ def test_a_run_resumed_meanwhile_is_not_deleted(env, world, monkeypatch):
 
 def test_a_failed_deletion_is_said_and_exits_1(env, world, monkeypatch):
     write(env, "0a0a0a", project="", deleted=True)
-    monkeypatch.setattr(records, "forget", lambda env_, run_id: ["claude: it broke"])
+    monkeypatch.setattr(records, "forget", lambda env_, run_id: ["an-agent: it broke"])
     said = []
-    assert records.sweep_deleted_runs(env, said.append) == 1 and "claude: it broke" in said[-1]
+    assert records.sweep_deleted_runs(env, said.append) == 1 and "an-agent: it broke" in said[-1]
 
 
 def test_a_second_sweep_while_one_runs_deletes_nothing(env, world, records_here, monkeypatch):

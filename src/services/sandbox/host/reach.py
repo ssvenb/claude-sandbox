@@ -12,16 +12,20 @@ All goes by what was asked alone.
 """
 from __future__ import annotations
 
+import json
 import re
 
+from common.host import SANDBOX
+from orchestration.host.image import HOST_REPOSITORY, REPOSITORY, WEB_SERVER_REPOSITORY
 from services.interface import wire
 
-BESIDE = "web|web-server|orchestrator|sweep|user-executor"  # the stack's containers beside the services' (STK-30); its sign-in's goes with an agent's (SBX-57)
-NAMES = re.compile(rf"sandbox-[0-9a-f]{{6}}|claude-sandbox-(?:run|executor|plugin|sign-in)-.*|claude-sandbox-(?:{'|'.join(wire.SERVICES)}|{BESIDE})-[0-9]+")
+# The stack's containers beside the services' (STK-30): those of the drivers' manifests (CMP-14) among them.
+BESIDE = ["sweep", "user-executor", *(re.escape(name) for file in sorted((SANDBOX / "drivers").glob("*/driver.json")) for name in json.loads(file.read_text()).get("containers", {}))]
+NAMES = re.compile(rf"sandbox-[0-9a-f]{{6}}|claude-sandbox-(?:run|executor|plugin|sign-in)-.*|claude-sandbox-(?:{'|'.join(wire.SERVICES)}|{'|'.join(BESIDE)})-[0-9]+")
 KEPT = r"claude-sandbox\.(?:owner|kind|service|session|run|home|container|tied|log|mounted|inputs|agent|name|file|host-image|sign-in|arg\.)"
 LABEL = re.compile(rf"{KEPT}(?:(?<=arg\.).*)?", re.DOTALL)
 COMPOSE = ("com.docker.compose.project", "claude-sandbox")  # by which Docker Compose finds the services' containers; another project's is anybody's
-IMAGES = ("claude-sandbox-host", "claude-sandbox-web-server", "claude-agent")
+IMAGES = (HOST_REPOSITORY, WEB_SERVER_REPOSITORY, REPOSITORY)
 THEIRS = re.compile(r"claude-sandbox-[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?")  # what a plugin may call an image: a name Docker takes for no other
 OWNER, INPUTS = "claude-sandbox.owner", "claude-sandbox.inputs"  # whose an image is, which its backend says; that the sandbox's run built it
 # What reads a recipe: Docker's own; another could give the image any label, whatever the recipe says.

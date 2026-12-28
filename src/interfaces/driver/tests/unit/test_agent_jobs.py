@@ -1,7 +1,7 @@
 """src/interfaces/driver/host/agent_jobs.py: the agent service's jobs, an agent's commands on this machine (its CLI
 signed in through the link it prints and the code, its suggestions, its models) and its hooks outside a run
 (after_sign_in, forget_run); and the polling service's, a plugin's `suggest`, with the group's repos and the entry's
-authentication filled in (TOK-41)."""
+authentication filled in."""
 import io
 import json
 import os
@@ -68,7 +68,7 @@ def agent_py(tmp_path, name, body):
 
 # --- the sign-in (AGS-11) ------------------------------------------------------------------------------
 
-LINK = "https://claude.com/x?a=1"
+LINK = "https://example.com/x?a=1"
 
 
 def test_an_agents_sign_in_gives_the_link_and_signs_in_with_its_code(sign_in):
@@ -106,7 +106,7 @@ def test_SBX_58_what_the_build_prints_comes_before_the_link(sign_in, tmp_path, m
 
 
 def test_AGS_16_the_login_is_where_this_machines_settings_have_the_config_directory(agent, tmp_path, monkeypatch):
-    manifest = {"signedIn": ["cli"], "settings": [{"key": "dir", "env": "A_DIR", "scope": "system"}],
+    manifest = {"signedIn": ["prog"], "settings": [{"key": "dir", "env": "A_DIR", "scope": "system"}],
                 "userFiles": [{"env": "A_DIR", "default": "~/.a", "kind": "directory", "writes": ["login.json"]}, {"default": "~/.a.json", "kind": "file"}]}
     assert agent_jobs._login("a", manifest) == (tmp_path / "home/.a/login.json", ".a/login.json")
     (tmp_path / "home/.config/claude-sandbox").mkdir(parents=True)
@@ -132,7 +132,7 @@ def test_an_agent_without_a_sign_in_says_so(agent, name, tmp_path):
 def test_a_sign_in_that_prints_no_link_says_what_it_printed(sign_in, agent):
     agent.write_text("#!/bin/sh\necho 'Already signed in'\n")
     status, said, why = sign_in("a")
-    assert (status, said) == (1, []) and why.endswith("cli login gave no link: Already signed in")
+    assert (status, said) == (1, []) and why.endswith("prog login gave no link: Already signed in")
 
 
 def test_a_sign_in_that_fails_without_a_word_says_it_failed(sign_in, agent):
@@ -141,7 +141,7 @@ def test_a_sign_in_that_fails_without_a_word_says_it_failed(sign_in, agent):
 
 
 def test_an_agents_command_is_a_list_of_strings(agent, tmp_path):
-    for command in ("cli login", [], ["cli", 1]):
+    for command in ("prog login", [], ["prog", 1]):
         (tmp_path / "agents/a/agent.json").write_text(json.dumps({"signIn": command}))
         with pytest.raises(Die, match="has no sign-in"):
             agent_jobs._in_a_container("a", "signIn", "sign-in", agent_jobs.Login(tmp_path, "x"))
@@ -164,7 +164,7 @@ def test_an_agents_sign_in_runs_its_after_sign_in_hooks_once_signed_in(sign_in, 
 @pytest.mark.parametrize("fails, why", [("(_ for _ in ()).throw(RuntimeError('no login'))", "no login"), ("1 / 0", "division by zero"),
                                         ("(_ for _ in ()).throw(RuntimeError())", "its hook failed without saying why")])
 def test_an_after_sign_in_hook_that_fails_leaves_the_agent_signed_in_and_is_said(sign_in, tmp_path, fails, why):
-    """AGT-81, WEB-277 (#392): the sign-in done, the failing hook's report, naming the agent and why, is its answer."""
+    """AGT-81 (#392): the sign-in done, the failing hook's report, naming the agent and why, is its answer."""
     agent_py(tmp_path, "a", f"api.after_sign_in(lambda: {fails})")
     assert sign_in("a") == (0, [{"link": LINK}, f"a: the after-sign-in hook failed: {why}"], "")
 
@@ -189,7 +189,7 @@ def test_what_a_follow_up_hook_prints_is_no_answer_of_the_jobs(sign_in, tmp_path
 def test_an_agents_sign_in_check_is_its_signed_in_command_exiting_0_with_the_login(agent, tmp_path, login, monkeypatch):
     """AGS-16, AGS-17: without a login file no container is asked for; with one the command has it at its default place."""
     manifest = json.loads((tmp_path / "agents/a/agent.json").read_text())
-    (tmp_path / "agents/a/agent.json").write_text(json.dumps({**manifest, "signedIn": ["cli", "status"]}))
+    (tmp_path / "agents/a/agent.json").write_text(json.dumps({**manifest, "signedIn": ["prog", "status"]}))
     agent.write_text("#!/bin/sh\ngrep -q good ~/.a/login.json\n")
     with monkeypatch.context() as m:
         m.setattr(agent_jobs, "agent_command", None)
@@ -204,9 +204,9 @@ def test_an_agents_sign_in_check_is_its_signed_in_command_exiting_0_with_the_log
 
 @pytest.fixture
 def suggesting(agent, tmp_path, monkeypatch):
-    """Agent a suggests with `cli suggest`, run in its directory, with its system settings."""
+    """Agent a suggests with `prog suggest`, run in its directory, with its system settings."""
     (tmp_path / "agents/a/agent.json").write_text(json.dumps({
-        "suggest": ["cli", "suggest"], "settings": [{"key": "dir", "env": "A_DIR", "scope": "system"}]}))
+        "suggest": ["prog", "suggest"], "settings": [{"key": "dir", "env": "A_DIR", "scope": "system"}]}))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # its settings.json (SET-31)
     (tmp_path / "settings.json").write_text(json.dumps({"agents": {"a": {"dir": "/x"}}}))
     agent.write_text("#!/bin/sh\nprintf '{\"servers\": [\"%s\", \"%s\"], \"connectors\": \"not signed in\"}' \"$A_DIR\" \"$(basename \"$PWD\")\"\n")
@@ -267,14 +267,14 @@ def test_an_agent_with_a_bash_forget_run_is_refused(agent, tmp_path):
     assert not (tmp_path / "agents/a/ran").exists()
 
 
-# --- a group's models (WEB-188, WEB-189) -------------------------------------------------------------------
+# --- a group's models -------------------------------------------------------------------
 
 @pytest.fixture
 def listing(agent, tmp_path, monkeypatch):
-    """Agent a takes a model and lists them with `cli models`, run in its directory with the group's
+    """Agent a takes a model and lists them with `prog models`, run in its directory with the group's
     settings: its profile's token (A_AUTH, an authentication's name), its system setting (A_DIR)."""
     (tmp_path / "agents/a/agent.json").write_text(json.dumps({
-        "takes": ["model"], "models": ["cli", "models"],
+        "takes": ["model"], "models": ["prog", "models"],
         "settings": [{"key": "auth", "scope": "profile", "env": "A_AUTH", "type": "auth", "auth": "a-token"},
                      {"key": "dir", "scope": "system", "env": "A_DIR"}]}))
     (tmp_path / "settings.json").write_text(json.dumps({"groups": ["work", "other"], "agents": {"a": {
@@ -290,13 +290,13 @@ def listing(agent, tmp_path, monkeypatch):
 
 
 def test_a_groups_models_are_what_its_agents_command_lists_with_the_groups_settings(listing):
-    """WEB-188: the group's profile's token (by name: the hook reads it), not one of the executor's environment's."""
+    """The group's profile's token (by name: the hook reads it), not one of the executor's environment's."""
     assert agent_jobs.models("a", "work") == {
         "agent": "a", "models": [{"id": "tok", "name": "/x"}, {"id": "a-settings-dir", "name": "a-settings-dir"}]}
 
 
 def test_a_groups_models_that_cannot_be_listed_say_why(listing):
-    """WEB-189: what the hook said, else that it said nothing usable."""
+    """What the hook said, else that it said nothing usable."""
     listing.write_text("#!/bin/sh\necho '{\"error\": \"no credential\"}'\n")
     assert agent_jobs.models("a", "work") == {"agent": "a", "error": "no credential"}
     listing.write_text("#!/bin/sh\necho 'sk-secret' >&2; exit 2\n")
@@ -319,7 +319,7 @@ def test_WEB_189_a_group_whose_profile_there_is_not_says_so(listing, monkeypatch
     assert agent_jobs.models("a", "work") == {"agent": "a", "error": "names the profile 'gone'"}
 
 
-# --- a plugin's suggest (POLL-45, TOK-41) --------------------------------------------------------------------
+# --- a plugin's suggest (POLL-45) --------------------------------------------------------------------
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):

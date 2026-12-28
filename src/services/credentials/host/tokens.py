@@ -7,13 +7,13 @@ A provider's `mint(request)` is handed a Request: the configuration the request 
 `config`, `without_role`), the core's REPO_URL (`repo`) and `which` ("repo": the repo's token; "all":
 every repo of the App, read-only plus issues; "granted": what the repo's token is granted, for a
 briefing; "host": the host its tokens are for, github.com or a GitHub Enterprise Server's, minting
-nothing). It returns the token alone (a str of one line), never the authentication it is minted from
-(TOK-59), or {"token": the token, "reuse": seconds} where the service may answer later requests of
+nothing). It returns the token alone (a str of one line), never the authentication it is minted from,
+or {"token": the token, "reuse": seconds} where the service may answer later requests of
 the same type and `which` in the same configuration with it for that long (CRED-12, at most
 REUSE_MAX); None where it gives none of that type in that configuration; what it raises is a failed
 mint. A provider says which of WHICH it answers (`answers`, "repo" alone unless it says more): it is
 never asked anything else, and its answer to "host" must be a host name, never a token, for that
-answer may go where a token never does (the github plugin hands it the container as is).
+answer may go where a token never does (a plugin may hand it the container as is).
 `gives(request)` says, minting nothing, whether it would answer; without one, it would.
 
 No provider answering is no failure (PLG-35): the answer is None, and why. A provider that fails
@@ -72,7 +72,7 @@ def answer(who: str, kind: str, which: str, said) -> tuple[str | None, int]:
     if isinstance(said, bytes):
         said = said.decode(errors="replace")
     token = said.strip() if isinstance(said, str) else ""
-    if not token or "\n" in token:  # a token alone (TOK-59), never what holds it
+    if not token or "\n" in token:  # a token alone, never what holds it
         raise ValueError(f"{who} answered a {kind} token request with what is not a token.")
     if which == "host" and not HOSTNAME.fullmatch(token):  # never a token where a host name goes
         raise ValueError(f"{who} answered a {kind} host request with what is not a host name.")

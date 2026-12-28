@@ -134,7 +134,7 @@ agent_settings_write() {
 # --- who the agent is ------------------------------------------------------------------------
 
 # agent_identity_set FIELD VALUE / agent_identity FIELD: what the agent's manifest says of it, for
-# a plugin that works in its name (git-workspace's commits and branch): name, gitName, gitEmail,
+# a plugin that works in its name (its commits, its branch): name, gitName, gitEmail,
 # branchPrefix. A field the agent leaves out is empty.
 agent_identity_set() {
   case $1 in ''|*[!A-Za-z0-9]*) die "agent service: agent_identity_set: '$1' is not a field's name" ;; esac

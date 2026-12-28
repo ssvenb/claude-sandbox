@@ -121,7 +121,7 @@ NOW = Tool("now", "Answers at once.", {}, lambda args: ("now", False))
 def test_a_call_the_agent_cancelled_does_not_hold_up_its_next_call():
     """A tool call that blocks (the orchestrator's wait_sessions, a long poll) and is then cancelled
     (notifications/cancelled: the user interrupted, or the agent's tool timeout ran out) must not
-    keep the server from answering the agent's next call (ORC-109)."""
+    keep the server from answering the agent's next call."""
     release = threading.Event()
     served = Served([blocking(release), NOW])
     served.send(tool_call(1, "block"), cancel(1), tool_call(2, "now"))
@@ -137,7 +137,7 @@ def test_a_call_the_agent_cancelled_does_not_hold_up_its_next_call():
 
 
 def test_calls_not_cancelled_still_run_one_at_a_time_in_order():
-    """A plugin's tools (dev-server's start and stop) are not run side by side."""
+    """A plugin's tools (a server's start and stop) are not run side by side."""
     release = threading.Event()
     served = Served([blocking(release), NOW])
     served.send(tool_call(1, "block"), tool_call(2, "now"))
@@ -184,7 +184,7 @@ def ending_waits(started):
 
 def test_the_calls_after_a_cancelled_one_each_get_their_own_answer():
     """A cancelled call's handler, ended later by the next call, must not answer for it or stop the
-    server: every call after it gets one answer, its own (ORC-109, #263)."""
+    server: every call after it gets one answer, its own (#263)."""
     def wait(id, seconds):
         return {"jsonrpc": "2.0", "id": id, "method": "tools/call",
                 "params": {"name": "wait", "arguments": {"n": id, "for": seconds}}}
@@ -200,7 +200,7 @@ def test_the_calls_after_a_cancelled_one_each_get_their_own_answer():
 
 
 def test_a_call_the_agent_cancelled_is_told_so_while_it_runs():
-    """ORC-108: a cancelled call's handler learns of it (call_over() is set), so one that holds the
+    """A cancelled call's handler learns of it (call_over() is set), so one that holds the
     host's long poll open lets go of it rather than have it answer a change to nobody. A call not
     cancelled is over once it has answered; outside a call there is none."""
     started, seen = threading.Event(), []

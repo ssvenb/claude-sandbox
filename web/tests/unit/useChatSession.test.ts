@@ -230,7 +230,7 @@ describe('useChatSession', () => {
     expect(window.close).not.toHaveBeenCalled();
   });
 
-  it("says why the run could not be resumed, a branch's demo another session holds, and stays on it (DEV-85)", async () => {
+  it("says why the run could not be resumed, a branch's demo another session holds, and stays on it", async () => {
     server.routes['POST /api/sessions'] = refusal();
     const { result, stream } = await opened();
     const before = location.hash;

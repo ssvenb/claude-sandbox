@@ -17,7 +17,7 @@ def test_deepseek_approves_everything_and_sends_no_telemetry(sb):
 
 
 def test_deepseek_says_how_long_it_waits_for_an_mcp_tool_call(sb):
-    """ORC-102: dsh's MCP client gives a tool call 60 s, which no ACP server config raises: a plugin's
+    """dsh's MCP client gives a tool call 60 s, which no ACP server config raises: a plugin's
     long poll keeps within it."""
     run = sb.sh('agent_run_stage agent-init\necho "$(agent_mcp_tool_limit)"', AGENT="deepseek").ok()
     assert run.out == "60\n"
@@ -131,7 +131,7 @@ def started(bridge, tmp_path, script, **env):
 
 @needs_node
 def test_deepseek_starts_on_v4_pro(tmp_path, bridge):
-    """AGT-56 without a run's model. Its models and efforts are the composer's dropdowns too (WEB-213, WEB-214)."""
+    """AGT-56 without a run's model. Its models and efforts are the composer's dropdowns too."""
     b = started(bridge, tmp_path, [])
     ready = b.events[-1]
     assert (ready["model"], ready["effort"]) == (V4_PRO, "high")
@@ -196,7 +196,7 @@ def test_deepseeks_turn_becomes_chat_events(tmp_path, bridge):
 
 @needs_node
 def test_deepseeks_commands_and_skills_are_offered_to_the_composer(tmp_path, bridge):
-    """WEB-80: what dsh lists (ACP's available_commands_update) goes to the composer, in `ready`'s commands."""
+    """What dsh lists (ACP's available_commands_update) goes to the composer, in `ready`'s commands."""
     b = started(bridge, tmp_path, [{"sessionUpdate": "available_commands_update", "availableCommands": [
         {"name": "compact", "description": "Compact it"}, {"name": "review", "description": "Review", "input": {"hint": "what"}}]}])
     assert b.events[-1]["commands"] == []  # none listed yet
@@ -223,8 +223,8 @@ def test_deepseeks_permission_is_granted_and_an_odd_stop_told(tmp_path, bridge):
 
 @needs_node
 def test_deepseek_is_interrupted_and_set_to_the_model_and_effort_picked(tmp_path, bridge):
-    """WEB-216, ORC-84: a pick in the composer, or the effort its session is started at; in the order
-    they came. One it does not offer is a warning, and nothing set (WEB-219)."""
+    """A pick in the composer, or the effort its session is started at; in the order
+    they came. One it does not offer is a warning, and nothing set."""
     b = started(bridge, tmp_path, [])
     b.say(type="interrupt")
     b.say(type="model", id=FLASH)
@@ -292,7 +292,7 @@ def test_deepseek_tells_the_page_when_its_sdk_cannot_connect(tmp_path, bridge):
 
 @needs_node
 def test_deepseek_takes_the_model_a_resumed_run_started_on_by_its_roles_name_for_it(tmp_path, bridge):
-    """SET-75, WEB-219: a role names a model as dsh lists its name (deepseek-v4-flash), not its id."""
+    """SET-75: a role names a model as dsh lists its name (deepseek-v4-flash), not its id."""
     b = started(bridge, tmp_path, [])
     b.say(type="model", id="deepseek-v4-flash")
     assert b.until(lambda e: e["type"] == "model") == {"type": "model", "id": FLASH}

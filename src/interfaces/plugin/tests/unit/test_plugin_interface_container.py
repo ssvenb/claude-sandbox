@@ -6,6 +6,7 @@ import shutil
 import subprocess
 
 from support.harness import REPO, container_lib
+from support.standins import AGENTS, AN_AGENT, ANOTHER_AGENT
 
 DRIVER = REPO / "src/interfaces/driver/container"
 
@@ -41,31 +42,41 @@ def test_PLUGIN_ROOT_and_AGENT_ROOT_in_the_containers_environment_are_ignored(sb
     assert agent.returncode == 1 and "no manifest at /opt/agents/a/agent.json" in agent.stderr
 
 
+def with_a_fragment(sb):
+    """Three plugins, of which `hooks` alone has a settings fragment."""
+    root = sb.tmp / "plugins"
+    for name in ("bare", "hooks", "other"):
+        (root / name).mkdir(parents=True)
+    (root / "hooks/settings.json").write_text("{}")
+    return root
+
+
 def test_settings_fragments_of_enabled_plugins(sb):
-    run = sb.sh("plugin_settings_files", ENABLED_PLUGINS="token-auth agent-status vpn").ok()
-    assert run.out == f"{REPO}/plugins/agent-status/settings.json\n"
+    root = with_a_fragment(sb)
+    run = sb.sh("plugin_settings_files", ENABLED_PLUGINS="bare hooks other", PLUGIN_ROOT=root).ok()
+    assert run.out == f"{root}/hooks/settings.json\n"
     assert sb.sh("plugin_settings_files", ENABLED_PLUGINS="").ok().out == ""
 
 
 def test_container_agent_framework(sb):
-    run = sb.sh('echo "$AGENT $AGENT_DIR"; agent_meta .managedSettings; agent_run_stage no-such-stage; echo ok',
-                AGENT=None).ok()
-    assert run.out == f"claude {REPO}/agents/claude\n/etc/claude-code/managed-settings.json\nok\n"
+    run = sb.sh('echo "$AGENT $AGENT_DIR"; agent_meta .managedSettings; agent_run_stage no-such-stage; echo ok').ok()
+    assert run.out == f"{AN_AGENT} {AGENTS / AN_AGENT}\n/etc/an-agent/managed-settings.json\nok\n"
+    sb.sh("true", AGENT=None).dies("❌ sandbox: no agent is named (AGENT)")
     sb.sh("true", AGENT="nope").dies("❌ sandbox: unknown agent 'nope'")
 
 
 def test_plugins_hand_their_settings_fragments_to_the_agent_service(sb):
-    run = sb.sh('plugin_settings_contribute\necho "[$AGENT_SETTINGS_FRAGMENTS]"', ENABLED_PLUGINS="token-auth agent-status").ok()
-    assert run.out == f"[ {REPO}/plugins/agent-status/settings.json]\n"
+    run = sb.sh('plugin_settings_contribute\necho "[$AGENT_SETTINGS_FRAGMENTS]"', ENABLED_PLUGINS="bare hooks", PLUGIN_ROOT=(root := with_a_fragment(sb))).ok()
+    assert run.out == f"[ {root}/hooks/settings.json]\n"
     assert sb.sh('plugin_settings_contribute\necho "[$AGENT_SETTINGS_FRAGMENTS]"', ENABLED_PLUGINS="").ok().out == "[]\n"
 
 
 def test_the_agent_says_who_it_is_for_the_plugins_that_work_in_its_name(sb):
     """What its manifest says, published through the agent service: no plugin reads the manifest."""
     show = 'echo "$(agent_identity name)|$(agent_identity gitName)|$(agent_identity gitEmail)|$(agent_identity branchPrefix)"'
-    for agent in ("claude", "copilot"):
-        git = json.loads((REPO / f"agents/{agent}/agent.json").read_text()).get("git", {})
-        assert sb.sh(show, AGENT=agent).ok().out == f"{agent}|{git.get('userName', '')}|{git.get('userEmail', '')}|{git.get('branchPrefix', '')}\n"
+    for agent in (AN_AGENT, ANOTHER_AGENT):
+        git = json.loads((AGENTS / agent / "agent.json").read_text()).get("git", {})
+        assert sb.sh(show, AGENT=agent).ok().out == f"{agent}|{git.get('name', '')}|{git.get('email', '')}|{git.get('branchPrefix', '')}\n"
     bare = sb.tmp / "agents/bare"
     bare.mkdir(parents=True)
     (bare / "agent.json").write_text("{}")
@@ -88,7 +99,7 @@ def test_the_agents_managed_policy_goes_where_its_manifest_says_or_nowhere(sb):
 def test_the_agent_stage_opens_with_the_roles_briefing_and_the_proxied_routes(sb, short_tmp):
     """agent_stage_open: a fresh briefing, the role's first, then what the credential proxy says of
     the routes there are (a route of the agent's own, brief 0, has its port but is not told of)."""
-    inst = short_tmp / "upstream-proxy"
+    inst = short_tmp / "a-plugin"
     inst.mkdir()
     (inst / "routes").write_text("8081 api 1\n8082 model 0\n")
     forward = sb.tmp / "forward.py"
@@ -98,7 +109,7 @@ def test_the_agent_stage_opens_with_the_roles_briefing_and_the_proxied_routes(sb
     briefing = run.out[run.out.index("Be careful."):]
     assert briefing.startswith("Be careful.\n\n## Proxied upstreams\n") and "- `api` at http://127.0.0.1:8081\n" in briefing
     assert "model" not in briefing and briefing.endswith("not from the upstream.\n")
-    assert (sb.tmp / "forwarded").read_text().split()[2:] == ["8081=upstream-proxy/api", "8082=upstream-proxy/model"]
+    assert (sb.tmp / "forwarded").read_text().split()[2:] == ["8081=a-plugin/api", "8082=a-plugin/model"]
     assert run.prompt == ""  # the briefing it opened, not one that was there
     assert sb.sh('agent_stage_open\ncat "$AGENT_PROMPT_FILE"', CREDENTIAL_PROXY_ROOT=sb.tmp / "absent").ok().out == ""
 

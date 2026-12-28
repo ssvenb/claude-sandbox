@@ -1,5 +1,5 @@
 """src/interfaces/driver/host/checks.py: a value checked against its declaration. Whole files, refused as they are saved: test_settings_job.py, and
-through the web UI drivers/web/tests/unit/test_projects.py and test_roles.py."""
+through a driver that saves them, that driver's own tests."""
 import json
 
 import pytest

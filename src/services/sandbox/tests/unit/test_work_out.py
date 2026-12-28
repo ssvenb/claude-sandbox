@@ -49,7 +49,7 @@ class Start(threading.Thread):
 
 
 def test_the_executor_is_handed_what_the_driver_said_the_runs_record_and_the_files_records_name(env, svc, executor):
-    mine, records = {"agent": "claude", "file": "/b.json"}, Records(env)
+    mine, records = {"agent": "an-agent", "file": "/b.json"}, Records(env)
     for run_id, rec in ((RID, mine), ("0d0d0d", {"file": "/a.json"}), ("0e0e0e", {"file": 7}), ("0f0f0f", {"file": "/b.json"}), ("aaaaaa", "none")):
         records.put("run-records", run_id, rec)
     start = Start(env, directory="/d", effort="high")

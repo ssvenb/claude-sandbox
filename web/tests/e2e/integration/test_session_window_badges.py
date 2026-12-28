@@ -1,4 +1,4 @@
-"""The dashboard's session windows in a real browser, on the dashboard of web/tests/e2e/conftest.py
+"""The dashboard's session windows in a real browser, on the dashboard of tests/support/board.py
 (`board`): their badge row, the role's monogram among it (WEB-321, WEB-324), stays inside the window's
 padding at its one height (WEB-317), its badges of one height and apart, in the orchestrators band and
 in running now, at every width."""
@@ -9,7 +9,7 @@ def session(**over):
     return {"id": "s-" + over["run_id"], "project": "proj", "group": "", "parent": "", "kind": "run",
             "role": "", "branch": "", "started": 1765000000.0, "exit": None, "status": "idle",
             "workspace": None, "plugins": [], "items": [], "title": "", "activity": "", "said": "Reading",
-            "agent": "claude", "model": None, "cost": None, "context": None, "waiting": 0, "todos": None, **over}
+            "agent": "an-agent", "model": None, "cost": None, "context": None, "waiting": 0, "todos": None, **over}
 
 
 VM = {"url": "https://console.cloud.google.com/vm", "title": "VM sbx", "ref": "VM", "icon": "vm", "run_id": "be0002"}

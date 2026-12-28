@@ -5,14 +5,14 @@ import { SectionsContext, type CardSpec } from '@ui/components/settings/cards';
 import { inForm } from './controls';
 
 const field = (label: string) => ({ spec: { key: label.toLowerCase(), label }, slot: { get: () => undefined, set: () => {} }, name: label.toLowerCase() });
-const card = (over: Partial<CardSpec> = {}): CardSpec => ({ key: 'gh', title: 'GitHub', description: 'Pull requests', fields: [field('Token'), field('Owner')], ...over });
+const card = (over: Partial<CardSpec> = {}): CardSpec => ({ key: 'gh', title: 'Forge', description: 'Pull requests', fields: [field('Token'), field('Owner')], ...over });
 const section = (key = 'gh') => document.querySelector(`[data-card=${key}]`)!;
 
 describe('Card', () => {
   it('is a section: its title, its description behind an ⓘ, a row per setting', () => {
     inForm(() => <Card card={card()} query="" />);
-    expect(screen.getByRole('heading', { name: 'GitHub' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'About GitHub' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Forge' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'About Forge' })).toBeTruthy();
     expect(section().className).toBe('card');
     expect([...section().querySelectorAll('.field label')].map(l => l.textContent)).toEqual(['Token', 'Owner']);
   });

@@ -8,7 +8,7 @@
   "npmPackage": "@github/copilot",
   "git": {
     "branchPrefix": "copilot",
-    "userName": "GitHub Copilot CLI"
+    "name": "GitHub Copilot CLI"
   },
   "authTypes": {
     "copilot-token": {"required": ["token"], "optional": [], "secrets": ["token"]}

@@ -5,7 +5,7 @@ import { DiagramPage } from '../../web/DiagramPage';
 import { diagramsIn, newest } from '../../web/diagrams';
 import { cleanSvg, draw, isDark, safeSource, SECURE } from '../../web/draw';
 import ui from '../../web/index';
-import { session } from '../../../../web/tests/unit/fixtures';
+import { session } from '@testing/fixtures';
 
 const block = (source: string, title?: string) =>
   `<<<mermaid-plugin diagram ${JSON.stringify(title === undefined ? {} : { title })}>>>\n${source}\n<<<end of mermaid-plugin diagram>>>\n`

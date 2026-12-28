@@ -1,6 +1,6 @@
 """The runs whose records this machine keeps (the driver interface's records: SET-82, SET-83, SET-87),
-as the dashboard asks them: which run works on a branch of a project (WEB-44, WEB-150, WEB-161..WEB-163,
-GH-16), whether a run's record keeps its own branch name (WEB-127, WEB-168, SET-81), and a run's parent
+as the dashboard asks them: which run works on a branch of a project (WEB-44, WEB-150, WEB-161..WEB-163),
+whether a run's record keeps its own branch name (WEB-127, WEB-168, SET-81), and a run's parent
 (WEB-312, WEB-313)."""
 import datetime
 import os

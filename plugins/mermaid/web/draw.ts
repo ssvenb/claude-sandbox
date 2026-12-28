@@ -70,7 +70,7 @@ export function cleanSvg(svg: string): { svg: SVGSVGElement; styles: HTMLStyleEl
   return { svg: document.importNode(root, true) as unknown as SVGSVGElement, styles };
 }
 
-/** Whether the pages show the dark theme: pinned to night, or following a browser set to dark (WEB-98, WEB-137). */
+/** Whether the pages show the dark theme: pinned to night, or following a browser set to dark. */
 export function isDark(): boolean {
   const pinned = document.documentElement.dataset.theme;
   return pinned ? pinned === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;

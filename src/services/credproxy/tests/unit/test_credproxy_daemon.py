@@ -1,6 +1,6 @@
 """The credential proxy's daemon (src/services/credproxy/host/daemon.py), served in this process, and
-its typed wrappers (client.py, SVC-48): a run's route sets served and stopped (CPX-01, UPX-24), their
-`${VAR}`s and proxy variables from the serving run's environment (CPX-02, UPX-25, UPX-41), a
+its typed wrappers (client.py, SVC-48): a run's route sets served and stopped (CPX-01), their
+`${VAR}`s and proxy variables from the serving run's environment (CPX-02), a
 provider's headers from a job of the run's, reused as its answer says (CPX-03..CPX-05)."""
 import http.client
 import io
@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 
 from acceptance.services import prepare, reachable, token
-from interfaces.driver.host import views
 from support.poll import until
+from support.standins import AGENTS, AN_AGENT
 from services.credproxy.host import daemon as proxy_daemon
 from services.credproxy.host import proxy
 from interfaces.service.host.credproxy import CredentialProxy, Error
@@ -165,7 +165,7 @@ def test_CPX_07_a_tunnel_leads_to_a_route_that_is_for_its_container_alone(svc, u
 
 
 def test_each_run_has_a_route_set_of_its_own(svc, upstream):
-    """UPX-24: two runs of the same routes never share one; the one stopped leaves the other served."""
+    """Two runs of the same routes never share one; the one stopped leaves the other served."""
     svc.open(RUN)
     svc.open(OTHER)
     for run in (RUN, OTHER):
@@ -254,7 +254,7 @@ def test_routes_that_cannot_be_served_are_a_bad_request_and_nothing_is_served(sv
 def test_an_agents_routes_are_the_sandboxs_alone(svc):
     svc.open()
     with pytest.raises(Error, match="an agent's routes are the sandbox's alone"):
-        svc.as_(f"agent:claude@{RUN}").serve("claude", [route("http://x", containers="both")], svc.env)
+        svc.as_(f"agent:an-agent@{RUN}").serve("an-agent", [route("http://x", containers="both")], svc.env)
 
 
 def test_a_route_set_another_of_the_run_serves_is_its_own(svc, upstream):
@@ -275,7 +275,7 @@ def test_a_caller_whose_run_is_not_open_may_not_serve(svc, upstream):
 # --- CPX-02: the serving run's environment ---------------------------------------------------------------
 
 def test_a_routes_variables_and_proxy_come_from_the_serving_runs_environment(svc, upstream, monkeypatch):
-    """CPX-02, UPX-25, UPX-41: ${VAR} from serve's env; its HTTP_PROXY carries the request (the
+    """CPX-02: ${VAR} from serve's env; its HTTP_PROXY carries the request (the
     upstream, a proxy too, sees the absolute target); the daemon's own variables are never used."""
     monkeypatch.setenv("UP", "http://daemon.invalid")
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
@@ -345,7 +345,7 @@ def test_a_provider_answering_no_reuse_runs_for_each_request(svc, upstream):
 
 
 def test_a_providers_credential_is_reused_until_its_time_is_up_or_a_file_it_names_changes(svc, upstream, play):
-    """CPX-03, AGT-13, USR-05: reused for the time its answer gives, but not once the user's executor told that its login file changed."""
+    """CPX-03, USR-05: reused for the time its answer gives, but not once the user's executor told that its login file changed."""
     files = play("credproxy", None).executor.files
     svc.answer = {"headers": {"Authorization": "Bearer p"}, "reuse": 600, "files": {"/login.json": files.other}}
     ask = provided(svc, upstream)
@@ -374,7 +374,7 @@ def changed(svc, files, path, version):
 def test_UPX_29_a_providers_authentication_is_handed_it_with_each_request_and_another_ends_the_reuse(svc, upstream, play):
     """USR-05 too: the entry its options name is the user's executor's to read, as it is now; its job has it on its input alone."""
     files, key = play("credproxy", None).executor.files, ["one"]
-    files.gives = lambda name: {"get": name, "entry": {"type": "claude-token", "token": key[0]}, "files": {}, "host_files": {}}
+    files.gives = lambda name: {"get": name, "entry": {"type": "an-agent-token", "token": key[0]}, "files": {}, "host_files": {}}
     svc.answer = {"headers": {"Authorization": "Bearer p"}, "reuse": 600}
     ask = provided(svc, upstream, options={"credential": "mine"})
     ask()
@@ -421,19 +421,19 @@ def test_the_job_answers_a_providers_headers_and_how_long_they_hold(monkeypatch,
     there, with the run's authentications file, its headers and its reuse()."""
     from interfaces.driver.host import jobs as kinds, run_jobs as job
     from interfaces.service.host import provider
-    from support.harness import REPO
+    monkeypatch.setattr(proxy, "PROVIDER_ROOTS", (f"{AGENTS}/",))
+    asked = str(AGENTS / AN_AGENT / "host/credentials.py"), json.dumps({"credential": "max"})
     for name in ("AUTH_FILE", "GIVEN", "login", "in_job"):  # what the job sets for its process: as it was again after this test
         monkeypatch.setattr(provider, name, getattr(provider, name))
     auth = tmp_path / "auth.json"
-    auth.write_text(json.dumps({"max": {"type": "claude-token", "token": "oat"}}))
+    auth.write_text(json.dumps({"max": {"type": "an-agent-token", "token": "oat"}}))
     auth.chmod(0o600)
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
-    said = job.credential_provider(str(REPO / "agents/claude/host/credentials.py"),
-                                   json.dumps({"source": "token", "credential": "max"}))
+    said = job.credential_provider(*asked)
     assert said == {"headers": {"Authorization": "Bearer oat"}, "reuse": 300, "files": {}}
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"entry": {"type": "claude-token", "token": "newer"}})))  # as it is now (UPX-29)
-    said = job.credential_provider(str(REPO / "agents/claude/host/credentials.py"), json.dumps({"source": "token", "credential": "max"}))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"entry": {"type": "an-agent-token", "token": "newer"}})))  # as it is now
+    said = job.credential_provider(*asked)
     assert said["headers"] == {"Authorization": "Bearer newer"}
     assert kinds.JOBS["credential-provider"][1] is job.credential_provider
     with pytest.raises(ValueError, match="is not a provider"):
@@ -443,14 +443,15 @@ def test_the_job_answers_a_providers_headers_and_how_long_they_hold(monkeypatch,
 def test_the_job_as_a_process_answers_on_stdout_alone_and_fails_on_stderr(tmp_path):
     """views.py job credential-provider: its answer one JSON line, a failure's first line on stderr (SVC-46)."""
     import subprocess
-    from support.harness import REPO
+    from support.harness import checkout
+    made = checkout(tmp_path / "checkout")
+    shutil.copytree(AGENTS / AN_AGENT, made.agents / AN_AGENT)
     auth = tmp_path / "auth.json"
-    auth.write_text(json.dumps({"max": {"type": "claude-token", "token": "oat"}}))
+    auth.write_text(json.dumps({"max": {"type": "an-agent-token", "token": "oat"}}))
     auth.chmod(0o600)
     env = {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp_path), "HOME": str(tmp_path)}
-    command = [*views.JOB, "credential-provider"]
-    done = subprocess.run([*command, str(REPO / "agents/claude/host/credentials.py"),
-                           json.dumps({"source": "token", "credential": "max"})], env=env, capture_output=True, text=True)
+    command = [*made.job, "credential-provider"]
+    done = subprocess.run([*command, str(made.agents / AN_AGENT / "host/credentials.py"), json.dumps({"credential": "max"})], env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == {"headers": {"Authorization": "Bearer oat"}, "reuse": 300, "files": {}}
     done = subprocess.run([*command, "/etc/passwd", "{}"], env=env, capture_output=True, text=True)

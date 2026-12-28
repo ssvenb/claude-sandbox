@@ -11,11 +11,11 @@ const sections = [{ key: 'general', title: 'General' }, { key: 'agent', title: '
 const declared: ProjectConfig = {
   file: '', exists: true, config: {},
   kernel: { sections, settings: [{ key: 'agent', label: 'Agent', section: 'agent' }, { key: 'memory', label: 'Memory' }] },
-  agents: [{ name: 'claude', title: 'Claude Code', section: 'agents', settings: [{ key: 'model', label: 'Model', section: 'agent' }, { key: 'home', label: 'Home' }] }],
+  agents: [{ name: 'an-agent', title: 'An Agent', section: 'agents', settings: [{ key: 'model', label: 'Model', section: 'agent' }, { key: 'home', label: 'Home' }] }],
   plugins: [
     plugin({ name: 'kvm', title: 'Virtual machines', section: 'Machines', settings: [{ key: 'briefing', label: 'Briefing' }, { key: 'token', label: 'Token', env: 'KVM_TOKEN' }], requiredEnv: ['KVM_TOKEN'] }),
-    plugin({ name: 'gh', title: 'GitHub' }),
-    plugin({ name: 'claude-only', requiredAgent: 'claude' }),  // no readable name: its own
+    plugin({ name: 'gh', title: 'Forge' }),
+    plugin({ name: 'only-one', requiredAgent: 'an-agent' }),  // no readable name: its own
     // Asks for kvm's Machines section: it gets one of its own of that title.
     plugin({ name: 'grabby', section: 'Machines', settings: [{ key: 'x', label: 'X' }] }),
     // Lives in the sandbox's Agent section: its switch is a field there, and so is its setting.
@@ -32,8 +32,8 @@ const groups = (key: string) => [...card(key).querySelectorAll('.fields > h4.gro
 describe('SettingsCards', () => {
   it("is one list of sections, the sandbox's first, then the agents' and plugins' own, by their readable names", () => {
     cards({});
-    expect(titles()).toEqual(['General', 'Agent', 'Agents', 'Machines', 'GitHub', 'claude-only', 'Machines']);
-    expect(nav().map(b => b.textContent)).toEqual(['General', 'Agent', 'Agents', 'Machines', 'GitHub', 'claude-only', 'Machines']);  // each in the nav, by its name alone
+    expect(titles()).toEqual(['General', 'Agent', 'Agents', 'Machines', 'Forge', 'only-one', 'Machines']);
+    expect(nav().map(b => b.textContent)).toEqual(['General', 'Agent', 'Agents', 'Machines', 'Forge', 'only-one', 'Machines']);  // each in the nav, by its name alone
     expect(document.querySelector('.nav .lamp, .nav .state')).toBeNull();
   });
 
@@ -66,9 +66,9 @@ describe('SettingsCards', () => {
     cards({});
     expect(labels('general')).toEqual(['Group*', 'Memory']);  // the sandbox's, unnamed: General (the repo is a plugin's)
     expect(labels('agent')).toEqual(['Agent', 'Model', 'Enabled', 'Hook']);
-    expect(groups('agent')).toEqual(['Claude Code', 'Hooks']);  // the sandbox's own: no heading
+    expect(groups('agent')).toEqual(['An Agent', 'Hooks']);  // the sandbox's own: no heading
     expect(labels('agents')).toEqual(['Home']);
-    expect(groups('agents')).toEqual(['Claude Code']);
+    expect(groups('agents')).toEqual(['An Agent']);
   });
 
   it("never puts a setting in another owner's section", () => {
@@ -78,11 +78,11 @@ describe('SettingsCards', () => {
   });
 
   it("finds an agent's settings by its name, its heading going with those the filter leaves out", () => {
-    inForm(() => <SettingsCards declared={declared} draft={{}} query="claude code" />);
+    inForm(() => <SettingsCards declared={declared} draft={{}} query="an agent" />);
     expect(card('agents').className).not.toContain('hidden');
     inForm(() => <SettingsCards declared={declared} draft={{}} query="hook" />);
     expect([...document.querySelectorAll('[data-card=agent] h4.group')].map(h => [h.textContent, h.className]))
-      .toContainEqual(['Claude Code', 'group hidden']);
+      .toContainEqual(['An Agent', 'group hidden']);
   });
 
   it("writes the sandbox's settings at the top of the file, an agent's and a plugin's in their sections", () => {
@@ -92,7 +92,7 @@ describe('SettingsCards', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Model', hidden: true }), { target: { value: 'opus' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Briefing', hidden: true }), { target: { value: 'b' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Hook', hidden: true }), { target: { value: 'h' } });
-    expect(draft).toEqual({ memory: '4g', agents: { claude: { model: 'opus' } }, plugins: { kvm: { briefing: 'b' }, hooks: { hook: 'h' } } });
+    expect(draft).toEqual({ memory: '4g', agents: { 'an-agent': { model: 'opus' } }, plugins: { kvm: { briefing: 'b' }, hooks: { hook: 'h' } } });
   });
 
   it("switches a plugin on and off on its section's head: off until switched on, switched off again unset", () => {
@@ -160,18 +160,18 @@ describe('SettingsCards', () => {
   describe('in a scope', () => {
     const scoped: ProjectConfig = {
       file: '', exists: true, config: {},
-      kernel: { sections, settings: [{ key: 'agent', label: 'Agent', scope: 'project', section: 'agent', type: 'enum', choices: ['claude', 'copilot'], default: 'claude' },
+      kernel: { sections, settings: [{ key: 'agent', label: 'Agent', scope: 'project', section: 'agent', type: 'enum', choices: ['an-agent', 'another-agent'], default: 'an-agent' },
         { key: 'memory', label: 'Memory', scope: 'project' }, { key: 'target', label: 'Target', scope: 'role' }] },
       agents: [
-        { name: 'claude', title: 'Claude Code', section: 'agents', settings: [{ key: 'model', label: 'Model', scope: 'project', section: 'agent' }, { key: 'mirror', label: 'Mirror', scope: 'system' }] },
-        { name: 'copilot', title: 'GitHub Copilot', section: 'agents', settings: [{ key: 'tone', label: 'Tone', scope: 'project', section: 'agent' }, { key: 'dir', label: 'Copilot dir', scope: 'system' }] },
+        { name: 'an-agent', title: 'An Agent', section: 'agents', settings: [{ key: 'model', label: 'Model', scope: 'project', section: 'agent' }, { key: 'mirror', label: 'Mirror', scope: 'system' }] },
+        { name: 'another-agent', title: 'Another Agent', section: 'agents', settings: [{ key: 'tone', label: 'Tone', scope: 'project', section: 'agent' }, { key: 'dir', label: 'Its dir', scope: 'system' }] },
       ],
       plugins: [
         plugin({ name: 'tokens', scope: 'project', settings: [{ key: 'tokens', label: 'Tokens', description: 'Minted.', scope: 'role', type: 'list', items: { type: 'string' } }] }),
         plugin({ name: 'proxy', scope: 'project', settings: [{ key: 'routes', label: 'Routes', scope: 'project' }] }),
         plugin({ name: 'git', scope: 'project', settings: [{ key: 'prefix', label: 'Prefix', scope: 'role' }, { key: 'base', label: 'Base', scope: 'project' }] }),
         plugin({ name: 'certs', scope: 'system', settings: [{ key: 'dir', label: 'Dir', scope: 'system' }] }),
-        plugin({ name: 'status', scope: 'project', requiredAgent: 'claude', settings: [{ key: 'hook', label: 'Webhook', scope: 'project' }] }),
+        plugin({ name: 'status', scope: 'project', requiredAgent: 'an-agent', settings: [{ key: 'hook', label: 'Webhook', scope: 'project' }] }),
       ],
     };
     const at = (scope: 'role' | 'project' | 'system', draft: JsonObject = {}) =>
@@ -198,18 +198,18 @@ describe('SettingsCards', () => {
 
     it("a role's group card has a switch for each plugin a role switches on per group, saved under the group (WEB-275)", () => {
       const lead = { ...scoped, plugins: [...scoped.plugins,
-        plugin({ name: 'orchestrator', title: 'Orchestrator', scope: 'role', settings: [{ key: 'maxSessions', label: 'Sessions at once', scope: 'role', type: 'integer' }] })] };
-      const draft: JsonObject = { groupSettings: { work: { plugins: { orchestrator: { enabled: true } } } } };
+        plugin({ name: 'conductor', title: 'Conductor', scope: 'role', settings: [{ key: 'most', label: 'Sessions at once', scope: 'role', type: 'integer' }] })] };
+      const draft: JsonObject = { groupSettings: { work: { plugins: { 'conductor': { enabled: true } } } } };
       inForm(() => <SettingsCards declared={lead} scope="role" groups={['work', 'home']} draft={draft} query="" />);
-      const sw = (g: string) => card('group-' + g).querySelector<HTMLButtonElement>(`button[name='groupSettings.${g}.plugins.orchestrator.enabled']`)!;
+      const sw = (g: string) => card('group-' + g).querySelector<HTMLButtonElement>(`button[name='groupSettings.${g}.plugins.conductor.enabled']`)!;
       expect([sw('work').getAttribute('aria-checked'), sw('home').getAttribute('aria-checked')]).toEqual(['true', 'false']);
       expect(labels('group-home')).toContain('Sessions at once');
       fireEvent.click(sw('home'));
       fireEvent.click(sw('work'));
-      expect(draft).toEqual({ groupSettings: { work: { plugins: { orchestrator: {} } }, home: { plugins: { orchestrator: { enabled: true } } } } });  // off, its default: unset
+      expect(draft).toEqual({ groupSettings: { work: { plugins: { 'conductor': {} } }, home: { plugins: { 'conductor': { enabled: true } } } } });  // off, its default: unset
     });
 
-    it("a role's form switches its sessions' demo, off until switched on, unset again when switched off (WEB-74, DEV-74)", () => {
+    it("a role's form switches its sessions' demo, off until switched on, unset again when switched off (WEB-74)", () => {
       const draft: JsonObject = {};
       at('role', draft);
       const demo = () => card('general').querySelector<HTMLButtonElement>("button[name='demo']")!;
@@ -245,14 +245,14 @@ describe('SettingsCards', () => {
         kernel: { sections, settings: [...scoped.kernel.settings,
           { key: 'model', label: 'Model', scope: 'role', type: 'string', agentTakes: true },
           { key: 'effort', label: 'Reasoning effort', scope: 'role', type: 'enum', agentTakes: true, choices: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' }] },
-        agents: [{ ...scoped.agents[0]!, takes: ['model', 'effort'] }, { ...scoped.agents[1]!, takes: [] }, { name: 'deepseek', settings: [], takes: ['model'] }],
+        agents: [{ ...scoped.agents[0]!, takes: ['model', 'effort'] }, { ...scoped.agents[1]!, takes: [] }, { name: 'a-third', settings: [], takes: ['model'] }],
       };
       vi.stubGlobal('fetch', vi.fn(serve({}).fetch));
       const draft: JsonObject = { groupSettings: { work: { effort: 'high' } } };
-      inForm(() => <SettingsCards declared={taking} scope="role" groups={['work', 'home', 'ds']} groupAgents={{ home: 'copilot', ds: 'deepseek' }} draft={draft} query="" />);
-      expect(labels('group-work')).toEqual(['Target', 'Model', 'Reasoning effort', 'Tokens', 'Prefix']);  // claude, the default agent: both
-      expect(labels('group-home')).toEqual(['Target', 'Tokens', 'Prefix']);  // copilot: neither
-      expect(labels('group-ds')).toEqual(['Target', 'Model', 'Tokens', 'Prefix']);  // deepseek: a model
+      inForm(() => <SettingsCards declared={taking} scope="role" groups={['work', 'home', 'ds']} groupAgents={{ home: 'another-agent', ds: 'a-third' }} draft={draft} query="" />);
+      expect(labels('group-work')).toEqual(['Target', 'Model', 'Reasoning effort', 'Tokens', 'Prefix']);  // an-agent, the default agent: both
+      expect(labels('group-home')).toEqual(['Target', 'Tokens', 'Prefix']);  // another-agent: neither
+      expect(labels('group-ds')).toEqual(['Target', 'Model', 'Tokens', 'Prefix']);  // a-third: a model
       const effort = card('group-work').querySelector<HTMLSelectElement>("select[name='groupSettings.work.effort']")!;
       expect([...effort.options].map(o => o.value)).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
       expect(effort.value).toBe('high');
@@ -280,28 +280,28 @@ describe('SettingsCards', () => {
 
     it("a group's agent profile is a choice of its agent's profiles, the agent's default while it is unset (WEB-158)", () => {
       const withProfiles: ProjectConfig = { ...declared, kernel: { sections, settings: [
-        { key: 'agent', label: 'Agent', type: 'enum', choices: ['claude', 'copilot'], default: 'claude', section: 'agent', scope: 'group' },
+        { key: 'agent', label: 'Agent', type: 'enum', choices: ['an-agent', 'another-agent'], default: 'an-agent', section: 'agent', scope: 'group' },
         { key: 'agentProfile', label: 'Agent profile', type: 'enum', section: 'agent', scope: 'group', choicesOf: 'agent',
-          choices: ['a', 'b', 'c'], choicesBy: { claude: ['a', 'b'], copilot: ['c'] } }] }, agents: [], plugins: [] };
+          choices: ['a', 'b', 'c'], choicesBy: { 'an-agent': ['a', 'b'], 'another-agent': ['c'] } }] }, agents: [], plugins: [] };
       const draft: JsonObject = {};
       inForm(() => <SettingsCards declared={withProfiles} scope="group" draft={draft} query="" />);
       const options = () => [...document.querySelector<HTMLSelectElement>('select[name=agentProfile]')!.options].map(o => o.value);
       expect(options()).toEqual(['', 'a', 'b']);
-      fireEvent.change(document.querySelector<HTMLSelectElement>('select[name=agent]')!, { target: { value: 'copilot' } });
+      fireEvent.change(document.querySelector<HTMLSelectElement>('select[name=agent]')!, { target: { value: 'another-agent' } });
       expect(options()).toEqual(['', 'c']);
       fireEvent.change(document.querySelector<HTMLSelectElement>('select[name=agentProfile]')!, { target: { value: 'c' } });
-      expect(draft).toEqual({ agent: 'copilot', agentProfile: 'c' });
+      expect(draft).toEqual({ agent: 'another-agent', agentProfile: 'c' });
     });
 
     it("splits a section by owner into one each, an agent's own rows (an action) under its settings", () => {
-      const rows = { claude: [actionRow('agents.claude.row-0', 'Sign in', <button type="button">Sign in</button>)] };
+      const rows = { 'an-agent': [actionRow('agents.an-agent.row-0', 'Sign in', <button type="button">Sign in</button>)] };
       inForm(() => <SettingsCards declared={scoped} scope="system" draft={{}} query="" shows={c => c === 'agents'} agentRows={rows} byOwner />);
-      expect(titles()).toEqual(['Claude Code', 'GitHub Copilot']);
-      expect(nav().map(b => b.dataset.nav)).toEqual(['agents-claude-code', 'agents-github-copilot']);
-      expect(labels('agents-claude-code')).toEqual(['Mirror']);
-      expect(card('agents-claude-code').querySelector('.field.action button')!.textContent).toBe('Sign in');
-      expect(card('agents-github-copilot').querySelector('.field.action')).toBeNull();
-      expect(card('agents-claude-code').querySelector('h4.group')).toBeNull();  // its name is the section's
+      expect(titles()).toEqual(['An Agent', 'Another Agent']);
+      expect(nav().map(b => b.dataset.nav)).toEqual(['agents-an-agent', 'agents-another-agent']);
+      expect(labels('agents-an-agent')).toEqual(['Mirror']);
+      expect(card('agents-an-agent').querySelector('.field.action button')!.textContent).toBe('Sign in');
+      expect(card('agents-another-agent').querySelector('.field.action')).toBeNull();
+      expect(card('agents-an-agent').querySelector('h4.group')).toBeNull();  // its name is the section's
     });
 
     it("gives the sheet's own sections their place in the nav, before the declared ones or after", () => {
@@ -326,9 +326,9 @@ describe('SettingsCards', () => {
     it("this machine's form has only its own, every agent's in one Agents block under its name", () => {
       at('system');
       expect(card('general')).toBeNull();  // its project groups are made in the sandbox's Projects card
-      expect(labels('agents')).toEqual(['Mirror', 'Copilot dir']);
-      expect(groups('agents')).toEqual(['Claude Code', 'GitHub Copilot']);
-      expect(card('agent-claude')).toBeNull();
+      expect(labels('agents')).toEqual(['Mirror', 'Its dir']);
+      expect(groups('agents')).toEqual(['An Agent', 'Another Agent']);
+      expect(card('agent-an-agent')).toBeNull();
       expect(labels('plugin-certs')).toEqual(['Dir']);
       expect(card('plugin-proxy')).toBeNull();
     });

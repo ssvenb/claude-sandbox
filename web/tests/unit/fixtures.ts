@@ -60,6 +60,6 @@ export function serve(routes: Record<string, Route>) {
   return { fetch, calls, routes };
 }
 
-/** The server's refusal of a start, as it answers one for a branch's demo another session holds (DEV-84). */
+/** The server's refusal of a start, as it answers one for a branch's demo another session holds. */
 export const REFUSED = 'The demo of branch fix/x of demo is held by another session: run aaaaaa, role coder, “Fix it”. Stop that session first, or start this one on another branch.';
 export const refusal = (message = REFUSED) => new Response(JSON.stringify({ error: message }), { status: 409 });

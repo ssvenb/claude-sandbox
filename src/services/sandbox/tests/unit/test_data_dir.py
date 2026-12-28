@@ -38,16 +38,16 @@ def test_a_projects_data_is_a_volume_named_after_it():
 
 def test_the_data_directory_is_the_run_containers_as_asked_and_every_siblings_read_only(tmp_path):
     spec = Spec()
-    with spec.own("data-mounts", "Plugin 'data-mounts'"):  # a sibling plugin that never called sibling_pass
+    with spec.own("a-plugin", "Plugin 'a-plugin'"):  # a sibling plugin that never called sibling_pass
         spec.add("env:A=1")
         spec.add_data_dir("data/proj", "/data", False)
     with spec.own("other", "Plugin 'other'"):
         spec.add_data_dir("data/proj", "/elsewhere", True)
     assert spec.entries == ["env:A=1", "volume:rw:/data:data/proj", "volume:ro:/elsewhere:data/proj"]
-    assert spec.spec_of("data-mounts") == ["env:A=1", "volume:ro:/data:data/proj", "volume:ro:/elsewhere:data/proj"]
+    assert spec.spec_of("a-plugin") == ["env:A=1", "volume:ro:/data:data/proj", "volume:ro:/elsewhere:data/proj"]
     assert spec.spec_of() == ["volume:ro:/data:data/proj", "volume:ro:/elsewhere:data/proj"]
     again = Spec.load(spec.dump())
-    assert again.spec_of("data-mounts") == spec.spec_of("data-mounts")
+    assert again.spec_of("a-plugin") == spec.spec_of("a-plugin")
     assert Spec.load({**spec.dump(), "data": None, "data_siblings": None}).data == []  # a spec kept before
 
 
@@ -100,7 +100,7 @@ def opened(monkeypatch, tmp_path, env):
     run = SimpleNamespace(id="r", lock=threading.Lock(), args={"env": env}, state={})
     sandbox.specs["r"] = Spec()
     monkeypatch.setattr(sandbox, "save", lambda run: None)
-    call = SimpleNamespace(run=run, caller=SimpleNamespace(kind="plugin", name="data-mounts", identity="plugin:data-mounts@r"))
+    call = SimpleNamespace(run=run, caller=SimpleNamespace(kind="plugin", name="a-plugin", identity="plugin:a-plugin@r"))
     return sandbox, run, call
 
 

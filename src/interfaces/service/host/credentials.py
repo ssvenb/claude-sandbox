@@ -37,7 +37,7 @@ class Credentials:
         self.client.call("forget_run", run=run)
 
     def mint(self, run: str) -> dict:
-        """The run's timed credentials minted for the first time (TOK-09): {"credentials", "log"}."""
+        """The run's timed credentials minted for the first time: {"credentials", "log"}."""
         return self.client.call("mint", run=run)
 
     # --- a run's plugin's or agent's ------------------------------------------------------------
@@ -62,7 +62,7 @@ class Credentials:
             if e.kind in ("failed", "timeout", "too_large"):
                 raise TokenError(f"the {kind} provider", e.message) from e
             raise
-        if said.get("said"):  # the provider's warning, as it wrote it, for whoever watches (TOK-12)
+        if said.get("said"):  # the provider's warning, as it wrote it, for whoever watches
             say(said["said"].rstrip("\n"), file=sys.stderr)
         return said["token"]
 

@@ -41,7 +41,7 @@ def test_a_projects_repo_is_its_files_own_repo(tmp_path):
     projects = tmp_path / "projects"
     projects.mkdir()
     for name, own in {"app": {"group": "work", "repo": " https://github.com/o/app "}, "none": {"group": "work"},
-                      "old": {"plugins": {"git-workspace": {"repo": "https://github.com/o/old"}}}, "odd": {"repo": 5}}.items():
+                      "old": {"plugins": {"checkout": {"repo": "https://github.com/o/old"}}}, "odd": {"repo": 5}}.items():
         (projects / f"{name}.json").write_text(json.dumps(own))
     (projects / "broken.json").write_text("{")
     env = {"SANDBOX_SETTINGS_DIR": str(tmp_path)}
@@ -50,11 +50,11 @@ def test_a_projects_repo_is_its_files_own_repo(tmp_path):
 
 
 def test_a_role_orchestrates_the_groups_its_orchestrates_names(tmp_path):
-    """ORC-222: its `orchestrates` per group, the sandbox's own setting; the orchestrator plugin's switch
+    """Its `orchestrates` per group, the sandbox's own setting; a plugin's switch
     alone makes no orchestrator."""
     (tmp_path / "roles.json").write_text(json.dumps({
         "lead": {"groupSettings": {"work": {"orchestrates": True}, "home": {"orchestrates": False}, "lab": {"orchestrates": "yes"}}},
-        "plugged": {"groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True}}}}},
+        "plugged": {"groupSettings": {"work": {"plugins": {"tools": {"enabled": True}}}}},
         "coder": {}}))
     env = {"SANDBOX_SETTINGS_DIR": str(tmp_path)}
     assert delegation.orchestrates({"groupSettings": {"work": {"orchestrates": True}, "home": {}}}) == ["work"]
@@ -62,7 +62,7 @@ def test_a_role_orchestrates_the_groups_its_orchestrates_names(tmp_path):
     assert delegation.orchestrators(env, "home") == set()
 
 
-# --- a run on the delegation service (ORC-61, ORC-87) --------------------------------------------
+# --- a run on the delegation service (ORC-61) --------------------------------------------
 
 def test_a_run_is_opened_and_held_where_the_service_answers_with_its_starters_environment(services_home, run_service):
     """ORC-61, SVC-76: opened once, with what its sessions run with (its starter's), and held on a connection of its own
@@ -82,7 +82,7 @@ def test_a_run_is_opened_and_held_where_the_service_answers_with_its_starters_en
 
 @pytest.mark.parametrize("how", ["nothing there", "not the user's", "refuses"])
 def test_a_run_is_not_opened_where_the_service_is_not_there_is_not_the_users_or_refuses(services_home, stand_in, how):
-    """ORC-87, SEC-98: no service, or one that does not prove it is the user's, which is sent nothing of the run's: no
+    """SEC-98: no service, or one that does not prove it is the user's, which is sent nothing of the run's: no
     error of the driver's (ORC-63 is the plugin's), and at once, for a run that does not orchestrate."""
     service = None
     if how == "not the user's":

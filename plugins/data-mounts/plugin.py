@@ -5,8 +5,8 @@ session (DM-01, SEC-18):
 
 The sandbox service names it after the project, makes it where it is missing and mounts it, a volume
 (run.pass_data_dir, SBX-09): the plugin hands no host path and makes nothing (SVC-50). Read-write
-unless the project sets .plugins["data-mounts"].readOnly = true (DM-02). Every sibling (the
-dev-server demo, DEV-103) gets it read-only whatever readOnly says, from the sandbox service too.
+unless the project sets .plugins["data-mounts"].readOnly = true (DM-02). Every sibling (a
+run's demo) gets it read-only whatever readOnly says, from the sandbox service too.
 A bad project name (DM-04) the service refuses, which stops the run.
 """
 from common.host import say

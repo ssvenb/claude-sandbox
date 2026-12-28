@@ -6,7 +6,7 @@ credentials service): a run opened on it, and held open there. The jobs it has f
     service.open()          the run opened on the service (open_run): the timed credentials its plugins
                             and agent declare and its token providers (CRED-13); its credentials
                             directory, which the run's container gets at /run/credentials (CRED-01)
-    service.mint()          once every host stage is done: the first mints (TOK-09, TOK-11)
+    service.mint()          once every host stage is done: the first mints
     service.close()         the run over (close_run, SVC-35)
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ from interfaces.service.host.credentials import Credentials, Error
 from .holds import Hold
 
 TARGET = "/run/credentials"
-JOURNAL = "sudo journalctl -t claude-sandbox-credentials"  # where its refreshes are logged (TOK-17, TOK-74)
+JOURNAL = "sudo journalctl -t claude-sandbox-credentials"  # where its refreshes are logged
 
 
 def declarations(agent_api, loaded: dict) -> list[dict]:
@@ -52,7 +52,7 @@ def check_declarations(declared: list[dict]) -> None:
 
 def service_run(run_id: str, key: str) -> str:
     """The run's id on the services: its RUN_ID and a digest of what else makes it the run (its
-    project, its project group, or without either its directory: INST-01), so that two runs of one
+    project, its project group, or without either its directory), so that two runs of one
     RUN_ID are two runs there too, each with its own credentials and identities."""
     return f"{run_id}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"
 
@@ -92,16 +92,16 @@ class RunCredentials:
         return f"secret:{TARGET}:credentials/{self.run}"
 
     def mint(self) -> None:
-        """TOK-09, TOK-11: every timed credential minted for the first time, before the image is
+        """Every timed credential minted for the first time, before the image is
         built; one that fails stops the run with what its mint said. Where the refreshes are logged
-        said (TOK-17): the credentials service's journal."""
+        said: the credentials service's journal."""
         if not self.declared:
             return
         try:
             done = self.service.mint(self.run)
         except Error as e:
             raise Die(e.message) from None
-        if done.get("said"):  # what the mints warned of (TOK-12), for whoever watches
+        if done.get("said"):  # what the mints warned of, for whoever watches
             say(done["said"].rstrip("\n"), file=sys.stderr)
         if done["credentials"]:
             say(f"🔑 Credentials: {' '.join(done['credentials'])} (refreshes logged: {JOURNAL})")

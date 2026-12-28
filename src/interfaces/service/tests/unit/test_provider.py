@@ -1,4 +1,4 @@
-"""src/interfaces/service/host/provider.py: what a route's provider is given and run with (CPX-03, UPX-29, AGS-13), the agent service stood in for."""
+"""src/interfaces/service/host/provider.py: what a route's provider is given and run with (CPX-03, AGS-13), the agent service stood in for."""
 import json
 import os
 
@@ -75,16 +75,16 @@ def test_UPX_29_a_provider_has_the_entry_its_job_was_given_not_the_plans(service
 
 
 def test_what_the_entry_it_was_given_lacks_is_refused_as_that_of_the_file(service, code):
-    with pytest.raises(ValueError, match="'k' is a claude-token; a route takes an api-key"):
-        provider.provide(code, {"credential": "k"}, {"entry": {"type": "claude-token"}})
+    with pytest.raises(ValueError, match="'k' is a some-token; a route takes an api-key"):
+        provider.provide(code, {"credential": "k"}, {"entry": {"type": "some-token"}})
 
 
 def test_AGS_13_a_login_is_the_agent_services_as_the_caller_this_job_is(service):
-    with provider.Login("/home/.claude/l.json") as held:
+    with provider.Login("/home/.an-agent/l.json") as held:
         assert (held.text, held.version, held.fixed) == ("{}", "v1", None)
         held.put("key", {"a": 1}, "entry")
         assert held.version == "v2"
-    assert service.log == ["agent:a@r.sig", ("lock", "/home/.claude/l.json"), ("put", "/home/.claude/l.json", "key", {"a": 1}, "entry"), "let go"]
+    assert service.log == ["agent:a@r.sig", ("lock", "/home/.an-agent/l.json"), ("put", "/home/.an-agent/l.json", "key", {"a": 1}, "entry"), "let go"]
 
 
 @pytest.mark.parametrize("token", ["agent:a@r.other", None])

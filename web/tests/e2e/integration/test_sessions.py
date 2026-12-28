@@ -1,5 +1,5 @@
 """The web UI in a real browser (a session from its first message: its card, its window, its tab and lamp, and what waits on you), on the dashboard of
-web/tests/e2e/conftest.py (`board`)."""
+tests/support/board.py (`board`)."""
 import json
 
 from support.browser import (
@@ -150,4 +150,4 @@ def test_the_first_message_is_written_while_the_sandbox_starts_and_sent_when_it_
     assert sent == ["change main", "and a second one"]  # in the order they were written
     assert tab.title() == "change main · proj"
     tab.click(".boot summary")  # the boot's output is kept, folded away
-    assert "🔐 gh auth login" in tab.inner_text(".boot pre")
+    assert "🔐 signed in" in tab.inner_text(".boot pre")

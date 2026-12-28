@@ -51,7 +51,7 @@ describe('session', () => {
     expect(resumeOf(session({ project: 'demo', exit: 0 }))).toEqual({ project: 'demo', kind: 'resume', run_id: '0a1b2c' });
     expect(resumeOf(session({ project: '', group: 'work', exit: 0 }))).toEqual({ group: 'work', kind: 'resume', run_id: '0a1b2c' });
     expect(resumeOf(session({ project: 'demo', group: 'work', exit: 0 }))).toEqual({ group: 'work', project: 'demo', kind: 'resume', run_id: '0a1b2c' });
-    expect(isGroupRun({ project: 'demo', group: 'work' })).toBe(true);  // started on a project (ORC-231)
+    expect(isGroupRun({ project: 'demo', group: 'work' })).toBe(true);  // started on a project
   });
 
   it('says which orchestrator started a session, by its title where it is listed, the live one first', () => {

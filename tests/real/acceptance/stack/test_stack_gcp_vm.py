@@ -235,13 +235,13 @@ def test_VM_81_VM_58_SEC_73_a_run_that_is_stopped_has_its_vm_deleted_and_nothing
     assert agent(stack, s, "vm up").status == 0
     name = broker(stack, s)
     assert entries(stack, s), "the check itself: the run's entries are not found while it is up"
-    since = stack.sh("date +%s").strip()
+    since = stack.sh("date +%s.%N").strip()
     stack.sh(f"curl -sf http://{stack.address}:{HERE}/hold")
     s.stop()
     s.over(120)
     assert stack.until(lambda: not left(stack, s), 90), f"SBX-33, SBX-38: there is left {left(stack, s)}"
     assert not google(stack)["instances"] and ["DELETE", f"/projects/p/zones/europe-west4-a/instances/sandbox-vm-{s.run}"] in google(stack)["calls"], "VM-81: no deletion was sent"
-    died = stack.sh(f"docker events --since {since} --until \"$(date +%s)\" --filter container={name} --filter event=die --format '{{{{.Actor.Attributes.exitCode}}}}'").split()
+    died = stack.sh(f"docker events --since {since} --until \"$(date +%s.%N)\" --filter container={name} --filter event=die --format '{{{{.Actor.Attributes.exitCode}}}}'").split()
     assert died == ["0"], f"VM-81: the broker ended with {died}: it was killed, or failed"
     assert not entries(stack, s), f"SEC-73: left of the run's entries: {entries(stack, s)}"
     again = started(stack, run=s.run, resume=True).up()
@@ -262,14 +262,14 @@ def test_VM_122_LOG_25_a_broker_that_is_gone_is_named_by_its_address_and_the_run
 def test_VM_116_VM_117_VM_59_a_broker_that_gets_no_token_stops_the_run_which_says_why_and_leaves_nothing(stack):
     """VM-117, VM-116, VM-59, USR-11: an authentication without a credentialFile: the broker takes the user's application default credentials, which the plan has, to impersonate its service account, which only Google itself could answer, and the run's proxy refuses: the broker exits during its start: the run stops, and its error message holds the broker's log, which names the cause; no agent's container
     was started, and nothing of the run is left."""
-    before, since = len(google(stack)["subjects"]), stack.sh("date +%s").strip()
+    before, since = len(google(stack)["subjects"]), stack.sh("date +%s.%N").strip()
     s = started(stack, "bare")
     assert s.over(180)["exit"] not in (0, None)
     said = s.said()
     found = google(stack)
     assert found["subjects"][before:] and set(found["subjects"][before:]) == {"the-first-subject"}, f"VM-59: the user's login was not used: {found['subjects'][before:]}"
     assert any(where.startswith("iamcredentials.googleapis.com") for where in found["refused"]), f"VM-59: it did not ask to impersonate: {found['refused']}"
-    made = stack.sh(f"docker events --since {since} --until \"$(date +%s)\" --filter event=create --format '{{{{.Actor.Attributes.name}}}}'").split()
+    made = stack.sh(f"docker events --since {since} --until \"$(date +%s.%N)\" --filter event=create --format '{{{{.Actor.Attributes.name}}}}'").split()
     assert [n for n in made if n.startswith(f"claude-sandbox-plugin-{s.id}-gcp-vm-")], f"VM-58, SBX-38: the broker had no container of its own: Docker made {made}"
     assert "broker" in said and "exited" in said and "iamcredentials.googleapis.com" in said, f"VM-117, VM-116: {said[-2500:]}"
     assert "the agent runs" not in said and stack.until(lambda: not left(stack, s), 90), f"SBX-33, SBX-38: there is left {left(stack, s)}"

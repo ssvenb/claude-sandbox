@@ -59,7 +59,7 @@ def test_MIG_08_MIG_10_a_sandbox_service_that_does_not_answer_holds_nothing_up_a
     for when, said in (("as the first unit was told to stop", of_it[0]["said"]), ("at the end", done.said)):
         lines = [line for line in said.splitlines() if "/workspace" in line]
         assert len(lines) == 1 and "lost" in lines[0] and re.search(r"\b(cannot|can't|not)\b.*\b(tell|say|know|told|known)\b", lines[0]), f"MIG-08: {when}: {lines}: it had said:\n{said[-1500:]}"
-    [removed] = host.sh("docker events --since 1h --until \"$(date +%s)\" --filter event=destroy --filter container=sandbox-000001 --format '{{.TimeNano}}'").split()
+    [removed] = host.sh("docker events --since 1h --until \"$(date +%s.%N)\" --filter event=destroy --filter container=sandbox-000001 --format '{{.TimeNano}}'").split()
     services = [e["at"] for e in of_it if e["what"] == "stopping" and e["of"] in SERVICES]
     assert services and int(removed) < min(services), "MIG-10: a service's unit was told to stop while the container of a run was there"
     assert host.sh(f"readlink {LAUNCHER}").strip() == f"{HOME}/of-mine/web", "MIG-13: a link of NAME's own was removed"

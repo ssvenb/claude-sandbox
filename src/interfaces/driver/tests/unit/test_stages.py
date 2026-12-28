@@ -293,18 +293,19 @@ sys.exit(stages.job("abc123-0"))
 def test_a_process_a_hook_forked_runs_none_of_the_runs_exit_hooks_however_it_ends(tmp_path, signum, status):
     """Regression: with the job's own handler, the SIGTERM that what a job left behind gets (JOB-11) brought it out of the hook to the exit hooks, which ran twice."""
     (tmp_path / "job.py").write_text(FORKING)
-    proc = subprocess.Popen([sys.executable, str(tmp_path / "job.py"), str(REPO / "src"), str(tmp_path), str(int(signum))], env={"PATH": os.environ["PATH"]},
-                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+    with open(tmp_path / "said", "w") as said:
+        proc = subprocess.Popen([sys.executable, str(tmp_path / "job.py"), str(REPO / "src"), str(tmp_path), str(int(signum))], env={"PATH": os.environ["PATH"]},
+                                stderr=said, start_new_session=True)
     try:
-        until(lambda: (tmp_path / "staged").exists() or proc.poll() is not None, 30)
+        assert until(lambda: (tmp_path / "staged").exists() or proc.poll() is not None, 30), f"the hook is not through after 30 s: {(tmp_path / 'said').read_text()}"
+        assert proc.poll() is None, f"the job ended with {proc.returncode}: {(tmp_path / 'said').read_text()}"
         assert not (tmp_path / "exits").exists() and (tmp_path / "ended").read_text().split() == [str(status)]
         proc.send_signal(signal.SIGTERM)
-        _, said = proc.communicate(timeout=30)
-        assert (proc.returncode, (tmp_path / "exits").read_text().split()) == (143, [str(proc.pid)]), said
+        assert (proc.wait(30), (tmp_path / "exits").read_text().split()) == (143, [str(proc.pid)]), (tmp_path / "said").read_text()
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
-        proc.communicate()
+        proc.wait()
 
 
 @pytest.mark.parametrize("version", ["9.9.9", ""])

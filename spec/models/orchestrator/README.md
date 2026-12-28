@@ -120,12 +120,11 @@ The orchestrator's integration branch on the project its run was started on is t
 (`RUN_BRANCH`), and on every other project the orchestrator run's own branch name as the sandbox kept it
 with the run (ORC-180, SET-78). The orchestrator driver asks for the forge operations
 `forge.create-branch` and `forge.merge` through the driver interface (`views.provided`), which has the
-polling service run the one enabled plugin that provides them (ORC-183, PLG-58): the github plugin,
-with the project's `hostTokens` token (GH-26), which is never handed to the orchestrator
-(ORC-192); it creates no other branch and moves, resets or deletes none (ORC-191). What the github
-plugin checks before it merges is the tokens' model's (GH-27..GH-32). The model takes the github
-plugin as the provider: one that fails a merge whose pull request has another base than the
-integration branch (GH-30), which ORC-190's refusal rests on.
+polling service run the one enabled plugin that provides them (ORC-183, PLG-58), a forge's,
+with the project's token of a configuration without a role, which is never handed to the orchestrator
+(ORC-192); it creates no other branch and moves, resets or deletes none (ORC-191). What a provider
+checks before it merges, its own model says. The model takes one that fails a merge whose pull request has
+another base than the integration branch, which ORC-190's refusal rests on.
 
 ```mermaid
 stateDiagram-v2
@@ -143,7 +142,7 @@ stateDiagram-v2
     FReq --> FRefused : merge, number not from 1 to 2147483647 (ORC-185)
     FReq --> Asking : otherwise, by the orchestrator driver (ORC-295, without one see above)
     Asking --> GhError : the provider fails or answers out of shape (ORC-189, PLG-61, PLG-62)
-    Asking --> GhError : merge, base not the integration branch, the default branch among them: the provider fails it (ORC-190, GH-30)
+    Asking --> GhError : merge, base not the integration branch, the default branch among them: the provider fails it (ORC-190)
     Asking --> Created : create_branch, created true (ORC-181)
     Asking --> Existed : create_branch, created false (ORC-182)
     Asking --> Merged : merge, the provider answers (ORC-186)

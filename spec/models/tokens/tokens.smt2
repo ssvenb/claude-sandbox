@@ -1,4 +1,4 @@
-; The tokens' model (SPEC-32): the short-lived tokens of one configuration, a run's or a project's
+; The tokens' model: the short-lived tokens of one configuration, a run's or a project's
 ; without a role (its view's, POLL-04), as token-auth mints them and hands them out through the token
 ; interface, what the github plugin does with them in the run and in the project's view, and the
 ; settings form on which a github-app token's permissions are chosen, as clauses "condition over
@@ -28,21 +28,21 @@
 (define-fun in-view () Bool (= ctx view))
 
 (declare-const grouped Bool)     ; the project (or the group's own run) is of a project group
-(declare-const has-repo Bool)    ; the configuration has a repo (REPO_URL); a project group's run has one only where started on a project (ORC-231)
-(declare-const group-run Bool)   ; the configuration is a project group's run (ORC-51)
+(declare-const has-repo Bool)    ; the configuration has a repo (REPO_URL); a project group's run has one only where started on a project
+(declare-const group-run Bool)   ; the configuration is a project group's run
 (declare-const on-github Bool)   ; that repo is on GitHub, the App's host
 (declare-const https Bool)       ; that repo's URL is an https one
 ; The entries the files hold for the project's group: its role's `tokens` (roles.json's groupSettings),
-; the group's `hostTokens`, each of the kind github-app or gcp-service-account.
+; the group's own for configurations without a role, each of the kind github-app or gcp-service-account.
 (declare-const role-gh Bool)
 (declare-const role-gcp Bool)
 (declare-const poll-gh Bool)
 (declare-const poll-gcp Bool)
-(declare-const set-gh Bool)      ; the run is given --set GH_AUTH=<auth>
-(declare-const set-gcp Bool)     ; the run is given --set GCP_AUTH=<auth>
+(declare-const set-gh Bool)      ; the run is given --set for the github-app kind
+(declare-const set-gcp Bool)     ; the run is given --set for the gcp kind
 (declare-const entries-wrong Bool) ; the run's list holds a second entry of a kind, an unknown kind, or an auth naming none
 ; The configuration's github-app entry: its access, its permissions where set, whether either is
-; wrong (TOK-38), whether its permissions write contents or anything, its non-empty path lists.
+; wrong, whether its permissions write contents or anything, its non-empty path lists.
 (declare-datatype Access ((a-write) (a-merge) (a-review) (a-read)))
 (declare-const access Access)
 (declare-const perms-set Bool)
@@ -52,25 +52,25 @@
 (declare-const allowed Bool)     ; non-empty allowedPaths
 (declare-const denied Bool)      ; non-empty deniedPaths
 (declare-const key-bad Bool)     ; the github-app authentication's private key is missing or unreadable
-(declare-const gcp-bad Bool)     ; the gcp-service-account authentication is wrong (TOK-68)
+(declare-const gcp-bad Bool)     ; the gcp-service-account authentication is wrong
 (declare-const owns Bool)        ; an installation of the App owns the repo
 (declare-const lacks Bool)       ; that installation grants a permission the token asks for lower or not at all
 (declare-const gh-mint-fails Bool)  ; a github-app mint, where one is made, fails or prints no token
 (declare-const gcp-mint-fails Bool) ; a gcp mint, where one is made, fails or prints no token
 (declare-const says Bool)        ; a mint that succeeds writes to its standard error
 (declare-const granted-write Bool) ; the run's github-token is granted write on some permission
-(declare-const github-on Bool)   ; the github plugin is enabled for the project's group
+(declare-const github-on Bool)   ; the plugin that has the run's tokens and lists the forge is enabled for the project's group
 (declare-const refresh-fails Bool) ; a later refresh of the run's tokens fails
 (declare-const kept-fresh Bool)  ; view: a token for the same request was minted less than 40 minutes ago
 (declare-const api-error Bool)   ; view: GitHub answers the github plugin's sources with an error, or not at all
-(declare-const rate-answer Bool) ; view: that error says that a rate limit is exceeded (GH-45)
-(declare-const paused Bool)      ; view: an earlier call of the same job worker got such an answer, and its time has not passed (GH-45)
-(declare-const has-last Bool)    ; view: the polling service keeps a last result of the source (POLL-12)
-(declare-const pulls-earlier Bool)  ; view: pulls' job worker has an earlier result (GH-43)
-(declare-const pulls-changed Bool)  ; view: one of the two lists changed since that result was asked for (GH-42)
-(declare-const pulls-old Bool)      ; view: 5 minutes or more have passed since it was asked for (GH-43)
-; The group's hostTokens as its file holds them, which the web UI may not have written (TOK-63): an
-; entry not of a role's tokens entry's shape (TOK-03, TOK-38), the github-app one, the gcp one.
+(declare-const rate-answer Bool) ; view: that error says that a rate limit is exceeded
+(declare-const paused Bool)      ; view: an earlier call of the same job worker got such an answer, and its time has not passed
+(declare-const has-last Bool)    ; view: the polling service keeps a last result of the source
+(declare-const pulls-earlier Bool)  ; view: pulls' job worker has an earlier result
+(declare-const pulls-changed Bool)  ; view: one of the two lists changed since that result was asked for
+(declare-const pulls-old Bool)      ; view: 5 minutes or more have passed since it was asked for
+; The group's entries for these as its file holds them, which the web UI may not have written: an
+; entry not of a role's tokens entry's shape, the github-app one, the gcp one.
 (declare-const poll-wrong Bool)
 (declare-const poll-gh-wrong Bool)
 (declare-const poll-gcp-wrong Bool)
@@ -90,33 +90,33 @@
 (assert (=> poll-gh-wrong (and poll-gh poll-wrong)))
 (assert (=> poll-gcp-wrong (and poll-gcp poll-wrong)))
 
-; The configuration's entries: a run's its role's, a view's its group's hostTokens.
+; The configuration's entries: a run's its role's, a view's its group's.
 (define-fun gh-entry () Bool (ite in-run role-gh poll-gh))
 (define-fun gcp-entry () Bool (ite in-run role-gcp poll-gcp))
-(define-fun tok-on () Bool (or gh-entry gcp-entry))          ; token-auth runs (TOK-01)
-(define-fun gh-kind () Bool (and tok-on (or gh-entry (and in-run set-gh))))   ; GH_AUTH resolved
+(define-fun tok-on () Bool (or gh-entry gcp-entry))          ; the plugin runs
+(define-fun gh-kind () Bool (and tok-on (or gh-entry (and in-run set-gh))))   ; the kind's variable resolved
 (define-fun gcp-kind () Bool (and tok-on (or gcp-entry (and in-run set-gcp))))
-(assert (=> (and in-view perms-wrong) poll-gh-wrong))   ; TOK-38's shape is part of TOK-63's
-; Without a github-app entry (--set GH_AUTH alone), the entry's settings are their defaults (TOK-08).
+(assert (=> (and in-view perms-wrong) poll-gh-wrong))   ; that shape is part of the entry's
+; Without a github-app entry (--set alone), the entry's settings are their defaults.
 (assert (=> (not gh-entry)
   (and (= access a-write) (not perms-set) (not perms-wrong) (not allowed) (not denied))))
 (define-fun contents-write () Bool (ite perms-set perms-contents-write (or (= access a-write) (= access a-merge))))
 (define-fun asks-write () Bool (ite perms-set perms-any-write (not (= access a-read))))
 (assert (=> granted-write asks-write))
 
-; A run's stops, in their order: its entries (before any host stage), token-auth's host stage, the
-; first mint once every host stage is done (TOK-09), before the image is built.
+; A run's stops, in their order: its entries (before any host stage), the plugin's host stage, the
+; first mint once every host stage is done, before the image is built.
 (define-fun stop-entries () Bool (and in-run entries-wrong))
 (define-fun stop-key () Bool (and in-run gh-kind key-bad))
 (define-fun stop-perms () Bool (and in-run gh-kind perms-wrong))
 (define-fun stop-gcp () Bool (and in-run gcp-kind gcp-bad))
 (define-fun early-stop () Bool (or stop-entries stop-key stop-perms stop-gcp))
-(define-fun gh-registered () Bool (and in-run github-on gh-kind))   ; GH-03's credentials
+(define-fun gh-registered () Bool (and in-run github-on gh-kind))   ; the run's credentials of that kind, another plugin's
 (define-fun stop-mint () Bool (and in-run (or (and gh-registered gh-mint-fails) (and gcp-kind gcp-mint-fails))))
 (define-fun stops () Bool (or early-stop stop-mint))
 
-; A github-app request: a view's kept token is reused, minting nothing (TOK-58); a wrong entry fails it,
-; minting nothing (TOK-63 for a view's), which the interface answers as a failed mint (PLG-36).
+; A github-app request: a view's kept token is reused, minting nothing; a wrong entry fails it,
+; minting nothing (TOK-63 for a view's), which the interface answers as a failed mint.
 (define-fun gh-mints () Bool (not (and in-view kept-fresh)))
 (define-fun gh-fails () Bool (or perms-wrong (and in-view poll-gh-wrong) (and gh-mints gh-mint-fails)))
 (define-fun gcp-fails () Bool (or (and in-view poll-gcp-wrong) gcp-mint-fails))
@@ -149,16 +149,16 @@
 
 (assert (=> (not form) (and (= change no-change) (not saved) (not fetch-fails) (not lacking)
                             (not form-contents-write) (not needs-below))))
-(assert (=> (= sheet group-sheet) (and (not fetch-fails) (not lacking))))   ; it asks nothing (TOK-70)
+(assert (=> (= sheet group-sheet) (and (not fetch-fails) (not lacking))))   ; it asks nothing
 (assert (=> (= change tick-read) (= before l-none)))        ; a box is ticked only where it is not
 (assert (=> (= change tick-write) (not (= before l-write))))
 (assert (=> (= change untick-read) (not (= before l-none))))
 (assert (=> (= change untick-write) (= before l-write)))
 
-; --- the situation: a forge operation the github plugin provides (GH-26) -----------------------------------
+; --- the situation: a forge operation the github plugin provides -----------------------------------
 
-; The polling service runs it for the orchestrator driver in the project's configuration without a
-; role (TOK-54, PLG-58), where the github plugin is enabled for the project's group.
+; The polling service runs it for a driver in the project's configuration without a
+; role, where the plugin that provides it is enabled for the project's group.
 (declare-datatype Op ((op-none) (op-create) (op-merge)))
 (declare-const op Op)
 (define-fun forge () Bool (not (= op op-none)))
@@ -168,14 +168,14 @@
 (declare-const pr-merged Bool)     ; it is merged already
 (declare-const pr-closed Bool)     ; it is closed without being merged
 (declare-const pr-draft Bool)      ; it is a draft
-(declare-const pr-ci-pass Bool)    ; its CI passes on its head commit (GH-14)
+(declare-const pr-ci-pass Bool)    ; its CI passes on its head commit
 (declare-const pr-approved Bool)   ; an approving review, no reviewer whose latest review requests changes
-(declare-const gh-refuses Bool)    ; GitHub refuses or does not answer what the operation asks (GH-32)
+(declare-const gh-refuses Bool)    ; GitHub refuses or does not answer what the operation asks
 (assert (=> pr-merged (and (not pr-closed) (not pr-draft))))
 (assert (=> (not (= op op-create)) (not br-on-repo)))
 (assert (=> (not (= op op-merge)) (and (not pr-base-ok) (not pr-merged) (not pr-closed) (not pr-draft) (not pr-ci-pass) (not pr-approved))))
 (assert (=> (not forge) (not gh-refuses)))
-(define-fun forge-can () Bool (and has-repo on-github gh-ok))      ; GitHub is asked at all (GH-31)
+(define-fun forge-can () Bool (and has-repo on-github gh-ok))      ; GitHub is asked at all
 (define-fun forge-answered () Bool (and forge forge-can (not gh-refuses)))
 (define-fun merge-bad () Bool
   (or (not pr-base-ok) (and (not pr-merged) (or pr-closed pr-draft (not pr-ci-pass) (not pr-approved)))))
@@ -202,7 +202,7 @@
 (outcome denied-paths (patterns none) (and in-run gh-kind contents-write (not perms-wrong) (not early-stop)))
 (outcome view-mint (reused minted none) (and in-view gh-kind has-repo))
 (outcome gcp-mint (minted none) false)
-(outcome polling (goes-on) false)          ; the polling service (POLL-04)
+(outcome polling (goes-on) false)          ; the polling service
 (outcome entry-note (named) false)         ; the project's view names a wrongly shaped hostTokens entry
 (outcome refresh (replaced kept) (and in-run (not stops) (or mounted gcp-kind)))
 (outcome save (refused) false)
@@ -242,7 +242,7 @@
 
 ; --- The plugin interface › The token interface ---------------------------------------------------------
 
-(not-modelled PLG-33@0b8f081b269e "what the interface lets plugins do: the model has token-auth as the one provider and the github plugin as the consumer")
+(not-modelled PLG-33@0b8f081b269e "what the interface lets plugins do: the model has one provider and one consumer")
 (not-modelled PLG-34@d75118bd7b49 "which plugins' providers a request reaches: the model's one provider, token-auth, answers where it runs; PLG-35 decides the answer where it does not")
 (clause PLG-35@ebbf84a7dcfa (not gh-kind) (gh-answer none))
 (clause PLG-35@ebbf84a7dcfa (not gcp-kind) (gcp-answer none))
@@ -385,7 +385,7 @@
 (clause GH-46@3c57ba63e18c (and in-view github-on paused has-last) (view-lists kept) (branches kept))
 (clause GH-46@3c57ba63e18c (and in-view github-on paused (not has-last)) (view-lists no) (branches cannot))
 
-; --- SECURITY.md: Plugins › token-auth, › github ----------------------------------------------------------
+; --- SECURITY.md: the token types' plugins ----------------------------------------------------------
 
 (not-modelled TOK-18@e7a55a21bf38 "where a run's token files are and who may read them: a standalone fact")
 (clause TOK-55@adc544f68573 in-run (takes-poll no))

@@ -3,7 +3,7 @@
 `polling.smt2` models what the polling service does and what a plugin declares for it: REQUIREMENTS.md's Polling service, Plugins › The plugin interface, › The provider
 interface and › No bash host side, and SECURITY.md's Polling service. It covers a plugin's host side as the sandbox loads it, the service's catalogs, calls and
 requests, and the driver's asks for a provided operation (`views.provided`). The run's mirror and the page commands are models of their own, of the sandbox service
-and of the web driver.
+and of the web UI's server.
 
 The first diagram shows one run: the sandbox's run, whichever driver started it. Each transition is labelled with its condition and the requirements whose clauses give it.
 
@@ -99,7 +99,7 @@ The service runs as the user's systemd unit and does not exit when idle (POLL-01
 its address is not a loopback address or is in use (POLL-23).
 
 The fourth diagram shows the driver asking for a provided operation on a project (`views.provided`,
-such as the orchestrator driver's `forge.create-branch` or `forge.merge`).
+such as `forge.create-branch` or `forge.merge`).
 
 ```mermaid
 stateDiagram-v2

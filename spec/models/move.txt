@@ -47,12 +47,10 @@ REQUIREMENTS.md: Web UI › Installation and launch | drivers/web | WEB-02 WEB-0
 REQUIREMENTS.md: Web UI › Installation and launch | web | *
 REQUIREMENTS.md: Web UI › Google sign-in | drivers/web | *
 REQUIREMENTS.md: Web UI › Demo servers behind sign-in | web | WEB-20 WEB-23 WEB-332 WEB-26
-REQUIREMENTS.md: Web UI › Demo servers behind sign-in | root | WEB-21
 REQUIREMENTS.md: Web UI › Demo servers behind sign-in | drivers/web | *
 REQUIREMENTS.md: Web UI › Dashboard: starting a session | web | *
 REQUIREMENTS.md: Web UI › Dashboard: running sessions and projects | web | *
 REQUIREMENTS.md: Web UI › Dashboard: plugin-provided project content | web | *
-REQUIREMENTS.md: Web UI › Dashboard: plugin-provided project content | plugins/git-workspace | WEB-126
 REQUIREMENTS.md: Web UI › Dashboard: plugin-provided project content | drivers/web | WEB-233
 REQUIREMENTS.md: Web UI › Claude sign-in state | web | *
 REQUIREMENTS.md: Web UI › Project settings form | web | *
@@ -319,12 +317,8 @@ MODEL: small-plugins | plugins/virtualization | virtualization | plugins/virtual
 MODEL: workspace | plugins/git-workspace | git-workspace | plugins/git-workspace
 MODEL: workspace | plugins/vs-code | vs-code | plugins/vs-code
 MODEL: workspace | plugins/project-setup | project-setup | plugins/project-setup
-MODEL: agents | src/interfaces/agent | agent-interface | src/interfaces/agent
-MODEL: agents | agents/claude | claude | agents/claude | (assert (= agent a-claude))
-MODEL: agents | agents/copilot | copilot | agents/copilot | (assert (= agent a-copilot))
-MODEL: agents | agents/deepseek | deepseek | agents/deepseek | (assert (= agent a-deepseek))
 MODEL: tokens | plugins/token-auth | token-auth | plugins/token-auth src/interfaces/plugin
-MODEL: tokens | plugins/github | github | plugins/github | wide
+MODEL: tokens | plugins/github | github | plugins/github | (declare-const gh-kind Bool) {the configuration has a github-app token entry} (declare-const gh-ok Bool) {the token interface answers its token} (declare-const stops Bool) {something stops the run at its start} (assert (=> gh-ok gh-kind)) (assert (=> (and gh-ok has-repo) on-github)) {the App's host is GitHub} (assert (=> granted-write gh-kind))
 MODEL: polling | src/services/sandbox | mirror | src/services/sandbox
 MODEL: polling | drivers/web | page-commands | drivers/web
 MODEL: polling | root | polling | *
@@ -337,5 +331,10 @@ MODEL: image | root | image | *
 MODEL: configuration | root | configuration | *
 MODEL: agent-settings | root | agent-settings | *
 MODEL: authentications | root | authentications | *
-MODEL: orchestrator | root | orchestrator | *
-MODEL: web-access | root | web-access | *
+MODEL: orchestrator | plugins/orchestrator | orchestrator | *
+MODEL: web-access | web | web-access | * | (outcome answer (r403 r502 r503 its-server) (and asked (not relayed) (= path p-server) (not passes))) {the web UI server's answer; to a page server's request that it lets through, the plugin's model says it}
+MODEL: web-access | plugins/vs-code | editor | plugins/vs-code | (declare-datatype Ev ((e-request) (e-click) (e-leave) (e-delete) (e-vsc-start))) (declare-datatype Path ((p-server) (p-other))) {under /plugins/vs-code/, the rest} (declare-const passes Bool) {the web UI server lets the request through: its Host and Origin} (assert (=> passes (= ev e-request))) (outcome answer (its-server r502 r503) (and passes (= path p-server)))
+MODEL: agents | src/interfaces/agent | agent-interface | src/interfaces/agent | (declare-const own-stops Bool) {a stop for a reason of the agent's own} (declare-const has-login Bool) {the agent has a sign-in} (declare-const chat-alone Bool) {it runs in a chat alone}
+MODEL: agents | agents/claude | claude | agents/claude | (declare-datatype Agent ((a-claude))) (define-fun own-stops () Bool claude-stops) (define-fun has-login () Bool true) (define-fun chat-alone () Bool false)
+MODEL: agents | agents/copilot | copilot | agents/copilot | (declare-datatype Agent ((a-copilot))) (define-fun own-stops () Bool copilot-stops) (define-fun has-login () Bool true) (define-fun chat-alone () Bool false)
+MODEL: agents | agents/deepseek | deepseek | agents/deepseek | (declare-datatype Agent ((a-deepseek))) (define-fun own-stops () Bool deepseek-stops) (define-fun has-login () Bool false) (define-fun chat-alone () Bool true)

@@ -1,23 +1,23 @@
-; The web UI's sessions' model (SPEC-41): the dashboard's start box, its running sessions and projects,
+; The web UI's sessions' model: the dashboard's start box, its running sessions and projects,
 ; what the plugins add to a project, a session's chat, its start-up, side chats, layout and lifecycle,
 ; as clauses "condition over situation variables → outcome values". FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is one event of the web UI, with what it finds:
 ;   - the start box drawn and used: how many roles and project groups there are, whether the picked role
-;     orchestrates the picked group, whether a project was picked before such a role (WEB-307), whether
+;     orchestrates the picked group, whether a project was picked before such a role, whether
 ;     the Repo pick names a project (not All), whether the project's branches can be listed;
 ;   - a project's panel drawn: whether its project group is defined;
 ;   - the dashboard drawn: whether a project's session or a project group's run is listed, whether a
-;     listed group's run was started on a project (ORC-231);
+;     listed group's run was started on a project;
 ;   - a running session's window: whether its branch is known, whether it has a demo;
 ;   - a pull request in a project's view: open or merged, on a per-run branch or not, which listed run
 ;     works on its head branch (as its record keeps it, SET-82), whether a run whose record this machine
-;     keeps works on it and whether that record keeps the run's own branch name (SET-81);
-;   - a pull request's Resume clicked: whether its run has a parent run (SET-83), whether that parent's
+;     keeps works on it and whether that record keeps the run's own branch name;
+;   - a pull request's Resume clicked: whether its run has a parent run, whether that parent's
 ;     record is on this machine, whether the run it would resume has a running session;
 ;   - an ended session's row: its RUN_ID, whether a session of its run runs, whether its record keeps
 ;     the run's own branch name;
-;   - an issue's Resolve: resolveRole, how many roles there are, the user's answer to the role prompt;
+;   - an issue's Resolve: the role that its plugin names, how many roles there are, the user's answer to the role prompt;
 ;   - the changed-files list and a file's diff (in a tab of its own): the run's container, the file, the window's width;
 ;   - a model or effort picked in the composer;
 ;   - a session opened, stopped, deleted, its tab closed, resumed, or found at the server's start.
@@ -43,55 +43,54 @@
 (declare-datatype Count ((c-none) (c-one) (c-many)))
 (declare-const roles Count)          ; the roles of roles.json
 (declare-const groups Count)         ; the project groups settings.json defines
-(declare-const picked-orch Bool)     ; the picked role orchestrates the picked group (ORC-222), as the server's RoleInfo says (WEB-292)
+(declare-const picked-orch Bool)     ; the picked role orchestrates the picked group, as the server's RoleInfo says
 (declare-const prior-project Bool)   ; a project was picked when the orchestrating role was picked (such as by a panel's +, WEB-34)
-(declare-const repo-picked Bool)     ; the Repo pick names one of the group's projects, not All (WEB-207)
+(declare-const repo-picked Bool)     ; the Repo pick names one of the group's projects, not All
 (declare-const branches-ok Bool)     ; the project's branches can be listed
-(declare-const branches-failed Bool) ; the view lists no branches and says that the last call of a source named branches failed (POLL-39)
+(declare-const branches-failed Bool) ; the view lists no branches and says that the last call of a source named branches failed
 (assert (=> branches-failed (not branches-ok)))
 (assert (=> (= roles c-none) (not picked-orch)))
 (assert (=> (not picked-orch) (and (not repo-picked) (not prior-project))))
 (assert (=> (not (= event e-start-box)) (and (= groups c-many) (not picked-orch) branches-ok)))
 (assert (=> (= event e-start-box) (not (= groups c-none))))   ; a start box has a group to pick
 (define-fun box () Bool (= event e-start-box))
-(declare-const plus-box Bool)        ; the start box was opened by a project's + (WEB-34)
+(declare-const plus-box Bool)        ; the start box was opened by a project's +
 (declare-datatype DR ((dr-unset) (dr-held) (dr-missing)))   ; defaultRole: unset, names a role of roles.json, names none
 (declare-const default-role DR)
 (assert (=> (not box) (not plus-box)))
 (assert (=> (= default-role dr-held) (not (= roles c-none))))
-(define-fun plus-set () Bool (and plus-box (not (= default-role dr-unset))))   ; + with defaultRole set (WEB-310, WEB-311)
+(define-fun plus-set () Bool (and plus-box (not (= default-role dr-unset))))   ; + with defaultRole set
 (define-fun box-project () Bool (and box (not picked-orch)))  ; a project's session is to start
 (define-fun box-orch () Bool (and box picked-orch))           ; the group's run is to start
 (define-fun box-branches () Bool (or box-project (and box-orch repo-picked)))  ; a project's branches are offered
 
 ; A project's panel.
-(declare-const group-defined Bool)   ; the project's file names a group settings.json defines (WEB-173)
+(declare-const group-defined Bool)   ; the project's file names a group settings.json defines
 
 ; The dashboard.
 (declare-const sessions-running Bool) ; some project's session runs
 (declare-const runs-listed Bool)      ; some project group's run is listed, running or ended
-(declare-const run-on-project Bool)   ; a listed group's run was started on a project (ORC-231)
+(declare-const run-on-project Bool)   ; a listed group's run was started on a project
 (assert (=> run-on-project runs-listed))
 
 ; A running session's window.
-(declare-const branch-known Bool)    ; the session's branch is known (WEB-166)
-(declare-const has-demo Bool)        ; the session has a demo (DEV-74)
+(declare-const branch-known Bool)    ; the session's branch is known
+(declare-const has-demo Bool)        ; the session has a demo
 
 ; A pull request in a project's view.
 (declare-const merged Bool)          ; merged, else open
 (declare-const per-run Bool)         ; on a per-run branch (<prefix>/<date>-<RUN_ID>)
-(declare-const gw Bool)              ; git-workspace is enabled
 (declare-const running-on Bool)      ; a running session works on its head branch (its run's record's, SET-82)
 (declare-const ended-on Bool)        ; a listed ended run, with no running session, works on its head branch (its record's)
 (declare-const known-run Bool)       ; a run whose record this machine keeps works on its head branch in its project
-(declare-const pr-own-kept Bool)     ; that run's record keeps its own branch name (SET-81)
+(declare-const pr-own-kept Bool)     ; that run's record keeps its own branch name
 (assert (=> (not known-run) (not pr-own-kept)))
 (define-fun pull () Bool (= event e-pull))
 (define-fun no-run-on () Bool (and (not running-on) (not ended-on)))
-(define-fun in-list () Bool (and pull (not merged) no-run-on))   ; under its project's pull requests (WEB-162)
+(define-fun in-list () Bool (and pull (not merged) no-run-on))   ; under its project's pull requests
 
-; A pull request's Resume clicked (WEB-312).
-(declare-const has-parent Bool)      ; the pull request's run has a parent run (SET-83)
+; A pull request's Resume clicked.
+(declare-const has-parent Bool)      ; the pull request's run has a parent run
 (declare-const parent-known Bool)    ; that parent run's record is on this machine
 (declare-const target-running Bool)  ; the run Resume would resume has a running session
 (assert (=> (not has-parent) (not parent-known)))
@@ -100,13 +99,13 @@
 ; An ended session's row.
 (declare-const has-run-id Bool)
 (declare-const run-running Bool)     ; a session of its run runs
-(declare-const own-kept Bool)        ; its run's record keeps the run's own branch name (SET-78, SET-81)
+(declare-const own-kept Bool)        ; its run's record keeps the run's own branch name
 
 ; An issue's Resolve.
-(declare-datatype RR ((rr-unset) (rr-held) (rr-missing)))   ; resolveRole: unset, names a role of roles.json, names none
+(declare-datatype RR ((rr-unset) (rr-held) (rr-missing)))   ; the role that the plugin names for a Resolve: none, one of roles.json, one that is not there
 (declare-const resolve-role RR)
 (declare-const cancelled Bool)       ; the user cancels the role prompt
-(declare-const role-orch Bool)       ; the role it runs as orchestrates the project's group (ORC-222, WEB-292)
+(declare-const role-orch Bool)       ; the role it runs as orchestrates the project's group
 (define-fun resolve () Bool (= event e-resolve))
 (define-fun prompts () Bool (and resolve (= resolve-role rr-unset) (= roles c-many)))
 (define-fun has-role () Bool                              ; Resolve has a role to run as
@@ -140,9 +139,9 @@
 ; A session.
 (declare-const chat Bool)            ; a chat, else a session started in a terminal (run.sh without --chat)
 (declare-const running Bool)         ; it runs
-(declare-const transcript Bool)      ; the run's home copy holds the agent's conversation (WEB-106)
+(declare-const transcript Bool)      ; the run's home copy holds the agent's conversation
 (declare-const offered Bool)         ; its agent still offers the model it last ran with
-(declare-const role-model Bool)      ; its role sets a model for the group (SET-58)
+(declare-const role-model Bool)      ; its role sets a model for the group
 (declare-const mid Bool)             ; stopped mid-turn or mid-question
 (declare-const typed Bool)           ; something was typed or picked before its agent was ready
 (declare-const has-chat-mjs Bool)    ; the agent has a chat.mjs
@@ -182,13 +181,12 @@
 (outcome in-pulls (yes) false)                                    ; under its project's pull requests
 (outcome marked (merged-chip ci-status) (and pull (or running-on ended-on)))
 (outcome pull-button (resume continue-on-branch) in-list)   ; a listed pull request's Resume or Continue on this branch
-(outcome start-from (offered) false)                              ; a listed pull request's Start from this branch (WEB-274)
+(outcome start-from (offered) false)                              ; a listed pull request's Start from this branch
 (outcome pull-resumes (top-orchestrator itself last-known open-chat) pull-resume)   ; what its Resume does
 (outcome resume-button (yes) false)                               ; on an ended session's row
 (outcome asks-role (yes no) (and resolve (not (= resolve-role rr-missing))))
 (outcome resolve-error (names-role) false)
 (outcome first-message (issue-task issue-task-with-project) false)
-(outcome changes-list (shown) false)
 (outcome diff-pane (own-tab) false)                              ; where a clicked file's diff is shown
 (outcome diff-body (binary-note too-large-note failed-note first-1000-rows) diff)
 (outcome diff-layout (side-by-side one-column) (and asked (not fetch-fails)))
@@ -287,7 +285,6 @@
 (not-modelled WEB-39@0d699b357188 "a plugin's part drawn from its view: the polling model decides the view")
 (not-modelled WEB-41@2525139a5f46 "how an item opens: a standalone fact, cannot conflict")
 (not-modelled WEB-125@b64b8473d3ad "how an item's tab is reused: a standalone fact, cannot conflict")
-(clause WEB-126@9625d42ea23a (and (= event e-changes) gw container) (changes-list shown))
 (not-modelled WEB-192@c71c72e6dc22 "what the list shows of a file: a standalone fact, cannot conflict")
 (not-modelled WEB-193@c91b02fc1726 "what the list shows of a binary file: a standalone fact, cannot conflict")
 (not-modelled WEB-194@f925cd05377c "how often the list is refreshed: a standalone fact, cannot conflict")

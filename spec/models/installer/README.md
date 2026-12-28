@@ -50,17 +50,17 @@ stateDiagram-v2
     Checks --> [*]: --skip names no driver / error, nothing changed (INST-53)
     Checks --> [*]: manifest invalid / error, nothing changed (INST-59)
     Checks --> [*]: duplicate launcher or flag / error, nothing changed (INST-60)
-    Checks --> [*]: unknown argument, --bind beside --sign-in, or --env with a variable not set / status 1, nothing changed (INST-61)
+    Checks --> [*]: unknown argument, two flags that exclude each other, or --env with a variable not set / status 1, nothing changed (INST-61)
     Checks --> EnvFile: checks pass
     EnvFile --> [*]: a value has a line break / status 1, file unchanged (INST-140)
     EnvFile --> Setup: the stack's environment file worked out, handed over with the stack's options (INST-88)
     Setup --> Drivers: --dev: test tools (INST-27) · daemon cache low: hint (INST-43)
-    Drivers --> [*]: run as root / web driver not installed
+    Drivers --> [*]: run as root / the published driver not installed
     Drivers --> [*]: a driver's install hook fails / status 1 (INST-67)
     Drivers --> [*]: web skipped / nothing installed, no container of its in the stack, an earlier run's launchers left (INST-26, INST-54), flag ignored (INST-55), status 0
-    Drivers --> Stack: web driver installed (INST-19), launchers linked unless --no-launchers (INST-63, INST-64)
+    Drivers --> Stack: the published driver installed (INST-19), launchers linked unless --no-launchers (INST-63, INST-64)
     Stack --> Published: no unit of the user's (INST-158), a flag the last run had is left out / said (INST-161) · none left out
-    Published --> [*]: --bind HOST / the web UI at HOST, login off (INST-29, INST-30), status 0
-    Published --> [*]: --sign-in HOST / the sign-in's port alone (INST-157, INST-102), a --port beside it ignored with a warning (INST-164), status 0
+    Published --> [*]: the flag for an address / the web UI at HOST, login off (INST-29, INST-30), status 0
+    Published --> [*]: the flag for a sign-in / the sign-in's port alone (INST-157, INST-102), a port given beside it ignored with a warning (INST-164), status 0
     Published --> [*]: neither / the web UI on loopback, login on (INST-109, INST-102), status 0
 ```

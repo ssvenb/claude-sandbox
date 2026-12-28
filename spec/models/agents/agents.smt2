@@ -41,10 +41,10 @@
 
 ; Its credentials.
 (declare-const auth-set Bool)     ; the run's profile's `auth` names a token of the agent's type
-(declare-const signed-in Bool)   ; the agent service keeps a login of the agent, from a sign-in on the dashboard (claude, copilot)
+(declare-const signed-in Bool)   ; the agent service keeps a login of the agent, from a sign-in on the dashboard (with a sign-in alone)
 (declare-const plugin-auth Bool)  ; a plugin supplies the agent's credentials (agent_auth_provide)
-(declare-const login-ok Bool)     ; that login is complete: claude's has both tokens, copilot's one in plain text
-(declare-const other-stop Bool)   ; a stop of another model's (SET-04, SET-10, a plugin's)
+(declare-const login-ok Bool)     ; that login is complete: it has what the agent's requirements name
+(declare-const other-stop Bool)   ; a stop of another model's (the agent settings', a plugin's)
 
 ; The claude agent's `mcp` setting.
 (declare-const names-conn Bool)   ; it names a claude.ai connector
@@ -80,7 +80,7 @@
 (define-fun outside () Bool (not start))
 (define-fun loaded () Bool (and start (not reg-bad) (not has-bash)))   ; the agent's hooks run
 
-; Which credential the agent runs with (AGT-06, AGT-33, AGT-52).
+; Which credential the agent runs with.
 (define-fun by-token () Bool auth-set)
 (define-fun by-login () Bool (and (not auth-set) signed-in))
 (define-fun by-plugin () Bool (and (not auth-set) (not signed-in) plugin-auth))
@@ -90,14 +90,18 @@
   (and claude (or mcp-bad mcp-missing (and names-conn (or (not login-ok) list-fails)) (and by-login (not login-ok)))))
 (define-fun copilot-stops () Bool (and copilot by-login (not login-ok)))
 (define-fun deepseek-stops () Bool (and deepseek (or url-bad (and (not auth-set) (not plugin-auth)))))
-(define-fun stops () Bool (or reg-bad has-bash claude-stops copilot-stops deepseek-stops other-stop))
+(define-fun own-stops () Bool (or claude-stops copilot-stops deepseek-stops))   ; for a reason of the agent's own
+(define-fun stops () Bool (or reg-bad has-bash own-stops other-stop))
 (define-fun up () Bool (and start (not stops)))   ; the run went on: the agent's CLI is launched
 (define-fun terminal () Bool (not chat))
 (define-fun new-conversation () Bool (or (not resumed) (not kept)))
 
-(assert (=> deepseek (and (not signed-in) (not login-ok))))   ; no sign-in, so no login
-; SET-04 and SET-10: claude and copilot with no credential at all are refused there.
-(assert (=> (and (or claude copilot) (not auth-set) (not signed-in) (not plugin-auth)) other-stop))
+(define-fun has-login () Bool (or claude copilot))   ; the agent has a sign-in
+(define-fun chat-alone () Bool deepseek)              ; it runs in a chat alone
+(assert (=> (not has-login) (not signed-in)))   ; no sign-in, so no login
+(assert (=> (not has-login) (not login-ok)))
+; An agent with a sign-in and no credential at all is refused by the agent settings' model.
+(assert (=> (and has-login (not auth-set) (not signed-in) (not plugin-auth)) other-stop))
 (assert (=> (not claude) (and (not names-conn) (not mcp-bad) (not mcp-missing) (not list-fails))))
 (assert (=> (not names-conn) (not list-fails)))
 (assert (=> mcp-missing names-conn))
@@ -122,7 +126,7 @@
 (outcome event-result (signed-in run-deleted) false)     ; the sign-in, the run's deletion, either way
 
 (outcome credential (token login plugin) up)             ; what the agent's CLI runs with
-(outcome api-route (declared none) up)                   ; anthropic, copilot-api or deepseek route
+(outcome api-route (declared none) up)                   ; the agent's route to its API
 (outcome github-route (declared none) (and up copilot))  ; the copilot agent's github route
 (outcome route-allows (listed-only) false)               ; the route's paths and methods
 (outcome route-credential (token login key) (and up own-cred)) ; what the route adds
@@ -141,13 +145,13 @@
 (outcome login-answer (sign-in-again) (and up (= req rq-login) lapsing refresh-fails))
 (outcome refresh (refreshed) (and up (= req rq-login) lapsing))
 
-(outcome ui (terminal-cli bridge refused) (and up (or terminal deepseek)))
+(outcome ui (terminal-cli bridge refused) (and up (or terminal chat-alone)))
 (outcome exit (status-1) false)
 (outcome system-prompt (briefing none) (and up claude terminal))
-(outcome first-message (briefing-task briefing-wait task none) (and up (or claude copilot) terminal))
-(outcome conversation (carried new) (and up resumed (not (and deepseek terminal)))) ; a deepseek run in a terminal ends at once (AGT-55)
+(outcome first-message (briefing-task briefing-wait task none) (and up has-login terminal))
+(outcome conversation (carried new) (and up resumed (not (and chat-alone terminal)))) ; one that runs in a chat alone ends at once in a terminal
 (outcome copilot-home (mounted) false)                   ; the run's home copy, at ~/.copilot
-(outcome home-from (sandbox-alone) (and up (or claude copilot) (not resumed))) ; what a new run's home holds: nothing of the user's own
+(outcome home-from (sandbox-alone) (and up has-login (not resumed))) ; what a new run's home holds: nothing of the user's own
 (outcome history (not-replayed) false)
 (outcome model (named dsh-default) (and up deepseek chat new-conversation))
 (outcome model-warning (shown) false)

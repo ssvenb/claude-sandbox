@@ -1,15 +1,15 @@
 ; The web UI's access and served tools' model (SPEC-39): how the web UI's server is installed and
 ; started, what the web server in front of it answers itself, who may reach either and what the web UI's
 ; server answers, the Google sign-in in front of both with the sessions'
-; demo servers behind it, the dashboard's check of an agent's sign-in, a run's VS Code, and the development
+; demo servers behind it, the dashboard's check of an agent's sign-in, a plugin's page server of a run, and the development
 ; server, as clauses "condition over situation variables → outcome values". FORMAL_MODEL.md says how
 ; it is read.
 ;
 ; A situation is one event (`ev`) and what it meets: the web server's image's build, a build in web/, a start
 ; of serve.sh, one request to the web UI (in the stack to its web server, which may pass it on to the web
-; UI server; else to a web UI server started from a checkout), a run of install.sh with --sign-in or a flag
+; UI server; else to a web UI server started from a checkout), a run of install.sh for a sign-in or with a flag
 ; that goes with it, one sign-in check of the dashboard, a sign-in on the dashboard that succeeded, a
-; click on the VS Code button, a session's page going away, a run's last session deleted, a run's VS Code server started, a connection to the
+; click on its button, a session's page going away, a run's last session deleted, a run's page server of a plugin started, a connection to the
 ; web UI's container that does not come from the web server's (SEC-127) or to the web server's, behind the sign-in, not from the sign-in's (SEC-133), and one request to the development server. The server's own start (its flags and checks) stays in the situation of a
 ; request, as the start that succeeded. Where a server "listens" on what, the model decides only for a
 ; start that went on (WEB-02, WEB-03, WEB-144, WEB-255 against the stops of WEB-08, WEB-245, WEB-13), as different outcomes, so a stop never meets them.
@@ -62,14 +62,14 @@
   (hk-other)))
 (declare-const hk HostKind)
 (declare-const origin-bad Bool)   ; an Origin other than http(s)://<its Host>
-(declare-datatype Path ((p-page) (p-vscode) (p-other)))   ; a GET or HEAD of /, /chat, /panel, /page or of a file of theirs; under /plugins/vs-code/; the rest
+(declare-datatype Path ((p-page) (p-server) (p-other)))   ; a GET or HEAD of /, /chat, /panel, /page or of a file of theirs; under /plugins/<name>/; the rest
 (declare-const path Path)
 (declare-const self-demo Bool)    ; the server is itself, as a session's demo, the run and port the Host names (WEB-25)
 (declare-const port-free Bool)    ; one of the 32 ports published for the demos is free (WEB-331)
 (declare-const published Bool)    ; a live session publishes the demo's run and port
 (declare-const left-over Bool)    ; none does, but the run was resumed after a crash and its demo of before is still listed (WEB-249)
 (declare-const demo-under Bool)   ; the name after <RUN_ID>-<port>. is one that --allow-host .<host> alone allows (WEB-122)
-; What the server finds for a request for a run's VS Code: its server answers; the project's view has
+; What the server finds for a request for a run's page server of a plugin (an editor's): that answers; the project's view has
 ; not declared it within 20 s; no run named, the plugin not enabled, or its server exits before it
 ; listens. That the run has no running session is `session-runs`' to say.
 (declare-datatype Vsc ((v-ok) (v-late) (v-bad)))
@@ -87,19 +87,19 @@
 
 ; The dashboard's sign-in check.
 (declare-const dialog-open Bool)  ; one of its sign-in dialogs is open
-(declare-datatype Res ((r-in) (r-out) (r-unknown)))   ; claude auth status: 0, another status, no answer
+(declare-datatype Res ((r-in) (r-out) (r-unknown)))   ; the agent's own answer: signed in, not, none
 (declare-const res Res)
 (declare-const declined Bool)     ; the user answered Not now in this browser since a check last found the agent signed in
 ; A sign-in on the dashboard that succeeded, its agent's after-sign-in hooks run (AGT-78).
 (declare-const hook-fails Bool)   ; an after-sign-in hook failed (AGT-81)
 
-; VS Code.
+; The page server.
 (declare-const session-runs Bool) ; the session runs (a click); a session of the run runs (a request, a server's start)
 (declare-const booting Bool)      ; it runs, and its agent is not ready yet: its run still boots
-(declare-const vsc-error Bool)    ; the run's VS Code server answers the page's first request with an error
-(declare-const tab-open Bool)     ; the page opened a VS Code tab for the run
+(declare-const vsc-error Bool)    ; the run's page server answers the page's first request with an error
+(declare-const tab-open Bool)     ; the page opened a tab of its for the run
 (declare-const server-up Bool)    ; the web UI server runs as the run's last session is deleted
-(declare-const stale Bool)        ; the claude-sandbox-vscode image is not up to date
+(declare-const stale Bool)        ; the image it runs in is not up to date
 
 ; A request to the development server.
 (declare-const proxied Bool)      ; for /api or /plugins
@@ -171,10 +171,10 @@
 (outcome page-from (web-server web-ui-server) (or at-web (and passes (= path p-page) built)))   ; who hands out a page
 (outcome web-server (passes-on r502 r400) (and request stack (not at-web)))  ; what the web server does with a request that is not for a page
 (outcome host-name (accepted refused) (and asked (not relayed)))   ; the request's Host
-(outcome answer (r403 r502 r503 vscode) (and asked (not relayed) (= path p-vscode))) ; the web UI server's answer
+(outcome answer (r403 r502 r503 its-server) (and asked (not relayed) (= path p-server))) ; the web UI server's answer
 (outcome demo (relayed r502) relayed)                                ; a demo subdomain's request
 (outcome demo-signin (same) false)                                  ; the demo's sign-in: the web UI's
-(outcome run-cookies (signin-removed) false)                         ; the sign-in's cookies, for a demo and a run's VS Code
+(outcome run-cookies (signin-removed) false)                         ; the sign-in's cookies, for a demo and a plugin's page server
 (outcome demo-host-header (unchanged) false)
 (outcome demo-published (none) false)                                ; which ports of the demos are published on the host
 (outcome demo-own (never) false)                                     ; the server's own page or API at a demo's name
@@ -194,17 +194,17 @@
 (outcome declined-after (cleared) false)                             ; a Not now forgotten
 (outcome signed-in (kept) (and (= ev e-signed-in) hook-fails))       ; the sign-in, after a hook failed
 (outcome hook-warning (shown) (and (= ev e-signed-in) hook-fails))   ; the dashboard's warning of the failed hook
-(outcome tab (shows-vscode closed) (or (= ev e-click) (and (= ev e-leave) tab-open))) ; the run's VS Code tab
+(outcome tab (shows-it closed) (or (= ev e-click) (and (= ev e-leave) tab-open))) ; the tab of the run's page server
 (outcome tab-per-run (one) false)
-(outcome vsc-button (none) false)                                    ; the VS Code button among the session's buttons
-(outcome cleanup (removed) (and (= ev e-delete) server-up))          ; the run's VS Code server and data directory (its container went with the session, SBX-14)
-(outcome image (built) false)                                        ; claude-sandbox-vscode
+(outcome vsc-button (none) false)                                    ; its button among the session's buttons
+(outcome cleanup (removed) (and (= ev e-delete) server-up))          ; the run's page server and its data directory (its container went with the session, SBX-14)
+(outcome image (built) false)                                        ; the image it runs in
 (outcome vsc-server (started) vsc-start)                             ; code serve-web, licence accepted
 (outcome vsc-runs-in (container) false)
 (outcome vsc-user (user) false)
 (outcome vsc-caps (none) false)
 (outcome vsc-net (own-closed) false)
-(outcome vsc-host (unreachable) false)                               ; the host, for a process in VS Code's container
+(outcome vsc-host (unreachable) false)                               ; the host, for a process in its container
 (outcome vsc-mounts (run-only) false)
 (outcome vsc-checkout-code (in-container) false)                     ; tasks, debug configs, .git/config, terminal
 (outcome vsc-trust (restricted) false)
@@ -283,7 +283,7 @@
 
 ; --- REQUIREMENTS.md: Web UI › VS Code -------------------------------------------------------------------
 
-(clause WEB-108@7e3051d3b8b6 (and (= ev e-click) session-runs (not vsc-error)) (tab shows-vscode) (tab-per-run one))
+(clause WEB-108@7e3051d3b8b6 (and (= ev e-click) session-runs (not vsc-error)) (tab shows-it) (tab-per-run one))
 (clause WEB-328@5b0b005a452e (not session-runs) (vsc-button none))
 (clause WEB-334@a1342ddd2bf9 booting (vsc-button none))
 (clause WEB-109@3bf6d3d9a9c2 vsc-start (vsc-runs-in container))
@@ -295,9 +295,9 @@
 (clause WEB-113@d9586993c8a5 vsc-start (vsc-checkout-code in-container))
 (clause WEB-115@131f6efa7dd0 vsc-start (vsc-ai off))
 (clause WEB-116@b451b60eacbd vsc-start (vsc-port secret-only))
-(clause WEB-143@c204234bd8f9 (and passes (= path p-vscode) (= vsc v-ok)) (answer vscode))
-(clause WEB-252@a60f5df80a3d (and passes (= path p-vscode) (or (not session-runs) (= vsc v-bad))) (answer r502))
-(clause WEB-253@0ad040a26836 (and passes (= path p-vscode) session-runs (= vsc v-late)) (answer r503))
+(clause WEB-143@c204234bd8f9 (and passes (= path p-server) (= vsc v-ok)) (answer its-server))
+(clause WEB-252@a60f5df80a3d (and passes (= path p-server) (or (not session-runs) (= vsc v-bad))) (answer r502))
+(clause WEB-253@0ad040a26836 (and passes (= path p-server) session-runs (= vsc v-late)) (answer r503))
 (clause WEB-251@50b29cf7d317 (and (= ev e-click) vsc-error) (tab closed))
 (clause WEB-254@9a62cee4096f (and (= ev e-leave) tab-open) (tab closed))
 
@@ -330,7 +330,7 @@
 
 (clause SEC-112@159f7d4a1a6d (and relayed (not published)) (demo-own never))
 (clause WEB-22@93729ac1ff79 (and relayed subdomains published) (demo relayed) (run-cookies signin-removed))
-(clause WEB-22@93729ac1ff79 (and passes subdomains (= path p-vscode) (= vsc v-ok)) (run-cookies signin-removed))
+(clause WEB-22@93729ac1ff79 (and passes subdomains (= path p-server) (= vsc v-ok)) (run-cookies signin-removed))
 
 ; --- SECURITY.md: Web UI › VS Code -----------------------------------------------------------------------
 

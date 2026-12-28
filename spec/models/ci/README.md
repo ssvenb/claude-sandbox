@@ -99,7 +99,7 @@ or that head is not an ancestor of the pushed commit (a force-push), it is every
 push's commits: those reachable from the pushed commit and from no branch head the repository held
 before the push, each against its first parent (a root commit: all its files).
 
-What is built on what CI reads from the architecture's rules (CI-53). A plugin, an agent, `web` or the command line's driver has nothing built on it, so a pull
+What is built on what CI reads from the architecture's rules (CI-53). A plugin, an agent, the pages or the command line's driver has nothing built on it, so a pull
 request that changes one of these alone runs its own tests and nothing across components (CI-54). A change of a service counts for the others only where it is one
 of the part that its client imports (CI-55).
 

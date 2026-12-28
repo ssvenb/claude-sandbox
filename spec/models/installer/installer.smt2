@@ -77,14 +77,14 @@
 (declare-const launchers-linked Bool) ; the launchers are linked already, to this checkout
 (declare-const env-current Bool)     ; the stack's environment file says what this run would hand over
 (declare-const env-newline Bool)     ; a value install.sh would put into the environment file has a line break
-; The web driver stands for a driver with a container in the stack and a flag; the cli driver adds nothing the model asks about.
+; One driver stands for each with a container in the stack and flags, the one that is published; that of run.sh adds nothing the model asks about.
 (declare-const web-skipped Bool)     ; --skip web
-(declare-const web-flag Bool)        ; a flag the web driver declares is given (--bind)
-(declare-const bind Bool)            ; --bind HOST
-(declare-const prev-bind Bool)       ; the last run that passed its checks was given --bind (HOST)
-(declare-const port-given Bool)      ; --port N
-(declare-const sign-in Bool)         ; --sign-in HOST
-(declare-const prev-sign-in Bool)    ; the last run that passed its checks was given --sign-in
+(declare-const web-flag Bool)        ; a flag that this driver declares is given
+(declare-const bind Bool)            ; the flag that publishes it at HOST, without a login
+(declare-const prev-bind Bool)       ; the last run that passed its checks was given that flag
+(declare-const port-given Bool)      ; the flag that says at which port
+(declare-const sign-in Bool)         ; the flag that publishes it behind a sign-in
+(declare-const prev-sign-in Bool)    ; the last run that passed its checks was given that one
 (declare-const rerun Bool)           ; INST-25's re-run: same arguments, checkout, environment, unchanged host since a run with status 0
 
 (assert (=> (or bind sign-in port-given) web-flag))
@@ -256,7 +256,7 @@
 (not-modelled INST-65@b2502d073c11 "the order of a run's steps, not their outcome")
 (not-modelled INST-66@ededcdfd11b3 "what a hook is handed, not whether it runs")
 (clause INST-67@4acd7dd3e34f (and is hook-fails) (is-stops yes) (is-status one))
-(not-modelled INST-76@9a46ea12ca3b "a fact of the cli driver's manifest, not of an installer run")
+(not-modelled INST-76@9a46ea12ca3b "a fact of the manifest of run.sh's driver, not of an installer run")
 
 ; --- Drivers › Systemd units -----------------------------------------------------------------------------
 

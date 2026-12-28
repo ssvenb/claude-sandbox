@@ -45,7 +45,7 @@
 (declare-const holder Holder)
 (declare-datatype Driver ((dr-web) (dr-runsh) (dr-orch)))   ; who asked for the start or the resume
 (declare-const driver Driver)
-(declare-const dm-on Bool)         ; the data-mounts plugin is enabled for the run (DEV-103)
+(declare-const dm-on Bool)         ; a plugin has the project's data directory mounted (DEV-103)
 
 ; A branch of its own is not known before the session runs: nobody else can be on it (DEV-82).
 (assert (=> (not existing) (= holder ho-none)))

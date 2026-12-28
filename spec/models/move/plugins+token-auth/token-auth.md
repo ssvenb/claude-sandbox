@@ -49,7 +49,7 @@ The github-app token's permissions are what the minter asks for: an entry's `per
 (TOK-35), or else those its `access` names (TOK-36), always with `metadata: read` (TOK-37), except in a
 configuration with no repo or a project group's run (an orchestrator): there the minter asks for what `github-token-all` gets, on every
 repo of one installation (TOK-69), the one that owns the run's repo where it was started on a project
-(ORC-231, TOK-10), else the App's first installation. A project's run's token is scoped to its repo
+(TOK-10), else the App's first installation. A project's run's token is scoped to its repo
 (TOK-21) and comes from the installation that owns the repo (TOK-10). Where that installation grants less, the token is capped and a warning names what is
 missing (TOK-13, TOK-12).
 

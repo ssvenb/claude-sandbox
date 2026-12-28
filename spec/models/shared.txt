@@ -19,8 +19,6 @@
   "the cache of every image that is built on the machine")
 (shared "REQUIREMENTS.md: Configuration › Project file"
   "export and import go through run.sh, the broker and the services that keep what is entered")
-(shared "REQUIREMENTS.md: Web UI › Demo servers behind sign-in"
-  "the sign-in's cookie and what is relayed to a demo hang together")
 (shared "REQUIREMENTS.md: Services › The client half"
   "rules on the code of every layer, checked by tests/unit/test_architecture.py")
 (shared "REQUIREMENTS.md: Services › The services' containers"
@@ -82,7 +80,7 @@
 (shared "SECURITY.md: Services › The services' containers"
   "what each container of the stack and of a run may do and has mounted")
 (shared "SECURITY.md: Services › The runs' networks"
-  "who can reach what an agent, a demo or VS Code listens on")
+  "who can reach what an agent, a demo or an editor listens on")
 (shared "SECURITY.md: Logging"
   "what no program of the sandbox's writes into its diagnostics")
 (shared "SECURITY.md: Tests in CI"

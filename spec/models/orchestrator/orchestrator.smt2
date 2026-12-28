@@ -59,8 +59,8 @@
 (define-fun served () Bool (and driver-up (not driver-lost) (not let-go)))   ; the request is handed to the driver and answered with its answer (ORC-295)
 (assert (=> (not enabled-set) (not enabled-true)))
 (define-fun plugin-on () Bool (and enabled-set enabled-true))   ; the orchestrator plugin is switched on (ORC-03)
-; The start box offers a project pick for no role that orchestrates the group, and starts a group's
-; run for such a role alone (WEB-207, WEB-123).
+; The web UI's start box offers a project pick for no role that orchestrates the group, and starts a group's
+; run for such a role alone.
 (assert (=> from-web (= as-group orches)))
 ;   A group's run may be started on one of the group's projects (`--group --project`, the start box's
 ;   Repo pick: ORC-231); run.sh's --branch and --base, and how its forge provider answers the
@@ -74,9 +74,9 @@
 (declare-const fb-fail Bool)       ; forge.create-branch answers a configuration error or that its provider failed (PLG-60..62)
 (assert (=> (not starting) (and (not from-web) (not on-project) (not branch-arg) (not base-arg) (not run-resumed))))
 (assert (=> on-project as-group))
-(assert (=> proj-bad (and on-project (not from-web))))   ; the Repo pick offers the group's projects alone (WEB-207)
+(assert (=> proj-bad (and on-project (not from-web))))   ; the Repo pick offers the group's projects alone
 (assert (=> from-web (not base-arg)))                    ; the start box has no base
-(assert (=> (and from-web as-group branch-arg) on-project))   ; its branch pick only while a project is picked (WEB-207)
+(assert (=> (and from-web as-group branch-arg) on-project))   ; its branch pick only while a project is picked
 (assert (=> (or (not on-project) proj-bad) (and (not fb-none) (not fb-fail))))
 (assert (=> fb-none (not fb-fail)))
 (define-fun on-proj () Bool (and starting on-project (not proj-bad)))   ; started on one of the group's projects (ORC-231)
@@ -146,7 +146,7 @@
 (define-fun start-ok () Bool (and start args-ok (not (and branch-given base-given)) in-group role-ok (not full)))
 (define-fun resume-ok () Bool (and resume args-ok ended in-group role-ok (not full)))
 (declare-const with-effort Bool)   ; the resumed session was started with an effort (ORC-86)
-(declare-const picked Bool)        ; an effort was picked in its composer since (WEB-216)
+(declare-const picked Bool)        ; an effort was picked in its composer since
 (declare-const resumed-orch Bool)  ; the orchestrator run is a resumed one (the same run id)
 (declare-const with-bt Bool)       ; the resumed session was started with a base or a target (ORC-179)
 
@@ -161,7 +161,7 @@
 (assert (=> (not (= tool t-create)) (not br-exists)))
 (assert (=> (not (or (= tool t-create) (= tool t-merge))) (and (not forge-ok) (not prov-fails))))
 ; Every forge.merge provider fails a merge of a pull request whose base is not the `base` it is handed
-; (PLG-64; the github plugin's GH-30); the orchestrator driver hands it the integration branch (ORC-186).
+; (PLG-64; its provider's to refuse); the orchestrator driver hands it the integration branch (ORC-186).
 ; ORC-190's refusal rests on that.
 (assert (=> (and (= tool t-merge) (not base-int)) prov-fails))
 (define-fun gh-asked () Bool (and (or create merge) shape-ok served in-group forge-ok))   ; none of ORC-159, ORC-65, ORC-184, ORC-297, ORC-298 refuses
@@ -180,7 +180,7 @@
 (define-fun blocks () Bool (and wait-ok (not changed-at-call) (not at112)))
 
 ; The run's end.
-(declare-const deleted Bool)       ; the user deleted the run (WEB-104)
+(declare-const deleted Bool)       ; the user deleted the run
 (declare-const host-gone Bool)     ; its host stage went without its exit hook
 
 ; The delegation service's start.
@@ -287,7 +287,7 @@
 (clause ORC-157@c56c4dc8e466 (and starting (not as-group) orches) (startup stops))
 (clause ORC-52@3a553f59d64e (and starting as-group (not on-project)) (config no-project))
 (not-modelled ORC-53@54ce46e6db51 "which tokens a group's run gets: the tokens' model (SPEC-32) holds it")
-(not-modelled ORC-54@3d55c8c739bb "how a group's run's github-token is minted: TOK-69, in the tokens' model (SPEC-32)")
+(not-modelled ORC-54@3d55c8c739bb "how a group's run's github-token is minted: the token entry types' models hold it (SPEC-32)")
 (clause ORC-231@7184e6fe4c83 on-proj (workspace project-repo) (config with-project))
 (clause ORC-232@fd45765ff747 on-proj (run-of group) (shown band))
 (clause ORC-233@1a59aa02757e (and starting as-group (not from-web) proj-bad) (startup stops))

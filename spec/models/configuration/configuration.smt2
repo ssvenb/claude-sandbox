@@ -2,7 +2,7 @@
 ; refused; whether a plugin runs, is skipped or aborts the run, and whether it goes into the image;
 ; the run's own branch name and RUN_BRANCH; the branch the run's branch is cut from and the one its
 ; pull requests target; and what the
-; permissions plugin grants, as clauses "condition over situation variables → outcome values".
+; plugin that grants permissions gives, as clauses "condition over situation variables → outcome values".
 ; FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is one start of the sandbox's run, whichever driver started it: `--project`, `--group`
@@ -10,7 +10,7 @@
 ; its repo); one plugin, with its manifest (enabled by a switch or by its settings, its
 ; `requiredAgent`), its `enabled` and whether any of its settings is set in the run's configuration
 ; (the project file, the group's, the role's, laid side by side); the role's `targetBranch` for the
-; group, the project's `roleTargetBranch` and git-workspace's settings; the permissions plugin's
+; group, the project's `roleTargetBranch` and the settings of the plugin that clones; the granting plugin's
 ; settings; one variable of the run's environment and one place a setting might come from. Refusals
 ; and aborts are the outcome `run`; which comes first is no matter here, and no requirement of these
 ; sections says the run goes on, so `run` need not be decided.
@@ -58,14 +58,14 @@
 
 ; --- the situation: one plugin ----------------------------------------------------------------------------
 
-(declare-datatype PName ((git-workspace) (token-auth) (permissions) (virtualization) (project-setup)
-                         (upstream-proxy) (github) (switched)))   ; switched: any other plugin
+(declare-datatype PName ((p-clones) (p-tokens) (p-grants) (p-nested) (p-tools)
+                         (p-routes) (p-forge) (switched)))   ; by what it does: clones, gives tokens, grants permissions, allows a Docker, sets tools up, serves routes, is a forge's; switched: any other
 (declare-const pname PName)
 ; Enabled by its settings (`"enabledBy": "settings"`), as the manifests have it: PLG-05's list
-; (git-workspace is switched, PLG-05, GW-01).
+; (the one that clones is switched).
 (define-fun by-settings () Bool
-  (or (= pname token-auth) (= pname permissions) (= pname virtualization)
-      (= pname project-setup) (= pname upstream-proxy)))
+  (or (= pname p-tokens) (= pname p-grants) (= pname p-nested)
+      (= pname p-tools) (= pname p-routes)))
 ; Its `enabled` in the run's configuration: unset (absent, null or ""), on, off, or anything else.
 (declare-datatype Switch ((sw-unset) (sw-on) (sw-off) (sw-bad)))
 (declare-const sw Switch)
@@ -78,7 +78,7 @@
 (define-fun switched-on () Bool (ite by-settings (and configured (= sw sw-unset)) (= sw sw-on)))
 (define-fun plugin-runs () Bool (and switched-on (not (= ra ra-other))))
 
-; --- the situation: the target branch and git-workspace ---------------------------------------------------
+; --- the situation: the target branch and the plugin that clones ---------------------------------------------------
 
 ; The role's `targetBranch` for the project's group: unset, a name, or a name with `{branch}`.
 (declare-datatype Target ((tb-unset) (tb-plain) (tb-braced)))
@@ -89,15 +89,15 @@
 (define-fun role-target () Bool (and (not run-target) rtb (not (= role-tb tb-unset))))   ; the target is the role's
 (define-fun given-target () Bool (or run-target role-target))   ; the target is a named branch, not the default
 
-(declare-const base-set Bool)    ; the project's git-workspace `baseBranch`
-(declare-const name-set Bool)    ; the group's git-workspace `userName` / `userEmail`
+(declare-const base-set Bool)    ; the project's setting of a base branch
+(declare-const name-set Bool)    ; the group's setting of the commit identity
 (declare-const prefix-set Bool)  ; the group's `branchPrefix`, the sandbox's own setting (SET-23)
 (declare-datatype Guard ((bg-unset) (bg-on) (bg-off)))
-(declare-const bg Guard)         ; the group's git-workspace `branchGuard` (default on)
+(declare-const bg Guard)         ; the group's setting of the branch guard (default on)
 (assert (=> (not pfile) (not base-set)))
-(declare-const gw-on Bool)       ; git-workspace's switch is on for the project (GW-01; off by default)
+(declare-const gw-on Bool)       ; the switch of the plugin that clones is on for the project (off by default)
 (define-fun gw-runs () Bool gw-on)   ; available for any agent: PLG-08 never skips it
-(assert (=> (= pname git-workspace) (and (= gw-on (= sw sw-on)) (= ra ra-none))))
+(assert (=> (= pname p-clones) (and (= gw-on (= sw sw-on)) (= ra ra-none))))
 (declare-const manifest-prefix Bool)   ; the agent's manifest names a `branchPrefix`
 
 (declare-const new-branch Bool)  ; origin has no branch of the run's branch's name (RUN_BRANCH), so it is cut (GW-20)
@@ -113,18 +113,18 @@
 (declare-const run-base Bool)    ; the run is given a base branch of its own (run.sh --base, GW-40)
 (declare-const pr Bool)          ; a forge plugin opens a pull request on the run's repo naming no base
 
-; --- the situation: the permissions plugin ----------------------------------------------------------------
+; --- the situation: the plugin that grants permissions ----------------------------------------------------------------
 
 (declare-datatype Flag ((f-unset) (f-true) (f-false)))
 (declare-const sudo Flag)        ; `.sudo`
-(declare-const home Flag)        ; `.homeInstalls`
+(declare-const home Flag)        ; installs into the agent's home
 (declare-datatype Tools ((t-none) (t-valid) (t-invalid)))
 (declare-const tools Tools)      ; `.tools`: none (unset or []), allowed tools, or anything else
 (declare-const lacks Bool)       ; the image lacks a tool `.tools` lists
 (assert (=> (not (= tools t-valid)) (not lacks)))
-(assert (=> (= pname permissions)
+(assert (=> (= pname p-grants)
             (= configured (or (not (= sudo f-unset)) (not (= tools t-none)) (not (= home f-unset))))))
-(define-fun perm () Bool (and (= pname permissions) plugin-runs))   ; the permissions plugin runs
+(define-fun perm () Bool (and (= pname p-grants) plugin-runs))   ; the granting plugin runs
 
 ; --- the situation: plugin access, the environment, a setting's source ------------------------------------
 
@@ -273,7 +273,7 @@
 (clause PLG-03@46393ec04216 (and (not by-settings) (= sw sw-bad)) (run refused) (plugin off))
 (clause PLG-04@7b787d741ea4 (and by-settings configured (= sw sw-unset) (not (= ra ra-other))) (plugin runs))
 (clause PLG-43@4e0f6f88bcc1 (and by-settings (not (= sw sw-unset))) (run refused) (plugin off))
-(not-modelled PLG-05@f6f647a642c9 "which plugins PLG-04 and PLG-02 apply to: the situation's by-settings, from the manifests (git-workspace and orchestrator switched)")
+(not-modelled PLG-05@f6f647a642c9 "which plugins PLG-04 and PLG-02 apply to: the situation's by-settings, from the manifests")
 (not-modelled PLG-06@b54ce19220d3 "what the project's form saves: no outcome of a run")
 (not-modelled PLG-07@f9f33e69f1ca "what the project's form shows: no outcome of a run")
 (clause PLG-08@8f618e50fa04 (and switched-on (= ra ra-other)) (plugin off))

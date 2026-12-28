@@ -21,8 +21,8 @@
 ; --- the situation ---------------------------------------------------------------------------------------
 
 ; The agents shipped, and a name that is none of them.
-(declare-datatype Agent ((claude) (copilot) (deepseek) (unshipped)))
-(declare-const group-agent Agent)    ; the group's `agent` (default claude)
+(declare-datatype Agent ((ag-both) (ag-none) (ag-model) (unshipped)))   ; an agent that takes a model and an effort, neither, a model alone, none that is shipped
+(declare-const group-agent Agent)    ; the group's `agent` (by default the one the core's kernel.json names)
 (declare-const kept-agent Agent)     ; the agent a resumed run kept
 
 (declare-const resumed Bool)
@@ -33,7 +33,7 @@
 
 ; The run's agent: the one it kept, else the group's.
 (define-fun agent () Agent (ite keeps kept-agent group-agent))
-(define-fun login-agent () Bool (or (= agent claude) (= agent copilot)))   ; has a sign-in, and a login once somebody signed in
+(define-fun login-agent () Bool (or (= agent ag-both) (= agent ag-none)))   ; has a sign-in, and a login once somebody signed in
 
 ; A profile: unset (none named, or none kept), one the agent has, or one it does not have (any more).
 (declare-datatype Named ((p-unset) (p-found) (p-missing)))
@@ -50,7 +50,7 @@
 (declare-const unknown-key Bool)     ; it holds a key SET-66 refuses
 (declare-const legacy-key Bool)      ; it still holds `model` or `effort` (SET-62)
 (assert (=> (not has-profile) (and (not auth) (not version) (= env e-none) (not unknown-key) (not legacy-key))))
-(assert (=> (not (= agent claude)) (= env e-none)))   ; another agent's profile with `env`: an unknown key
+(assert (=> (not (= agent ag-both)) (= env e-none)))   ; another agent's profile with `env`: an unknown key
 (declare-const bad-name Bool)        ; a profile of this machine's is misnamed, or a name repeats in an agent's
 
 (declare-const signed-in Bool)       ; the agent service keeps a login of the run's agent (AGS-08)
@@ -81,9 +81,9 @@
 (outcome profile (named defaults started none) true)        ; the run's profile; none: refused
 (outcome credentials (token login plugin refused) login-agent)
 (outcome version (pinned latest image) true)
-(outcome env-vars (profile refused) (and (= agent claude) (not (= env e-none))))
-(outcome model (role opus-5-5 picked started) (= agent claude))
-(outcome effort (session role medium picked started) (= agent claude))
+(outcome env-vars (profile refused) (and (= agent ag-both) (not (= env e-none))))
+(outcome model (role opus-5-5 picked started) (= agent ag-both))
+(outcome effort (session role medium picked started) (= agent ag-both))
 (outcome legacy (ignored) false)
 (outcome node-uid (host-user image) true)
 
@@ -92,20 +92,20 @@
 (clause SET-02@a1f4cec186cc version (version pinned))
 (clause SET-02@a1f4cec186cc (and (not version) registry) (version latest))
 (clause SET-72@ae7040dba59a (and (not version) (not registry)) (version image))
-(clause SET-03@ea6456f33122 (and (= agent claude) auth) (credentials token))
-(clause SET-04@77df9a7b342d (and (= agent claude) (not auth) (not signed-in) (not plugin-creds))
+(clause SET-03@ea6456f33122 (and (= agent ag-both) auth) (credentials token))
+(clause SET-04@77df9a7b342d (and (= agent ag-both) (not auth) (not signed-in) (not plugin-creds))
   (credentials refused) (run refused))
-(clause SET-55@7a3388097bb1 (and (= agent claude) (= env e-valid)) (env-vars profile))
-(clause SET-56@1b8cfed1ddba (and (= agent claude) (= env e-invalid)) (env-vars refused) (run refused))
-(clause SET-09@7a00cc819d8c (and (= agent copilot) auth) (credentials token))
-(clause SET-10@57309e36462d (and (= agent copilot) (not auth) (not signed-in) (not plugin-creds))
+(clause SET-55@7a3388097bb1 (and (= agent ag-both) (= env e-valid)) (env-vars profile))
+(clause SET-56@1b8cfed1ddba (and (= agent ag-both) (= env e-invalid)) (env-vars refused) (run refused))
+(clause SET-09@7a00cc819d8c (and (= agent ag-none) auth) (credentials token))
+(clause SET-10@57309e36462d (and (= agent ag-none) (not auth) (not signed-in) (not plugin-creds))
   (credentials refused) (run refused))
 (clause SET-70@8948ce83a710 (and login-agent (not auth) (not signed-in) plugin-creds) (credentials plugin))
 
 ; SECURITY.md
-(clause SET-43@63dcd053b7d4 (and (= agent claude) signed-in (not auth)) (credentials login))
+(clause SET-43@63dcd053b7d4 (and (= agent ag-both) signed-in (not auth)) (credentials login))
 (not-modelled SEC-144@1b3950b81bb4 "where the models are asked for: a standalone fact, no outcome of a run's settings")
-(clause SET-44@283a2ea3b118 (and (= agent copilot) signed-in (not auth)) (credentials login))
+(clause SET-44@283a2ea3b118 (and (= agent ag-none) signed-in (not auth)) (credentials login))
 
 ; --- Agent profiles --------------------------------------------------------------------------------------
 
@@ -128,24 +128,24 @@
 (clause SET-75@0d673b6d54e8 (and resumed (not picked-effort)) (effort started))
 ; Outside the modelled sections, given a clause for SET-75's exception (Web UI › Session chat).
 (clause WEB-219@5e22b596c9b8 (and resumed chat (not offered) role-or-default) (model role))
-(clause WEB-219@5e22b596c9b8 (and resumed chat (not offered) (not role-or-default) (= agent claude)) (model opus-5-5))
+(clause WEB-219@5e22b596c9b8 (and resumed chat (not offered) (not role-or-default) (= agent ag-both)) (model opus-5-5))
 
 ; --- Model and reasoning effort --------------------------------------------------------------------------
 
-(not-modelled SET-57@125c03df90f5 "a standalone fact: where a claude run's reasoning effort is read from; SET-59 and SET-75 decide the run's")
+(not-modelled SET-57@125c03df90f5 "a standalone fact: where a run's reasoning effort is read from; SET-59 and SET-75 decide the run's")
 (not-modelled SET-77@ac8f2fdea1d7 "a standalone fact: where a run's model is read from and what it holds, taken as written (no alias check at the run: WEB-281 refuses one on saving); SET-60 and SET-75 decide the run's")
-(clause SET-59@382124c74f75 (and (= agent claude) fresh (not ss-effort) (not (= role-effort s-unset))) (effort role))
-(clause SET-59@382124c74f75 (and (= agent claude) fresh (not ss-effort) (= role-effort s-unset)) (effort medium))
+(clause SET-59@382124c74f75 (and (= agent ag-both) fresh (not ss-effort) (not (= role-effort s-unset))) (effort role))
+(clause SET-59@382124c74f75 (and (= agent ag-both) fresh (not ss-effort) (= role-effort s-unset)) (effort medium))
 ; Outside the modelled sections, given a clause for SET-59's exception (Plugins › orchestrator).
 (clause ORC-84@028d9289d57e ss-effort (effort session))
-(clause SET-60@003c25329835 (and (= agent claude) fresh role-or-default) (model role))
-(clause SET-60@003c25329835 (and (= agent claude) fresh (not role-or-default)) (model opus-5-5))
+(clause SET-60@003c25329835 (and (= agent ag-both) fresh role-or-default) (model role))
+(clause SET-60@003c25329835 (and (= agent ag-both) fresh (not role-or-default)) (model opus-5-5))
 (clause SET-61@c0b9ebc675b2 (= role-effort s-invalid) (run refused))
 (clause SET-71@9e1d877e3d00 (= role-model s-invalid) (run refused))
 (clause SET-62@41cb452a667f legacy-key (legacy ignored))
-(clause SET-64@6bcfc6d4556f (and (not (= role-effort s-unset)) (or (= group-agent copilot) (= group-agent deepseek)))
+(clause SET-64@6bcfc6d4556f (and (not (= role-effort s-unset)) (or (= group-agent ag-none) (= group-agent ag-model)))
   (run refused))
-(clause SET-64@6bcfc6d4556f (and (not (= role-model s-unset)) (= group-agent copilot)) (run refused))
+(clause SET-64@6bcfc6d4556f (and (not (= role-model s-unset)) (= group-agent ag-none)) (run refused))
 
 ; --- Mounts and ownership --------------------------------------------------------------------------------
 

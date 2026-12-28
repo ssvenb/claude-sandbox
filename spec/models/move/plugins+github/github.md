@@ -38,7 +38,7 @@ stateDiagram-v2
 
 The github plugin also declares in its manifest and provides the forge operations `forge.create-branch`
 and `forge.merge` (GH-26, PLG-68), which the polling service runs in a project's configuration without a
-role for the orchestrator driver (TOK-54, PLG-58). Its events (GH-34..GH-41: from two results of its
+role for a driver (PLG-58). Its events (GH-34..GH-41: from two results of its
 `pulls` and `branch-ci` sources, polled every 10 s, GH-18) are facts of two results, not drawn.
 
 ```mermaid
@@ -54,7 +54,7 @@ stateDiagram-v2
     state "Failed, naming each fault, nothing merged" as PrFail
 
     [*] --> Op
-    Op --> NoGh : no repo on GitHub, or no hostTokens github-app token (GH-31)
+    Op --> NoGh : no repo on GitHub, or no github-app token for the view (GH-31)
     Op --> Ask : otherwise (GH-26)
     Ask --> GhFail : GitHub refuses or does not answer (GH-32)
     Ask --> BrCreated : create-branch, no branch name on the repo (GH-27)

@@ -7,7 +7,7 @@
 ; A situation is one run, seen through seven independent facets: one limit on what the agent can do
 ; (where it is enforced), one credential (what kind it is), one piece of code the host might run (where it
 ; comes from, and which process would run it), one thing that comes out of the container, one git
-; operation the web UI asks of the run, and data-mounts. Each facet is a variable of
+; operation the web UI asks of the run, and the project's data. Each facet is a variable of
 ; its own, so every combination is a situation. "Stop the run with an error message" is a stop: the run's
 ; container does not start.
 ;
@@ -20,14 +20,14 @@
 ; --- the situation: a limit on the agent ----------------------------------------------------------------
 
 ; Each limit with the place it is enforced: inside the container (the branch guard and what it checks,
-; the root-owned read-only files of SEC-05, sudo withheld by the permissions plugin's grants, a role's
+; the root-owned read-only files of SEC-05, sudo withheld by a plugin's grants, a role's
 ; briefing's rules), on the host (the credential proxy's route rules, the Docker broker's checks) or
 ; outside the sandbox (the forge's branch protection, what a token may do).
 (declare-datatype Limit ((l-none) (l-branch-guard) (l-allowed-paths) (l-denied-paths) (l-read-only-opt)
                          (l-sudo) (l-briefing) (l-proxy-rules) (l-broker-checks)
                          (l-forge-protection) (l-token-scope)))
 (declare-const limit Limit)
-(declare-const guard-set Bool)       ; the project group sets git-workspace's `branchGuard`
+(declare-const guard-set Bool)       ; the project group sets the branch guard
 (declare-const guard-value Bool)     ; … to true
 (declare-const docker Bool)          ; virtualization's `docker` is on (VIRT-04)
 
@@ -42,17 +42,17 @@
 
 ; --- the situation: a credential -------------------------------------------------------------------------
 
-; A run's token (token-auth's github-app or gcp-service-account token), a token of a configuration
-; without a role (`hostTokens`), the setup key the host mints with a netbird-pat (NB-03), the agent's SSH
+; A run's token (a github-app or gcp-service-account token), a token of a configuration
+; without a role, the setup key the host mints with a netbird-pat (NB-03), the agent's SSH
 ; key to a VM and the broker's own (VM-73), and the long-lived keys SEC-09 names: the GitHub App's private
-; key, a service account's credentials, a route's credential and deepseek's API key (the proxies' keys),
+; key, a service account's credentials, a route's credential and an agent's API key (the proxies' keys),
 ; Claude's and Copilot's logins, the user's MCP servers' OAuth tokens, a NetBird PAT and a setup key the
 ; user made, an AnyConnect username and password. The AnyConnect session cookie of the host's login (AC-08),
 ; which the server may keep valid beyond 24 hours: SEC-10's one deliberate exception (SEC-79). And any other: one handed to the container that stops working within 24 hours, and a key
 ; that does not, which no area requirement names yet (the principles alone speak of them).
 (declare-datatype Cred ((k-none) (k-run-token) (k-host-token) (k-nb-minted) (k-vm-agent-key)
-                        (k-vm-broker-key) (k-app-key) (k-sa-cred) (k-route-cred) (k-deepseek-key)
-                        (k-claude-login) (k-copilot-login) (k-mcp-oauth) (k-nb-pat) (k-nb-user-key)
+                        (k-vm-broker-key) (k-app-key) (k-sa-cred) (k-route-cred) (k-agent-key)
+                        (k-agent-login) (k-agent-token) (k-mcp-oauth) (k-nb-pat) (k-nb-user-key)
                         (k-ac-login) (k-ac-cookie) (k-other-short) (k-other-key)))
 (declare-const cred Cred)
 
@@ -67,8 +67,8 @@
       (= cred k-ac-cookie)))
 (define-fun exception () Bool (= cred k-ac-cookie))   ; handed over though not short-lived (SEC-79)
 (define-fun long-lived () Bool
-  (or (= cred k-app-key) (= cred k-sa-cred) (= cred k-route-cred) (= cred k-deepseek-key)
-      (= cred k-claude-login) (= cred k-copilot-login) (= cred k-mcp-oauth) (= cred k-nb-pat)
+  (or (= cred k-app-key) (= cred k-sa-cred) (= cred k-route-cred) (= cred k-agent-key)
+      (= cred k-agent-login) (= cred k-agent-token) (= cred k-mcp-oauth) (= cred k-nb-pat)
       (= cred k-nb-user-key) (= cred k-ac-login)))
 (define-fun nb-user-key () Bool (= cred k-nb-user-key))   ; a NetBird service's `auth` names a netbird-setup-key
 
@@ -86,7 +86,7 @@
 ; --- the situation: what comes out of the container --------------------------------------------------------
 
 ; The files it writes where the host sees them (the mirror, the home copy, /data), its output (a `docker
-; exec`'s), a request on a socket it is given (the credential proxy, the delegation service, the gcp-vm
+; exec`'s), a request on a socket it is given (the credential proxy, the delegation service, a plugin's
 ; broker).
 (declare-datatype Out ((o-none) (o-files) (o-output) (o-request)))
 (declare-const out Out)
@@ -99,10 +99,10 @@
 
 
 
-; --- the situation: data-mounts --------------------------------------------------------------------------------
+; --- the situation: the project's data --------------------------------------------------------------------------------
 
-(declare-const dm Bool)               ; data-mounts is switched on
-(declare-const read-only Bool)        ; its `readOnly` is true
+(declare-const dm Bool)               ; the project's data directory is mounted
+(declare-const read-only Bool)        ; and read-only
 (declare-const name-bad Bool)         ; the project's name is empty, `.` or `..`, or holds a `/` or a NUL (DM-04)
 (define-fun data-up () Bool (and dm (not name-bad)))
 
@@ -113,7 +113,7 @@
 
 (outcome enforcement (guardrail boundary) (or in-container on-host)) ; what the limit is
 (outcome relied-on (yes no) (not (= limit l-none)))            ; whether the sandbox's security rests on it
-(outcome pre-push (installed) false)                           ; git-workspace's branch guard hook
+(outcome pre-push (installed) false)                           ; the branch guard's hook
 (outcome no-verify (skips) false)                              ; `git push --no-verify` and the limit
 (outcome checked-by (branch-guard-only) false)                 ; what checks a role's allowed or denied files
 (outcome opt-files (root-read-only) false)                     ; managed settings, /opt/plugins, /opt/agents
@@ -175,12 +175,12 @@
 (clause SEC-16@2ac5fe5fedf0 true (demo-route closed))
 (not-modelled SEC-17@08ac3028e61c "a requirement on the host's set-up (the user's groups), no outcome of a run; INST-13 and INST-14 are the installer's model's")
 
-; data-mounts.
+; the project's data.
 (clause SEC-18@63d4255e4b8d data-up (data project-dir-only))
 (clause SEC-18@63d4255e4b8d (and data-up read-only) (data-mode read-only))
 (clause DM-04@04e8aad7faf7 (and dm name-bad) (startup stops))
 (clause SEC-19@868b0d1b4531 (not dm) (data none))
-(not-modelled SEC-20@2f100efc46dd "what the documentation says of data-mounts: a standalone fact, cannot conflict")
+(not-modelled SEC-20@2f100efc46dd "what the documentation says of the project's data: a standalone fact, cannot conflict")
 
 ; --- area-level requirements that apply the principles ------------------------------------------------------
 
@@ -201,7 +201,7 @@
 (clause SEC-38@18da1c48bf80 (= code x-route-provider) (startup stops) (host-runs never))
 
 
-; data-mounts (SEC-18).
+; the project's data (SEC-18).
 (clause DM-03@089ea3f68e52 (and data-up (not read-only)) (data-mode read-write-as-user))
 
 ; --- waivers: area requirements that restate a principle for their area ------------------------------------
@@ -209,7 +209,7 @@
 (waive redundancy SEC-06@fa5911d8283c "its branch guard clause is SEC-03 for the branch guard; kept so that SEC-06 and SEC-03 cannot part")
 (waive redundancy SEC-09@73d6096c2618 "SEC-10's 'only' keeps every credential that is not short-lived out; SEC-09 names the long-lived ones, kept so that a key named there cannot be made short-lived by the model alone")
 (waive redundancy VIRT-04@38257186c5d3 "SEC-03 for a run with Docker on, in virtualization's own section; kept so the two cannot part")
-(waive redundancy PERM-10@82f84bd3d215 "SEC-03 for the permissions plugin's grants, in its own section; kept so the two cannot part")
-(waive redundancy NB-14@bee802236226 "SEC-10 for the vpn plugin's minted NetBird setup key, in its own section; kept so the two cannot part")
-(waive redundancy SEC-79@b39b6b89c267 "SEC-10 names its own exception; SEC-79 states it in the vpn plugin's section, kept so the two cannot part")
-(waive redundancy VM-73@cccfa430eb5a "SEC-10 for the gcp-vm plugin's two SSH keys, in its own section; kept so the two cannot part")
+(waive redundancy PERM-10@82f84bd3d215 "SEC-03 for a plugin's grants, in its own section; kept so the two cannot part")
+(waive redundancy NB-14@bee802236226 "SEC-10 for the minted NetBird setup key, in its own section; kept so the two cannot part")
+(waive redundancy SEC-79@b39b6b89c267 "SEC-10 names its own exception; SEC-79 states it in its plugin's section, kept so the two cannot part")
+(waive redundancy VM-73@cccfa430eb5a "SEC-10 for the two SSH keys of a cloud's machine, in its own section; kept so the two cannot part")

@@ -49,7 +49,7 @@
 (assert (=> (not has-paths) (not outside)))
 (assert (=> (not has-denied) (not denied-hit)))
 
-; --- the situation: vs-code and project-setup ------------------------------------------------------------
+; --- the situation: what a plugin is switched on for ------------------------------------------------------------
 
 (declare-const vsc Bool)               ; the run's configuration switches vs-code on
 
@@ -142,6 +142,7 @@
 (clause GW-15@c9c406a65595 (and push outside) (names-outside every-one))
 (clause GW-16@fc44eec8994c (and push denied-hit) (push-result rejected))
 (clause GW-17@ae6c10a61d2a (and push denied-hit) (names-denied every-one))
+(not-modelled WEB-126@9625d42ea23a "what the plugin's part of the web UI lists: a standalone fact, no outcome of a provision or a push")
 
 ; --- REQUIREMENTS.md: Plugins › vs-code ------------------------------------------------------------------
 

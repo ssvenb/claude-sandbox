@@ -576,7 +576,6 @@ export OAUTH2_PROXY_CLIENT_ID=... OAUTH2_PROXY_CLIENT_SECRET=... \
 - **WEB-39** When a plugin is switched off for a project, the web UI shall no longer show that plugin's part of the page.
 - **WEB-41** The dashboard shall make each listed pull request and issue a link to its GitHub page, opening one tab per item.
 - **WEB-125** When a listed pull request's or issue's tab is already open, the dashboard shall bring that tab to the front instead of opening another.
-- **WEB-126** While the git-workspace plugin is enabled and a run's container runs, the plugin's part of the web UI shall list the files the run changed since it left its base branch, committed or not, untracked files included.
 - **WEB-192** The changed-files list shall show the files in a tree of their folders, each file by its name with its full path on hover, its status (`A` added, `M` modified, `D` deleted) and its lines added (`+n`) and removed (`−n`), each count only where it is above 0.
 - **WEB-193** Where a changed file is binary, the changed-files list shall show "binary" in place of its line counts.
 - **WEB-194** While a tab that shows the changed-files list (the chat's, or its left panel's own, WEB-97) is in view, the web UI shall refresh the list every 3 s.
@@ -1847,6 +1846,7 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 - **GW-15** When the branch guard rejects a push for its paths, it shall name every changed path outside the patterns.
 - **GW-16** Where the branch guard is on and the run has denied push paths (`PUSH_DENIED_PATHS`, glob patterns as GW-12's), the branch guard's `pre-push` hook shall reject a push that changes a path matching any of them, whether or not the path matches a push path.
 - **GW-17** When the branch guard rejects a push for its denied paths, it shall name every changed path that matches one of them.
+- **WEB-126** While the git-workspace plugin is enabled and a run's container runs, the plugin's part of the web UI shall list the files the run changed since it left its base branch, committed or not, untracked files included.
 
 ### vs-code
 

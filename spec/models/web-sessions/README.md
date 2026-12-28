@@ -32,12 +32,12 @@ stateDiagram-v2
     ProjectSession --> NoBranches : branches cannot be listed (WEB-152), the failed branches source's reason where its last call failed (WEB-329)
     GroupRunRepo --> NoBranches : branches cannot be listed (WEB-152), the failed branches source's reason where its last call failed (WEB-329)
     [*] --> Resolve : an issue's Resolve
-    Resolve --> Nothing : resolveRole names no role, error names it (WEB-180)
-    Resolve --> Prompt : resolveRole unset, several roles (WEB-177)
+    Resolve --> Nothing : the role that the plugin names is not there, error names it (WEB-180)
+    Resolve --> Prompt : no role named by the plugin, several roles (WEB-177)
     Prompt --> Nothing : cancelled (WEB-178)
-    Resolve --> GroupRunRepo : resolveRole set, or one role or none, and it orchestrates the group: on the issue's project, New branch (WEB-176, WEB-179, WEB-181, WEB-182)
+    Resolve --> GroupRunRepo : a role named by the plugin, or one role or none, and it orchestrates the group: on the issue's project, New branch (WEB-176, WEB-179, WEB-181, WEB-182)
     Prompt --> GroupRunRepo : picked role orchestrates the group: on the issue's project, New branch (WEB-181, WEB-182)
-    Resolve --> ProjectSession : resolveRole set, or one role or none, and it does not (WEB-176, WEB-179, WEB-183, WEB-45)
+    Resolve --> ProjectSession : a role named by the plugin, or one role or none, and it does not (WEB-176, WEB-179, WEB-183, WEB-45)
     Prompt --> ProjectSession : picked role does not (WEB-183, WEB-45)
     GroupRun --> [*]
     GroupRunRepo --> [*]
@@ -114,7 +114,7 @@ stateDiagram-v2
     state "Could not be fetched" as Failed
     state "First 1000 rows" as Rows
 
-    [*] --> Listed : git-workspace on (WEB-126)
+    [*] --> Listed : a plugin's part lists them
     Listed --> Over : a file clicked (WEB-195, WEB-283)
     Over --> Over : the same file clicked again, its tab to the front and drawn anew as it is now (WEB-284, WEB-201)
     Over --> Binary : marked binary, no request (WEB-204)

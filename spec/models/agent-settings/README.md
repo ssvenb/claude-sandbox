@@ -8,8 +8,7 @@ whose uid the agent's user takes.
 
 The diagram shows one start of the sandbox's run, whichever driver started it. Each transition is
 labelled with its condition and the requirements whose clauses give it. The model and effort are
-the claude agent's (deepseek's model is Agents › deepseek's); the credentials are
-the claude and copilot agents'. Refusals of the role's settings (SET-61, SET-64, SET-71) and of the
+those of an agent whose manifest declares them, the credentials those of an agent with a sign-in. Refusals of the role's settings (SET-61, SET-64, SET-71) and of the
 profiles (SET-47, SET-66, SET-56) end the run the same way as those shown.
 
 ```mermaid
@@ -37,7 +36,7 @@ stateDiagram-v2
     Profiled --> Refused : no auth, nobody signed in, no plugin provides credentials (SET-04, SET-10)
     Creds --> Version : agentVersion pinned, else the registry's latest (SET-02)
     Creds --> Version : registry silent 10 s, the image's version with a warning (SET-72)
-    Version --> ModelEffort : not resumed, role's model else claude-opus-5-5 (SET-60), start_session's effort (ORC-84), else role's, else medium (SET-59)
+    Version --> ModelEffort : not resumed, role's model else the agent's default (SET-60), start_session's effort (ORC-84), else role's, else medium (SET-59)
     Version --> ModelEffort : resumed, last picked, else kept (SET-75, ORC-86), a model its agent no longer offers: role's, else the default (WEB-219)
     ModelEffort --> Running : node takes the uid of who runs it, root aside (SET-36, SET-74)
     Running --> [*]

@@ -15,7 +15,8 @@ How the list reads (move.txt), one line each, `;` before a comment, `root` for w
     ARCHITECTURE.md: HEADING PATH | COMPONENT | row TEXT         of it, the table's row whose first cell begins so
     MODEL: NAME | COMPONENT | NEW NAME | COMPONENT ... or *      a model, or the part of it that has the clauses of these components' requirements; `*`: what no other part takes
     MODEL: NAME | COMPONENT | NEW NAME | ... | wide (assert ...) `wide`: with every constraint that speaks of a variable of its own, and all that these bring in
-    MODEL: ... | (define-fun NAME ...) (assert ...)              each form in the place of the one that declares the same name, a new declaration before it, a constraint at the end
+    MODEL: ... | (define-fun NAME ...) (assert ...)              each form in the place of the one of the same name (an outcome's too), a new declaration before the next of these, a constraint at the end;
+                                                              what stands in {braces} after one is its comment
 
 What one of the parts of a divided model has as its README.md lies beside this, written by hand: move/<component, `/` as `+`>/<name>.md.
 What `make` writes and what `check` holds it to are apart: `check` shares with it only how a document, a model and the list are read. The standard library alone."""
@@ -413,9 +414,14 @@ DECLARES = ("declare-const", "declare-fun", "define-fun", "declare-datatype", "d
 
 
 def names(form):
-    """What a declaration declares: its name, and a datatype's constructors."""
+    """What a declaration declares: its name, and a datatype's constructors; of an outcome its name."""
     words = [t for t in TOKEN.findall(form) if t.strip() and t[0] not in ";"]
     return {t for t in words[2:] if t not in "()"} if head(form).startswith("declare-datatype") else {words[2]}
+
+
+def words(form):
+    """What a declaration or an outcome is called."""
+    return [t for t in TOKEN.findall(form) if t.strip() and t[0] not in ";"][2]
 
 
 def section_entries(form):
@@ -436,13 +442,16 @@ class Models:
     def part(self, name, c, new, takes, more):
         """One part of a model: its text."""
         forms, end = nodes(self.source[name])
-        wide, own = more.startswith("wide"), [f for _, f, _ in nodes(more.removeprefix("wide"))[0]]
+        wide, (given, last) = more.startswith("wide"), nodes(more.removeprefix("wide"))
+        own = [f for _, f, _ in given]
+        # what stands in braces after a form is its comment
+        said = dict(zip(own, [f"   ; {note}" if (note := after.strip(" {}")) else "" for after in [*(above for above, _, _ in given[1:]), given[-1][2] + last]])) if given else {}
         added = [f for f in own if head(f) == "assert"]
         forms, fresh = list(forms), []
         for f in own:
-            at = next((n for n, (_, old, _) in enumerate(forms) if head(old) in DECLARES and names(old) & names(f)), None) if f not in added else None
+            at = next((n for n, (_, old, _) in enumerate(forms) if head(old) in (*DECLARES, "outcome") and words(old) == words(f)), None) if f not in added else None
             if at is not None:
-                forms[at:at + 1] = [*(("\n" * (n < 2), new, "") for n, new in enumerate(fresh)), ("\n", f, forms[at][2])]
+                forms[at:at + 1] = [*(("\n" * (n < 2), new, said[new]) for n, new in enumerate(fresh)), ("\n", f, said[f] or ("" if head(f) == "declare-const" else forms[at][2]))]
                 fresh = []
             elif f not in added:
                 fresh.append(f)
@@ -461,7 +470,7 @@ class Models:
                 out.append((above, "", ""))
         text = self.banners(out) if not alone else "".join(a + f + r for a, f, r in out) + end
         if added:
-            text = text.rstrip("\n") + "\n\n; What holds in each situation of this part.\n" + "\n".join(added) + "\n"
+            text = text.rstrip("\n") + "\n\n; What holds in each situation of this part.\n" + "\n".join(f + said[f] for f in added) + "\n"
         return re.sub(r"\n{3,}", "\n\n", text).strip("\n") + "\n"
 
     @staticmethod

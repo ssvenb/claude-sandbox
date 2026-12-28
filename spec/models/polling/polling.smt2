@@ -366,7 +366,7 @@
 (clause PLG-61@94b92037bef8 (and in-prov prov-shape) (provided failed))
 (clause PLG-62@66732f5c1cf6 (and in-prov prov-fails) (provided failed))
 (not-modelled PLG-64@ff965e294a91 "what a forge.merge provider merges: a provider's duty, the orchestrator's model takes it as an assumption (ORC-190)")
-(not-modelled PLG-65@bab7a71d6563 "what a forge.create-branch provider creates: a provider's duty; the github plugin's GH-27 in the tokens' model")
+(not-modelled PLG-65@bab7a71d6563 "what a forge.create-branch provider creates: a provider's duty, in that plugin's model")
 
 ; --- Plugins › The plugin interface › No bash host side ---------------------------------------------------
 

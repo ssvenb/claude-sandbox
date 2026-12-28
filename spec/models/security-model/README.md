@@ -9,7 +9,7 @@ that only restates a principle for its own area is waived as a redundancy, with 
 
 A situation is one run seen through independent facets: a limit on the agent, a credential, code the
 host might run, what comes out of the container, a git operation the web UI asks of the run,
-and data-mounts. The diagram follows each facet from the container to the host. Each transition is
+and the project's data. The diagram follows each facet from the container to the host. Each transition is
 labelled with its condition and the requirements whose clauses give it. The facts that hold for every
 run are not drawn: the agent can be root in the container (SEC-02), the agent's version is pinned at build
 time with its self-update off (SEC-07, SEC-22), and the managed settings, `/opt/plugins` and `/opt/agents`
@@ -40,17 +40,17 @@ stateDiagram-v2
     Container --> Outside : the forge's branch protection, what the token may do (SEC-06)
     Container --> CredFile : a short-lived credential, a run's token, the minted setup key, the agent's VM key (SEC-10, TOK-18, NB-14, VM-73)
     Container --> CredFile : the AnyConnect session cookie, the one exception to short-lived (SEC-10, SEC-79)
-    Container --> CredHost : a long-lived key (an AnyConnect login among them), a host token (hostTokens), the broker's VM key (SEC-09, SEC-10, SEC-23, GH-22, VM-73)
+    Container --> CredHost : a long-lived key (an AnyConnect login among them), a token of a configuration without a role, the broker's VM key (SEC-09, SEC-10, SEC-23, GH-22, VM-73)
     Container --> Stopped : a NetBird service's auth names a netbird-setup-key (NB-06)
     Container --> Stopped : a route names a provider (SEC-38)
-    Container --> Stopped : data-mounts with a project name empty, dot, dot-dot or holding a slash or NUL, refused by the sandbox service (DM-04)
+    Container --> Stopped : the project's data with a project name empty, dot, dot-dot or holding a slash or NUL, refused by the sandbox service (DM-04)
     Container --> Hostile : files it writes, its output, its requests to the services (SEC-08)
     Hostile --> Never : what the container wrote or names (SEC-11)
     Container --> GitContainer : the run's change list, a changed file's diff (SEC-12, SEC-26)
     Container --> GitRefused : the diff of a path not among the changes (SEC-27)
     [*] --> Runs : plugin.py or agent.py of the checkout, in the run's job (one per run, SBX-01) or, for the polling service, a catalog's or action's own job or a source's job worker, apart from every other plugin's (SEC-28, SEC-29, SEC-30)
     [*] --> Never : code an environment variable names (SEC-28)
-    Container --> Data : data-mounts on, read-only or written as the user (SEC-18, DM-03), none while off (SEC-19)
+    Container --> Data : the project's data mounted, read-only or written as the user (SEC-18, DM-03), none while off (SEC-19)
     Guardrail --> [*]
     Boundary --> [*]
     Outside --> [*]

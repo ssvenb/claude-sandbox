@@ -72,7 +72,7 @@
 ; --- the situation: agent-status -----------------------------------------------------------------------------
 
 (declare-const ast Bool)             ; the run's configuration switches agent-status on
-(declare-const claude Bool)          ; the run's agent is claude
+(declare-const featured Bool)          ; the run's agent has the feature that agent-status needs
 (declare-datatype Hook ((h-none) (h-prompt) (h-tool) (h-question) (h-permission) (h-stop)))   ; the agent's last hook event
 (declare-const hook Hook)
 (declare-const terminal-ok Bool)     ; the agent's terminal can be written to
@@ -82,11 +82,11 @@
 (declare-const change Change)
 (declare-const google Bool)          ; `webhookType` is google-chat (else generic, the default)
 
-(define-fun ast-on () Bool (and ast claude))
+(define-fun ast-on () Bool (and ast featured))
 (assert (=> (not ast-on) (= hook h-none)))
 (assert (=> (not web-session) (= change sc-none)))
 
-; --- the situation: data-mounts and virtualization -------------------------------------------------------------
+; --- the situation: what a plugin is switched on for ------------------------------------------------------------
 
 (declare-const dm Bool)              ; the run's configuration switches data-mounts on
 (declare-const read-only Bool)       ; its `readOnly` is true
@@ -163,7 +163,7 @@
 (outcome logout-failure (warn-go-on) false)              ; what a failed logout does
 (outcome cookie-lifetime (beyond-24h-accepted) false)    ; SEC-79's exception to SEC-10
 
-(outcome ast-runs (no) false)                            ; agent-status for an agent other than claude
+(outcome ast-runs (no) false)                            ; agent-status for an agent without the feature
 (outcome terminal-var (working question idle) (and ast-on terminal-ok (not (= hook h-none)))) ; agent_status
 (outcome hook-failure (silent) false)                    ; the hook where the terminal cannot be told
 (outcome post (sent none) false)                         ; the webhook's POST on a change of status
@@ -243,7 +243,7 @@
 
 ; --- REQUIREMENTS.md: Plugins › agent-status --------------------------------------------------------------------
 
-(clause AST-01@14bb22040f43 (and ast (not claude)) (ast-runs no))
+(clause AST-01@14bb22040f43 (and ast (not featured)) (ast-runs no))
 (clause AST-02@3394c02ecb73 (and ast-on terminal-ok (or (= hook h-prompt) (= hook h-tool))) (terminal-var working))
 (clause AST-02@3394c02ecb73 (and ast-on terminal-ok (or (= hook h-question) (= hook h-permission))) (terminal-var question))
 (clause AST-02@3394c02ecb73 (and ast-on terminal-ok (= hook h-stop)) (terminal-var idle))

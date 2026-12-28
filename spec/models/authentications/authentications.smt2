@@ -53,7 +53,7 @@
 (declare-const set-var Bool)      ; `--set` gave the setting's variable
 (declare-const set-fills Bool)    ; `--set` names a variable an authentication setting fills
 (declare-const list-set Bool)     ; the configuration's list of {kind, auth} entries names an entry
-(declare-const kind-wo Bool)      ; that list is marked `withoutRole` (token-auth's hostTokens)
+(declare-const kind-wo Bool)      ; that list is marked `withoutRole` (for a configuration without a role)
 
 (declare-const secret-set Bool)   ; an entry's secret field holds a value
 (declare-const own-id Bool)       ; the entry is on the sandbox's own identity, and the setting mints with it (AUTH-38, USR-12)

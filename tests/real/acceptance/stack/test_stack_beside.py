@@ -162,6 +162,29 @@ def test_STK_37_the_certificates_added_to_the_host_are_in_the_executors_containe
         stack.install(*WITH, env={"MY_SECRET": SECRET})
 
 
+def test_STK_37_more_certificates_than_640_kib_stop_install_sh_before_it_hands_anything_over(stack):
+    """STK-37 (as the lead decided): the files in /usr/local/share/ca-certificates hold 700 KiB together, none too much alone: install.sh stops with exit status 1 and a message that names that size and the limit; it has handed nothing
+    over: the options of the stack are as they were, those that this install.sh was given among them, no container is another, and the executor has the certificates of before. With 640 KiB to the byte it goes through."""
+    assert "jobs" in stack.ids(), f"JOB-03: the stack has {sorted(stack.ids())}"
+    held = sum(len(text.encode()) for text in CERTIFICATES.values())
+    filled = lambda total: {**CERTIFICATES, "big-1.crt": "x" * (400 << 10), "big-2.crt": "x" * (total - (400 << 10) - held)}  # noqa: E731
+    before, had = stack.ids(), options(stack)
+    try:
+        certificates(stack, filled(700 << 10))
+        done = stack.install(*WITH, "--env", "MY_OTHER", env={"MY_SECRET": SECRET, "MY_OTHER": "x"})
+        assert done.status == 1, f"STK-37: exit status {done.status}:\n{done.said[-2000:]}"
+        message = done.said.rpartition("❌ install.sh: ")[2]
+        assert re.search(r"\b700(\.0+)? ?Ki?B\b|\b716[ ,.]?800\b", message) and re.search(r"\b640 ?Ki?B\b|\b655[ ,.]?360\b", message), f"STK-37: the size and the limit are not named:\n{done.said[-2000:]}"
+        assert options(stack) == had and stack.ids() == before, "STK-37: something of the stack is another"
+        assert "result" in stack.ask("stack.up") and stack.ids() == before and handed_certificates(stack, EXECUTOR) == CERTIFICATES, "STK-37: it goes by what was not handed over"
+        certificates(stack, filled(MOST))
+        assert stack.install(*WITH, env={"MY_SECRET": SECRET}).status == 0, "STK-37: 640 KiB are not taken"
+        assert handed_certificates(stack, EXECUTOR) == filled(MOST)
+    finally:
+        certificates(stack, CERTIFICATES)
+        stack.install(*WITH, env={"MY_SECRET": SECRET})
+
+
 def test_JOB_03_no_process_of_the_stacks_executor_or_the_sweep_is_on_the_host_itself(stack):
     """JOB-03, STK-30: the programs of both run in their containers alone: no process of NAME's of theirs is outside."""
     inner = {pid for c in names(stack) for pid in stack.run(f"docker top {shlex.quote(c)} -eo pid").said.split()[1:]}

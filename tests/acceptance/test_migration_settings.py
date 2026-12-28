@@ -21,6 +21,7 @@ from acceptance.stack_host import BEFORE, HOME, KEPT, NAME, SETTINGS, UID
 
 ACCOUNT = "builder@p-1.iam.gserviceaccount.com"
 KEY = "-----BEGIN RSA PRIVATE KEY-----\nMIIof-the-github-app\n-----END RSA PRIVATE KEY-----\n"
+NO_JSON = {"of-no-json": '{"type": "service_account", "private_key": "MIIof-the-broken-one'}  # {an authentication: its credentialFile, cut short}: the entry is left out (the lead's decision on MIG-17 and MIG-18)
 SECRETS = ("sk-of-the-token", "MIIof-the-github-app", "MIIof-the-service-account", "1//of-a-login")
 # What the version before had in each file, with what this one does not have (LEFT_OUT).
 HAD = {
@@ -40,7 +41,8 @@ HAD = {
         "tok": {"type": "claude-token", "token": SECRETS[0]}, "coder-app": {"type": "github-app", "appId": "123"},
         "by-its-key": {"type": "gcp-service-account", "serviceAccount": ACCOUNT, "project": "p-1"}, "by-an-address": {"type": "gcp-service-account", "serviceAccount": ACCOUNT},
         "by-a-program": {"type": "gcp-service-account", "serviceAccount": ACCOUNT}, "by-a-file": {"type": "gcp-service-account", "serviceAccount": ACCOUNT},
-        "by-the-hosts-login": {"type": "gcp-service-account", "serviceAccount": ACCOUNT}, "of-no-account": {"type": "gcp-service-account"}},
+        "by-the-hosts-login": {"type": "gcp-service-account", "serviceAccount": ACCOUNT}, "of-no-account": {"type": "gcp-service-account"},
+        **{name: {"type": "gcp-service-account", "serviceAccount": ACCOUNT} for name in NO_JSON}},
 }
 FILES = {  # {(entry, field): what its file holds}
     ("coder-app", "privateKeyFile"): KEY,
@@ -57,8 +59,10 @@ THEIR_OWN = (".claude/.credentials.json", ".copilot/config.json", ".config/gclou
 
 
 def wanted() -> dict:
-    """HAD as this version has it: less the keys of LEFT_OUT."""
+    """HAD as this version has it: less the keys of LEFT_OUT and the authentications of NO_JSON."""
     had = copy.deepcopy(HAD)
+    for name in NO_JSON:
+        del had["auth.json"][name]
     for agent in had["settings.json"]["agents"].values():
         del agent["homeMount"], agent["homeDir"]
     del had["settings.json"]["plugins"]["ca-certs"]["dir"]
@@ -72,9 +76,10 @@ GROUPS = ["g", "on-the-login", "other-group"]
 
 
 def written(host, folder: str) -> None:
-    """HAD, FILES and REFUSED as files of NAME's in `folder`, a settings directory of the version before."""
+    """HAD, FILES, REFUSED and NO_JSON as files of NAME's in `folder`, a settings directory of the version before."""
     files = {**{name: json.dumps(value) for name, value in HAD.items()}, **{f"auth-files/{entry}/{field.removesuffix('File')}": text for (entry, field), text in FILES.items()},
-             **{f"auth-files/{entry}/credential": json.dumps(held) for entry, (held, _) in REFUSED.items()}}
+             **{f"auth-files/{entry}/credential": json.dumps(held) for entry, (held, _) in REFUSED.items()},
+             **{f"auth-files/{entry}/credential": text for entry, text in NO_JSON.items()}}
     for name, text in files.items():
         at = shlex.quote(f"{folder}/{name}")
         host.sh(f"umask 077; mkdir -p \"$(dirname {at})\" && cat >{at}", user=NAME, input=text)
@@ -136,9 +141,9 @@ def test_MIG_17_CFG_29_each_is_in_the_collection_of_the_service_that_keeps_it(mi
     port = entered.store(migrated.copied, "credentials")
     found = port.ask("record.get", {"collection": "authentications", "key": ["authentications"]})
     assert found and found["value"] == WANTED["auth.json"], f"MIG-17: the authentications are {sorted((found or {}).get('value') or {})}, or not as they were"
-    files = {of: port.ask("blob.get", {"collection": "authentication-files", "key": list(of)}) for of in [*FILES, *((entry, "credentialFile") for entry in WITHOUT)]}
+    files = {of: port.ask("blob.get", {"collection": "authentication-files", "key": list(of)}) for of in [*FILES, *((entry, "credentialFile") for entry in (*WITHOUT, *NO_JSON))]}
     wrong = [of for of, data in files.items() if data != (FILES[of].encode() if of in FILES else None)]
-    assert not wrong, f"MIG-17: these files of the authentications are not as they were, or are there though AUTH-43 refuses them: {wrong}"
+    assert not wrong, f"MIG-17: these files of the authentications are not as they were, or are there though this version takes none such: {wrong}"
 
 
 @pytest.fixture
@@ -167,7 +172,7 @@ def test_MIG_17_the_services_list_the_same_projects_groups_roles_and_authenticat
     for what, name in (("system", "settings.json"), ("roles", "roles.json"), *((f"group:{g}", f"groups/{g}.json") for g in GROUPS), *((f"project:{p}", f"projects/{p}.json") for p in PROJECTS)):
         assert full(ok(entered.settings(serving, read=what), f"MIG-17: {what}")) == full(WANTED[name]), f"MIG-17: {what}"
     said = ok(entered.authentications(serving, read="auth"), "MIG-17: the authentications")
-    assert {name: entry["type"] for name, entry in said["config"].items()} == {name: entry["type"] for name, entry in HAD["auth.json"].items()}, f"MIG-17: {sorted(said['config'])}"
+    assert {name: entry["type"] for name, entry in said["config"].items()} == {name: entry["type"] for name, entry in WANTED["auth.json"].items()}, f"MIG-17: {sorted(said['config'])}"
     assert said["config"]["tok"]["token"] == "(saved, not shown)" and said["config"]["by-its-key"]["serviceAccount"] == ACCOUNT, f"MIG-17: {said['config']}"
     assert {(entry, field) for entry, its in said["files"].items() for field in its} == set(FILES), f"MIG-17: the files in place: {said['files']}"
 
@@ -190,7 +195,7 @@ def test_SEC_135_SEC_93_the_secrets_are_in_the_credentials_services_place_alone_
     top = f"{KEPT}/state/credentials"
     open_to_others = {path: its[:3] for path, its in migrated.modes.items() if (path == top or path.startswith(f"{top}/")) and (its[1:3] != [UID, stack_host.GID] or its[0][4:] != "------")}
     assert not open_to_others, f"SEC-93: {open_to_others}"
-    assert not [s for s in (*SECRETS, SECRET, KEY) if s in migrated.done.said], f"SEC-135: the script printed a secret:\n{migrated.done.said}"
+    assert not [s for s in (*SECRETS, SECRET, KEY, "MIIof-the-broken-one") if s in migrated.done.said], f"SEC-135: the script printed a secret:\n{migrated.done.said}"
 
 
 def test_MIG_13_the_settings_directory_is_as_it_was_but_for_the_environment_file(migrated):
@@ -227,6 +232,14 @@ def test_MIG_19_it_names_each_google_authentication_that_has_no_credential_any_m
     assert [line for line in after_the_rest(migrated) if entry in line and rested in line], f"MIG-19: {entry} is not named with `{rested}`:\n{migrated.done.said[-3000:]}"
     said = " ".join(migrated.done.said.partition("/workspace")[2].split())
     assert re.search(r"\bregister", said) and re.search(r"\bupload", said) and "General" in said, f"MIG-19: not how it is set right:\n{migrated.done.said[-3000:]}"
+
+
+@pytest.mark.parametrize("entry", NO_JSON)
+def test_MIG_17_MIG_19_an_authentication_whose_credential_file_is_no_json_is_left_out_and_named_with_why(migrated, entry):
+    """MIG-17, MIG-19, and not MIG-18, which stops for what makes the whole import unsafe: a credentialFile that is no JSON: the script goes through, takes all else over, leaves this authentication out with its file, and names it, saying that its credential file is no JSON."""
+    found = entered.store(migrated.copied, "credentials").ask("record.get", {"collection": "authentications", "key": ["authentications"]})
+    assert found and set(found["value"]) == set(WANTED["auth.json"]), f"MIG-17: {entry} is not the one that is left out: there are {sorted((found or {}).get('value') or {})}"
+    assert [line for line in after_the_rest(migrated) if entry in line and "JSON" in line], f"MIG-19: {entry} is not named with why:\n{migrated.done.said[-3000:]}"
 
 
 def test_MIG_19_it_names_a_google_authentication_without_a_service_account_and_no_other(migrated):

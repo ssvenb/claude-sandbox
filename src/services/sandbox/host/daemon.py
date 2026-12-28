@@ -1654,9 +1654,11 @@ class Sandbox(Service):
                     workload = self.contained.process(sid, run.id, of, command, run.args["env"], its if serves else None)
                 self._start(run, at, entry, workload, over, own=True)
             except Error:
-                self._unname(run, at)
-                with contextlib.suppress(Error):
+                try:
                     self._ask("secret.remove", {"name": value})
+                    self._unname(run, at)  # only now: by the record the session's end finds the secret, whatever becomes of this daemon meanwhile (SBX-15)
+                except Error as e:
+                    self.log.debug(f"run {run.id}: the secret of {at}, which did not start, is not removed yet: {e.message}; it goes with the session")
                 raise
         if entry["keys"]:
             self.renewing.again(run)  # its caller may have read them before they were put anew
@@ -1697,7 +1699,8 @@ class Sandbox(Service):
             with contextlib.nullcontext() if own else self._fit(run, "register_container", spec["image"]):
                 self._ask("workload.run", {**spec, "labels": {**(spec.get("labels") or {}), **self.contained.labels(run.state["session"], run.id), TIED: mark}})
         except Error:
-            self._unname(run, name)
+            if "secret" not in entry:  # else whoever made that has it removed first
+                self._unname(run, name)
             raise
         started = self._ids({"mark": mark})
         if run.closed.is_set():

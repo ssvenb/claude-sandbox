@@ -178,6 +178,38 @@ def test_one_whose_container_does_not_start_leaves_nothing(sb):
     assert sb.left() == [f"{sb.sid}-executor"] and sb.svc._tied(RUN) == {}
 
 
+def test_SBX_15_SBX_38_the_secret_of_one_that_does_not_start_goes_before_the_record_of_it(sb, monkeypatch):
+    """Regression: the record went first, so that a service that was killed in between left the secret for good."""
+    real, seen = sb.svc._ask, []
+
+    def ask(op, args, **how):
+        if op == "secret.remove":
+            seen.append(list(sb.svc._tied(RUN)))
+        return real(op, args, **how)
+    monkeypatch.setattr(sb.svc, "_ask", ask)
+    sb.fake.fails["workload.run"] = "no space left"
+    assert "no space left" in refused(lambda: sb.p.start_process("work", ["/p/work.py"]), "failed")
+    assert seen and all(names for names in seen), f"tied to nothing as its secret is removed: {seen}"
+    assert sb.svc._tied(RUN) == {}
+
+
+def test_SBX_15_SBX_38_a_secret_that_cannot_be_removed_then_goes_with_the_session(sb, monkeypatch):
+    """Regression: nobody tried again, since the record had the process no more."""
+    real, fails = sb.svc._ask, [True]
+
+    def ask(op, args, **how):
+        if op == "secret.remove" and fails:
+            raise Error("failed", "Docker goes down")
+        return real(op, args, **how)
+    monkeypatch.setattr(sb.svc, "_ask", ask)
+    sb.fake.fails["workload.run"] = "no space left"
+    assert "no space left" in refused(lambda: sb.p.start_process("work", ["/p/work.py"]), "failed")
+    assert [name for name in sb.left() if "work" in name] and len(sb.svc._tied(RUN)) == 1
+    fails.clear()
+    sb.close()
+    assert until(lambda: not [name for name in sb.left() if "work" in name], 20), f"left for good: {sb.left()}"
+
+
 # --- the files of the plan (USR-12, USR-13, SEC-117) ---------------------------------------------------------------------------------
 
 def of_plan(sb, name: str) -> dict:

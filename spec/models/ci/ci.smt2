@@ -118,11 +118,11 @@
 
 ; On a push.
 (clause CI-03@33067a9389c0 (and push c-code) (c-unit runs))
-(clause CI-08@676cea9664a3 (and push (not harness) (not conftest) (not c-code) (not whole-unit)) (c-unit none))
-(clause CI-18@530c00320ac7 (and push (or pins tests-wf other-nocomp)) (cross-unit runs))
+(clause CI-08@a9fda2f4b120 (and push (not harness) (not conftest) (not c-code) (not whole-unit)) (c-unit none))
+(clause CI-18@a3f31e9f1914 (and push (or pins tests-wf other-nocomp)) (cross-unit runs))
 (clause CI-17@353c934319b4 (and push (or harness conftest)) (c-unit runs) (cross-unit runs))
 (clause CI-09@89ad1eee8d24 (and push only-acceptance (not whole-unit)) (c-unit none) (cross-unit none))
-(clause CI-04@0c87a5789e53 (and push a-kept) (a-acceptance runs))
+(clause CI-04@7a91042c41c1 (and push a-kept) (a-acceptance runs))
 (clause CI-10@654e33310e91 push (c-integration none) (x-integration none) (cross-integration none))
 (clause CI-10@654e33310e91 (and push (not a-kept)) (a-acceptance none))
 
@@ -132,9 +132,9 @@
 (clause CI-12@9da75309a7d2 (and ready shared) (c-unit runs) (c-integration runs) (a-acceptance runs))
 (clause CI-52@7b590e7f9585 (not weekly) (arch-check runs))
 (clause CI-52@7b590e7f9585 arch-broken (arch-result failed))
-(not-modelled CI-53@c0392a9b0b13 "what is built on what: the situation's dep, no outcome")
-(clause CI-54@32f2141fdd18 (and ready core) (cross-unit runs) (x-integration runs) (cross-integration runs))
-(clause CI-54@32f2141fdd18 (and ready (not core)) (cross-unit none) (x-integration none) (cross-integration none))
+(not-modelled CI-53@64321a5dc353 "what is built on what: the situation's dep, no outcome")
+(clause CI-54@b1ba0c9b5fd0 (and ready core) (cross-unit runs) (x-integration runs) (cross-integration runs))
+(clause CI-54@b1ba0c9b5fd0 (and ready (not core)) (cross-unit none) (x-integration none) (cross-integration none))
 (not-modelled CI-55@1236ae87b2ac "which change of a service counts for what is built on it: the situation's dep, no outcome")
 (clause CI-11@277ff357c5d1 draft (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none))
 

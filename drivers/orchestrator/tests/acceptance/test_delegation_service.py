@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from support.harness import REPO
@@ -118,7 +119,7 @@ def world(tmp_path, short_tmp, monkeypatch, request, docker_env):
     home = short_tmp / "home"
     for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
         monkeypatch.setenv(name, value)
-    monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:/usr/bin:/bin")
+    monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:{Path(sys.executable).parent}:/usr/bin:/bin")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
@@ -299,6 +300,7 @@ def test_ORC_65_ORC_73_resume_session_refuses_a_session_whose_role_now_orchestra
     agent.until(started["id"], done)
     ended(agent, started["id"])
     (world.tmp / "roles.json").write_text(json.dumps({**ROLES, "coder": orchestrating("work")}))
+    world.enter()
     refusal, failed = agent.tool("resume_session", id=started["run_id"])
     assert failed, refusal
     assert all(s["exit"] is not None for s in world.held.list())

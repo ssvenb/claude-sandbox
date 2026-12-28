@@ -112,27 +112,31 @@ class Refused(AssertionError):
         self.what, self.error = what, error
 
 
-def enter(home, folder) -> bool:
-    """What `folder` holds is what the services of `home` keep from now on, entered as a driver enters it: what is there and is not in `folder` goes. Refused where one is not saved. False, and
-    nothing done, where they keep nothing yet (keeps())."""
+def enter(home, folder, lays: bool = False) -> bool:
+    """What `folder` holds is what the services of `home` keep from now on, entered as a driver enters it: what is there and is not in `folder` goes. Refused where one is not saved, or, with `lays`, that one is
+    laid beside the service, which reads what it keeps at each request: for a test of what a plugin or a run makes of settings that no save takes. False, and nothing done, where they keep nothing yet (keeps())."""
     if not keeps(home):
         return False
-    put(home, staged(folder))
+    put(home, staged(folder), lays)
     return True
 
 
-def put(home, new: dict) -> None:
+def put(home, new: dict, lays: bool = False) -> None:
     """The same of what is in an export's form."""
-    def did(what: str, said) -> None:
-        if "ok" not in (said or {}):
+    def did(what: str, said, value=None) -> None:
+        if "ok" in (said or {}) or what.endswith("(removed)") and (said.get("error") or {}).get("kind") == "not_found":  # a file goes with its authentication
+            return
+        if not lays or value is None:
             raise Refused(what, (said or {}).get("error") or {"kind": "none", "message": str(said)})
+        service, collection, key = ("credentials", "authentications", ["authentications"]) if what == "auth" else ("sandbox", "settings", [what.replace(":", "/")])
+        store(home, service).ask("record.put", {"collection": collection, "key": key, "value": value})
     there = ok(settings(home, read="projects"))
     system = settings(home, read="system").get("ok") or {}
     kept = authentications(home, read="auth").get("ok") or {}
     for name in sorted(set(there) - set(new["projects"])):
         did(f"project:{name} (removed)", settings(home, remove=f"project:{name}"))
     if new["authentications"] or kept.get("config"):
-        did("auth", authentications(home, save="auth", value=new["authentications"]))
+        did("auth", authentications(home, save="auth", value=new["authentications"]), new["authentications"])
     for name, files in new["authentication-files"].items():
         for field, data in files.items():
             did(f"file {name}/{field}", authentications(home, file=[name, field], data=data))
@@ -141,14 +145,14 @@ def put(home, new: dict) -> None:
             did(f"file:{name}/{field} (removed)", authentications(home, remove=f"file:{name}/{field}"))
     # Each names what the ones before hold: the groups first, the old ones among them until nothing names them any more
     both = {**new["settings"], "groups": sorted({*new["settings"].get("groups", []), *system.get("groups", [])})}
-    did("system", settings(home, save="system", value=both))
-    did("roles", settings(home, save="roles", value=new["roles"]))
+    did("system", settings(home, save="system", value=both), both)
+    did("roles", settings(home, save="roles", value=new["roles"]), new["roles"])
     for sort, held in (("group", new["groups"]), ("project", new["projects"])):
         for name, value in held.items():
             if sort == "project" or name in both["groups"]:
-                did(f"{sort}:{name}", settings(home, save=f"{sort}:{name}", value=value))
+                did(f"{sort}:{name}", settings(home, save=f"{sort}:{name}", value=value), value)
     if both != new["settings"]:
-        did("system", settings(home, save="system", value=new["settings"]))
+        did("system", settings(home, save="system", value=new["settings"]), new["settings"])
 
 
 # --- laid through the storage port, where the service that keeps it is not running ----------------------------------------------

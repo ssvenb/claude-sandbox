@@ -45,7 +45,7 @@ def test_JOB_05_each_service_that_has_jobs_lists_the_executors_stream_and_its_an
         assert {"jobs", "job"} <= set(ops), f"JOB-05: the {which[0]} service has no {sorted({'jobs', 'job'} - set(ops))}"
         assert ops["jobs"]["stream"] is True and ops["job"]["stream"] is False
         for op in ("jobs", "job"):
-            assert ops[op]["callers"] == ["executor"], (op, ops[op])
+            assert ops[op]["callers"] == ["executor", "stack-executor"], (op, ops[op])
         kinds = {n: a["type"] for n, a in ops["job"]["args"].items()}
         assert kinds == {"id": "string", "out": "string", "err": "string", "exit": "integer", "error": "object", "last": "boolean"}, kinds
         assert [n for n, a in ops["job"]["args"].items() if a["required"]] == ["id"], ops["job"]

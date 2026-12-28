@@ -13,7 +13,7 @@ import time
 import pytest
 
 from acceptance.checkout import BASE
-from acceptance.entered import PROJECT
+from acceptance.entered import PROJECT, of_the_project
 from acceptance.services import agents_creates, started_in, STATE, hand_docker, handed_to_docker, settings_of
 
 DETACH = b"\x10\x11"  # Ctrl-P Ctrl-Q
@@ -279,7 +279,7 @@ def test_INST_111_chat_from_a_script_starts_a_chat_session_prints_its_id_and_exi
     (cli.docker.dir / "on-start").write_text(handed_to_docker(sb) + HELD)
     hold = sb.tmp / "hold"
     hand_docker(sb, {"HOLD": hold})
-    proc = subprocess.Popen([cli.root / "run.sh", "--run-id", "0a1b2c", "--chat"], env=cli.env(), cwd=cli.cwd, stdin=subprocess.DEVNULL,
+    proc = subprocess.Popen([cli.root / "run.sh", *of_the_project(["--run-id", "0a1b2c", "--chat"])], env=cli.env(), cwd=cli.cwd, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
 
     def killed():

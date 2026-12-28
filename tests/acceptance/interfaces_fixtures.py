@@ -17,7 +17,7 @@ from support.plugins import view_env, view_of
 from support.standins import AN_AGENT
 
 from acceptance.checkout import BASE, TOK, stood_in
-from acceptance.entered import Refused, of_the_project
+from acceptance.entered import of_the_project
 from interfaces.driver.host import views
 from acceptance.services import agents_creates, needs_services, settings_of
 
@@ -141,13 +141,13 @@ class Configured:
             (where / f"projects/{name}.json").write_text(json.dumps(data))
         return where
 
-    def run(self, *args, command=None, cwd=None, write=True, after=None, **env) -> Done:
+    def run(self, *args, command=None, cwd=None, write=True, enter=True, after=None, **env) -> Done:
         """A run (`args`: run.sh's), as a session starts it: the driver interface's run of `checkout`
-        (or `command`'s), against a Docker of no images, so that it builds. `after()`: done once all is entered, before the run starts."""
+        (or `command`'s), against a Docker of no images, so that it builds. `enter` false: on what was entered before. `after()`: done once all is entered, before the run starts."""
         if write:
             self.write()
-        if self.services is not None:
-            self.services.enter()
+        if self.services is not None and enter:
+            self.services.enter()  # what no save takes is laid beside the services (MIG-19 may leave it): the run is to say so itself
         if after is not None:
             after()
         self.sb.docker()
@@ -159,10 +159,7 @@ class Configured:
 
 def refusal(configured, *args, **how) -> str:
     """What the sandbox says as it refuses what `configured` has: the save of it (USR-19), or the run on it."""
-    try:
-        return configured.run(*args, **how).refused().stderr
-    except Refused as e:
-        return e.error["message"]
+    return configured.run(*args, **how).refused().stderr
 
 
 @pytest.fixture

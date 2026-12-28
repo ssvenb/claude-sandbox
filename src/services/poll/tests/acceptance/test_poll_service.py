@@ -453,16 +453,14 @@ def test_SVC_43_POLL_35_a_worker_writing_over_64_MiB_in_one_call_is_killed_and_t
 # --- POLL-34: a catalog made anew -----------------------------------------------------------------
 
 def test_POLL_34_a_catalog_made_anew_sends_later_calls_to_a_new_worker_and_ends_the_old(poll):
-    """POLL-34 (POLL-05): once the project's file changes and its catalog is made anew, the source's
+    """POLL-34 (POLL-05): once the project is saved and its catalog is made anew, the source's
     calls go to a new job worker made from it, and the old one ends."""
     poll.plugin("a")
     poll.enable("a")
     poll.start()
     old = lasting(poll, "a")
     catalogs = len(poll.catalogs("a"))
-    later = time.time() + 5  # the file written anew, a later change
-    poll.project_file.write_text(poll.project_file.read_text() + "\n")
-    os.utime(poll.project_file, (later, later))
+    poll.enter()  # saved again as it is, which counts as a change (USR-05)
     until(lambda: len(poll.catalogs("a")) > catalogs, 20, 0.5)
     assert len(poll.catalogs("a")) > catalogs, "POLL-05: the catalog was not made anew"
     poll.refresh(plugin="a")

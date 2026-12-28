@@ -267,6 +267,6 @@ def test_SVC_69_a_resume_while_the_records_cannot_be_read_stops_with_the_service
     """SVC-69, SVC-09: `--resume` of a run while the sandbox service does not answer stops with SVC-08's message, exit
     status 1, whether or not the run has a record: never as a run that kept none (SET-81)."""
     unanswered = Unanswered(configured, credentials_service)
-    done = configured.run("--project", PROJECT, "--resume", run_id).refused()
+    done = configured.run("--project", PROJECT, "--resume", run_id, enter=False).refused()
     assert unanswered.names(done.said), f"SVC-69: {done.said}"
     assert "cannot be resumed" not in done.said, f"SVC-69: taken for a run of no record: {done.said}"

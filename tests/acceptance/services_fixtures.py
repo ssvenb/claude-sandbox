@@ -119,12 +119,12 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
     sb.docker(on_start=handed_to_docker(sb) + f'"{sys.executable}" -I "{sb.tmp / "seen.py"}"\n',
               on_build=f'date +%s.%N >"{sb.tmp / "built"}"\n')
 
-    def go(*names, popen=False, config=None, project=PROJECT, **env):
-        """A run of the project `project`, whose file is the one that is made of `config`."""
+    def go(*names, popen=False, config=None, project=PROJECT, entered=True, **env):
+        """A run of the project `project`, whose file is the one that is made of `config`; `entered` false: what was entered before stays."""
         needs_services(copy.root)
         for name in ("log.jsonl", "seen.json", "built", "up"):
             (sb.tmp / name).unlink(missing_ok=True)
-        written = sb.config({**BASE, "plugins": {n: {"enabled": True} for n in names}, **(config or {})})
+        written = (sb.config if entered else sb.write_config)({**BASE, "plugins": {n: {"enabled": True} for n in names}, **(config or {})})
         if project != PROJECT:
             (settings_of(sb) / f"projects/{project}.json").write_text(written.read_text())
             credentials_service.enter()

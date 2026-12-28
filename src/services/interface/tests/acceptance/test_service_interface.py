@@ -7,6 +7,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -193,10 +194,10 @@ def test_INST_99_the_daemon_runs_without_bash_on_the_host(home):
     """INST-99: a service daemon needs no bash: with no bash on its PATH it starts and answers."""
     only = home / "only-bin"
     only.mkdir()
-    for name in ("python3", "sh", "env"):
-        found = shutil.which(name)
-        if found:
-            os.symlink(found, only / name)
+    for name in ("sh", "env"):
+        os.symlink(shutil.which(name), only / name)
+    (only / "python3").write_text(f'#!{shutil.which("sh")}\nexec "{sys.executable}" "$@"\n')  # no link: Python would not find through one the packages of the environment it is of
+    (only / "python3").chmod(0o755)
     d = Daemon(home, {**os.environ, "HOME": str(home), "PATH": str(only)})
     try:
         d.start()
@@ -446,4 +447,4 @@ def test_SVC_49_a_service_whose_hello_lacks_an_op_or_its_args_is_called_nothing(
     assert done.returncode != 0 and "container started" not in said, said
     assert heard, "the run never reached the credentials service"
     assert [r.get("op") for r in heard] == ["hello"] * len(heard), f"SVC-49: sent besides hello: {heard}"
-    assert "credentials" in said and any(op in said for op in ("open_run", "put", "token")), said
+    assert "credentials" in said and any(op in said for op in ("entered", "open_run", "put", "token")), said

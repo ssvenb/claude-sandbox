@@ -23,6 +23,7 @@ def handed_over(cred, tmp_path):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_bytes(data)
     cred.service.restart(CLAUDE_SANDBOX_CERTIFICATES=str(folder))
+    cred.sb.env["CLAUDE_SANDBOX_CERTIFICATES"] = str(folder)  # `cred` starts the run as a process of its own, which works its plan out itself
     for name, asks in (("asks", True), ("does-not", False)):
         cred.copy.plugin(name, {"priority": 50, "scope": "project", **({"hostCertificates": True} if asks else {})}, PLUGIN)
     return folder

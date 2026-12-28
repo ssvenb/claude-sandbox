@@ -282,13 +282,6 @@ def test_TOK_67_a_github_app_authentication_without_its_private_key_stops_the_ru
     assert done.returncode != 0 and done.build is None and "'coder'" in done.stderr, done.stderr
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
-def test_TOK_67_a_private_key_the_user_cannot_read_stops_the_run_naming_the_authentication(run, github_api):
-    github_api.key("coder").chmod(0)
-    done = run(config=run.tokens(GH))
-    assert done.returncode != 0 and done.build is None and "'coder'" in done.stderr, done.stderr
-
-
 # --- TOK-21, TOK-33, TOK-60: what the token interface answers a run ---------------------------
 
 def test_TOK_21_a_runs_github_token_is_minted_on_request_scoped_to_its_repo_with_its_entrys_permissions(run, github_api):

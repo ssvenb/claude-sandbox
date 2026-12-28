@@ -81,7 +81,7 @@ TOKENS = {"driver": f"{STATE}/driver.token", "executor": f"{STATE}/executor.toke
 ADDRESSES = "CLAUDE_SANDBOX_SERVICES"  # SVC-71
 PORTS = {"sandbox": 17810, "agent": 17811, "credentials": 17812, "plugin-data": 17813, "credproxy": 17814,
          "delegation": 17815, "poll": 17816}  # each service's name and its manifest's port (ARCHITECTURE.md)
-CALLERS = {"driver", "plugin", "agent", "poll", "container", "sibling", "executor", "holder"}  # SVC-25, SVC-27; `poll`: code without a run
+CALLERS = {"driver", "plugin", "agent", "poll", "container", "sibling", "executor", "stack-executor", "holder"}  # SVC-25, SVC-27; `poll`: code without a run; `executor`: a run's
 DATA = "plugin-data"  # the plugin data service's directory (SVC-10)
 DATA_FOLDERS = ("plugin_data", "plugin-data")  # its folder in src/services/ (SVC-02): the first is expected
 SANDBOX = ("sandbox", "sessions")  # the sandbox service (part 3): its folder in src/services/, its directory (SVC-10)
@@ -1284,9 +1284,9 @@ class Pending:
         there.write_text(Path(path).read_text())
 
     def enter(self) -> None:
-        """What the test has written until now is what the services keep, once they answer: at the test's start, and again wherever a test has changed it."""
+        """What the test has written until now is what the services keep, once they answer: at the test's start, and again wherever a test has changed it. What no save takes is laid beside them."""
         if self.daemon is not None and self.sandbox is not None and self.folder().is_dir():
-            entered.enter(self.daemon.home, self.folder())
+            entered.enter(self.daemon.home, self.folder(), lays=True)
 
     def keep_login(self, agent: str, data: bytes | str | None) -> None:
         """The agent service keeps this login of `agent` (None: none), as a sign-in left it (AGS-08): laid while that service is stopped, which is then as it was."""
@@ -1364,6 +1364,14 @@ class Pending:
         self.start(wait=True)
 
 
+def in_this_process(monkeypatch) -> None:
+    """A stage that a test runs in its own process (support.harness, support.plugins' `hosted`) has what the user has entered as the test wrote it (support/entered.py), as such a stage has it of its run's plan: it asks no service."""
+    from interfaces.driver.host import entered as the_drivers
+    from support.entered import authentications, standing_in
+    monkeypatch.setattr(the_drivers, "of", standing_in)
+    monkeypatch.setattr(the_drivers, "credentials", lambda env: type("Credentials", (), {"entered": staticmethod(lambda: authentications(env))}))
+
+
 @pytest.fixture(autouse=True)
 def credentials_service(request):
     """The credentials service's daemon in the HOME of a test that uses `sb` (see the module's
@@ -1377,6 +1385,7 @@ def credentials_service(request):
             return
         sb = request.getfixturevalue("sb")
         sb.env[ADDRESSES] = block.value
+        in_this_process(request.getfixturevalue("monkeypatch"))
         pending = Pending(sb)
         request.node.stash[PENDING] = pending
         yield pending

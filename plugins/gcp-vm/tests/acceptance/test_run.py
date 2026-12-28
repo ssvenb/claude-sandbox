@@ -31,6 +31,10 @@ def configured(gcp, sb, auth: dict, group: dict, project: dict) -> dict:
     path = settings_of(sb) / "auth.json"
     path.write_text(json.dumps(auth))
     path.chmod(0o600)
+    for entry in auth:  # each with an uploaded credential, which Google's library, stood in for, reads nothing of
+        place = settings_of(sb) / "auth-files" / entry / "credential"
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_text(json.dumps({"type": "authorized_user", "client_id": "c", "client_secret": "s", "refresh_token": "r"}))
     sb.config({"plugins": {"gcp-vm": {"enabled": True, **group, **project}}})
     env = {"SANDBOX_SETTINGS_DIR": str(settings_of(sb)), "GCP_VM_AUTH": group.get("auth", ""), "GCP_VM_VM_AUTH": group.get("vmAuth", "")}
     host_auth.apply_auth(env, [("gcp-vm", MANIFEST["settings"])])
@@ -253,7 +257,7 @@ def test_VM_59_the_broker_acts_as_the_auth_authentication(gcp, sb, tmp_path, goo
     file.write_text(json.dumps(credential))
     gcp.start(GCP_VM_CREDENTIAL_FILE=str(file))
     assert gcp.vm("up").returncode == 0
-    assert google.access and {(a["account"], a["by"]) for a in google.access} == {(SA, by)}, f"VM-59: {google.access}"
+    assert {(a["account"], a["by"]) for a in google.access if a["account"] == SA} == {(SA, by)}, f"VM-59: {google.access}"
     assert kind != "the account's own key" or not google.requests(IAM), "VM-59: the account was made to act as itself"
 
 

@@ -128,7 +128,7 @@ def pages(tmp_path, ui_dist):
     (tmp_path / "bin").mkdir()  # the Docker in whose containers its runs' processes and executors are (SBX-32)
     (tmp_path / "bin/docker").write_text(vscode_run.DOCKER)
     (tmp_path / "bin/docker").chmod(0o755)
-    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
+    env = {"PATH": f"{tmp_path}/bin:{Path(sys.executable).parent}:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
            "CLAUDE_SANDBOX_BROKER": "",
            "DOCKER_HOST": vscode_run.engine(tmp_path / "bin/docker")}
     host_environment(tmp_path, env)

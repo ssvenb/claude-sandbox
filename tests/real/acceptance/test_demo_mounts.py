@@ -77,7 +77,7 @@ def test_DEV_66_DEV_103_SBX_42_the_demo_mounts_the_mirror_what_the_siblings_pass
     (sb.home / ".claude").mkdir(exist_ok=True)
     (sb.home / ".claude/settings.json").write_text(json.dumps({"theme": "of-the-users-home"}))
     (sb.home / ".claude/.credentials.json").write_text(json.dumps({"claudeAiOauth": {"accessToken": "the-users-login"}}))
-    cred.copy.plugin("hands-on", {"scope": "project", "priority": 50, "sibling": True}, HANDS_ON)
+    cred.copy.plugin("hands-on", {"scope": "project", "priority": 20, "sibling": True}, HANDS_ON)
     binds = demo_binds({"dev-server": {**DEMO, "agentHome": True}, "data-mounts": {"enabled": True}, "hands-on": {"enabled": True},
                         "upstream-proxy": {"routes": [{"name": "one", "port": 47811, "upstream": "http://192.0.2.1:9"}, {"name": "agents", "port": 47812, "upstream": "http://192.0.2.1:9", "containers": "sandbox"}]}})
     copy = sb.home / f"{STATE}/agent/homes/claude/{sb.env['RUN_ID']}"

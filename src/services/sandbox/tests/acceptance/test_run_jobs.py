@@ -677,7 +677,9 @@ def test_SEC_101_a_run_and_its_jobs_need_no_service_key(cred):
     needs_services()
     cred.plugin("data", DATA)
     cred.service.start(wait=True)
+    cred.ok(cred("data"))  # entered, which takes a driver's token, and run once, while the key is there
     (cred.sb.home / KEY).unlink()
-    done = cred("data")
+    cred.sb.enter = lambda *_, **__: None  # and not entered again
+    done = cred("data", entered=False)
     assert done.returncode == 0, f"SEC-101: exit {done.returncode}\n{done.said}"
     assert [e.get("got") for e in done.log if e["what"] == "exit"] == ["kept"], done.log

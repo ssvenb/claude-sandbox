@@ -264,6 +264,7 @@ def test_SET_13_SET_37_the_roles_target_branch_is_handed_every_stage_as_TARGET_B
     host stage and in the sandbox."""
     own_checkout.plugin("probe", {"scope": "project"}, PROBE)
     configured.projects["p"]["plugins"] = {"probe": {"enabled": True}}
+    configured.system["groups"] = ["g", "other"]
     configured.roles["r"] = {"groupSettings": {"g": {"targetBranch": "release/2"}, "other": {"targetBranch": "x"}}}
     log = sb.tmp / "probe.jsonl"
     done = configured.run("--project", "p", "--role", "r", command=own_checkout.command, PROBE_LOG=str(log)).ok()
@@ -279,6 +280,7 @@ def test_SET_13_SET_37_SET_17_on_the_repos_default_branch_no_TARGET_BRANCH_is_ha
     own_checkout.plugin("probe", {"scope": "project"}, PROBE)
     configured.projects["p"]["plugins"] = {"probe": {"enabled": True}}
     if how == "the role sets one for another group":
+        configured.system["groups"] = ["g", "other"]
         configured.roles["r"] = {"groupSettings": {"other": {"targetBranch": "x"}}}
     elif how == "the project's roleTargetBranch is false":
         configured.roles["r"] = {"groupSettings": {"g": {"targetBranch": "dev"}}}

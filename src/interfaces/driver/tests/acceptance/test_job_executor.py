@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from acceptance import entered
 from acceptance.checkout import stood_in
 from acceptance.services import (ADDRESSES, ENVIRONMENT, EXECUTOR, SANDBOX, TOKENS, Daemon, RunsExecutor, StandIn, UsersExecutor,
                                  alive, has_executor, token, until)
@@ -166,7 +167,7 @@ def marks(tmp_path):
 
 @pytest.fixture
 def tree(tmp_path, marks, home):
-    """The checkout, and HOME's settings: project `project` with the plugin `worker` enabled."""
+    """The checkout, and what HOME's sandbox and credentials services keep: project `project` with the plugin `worker` enabled. The two run where a test has them do (`kept`); a job asks them for it."""
     copy = stood_in(tmp_path / "checkout")
     copy.plugin("worker", {"priority": 50, "scope": "project"}, PLUGIN.format(marks=str(marks)))
     settings = home / ".config/claude-sandbox"
@@ -178,7 +179,17 @@ def tree(tmp_path, marks, home):
     (settings / "auth.json").write_text("{}")
     (settings / "auth.json").chmod(0o600)
     assert has_executor(copy.root), f"JOB-01, JOB-03: there is no job executor ({EXECUTOR})"
+    entered.lay(home, settings)
     return copy
+
+
+@pytest.fixture
+def kept(home, tree, docker_env):
+    """The two services that a job of the stack's executor asks for the settings and the authentications (USR-04), of the checkout `tree`."""
+    started = [Daemon(home, {**os.environ, "HOME": str(home), **docker_env}, name=name, folder=folder, root=tree.root).start() for folder, name in (SANDBOX, ("credentials", "credentials"))]
+    yield started
+    for one in started:
+        one.stop()
 
 
 @pytest.fixture
@@ -188,7 +199,7 @@ def poll(home):
 
 
 @pytest.fixture
-def executor(home, tree, poll, marks):
+def executor(home, tree, poll, marks, kept):
     """The stack's executor, connected to the polling service."""
     ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home), "INHERITED": "the executor's own"}, root=tree.root)
     ex.start()
@@ -624,7 +635,7 @@ def test_SEC_100_the_stacks_executor_without_a_sound_token_says_which_file_and_c
         ex.stop()
 
 
-def test_JOB_04_INST_90_the_environment_files_variables_are_the_jobs_but_for_what_the_image_sets(home, tree, poll):
+def test_JOB_04_INST_90_the_environment_files_variables_are_the_jobs_but_for_what_the_image_sets(home, tree, poll, kept):
     """JOB-04, INST-90, INST-88, POLL-21: the jobs have every variable of the environment file, one that `--env` named among them, each character as it is, over those of the executor's container. PATH, HOME, the services' addresses and the variables that name certificates stay the container's, though the file has lines of them; the file itself is read by the program, and names no other to start."""
     odd = "a b=c $HOME 'q' \"d\" %h \\e \x0c\u2028\x85\x1c."  # the last four end a line for Python's splitlines() alone
     ours = {"PATH": os.environ["PATH"], "HOME": str(home), "SSL_CERT_FILE": "/of/the/image.crt", "GITHUB_API_URL": "http://of.the.container"}

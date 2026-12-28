@@ -2,6 +2,7 @@
 these have), a session that runs and a stand-in docker, whose VS Code container is a real one (vscode_run.py). Who gets past that container's port: test_vscode.py."""
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -42,7 +43,7 @@ def ui(ui):  # noqa: F811  the shared one, with the other services beside it
 
 def ui_env(ui, docker) -> dict:
     """The environment of a run on the machine `ui` runs on: its stand-in docker, never a host's broker."""
-    return {"PATH": f"{ui.tmp}/bin:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": "",
+    return {"PATH": f"{ui.tmp}/bin:{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": "",
             "DOCKER_HOST": vscode_run.engine(docker)}
 
 

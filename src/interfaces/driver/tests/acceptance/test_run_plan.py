@@ -138,11 +138,12 @@ class Planned:
         return path
 
     def gone(self) -> None:
-        """All of it taken out again: the project, the roles and the authentications."""
+        """All of it taken out again: the project, the roles and the authentications, but for the one that the group's profile names, which no save takes out (USR-19)."""
         for path in self.dir.iterdir():
             if path.name != "environment":
                 shutil.rmtree(path) if path.is_dir() else path.unlink()
         (self.dir / "settings.json").write_text(json.dumps(self.configured.system))  # the project group stays
+        (self.dir / "auth.json").write_text(json.dumps({"tok": self.configured.auth["tok"]}))
         self.service.enter()
 
     def driver(self, kind="run", run_id=RUN_ID) -> list[str]:

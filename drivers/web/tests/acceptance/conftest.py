@@ -1,6 +1,8 @@
 """Fixtures of these acceptance tests: the credentials service's daemon in the HOME of each test that
 uses `sb` (acceptance/services.py), as install.sh and systemd have it answer on a user's machine."""
 import os
+import sys
+from pathlib import Path
 
 import pytest
 from support.standins import beside
@@ -23,7 +25,7 @@ def standins(monkeypatch):
 @pytest.fixture
 def ui(ui):  # noqa: F811  the shared one, by name
     """The server with its services (support.web_fixtures), the credentials service among them, and what that fixture wrote entered (acceptance/entered.py)."""
-    env = {"PATH": f"{ui.tmp}/bin:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": ""}
+    env = {"PATH": f"{ui.tmp}/bin:{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": ""}
     daemon = served(ui.tmp, env, ui.root)
     yield ui
     if daemon is not None:

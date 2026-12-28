@@ -17,12 +17,14 @@ def home(board):
 def machine(board, **settings):
     """settings.json: the board's groups, with `settings` at its top level."""
     path = home(board) / "settings.json"
+    roles = home(board) / "roles.json"
+    roles.write_text(json.dumps({**json.loads(roles.read_text()), **ROLES}))  # there before a setting names one (USR-19)
     path.write_text(json.dumps({**json.loads(path.read_text()), **settings}))
     return path
 
 
 def ready(board, roles=ROLES):
-    (home(board) / "roles.json").write_text(json.dumps(roles))
+    (home(board) / "roles.json").lay(roles)  # past the save, which leaves no setting that names a role there is not (USR-19)
     board.reload()
     board.wait_for_selector(".starter .pick[aria-label='Role']")
 

@@ -145,6 +145,7 @@ def test_SEC_117_the_plans_files_are_in_the_executors_container_alone(host, one)
     for name in (s.own, s.agent):
         assert TOKEN not in everywhere(host, name), f"SEC-117: the login is in {name}"
     left = host.sh(f"grep -rl {TOKEN} {STATE} {kept(STATE)} 2>/dev/null; true").split()
+    left = [path for path in left if "/credentials/authentications/" not in path]  # where the credentials service keeps what the user has entered (AUTH-01)
     assert left and all(s.id in path for path in left), f"SEC-117: on the host the login lies outside the secrets of this session: {left}"
 
 

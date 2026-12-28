@@ -821,7 +821,7 @@ def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(po
     c = poll.start(["a"])
     c.get(poll.project)
     with Wire(address_of(poll.sb.home, "poll"), token(poll.sb.home, "driver"), timeout=20) as w:
-        assert "ok" in w.call("hello", views.identity())
+        assert "ok" in w.call("hello")
         try:
             w.send(w.request("get", {"project": poll.project, "pad": "x" * (1 << 20)}))
         except OSError:

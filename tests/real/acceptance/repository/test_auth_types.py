@@ -9,7 +9,7 @@ from support.harness import REPO
 # AUTH-16's table: type → (required, optional, secrets).
 TYPES = {
     "github-app": ({"appId", "privateKeyFile"}, {"host"}, set()),
-    "gcp-service-account": (set(), {"serviceAccount", "project", "credentialFile"}, set()),
+    "gcp-service-account": ({"serviceAccount"}, {"project", "credentialFile"}, set()),
     "api-key": ({"key"}, set(), {"key"}),
     "oauth2-client": ({"tokenUrl", "clientId", "clientSecret"}, {"audience"}, {"clientSecret"}),
     "netbird-pat": ({"key"}, {"managementUrl"}, {"key"}),

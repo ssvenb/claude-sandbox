@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from support.harness import REPO
@@ -70,7 +71,7 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
     home = short_tmp / "home"
     for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
         monkeypatch.setenv(name, value)
-    monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:/usr/bin:/bin")
+    monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:{Path(sys.executable).parent}:/usr/bin:/bin")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(settings))
     for name in ("XDG_STATE_HOME", "SANDBOX_DELEGATION_DIR", "PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
@@ -109,9 +110,10 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
             pass
     request.addfinalizer(cleanup)
 
-    def roles(given):
+    def roles(given, lays=False):
+        """`given` is what the user has of roles; with `lays`, though no save takes it (USR-19)."""
         (settings / "roles.json").write_text(json.dumps(given))
-        enter()
+        enter(lays)
     h.roles, h.enter = roles, enter
 
     def record_file(run_id):

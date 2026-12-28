@@ -68,11 +68,6 @@ class Refused(Exception):
     """Why a service daemon does not start (SVC-11, SVC-30, SVC-74)."""
 
 
-class Ending(Error):
-    """An error the connection ends with: answered, then nothing more is read from it (the polling
-    service's client of another settings directory, POLL-22)."""
-
-
 @dataclass
 class Caller:
     """Who sends a request (SVC-25, SVC-26): its kind (of CALLERS), its identity as a refusal names
@@ -635,7 +630,6 @@ class Service:
                     self._end(conn, reader)
                     return
                 call = None
-                ending = False
                 try:
                     try:
                         request = wire.decode(line)
@@ -654,13 +648,11 @@ class Service:
                         helloed = True
                     answer = {"ok": result}
                 except Error as e:
-                    answer, ending = e.answer(), isinstance(e, Ending)
+                    answer = e.answer()
                 except Exception as e:  # noqa: BLE001 - whatever it was, the client hears of it
                     self.log.debug(f"{getattr(call, 'op', '?')} failed", exc_info=True)  # LOG-06: a stack trace at debug alone
                     answer = Error("failed", f"{type(e).__name__}: {e}").answer()
                 self._send(conn, answer)
-                if ending:
-                    return
         except OSError:
             return
         finally:

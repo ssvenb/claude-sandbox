@@ -1,18 +1,17 @@
-"""Scopes: the files a setting is made in. Every setting the sandbox, an agent or a plugin declares
-sits in one of them, as its manifest says (`"scope"` on the setting, else on the manifest, else
+"""Scopes: where a setting is made. Every setting the sandbox, an agent or a plugin declares
+sits in one of these, which the sandbox service keeps (entered.py), as its manifest says (`"scope"` on the setting, else on the manifest, else
 "project"):
 
-    system   machine-wide: what concerns every sandbox       ~/.config/claude-sandbox/settings.json
-             (an agent's config directory, its mount and
-             token, certificates), and the project groups
+    system   machine-wide: what concerns every sandbox       settings.json
+             (an agent's profiles), and the project groups
              ("groups")
-    group    per project group: what every project of it     ~/.config/claude-sandbox/groups/<name>.json
+    group    per project group: what every project of it     groups/<name>.json
              shares (who works on the repo: the
              branch prefix, commit author, branch guard)
-    project  per project: everything else (its repo, its     ~/.config/claude-sandbox/projects/<name>.json
+    project  per project: everything else (its repo, its     projects/<name>.json
              group, its agent, Node, setup, dev server,
              routes, sudo, Docker)
-    role     what a role assigns for each project group:     ~/.config/claude-sandbox/roles.json,
+    role     what a role assigns for each project group:     roles.json,
              its authentication methods (the                a role per key, under
              tokens), where its work lands and on what (the  "groupSettings"
              sandbox's targetBranch, model, effort)
@@ -31,11 +30,11 @@ its group's, the role's part for that group (`role_part`) and the system's.
 from __future__ import annotations
 
 import copy
-import json
 import re
-from pathlib import Path
 
 from common.host import Die
+
+from . import entered
 
 SCOPES = ("system", "group", "role", "project", "profile")
 # What a file of that scope holds besides the declared settings.
@@ -49,65 +48,42 @@ WHERE = {"system": "the sandbox's settings", "group": "the project group's setti
          "project": "the project's file", "profile": "an agent's profile (.agents[\"<agent>\"].profiles in the sandbox's settings)"}
 
 
-# USR-21: what a message about one of the user's own files that cannot be read ends with. Whether it is not there or not mounted, a container cannot tell.
-SEEN = "the sandbox sees only what ./install.sh mounted: run ./install.sh to have it mount the path, with --mount DIR where no setting names it"
+SYSTEM, ROLES = "settings.json", "roles.json"  # what a message calls each: the names that they have in an export (entered.py)
 
 
-def settings_dir(env: dict) -> Path:
-    """The sandbox's settings directory (SET-31): SANDBOX_SETTINGS_DIR, else ~/.config/claude-sandbox.
-    Every file of it has a fixed name: settings.json, roles.json, auth.json, groups/<name>.json,
-    projects/<name>.json; no other variable names one of them. POLL-22 holds a polling service's
-    clients to it. Absolute: a relative SANDBOX_SETTINGS_DIR is taken from the working directory, and
-    the host stages are handed it so (AUTH-24)."""
-    return Path(env.get("SANDBOX_SETTINGS_DIR") or Path(env.get("HOME") or Path.home()) / ".config/claude-sandbox").absolute()
+def group_file(name: str) -> str:
+    """A project group's own settings, as a message calls them."""
+    return f"groups/{name}.json"
 
 
-def roles_file(env: dict) -> Path:
-    return settings_dir(env) / "roles.json"
-
-
-def system_file(env: dict) -> Path:
-    return settings_dir(env) / "settings.json"
-
-
-def _read(path: Path, what: str) -> dict:
-    try:
-        found = json.loads(path.read_text())
-    except FileNotFoundError:
-        if path.is_symlink():
-            raise Die(f"{what} '{path}' is a link that leads to no file here: {SEEN}.") from None
-        return {}
-    except (OSError, ValueError, UnicodeDecodeError):
-        found = None
+def _object(found, what: str) -> dict:
     if not isinstance(found, dict):
-        raise Die(f"{what} '{path}' must be a JSON object.")
+        raise Die(f"{what} must be a JSON object.")
     return found
 
 
-def group_file(env: dict, name: str) -> Path:
-    """A project group's own settings: what every project of it shares."""
-    return settings_dir(env) / "groups" / f"{name}.json"
-
-
 def load_group(env: dict, name: str) -> dict:
-    """A project group's settings: {} without its file."""
-    return _read(group_file(env, name), f"Group '{name}' settings")
+    """A project group's settings: {} where none were entered."""
+    return _object(entered.of(env).group(name) or {}, f"Group '{name}' settings")
 
 
 def load_roles(env: dict) -> dict:
-    """Every role, by name: {} without the file."""
-    path = roles_file(env)
-    roles = _read(path, "Roles")
-    for name, role in roles.items():
+    """Every role, by name."""
+    return check_roles(entered.of(env).roles)
+
+
+def check_roles(roles) -> dict:
+    """`roles`, once each has a role's name and is an object."""
+    for name, role in _object(roles, ROLES).items():
         if not ROLE_NAME.fullmatch(name):
-            raise Die(f"Roles '{path}': '{name}' is not a role name (letters, digits, '_', '-' and '.').")
+            raise Die(f"{ROLES}: '{name}' is not a role name (letters, digits, '_', '-' and '.').")
         if not isinstance(role, dict):
-            raise Die(f"Roles '{path}': .{name} must be an object.")
+            raise Die(f"{ROLES}: .{name} must be an object.")
     return roles
 
 
 def load_system(env: dict) -> dict:
-    return _read(system_file(env), "Settings")
+    return _object(entered.of(env).system, SYSTEM)
 
 
 def groups(system: dict, where: str = "Settings") -> list[str]:
@@ -221,5 +197,5 @@ def pick_role(env: dict, roles: dict, asked: str = "") -> str:
     none. Every project can be started as every role."""
     name = asked or next(iter(roles), "")
     if name and name not in roles:
-        raise Die(f"No role '{name}' in {roles_file(env)} (it has: {', '.join(sorted(roles)) or 'none'}).")
+        raise Die(f"No role '{name}' in {ROLES} (it has: {', '.join(sorted(roles)) or 'none'}).")
     return name

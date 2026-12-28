@@ -14,6 +14,7 @@ from services.poll.host import compose
 from common.host import Die
 from interfaces.driver.host.stage import Stage
 from acceptance.services import settings_of
+from support.entered import folder
 from support.harness import REPO, host_config
 
 from interfaces.agent.host import agents
@@ -115,7 +116,7 @@ def view_env(sb, env: dict) -> dict:
     """sb's environment as the polling service's jobs have it for sb's project ("project" of the
     settings directory's projects/: the project file sb.config wrote), with `env`."""
     merged = sb._env(env)
-    projects = host_config.projects_dir(merged)
+    projects = folder(merged) / "projects"
     if "PROJECT_CONFIG_FILE" in merged and not (projects / "project.json").exists():
         projects.mkdir(parents=True, exist_ok=True)
         (projects / "project.json").symlink_to(merged["PROJECT_CONFIG_FILE"])

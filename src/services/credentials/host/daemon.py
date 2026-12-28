@@ -21,9 +21,11 @@ Its ops, on the service interface (services/interface):
                                       (`project`, whose providers its catalog job names); each mint a job (CRED-11),
                                       an answer reused for the time it gives, in memory alone (CRED-12)
     has_token(type)                   whether a provider enabled in the run would answer, minting nothing
+    settings, google                  the driver's: the authentications that the user has entered, and the sandbox's own identity at Google
+    entered, authentication, changes  the stack's executor's: the same as whoever goes by them has them (authentications.py)
 
 It names no plugin, reads no manifest and imports no plugin's code: every mint, provider and catalog
-is a job of a job executor's (SVC-41): a run's of the run's own, a polling job's of the user's. The
+is a job of a job executor's (SVC-41): a run's of the run's own, a polling job's of the stack's. The
 standard library alone.
 """
 from __future__ import annotations
@@ -45,8 +47,9 @@ from orchestration.host.storage import Storage  # noqa: E402
 from services.credentials.host import tokens  # noqa: E402
 from services.credentials.host.limits import DATA_MAX, INTERVAL, TIMEOUT, name_ok, whole  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
-from services.interface.server.jobs import USERS, UserFiles  # noqa: E402
+from services.interface.server.jobs import STACKS, Watching  # noqa: E402
 from services.credentials.host import contract  # noqa: E402
+from services.credentials.host.authentications import COLLECTIONS, Authentications  # noqa: E402
 
 TICK = 60  # seconds between two looks at a run's deadlines
 PROVIDER_TIMEOUT = 30  # seconds a provider's mint has (CRED-11)
@@ -92,7 +95,8 @@ class Credentials(Service):
     def __init__(self):
         super().__init__("credentials", run_args={"credentials": ("array", False), "providers": ("array", False)},
                          log=get_logger("credentials"), has_jobs=True)
-        self.files = UserFiles(self.jobs)  # the user's files a project's configuration is read from (USR-04, USR-05)
+        self.files = Watching(self.jobs)  # what a project's configuration is read from (USR-04, USR-05)
+        self.authentications = Authentications(self)
         self.reused: dict = {}  # (configuration, type, which): (token, until, those files, files.mark() before): in memory alone (CRED-12)
         self.reuse_lock = threading.Lock()
         self.catalogs: dict = {}  # project: (its configuration's providers, {file: version} it was read from, files.mark() before), as last answered
@@ -107,7 +111,11 @@ class Credentials(Service):
         self.op("has_token", args=contract.declared("has_token"), callers=("plugin", "agent"))(self.has_token)
 
     def namespace(self, env):
-        return Storage("credentials", RUNS, env)
+        return Storage("credentials", {**RUNS, **COLLECTIONS}, env)
+
+    def serve(self) -> None:
+        self.authentications.start()
+        super().serve()
 
     def ask(self, op: str, **fields):
         """The runtime port's answer, in this service's HOME, or its error as the wire's."""
@@ -122,7 +130,7 @@ class Credentials(Service):
         return f"credentials/{run_id}"
 
     def connected(self, identity: str) -> None:
-        if identity == USERS:
+        if identity == STACKS:
             self.files.connected()
 
     # --- a run ----------------------------------------------------------------------------------
@@ -344,7 +352,7 @@ class Credentials(Service):
         if providers is None:  # a project's: what its catalog job names (CRED-13), asked each time
             providers, files = self.providers_of(project, mark)
             # A token reused for the configuration before it changed is not its own (CRED-15): neither where it has other providers, nor
-            # once the user's executor told that a file it was read from has changed (USR-05).
+            # once the stack's executor told that one of what it was read from has changed (USR-05).
             key, read = (*key, json.dumps(providers, sort_keys=True)), list(files)
         cached = (key, type, which)
         with self.reuse_lock:
@@ -379,12 +387,12 @@ class Credentials(Service):
         return {"token": None, "why": tokens.why(type, run is None), "said": "".join(told)}
 
     def providers_of(self, project: str, mark: int) -> tuple[list, dict]:
-        """The token providers the project's configuration has now, and the files that is read from, watched from here on. With no user's executor
+        """The token providers the project's configuration has now, and the files that is read from, watched from here on. With no stack's executor
         to ask, what it said last, as long as none of them is known to have changed (USR-09)."""
         known = self.catalogs.get(project)
 
         def goes_on() -> bool:
-            return known is not None and bool(known[1]) and USERS not in self.jobs.executors and self.files.fresh(known[1], known[2])
+            return known is not None and bool(known[1]) and STACKS not in self.jobs.executors and self.files.fresh(known[1], known[2])
         if goes_on():  # not asked for then: it would be waited for (JOB-06)
             return known[:2]
         try:

@@ -1,7 +1,7 @@
-"""Authentications: every identity, key and token a sandbox may use, configured once on YOUR
-machine, outside every project, each under a name:
+"""Authentications: every identity, key and token a sandbox may use, configured once,
+outside every project, each under a name, and kept by the credentials service (entered.py):
 
-    ~/.config/claude-sandbox/auth.json        (auth.json in SANDBOX_SETTINGS_DIR, SET-31; chmod 600)
+    auth.json
     {
       "coder":    {"type": "github-app", "appId": "123456"},
       "reviewer": {"type": "github-app", "appId": "234567"},
@@ -28,24 +28,27 @@ they need not know. A setting of type "auth" without `fills` names an entry its 
 directory it is in as SANDBOX_SETTINGS_DIR, an absolute path: AUTH-19, AUTH-24). The web UI offers the names of the entries of the right type.
 
 A field ending in "File" (a private key, a credentials JSON) is not in the entry, nor configured
-anywhere: each has its one fixed place under the entry's name (file_path), uploaded there through
-the web UI (readable by you alone).
+anywhere: it is a file of its own under the entry's name, uploaded through the web UI. Where the stages are
+handed the entry, it lies at its place in their settings directory (file_path).
+
+An entry of the type GOOGLE without a `credentialFile` of its own is on the sandbox's own identity
+(AUTH-38), once the user has registered it with Google: whoever mints with it is handed a credential in that file's place (USR-12).
 """
 from __future__ import annotations
 
 import json
-import os
 import re
-import stat
-from pathlib import Path
 
 from interfaces.agent.host.agents import agent_root
 from interfaces.plugin.host.plugins import plugin_root
 from common.host import Die
 
-from . import scopes
+from . import entered
 from .config import expand_kinds, tostring
 
+FILE = "auth.json"  # what a message calls the authentications
+GOOGLE = "gcp-service-account"
+CREDENTIAL, CREDENTIAL_FILE = "credential", "credentialFile"  # an uploaded Google credential: as a file, and the field it is
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 TYPE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 FIELD = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
@@ -99,63 +102,33 @@ def file_field(field: str) -> bool:
     return field.endswith("File")
 
 
-def files_dir(env: dict) -> Path:
-    """Where the entries' files are: one directory per entry, next to the authentications' file."""
-    return auth_file(env).parent / "auth-files"
-
-
-def file_path(env: dict, name: str, field: str) -> Path:
-    """The one place of the entry `name`'s file `field` (privateKeyFile: <files_dir>/<name>/privateKey)."""
+def file_path(settings: str, name: str, field: str) -> str:
+    """The one place of the entry `name`'s file `field` in the settings directory `settings` that a stage is handed (AUTH-24): privateKeyFile is
+    auth-files/<name>/privateKey there."""
     if not file_field(field):
         raise Die(f"{field} is not a file of an authentication")
     if not NAME.fullmatch(name or ""):
         raise Die(f"Authentication '{name}': a name with a file takes letters, digits, '_', '-' and '.' only.")
-    return files_dir(env) / name / field.removesuffix("File")
+    return f"{settings}/auth-files/{name}/{field.removesuffix('File')}"
 
 
-def files_of(env: dict, name: str, most: int) -> dict[str, bytes]:
-    """What the files in the entry `name`'s place hold (AUTH-03), {the field's name without File: its bytes}: none for a name that
-    has no place. Die for one of more than `most` bytes, which it names."""
-    found = {}
-    folder = files_dir(env) / name if NAME.fullmatch(name) else None
-    for path in sorted(folder.iterdir()) if folder is not None and folder.is_dir() else ():
-        data = read_file(path, most)
-        if data is not None:
-            found[path.name] = data
-    return found
-
-
-def read_file(path: Path, most: int) -> bytes | None:
-    """What the regular file at `path` holds, None for anything else (a fifo would never end). Die for more than `most` bytes."""
-    with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            return None
-        data = f.read(most + 1)
-    if len(data) > most:
-        raise Die(f"{path} is more than {most >> 10} KiB")
-    return data
-
-
-def auth_file(env: dict) -> Path:
-    return scopes.settings_dir(env) / "auth.json"  # SET-31: no SANDBOX_AUTH_FILE
+def on_the_sandboxs(name: str, found: dict) -> dict:
+    """What the credentials service answered to mint with for the entry `name`, one without a credential of its own: {provider, token}. USR-14: Die where there is none."""
+    google = found.get("google") or {}
+    if not google.get("token"):
+        raise Die(f"Authentication '{name}' has no Google credential: {google.get('why') or 'nothing was signed for it'}. In the web UI's menu General, register the sandbox with "
+                  "Google (what to do there is shown), or upload a credential file for this authentication.")
+    return google
 
 
 def load(env: dict) -> dict:
-    """Every entry of the file, {} without one. Refused while anyone but you may read it: it holds
-    keys and tokens."""
-    path = auth_file(env)
-    try:
-        if path.stat().st_mode & 0o077:
-            raise Die(f"Authentications '{path}' hold keys and tokens: make the file readable by you alone (chmod 600 {path}).")
-        entries = json.loads(path.read_text())
-    except FileNotFoundError:
-        if path.is_symlink():
-            raise Die(f"Authentications '{path}' is a link that leads to no file here: {scopes.SEEN}.") from None
-        return {}
-    except (OSError, ValueError, UnicodeDecodeError):
-        entries = None
+    """Every entry, by name."""
+    return check_entries(entered.of(env).entries)
+
+
+def check_entries(entries) -> dict:
     if not isinstance(entries, dict) or not all(isinstance(e, dict) for e in entries.values()):
-        raise Die(f"Authentications '{path}' must be a JSON object of entries keyed by name.")
+        raise Die(f"Authentications '{FILE}' must be a JSON object of entries keyed by name.")
     return entries
 
 
@@ -167,19 +140,18 @@ def names(env: dict, types) -> list[str]:
 
 def entry(env: dict, name: str, kind: str, entries: dict | None = None, known: dict | None = None) -> dict:
     """The entry `name`, which must be a complete `kind`."""
-    path = auth_file(env)
     known = types(env) if known is None else known
     if kind not in known:
         raise Die(f"No plugin or agent declares the authentication type '{kind}' (they declare: {', '.join(sorted(known)) or 'none'}).")
     entries = load(env) if entries is None else entries
     found = entries.get(name)
     if found is None:
-        raise Die(f"No authentication '{name}' in {path} (it has: {', '.join(sorted(entries)) or 'none'}).")
+        raise Die(f"No authentication '{name}' in {FILE} (it has: {', '.join(sorted(entries)) or 'none'}).")
     if found.get("type") != kind:
-        raise Die(f"Authentication '{name}' in {path} is a {found.get('type')}, not a {kind}.")
+        raise Die(f"Authentication '{name}' in {FILE} is a {found.get('type')}, not a {kind}.")
     missing = [f for f in known[kind]["required"] if not file_field(f) and found.get(f) in (None, "")]
     if missing:
-        raise Die(f"Authentication '{name}' in {path} lacks {', '.join(missing)}.")
+        raise Die(f"Authentication '{name}' in {FILE} lacks {', '.join(missing)}.")
     return found
 
 
@@ -187,7 +159,8 @@ def apply_auth(env: dict, owners) -> list[str]:
     """For each (owner, settings) — the enabled plugins and the agent — checks the entry each of its
     "auth" settings names, and fills, in place, the variables of those with `fills`. One without
     (a token that its owner's proxy reads itself) is checked all the same, so a name
-    that is not there stops the run before anything starts. The names used."""
+    that is not there stops the run before anything starts. A file's variable names its place in the
+    settings directory that `env` has. The names used."""
     used, entries, known = [], None, None
     for owner, settings in owners:
         for spec in expand_kinds(settings):
@@ -204,11 +177,12 @@ def apply_auth(env: dict, owners) -> list[str]:
             for key, var in (spec.get("fills") or {}).items():
                 if file_field(key):  # a required one even while missing: its stage says where it belongs
                     try:
-                        path = file_path(env, name, key)
+                        path = file_path(env["SANDBOX_SETTINGS_DIR"], name, key)
                     except Die as e:
                         raise Die(f"{owner}: {spec['env']}={name}: {e}") from None
-                    if key in required or path.is_file():
-                        env[var] = str(path)
+                    # An entry on the sandbox's own identity has a credential there too (USR-12); one with neither stops the run's start (USR-14)
+                    if key in required or key in entered.of(env).files.get(name, {}) or key == CREDENTIAL_FILE and spec["auth"] == GOOGLE:
+                        env[var] = path
                 elif found.get(key) not in (None, ""):
                     env[var] = tostring(found[key])
             if name not in used:  # a kind of two lists (a role's and a view's) is one

@@ -10,7 +10,7 @@ def signing_agent(tmp_path, monkeypatch):
     hyperlink), then takes the code from stdin, and leaves its login in ~/.a/login.json. `prog` is put in tmp_path; the caller puts it on a PATH."""
     agents = tmp_path / "agents"
     (agents / "a").mkdir(parents=True)
-    (agents / "a/agent.json").write_text(json.dumps({"signIn": ["prog", "login"], "userFiles": [{"default": "~/.a", "kind": "directory", "writes": ["login.json"]}]}))
+    (agents / "a/agent.json").write_text(json.dumps({"signIn": ["prog", "login"], "login": ".a/login.json"}))
     (agents / "b").mkdir()
     (agents / "b/agent.json").write_text("{}")
     from interfaces.agent.host import agents as agent_interface

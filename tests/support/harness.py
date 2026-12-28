@@ -135,6 +135,11 @@ def checkout(dest: Path, plugins_dir=None, agents_dir=None):
     return made
 
 
+def settings_folder(env) -> Path:
+    from support.entered import folder  # which has this module's paths to find the driver interface
+    return folder(env)
+
+
 class Sandbox:
     """A throwaway project checkout, home directory and stub bin dir for one test."""
 
@@ -180,7 +185,7 @@ class Sandbox:
         if (agent := self.env.get("AGENT")) and agent != default_agent():  # of a run that says no other: its group's
             parts["group"].setdefault("agent", agent)
         path = self.tmp / "project.json"
-        settings = scopes.settings_dir(self.env)
+        settings = settings_folder(self.env)
         settings.mkdir(parents=True, exist_ok=True)
         roles, system = settings / "roles.json", settings / "settings.json"
         group = parts["project"].setdefault("group", "test")
@@ -286,7 +291,7 @@ class Sandbox:
         try:
             project = host_config.load_project(merged, group=group)
             host_config.apply_settings(merged, project)
-            merged["SANDBOX_SETTINGS_DIR"] = str(scopes.settings_dir(merged))  # as run.sh hands every stage (AUTH-24)
+            merged["SANDBOX_SETTINGS_DIR"] = str(settings_folder(merged))  # as run.sh hands every stage (AUTH-24)
         except driver.Die as e:
             return Run(1, "", f"❌ {e}\n")
         config = json.dumps(project.config) if project.config is not None else ""

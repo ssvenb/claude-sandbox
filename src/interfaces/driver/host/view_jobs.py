@@ -1,6 +1,7 @@
 """The polling service's jobs (jobs.py): a project's plugins and what they registered (catalog), a source's calls
 (worker), an action, a status command, a token of a view's (view-provide), each on the project's configuration without a role
-(POLL-04), from the user's executor's environment less every setting of the sandbox's (POLL-21)."""
+(POLL-04), from the stack's executor's environment less every setting of the sandbox's (POLL-21). The plugins' code finds the authentications that the configuration
+names in a settings directory of the job's own (AUTH-24), which goes with the job (executor.py's `apart`)."""
 from __future__ import annotations
 
 import json
@@ -13,19 +14,13 @@ from interfaces.agent.host.agents import resolve_agent
 from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, providers_of, view_env
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve
 
-from . import run_jobs, versions, views
-from .auth import apply_auth
-from .config import apply_settings, check_repo, declared, load_project, project_file, project_group, projects_dir, without_settings
+from . import auth, config, entered, plan, run_jobs
+from .config import apply_settings, check_repo, declared, load_project, project_group, project_there, without_settings
 from .runs import environ
-from .scopes import group_file, settings_dir, system_file
 
 # The core's, which a view has none of or takes from the project alone: never the executor's environment's.
 CORE = ("REPO_URL", "RUN_BRANCH", "PUSH_PATHS", "PUSH_DENIED_PATHS", "SANDBOX_ROLE", "SANDBOX_GROUP", "PROJECT_CONFIG_FILE",
         "PROJECT_CONFIG_JSON", "RUN_ID", "RUN_DATE", "RESUME", "SANDBOX_DEMO")
-
-
-def paths() -> dict:
-    return views.identity()
 
 
 def _configuration(env: dict):
@@ -42,8 +37,7 @@ class Context:
         env = without_settings(base, declared(base))
         for core in CORE:
             env.pop(core, None)
-        self.file = project_file(env, name)
-        env["PROJECT_CONFIG_FILE"] = str(self.file)
+        env["PROJECT_CONFIG_FILE"] = project_there(env, name)
         project = _configuration(env)
         env["SANDBOX_ROLE"], env["SANDBOX_GROUP"] = "", project.group
         apply_settings(env, project, {})
@@ -54,13 +48,16 @@ class Context:
         self.root = plugin_root()
         self.enabled = resolve(discover(self.root), env, project, self.agent.name, self.agent.manifest.get("features", ()))
         env["SANDBOX_DEMO"] = "0"
-        env["SANDBOX_SETTINGS_DIR"] = str(settings_dir(env))  # AUTH-24
+        env["SANDBOX_SETTINGS_DIR"] = str(entered.settings_dir())  # AUTH-24
         self.notes: list[str] = []  # what the view says of the project itself
+        owners = [config.Owner(("agents", self.agent.name), self.agent.manifest), *(config.Owner(("plugins", p.name), {"settings": p.settings}) for p in self.enabled)]
         try:
-            apply_auth(env, [(p.name, p.settings) for p in self.enabled]
-                       + [(f"agents/{self.agent.name}", self.agent.manifest.get("settings") or [])])
+            auth.apply_auth(env, [(p.name, p.settings) for p in self.enabled]
+                            + [(f"agents/{self.agent.name}", self.agent.manifest.get("settings") or [])])
         except Die as e:  # a project that cannot start a run yet (no App key, say) still has pull requests to show
             self.notes.append(f"Its authentications: {e}")
+        self.names, minted = plan.names(env, project, owners)
+        entered.laid_out(env, self.names, minted)
         self.env = environ(env, config=project.config, agent_dir=self.agent.dir,
                            enabled=[p.name for p in self.enabled], resume="0")
 
@@ -76,21 +73,21 @@ class Context:
         return load(p, self.root) if p.python else None
 
 
-def read_from(name: str, environ_: dict | None = None) -> dict:
-    """What project `name`'s configuration without a role is read from, the versions of each as they are now: None for one that is not there
-    (USR-09, POLL-27). Each by the real path of its directory, as the service has the projects' (views.identity())."""
+def read_from(name: str, names=(), environ_: dict | None = None) -> dict:
+    """What project `name`'s configuration without a role is made of, with the authentications `names`: the version that each had as it was read, None for one that
+    is not there (USR-09, POLL-27)."""
     env = dict(os.environ if environ_ is None else environ_)
     group = project_group(env, name)
-    files = (projects_dir(env) / f"{name}.json", system_file(env), *([group_file(env, group)] if group else []))
-    return {str(f): versions.version(f) for f in (file.parent.resolve() / file.name for file in files)}
+    return {one: entered.of(env).version(one) for one in (f"project:{name}", "system", *([f"group:{group}"] if group else []), *(f"auth:{n}" for n in names))}
 
 
 def cataloged(name: str) -> dict:
-    """The catalog's verdict: {"ok": catalog(), its `files` among it} or {"error": why, "files"}: what it was read from, as that was before it
-    was, so that a change since is told of (USR-09)."""
+    """The catalog's verdict: {"ok": catalog(), its `files` among it} or {"error": why, "files"}: what it was made of, as that was when it was
+    read, so that a change since is told of (USR-09)."""
     files = read_from(name)
     try:
-        return {"ok": {**in_process(lambda: catalog(name), TIMEOUT), "files": files}}
+        found = in_process(lambda: catalog(name), TIMEOUT)
+        return {"ok": {**found, "files": read_from(name, found.pop("authentications"))}}
     except Exception as e:  # noqa: BLE001 - whatever it was, the service says it
         return {"error": str(e) or type(e).__name__, "files": files}
 
@@ -117,7 +114,7 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
                              **({"events": list(api.declared_events[n])} if n in api.event_fns else {})}
                             for n, s in api.sources.items()]
         plugins.append(entry)
-    return {"agent": ctx.agent.name, "repo": ctx.repo, "plugins": plugins, "sources": sources, "notes": ctx.notes,
+    return {"agent": ctx.agent.name, "repo": ctx.repo, "plugins": plugins, "sources": sources, "notes": ctx.notes, "authentications": ctx.names,
             # The token providers of the configuration without a role, for the credentials service (CRED-13).
             "providers": providers_of(loaded)}
 

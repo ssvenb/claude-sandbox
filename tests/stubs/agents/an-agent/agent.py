@@ -1,11 +1,7 @@
-"""A stand-in agent's host side: the run's copy of the user's config directory without its login, and its token through the credential proxy."""
+"""A stand-in agent's host side: the run's home copy, and its token through the credential proxy."""
 from pathlib import Path
 
-from interfaces.service.host.client import Error
-
-LOGIN = "login.json"
 PORT = 47900
-ON, OFF = ("1", "true", "yes", "on"), ("0", "false", "no", "off")
 
 
 def register(api):
@@ -14,21 +10,9 @@ def register(api):
 
 
 def home(run):
-    mount = run.env.get("AN_AGENT_HOME_MOUNT") or "0"
-    if mount not in ON + OFF:
-        run.die(f"AN_AGENT_HOME_MOUNT must be 0 or 1 (got: {mount})")
-    if mount in OFF:
-        return
-    configured = run.env.get("AN_AGENT_HOME_DIR") or "~/.an-agent"
-    source = Path(run.env.get("HOME", ""), configured[2:]) if configured.startswith("~/") else Path(configured)
-    copy = run.agent_home()
-    try:
-        run.agent_home_copy(source, ".", (LOGIN,))
-    except Error as e:
-        if e.kind != "not_found":
-            raise
-        run.die(f"there is no config directory at {source} (AN_AGENT_HOME_DIR), or turn AN_AGENT_HOME_MOUNT off: {e.message}")
-    run.pass_volume(copy, "/home/node/.an-agent")
+    """The run's home copy, where the test wants its conversations to outlive its container."""
+    if run.env.get("AN_AGENT_KEEPS_HOME"):
+        run.pass_volume(run.agent_home(), "/home/node/.an-agent")
 
 
 def start(run):

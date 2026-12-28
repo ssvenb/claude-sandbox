@@ -39,6 +39,16 @@ def standins(request, monkeypatch):
     return component
 
 
+@pytest.fixture(autouse=True)
+def entered_here(standins, request, monkeypatch):
+    """In this process a unit or an integration test has what the user has entered in a directory of its own (support/entered.py)."""
+    if standins or "acceptance" not in request.path.parts:
+        from interfaces.driver.host import entered
+        from support.entered import authentications, standing_in
+        monkeypatch.setattr(entered, "of", standing_in)
+        monkeypatch.setattr(entered, "credentials", lambda env: type("Credentials", (), {"entered": staticmethod(lambda: authentications(env))}))
+
+
 @pytest.fixture
 def sb(tmp_path, monkeypatch, standins) -> Sandbox:
     """A throwaway project; its agent is the stand-in's where the test has those, or the agent whose test it is."""

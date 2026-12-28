@@ -1,22 +1,25 @@
-"""The settings, as a driver shows and saves them (USR-19): this machine's, the project groups', the projects', the roles', the
-authentications and their files. A driver opens none of these files (USR-01): each function here asks the sandbox service, which has the
-user's executor read or save them in the settings directory (settings_job.py, which checks what is saved and says no secret's value).
+"""What the user has entered, as a driver shows and saves it (USR-19): this machine's settings, the project groups', the projects', the roles', which the sandbox
+service keeps, and the authentications with their files, which the credentials service does. Each has the stack's executor check what is saved
+(settings_job.py, which says no secret's value).
 
     read(what)                  what the file holds now, None where there is none: what being `system`, `group:<name>`, `project:<name>`,
-                                `roles` or `auth` (the authentications: {exists, config, files}, each secret masked)
+                                `roles` or `auth` (the authentications: {config, files}, each secret masked)
     projects(), groups()        {each project: the group its file names, "" for none}; {each project group: the agent its runs take}, in their order
     save(what, value)           the file replaced by `value`, once it is one the sandbox takes; of `role:<name>`, that role alone put in the roles'
     save_file(entry, field, data)   an authentication's file put at its place
-    remove(what)                a project's or a group's file gone, `role:<name>` that role, `file:<entry>/<field>` an authentication's file
+    remove(what)                a project's or a group's file gone, `role:<name>` that role
+    remove_file(entry, field)   an authentication's file gone
+    google(…)                   the sandbox's own identity at Google: what there is of it, or, of a check, what Google said (AUTH-37 to AUTH-46)
 
 Each takes the environment to go by last (this process's: where the service is). What cannot be is a ValueError with why (NotFound, Conflict among them);
-a Die says that the sandbox service or the user's executor does not answer, or could not write."""
+a Die says that the service or the stack's executor does not answer, or could not keep it."""
 from __future__ import annotations
 
 import json
 
 from common.host import Die
 from interfaces.service.host.client import Error
+from interfaces.service.host.credentials import Credentials
 from interfaces.service.host.sandbox import Settings
 
 MOST = 640 << 10  # bytes a file may hold that is saved (USR-19)
@@ -54,36 +57,45 @@ def written(value) -> bytes:
     return within(json.dumps(value, indent=2).encode() + b"\n")
 
 
-def _asked(env, op: str, *args):
+def _asked(call, *args, **how):
     try:
-        return getattr(Settings(env), op)(*args)
+        return call(*args, **how)
     except Error as e:
         raise KINDS.get(e.kind, Die)(e.message) from None
 
 
 def read(what: str, env=None) -> dict | None:
     try:
-        return _asked(env, "read", what)
+        return _asked(Credentials(env=env).read) if what == "auth" else _asked(Settings(env).read, what)
     except NotFound:
         return None
 
 
 def projects(env=None) -> dict:
-    return _asked(env, "read", "projects")
+    return _asked(Settings(env).read, "projects")
 
 
 def groups(env=None) -> dict:
-    return _asked(env, "read", "groups")
+    return _asked(Settings(env).read, "groups")
 
 
 def save(what: str, value: dict, env=None) -> None:
     written(value)  # looked at here too: what is far too large does not fit a request (SVC-22)
-    _asked(env, "save", what, value)
+    _asked(Credentials(env=env).save, value) if what == "auth" else _asked(Settings(env).save, what, value)
 
 
 def save_file(entry: str, field: str, data: bytes, env=None) -> None:
-    _asked(env, "save_file", entry, field, within(data))
+    _asked(Credentials(env=env).save_file, entry, field, within(data))
 
 
 def remove(what: str, env=None) -> None:
-    _asked(env, "remove", what)
+    _asked(Settings(env).remove, what)
+
+
+def remove_file(entry: str, field: str, env=None) -> None:
+    _asked(Credentials(env=env).remove_file, entry, field)
+
+
+def google(env=None, **what) -> dict:
+    return _asked(Credentials(env=env).google, **what)
+

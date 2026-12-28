@@ -11,6 +11,11 @@ OPS = {
     "remove": {"name": "string"},
     "token": {"type": "string", "which": ("string", False), "project": ("string", False)},
     "has_token": {"type": "string"},
+    "settings": {"read": ("string", False), "save": ("string", False), "value": ("object", False), "remove": ("string", False), "file": ("array", False), "data": ("string", False)},
+    "google": {"provider": ("string", False), "new_key": ("boolean", False), "check": ("string", False), "go_over": ("string", False)},
+    "entered": {},
+    "authentication": {"name": "string", "mint": ("boolean", False)},
+    "changes": {"names": "array"},
 }
 
 

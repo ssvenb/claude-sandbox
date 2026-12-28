@@ -21,7 +21,6 @@ it, one view per project however many drivers look.
 from __future__ import annotations
 
 import json
-import os
 import sys
 import threading
 from pathlib import Path
@@ -29,19 +28,10 @@ from pathlib import Path
 if __name__ == "__main__":  # a job, as a process of its own: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from interfaces.driver.host.scopes import settings_dir  # noqa: E402
-from interfaces.driver.host.config import projects_dir  # noqa: E402
 from interfaces.service.host import poll as _client  # noqa: E402
 
 Failed, Refused = _client.Failed, _client.Refused
 JOB = [sys.executable, "-I", str(Path(__file__).resolve()), "job"]
-
-
-def identity(env=None) -> dict:
-    """Which settings and projects a process means: its settings directory (SANDBOX_SETTINGS_DIR),
-    which the polling service holds a client to (POLL-22), and its projects directory, resolved."""
-    env = os.environ if env is None else env
-    return {"settings_dir": str(settings_dir(env).resolve()), "projects_dir": str(projects_dir(env).resolve())}
 
 
 class NotProvided(Refused):
@@ -115,10 +105,9 @@ def answer_of(plugin: str, name: str, result, answers: dict) -> dict:
 
 
 def connect(env=None) -> Views:
-    """The polling service of this user, at its address in `env` (this process's: SVC-71), greeted with this
-    process's settings directory (or `env`'s: POLL-22). No client starts one: the stack's container of it
-    answers (POLL-01, SVC-08)."""
-    return Views(hello=identity(env), env=env)
+    """The polling service of this user, at its address in `env` (this process's: SVC-71). No client starts one: the stack's
+    container of it answers (POLL-01, SVC-08)."""
+    return Views(env)
 
 
 def kept(last, view):

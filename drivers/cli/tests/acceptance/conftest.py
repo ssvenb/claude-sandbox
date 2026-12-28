@@ -23,7 +23,7 @@ from acceptance.token_broker import TokenBroker
 # The agent in its container, stood in for: it says it is up, says back what it is told, and leaves
 # with status 5 when told "bye".
 AGENT = 'echo "agent up"; while read -r line; do echo "you said: $line"; [ "$line" != bye ] || exit 5; done'
-APART = {"--list", "--attach", "--stop", "--sweep-runs", "--export", "--import", "--help"}  # what run.sh is asked beside a run
+APART = {"--list", "--attach", "--stop", "--log", "--sweep-runs", "--export", "--import", "--help"}  # what run.sh is asked beside a run
 HOOK = "the agent's host hook ran"  # what the stand-in agent says in a run that runs its hooks
 
 

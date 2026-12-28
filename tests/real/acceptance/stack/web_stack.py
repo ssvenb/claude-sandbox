@@ -334,13 +334,13 @@ def places(host, *containers: str) -> list[tuple]:
     return [(a, p) for name in containers for a in addresses(host, name).values() for p in listening(host, name) if p not in DEMOS[1:-1]]
 
 
-@contextlib.contextmanager
 def websocket_client(host, code: str, given, inside: str | None = None, timeout: int = 300):
     """What a program that uses `websockets` prints, as JSON; `given` is its one argument, as JSON. It runs on the host's own network, by the drivers' image, whose Python has that package: the environment that install.sh makes on the host has only what runs there of the sandbox. Or `inside` a container of that image."""
     where = ["exec", "-i", inside, "/opt/venv/bin/python"] if inside else ["run", "--rm", "-i", "--network", "host", "--entrypoint", "/opt/venv/bin/python", DRIVERS_IMAGE]
     return json.loads(host.sh(shlex.join(["docker", *where, "-", json.dumps(given)]), input=code, timeout=timeout))
 
 
+@contextlib.contextmanager
 def beside(host, *options: str, image: str = "claude-sandbox-runs"):
     """A container of root's making, with these options of `docker run`, in which a test looks from where nothing of the sandbox's runs: its name."""
     name = f"cs-test-{secrets.token_hex(4)}"

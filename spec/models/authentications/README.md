@@ -50,9 +50,10 @@ stateDiagram-v2
 
     [*] --> General : the web UI's menu General
     General --> Shown : a set secret as (saved, not shown) (AUTH-13), files in place or not (AUTH-21)
-    Shown --> Saved : a save, the masked secret kept (SEC-48), an upload kept for its entry and field (AUTH-20)
+    Shown --> Saved : a save, the masked secret kept (SEC-48), an upload kept for its entry and field (AUTH-20), an entry's files gone with it or kept under its new name (AUTH-03)
     Shown --> SaveRefused : not an object of entries (AUTH-28)
     Shown --> SaveRefused : an uploaded Google credential that rests on the host (AUTH-43)
+    Shown --> SaveRefused : an upload, or an entry whose type requires a file, under a name that no file can have (AUTH-47)
     Shown --> SaveRefused : the masked secret has no value saved under that name (SEC-48)
     Saved --> [*]
     SaveRefused --> [*]

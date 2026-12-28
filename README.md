@@ -109,8 +109,8 @@ missing secret, and without the write permission its `Merge` job fails.
 ## Release notes
 
 - **What you enter is the sandbox's now, and nothing of your home is read any more**: the settings directory, `~/.claude`, `~/.copilot`, gcloud's login. An installation of before is moved over once: after updating the checkout, run
-  `sudo ./migrate-to-stack.py --user NAME`, `sudo ./install-host.sh --user NAME` and `./install.sh`, in this order. The script imports the settings, the projects, the authentications with their files and the agents' logins, names what it leaves out and
-  why, and leaves the files in your home as they are: nothing reads them any more.
+  `sudo ./migrate-to-stack.py --user NAME`, `sudo ./install-host.sh --user NAME` and `./install.sh`, in this order. The script imports the settings, the roles, the project groups, the projects and the authentications with their files, names what it leaves out and
+  why, and leaves the files in your home as they are: nothing reads them any more. It imports no agent's login: **sign in to Claude and to Copilot again** on the dashboard.
   - **Google**: a login of gcloud's and a credential that takes its token from this machine (a file, a certificate, a program) are taken no more. Register the sandbox in *General* › *Google*, or upload a key.
   - **The agents' own configuration** (`~/.claude` with its MCP servers, `~/.copilot`) no longer reaches a run. claude.ai's connectors still do, where a role names them.
   - `./install.sh --mount`, `--project` and `--group` are gone, and `SANDBOX_SETTINGS_DIR` with them.

@@ -21,6 +21,7 @@ from support.plugins import job, view_env
 from support.runs import BASE, calls, env_of, makes, viewed
 from support.standins import AGENTS, AN_AGENT, PLUGINS
 
+from acceptance.entered import PROJECT
 from acceptance.services import ADDRESSES
 
 from orchestration.host.image import REPOSITORY
@@ -113,7 +114,7 @@ def test_one_image_build_at_a_time(sb, run_sh, tmp_path):
     try:
         for out in outs:
             with open(out, "w") as f:
-                procs.append(subprocess.Popen(run_sh.command(), cwd=sb.cwd, env=sb._env({}), stdout=f, stderr=subprocess.STDOUT))
+                procs.append(subprocess.Popen([*run_sh.command(), "--project", PROJECT], cwd=sb.cwd, env=sb._env({}), stdout=f, stderr=subprocess.STDOUT))
             until(lambda out=out: "Building the image" in outs[0].read_text() and (out is outs[0] or "Waiting for another session's image build" in out.read_text()))
         assert len(docker.calls("build")) == 1
         go.write_text("")  # the first build is done
@@ -160,7 +161,7 @@ def test_a_hangup_cleans_up_though_the_container_goes_on(sb, run_sh, short_tmp):
     sb.config({**BASE, "plugins": {**BASE["plugins"], "routed": {"enabled": True}}})
     env = sb._env({"TMPDIR": str(short_tmp)})
     out, err = open(sb.tmp / "out", "w"), open(sb.tmp / "err", "w")
-    proc = subprocess.Popen([*run_sh.command(), "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
+    proc = subprocess.Popen([*run_sh.command(), "--project", PROJECT, "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
                             stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True)
     try:
         for _ in range(300):
@@ -192,15 +193,16 @@ def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
     and its repo (a git URL, its `repo`: CFG-04), not the directory run.sh was started in, is the one the
     agent works on."""
     listing = sb.tmp / "settings/projects"
-    listing.mkdir(parents=True)
+    listing.mkdir(exist_ok=True)
     # The mirror of what the agent works on is named after the repo.
     run_sh.own(plugins_dir=python_plugins(sb, mirrors={"plugin.py": "def register(api):\n    api.on_start(lambda run: run.workspace_mirror())\n"}))
     plugins = {**BASE["plugins"], "mirrors": {"enabled": True}}
-    sb.config({**BASE, "repo": "https://github.com/acme/repo.git", "plugins": plugins}).rename(listing / "app.json")  # its role's where they go
+    shutil.copy(sb.config({**BASE, "repo": "https://github.com/acme/repo.git", "plugins": plugins}), listing / "app.json")  # its role's where they go
+    sb.enter()
     done = run_sh("--project", "app", config=None)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
-    assert any("/repo-" in a and a.endswith(":/workspace:rw") for a in run["HostConfig"]["Binds"]) and f"📄 Project config: {listing / 'app.json'}" in done.stdout
+    assert any("/repo-" in a and a.endswith(":/workspace:rw") for a in run["HostConfig"]["Binds"]) and "📄 Project config: projects/app.json" in done.stdout
 
 
 def python_plugins(sb, **files):
@@ -294,7 +296,7 @@ def test_a_hangup_runs_a_plugin_pys_exit_hooks(sb, run_sh, short_tmp):
     sb.config(config)
     env = sb._env({"TMPDIR": str(short_tmp), "LOG": str(log)})
     out, err = open(sb.tmp / "out", "w"), open(sb.tmp / "err", "w")
-    proc = subprocess.Popen([*run_sh.command(), "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
+    proc = subprocess.Popen([*run_sh.command(), "--project", PROJECT, "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
                             stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True)
     try:
         for _ in range(300):
@@ -351,7 +353,7 @@ def test_a_signal_runs_the_exit_hooks_within_5_s_whatever_the_stage_does_and_the
     sb.config(config)
     env = sb._env({"TMPDIR": str(short_tmp), "LOG": str(log)})
     out, err = open(sb.tmp / "out", "w"), open(sb.tmp / "err", "w")
-    proc = subprocess.Popen([*run_sh.command(), "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
+    proc = subprocess.Popen([*run_sh.command(), "--project", PROJECT, "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
                             stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True)
     try:
         ready = (lambda: started.exists() and started.read_text().strip()) if block == "waiting for the container" \
@@ -493,7 +495,7 @@ def test_the_view_composes_the_plugins_with_their_maps(sb, run_sh, mixed):
                              {"title": "After", "items": [{"title": "a", "url": "ua"}]}]
     assert said["live"] == [{"title": "demo", "url": "ud", "run_id": "09fc4c"}]
     assert said["notes"] == ["hello", "Plugin 'broken': register(api) failed: no App key"]
-    assert said["commands"] == {"mapper": {"changes": [f"{sb.tmp}/test-checkout/plugins/mapper/host/changes.py", "{arg}"]}}
+    assert said["commands"] == {"mapper": {"changes": [f"{run_sh.root}/plugins/mapper/host/changes.py", "{arg}"]}}
     seconds = {(s["plugin"], s["name"]): s["seconds"] for s in said["catalog"]["sources"]}
     assert seconds == {("lister", "pulls"): 60, ("tier", "listed"): 120, ("after", "listed"): 60}
     assert makes(FakeDocker(sb.tmp / "fake-docker").calls()) == []

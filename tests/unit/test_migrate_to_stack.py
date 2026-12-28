@@ -329,7 +329,7 @@ def test_MIG_09_MIG_10_MIG_13_it_ends_and_removes_all_in_order_and_says_what_com
     assert order == ["stop", "docker", "stop", "stop"], "the drivers, the containers, the services, what these had started"
     assert not list(host.units.rglob("claude-sandbox-*")) and not host.broker.exists() and not list(host.system.iterdir())
     assert not launcher.is_symlink() and not any(file.exists() for file in (environment, *keys)) and all(f"    {file}" in said.out.splitlines() for file in keys)
-    lines = said.out.splitlines()
+    lines = said.out.partition("\n▸ What you had entered")[0].splitlines()
     assert "  This ends 1 running session: what their agents have not pushed from /workspace is lost." in lines and "    0a  app  Fix [2J it now" in lines
     assert "resumed" in said.out and "./install.sh --bind my.vpn" in lines[-1] and f"sudo loginctl disable-linger {ME.pw_name}" in "".join(lines[:-2]) and "sudo ./install-host.sh --user" in lines[-2]
     assert "secret" not in said.out + said.err and "of-the-key" not in said.out + said.err
@@ -487,7 +487,7 @@ def test_MIG_11_SEC_135_what_the_sandbox_kept_is_in_the_volume_and_what_the_stac
     put(data / "vscode/x", "a secret"), put(host.home / ".agent-workspaces/w/x", "a secret"), put(host.home / script.ENVIRONMENT, "a secret")
     through(script, host.migration())
     found = {str(p.relative_to(host.volume)): p.read_text() for p in host.volume.rglob("*") if p.is_file()}
-    assert found == {**{to: at for at, to in kept.items()}, "data/data/proj/by hand": "mine", script.MARK: ""} and "a secret" not in capsys.readouterr().out
+    assert found == {**{to: at for at, to in kept.items()}, "data/data/proj/by hand": "mine", script.MARK: str(host.home / script.SETTINGS)} and "a secret" not in capsys.readouterr().out
     for part in ("state", "data", "state/agent"):
         assert (host.volume / part).stat().st_mode & 0o777 == 0o700 and host.owners[str(host.volume / part)] == (4711, ME.pw_gid)
     assert host.volume.stat().st_mode & 0o777 == 0o700
@@ -755,6 +755,189 @@ def test_a_long_copy_says_how_far_it_is(script, host, monkeypatch, capsys):
     through(script, host.migration())
     lines = capsys.readouterr().out.splitlines()
     assert "  Copying 2.0 MB into the volume claude-sandbox-4711." in lines and "  2.0 MB of 2.0 MB" in lines
+
+
+# --- what the user had entered ------------------------------------------------------------------------------------------------------------------
+
+
+def entered(folder: Path, **files) -> Path:
+    """What the version before had in its settings directory, by its files' paths."""
+    for name, value in files.items():
+        put(folder / name, value if isinstance(value, str) else json.dumps(value))
+    return folder
+
+
+def stored(host, service: str) -> dict:
+    """{collection: {key: what it holds}} of what was entered, as the service of the new version reads it from what the script wrote."""
+    from orchestration.host.storage import Storage
+    from services.credentials.host import authentications
+    from services.sandbox.host import settings
+    home = host.volume.parent / "home"  # as a service's container has it
+    if not home.exists():
+        (home / ".local/state").mkdir(parents=True)
+        os.rename(host.volume / "state", home / ".local/state/claude-sandbox")
+    env = {"HOME": str(home)}
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(os, "geteuid", os.getuid)  # the services are not root
+        if service == "sandbox":
+            return settings.held(Storage("sandbox", settings.COLLECTION, env))
+        return authentications.exported(Storage("credentials", authentications.COLLECTIONS, env))
+
+
+PEM = "-----BEGIN RSA PRIVATE KEY-----\nx\n-----END RSA PRIVATE KEY-----\n"
+KEY_FILE = {"type": "service_account", "client_email": "a@b"}
+
+
+def test_MIG_17_the_services_find_what_the_user_had_entered_less_what_this_version_does_not_have(script, host, capsys):
+    folder = entered(host.home / script.SETTINGS, **{
+        "settings.json": {"groups": ["g"], "agents": {"claude": {"homeMount": False, "homeDir": "/x", "profiles": [{"name": "main", "auth": "tok"}]}}, "plugins": {"ca-certs": {"enabled": True, "dir": "/x"}}},
+        "roles.json": {"coder": {"groupSettings": {"g": {"agents": {"claude": {"mcp": {"servers": ["s"], "connectors": []}}}}}}},
+        "groups/g.json": {"agent": "claude", "agentProfile": "main"}, "groups/of-none.json": {}, "projects/app.json": {"group": "g"}, "projects/my müller.json": {"group": "g"}, "projects/.hidden.json": "no JSON",
+        "auth.json": {"tok": {"type": "claude-token", "token": "a-secret-token"}, "app": {"type": "github-app", "appId": "1"}, "key": {"type": "gcp-service-account", "serviceAccount": "a@b"}},
+        "auth-files/app/privateKey": PEM, "auth-files/key/credential": KEY_FILE, "auth-files/of-none/credential": "of nobody"})
+    (folder / "projects/a-directory.json").mkdir()
+    os.utime(folder / "auth-files/app/privateKey", (1000, 1000))
+    assert script.main(["--user", ME.pw_name]) == 0
+    said = capsys.readouterr().out
+    credentials = host.volume / "state/credentials"
+    assert {p.stat().st_mode & 0o777 for p in credentials.rglob("*") if p.is_file()} == {0o600} and {p.stat().st_mode & 0o777 for p in (credentials, *credentials.rglob("*")) if p.is_dir()} == {0o700}
+    assert all(host.owners[str(p)] == (4711, ME.pw_gid) for p in (credentials, *credentials.rglob("*")))
+    assert stored(host, "sandbox") == {
+        "system": {"groups": ["g"], "agents": {"claude": {"profiles": [{"name": "main", "auth": "tok"}]}}, "plugins": {"ca-certs": {"enabled": True}}},
+        "roles": {"coder": {"groupSettings": {"g": {"agents": {"claude": {"mcp": {"connectors": []}}}}}}},
+        "group:g": {"agent": "claude", "agentProfile": "main"}, "project:app": {"group": "g"}, "project:my müller": {"group": "g"}}
+    kept = stored(host, "credentials")
+    assert set(kept["authentications"]) == {"tok", "app", "key"} and kept["authentications"]["tok"]["token"] == "a-secret-token"
+    files = {name: {field: script.base64.b64decode(data).decode() for field, data in fields.items()} for name, fields in kept["authentication-files"].items()}
+    assert files == {"app": {"privateKeyFile": PEM}, "key": {"credentialFile": json.dumps(KEY_FILE)}}
+    notes = json.loads((host.volume.parent / "home/.local/state/claude-sandbox/credentials/file-notes/files").read_text())
+    assert notes["app"]["privateKeyFile"] == {"kind": "RSA private key", "size": len(PEM), "modified": 1000} and notes["key"]["credentialFile"]["kind"] == "Service-account key"
+    for key, where in (("homeMount", "claude, in settings.json"), ("homeDir", "claude, in settings.json"), ("dir", "ca-certs, in settings.json"), ("servers", "coder's mcp for the agent claude and the project group g, in roles.json")):
+        assert [line for line in said.splitlines() if line.startswith(f"    {key} of ") and line.endswith(where)], said
+    assert "Sign in again" not in said and "Without" not in said and "a-secret-token" not in said, "it says nothing where there is nothing to say"
+
+
+def test_MIG_17_the_directory_is_the_one_that_the_environment_file_names_after_a_run_cut_short_once_that_file_is_gone_too(script, host, tmp_path, monkeypatch, capsys):
+    """Regression of what it would do otherwise: the file goes with the copy done, and the next run, which copies anew, would take over an empty default directory."""
+    entered(host.home / script.SETTINGS, **{"settings.json": "no JSON"})
+    entered(tmp_path / "of mine", **{"roles.json": {"coder": {}}})
+    put(host.home / script.ENVIRONMENT, f"PATH=/x\nSANDBOX_SETTINGS_DIR={os.path.realpath(tmp_path)}/of mine\n")
+    with monkeypatch.context() as patched:
+        patched.setattr(script.Migration, "remove_broker", lambda self: (_ for _ in ()).throw(KeyboardInterrupt()))
+        patched.setattr(script, "STEPS", [(title, script.Migration.remove_broker if step.__name__ == "remove_broker" else step) for title, step in script.STEPS])
+        assert script.main(["--user", ME.pw_name]) == 1
+    assert not (host.home / script.ENVIRONMENT).exists() and script.SANDBOX in script.look(host.home)["units"]
+    for sig in script.SIGNALS:
+        script.signal.signal(sig, script.signal.SIG_DFL if sig != script.signal.SIGINT else script.signal.default_int_handler)
+    capsys.readouterr()
+    assert script.main(["--user", ME.pw_name]) == 0
+    [line] = [line for line in capsys.readouterr().out.splitlines() if "Nothing reads" in line]
+    assert line.endswith(f"rm -rf '{os.path.realpath(tmp_path)}/of mine'") and stored(host, "sandbox") == {"roles": {"coder": {}}}
+
+
+def test_MIG_17_what_was_saved_as_the_sessions_ended_is_taken_over_too(script, host):
+    folder = entered(host.home / script.SETTINGS, **{"roles.json": {}})
+    m = host.migration()
+    entered(folder, **{"roles.json": {"coder": {}}})
+    through(script, m)
+    assert stored(host, "sandbox") == {"roles": {"coder": {}}}
+
+
+def test_MIG_07_what_was_entered_takes_room_too(script, host):
+    entered(host.home / script.SETTINGS, **{"projects/app.json": {"group": "x" * 5000}, "auth.json": {}})
+    assert host.migration().kept == 8192 + 4096
+
+
+WRONG = {  # {what is wrong: (the file, what it holds or None for a link, what is said)}
+    "no JSON": ("settings.json", '{"token": "a-secret', "settings.json is not JSON"), "not finite": ("groups/g.json", '{"a": NaN, "b": "a-secret"}', "groups/g.json is not JSON"),
+    "no end": ("roles.json", "[" * 200_000, "roles.json is not JSON"), "a list": ("roles.json", '["a-secret"]', "roles.json is not a JSON object"),
+    "a role that is a text": ("roles.json", '{"coder": "a-secret"}', "roles.json: the role coder is not a JSON object"), "an entry that is a text": ("auth.json", '{"tok": "a-secret"}', "auth.json: the authentication tok is not a JSON object"),
+    "too large": ("projects/p.json", json.dumps({"a": "x" * (640 << 10)}), "projects/p.json holds more than 640 KiB"), "a file too large": ("auth-files/app/privateKey", "x" * ((640 << 10) + 1), "auth-files/app/privateKey holds more than 640 KiB"),
+    "a link": ("projects/p.json", None, "projects/p.json is a symbolic link"), "a file's name": ("auth-files/a..b/privateKey", PEM, "auth-files/a..b: an authentication of that name has no file"),
+    "a project's name": (f"projects/{'ä' * 100}.json", "{}", "name is too long")}
+
+
+@pytest.mark.parametrize("what", WRONG)
+def test_MIG_18_what_cannot_be_taken_over_stops_it_before_anything_ends_and_is_named_without_what_it_holds(script, host, tmp_path, capsys, what):
+    name, holds, says = WRONG[what]
+    folder = entered(host.home / script.SETTINGS, **{"settings.json": {"groups": ["g"]}, "auth.json": {n: {"type": "github-app", "appId": "1"} for n in ("app", "a..b")}})
+    if holds is None:
+        (folder / name).parent.mkdir()
+        (folder / name).symlink_to(put(tmp_path / "of somebody", '{"a": "a-secret"}'))
+    else:
+        put(folder / name, holds)
+    assert script.main(["--user", ME.pw_name]) == 1
+    said = capsys.readouterr()
+    assert says in said.err and str(folder) in said.err and "a-secret" not in said.out + said.err, said.err
+    assert did(host, "stop") == [] and not host.volume.exists() and len(host.active) == len(script.UNITS)
+
+
+def test_SEC_134_MIG_18_what_is_no_file_or_not_to_be_read_and_a_directory_that_is_a_link_stop_it(script, host, tmp_path):
+    folder = entered(host.home / script.SETTINGS, **{"roles.json": {}})
+    for name in ("settings.json", "auth.json"):
+        os.mkfifo(folder / name) if name == "auth.json" else (folder / name).mkdir()
+        with pytest.raises(script.Stop, match=f"{name} cannot be read: it is no file"):
+            host.migration()
+        os.unlink(folder / name) if name == "auth.json" else (folder / name).rmdir()
+    if os.getuid():
+        put(folder / "settings.json", "{}", 0)
+        with pytest.raises(script.Stop, match="settings.json cannot be read: Permission denied"):
+            host.migration()
+        (folder / "settings.json").unlink()
+    (folder / "projects").symlink_to(entered(tmp_path / "elsewhere", **{"p.json": {}}))
+    with pytest.raises(script.Stop, match="projects is a symbolic link or no directory"):
+        host.migration()
+
+
+def test_MIG_19_the_agents_whose_login_the_runs_used_are_to_be_signed_in_to_again(script):
+    system = {"agents": {"claude": {"profiles": [{"name": "with", "auth": "tok"}, {"name": "without"}]}, "copilot": {"profiles": [{"name": "with", "auth": "tok"}]}}}
+    connectors = {"r": {"groupSettings": {"g": {"agents": {"claude": {"mcp": {"connectors": ["Drive"]}}}}}}}
+    for group, roles, wanted in (({"agent": "claude", "agentProfile": "with"}, {}, []), ({"agent": "claude", "agentProfile": "without"}, {}, ["claude"]), ({}, {}, ["claude"]), ({"agent": "copilot", "agentProfile": "with"}, connectors, []),
+                                 ({"agent": "copilot"}, {}, ["copilot"]), ({"agent": "deepseek"}, {}, []), ({"agent": "claude", "agentProfile": "with"}, connectors, ["claude"]), ({"agent": 7}, {"r": 7}, [])):
+        assert script.logins({"system": system, "roles": roles, "group:g": group}) == wanted, group
+    assert script.logins({"system": system, "roles": connectors, "project:p": {}}) == [], "no project group: no run"
+
+
+def test_MIG_19_MIG_17_a_google_credential_that_rested_on_the_host_is_left_out_and_said_and_an_entry_whose_file_is_no_JSON_too(script, host, capsys):
+    google = {"type": "gcp-service-account", "serviceAccount": "a@b"}
+    program = {"type": "external_account", "credential_source": {"executable": {"command": "/usr/bin/get-it --secret-arg"}}}
+    entered(host.home / script.SETTINGS, **{"auth.json": {"by-the-host": google, "by-a-program": google, "broken": google, "nobodys": {"type": "gcp-service-account"}}, "auth-files/by-a-program/credential": program,
+                                            "auth-files/broken/credential": '{"private_key": "a-secret', "auth-files/nobodys/credential": KEY_FILE})
+    assert script.main(["--user", ME.pw_name]) == 0
+    said = capsys.readouterr().out
+    lines = said.splitlines()
+    assert "    by-the-host: it rested on the host's application default credentials" in lines and "    by-a-program: it rested on the program /usr/bin/get-it" in lines
+    assert "    broken: its credential file is not JSON" in lines and "    nobodys: no serviceAccount" in lines and "secret" not in said
+    kept = stored(host, "credentials")
+    assert set(kept["authentications"]) == {"by-the-host", "by-a-program", "nobodys"} and set(kept["authentication-files"]) == {"nobodys"}
+
+
+def test_AUTH_43_it_takes_and_refuses_the_credentials_that_the_new_version_does_and_calls_a_file_what_that_does(script):
+    from acceptance import google_stub
+    from interfaces.driver.host import settings_job
+    for what, (held, names) in google_stub.OF_THE_HOST.items():
+        assert names in script.rests_on(held) or what in ("nothing it says", "no type"), what
+    good = [KEY_FILE, {"type": "authorized_user"}, google_stub.external({"url": "https://t.example.com/x", "headers": {}})]
+    others = [{"type": "external_account", "credential_source": source} for source in (None, 7, {"url": 7}, {"url": "http://127.1/x"}, {"url": "http://a@localhost./x?y"}, {"url": "http://[::1/"}, {"environment_id": "aws1"}, {"certificate": 7}, {"executable": 7}, {"executable": {"command": " "}})]
+    for held in (*good, *others, [], 7, *(held for held, _ in google_stub.OF_THE_HOST.values())):
+        assert bool(script.rests_on(held)) == bool(settings_job.rests_on(json.dumps(held).encode())), held
+    for data, field in ((PEM, "privateKeyFile"), ("x", "privateKeyFile"), (PEM.replace("RSA ", ""), "privateKeyFile"), (PEM.replace("RSA", "OPENSSH"), "privateKeyFile"), *((json.dumps(held), "credentialFile") for held in good)):
+        assert script.kind_of(data.encode(), field) == settings_job.described(data.encode(), field)
+
+
+def test_MIG_17_a_things_key_is_the_one_that_the_sandbox_service_has_for_it(script):
+    from services.sandbox.host import settings
+    for name in ("system", "roles", "group:g", "project:a.b", "project:a..b", "project:-a", "project:my project", "project:müller", f"project:{'x' * 150}", "project:a+b", "project:.x"):
+        assert script.key_of(name) == settings.key_of(name), name
+
+
+def test_MIG_19_the_command_that_removes_the_settings_directory_never_removes_the_home(script, host, capsys):
+    entered(host.home, **{"roles.json": {}, "mine": "mine"})
+    put(host.home / script.ENVIRONMENT, f"SANDBOX_SETTINGS_DIR={host.home}\n")
+    assert script.main(["--user", ME.pw_name]) == 0
+    [line] = [line for line in capsys.readouterr().out.splitlines() if "Nothing reads" in line]
+    subprocess.run(["bash", "-ec", line.partition("this removes it: ")[2]], check=True)
+    assert (host.home / "mine").exists() and not (host.home / "roles.json").exists()
 
 
 # --- as root ---------------------------------------------------------------------------------------------------------------------------------------

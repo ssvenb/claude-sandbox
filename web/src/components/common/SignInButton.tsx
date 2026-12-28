@@ -57,6 +57,7 @@ export function SignIn({ agent, label }: Props) {
   const [build, setBuild] = useState<string>();
   /** The sign-in's page, where no tab was sent on to it. */
   const [link, setLink] = useState('');
+  const [waiting, setWaiting] = useState(false);  // whether the server waits for the code: before it does, it refuses one
   /** The code to type in at that page, of a sign-in that shows one. */
   const [code, setCode] = useState('');
   const [shows, setShows] = useState(false);  // whether it does, as the server said last
@@ -103,6 +104,7 @@ export function SignIn({ agent, label }: Props) {
     setError('');
     setBuild(undefined);
     setLink('');
+    setWaiting(false);
     setCode('');
     dialog.current!.showModal();
     if (tab) tab.opener = null;  // the sign-in page gets no handle on this one
@@ -119,6 +121,7 @@ export function SignIn({ agent, label }: Props) {
         if (waits) tab?.close();
         if (mine.signal.aborted) return;
         setCode(shown ?? '');
+        setWaiting(!shown);
         if (tab && !waits) tab.location.href = url;
         else setLink(url);
       },
@@ -174,7 +177,7 @@ export function SignIn({ agent, label }: Props) {
             <footer>
               <p className="error" role="alert">{error}</p>
               <button type="button" onClick={() => dialog.current!.close()}>Cancel</button>
-              {!code && !shows && <button type="submit" className="primary" disabled={busy || (build !== undefined && !link)}>Sign in</button>}
+              {!code && !shows && <button type="submit" className="primary" disabled={busy || !waiting}>Sign in</button>}
             </footer>
           </form>
         </dialog>,

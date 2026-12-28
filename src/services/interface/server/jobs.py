@@ -33,7 +33,7 @@ import time
 
 from ..wire import Error
 
-AGAIN = 1.0  # seconds after which a worker user-files that ended by itself is started again
+AGAIN = 1.0  # seconds after which a worker watch that ended by itself is started again
 CONNECT = 10.0  # seconds an executor has to be connected to the service (JOB-06), and may be away with a kept job (JOB-12)
 RESTARTED = 30.0  # seconds it may be away after the service's daemon started (JOB-12)
 LATE = 30.0  # seconds past its timeout after which a job its executor says nothing of is given up

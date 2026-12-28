@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fcntl
 import importlib.util
+import itertools
 import json
 import os
 import shutil
@@ -229,7 +230,8 @@ class Sandbox:
         process's interfaces (roots()), the polling service's jobs (views.JOB) and a run as a process
         of its own (runs.command()) run from."""
         from interfaces.driver.host import runs, views
-        made = checkout(self.tmp / "test-checkout", *(given if given is not None else interface.ROOT if interface.ROOT != REPO / name else None  # what the test has so far
+        its = next(folder for n in itertools.count(1) if not (folder := self.tmp / f"test-checkout{f'-{n}' if n > 1 else ''}").exists())
+        made = checkout(its, *(given if given is not None else interface.ROOT if interface.ROOT != REPO / name else None  # what the test has so far
                                                       for given, interface, name in ((plugins_dir, plugins, "plugins"), (agents_dir, agent_interface, "agents"))))
         self.roots(made.plugins, made.agents)
         self._monkeypatch.setattr(views, "JOB", standing_in(made.job))

@@ -2222,7 +2222,7 @@ def test_SEC_101_a_use_of_the_key_is_reported_with_its_line(text, lines):
 # launchers, which start Python and nothing else (test_the_launchers_are_posix_sh_that_start_python_and_nothing_else).
 
 # What SVC-88 leaves out and does use such a thing: the broker (layer 1) and these. The rest that it leaves out (the installers' other Python,
-# the stack's executor's own jobs, USR-04: user_jobs.py) uses none, and is held to it like all other code.
+# the stack's executor's own jobs, USR-04) uses none, and is held to it like all other code.
 MAY_NAME_THE_HOSTS = {
     ADAPTER: "the Docker adapter, which hands the broker a volume's directory over the broker's socket",
 }

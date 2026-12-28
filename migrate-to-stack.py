@@ -3,7 +3,8 @@
 
     from  the default branch's version of before the stack (its commit 4aba9d06): its services and drivers are systemd user units of one user's, and
           what they keep lies in that user's home
-    to    the version of this checkout, whose services and runs are containers (stages 4 and 5 of the restructuring) and keep it in a Docker volume
+    to    the version of this checkout, whose services and runs are containers and keep it, and what the user enters, in a Docker volume (stages 4 to 6
+          of the restructuring)
 
     sudo ./migrate-to-stack.py --user NAME    # this, once
     sudo ./install-host.sh --user NAME        # and then a fresh installation
@@ -11,7 +12,9 @@
 
 It ends every running session, in order, their exit hooks included: what an agent has not pushed from its /workspace is lost, and each session can
 be resumed with its conversation afterwards. Then it copies what the sandbox kept into the volume claude-sandbox-<NAME's uid>: the sessions, the runs'
-records, the agents' home copies, the plugins' and the projects' data, but no key and no token. Where that fails, the version before runs on. Then it
+records, the agents' home copies, the plugins' and the projects' data, but no key and no token of its own; and out of the settings directory this
+machine's settings, the roles, the project groups, the projects and the authentications with their files, but no agent's login: it says which agents are
+to be signed in to again, and what else it left out. Where that fails, the version before runs on. Then it
 removes what that had set up: NAME's systemd user units, the command claude-sandbox-web, the services' environment file, their key with the tokens made
 from it, and root's Docker broker. What else lies in the directories in the home stays as it is; it names them, and the command that removes them. It asks nothing. Cut short, it is run again and does the
 rest; where nothing of the version before is there, it changes nothing.
@@ -25,7 +28,9 @@ Once every machine is moved over it is deleted, with its tests and the two refus
 from __future__ import annotations
 
 import argparse
+import base64
 import errno
+import ipaddress
 import json
 import os
 import pwd
@@ -41,6 +46,7 @@ import threading
 import time
 from contextlib import suppress
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 SANDBOX = "claude-sandbox-sandbox.service"  # what tells an installation of the version before (install.sh stops at it): removed last
 SERVICES = [f"claude-sandbox-{name}.service" for name in ("agent", "credentials", "credproxy", "plugin-data", "poll")]
@@ -70,7 +76,14 @@ COPIED = [
     (f"{STATE}/plugin-data", "state/plugin-data", re.compile(rf"daemon\.sock|runs/[^/]+/{OPEN}")),
     (f"{SHARE}/data", "data/data", None),
 ]
-MARK = ".migrating"  # in the volume, from before the copy until all else is done: what is in there is this script's own, to be copied anew
+MARK = ".migrating"  # in the volume, from before the copy until all else is done: what is in there is this script's own, to be copied anew. It holds the settings directory's path
+SETTINGS = ".config/claude-sandbox"  # in the home: what the user had entered, where the environment file names no other directory
+MOST = 640 << 10  # bytes that one thing the user entered may hold in this version
+NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")  # a project group's, a role's, and an authentication's that has files
+GOOGLE = "gcp-service-account"
+FILES = {"github-app": "privateKeyFile", GOOGLE: "credentialFile"}  # the file that an authentication of the type has, in auth-files/<its name>/, without `File`
+SIGNED_IN = ("claude", "copilot")  # the agents that have a login
+PEM = re.compile(rb"-----BEGIN ([A-Z0-9 ]+)-----")
 PIECE = 32 << 20  # bytes of a file copied at once
 TELL = 10.0  # seconds between two words on how far the copy is
 
@@ -145,7 +158,7 @@ def look(home: Path) -> dict:
     """The units of the version before that are there, those that run, and the address the web UI was given."""
     folder = units_folder(home)
     there = [name for name in UNITS if os.path.lexists(folder / name)]
-    return {"units": there, "ran": still_running(there, "--user") if there and user_systemd() else [], "bind": web_address(folder)}
+    return {"units": there, "ran": still_running(there, "--user") if there and user_systemd() else [], "bind": web_address(folder), "settings": settings_named(home)}
 
 
 def user_systemd() -> bool:
@@ -277,6 +290,248 @@ def end_all(home: Path, within: float) -> dict:
                 return {"sessions": list(ended.values()), "over": True}
         time.sleep(AGAIN)
     return {"sessions": list(ended.values()), "over": False}
+
+
+# --- what the user had entered ---------------------------------------------------------------------------------------------------------------
+
+
+def settings_named(home: Path) -> str | None:
+    """The settings directory that the services' environment file names, "" where it names none; None where there is no such file."""
+    if (found := content(home, home / ENVIRONMENT)) is None:
+        return None
+    named = [value for name, _, value in (line.partition("=") for line in os.fsdecode(found[0]).split("\n")) if name == "SANDBOX_SETTINGS_DIR"]
+    return named[-1] if named else ""
+
+
+def directory(home: Path, path: Path) -> int | None:
+    """opened(), of any directory of the host's: outside the home each on the way from the root."""
+    return opened(home, str(path.relative_to(home))) if path.is_relative_to(home) else opened(Path("/"), str(path.relative_to("/")))
+
+
+def content(home: Path, file: Path) -> tuple[bytes, float] | None:
+    """What a file holds that the user, or the web UI for them, had written, and since when; None where there is none. Stop, naming it and saying nothing of what it holds, where this
+    cannot take it over."""
+    if (folder := directory(home, file.parent)) is None:
+        return None
+    where = printable(file)
+    try:
+        fd = os.open(file.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise Stop(f"{where} is a symbolic link: this follows none. Put the file itself there" if e.errno == errno.ELOOP else f"{where} cannot be read: {e.strerror}") from None
+    finally:
+        os.close(folder)
+    try:
+        its = os.fstat(fd)
+        if not stat.S_ISREG(its.st_mode):
+            raise Stop(f"{where} cannot be read: it is no file")
+        with open(fd, "rb", closefd=False) as f:
+            data = f.read(MOST + 1)
+    finally:
+        os.close(fd)
+    if len(data) > MOST:
+        raise Stop(f"{where} holds more than {MOST >> 10} KiB, the most that this version keeps of one thing")
+    return data, its.st_mtime
+
+
+def parsed(data: bytes):
+    """ValueError where it is no JSON."""
+    def refused(name):
+        raise ValueError(name)  # NaN and the like, which JSON does not have
+    try:
+        return json.loads(data, parse_constant=refused)
+    except RecursionError:
+        raise ValueError from None
+
+
+def objects(home: Path, file: Path, each: str = "") -> dict | None:
+    """The JSON object that the file holds, with `each` (what one is) one of objects; None where there is no file."""
+    if (found := content(home, file)) is None:
+        return None
+    try:
+        value = parsed(found[0])
+    except ValueError:
+        raise Stop(f"{printable(file)} is not JSON") from None
+    if not isinstance(value, dict):
+        raise Stop(f"{printable(file)} is not a JSON object")
+    if each and (wrong := [name for name, one in value.items() if not isinstance(one, dict)]):
+        raise Stop(f"{printable(file)}: the {each} {printable(wrong[0])} is not a JSON object")
+    return value
+
+
+def entered(home: Path, folder: str) -> dict:
+    """What the user had entered, by the names that the version before went by: `held` {the new version's name of it: what it holds}, `entries` the authentications (None: none were),
+    `files` {entry: {field: [the file in base64, since when]}}."""
+    top, held = Path(folder), {}
+    for name, file, each in (("system", "settings.json", ""), ("roles", "roles.json", "role")):
+        if (value := objects(home, top / file, each)) is not None:
+            held[name] = value
+    groups = held.get("system", {}).get("groups")
+    for group in groups if isinstance(groups, list) else ():
+        if isinstance(group, str) and NAME.fullmatch(group) and (value := objects(home, top / f"groups/{group}.json")) is not None:
+            held[f"group:{group}"] = value
+    for project in projects(home, top / "projects"):
+        if (value := objects(home, top / f"projects/{project}.json")) is not None:
+            held[f"project:{project}"] = value
+            if len(key_of(f"project:{project}").partition("/")[2]) > 180:
+                raise Stop(f"{printable(top / 'projects' / project)}.json: that name is too long for a project of this version. Give the file a shorter one")
+    entries, files = objects(home, top / "auth.json", "authentication"), {}
+    for name, entry in (entries or {}).items():
+        field = FILES.get(entry["type"]) if isinstance(entry.get("type"), str) else None
+        if field and NAME.fullmatch(name) and (found := content(home, top / "auth-files" / name / field.removesuffix("File"))) is not None:
+            if ".." in name or len(name) > 200:
+                raise Stop(f"{printable(top / 'auth-files' / name)}: an authentication of that name has no file in this version: it holds '..' or more than 200 characters. Rename it")
+            files[name] = {field: [base64.b64encode(found[0]).decode(), found[1]]}
+    return {"held": held, "entries": entries, "files": files}
+
+
+def projects(home: Path, folder: Path) -> list[str]:
+    """The names of the projects: of each <name>.json there, as the version before took them."""
+    if (fd := directory(home, folder)) is None:
+        return []
+    try:
+        with os.scandir(fd) as there:
+            return sorted(e.name.removesuffix(".json") for e in there if e.name.endswith(".json") and not e.name.startswith(".") and not e.is_dir(follow_symlinks=False))
+    except OSError as e:
+        raise Stop(f"{printable(folder)} cannot be read: {e.strerror}") from None
+    finally:
+        os.close(fd)
+
+
+def key_of(name: str) -> str:
+    """The key of the sandbox service's record of what is named so (its settings.py): a name that no key can hold is in it in base64."""
+    sort, colon, own = name.partition(":")
+    if not colon or NAME.fullmatch(own) and ".." not in own and len(own) <= 150:
+        return name.replace(":", "/")
+    encoded = base64.urlsafe_b64encode(own.encode("utf-8", "surrogatepass")).decode().rstrip("=")
+    return f"{sort}-b64/{encoded}"
+
+
+def section(value, *names) -> dict:
+    """The object at `names` in it; {} where there is none."""
+    for name in names:
+        value = value.get(name) if isinstance(value, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def left_out(held: dict) -> list[str]:
+    """What the new version has no setting for, taken out of `held`: each key, and where it stood."""
+    found = []
+
+    def out(its: dict, key: str, where: str) -> None:
+        if key in its:
+            del its[key]
+            found.append(f"{key} of {where}")
+    system = held.get("system", {})
+    for agent in section(system, "agents"):
+        for key in ("homeMount", "homeDir"):
+            out(section(system, "agents", agent), key, f"the agent {agent}, in settings.json")
+    out(section(system, "plugins", "ca-certs"), "dir", "the plugin ca-certs, in settings.json")
+    for role, its in held.get("roles", {}).items():
+        for group in section(its, "groupSettings"):
+            for agent in section(its, "groupSettings", group, "agents"):
+                out(section(its, "groupSettings", group, "agents", agent, "mcp"), "servers", f"the role {role}'s mcp for the agent {agent} and the project group {group}, in roles.json")
+    return found
+
+
+def logins(held: dict) -> list[str]:
+    """The agents whose login in the home the runs used: with a profile that names no token, or for the connectors of a role's."""
+    system, found = held.get("system", {}), set()
+    for name, group in held.items():
+        if not name.startswith("group:"):
+            continue
+        agent = group.get("agent") or "claude"
+        profiles = section(system, "agents", agent).get("profiles") if isinstance(agent, str) else None
+        its = next((p for p in profiles if isinstance(p, dict) and p.get("name") == group.get("agentProfile")), {}) if isinstance(profiles, list) else {}
+        connectors = [role for role in held.get("roles", {}).values() if section(role, "groupSettings", name.removeprefix("group:"), "agents", agent, "mcp").get("connectors")]
+        if agent in SIGNED_IN and (connectors or not its.get("auth")):
+            found.add(agent)
+    return sorted(found)
+
+
+def on_loopback(url: str) -> bool:
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host.partition("%")[0])
+    except ValueError:
+        try:
+            address = ipaddress.ip_address(socket.inet_aton(host))  # 127.1, 0x7f000001
+        except (OSError, ValueError, UnicodeError):
+            return False
+    return (getattr(address, "ipv4_mapped", None) or address).is_loopback
+
+
+def rests_on(found) -> str:
+    """What of the host a Google credential rested on, or why the new version takes none such; "" for one that it takes: as its own check has it (settings_job.py)."""
+    if not isinstance(found, dict):
+        return "a file that is no JSON object"
+    kind, source = found.get("type"), found.get("credential_source")
+    if kind in ("service_account", "authorized_user"):
+        return ""
+    if kind != "external_account":
+        return f"a credential of the type {str(kind)[:100]}, which this version does not take"
+    if not isinstance(source, dict) or not set(source) - {"headers", "format"}:
+        return "an external_account that names nothing to take its token from"
+    if source.get("file"):
+        return f"the file {str(source['file'])[:300]}"
+    if source.get("certificate") is not None:
+        return f"a certificate of this machine ({section(source, 'certificate').get('certificate_config_location') or 'the default certificate configuration'})"
+    if source.get("executable") is not None:
+        return f"the program {(str(section(source, 'executable').get('command') or '').split() or ['(none is named)'])[0][:300]}"
+    if not isinstance(source.get("url"), str) or set(source) - {"url", "headers", "format"}:
+        return f"{', '.join(sorted(set(source) - {'headers', 'format'}))}, not on a url alone"
+    if on_loopback(source["url"]):
+        parts = urlsplit(source["url"])
+        return f"{urlunsplit((parts.scheme, parts.netloc.rpartition('@')[2], parts.path, '', ''))}, an address of this machine's loopback"
+    return ""
+
+
+def kind_of(data: bytes, field: str) -> str:
+    """What the web UI says that a file of an authentication is: as the new version has it (settings_job.py)."""
+    if field == "credentialFile":
+        return {"service_account": "Service-account key", "authorized_user": "User credentials"}.get(parsed(data).get("type"), "Workload identity config")
+    if (label := PEM.search(data)) is None:
+        return "Not a PEM key"
+    kind = " ".join({"RSA": "RSA", "EC": "EC", "DSA": "DSA", "OPENSSH": "OpenSSH"}.get(word, word.lower()) for word in label.group(1).decode().split())
+    return kind[:1].upper() + kind[1:]
+
+
+def as_kept(had: dict) -> tuple[dict[str, bytes], dict]:
+    """What the user had entered as the services of the new version keep it, {its file in the volume: what that holds}; and what is to be said of it."""
+    held, entries, files = had["held"], had["entries"], had["files"]
+    said = {"left out": left_out(held), "logins": logins(held), "no JSON": [], "without": {}, "no account": []}
+    kept = {f"state/sessions/settings/{key_of(name).replace('/', '+')}": json.dumps(value).encode() for name, value in held.items()}
+    if entries is None:
+        return kept, said
+    entries, notes = dict(entries), {}
+    for name, entry in list(entries.items()):
+        rested = "the host's application default credentials" if entry.get("type") == GOOGLE else ""
+        for field, (encoded, since) in files.get(name, {}).items():
+            data = base64.b64decode(encoded)
+            if field == "credentialFile":
+                try:
+                    rested = rests_on(parsed(data))
+                except ValueError:
+                    said["no JSON"].append(name)
+                    del entries[name]
+                    break
+            if not rested:
+                kept[f"state/credentials/authentication-files/{name}/{field}"] = data
+                notes[name] = {field: {"kind": kind_of(data, field), "size": len(data), "modified": int(since)}}
+        if name in entries and rested:
+            said["without"][name] = rested
+        if name in entries and entry.get("type") == GOOGLE and not entry.get("serviceAccount"):
+            said["no account"].append(name)
+    kept["state/credentials/authentications/authentications"] = json.dumps(entries).encode()
+    if notes:
+        kept["state/credentials/file-notes/files"] = json.dumps(notes).encode()
+    return kept, said
 
 
 # --- the copy, as root ---------------------------------------------------------------------------------------------------------------------
@@ -460,6 +715,8 @@ class Migration:
         self.units: list[str] = []  # those of the version before that are there
         self.ran: list[str] = []  # those of them that ran as it began
         self.bind: str | None = None
+        self.settings = self.home / SETTINGS  # the directory of what the user had entered
+        self.said: dict | None = None  # what is to be said of it (as_kept), once it is in the volume
         self.volume = f"claude-sandbox-{user.pw_uid}"  # the stack's, by the name root's stack.py has for it
         self.kept = 0  # bytes that what is to be copied takes
         self.old = True  # whether the version before runs, or can again: until all is copied
@@ -535,6 +792,17 @@ class Migration:
                     os.close(fd)
         return count.bytes
 
+    def find_settings(self, named: str | None) -> None:
+        """The settings directory: the one that the environment file names, `named`; with that file gone, the one that the run which removed it had written down."""
+        if named is None and (top := self.lies()) is not None:
+            with suppress(OSError):
+                named = os.fsdecode((top / MARK).read_bytes())
+        self.settings = Path(os.path.normpath(self.home / (named or SETTINGS)))
+
+    def entered(self) -> tuple[dict[str, bytes], dict]:
+        """What the user had entered, read as NAME (as_kept)."""
+        return as_kept(self.as_user(entered, self.home, str(self.settings)))
+
     def check_room(self) -> None:
         """Whether the volume is free for the copy, and has room for it."""
         volume, there = self.lies(), 0
@@ -551,7 +819,7 @@ class Migration:
                 os.close(fd)
         if (name := linked(self.home, f"{SHARE}/data")) is not None:  # copied as a link, a project's data would stay behind
             raise Stop(f"{self.home / SHARE / 'data' / printable(name)} is a symbolic link: this follows none, and the data of that project would not be copied. Put the directory itself there")
-        self.kept = self.counted(*((place, left_out) for place, _, left_out in COPIED))
+        self.kept = self.counted(*((place, left_out) for place, _, left_out in COPIED)) + sum(-len(data) // 4096 * -4096 for data in self.entered()[0].values())
         room = os.statvfs(volume or Path(self.docker("info", "--format", "{{.DockerRootDir}}"), "volumes"))
         free = room.f_bavail * room.f_frsize + there
         if free < self.kept:
@@ -611,7 +879,7 @@ class Migration:
         self.docker("volume", "create", "--label", f"{OWNER}={self.user.pw_uid}", self.volume)  # as root's stack.py makes it
         top = self.lies()
         os.chmod(top, 0o700)
-        (top / MARK).touch()
+        (top / MARK).write_bytes(os.fsencode(self.settings))
         self.empty(top)
         say(f"  Copying {size(self.kept)} into the volume {self.volume}.")
         last = time.monotonic()
@@ -622,6 +890,8 @@ class Migration:
                 last = time.monotonic()
                 say(f"  {size(copy.bytes)} of {size(self.kept)}")
         copy = Copy(told)
+        kept, said = self.entered()  # anew: the web UI ran until now
+        self.put_there(top, kept)  # first, so that the directories that it shares with the rest have that one's times
         for place, to, left_out in COPIED:
             if (fd := opened(self.home, place)) is None:
                 continue
@@ -634,7 +904,18 @@ class Migration:
             finally:
                 os.close(fd)
         os.sync()  # on the disk, before anything of the version before goes
-        self.old, self.copied = False, True
+        self.old, self.copied, self.said = False, True, said
+
+    def put_there(self, top: Path, kept: dict[str, bytes]) -> None:
+        """What the user had entered, each a file of NAME's alone."""
+        for place, data in kept.items():
+            try:
+                self.make(top, place.rpartition("/")[0])
+                with open(top / place, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
+                    f.write(data)
+                os.chown(top / place, self.user.pw_uid, self.user.pw_gid)
+            except OSError as e:
+                raise Stop(f"what lay in {self.settings} could not be written to {place}: {e.strerror or e}") from None
 
     @staticmethod
     def empty(top: Path) -> None:
@@ -758,6 +1039,35 @@ class Migration:
             say(f"  The web UI was reached at {printable(self.bind)}: it is again only where ./install.sh is given{bind}.")
         say(f"  Now, in the checkout: sudo ./install-host.sh --user {self.user.pw_name}\n"
             f"  and then, as {self.user.pw_name}: ./install.sh{bind}")
+        self.say_entered()
+
+    def say_entered(self) -> None:
+        """MIG-19: what of the settings directory is not in the new version, or needs the user."""
+        if self.said is None:
+            return
+        say("\n▸ What you had entered")
+        if there := self.said["left out"]:
+            say("  Left out, since this version has no such setting:")
+            for one in there:
+                say(f"    {printable(one)}")
+        if there := self.said["logins"]:
+            say(f"  Sign in again on the dashboard, under Agents, once the sandbox runs: the runs used the login in your home, and none is taken over: {', '.join(there)}")
+        if there := self.said["no JSON"]:
+            say("  Left out, since the credential file is not JSON (what named one of them names none now: enter it again in the web UI's menu General):")
+            for name in there:
+                say(f"    {printable(name)}: its credential file is not JSON")
+        if there := self.said["without"]:
+            say("  Without a credential now, which was the host's. In the web UI's menu General register the sandbox with Google, or upload a credential file for each:")
+            for name, rested in there.items():
+                say(f"    {printable(name)}: it rested on {printable(rested)}")
+        if there := self.said["no account"]:
+            say("  Without a serviceAccount, which each needs now: name it in the web UI's menu General:")
+            for name in there:
+                say(f"    {printable(name)}: no serviceAccount")
+        if not self.settings.is_dir():
+            return
+        whole = [self.settings] if not self.home.is_relative_to(self.settings) else [self.settings / name for name in ("settings.json", "roles.json", "auth.json", "auth-files", "groups", "projects")]
+        say(f"  Nothing reads {printable(self.settings)} any more. Once you want nothing out of it, this removes it: rm -rf {' '.join(printable(shlex.quote(str(path))) for path in whole)}")
 
 
 # What the migration does, in this order: the copy once nothing runs any more, and before the first removal.
@@ -801,6 +1111,7 @@ def checked(name: str) -> Migration | None:
     m.containers()  # whether Docker answers
     m.old = SANDBOX in m.units  # else what it kept is copied, or was never there
     if m.old:
+        m.find_settings(found["settings"])
         m.check_room()
     return m
 

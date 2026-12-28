@@ -1,5 +1,5 @@
 """The credential proxy running: a client's request at a route's port in a container (forward.py, started by credential-proxy.sh), over
-a tunnel to the service's daemon, which adds what the stack's executor reads of the user's authentications, to a fake
+a tunnel to the service's daemon, which adds what the credentials service keeps of the user's authentications, to a fake
 upstream. What each does to a request is in ../unit/test_credproxy.py."""
 import http.client
 import json
@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from acceptance import entered
 from acceptance.credproxy import NAME, Forwarding, open_run, served
 from acceptance.services import CREDPROXY, PORTS, Daemon, own_block, prepare, reachable, user_executor  # noqa: F401
 
@@ -89,12 +90,10 @@ class Proxy:
     """The service, the run's route set served, and the forwarder of the run's agent's container."""
 
     def __init__(self, home, port, routes, auth):
-        file = home / ".config/claude-sandbox/auth.json"
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(json.dumps(auth))
-        file.chmod(0o600)
+        entered.store(home, "credentials").ask("record.put", {"collection": "authentications", "key": ["authentications"], "value": auth})
         env = {"HOME": str(home), "PATH": os.environ["PATH"]}
         self.port, self.running = port, []
+        self.running.append(Daemon(home, env, name="credentials", folder="credentials").start())  # which keeps the authentications
         self.running.append(Daemon(home, env, name=NAME, folder=CREDPROXY[0]).start())
         self.running.append(user_executor(home, env))
         open_run(home, RUN, env, entries=list(auth))

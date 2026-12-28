@@ -96,6 +96,20 @@ describe('SignIn', () => {
     expect(dialog('Sign in to An Agent').textContent).toContain('was not built');
   });
 
+  it('takes no code before the server waits for one, which would refuse it', async () => {
+    const answer = steps();
+    await drawn();
+    await act(async () => { fireEvent.click(button('Sign in to An Agent')[0]!); });
+    expect(signInButton().disabled).toBe(true);
+    await answer.say({ url: 'https://example.com/x' });
+    await answer.end();
+    expect(signInButton().disabled).toBe(false);
+    await act(async () => { fireEvent.click(button('Cancel')[0]!); });
+    steps();
+    await act(async () => { fireEvent.click(button('Sign in to An Agent')[0]!); });
+    expect(signInButton().disabled).toBe(true);  // the one before is over
+  });
+
   it('sends the code, and closes once it is taken', async () => {
     await drawn();
     fireEvent.click(button('Sign in to An Agent')[0]!);

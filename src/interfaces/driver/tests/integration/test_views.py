@@ -3,13 +3,12 @@ own, through the host services' environment file, the stack's executor beside it
 jobs on a project with plugins (POLL-01..POLL-25, SEC-30, JOB-01, INST-90, INST-91)."""
 import json
 import os
-import re
 import subprocess
 import sys
 import time
 
 import pytest
-from acceptance.services import host_environment, settings_of
+from acceptance.services import settings_of
 from support.harness import REPO
 from support.standins import A_PROVIDER, AGENTS, PLUGINS
 
@@ -77,33 +76,15 @@ def test_an_action_runs_in_the_service_and_its_message_comes_back(service, polle
     assert polled.log.read_text() == "closed 7\nswept a b\n"
 
 
-def test_a_client_of_other_paths_is_refused_and_none_hands_the_calls_its_environment(service, sb, polled):
-    """POLL-21, POLL-22: a second client, of other settings than the first that started it."""
+def test_POLL_21_a_client_hands_the_calls_nothing_of_its_environment(service, polled):
     v = service()
     v.refresh("project")
-    elsewhere = sb.tmp / "elsewhere"
-    elsewhere.mkdir()
-    mine = settings_of(sb).resolve()  # the settings directory polled names
-    with pytest.raises(views.Refused, match=re.escape(f"settings directory is {elsewhere.resolve()}, the polling service's {mine}")):
-        service(SANDBOX_SETTINGS_DIR=str(elsewhere)).get("project")
     script = ("import sys, json; sys.path.insert(0, %r); from interfaces.driver.host import views;"
               "c = views.connect(); c.refresh('project'); print(json.dumps(c.get('project')['notes']))") % str(REPO / "src")
-    done = subprocess.run([sys.executable, "-c", script], env={**os.environ, "CLIENT_ONLY": "1"},
+    done = subprocess.run([sys.executable, "-c", script], env={**os.environ, "CLIENT_ONLY": "1", "SANDBOX_SETTINGS_DIR": "/nowhere"},
                           capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)[:2] == ["hello", "env: "]
-
-
-def test_the_service_takes_its_environment_from_the_file_and_refuses_to_start_without_it(service, sb, polled):
-    """INST-90, INST-91, JOB-04: the settings directory the file names, over the one it (and the job executor) was started with."""
-    other = sb.tmp / "other-settings"
-    (other / "projects").mkdir(parents=True)
-    (other / "projects/elsewhere.json").write_text((sb.tmp / "project.json").read_text())
-    host_environment(sb.home, {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(other)})
-    service.again()  # their units restarted (an update): the file as it is now
-    with pytest.raises(views.Refused, match=re.escape(f"the polling service's {other.resolve()}")):
-        service().get("project")
-    assert service(SANDBOX_SETTINGS_DIR=str(other)).get("elsewhere")["described"] is False
 
 
 # --- the view's token interface (PLG-34) -----------------------------------------------
@@ -162,14 +143,3 @@ def test_without_the_groups_tokens_a_source_gets_none_and_the_view_says_why(read
     assert "token: None" in view["notes"]
     assert any(n.startswith("Plugin 'reader': no a-token token for the project: ") for n in view["notes"])
     assert v.action("project", "reader", "close", "7") == {"done": False, "message": "no token to close 7 with", "result": None}
-
-
-def test_a_roles_file_that_cannot_be_read_is_no_matter_to_a_projects_view(service, sb, polled):
-    """POLL-04 (#273 integration review): the configuration without a role is this machine's, the
-    group's and the project's alone; a broken roles.json neither stops a view nor its sources and actions."""
-    (settings_of(sb) / "roles.json").write_text("{ not json")
-    v = service()
-    view = v.refresh("project")
-    assert view["described"] is True and view["plugins"] == ["lister", "tier", "broken"]
-    assert "hello" in view["notes"] and view["lists"] == [{"title": "Tier", "items": [{"title": "b", "url": "ub"}]}]
-    assert v.action("project", "lister", "close", "7") == {"done": True, "message": "", "result": {}}

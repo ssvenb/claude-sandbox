@@ -104,7 +104,7 @@
 (clause AGT-47@228be3f99cec (and loaded copilot by-login (not login-ok)) (startup stops))
 (clause AGT-48@1b899c1f3b9a (and up copilot own-cred) (container-env proxied))
 (clause AGT-50@a3993d825397 (and up copilot by-plugin) (api-route none) (github-route none) (container-env none))
-(not-modelled AGT-93@ed1341995337 "which command signs in to Copilot and where its login lies: a standalone fact; a sign-in's outcome is the services'")
+(not-modelled AGT-93@f5201885173d "which command signs in to Copilot and where its login lies: a standalone fact; a sign-in's outcome is the services'")
 (clause AGT-95@ca92b5f4bcee (and up copilot (not resumed)) (home-from sandbox-alone))
 
 ; --- SECURITY.md: Agents › copilot -----------------------------------------------------------------------

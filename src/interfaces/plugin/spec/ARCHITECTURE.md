@@ -7,7 +7,7 @@ How `src/interfaces/plugin` is built. How the components stand together, and the
 | Path in `plugins/<name>/` | Runs as | When |
 |------|---------|------|
 | `plugin.json` | — | the manifest, read before anything else |
-| `plugin.py` | you | in the run's executor's container, or without a run in the user's: `register(api)` |
+| `plugin.py` | you | in the run's executor's container, or without a run in the stack's: `register(api)` |
 | `install.sh` | root | image build, if the plugin is enabled |
 | `root-init.sh`, `agent-init.sh` | root, `node` | container stages (POSIX `sh`, sourced) |
 | `settings.json` | — | merged into the agent's managed policy |
@@ -15,7 +15,7 @@ How `src/interfaces/plugin` is built. How the components stand together, and the
 | `web/`'s `index.tsx` | browser | its part of the web UI, bundled with the pages (left out of the image): what it adds to a session's chat, and pages of its own, each shown for a session in a browser tab of its own (`/page#<id>/<plugin>/<page>`); it is given the session's tool calls with what went in and came back |
 | `web/`'s `package.json`, `package-lock.json` | — | its web part's own JavaScript dependencies: the web build installs them as the lock file pins them and bundles them into the pages, never in the pages' own `package.json`, and the pages load nothing of them from elsewhere |
 
-**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](../../driver/spec/ARCHITECTURE.md#declaring-settings)), `demo`, `authTypes`, `suggest`, `hostPackages` (the Debian packages its host code needs, STK-05), `hostFiles` (the user's files its hooks read, each `{env, default, kind}`, [in the run's plan](../../driver/spec/ARCHITECTURE.md#a-runs-plan), USR-03), `operations` (the operations the plugin provides, each with what it takes and answers: PLG-68) and `events` (for each source with an events function, the event names it emits: PLG-68).
+**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](../../driver/spec/ARCHITECTURE.md#declaring-settings)), `demo`, `authTypes`, `suggest`, `hostPackages` (the Debian packages its host code needs, STK-38), `hostCertificates` (`true`: its hooks read the certificates that were added to the host by hand, [in the run's plan](../../driver/spec/ARCHITECTURE.md#a-runs-plan), USR-03), `operations` (the operations the plugin provides, each with what it takes and answers: PLG-68) and `events` (for each source with an events function, the event names it emits: PLG-68).
 
 ### `plugin.py` — `register(api)`
 
@@ -26,7 +26,7 @@ How `src/interfaces/plugin` is built. How the components stand together, and the
 | `source(name, interval, fn, timeout)`, `action(name, fn)` | in the polling service, a source's calls one at a time in its source's job worker, each action a job; handed `view` |
 | `events(source, fn)` | in the polling service, in that source's job worker, after each of its calls that answers where a previous result exists: `fn(previous, current)`, the source's last two results as it returned them, previous kept across a new catalog; with no previous (a restart, a first poll, a new source) no call, that answer a baseline with no events (POLL-40, POLL-41, PLG-69), returns `[{name, branch, fields}]`; the names its manifest declares for the source alone are sent (POLL-42) |
 | `map(jq)` | by the view's composer, over lower-priority plugins' items |
-| `command`, `server`, `on_status` | as jobs: a page command or server by the run's executor, with its token as `plugin:<name>@<run>` (SVC-67), for the services' helpers below; a status command by the user's executor, for the polling service (POLL-44) |
+| `command`, `server`, `on_status` | as jobs: a page command or server by the run's executor, with its token as `plugin:<name>@<run>` (SVC-67), for the services' helpers below; a status command by the stack's executor, for the polling service (POLL-44) |
 | `provide_token(type, mint, gives?, answers=…)` | through the token interface: a job of the credentials service per mint, its answer reused for the time it gives (CRED-11, CRED-12) |
 | `provide(name, fn)` | an operation its manifest declares (`forge.create-branch`, `forge.merge`, say; PLG-55, PLG-68), registered as the plugin's action of that name: run by the polling service when the driver asks `views.provided` (see [The provider interface](#the-provider-interface)) |
 
@@ -86,10 +86,8 @@ so that a driver asks for one by its name alone and uses a plugin's work without
 ```
 
 An operation, or a source given an events function, that the plugin's manifest does not declare is
-refused at `register` (PLG-57). `tests/unit/test_architecture.py`
-holds the core to rule 1 here too: no plugin name, and no path to a plugin's section of the settings
-(`plugins.<name>`), as a string literal in the code under `src/`, `drivers/` or the pages' `src/`; comments,
-docstrings and test code may name them, until step 6.1 of [stage 6](../../../../spec/ARCHITECTURE.md#stage-6) puts one check of every name in its place (CMP-07).
+refused at `register` (PLG-57). `tests/unit/test_mentions.py`
+holds every file of the core to rule 1, comments and documents included: none names a plugin (CMP-07).
 
 ### The project's view
 

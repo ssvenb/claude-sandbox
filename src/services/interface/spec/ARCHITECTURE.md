@@ -46,8 +46,7 @@ This name is `name` in the service's `service.json` (SVC-02); what is called aft
 the journal (STK-11).
 
 **A connection** begins with the handshake, then `hello`. The answer is `{service, v, ops}`: `ops` gives each op's `args`
-(each with its `type` and whether it is `required`), whether it is a `stream` or a `tunnel`, and its `callers`. The polling service's
-`hello` takes `settings_dir?` and `projects_dir?` too (POLL-22). One that has not done its handshake 10 s after it was opened is
+(each with its `type` and whether it is `required`), whether it is a `stream` or a `tunnel`, and its `callers`. One that has not done its handshake 10 s after it was opened is
 ended, by either side, however it spends them (SEC-98, SEC-102); one that has is never ended for being idle.
 
 <a id="the-handshake"></a>
@@ -76,7 +75,7 @@ requests readable, and `open_run` carries the run's secrets.
 
 | Op | Takes → answers |
 |---|---|
-| `open_run` | `run`, `env`, and what the service needs of the run → `{dir, …}`; no process ID and no job command. Credentials: `credentials` (`[{owner, name, interval, timeout}]`), `providers` (`[{plugin, type, answers, gives}]`), and it answers `credentials`, the run's directory of them. Sandbox: `agent`, `plugins` (`[{name, sibling}]`), and `executor?`, the argv of the run's executor, which the driver interface names; without it the run gets no executor (tests) and no job; `session?`, the run's, by which the service knows its containers and the secrets with its plan ([left out by tests alone](../../../interfaces/driver/spec/ARCHITECTURE.md#a-run-without-a-session)). Credential proxy: `user?`, the plan's `user`, by which it asks for entries, and for none but `entries` (CPX-09). Agent service: `agent_files?` (USR-17). Delegation: `starter?`, the environment the run's sessions get |
+| `open_run` | `run`, `env`, and what the service needs of the run → `{dir, …}`; no process ID and no job command. Credentials: `credentials` (`[{owner, name, interval, timeout}]`), `providers` (`[{plugin, type, answers, gives}]`), and it answers `credentials`, the run's directory of them. Sandbox: `agent`, `plugins` (`[{name, sibling}]`), and `executor?`, the argv of the run's executor, which the driver interface names; without it the run gets no executor (tests) and no job; `session?`, the run's, by which the service knows its containers and the secrets with its plan ([left out by tests alone](../../../interfaces/driver/spec/ARCHITECTURE.md#a-run-without-a-session)). Credential proxy: `user?`, the plan's `user`: it asks for no entry but its `entries` (CPX-09). Delegation: `starter?`, the environment the run's sessions get |
 | `hold_run` | `run` → a stream that holds the run open as long as the connection lasts (SVC-76); `not_found` where the run is not open (SVC-78). The sandbox service's events are the run's job's output, `{"out": <base64>}` and `{"err": <base64>}` (SBX-20) |
 | `close_run` | `run`, `why?` (the run's start was abandoned, and why: logged once, LOG-18) → nothing |
 | `forget_run` | `run` → nothing; the agent service's: a list of what failed, `<agent>: <why>` each (AGS-12) |
@@ -101,7 +100,7 @@ The other ops of the services that have no table of their own here:
 | | the orchestrators' tools, the run's container | the tool's arguments → the driver's answer |
 | agent | `agent_auth_provide`, a run's plugin; `agent_auth_provided`, both | nothing → nothing; whether one did (AGS-01) |
 | | `agent_home_handed`, the run's agent; `agent_home_spec`, a plugin | `entries`, texts → nothing; nothing → those entries |
-| | `agent_home`, `agent_home_copy`, `agent_home_put`, `agent_home_remove`, `agent_home_prune`, the run's agent | nothing → the volume's name; `source`, `target`, `exclude?`; `path`, `data`; `path`; `keep` → nothing (AGS-02..AGS-04). A `target` of `.` is the copy itself: each name in the source replaces that name, and the others stay |
+| | `agent_home`, `agent_home_put`, `agent_home_remove`, `agent_home_prune`, the run's agent | nothing → the volume's name; `path`, `data`; `path`; `keep` → nothing (AGS-02..AGS-04) |
 
 <a id="callers-and-their-tokens"></a>
 **Callers and their tokens.** A token is the caller's identity, a `.`, and the HMAC-SHA256 of the identity under the user's
@@ -113,7 +112,8 @@ job or not.
 | Identity | Caller | Who | Gets its token |
 |---|---|---|---|
 | `driver` | `driver` | the driver interface, for every driver and a run's process | web, orchestrator and sweep: a secret of their containers, which root's program makes (SEC-99, SEC-124); run.sh: from the Docker broker, by `stack.token` (SEC-125); a run's process: from the sandbox service, a secret of its container (SEC-116) |
-| `executor`, `executor@<run>` | `executor` | the user's and a run's job executor | the user's: a secret of its container, which root's program makes; a run's: from the sandbox service, a secret of its container |
+| `executor` | `stack-executor` | the stack's job executor, which alone is handed what the user has entered (SEC-147) | a secret of its container, which root's program makes |
+| `executor@<run>` | `executor` | a run's job executor | from the sandbox service, a secret of its container |
 | `holder@<session>` | `holder` | a session's holder | from the sandbox service, a secret of the run's container |
 | `plugin:<n>@<run>`, `agent:<n>@<run>` | `plugin`, `agent` | their code for a run | from the service with the job; the executor hands it on in the environment, the run's job its several on a descriptor |
 | `plugin:<n>`, `agent:<n>` | `poll` | their code without a run | the same |

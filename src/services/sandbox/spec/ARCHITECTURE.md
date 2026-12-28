@@ -7,13 +7,13 @@ How `src/services/sandbox` is built. How the components stand together, and the 
 <a id="an-agents-sign-in"></a>
 ### An agent's sign-in
 
-The agent's program is in the agent's own image alone (STK-33). So its sign-in and its sign-in check run in a container made from that image (AGS-16, SBX-57). Only the sandbox service can start one, and no service calls another, so it is the job of the user's executor that asks for it, as `agent:<name>`:
+The agent's program is in the agent's own image alone (STK-33). So its sign-in and its sign-in check run in a container made from that image (AGS-16, SBX-57). Only the sandbox service can start one, and no service calls another, so it is the job of the stack's executor that asks for it, as `agent:<name>`:
 
 ```mermaid
 sequenceDiagram
     participant W as web UI
     participant A as agent service
-    participant X as job in the user's executor
+    participant X as job in the stack's executor
     participant S as sandbox service
     participant C as sign-in's container
     W->>A: sign_in
@@ -24,10 +24,15 @@ sequenceDiagram
     end
     S->>C: started from the agent's image, with a way out
     C-->>W: the link, the same way back
-    W->>C: the code, the same way there
+    alt the page ends on a code (signInCode: asked)
+        W->>C: the code, the same way there
+    else the command shows one (signInCode: shown)
+        C-->>W: the code with the link, which the user types in at the page
+    end
     C-->>S: exit status 0, the login file
     S-->>X: both, and the container and its network removed
-    X->>X: written into the user's login file under its lock, then the after-sign-in hooks
+    X->>A: the login, kept under its lock (agent_login_put)
+    X->>X: the after-sign-in hooks
     X-->>W: signed in
 ```
 
@@ -35,16 +40,16 @@ sequenceDiagram
 |---|---|
 | **The op** | `agent_command`, of the sandbox service, for an agent's code without a run alone (`agent:<name>`, SVC-27): `command`, a list; `env`, the proxy variables of the environment file; `login`, `{path, data?}`: where in the container's home the login file belongs, and for the check what it holds; `build`: whether an image may be built. A stream both ways: `{"build"}`, `{"out"}`, last `{"exit", "login"?}`; to it `{"in"}` |
 | **What names the command** | the job, which reads the agent's manifest. The service reads no agent's manifest and starts nothing of an agent's itself (SVC-83): it runs a command it is handed in a container, as for `run.start_process` |
-| **The login's place** | the entry of the manifest's `userFiles` that has `writes`: on the host in the directory that this machine's settings give (the agent's own), in the container at the entry's `default` below that container's home. So nothing of the core says where an agent's program keeps its login |
+| **The login's place** | the manifest's `login`, a path below the container's home; outside such a container it is a blob of the agent service's (AGS-08), and nowhere on the host. So nothing of the core says where an agent's program keeps its login |
 | **The image** | the newest built for a session of the agent (`image.list`, by the label of its agent). With none, a sign-in's own: `claude-agent:<agent>-sign-in-<hash>`, the same Dockerfile with `AGENT` and an `ENABLED_PLUGINS` that names no plugin. A later session's build finds its layers up to the plugins' in the build cache. It is an old image once the agent has one of a session (INST-136) |
 | **The container** | `claude-sandbox-sign-in-<id>`, a name of the sandbox's own (SBX-46); the image's user `node` and not its entrypoint, `unprivileged`, with a `reaper`; an outbound network of its own, made for it and removed with it; `host_services`, for a proxy on the host. No mount, no token, no key (SEC-132) |
-| **How the login gets in and out** | by `workload.exec`, on a command's input and output, while the container's own program holds it open: never as a mount, and never in what that program prints, which Docker keeps as the container's log. The user's certificate authorities (STK-16) go in the same way, and the variables that name them |
+| **How the login gets in and out** | by `workload.exec`, on a command's input and output, while the container's own program holds it open: never as a mount, and never in what that program prints, which Docker keeps as the container's log. The host's certificate authorities (STK-16), as the service's own container was handed them, go in the same way, and the variables that name them |
 | **How long** | as long as the job: until the code came and the sign-in ended, or another sign-in of the agent took its place. The check has 60 s |
-| **The page** | `sign_in` answers a stream: `{"building": <text>}` while an image is built, last `{"link"}`. Its 60 s for the link begin once the image is there. The tab that a click opens would stay empty for minutes, so the page closes it at the first `building`, and shows the link in the dialog |
+| **The page** | `sign_in` answers a stream: `{"building": <text>}` while an image is built, then `{"link"}`, the last, or, of a command that shows a code, `{"link", "code"}` and at the end `{"signed_in"}`. Its 60 s for the link begin once the image is there. The tab that a click opens would stay empty for minutes, so the page closes it at the first `building`, and shows the link in the dialog |
 
-The sandbox service has the login in its memory as it passes it on. That gives whoever took that service over nothing new: with the service key it could have it from the agent service's jobs already ([what it can reach](../../../broker/spec/ARCHITECTURE.md#what-the-sandbox-service-can-reach)).
+The sandbox service has the login in its memory as it passes it on. That gives whoever took that service over nothing new: with the service key it could have it from the agent service already ([what it can reach](../../../broker/spec/ARCHITECTURE.md#what-the-sandbox-service-can-reach)).
 
-**Limit.** An image built for a sign-in has none of the certificates that a plugin adds to a run's. Behind a proxy that opens TLS, its build cannot fetch the agent's program; the user then signs in with the agent's own program on the host, or starts a first session with a token of the agent's in a profile.
+**Limit.** An image built for a sign-in has none of the certificates that a plugin adds to a run's. Behind a proxy that opens TLS, its build cannot fetch the agent's program; the user then starts a first session with a token of the agent's in a profile, whose image the next sign-in takes.
 
 <a id="the-session-daemon"></a>
 ### The sandbox service
@@ -52,7 +57,7 @@ The sandbox service has the login in its memory as it passes it on. That gives w
 ```
  driver (the web UI's server, run.sh)                the driver interface's sessions.py, terminal.py
       │  start (arguments and environment, USR-02) · settings · list · attach · prompt · tell · stop · remove · watch    (the driver alone)
-      ▼                                              ── plan · settings ──► the user's executor
+      ▼                                              ── plan · settings · watch ──► the stack's executor
  sandbox service   daemon.py, sessions.py            in its container of the stack
       │  every session: who it is (its run, its starter's project, role and branch),
       │  and a chat's conversation: its events folded, the prompts typed before its agent
@@ -112,7 +117,7 @@ sequenceDiagram
 | a session's holder | the sandbox service | up to 64 MiB of output; then the process waits (SBX-27) |
 | the run's process | each service it holds the run open on; the sandbox service for the agent's container (SBX-10) | its place in each output, and the input not taken yet |
 | the run's executor | sandbox, credentials, credproxy | the run's job and page servers run on (JOB-08); a mint or provider job is lost with its call and asked for again |
-| the drivers and the user's executor | every service, on `services`; run.sh the sandbox service, at `127.0.0.1` | as before |
+| the drivers and the stack's executor | every service, on `services`; run.sh the sandbox service, at `127.0.0.1` | as before |
 
 - **The numbers fit together.** Docker starts a crashed container again after 0.1 s, twice as long each time it fails within 10 s, and at most after 60 s (STK-04). A service's own absence closes nothing: its time begins with its start. What could close a run is
   another service waiting for a sandbox service that is away: 60 s until that starts, 10 s to connect, so the others wait 90 s. The sandbox service's own 30 s begin once it is on the runs' networks.
@@ -209,12 +214,13 @@ A refused run owns nothing of that name: neither its end nor a stop of its sessi
 | `sweep_requests` | nothing → a stream, the sweep's container's, which lives as long as it: `{"sweep": id}` for each sweep that somebody asks for (SBX-55) |
 | `sweep_said` | `id`, `line` or `exit` → nothing: what the sweep prints, and how it ended |
 | `sweep_now` | nothing → a stream of `{"line"}`, last `{"exit"}`: run.sh's `--sweep-runs` |
-| `settings` | what [the worker `settings`](../../../interfaces/driver/spec/ARCHITECTURE.md#the-settings-worker) takes → what it prints, its error's kind and message (USR-19) |
+| `settings` | what [the worker `settings`](../../../interfaces/driver/spec/ARCHITECTURE.md#the-settings-worker) takes of the driver's, without `id`, `of` and `held` → its `ok`, or its error's kind and message (USR-19); the service keeps what the worker says is to be kept. The credentials service has the same op for the authentications |
+| `entered`, `changes`, the stack's executor's alone (SEC-147) | nothing → `{held: {<name>: what it holds}, versions: {<name>: its version}}`, all the settings; `names` → a stream: `{<name>: its version}`, then `{"changed", "version"}` each time one is another (USR-05) |
 | `run_plugins` | `run` (a run's id on the services) → the names of the plugins the run started with, from the `ENABLED_PLUGINS` its `open_run` was given, or `null` where no such run is open; nothing else of the run's environment, which holds its secrets |
 | `declarations` | `run`, `wait` (seconds, at most 60) → `{credentials, providers}`, what the run's plugins and agent declare (CRED-13), once its job has loaded them; `null` until then; `failed` with why where one could not be loaded, or the job ended first |
 | `go` | `run` → nothing: the run is open on the services its hooks call, which may run now (SBX-01) |
 | `host_stages` | `run`, `wait` → `true` once the job's host stages are done, `null` until then; `failed` with why where a hook stopped the run. The run's process asks for it before the first mints, which come after the host stages and before the image's build (CRED-06) |
-| `run_container` | `run`, `tty` (whether the run's process is on a terminal), `size?` (`[rows, columns]`), `start?` (`{out, err}`: the bytes it has of each output, as `workload.attach` takes them), `known?` (the plan's, INST-136: `{projects, groups, projects_dir, files}`: the names there are, `null` for those that cannot be read, where the projects' files are, and of a project whose file is elsewhere whether it is there; the service goes by the last it was told) → [a stream both ways](#asking-for-the-runs-container) (SBX-03, SBX-10, SBX-31) |
+| `run_container` | `run`, `tty` (whether the run's process is on a terminal), `size?` (`[rows, columns]`), `start?` (`{out, err}`: the bytes it has of each output, as `workload.attach` takes them), `known?` (the plan's, INST-136: `{projects, groups}`: the names there are, `null` for those that cannot be read; the service goes by the last it was told) → [a stream both ways](#asking-for-the-runs-container) (SBX-03, SBX-10, SBX-31) |
 | `runtime_ready` | nothing → whether the runtime answers (after a boot it may take a while); which one is the service's own to choose (RTM-02) |
 | `remove_container` | `container` → whether there was one, removed now, running or not: what stops a run whose process cannot |
 | `page_command` | `run`, `plugin`, `name`, `arg?` → the JSON the command prints (SBX-22) |

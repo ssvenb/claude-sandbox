@@ -242,8 +242,15 @@ key's part is a `+` in a file's name.
 | | `tied` (run) | record | the containers tied to a run's session | `sessions/runs/<run>/tied.json` |
 | | `undelivered` (run) | blob | the prompts that the run's chats ended without, by chat, once the run was resumed in a terminal, until its next chat shows them (SBX-52) | `sessions/undelivered/<run>` |
 | | `run-records` (RUN_ID) | record | a run's record, for the driver interface (SBX-17) | `runs/<RUN_ID>.json` |
+| | `settings` (`system`, `roles`, `group/<name>`, `project/<name>`; `group-b64/…`, `project-b64/…` for a name that no key can hold, in base64) | record | what the user has entered but the authentications (CFG-29) | `sessions/settings/<key>` |
+| | `containers` (session, container) | log | the end of the log of a run's own container that is gone (SBX-60) | `sessions/<session>/<container>.log` |
 | | `offers` (`offers`) | record | what each project's agent last offered, for the web UI (SBX-17); not taken over from its place before stage 4, being remembered anew with each chat | `sessions/offers.json` |
 | agent | `homes` (run) | record | which home copy is the run's | `agent/runs/<run>/home.json` |
+| | `logins` (agent) | blob | the agent's login, as its last sign-in or its provider left it (AGS-08) | `agent/logins/<agent>` |
+| credentials | `authentications` (`authentications`) | record | every entry (AUTH-01) | `credentials/authentications/authentications` |
+| | `authentication-files` (entry, field) | blob | a file of an entry (AUTH-03) | `credentials/authentication-files/<entry>/<field>` |
+| | `file-notes` (`files`) | record | of each of these files its kind, its size and since when it is there | `credentials/file-notes/files` |
+| | `signing` (`identity`) | record | the sandbox's own identity at Google: its issuer, the registered provider, the signing key, two of them while it is changed (AUTH-37, AUTH-45) | `credentials/signing/identity` |
 | plugin data | `run-entries` (plugin, run, key) | log | a plugin's entry of a run | `plugin-data/runs/<run>/entries/<plugin>/<key>` |
 | | `entries` (plugin, key) | log | a plugin's own entry | `plugin-data/plugins/<plugin>/<key>` |
 | poll | none | | its views are in memory (POLL-20) | |
@@ -265,8 +272,7 @@ key's part is a `+` in a file's name.
 | What | Where | Why | Goes |
 |---|---|---|---|
 | volumes, their labels, and secrets: home copies, mirrors, projects' data, plugins' volumes, credentials, tokens, plans | [above](#volumes-and-secrets-on-docker) | file trees and files a container mounts: the runtime port's | stays, in the stack's volume |
-| the user's agent login file, the settings, `auth.json` and `auth-files/` | the agent's own directory in the home, `~/.config/claude-sandbox/` | the user's own; read and written by the user's executor alone (USR-01), which has them mounted | [stage 6](../../../spec/ARCHITECTURE.md#what-stage-5-leaves-to-stage-6) |
-| the environment file, the service key, the driver's and the user's executor's token | `/var/lib/claude-sandbox/<uid>` | [the stack's secrets](../../../spec/ARCHITECTURE.md#the-stacks-secrets), root's program's | stays |
+| the environment file, the service key, the driver's and the stack's executor's token, the certificates added to the host | `/var/lib/claude-sandbox/<uid>` | [the stack's secrets](../../../spec/ARCHITECTURE.md#the-stacks-secrets), root's program's | stays |
 
 A run's own sockets, the working copies of `data.path`, the image build's lock, a holder's log and the file with a run's starter's
 environment are gone with stage 4.

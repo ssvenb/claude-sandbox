@@ -1,5 +1,6 @@
 {
   "name": "cli",
+  "ordinaryWord": true,
   "description": "The command line: a run with your terminal attached to it.",
   "launchers": [{"name": "claude-sandbox", "command": "../../run.sh"}]
 }

@@ -50,6 +50,9 @@ def test_a_manifest_is_taken_with_its_defaults():
     ({"flags": [{"name": "--b", "excludes": ["x"]}]}, "flags[0].excludes is not a flag"),
     ({"flags": [{"name": "--b", "repeat": "yes"}]}, "flags[0].repeat is not true or false"),
     ({"launchers": [{"name": "x", "command": "a"}, {"name": "x", "command": "b"}]}, "the launcher x is declared twice"),
+    ({"containers": []}, "containers is not an object"),
+    ({"pages": "yes"}, "pages is not true or false"),
+    ({"ordinaryWord": 1}, "ordinaryWord is not true or false"),
 ])
 def test_what_is_not_a_manifest_is_refused_naming_the_file(manifest, says):
     with pytest.raises(installer.Refused, match="^drivers/d/driver.json: ") as e:

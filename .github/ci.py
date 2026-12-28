@@ -27,7 +27,7 @@ tests are shared out from the `ci.json` in its `acceptance/` folder, where it ha
      "apt": "PACKAGE...", "browsers": "NAME...",          what is installed for them: Debian's packages, Playwright's browsers
      "token": true}                                       they have GitHub's read-only token (the API's rate limit)
 
-`apt` and `browsers` may stand in a part too, for it alone, and `dist`: how pytest-xdist deals the part's tests out ("load": test
+`needs`, `apt` and `browsers` may stand in a part too, for it alone, and `dist`: how pytest-xdist deals the part's tests out ("load": test
 by test, where they share no state within a file; else file by file). The standard library alone."""
 import ast
 import json
@@ -222,15 +222,15 @@ def parts(found, root: Path) -> dict:
         own = [f for f in found if base_of(f) == base]
         file = root / base / "acceptance/ci.json"
         its = json.loads(file.read_text()) if file.is_file() else {}
-        job, whose = made["pages" if its.get("needs") == "pages" else "tests"], "across components" if base == "tests" else base.partition("/tests")[0]
+        whose = "across components" if base == "tests" else base.partition("/tests")[0]
         takes = {p["part"]: [f"{base}/{t}" for t in p["take"]] if "take" in p else None for p in its.get("parts", [])}
         taken = [t for take in takes.values() for t in take or ()]
         for p in its.get("parts", []):
             if args := share(takes[p["part"]], taken, own, root):
-                job.append(entry(f"{whose}: {p['part']}", args, p, its))
+                made[p.get("needs") or its.get("needs", "tests")].append(entry(f"{whose}: {p['part']}", args, p, its))
         if None not in takes.values() and (args := share(None, taken, own, root)):
-            if its.get("needs") == "pages":
-                job.append(entry(whose, args, its))
+            if its.get("needs"):
+                made[its["needs"]].append(entry(whose, args, its))
             else:
                 rest.setdefault(base.split("/")[0], []).append((args, its))
     made["tests"] += [entry(f"{top}: the rest", [a for args, _ in those for a in args], *(its for _, its in those)) for top, those in rest.items()]

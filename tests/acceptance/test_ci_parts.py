@@ -82,7 +82,9 @@ def _files(args) -> list:
 def _there(*kinds) -> set:
     """The files of integration and acceptance tests that the repository tracks, but lab/'s, the model check's and the image's, which jobs of their own run."""
     listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=REPO, capture_output=True, text=True, check=True).stdout.splitlines()
-    return {f for f in listed if re.search(rf"(^|/)tests/(real/|e2e/)?({'|'.join(kinds)})/(.*/)?test_[^/]*\.py$", f) and not f.startswith(("lab/", "spec/", "tests/e2e/")) and (REPO / f).is_file()}
+    real = r"|^tests/real/(.*/)?test_[^/]*\.py$" if "integration" in kinds else ""  # all of it on a pull request, its acceptance/ on a push
+    where = re.compile(rf"(^|/)tests/(real/|e2e/)?({'|'.join(kinds)})/(.*/)?test_[^/]*\.py$" + real)
+    return {f for f in listed if where.search(f) and not f.startswith(("lab/", "spec/", "tests/e2e/")) and (REPO / f).is_file()}
 
 
 def test_every_test_runs_in_one_part_and_in_no_other(every):
@@ -125,8 +127,9 @@ def test_what_a_component_s_tests_need_is_installed_for_its_parts_and_for_no_oth
 
 def test_the_tests_that_need_the_pages_run_where_they_are_built(every):
     """Those that start a server from the checkout with its pages: in the job that installs the sandbox and builds them, and in no other."""
-    needing = {str(base) for base, its in splits().items() if its.get("needs") == "pages"}
-    assert len(needing) == 2, needing
+    needing = {str(base) for base, its in splits().items() if its.get("needs") == "pages"} | {
+        f"{base}/{t}" for base, its in splits().items() for p in its.get("parts", []) if p.get("needs") == "pages" for t in p["take"]}
+    assert needing
     said = asked("pull", TESTS_WORKFLOW)
     given = {job: {f[:f.index(b) + len(b)] for p in json.loads(said[job]) for f in _files(p["tests"].split()) for b in needing if f.startswith(b + "/")} for job in ("tests", "pages")}
     assert given == {"tests": set(), "pages": needing}
@@ -205,10 +208,10 @@ def test_the_image_and_model_check_jobs_stay_serial(job):
     assert not re.search(r"pytest [^\n|;]*( -n |--numprocesses)", text)
 
 
-def test_tests_side_by_side_take_no_fixed_port_of_one_another(every):
+def test_tests_side_by_side_take_no_fixed_port_of_one_another():
     """No two files of one part that needs the pages take the web UI's own port, 8787; and a part whose tests are dealt out one by one has no file on a fixed port,
     this or a development server's (5173)."""
-    for part in (p for p in every if any(f.startswith(str(b)) for b, its in splits().items() if its.get("needs") == "pages" for f in p["tests"].split())):
+    for part in json.loads(asked("pull", TESTS_WORKFLOW)["pages"]):
         for port in (8787,) if part["dist"] != "load" else (5173, 8787):
             on_it = [f for f in _files(part["tests"].split()) if re.search(rf"(?<=[\"', (:]){port}(?=[)/\"'])", (REPO / f).read_text())]
             assert len(on_it) <= (part["dist"] != "load"), f"{part['part']}: on port {port}: {on_it}"

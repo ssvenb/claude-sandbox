@@ -978,7 +978,7 @@ NO = {"above their place": {"../a.crt": ""}, "with `..` in it": {"a/../../b.crt"
 def test_SEC_122_STK_37_a_certificate_that_is_not_to_be_is_refused_and_nothing_is_another(world, which):
     before = kept(world)
     said = refused(lambda: world.stack().up(**OTHERS, certificates={**certificates(good="x"), **NO[which]}, environment="A=1\n"))
-    assert "the option certificates: " in said and (which != "too much" or "640 KiB" in said and str(5 * (stack.MOST // 4) + 1) in said), said
+    assert "the option certificates: " in said and (which != "too much" or "512 KiB" in said and str(5 * (stack.MOST // 4) + 1) in said), said
     assert kept(world) == before and world.calls() == [] and not (world.kept / "certificates.new").exists()
 
 

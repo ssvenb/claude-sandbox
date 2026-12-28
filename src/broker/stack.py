@@ -92,7 +92,7 @@ OPTIONS, ENVIRONMENT, KEY, CERTIFICATES = "options.json", "environment", "servic
 TOKENS = {"driver": "driver.token", "executor": "executor.token"}  # by the identity whose each is (SVC-29)
 NO_OPTIONS = "the stack's options were never handed over, so no container of it is started: run ./install.sh"  # STK-27
 EXECUTOR = "jobs"  # the container of the stack's executor (JOB-03)
-MOST = 640 << 10  # bytes of all the certificates together (STK-37)
+MOST = 512 << 10  # bytes of all the certificates together (STK-37): in base64, in one line of the services' wire
 HANDS = re.compile(r"^x-claude-sandbox-(exports|imports): (\{.*\})$", re.M)  # the programs by which what the user has entered is exported and imported, {container: its program under CODE}
 HANDING = 600  # seconds one of them has
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=[^\0\r]*")  # a line of the environment file (INST-88)

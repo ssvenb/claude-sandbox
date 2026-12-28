@@ -320,11 +320,11 @@ def test_STK_37_each_file_added_to_the_host_is_read_with_its_path(tmp_path):
     assert stack.added(tmp_path) == {"a folder/b/$x.crt": of(b"2"), "ours.crt": of(b"\xff1"), "link.crt": of(b"\xff1")} and stack.added(tmp_path / "none") == {}
 
 
-def test_STK_37_more_than_640_kib_of_them_stop_it_naming_the_size_and_the_limit(tmp_path):
-    (tmp_path / "a.crt").write_bytes(b"x" * (400 << 10)), (tmp_path / "b.crt").write_bytes(b"x" * (240 << 10))
+def test_STK_37_more_than_512_kib_of_them_stop_it_naming_the_size_and_the_limit(tmp_path):
+    (tmp_path / "a.crt").write_bytes(b"x" * (400 << 10)), (tmp_path / "b.crt").write_bytes(b"x" * (112 << 10))
     assert len(stack.added(tmp_path)) == 2
-    (tmp_path / "b.crt").write_bytes(b"x" * (300 << 10))
-    with pytest.raises(Die, match="hold 700.0 KiB together, and the sandbox takes 640 KiB at most"):
+    (tmp_path / "b.crt").write_bytes(b"x" * (240 << 10))
+    with pytest.raises(Die, match="hold 640.0 KiB together, and the sandbox takes 512 KiB at most"):
         stack.added(tmp_path)
 
 

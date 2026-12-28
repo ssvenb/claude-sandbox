@@ -345,6 +345,11 @@ def kept(path: str) -> str:
     return f"{KEPT}/{part}{path[len(of):]}"
 
 
+def of_itself(at: str) -> bool:
+    """Whether what a container has mounted there is what each has as it starts, whoever it is: the account of its uid and the certificate authorities (STK-40, STK-16), in the place of its image's."""
+    return at in ("/etc/passwd", "/etc/group") or at.startswith(("/etc/ssl/", "/usr/local/share/ca-certificates"))
+
+
 def places(host) -> dict:
     """{"<device>:<inode>": the path the sandbox calls it by} of all that is in the volume: a bind mount of it has these of its source, whatever path Docker was told."""
     found = {}

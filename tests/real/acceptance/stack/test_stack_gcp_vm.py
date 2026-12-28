@@ -185,7 +185,7 @@ def test_VM_58_SEC_82_VM_101_SBX_39_the_broker_has_a_container_of_its_own_and_th
     c, a = container(stack, name), container(stack, s.agent)
     assert c["Image"] == container(stack, "claude-sandbox-sandbox-1")["Image"] and c["State"]["Running"], f"SBX-38: {c['Image']}"
     assert not c["HostConfig"]["PortBindings"] and not any(c["NetworkSettings"]["Ports"].values()), f"SEC-82: it publishes {c['NetworkSettings']['Ports']}"
-    assert [m["Destination"] for m in c["Mounts"] if m["Type"] != "tmpfs"] == ["/run/claude-sandbox"], f"SEC-82: it has mounted {c['Mounts']}"
+    assert [m["Destination"] for m in c["Mounts"] if m["Type"] != "tmpfs" and not stack_host.of_itself(m["Destination"])] == ["/run/claude-sandbox"], f"SEC-82: it has mounted {c['Mounts']}"
     listening = stack.sh("ss --no-header --listening --tcp --unix --processes")
     assert "gcp-vm" not in listening and "vm.sock" not in listening and not stack.sh(f"find {HOME_STATE} {kept(STATE)} -name '*.sock' -path '*vm*' 2>/dev/null; true"), f"SEC-82: the host listens for it: {listening}"
     shared = set(c["NetworkSettings"]["Networks"]) & set(a["NetworkSettings"]["Networks"])

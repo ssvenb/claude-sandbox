@@ -111,7 +111,7 @@ def services() -> set[str]:
 def mounted(host) -> dict:
     """What every container there is has mounted: LOOKS, each place with `source`, what the sandbox calls it in the stack's volume (STK-21), or Docker's own word of what is none of that."""
     all_ = {name: container(host, name) for name in names(host)}
-    asked = {name: [c["State"]["Pid"], [m["Destination"] for m in c["Mounts"] if m["Type"] != "tmpfs"]] for name, c in all_.items()}
+    asked = {name: [c["State"]["Pid"], [m["Destination"] for m in c["Mounts"] if m["Type"] != "tmpfs" and not stack_host.of_itself(m["Destination"])]] for name, c in all_.items()}
     found = json.loads(host.python(LOOKS, json.dumps(asked), service_key(host).hex(), user="root"))
     known = places(host)
     for name, its in found.items():

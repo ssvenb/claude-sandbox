@@ -357,8 +357,8 @@ def bounded(host, name: str) -> dict:
 
 
 def mounts(host, name: str) -> dict[str, bool]:
-    """{place: whether it is written} of what a container has mounted, but a /tmp of its own."""
-    return {m["Destination"]: m["RW"] for m in stack_runs.container(host, name)["Mounts"] if m["Type"] != "tmpfs"}
+    """{place: whether it is written} of what a container has mounted, but a /tmp of its own and what each is handed of itself."""
+    return {m["Destination"]: m["RW"] for m in stack_runs.container(host, name)["Mounts"] if m["Type"] != "tmpfs" and not stack_host.of_itself(m["Destination"])}
 
 
 def published(host, name: str) -> dict[int, set]:

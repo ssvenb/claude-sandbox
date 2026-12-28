@@ -139,9 +139,10 @@ def test_STK_39_STK_40_an_image_is_built_from_the_clone_less_what_no_image_is_to
     assert held, "STK-39, STK-16: the host's certificates are not in the context: nothing behind a proxy that opens TLS is fetched"
     recipe = re.sub(r"(?m)^\s*#.*\n", "", texts_["Dockerfile"].decode()).replace("\\\n", " ")
     folder = held[0].partition("/")[0]
-    named = [line.strip() for line in recipe.splitlines() if re.search(rf"\b{re.escape(folder)}\b", line)]
+    whose = re.compile(rf"(?<![\w-]){re.escape(folder)}(?![\w.-])")  # not Debian's own ca-certificates
+    named = [line.strip() for line in recipe.splitlines() if whose.search(line)]
     assert named and all(re.match(r"RUN\s+(--\S+\s+)*--mount=type=bind,", line) for line in named), f"STK-39: the certificates may be in a layer: {named}"
-    fetching = [line.strip()[:120] for line in recipe.splitlines() if re.match(r"\s*RUN\b", line) and re.search(r"\b(apt-get (update|install)|uv sync|curl|npm ci)\b", line) and folder not in line]
+    fetching = [line.strip()[:120] for line in recipe.splitlines() if re.match(r"\s*RUN\b", line) and re.search(r"\b(apt-get (update|install)|uv sync|curl|npm ci)\b", line) and not whose.search(line)]
     assert not fetching, f"STK-39: these steps fetch something and check nobody against the host's authorities: {fetching}"
     whole = [line for line in recipe.splitlines() if re.match(r"\s*(COPY|ADD)\s+(--(?!from)\S+\s+)*\.?/?\s", line)]
     assert not whole, f"STK-39: the whole context is copied, the certificates with it: {whole}"

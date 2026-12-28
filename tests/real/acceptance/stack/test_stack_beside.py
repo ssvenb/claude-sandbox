@@ -71,7 +71,7 @@ def running(host) -> list:
 
 
 def its_mounts(host, name: str) -> dict:
-    return {m["Destination"]: m["RW"] for m in json.loads(host.docker("inspect", name))[0]["Mounts"] if m["Type"] == "bind"}
+    return {m["Destination"]: m["RW"] for m in json.loads(host.docker("inspect", name))[0]["Mounts"] if m["Type"] == "bind" and (at := m["Destination"]) and (at == "/usr/local/share/ca-certificates" or not stack_host.of_itself(at))}
 
 
 def run_in(host, name: str, *command, **more):

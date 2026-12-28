@@ -15,7 +15,7 @@ import pytest
 from acceptance import stack_host
 from acceptance.installers import EXECUTOR_UNIT, SWEEP_UNITS
 from acceptance.services import PORTS
-from acceptance.stack_host import COMPOSE, DATA, HOME, INSIDE, KEPT, NAME, ROOTS, SOCKET, STACKS, STATE, UID, GID, WORKSPACES, Up, answering, as_a_driver, at_home, confined, images, kept, pings, places, service_key, token
+from acceptance.stack_host import COMPOSE, DATA, HOME, INSIDE, KEPT, NAME, ROOTS, SOCKET, STACKS, STATE, UID, GID, WORKSPACES, Up, answering, as_a_driver, at_home, confined, images, kept, of_itself, pings, places, service_key, token
 from acceptance.stack_stub import DRIVERS_IMAGE, EVERY, IN_THE_STACK, OF_DRIVERS, OF_THE_SANDBOX, RUNS_IMAGE, SERVICES_IMAGE, image_of, template_version
 
 OTTO = "otto"
@@ -493,7 +493,7 @@ def test_SEC_111_SEC_116_SVC_50_a_services_container_has_its_own_directories_the
     """ARCHITECTURE.md's list of mounts (STK-14), SEC-111, SVC-33, INST-95, SVC-07: what is mounted is the service key, read-only (not the environment file, which may hold a secret that `--env` names), and the service's own directories of the stack's volume (SEC-128, by their devices and inodes),
     each at its place in the home: no socket but the Docker broker's in the sandbox service's alone, whose directory it has read-only, and never Docker's; no driver's or executor's token (SEC-116), no settings, no other service's directory, nothing else of NAME's; its environment has no token."""
     c = there(stack, name)
-    mounts = {m["Destination"]: m["RW"] for m in c["Mounts"] if m["Type"] == "bind"}
+    mounts = {m["Destination"]: m["RW"] for m in c["Mounts"] if m["Type"] == "bind" and not (of_itself(m["Destination"]) and not m["RW"])}
     wanted = {f"{STATE}/service.key": False, **dict.fromkeys(KEEPING[name], True), **({BROKER: False} if name == "sandbox" else {})}
     assert mounts == wanted, f"STK-14: {name} has mounted {mounts}"
     from_, its = places(stack), json.loads(inside(stack, name, "python3", "-I", "-c", "import json, os, sys; print(json.dumps({at: '%d:%d' % (os.stat(at).st_dev, os.stat(at).st_ino) for at in sys.argv[1:]}))", *KEEPING[name]))

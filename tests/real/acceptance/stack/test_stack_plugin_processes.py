@@ -332,7 +332,7 @@ def test_SEC_116_SVC_32_the_only_token_it_has_is_the_plugins(host, one):
         assert token_of(secret_of(host, of(s, name))["token"]) == [f"plugin:{PLUGIN}@{run}"], "SBX-38: `token` is not the plugin's"
         assert set(token_of(everywhere(host, of(s, name)))) == {f"plugin:{PLUGIN}@{run}"}, f"SEC-116: {name} has the tokens of {set(token_of(everywhere(host, of(s, name))))}"
         assert not token_of(json.dumps(c)), f"SVC-32: a token is in the definition of {name}"
-        mounts = {m["Destination"]: m["RW"] for m in c["Mounts"] if m["Type"] != "tmpfs"}
+        mounts = {m["Destination"]: m["RW"] for m in c["Mounts"] if m["Type"] != "tmpfs" and not stack_host.of_itself(m["Destination"])}
         assert mounts == {SECRET: False}, f"SBX-38, SEC-111: {name} has mounted {mounts}"
     assert set(token_of(everywhere(host, s.agent))) == {f"container@{run}"}, "SEC-116: the agent's container has another token"
 

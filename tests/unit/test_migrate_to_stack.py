@@ -854,7 +854,7 @@ WRONG = {  # {what is wrong: (the file, what it holds or None for a link, what i
     "a role that is a text": ("roles.json", '{"coder": "a-secret"}', "roles.json: the role coder is not a JSON object"), "an entry that is a text": ("auth.json", '{"tok": "a-secret"}', "auth.json: the authentication tok is not a JSON object"),
     "too large": ("projects/p.json", json.dumps({"a": "x" * (640 << 10)}), "projects/p.json holds more than 640 KiB"), "a file too large": ("auth-files/app/privateKey", "x" * ((640 << 10) + 1), "auth-files/app/privateKey holds more than 640 KiB"),
     "a link": ("projects/p.json", None, "projects/p.json is a symbolic link"), "a file's name": ("auth-files/a..b/privateKey", PEM, "auth-files/a..b: an authentication of that name has no file"),
-    "a project's name": (f"projects/{'ä' * 100}.json", "{}", "name is too long")}
+    "a project's name": (f"projects/{'ä' * 100}.json", "{}", "is no name of a project")}
 
 
 @pytest.mark.parametrize("what", WRONG)
@@ -999,3 +999,17 @@ def test_what_is_done_as_NAME_ends_with_a_migration_that_is_cut_short(script, me
         me.as_user(lambda: None)
     with pytest.raises(ChildProcessError):
         os.waitpid(pids[0], 0)  # it was waited for already
+
+
+@pytest.mark.parametrize("name, taken", [("ä" * 60, True), ("ä" * 61, False), ("x" * 121, False), ("a\nb", False)])
+def test_MIG_17_a_projects_name_that_no_save_takes_stops_it_and_is_named(script, host, name, taken):
+    """Regression (review of #568): it was taken over, and could then not be saved."""
+    from interfaces.driver.host import settings_job
+    entered(host.home / script.SETTINGS, **{f"projects/{name}.json": {}})
+    if taken:
+        assert settings_job.named(f"project:{name}") and host.migration()
+    else:
+        with pytest.raises(ValueError):
+            settings_job.named(f"project:{name}")
+        with pytest.raises(script.Stop, match="is no name of a project"):
+            host.migration()

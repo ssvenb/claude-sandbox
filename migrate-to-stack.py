@@ -80,6 +80,7 @@ MARK = ".migrating"  # in the volume, from before the copy until all else is don
 SETTINGS = ".config/claude-sandbox"  # in the home: what the user had entered, where the environment file names no other directory
 MOST = 640 << 10  # bytes that one thing the user entered may hold in this version
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")  # a project group's, a role's, and an authentication's that has files
+LONGEST = 120  # bytes of a project's name
 GOOGLE = "gcp-service-account"
 FILES = {"github-app": "privateKeyFile", GOOGLE: "credentialFile"}  # the file that an authentication of the type has, in auth-files/<its name>/, without `File`
 SIGNED_IN = ("claude", "copilot")  # the agents that have a login
@@ -373,9 +374,9 @@ def entered(home: Path, folder: str) -> dict:
             held[f"group:{group}"] = value
     for project in projects(home, top / "projects"):
         if (value := objects(home, top / f"projects/{project}.json")) is not None:
+            if not project.isprintable() or len(os.fsencode(project)) > LONGEST:
+                raise Stop(f"{printable(top / 'projects' / project)}.json: {printable(project)} is no name of a project in this version, which takes {LONGEST} bytes at most that can be printed. Give the file another")
             held[f"project:{project}"] = value
-            if len(key_of(f"project:{project}").partition("/")[2]) > 180:
-                raise Stop(f"{printable(top / 'projects' / project)}.json: that name is too long for a project of this version. Give the file a shorter one")
     entries, files = objects(home, top / "auth.json", "authentication"), {}
     for name, entry in (entries or {}).items():
         field = FILES.get(entry["type"]) if isinstance(entry.get("type"), str) else None

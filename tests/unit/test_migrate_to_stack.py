@@ -64,7 +64,7 @@ def host(script, tmp_path, monkeypatch):
             elif words[0] == "info":
                 out = str(volumes.parent)
             elif words[0] == "version":
-                out = h.engine + "\n"
+                out, status = (h.engine or "") + "\n", int(h.engine is None)
             elif words[0] == "volume":
                 if words[1] == "create":
                     assert argv == ("docker", "volume", "create", "--label", "claude-sandbox.owner=4711", "claude-sandbox-4711")
@@ -196,11 +196,14 @@ def test_MIG_20_a_docker_engine_that_the_new_version_cannot_be_installed_on_stop
         assert not said.out and not did(host, "stop", "disable", "start") and not [c for c in host.calls if c[0] == "docker" and c[1] not in ("ps", "version")]
 
 
-def test_MIG_20_a_docker_that_gives_no_version_stops_it_too_and_that_is_said(script, host, capsys):
-    host.engine = ""
+@pytest.mark.parametrize("engine, why", [("", "it says nothing"), (None, "it says why")], ids=["none", "it fails"])
+def test_MIG_20_a_docker_that_gives_no_version_stops_it_too_and_that_is_said(script, host, monkeypatch, capsys, engine, why):
+    host.engine = engine
+    as_it_is = script.command
+    monkeypatch.setattr(script, "command", lambda *argv: subprocess.CompletedProcess(argv, 0, "\n", "") if argv[1] == "version" and engine == "" else as_it_is(*argv))
     assert script.main(["--user", ME.pw_name]) == 1
     said = capsys.readouterr().err
-    assert "Docker Engine gives no version" in said and "28.0 or later" in said and "Engine  is" not in said and not did(host, "stop", "disable", "start")
+    assert f"Docker Engine gives no version ({why})" in said and "28.0 or later" in said and "Engine  is" not in said and not did(host, "stop", "disable", "start")
 
 
 def test_MIG_14_where_nothing_is_to_be_moved_over_no_docker_engine_is_too_old(script, host, capsys):

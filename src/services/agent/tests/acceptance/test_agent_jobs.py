@@ -1,7 +1,7 @@
 """Acceptance tests of what the driver asks of the agents through the agent service (REQUIREMENTS.md › Services › The agent
 service, AGS-11, AGS-12, AGS-16, AGS-17; › The user's own files: USR-23; WEB-72, WEB-339, AGT-19, AGT-78, AGT-79, AGT-81): its daemon and the user's job executor in HOME, of a checkout
 of the test's own with an agent `mine`. Its `suggest` and `models` are a program on the executor's PATH; its `signIn` and `signedIn` run nowhere there: the job asks the sandbox service for a container, whose place
-is taken by one that is played (acceptance/sign_ins.py). The container itself, on a real Docker: tests/acceptance/test_stack_sign_in.py; what the sandbox service does before there is one: test_agent_command.py.
+is taken by one that is played (acceptance/sign_ins.py). The container itself, on a real Docker: tests/real/acceptance/stack/test_stack_sign_in.py; what the sandbox service does before there is one: test_agent_command.py.
 
     signed_in {"agent"}            true or false
     sign_in {"agent"}              a stream: {"building": <text>} while its image is built, last {"link": <text>}

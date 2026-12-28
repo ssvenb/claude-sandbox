@@ -1,6 +1,6 @@
 """Acceptance tests of tunnels: an op after whose answer the connection carries bytes both ways (REQUIREMENTS.md › Services › The service interface's wire: SVC-15, SVC-87; › Runs: SVC-35; › The credential proxy: CPX-01, CPX-07; SECURITY.md:
 SEC-15, SEC-103, SVC-12, SVC-26, SVC-27, SVC-31), on the credential proxy, whose routes are what there is to tunnel to. Its daemon is started as its container starts it, two runs are opened on it by the driver, a plugin of each serves its routes, and this process is
-each container of theirs: it has the containers' tokens (acceptance/credproxy.py's Door). The container's own programs: test_forwarder.py; the containers and their networks: tests/acceptance/test_stack_tunnels.py."""
+each container of theirs: it has the containers' tokens (acceptance/credproxy.py's Door). The container's own programs: test_forwarder.py; the containers and their networks: tests/real/acceptance/stack/test_stack_tunnels.py."""
 import json
 import os
 import socket

@@ -3,7 +3,7 @@ Network exposure: SEC-75, SEC-112): through the web UI server alone, by the demo
 
 The server is a process as its unit starts it (test_access.py's `home` and `server`), asked over HTTP and by WebSockets with the Host and Origin a browser would send. The demo is one of a
 session that runs (vscode_run.py's Running), listed by a plugin of the tests' own (`listing`; the one that starts demos: tests/real/acceptance/pages/test_demos.py), and a server on this machine in its container's place, which the web UI server finds as it finds
-that one, by the container's name. That a real demo's container is reached so: tests/acceptance/test_stack_web.py; the links the page shows: web/tests/e2e/acceptance/test_demo_links.py."""
+that one, by the container's name. That a real demo's container is reached so: tests/real/acceptance/stack/test_stack_web.py; the links the page shows: web/tests/e2e/acceptance/test_demo_links.py."""
 import json
 import os
 

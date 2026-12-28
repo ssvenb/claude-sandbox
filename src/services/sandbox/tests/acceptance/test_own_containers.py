@@ -1,7 +1,7 @@
 """REQUIREMENTS.md › Services › The sandbox service, SBX-43 (with SBX-11, SBX-13; the names no plugin may ask for, SBX-46, are test_plugin_reach.py's): through `runtime` a plugin or the agent of a run reaches its own run's agent container and
 the containers tied to its session, and no other of the user's: a service's (STK-01), which holds the service key, another run's, one tied to nothing. Any other is answered
 as one that is not there. Asked at the service's address (runtime.py's Port) over a stand-in docker, whose calls say what was done to which container; on a real Docker, with
-the services' own containers: tests/acceptance/test_stack.py."""
+the services' own containers: tests/real/acceptance/stack/test_stack.py."""
 import json
 import os
 import threading

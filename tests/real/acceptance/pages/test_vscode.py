@@ -1,6 +1,6 @@
 """Acceptance tests of who gets past the port of a run's VS Code container (REQUIREMENTS.md › Web UI › VS Code: WEB-116; SECURITY.md: SEC-114): asked as whoever reaches that port asks it, a process of this machine that
 connects to the container's address. The session, its run and the stand-in docker, whose VS Code container is a real one in which the plugin's own program has the port and `code` is a stand-in: vscode_run.py. The
-container itself and how the web UI server gets there: test_vscode_access.py, drivers/web's test_page_commands.py; all of it on the services' stack: tests/acceptance/test_stack_vscode.py."""
+container itself and how the web UI server gets there: test_vscode_access.py, drivers/web's test_page_commands.py; all of it on the services' stack: tests/real/acceptance/stack/test_stack_vscode.py."""
 import http.client
 import json
 import os

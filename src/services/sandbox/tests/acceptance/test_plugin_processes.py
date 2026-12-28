@@ -1,5 +1,5 @@
 """REQUIREMENTS.md › Services › The sandbox service, SBX-14, SBX-16, SBX-38, SBX-39, SBX-56 (with SVC-34, SVC-35, SBX-04; SECURITY.md: SVC-31, SVC-32, SEC-116): the processes that several plugins of one run start (`run.start_process`), in runs end to end (conftest.py's `cred`) over a stand-in Docker that runs each such container's
-program as a process of this machine (acceptance/plugin_containers.py). What a real Docker does with them, the time each has to end and what waits for it: tests/acceptance/test_stack_plugin_processes.py."""
+program as a process of this machine (acceptance/plugin_containers.py). What a real Docker does with them, the time each has to end and what waits for it: tests/real/acceptance/stack/test_stack_plugin_processes.py."""
 import json
 import os
 import re

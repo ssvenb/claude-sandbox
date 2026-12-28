@@ -3,7 +3,7 @@ group's run with the orchestrator plugin (`--group test`, as the session daemon 
 `docker` stood in for: tests/stubs/fake_docker.py), the user's delegation service and orchestrator
 driver running (as the container of each starts it, in the run's HOME: ORC-58, ORC-59, ORC-76) or not; what the run's container is handed
 (SBX-36) and what the service answers it (ORC-216); the agent's stage, which registers its MCP server; and that one's word on a service that is away. The network
-it reaches the service over (NET-02) needs real containers: tests/acceptance/test_stack_agents.py."""
+it reaches the service over (NET-02) needs real containers: tests/real/acceptance/stack/test_stack_agents.py."""
 import json
 import re
 import os

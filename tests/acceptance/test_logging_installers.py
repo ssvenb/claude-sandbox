@@ -7,7 +7,7 @@ import os
 import pytest
 
 from acceptance.installers import drivers
-from acceptance.test_install_sh import ready
+from real.acceptance.repository.test_install_sh import ready
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the installers run as a user that is not root here")
 

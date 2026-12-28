@@ -1,6 +1,6 @@
 """Acceptance test of what the real image has to have for an orchestrator's tools (REQUIREMENTS.md: ORC-02, ORC-56, SBX-36; SECURITY.md: SEC-97): the plugin's MCP server and the client it asks with, whole, as they lie in the image: with the
 token at /run/claude-sandbox and the service's address in CLAUDE_SANDBOX_SERVICES, and with nothing else handed, a tool reaches the delegation service. In the service's place a server of the test's own beside it in the container, under the service's name, that does the handshake
-(tests/acceptance/sealed.py). The real one over a real network: tests/acceptance/test_stack_agents.py.
+(tests/acceptance/sealed.py). The real one over a real network: tests/real/acceptance/stack/test_stack_agents.py.
 
 CI's image job runs it: it has built SANDBOX_E2E_IMAGE."""
 import json

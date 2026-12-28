@@ -1,5 +1,5 @@
 """run.sh's token (SECURITY.md: SEC-125; REQUIREMENTS.md › Installation and running: INST-162), with a stand-in for the Docker broker that gives it (acceptance/token_broker.py) and the sandbox's services as they are: each of run.sh's commands asks for it, goes by it alone, shows it nowhere, and stops where it gets none.
-With the real broker, a real Docker, and what run.sh connects to and opens: tests/acceptance/test_stack_run_sh.py."""
+With the real broker, a real Docker, and what run.sh connects to and opens: tests/real/acceptance/stack/test_stack_run_sh.py."""
 import contextlib
 import re
 import subprocess

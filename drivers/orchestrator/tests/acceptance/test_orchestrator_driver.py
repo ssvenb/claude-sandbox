@@ -247,7 +247,7 @@ def test_ORC_301_INST_90_the_driver_takes_its_settings_directory_from_the_enviro
     file's, or, where the file has none, the default (~/.config/claude-sandbox), as the user's executor does, which takes its
     environment from the same file (JOB-04) and reads the settings for it: a session's triggers,
     kept in its run's record (ORC-270), are that directory's roles.json's. (INST-91, INST-94, a missing
-    or unsafe file: tests/acceptance/test_environment.py.)"""
+    or unsafe file: tests/real/acceptance/repository/test_environment.py.)"""
     needs_split()
     default = hub.home / ".config/claude-sandbox"
     inherited = hub.settings.parent / "inherited"

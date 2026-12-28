@@ -1,6 +1,6 @@
 """upstream-proxy: what each container is handed (which route is at which port, variables), the loopback ports there, and the route
 set the run has in the credential proxy (REQUIREMENTS.md › Plugins › upstream-proxy: UPX-03, UPX-05, UPX-06,
-UPX-10, UPX-11, UPX-24, UPX-25; the credential proxy's CPX-01, CPX-07, CPX-08). In real containers: tests/acceptance/test_stack_tunnels.py."""
+UPX-10, UPX-11, UPX-24, UPX-25; the credential proxy's CPX-01, CPX-07, CPX-08). In real containers: tests/real/acceptance/stack/test_stack_tunnels.py."""
 import urllib.request
 
 import pytest

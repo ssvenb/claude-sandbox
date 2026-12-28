@@ -136,7 +136,7 @@ def test_MIR_04_MIR_05_a_mirror_that_cannot_be_removed_is_named_with_how_to_remo
     """MIR-04, MIR-05: what is left in the mirror cannot be removed (a folder without write
     permission, and no image of the sandbox's to remove it as root): the run names the directory on
     its standard error and says how to remove it as root: in the stack's volume, `claude-sandbox-<uid>`, in whose `workspaces/`
-    it lies (STK-21); not at the path that the sandbox calls it by, at which there is nothing on the host. That the command does it: tests/acceptance/test_stack_volume.py."""
+    it lies (STK-21); not at the path that the sandbox calls it by, at which there is nothing on the host. That the command does it: tests/real/acceptance/stack/test_stack_volume.py."""
     run.sandbox.plugin("asker", ASKER.replace(
         'print("SAW mirror " + at(run), flush=True)',
         'm = at(run); print("SAW mirror " + m, flush=True)\n'

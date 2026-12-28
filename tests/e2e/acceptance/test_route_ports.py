@@ -1,6 +1,6 @@
 """Acceptance tests of a route's loopback port in the real image (REQUIREMENTS.md › Services › The credential proxy: CPX-08; › The sandbox service: SBX-36; › Plugins › upstream-proxy: UPX-03; SECURITY.md: SEC-97), booted as a run boots its agent's container and as the dev-server plugin boots its demo's: with the token at /run/claude-sandbox,
 the credential proxy's address in CLAUDE_SANDBOX_SERVICES and the file /run/credential-proxy/<set>/routes, and with nothing else handed. In the credential proxy's place is a server of the test's own beside it in the container, under the service's name, that does the handshake (tests/acceptance/sealed.py) and answers each tunnel what it was asked for.
-The real one over a real network: tests/acceptance/test_stack_tunnels.py.
+The real one over a real network: tests/real/acceptance/stack/test_stack_tunnels.py.
 
 CI's image job runs them: it has built SANDBOX_E2E_IMAGE for SANDBOX_E2E_AGENT."""
 import json

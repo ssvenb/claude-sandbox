@@ -5,7 +5,7 @@ listens on a port and says who it is.
 
 Pinned here: a plugin asks for its container's way out with `outbound: true` in what it registers (`run.register_container({…,
 "outbound": True})`), a field of the registration beside the workload's, and names no network (`networks` there is refused): the service makes it. Without a
-broker the networks' addresses are of the range CLAUDE_SANDBOX_NETWORK_RANGE (acceptance's running.py). NET-01, NET-06 and the executors' of NET-04 need the services in containers: tests/acceptance/test_stack_runs.py, test_stack_runs_end.py; so does NET-02, but for
+broker the networks' addresses are of the range CLAUDE_SANDBOX_NETWORK_RANGE (acceptance's running.py). NET-01, NET-06 and the executors' of NET-04 need the services in containers: tests/real/acceptance/stack/test_stack_runs.py, test_stack_runs_end.py; so does NET-02, but for
 what it takes of the range: test_stack_agents.py; and NET-03 of the credential proxy: test_stack_tunnels.py. NET-03 and NET-06 of the web UI's container are here, with a container in its place that has the labels the compose file's template
 gives that one, by which the sandbox service is to find it."""
 import ipaddress

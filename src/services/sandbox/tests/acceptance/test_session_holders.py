@@ -127,7 +127,7 @@ def whole(text: str) -> bool:
 def test_SBX_27_SVC_32_a_holder_connects_to_the_service_as_itself_and_its_process_has_no_token(sandbox, session):
     """SBX-27: the holder has a connection to the sandbox service's address, and listens nowhere: no socket and no process
     ID in the session's directory (SVC-82); SVC-32: the token of holder@<session> it connects with is not on
-    its command line (where it has it from: SBX-32, SEC-116, tests/acceptance/test_stack_runs.py); the process it holds finds none in its own."""
+    its command line (where it has it from: SBX-32, SEC-116, tests/real/acceptance/stack/test_stack_runs.py); the process it holds finds none in its own."""
     from acceptance import listening as addresses
     s = session()
     mine = token(sandbox.home, f"holder@{s.id}")

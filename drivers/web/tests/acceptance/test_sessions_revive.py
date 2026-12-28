@@ -4,7 +4,7 @@ Docker answers (or once it has waited 300 s for it), and the session carries on 
 server alone ends no session.
 
 The machine is HOME's sandbox service, a process of its own as its container starts it, and a chat on the stand-in run.sh
-(tests/stubs/chat_run.py), all killed at once mid-turn, Docker's daemon with them; the service comes up again, and the web UI server after it (its main.py), beside a `docker` that does not answer until the test lets it. The same with a real machine that boots: tests/acceptance/test_stack_runs_end.py."""
+(tests/stubs/chat_run.py), all killed at once mid-turn, Docker's daemon with them; the service comes up again, and the web UI server after it (its main.py), beside a `docker` that does not answer until the test lets it. The same with a real machine that boots: tests/real/acceptance/stack/test_stack_runs_end.py."""
 import json
 import os
 import shutil

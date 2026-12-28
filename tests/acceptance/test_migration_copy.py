@@ -9,7 +9,7 @@ import pytest
 from acceptance import stack_host
 from acceptance.migrating import DIRECTORIES, HELD, KEY, SECRET, SERVICES, SESSIONS, about, at_home, differs, events, in_volume, installed, migrate, plant
 from acceptance.stack_host import BEFORE, DATA, HOME, KEPT, NAME, STATE, UID, VOLUME, answering, kept
-from acceptance.stack_runs import GROUP, Runs, inside, lay_out, project
+from real.acceptance.stack.stack_runs import GROUP, Runs, inside, lay_out, project
 
 BULK = 200  # MB of a run's home copy
 WHO = {"id", "ui", "run_id", "key", "started", "meta", "locks"}  # of a session's record (ARCHITECTURE.md, What each service keeps), as the stack's sandbox service writes it

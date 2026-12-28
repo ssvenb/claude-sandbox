@@ -1,6 +1,6 @@
 """Acceptance tests of the credential proxy's container side: the loopback port of each route in a container the route is for, and the tunnel behind each connection there (REQUIREMENTS.md › Services › The credential proxy: CPX-08; › The service interface's wire:
 SVC-81, SVC-87; › Service daemons: SVC-08; SECURITY.md: SEC-15, SEC-97, SEC-98). The container's own programs run on this machine with what a container is handed (acceptance/credproxy.py's Forwarding); at the credential proxy's address is the real one or, where a
-test has to see what comes to it, one of the test's own (a Rogue of acceptance/sealed.py that has the key, or has not). In real containers: tests/acceptance/test_stack_tunnels.py; as the image boots them: tests/e2e/acceptance/test_route_ports.py."""
+test has to see what comes to it, one of the test's own (a Rogue of acceptance/sealed.py that has the key, or has not). In real containers: tests/real/acceptance/stack/test_stack_tunnels.py; as the image boots them: tests/e2e/acceptance/test_route_ports.py."""
 import contextlib
 import http.client
 import json

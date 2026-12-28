@@ -1,7 +1,7 @@
 """Acceptance tests of REQUIREMENTS.md › Services › Service daemons: where a service listens (SVC-71, SVC-74, SVC-10, SVC-12, LOG-17; where
 its callers look for it: SVC-71, SVC-72 in src/interfaces' test_service_client_faults.py) and SECURITY.md's SEC-96, through each service's daemon, started as its container starts
 it (acceptance/services.py), and what it listens on, as the kernel lists it (/proc/net/tcp). Its container's published port, and the networks it is on:
-tests/acceptance/test_stack.py."""
+tests/real/acceptance/stack/test_stack.py."""
 import os
 import re
 import socket

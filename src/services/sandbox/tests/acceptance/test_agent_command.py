@@ -1,6 +1,6 @@
 """Acceptance tests of `agent_command`, the sandbox service's op by which a job of the user's executor has an agent's sign-in or sign-in check run in a container (REQUIREMENTS.md › Services › The sandbox service: SBX-57 to SBX-59, SVC-25,
 SVC-27; › Image build: INST-32, INST-133): who may ask for one, from which image it is made, and what is built where there is none, over a stand-in docker that says what it was asked for (support.harness). The container itself, what it has and
-how the login goes in and out, needs an engine: tests/acceptance/test_stack_sign_in.py. The op as it is asked and answered: acceptance/sign_ins.py's docstring."""
+how the login goes in and out, needs an engine: tests/real/acceptance/stack/test_stack_sign_in.py. The op as it is asked and answered: acceptance/sign_ins.py's docstring."""
 import base64
 import hashlib
 import json

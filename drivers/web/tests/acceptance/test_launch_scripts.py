@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Web UI › Installation and launch: drivers/web/serve.sh, by which whoever develops the web UI starts a server of it from a checkout (WEB-343), run as a command with stand-ins on its PATH and asked by its exit status, its output and what it starts. How the web UI is installed, and its
-sign-in: tests/acceptance/test_web_options.py, test_web_options_sign_in.py, test_stack_web*.py."""
+sign-in: tests/real/acceptance/stack/test_web_options.py, test_web_options_sign_in.py, test_stack_web*.py."""
 import os
 import shutil
 import subprocess

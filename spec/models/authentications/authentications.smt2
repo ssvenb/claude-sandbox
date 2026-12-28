@@ -62,6 +62,8 @@
 (declare-const secret-set Bool)   ; an entry's secret field holds a value
 (declare-const own-id Bool)       ; the entry is on the sandbox's own identity, and the setting mints with it (AUTH-38, USR-12)
 (declare-const upload-host Bool)  ; the uploaded file is a Google credential that rests on the host, or none at all (AUTH-43)
+(declare-const upload-name Bool)  ; the entry that a file is uploaded for, or that is saved with a type that requires one, has a name that no file can be kept under (AUTH-47)
+(declare-const file-type Bool)    ; an entry that is saved is of a type that requires a File field
 (declare-const upload-given Bool) ; a File field's file is uploaded
 (declare-const saving Bool)       ; the menu General saves the authentications
 (declare-const save-back Bool)    ; that save sends a secret back as `(saved, not shown)`
@@ -86,6 +88,8 @@
 (assert (=> (and list-set (not kind-wo)) (and (= setting st-one) has-fills)))
 (assert (=> (not general) (and (not secret-set) (not upload-given) (not saving))))
 (assert (=> upload-host upload-given))
+(assert (=> file-type saving))
+(assert (=> upload-name (or upload-given file-type)))
 (assert (=> own-id (and (= field f-opt-file) (not file-in))))   ; the file that is in place comes first (AUTH-38)
 (assert (=> save-back saving))
 (assert (=> (not save-back) (not saved-there)))
@@ -120,8 +124,8 @@
 ; --- REQUIREMENTS.md: Authentications › The authentication file ------------------------------------------
 
 (clause AUTH-01@5fd921da0a70 true (file-at auth-json))
-(clause AUTH-03@f95301a4b9aa (and fills-one (or (= field f-req-file) (= field f-opt-file))) (file-from own-file))
-(clause AUTH-20@e7a9f44c68bc (and general upload-given (not upload-host)) (upload kept))
+(clause AUTH-03@d7e7fa896deb (and fills-one (or (= field f-req-file) (= field f-opt-file))) (file-from own-file))
+(clause AUTH-20@063b3de2487b (and general upload-given (not upload-host) (not upload-name)) (upload kept))
 (clause AUTH-21@da09b281276d general (file-state shown))
 (clause AUTH-04@cda85b1721c8 (and fills-one (= field f-opt-file) (or file-in own-id)) (fill path))
 (clause AUTH-04@cda85b1721c8 (and fills-one (= field f-opt-file) (not file-in) (not own-id)) (fill unset))
@@ -140,6 +144,8 @@
 (not-modelled AUTH-40@6b0fc1840767 "an entry's subject: a standalone fact; a run that names an entry without one is USR-14's stop")
 (not-modelled AUTH-41@ef8844e76bff "what menu General shows to register with Google: a standalone fact")
 (not-modelled AUTH-42@d5f67fa52036 "what menu General shows of an entry's subject: a standalone fact")
+(clause AUTH-47@004ffc11000b (and general upload-given upload-name) (upload refused))
+(clause AUTH-47@004ffc11000b (and general file-type upload-name) (save-result refused))
 (clause AUTH-43@22e12d9734f6 (and general upload-host) (upload refused))
 (not-modelled AUTH-44@1c29ffc7be3b "the check that the user starts: it changes nothing, no outcome of a run, the settings form or a save")
 (not-modelled AUTH-45@144445e38e13 "the second signing key and the key sets shown with it: no outcome of a run, the settings form or a save")

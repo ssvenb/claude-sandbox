@@ -14,7 +14,7 @@ from acceptance.installers import tree
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 CHANGES = ("image.build", "image.remove", "stack.up", "stack.restart")
 CERTIFICATES = Path("/usr/local/share/ca-certificates")  # a directory of this machine's: whatever it holds is what install.sh reads here
-MOST = 640 << 10
+MOST = 512 << 10
 
 
 def ok(done):

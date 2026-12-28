@@ -1,6 +1,6 @@
-"""The services' stack on a real Docker under a real systemd (REQUIREMENTS.md › Services › The services' containers: STK-01 to STK-11, STK-13, STK-16, STK-17, STK-30, STK-33; ›
+"""The services' stack on a real Docker under a real systemd (REQUIREMENTS.md › Services › The services' containers: STK-01 to STK-11, STK-13, STK-16, STK-17, STK-28, STK-30, STK-33, STK-38 to STK-40; ›
 Service daemons: SVC-01, SVC-07, SVC-08, SVC-10, SVC-12, SVC-38, SVC-71; › The sandbox service: SBX-43; › The runs' networks: NET-09; › Logging: LOG-20; › install-host.sh: INST-10; SECURITY.md:
-SEC-28, SEC-96, SEC-107 to SEC-111, SEC-116, SEC-123), for stage 4 and steps 5.3, 5.6, 5.7, 5.11 and 5.12 of stage 5: the seven services in containers, and what the image has. The keys: test_stack_secrets.py. The runs beside them: test_stack_runs.py; the stack's executor and the options: test_stack_beside.py; the sweep: there too.
+SEC-28, SEC-96, SEC-107 to SEC-111, SEC-116, SEC-123), for stage 4, steps 5.3, 5.6, 5.7, 5.11 and 5.12 of stage 5 and step 6.3 of stage 6: the seven services in containers, and what the images have, which install.sh builds here, in a clone (out of the archive: test_stack_archive.py). The keys: test_stack_secrets.py. The runs beside them: test_stack_runs.py; the stack's executor and the options: test_stack_beside.py; the sweep: there too.
 
 On a host of the test's own (stack_host.py), where install-host.sh has run as root and install.sh as the user NAME, once for the module; each test leaves the stack
 as it found it: up, of this checkout. A boundary is tried as whoever it is to hold off would: NAME, who owns every file but root's and may ask the broker; and
@@ -15,14 +15,14 @@ import pytest
 from acceptance import stack_host
 from acceptance.installers import EXECUTOR_UNIT, SWEEP_UNITS
 from acceptance.services import PORTS
-from acceptance.stack_host import COMPOSE, DATA, HOME, KEPT, NAME, ROOTS, SOCKET, STACKS, STATE, UID, GID, WORKSPACES, Up, answering, as_a_driver, confined, host_image, kept, pings, places, service_key, token
-from acceptance.stack_stub import EVERY, IN_THE_STACK, OF_DRIVERS, template_version
+from acceptance.stack_host import COMPOSE, DATA, HOME, INSIDE, KEPT, NAME, ROOTS, SOCKET, STACKS, STATE, UID, GID, WORKSPACES, Up, answering, as_a_driver, at_home, confined, images, kept, of_itself, pings, places, service_key, token
+from acceptance.stack_stub import DRIVERS_IMAGE, EVERY, IN_THE_STACK, OF_DRIVERS, OF_THE_SANDBOX, RUNS_IMAGE, SERVICES_IMAGE, image_of, template_version
 
 OTTO = "otto"
 HERE = [n for n in EVERY if n not in OF_DRIVERS["web"]]  # this file's host is installed without the web driver, whose containers are test_stack_web.py's
 # What each service has mounted to write to (SVC-10; ARCHITECTURE.md, The stack).
 KEEPING = {**{n: [f"{STATE}/{n}"] for n in ("agent", "credentials", "plugin-data", "credproxy", "delegation")}, "poll": [],
-           "sandbox": [*(f"{STATE}/{d}" for d in ("sessions", "runs", "volumes", "agent/homes")), f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox"]}
+           "sandbox": [*(f"{STATE}/{d}" for d in ("sessions", "runs", "volumes", "agent/homes")), WORKSPACES, DATA]}
 UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what no installation has any more
 AUTHORITY = "stand-in authority of the host"  # a certificate authority that this host trusts, and nobody else (STK-16)
 
@@ -102,13 +102,14 @@ def test_STK_03_roots_unit_is_enabled_and_runs_nothing_NAME_can_write(host):
 # --- STK-05, STK-06, STK-10, STK-30: what install.sh sets up ---------------------------------------------------------------------------------------
 
 def test_STK_06_STK_01_SVC_01_install_sh_brings_the_stack_up_and_every_service_answers(stack):
-    """STK-06, STK-01, STK-30, SVC-01: install.sh ends with exit status 0; each of the seven services, the stack's executor, the sweep and the orchestrator driver run as exactly one container of the project claude-sandbox, from the host image,
+    """STK-06, STK-01, STK-30, SVC-01: install.sh ends with exit status 0; each of the seven services, the stack's executor, the sweep and the orchestrator driver run as exactly one container of the project claude-sandbox, each from the image that STK-38 gives it, which are three,
     and no other container is there; each answers the `ping` of a driver's process in its container."""
     listed = [line.split("|") for line in stack.docker("ps", "--all", "--format", '{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}|{{.State}}').splitlines()]
     assert sorted(listed) == sorted(["claude-sandbox", n, "running"] for n in HERE), f"STK-01, STK-30: {listed}"
-    image = host_image(stack)
-    for name in HERE:
-        assert stack.service(name)["Image"] == image, f"STK-05: {name} runs another image than claude-sandbox-host"
+    its = images(stack)
+    assert len(set(its.values())) == 3, f"STK-38: {its}"
+    others = {name: stack.service(name)["Image"] for name in HERE if stack.service(name)["Image"] != its[image_of(name)]}
+    assert not others, f"STK-30, STK-38: another image than {({n: image_of(n) for n in others})} run {others}"
     answering(stack)
 
 
@@ -118,7 +119,7 @@ def test_STK_21_SVC_10_the_directories_the_stack_mounts_are_NAMEs_in_the_volume_
     said = stack.run(f"stat -c '%U %a %n' {' '.join(folders)}").said.splitlines()
     assert all(line.startswith(f"{NAME} 700 ") for line in said) and len(said) == len(folders), f"STK-21: {said}"
     assert not stack.sh(f"find {HOME} -user root 2>/dev/null; true"), "STK-21: something in NAME's directories is root's"
-    there = set(stack.sh(f"find {STATE} {WORKSPACES} {DATA} -mindepth 1 2>/dev/null; true").splitlines())
+    there = set(stack.sh(f"find {at_home(STATE)} {at_home(WORKSPACES)} {at_home(DATA)} -mindepth 1 2>/dev/null; true").splitlines())
     assert not there, f"STK-21: in the home there is {sorted(there)}"
 
 
@@ -154,39 +155,40 @@ def test_STK_10_SEC_96_of_the_services_the_sandbox_service_alone_is_published_an
 
 def test_INST_25_STK_05_STK_06_a_second_run_builds_no_image_and_makes_no_container_anew(stack):
     """STK-05, STK-06, INST-25, INST-107: install.sh run again with nothing changed: exit status 0, the same image, the same containers, started when they were."""
-    image, ids = host_image(stack), stack.ids()
+    its, ids = images(stack), stack.ids()
     since = {n: stack.service(n)["State"]["StartedAt"] for n in ids}
     again = stack.install()
     assert again.status == 0, again.said[-3000:]
-    assert host_image(stack) == image, "STK-05: the image was built again though nothing it is made of changed"
+    assert images(stack) == its, "STK-39: an image was built again though nothing it is made of changed"
     assert stack.ids() == ids and {n: stack.service(n)["State"]["StartedAt"] for n in ids} == since, "STK-06: a container was made anew or restarted though nothing changed"
 
 
 def test_STK_07_LOG_20_STK_13_a_change_of_the_checkout_takes_effect_with_the_next_install_and_the_old_image_goes(stack):
-    """STK-07, STK-05, STK-06, STK-13, LOG-20: a service's code changed and committed: the services run on with what the image has; `stack.restart` changes nothing of that; after the
-    next install.sh another image is there, each service's container is made anew from it and logs the new commit as it starts serving, and the image of before is gone."""
+    """STK-07, STK-39, STK-06, STK-13, LOG-20: a service's code changed and committed: the services run on with what their image has; `stack.restart` changes nothing of that; after the
+    next install.sh another image of the services is there, and the other two are those of before; each service's container is made anew from it, and no other container, and logs the new commit as it starts serving, and the image of before is gone."""
     file = f"{stack.checkout}/src/services/poll/host/daemon.py"
-    before, ids, commit = host_image(stack), stack.ids(), stack.commit
+    before, ids, commit = images(stack), stack.ids(), stack.commit
     stack.sh(f"echo '# an edit' >>{shlex.quote(file)}", user=NAME)
     new = stack.committed("an edit")
     assert "result" in stack.ask("stack.restart", container="poll")
-    assert stack.service("poll")["Image"] == before and stack.docker("exec", stack.service("poll")["Id"], "tail", "-n1", "/opt/claude-sandbox/src/services/poll/host/daemon.py") != "# an edit\n", \
+    ids["poll"] = stack.ids()["poll"]
+    assert stack.service("poll")["Image"] == before[SERVICES_IMAGE] and stack.docker("exec", stack.service("poll")["Id"], "tail", "-n1", "/opt/claude-sandbox/src/services/poll/host/daemon.py") != "# an edit\n", \
         "STK-07: an edit takes effect without ./install.sh"
     done = stack.install()
     assert done.status == 0, done.said[-3000:]
-    after = host_image(stack)
-    assert after != before, "STK-05: the checkout's code changed and the image did not"
+    after = images(stack)
+    assert {name for name in after if after[name] != before[name]} == {SERVICES_IMAGE}, f"STK-39: a service's code changed, and of the images {before} there are {after}"
     now = stack.ids()
-    assert set(now) == set(ids) and not set(now.values()) & set(ids.values()), "STK-06: a container of the image of before runs on"
-    assert all(stack.service(n)["Image"] == after for n in now)
+    anew = {name for name in ids if now.get(name) != ids[name]}
+    assert set(now) == set(ids) and anew == set(IN_THE_STACK), f"STK-06: made anew were {sorted(anew)}"
+    assert all(stack.service(n)["Image"] == after[SERVICES_IMAGE] for n in IN_THE_STACK)
 
     def versions():
         return [line for line in stack.sh("journalctl --no-pager -o cat -t claude-sandbox-poll").splitlines() if "version" in line]
     stack.until(lambda: new[:12] in (versions() or [""])[-1], 20)  # Docker hands the journal a line a moment after the service wrote it
     lines = versions()
     assert new[:12] in lines[-1] and commit[:12] in lines[0], f"LOG-20: the versions the polling service said: {lines}"
-    images = stack.docker("image", "ls", "--all", "--no-trunc", "--quiet")
-    assert before not in images, "STK-13: the image of before, which no container uses, is there still"
+    assert before[SERVICES_IMAGE] not in stack.docker("image", "ls", "--all", "--no-trunc", "--quiet"), "STK-13: the image of before, which no container uses, is there still"
 
 
 def address(host, name: str) -> str:
@@ -197,13 +199,13 @@ def address(host, name: str) -> str:
 def test_SVC_07_STK_06_the_log_level_reaches_the_services_with_the_next_install(stack):
     """SVC-07, STK-06, LOG-12: install.sh run with CLAUDE_SANDBOX_LOG=debug, and nothing else changed: no other image, but each service made anew and writing debug lines; without
     it, made anew again and writing none."""
-    image, lines = host_image(stack), {}
+    its, lines = images(stack), {}
     try:
         for level in ("debug", ""):
             ids = stack.ids()
             done = stack.install(env={"CLAUDE_SANDBOX_LOG": level} if level else {})
             assert done.status == 0, done.said[-3000:]
-            assert host_image(stack) == image and not set(stack.ids().values()) & set(ids.values()), f"STK-06: with CLAUDE_SANDBOX_LOG={level!r} the containers are those of before"
+            assert images(stack) == its and not set(stack.ids().values()) & set(ids.values()), f"STK-06: with CLAUDE_SANDBOX_LOG={level!r} the containers are those of before"
             since = stack.service("agent")["State"]["StartedAt"]
             stack.run(f"timeout 3 bash -c 'echo hello >/dev/tcp/{address(stack, 'agent')}/{PORTS['agent']}'")  # no handshake: said at debug alone (SVC-75)
 
@@ -222,7 +224,7 @@ def test_SVC_07_STK_06_the_log_level_reaches_the_services_with_the_next_install(
 def test_STK_06_STK_29_a_new_service_key_reaches_every_container_with_the_install_after_the_one_that_brought_it_and_failed(stack):
     """STK-06, STK-29, SVC-29, SEC-99, JOB-03: root has removed the service key; at the next install.sh root's program makes a new one, and the stack does not come up (the sandbox service's port is taken): exit status 1. Then, the port free again, install.sh, which finds a key there and the image of before: exit status 0, each
     container made anew, though neither its image nor its definition changed, and every service, the sandbox service among them, answers a driver, whose token is of the new key; a run after that makes none anew."""
-    image, ids, port = host_image(stack), stack.ids(), PORTS["sandbox"]
+    its, ids, port = images(stack), stack.ids(), PORTS["sandbox"]
     old = service_key(stack)
     stack.docker("rm", "--force", stack.service("sandbox")["Id"])
     stack.sh(f"systemd-run --quiet --unit cs-test-taker python3 -c \"import socket, time; s = socket.create_server(('127.0.0.1', {port})); time.sleep(3600)\"")
@@ -236,7 +238,7 @@ def test_STK_06_STK_29_a_new_service_key_reaches_every_container_with_the_instal
     done = stack.install()
     assert done.status == 0, f"STK-06: {done.said[-3000:]}"
     now = stack.ids()
-    assert host_image(stack) == image and set(now) == set(ids), now
+    assert images(stack) == its and set(now) == set(ids), now
     kept = {name for name in now if now[name] == ids[name]}
     assert not kept, f"STK-06: not made anew, though the service key is another: {kept}"
     assert service_key(stack) != old, "STK-29: the key is the one that root removed"
@@ -244,69 +246,142 @@ def test_STK_06_STK_29_a_new_service_key_reaches_every_container_with_the_instal
     assert stack.install().status == 0 and stack.ids() == now, "STK-06: made anew though nothing changed"
 
 
-# --- STK-05, STK-16, NET-09: what is in the image, and what a container reaches -----------------------------------------------------------------------
+# --- STK-38, STK-40, STK-16, NET-09: what is in the images, and what a container reaches -----------------------------------------------------------------------
 
 def inside(host, name: str, *command) -> str:
     return host.docker("exec", there(host, name)["Id"], *command)
 
 
-def test_STK_05_the_image_has_NAME_and_an_empty_home_of_their_own(stack):
-    """STK-05: a container of the image, run as NAME's uid and gid: a user of NAME's name, IDs and home; the home directory and those on the way to the stack's mounts NAME's own, empty;
-    the commit it was built from beside the code."""
-    said = json.loads(stack.docker("run", "--rm", "--network", "none", "--user", f"{UID}:{GID}", "claude-sandbox-host", "python3", "-I", "-c", """if True:
-        import grp, json, os, pwd
-        me = pwd.getpwuid(os.getuid())
-        found = {at: [os.stat(at).st_uid, sorted(files)] for at, _, files in os.walk(me.pw_dir)}
-        print(json.dumps({"me": [me.pw_name, me.pw_uid, me.pw_gid, me.pw_dir], "found": found, "commit": open("/opt/claude-sandbox.commit").read().strip()}))"""))
-    assert said["me"] == [NAME, UID, GID, HOME], f"STK-05: {said['me']}"
-    assert {HOME, f"{HOME}/.local", f"{HOME}/.local/state", STATE, f"{HOME}/.config/claude-sandbox"} <= set(said["found"]), f"STK-05: {sorted(said['found'])}"
-    assert all(uid == UID and not files for uid, files in said["found"].values()), f"STK-05: {said['found']}"
-    assert said["commit"] == stack.commit, "LOG-20, STK-05"
+def of_the_image(host, image: str, *command) -> stack_host.Done:
+    """A command in a container of that image, as its own user, without a network and with nothing handed to it."""
+    return host.run(shlex.join(["docker", "run", "--rm", "--network", "none", "--entrypoint", command[0], image, *command[1:]]))
 
 
-def of_the_image(host, *command) -> stack_host.Done:
-    """A command in a container of the host image, as NAME, without a network."""
-    return host.run(shlex.join(["docker", "run", "--rm", "--network", "none", "--user", f"{UID}:{GID}", "claude-sandbox-host", *command]))
+WHO = """if True:
+    import json, os, pwd
+    from pathlib import Path
+    me = pwd.getpwuid(os.getuid())
+    print(json.dumps({"me": [me.pw_name, me.pw_uid, me.pw_gid, me.pw_dir], "home": [os.environ.get("HOME"), str(Path.home())], "commit": open("/opt/claude-sandbox.commit").read().strip()}))"""
 
 
-def test_STK_05_the_drivers_code_is_in_the_image(stack):
-    """STK-05, STK-07: each driver's code of this checkout is in the image, at its place beside the services', without its tests."""
-    listed = of_the_image(stack, "find", "/opt/claude-sandbox/drivers", "-type", "f").said.splitlines()
-    lacking = [name for name in ("cli", "orchestrator", "web") if f"/opt/claude-sandbox/drivers/{name}/main.py" not in listed]
-    assert not lacking and not [n for n in listed if "/tests/" in n], f"STK-05: of the drivers' code there is not that of {lacking}: {listed[:10]}"
+@pytest.mark.parametrize("image", OF_THE_SANDBOX)
+def test_STK_40_LOG_20_an_image_has_nobodys_user_and_names_its_commit(stack, image):
+    """STK-40, STK-38, LOG-20: a user `sandbox`, 1000, with the home /home/sandbox; NAME's name, uid and home nowhere in its accounts, and no home of theirs; the commit it was built from beside the code."""
+    images(stack)
+    done = of_the_image(stack, image, "sh", "-c", "getent passwd sandbox | cut -d: -f1,3,4,6; cat /opt/claude-sandbox.commit; echo; ls /home; cat /etc/passwd /etc/group")
+    lines = [line for line in done.said.splitlines() if line]
+    history = stack.sh(f"git -C {shlex.quote(stack.checkout)} rev-list HEAD", user=NAME).split()  # one whose inputs a later commit left as they were is kept, and names the commit it was built from (STK-39)
+    assert lines[0] == f"sandbox:1000:1000:{INSIDE}" and lines[1] in history, f"STK-40, LOG-20: {lines[:3]}, the clone's commits: {history}"
+    assert lines[2] == "sandbox" and not [line for line in lines[3:] if NAME in line or f":{UID}:" in line], f"STK-40: {lines[2:]}"
 
 
-def test_STK_33_the_image_has_no_agents_program(stack):
-    """STK-33: no program with which an agent's manifest begins its `signIn` or `signedIn` is on the image's PATH, and no directory of an npm package that a manifest's `npmPackage` names is anywhere in it."""
+@pytest.mark.parametrize("name", HERE)
+def test_STK_40_whoever_NAME_is_a_container_finds_itself_to_be_sandbox(stack, name):
+    """STK-40: each container of the stack from one of the three runs with NAME's uid and gid and finds for them a user `sandbox` with /home/sandbox; HOME is that; `ssh`, which starts for no uid without an entry, git and what else goes by the account find one."""
+    said = json.loads(inside(stack, name, "/opt/venv/bin/python", "-I", "-c", WHO))
+    assert said["me"] == ["sandbox", UID, GID, INSIDE], f"STK-40: {said['me']}"
+    assert said["home"] == [INSIDE, INSIDE], f"STK-40: {said['home']}"
+
+
+def files_of(host, image: str) -> list[str]:
+    done = of_the_image(host, image, "find", "/opt/claude-sandbox", "-type", "f")
+    assert done.status == 0, f"STK-38: {image} has no code at /opt/claude-sandbox: {done.said[-500:]}"
+    return [line.removeprefix("/opt/claude-sandbox/") for line in done.said.splitlines()]
+
+
+# What each image has of the sandbox's own code, and what it has not (STK-38; ARCHITECTURE.md, One image for each trust boundary): patterns of paths.
+HAS = {SERVICES_IMAGE: ([f"src/services/{n.replace('-', '_')}/host/daemon.py" for n in IN_THE_STACK] + ["Dockerfile", "plugins/vpn/plugin.py", "agents/claude/agent.json"], [r"drivers/", r"src/interfaces/driver/host/", r"src/broker/(?!(__pycache__/)?sandbox_api(\.cpython-\d+)?\.pyc?$)"]),
+       RUNS_IMAGE: (["src/interfaces/driver/host/executor.py", "src/interfaces/driver/host/__main__.py", "plugins/vpn/plugin.py", "agents/claude/agent.py"], [r"drivers/", r"src/services/[^/]+/host/daemon\.py", r"src/broker/"]),
+       DRIVERS_IMAGE: (["drivers/orchestrator/main.py", "drivers/web/main.py", "src/interfaces/driver/host/sweeper.py", "plugins/vpn/plugin.json", "agents/claude/agent.json"], [r"(plugins|agents)/(?![^/]+/(plugin|agent)\.json$)", r"src/services/[^/]+/host/daemon\.py", r"src/broker/", r"drivers/cli/"])}
+
+
+@pytest.mark.parametrize("image", OF_THE_SANDBOX)
+def test_STK_38_an_image_holds_the_code_of_its_own_containers_and_none_of_another_boundarys(stack, image):
+    """STK-38, STK-07, CMP-13: the services' image has the seven services, and as data what an agent's image is built from; the runs' the driver interface with the plugins and the agents; the drivers' the drivers' programs and of the plugins and agents the manifests alone. None has root's programs (the services' has the client side of the runtime port, sandbox_api.py, which lies beside them), a file of
+    `.git`, a test, a document, a file of variables or a private key; and none the pages."""
+    images(stack)
+    files, (wanted, nothing) = files_of(stack, image), HAS[image]
+    assert not (lacking := [f for f in wanted if f not in files]), f"STK-38: {image} lacks {lacking}"
+    wrong = [f for f in files for pattern in [*nothing, r"(.*/)?(tests|spec|\.git)/", r".*README\.md$", r"(.*/)?\.env", r".*\.private-key\.pem$", r"web/"] if re.match(pattern, f)]
+    assert not wrong, f"STK-38: {image} has {sorted(wrong)[:8]}"
+
+
+@pytest.mark.parametrize("image", OF_THE_SANDBOX)
+def test_STK_38_STK_33_an_image_has_no_agents_program_and_no_program_of_the_pages(stack, image):
+    """STK-33, STK-38: no program with which an agent's manifest begins its `signIn` or `signedIn` is on the image's PATH, and no directory of an npm package that a manifest's `npmPackage` names is anywhere in it; nor a program `node`, `npm` or `oauth2-proxy`, nor pages that were built."""
+    images(stack)
     manifests = [json.loads(t) for t in stack.sh(f"cd {shlex.quote(stack.checkout)} && for f in agents/*/agent.json; do jq -c . $f; done", user=NAME).splitlines()]
     programs = sorted({m[k][0] for m in manifests for k in ("signIn", "signedIn") if m.get(k)})
     packages = sorted({m["npmPackage"] for m in manifests if m.get("npmPackage")})
     assert "claude" in programs and "@anthropic-ai/claude-code" in packages, f"the check itself: {programs}, {packages}"
-    found = of_the_image(stack, "sh", "-c", "command -v " + " ".join(programs)).said.split()
-    kept = [p for p in packages if stack.sh(f"docker run --rm --network none --user 0 --entrypoint find claude-sandbox-host / -xdev -type d -path {shlex.quote('*/node_modules/' + p)}").strip()]
-    assert not found and not kept, f"STK-33: {found} {kept}"
+    found = of_the_image(stack, image, "sh", "-c", "command -v " + " ".join([*programs, "node", "nodejs", "npm", "oauth2-proxy"]) + "; true").said.split()
+    never = " -o ".join(f"-path {shlex.quote(p)}" for p in (*("*/node_modules/" + p for p in packages), "*/bin/node", "*/web/dist"))
+    found += stack.sh(f"docker run --rm --network none --user 0 --entrypoint find {image} / -xdev '(' {never} ')'").split()
+    assert not found, f"STK-33: {found}"
 
 
-def test_STK_05_the_image_has_neither_the_web_pages_nor_oauth2_proxy_nor_Node(stack):
-    """STK-05 (ARCHITECTURE.md, The host image): anywhere in the image there is no program `node`, `npm` or `oauth2-proxy`, and beside the code neither `web/` nor pages that were built."""
-    found = stack.sh("docker run --rm --network none --user 0 --entrypoint find claude-sandbox-host / -xdev -path '*/bin/node' -o -path '*/bin/nodejs' -o -path '*/bin/npm' -o -name oauth2-proxy -o -path /opt/claude-sandbox/web -o -path '*/web/dist'").split()
-    assert not found, f"STK-05: {found}"
+# Run in an image, its code's folders that are data to it left out: which of the sandbox's own modules its code imports, anywhere in a file, that are not there; and which packages of its Python environment neither that code imports nor another such package needs.
+NEEDS = r"""if True:
+    import ast, importlib.metadata as metadata, json, os, re, sys
+    top, data = "/opt/claude-sandbox", tuple(sys.argv[1:])
+    code = [os.path.join(at, f) for at, _, files in os.walk(top) for f in files if f.endswith(".py") and not os.path.join(at, f)[len(top) + 1:].startswith(data)]
+    OURS, lacking, imported = ("common", "interfaces", "orchestration", "services", "storage"), set(), set()
+    there = lambda name: any(os.path.exists(f"{top}/src/{name.replace('.', '/')}{end}") for end in (".py", ""))
+    for file in code:
+        for n in ast.walk(ast.parse(open(file).read())):
+            names = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module] if isinstance(n, ast.ImportFrom) and not n.level and n.module else []
+            for name in names:
+                imported.add(name.partition(".")[0])
+                if name.partition(".")[0] in OURS and not there(name):
+                    lacking.add(f"{file[len(top) + 1:]}: {name}")
+    plain = lambda name: re.sub(r"[-_.]+", "-", name).lower()
+    packages = {plain(d.metadata["Name"]): d for d in metadata.distributions(path=[p for p in sys.path if p.startswith("/opt/venv")])}
+    tops = lambda d: {str(f).split("/")[0].removesuffix(".py") for f in d.files or () if str(f).endswith((".py", ".so"))} | {str(f).split("/")[0] for f in d.files or ()}
+    wanted = [n for n, d in packages.items() if {t.split(".")[0] for t in tops(d)} & imported]
+    needed = set()
+    while wanted:
+        one = wanted.pop()
+        if one in packages and one not in needed:
+            needed.add(one)
+            wanted += [plain(re.match(r"[\w.-]+", r)[0]) for r in packages[one].requires or ()]
+    print(json.dumps({"code": len(code), "lacking": sorted(lacking), "unneeded": sorted(set(packages) - needed)}))"""
 
 
-@pytest.mark.parametrize("command", [["ssh", "-V"], ["ssh", "-G", "somewhere"], ["openconnect", "--version"], ["openssl", "version"], ["jq", "--version"], ["git", "--version"], ["curl", "--version"]],
+@pytest.mark.parametrize("image, data", [(SERVICES_IMAGE, ["plugins/", "agents/"]), (RUNS_IMAGE, []), (DRIVERS_IMAGE, [])], ids=OF_THE_SANDBOX)
+def test_STK_38_STK_41_an_image_has_each_module_its_code_imports_and_no_package_that_it_does_not(stack, image, data):
+    """STK-38, STK-41: in the real image: whatever of the sandbox's own a file of its code imports is there (what is data to the services' programs, the plugins and the agents, aside), and each package of its Python environment is one that this code imports or that such a package needs."""
+    images(stack)
+    done = of_the_image(stack, image, "/opt/venv/bin/python", "-c", NEEDS, *data)
+    assert done.status == 0, f"STK-38: {image}: {done.said[-800:]}"
+    said = json.loads(done.said)
+    assert said["code"] > 10 and not said["lacking"], f"STK-41: {image} lacks {said['lacking'][:8]}"
+    assert not said["unneeded"], f"STK-41: {image} has packages that its code does not import: {said['unneeded']}"
+
+
+def test_INST_134_STK_38_the_services_image_has_what_an_agents_image_is_built_from_as_the_clone_has_it(stack):
+    """INST-134, STK-38: the digest of the build inputs, worked out by the sandbox's own code from the services' image, is that of the clone: each file that the Dockerfile copies is there, with its content and its mode."""
+    images(stack)
+    code = "import sys; sys.path.insert(0, sys.argv[1] + '/src'); from pathlib import Path; from orchestration.host import image; print(image.inputs(Path(sys.argv[1]), []))"
+    there = of_the_image(stack, SERVICES_IMAGE, "/opt/venv/bin/python", "-c", code, "/opt/claude-sandbox")
+    clone = stack.run(shlex.join(["python3", "-c", code, stack.checkout]), user=NAME)
+    assert there.status == 0 == clone.status and there.said.strip() == clone.said.strip(), f"INST-134: {there.said[-500:]} {clone.said[-500:]}"
+
+
+[EXECUTOR] = [n for n in HERE if image_of(n) == RUNS_IMAGE]  # the stack's executor (JOB-03)
+
+
+@pytest.mark.parametrize("command", [["ssh", "-V"], ["ssh", "-G", "somewhere"], ["openconnect", "--version"], ["openssl", "version"], ["git", "--version"]],
                          ids=lambda c: " ".join(c))
-def test_STK_05_the_programs_the_manifests_need_start_in_a_service_container(stack, command):
-    """STK-05: each program the plugins' `hostPackages` bring (ssh among them, which starts for no uid without a user, openconnect, which Debian has in /usr/sbin, and openssl), and those
-    the sandbox needs itself, start as NAME in a container of the stack."""
-    assert inside(stack, "poll", *command) is not None
+def test_STK_38_STK_40_the_programs_the_manifests_need_start_in_a_container_of_the_runs_image(stack, command):
+    """STK-38, STK-40: each program the plugins' `hostPackages` bring (ssh among them, which starts for no uid without a user, openconnect, which Debian has in /usr/sbin, and openssl), and git, start as NAME in a container of the runs' image, with a read-only root and no capability."""
+    assert inside(stack, EXECUTOR, *command) is not None
 
 
-def test_STK_05_nothing_of_the_checkout_that_the_agents_image_leaves_out_is_in_the_host_image(stack):
-    """STK-05 (ARCHITECTURE.md, The host image): the code is at /opt/claude-sandbox, without the repository's .git, any tests, a file of variables or a private key."""
-    names = inside(stack, "poll", "find", "/opt/claude-sandbox").splitlines()
-    assert "/opt/claude-sandbox/src/services/poll/host/daemon.py" in names and "/opt/claude-sandbox/Dockerfile" in names, "STK-05: the code is not there"
-    left = [n for n in names if "/.git" in n.removesuffix("ignore") or "/tests/" in n and n.split("/")[3] in ("plugins", "agents") or n.endswith(".private-key.pem")]
-    assert not left, f"STK-05: {left[:5]}"
+def test_STK_38_the_plugins_packages_are_in_the_runs_image_alone(stack):
+    """STK-38: openconnect, which a plugin's `hostPackages` name and nothing else of the sandbox's uses, is neither in the services' image nor in the drivers'."""
+    images(stack)
+    has = [image for image in OF_THE_SANDBOX if of_the_image(stack, image, "sh", "-c", "PATH=$PATH:/usr/sbin command -v openconnect").status == 0]
+    assert has == [RUNS_IMAGE], f"STK-38: openconnect is in {has}"
 
 
 # A server of the host's, on every address, over TLS with a certificate of the host's own authority.
@@ -354,13 +429,43 @@ def test_NET_09_STK_16_the_credential_proxys_container_reaches_a_service_of_the_
         stack.run("systemctl stop cs-test-server")
 
 
-def test_STK_16_the_image_trusts_debians_authorities_too(stack):
-    """STK-16: beside the host's own authority the image trusts Debian's."""
-    said = json.loads(inside(stack, "credproxy", "/opt/venv/bin/python", "-c", """if True:
-        import json, ssl
-        names = [dict(p for r in c["subject"] for p in r).get("commonName", "") for c in ssl.create_default_context().get_ca_certs()]
-        print(json.dumps(names))"""))
-    assert AUTHORITY in said and len(said) > 50, f"STK-16: {len(said)} authorities, the host's own {'among them' if AUTHORITY in said else 'missing'}"
+TRUSTS = """if True:
+    import json, os, ssl
+    print(json.dumps([dict(p for r in c["subject"] for p in r).get("commonName", "") for c in ssl.create_default_context().get_ca_certs()]))"""
+
+
+def trusted(host, name: str) -> list[str]:
+    """The authorities that a program in that container of the stack goes by."""
+    return json.loads(inside(host, name, "/opt/venv/bin/python", "-c", TRUSTS))
+
+
+def test_STK_16_STK_39_the_hosts_store_is_in_every_container_and_in_no_image(stack):
+    """STK-16, STK-39, STK-40: each container of the three images trusts what the host's store holds, Debian's authorities and the host's own; the images themselves have Debian's alone: the host's own is in no file of theirs and in no layer."""
+    lacking = {name: len(its) for name in HERE if AUTHORITY not in (its := trusted(stack, name)) or len(its) <= 50}
+    assert not lacking, f"STK-16: of the host's authorities there are not all in {lacking}"
+    for image in images(stack):
+        done = of_the_image(stack, image, "python3", "-I", "-c", "import ssl; print([c['subject'] for c in ssl.create_default_context(cafile='/etc/ssl/certs/ca-certificates.crt').get_ca_certs()])")
+        assert done.status == 0 and AUTHORITY not in done.said and "ISRG" in done.said, f"STK-39: {image}: {done.said[-300:]}"
+    marks = stack.sh("sed -n 2p /usr/local/share/ca-certificates/stand-in.crt").strip()
+    for image in images(stack):
+        assert stack.run(f"docker save {image} | tar -xO | grep -acF {shlex.quote(marks)}").said.strip() in ("0", ""), f"STK-39: the host's authority is in a layer of {image}"
+
+
+def test_STK_16_STK_28_another_authority_of_the_hosts_counts_from_the_next_install_and_builds_no_image(stack):
+    """STK-16, STK-28, STK-06, STK-39: an authority more in the host's system store: the containers go by those of before until the next install.sh, which hands the store over anew: the same images, each container that trusts it made anew; taken out again, likewise."""
+    its, more = images(stack), "another authority of this host"
+    stack.sh(f"openssl req -x509 -newkey rsa:2048 -nodes -keyout /root/more.key -out /usr/local/share/ca-certificates/more.crt -days 3 -subj '/CN={more}' 2>/dev/null; update-ca-certificates >/dev/null 2>&1")
+    try:
+        assert more not in trusted(stack, "credproxy"), "STK-16: before install.sh has handed it over"
+        done = stack.install()
+        assert done.status == 0, done.said[-3000:]
+        assert images(stack) == its, "STK-39: an image was built for the host's certificates"
+        lacking = [name for name in HERE if more not in trusted(stack, name)]
+        assert not lacking, f"STK-16: {lacking} do not trust it"
+    finally:
+        stack.sh("rm -f /usr/local/share/ca-certificates/more.crt; update-ca-certificates --fresh >/dev/null 2>&1")
+        done = stack.install()
+    assert done.status == 0 and more not in trusted(stack, "credproxy") and AUTHORITY in trusted(stack, "credproxy"), f"STK-16: {done.said[-1500:]}"
 
 
 # --- SEC-110, SEC-107, SEC-111, SVC-33: what a service's container is and has -----------------------------------------------------------------------------
@@ -389,12 +494,12 @@ def test_SEC_111_SEC_116_SVC_50_a_services_container_has_its_own_directories_the
     """ARCHITECTURE.md's list of mounts (STK-14), SEC-111, SVC-33, INST-95, SVC-07: what is mounted is the service key, read-only (not the environment file, which may hold a secret that `--env` names), and the service's own directories of the stack's volume (SEC-128, by their devices and inodes),
     each at its place in the home: no socket but the Docker broker's in the sandbox service's alone, whose directory it has read-only, and never Docker's; no driver's or executor's token (SEC-116), no settings, no other service's directory, nothing else of NAME's; its environment has no token."""
     c = there(stack, name)
-    mounts = {m["Destination"]: m["RW"] for m in c["Mounts"] if m["Type"] == "bind"}
+    mounts = {m["Destination"]: m["RW"] for m in c["Mounts"] if m["Type"] == "bind" and not (of_itself(m["Destination"]) and not m["RW"])}
     wanted = {f"{STATE}/service.key": False, **dict.fromkeys(KEEPING[name], True), **({BROKER: False} if name == "sandbox" else {})}
     assert mounts == wanted, f"STK-14: {name} has mounted {mounts}"
     from_, its = places(stack), json.loads(inside(stack, name, "python3", "-I", "-c", "import json, os, sys; print(json.dumps({at: '%d:%d' % (os.stat(at).st_dev, os.stat(at).st_ino) for at in sys.argv[1:]}))", *KEEPING[name]))
     assert {at: from_.get(it) for at, it in its.items()} == {at: at for at in KEEPING[name]}, f"SEC-128: {name} has mounted as its own what in the stack's volume is {({at: from_.get(it) for at, it in its.items()})}"
-    seen = inside(stack, name, "sh", "-c", f"find {HOME} /run /var/run -mindepth 1 2>/dev/null; true").splitlines()
+    seen = inside(stack, name, "sh", "-c", f"find {INSIDE} /run /var/run -mindepth 1 2>/dev/null; true").splitlines()
     assert [s for s in seen if s.endswith((".sock", ".token", "auth.json"))] == ([SOCKET] if name == "sandbox" else []), f"SEC-111, SVC-33: {seen}"
     tokens = [token(stack, who).rpartition(".")[2] for who in ("driver", "executor")]
     assert not [t for t in tokens if t in json.dumps(c)], "SEC-116: a token is in the container's definition"
@@ -440,7 +545,7 @@ def answers(name):
 driver.call("open_run", run=RUN, env={**os.environ, "RUN_ID": RUN[:6], "REPO_URL": "https://github.com/o/w.git", "AGENT": "mine"}, agent="mine", plugins=[{"name": "p", "sibling": False}])
 hold = driver.stream("hold_run", run=RUN)
 try:
-    waits = {"image": "claude-sandbox-host", "command": "sleep", "args": ["600"], "reaper": True}
+    waits = {"image": "claude-sandbox-runs", "command": "sleep", "args": ["600"], "reaper": True}
     said = {"registered": ask("register_container", spec={"name": "claude-sandbox-own", **waits}), "loose": runtime("workload.run", name="claude-sandbox-loose", **waits)}
     said["own"] = runtime("workload.exec", name="claude-sandbox-own", command=["echo", "reached"])
     said["never"] = answers("claude-sandbox-never")
@@ -559,7 +664,7 @@ def test_STK_08_SVC_38_stack_restart_makes_one_service_anew_and_touches_nothing_
     file's, on a network of its own, as an agent's is, runs on."""
     stack.docker("network", "create", "--label", f"claude-sandbox.owner={UID}", "cs-test-run")
     theirs = stack.docker("run", "--detach", "--name", "sandbox-0a1b2c", "--label", f"claude-sandbox.owner={UID}", "--network", "cs-test-run", "--entrypoint", "sleep",
-                          "claude-sandbox-host", "600").strip()
+                          SERVICES_IMAGE, "600").strip()
     try:
         before = {n: (i, stack.service(n)["State"]["StartedAt"]) for n, i in stack.ids().items()}
         said = stack.ask("stack.restart", container="credentials")
@@ -591,7 +696,7 @@ def test_SEC_108_the_stack_operations_take_nothing_but_the_name_of_a_container_o
 
 
 # What NAME would have root run: the whole host, in a container that is root.
-EVIL = "services:\n  evil:\n    image: claude-sandbox-host\n    user: '0:0'\n    privileged: true\n    entrypoint: [sleep, '600']\n    volumes: ['/:/host']\n"
+EVIL = "services:\n  evil:\n    image: claude-sandbox-services\n    user: '0:0'\n    privileged: true\n    entrypoint: [sleep, '600']\n    volumes: ['/:/host']\n"
 
 
 def test_SEC_108_no_file_of_NAMEs_is_ever_compose_input(stack):
@@ -644,21 +749,22 @@ def test_STK_29_SEC_109_what_NAME_puts_in_the_home_where_the_containers_have_the
     what lies in the home or of what a link leads to; the services answer."""
     key, names = service_key(stack), ("service.key", "driver.token", "executor.token")
     stack.sh("mkdir -p /root/state && echo of-roots >/root/secret; " + "; ".join(f"echo of-roots >/root/state/{name}" for name in names))
-    stack.sh(f"if [ -e {STATE} ]; then mv {STATE} {STATE}.aside; fi; mkdir -p -m 700 {STATE.rpartition('/')[0]}", user=NAME)
+    place = at_home(STATE)
+    stack.sh(f"if [ -e {place} ]; then mv {place} {place}.aside; fi; mkdir -p -m 700 {place.rpartition('/')[0]}", user=NAME)
     if what == "a link in the directory's place":
-        stack.sh(f"ln -s /root/state {STATE}", user=NAME)
+        stack.sh(f"ln -s /root/state {place}", user=NAME)
     else:
-        stack.sh(f"mkdir -m 700 {STATE}; " + "; ".join(f"ln -s /root/secret {STATE}/{name}" if "links" in what else f"umask 077; echo of-ninas-making-of-32-bytes-in-all >{STATE}/{name}" for name in names), user=NAME)
+        stack.sh(f"mkdir -m 700 {place}; " + "; ".join(f"ln -s /root/secret {place}/{name}" if "links" in what else f"umask 077; echo of-ninas-making-of-32-bytes-in-all >{place}/{name}" for name in names), user=NAME)
     try:
         for op, args in (("stack.restart", {"container": "credentials"}), ("stack.up", {})):
             assert "result" in (said := stack.ask(op, **args)), f"STK-29: {op} goes by what lies in the home: {said}"
         assert service_key(stack) == key, "STK-29: the key is another"
         for name in ("credentials", "sweep"):
-            seen = stack.sh(f"docker exec {there(stack, name)['Id']} sh -c 'find {HOME} -type f -size -9k -exec cat {{}} +'")
+            seen = stack.sh(f"docker exec {there(stack, name)['Id']} sh -c 'find {INSIDE} -type f -size -9k -exec cat {{}} +'")
             assert "of-roots" not in seen and "of-ninas-making" not in seen, f"STK-29: what lies in the home is in the container of {name}: {seen[:500]}"
         answering(stack)
     finally:
-        stack.sh(f"rm -rf {STATE}; if [ -e {STATE}.aside ]; then mv {STATE}.aside {STATE}; fi")
+        stack.sh(f"rm -rf {place}; if [ -e {place}.aside ]; then mv {place}.aside {place}; fi")
 
 
 @pytest.mark.parametrize("how", ["NAME's", "writable by its group", "writable by others", "a link"])
@@ -747,13 +853,13 @@ def test_STK_09_without_a_sound_broker_or_file_install_sh_stops_with_the_command
     change, back = {"no compose file": (f"mv {COMPOSE} /root/compose.yml", f"mv /root/compose.yml {COMPOSE}"),
                     "an older template": (f"sed -i.kept 's/^x-claude-sandbox-version:.*/x-claude-sandbox-version: 0/' {COMPOSE}", f"mv {COMPOSE}.kept {COMPOSE}"),
                     "no broker": ("systemctl stop claude-sandbox-broker.socket claude-sandbox-broker.service; rm -f " + SOCKET, "systemctl start claude-sandbox-broker.socket")}[how]
-    before, image = stack.ids(), host_image(stack)
+    before, its = stack.ids(), images(stack)
     stack.sh(change)
     try:
         done = stack.install()
         assert done.status == 1, f"STK-09: with {how}: exit status {done.status}\n{done.said[-2500:]}"
         assert f"sudo {stack.checkout}/install-host.sh --user {NAME}" in done.said.replace("'", "").replace("\\ ", " "), f"STK-09: {done.said[-1500:]}"
-        assert stack.ids() == before and host_image(stack) == image, "STK-09: the stack was changed"
+        assert stack.ids() == before and images(stack) == its, "STK-09: the stack was changed"
     finally:
         stack.sh(back)
 

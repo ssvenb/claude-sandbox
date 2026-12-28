@@ -7,7 +7,7 @@ How `drivers/web` is built. How the components stand together, and the rules, ar
 <a id="the-web-servers-image"></a>
 ### The web server's image
 
-`claude-sandbox-web-server` (STK-34), built by install.sh as the host image is, and by CI by the same rules, each of the two when its own inputs change (CI-46). Two stages, both from official images pinned by digest: Node, which builds the pages from `web/` and the plugins' and agents' `web/` parts (WEB-10) and stays behind;
+`claude-sandbox-web-server` (STK-34), built in a clone by install.sh as the sandbox's own images are (STK-39), and by CI by the same rules, each of the four when its own inputs change (CI-46). Two stages, both from official images pinned by digest: Node, which builds the pages from `web/` and the plugins' and agents' `web/` parts (WEB-10) and stays behind;
 and nginx, with the pages and one configuration file. No user's name, no certificate and no option is in it, so CI's is the one install.sh builds.
 The page build fetches its packages from where the host does, which may be behind a proxy that opens TLS: so install.sh lays the host's certificates (STK-16) into the build's context, and the recipe mounts them into the page build's stage alone, for the one step. No layer has them, nor the finished image, and they are left out of the digest of its inputs, so that a renewed certificate builds nothing anew. nginx is under a BSD licence and its image may be passed on.
 
@@ -98,6 +98,6 @@ The API lives under `/api` (`/api/openapi.json`, `/api/docs`), as JSON in and ou
 Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model`, `effort`, `questions`, `tasks`, `sides` and plugin `commands`), `roles`, `groups`, `settings`, `auth`, `agents/<name>/sign-in` and `server` (the commit it runs and the commands that update it, WEB-335).
 
 It runs in [its container](#the-web-uis-container) behind the web server, which has the pages, and has no file of the user's: its `domain/` asks the sandbox service for the settings, through the driver interface's `settings` (USR-19).
-Started from a checkout by `serve.sh` it hands out the pages of `web/dist` itself (WEB-343): for a developer, the pages' tests in a browser, and this repository as a session's demo. The host image has none.
+Started from a checkout by `serve.sh` it hands out the pages of `web/dist` itself (WEB-343): for a developer, the pages' tests in a browser, and this repository as a session's demo. The sandbox's own images (STK-38) have none.
 **Such a server cannot use the installed stack.** Since the keys and the environment file are root's (steps 5.6 to 5.11), the home has neither, and of the services the sandbox service's port alone is on the host. Without an environment file at its place in the home the server refuses to start, naming it (INST-91); with one but without a token it hands out the pages, and what needs a service
 is answered with an error that names the token's file (SEC-100). It works with services of its own: their addresses in `CLAUDE_SANDBOX_SERVICES`, and a file and a token at their places in its home, as the tests give it. That is how it is meant: there is no way around it.

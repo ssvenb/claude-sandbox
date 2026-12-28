@@ -1,8 +1,8 @@
-"""src/services/sandbox/host/holder.py's on_terminal(): a process on a terminal of its own."""
+"""src/interfaces/driver/host/holder.py's on_terminal(): a process on a terminal of its own."""
 import os
 import subprocess
 
-from services.sandbox.host import holder
+from interfaces.driver.host import holder
 
 
 def test_a_process_on_a_terminal_is_handed_back_to_wait_for_even_one_that_ended_at_once(monkeypatch):

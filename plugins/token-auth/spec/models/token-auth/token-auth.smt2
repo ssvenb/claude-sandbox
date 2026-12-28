@@ -187,7 +187,7 @@
 (clause TOK-36@7ed4c33ec53c (and gh-kind has-repo (not group-run) (not perms-set) (not perms-wrong) (= access a-read)) (gh-asks acc-read))
 (clause TOK-37@822431c0c730 gh-kind (gh-metadata read))
 (clause TOK-38@79dc9beac133 (and stop-perms (not stop-entries)) (run-stops yes))
-(clause TOK-67@5d6b460d9e4b (and stop-key (not stop-entries)) (run-stops yes))
+(clause TOK-67@7d255b932759 (and stop-key (not stop-entries)) (run-stops yes))
 (not-modelled TOK-14@d60dbc43b594 "when tokens are minted again (every 40 minutes): timing, no outcome of the model")
 (not-modelled TOK-15@d771b6421bd1 "how the refresh deadline is tracked: timing, no outcome of the model")
 (clause TOK-16@c9063282b3df (and in-run (not stops) (or mounted gcp-kind) refresh-fails) (refresh kept))

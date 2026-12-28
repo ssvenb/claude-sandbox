@@ -1,4 +1,4 @@
-"""src/services/sandbox/host/holder.py as the process it is, and a stand-in of the sandbox service's (acceptance/
+"""src/interfaces/driver/host/holder.py as the process it is, and a stand-in of the sandbox service's (acceptance/
 services.py's StandIn) that it connects to: a session's process on pipes, or on a terminal of its own, what it prints
 kept in memory until the service has it, and told from where it asks, what it is sent handed on, its end said (SBX-27, SBX-29)."""
 import base64
@@ -17,7 +17,7 @@ from support.poll import until
 from acceptance.services import StandIn, prepare, token
 from services.interface import wire
 
-HOLDER = REPO / "src/services/sandbox/host/holder.py"
+HOLDER = REPO / "src/interfaces/driver/host/holder.py"
 
 
 class There(StandIn):

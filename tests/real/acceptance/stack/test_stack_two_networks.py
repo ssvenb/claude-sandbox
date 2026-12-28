@@ -81,7 +81,7 @@ def sysbox(host) -> None:
     done = host.install_host(*PINNED)
     assert done.status == 0, f"the check itself: Sysbox did not install: {done.said[-2500:]}"
     answering(host)
-    tried = host.run("docker run --rm --runtime sysbox-runc --entrypoint true claude-sandbox-host")
+    tried = host.run("docker run --rm --runtime sysbox-runc --entrypoint true claude-sandbox-runs")
     if tried.status != 0:
         missing(f"Sysbox runs no container on this machine: {tried.said[-1500:]}\n{host.run('journalctl --no-pager -u sysbox-mgr -u sysbox-fs | tail -30').said}")
 
@@ -254,7 +254,7 @@ def test_STK_21_docker_mounts_parts_of_a_volume_that_root_opened(host, runtime):
             host.sh(f"mkdir -p /run/cs-test-parts/{part}")
             host.python(BOUND, f"{top}/{part}", f"/run/cs-test-parts/{part}", user="root")
         host.docker("run", "--detach", "--name", name, "--runtime", RUNTIMES[runtime], "--mount", "type=bind,source=/run/cs-test-parts/a-volume,target=/workspace",
-                    "--mount", "type=bind,source=/run/cs-test-parts/a-secret,target=/run/secret,readonly", "--entrypoint", "sleep", "claude-sandbox-host", "600")
+                    "--mount", "type=bind,source=/run/cs-test-parts/a-secret,target=/run/secret,readonly", "--entrypoint", "sleep", "claude-sandbox-runs", "600")
     try:
         has_both(host, runtime, f"{top}/a-volume", f"{top}/a-secret", start)
     finally:
@@ -280,7 +280,7 @@ def test_STK_21_RTM_13_RTM_14_SEC_118_a_container_of_the_brokers_has_a_volume_an
     volume, secret = f"{WORKSPACES}/of-{secrets.token_hex(3)}", f"{STATE}/sessions/secrets/of-{secrets.token_hex(3)}"
 
     def start(name: str) -> None:
-        made = [host.ask("sandbox.create", name=name, image="claude-sandbox-host", features=["sysbox"] if "Sysbox" in runtime else [], entrypoint="sleep", command=["600"],
+        made = [host.ask("sandbox.create", name=name, image="claude-sandbox-runs", features=["sysbox"] if "Sysbox" in runtime else [], entrypoint="sleep", command=["600"],
                          mounts=[{"source": volume, "target": "/workspace"}, {"source": secret, "target": "/run/secret", "readonly": True}]), host.ask("sandbox.start", id=name)]
         assert not [m for m in made if "error" in m], f"SEC-118, RTM-13: {made}"
     has_both(host, runtime, kept(volume), kept(secret), start)

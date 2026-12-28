@@ -147,7 +147,7 @@ def test_INST_41_INST_108_any_other_container_holds_both_back_and_nothing_is_tou
     small_cache(stack)
     no_sysbox(stack)
     name, how = OTHERS[whose]
-    cid = stack.docker("run", "--detach", "--name", name, *how, "--entrypoint", "sleep", "claude-sandbox-host", "3600").strip()
+    cid = stack.docker("run", "--detach", "--name", name, *how, "--entrypoint", "sleep", "claude-sandbox-runs", "3600").strip()
     before, docker, text = ids(stack), docker_pid(stack), stack.sh(f"cat {DAEMON}")
     done = stack.install_host()
     assert done.status == 0, done.said[-2000:]
@@ -181,7 +181,7 @@ def test_INST_151_where_sysboxs_package_does_not_install_the_services_come_back_
     """INST-151: beside the services lies a container of somebody's that has ended, which does not hold Sysbox back (nothing but the services runs), but which its package does not install beside: the package's own scripts fail, after the services were removed. The version asked for:
     install-host.sh stops with exit status 1; none asked for: it warns and goes on, with status 0. Every service answers within 60 s after it, either way, and that container is there still."""
     no_sysbox(stack)
-    stack.docker("create", "--name", "somebodys", "--entrypoint", "sleep", "claude-sandbox-host", "3600")
+    stack.docker("create", "--name", "somebodys", "--entrypoint", "sleep", "claude-sandbox-runs", "3600")
     before = ids(stack)
     done = stack.install_host(*(PINNED if pinned else ()))
     assert "Sysbox is left as it is" not in done.said, f"INST-151, INST-108: the services alone held Sysbox back: {done.said[-2000:]}"
@@ -274,7 +274,7 @@ def test_INST_153_INST_108_beside_another_container_a_sysbox_only_begun_is_left_
     """INST-153, INST-108: the package is unpacked only, and somebody's container runs: Sysbox is left as it is, and said, with status 0; that container runs on."""
     no_sysbox(stack)
     state = begun(stack, "unpacked, its scripts never run")
-    cid = stack.docker("run", "--detach", "--name", "somebodys", "--entrypoint", "sleep", "claude-sandbox-host", "3600").strip()
+    cid = stack.docker("run", "--detach", "--name", "somebodys", "--entrypoint", "sleep", "claude-sandbox-runs", "3600").strip()
     done = stack.install_host()
     assert done.status == 0 and "Sysbox is left as it is" in done.said, f"INST-108: exit status {done.status}: {done.said[-2500:]}"
     assert stack.sh(STATUS).strip() == state and cid in stack.docker("ps", "--quiet", "--no-trunc").split(), "INST-108: something was changed"

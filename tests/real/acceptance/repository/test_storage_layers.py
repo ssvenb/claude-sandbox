@@ -55,7 +55,7 @@ STAND_INS = {
                       f'sorted(({PLACE % "sessions/runs/a/sockets"}).glob("*"))'),
     "service-writes": ("src/services/credentials/host/stand_in_b.py", f'open({HOME % "credentials/runs/a/run.json"}, "w").close()',
                        f'open({HOME % "credentials/runs/a/credentials/token"}, "w").close()'),
-    "service-writes-text": ("src/services/sandbox/host/stand_in_c.py", f'({PLACE % "offers.json"}).write_text("x")', HARMLESS),
+    "service-writes-text": ("src/services/sandbox/host/stand_in_c.py", f'({PLACE % "sessions/offers.json"}).write_text("x")', HARMLESS),
     "service-renames": ("src/services/plugin_data/host/stand_in_b.py", f"os.replace({HOME % 'plugin-data/plugins/keeper/a'}, {HOME % 'plugin-data/plugins/keeper/b'})",
                         f"os.replace({HOME % 'plugin-data/files/keeper/a'}, {HOME % 'plugin-data/files/keeper/b'})"),
     "service-removes": ("src/services/sandbox/host/stand_in_d.py", f"os.unlink({HOME % 'sessions/runs/a/tied.json'})",
@@ -68,7 +68,7 @@ STAND_INS = {
     # a driver, the driver interface, a plugin or an agent that names a place there, the file of a token among them, which the service interface alone reads (SEC-100)
     "driver-interface-names-the-records": ("src/interfaces/driver/host/stand_in_c.py", PLACE % "runs/0a1b2c.json", HARMLESS),
     "driver-interface-names-the-key": ("src/interfaces/driver/host/stand_in_d.py", PLACE % "service.key", HARMLESS),
-    "driver-names-the-offers": ("drivers/web/infra/stand_in_b.py", PLACE % "offers.json", HARMLESS),
+    "driver-names-the-offers": ("drivers/web/infra/stand_in_b.py", PLACE % "sessions/offers.json", HARMLESS),
     "driver-names-its-token": ("drivers/web/infra/stand_in_c.py", PLACE % "driver.token", HARMLESS),
     "driver-interface-names-the-executors-token": ("src/interfaces/driver/host/stand_in_e.py", PLACE % "executor.token", HARMLESS),
     "driver-names-a-session": ("drivers/orchestrator/stand_in_a.py", f"print({HOME % 'sessions/0a1b2c3d/state.json'})",
@@ -83,7 +83,7 @@ UNCHECKED = '''"""Kept at ~/.local/state/claude-sandbox/runs/<RUN_ID>.json by `f
 
 
 def main():
-    """~/.local/state/claude-sandbox/offers.json, through orchestration.host.storage."""
+    """~/.local/state/claude-sandbox/sessions/offers.json, through orchestration.host.storage."""
     # ~/.local/state/claude-sandbox/sessions/0a1b2c3d/state.json
     return None
 '''

@@ -1,6 +1,6 @@
 """Acceptance tests of a run end to end under its job executor (REQUIREMENTS.md › Services: JOB-01, JOB-02, JOB-11 to JOB-13;
 SVC-76, SVC-78; SBX-20, SBX-26; SECURITY.md: SVC-32, SEC-29, SEC-81), as a session starts it: conftest.py's `cred`, a
-checkout of the test's own whose plugins do and log what each test needs, HOME's services and the user's executor
+checkout of the test's own whose plugins do and log what each test needs, HOME's services and the stack's executor
 (acceptance/services.py). What the run's hooks do in their job otherwise is in test_sandbox_service.py."""
 import contextlib
 import json
@@ -104,7 +104,7 @@ def test_JOB_02_SVC_32_a_runs_executor_is_its_own_started_with_its_token_and_end
     try:
         [start] = entries(cred, "start")
         pid = executor_of(start)
-        assert pid != cred.service.executor.proc.pid, "JOB-01: a run's job under the user's executor"
+        assert pid != cred.service.executor.proc.pid, "JOB-01: a run's job under the stack's executor"
         argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode()
         made = [c for c in FakeDocker(cred.sb.tmp / "fake-docker").created() if c["name"].startswith("claude-sandbox-executor-")]
         assert len(made) == 1, f"SBX-32: the run's executor has {len(made)} containers of its own"
@@ -301,7 +301,7 @@ def test_JOB_13_the_on_exit_hooks_of_a_run_whose_executor_is_refused_do_not_run(
     """JOB-13: a run whose container is up, its hooks run, an on_exit hook of a plugin's among what they left for its end, and two
     processes that left the job's session; in the sandbox service's place, one that answers the executor's `jobs` with
     `refused` and nothing else at all: the executor asks once and ends, the job and both processes with it, the on_exit hook not
-    run. The user's executor, refused alike, has no run and goes on."""
+    run. The stack's executor, refused alike, has no run and goes on."""
     cred.plugin("leaves", LEAVES)
     proc = started(cred, "leaves")
     folder, silent, left = Path(cred.sb.env["LOG"]).parent, threading.Event(), []
@@ -329,7 +329,7 @@ def test_JOB_13_the_on_exit_hooks_of_a_run_whose_executor_is_refused_do_not_run(
             asked = [r for who, r in service.asked_by("jobs") if who.startswith(f"executor@{cred.sb.env['RUN_ID']}-")]
             assert len(asked) == 1 and len(asked[0]["args"].get("running") or []) == 1, f"JOB-13, JOB-08: {asked}"
             assert not entries(cred, "exit"), "JOB-13: an on_exit hook ran"
-            assert cred.service.executor.answers(), "JOB-13: the user's executor, refused, ended"
+            assert cred.service.executor.answers(), "JOB-13: the stack's executor, refused, ended"
             silent.set()
     finally:
         silent.set()

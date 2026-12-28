@@ -76,8 +76,6 @@ def github_app_start(run):
     key, name = run.env.get("GH_PRIVATE_KEY_FILE") or "", run.env.get("GH_AUTH") or ""
     if not os.path.isfile(key):
         run.die(f"github-app authentication '{name}' has no private key yet: upload it in the sandbox settings.")
-    if not os.access(key, os.R_OK):  # read by your own user (run.sh, the refresher), not by root
-        run.die(f"the private key of authentication '{name}' is not readable by {_user()}: upload it in the sandbox settings again.")
     try:
         access, permissions = named_entry_permissions(run.config, without_role=False)
     except ValueError as e:
@@ -109,14 +107,6 @@ def gcp_start(run):
     run.pass_value("GCP_SERVICE_ACCOUNT", account)
     run.pass_value("GCP_PROJECT", project)
     say(f"☁️  token-auth: {account} (project {project})")
-
-
-def _user() -> str:
-    try:
-        import pwd
-        return pwd.getpwuid(os.getuid()).pw_name
-    except (ImportError, KeyError):
-        return f"uid {os.getuid()}"
 
 
 # --- the github-app kind --------------------------------------------------------------------------

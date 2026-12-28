@@ -46,6 +46,8 @@ class Port:
     def ask(self, op, args=None, **how):
         given, of = port.check(op, args or {}), self.of
         if op.startswith("workload.") and given.get("name", "").startswith(("claude-sandbox-run-", "claude-sandbox-executor-")):  # a run's own (test_contained.py)
+            if op == "workload.inspect":
+                raise NotFound(f"no container {given['name']}")
             return False
         if op in of.fails:
             raise of.fails[op]

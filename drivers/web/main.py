@@ -14,7 +14,7 @@ POSTs. The page is there from the first moment: what is typed while the sandbox 
 boots waits with the daemon and is handed to the agent the moment it is ready. There is no shell on this
 machine: every session is a sandbox, and every session is a chat.
 
-    drivers/web/main.py [--port 8787] [--bind 127.0.0.1 [--insecure-no-login]] [--allow-host NAME]... [--behind NETWORK] [--installed-with FLAGS]
+    drivers/web/main.py [--port 8787] [--bind 127.0.0.1 [--insecure-no-login]] [--allow-host NAME]... [--behind NETWORK] [--installed-with FLAGS [--from-archive]]
 
 There is no login: it listens on loopback only, unless --insecure-no-login. The way off loopback is
 ./install.sh --sign-in, which puts a Google sign-in in front of it. In the stack (--behind, the block of addresses of the network it shares with the web server) --bind and --port
@@ -153,6 +153,7 @@ def parse_args(argv=None):
                         help="another name the page may be opened by, e.g. a VPN's DNS name; .DOMAIN for any under it (repeatable)")
     parser.add_argument("--behind", metavar="NETWORK", help=argparse.SUPPRESS)  # the stack's
     parser.add_argument("--installed-with", type=json.loads, default=[], metavar="FLAGS", help=argparse.SUPPRESS)  # [[flag, value]] of ./install.sh's (WEB-335)
+    parser.add_argument("--from-archive", action="store_true", help=argparse.SUPPRESS)  # and whether that was run out of CI's archive, not in a clone
     args = parser.parse_args(argv)
     if not args.insecure_no_login and not loopback(args.bind):
         parser.error(f"--bind {args.bind!r} is off loopback, and there is no login: anyone who can reach it could "
@@ -170,7 +171,7 @@ if __name__ == "__main__":
         os.environ["SANDBOX_WEB_NAME"] = args.bind  # a name resolved to its address: links may keep the name
     elif args.behind and not loopback(args.bind) and args.allow_host and not args.allow_host[0].startswith("."):
         os.environ["SANDBOX_WEB_NAME"] = args.allow_host[0]  # the stack says the address, since this container could not look the name up, and first the name that led to it
-    system.installed_with(args.installed_with)
+    system.installed_with(args.installed_with, args.from_archive)
     sessions.restore()
     threading.Thread(target=plugins.watch, daemon=True).start()
     threading.Thread(target=plugins.status_watcher, daemon=True).start()

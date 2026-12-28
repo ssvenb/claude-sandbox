@@ -239,22 +239,42 @@ name = "claude-sandbox"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "fastapi" },
     { name = "google-auth", extra = ["requests"] },
-    { name = "httpx" },
-    { name = "pyjwt", extra = ["crypto"] },
     { name = "requests" },
-    { name = "uvicorn" },
-    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "fastapi" },
+    { name = "google-auth", extra = ["requests"] },
+    { name = "httpx" },
     { name = "playwright" },
+    { name = "pyjwt", extra = ["crypto"] },
     { name = "pytest" },
     { name = "pytest-xdist" },
     { name = "pyyaml" },
+    { name = "requests" },
     { name = "ruff" },
+    { name = "uvicorn" },
+    { name = "websockets" },
+]
+drivers = [
+    { name = "fastapi" },
+    { name = "google-auth", extra = ["requests"] },
+    { name = "httpx" },
+    { name = "requests" },
+    { name = "uvicorn" },
+    { name = "websockets" },
+]
+runs = [
+    { name = "google-auth", extra = ["requests"] },
+    { name = "pyjwt", extra = ["crypto"] },
+    { name = "requests" },
+]
+services = [
+    { name = "google-auth", extra = ["requests"] },
+    { name = "pyjwt", extra = ["crypto"] },
+    { name = "requests" },
 ]
 spec = [
     { name = "z3-solver" },
@@ -262,22 +282,42 @@ spec = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fastapi", specifier = ">=0.128.8" },
     { name = "google-auth", extras = ["requests"], specifier = ">=2.50.0" },
-    { name = "httpx", specifier = ">=0.28.1" },
-    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
     { name = "requests", specifier = ">=2.32.5" },
-    { name = "uvicorn", specifier = ">=0.39.0" },
-    { name = "websockets", specifier = ">=15.0.1" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "fastapi", specifier = ">=0.128.8" },
+    { name = "google-auth", extras = ["requests"], specifier = ">=2.50.0" },
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "playwright", specifier = ">=1.45" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-xdist", specifier = ">=3.6" },
     { name = "pyyaml", specifier = ">=6" },
+    { name = "requests", specifier = ">=2.32.5" },
     { name = "ruff", specifier = "==0.17.7" },
+    { name = "uvicorn", specifier = ">=0.39.0" },
+    { name = "websockets", specifier = ">=15.0.1" },
+]
+drivers = [
+    { name = "fastapi", specifier = ">=0.128.8" },
+    { name = "google-auth", extras = ["requests"], specifier = ">=2.50.0" },
+    { name = "httpx", specifier = ">=0.28.1" },
+    { name = "requests", specifier = ">=2.32.5" },
+    { name = "uvicorn", specifier = ">=0.39.0" },
+    { name = "websockets", specifier = ">=15.0.1" },
+]
+runs = [
+    { name = "google-auth", extras = ["requests"], specifier = ">=2.50.0" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
+    { name = "requests", specifier = ">=2.32.5" },
+]
+services = [
+    { name = "google-auth", extras = ["requests"], specifier = ">=2.50.0" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
+    { name = "requests", specifier = ">=2.32.5" },
 ]
 spec = [{ name = "z3-solver", specifier = "==4.15.4.0" }]
 

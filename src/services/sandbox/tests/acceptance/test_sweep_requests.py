@@ -133,6 +133,6 @@ def test_SBX_55_a_container_that_goes_while_it_sweeps_fails_the_request(sandbox,
 @pytest.mark.parametrize("op", ["sweep_now", "sweep_requests", "sweep_said"])
 @pytest.mark.parametrize("who", ["plugin:p", "agent:mine", "executor", "holder@0a1b2c3d"])
 def test_SBX_55_SVC_27_nobody_but_a_driver_asks_for_a_sweep_or_answers_for_one(sandbox, op, who):
-    """SVC-27, SVC-65: a plugin's or an agent's code without a run, the user's executor and a session's holder: refused, naming the caller and the op."""
+    """SVC-27, SVC-65: a plugin's or an agent's code without a run, the stack's executor and a session's holder: refused, naming the caller and the op."""
     answer = ask(sandbox.home, op, {"id": "x", "exit": 0} if op == "sweep_said" else {}, who, SANDBOX[1])
     assert answer.get("error", {}).get("kind") == "refused" and who in answer["error"]["message"] and op in answer["error"]["message"], f"SVC-27: {answer}"

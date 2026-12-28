@@ -128,7 +128,7 @@ def test_SVC_44_SVC_45_a_job_without_a_run_goes_to_the_users_executor_with_no_en
 
 def test_JOB_06_without_the_executor_for_10_s_the_call_fails_naming_it(daemon):
     """JOB-06, side by side: a run's mint while its executor is not connected, and a token without a run while the user's
-    is not: each is answered `failed` after 10 s, naming executor@<run> and the command that shows the user's executor's lines."""
+    is not: each is answered `failed` after 10 s, naming executor@<run> and the command that shows the stack's executor's lines."""
     home = daemon.home
     opened(home)
     asked = [Asked(home, "mint", {"run": RUN}), Asked(home, "token", {"type": "widget-key", "project": "p"}, "plugin:asker")]
@@ -410,7 +410,7 @@ def polled(home):
 
 
 def test_POLL_44_a_sessions_change_of_status_runs_each_status_command_of_the_project_once(polled):
-    """POLL-44: the driver tells of a session's change of status: a job `status` of the user's executor for each plugin of
+    """POLL-44: the driver tells of a session's change of status: a job `status` of the stack's executor for each plugin of
     the project's view that declares a status command, as `plugin:<name>`, killed after 60 s, the change as JSON on its
     standard input, no environment; one that fails is in the service's log, with the plugin and why, and the other runs all
     the same."""

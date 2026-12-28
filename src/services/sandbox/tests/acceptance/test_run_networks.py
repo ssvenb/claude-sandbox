@@ -223,7 +223,7 @@ class WebUi:
 
     def __init__(self):
         # The file as install-host.sh has root's program write it, the containers of the drivers' manifests in it (CMP-14).
-        done = subprocess.run([sys.executable, "-I", "-B", str(REPO / "src/broker/stack.py"), "render", str(REPO / "src/broker/compose.yml"), str(os.getuid()), str(os.getgid()), "/home/nobody", "198.18.0.0/16"],
+        done = subprocess.run([sys.executable, "-I", "-B", str(REPO / "src/broker/stack.py"), "render", str(REPO / "src/broker/compose.yml"), str(os.getuid()), str(os.getgid()), "198.18.0.0/16"],
                               capture_output=True, text=True, check=True).stdout
         relays = [its["labels"] for its in yaml.safe_load(done)["services"].values() if (its.get("labels") or {}).get("claude-sandbox.kind") == "relay"]
         assert len(relays) == 1, f"NET-03, STK-30: of the stack's containers {len(relays)} are to be put on the networks of what a run serves"

@@ -15,11 +15,16 @@ Everything inside the container is the agent's, and only what crosses to the hos
 ## Quick start
 
 ```bash
+curl -fLO https://github.com/ssvenb/claude-sandbox/releases/download/archive/claude-sandbox.tar.gz   # the host's part, and which images belong to it
+tar -xzf claude-sandbox.tar.gz && cd claude-sandbox-*/
 sudo ./install-host.sh --user "$(id -un)"   # once, as root: Docker, Sysbox and root's part of the sandbox
 ./install.sh                                # once: checks the host, creates the uv environment, links the drivers' commands into
-                                            # ~/.local/bin, builds the sandbox's images and brings its containers up
+                                            # ~/.local/bin, has the sandbox's images fetched and brings its containers up
                                             # (./install.sh --help: its flags, and each driver's)
 ```
+
+An update is the same with the newest archive, and `install-host.sh` only where `install.sh` asks for it. The folder has to stay: the commands lead into it.
+Whoever works on the sandbox, or has an ARM machine, runs both out of a clone of this repository: there `install.sh` builds the images itself.
 
 Then set it up in the web UI, whose address its driver's README says:
 
@@ -39,15 +44,17 @@ every driver under `drivers/` (`--skip DRIVER` leaves one out). `install.sh` nev
 with the command. The containers' networks get their addresses from `10.213.0.0/16`; where a route of the
 host lies in it, `install-host.sh` says so and stops: give it another range with `--network-range CIDR`.
 
-The sandbox's services run in containers of their own, of one image that `install.sh` builds from this checkout: a change of
-the checkout takes effect for them with the next `./install.sh`. What they are is root's to say, in `/etc/claude-sandbox/compose.yml`,
+The sandbox runs in containers, from three images, one for each trust boundary: `claude-sandbox-services`, `claude-sandbox-runs` (what runs the plugins' and the agents' code) and `claude-sandbox-drivers`. Those of
+the archive are fetched from `ghcr.io/ssvenb` by their digests, and built anew each week with Debian's updates; a clone's are built on the machine. Either way another version takes effect with the next
+`./install.sh`. What the containers are is root's to say, in `/etc/claude-sandbox/compose.yml`,
 which `install-host.sh` writes from the template and the drivers' manifests; where an update changes that, `install.sh` says so and stops until `install-host.sh` was run again. They
 come up at boot without a login (`systemctl status claude-sandbox-stack.service`), and each one's lines are in the
 journal: `sudo journalctl -t claude-sandbox-<name>`, `<name>` the container's: a service's ([src/services](src/services)), a driver's (its README), `jobs`, which executes the plugins' and the agents' code that runs
-without a run (a project's view, a sign-in), and `sweep`, which once an hour deletes for good the runs that nothing keeps any more. A run's own processes, the command itself and what executes its plugins' and its agent's code, run in two containers
-of that image too, `claude-sandbox-run-<session>` and `claude-sandbox-executor-<session>`: their lines are under `sudo journalctl -t claude-sandbox-run`. The
-journal takes a limited number of lines of all containers together (`RateLimitBurst` in `RateLimitIntervalSec` of `/etc/systemd/journald.conf`, by default
-10000 in 30 s, more on a disk with much free space) and drops what is beyond: a run that prints more at once loses lines there, never in its session.
+without a run (a project's view, a sign-in), and `sweep`, which once an hour deletes for good the runs that nothing keeps any more. A run's own processes run in containers
+of their own, `claude-sandbox-run-<session>`, `claude-sandbox-executor-<session>` (what executes its plugins' and its agent's code) and one for each process that a plugin leaves running: what these print is in Docker's own log of each
+(`docker logs`), and the end of it is kept with the session: `run.sh --log <id>`.
+
+The certificate authorities that the containers go by are those of this machine's system store as `./install.sh` last found it.
 
 Each `./install.sh` goes by its own flags alone: a flag of the last run that it was not given again holds no longer, and it says so.
 
@@ -63,7 +70,7 @@ Who can act by that identity:
 - **A plugin's code that runs without a run** (a project's view, say) can have the signed tokens of every authentication.
 - **In an organisation that forbids keys of service accounts**, ask who decides that before you register the sandbox: its signing key is one of the same kind.
 
-**Certificates.** `./install.sh` hands the sandbox what you added to `/usr/local/share/ca-certificates` on this machine, 640 KiB together at most, for the projects that switch the plugin for it on. Run it again after a change there.
+**Certificates.** `./install.sh` hands the sandbox what you added to `/usr/local/share/ca-certificates` on this machine, 512 KiB together at most, for the projects that switch the plugin for it on. Run it again after a change there.
 
 **The sandbox's environment.** `./install.sh --env NAME` (repeatable) hands the sandbox the variable NAME as your shell has it: a proxy (`HTTPS_PROXY`), what a setting names as `${VAR}`. The web UI's
 runs are started with that environment; a run you start in a terminal takes that terminal's. A proxy that listens on this machine's
@@ -113,6 +120,9 @@ Once `CODEOWNERS` is on `main`, in this order:
 Until the secrets exist and the app may write, nothing is merged: the log of the `auto-merge` run names a
 missing secret, and without the write permission its `Merge` job fails.
 
+The images' packages (`claude-sandbox-services`, `-runs`, `-drivers` and those of the drivers' own) are private when CI has first pushed them: the owner makes each public, once, on its page under
+Packages (Package settings > Change visibility). Until then no archive is put on the release, and CI's job for it fails, naming the image ([CI-50](spec/REQUIREMENTS.md#tests-in-ci)).
+
 ## Release notes
 
 - **What you enter is the sandbox's now, and nothing of your home is read any more**: the settings directory, `~/.claude`, `~/.copilot`, gcloud's login. An installation of before is moved over once: after updating the checkout, run
@@ -121,6 +131,9 @@ missing secret, and without the write permission its `Merge` job fails.
   - **Google**: a login of gcloud's and a credential that takes its token from this machine (a file, a certificate, a program) are taken no more. Register the sandbox in *General* › *Google*, or upload a key.
   - **The agents' own configuration** (`~/.claude` with its MCP servers, `~/.copilot`) no longer reaches a run. claude.ai's connectors still do, where a role names them.
   - `./install.sh --mount`, `--project` and `--group` are gone, and `SANDBOX_SETTINGS_DIR` with them.
+- **The images come from a registry, and the host's part as an archive**: no clone is needed any more to install or update (see [Quick start](#quick-start)). Run `sudo ./install-host.sh --user NAME` and
+  `./install.sh` out of the new archive, or in your clone as before. There are three images in place of `claude-sandbox-host`, which nothing removes: `docker image rm claude-sandbox-host`. The runs' own containers log with
+  Docker, no longer in the journal: `run.sh --log <id>`.
 - **Each component says itself what it is**: a plugin's, an agent's and a driver's README has what stood here about it. The stack's containers of the drivers come from the drivers' manifests now: run
   `sudo ./install-host.sh --user NAME` and `./install.sh` after updating.
 - **The keys by which the sandbox's services know their callers are root's**, no longer files in your home, and one service alone has a port on this machine, `127.0.0.1:17810`: run

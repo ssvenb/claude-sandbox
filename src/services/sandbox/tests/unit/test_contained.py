@@ -3,7 +3,6 @@ runtime of the test's (support/runtime.py); the holders and the executors are th
 import base64
 import json
 import os
-import socket
 import sys
 import types
 
@@ -15,6 +14,7 @@ from acceptance.services import Executor, Hold, address_of, greeted, token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import Client, RunSandbox
 from services.interface import wire
+from orchestration.host import Failed
 from orchestration.host.image import REPOSITORY
 from services.sandbox.host import contained, daemon as sandbox_daemon
 
@@ -95,7 +95,7 @@ def sb(home, env, serve, monkeypatch):
 def test_SBX_32_a_session_starts_a_container_of_its_own_whose_program_is_its_holder(sb):
     sid = sb.session(ui="terminal", size=[30, 100], plan=PLAN)
     asked = sb.fake.workloads[sb.own(sid)]["asked"]
-    assert [asked["command"], *asked["args"]] == [sys.executable, str(sandbox_daemon.HOLDER), sid, "--pty", "30x100", "--", *ARGV] and sandbox_daemon.HOLDER.is_file()
+    assert [asked["command"], *asked["args"]] == [sys.executable, str(contained.HOLDER), sid, "--pty", "30x100", "--", *ARGV] and contained.HOLDER.is_file() and contained.PROGRAM.is_file()
     assert (asked["user"], asked["unprivileged"], asked["reaper"], asked["host_services"]) == (f"{os.getuid()}:{os.getgid()}", True, True, False) and "features" not in asked
     assert asked["mounts"] == [{"source": {"secret": f"sandbox/{sid}-run"}, "target": "/run/claude-sandbox", "readonly": True}]
     assert asked["env"] == {"HOME": str(sb.home), wire.ADDRESSES: wire.named(), "SANDBOX_HANDED": "/run/claude-sandbox", "SANDBOX_SESSION": sid}
@@ -122,11 +122,10 @@ def test_NET_04_SEC_111_the_executor_has_a_way_out_besides_and_nothing_of_the_ho
     assert [m["target"] for m in asked["mounts"]] == ["/run/claude-sandbox"]
 
 
-def test_SBX_32_both_are_of_the_image_this_services_own_container_is_of_by_its_id(sb):
-    sb.fake.add("claude-sandbox-sandbox-1", id=f"{socket.gethostname()}{'0' * 52}", image="sha256:its-own", labels={**contained.SERVICES, contained.SERVICE: "sandbox"})
-    sb.fake.add("claude-sandbox-sandbox-2", id="f" * 64, image="sha256:another", labels={**contained.SERVICES, contained.SERVICE: "sandbox"})
-    sid = sb.session()
-    assert sb.fake.workloads[sb.own(sid)]["asked"]["image"] == "sha256:its-own"
+def test_SBX_32_both_are_of_the_runs_image_and_not_of_this_services(sb):
+    sid = sb.session(plan=PLAN)
+    sb.open(sid)
+    assert {sb.fake.workloads[name]["asked"]["image"] for name in (sb.own(sid), sb.executor(sid))} == {"claude-sandbox-runs"}
 
 
 @pytest.mark.parametrize("plan", [{"files": [{"path": "../x", "data": ""}]}, {"files": "x"}])
@@ -461,6 +460,94 @@ def test_NET_07_a_run_of_no_session_leaves_nothing_as_it_is_closed(sb):
     sb.driver.close_run(RUN)
     until(lambda: not sb.fake.workloads and not sb.fake.networks and not sb.secrets())
     hold.let_go()
+
+
+# --- the logs of a run's own containers (SBX-60) -------------------------------------------------------------------------------
+
+def logs(sb, sid) -> dict:
+    return {c["container"]: c["log"] for c in sb.client.log(sid)}
+
+
+def test_SBX_60_the_end_of_each_containers_log_is_answered_while_it_runs_and_once_it_is_gone_and_goes_with_the_session(sb):
+    sid = sb.session(plan=PLAN)
+    h, hold = sb.hold(sid), sb.open(sid)
+    job = (e := sb.executes()).job()
+    work = RunSandbox(token(sb.home, f"agent:a@{RUN}"), sb.env).start_process("work", ["/w"])
+    another = sb.client.start(run_id="0d1e2f", argv=ARGV, ui="chat", key="p/0d1e2f")["session"]["id"]
+    until(lambda: sb.own(another) in sb.fake.workloads)
+    sb.fake.log.update({sb.own(sid): "the run's", sb.executor(sid): "the executor's\nté", work: "x" * contained.LOG + "end", sb.own(another): "another's"})
+    wanted = {sb.own(sid): "the run's", sb.executor(sid): "the executor's\nté", work: "x" * (contained.LOG - 3) + "end"}
+    assert logs(sb, sid) == wanted and sb.client.log(another) == [{"container": sb.own(another), "log": "another's"}]
+    e.tell(job, exit=0, last=True)
+    sb.driver.close_run(RUN)
+    h.send({"exit": 0})
+    sb.over(sid)
+    until(lambda: set(sb.fake.workloads) == {sb.own(another)})
+    assert logs(sb, sid) == wanted
+    sb.start()  # and by the next service
+    assert logs(sb, sid) == wanted and set(logs(sb, another)) == {sb.own(another)}
+    at = sb.home / wire.STATE / "sessions" / sid
+    assert len(list(at.glob("*.log"))) == 3 and {p.stat().st_mode & 0o077 for p in at.glob("*.log")} == {0}
+    sb.client.remove(sid)
+    until(lambda: not at.exists())
+    with pytest.raises(sandbox_daemon.held.NotFound):
+        sb.client.log(sid)
+    hold.let_go()
+
+
+def test_SBX_60_SBX_16_the_log_of_a_plugins_process_whose_run_closes_as_it_starts_is_kept(sb):
+    """Regression: its container was removed by who had started it, and its log with it."""
+    sid, going, go, said = sb.session(plan=PLAN), sandbox_daemon.threading.Event(), sandbox_daemon.threading.Event(), []
+    sb.hold(sid), sb.open(sid)
+    job = (e := sb.executes()).job()
+    p, name = RunSandbox(token(sb.home, f"agent:a@{RUN}"), sb.env), f"claude-sandbox-plugin-{sid}-a-late"
+    sb.fake.log[name] = "its last words"
+
+    def starts(args):
+        if args["name"] == name:
+            going.set(), go.wait(10)
+    sb.fake.fails["workload.run"] = starts
+
+    def asks():
+        with pytest.raises(Error, match="its run's session has ended") as no:
+            p.start_process("late", ["/w"])
+        said.append(no.value.kind)
+    asking = sandbox_daemon.threading.Thread(target=asks, daemon=True)
+    asking.start()
+    assert going.wait(10)
+    e.tell(job, exit=0, last=True)
+    sb.driver.close_run(RUN)
+    go.set()
+    asking.join(10)
+    assert said == ["refused"] and name not in sb.fake.workloads and logs(sb, sid).get(name) == "its last words"
+
+
+@pytest.mark.parametrize("op", ["workload.log", "log.put"])
+def test_SBX_60_a_log_that_cannot_be_had_or_kept_is_said_and_holds_up_no_removal(sb, monkeypatch, op):
+    sid, said, real = sb.session(), [], sb.svc.sessions.store.ask
+    monkeypatch.setattr(sb.svc.log, "warning", lambda text, *args: said.append(text))
+
+    def ask(asked, args, **how):
+        if asked == op:
+            raise Failed("no space left")
+        return real(asked, args, **how)
+    monkeypatch.setattr(sb.svc.sessions.store, "ask", ask)
+    sb.fake.fails[op] = "no space left"
+    sb.hold(sid).send({"exit": 0})
+    sb.over(sid)
+    until(lambda: not sb.fake.workloads and not sb.fake.networks)
+    assert [text for text in said if sb.own(sid) in text and "no space left" in text]
+
+
+def test_SBX_60_what_is_kept_of_a_session_that_is_no_more_goes_as_the_service_starts(sb):
+    ask = sb.svc.sessions.store.ask
+    ask("log.put", {"collection": "containers", "key": ["0badc0de", "1"], "data": b"{}\nx"})
+    sid = sb.session()
+    sb.fake.log[sb.own(sid)] = "mine"
+    sb.hold(sid).send({"exit": 0})
+    until(lambda: not sb.fake.workloads)
+    sb.start()
+    assert [key[0] for key in ask("log.list", {"collection": "containers"})] == [sid] and logs(sb, sid) == {sb.own(sid): "mine"}
 
 
 # --- what a service finds as it starts (SBX-33, SBX-34, SBX-49) ----------------------------------------------------------------

@@ -28,10 +28,10 @@ Beyond what sandbox_api checks of a request's fields, the broker holds:
     the stack's options, each checked (stack.py, SEC-108, SEC-122), and what an import holds, as data (stack.export, stack.import: SEC-136); the driver's token for the user it runs for, by the kernel's word on the caller (SEC-125); on a socket of its own, which no container has, and on no other (SEC-123).
   - Images: a claude-agent[:…] or claude-sandbox-…[:…] tag, or the id of an image tagged so or one
     of the caller's containers runs. Never pulled.
-  - The containers of a run's own processes (sandbox_api.OWN_KINDS) are of the host image, the caller's, and have nothing to
-    gain (SEC-110).
+  - The containers of a run's own processes (sandbox_api.OWN_KINDS) are of the runs' image, and have nothing to gain (SEC-110);
+    each is handed the account of its user and the host's authorities, which root keeps (STK-40, STK-16).
   - Mounts (SOURCES): an absolute, normalized path below one of the directories in which the sandbox keeps what a container
-    is handed (MOUNTED: SEC-118), as the caller's container sees them, in the home directory of the unit's user, and opened in the stack's volume,
+    is handed (MOUNTED: SEC-118), as the caller's container sees them, below the home directory of its user there (sandbox_api.HOME), and opened in the stack's volume,
     where they lie; or below --allow-root; owned by the caller, no symlink on the way: opened component by component with O_NOFOLLOW, and that open file bind-mounted (as
     root, from /proc/self/fd) onto a path in the root-only --stage-dir, which is what docker is
     handed. What docker mounts is the very file that was checked, whatever the caller renames or
@@ -73,7 +73,7 @@ log = get_logger("Docker broker")
 SOCKET = "/run/claude-sandbox/broker.sock"
 STACK_SOCKET = "/run/claude-sandbox-host/stack.sock"  # the stack's operations' own (SEC-123)
 STAGE = "/run/claude-sandbox-broker"
-# Where a mount may come from, as the containers call it, in the user's home directory (SEC-118; ARCHITECTURE.md › Where a mount may come from): mirrors; projects' data
+# Where a mount may come from, as the containers call it, in their home directory (SEC-118; ARCHITECTURE.md › Where a mount may come from): mirrors; projects' data
 # and plugins' volumes; the sandbox service's secrets; home copies; the runs' credentials.
 MOUNTED = (".agent-workspaces", ".local/share/claude-sandbox",
            *(f".local/state/claude-sandbox/{d}" for d in ("sessions", "agent/homes", "credentials/runs")))
@@ -263,7 +263,7 @@ class Connection(api.Executor):
             stdio = {"stdin": slave, "stdout": slave, "stderr": slave}
         else:
             stdio = {"stdin": subprocess.PIPE if interactive else subprocess.DEVNULL,
-                     "stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+                     "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT if argv[0] == "logs" else subprocess.PIPE}  # a log in one, in its order
         with self.proc_lock:
             if self.gone:
                 return 130
@@ -278,8 +278,7 @@ class Connection(api.Executor):
         else:
             if interactive:
                 threading.Thread(target=self.feed, args=(proc.stdin.fileno(), proc.stdin), daemon=True).start()
-            pumps += [threading.Thread(target=self.pump, args=(proc.stdout.fileno(), "out"), daemon=True),
-                      threading.Thread(target=self.pump, args=(proc.stderr.fileno(), "err"), daemon=True)]
+            pumps += [threading.Thread(target=self.pump, args=(pipe.fileno(), which), daemon=True) for pipe, which in ((proc.stdout, "out"), (proc.stderr, "err")) if pipe]
         for p in pumps:
             p.start()
         code = proc.wait()
@@ -329,21 +328,22 @@ class Connection(api.Executor):
         if (kind := labels.get(api.KIND)) in api.OWN_KINDS:
             if api.KIND not in a["labels"]:  # own_kind() goes by the request's
                 raise Refused(f"label {api.KIND!r} of image {a['image']!r}: a container is of the kind {kind} by its request alone")
-            if not self.is_host_image(found):
-                raise Refused(f"image {a['image']!r}: a container of the kind {kind} is of the host image, {api.HOST_IMAGE}, alone")
+            if found["Id"] != self.runs_image():
+                raise Refused(f"image {a['image']!r}: a container of the kind {kind} is of the runs' image, {api.RUNS_IMAGE}, alone")
         return found["Id"]
 
-    def is_host_image(self, found):
-        """Whether an image, as Docker has it, is the host image: the one of that name, or one of the caller's by its label. A run outlives an
-        update, and asks for the image its service runs from, whose name another has by then. One that has the label and another name was
-        built on it."""
-        labels = (found.get("Config") or {}).get("Labels") or {}
-        if api.HOST_LABEL in labels and labels.get(api.OWNER) == str(self.owner) and not found.get("RepoTags"):
-            return True
+    def runs_image(self):
+        """The ID of the image that has that name now; None for none."""
         try:
-            return json.loads(self.run([*api.INSPECT_IMAGES, api.HOST_IMAGE]))[0]["Id"] == found["Id"]
+            return json.loads(self.run([*api.INSPECT_IMAGES, api.RUNS_IMAGE]))[0]["Id"]
         except DockerFailed:
-            return False
+            return None
+
+    def own_mounts(self):
+        """Root's own files of the stack, which nobody else can put another in the place of; the second is empty where the host has no store, and Debian's hold."""
+        folder = os.path.join(self.broker.kept, str(self.owner))
+        found = {os.path.join(folder, stack.PASSWD): "/etc/passwd", os.path.join(folder, stack.TRUSTED): "/etc/ssl/certs/ca-certificates.crt"}
+        return {source: target for source, target in found.items() if os.path.isfile(source) and os.path.getsize(source)}
 
     def allow_image(self, image):
         """The image, as Docker has it, where the caller may have a container of it."""
@@ -444,11 +444,11 @@ class Broker:
     TRIES = 20.0  # seconds between two looks at whether the stack waits for an address (STK-31)
 
     def __init__(self, uids, sources, docker="docker", stage_dir=STAGE, binding=True, docker_socket=api.DOCKER_SOCKET,
-                 network_range=api.RANGE, stack_file=stack.FILE):
+                 network_range=api.RANGE, stack_file=stack.FILE, kept=stack.KEPT):
         self.uids, self.sources, self.docker, self.docker_socket = set(uids), sources, docker, docker_socket
         self.stage_dir, self.binding = stage_dir, binding
         self.network_range = api.network_range(network_range)
-        self.stack_file = stack_file
+        self.stack_file, self.kept = stack_file, kept
         self.lock = threading.Lock()
 
     def stack(self, uid):
@@ -552,7 +552,7 @@ def main(argv=None):
     opts = p.parse_args(argv)
     user = pwd.getpwnam(opts.user)
     try:
-        broker = Broker({user.pw_uid}, Sources(opts.allow_root, user.pw_dir, MOUNTED), docker=opts.docker, stage_dir=opts.stage_dir,
+        broker = Broker({user.pw_uid}, Sources(opts.allow_root, api.HOME, MOUNTED), docker=opts.docker, stage_dir=opts.stage_dir,
                         binding=not opts.no_bind, docker_socket=opts.docker_socket, network_range=opts.network_range)
     except ValueError as e:
         p.error(f"--network-range: {e}")

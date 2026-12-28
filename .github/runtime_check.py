@@ -193,9 +193,13 @@ def out_of_reach(others: list) -> None:
     assert there() == others, "SBX-43: one of them is gone"
 
 
+# SBX-51: the names of the sandbox's own images: the three of STK-38, the web server's and the agents'.
+OWN = ("claude-sandbox-services", "claude-sandbox-runs", "claude-sandbox-drivers", "claude-sandbox-web-server", "claude-agent")
+
+
 def images():
-    """The IDs of the stack's two images and of the sandbox's others, as the broker has them."""
-    return sorted((i["id"], sorted(i["tags"])) for i in broker("image.list")["result"] if any(t.startswith(("claude-sandbox-host", "claude-sandbox-web-server", "claude-agent")) for t in i["tags"]))
+    """The IDs of the stack's images and of the sandbox's others, as the broker has them."""
+    return sorted((i["id"], sorted(i["tags"])) for i in broker("image.list")["result"] if any(t.startswith(OWN) for t in i["tags"]))
 
 
 def not_a_plugins(context: str) -> None:
@@ -205,9 +209,7 @@ def not_a_plugins(context: str) -> None:
     recipe = "FROM alpine\n"
     asked = {
         "a build from a directory": ("image.build", {"name": IMAGE, "context": context}, "context"),
-        "a build under the services' image's name": ("image.build", {"name": "claude-sandbox-host", "recipe": recipe}, "name"),
-        "one with a tag": ("image.build", {"name": "docker.io/library/claude-sandbox-host:latest", "recipe": recipe}, "name"),
-        "a build under the web server's image's name": ("image.build", {"name": "claude-sandbox-web-server", "recipe": recipe}, "name"),
+        **{f"a build under the name {name}": ("image.build", {"name": name, "recipe": recipe}, "name") for own in OWN for name in (own, f"docker.io/library/{own}:latest")},
         "a label of the sandbox's": ("image.build", {"name": IMAGE, "recipe": recipe, "labels": {"claude-sandbox.service": "agent"}}, "labels"),
         "Docker Compose's label of the stack": ("image.build", {"name": IMAGE, "recipe": f"{recipe}LABEL com.docker.compose.project=claude-sandbox\n"}, "recipe"),
         "the same, from a build argument": ("image.build", {"name": IMAGE, "recipe": f"{recipe}ARG OF\nLABEL com.docker.compose.project=$OF\n", "args": {"OF": "claude-sandbox"}}, "com.docker.compose.project"),

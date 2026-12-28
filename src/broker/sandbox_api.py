@@ -53,7 +53,9 @@ SERVICES = ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "dele
 BESIDE = "web|web-server|sign-in|orchestrator|sweep|jobs"  # the stack's containers that are no service's (STK-30)
 SERVICES_NAME = re.compile(rf"([0-9a-f]{{12}}_)?{PROJECT}-({'|'.join(SERVICES)}|{BESIDE})-[0-9]+\Z")
 
-# The stack's volume (ARCHITECTURE.md › The stack's volume): what the sandbox's containers see at these places of the user's home, and its directory in the volume.
+# The home directory of whoever a container from the sandbox's own images runs as (STK-40).
+HOME = "/home/sandbox"
+# The stack's volume (ARCHITECTURE.md › The stack's volume): what the sandbox's containers see at these places of that home, and its directory in the volume.
 KEPT = {".local/state/claude-sandbox": "state", ".agent-workspaces": "workspaces", ".local/share/claude-sandbox": "data"}
 
 
@@ -66,10 +68,9 @@ def in_volume(place):
     return next((part + place[len(of):] for of, part in KEPT.items() if place == of or place.startswith(f"{of}/")), None)
 
 
-# What a run's own processes run in (SEC-110): containers of these kinds, from the host image alone.
+# What a run's own processes run in (SEC-110): containers of these kinds, from the runs' image alone (STK-38).
 OWN_KINDS = ("run", "executor", "plugin")
-HOST_IMAGE = "claude-sandbox-host"
-HOST_LABEL = "claude-sandbox.host-image"  # on each host image, so also on one of before an update, which has no name any more
+RUNS_IMAGE = "claude-sandbox-runs"
 CONFINED = {"ReadonlyRootfs": True, "Tmpfs": {"/tmp": ""},  # Docker's own options for it: anybody's to write to, as /tmp is
             "Sysctls": {"net.ipv4.ip_forward": "0", "net.ipv4.conf.all.rp_filter": "1", "net.ipv4.conf.default.rp_filter": "1"}}  # SEC-107
 
@@ -98,10 +99,8 @@ GATEWAY_MODES = tuple(f"com.docker.network.bridge.gateway_mode_ipv{v}" for v in 
 # A container's log keeps every byte as it was printed (json-file's keeps text alone), and all of it (RTM-16): `local`, which
 # knows no "unlimited", with a size no disk has.
 LOG = {"Type": "local", "Config": {"max-size": "8000000t", "max-file": "1", "compress": "false", "mode": "blocking"}}
-# What a run's own processes write themselves goes to the host's journal (STK-11), where there is one: Docker starts no container with
-# this driver on a machine without (a test's).
-RUNS_LOG = {"Type": "journald", "Config": {"tag": "claude-sandbox-run"}}
-JOURNAL = "/run/systemd/journal/socket"
+# What a run's own processes write themselves, to which nobody attaches from its first byte on: the last 10 MiB at least (STK-11), in two files of which the older goes.
+RUNS_LOG = {"Type": "local", "Config": {"max-size": "10m", "max-file": "2", "compress": "false", "mode": "blocking"}}
 # Docker's Engine API, as it is spoken here (20.10 and later: host-gateway).
 ENGINE = "/v1.41"
 DOCKER_SOCKET = "/var/run/docker.sock"
@@ -307,7 +306,8 @@ OPS = {
     # The stack (SEC-108): root's own compose file, and nothing of the caller's but the name of a container in it and the stack's options (STK-28), of
     # which stack.py says what each may be (SEC-122). The broker answers these on a socket of their own alone (STACK, SEC-123).
     "stack.up": {"certificates": (_option("certificates", dict), None), "environment": (_option("environment", str), None),
-                 "without": (_option("without", list), None), "flags": (_option("flags", list), None)},  # and the published driver's, called after it: check()
+                 "without": (_option("without", list), None), "flags": (_option("flags", list), None),
+                 "images": (_option("images", dict), None), "authorities": (_option("authorities", str), None)},  # and the published driver's, called after it: check()
     "stack.restart": {"container": (_str(NAME, "container"), REQUIRED)},
     "stack.status": {},
     "stack.token": {},
@@ -352,19 +352,21 @@ def docker_name(owner, name):
     return f"cs-{owner}-{name}"
 
 
-def create_body(a, owner, sources=None):
-    """POST /containers/create's body for a checked sandbox.create (its name goes in the query).
+def create_body(a, owner, sources=None, own_mounts=()):
+    """POST /containers/create's body for a checked sandbox.create (its name goes in the query). `own_mounts`: what a run's own container is handed besides, {source: target}, to read alone.
     `sources`: what each mount's source is handed to docker as (the broker's staged copies), else
     the sources themselves. What `docker create` with the same flags would send. It is made on the first of its
     networks, and connected to the others before it starts: this API takes one."""
     first = a["networks"][0] if a["networks"] else None
     on = docker_name(owner, first["name"]) if first else "none"
     own = a["labels"].get(KIND) in OWN_KINDS
-    host = {"NetworkMode": on, "Binds": [], "LogConfig": RUNS_LOG if own and os.path.exists(JOURNAL) else LOG,
+    host = {"NetworkMode": on, "Binds": [], "LogConfig": RUNS_LOG if own else LOG,
             **(CONFINED if own else {})}
     for n, m in enumerate(a["mounts"]):
         source = sources[n] if sources is not None else m["source"]
         host["Binds"].append(f"{source}:{m['target']}:{'ro' if m['readonly'] else 'rw'}")
+    if own:
+        host["Binds"] += [f"{source}:{target}:ro" for source, target in dict(own_mounts).items()]
     caps, devices = [], []
     for feature in dict.fromkeys(a["features"]):
         f = FEATURES[feature]
@@ -1242,6 +1244,9 @@ class Executor:
     def stage(self, mounts):  # what docker is handed for each mount's source
         return None
 
+    def own_mounts(self):  # what each of a run's own containers has mounted besides, {source: target} (STK-40, STK-16): root's to say
+        return {}
+
     def unstage(self):  # a create that failed: what stage() made goes
         pass
 
@@ -1369,7 +1374,7 @@ class Executor:
             networks = self.on_networks(a)
             sources = self.stage(a["mounts"])
             try:
-                cid = self.engine_create(a["name"], create_body(a, self.owner, sources))
+                cid = self.engine_create(a["name"], create_body(a, self.owner, sources, self.own_mounts()))
             except BaseException:
                 self.unstage()
                 raise

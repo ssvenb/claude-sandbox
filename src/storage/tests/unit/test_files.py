@@ -143,3 +143,15 @@ def test_a_log_read_from_beyond_its_end_answers_its_end(backend):
 def test_a_collection_keyed_otherwise_than_its_place_is_refused(tmp_path):
     with pytest.raises(storage.Broken, match="homes of the agent service"):
         files.Backend("agent", {"homes": ("record", 2)}, {"HOME": str(tmp_path)})
+
+
+def test_SEC_93_a_directory_is_tightened_and_never_opened_to_be_written_to(backend, top):
+    """Regression: the state directory, which a service's container has to pass through alone (0500), could be written to from the service's first put on."""
+    (top / "agent").mkdir(parents=True)
+    top.chmod(0o500)
+    (top / "agent").chmod(0o755)
+    backend.record_put("things", ["a"], b"1")
+    assert [p.stat().st_mode & 0o777 for p in (top, top / "agent")] == [0o500, 0o700]
+    top.chmod(0o555)
+    backend.record_put("things", ["a"], b"2")
+    assert top.stat().st_mode & 0o777 == 0o700

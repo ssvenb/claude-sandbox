@@ -214,8 +214,8 @@ def test_upx_34_a_credential_the_proxy_cannot_get_is_a_502_and_nothing_relayed(p
 
 
 def test_upx_07_no_credential_or_token_enters_the_container_or_the_runs_environment(proxy_sb, upx, net, google, credentials_service):
-    """UPX-07: the proxy takes each credential from the user's executor and keeps it, and every token it mints, in its own memory: none of them in what the
-    container is handed, in the run's environment, on a command line or in an environment of any process, or in what the proxy and the user's executor say."""
+    """UPX-07: the proxy takes each credential from the stack's executor and keeps it, and every token it mints, in its own memory: none of them in what the
+    container is handed, in the run's environment, on a command line or in an environment of any process, or in what the proxy and the stack's executor say."""
     from acceptance.services import Processes, holds
     key, client = (f"secret-{os.urandom(12).hex()}" for _ in range(2))
     TokenUrl(net)

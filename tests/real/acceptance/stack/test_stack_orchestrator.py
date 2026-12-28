@@ -7,12 +7,13 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import PORTS
-from acceptance.stack_host import HOME, NAME, STATE, UID, Up, confined, host_image
+from acceptance.stack_stub import DRIVERS_IMAGE
+from acceptance.stack_host import INSIDE, NAME, STATE, UID, Up, confined, images
 from real.acceptance.stack.stack_runs import CODER, LEAD, Runs, container, lay_out, names, roles, secret_of
 from real.acceptance.stack.web_stack import DRIVER, listening, mounts, published
 
 LINES = "sudo journalctl -t claude-sandbox-orchestrator"  # ORC-296, ORC-297
-ENVIRONMENT = f"{HOME}/.config/claude-sandbox/environment"
+ENVIRONMENT = f"{INSIDE}/.config/claude-sandbox/environment"
 # A tool of the orchestrator's, asked as its agent's container asks it (ORC-216, ORC-56): with the token that is mounted there, over the wire of the service interface; by the client half of the host image, in that container's place on its networks.
 TOOL = r"""
 import json, sys
@@ -61,14 +62,14 @@ def ready(host) -> bool:
 def asks(host, lead, tool: str, **args) -> dict:
     token = secret_of(host, lead.agent)["token"].strip()
     env = dict(e.split("=", 1) for e in container(host, lead.agent)["Config"]["Env"])
-    given = ["docker", "run", "--rm", "-i", "--network", f"container:{lead.agent}", "-e", f"CLAUDE_SANDBOX_SERVICES={env['CLAUDE_SANDBOX_SERVICES']}", "claude-sandbox-host", "/opt/venv/bin/python", "-", token, tool, json.dumps(args)]
+    given = ["docker", "run", "--rm", "-i", "--network", f"container:{lead.agent}", "-e", f"CLAUDE_SANDBOX_SERVICES={env['CLAUDE_SANDBOX_SERVICES']}", "claude-sandbox-runs", "/opt/venv/bin/python", "-", token, tool, json.dumps(args)]
     return json.loads(host.sh(shlex.join(given), input=TOOL))
 
 
-def test_STK_30_ORC_76_it_is_one_container_of_the_host_image_ready_beside_the_services(stack):
-    """STK-43, STK-30, ORC-76, STK-06: one container, `orchestrator`, of the project claude-sandbox, from the host image; `stack.status` says that it runs and is ready; it publishes nothing and listens nowhere; no process of its is on the host itself, and NAME has no unit of its."""
+def test_STK_30_ORC_76_it_is_one_container_of_the_drivers_image_ready_beside_the_services(stack):
+    """STK-43, STK-30, ORC-76, STK-06: one container, `orchestrator`, of the project claude-sandbox, from the drivers' image; `stack.status` says that it runs and is ready; it publishes nothing and listens nowhere; no process of its is on the host itself, and NAME has no unit of its."""
     assert ready(stack), f"STK-06: {stack.ask('stack.status')}"
-    assert container(stack, DRIVER)["Image"] == host_image(stack), "STK-30: another image"
+    assert container(stack, DRIVER)["Image"] == images(stack)[DRIVERS_IMAGE], "STK-30, STK-43: another image"
     assert len([n for n in names(stack) if "orchestrator" in n]) == 1 and published(stack, DRIVER) == {} and listening(stack, DRIVER) == [], f"ORC-76, STK-10: {names(stack)} {listening(stack, DRIVER)}"
     assert not stack.sh("systemctl --user list-unit-files --no-legend 'claude-sandbox*'; true", user=NAME).strip(), "ORC-76: a user unit"
     inner = {pid for c in names(stack) for pid in stack.run(f"docker top {shlex.quote(c)} -eo pid").said.split()[1:]}

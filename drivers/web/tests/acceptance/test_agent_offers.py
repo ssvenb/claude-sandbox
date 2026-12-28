@@ -21,7 +21,7 @@ def kept(home) -> dict:
 
 def test_SBX_17_what_a_projects_agent_offers_is_a_record_of_the_sandbox_service_and_its_next_chat_shows_it(chat, monkeypatch, executing):
     """SBX-17, SVC-10: a chat's agent says it is ready, on its model: the sandbox service's record `offers` has that
-    model for the project, in offers.json (0600), which no other process wrote; the project's next chat has it
+    model for the project, in sessions/offers.json (0600), which no other process wrote; the project's next chat has it
     before its own agent is ready."""
     at_an_address(SANDBOX[0])
     home = chat.daemon.home
@@ -31,7 +31,7 @@ def test_SBX_17_what_a_projects_agent_offers_is_a_record_of_the_sandbox_service_
     model = chat.until(first, lambda r: r.ready).info["model"]
     project = first.project
     assert until(lambda: kept(home).get(project, {}).get("model") == model, 20), f"SBX-17: the offers kept: {kept(home)}"
-    file = home / STATE / "offers.json"
+    file = home / STATE / "sessions/offers.json"
     assert json.loads(file.read_text())[project]["model"] == model
     assert stat.S_IMODE(file.stat().st_mode) == 0o600, f"SEC-93: {oct(stat.S_IMODE(file.stat().st_mode))}"
     monkeypatch.setenv("STUB_BOOT", "30")  # the next one's agent is not ready for a while

@@ -26,7 +26,7 @@ def program(monkeypatch):
     return p
 
 
-COMMANDS = {"--list": ["--list"], "--attach": ["--attach", "s1"], "--stop": ["--stop", "s1"], "--sweep-runs": ["--sweep-runs"], "--chat": ["--chat"], "a run": []}
+COMMANDS = {"--list": ["--list"], "--attach": ["--attach", "s1"], "--stop": ["--stop", "s1"], "--log": ["--log", "s1"], "--sweep-runs": ["--sweep-runs"], "--chat": ["--chat"], "a run": []}
 
 
 @pytest.mark.parametrize("command", COMMANDS)
@@ -59,6 +59,22 @@ class Held:
 def test_INST_44_a_session_another_terminal_forgot_already_still_gives_its_exit_status(monkeypatch):
     monkeypatch.setattr(main.terminal, "attach", lambda held, sid, **how: ("ended", 5))
     assert main.attached(Held(), {"id": "s1"}, "run.sh") == 5
+
+
+def test_INST_163_log_prints_each_containers_log_under_its_name_with_or_without_a_terminal(monkeypatch, capsys, program):
+    said = [{"container": "claude-sandbox-run-s1", "log": "one\ntwo\n"}, {"container": "claude-sandbox-executor-s1", "log": ""}, {"container": "p", "log": "three"}]
+
+    def find(name):
+        if name not in ("s1", "0a1b2c"):
+            raise main.sessions.NotFound("no such session")
+        return {"id": "s1"}
+    held = types.SimpleNamespace(find=find, log=lambda sid: said if sid == "s1" else [])
+    monkeypatch.setattr(main.sessions, "connect", lambda *_: held)
+    monkeypatch.setattr(main, "in_a_terminal", lambda: False)
+    for by in ("s1", "0a1b2c"):
+        assert main.main(["--log", by]) == 0
+        assert capsys.readouterr().out == "▸ claude-sandbox-run-s1\none\ntwo\n▸ claude-sandbox-executor-s1\n▸ p\nthree\n"
+    assert main.main(["--log", "s2"]) == 1
 
 
 def test_SVC_61_sweep_runs_runs_the_sweep_once_with_or_without_a_terminal(monkeypatch):

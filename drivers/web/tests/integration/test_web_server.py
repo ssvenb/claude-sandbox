@@ -19,7 +19,7 @@ import stack  # noqa: E402  root's program, which makes the driver's containers 
 
 pytestmark = pytest.mark.usefixtures("own_services")  # no daemon in this process, whose stand-in docker would be first on the PATH: these ask the real one
 
-SERVICES = yaml.safe_load(stack.render((REPO / "src/broker/compose.yml").read_text(), 1000, 1000, "/home/a", "10.0.0.0/16", REPO / "drivers"))["services"]
+SERVICES = yaml.safe_load(stack.render((REPO / "src/broker/compose.yml").read_text(), 1000, 1000, "10.0.0.0/16", REPO / "drivers"))["services"]
 # A name server that answers every name with its own address, as a captive portal's does; and at the web driver's port, wherever it runs, a server that says who it is: `/plain` a page in the type it gives, without a charset.
 STRANGER = r'''
 import http.server, socket, sys, threading

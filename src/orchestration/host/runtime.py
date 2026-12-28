@@ -34,7 +34,7 @@ backend; the port checks a request's fields, hands it to the adapter of its one 
     volume.remove     name                               whether there was one: gone with all in it (RTM-11)
     secret.put        name, key, data                    -
     secret.remove     name, key                          whether there was one (without `key`: all of it)
-    image.build       name, context | recipe, args, labels, newest_bases     {exit, output}
+    image.build       name, context | recipe, args, labels, target, newest_bases     {exit, output}: `target` the stage of a recipe that has several
     image.list        name, built                        [{id, names, labels, created}, …]
     image.remove      ids                                the ids removed
     runtime.info      -                                  {nested_containers, tun, kvm}
@@ -230,7 +230,7 @@ OPS = {
     "secret.put": {"name": (SECRET_NAME, True), "key": (_string("a value's key", KEY), True), "data": (_bytes, True)},
     "secret.remove": {"name": (SECRET_NAME, True), "key": (_string("a value's key", KEY), False)},
     "image.build": {"name": (_string("an image's name"), True), "context": (_directory, False), "recipe": (_string("a text"), False),
-                    "args": (_args, False), "labels": (_labels, False), "newest_bases": (_flag, False)},
+                    "args": (_args, False), "labels": (_labels, False), "target": (_string("a stage's name", NAME), False), "newest_bases": (_flag, False)},
     "image.list": {"name": (_string("an image's name"), False), "built": (_flag, False)},
     "image.remove": {"ids": (_each(_string("an image's id"), "ids"), True)},
     "runtime.info": {},

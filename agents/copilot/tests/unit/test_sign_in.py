@@ -12,7 +12,7 @@ NODE, *REST = json.loads((REPO / "agents/copilot/agent.json").read_text())["sign
 
 
 def test_CI_43_it_begins_with_a_program_that_only_an_agents_image_has():
-    """Regression: with `sh`, the check of the host image for what may not be passed on took that for the agent's program, and the image was never pushed."""
+    """Regression: with `sh`, the check of the sandbox's images for what may not be passed on took that for the agent's program, and the image was never pushed."""
     assert NODE == "/opt/sandbox-node/bin/node" and f" {NODE.rpartition('/')[0]}" in f" {(REPO / 'Dockerfile').read_text()}"
 
 

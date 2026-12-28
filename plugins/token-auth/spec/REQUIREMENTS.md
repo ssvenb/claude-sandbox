@@ -38,7 +38,7 @@ What `plugins/token-auth` shall do. What holds of more than one component is in 
 - **TOK-36** Where a github-app token entry sets no `permissions` and its configuration has a repo and is not a project group's run (TOK-69), the github-app minter shall ask for the configuration's `github-token` with the permissions the entry's `access` names (default `write`): `write` (contents, pull requests, issues, actions and workflows: write), `merge` (contents and pull requests: write), `review` (pull requests: write) or `read`, each with read on contents, pull requests, issues, actions, checks and statuses.
 - **TOK-37** The github-app minter shall always ask for `metadata: read`.
 - **TOK-38** If a run's github-app token entry's `access` is not `write`, `merge`, `review` or `read`, or its `permissions` is not a map of GitHub's repository permissions to `read` or `write`, then the token-auth plugin shall stop the run with an error message naming what is wrong.
-- **TOK-67** If a run's github-app authentication has no private key file, or the user cannot read it, then the token-auth plugin shall stop the run with an error message naming the authentication.
+- **TOK-67** If a run's github-app authentication has no private key file, then the token-auth plugin shall stop the run with an error message naming the authentication.
 - **TOK-14** While a run lasts, the sandbox shall mint each of its tokens again every 40 minutes in the background (tokens live 1 hour).
 - **TOK-15** The sandbox shall track each token's refresh deadline in wall-clock time, checked once a minute, so that a suspended host re-mints as soon as it wakes.
 - **TOK-16** If a refresh fails, then the sandbox shall keep the previous token and retry a minute later.

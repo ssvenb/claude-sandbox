@@ -11,7 +11,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.migrating import SANDBOX_UNIT, SCRIPT, STAYS, UNITS, at_home, differ, differs, in_volume, installed, left, migrate, plant, snapshot
-from acceptance.stack_host import BEFORE, NAME, STATE, answering
+from acceptance.stack_host import BEFORE, HOME_STATE as STATE, NAME, answering
 from real.acceptance.stack.stack_runs import PROJECT, Runs, lay_out, names
 from acceptance.stack_stub import EVERY, OF_DRIVERS
 

@@ -1,6 +1,6 @@
 """The sessions: every run held on this machine, whoever started it, and all that is known of each.
 One Sessions is what the daemon (daemon.py) keeps and serves; the service client is how the driver interface
-reaches it. A session's process runs under a holder of its own (holder.py) in a container of its own (contained.py), so neither a restart
+reaches it. A session's process runs under a holder of its own (the driver interface's holder.py) in a container of its own (contained.py), so neither a restart
 of the daemon nor one of a driver ends it: the next daemon takes every session back, running or ended,
 from what is kept of it in the service's namespace of the storage port (KEEPS). It looks for no holder and
 no process: a holder connects to it and says what its process prints and how it ended (SBX-27), and a session
@@ -33,6 +33,8 @@ LOG = get_logger("sandbox service")  # the session daemon's diagnostics (LOG-08)
 # What is kept of a session, each by its id: who it is, what the daemon knows of it (a chat's conversation
 # folded), what its process printed and how it ended, as its holder said it.
 KEEPS = {"sessions": ("record", 1), "conversations": ("blob", 1), "output": ("log", 1), "exits": ("record", 1)}
+# And, by its id and the container's, the end of the log of each of its run's own containers that was removed (SBX-60): a line of JSON that says which it was, then the log.
+OF_CONTAINERS = {"containers": ("log", 2)}
 # What is kept of a run, by its id on the services, whichever sessions it has meanwhile: the prompts that its chats ended without, once it was resumed
 # in a terminal (SBX-52): {the chat's id: their events}. The run's next chat shows them, and they are gone with it, or with the run.
 OF_RUNS = {"undelivered": ("blob", 1)}
@@ -198,6 +200,7 @@ class Session:
                 self._ask(f"{shape}.remove", collection)
             except PortError as e:
                 LOG.warning(f"session {self.id}: not everything kept of it could be removed: {e}; it is gone from the list all the same")
+        self.all.forget_logs(self.id)
         with contextlib.suppress(OSError):  # gone with its last item
             self.dir.rmdir()
         self.all.tidy(self.id)
@@ -942,7 +945,7 @@ class Sessions:
 
     def __init__(self, folder, store=None, home=None, starts=lambda s, argv, size: None, absent=None, over=lambda sid: None, mirrored=lambda sid: None):
         self.dir, self.home = Path(folder), Path(home or os.environ.get("HOME") or Path.home())
-        self.store = store or Storage("sandbox", {**KEEPS, **OF_RUNS}, {"HOME": str(self.home)})
+        self.store = store or Storage("sandbox", {**KEEPS, **OF_CONTAINERS, **OF_RUNS}, {"HOME": str(self.home)})
         self.starts, self.tidy, self.mirrored = starts, over, mirrored
         self.absent = absent or (lambda s: s.failed("its process never connected"))
         self.lock = threading.RLock()
@@ -983,8 +986,34 @@ class Sessions:
             for [sid] in self.store.ask("log.list", {"collection": "output"}):
                 for collection, (shape, _) in KEEPS.items() if sid not in kept else ():
                     self.store.ask(f"{shape}.remove", {"collection": collection, "key": [sid]})
+            for sid in {sid for sid, _ in self.store.ask("log.list", {"collection": "containers"})} - kept:
+                self.forget_logs(sid)
         except PortError as e:
             LOG.warning(f"what sessions that are no more left could not be removed: {e}; it is tried again when the service starts")
+
+    # --- the logs of its containers (SBX-60) -----------------------------------------------------------------
+
+    def keep_log(self, sid, c) -> None:
+        """What contained.py has of a container that goes, unless the session is deleted; PortError where it cannot be kept."""
+        about = json.dumps({k: c[k] for k in ("container", "started")}).encode()
+        with self.lock:
+            if sid in self.sessions:
+                self.store.ask("log.put", {"collection": "containers", "key": [sid, c["id"]], "data": about + b"\n" + c["log"]})
+
+    def logs(self, sid) -> list[dict]:
+        found = []
+        for _, cid in self.store.ask("log.list", {"collection": "containers", "under": [sid]}):
+            if kept := self.store.ask("log.read", {"collection": "containers", "key": [sid, cid]}):
+                about, _, log = kept["data"].partition(b"\n")
+                found.append({"id": cid, **json.loads(about), "log": log})
+        return found
+
+    def forget_logs(self, sid) -> None:
+        try:
+            for key in self.store.ask("log.list", {"collection": "containers", "under": [sid]}):
+                self.store.ask("log.remove", {"collection": "containers", "key": key})
+        except PortError as e:
+            LOG.warning(f"session {sid}: the logs kept of its containers could not be removed: {e}; it is tried again when the service starts")
 
     # --- what a run's chats ended without, while it is in a terminal (SBX-52) --------------------------------
 

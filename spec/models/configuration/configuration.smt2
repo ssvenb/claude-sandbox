@@ -189,7 +189,7 @@
 (clause CFG-02@79a74e7bb353 (or (= source src-files) (= source src-set)) (setting-from taken))
 (clause CFG-02@79a74e7bb353 (not (or (= source src-files) (= source src-set))) (setting-from ignored))
 (clause CFG-03@df47d6f2841a by-project (project-file named))
-(clause CFG-21@abcc63586bc6 (and (or (= start st-project) (= start st-both)) (not named-ok)) (project-file refused) (run refused))
+(clause CFG-21@1920ee74a189 (and (or (= start st-project) (= start st-both)) (not named-ok)) (project-file refused) (run refused))
 (clause CFG-22@a4b01d87d522 group-run (project-file none))
 (clause CFG-23@bcd622c853d9 (and (or (= start st-group) (= start st-both)) (not group-ok)) (project-file refused) (run refused))
 (clause CFG-24@1a09b9960e74 (and (= start st-both) (not orch)) (project-file refused) (run refused))

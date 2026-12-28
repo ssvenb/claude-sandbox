@@ -56,7 +56,17 @@ WITH_THE_SIGN_IN = {name: [c for c, its in d["containers"].items() if "handed" i
 EVERY = [*IN_THE_STACK, *BESIDE, *(n for its in OF_DRIVERS.values() for n in its)]
 TEMPLATE = "src/broker/compose.yml"  # ARCHITECTURE.md, The stack
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)  # the template's own line, which the file rendered from it keeps
-HOST_IMAGE = "claude-sandbox-host"
+# STK-38: the sandbox's images, one for each trust boundary, and which container of the stack runs which (STK-30): the stack's executor the runs'; a driver's container its driver's own where the manifest names one.
+SERVICES_IMAGE, RUNS_IMAGE, DRIVERS_IMAGE = OF_THE_SANDBOX = ("claude-sandbox-services", "claude-sandbox-runs", "claude-sandbox-drivers")
+OWN_IMAGES = {c: its["image"] for d in DRIVERS.values() for c, its in d.get("containers", {}).items() if "image" in its}
+BUILT = [*OF_THE_SANDBOX, *(its["image"] for d in DRIVERS.values() for its in d.get("containers", {}).values() if "recipe" in its)]  # those a clone builds and CI pushes
+
+
+def image_of(container: str) -> str:
+    """The image that this container of the stack runs, by its name."""
+    if container in IN_THE_STACK:
+        return SERVICES_IMAGE
+    return OWN_IMAGES.get(container) or (RUNS_IMAGE if container == "jobs" else DRIVERS_IMAGE)
 
 
 def template_version(root=REPO) -> int | None:
@@ -113,7 +123,7 @@ class Stack:
         if name in self.answering:
             self.answering.pop(name).__exit__()
 
-    def image(self, tag: str | None = HOST_IMAGE, **labels) -> str:
+    def image(self, tag: str | None = SERVICES_IMAGE, **labels) -> str:
         """An image that is there: its id."""
         made = "sha256:" + secrets.token_hex(32)
         if tag is not None:

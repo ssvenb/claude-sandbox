@@ -11,6 +11,7 @@ Its sessions' ops, the driver's alone (SBX-07, SVC-27):
                            apart (planned.py) for its two containers, and what the session is known by; `refused`, with why, where it cannot be. A session that
                            is no run, a test's, is started by its `argv`
     list, get(id), snapshot(id), prompt(id, …), tell(id, command), side(id, …), stop(id), remove(id)
+    log(id)                [{container, log}]: the end of the log of each of the run's own containers, as it is, or as it was before that was removed (SBX-60)
     attach(id, most?, since?)   a stream: the conversation's snapshot, then {"event": e} each
                            ({"event": chat event} of a chat, {"o": base64} of what a terminal prints),
                            {"end": true} once it has ended; a terminal's client sends {"in": base64}
@@ -108,7 +109,7 @@ from orchestration.host.storage import Storage  # noqa: E402
 from services.interface import wire  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service, check_args, hung_up  # noqa: E402
 from services.sandbox.host import planned, reach, sandbox  # noqa: E402
-from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, PROCESS, RELAY, RUN, SESSION, Contained, container, secret  # noqa: E402
+from services.sandbox.host.contained import AGENT, EXECUTOR, HOLDER, HOME, KIND, PROCESS, RELAY, RUN, SESSION, Contained, container, secret  # noqa: E402
 from services.sandbox.host.renewing import Renewing  # noqa: E402
 from services.sandbox.host.settings import COLLECTION, Settings  # noqa: E402
 from services.sandbox.host.signing import Signing  # noqa: E402
@@ -126,7 +127,6 @@ LEFT = 15  # seconds more it has to end what the job left and to say so (JOB-11)
 WAIT = 60  # seconds stage and exit_wait wait at most, per call
 LIVE = 1.0  # seconds between two looks of a stream at whether its client is still there
 LOGS = "page-logs"  # in a run's directory: what each page server prints
-HOLDER = Path(__file__).resolve().parent / "holder.py"
 WORD = 2.0  # seconds a container's end waits for what its process says of it over its connection
 ABANDONED = 60.0  # seconds a plan handed waits for its run to be opened
 PLAN = 60.0  # seconds the stack's executor has to work a run out (USR-02)
@@ -321,6 +321,7 @@ class Sandbox(Service):
         self.op("side", args=contract.declared("side"), **session)(_session(self.side))
         self.op("stop", args=contract.declared("stop"), **session)(_session(self.stop_session))
         self.op("remove", args=contract.declared("remove"), **session)(_session(self.remove))
+        self.op("log", args=contract.declared("log"), **session)(_session(self.logs))
         self.op("attach", args=contract.declared("attach"),
                 stream=True, **session)(self.attach)
         self.op("watch", stream=True, **session)(self.watch_sessions)
@@ -378,7 +379,7 @@ class Sandbox(Service):
         """Its open runs, its sessions and what outlives them (sessions.py), the driver interface's records, and `tied`, by run: the
         containers tied to its session, {name: {"by": who registered it, "id": its own}} (_start), and of a plugin's process (start_process) `session`, `secret`, `keys`: those of its
         secret's values that are put anew (USR-13), and `serves`: the name by which the agent reaches it."""
-        return Storage("sandbox", {**RUNS, **held.KEEPS, **held.OF_RUNS, **DRIVERS, **COLLECTION, "tied": ("record", 1)}, env)
+        return Storage("sandbox", {**RUNS, **held.KEEPS, **held.OF_CONTAINERS, **held.OF_RUNS, **DRIVERS, **COLLECTION, "tied": ("record", 1)}, env)
 
     def working(self, run_id):
         return [LOGS]
@@ -720,6 +721,13 @@ class Sandbox(Service):
     def remove(self, call, id):
         self.sessions.remove(self.sessions.get(id))
         return {}
+
+    def logs(self, call, id):
+        """SBX-60, in the order the containers were started. Those that are there first: one that goes meanwhile is among what is kept by then."""
+        self.sessions.get(id)
+        found = {c["id"]: c for c in self.contained.logs(id)}
+        found = {**{c["id"]: c for c in self.sessions.logs(id)}, **found}
+        return [{"container": c["container"], "log": c["log"].decode(errors="replace")} for c in sorted(found.values(), key=lambda c: c["started"])]
 
     def attach(self, call, id, most=held.TAIL, since=None):
         """A session's conversation and what follows (a stream); a terminal's takes what is typed, and as this daemon
@@ -1698,8 +1706,7 @@ class Sandbox(Service):
             raise
         started = self._ids({"mark": mark})
         if run.closed.is_set():
-            for cid in started:
-                self._ask("workload.remove", {"name": cid})
+            self._gone(entry, started)
             raise over
         if started:  # else it has ended, and is gone, by now
             tie(id=started[0])
@@ -1708,9 +1715,15 @@ class Sandbox(Service):
         """The container that `entry` of the record is of, by its id: none where there is none, or its start was cut short before there was one."""
         return [entry["id"]] if entry.get("id") else [c["id"] for c in self._ask("workload.list", {"labels": {TIED: entry["mark"]}})]
 
-    def _removed(self, entry: dict) -> None:
-        for cid in self._ids(entry):
+    def _gone(self, entry: dict, ids: list[str]) -> None:
+        """The entry's containers removed, the log of a plugin's process kept first (SBX-60)."""
+        for cid in ids:
+            if "secret" in entry:
+                self.contained.kept(entry["session"], cid)
             self._ask("workload.remove", {"name": cid})
+
+    def _removed(self, entry: dict) -> None:
+        self._gone(entry, self._ids(entry))
         if "secret" in entry:
             self._ask("secret.remove", {"name": entry["secret"]})
 

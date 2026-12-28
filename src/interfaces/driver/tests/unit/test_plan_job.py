@@ -11,7 +11,7 @@ from common.host import Die
 from interfaces.driver.host import entered, plan_job, runs, views
 from support.standins import AGENTS, AN_AGENT, PLUGINS
 
-IN_ITS_CONTAINER = ["/opt/venv/bin/python", "/opt/claude-sandbox/src/interfaces/driver/host/__main__.py"]  # a run's process there: the host image's (STK-07)
+IN_ITS_CONTAINER = ["/opt/venv/bin/python", "/opt/claude-sandbox/src/interfaces/driver/host/__main__.py"]  # a run's process there: the runs' image's (STK-07)
 RUN = ["--run-id", "0a1b2c"]
 ASKED = entered.of  # the product's own, before a test has a directory in the place of the services (conftest.py)
 

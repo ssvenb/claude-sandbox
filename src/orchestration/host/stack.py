@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""install.sh's and run.sh's part of the stack, through the runtime port (ARCHITECTURE.md › The stack, The host image): a program,
+"""install.sh's and run.sh's part of the stack, through the runtime port (ARCHITECTURE.md › The stack, One image for each trust boundary): a program,
 run as the user with the system's `python3 -I`, since the runtime is layer 2's to ask. The stack itself root's broker brings up,
 from root's compose file (src/broker/stack.py); nothing here says what is in it.
 
     stack.py check ROOT    whether root has set up a broker and a compose file of the version of the checkout ROOT's, on an
                            Engine that will do (STK-09, STK-15): changes nothing
     stack.py options ROOT  what the drivers' flags on its input say about the stack, {without: the drivers skipped, given: {option: {flag, values}}, flags}, as root's program
-                           takes it, on its output, {options: {without, flags, certificates, and how the published driver is reached, under its name}, flags: those of the last run, published: whether that driver is there}
-                           (STK-28, INST-161); or why install.sh stops: each value is looked at here, its files and variables read, and the host's
-                           certificates (STK-37), before anything is changed
-    stack.py build ROOT    the host image, `claude-sandbox-host`, unless there is one of the same inputs (STK-05)
-    stack.py build-web-server ROOT    the web server's, `claude-sandbox-web-server`, by the recipe that a driver's manifest names for it (CMP-14), likewise
-    stack.py up ROOT       the stack brought up by the options on its input, {without, certificates, environment, flags} and the published driver's (STK-28); then earlier images
-                           of the two that no container uses, removed (STK-06, STK-13)
+                           takes it, on its output, {options: {without, flags, certificates, images, authorities, and how the published driver is reached, under its name}, flags: those of the last run}
+                           (STK-28, INST-161): the images' digests where ROOT is what CI's archive was unpacked to (STK-05), none in a clone; the authorities that the host trusts now (STK-16) and the certificates that were added to it by hand (STK-37); or why install.sh stops: each value is looked at here, its files and variables read, before anything is changed
+    stack.py build ROOT    in a clone each image that the stack is to run, unless there is one of the same inputs (STK-39): the sandbox's own (STK-38), and each of a driver's own that has a recipe in
+                           its manifest (CMP-14), but for the drivers left out, {without} on its input
+    stack.py up ROOT       the stack brought up by the options on its input, {without, certificates, environment, flags, images, authorities} and the published driver's (STK-28); then earlier
+                           ones of these images that no container uses, removed (STK-06, STK-13)
     stack.py ready ROOT    once every container of the stack says that it is ready, for READY s at most (STK-06)
     stack.py token NAME    the driver's token, on its output, for run.sh, which is called NAME: as root's broker gives it to whose process this is (SEC-125)
     stack.py export NAME   all that the user has entered, one JSON object on its output, likewise (CFG-31): it holds secrets, and is written nowhere else
@@ -41,8 +40,8 @@ from pathlib import Path
 if __name__ == "__main__":  # run as a script: src, for common.host and this package
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from common.host import Die, ok, refuse, say, warn  # noqa: E402
-from orchestration.host import PortError, docker, runtime  # noqa: E402
-from orchestration.host.image import HOST_LABEL, HOST_REPOSITORY, KIND_LABEL, LABEL, OWNER, WEB_SERVER_REPOSITORY  # noqa: E402
+from orchestration.host import PortError, docker, docker_stack, runtime  # noqa: E402
+from orchestration.host.image import HOST_LABEL, LABEL, OF_THE_SANDBOX, OWNER  # noqa: E402
 
 COMPONENT = "install.sh"  # who speaks (LOG-03)
 TEMPLATE = "src/broker/compose.yml"
@@ -50,8 +49,8 @@ VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)
 READY = 60  # seconds the containers have to be ready
 LOOK = 1.0  # seconds between two looks at them
 ENGINE = (28, 0)  # Docker's oldest (STK-15)
-RECIPE = Path(__file__).with_name("host-image.Dockerfile")
-CODE = ("Dockerfile", ".dockerignore", "src", "agents", "plugins", "drivers")  # what an agent's image is built from, and the drivers
+RECIPE = Path(__file__).with_name("images.Dockerfile")
+LISTED = "images.json"  # in what the archive was unpacked to: {image: its digest} (CI-49)
 # Where systems keep the authorities they trust (STK-16): the first there is.
 STORES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem")
 CERTIFICATES = Path("/usr/local/share/ca-certificates")  # where root adds one by hand (STK-37)
@@ -81,7 +80,7 @@ def check(root: Path) -> None:
     if docker.broker_socket() is None:
         raise again("there is no Docker broker for you, which brings the sandbox's containers up")
     try:
-        said = docker.stack("status")
+        said = docker_stack.stack("status")
     except runtime.Refused as e:  # no compose file, one that is not root's alone, or a broker from before there was a stack
         raise again(f"the sandbox's containers are not set up ({str(e).removeprefix('refused: ')})") from None
     found = VERSION.search(template(root))
@@ -94,7 +93,7 @@ def check(root: Path) -> None:
                   "Upgrade it (https://docs.docker.com/engine/install/) and run ./install.sh again")
 
 
-# --- the host image (STK-05, STK-16) ----------------------------------------------------------------------
+# --- the sandbox's own images (STK-38, STK-39) -------------------------------------------------------------
 
 def packages(root: Path) -> list[str]:
     """The Debian packages the plugins' and the agents' manifests name in `hostPackages`."""
@@ -110,37 +109,34 @@ def packages(root: Path) -> list[str]:
     return sorted(found)
 
 
-def lay_out(root: Path, into: Path) -> None:
-    """The image's context in `into`: the recipe, the checkout's code less what .dockerignore leaves out (its tests and documents too, CMP-13), the Python
-    environment's lock and the host's certificate authorities."""
+def lay_out(root: Path, into: Path, image: str) -> None:
+    """The image's context in `into`: the recipe, what the image holds of the checkout (contents.py) and the Python environment's lock. Of a file's mode that it is a program alone, whatever
+    the clone was made with: whoever the container runs as reads it."""
+    from orchestration.host import contents  # in a clone alone
     shutil.copyfile(RECIPE, into / "Dockerfile")
-    rules = docker.ignore_rules((root / ".dockerignore").read_text())
-    code = into / "checkout"
-    code.mkdir()
-    for name in CODE:
-        source = root / name
-        if source.is_file():
-            shutil.copy(source, code / name)
-            continue
-        source = source.resolve()
-        for top, folders, files in os.walk(source):
-            under = Path(name) / Path(top).relative_to(source)
-            folders[:] = [f for f in folders if not docker.ignored((under / f).as_posix(), rules)]
-            (code / under).mkdir()
-            for one in [*files, *(f for f in folders if os.path.islink(os.path.join(top, f)))]:
-                if not docker.ignored((under / one).as_posix(), rules):
-                    shutil.copy(os.path.join(top, one), code / under / one, follow_symlinks=False)
+    for file in contents.files(root, image):
+        at = into / "checkout" / file
+        at.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / file, at, follow_symlinks=False)
+        if not at.is_symlink():
+            at.chmod(0o755 if os.stat(root / file).st_mode & 0o100 else 0o644)
+    for folder in (into / "checkout", *(f for f in (into / "checkout").rglob("*") if f.is_dir() and not f.is_symlink())):
+        folder.chmod(0o755)
     (into / "environment").mkdir()
     for name in ("pyproject.toml", "uv.lock"):
         shutil.copyfile(root / name, into / "environment" / name)
-    certificates(into)
+
+
+def authorities() -> str:
+    """What the host's system store of certificate authorities holds (STK-16); nothing where it has none."""
+    store = next((s for s in STORES if os.path.isfile(s)), None)
+    return Path(store).read_bytes().decode(errors="replace") if store else ""
 
 
 def certificates(into: Path) -> None:
-    """The host's authorities (STK-16), an empty file where it has no store."""
+    """The host's authorities, an empty file where it has no store: for the steps of a build that fetch something, and in no layer (STK-39)."""
     (into / "certificates").mkdir()
-    store = next((s for s in STORES if os.path.isfile(s)), None)
-    (into / "certificates/host.crt").write_bytes(Path(store).read_bytes() if store else b"")
+    (into / "certificates/host.crt").write_text(authorities())
 
 
 def digest(context: Path, args: dict) -> str:
@@ -164,44 +160,55 @@ def named(images: list, name: str) -> dict | None:
     return next((i for i in images if f"{name}:latest" in i["names"]), None)
 
 
-def built(root: Path, name: str, what: str, context: Path, args: dict, labels: dict, beside=lambda context: None) -> None:
-    """The image `name` of what is laid out in `context`, unless there is one of the same; `beside` puts there what the build needs and the image does not hold, which makes it no other."""
+def built(root: Path, name: str, what: str, context: Path, args: dict, labels: dict, target: str | None = None) -> None:
+    """The image `name` of what is laid out in `context`, unless there is one of the same. The commit and the host's authorities are put beside it, and make it no other."""
     port, inputs = runtime.Runtime(), digest(context, args)
     there = named(port.ask("image.list", {"name": name}), name)
     if there is not None and there["labels"].get(LABEL) == inputs:
         ok(f"{name} (nothing it is built from has changed)")
         return
     (context / "commit").write_text(commit(root) + "\n")
-    beside(context)
+    certificates(context)
     say(f"  🔨 Building {name}, {what}")
-    if status := port.attached("image.build", {"name": name, "context": str(context), "args": args, "labels": {LABEL: inputs, **labels}}):
+    if status := port.attached("image.build", {"name": name, "context": str(context), "args": args, "labels": {LABEL: inputs, **labels}, **({"target": target} if target else {})}):
         raise Die(f"the image {name} was not built (exit status {status}): see what its build said above; the sandbox's containers run on as they are")
     ok(f"{name} (built)")
 
 
-def build(root: Path) -> None:
-    me = pwd.getpwuid(os.getuid())
-    args = {"HOST_PACKAGES": " ".join(packages(root)), "USER_NAME": me.pw_name, "USER_UID": str(me.pw_uid), "USER_GID": str(me.pw_gid),
-            "USER_HOME": os.path.normpath(me.pw_dir)}
-    with tempfile.TemporaryDirectory(prefix="claude-sandbox-host-") as folder:
-        lay_out(root, Path(folder))
-        built(root, HOST_REPOSITORY, "which the sandbox's containers run", Path(folder), args, {HOST_LABEL: "1"})
+def build(root: Path, image: str) -> None:
+    """One image, by its name: of the sandbox's own, or of a driver's own that has a recipe. CI builds each by this too (.github/images.py)."""
+    with tempfile.TemporaryDirectory(prefix=f"{image}-") as folder:
+        context = Path(folder)
+        if image not in OF_THE_SANDBOX:
+            lay_out_pages(root, context, image)
+            built(root, image, "which hands out the web pages", context, {}, {HOST_LABEL: image})
+            return
+        from orchestration.host import contents
+        its = contents.described()[image]
+        lay_out(root, context, image)
+        built(root, image, its["what"], context, {"HOST_PACKAGES": " ".join(packages(root))} if its.get("hostPackages") else {}, {HOST_LABEL: image}, its["target"])
 
 
-# --- the web server's image (CMP-14) ------------------------------------------------------------------------
+def build_all(root: Path) -> None:
+    left_out = json.load(sys.stdin)["without"]
+    for image in (*OF_THE_SANDBOX, *(c["image"] for name, one in docker_stack.root_stack.manifests(root / DRIVERS).items() if name not in left_out for c in one["containers"].values() if "recipe" in c)):
+        build(root, image)
+
+
+# --- an image of a driver's own (CMP-14) ------------------------------------------------------------------------
 
 def recipe_of(root: Path, image: str) -> tuple[Path, list[str]]:
     """The recipe of an image that a driver's container runs, and what of the checkout it is built from, as the container has them in its driver's manifest."""
-    for driver, manifest in docker.root_stack.manifests(root / DRIVERS).items():
+    for driver, manifest in docker_stack.root_stack.manifests(root / DRIVERS).items():
         for c in manifest["containers"].values():
             if c.get("image") == image and "recipe" in c:
                 return root / DRIVERS / driver / c["recipe"], c.get("takes", [])
     raise Die(f"no driver's manifest has a container of the image {image} with a recipe")
 
 
-def lay_out_pages(root: Path, into: Path) -> None:
+def lay_out_pages(root: Path, into: Path, image: str) -> None:
     """Its context in `into`: the recipe, what the pages are built from, where the checkout has it, and what lies beside the recipe, which says how they are handed out."""
-    recipe, takes = recipe_of(root, WEB_SERVER_REPOSITORY)
+    recipe, takes = recipe_of(root, image)
     for file in recipe.parent.iterdir():
         shutil.copyfile(file, into / file.name)
     for pattern in takes:
@@ -216,24 +223,28 @@ def lay_out_pages(root: Path, into: Path) -> None:
                 shutil.copyfile(beside, wanted)
 
 
-def build_web_server(root: Path) -> None:
-    with tempfile.TemporaryDirectory(prefix="claude-sandbox-web-server-") as folder:
-        lay_out_pages(root, Path(folder))
-        built(root, WEB_SERVER_REPOSITORY, "which hands out the web pages", Path(folder), {}, {KIND_LABEL: "web-server"}, beside=certificates)
-
-
 # --- what install.sh was asked for of the stack (STK-28) --------------------------------------------------------
+
+def listed(root: Path) -> dict:
+    """STK-05: {image: its digest} in what the archive was unpacked to; none in a clone."""
+    try:
+        return json.loads((root / LISTED).read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        raise Die(f"{root / LISTED}, the archive's list of its images, cannot be read ({e}): unpack the archive anew") from None
+
 
 def options(root: Path) -> None:
     asked = json.load(sys.stdin)
     try:
-        drivers = docker.root_stack.of_the_drivers(docker.root_stack.manifests(root / DRIVERS))
-    except docker.root_stack.Refused as e:  # SEC-146
+        drivers = docker_stack.root_stack.of_the_drivers(docker_stack.root_stack.manifests(root / DRIVERS))
+    except docker_stack.root_stack.Refused as e:  # SEC-146
         raise Die(str(e)) from None
-    found, shown = {"without": [name for name in asked["without"] if name in drivers["containers"]], "flags": asked["flags"], "certificates": added(CERTIFICATES)}, (drivers["published"] or {}).get("driver")
+    found, shown = {"without": [name for name in asked["without"] if name in drivers["containers"]], "flags": asked["flags"], "images": listed(root), "authorities": authorities(), "certificates": added(CERTIFICATES)}, (drivers["published"] or {}).get("driver")
     if shown and shown not in found["without"]:
         found[shown] = reached(root, {option.removeprefix(f"{shown}."): its for option, its in asked["given"].items() if option.startswith(f"{shown}.")})
-    json.dump({"options": found, "flags": docker.stack("status")["options"].get("flags") or [], "published": shown in found}, sys.stdout)
+    json.dump({"options": found, "flags": docker_stack.stack("status")["options"].get("flags") or []}, sys.stdout)
 
 
 def added(folder: Path) -> dict:
@@ -245,7 +256,7 @@ def added(folder: Path) -> dict:
                 found[file.relative_to(folder).as_posix()] = file.read_bytes()
             except OSError as e:
                 raise Die(f"{file}: it cannot be read ({e.strerror}), and the sandbox is handed each certificate in {folder}") from None
-    held, most = sum(map(len, found.values())), docker.root_stack.MOST
+    held, most = sum(map(len, found.values())), docker_stack.root_stack.MOST
     if held > most:
         raise Die(f"the certificates in {folder} hold {held / 1024:.1f} KiB together, and the sandbox takes {most >> 10} KiB at most: leave there those alone that it needs, and run ./install.sh again")
     return {name: base64.b64encode(data).decode() for name, data in found.items()}
@@ -281,7 +292,7 @@ def reached(root: Path, given: dict) -> dict:
     if behind:
         found.update(client(given["host"]["flag"]))
         found = {"sign_in": found}
-    if why := docker.root_stack.unfit_reached(found, docker.root_stack.own_ports(template(root))):
+    if why := docker_stack.root_stack.unfit_reached(found, docker_stack.root_stack.own_ports(template(root))):
         its = given.get(why[0].removeprefix("sign_in.")) or given.get(f"/{why[0]}")
         raise Die(f"{its['flag'] if its else why[0]}: {why[1]}")
     return found
@@ -293,7 +304,7 @@ def at_host(name: str, flag: str) -> tuple[str, bool]:
         found = list(dict.fromkeys(i[4][0] for i in socket.getaddrinfo(name.strip("[]"), None, type=socket.SOCK_STREAM)))
     except (OSError, UnicodeError):
         found = []
-    here = [a for a in sorted(found, key=lambda a: ":" in a) if docker.root_stack.is_there(a)]
+    here = [a for a in sorted(found, key=lambda a: ":" in a) if docker_stack.root_stack.is_there(a)]
     if not here:
         raise Die(f"{flag} {name}: " + (f"{', '.join(found)} is no address of this machine's" if found else "it leads to no address") + ": name one it has")
     return here[0], not ipaddress.ip_address(here[0]).is_loopback
@@ -319,7 +330,7 @@ def client(flag: str) -> dict:
 # --- the stack (STK-06, STK-13, STK-28) ------------------------------------------------------------------------
 
 def up(root: Path) -> None:
-    docker.stack("up", json.load(sys.stdin))
+    docker_stack.stack("up", json.load(sys.stdin))
     ok("the containers (claude-sandbox-stack.service)")
     try:
         tidy()
@@ -329,7 +340,7 @@ def up(root: Path) -> None:
 
 def ready(root: Path) -> None:
     until = time.monotonic() + READY
-    while left := [name for name, c in docker.stack("status")["containers"].items() if not c["ready"]]:
+    while left := [name for name, c in docker_stack.stack("status")["containers"].items() if not c["ready"]]:
         if time.monotonic() >= until:
             raise Die(f"not every container of the sandbox's is ready within {READY} s:" + "".join(
                 f"\n   {name}: see systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-{name}" for name in left))
@@ -340,7 +351,7 @@ def ready(root: Path) -> None:
 def token(_) -> None:
     """SEC-125: nothing else is said of an answer that is no token."""
     try:
-        found = docker.stack("token")
+        found = docker_stack.stack("token")
     except (PortError, ValueError, TypeError) as e:  # an answer that is not the broker's
         raise Die(f"the Docker broker gives no token, by which the sandbox's services know you ({str(e).removeprefix('refused: ')}): run ./install.sh") from None
     if not isinstance(found, str) or not TOKEN.fullmatch(found):
@@ -351,7 +362,7 @@ def token(_) -> None:
 def handed(op: str, args: dict, kind: type):
     """What the broker answers to that operation for run.sh, one of that type."""
     try:
-        found = docker.stack(op, args)
+        found = docker_stack.stack(op, args)
     except PortError as e:
         raise Die(str(e).removeprefix("refused: ")) from None
     if not isinstance(found, kind):
@@ -368,10 +379,11 @@ def import_(_) -> None:
 
 
 def tidy() -> None:
-    """STK-13, INST-135: the user's earlier host images and web server's images removed, which no container uses: the runtime keeps one that is used."""
+    """STK-13, INST-135: the user's earlier ones of the stack's images removed, which no container uses: the runtime keeps one that is used."""
     port, mine, old = runtime.Runtime(), str(os.getuid()), []
-    images = [i for i in port.ask("image.list", {"built": True}) if i["labels"].get(OWNER, mine) == mine]
-    for name, its in ((HOST_REPOSITORY, [i for i in images if HOST_LABEL in i["labels"]]), (WEB_SERVER_REPOSITORY, [i for i in images if i["labels"].get(KIND_LABEL) == "web-server"])):
+    images = [i for i in port.ask("image.list", {"built": True}) if HOST_LABEL in i["labels"] and i["labels"].get(OWNER, mine) == mine]
+    for name in {i["labels"][HOST_LABEL] for i in images}:
+        its = [i for i in images if i["labels"][HOST_LABEL] == name]
         if now := named(its, name):
             old += [i["id"] for i in its if i["id"] != now["id"]]
     if old:
@@ -379,7 +391,7 @@ def tidy() -> None:
 
 
 def main(argv: list[str]) -> int:
-    steps = {"check": check, "options": options, "build": build, "build-web-server": build_web_server, "up": up, "ready": ready, "token": token, "export": export, "import": import_}
+    steps = {"check": check, "options": options, "build": build_all, "up": up, "ready": ready, "token": token, "export": export, "import": import_}
     if len(argv) != 2 or argv[0] not in steps:
         say(__doc__, file=sys.stderr)
         return 2

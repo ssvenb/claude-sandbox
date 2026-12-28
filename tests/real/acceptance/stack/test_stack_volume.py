@@ -9,7 +9,7 @@ import shlex
 import pytest
 
 from acceptance import stack_host
-from acceptance.stack_host import DATA, GID, KEPT, NAME, PARTS, STATE, UID, VOLUME, WORKSPACES, Up, answering, kept
+from acceptance.stack_host import DATA, GID, HOME_DATA, HOME_STATE, HOME_WORKSPACES, KEPT, NAME, PARTS, UID, VOLUME, WORKSPACES, Up, answering, kept
 from real.acceptance.stack.stack_runs import Runs, inside, lay_out, mounted, project
 from real.acceptance.stack.test_stack_docker_restart import MARKS, holds
 
@@ -49,7 +49,7 @@ def stack(host):
 
 def at_home(host) -> set:
     """What there is of the sandbox's three directories in NAME's home."""
-    return set(host.sh(f"find {STATE} {WORKSPACES} {DATA} -mindepth 1 2>/dev/null; ls -d {WORKSPACES} {DATA} 2>/dev/null; true").splitlines())
+    return set(host.sh(f"find {HOME_STATE} {HOME_WORKSPACES} {HOME_DATA} -mindepth 1 2>/dev/null; ls -d {HOME_WORKSPACES} {HOME_DATA} 2>/dev/null; true").splitlines())
 
 
 # --- STK-21 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -67,15 +67,15 @@ def test_STK_21_a_first_installation_starts_with_an_empty_volume_and_keeps_nothi
 
 
 def test_STK_21_SEC_109_what_lies_in_the_home_at_these_paths_is_nothing_to_the_stack(stack):
-    """STK-21, SEC-109, SEC-128: NAME has directories with files in the home at the paths by which the sandbox calls its own, and then links to root's in their place: `stack.up`, a service made anew and root's unit mind neither: the services have the volume's, with what they kept there, and nothing of the home comes into it."""
+    """STK-21, SEC-109, SEC-128: NAME has directories with files in the home at the paths by which the sandbox called its own there, and then links to root's in their place: `stack.up`, a service made anew and root's unit mind neither: the services have the volume's, with what they kept there, and nothing of the home comes into it."""
     stack.sh(f"install -d -o {UID} -g {GID} -m 700 {kept(DATA)}/data {kept(DATA)}/data/new && echo of-a-run >{kept(DATA)}/data/new/file && chown {UID}:{GID} {kept(DATA)}/data/new/file; mkdir -m 755 /srv/trap && echo of-roots >/srv/trap/of-roots")
-    stack.sh(f"mkdir -p {DATA}/data/new {WORKSPACES} {STATE}/plugin-data && touch {DATA}/data/new/of-the-home {WORKSPACES}/of-the-home {STATE}/plugin-data/of-the-home", user=NAME)
+    stack.sh(f"mkdir -p {HOME_DATA}/data/new {HOME_WORKSPACES} {HOME_STATE}/plugin-data && touch {HOME_DATA}/data/new/of-the-home {HOME_WORKSPACES}/of-the-home {HOME_STATE}/plugin-data/of-the-home", user=NAME)
     ways = {"stack.up": lambda: stack.ask("stack.up").get("error"), "a restart": lambda: stack.ask("stack.restart", container="sandbox").get("error"),
             "root's unit": lambda: done.said if (done := stack.run(f"systemctl restart {UNIT}")).status else ""}
     try:
         for links in (False, True):
             if links:
-                stack.sh(f"for d in {DATA} {WORKSPACES} {STATE}/plugin-data; do rm -r $d; ln -s /srv/trap $d; done")
+                stack.sh(f"for d in {HOME_DATA} {HOME_WORKSPACES} {HOME_STATE}/plugin-data; do rm -r $d; ln -s /srv/trap $d; done")
             for name, way in ways.items():
                 assert not (why := way()), f"STK-21: {name} fails with {'links' if links else 'directories'} at these places of the home: {why}"
                 answering(stack)
@@ -83,7 +83,7 @@ def test_STK_21_SEC_109_what_lies_in_the_home_at_these_paths_is_nothing_to_the_s
                 assert not found, f"STK-21: {name} brought from the home {found}"
                 assert stack.sh(f"docker exec claude-sandbox-sandbox-1 cat {DATA}/data/new/file") == "of-a-run\n", f"STK-22: after {name} what was kept is gone"
     finally:
-        stack.sh(f"rm -rf {DATA} {WORKSPACES} {STATE}/plugin-data /srv/trap {kept(DATA)}/data/new")
+        stack.sh(f"rm -rf {HOME_DATA} {HOME_WORKSPACES} {HOME_STATE}/plugin-data /srv/trap {kept(DATA)}/data/new")
 
 
 # --- STK-22: what the volume outlives ----------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -142,7 +142,7 @@ def writes(host, s) -> list[str]:
 def test_DM_03_MIR_01_MIR_04_what_an_agent_writes_is_in_the_volume_as_the_users_where_the_projects_later_runs_find_it(stack, runs):
     """DM-03, STK-21, MIR-01, MIR-04, RTM-13, SEC-128: a run finds at /data nothing of what NAME put into the home at that path; what its agent writes at /data and in its /workspace is in the project's directory and in the run's mirror in the stack's volume, NAME's, and those two directories
     alone are mounted there; nothing of it is in the home. The run over, its mirror is gone from the volume, and a later run of the project finds the data, one of another project's does not."""
-    stack.sh(f"mkdir -p {DATA}/data/kept && echo by-hand >{DATA}/data/kept/by-hand", user=NAME)
+    stack.sh(f"mkdir -p {HOME_DATA}/data/kept && echo by-hand >{HOME_DATA}/data/kept/by-hand", user=NAME)
     before = at_home(stack)
     try:
         s = runs.start(project="kept").up()
@@ -158,7 +158,47 @@ def test_DM_03_MIR_01_MIR_04_what_an_agent_writes_is_in_the_volume_as_the_users_
         assert writes(stack, runs.start(project="other").up()) == ["of-the-agent"] and stack.sh(f"find {kept(DATA)}/data -name of-the-agent | wc -l").strip() == "2", "DM-03: the two projects share their data"
         assert at_home(stack) == before, f"STK-21: the runs left in the home {sorted(at_home(stack) - before)}"
     finally:
-        stack.sh(f"rm -rf {DATA} {kept(DATA)}/data/kept/of-the-agent {kept(DATA)}/data/other")
+        stack.sh(f"rm -rf {HOME_DATA} {kept(DATA)}/data/kept/of-the-agent {kept(DATA)}/data/other")
+
+
+# In the agent's container, as the user: what lies in its home that the test or the user has written, and a word of the agent's own there.
+AT_HOME = """import json, os, sys
+top, word = "/home/node/.claude", sys.argv[1]
+found = {}
+for at, _, files in os.walk("/home/node"):
+    for name in files:
+        try:
+            text = open(os.path.join(at, name), errors="replace").read()
+        except OSError:
+            continue
+        found.update({os.path.join(at, name): w for w in ("of-nina-alone", "of-the-agent") if w in text})
+if word:
+    open(top + "/of-the-agent.md", "w").write(word)
+print(json.dumps({"found": found, "uid": [os.getuid(), os.stat(top).st_uid]}))"""
+
+
+def test_AGT_96_AGS_02_AGS_06_USR_01_a_run_has_a_home_of_its_agents_in_the_volume_and_nothing_of_the_users(stack, runs):
+    """AGT-96, AGS-02, AGS-06, USR-01, STK-21, STK-40: the containers' home is /home/sandbox, the user's another, and in the user's lie files of the same agent's: a run of the agent comes up all the same; its agent's container has the run's own home copy at /home/node/.claude, a directory of the stack's volume,
+    the user's to write, and nothing of what lies in the user's home; what the agent writes there is there again as the run is resumed, and another run has none of it; the user's own files are as they were."""
+    theirs = f"{stack_host.HOME}/.claude"
+    stack.sh(f"umask 077; mkdir -p {theirs} && echo of-nina-alone | tee {theirs}/CLAUDE.md {theirs}/settings.json {stack_host.HOME}/.claude.json >/dev/null", user=NAME)
+    look = lambda: stack.sh(f"cd {stack_host.HOME} && find .claude .claude.json -type f -exec sha256sum {{}} + | sort")  # noqa: E731
+    before = look()
+
+    def home(s, word: str = "") -> dict:
+        assert mounted(stack, s.agent).get("/home/node/.claude", "").startswith(f"{stack_host.STATE}/agent/homes/claude/{s.run}"), f"AGS-02, AGT-96: {mounted(stack, s.agent)}"
+        return json.loads(stack.sh(f"docker exec -i -u {UID} {s.agent} python3 -I - '{word}'", input=AT_HOME))
+    try:
+        s = runs.start().up()
+        said = home(s, "of-the-agent")
+        assert said == {"found": {}, "uid": [UID, UID]}, f"USR-01, AGS-02: a new run's agent finds {said}"
+        s.stop(), s.over()
+        again = home(runs.start(s.run, resume=True).up())
+        assert again["found"] == {"/home/node/.claude/of-the-agent.md": "of-the-agent"}, f"AGS-06: the run resumed finds {again}"
+        assert home(runs.start().up())["found"] == {}, "AGS-02: another run has this one's home"
+        assert look() == before, "USR-01: the user's own files are others"
+    finally:
+        stack.sh(f"rm -rf {theirs} {stack_host.HOME}/.claude.json")
 
 
 # An image as the sandbox's run builds one, by its label, and the newest: the sandbox removes with it what another user wrote (ARCHITECTURE.md, Removing a volume), and it has no program to do so.
@@ -182,7 +222,7 @@ def test_MIR_05_MIR_04_the_command_that_a_mirror_which_stays_is_named_with_remov
         s.stop(), s.over(120)
 
         def said() -> list[str]:  # Docker's own words, which may have a line break, stand between the two
-            text = "\n".join([*texts(json.loads(s.said())), stack.sh("journalctl --no-pager --output cat -t claude-sandbox-run -t claude-sandbox-sandbox")])
+            text = "\n".join([*texts(json.loads(s.said())), stack.sh("journalctl --no-pager --output cat -t claude-sandbox-sandbox")])
             return re.findall(rf"could not[^\n]*{re.escape(mirror)}.{{0,2000}}?\b(sudo [^\n]+)|{re.escape(mirror)}[^\n]*?\b(sudo [^\n]+)", text, re.S)
         assert stack.until(said, 60), f"MIR-05: no line names {mirror} and how to remove it: {s.said()[-2500:]}"
     finally:

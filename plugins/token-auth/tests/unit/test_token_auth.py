@@ -2,7 +2,6 @@
 its token providers) and its container stage (gcp-service-account; github-app has none: gh and git
 are another plugin's)."""
 import json
-import os
 import shutil
 
 import pytest
@@ -127,14 +126,6 @@ def test_github_app_needs_the_key_file(hosted, root, sb, capfd):
         hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=sb.tmp / "none.pem")
     assert "Plugin 'token-auth': github-app authentication 'coder' has no private key yet: upload it in the sandbox settings." \
         in capfd.readouterr().err
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
-def test_github_app_needs_a_key_file_its_user_can_read(hosted, root, key, capfd):
-    key.chmod(0)
-    with pytest.raises(Die):
-        hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key)
-    assert "is not readable by" in capfd.readouterr().err
 
 
 def entry_run(sb, hosted, key, **entry):

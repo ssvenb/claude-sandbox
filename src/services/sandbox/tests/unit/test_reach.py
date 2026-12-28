@@ -1,10 +1,13 @@
 """src/services/sandbox/host/reach.py: what a plugin or the agent of a run may not ask of the runtime port (SBX-46, SBX-51), told from what was asked alone. That the service refuses it so, whoever asks and however, is the
 acceptance tests' (test_plugin_reach.py)."""
+import os
+import subprocess
+import sys
 import time
 
 import pytest
 
-from support.harness import load
+from support.harness import REPO, load
 
 from orchestration.host import image as images
 from orchestration.host.image import REPOSITORY
@@ -30,9 +33,16 @@ def test_a_containers_name(name, his):
 
 
 @pytest.mark.parametrize("name, his", [
-    (REPOSITORY, True), (f"example.com:5000/x/{REPOSITORY}:t", True), (REPOSITORY.title(), True), (" claude-sandbox-host ", True), (f"{REPOSITORY}@sha256:" + "0" * 64, True), (f"{REPOSITORY}s", False), (f"{REPOSITORY}/mine", False)])
+    (REPOSITORY, True), (f"example.com:5000/x/{REPOSITORY}:t", True), (REPOSITORY.title(), True), (" claude-sandbox-runs ", True), ("ghcr.io/x/Claude-Sandbox-Services:t", True), ("claude-sandbox-drivers", True), ("claude-sandbox-web-server@sha256:" + "0" * 64, True), ("claude-sandbox-runs-1", False), (f"{REPOSITORY}@sha256:" + "0" * 64, True), (f"{REPOSITORY}s", False), (f"{REPOSITORY}/mine", False)])
 def test_an_images_name_whatever_its_registry_tag_or_digest(name, his):
     assert reach.image(name) is his
+
+
+def test_SBX_46_the_names_of_the_drivers_containers_are_the_sandboxs_where_its_service_has_no_manifest_of_theirs():
+    """In the services' image, which has nothing of a driver's (STK-38): root's compose file says them."""
+    ask = "from services.sandbox.host import reach; print(*[reach.taken(f'claude-sandbox-{n}-1') for n in ('d.x', 'sweep', 'dox', 'e')])"
+    env = {"PATH": os.environ["PATH"], "HOME": "/nowhere", "PYTHONPATH": str(REPO / "src"), "CLAUDE_SANDBOX_BESIDE": "sweep,d.x"}
+    assert subprocess.run([sys.executable, "-c", ask], env=env, capture_output=True, text=True, timeout=30, check=True).stdout.split() == ["True", "True", "False", "False"]
 
 
 def test_composes_label_is_kept_with_the_stacks_project_alone():

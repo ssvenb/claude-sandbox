@@ -15,7 +15,7 @@ def test_STK_16_the_hosts_certificates_are_mounted_for_the_page_build_alone_and_
 
 
 def test_STK_34_the_pages_of_this_checkout_import_nothing_that_is_not_laid_out(tmp_path):
-    stack.lay_out_pages(REPO, tmp_path)
+    stack.lay_out_pages(REPO, tmp_path, "claude-sandbox-web-server")
     assert {"Dockerfile", "nginx.conf", "page-policy.txt"} <= {f.name for f in tmp_path.iterdir()} and (tmp_path / "checkout/web/package.json").is_file()
     for part in (tmp_path / "checkout").glob("*/*/web/**/*.ts*"):
         for file in stack.IMPORTED.findall(part.read_text()):

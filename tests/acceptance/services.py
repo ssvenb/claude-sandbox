@@ -354,7 +354,7 @@ def prepare(home, env: dict) -> None:
     """What install.sh leaves in HOME for the services: the environment file (PATH and, where `env`
     has it, SANDBOX_SETTINGS_DIR, CLAUDE_SANDBOX_SERVICES (else this process's: the test's block), and
     CLAUDE_SANDBOX_LOG where it is `debug`, INST-88), the service
-    key (32 random bytes, SVC-29) and the driver's and the user's executor's tokens (SEC-99), each the user's
+    key (32 random bytes, SVC-29) and the driver's and the stack's executor's tokens (SEC-99), each the user's
     alone; each kept where it is there already, but that a file without the services' addresses gets the test's."""
     home = Path(home)
     file = home / ENVIRONMENT
@@ -378,7 +378,7 @@ def prepare(home, env: dict) -> None:
 
 
 def write_tokens(home) -> None:
-    """The driver's and the user's executor's tokens beside the service key (SEC-99), where missing."""
+    """The driver's and the stack's executor's tokens beside the service key (SEC-99), where missing."""
     for identity, rel in TOKENS.items():
         file = Path(home) / rel
         if not file.exists() and not file.is_symlink():
@@ -464,7 +464,7 @@ class Daemon:
             self.env.pop(k, None)
         self.proc: subprocess.Popen | None = None
         self.own: Path | None = None  # a checkout of its own, where no block has its ports
-        self.beside: Daemon | None = None  # what stops with it: the user's executor service_daemon() started
+        self.beside: Daemon | None = None  # what stops with it: the stack's executor service_daemon() started
         fd, out = tempfile.mkstemp(prefix="daemon-", suffix=".log")
         os.close(fd)  # its path alone: a descriptor kept per daemon would pile up over a test run
         self.out = Path(out)
@@ -506,7 +506,7 @@ class Daemon:
         at_an_address(self.folder, self.root)
 
     def start(self, wait: bool = True, **extra) -> "Daemon":
-        beside, self.beside = self.beside, None  # one that is started again leaves the user's executor as it is, which connects anew (JOB-05)
+        beside, self.beside = self.beside, None  # one that is started again leaves the stack's executor as it is, which connects anew (JOB-05)
         self.stop()
         self.beside = beside
         self.ready()
@@ -1035,7 +1035,7 @@ class UserFiles:
     def watching(self, *paths, within: float = 30) -> None:
         """Until the service has asked for each of `paths` to be watched."""
         assert until(lambda: {str(p) for p in paths} <= self.watched, within, 0.05), \
-            f"USR-04, USR-05: the service did not ask the user's executor to watch {[str(p) for p in paths]}: it asked {self.asked}"
+            f"USR-04, USR-05: the service did not ask the stack's executor to watch {[str(p) for p in paths]}: it asked {self.asked}"
 
     def becomes(self, path, version="") -> None:
         self.made += 1
@@ -1174,7 +1174,7 @@ class Carried:
         self.proc.stdin.close()
 
 
-RUNNING: list = []  # the user's executors this process started
+RUNNING: list = []  # the stack's executors this process started
 
 
 class UsersExecutor(Daemon):
@@ -1227,7 +1227,7 @@ def has_executor(root: Path = REPO) -> bool:
 
 def settings_of(sb) -> Path:
     """The settings directory (SET-31) of a test that uses `sb`: a directory of its own beside HOME, made and named in `sb`'s environment. Never one that HOME, or
-    anything else of the user's, lies in: the jobs of the user's executor give nothing of the settings directory (ARCHITECTURE.md, The lock of a refreshed login), so
+    anything else of the user's, lies in: the jobs of the stack's executor give nothing of the settings directory (ARCHITECTURE.md, The lock of a refreshed login), so
     the user's agents' directories and logins would be refused with it. What a shared fixture (support.plugins') put in `sb.tmp` as its settings directory
     is moved here."""
     folder = sb.tmp / "settings"
@@ -1516,7 +1516,7 @@ def run_credentials(stage) -> Path:
 
 def host_environment(home, env) -> Path:
     """The shared harness's, and what install.sh leaves beside the environment file it writes (prepare()): the services'
-    addresses in it, the driver's and the user's executor's tokens. No program takes the addresses from the file (INST-90): `env`, which
+    addresses in it, the driver's and the stack's executor's tokens. No program takes the addresses from the file (INST-90): `env`, which
     the test starts its own with, gets the test's where it has none."""
     file = harness_environment(home, env)
     if os.environ.get(ADDRESSES):

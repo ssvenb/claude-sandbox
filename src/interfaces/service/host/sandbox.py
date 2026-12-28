@@ -138,6 +138,10 @@ class Client:
     def remove(self, sid):
         return self.call("remove", id=sid)
 
+    def log(self, sid) -> list[dict]:
+        """SBX-60: [{container, log}], the end of the log of each of the run's own containers."""
+        return self.call("log", id=sid)
+
     def attach(self, sid, **from_):
         """A session's conversation and what follows. Of a terminal's, `most` bytes of what it
         printed last come first (all of it with most=None), or what it printed from its byte

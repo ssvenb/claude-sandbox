@@ -160,7 +160,7 @@ def test_AGT_92_what_is_wrong_with_one_is_named_with_its_manifest_and_its_key(ma
 
 
 def test_STK_05_host_packages_are_names_of_debian_packages():
-    """What the host image installs (src/orchestration/host/stack.py, which refuses another)."""
+    """What the runs' image installs (src/orchestration/host/stack.py, which refuses another)."""
     for owner, path in OWNERS:
         packages = json.loads(path.read_text()).get("hostPackages", [])
         assert isinstance(packages, list) and all(isinstance(p, str) and re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", p) for p in packages), f"{owner}: {packages}"
@@ -252,7 +252,7 @@ def test_scripts_run_directly_are_executable_in_git():
     listed = subprocess.run(["git", "ls-files", "-s"], cwd=REPO, capture_output=True, text=True,
                             check=True).stdout
     modes = {line.split("\t")[1]: line.split()[0] for line in listed.splitlines()}
-    direct = ["run.sh", "install.sh", "src/services/sandbox/host/holder.py", "src/services/sandbox/host/daemon.py",
+    direct = ["run.sh", "install.sh", "src/interfaces/driver/host/holder.py", "src/services/sandbox/host/daemon.py",
               "src/orchestration/container/agent-setup.sh", "src/orchestration/host/configure-build-cache.sh",
               "src/interfaces/driver/host/executor.py", "src/services/credproxy/host/proxy.py", "src/services/credproxy/container/forward.py"] + [
         path for path in modes if re.match(r"plugins/(?!.*/tests/).+/(host|root|bin)/", path) and not path.endswith(".sh")

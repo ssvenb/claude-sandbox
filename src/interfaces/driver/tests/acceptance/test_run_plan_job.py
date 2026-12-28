@@ -269,7 +269,7 @@ def test_USR_02_a_start_the_settings_stand_in_the_way_of_is_refused_naming_what(
 
 
 def test_JOB_06_USR_02_without_the_stacks_executor_no_run_is_started_and_the_driver_names_it(planned):
-    """JOB-06, USR-02: no user's executor is connected to the sandbox service: the start fails with a message that names it, and there is no session."""
+    """JOB-06, USR-02: no stack's executor is connected to the sandbox service: the start fails with a message that names it, and there is no session."""
     planned.service.executor.stop()
     try:
         done = planned.drive()

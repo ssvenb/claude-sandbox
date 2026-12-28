@@ -12,7 +12,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import PORTS
-from acceptance.stack_host import DRIVER, GID, HOME, KEPT, NAME, STATE, UID, Up, answering, as_a_driver
+from acceptance.stack_host import DRIVER, GID, HOME, HOME_STATE, KEPT, NAME, UID, Up, answering, as_a_driver
 from real.acceptance.stack.stack_runs import PROJECT, Runs, inside, lay_out, names, networks, token_of
 
 LOGINS = f"{KEPT}/state/agent/logins"  # what the agent service keeps, a file each by the agent's name (src/orchestration/spec/ARCHITECTURE.md, What each service keeps)
@@ -257,7 +257,7 @@ def test_SBX_58_SBX_57_SEC_132_USR_23_USR_01_a_first_sign_in_from_its_link_to_th
     assert stack.until(lambda: not stack.there(c["Id"]) and not of_sign_ins(stack), 60), f"SBX-57: left: {sign_ins(stack)}, {of_sign_ins(stack)}"
     assert ask(stack, "signed_in").get("ok") is True, "AGS-16"
     assert stack.run(f"test -d {KEPT}/state/sessions").status == 0, "the check itself: what the sandbox keeps is elsewhere"
-    left = [at for at in stack.sh(f"grep -rl of-the-new-login {KEPT} {STATE} /var/lib/claude-sandbox /run/claude-sandbox /run/claude-sandbox-stack 2>/dev/null; true").splitlines() if not at.endswith("/logins/claude")]
+    left = [at for at in stack.sh(f"grep -rl of-the-new-login {KEPT} {HOME_STATE} /var/lib/claude-sandbox /run/claude-sandbox /run/claude-sandbox-stack 2>/dev/null; true").splitlines() if not at.endswith("/logins/claude")]
     logged = "of-the-new-login" in stack.sh("journalctl --no-pager -o cat; true")
     assert not left and not logged, f"SEC-132: the login is in {left or 'the journal'}"
 

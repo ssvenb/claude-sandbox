@@ -9,6 +9,8 @@ leaves it running, and the web UI lists it as it lists its own.
     run.sh --list                the sessions held on this machine, whoever started them
     run.sh --attach <id>         attaches this terminal to one of them (by session or run id)
     run.sh --stop <id>           stops one and forgets it
+    run.sh --log <id>            prints the end of the logs of the run's own containers, also once the session has ended,
+                                 with or without a terminal (INST-163)
     run.sh --sweep-runs          deletes for good the runs kept after their last session was deleted
                                  that nothing keeps any more (SVC-61), with or without a terminal
     run.sh --export FILE         writes all that the user has entered into FILE; --import FILE enters what one holds (carry.py), with or
@@ -36,6 +38,7 @@ COLUMNS = ("SESSION", "PROJECT", "RUN", "ROLE", "PARENT", "STATUS", "STARTED", "
 OURS = ("       {0} --list           the sessions held on this machine, whoever started them\n"
         "       {0} --attach <id>    attach this terminal to one (Ctrl-P Ctrl-Q detaches; it runs on)\n"
         "       {0} --stop <id>      stop one and forget it\n"
+        "       {0} --log <id>       print the end of its run's own containers' logs\n"
         "       {0} --sweep-runs     delete for good the kept runs nothing keeps any more\n" + carry.HELP)
 STOPPING = 30  # seconds a stopped session is given to end
 STACK = ROOT / "src/orchestration/host/stack.py"  # the runtime's program that asks the broker, which is its to ask (install.sh starts it too)
@@ -154,6 +157,15 @@ def stop(held, s):
     return 0
 
 
+def show_logs(held, s):
+    """INST-163: each container's log under a line that names it."""
+    for one in held.log(s["id"]):
+        say(f"▸ {one['container']}")
+        if text := one["log"].removesuffix("\n"):
+            say(text)
+    return 0
+
+
 def main(argv, prog="run.sh"):
     try:
         if argv == ["--sweep-runs"]:  # SVC-61
@@ -164,11 +176,13 @@ def main(argv, prog="run.sh"):
         if argv == ["--list"]:
             say("\n".join(listing(connect(prog).list())))
             return 0
-        if argv[:1] in (["--attach"], ["--stop"]) and len(argv) == 2:
+        if argv[:1] in (["--attach"], ["--stop"], ["--log"]) and len(argv) == 2:
             held = connect(prog)
             s = held.find(argv[1])
             if argv[0] == "--stop":
                 return stop(held, s)
+            if argv[0] == "--log":
+                return show_logs(held, s)
             if not in_a_terminal():
                 raise sessions.Conflict("--attach needs a terminal")
             return attached(held, s, prog, redraw=s["exit"] is None)

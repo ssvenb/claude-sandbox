@@ -26,7 +26,7 @@ import re
 import secrets
 import shlex
 
-from acceptance.stack_host import NAME, SETTINGS, STATE, as_a_driver, kept, places
+from acceptance.stack_host import NAME, SETTINGS, STATE, as_a_driver, kept, of_itself, places
 
 GROUP, PROJECT, TOKEN = "g", "p", "of-the-agents-login"
 CODER, LEAD, HELPER = "coder", "lead", "helper"
@@ -231,7 +231,7 @@ def container(host, name: str) -> dict:
 
 def mounted(host, name: str) -> dict:
     """{where in the running container: what the sandbox calls its source, a path of the stack's volume (stack_host.places), or else Docker's word on it}; Docker itself is told a place of root's."""
-    found = {m["Destination"]: f"{m['Type']} {m['Source']}" for m in container(host, name)["Mounts"] if m["Type"] != "tmpfs"}
+    found = {m["Destination"]: f"{m['Type']} {m['Source']}" for m in container(host, name)["Mounts"] if m["Type"] != "tmpfs" and not of_itself(m["Destination"])}
     its = json.loads(host.python("import json, os, sys\nprint(json.dumps({at: '%d:%d' % (os.stat(sys.argv[1] + at).st_dev, os.stat(sys.argv[1] + at).st_ino) for at in sys.argv[2:]}))",
                                  f"/proc/{container(host, name)['State']['Pid']}/root", *found, user="root"))
     known = places(host)

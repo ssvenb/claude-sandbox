@@ -12,6 +12,7 @@ of the session before.
     contained.siblings(sid, run, kind)         and what one beside it has that takes routes, on its own network of that kind (NET-03, SBX-36)
     contained.network(sid, run, …)             a network of the session's, made where it is not there, the services on it that belong there
     contained.said(name)                       the container's last lines (SBX-35)
+    contained.kept(sid, name)                  the end of the container's log kept with the session, before it is removed; contained.logs(sid) what those there are have in it (SBX-60)
     contained.clear(sid)                       every container, network and secret of the session gone (SBX-33, NET-07)
     contained.follow()                         as long as the service: the containers there are and what becomes of them (SBX-34), told the service
                                                (found, container_ended); each service's connected to the runs' networks as it starts (NET-06). Of a container
@@ -22,13 +23,12 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
-import socket
 import sys
 import threading
 import time
-from pathlib import Path
 
-from common.host import DEBUG_ENV, Repeated, debug_on
+from common.host import DEBUG_ENV, SANDBOX, Repeated, debug_on
+from orchestration.host.image import RUNS
 from orchestration.host.runtime import ENV_NAME, PortError
 from services.interface import wire
 from services.interface.wire import Error
@@ -41,9 +41,11 @@ SERVICE, SERVICES = "claude-sandbox.service", {KIND: "service"}  # a service's c
 RELAY, RELAYS = "relay", {KIND: "relay"}  # and that of a driver's container that passes requests on, which is no service's: on the networks of what is `served` (NET-03) it is as one is
 ON = "claude-sandbox.services"  # a network's label: the services that are on it, by their names, a comma between two
 AT = wire.AT  # where its secret is mounted
-IMAGE = "claude-sandbox-host"  # the host image, where this service is itself in no container of it (a test's)
-PROGRAM = Path(__file__).resolve().parent / "process.py"  # what a plugin's process's container starts, and the process's own program follows
+# The programs of the runs' image (STK-38) that its containers start: at the same place there as here, and in this service's own image not at all. A session's holder,
+# whom the run's process follows, and what lays out what a plugin's process is handed, whom that process's own program follows.
+HOLDER, PROGRAM = (SANDBOX / f"src/interfaces/driver/host/{name}.py" for name in ("holder", "process"))
 ENDS = 30.0  # seconds a plugin's process has to end after its SIGTERM (SBX-38)
+LOG = 1 << 20  # bytes of the end of each container's log that are kept with the session (SBX-60)
 LAST = 20  # lines of what a container said that are shown of one that did not come up
 LEAVES = 17.0  # seconds an executor's container has to end by itself: what the run's job left has 5 s after its SIGTERM (JOB-11), 10 more to die, and 2 to say so
 LOOK = 0.1  # seconds between two looks at whether it has
@@ -61,7 +63,6 @@ def secret(kind: str, sid: str) -> str:
 class Contained:
     def __init__(self, service):
         self.service = service
-        self.image = None  # the ID of the image this service's own container is of, once it is known
         self.reached = threading.Event()  # the runtime has answered since the service started, which is on the runs' networks since
         self.first = True  # until the runs' containers there are have been heard of once
 
@@ -80,13 +81,6 @@ class Contained:
         for key, data in values.items():
             self.ask("secret.put", {"name": secret(kind, sid), "key": key, "data": data})
 
-    def own_image(self) -> str:
-        """SBX-32: the image this service's own container runs from, by its ID: its name may lead to a newer one by now."""
-        if self.image is None:
-            mine = [c for c in self.services() if c["id"].startswith(socket.gethostname())]
-            self.image = mine[0]["image"] if mine else IMAGE
-        return self.image
-
     def start(self, kind: str, sid: str, run: str, argv: list, outbound: bool = False) -> str:
         """The container of that kind started, its program `argv`: its name. Its environment is the image's and what is this service's to say (USR-16)."""
         self.ask("workload.run", self._own(kind, sid, sid, run, argv, outbound))
@@ -97,7 +91,7 @@ class Contained:
         networks = [{"name": self.network(sid, run, kind="own", services=wire.SERVICES)},
                     *([{"name": self.network(sid, run, kind="own-out", outbound=True)}] if outbound else [])]
         return {
-            "name": container(kind, of), "image": self.own_image(), "labels": {KIND: kind, **self.labels(sid, run)}, "command": argv[0], "args": list(argv[1:]),
+            "name": container(kind, of), "image": RUNS, "labels": {KIND: kind, **self.labels(sid, run)}, "command": argv[0], "args": list(argv[1:]),
             "env": {**(env or {}), "HOME": str(self.service.home), wire.ADDRESSES: wire.named(), wire.HANDED: AT, wire.SESSION: sid, **({DEBUG_ENV: "debug"} if debug_on() else {})},
             "user": f"{os.getuid()}:{os.getgid()}", "unprivileged": True, "reaper": True, "networks": networks, "host_services": outbound,
             "mounts": [{"source": {"secret": secret(kind, of)}, "target": AT, "readonly": True}]}
@@ -160,11 +154,34 @@ class Contained:
                 return f"; the last it said:\n{lines}"
         return ""
 
+    def logs(self, sid: str) -> list[dict]:
+        """SBX-60: of each of the session's containers that are there, as STK-11 has them, {"id", "container", "started", "log"}: the end of its log, in bytes, as it is now."""
+        there = [c for c in self.ask("workload.list", {"labels": {SESSION: sid, HOME: self.home()}}) if c["labels"].get(KIND) in (RUN, EXECUTOR, PROCESS)]
+        found = []
+        for c in there:
+            with contextlib.suppress(Error):  # it went meanwhile, and what is kept of it says it
+                found.append({"id": c["id"], "container": c["name"], "started": c["started"], "log": self.ask("workload.log", {"name": c["id"]}).encode()[-LOG:]})
+        return found
+
+    def kept(self, sid: str, name: str) -> None:
+        """SBX-60: the end of the log of the container `name`, its name or its ID, kept with the session, unless there is no such container. One that cannot be kept is said, and holds nothing back."""
+        try:
+            c = self.ask("workload.inspect", {"name": name})
+        except Error as e:
+            if e.kind == "not_found":
+                return
+            raise
+        try:
+            log = self.ask("workload.log", {"name": c["id"]}).encode()[-LOG:]
+            self.service.sessions.keep_log(sid, {"id": c["id"], "container": c["name"], "started": c["started"], "log": log})
+        except (Error, PortError) as e:
+            self.service.log.warning(f"session {sid}: the log of its container {c['name']} cannot be kept: {e.message}; it goes with the container")
+
     def clear(self, sid: str) -> None:
         """Each tried, whatever becomes of the others; Error, once each was, where one is left. The executor's container ends by itself once its run's job has: it
         is given the time that what the job left has for it (JOB-11)."""
         self._leaves(container(EXECUTOR, sid))
-        steps = [lambda k=kind: self.ask("workload.remove", {"name": container(k, sid)}) for kind in (RUN, EXECUTOR)]
+        steps = [lambda n=container(kind, sid): (self.kept(sid, n), self.ask("workload.remove", {"name": n})) for kind in (RUN, EXECUTOR)]
         steps += [lambda k=kind: self.ask("secret.remove", {"name": secret(k, sid)}) for kind in (RUN, EXECUTOR, AGENT, SIBLING)]
         steps.append(lambda: [self.ask("network.remove", {"name": n["name"]}) for n in self.ask("network.list", {"labels": {SESSION: sid, HOME: self.home()}})])
         left = []

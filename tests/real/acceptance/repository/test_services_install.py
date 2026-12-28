@@ -1,6 +1,7 @@
 """What install.sh leaves alone on the host since the sandbox runs in the stack's containers: it registers no systemd user unit and needs neither a user session of systemd's nor lingering, and makes no key and no token (REQUIREMENTS.md › Installation and running: INST-158; › Services › Service daemons: SVC-05; › The services' containers: STK-29; SECURITY.md:
 SVC-29, SEC-99), over a host of stand-ins (installers.py): the files it writes, and the systemctl and loginctl calls it makes. On a real systemd: test_stack_secrets.py, test_stack.py."""
 import os
+import shutil
 
 import pytest
 from support.harness import REPO
@@ -14,8 +15,12 @@ STATE = ".local/state/claude-sandbox"  # where the keys were
 # --- INST-158 ---------------------------------------------------------------------------------------------
 
 def of_this_repository(host):
-    """A checkout with this repository's drivers but the web driver, whose image the host of stand-ins cannot build: their manifests as they are, and whatever their programs are called."""
-    return host.checkout(**{name: ((REPO / "drivers" / name / "driver.json").read_text(), {"serve.sh": "", "run.sh": ""}) for name in ("cli", "orchestrator")})
+    """A checkout with this repository's drivers but the web driver, whose pages this file is not about: their manifests and their programs as they are, of which the drivers' image is built (STK-38)."""
+    names = ("cli", "orchestrator")
+    root = host.checkout(**dict.fromkeys(names, (None, {})))
+    for name in names:
+        shutil.copytree(REPO / "drivers" / name, root / "drivers" / name, dirs_exist_ok=True, ignore=shutil.ignore_patterns("tests", "spec", "__pycache__"))
+    return root
 
 
 @pytest.mark.parametrize("session", ["with a user session of systemd's", "without one"])

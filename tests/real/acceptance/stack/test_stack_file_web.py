@@ -42,18 +42,18 @@ def binds(its: dict) -> list[dict]:
     """What it has mounted but a tmpfs, each in the long form."""
     found = its.get("volumes") or []
     assert all(isinstance(v, dict) for v in found), f"SEC-109: a mount in the short form, by which Docker makes a missing source: {found}"
-    return [v for v in found if v["type"] != "tmpfs"]
+    return [v for v in found if v["type"] != "tmpfs" and v["target"] not in ("/etc/passwd", "/etc/group") and not v["target"].startswith(("/etc/ssl/", "/usr/local/share/ca-certificates"))]  # nor what each container is handed of itself (STK-40, STK-16)
 
 
 # --- STK-30, STK-35: which, and from which image ---------------------------------------------------------------------------------------------------------------------------
 
 def test_STK_30_STK_34_STK_35_each_runs_the_image_that_is_its_own(file):
-    """STK-42, STK-30, STK-02, STK-34, STK-35: the web driver and the orchestrator driver run the host image, by a program of their own under /opt/claude-sandbox; the web server `claude-sandbox-web-server`; the sign-in oauth2-proxy's official image, named by its digest. Compose builds and fetches none of them by itself."""
+    """STK-42, STK-30, STK-02, STK-34, STK-35: the web driver and the orchestrator driver run the drivers' image, by a program of their own under /opt/claude-sandbox; the web server `claude-sandbox-web-server`; the sign-in oauth2-proxy's official image, named by its digest. Compose builds and fetches none of them by itself."""
     for name in DRIVERS:
         its = of(file, name)
         words = [*(its.get("entrypoint") or []), *(its.get("command") or [])]
-        assert its["image"].partition(":")[0] == "claude-sandbox-host" and [w for w in words if w.startswith(f"/opt/claude-sandbox/drivers/{name}/")], f"STK-30: {name}: {its['image']} {words}"
-    assert of(file, "web-server")["image"].partition(":")[0] == "claude-sandbox-web-server", f"STK-34: {file['services']['web-server']['image']}"
+        assert re.search(r"(^|/)claude-sandbox-drivers(?=$|[:@])", its["image"]) and [w for w in words if w.startswith(f"/opt/claude-sandbox/drivers/{name}/")], f"STK-30: {name}: {its['image']} {words}"
+    assert re.search(r"(^|/)claude-sandbox-web-server(?=$|[:@])", of(file, "web-server")["image"]), f"STK-34: {file['services']['web-server']['image']}"
     assert re.fullmatch(SIGN_IN_IMAGE, of(file, "sign-in")["image"]), f"STK-35: {file['services']['sign-in']['image']}"
     for name in NEW:
         assert "build" not in file["services"][name] and file["services"][name].get("pull_policy") == "never", f"STK-35: {name}: {file['services'][name].get('pull_policy')}"
@@ -78,7 +78,7 @@ def test_SEC_110_SEC_107_STK_11_it_is_NAMEs_with_nothing_to_gain(file, name):
 def test_SEC_124_a_driver_has_the_drivers_token_and_the_environment_file_and_no_more(file, host, name):
     """SEC-124, SEC-129, STK-14 (ARCHITECTURE.md, The stack): read-only, from root's places: the driver's token and the environment file, each at its place in the home, and nothing else: no key, no directory of the home, no socket."""
     found = binds(of(file, name))
-    assert {v["target"] for v in found} == {f"{host.svc_home}/{STATE}/driver.token", f"{host.svc_home}/.config/claude-sandbox/environment"}, f"SEC-124: {name} mounts {[v['target'] for v in found]}"
+    assert {v["target"] for v in found} == {f"/home/sandbox/{STATE}/driver.token", "/home/sandbox/.config/claude-sandbox/environment"}, f"SEC-124: {name} mounts {[v['target'] for v in found]}"
     assert all(v["type"] == "bind" and v.get("read_only") is True and v["source"].startswith(STAGED) and v["bind"]["create_host_path"] is False for v in found), f"SEC-109: {found}"
     assert not (named := [v["source"] for v in found if re.search("key|executor", v["source"])]), f"SEC-124: {named}"
 

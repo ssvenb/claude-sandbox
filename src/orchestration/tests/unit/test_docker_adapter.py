@@ -165,6 +165,14 @@ def test_LOG_26_what_a_build_prints_is_told_as_it_comes(on, tmp_path):
     assert runtime.ask("image.build", {"name": "claude-sandbox-x", "context": str(tmp_path)})["output"]  # held, where nobody hears it
 
 
+@pytest.mark.parametrize("target", [None, "runs"])
+def test_STK_39_of_a_recipe_with_several_stages_the_one_that_is_named_is_built(on, tmp_path, target):
+    runtime, fake = on()
+    runtime.ask("image.build", {"name": "claude-sandbox-x", "context": str(tmp_path), **({"target": target} if target else {})})
+    [asked] = fake.calls("build")
+    assert (asked[asked.index("--target") + 1] if "--target" in asked else None) == target
+
+
 def test_a_build_nobody_waits_for_is_ended(on, tmp_path):
     runtime, fake = on(on_build="echo started; exec sleep 60\n")
     said, began = [], time.monotonic()

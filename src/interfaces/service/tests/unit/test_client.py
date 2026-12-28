@@ -48,6 +48,13 @@ def test_the_drivers_and_the_executors_tokens_are_their_files(services_home):
         assert client.file_token(identity, services_home.env) == token(services_home.path, identity)
 
 
+def test_SEC_124_the_users_executor_has_its_token_beside_its_own_socket_where_its_home_is_the_users(services_home, monkeypatch, tmp_path):
+    monkeypatch.setattr(client, "ELSEWHERE", tmp_path)
+    (tmp_path / "executor.token").write_text("executor.beside\n")
+    (tmp_path / "executor.token").chmod(0o600)
+    assert client.file_token("executor", {"HOME": "/nowhere"}) == "executor.beside" and client.file_token("driver", services_home.env) == token(services_home.path, "driver")
+
+
 @pytest.mark.parametrize("how, why", [("missing", "is missing: run ./install.sh to write it"), ("a link", "is a link"),
                                       ("open", "open to its group or others"), ("empty", "is empty"), ("a directory", "is not a regular file")])
 def test_SEC_100_a_token_file_that_is_not_the_users_alone_is_not_taken(services_home, how, why):

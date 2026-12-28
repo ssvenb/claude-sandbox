@@ -12,7 +12,7 @@ import pytest
 from acceptance import stack_host
 from acceptance.migrating import (BROKER, COPY, ENVIRONMENT, KEY, LAUNCHER, OLD_UNITS, SANDBOX_UNIT, SESSIONS, SWEEP, TOKENS, UNITS, about, active, at_home, differ, differs, events, held, hold, in_volume, installed, left, let, listing, migrate, plant,
                                   sizes, small_disk, snapshot, there)
-from acceptance.stack_host import BEFORE, DATA, HOME, KEPT, STATE, UID, VOLUME
+from acceptance.stack_host import BEFORE, HOME, HOME_DATA as DATA, HOME_STATE as STATE, KEPT, UID, VOLUME
 
 
 @pytest.fixture

@@ -110,7 +110,7 @@ model checks have passed, and only where the digest of what it is built from (CI
 image the tag `main` names (CI-41) or that one cannot be read (CI-42); the Mermaid check does not hold it up (CI-34). Where that digest differs or cannot be compared, the push runs every unit test
 first, whichever files it changes, so that no image holds code whose unit tests failed on an earlier push (CI-44). An image that holds an
 agent's program, or anything whose licence does not let it be passed on, is not pushed (CI-43). No image but these four is pushed (CI-37, not
-drawn). The archive of the host's part follows the tags (CI-49, CI-50, not drawn). What the pushing job may reach and what the image may not hold (CI-38, CI-39, CI-51) are SECURITY.md's.
+drawn). The archive of the host's part follows the tags (CI-49, CI-50), and none is put on the release where an image that is due was not pushed (CI-56; none of it drawn). What the pushing job may reach and what the image may not hold (CI-38, CI-39, CI-51) are SECURITY.md's.
 
 The auto-merge is modelled apart from the event: one pull request as it is when CI looks at it, and whether
 CI merges it (CI-24) or leaves it to a person (CI-27). What counts as an approval (CI-28) and a fork

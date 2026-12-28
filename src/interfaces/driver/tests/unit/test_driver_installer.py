@@ -228,21 +228,21 @@ def stack(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     i = install_of(tmp_path, monkeypatch, "--env", "MINE")
     monkeypatch.setenv("MINE", "x")
-    i.calls, i.fails, i.runs, i.told, i.last, i.options = [], set(), True, {}, [], {"without": [], "a-driver": {"port": 1}, "flags": [["--env", "MINE"]]}
+    i.calls, i.fails, i.runs, i.told, i.last, i.options = [], set(), True, {}, [], {"without": [], "a-driver": {"port": 1}, "flags": [["--env", "MINE"]], "images": {}, "authorities": "x"}
 
     def run(argv, **how):
         name, args = Path(argv[2]).name, argv[3:]
         assert argv[1] == "-I" and argv[0] == sys.executable and args.pop() == str(i.root)
         i.calls.append(("program", name, *args))
         i.told[(name, *args)] = how
-        return Completed(json.dumps({"options": i.options, "flags": i.last, "published": "a-driver" in i.options}) if args == ["options"] else "", 1 if i.calls[-1][1:] in i.fails else 0)
+        return Completed(json.dumps({"options": i.options, "flags": i.last}) if args == ["options"] else "", 1 if i.calls[-1][1:] in i.fails else 0)
     monkeypatch.setattr(installer.subprocess, "run", run)
     monkeypatch.setattr(installer.Install, "systemd", lambda self: i.runs)
     return i
 
 
-ALL = [("stack.py", "check"), ("stack.py", "options"), ("stack.py", "build"), ("stack.py", "build-web-server"), ("stack.py", "up"), ("stack.py", "ready")]
-OPTIONS, UP = ALL[1], ALL[4]
+ALL = [("stack.py", "check"), ("stack.py", "options"), ("stack.py", "build"), ("stack.py", "up"), ("stack.py", "ready")]
+OPTIONS, BUILD, UP = ALL[1:4]
 
 
 def test_STK_06_STK_28_the_stack_is_brought_up_by_the_options_worked_out_before_anything_changed(stack):
@@ -270,10 +270,16 @@ def test_STK_09_a_step_that_fails_ends_the_install(stack, failing):
     assert stack.calls[-1] == ("program", *failing)
 
 
-def test_INST_26_without_the_driver_that_is_published_no_image_of_its_server_is_built(stack):
-    del stack.options["a-driver"]
+def test_INST_26_STK_39_a_clones_images_are_built_by_which_drivers_are_left_out(stack):
+    stack.args.skip = ["a-driver"]
     stack.run()
-    assert ("program", "stack.py", "build-web-server") not in stack.calls and "a-driver" not in json.loads(stack.told[UP]["input"])
+    assert json.loads(stack.told[BUILD]["input"]) == {"without": ["a-driver"]}
+
+
+def test_STK_05_out_of_the_archive_nothing_is_built_and_roots_program_is_told_the_images(stack):
+    stack.options["images"] = {"i": "sha256:" + "0" * 64}
+    stack.run()
+    assert [c[1:] for c in stack.calls] == [one for one in ALL if one != BUILD] and json.loads(stack.told[UP]["input"])["images"] == stack.options["images"]
 
 
 def test_the_drivers_flags_are_handed_over_by_the_option_each_becomes(stack, two):

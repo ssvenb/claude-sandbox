@@ -204,46 +204,54 @@ def test_the_services_are_those_the_wire_and_the_storage_port_name():
 
 # --- the containers of a run's own processes (SEC-110) ------------------------------------------------
 
-HOST = {"Id": "sha256:" + "5" * 64, "RepoTags": ["claude-sandbox-host:latest"], "Config": {"Labels": {api.HOST_LABEL: "1", api.OWNER: str(ME)}}}
-BEFORE = {**HOST, "Id": "sha256:" + "4" * 64, "RepoTags": []}  # the host image of before an update, which the service that asks may run still
+RUNS = {"Id": "sha256:" + "5" * 64, "RepoTags": [f"{api.RUNS_IMAGE}:latest"], "Config": {"Labels": {"claude-sandbox.host-image": api.RUNS_IMAGE}}}
 
 
-def runs_own(tmp_path, images, image, kind="run", **more):
-    r = Recorded([str(tmp_path)], {"claude-sandbox-host": HOST, HOST["Id"]: HOST, **images})
+def runs_own(tmp_path, images, image, kind="run", kept=None, **more):
+    r = Recorded([str(tmp_path)], {api.RUNS_IMAGE: RUNS, RUNS["Id"]: RUNS, **images})
+    r.broker.kept = str(kept or tmp_path / "nothing")
     r.allow_image = lambda image: r.images[image]  # whichever containers there are of it
     r.execute("sandbox.create", {"name": "claude-sandbox-run-x", "image": image, "user": f"{ME}:7", "drop_capabilities": True, "labels": {api.KIND: kind}, **more})
     return r.bodies
 
 
 @pytest.mark.parametrize("kind", api.OWN_KINDS)
-@pytest.mark.parametrize("labels", [HOST["Config"]["Labels"], {}], ids=["", "built by hand"])
-def test_SEC_110_a_runs_own_container_is_of_the_host_image_by_its_name_its_id_or_as_one_of_before_an_update(tmp_path, kind, labels):
-    now = {**HOST, "Config": {"Labels": labels}}
-    images = {"claude-sandbox-host": now, now["Id"]: now, BEFORE["Id"]: BEFORE}
-    for image, its in (("claude-sandbox-host", now), (now["Id"], now), (BEFORE["Id"], BEFORE)):
-        [(_, body)] = runs_own(tmp_path, images, image, kind)
-        assert body["Image"] == its["Id"] and body["HostConfig"]["ReadonlyRootfs"] is True
+@pytest.mark.parametrize("image", [api.RUNS_IMAGE, RUNS["Id"]], ids=["its name", "its ID"])
+def test_SEC_110_a_runs_own_container_is_of_the_runs_image(tmp_path, kind, image):
+    [(_, body)] = runs_own(tmp_path, {}, image, kind)
+    assert body["Image"] == RUNS["Id"] and body["HostConfig"]["ReadonlyRootfs"] is True
 
 
-@pytest.mark.parametrize("its", [{"RepoTags": ["claude-sandbox-x:latest"], "Config": {"Labels": {}}}, {"RepoTags": ["claude-sandbox-x:latest"], "Config": HOST["Config"]},
-                                 {"RepoTags": [], "Config": {"Labels": {api.HOST_LABEL: "1", api.OWNER: str(ME + 1)}}}, {"RepoTags": [], "Config": {"Labels": {api.HOST_LABEL: "1"}}}, {"RepoTags": None, "Config": None}],
-                         ids=["another", "built on the host image", "another user's of before", "nobody's of before", "one without a word"])
+@pytest.mark.parametrize("its", [{"RepoTags": ["claude-sandbox-services:latest"], "Config": {"Labels": {"claude-sandbox.host-image": "claude-sandbox-services"}}}, {"RepoTags": ["claude-sandbox-x:latest"], "Config": RUNS["Config"]},
+                                 {"RepoTags": [], "Config": RUNS["Config"]}, {"RepoTags": None, "Config": None}], ids=["the services'", "built on the runs'", "the runs' of before", "one without a word"])
 def test_SEC_110_a_runs_own_container_of_another_image_is_refused(tmp_path, its):
     image = "sha256:" + "6" * 64
-    with pytest.raises(broker.Refused, match="of the host image, claude-sandbox-host, alone"):
+    with pytest.raises(broker.Refused, match="of the runs' image, claude-sandbox-runs, alone"):
         runs_own(tmp_path, {image: {"Id": image, **its}}, image)
 
 
-def test_SEC_110_without_a_host_image_no_other_passes_for_it(tmp_path):
-    r = Recorded([str(tmp_path)])
-    assert r.is_host_image({"Id": "sha256:" + "6" * 64}) is False
+def test_SEC_110_without_an_image_of_the_runs_no_other_passes_for_it(tmp_path):
+    assert Recorded([str(tmp_path)]).runs_image() is None
+
+
+@pytest.mark.parametrize("kind", [*api.OWN_KINDS, "project"])
+@pytest.mark.parametrize("store", ["the authorities\n", ""], ids=["a store", "none"])
+def test_STK_40_STK_16_a_runs_own_container_is_handed_its_account_and_the_hosts_authorities_and_no_other_is(tmp_path, kind, store):
+    """Where the host has no store, Debian's of the image hold."""
+    folder = tmp_path / "kept" / str(ME)
+    folder.mkdir(parents=True)
+    (folder / "passwd").write_text("sandbox:x:7:7::/home/sandbox:/bin/sh\n")
+    (folder / "authorities.crt").write_text(store)
+    [(_, body)] = runs_own(tmp_path, {}, api.RUNS_IMAGE, kind, kept=tmp_path / "kept")
+    wanted = [f"{folder}/passwd:/etc/passwd:ro", *([f"{folder}/authorities.crt:/etc/ssl/certs/ca-certificates.crt:ro"] if store else [])]
+    assert body["HostConfig"]["Binds"] == (wanted if kind in api.OWN_KINDS else [])
 
 
 def test_SEC_110_no_image_makes_its_containers_a_runs_own(tmp_path):
     """The kind would be the container's, and nothing of what one of it has to be was looked at."""
-    image = {**HOST, "Config": {"Labels": {**HOST["Config"]["Labels"], api.KIND: "executor"}}}
+    image = {**RUNS, "Config": {"Labels": {**RUNS["Config"]["Labels"], api.KIND: "executor"}}}
     with pytest.raises(broker.Refused, match="by its request alone"):
-        runs_own(tmp_path, {"claude-sandbox-host": image}, "claude-sandbox-host", labels={})
+        runs_own(tmp_path, {api.RUNS_IMAGE: image}, api.RUNS_IMAGE, labels={})
 
 
 # --- mounts --------------------------------------------------------------------------------------
@@ -333,7 +341,7 @@ def test_SEC_118_the_broker_asks_docker_once_for_each_container_where_the_volume
 
 @pytest.mark.parametrize("more, allowed", [([], False), (["--allow-root", "{tmp}"], True)])
 def test_SEC_118_the_brokers_own_words_say_where_from(tmp_path, monkeypatch, more, allowed):
-    """main(): the home directory of --user's, whatever HOME says, and --allow-root; no other place, the certificates' among them."""
+    """main(): the home directory that the containers have, whoever --user is and whatever HOME says, and --allow-root; no other place, --user's own home among them."""
     made = []
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(broker.pwd, "getpwnam", lambda name: broker.pwd.struct_passwd((name, "x", ME, ME, "", "/home/of-the-unit", "")))
@@ -343,7 +351,7 @@ def test_SEC_118_the_brokers_own_words_say_where_from(tmp_path, monkeypatch, mor
     monkeypatch.setattr(broker.signal, "signal", lambda *a: None)
     broker.main(["--user", "u", *(m.format(tmp=tmp_path) for m in more)])
     [sources] = made
-    assert set(sources.inside) == {f"/home/of-the-unit/{d}" for d in broker.MOUNTED} and set(sources.roots) == ({str(tmp_path)} if allowed else set())
+    assert set(sources.inside) == {f"/home/sandbox/{d}" for d in broker.MOUNTED} and set(sources.roots) == ({str(tmp_path)} if allowed else set())
 
 
 def refused(argv, tmp_path, match=None):

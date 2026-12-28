@@ -16,7 +16,7 @@ from real.acceptance.stack.web_stack import DEMO, ROLE, SERVER, WEB, addresses, 
 
 RUNS, WITHIN, TRIES = 20, 10, 4  # NET-06: within 10 s
 # What the same connects take Docker by itself: a container that is nobody's put on each of these networks, one after another; ms.
-ALONE = """docker run --detach --name cs-test-pace --network none --entrypoint sleep claude-sandbox-host 600 >/dev/null && docker network disconnect none cs-test-pace
+ALONE = """docker run --detach --name cs-test-pace --network none --entrypoint sleep claude-sandbox-runs 600 >/dev/null && docker network disconnect none cs-test-pace
 began=$(date +%s%N); for n in $NETS; do docker network connect "$n" cs-test-pace || exit 1; done; echo $(( ($(date +%s%N) - began) / 1000000 )); docker rm --force cs-test-pace >/dev/null"""
 # In the web driver's container: how long its resolver takes for each name, asked for with a dot at its end, and what it answers; for one that is nobody's too.
 NAMED = """import json, socket, sys, time

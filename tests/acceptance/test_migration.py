@@ -9,7 +9,7 @@ import pytest
 from acceptance import stack_host
 from acceptance.migrating import (BIND, BROKER, DIRECTORIES, ENVIRONMENT, KEY, LAUNCHER, ORCHESTRATOR, OLD_UNITS, SCRIPT, SERVICES, SESSIONS, SWEEP, TOKENS, UNITS, WEB, container, differ, events, installed, left, listing, migrate, owned,
                                   snapshot)
-from acceptance.stack_host import BEFORE, HOME, NAME, STATE
+from acceptance.stack_host import BEFORE, HOME, HOME_STATE as STATE, NAME
 
 COPY = "/root/its own copy"
 SAID = "/run/migration-said"

@@ -1,9 +1,7 @@
 """src/services/sandbox/host/daemon.py's start_process: the containers of the plugins' processes (SBX-38, SBX-39), what each is handed, how it ends and what waits for that (SBX-14..SBX-16,
-SBX-26, NET-07), over a runtime of the test's (support/runtime.py); and process.py, such a container's first program. On a real Docker: tests/real/acceptance/stack/test_stack_plugin_processes.py."""
+SBX-26, NET-07), over a runtime of the test's (support/runtime.py). Such a container's first program, process.py: the driver interface's tests. On a real Docker: tests/real/acceptance/stack/test_stack_plugin_processes.py."""
 import base64
 import json
-import os
-import subprocess
 import sys
 import threading
 import types
@@ -15,7 +13,7 @@ from acceptance.services import Executor, address_of, greeted, token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
 from services.interface import server, wire
-from services.sandbox.host import contained, daemon as sandbox_daemon, planned, process
+from services.sandbox.host import contained, daemon as sandbox_daemon, planned
 
 RUN = "0a1b2c-1a2b3c4d"
 TOKEN = f"{planned.FURTHER}/g/token"
@@ -87,7 +85,7 @@ def test_SBX_38_NET_01_NET_04_SEC_110_a_process_has_a_container_like_the_executo
     name = sb.p.start_process("work", ["/p/work.py", "an argument"])
     assert name == sb.name("p", "work")
     asked, executor = sb.fake.workloads[name]["asked"], sb.fake.workloads[f"claude-sandbox-executor-{sb.sid}"]["asked"]
-    assert [asked["command"], *asked["args"]] == [sys.executable, "-I", process.__file__, "/p/work.py", "an argument"]
+    assert [asked["command"], *asked["args"]] == [sys.executable, "-I", str(contained.PROGRAM), "/p/work.py", "an argument"]
     assert {k: asked[k] for k in ("image", "user", "unprivileged", "reaper", "networks", "host_services")} == {k: executor[k] for k in ("image", "user", "unprivileged", "reaper", "networks", "host_services")}
     assert (asked["labels"][contained.KIND], asked["labels"][contained.SESSION], asked["labels"][contained.OF]) == ("plugin", sb.sid, RUN)
     assert asked["env"]["OF_THE_RUN"] == "1" and asked["env"]["PATH"] == sb.env["PATH"] and asked["env"][wire.ADDRESSES] == wire.named() and asked["env"][wire.HANDED] == wire.AT
@@ -292,7 +290,7 @@ def test_SBX_46_a_containers_name_is_free_once_it_is_gone_though_a_process_besid
     """Regression: another run that asked for the name waited for the closed run's slowest process, and was refused after 30 s."""
     name = sb.p.start_process("work", ["/w"])
     sb.fake.deaf.add(name)
-    spec = {"name": "demo", "image": "claude-sandbox-host-not", "command": "x"}
+    spec = {"name": "demo", "image": "claude-sandbox-runs-not", "command": "x"}
     assert sb.p.register_container(spec) == "demo"
     sb.close()
     assert until(lambda: "demo" not in sb.fake.workloads, 5) and name in sb.fake.workloads
@@ -373,22 +371,3 @@ def test_a_runtime_that_goes_as_one_ends_is_asked_again(sb):
     assert until(lambda: len(sb.fake.of("workload.attach")) > 2, 10) and name in sb.fake.workloads
     del sb.fake.fails["workload.attach"]
     assert until(lambda: name not in sb.fake.workloads, 10)
-
-
-# --- its first program ---------------------------------------------------------------------------------------------------------------------
-
-def test_process_py_lays_out_what_it_was_handed_and_becomes_the_program(tmp_path):
-    handed, place = tmp_path / "handed", tmp_path / "plan"
-    handed.mkdir()
-    for name, text in (("plan", json.dumps({"paths": {}, "files": [{"path": "settings/a", "key": "own-0"}]})), ("own-0", "it")):
-        (handed / name).write_text(text)
-        (handed / name).chmod(0o600)
-    says = "import os, sys; print(os.getpid(), open(sys.argv[1]).read(), os.environ['X'])"
-    proc = subprocess.Popen([sys.executable, "-I", process.__file__, sys.executable, "-c", says, str(place / "settings/a")], stdout=subprocess.PIPE, text=True,
-                            env={"PATH": os.environ["PATH"], wire.HANDED: str(handed), "CLAUDE_SANDBOX_PLAN_PLACE": str(place), "X": "x"})
-    assert proc.communicate(timeout=30)[0].split() == [str(proc.pid), "it", "x"] and proc.returncode == 0
-
-
-def test_process_py_says_which_program_there_is_not(tmp_path):
-    done = subprocess.run([sys.executable, "-I", process.__file__, "/nowhere/x"], capture_output=True, text=True, timeout=30, env={"PATH": os.environ["PATH"]})
-    assert done.returncode == 1 and "/nowhere/x: No such file or directory" in done.stderr and "Traceback" not in done.stderr

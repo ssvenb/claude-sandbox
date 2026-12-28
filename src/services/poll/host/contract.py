@@ -15,6 +15,9 @@ OPS = {
     "suggest": {"plugin": "string", "group": "string", "value": "string"},
 }
 
+# The note of a view that is answered before it was composed anew, by which whoever reads one knows it for that (POLL-17).
+STILL_COMPOSING = "Still being composed: this is the view as it was."
+
 
 def declared(op: str) -> dict:
     """An op's arguments as the service interface declares them (Service.op)."""

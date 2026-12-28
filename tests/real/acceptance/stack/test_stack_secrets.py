@@ -179,8 +179,8 @@ def test_SEC_125_another_user_gets_no_token_even_where_the_socket_is_open_to_the
 def test_SEC_123_SEC_125_the_sandbox_service_gets_no_token_of_the_broker(stack):
     """SEC-123, SEC-125, SEC-111: on the broker's own socket `stack.token` is refused, to NAME and to a process of NAME's uid in the sandbox service's container, which has that socket; the other socket is in no container of the stack."""
     assert (said := stack.ask("stack.token", at=SOCKET)).get("refused") is True, f"SEC-123: {said}"
-    ask = shlex.join(["docker", "exec", "-i", stack.service("sandbox")["Id"], "python3", "-I", "-", SOCKET, json.dumps({"v": 1, "op": "stack.token", "args": {}})])
-    said = json.loads(stack.sh(ask, input=stack_host.ASK))
+    ask = shlex.join(["docker", "exec", "-i", stack.service("sandbox")["Id"], "python3", "-I", "-", SOCKET])
+    said = json.loads(stack.sh(ask, input=stack_host.asking("stack.token")))
     assert said.get("refused") is True and not named_in(json.dumps(said), secrets_of(stack)), f"SEC-123: {said}"
     there = [name for name, cid in stack.ids().items() if name not in ("web-server", "sign-in") and stack.run(f"docker exec {cid} test -e {STACKS}").status == 0]
     assert not there, f"SEC-123: the stack's socket is in the containers of {there}"

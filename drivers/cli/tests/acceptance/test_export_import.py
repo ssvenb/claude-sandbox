@@ -278,11 +278,11 @@ def test_CFG_30_CFG_31_without_one_file_or_with_more_beside_it_nothing_is_done(r
 
 
 # The options that run.sh has: a run's, a session's, the sweep's, and the two that are here.
-OPTIONS = {"--resume", "--run-id", "--project", "--group", "--role", "--branch", "--base", "--target", "--task", "--chat", "--parent", "--set", "--help", "--list", "--attach", "--stop", "--sweep-runs", "--export", "--import"}
+OPTIONS = {"--resume", "--run-id", "--project", "--group", "--role", "--branch", "--base", "--target", "--task", "--chat", "--parent", "--set", "--help", "--list", "--attach", "--stop", "--log", "--sweep-runs", "--export", "--import"}
 
 
 def test_CFG_33_run_sh_has_no_option_that_shows_or_saves_a_single_setting(runsh):
-    """CFG-33: `run.sh --help` names the options there are, `--export` and `--import` among them, and none beyond those that start, find and end a run; `--set` is for that run alone (AUTH-08)."""
+    """CFG-33: `run.sh --help` names the options there are, `--export` and `--import` among them, and none beyond those that start, find and end a run and print its logs (INST-163); `--set` is for that run alone (AUTH-08)."""
     said = runsh("--help")
     named = set(re.findall(r"(?<![\w-])--[a-z][a-z-]+", said.stdout + said.stderr))
     assert {"--export", "--import"} <= named <= OPTIONS, f"CFG-33: missing {sorted({'--export', '--import'} - named)}, more: {sorted(named - OPTIONS)}"

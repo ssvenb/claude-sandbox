@@ -58,24 +58,39 @@ def host():
     stack_host.needed()
     h = Archived()
     try:
-        prepared = h.install_host()
-        assert prepared.status == 0, prepared.said
-        built = h.install_web()
-        assert built.status == 0, f"STK-39: in a clone: {built.said[-3000:]}"
-        lacking = [image for image in BUILT if h.run(f"docker image inspect {image}").status]
-        assert not lacking, f"STK-39: in a clone install.sh builds no {lacking}"
-        owners = set(re.findall(r"ghcr\.io/[a-z0-9-]+", h.sh(f"cat {shlex.quote(h.checkout)}/src/broker/compose.yml")))
-        assert len(owners) == 1, f"STK-05, SEC-122: the compose file's template names as the images' registry {sorted(owners)}"
-        [h.owner] = owners
-        h.sh(TRUST, timeout=600)
-        assert h.until(lambda: h.run("curl -sf --cacert /root/registry/crt https://ghcr.io/v2/").status == 0, 30), "the check itself: the test's registry does not answer"
-        h.digests = {image: h.push(image, image) for image in BUILT}
-        h.archive()
-        h.cleared()
-        h.prepared, h.installed = h.install_host(), h.install_web()
+        try:
+            of_ci(h)
+        except AssertionError as why:  # said by each test, not once before them
+            h.prepared = h.installed = stack_host.Done(1, str(why))
+        else:
+            h.prepared, h.installed = h.install_host(), h.install_web()
         yield h
     finally:
         h.close()
+
+
+def of_ci(h) -> None:
+    """What CI does for whoever installs the sandbox: the images in the registry, the archive with their digests; and then a machine that has neither a clone nor an image."""
+    prepared = h.install_host()
+    assert prepared.status == 0, prepared.said
+    built = h.install_web()
+    assert built.status == 0, f"STK-39: in a clone: {built.said[-3000:]}"
+    lacking = [image for image in BUILT if h.run(f"docker image inspect {image}").status]
+    assert not lacking, f"STK-39: in a clone install.sh builds no {lacking}"
+    owners = set(re.findall(r"ghcr\.io/[a-z0-9-]+", h.sh(f"cat {shlex.quote(h.checkout)}/src/broker/compose.yml")))
+    assert len(owners) == 1, f"STK-05, SEC-122: the compose file's template names as the images' registry {sorted(owners)}"
+    [h.owner] = owners
+    published(h)
+
+
+def published(h) -> None:
+    h.sh(TRUST, timeout=600)
+    # Docker's daemon goes by the /etc/hosts of some seconds ago: nothing is pushed before a pull of an image that nobody has was asked of the test's registry, as that one's log says.
+    ours = lambda: h.run(f"docker pull ghcr.io/cs-test/is-it-ours:1; docker logs {REGISTRY} 2>&1 | grep -q cs-test/is-it-ours").status == 0  # noqa: E731
+    assert h.until(ours, 60, 1), "the check itself: Docker does not take the test's registry for ghcr.io"
+    h.digests = {image: h.push(image, image) for image in BUILT}
+    h.archive()
+    h.cleared()
 
 
 @pytest.fixture

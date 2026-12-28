@@ -54,7 +54,14 @@ Each `./install.sh` goes by its own flags alone: a flag of the last run that it 
 **What you have entered**, the settings, the projects, the roles, the authentications with their files and the agents' logins, is in the volume below, and changed in the web UI alone. To carry it to another machine, or to keep a copy, run
 `./run.sh --export FILE`, and there `./run.sh --import FILE`. **FILE holds the secrets of your authentications: keep it like a key, and give it to no LLM.** No login of an agent is in it, nor the sandbox's own identity at Google, which each machine has of its own.
 
-**Google Cloud.** A service account is acted for by the sandbox's own identity, which you register once with Google; no key and no login of yours is needed. *General* › *Google* shows the commands to run there, and says who can act by it.
+**Google Cloud.** A service account is acted for by the sandbox's own identity, which you register once with Google; no key and no login of yours is needed. *General* › *Google* shows the commands to run there.
+Who can act by that identity:
+
+- **Whoever has read the credentials service's part of the sandbox's Docker volume** has the signing key, and can act from anywhere as each service account that let in a subject of the pool, until the key set at Google is replaced
+  (*General* › *Google* › *New signing key*). Neither stopping nor removing the sandbox ends that.
+- **The plugins' and the agent's code on a run's host side** has the signed tokens of the authentications that the run mints with, each until its end, an hour after it was signed at the latest. The agent's own container has none.
+- **A plugin's code that runs without a run** (a project's view, say) can have the signed tokens of every authentication.
+- **In an organisation that forbids keys of service accounts**, ask who decides that before you register the sandbox: its signing key is one of the same kind.
 
 **Certificates.** `./install.sh` hands the sandbox what you added to `/usr/local/share/ca-certificates` on this machine, 640 KiB together at most, for the projects that switch the plugin for it on. Run it again after a change there.
 

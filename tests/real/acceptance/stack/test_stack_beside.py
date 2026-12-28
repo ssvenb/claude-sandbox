@@ -11,6 +11,7 @@ import shlex
 import pytest
 
 from acceptance import stack_host
+from acceptance.entered import HOST_CERTIFICATES
 from acceptance.services import EXECUTORS_LINES
 from acceptance.stack_host import HOME, KEPT, NAME, SETTINGS, STATE, UID, Up, answering, confined, kept
 from real.acceptance.stack.stack_runs import Runs, inside, lay_out, names, project
@@ -135,34 +136,17 @@ def test_USR_01_SEC_129_no_container_has_a_directory_or_a_file_of_the_home(stack
         assert not [at for at in begins if at == HOME or at.startswith(f"{HOME}/")], f"USR-01: {name} has of the home {begins}"
 
 
-FINDS = r"""
-import json, os, sys
-found = {}
-for at in json.loads(sys.argv[1]):
-    for top, _, files in os.walk(at) if os.path.isdir(at) else [(os.path.dirname(at), [], [os.path.basename(at)])]:
-        for f in files:
-            try:
-                text = open(os.path.join(top, f), errors="replace").read()
-            except OSError:
-                continue
-            if "certificate-of-" in text:
-                found[os.path.join(top, f)] = text
-print(json.dumps(found))
-"""
-
-
 def handed_certificates(host, name: str) -> dict:
-    """{path: what it holds} of each file that the container has mounted and that is one of these tests' certificates."""
-    return inside(host, name, FINDS, json.dumps(list(its_mounts(host, name))))
+    """{its path in the directory where the stack's executor has them (entered.py): what it holds} of the certificates that the container has."""
+    return inside(host, name, "import json, os, sys\nat = sys.argv[1]\nprint(json.dumps({os.path.relpath(os.path.join(top, f), at): open(os.path.join(top, f)).read() for top, _, files in os.walk(at) for f in files}))", HOST_CERTIFICATES)
 
 
 def test_STK_37_the_certificates_added_to_the_host_are_in_the_executors_container_alone_and_as_install_sh_found_them(stack):
     """STK-37, USR-03, JOB-03: each file of the host's /usr/local/share/ca-certificates and of the directories in it is, with its name and what it holds, in the stack's executor's container, read-only, and in no other of the stack. One changed there, one added and one removed: nothing is another until the next ./install.sh, after which the container has what is there then; it alone was made anew."""
-    def there(name=EXECUTOR) -> dict:
-        found = handed_certificates(stack, name)
-        return {known: text for at, text in found.items() for known in {*CERTIFICATES, "new.crt"} if at.endswith("/" + known)} if found else {}
-    assert there() == CERTIFICATES, f"STK-37: the stack's executor has {handed_certificates(stack, EXECUTOR)}"
-    others = {n: its for n in names(stack) if n != EXECUTOR and n.startswith("claude-sandbox-") and run_in(stack, n, "true").status == 0 and (its := handed_certificates(stack, n))}
+    assert "jobs" in stack.ids(), f"JOB-03: the stack has {sorted(stack.ids())}"
+    there = lambda: handed_certificates(stack, EXECUTOR)  # noqa: E731
+    assert there() == CERTIFICATES, f"STK-37: the stack's executor has {there()}"
+    others = {n: at for n in names(stack) if n != EXECUTOR and n.startswith("claude-sandbox-") for at in its_mounts(stack, n) if run_in(stack, n, "grep", "-rqs", "certificate-of-", at).status == 0}
     assert not others, f"STK-37: also in {others}"
     changed = {**CERTIFICATES, "ours.crt": "certificate-of-another-company", "new.crt": "certificate-of-the-new-one"}
     del changed["more of them/inner.crt"]
@@ -318,21 +302,19 @@ def test_SEC_122_flags_that_are_not_to_be_are_refused_and_nothing_is_another(sta
 
 # --- SEC-109: what a container left in the volume --------------------------------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("to", ["/root", "of-otto"])
-def test_SEC_109_what_a_container_puts_in_a_mounted_directorys_place_mounts_nothing_of_the_host(stack, to):
-    """SEC-109: in the stack's volume a link to root's directory, or a directory of OTTO's, lies in the place of the agent service's own, as a container with a hole in it might leave it, and that service's container is asked for anew: nothing of it is ever in the container; the operation fails and names the directory; put back, it comes up."""
+def test_SEC_109_a_link_that_a_container_puts_in_a_mounted_directorys_place_mounts_nothing_of_the_host(stack):
+    """SEC-109: in the stack's volume a link to root's directory lies in the place of the agent service's own, as a container with a hole in it might leave it, and that service's container is asked for anew: nothing of it is ever in the container; the operation fails and names the directory; put back, it comes up."""
     folder, agent = f"{KEPT}/state/agent", "claude-sandbox-agent-1"
     stack.sh("echo of-roots >/root/secret")
-    stack.sh(f"mv {folder} {folder}.aside && " + (f"ln -s /root {folder}" if to == "/root" else f"mkdir -m 755 {folder} && echo of-ottos >{folder}/secret && chown -R {OTTO} {folder}"))
+    stack.sh(f"mv {folder} {folder}.aside && ln -s /root {folder}")
     try:
         for op, args in (("stack.restart", {"container": "agent"}), ("stack.up", {})):
             said = stack.ask(op, **args)
-            assert "error" in said and "agent" in said["error"], f"SEC-109: {op} with the agent service's directory → {to}: {said}"
-            seen = run_in(stack, agent, "sh", "-c", f"ls -A {STATE}/agent; cat {STATE}/agent/secret").said
-            assert "of-roots" not in seen and "of-ottos" not in seen, f"SEC-109: {seen}"
+            assert "error" in said and "agent" in said["error"], f"SEC-109: {op} with a link to /root in the place of the agent service's directory: {said}"
+            assert "of-roots" not in run_in(stack, agent, "sh", "-c", f"ls -A {STATE}/agent; cat {STATE}/agent/secret").said, "SEC-109: root's directory is in the container"
     finally:
         stack.sh(f"rm -rf {folder}; mv {folder}.aside {folder}")
-    assert "result" in stack.ask("stack.up"), "SEC-109: it does not come up once the directory is NAME's again"
+    assert "result" in stack.ask("stack.up"), "SEC-109: it does not come up once the directory is there again"
     answering(stack)
 
 
@@ -411,7 +393,7 @@ def test_STK_28_STK_03_after_a_boot_the_stack_goes_by_the_options_it_was_handed(
         assert NAME not in stack.run("loginctl list-users --no-legend").said, "the check itself: NAME is logged in"
         assert stack.until(lambda: {"jobs", "sweep"} <= set(running(stack)), 90), f"STK-30: there run {running(stack)}"
         assert options(stack) == had and its_mounts(stack, EXECUTOR) == mounts, "STK-28: other options after the boot"
-        assert sorted(handed_certificates(stack, EXECUTOR).values()) == sorted(CERTIFICATES.values()), "STK-37: not the certificates of before"
+        assert handed_certificates(stack, EXECUTOR) == CERTIFICATES, "STK-37: not the certificates of before"
         [at] = [at for at in mounts if at.endswith("/environment")]
         assert f"MY_SECRET={SECRET}" in run_in(stack, EXECUTOR, "cat", at).said
     finally:

@@ -14,7 +14,7 @@ from support.harness import REPO, load
 
 from acceptance.entered import Kept, served
 from acceptance.planning import Opened, runs_as
-from acceptance.services import AGENT, POLL, SANDBOX, executors_of, holds, service_daemon, until
+from acceptance.services import AGENT, POLL, SANDBOX, StandIn, executors_of, holds, service_daemon, until
 from interfaces.driver.host import sessions
 
 of_a_machine = load("drivers/web/tests/acceptance/test_sessions_revive.py")
@@ -70,6 +70,7 @@ def web(own_services, machine):
     it = Web(home, env)
     daemons = [service_daemon(home, which, env) for which in (SANDBOX, POLL, AGENT)]
     daemons.append(served(home, env, REPO))
+    it.polling = daemons[1]
     (it.settings / "auth.json").write_text(json.dumps({"key": {"type": "api-key", "key": KEY}, "app": {"type": "github-app", "appId": "1"}}))
     (it.settings / "auth-files/app/privateKey").write_bytes(PEM)
     (it.settings / "groups/work.json").write_text(json.dumps({"branchPrefix": "team"}))
@@ -83,6 +84,32 @@ def web(own_services, machine):
     for daemon in reversed(daemons):
         if daemon is not None:
             daemon.stop()
+
+
+@pytest.mark.parametrize("path, value, key", [("/api/groups/work", {"branchPrefix": 7}, "branchPrefix"), ("/api/settings", {"groups": "work"}, "groups"), ("/api/projects/proj/config", {"group": "work", "repo": 5}, "repo"),
+                                              ("/api/roles/coder", {"label": ["Coder"]}, "label")], ids=["a group's", "this machine's", "a project's", "a role's"])
+def test_WEB_55_a_declared_value_of_another_type_is_refused_naming_it_and_nothing_is_saved(web, path, value, key):
+    """WEB-55: a declared value that is not of its type, in each of the settings: the save is refused, naming the key, and what is kept is as it was."""
+    web.start()
+    before = [web.ok(p) for p in ("/api/groups/work", "/api/settings", "/api/projects/proj/config", "/api/roles")]
+    assert key in web.refused(path, value)
+    assert [web.ok(p) for p in ("/api/groups/work", "/api/settings", "/api/projects/proj/config", "/api/roles")] == before, "WEB-55: something was saved"
+
+
+def test_WEB_232_the_server_wants_every_project_from_the_polling_service_and_names_no_interval(web):
+    """WEB-232: with no page open, the server that runs wants each project there is from the polling service, one that is added later too, and names no interval."""
+    with web.polling.wire() as w:
+        ops = w.call("hello")["ok"]["ops"]
+    executor, web.polling.beside = web.polling.beside, None  # the stack's, which the server's settings are read by, stays
+    web.polling.stop()
+    web.polling.beside = executor  # and goes with the service at the test's end
+    with StandIn(web.home, POLL[1], ops, answer=lambda request: [{"ok": {}}] if ops[request["op"]]["stream"] else {"ok": {}}) as polling:
+        web.start()
+        wanted = lambda: {r["args"].get("project") for r in polling.asked("want")}  # noqa: E731
+        assert until(lambda: "proj" in wanted(), 30), f"WEB-232: wanted are {wanted()}"
+        web.ok("/api/projects", {"name": "later", "group": "work", "repo": ""}, "POST")
+        assert until(lambda: "later" in wanted(), 60), f"WEB-232: a project that was added is not wanted: {wanted()}"
+        assert not [r for r in polling.asked("want") if r["args"].get("seconds") or r["args"].get("interval")], f"WEB-232: an interval is named: {polling.asked('want')}"
 
 
 def test_USR_01_USR_19_the_web_ui_server_opens_none_of_the_users_files_for_what_it_shows_and_saves(web):
@@ -118,7 +145,7 @@ def test_USR_01_USR_19_the_web_ui_server_opens_none_of_the_users_files_for_what_
     assert not (web.settings / "auth-files/app/privateKey").exists()
     web.ok("/api/sessions", {"project": "proj", "kind": "run", "role": "reviewer"}, "POST")
     assert web.ok("/api/state")["default_role"] == "coder"
-    found = [path for path in opened.below(own, *(web.home / name for name in (".claude", ".claude.json", ".copilot"))) if path != str(own / "environment")]
+    found = [path for path in opened.below(own, web.home / ".an-agent", web.home / ".an-agent.json") if path != str(own / "environment")]
     assert not found, f"USR-01: the web UI server itself opened the user's own files: {[path.removeprefix(str(web.home)) for path in found]}"
 
 

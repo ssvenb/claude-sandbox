@@ -186,6 +186,14 @@ def sign_in(board, tmp_path):
     board.locator(ASK).get_by_role("button", name="Sign in to Claude").click()
 
 
+def closes(dialog, what: str) -> None:
+    """The code given, the sign-in's dialog goes within 30 s."""
+    try:
+        dialog.wait_for(state="hidden", timeout=30000)
+    except Exception:
+        raise AssertionError(f"{what}: the code was given, and the dialog did not close as signed in: {dialog.inner_text()[:800]}") from None
+
+
 def only_the_board(board) -> bool:
     """Whether every other tab the click opened is closed again."""
     for _ in range(200):
@@ -218,7 +226,7 @@ def test_WEB_339_a_first_sign_in_shows_the_build_in_its_dialog_and_offers_the_li
     assert board.url == before, "WEB-339: the link took the dashboard's place"
     dialog.get_by_role("textbox", name="Code").fill(CODE)
     dialog.locator("button[type=submit]").click()
-    dialog.wait_for(state="hidden", timeout=30000)
+    closes(dialog, "WEB-339")
     kept = login_of(tmp_path, "claude")
     assert kept is not None, "USR-23, AGS-08: the agent service keeps no login of Claude after a sign-in that succeeded"
     assert json.loads(kept).get("claudeAiOauth") == json.loads(LOGIN)["claudeAiOauth"], "USR-23: the login that is kept is not the one the sign-in left"
@@ -250,7 +258,7 @@ def test_WEB_73_USR_23_the_code_pasted_into_the_dialog_signs_in_and_the_login_is
     dialog = board.locator(DIALOG)
     dialog.get_by_role("textbox", name="Code").fill(CODE)
     dialog.locator("button[type=submit]").click()
-    dialog.wait_for(state="hidden", timeout=30000)
+    closes(dialog, "WEB-73, USR-23")
     kept = login_of(tmp_path, "claude")
     assert kept is not None and json.loads(kept)["claudeAiOauth"] == json.loads(LOGIN)["claudeAiOauth"], "USR-23, AGS-08: the login that the sign-in left is not what the agent service keeps"
     assert not (tmp_path / ".claude/.credentials.json").exists(), "USR-01: a login is written into the user's own directory"

@@ -263,7 +263,8 @@ rm -rf {new} {new}.index""", user=NAME)
 
     def ask(self, op: str, /, who: str = NAME, at: str = "", **args) -> dict:
         """The broker's answer to one request; {"error": why, "unreached": True} where its socket is not to be had."""
-        return json.loads(self.python(ASK, at or (STACKS if op.startswith("stack.") else SOCKET), json.dumps({"v": 1, "op": op, "args": args}), user=who))
+        asks = ASK.replace("sys.argv[2]", repr(json.dumps({"v": 1, "op": op, "args": args})))  # in the program and not an argument of it, which has an end: what an import holds has none
+        return json.loads(self.python(asks, at or (STACKS if op.startswith("stack.") else SOCKET), user=who))
 
     def options_with(self, **others) -> dict:
         """All of the stack's options, which are handed over together (STK-28): those it has, as `stack.status` says them, and an environment file, less what `others` says otherwise. Not for a stack with the sign-in, whose secrets nobody says."""

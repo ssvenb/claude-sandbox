@@ -714,16 +714,6 @@ def agents_container(run_id: str) -> str:
     return f"sandbox-{run_id}"
 
 
-def agent_files(home, agent: str, *more: tuple) -> dict:
-    """What a driver hands the agent service with a run of this agent's (`agent_files` of its open_run: USR-17), as the `userFiles` of its manifest, a stand-in's too, come to in
-    `home`, and `more` (path, kind, writes): {} where the service takes none (before stage 4's part 4.3a)."""
-    if not takes(home, AGENT[1], "open_run", "agent_files"):
-        return {}
-    its = next(json.loads(f.read_text()) for f in (REPO / "agents" / agent / "agent.json", REPO / "tests/stubs/agents" / agent / "agent.json") if f.is_file())
-    found = [*((f["default"].replace("~", str(home), 1), f["kind"], f.get("writes", [])) for f in its.get("userFiles", [])), *more]
-    return {"agent_files": [{"path": str(path), "kind": kind, "writes": list(writes)} for path, kind, writes in found]}
-
-
 def let_go(home, run: str, name: str = "credentials") -> None:
     """The run's process gone: the connection that held `run` open on the service ended."""
     found = HOLDS.pop((str(home), name, run), None)

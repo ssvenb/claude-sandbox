@@ -62,7 +62,10 @@ def test_WEB_344_AGT_93_a_sign_in_that_shows_a_code_shows_it_with_the_pages_link
     assert dialog.is_visible(), "WEB-344: the dialog went before the code was typed in"
     ended = time.monotonic()
     container.typed.set()
-    dialog.wait_for(state="hidden", timeout=20000)
+    try:
+        dialog.wait_for(state="hidden", timeout=20000)
+    except Exception:
+        raise AssertionError(f"WEB-344: the program has ended with a login left, and the dialog did not close: {dialog.inner_text()[:800]}") from None
     took = time.monotonic() - ended
     assert took <= 2.5, f"WEB-344: the dialog closed {took:.1f} s after the program's end"
     assert json.loads(login_of(tmp_path, "copilot") or b"null") == LEFT, "USR-23: the login that the sign-in left is not kept"
@@ -101,5 +104,8 @@ def test_WEB_49_not_now_holds_for_each_agent_by_itself(board, container, tmp_pat
     keep_login(tmp_path, "claude", None)
     (tmp_path / ".claude/.credentials.json").unlink(missing_ok=True)
     board.reload()
-    ask.wait_for(timeout=30000)
+    try:
+        ask.wait_for(timeout=30000)
+    except Exception:
+        raise AssertionError("WEB-48, WEB-49: Claude is signed out, and after Not now for Copilot it is not asked about") from None
     assert ask.get_by_role("button", name="Sign in to Claude").is_visible(), f"WEB-49: {ask.inner_text()}"

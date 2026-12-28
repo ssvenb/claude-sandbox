@@ -11,7 +11,7 @@ agent service, the pages. What the sandbox service makes of the request on a rea
     Container(…)    what such a container does, by its command: `.asked` each request, {"args", "who", "said": what came in, "over": its connection has ended}
       .link         what its `signIn` prints first, in a sentence of its own; then it waits for a code: CODE leaves `.login` (bytes; None: nothing) and ends with `.status`, another is refused with status 1
       .signed(data) whether its `signedIn` takes that login file
-      .shown        None; or the code that such a sign-in shows (AGT-93): it prints the link and that code, asks for none, and ends once `.typed`, an event, is set (the user typed it in at the page)
+      .shown        None; or the code that such a sign-in shows (AGT-92): it prints the link and that code, asks for none, and ends once `.typed`, an event, is set (the user typed it in at the page)
       .build        None: there is an image; a list of texts: what the build prints that comes first; `.fails` it fails then, with this message; `.go`, an event, is waited for before the build ends
     Alone(home, container)      the sandbox service's place taken by it: a service that has nothing else (a StandIn)
     Beside(home, container)     a relay before the real sandbox service of `home`, which answers `agent_command` itself and passes on every other: `.value`, the addresses a caller is to have to ask it
@@ -238,7 +238,7 @@ def signs_in(home, agent: str, login: bytes | str, code: str | None = None) -> f
         with said_of(home, agent) as w:
             if code is not None:
                 link = event_of(w, "link")
-                assert link.get("code") == code, f"WEB-344: the sign-in's code is not handed on: {link}"
+                assert link.get("code") == code, f"AGS-11: the sign-in's code is not handed on: {link}"
                 container.typed.set()
                 event_of(w, "signed_in")
             else:

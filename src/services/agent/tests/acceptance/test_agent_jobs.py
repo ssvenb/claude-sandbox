@@ -292,7 +292,7 @@ def test_USR_23_a_sign_in_that_left_no_login_has_failed_and_the_one_before_is_ke
 
 
 def test_AGS_11_AGT_92_USR_23_a_sign_in_that_shows_a_code_is_over_once_its_command_has_ended(agents):
-    """AGS-11, AGS-16, WEB-344: the manifest says that the sign-in shows a code: `sign_in` hands on the page's address with the code that the command printed, and asks for none; once the user has typed it in there and the command has ended, the login it left is kept, the after-sign-in hooks run, and the stream says that it is over."""
+    """AGS-11, AGS-16, AGT-92: the manifest says that the sign-in shows a code: `sign_in` hands on the page's address with the code that the command printed, and asks for none; once the user has typed it in there and the command has ended, the login it left is kept, the after-sign-in hooks run, and the stream says that it is over."""
     agents.container.shown = "WDJB-MJHT"
     with said_of(agents.home, "shows") as w:
         assert event_of(w, "link") == {"link": LINK, "code": "WDJB-MJHT"}
@@ -307,7 +307,7 @@ def test_AGS_11_AGT_92_USR_23_a_sign_in_that_shows_a_code_is_over_once_its_comma
 
 @pytest.mark.parametrize("how", ["it left no login", "it failed"])
 def test_USR_23_a_sign_in_that_shows_a_code_and_fails_says_so_and_keeps_the_login_before(agents, how):
-    """USR-23, WEB-344: such a command ends without a login file, or with another status than 0: the stream ends with an error that says why, no hook runs, and the login of before is kept."""
+    """USR-23, AGS-11: such a command ends without a login file, or with another status than 0: the stream ends with an error that says why, no hook runs, and the login of before is kept."""
     agents.signed("of-before", agent="shows")
     agents.container.shown = "WDJB-MJHT"
     agents.container.login, agents.container.status = (None, 0) if how == "it left no login" else (LOGIN, 3)

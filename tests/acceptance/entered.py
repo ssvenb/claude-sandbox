@@ -27,6 +27,9 @@ auth.json, auth-files/<entry>/<field without File>). Nothing of the product read
     the broker's operations     `stack.export` {} → that object; `stack.import` {"what": such an object} → a list of texts, what was put there, by which run.sh prints one line each: `settings`, `roles`,
                                 `group <name>`, `project <name>`, `authentication <name>`, `file <entry>/<field>`; or refused as every operation is, {"error": text}, the text naming each thing at fault
     the stack's option          `certificates` (STK-37): {path below /usr/local/share/ca-certificates: base64}
+    the stack's executor        has them in its container in the directory `/run/stack/certificates`, each at that path (HOST_CERTIFICATES), beside `/run/stack/environment`; one that a test runs as a process looks
+                                in the directory that CLAUDE_SANDBOX_CERTIFICATES names in its own environment (never the environment file's); no directory: there are none. A run whose plugin asks for them
+                                has them in its plan, at the directory that SANDBOX_HOST_CERTIFICATES names (USR-03)
 """
 from __future__ import annotations
 
@@ -40,6 +43,7 @@ PROJECT = "project"  # the project that `sb.config` writes (support.harness)
 COLLECTIONS = {"sandbox": {"settings": ("record", 1)},
                "credentials": {"authentications": ("record", 1), "authentication-files": ("blob", 2), "signing": ("record", 1)},
                "agent": {"logins": ("blob", 1)}}
+HOST_CERTIFICATES = "/run/stack/certificates"
 EXPORT = {"settings", "roles", "groups", "projects", "authentications", "authentication-files"}  # an export's keys
 
 

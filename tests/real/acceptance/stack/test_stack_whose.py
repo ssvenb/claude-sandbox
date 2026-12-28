@@ -73,6 +73,7 @@ def test_SEC_119_a_container_of_the_stack_is_to_NAME_as_if_there_were_none(stack
     """SEC-119: NAME names a service's container, the stack's executor's or the sweep's to the broker, by its name, its ID and the first 12 characters of it, to start, stop or remove it, to run a command in it (one that reads the service key), for its output and to attach to it:
     answered as for a container that never was, word for word but its name; every service's container is the one of before, running since it did."""
     before = running(stack)
+    assert {"agent", "poll", "jobs", "sweep"} <= set(before), f"STK-30: the stack has {sorted(before)}"
     since = {n: stack.service(n)["State"]["StartedAt"] for n in before}
     never = json.dumps(stack.ask(op, id="claude-sandbox-never", **ON_ONE[op])).replace("claude-sandbox-never", "<name>")
     assert json.loads(never).get("missing") is True, f"SEC-106: {never}"

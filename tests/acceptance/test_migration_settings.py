@@ -77,7 +77,7 @@ def written(host, folder: str) -> None:
              **{f"auth-files/{entry}/credential": json.dumps(held) for entry, (held, _) in REFUSED.items()}}
     for name, text in files.items():
         at = shlex.quote(f"{folder}/{name}")
-        host.sh(f"umask 077; mkdir -p \"$(dirname {at})\" && cat >AT", user=NAME, input=text)
+        host.sh(f"umask 077; mkdir -p \"$(dirname {at})\" && cat >{at}", user=NAME, input=text)
 
 
 @pytest.fixture(scope="module")

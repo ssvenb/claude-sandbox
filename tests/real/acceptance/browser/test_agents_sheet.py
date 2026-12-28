@@ -46,7 +46,10 @@ def test_WEB_71_AGS_17_an_agents_section_says_whether_it_is_signed_in_and_has_th
         container.signed = lambda data: True
         card = section(board, agent)
         button(card, agent)
-        card.get_by_text("Signed in", exact=True).wait_for(timeout=30000)
+        try:
+            card.get_by_text("Signed in", exact=True).wait_for(timeout=30000)
+        except Exception:
+            raise AssertionError(f"WEB-71: the login of {agent} that is kept is taken, and its section does not say that it is signed in: {card.inner_text()[:800]}") from None
         board.click("dialog[open] button:text-is('Cancel')")
         keep_login(tmp_path, agent, None)
         card = section(board, agent)

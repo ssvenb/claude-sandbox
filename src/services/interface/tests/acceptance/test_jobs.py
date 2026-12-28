@@ -1,6 +1,6 @@
 """Acceptance tests of the jobs a service has for a job executor (REQUIREMENTS.md › Services › Jobs: SVC-41 to SVC-46 as
-the service has them, JOB-05 to JOB-07, JOB-10, JOB-14; › The sandbox service: SBX-04; › Polling service: POLL-31, POLL-44
-to POLL-47; SECURITY.md: SVC-31 of a run that has closed), the executor played by the
+the service has them, JOB-05 to JOB-07, JOB-10, JOB-14; › The sandbox service: SBX-04; › Polling service: POLL-31, POLL-44,
+POLL-45; SECURITY.md: SVC-31 of a run that has closed), the executor played by the
 test: acceptance/services.py's Executor, connected as `executor@<run>` or `executor`, which starts nothing and answers
 as the test says. What an executor itself does with a job is in test_job_executor.py.
 

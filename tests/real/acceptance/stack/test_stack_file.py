@@ -145,7 +145,7 @@ def test_STK_02_NET_09_INST_144_the_services_are_on_one_network_of_the_sandboxs_
     container and the stack's executor's alone of these have the name host.docker.internal for the host."""
     found = written(host, "--network-range", "10.77.0.0/16")
     assert not found.get("volumes"), f"STK-22: Compose knows of a volume, which a command of its own could remove: {found['volumes']}"
-    found["services"] = {n: found["services"][n] for n in OTHERS}
+    found["services"] = {n: of(found, n) for n in OTHERS}
     assert {tuple(s["networks"]) for s in found["services"].values()} == {("services",)}, f"STK-02: {found['networks']}"
     net = found["networks"]["services"]
     assert not net.get("internal") and not net.get("external") and not net.get("enable_ipv6"), f"ARCHITECTURE.md, The stack: {net}"

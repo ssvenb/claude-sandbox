@@ -247,7 +247,7 @@ def test_STK_06_STK_29_a_new_service_key_reaches_every_container_with_the_instal
 # --- STK-05, STK-16, NET-09: what is in the image, and what a container reaches -----------------------------------------------------------------------
 
 def inside(host, name: str, *command) -> str:
-    return host.docker("exec", host.service(name)["Id"], *command)
+    return host.docker("exec", there(host, name)["Id"], *command)
 
 
 def test_STK_05_the_image_has_NAME_and_an_empty_home_of_their_own(stack):
@@ -526,6 +526,7 @@ def test_STK_06_STK_08_a_service_that_does_not_answer_is_not_ready(stack):
 
 def test_STK_06_STK_08_the_stacks_executor_is_ready_once_it_is_connected_to_each_service_it_uses(stack):
     """STK-06, STK-08: with the polling service's container stopped the stack's executor, which has its jobs, runs and is not ready; with that one back it is."""
+    there(stack, "jobs")
     its = lambda: stack.ask("stack.status")["result"]["containers"]["jobs"]  # noqa: E731
     assert stack.until(lambda: its()["ready"], 60), f"STK-06: {its()}"
     stack.docker("stop", there(stack, "poll")["Id"])

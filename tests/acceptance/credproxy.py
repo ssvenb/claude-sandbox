@@ -322,7 +322,7 @@ class Proxy:
         self.home, self.run = home, run
         for r in routes:
             r["upstream"] = upstream.url
-        ok(services.open_run(home, run, env, services.AGENT[1], **services.agent_files(home, agent)), "open_run on the agent service")
+        ok(services.open_run(home, run, env, services.AGENT[1]), "open_run on the agent service")
         open_run(home, run, env, entries=entries_of(routes))
         ok(services.open_run(home, run, env, services.SANDBOX[1], agent=agent, plugins=[]), "open_run on the sandbox service")
         # The run's job executor, which the sandbox service starts where open_run names its command (JOB-02): it does not here.

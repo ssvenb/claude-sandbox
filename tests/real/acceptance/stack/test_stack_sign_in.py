@@ -284,7 +284,9 @@ def test_SBX_57_SEC_132_AGS_16_a_check_has_the_login_file_and_nothing_else_of_th
     try:
         assert stack.until(lambda: sign_ins(stack), 60), f"SBX-57: no container for the check: {stack.run('cat /tmp/checked').said}"
         [name] = sign_ins(stack)
-        assert stack.until(lambda: stack.run(f"docker top {name} -eo pid,args").said.count("auth status"), 60), "the check itself: it does not run"
+        assert stack.until(lambda: stack.run(f"docker top {name} -eo pid,args").said.count("auth status"), 60), "AGS-16, AGS-08: the check of the login that the agent service keeps, which waits, does not run: was another login checked?"
+        has = stack.run(f"docker exec {name} cat {IN_THERE}")
+        assert "of-the-checked-login" in has.said, f"AGS-16, AGS-08: the check has another login than the one that the agent service keeps: {has.said}"
         its_own(stack, name)
         said = finds(stack, name)
         assert json.loads(said["home"][IN_THERE])["claudeAiOauth"] == {"accessToken": "of-the-checked-login"}, f"SBX-57: {said['home']}"
@@ -351,8 +353,12 @@ def test_AGT_93_AGS_16_USR_23_a_sign_in_that_shows_a_code_ends_by_itself_and_lea
 
 # --- SBX-57: what ends it ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
-ENDS = {"another sign-in takes its place": lambda h: signing_in(h), "its job's executor goes": lambda h: h.ask("stack.restart", container="jobs"), "the agent service goes": lambda h: h.ask("stack.restart", container="agent"),
-        "the sandbox service is made anew": lambda h: h.ask("stack.restart", container="sandbox"), "the sandbox service is killed": lambda h: h.sh(f"kill -9 {h.service('sandbox')['State']['Pid']}")}
+def anew(host, name: str) -> None:
+    assert "result" in (said := host.ask("stack.restart", container=name)), f"STK-08, STK-30: the container {name} is not made anew: {said}"
+
+
+ENDS = {"another sign-in takes its place": lambda h: signing_in(h), "its job's executor goes": lambda h: anew(h, "jobs"), "the agent service goes": lambda h: anew(h, "agent"),
+        "the sandbox service is made anew": lambda h: anew(h, "sandbox"), "the sandbox service is killed": lambda h: h.sh(f"kill -9 {h.service('sandbox')['State']['Pid']}")}
 
 
 @pytest.mark.parametrize("how", ENDS)

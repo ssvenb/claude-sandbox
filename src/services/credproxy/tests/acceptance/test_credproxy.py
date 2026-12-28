@@ -476,6 +476,7 @@ def test_CPX_03_USR_05_a_changed_entry_goes_with_the_very_next_request_and_an_un
         users.enter(tok={"type": "an-agent-token", "token": tokens[0]})
         open_run(up(proxyd).home, RUN, env, entries=["tok"])
         ok(services.open_run(home, RUN, env, SANDBOX[1], agent="mine", plugins=[]), "open_run on the sandbox service, which else refuses the run's executor for good (JOB-13)")
+        jobs.start()  # anew: the one that the fixture started may have asked that service before the run was open there
         door = served(home, f"agent:mine@{RUN}", "an-agent", [route(upstream=upstream.url, auth={**auth, "options": {**auth["options"], "credential": "tok"}})], env)["api"]
         assert until(lambda: request(door).status == 200, 30, 0.5), f"CPX-03: {request(door)}"
         for n, held in enumerate(tokens):

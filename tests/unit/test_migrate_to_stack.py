@@ -36,7 +36,7 @@ def host(script, tmp_path, monkeypatch):
     owners = {}  # {path: whom it was given to}: this user can give nothing away
     monkeypatch.setattr(script.os, "chown", lambda path, uid, gid, **kw: owners.update({str(path): (uid, gid)}))
     h = types.SimpleNamespace(volume=volumes / "claude-sandbox-4711/_data", owners=owners, home=home, units=home / ".config/systemd/user", broker=tmp_path / "lib", system=tmp_path / "system", calls=[], active=set(), containers=[], scopes=[],
-                              stuck=set(), environment="", linger="yes", docker=0, on_stop=lambda units: None)
+                              stuck=set(), environment="", linger="yes", docker=0, engine="28.0.0", on_stop=lambda units: None)
     user = pwd.struct_passwd((ME.pw_name, "x", 4711, ME.pw_gid, "", str(home), "/bin/sh"))
     for folder in (h.units, h.broker, h.system, tmp_path / "run/systemd"):
         folder.mkdir(parents=True)
@@ -63,6 +63,8 @@ def host(script, tmp_path, monkeypatch):
                 out, status = "\n".join(h.containers), h.docker
             elif words[0] == "info":
                 out = str(volumes.parent)
+            elif words[0] == "version":
+                out = h.engine + "\n"
             elif words[0] == "volume":
                 if words[1] == "create":
                     assert argv == ("docker", "volume", "create", "--label", "claude-sandbox.owner=4711", "claude-sandbox-4711")
@@ -179,6 +181,27 @@ def test_a_docker_that_does_not_answer_stops_it_before_anything_changes(script, 
     host.docker = 1
     assert script.main(["--user", ME.pw_name]) == 1
     assert "it says why" in capsys.readouterr().err and did(host, "stop") == [] and len(list(host.units.glob("*.*"))) > len(script.UNITS)
+
+
+@pytest.mark.parametrize("engine, enough", [("20.10.24", False), ("27.5.1", False), ("9.0", False), ("dev", False), ("28.0.0", True), ("28.0.0-rc.1", True), ("100.1", True)])
+def test_a_docker_engine_that_the_new_version_cannot_be_installed_on_stops_it_before_anything_changes(script, host, capsys, engine, enough):
+    """Regression: install-host.sh and install.sh refuse one older than 28.0 (INST-146, STK-15), and the version before was gone by then."""
+    host.engine = engine
+    before = sorted(host.units.iterdir()), sorted(host.broker.iterdir()), set(host.active)
+    assert script.main(["--user", ME.pw_name]) == (0 if enough else 1)
+    said = capsys.readouterr()
+    assert (f"Docker Engine {engine} is too old" in said.err and "28.0 or later" in said.err) != enough
+    if not enough:
+        assert (sorted(host.units.iterdir()), sorted(host.broker.iterdir()), host.active) == before
+        assert not said.out and not did(host, "stop", "disable", "start") and not [c for c in host.calls if c[0] == "docker" and c[1] not in ("ps", "version")]
+
+
+def test_MIG_14_where_nothing_is_to_be_moved_over_no_docker_engine_is_too_old(script, host, capsys):
+    host.engine = "20.10.24"
+    for name in script.UNITS:
+        (host.units / name).unlink()
+    (host.broker / "broker.py").unlink()
+    assert script.main(["--user", ME.pw_name]) == 0 and "nothing was changed" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("begun", ["stack.py", ".unfinished"], ids=["whole", "cut short"])

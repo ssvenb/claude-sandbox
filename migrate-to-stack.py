@@ -21,7 +21,7 @@ rest; where nothing of the version before is there, it changes nothing.
 
 Where XDG_DATA_HOME was set, the projects' data lies below that, claude-sandbox/data: move it to ~/.local/share/claude-sandbox/data first.
 
-It needs the system's python3, systemd and Docker, and nothing else of the checkout. What it does in NAME's home and systemd session it does as NAME,
+It needs the system's python3, systemd and Docker Engine 28.0 or later, which it looks at before it changes anything, and nothing else of the checkout. What it does in NAME's home and systemd session it does as NAME,
 but for reading what it copies: a container may have written it as another user. No symbolic link is followed there, on the way to it nor in it.
 Once every machine is moved over it is deleted, with its tests and the two refusals that name it in install-host.sh and install.sh.
 """
@@ -92,6 +92,7 @@ WITHIN = 120.0  # seconds the sessions have to end
 AGAIN = 0.5  # seconds between two looks at whether something has ended
 ANSWER = 10.0  # seconds an answer of the sandbox service may take
 GONE = 60.0  # seconds a container has to be gone once Docker was told to remove it
+ENGINE = 28  # Docker's oldest major version that the new version's installers take
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"  # directories of root's alone
 
 
@@ -1110,6 +1111,10 @@ def checked(name: str) -> Migration | None:
         return None
     m.units, m.ran, m.bind = found["units"], found["ran"], found["bind"]
     m.containers()  # whether Docker answers
+    engine = printable(m.docker("version", "--format", "{{.Server.Version}}"))
+    if not (major := re.match(r"[0-9]+", engine)) or int(major[0]) < ENGINE:  # the installers stop at it, and the version before would be gone by then
+        raise Stop(f"Docker Engine {engine} is too old: the new version needs {ENGINE}.0 or later. Nothing was changed. "
+                   "Upgrade it (https://docs.docker.com/engine/install/) and run this again")
     m.old = SANDBOX in m.units  # else what it kept is copied, or was never there
     if m.old:
         m.find_settings(found["settings"])

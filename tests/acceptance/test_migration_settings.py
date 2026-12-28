@@ -108,6 +108,8 @@ def host():
         if h.modes:
             with tarfile.open(fileobj=io.BytesIO(base64.b64decode(h.sh(f"cd {KEPT}/state && tar --create --gzip --exclude=./agent/homes . | base64 --wrap=0")))) as tar:
                 tar.extractall(h.state, filter="data")
+            for folder in (h.state, *(path for path in h.state.rglob("*") if path.is_dir() and not path.is_symlink())):
+                folder.chmod(0o700)  # the filter gives a directory the mode that a new one has; those that it has in the volume are in `.modes`
         yield h
     finally:
         h.close()

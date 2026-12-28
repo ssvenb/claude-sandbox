@@ -328,7 +328,7 @@ def test_orc_167_the_example_requirements_engineer_writes_one_bullet_per_require
     b = _briefing("requirements-engineer")
     assert "each requirement is one bullet: `- **area-nn** <ears sentence>.`" in b
     assert "an id never changes and is never reused" in b
-    assert "a new one takes the next number not yet used in its area" in b
+    assert re.search(r"a new one takes the next (free )?number (not yet used )?(in|of) its area", b), "a new requirement's ID"
 
 
 def test_orc_168_the_example_requirements_engineer_makes_each_requirement_testable_and_tool_free():

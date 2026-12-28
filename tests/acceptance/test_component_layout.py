@@ -83,7 +83,8 @@ def test_cmp_12_a_component_s_unit_tests_pass_without_what_it_is_not_built_on(c,
     gone = [other for other in COMPONENTS if other.split("/")[0] in KINDS and other != c and other not in below]
     for other in gone:
         shutil.rmtree(root / other)
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    for step in ("add", "-A"), ("commit", "-q", "-m", "a copy"):  # a run asks its checkout for its commit
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *step], cwd=root, check=True)
     done = subprocess.run([sys.executable, "-m", "pytest", "-q", "--tb=line", "-p", "no:cacheprovider", f"{c}/tests/unit"], cwd=root, capture_output=True, text=True, timeout=900)
     assert done.returncode == 0, f"without {len(gone)} plugins, agents and drivers:\n{done.stdout[-3500:]}{done.stderr[-1500:]}"
 

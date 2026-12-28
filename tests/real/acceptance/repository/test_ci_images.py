@@ -368,7 +368,7 @@ def test_CI_36_CI_47_only_a_push_to_the_default_branch_and_the_weekly_build_push
     assert starts(), "CI-32: a push to the default branch does not start it"
     assert starts(event("schedule")), "CI-47: the weekly run does not start it"
     assert not starts(github), "CI-36"
-    assert not starts(github, job=archiving_job(), results={pushing_job().key: "skipped"}), "CI-36: an archive is made"
+    assert not starts(github, job=archiving_job()), "CI-36, CI-51: an archive is made"
 
 
 def test_CI_36_CI_37_nothing_else_in_ci_pushes_an_image(registry):

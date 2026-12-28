@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What CI runs of the tests (REQUIREMENTS.md, "Tests in CI"): on a push, the unit tests of each
-component it changes (CI-03) and the acceptance folders it changes (CI-04); on a pull request that is not
+component it changes (CI-03), and no integration or acceptance test (CI-10); on a pull request that is not
 a draft, every test of the components it changes and of those built on them (CI-05, CI-53), and the tests
 across components where it changes the core or the root (CI-54).
 
@@ -9,11 +9,11 @@ across components where it changes the core or the root (CI-54).
                                     workflow's job or step that works out what is tested
     ci.py push                      of the changed files on stdin, what a push runs, a GitHub output line
                                     each: unit= (pytest's folders), vitest= (the page test runner's),
+                                    spec=, spec_models= and spec_shards= (the model check: SPEC-10); empty of a push:
                                     tests= and pages= (the integration and acceptance tests, the second
                                     those that need the installed sandbox and its pages: each a JSON matrix
                                     of parts side by side), image= and agents= (the image's tests, the agents it is built
-                                    for), installers= (the installers for real), spec=, spec_models= and
-                                    spec_shards= (the model check: SPEC-10)
+                                    for), installers= (the installers for real)
     ci.py pull                      the same of a pull request that is not a draft
     ci.py units                     unit= and vitest= of every component and across them (CI-44)
 
@@ -260,18 +260,15 @@ def model_check(paths, root: Path) -> dict:
 
 def push(paths, root: Path = Path(".")) -> dict:
     """What a push that changes `paths` runs: the unit tests of the components it changes (CI-03), those across
-    components for a file of the root's (CI-18), all of them for the harness (CI-17), and the acceptance folders it changes (CI-04)."""
-    paths, changed, acceptance = [p.strip() for p in paths if p.strip()], [], []
+    components for a file of the root's (CI-18), all of them for the harness (CI-17); nothing for an acceptance folder (CI-09, CI-10)."""
+    paths, changed = [p.strip() for p in paths if p.strip()], []
     for path in paths:
-        c, f = component(path), folder(path)
+        c = component(path)
         if harness(path):
             changed += [*every_component(root), ROOT]
-        elif f:  # one that is neither a component's nor in tests/ is nobody's: the model check's job runs spec/'s
-            if (c or f.startswith("tests/")) and (root / f).is_dir() and f not in acceptance:
-                acceptance.append(f)
-        elif not (c and path.startswith(f"{c}/spec/")):
+        elif not (folder(path) or c and path.startswith(f"{c}/spec/")):
             changed.append(c or ROOT)
-    return outputs(changed, acceptance, paths, root, pushed=True)
+    return outputs(changed, [], paths, root)
 
 
 def pull(paths, root: Path = Path(".")) -> dict:
@@ -296,12 +293,11 @@ def pull(paths, root: Path = Path(".")) -> dict:
     return {**outputs(chosen, stage(chosen, root), paths, root), "installers": ["true"] * across}
 
 
-def outputs(unit_of, found, paths, root: Path, pushed=False) -> dict:
+def outputs(unit_of, found, paths, root: Path) -> dict:
     """Each output's name and value: a list (written space-separated) or a JSON text."""
     image = [f for f in found if within(f, "tests/e2e")]
-    whole = "tests/e2e" in image  # with it what a component has to show in the image; else, of a push, what it changes of that (CI-04)
-    theirs = [d.relative_to(root).as_posix() for d in sorted(root.glob("*/*/tests/acceptance/image"))]
-    image += [d for d in theirs if whole or any(within(d, f) and any(within(p, d) for p in paths) for f in found if pushed)]
+    if "tests/e2e" in image:  # with it what a component has to show in the image
+        image += [d.relative_to(root).as_posix() for d in sorted(root.glob("*/*/tests/acceptance/image"))]
     made = parts([f for f in found if f not in image], root)
     return {**units(unit_of, root), **{name: json.dumps(its) for name, its in made.items()}, "image": image,
             "agents": json.dumps([m.partition("/")[2] for m in manifests(root, "agents")]) if image else "[]", "installers": [], **model_check(paths, root)}

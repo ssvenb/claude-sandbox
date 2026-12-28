@@ -1,7 +1,7 @@
 name: tests
 
 # Two stages (REQUIREMENTS.md, "Tests in CI"). Every push, pull request or not: the unit tests of each
-# component it changes (CI-03) and the acceptance folders it changes (CI-04), what it changes taken
+# component it changes (CI-03), and no integration or acceptance test (CI-10), what it changes taken
 # against the branch's last commit whose run finished (CI-06), so that nothing of a cancelled run's is left out. A pull request that is not a draft, this repository's
 # integration stage: the unit, integration and acceptance tests of the components it changes and of those
 # built on them (CI-05, CI-53), and the tests across components and the image's where it changes the core or
@@ -37,15 +37,15 @@ jobs:
       packages: read  # the images' labels in the registry (CI-44)
       actions: read  # which runs finished (CI-06)
     outputs:
-      # Of a push or of a pull request that is not a draft (.github/ci.py says what each holds); a draft's are empty: it runs none of
-      # these jobs (CI-11, SPEC-10). And every unit folder on a push that an image is to be pushed for (CI-44), and once a week (CI-47).
+      # Of a push or of a pull request that is not a draft (.github/ci.py says what each holds): of a push the unit tests and the model
+      # check alone (CI-10); a draft's are empty: it runs none of these jobs (CI-11, SPEC-10). And every unit folder on a push that an image is to be pushed for (CI-44), and once a week (CI-47).
       unit: ${{ steps.image.outputs.unit || steps.push.outputs.unit || steps.pull.outputs.unit }}
       vitest: ${{ steps.image.outputs.vitest || steps.push.outputs.vitest || steps.pull.outputs.vitest }}
-      tests: ${{ steps.push.outputs.tests || steps.pull.outputs.tests || '[]' }}
-      pages: ${{ steps.push.outputs.pages || steps.pull.outputs.pages || '[]' }}
-      image: ${{ steps.push.outputs.image || steps.pull.outputs.image }}
-      agents: ${{ steps.push.outputs.agents || steps.pull.outputs.agents || '[]' }}
-      installers: ${{ steps.push.outputs.installers || steps.pull.outputs.installers }}
+      tests: ${{ steps.pull.outputs.tests || '[]' }}
+      pages: ${{ steps.pull.outputs.pages || '[]' }}
+      image: ${{ steps.pull.outputs.image }}
+      agents: ${{ steps.pull.outputs.agents || '[]' }}
+      installers: ${{ steps.pull.outputs.installers }}
       spec: ${{ steps.push.outputs.spec || steps.pull.outputs.spec }}
       spec_models: ${{ steps.push.outputs.spec_models || steps.pull.outputs.spec_models }}
       spec_shards: ${{ steps.push.outputs.spec_shards || steps.pull.outputs.spec_shards || '[0]' }}
@@ -109,10 +109,11 @@ jobs:
       - uses: actions/checkout@v5
       - run: python3 -I .github/trace.py
 
-  # SVC-52, on every push and pull request: each file that a container of the stack runs, a service's or a driver's, is in the
+  # SVC-52, on a pull request that is not a draft, whatever it changes (an acceptance test, so on no push: CI-10): each file that a container of the stack runs, a service's or a driver's, is in the
   # tree and executable there; a failure names the container and the file.
   unit-commands:
     name: Unit commands (SVC-52)
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -171,7 +172,7 @@ jobs:
           VITEST: ${{ needs.changes.outputs.vitest }}
         run: npm ci --prefix web && npm run typecheck --prefix web && npm test --prefix web -- $VITEST
 
-  # The integration and acceptance tests, on a push those of its acceptance folders (CI-04), on a pull request those of the components
+  # The integration and acceptance tests, on a pull request that is not a draft alone (CI-10, CI-11): those of the components
   # it changes and of those built on them (CI-05), and those across components (CI-54), in parts side by side, none twice and none left
   # out: the `ci.json` in a component's acceptance/ folder says how its own are shared out (.github/ci.py). The services a test
   # starts listen on ports of its own (tests/acceptance/services.py's Block, handed on in CLAUDE_SANDBOX_SERVICES), so tests side by

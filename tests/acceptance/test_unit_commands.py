@@ -3,7 +3,7 @@ template (src/broker/compose.yml, STK-02) or of a driver's manifest (drivers/*/d
 A container of an image of its own names none of the sandbox's.
 
 "The tree" is what git holds (`git ls-files -s`): a file executable only in one's working copy is not.
-CI runs this file on every push (.github/workflows/tests.yml, the "Unit commands" job)."""
+CI runs this file on every pull request that is not a draft (.github/workflows/tests.yml, the "Unit commands" job)."""
 import json
 import re
 import subprocess

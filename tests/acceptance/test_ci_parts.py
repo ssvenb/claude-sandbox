@@ -80,23 +80,21 @@ def _files(args) -> list:
     return [f.relative_to(REPO).as_posix() for f in found if not any(f == o or f.is_relative_to(o) for o in left_out)]
 
 
-def _there(*kinds) -> set:
+def _there() -> set:
     """The files of integration and acceptance tests that the repository tracks, but lab/'s, the model check's and the image's, which jobs of their own run."""
     listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=REPO, capture_output=True, text=True, check=True).stdout.splitlines()
-    real = r"|^tests/real/(.*/)?test_[^/]*\.py$" if "integration" in kinds else ""  # all of it on a pull request, its acceptance/ on a push
-    where = re.compile(rf"(^|/)tests/(real/|e2e/)?({'|'.join(kinds)})/(.*/)?test_[^/]*\.py$" + real)
+    real = r"|^tests/real/(.*/)?test_[^/]*\.py$"
+    where = re.compile(r"(^|/)tests/(real/|e2e/)?(integration|acceptance)/(.*/)?test_[^/]*\.py$" + real)
     return {f for f in listed if where.search(f) and not f.startswith(("lab/", "spec/", "tests/e2e/")) and (REPO / f).is_file()}
 
 
 def test_every_test_runs_in_one_part_and_in_no_other(every):
-    """On a pull request that runs all, and on a push of every acceptance folder: none is left out, none runs twice."""
-    folders = sorted({f[:f.index("/acceptance/") + len("/acceptance/")] + "x.py" for f in _there("acceptance")})
-    for what, made, wanted in (("a pull request", every, _there("integration", "acceptance")), ("a push", parts(asked("push", *folders)), _there("acceptance"))):
-        ran = [f for part in made for f in _files(part["tests"].split())]
-        assert len(ran) == len(set(ran)), f"{what}: twice: {[f for f in set(ran) if ran.count(f) > 1][:5]}"
-        assert set(ran) == wanted, f"{what}: not run, or not to be: {sorted(set(ran) ^ wanted)[:10]}"
-        assert all(_files(part["tests"].split()) for part in made), f"{what}: a part with no test, for which pytest fails"
-        assert len({part["part"] for part in made}) == len(made), "two parts of one name"
+    """On a pull request that runs all: none is left out, none runs twice."""
+    ran, wanted = [f for part in every for f in _files(part["tests"].split())], _there()
+    assert len(ran) == len(set(ran)), f"twice: {[f for f in set(ran) if ran.count(f) > 1][:5]}"
+    assert set(ran) == wanted, f"not run, or not to be: {sorted(set(ran) ^ wanted)[:10]}"
+    assert all(_files(part["tests"].split()) for part in every), "a part with no test, for which pytest fails"
+    assert len({part["part"] for part in every}) == len(every), "two parts of one name"
 
 
 def test_the_files_a_part_takes_are_there_and_none_is_taken_twice():
@@ -113,8 +111,8 @@ def test_a_part_with_no_tests_to_run_starts_no_job(tmp_path):
     ci_tree.write(tmp_path)
     slow = {"parts": [{"part": "slow", "take": ["acceptance/test_acceptance.py"]}, {"part": "none", "take": ["integration/test_gone.py"]}, {"part": "the rest"}]}
     (tmp_path / ci_tree.PLUGIN / "tests/acceptance/ci.json").write_text(json.dumps(slow))
-    pushed = asked("push", f"{ci_tree.PLUGIN}/tests/acceptance/test_acceptance.py", root=tmp_path)
-    assert [p["part"] for p in json.loads(pushed["tests"])] == [f"{ci_tree.PLUGIN}: slow"] and pushed["pages"] == "[]"
+    said = asked("pull", f"{ci_tree.PLUGIN}/x.py", root=tmp_path)
+    assert [p["part"] for p in json.loads(said["tests"])] == [f"{ci_tree.PLUGIN}: slow", f"{ci_tree.PLUGIN}: the rest"] and said["pages"] == "[]"
     assert "if: needs.changes.outputs.tests != '[]'" in job_text("tests") and "if: needs.changes.outputs.pages != '[]'" in job_text(PAGES)
 
 

@@ -1,4 +1,4 @@
-"""Acceptance tests of what CI runs on a push (REQUIREMENTS.md, "Tests in CI": CI-03, CI-04, CI-06, CI-08 to CI-10, CI-17, CI-18), through
+"""Acceptance tests of what CI runs on a push (REQUIREMENTS.md, "Tests in CI": CI-03, CI-06, CI-08 to CI-10, CI-17, CI-18), through
 the "What changed" job's push step of .github/workflows/tests.yml as CI runs it: its script, and the .github/ci.py it calls, in a small
 repository of stand-in components (ci_tree.py) whose branch (or default branch) makes the push's changes; what the step writes to
 GITHUB_OUTPUT is what the push's jobs run (test_ci_pull_request.py runs the jobs). A stand-in `gh` on PATH answers any question to GitHub's API
@@ -88,10 +88,6 @@ def run_step(tmp_path, root, branch, finished, runs=()) -> dict:
     return {**got, "acceptance": given + got["image"], "asked": (bin_ / RUNS_ASKED).read_text().splitlines()}
 
 
-def acceptance_folders(got) -> list:
-    return got["acceptance"]
-
-
 # --- CI-03, CI-08: the unit tests of what a push changes, and of nothing else ---------------------------------------------
 
 @pytest.mark.parametrize("c", sorted(EVERY))
@@ -163,29 +159,24 @@ def test_ci_01_a_push_changing_spec_runs_none_of_its_tests(tmp_path, changed):
     assert set(got["unit"]) <= {"tests/unit"} and got["spec"] == ["all"], got  # CI-18 runs tests/unit
 
 
-# --- CI-04, CI-09, CI-10: an acceptance/ folder runs on a push that changes it -------------------------------------
+# --- CI-09, CI-10: no push runs an acceptance test --------------------------------------------------------------------
 
-@pytest.mark.parametrize("path, folder", [
-    *((f"{c}/tests/acceptance/test_acceptance.py", f"{c}/tests/acceptance") for c in sorted(EVERY - {PAGES})),
-    (f"{PAGES}/tests/e2e/acceptance/test_acceptance.py", f"{PAGES}/tests/e2e/acceptance"),
-    ("tests/acceptance/test_t.py", "tests/acceptance"), ("tests/real/acceptance/test_r.py", "tests/real/acceptance"),
-    ("tests/e2e/acceptance/test_e.py", "tests/e2e/acceptance"),
-])
-def test_ci_04_a_push_changing_an_acceptance_folder_runs_it_and_nothing_else(tmp_path, path, folder):
-    """CI-04: the folder and no other; CI-09: no unit tests."""
-    got = push(tmp_path, changed=[path])
-    assert (got["acceptance"], got["unit"], got["vitest"]) == ([folder], [], []), got
+ACCEPTANCE = [*(f"{c}/tests/acceptance/test_acceptance.py" for c in sorted(EVERY - {PAGES})), f"{PAGES}/tests/e2e/acceptance/test_acceptance.py",
+              "tests/acceptance/test_t.py", "tests/real/acceptance/test_r.py", "tests/e2e/acceptance/test_e.py"]
 
 
-@pytest.mark.parametrize("changes", [
-    {"added": ["examples/tests/acceptance/test_x.py"]},
-    {"added": ["docs/acceptance/test_y.py"]},
-    {"removed": [f"{BROKER}/tests/acceptance/test_acceptance.py"]},
-], ids=["under examples/", "under a folder of no component", "a folder that is gone after it"])
-def test_ci_04_an_acceptance_folder_of_no_component_or_no_longer_there_runs_none(tmp_path, changes):
-    """CI-04; nor does such a file run the unit tests across components (CI-09, CI-18)."""
-    got = push(tmp_path, **changes)
+@pytest.mark.parametrize("default_branch", [False, True], ids=["a branch", "the default branch"])
+@pytest.mark.parametrize("path", [*ACCEPTANCE, "examples/tests/acceptance/test_x.py"])
+def test_ci_10_ci_09_a_push_changing_an_acceptance_folder_runs_no_tests(tmp_path, path, default_branch):
+    """CI-10: not that folder's, a component's, the root's or the image's, and no other's; CI-09: no unit tests, those across components (CI-18) among them."""
+    got = push(tmp_path, added=[path], default_branch=default_branch)
     assert (got["acceptance"], got["unit"], got["vitest"]) == ([], [], []), got
+
+
+def test_ci_10_a_push_changing_code_and_every_acceptance_folder_runs_the_unit_tests_alone(tmp_path):
+    """CI-10, CI-03."""
+    got = push(tmp_path, changed=[CODE[BROKER], *ACCEPTANCE])
+    assert (got["acceptance"], got["unit"], got["vitest"]) == ([], [f"{BROKER}/tests/unit"], []), got
 
 
 # --- CI-06: what a push changes, against the branch's last commit whose run finished ------------------------------
@@ -198,7 +189,6 @@ def test_ci_04_an_acceptance_folder_of_no_component_or_no_longer_there_runs_none
 INTEG = "integ"
 
 BROKERS, COMMONS, AGENTS = CODE[BROKER], CODE[COMMON], CODE[AGENT]
-BROKER_ACC = f"{BROKER}/tests/acceptance/test_acceptance.py"
 UNIT = {CODE[c]: f"{c}/tests/unit" for c in (BROKER, COMMON, AGENT)}
 
 
@@ -260,16 +250,15 @@ def units(got) -> set:
 
 
 def test_ci_06_a_later_push_to_a_branch_takes_what_it_changes_against_the_branchs_head_before_it(tmp_path):
-    """CI-06: `feature`'s first push changed src/broker and its acceptance folder, and its run finished; its second src/common
-    alone: the second runs src/common's unit tests only, and no acceptance folder again."""
+    """CI-06: `feature`'s first push changed src/broker, and its run finished; its second src/common
+    alone: the second runs src/common's unit tests only."""
     root = history(tmp_path)
     on(root, "feature", "main")
-    before = change(root, BROKERS, BROKER_ACC)
+    before = change(root, BROKERS)
     publish(tmp_path, root)
     change(root, COMMONS)
     got = ci_push(tmp_path, root, "feature", before)
     assert units(got) == {UNIT[COMMONS]}, f"a later push changing {COMMONS} alone runs the unit tests of {units(got)}"
-    assert acceptance_folders(got) == [], f"a later push leaving {BROKER_ACC} alone runs {acceptance_folders(got)}"
 
 
 def test_ci_06_a_push_to_another_branch_than_the_default_takes_what_it_changes_against_its_head_before_it(tmp_path):
@@ -304,15 +293,14 @@ def test_ci_06_a_new_branchs_push_takes_every_file_its_commits_change(tmp_path, 
 
 def test_ci_06_a_new_branch_with_no_commit_of_its_own_changes_nothing(tmp_path):
     """CI-06 with CI-09: a new branch at `integ`'s head brings no commit no branch head reached: it changes
-    nothing, and runs no unit tests and no acceptance folder."""
+    nothing, and runs no unit tests."""
     root = history(tmp_path)
     on(root, INTEG, "main")
-    change(root, COMMONS, BROKER_ACC)
+    change(root, COMMONS)
     publish(tmp_path, root)
     on(root, "feature", INTEG)
     got = ci_push(tmp_path, root, "feature", ZERO)
     assert got.get("unit") == [] and got.get("vitest") == [], f"a new branch with no commit of its own runs {got}"
-    assert acceptance_folders(got) == [], f"a new branch with no commit of its own runs {acceptance_folders(got)}"
 
 
 def test_ci_06_a_new_branchs_merge_commit_counts_what_it_changes_against_its_first_parent(tmp_path):
@@ -366,16 +354,15 @@ def test_ci_06_a_force_push_after_a_rebase_takes_the_rebased_commits_alone(tmp_p
 
 @pytest.mark.parametrize("ended", ["cancelled", None, "skipped", "startup_failure"], ids=["cancelled", "still running", "skipped", "not started"])
 def test_ci_06_what_a_push_changed_whose_run_did_not_finish_the_next_one_takes_too(tmp_path, ended):
-    """CI-06 (CI-19): `feature`'s first push's run finished; its second changed src/broker and its acceptance folder, and its run was cancelled by the third, which changes src/common alone: the third runs what both changed."""
+    """CI-06 (CI-19): `feature`'s first push's run finished; its second changed src/broker, and its run was cancelled by the third, which changes src/common alone: the third runs what both changed."""
     root = history(tmp_path)
     on(root, "feature", "main")
     first = change(root, AGENTS)
-    second = change(root, BROKERS, BROKER_ACC)
+    second = change(root, BROKERS)
     publish(tmp_path, root)
     change(root, COMMONS)
     got = ci_push(tmp_path, root, "feature", ZERO, runs=[(second, ended), (first, "success")])
     assert units(got) == {UNIT[BROKERS], UNIT[COMMONS]}, f"after a run that ended {ended}: {units(got)}"
-    assert acceptance_folders(got) == [f"{BROKER}/tests/acceptance"], acceptance_folders(got)
 
 
 def test_ci_06_a_run_that_failed_has_finished(tmp_path):

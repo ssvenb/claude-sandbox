@@ -521,9 +521,26 @@ def test_ci_11_a_draft_pr_runs_no_tests(tmp_path, path):
     assert [j for j in event.jobs if event.runs(j)] == ["changes", *BESIDE], "beside the tests, these alone run"
 
 
+# --- CI-10, SVC-52: which jobs a push starts, and a ready pull request --------------------------------------------------------
+
+@pytest.mark.parametrize("path", [CODE[BROKER], "tests/acceptance/test_t.py", "tests/e2e/acceptance/test_e.py", "pyproject.toml"])
+def test_ci_10_a_push_starts_no_job_that_runs_an_acceptance_test(tmp_path, path):
+    """CI-10: of the workflow's jobs the checks that every event has, the unit tests and the model check, where it changes something of theirs, and no other."""
+    event = Event(tmp_path, [path], "push")
+    started = [j for j in event.jobs if event.runs(j)]
+    assert set(BESIDE) <= set(started) <= {"changes", *BESIDE, "unit", "spec"}, started
+    assert not [j for j in started if re.search(r"tests/\S*acceptance", re.sub(r"(?m)#.*$", "", event.jobs[j]))], "CI-10: a job that every push starts names an acceptance test"
+    assert not {"integration", "acceptance", "real", "image"} & {kind for kinds in event.tested().values() for kind in kinds}
+
+
+def test_svc_52_a_ready_pr_runs_the_check_of_the_commands_whatever_it_changes(tmp_path):
+    event = Event(tmp_path, [f"{PLUGIN}/spec/REQUIREMENTS.md"])
+    assert event.runs("unit-commands") and "tests/acceptance/test_unit_commands.py" in event.jobs["unit-commands"]
+
+
 # --- CI-52: the checks of the architecture --------------------------------------------------------------------------------
 
-BESIDE = ["lint", "trace", "unit-commands", "architecture"]
+BESIDE = ["lint", "trace", "architecture"]
 CHECKS = ["tests/unit/test_architecture.py", "tests/unit/test_mentions.py", "tests/unit/test_links.py"]
 EVENTS = [("push", False), ("pull_request", False), ("pull_request", True)]
 

@@ -4,8 +4,9 @@ component it changes (CI-03) and the acceptance folders it changes (CI-04); on a
 a draft, every test of the components it changes and of those built on them (CI-05, CI-53), and the tests
 across components where it changes the core or the root (CI-54).
 
-    ci.py changed BRANCH BEFORE     the files a push to BRANCH changes (CI-06), one a line; BEFORE the
-                                    branch's head before the push
+    ci.py changed BRANCH CHOOSES    the files a push to BRANCH changes since its last commit whose run of this workflow
+                                    finished (CI-06), one a line; GitHub is asked for that (gh, GH_TOKEN). CHOOSES: the name of the
+                                    workflow's job or step that works out what is tested
     ci.py push                      of the changed files on stdin, what a push runs, a GitHub output line
                                     each: unit= (pytest's folders), vitest= (the page test runner's),
                                     tests= and pages= (the integration and acceptance tests, the second
@@ -34,6 +35,7 @@ the image's own tests; without an image, beside the others, it is skipped.
 by test, where they share no state within a file; else file by file). The standard library alone."""
 import ast
 import json
+import os
 import re
 import subprocess
 import sys
@@ -313,27 +315,44 @@ def has_commit(sha: str) -> bool:
     return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True).returncode == 0
 
 
-def changed(branch: str, before: str) -> list:
-    """The files a push to `branch` changes (CI-06): against `before`, the branch's head before the push,
-    where it is an ancestor of HEAD; else (a new branch, a force-push) every file one of the push's
+def github(path: str, **asked) -> dict:
+    """GitHub's answer to a GET of this repository's API; where there is none, the run fails: nobody would test what it leaves out."""
+    done = subprocess.run(["gh", "api", "--method", "GET", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}", *(w for k, v in asked.items() for w in ("-f", f"{k}={v}"))], capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.exit(f"::error::GitHub does not say which runs finished (CI-06): {done.stderr.strip()}")
+    return json.loads(done.stdout)
+
+
+def last_finished(branch: str, chooses: str) -> str | None:
+    """The last commit of `branch` for whose push this workflow ran to its end, passed or failed: not one that a newer push cancelled (CI-19),
+    that still runs, or that failed before it knew what to test, which its job or step `chooses` works out."""
+    workflow = os.environ["GITHUB_WORKFLOW_REF"].partition("@")[0].rsplit("/", 1)[-1]
+
+    def chose(run) -> bool:
+        jobs = github(f"actions/runs/{run['id']}/jobs", per_page=100)["jobs"]
+        return any(one["name"] == chooses and one["conclusion"] == "success" for job in jobs for one in (job, *job.get("steps", ())))
+    return next((run["head_sha"] for run in github(f"actions/workflows/{workflow}/runs", branch=branch, event="push", per_page=100)["workflow_runs"]
+                 if run["status"] == "completed" and (run["conclusion"] == "success" or run["conclusion"] == "failure" and chose(run))), None)
+
+
+def changed(branch: str, chooses: str) -> list:
+    """The files a push to `branch` changes (CI-06): against last_finished() where that is an ancestor of HEAD;
+    else (a new branch, a force-push) every file one of the push's
     commits changes against its first parent (a root commit: all its files), the push's commits being
-    those HEAD reaches and no branch head before the push does: the other branches' (origin/*) and
-    `before`, fetched by its sha where the checkout lacks it (a force-push's old head)."""
-    old = before.strip("0") and before
-    if old and has_commit(old) and subprocess.run(["git", "merge-base", "--is-ancestor", old, "HEAD"]).returncode == 0:
-        return git("diff", "--name-only", "--no-renames", old, "HEAD").splitlines()
-    if old and not has_commit(old):
-        fetched = subprocess.run(["git", "fetch", "-q", "--no-tags", "origin", old], capture_output=True, text=True)
-        if fetched.returncode != 0 or not has_commit(old):  # more tests, never fewer
-            print(f"::warning::the branch's head before the push ({old}) is out of reach: {fetched.stderr.strip()}",
-                  file=sys.stderr)
+    those that HEAD reaches and neither another branch's head (origin/*) nor that commit
+    does, which is fetched by its sha where the checkout lacks it (a force-push's old head)."""
+    last = last_finished(branch, chooses)
+    if last and not has_commit(last):
+        fetched = subprocess.run(["git", "fetch", "-q", "--no-tags", "origin", last], capture_output=True, text=True)
+        if not has_commit(last):  # more tests, never fewer
+            print(f"::warning::the branch's last commit whose run finished ({last}) is out of reach: {fetched.stderr.strip()}", file=sys.stderr)
+            last = None
+    if last and subprocess.run(["git", "merge-base", "--is-ancestor", last, "HEAD"]).returncode == 0:
+        return git("diff", "--name-only", "--no-renames", last, "HEAD").splitlines()
     heads = [r for r in git("for-each-ref", "--format=%(refname)", "refs/remotes/origin").split()
-             if r not in (f"refs/remotes/origin/{branch}", "refs/remotes/origin/HEAD")]
-    if old and has_commit(old):
-        heads.append(old)
+             if r not in (f"refs/remotes/origin/{branch}", "refs/remotes/origin/HEAD")] + [last] * bool(last)
     found = git("log", "--format=", "--name-only", "--no-renames", "--diff-merges=first-parent", "HEAD",
-                "--not", *heads, "--").splitlines() if heads else \
-        git("log", "--format=", "--name-only", "--no-renames", "--diff-merges=first-parent", "HEAD").splitlines()
+                *(["--not", *heads] if heads else []), "--").splitlines()
     return list(dict.fromkeys(f for f in found if f.strip()))
 
 

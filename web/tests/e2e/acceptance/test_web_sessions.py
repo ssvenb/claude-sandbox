@@ -213,7 +213,7 @@ def test_WEB_84_WEB_76_a_started_session_is_a_chat_showing_thought_not_what_was_
 
 
 def test_WEB_272_a_session_started_in_a_terminal_shows_how_to_attach_and_its_stop_button(board, tmp_path):
-    """WEB-272: a session started in a terminal (as run.sh without --chat starts it: the session
+    """INST-04: a session started in a terminal is among its project's sessions on the dashboard. WEB-272: such a session (as run.sh without --chat starts it: the session
     daemon's terminal session) shows in its tab a notice naming `run.sh --attach <id>`, no
     conversation, and its stop button."""
     import sys
@@ -225,6 +225,8 @@ def test_WEB_272_a_session_started_in_a_terminal_shows_how_to_attach_and_its_sto
                          meta={"project": "proj", "kind": "run", "role": "", "branch": "", "cwd": str(tmp_path)}, size=[24, 80])
     sid = (started.get("session") or started)["id"]
     board.wait_for_selector(".window")
+    listed = [x["project"] for x in state(board) if x["id"] == sid]
+    assert listed == ["proj"] and "proj" in board.locator(".window").inner_text(), f"INST-04: {listed}: {board.locator('.window').inner_text()}"
     tab = board.context.new_page()
     tab.goto(f"{board.base}/chat#{sid}")
     tab.wait_for_selector(f"text=run.sh --attach {sid}")

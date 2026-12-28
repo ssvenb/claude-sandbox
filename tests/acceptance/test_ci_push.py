@@ -6,13 +6,14 @@ about the open pull requests (none, unless a test names them); what a push chang
 repository of their own, as GitHub holds it, and run the step in a clone of it, as CI's checkout makes it."""
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from acceptance import ci_tree as tree
-from acceptance.ci_tree import AGENT, BROKER, BUILT_ON, CODE, COMMON, EVERY, PAGES, PLUGIN
+from acceptance.ci_tree import AGENT, BROKER, BUILT_ON, CODE, COMMON, EVERY, PAGES, PLUGIN, RUNS_ASKED, gh_of_runs
 from acceptance.test_ci_pull_request import env_of, mapping, run_script, scalar, steps
 from acceptance.test_ci_pull_request import jobs as jobs_of
 
@@ -23,12 +24,15 @@ ALL_PYTEST = {f"{c}/tests/unit" for c in EVERY - {PAGES}} | {"tests/unit"}
 ALL_VITEST = {f"{PLUGIN}/tests/unit", f"{PAGES}/tests/unit"}
 
 
+ZERO = ""  # no commit of the branch has a finished run
+
+
 def push_step() -> tuple[str, dict]:
     """The push step's script and its env, as the workflow names them."""
     [step] = [s for s in steps(jobs_of(WORKFLOW.read_text())["changes"]) if (keys := mapping(s)) and "id" in keys and scalar(s, keys["id"]) == "push"]
     keys = mapping(step)
     assert scalar(step, keys["if"]) == "github.event_name == 'push'"
-    return run_script(step), env_of(step, dict(github={"event": {"before": "BEFORE"}}))
+    return run_script(step), env_of(step, dict(github={"event": {"before": "BEFORE"}, "token": "TOKEN"}))
 
 
 def git(root, *args):
@@ -62,46 +66,26 @@ def push(tmp_path, changed=(), added=(), removed=(), default_branch=False) -> di
     return run_step(tmp_path, root, "main" if default_branch else "feature", base)
 
 
-def fake_gh(tmp_path, pulls) -> Path:
-    """A directory with a `gh` that answers GitHub's API for the repository's open pull requests (REST's
-    /repos/OWNER/NAME/pulls) with these, each (head branch, base branch); any other call fails."""
-    bin_ = tmp_path / "bin"
-    bin_.mkdir(exist_ok=True)
-    data = tmp_path / "pulls.json"
-    data.write_text(json.dumps([
-        {"number": n, "state": "open", "draft": False,
-         "head": {"ref": head, "repo": {"full_name": "o/r"}}, "base": {"ref": base, "repo": {"full_name": "o/r"}}}
-        for n, (head, base) in enumerate(pulls, 1)]))
-    gh = bin_ / "gh"
-    gh.write_text(f"""#!/bin/sh
-case "$*" in
-  *api*repos/o/r/pulls*) cat '{data}' ;;
-  *) echo "gh: unexpected call: $*" >&2; exit 1 ;;
-esac
-""")
-    gh.chmod(0o755)
-    return bin_
-
-
-def run_step(tmp_path, root, branch, before, pulls=()) -> dict:
+def run_step(tmp_path, root, branch, finished, runs=()) -> dict:
     """What the push step writes for a push to `branch` of `root` (checked out at the pushed commit, the
-    branches as remote-tracking refs, as CI's checkout has them), its head before the push `before`, while
-    these pull requests (head, base) are open: `unit`, `vitest`, `spec`, `image`: lists; and as one, `acceptance`, what the parts of the
-    jobs `tests` and `pages` and the image's are given."""
+    branches as remote-tracking refs, as CI's checkout has them), whose last commit with a finished run is `finished` (ZERO: none), or whose
+    `runs` are these, newest first (gh_of_runs()): `unit`, `vitest`, `spec`, `image`: lists; and as one, `acceptance`, what the parts of the
+    jobs `tests` and `pages` and the image's are given; `asked`, what GitHub was asked."""
+    runs = [(finished, "success")] if runs == () and finished != ZERO else runs
     script, env = push_step()
-    assert env == {"BEFORE": "BEFORE"}, env
+    assert env == {"GH_TOKEN": "TOKEN"}, env
     output = tmp_path / "github_output"
     output.write_text("")
-    path = f"{fake_gh(tmp_path, pulls)}:{os.environ.get('PATH', '/usr/bin:/bin')}"
+    bin_ = tmp_path / "bin"
+    given = gh_of_runs(bin_, runs, "tests.yml", branch)
     done = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=root, capture_output=True, text=True,
-                          env=_env(DEFAULT="main", BEFORE=before, GITHUB_OUTPUT=str(output), GITHUB_REF_NAME=branch,
-                                   GITHUB_REPOSITORY="o/r", GH_TOKEN="t", PATH=path))
+                          env=_env(GITHUB_OUTPUT=str(output), GITHUB_REF_NAME=branch, PATH=f"{bin_}:{os.environ.get('PATH', '/usr/bin:/bin')}", **given))
     assert done.returncode == 0, done.stdout + done.stderr
     said = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
     got = {name: said[name].split() for name in ("unit", "vitest", "spec", "image")}
     assert said["installers"] == "", "a push runs the installers"
     given = [w for name in ("tests", "pages") for part in json.loads(said[name]) for w in part["tests"].split() if not w.startswith("--ignore=")]
-    return {**got, "acceptance": given + got["image"]}
+    return {**got, "acceptance": given + got["image"], "asked": (bin_ / RUNS_ASKED).read_text().splitlines()}
 
 
 def acceptance_folders(got) -> list:
@@ -204,7 +188,7 @@ def test_ci_04_an_acceptance_folder_of_no_component_or_no_longer_there_runs_none
     assert (got["acceptance"], got["unit"], got["vitest"]) == ([], [], []), got
 
 
-# --- CI-06: what a push changes, against the branch's head before the push ------------------------------
+# --- CI-06: what a push changes, against the branch's last commit whose run finished ------------------------------
 # A small history of branches: `main` the default branch, `integ` another branch, `feature` (or `pages`)
 # the branch pushed. Each commit changes one component's file; which components' unit tests the push runs
 # (CI-03) shows what the step took as the push's change. The branches are pushed to a bare repository,
@@ -212,7 +196,7 @@ def test_ci_04_an_acceptance_folder_of_no_component_or_no_longer_there_runs_none
 # left behind stays in it as GitHub keeps it, reachable from no branch, and absent from the CI's clone.
 
 INTEG = "integ"
-ZERO = "0" * 40  # github.event.before of a new branch
+
 BROKERS, COMMONS, AGENTS = CODE[BROKER], CODE[COMMON], CODE[AGENT]
 BROKER_ACC = f"{BROKER}/tests/acceptance/test_acceptance.py"
 UNIT = {CODE[c]: f"{c}/tests/unit" for c in (BROKER, COMMON, AGENT)}
@@ -256,11 +240,10 @@ def publish(tmp_path, root) -> Path:
     return bare
 
 
-def ci_push(tmp_path, root, branch, before, pulls=()) -> dict:
+def ci_push(tmp_path, root, branch, finished, runs=()) -> dict:
     """What the push step writes for the push to `branch` just published: run in a clone of `origin` as
     actions/checkout (fetch-depth 0) makes it, every branch a remote-tracking ref, the pushed branch the
-    one local branch, checked out at its head; `before` the event's head before the push; these pull
-    requests (head, base) open."""
+    one local branch, checked out at its head; `finished` and `runs`: run_step's."""
     bare = publish(tmp_path, root)
     ci = tmp_path / "ci"
     git(tmp_path, "clone", "-q", "--no-checkout", f"file://{bare}", str(ci))
@@ -268,7 +251,7 @@ def ci_push(tmp_path, root, branch, before, pulls=()) -> dict:
     for ref in git(ci, "for-each-ref", "--format=%(refname:short)", "refs/heads").split():
         if ref != branch:
             git(ci, "branch", "-q", "-D", ref)
-    return run_step(tmp_path, ci, branch, before, pulls)
+    return run_step(tmp_path, ci, branch, finished, runs)
 
 
 def units(got) -> set:
@@ -276,17 +259,15 @@ def units(got) -> set:
     return set(got.get("unit", [])) - {"tests/unit"}
 
 
-@pytest.mark.parametrize("pulls", [[], [("feature", "main")]], ids=["no pull request", "a pull request into main"])
-def test_ci_06_a_later_push_to_a_branch_takes_what_it_changes_against_the_branchs_head_before_it(tmp_path, pulls):
-    """CI-06: `feature`'s first push changed src/broker and its acceptance folder, its second src/common
-    alone: the second runs src/common's unit tests only, and no acceptance folder again, pull request or
-    not."""
+def test_ci_06_a_later_push_to_a_branch_takes_what_it_changes_against_the_branchs_head_before_it(tmp_path):
+    """CI-06: `feature`'s first push changed src/broker and its acceptance folder, and its run finished; its second src/common
+    alone: the second runs src/common's unit tests only, and no acceptance folder again."""
     root = history(tmp_path)
     on(root, "feature", "main")
     before = change(root, BROKERS, BROKER_ACC)
     publish(tmp_path, root)
     change(root, COMMONS)
-    got = ci_push(tmp_path, root, "feature", before, pulls)
+    got = ci_push(tmp_path, root, "feature", before)
     assert units(got) == {UNIT[COMMONS]}, f"a later push changing {COMMONS} alone runs the unit tests of {units(got)}"
     assert acceptance_folders(got) == [], f"a later push leaving {BROKER_ACC} alone runs {acceptance_folders(got)}"
 
@@ -305,7 +286,7 @@ def test_ci_06_a_push_to_another_branch_than_the_default_takes_what_it_changes_a
 
 @pytest.mark.parametrize("commits", [2, 25], ids=["two commits", "25 commits, more than the push event lists"])
 def test_ci_06_a_new_branchs_push_takes_every_file_its_commits_change(tmp_path, commits):
-    """CI-06: a new branch (the event's head before it all zeros), cut from `integ` (which changed
+    """CI-06: a new branch (no run of it yet), cut from `integ` (which changed
     src/common, already pushed): its commits are those no branch head reaches, the first changing
     src/broker, the others the agent; integ's commit is none of them, whatever number the push brings."""
     root = history(tmp_path)
@@ -355,7 +336,7 @@ def test_ci_06_a_new_branchs_merge_commit_counts_what_it_changes_against_its_fir
 def test_ci_06_a_force_push_takes_the_commits_its_old_head_does_not_reach(tmp_path):
     """CI-06: `feature` was pushed with two commits (src/broker, then the agent); the force-push
     replaces the second with one changing src/common. The old head, reachable from no branch any more and
-    absent from CI's clone, still counts as a head before the push: src/broker's commit is no commit of
+    absent from CI's clone, still counts, its run finished: src/broker's commit is no commit of
     this push."""
     root = history(tmp_path)
     on(root, "feature", "main")
@@ -381,6 +362,97 @@ def test_ci_06_a_force_push_after_a_rebase_takes_the_rebased_commits_alone(tmp_p
     git(root, "rebase", "-q", INTEG)
     got = ci_push(tmp_path, root, "feature", before)
     assert units(got) == {UNIT[BROKERS]}, f"a force-push of feature rebased onto {INTEG} runs the unit tests of {units(got)}"
+
+
+@pytest.mark.parametrize("ended", ["cancelled", None, "skipped", "startup_failure"], ids=["cancelled", "still running", "skipped", "not started"])
+def test_ci_06_what_a_push_changed_whose_run_did_not_finish_the_next_one_takes_too(tmp_path, ended):
+    """CI-06 (CI-19): `feature`'s first push's run finished; its second changed src/broker and its acceptance folder, and its run was cancelled by the third, which changes src/common alone: the third runs what both changed."""
+    root = history(tmp_path)
+    on(root, "feature", "main")
+    first = change(root, AGENTS)
+    second = change(root, BROKERS, BROKER_ACC)
+    publish(tmp_path, root)
+    change(root, COMMONS)
+    got = ci_push(tmp_path, root, "feature", ZERO, runs=[(second, ended), (first, "success")])
+    assert units(got) == {UNIT[BROKERS], UNIT[COMMONS]}, f"after a run that ended {ended}: {units(got)}"
+    assert acceptance_folders(got) == [f"{BROKER}/tests/acceptance"], acceptance_folders(got)
+
+
+def test_ci_06_a_run_that_failed_has_finished(tmp_path):
+    """CI-06: what a push changed whose run failed is not run again by one that leaves it alone."""
+    root = history(tmp_path)
+    on(root, "feature", "main")
+    first = change(root, BROKERS)
+    publish(tmp_path, root)
+    change(root, COMMONS)
+    assert units(ci_push(tmp_path, root, "feature", ZERO, runs=[(first, "failure")])) == {UNIT[COMMONS]}
+
+
+def test_ci_06_github_is_asked_for_the_runs_of_this_workflow_for_pushes_to_this_branch_alone(tmp_path):
+    """CI-06: neither another workflow's run nor a pull request's or another branch's says that a push's tests have run."""
+    root = history(tmp_path)
+    on(root, "feature/x", "main")
+    first = change(root, BROKERS)
+    publish(tmp_path, root)
+    change(root, COMMONS)
+    asked, *_ = ci_push(tmp_path, root, "feature/x", first)["asked"]
+    assert "actions/workflows/tests.yml/runs" in asked and "event=push" in asked and re.search(r"branch=feature(/|%2F)x\b", asked), asked
+
+
+def test_ci_06_a_force_push_takes_the_commits_of_an_old_head_whose_run_did_not_finish(tmp_path):
+    """CI-06: `feature` was pushed with src/broker, then the agent, whose run was cancelled; the force-push replaces the second with src/common: nothing of the branch was ever run, so src/broker counts too."""
+    root = history(tmp_path)
+    on(root, "feature", "main")
+    change(root, BROKERS)
+    before = change(root, AGENTS)
+    publish(tmp_path, root)
+    git(root, "reset", "-q", "--hard", "HEAD~1")
+    change(root, COMMONS)
+    got = ci_push(tmp_path, root, "feature", ZERO, runs=[(before, "cancelled")])
+    assert units(got) == {UNIT[BROKERS], UNIT[COMMONS]}, units(got)
+
+
+def test_ci_06_a_force_push_onto_an_earlier_commit_takes_what_the_last_finished_one_does_not_have(tmp_path):
+    """CI-06: `feature`'s first push (src/broker) and its second (the agent) both finished; the force-push replaces the second: the last, no ancestor, has the first, so src/common alone is new."""
+    root = history(tmp_path)
+    on(root, "feature", "main")
+    first = change(root, BROKERS)
+    second = change(root, AGENTS)
+    publish(tmp_path, root)
+    git(root, "reset", "-q", "--hard", first)
+    change(root, COMMONS)
+    got = ci_push(tmp_path, root, "feature", ZERO, runs=[(second, "success"), (first, "success")])
+    assert units(got) == {UNIT[COMMONS]}, units(got)
+
+
+def test_ci_06_a_run_that_failed_before_it_knew_what_to_test_has_not_finished(tmp_path):
+    """CI-06: the second push's run (src/broker) failed in its job "What changed", so it tested nothing: the third, changing src/common, takes both, against the first's."""
+    root = history(tmp_path)
+    on(root, "feature", "main")
+    first = change(root, AGENTS)
+    second = change(root, BROKERS)
+    publish(tmp_path, root)
+    change(root, COMMONS)
+    got = ci_push(tmp_path, root, "feature", ZERO, runs=[(second, "failure", False), (first, "failure")])
+    assert units(got) == {UNIT[BROKERS], UNIT[COMMONS]}, units(got)
+
+
+def test_ci_06_where_github_does_not_say_which_runs_finished_the_run_fails_saying_so(tmp_path):
+    """CI-06: no silent fallback, which could leave out what nobody has tested."""
+    root = history(tmp_path)
+    on(root, "feature", "main")
+    change(root, BROKERS)
+    with pytest.raises(AssertionError, match=r"(?s)CI-06.*HTTP 503"):
+        ci_push(tmp_path, root, "feature", ZERO, runs=None)
+
+
+@pytest.mark.parametrize("workflow", ["tests.yml", "mermaid.yml"])
+def test_ci_06_the_job_that_asks_may_read_the_runs_and_write_nothing(workflow):
+    text = (WORKFLOW.parent / workflow).read_text()
+    [job] = [job for job in jobs_of(text).values() if "ci.py changed" in job]
+    given = re.search(r"^    permissions:\n((?:      .*\n)+)", job, re.M)
+    its = dict(line.split("#")[0].strip().split(": ") for line in given[1].splitlines()) if given else {}
+    assert its.get("actions") == "read" and set(its.values()) == {"read"}, its
 
 
 def test_ci_06_a_new_branchs_root_commit_counts_every_file_of_it(tmp_path):

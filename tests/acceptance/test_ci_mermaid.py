@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from acceptance.ci_tree import gh_of_runs
 from acceptance.test_ci_pull_request import condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
 
 REPO = Path(__file__).resolve().parents[2]
@@ -81,7 +82,7 @@ def clone(tmp_path, root, branch) -> Path:
     return ci
 
 
-def parsed(tmp_path, ci, github) -> set:
+def parsed(tmp_path, ci, github, more=None) -> set:
     """The Markdown files the check parses for this event, run in the clone `ci`: none where its job's or
     its parsing step's `if:` does not hold."""
     [(name, job)] = jobs(WORKFLOW.read_text()).items()
@@ -112,7 +113,8 @@ def parsed(tmp_path, ci, github) -> set:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
         env.update(env_of(step, context), GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(temp),
                    GITHUB_EVENT_NAME=github["event_name"], GITHUB_REF_NAME=github["ref_name"],
-                   GITHUB_REPOSITORY="o/r", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+                   GITHUB_REPOSITORY="o/r", PATH=f"{tmp_path / 'bin'}:{os.environ['PATH']}", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        env.update(more or {})
         done = subprocess.run(["bash", "-eo", "pipefail", "-c", interpolate(run_script(step), context)], cwd=ci,
                               capture_output=True, text=True, env=env)
         assert done.returncode == 0, done.stdout + done.stderr
@@ -122,11 +124,11 @@ def parsed(tmp_path, ci, github) -> set:
     return set()
 
 
-def push(tmp_path, root, branch, before) -> set:
+def push(tmp_path, root, branch, before, runs=()) -> set:
     ci = clone(tmp_path, root, branch)
     github = {"event_name": "push", "ref_name": branch, "base_ref": "",
-              "event": {"before": before, "repository": {"default_branch": "main"}}}
-    return parsed(tmp_path, ci, github)
+              "event": {"repository": {"default_branch": "main"}}, "token": "t"}
+    return parsed(tmp_path, ci, github, gh_of_runs(tmp_path / "bin", runs or ([(before, "success")] if before.strip("0") else []), "mermaid.yml", branch))
 
 
 def pull_request(tmp_path, root, draft) -> set:
@@ -192,6 +194,19 @@ def test_ci_15_a_new_branchs_push_parses_only_what_its_own_commits_change(tmp_pa
     change(root, "docs/a.md")
     got = push(tmp_path, root, "feature", ZERO)
     assert got == {"docs/a.md"}, f"a new branch off integ changing docs/a.md parses {got}"
+
+
+@pytest.mark.parametrize("ended, takes", [(("cancelled",), True), (("failure", False), True), (("failure",), False)], ids=["cancelled", "failed before it knew which files", "a block did not parse"])
+def test_ci_15_what_a_push_changed_whose_run_did_not_finish_the_next_one_parses_too(tmp_path, ended, takes):
+    """CI-15 (CI-06): the earlier push changed docs/b.md; this one docs/a.md."""
+    root = history(tmp_path)
+    on(root, "feature", "main")
+    first = change(root, "src/x.py")
+    second = change(root, "docs/b.md")
+    publish(tmp_path, root)
+    change(root, "docs/a.md")
+    got = push(tmp_path, root, "feature", "", runs=[(second, *ended), (first, "success")])
+    assert got == ({"docs/a.md", "docs/b.md"} if takes else {"docs/a.md"}), got
 
 
 def test_ci_15_a_force_push_parses_only_the_commits_its_old_head_does_not_reach(tmp_path):

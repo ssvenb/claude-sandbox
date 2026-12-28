@@ -1,4 +1,4 @@
-"""run.sh as the thin client of the services' stack, on a real Docker under a real systemd (stack_host.py), for steps 5.11 and 5.12 of stage 5: it has its token from the Docker broker, by the uid of its process, and asks the sandbox service's port alone (REQUIREMENTS.md › Installation and running: INST-01, INST-04, INST-05, INST-111, INST-162; › Services › Service daemons: SVC-61;
+"""run.sh as the thin client of the services' stack, on a real Docker under a real systemd (stack_host.py), for steps 5.11 and 5.12 of stage 5: it has its token from the Docker broker, by the uid of its process, and asks the sandbox service's port alone (REQUIREMENTS.md › Installation and running: INST-01, INST-05, INST-110, INST-111, INST-162; › Services › Service daemons: SVC-61;
 SECURITY.md: SEC-125; STK-10). What the broker gives to whom: test_stack_secrets.py; each of run.sh's commands with a stand-in for the broker: drivers/cli/tests/acceptance/test_token.py.
 
 The first of its tests shows what the steps rest on (ARCHITECTURE.md, To be shown first in stage 5: a terminal session over the sandbox service's port alone). What run.sh connects to and opens is what the kernel was asked for, by `strace`. One host for the file; the project's agent is a program that says what it is typed and how large its terminal is."""
@@ -186,7 +186,7 @@ def terminal(stack):
 def row(host, run: str) -> list[str]:
     """The run's line of `run.sh --list`, in words; [] for none."""
     done = script(host, "--list")
-    assert done.status == 0, f"INST-04: run.sh --list: exit status {done.status}: {done.said[-1500:]}"
+    assert done.status == 0, f"INST-110: run.sh --list: exit status {done.status}: {done.said[-1500:]}"
     return next((words for line in done.said.splitlines() if run in (words := line.split())), [])
 
 
@@ -203,7 +203,7 @@ def test_INST_162_INST_01_a_terminal_session_goes_on_over_the_sandbox_services_p
     first.type(DETACH)
     assert first.ended() == 0 and "Detached" in first.shown, f"INST-02: {first.shown[-1500:]}"
     its = row(stack, run)
-    assert its and "ended" not in its, f"INST-04: after detaching, --list has of the run {its}"
+    assert its and "ended" not in its, f"INST-110: after detaching, --list has of the run {its}"
     second = terminal("--attach", run)
     second.until("you said: hello")  # what it showed, shown again: attached
     second.type("from another\r")

@@ -73,3 +73,32 @@ def whose(folder: str) -> tuple[str, str]:
     if first == "e2e":
         return (c, "image") if c == "the root" else (c, below.split("/")[1])
     return c, first
+
+
+# --- GitHub's word on a workflow's runs (CI-06) -----------------------------------------------------------------------
+
+RUNS_ASKED = "runs-asked"  # what `gh` was asked, a line each, beside it
+
+
+def gh_of_runs(bin_: Path, runs, workflow: str, branch: str) -> dict:
+    """A `gh` in the directory `bin_` that answers GitHub's API for the runs of `workflow` for pushes to `branch` with these, newest first: each the commit, its conclusion (None: it still runs) and, where given, False: it failed
+    before it knew what to test; None for all: GitHub does not answer. Any other call fails. The environment that a step's script has for it: which repository, workflow and token it is."""
+    bin_.mkdir(exist_ok=True)
+    listed, said, calls = [], bin_ / "runs.json", []
+    for n, (sha, ended, *chose) in enumerate(runs or (), 1):
+        listed.append({"id": n, "head_sha": sha, "head_branch": branch, "event": "push", "status": "completed" if ended else "in_progress", "conclusion": ended})
+        its = "failure" if chose == [False] else "success"
+        (bin_ / f"jobs-{n}.json").write_text(json.dumps({"jobs": [{"name": "What changed", "conclusion": its, "steps": []}, {"name": "Tests (the rest)", "conclusion": ended, "steps": []}] if workflow == "tests.yml" else [
+            {"name": "Mermaid diagrams render", "conclusion": ended, "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Changed Markdown files with a mermaid block", "conclusion": its}]}]}))
+        calls.append(f"  *repos/o/r/actions/runs/{n}/jobs*) cat '{bin_}/jobs-{n}.json' ;;\n")
+    said.write_text(json.dumps({"workflow_runs": listed}))
+    gh = bin_ / "gh"
+    gh.write_text(f"""#!/bin/sh
+echo "$*" >>'{bin_ / RUNS_ASKED}'
+case "$*" in
+  *repos/o/r/actions/workflows/{workflow}/runs*) {"echo 'gh: HTTP 503' >&2; exit 1" if runs is None else f"cat '{said}'"} ;;
+{"".join(calls)}  *) echo "gh: unexpected call: $*" >&2; exit 1 ;;
+esac
+""")
+    gh.chmod(0o755)
+    return {"GITHUB_REPOSITORY": "o/r", "GITHUB_WORKFLOW_REF": f"o/r/.github/workflows/{workflow}@refs/heads/{branch}", "GH_TOKEN": "t"}

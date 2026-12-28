@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from acceptance import ci_tree as tree
-from acceptance.ci_tree import AGENT, BROKER, BUILT_ON, CODE, EVERY, PAGES, PLUGIN, SERVICE, whose
+from acceptance.ci_tree import AGENT, BROKER, BUILT_ON, CODE, EVERY, PAGES, PLUGIN, SERVICE, gh_of_runs, whose
 
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github/workflows/tests.yml"
@@ -255,7 +255,7 @@ def execute(step, context, root, bin_, tmp_path, check=True):
     output.write_text("")
     github = its_event(**context)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
-    env.update(context["env"], **env_of(step, context), GITHUB_OUTPUT=str(output), GITHUB_REPOSITORY="o/r",
+    env.update(context["env"], **env_of(step, context), GITHUB_OUTPUT=str(output), GITHUB_REPOSITORY="o/r", GITHUB_WORKFLOW_REF="o/r/.github/workflows/tests.yml@refs/heads/feature",
                GITHUB_EVENT_NAME=github["event_name"], GITHUB_BASE_REF=github.get("base_ref") or "",
                GITHUB_REF_NAME=github["ref_name"], GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                PATH=f"{bin_}:{os.environ.get('PATH', '/usr/bin:/bin')}")
@@ -308,7 +308,8 @@ class Event:
             self.commit("the push")
             git(self.root, "update-ref", "refs/remotes/origin/feature", "HEAD")
             self.github = {"event_name": "push", "base_ref": "", "head_ref": "", "ref_name": "feature",
-                           "event": {"repository": {"default_branch": DEFAULT}, "before": before}, "token": "t"}
+                           "event": {"repository": {"default_branch": DEFAULT}}, "token": "t"}
+            gh_of_runs(self.bin, [(before, "success")], "tests.yml", "feature")
         else:
             touch(self.root, files)
             self.commit("the change")

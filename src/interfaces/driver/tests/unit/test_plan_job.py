@@ -8,11 +8,12 @@ from pathlib import Path
 import pytest
 
 from common.host import Die
-from interfaces.driver.host import plan_job, runs, views
+from interfaces.driver.host import entered, plan_job, runs, views
 from support.standins import AGENTS, AN_AGENT, PLUGINS
 
 IN_ITS_CONTAINER = ["/opt/venv/bin/python", "/opt/claude-sandbox/src/interfaces/driver/host/__main__.py"]  # a run's process there: the host image's (STK-07)
 RUN = ["--run-id", "0a1b2c"]
+ASKED = entered.of  # the product's own, before a test has a directory in the place of the services (conftest.py)
 
 
 @pytest.fixture
@@ -164,3 +165,22 @@ def test_USR_02_the_job_answers_a_run_worked_out_from_its_input_or_why_there_can
     assert said["plan"]["run"]["env"]["OF_THE_STARTER"] == "1" and said["key"] == "project/0a1b2c" and said["argv"] == [*IN_ITS_CONTAINER, "--project", "project", "--run-id", "0a1b2c"]
     done = job(env=env, args=["--run-id", "0a1b2c"])
     assert (done.returncode, done.stdout, done.stderr) == (1, "", "Name the project (--project NAME) or the project group (--group NAME) to run.\n")
+
+
+def test_USR_02_the_services_are_asked_as_this_job_knows_them_not_as_the_environment_of_whoever_starts_the_run(out, services_home, stand_in, monkeypatch):
+    """Regression: they were asked at the addresses, and with the token in the HOME, of the terminal that run.sh was started in, which names none: no run started."""
+    monkeypatch.undo()  # the directory in their place
+    stand_in("sandbox", lambda request: {"ok": {"held": {"project:p": {"group": "g"}}, "versions": {"project:p": 1}}})
+    stand_in("credentials", lambda request: {"ok": {"entries": {"k": {"type": "t"}}, "files": {}, "versions": {}} if request["op"] == "entered" else {"entry": {"type": "t"}, "files": {}, "version": 2}})
+    monkeypatch.setattr(entered, "_now", None)
+    for name, value in services_home.env.items():
+        monkeypatch.setenv(name, value)
+    found = []
+
+    def plan_of(opts, env, *_):
+        now = ASKED(env)
+        found.append((now.projects, now.entries, now.authentication("k")["version"]))
+        return {"run": {"env": {"RUN_ID": "0a1b2c", "SANDBOX_ROLE": "", "SANDBOX_DEMO": "0", "RUN_BRANCH": "x"}}}
+    monkeypatch.setattr(runs, "plan_of", plan_of)
+    plan_job.worked_out(["--project", "p", *RUN], {"PATH": "/usr/bin", "HOME": "/home/of-the-user"}, directory="/")
+    assert found == [(["p"], {"k": {"type": "t"}}, 2)]

@@ -20,7 +20,6 @@ import base64
 import contextlib
 import functools
 import json
-import os
 import tempfile
 from pathlib import Path
 
@@ -108,11 +107,9 @@ def read(env: dict) -> Entered:
 
 
 def of(env) -> Entered:
-    """What there was as this process asked first. The services are asked as this process knows them, not `env`, in which a run is worked out: a terminal's names neither
-    their addresses nor the HOME where this one's token is (USR-16)."""
     global _now
     if _now is None:
-        _now = read(dict(os.environ))
+        _now = read(env)
     return _now
 
 

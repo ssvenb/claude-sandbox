@@ -29,7 +29,7 @@ import sys
 
 from common.host import Die
 
-from . import config, runs
+from . import config, entered, runs
 from .sessions import key
 
 # A run's own branch (the sandbox's, SET-78: <prefix>/<yyyymmdd>-<RUN_ID>) carries its run's id.
@@ -60,6 +60,7 @@ def worked_out(args: list, env: dict, directory: str = "", effort: str = "", rec
         opts = runs.parse(args)
     except runs.Usage as e:
         raise Die(str(e)) from None
+    entered.of(dict(os.environ))  # asked first, and so for all of it, as this job knows the services: a terminal's `env` names neither their addresses nor the HOME where the token is (USR-16)
     plan = runs.plan_of(opts, env, directory, record)
     ran, run_id, chat, resumed = plan["run"]["env"], plan["run"]["env"]["RUN_ID"], opts["chat"], record if opts["resume"] and record else {}
     project, group, demo = opts["project"] or "", opts["group"] or "", ran["SANDBOX_DEMO"] == "1"

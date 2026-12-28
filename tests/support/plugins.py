@@ -5,6 +5,7 @@ import selectors
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -42,7 +43,8 @@ def job(env: dict, *argv: str) -> dict:
     that source's job worker (POLL-10: worker_call)."""
     if argv[:1] == ("source",) and len(argv) == 5:
         return worker_call(env, *argv[1:4], float(argv[4]))
-    done = subprocess.run([*views.JOB, *argv], env=as_plugin(env, argv[2]) if argv[0] == "action" else env, capture_output=True, text=True, timeout=180)
+    with tempfile.TemporaryDirectory(prefix="sandbox-job-", dir="/tmp") as own:  # an empty directory of its own, as the executor gives it one (AUTH-24)
+        done = subprocess.run([*views.JOB, *argv], env=as_plugin(env, argv[2]) if argv[0] == "action" else env, cwd=own, capture_output=True, text=True, timeout=180)
     assert done.returncode == 0, done.stderr
     [line] = done.stdout.splitlines()
     return json.loads(line)
@@ -53,7 +55,8 @@ def worker_call(env: dict, project: str, plugin: str, source: str, timeout: floa
     service sends it: its answer, {"ok": its part of the view} or {"error": why}; the worker's own
     error where it could not load the plugin or its source; {"error": "timed out after N s"} where
     the call took longer than `timeout`, the worker and what it started killed then (POLL-11)."""
-    proc = subprocess.Popen([*views.JOB, "worker", project, plugin, source], env=as_plugin(env, plugin), stdin=subprocess.PIPE,
+    own = tempfile.TemporaryDirectory(prefix="sandbox-job-", dir="/tmp")  # as job()'s
+    proc = subprocess.Popen([*views.JOB, "worker", project, plugin, source], env=as_plugin(env, plugin), cwd=own.name, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     lines = selectors.DefaultSelector()
     lines.register(proc.stdout, selectors.EVENT_READ)
@@ -90,6 +93,7 @@ def worker_call(env: dict, project: str, plugin: str, source: str, timeout: floa
         proc.wait(30)
         proc.stdin.close()
         proc.stdout.close()
+        own.cleanup()
 
 
 def view_of(env: dict, project: str = "project") -> dict:

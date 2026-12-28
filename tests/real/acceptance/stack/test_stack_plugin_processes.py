@@ -206,9 +206,13 @@ def told(host, s, name: str = "p", what: str = "") -> list[dict]:
     """What the process printed, in its order: as Docker's own log has it while its container is there, and as the sandbox service kept it once that is gone."""
     mark = s.processes[name]["mark"]
     there = host.run(f"docker logs {of(s, name)} 2>&1")
-    lines = [line.strip() for line in (there.said if there.status == 0 else logged(host, s)).splitlines() if mark in line]
-    found = [json.loads(line) for line in lines if line.startswith("{")]
-    return [e for e in found if e.get("keeper") == mark and what in ("", e["what"])]
+    return [e for e in entries(there.said if there.status == 0 else logged(host, s), mark) if what in ("", e["what"])]
+
+
+def entries(log: str, mark: str) -> list[dict]:
+    """What the process of that mark says in the text."""
+    lines = [line.strip() for line in log.splitlines() if mark in line]
+    return [e for e in (json.loads(line) for line in lines if line.startswith("{")) if e.get("keeper") == mark]
 
 
 def left(host, s, but=()) -> list[str]:
@@ -497,6 +501,9 @@ def test_SBX_38_SBX_26_NET_07_one_that_does_not_end_has_30_s_and_the_runs_networ
     """SBX-38, SBX-14, SBX-26, NET-07: a process ignores its SIGTERM: the exit hook runs all the same; once the run's job is over the process is still there, and so are, to its last moment, the run's own network and its way out, with the process on them; it is removed after 30 s, not before; and the run resumed as soon as it can be has its hooks run only once it is gone: its own process, of the same name,
     was asked for after the last that is heard of the one before. Then nothing of the first session is left, and the resumed run goes on, its networks with it."""
     s = start(stack, asks("never"))
+    # What it says to its last moment, followed from here on: the run resumed takes the place of this session, and what the sandbox service kept of its logs goes with it (SBX-60).
+    heard = f"/root/heard-{s.id}"
+    stack.sh(f"nohup docker logs --follow {of(s)} </dev/null >{heard} 2>&1 &")
     on = set(nets(stack, of(s)))
     s.stop()
     running = lambda n: stack.run(f"docker inspect --format '{{{{.State.Running}}}}' {n}").said.strip() == "true"  # noqa: E731
@@ -507,9 +514,10 @@ def test_SBX_38_SBX_26_NET_07_one_that_does_not_end_has_30_s_and_the_runs_networ
     s.over(120)
     again = start(stack, asks("ends"), run=s.run, resume=True)
     assert stack.until(lambda: not left(stack, s, but=(again.agent,)), 120), f"SBX-38, NET-07: of the first session there is left {left(stack, s, but=(again.agent,))}"
-    last = told(stack, s)[-1]
+    all_ = entries(stack.sh(f"cat {heard}"), s.processes["p"]["mark"])
+    last = all_[-1]
     assert last["what"] == "still there" and last["after"] >= 25, f"SBX-38: it was removed after {last}, not after 30 s"
-    began = told(stack, s, what="began")[0]
+    [began] = [e for e in all_ if e["what"] == "began"]
     assert len(began["networks"]) == 3 and last["networks"] == began["networks"], f"NET-07: as it began it had {began['networks']}, and at the last, still there, {last['networks']}"
     asked_for = float(stack.until(lambda: told(stack, again, what="began"), 60)[0]["argv"][4])
     assert asked_for >= last["at"], f"SBX-26: the resumed run's hook ran {last['at'] - asked_for:.1f} s before the end of the process of the session before"

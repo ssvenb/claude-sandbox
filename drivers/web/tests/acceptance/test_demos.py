@@ -2,7 +2,7 @@
 Network exposure: SEC-75, SEC-112): through the web UI server alone, by the demo's name, or, where the server listens off loopback without a login, at a port of its own for each demo.
 
 The server is a process as its unit starts it (test_access.py's `home` and `server`), asked over HTTP and by WebSockets with the Host and Origin a browser would send. The demo is one of a
-session that runs (vscode_run.py's Running), listed as the dev-server plugin lists it (acceptance/demos.py), and a server on this machine in its container's place, which the web UI server finds as it finds
+session that runs (vscode_run.py's Running), listed by a plugin of the tests' own (`listing`; the one that starts demos: tests/real/acceptance/pages/test_demos.py), and a server on this machine in its container's place, which the web UI server finds as it finds
 that one, by the container's name. That a real demo's container is reached so: tests/acceptance/test_stack_web.py; the links the page shows: web/tests/e2e/acceptance/test_demo_links.py."""
 import json
 import os
@@ -11,9 +11,9 @@ import pytest
 from support.harness import load
 
 from acceptance import demos
+from acceptance.checkout import stood_in
 from acceptance.demos import asked, demos_answer, echoed, listening
-from acceptance.services import DATA, data_daemon, open_run, until
-from acceptance.services import ask as ask_service
+from acceptance.services import until
 
 access = load("drivers/web/tests/acceptance/test_access.py")
 vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
@@ -28,26 +28,18 @@ PORTS = range(17840, 17872)  # WEB-331
 class Session:
     """A session of run `run_id` with a demo, up in HOME and listed by the web UI server at `port` of `address`."""
 
-    def __init__(self, home, env, port, run_id, address):
+    def __init__(self, home, env, port, run_id, address, listing):
         self.home, self.run_id, self.demo = home, run_id, demos.Demo(f"the demo of {run_id}")
-        self.running = vscode_run.Running(home, env, run_id=run_id, wait=lambda sid: vscode_run.listed(lambda path: json.loads(ask(port, path, host=f"{address}:{port}", address=address)[1]), sid))
-        opened = open_run(home, self.running.service_run, {"HOME": str(home), "PATH": os.environ["PATH"]}, DATA)
-        assert "ok" in opened, f"open_run: {opened}"
-        self.entries = demos.listed(run_id, self.demo.port)
-        for key, text in self.entries.items():
-            self._data("put", key=key, data=text)
-
-    def _data(self, op, **args):
-        said = ask_service(self.home, op, {"scope": "run", **args}, f"plugin:dev-server@{self.running.service_run}")
-        assert "ok" in said, f"DATA-09: {op}: {said}"
+        self.running = vscode_run.Running(home, env, run_id=run_id, root=listing.root, wait=lambda sid: vscode_run.listed(lambda path: json.loads(ask(port, path, host=f"{address}:{port}", address=address)[1]), sid))
+        self.listing = listing
+        listing.show(self)
 
     def named(self, name: str) -> str:
         return f"{self.run_id}-{self.demo.port}.{name}"
 
     def demo_over(self):
         """The demo's item gone, as the plugin takes it away (DEV-61); what served it answers on."""
-        for key in self.entries:
-            self._data("remove", key=key)
+        self.listing.over(self)
 
     def close(self):
         self.demo.close()
@@ -62,9 +54,44 @@ def server(server_as_it_is):  # noqa: F811
     return lambda *args, env=None, **how: server_as_it_is(*args, env={**demos.names({RUN: demos.ADDRESS, OTHER: demos.ADDRESS}), **(env or {})}, **how)
 
 
+SHOWS = """import json, pathlib
+
+def register(api):
+    api.source("demos", 2, lambda view: {{"live": json.loads(pathlib.Path({file!r}).read_text())}})
+"""
+
+
 @pytest.fixture
-def session(home):  # noqa: F811  the fixture, by name
-    """`session(port, run_id=RUN, address="127.0.0.1")`: a Session, with the project's dev-server on."""
+def listing(home):  # noqa: F811
+    """What lists the demos: the plugin `shows` of a checkout of the test's own (`.root`), `.plugin` its name: `.show(session)` its demo, `.over(session)` no more."""
+    copy, file, shown = stood_in(home / "listing"), home / "demos.json", {}
+
+    def write():
+        new = file.with_name("demos.new")
+        new.write_text(json.dumps(list(shown.values())))
+        new.replace(file)
+
+    class Listing:
+        root, plugin = copy.root, "shows"
+
+        @staticmethod
+        def show(s):
+            shown[s.run_id] = demos.item(s.run_id, s.demo.port)
+            write()
+
+        @staticmethod
+        def over(s):
+            del shown[s.run_id]
+            write()
+    write()
+    copy.plugin("shows", {"name": "shows", "description": "Lists demos.", "scope": "project", "priority": 50}, SHOWS.format(file=str(file)))
+    access.polling_from(home, copy.root)
+    return Listing
+
+
+@pytest.fixture
+def session(home, listing):  # noqa: F811  the fixture, by name
+    """`session(port, run_id=RUN, address="127.0.0.1")`: a Session, with the project's `listing` plugin on."""
     docker = home / "bin/docker"
     docker.parent.mkdir()
     docker.write_text(vscode_run.DOCKER)
@@ -72,18 +99,15 @@ def session(home):  # noqa: F811  the fixture, by name
     env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_run.engine(docker)}
     (home / "engine.sock").symlink_to(env["DOCKER_HOST"].removeprefix("unix://"))
     (home / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps(
-        {"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"dev-server": {"enabled": True}}}))
-    data = data_daemon(home, {**os.environ, "HOME": str(home), "PATH": os.environ["PATH"]})
+        {"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {listing.plugin: {"enabled": True}}}))
     started = []
 
     def go(port, run_id=RUN, address="127.0.0.1"):
-        started.append(Session(home, env, port, run_id, address))
+        started.append(Session(home, env, port, run_id, address, listing))
         return started[-1]
     yield go
     for s in started:
         s.close()
-    if data is not None:
-        data.stop()
 
 
 @pytest.fixture
@@ -149,7 +173,7 @@ def test_WEB_330_SEC_75_the_servers_guard_does_not_stand_in_a_demos_way(loopback
 
 # --- WEB-249, SEC-112: a demo's name with no live demo ---------------------------------------------------------------------------------------------------------------------
 
-PATHS = ("/", "/chat", "/api/state", "/api/projects", "/plugins/vs-code/0a1b2c/")
+PATHS = ("/", "/chat", "/api/state", "/api/projects", "/plugins/a-plugin/0a1b2c/")
 
 
 def never_the_servers_own(port, host, run_id, demo_port):

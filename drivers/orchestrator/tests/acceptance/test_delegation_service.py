@@ -621,10 +621,10 @@ def ci(world, short_tmp, monkeypatch):
     if world.polling is not None:
         world.polling.stop()  # the test's own in its place
     served = Served(short_tmp, monkeypatch, world.env)  # the run's environment: the one its views are read with
-    served.world.project("app", sources=(("github", "pulls", 3600),))
+    served.world.project("app", sources=(("a-plugin", "pulls", 3600),))
 
     def set_(status):
-        served.world.answer("app", "github", "pulls", {"lists": [{"title": "Pull requests", "items": [
+        served.world.answer("app", "a-plugin", "pulls", {"lists": [{"title": "Pull requests", "items": [
             {"url": "https://github.com/o/app/pull/7", "title": "Fix", "branch": "fix/x", "status": status}]}]})
         served.client().refresh("app")
     set_("pending")

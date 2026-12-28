@@ -1,6 +1,6 @@
 """Acceptance tests of who gets past the port of a run's VS Code container (REQUIREMENTS.md › Web UI › VS Code: WEB-116; SECURITY.md: SEC-114): asked as whoever reaches that port asks it, a process of this machine that
 connects to the container's address. The session, its run and the stand-in docker, whose VS Code container is a real one in which the plugin's own program has the port and `code` is a stand-in: vscode_run.py. The
-container itself and how the web UI server gets there: test_access.py, test_page_commands.py; all of it on the services' stack: tests/acceptance/test_stack_vscode.py."""
+container itself and how the web UI server gets there: test_vscode_access.py, drivers/web's test_page_commands.py; all of it on the services' stack: tests/acceptance/test_stack_vscode.py."""
 import http.client
 import json
 import os
@@ -11,12 +11,12 @@ from support.harness import load
 
 from acceptance import real_docker, vscode_code
 
-access = load("drivers/web/tests/acceptance/test_access.py")
+access = load("tests/real/acceptance/pages/test_vscode_access.py")
 vscode_run = access.vscode_run
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 PAGE, BASE = "X-Claude-Sandbox-Page", "/plugins/vs-code/0a1b2c"
-UPGRADE = access.UPGRADE
+UPGRADE = access.access.UPGRADE
 ui, home, server = access.ui, access.home, access.server  # the fixtures, by name
 
 
@@ -29,7 +29,7 @@ def code(ui):  # noqa: F811
 
     class Code:
         def __init__(self):
-            self.where = vscode_run.reached_at(access.a_run(ui, docker=docker))
+            self.where = vscode_run.reached_at(access.a_run(ui, docker=docker), "vs-code")
 
         def got(self) -> list[dict]:
             return vscode_run.code_got(docker)

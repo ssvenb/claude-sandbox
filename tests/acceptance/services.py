@@ -148,7 +148,7 @@ def copied(ports: dict) -> Path:
     """A copy of this checkout, its services' manifests declaring `ports`, in a directory of its own."""
     from acceptance.checkout import checkout
     tree = Path(tempfile.mkdtemp(prefix="cs-", dir="/tmp")) / "claude-sandbox"
-    checkout(tree)
+    checkout(tree).with_the_pages_driver()  # as this one is
     with_ports(tree, ports)
     Path(f"{tree}.commit").write_text(commit() + "\n")
     return tree

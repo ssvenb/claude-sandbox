@@ -3,8 +3,20 @@ uses `sb` (acceptance/services.py), as install.sh and systemd have it answer on 
 import os
 
 import pytest
+from support.standins import beside
 
 from acceptance.services import ENVIRONMENT, credentials_service, pytest_runtest_call, user_executor  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def standins(monkeypatch):
+    """The driver whose tests these are: they find the stand-in plugins and agents of tests/stubs/, as its unit tests do (the root's conftest.py), in this process and in the checkout `ui` is of."""
+    from interfaces.agent.host import agents
+    from interfaces.plugin.host import plugins
+    component = "drivers/web"
+    for interface, root in zip((plugins, agents), beside(component)):
+        monkeypatch.setattr(interface, "ROOT", root)
+    return component
 
 
 @pytest.fixture

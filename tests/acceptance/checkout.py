@@ -21,19 +21,32 @@ PARTS = ("src", "plugins", "agents", "drivers", "Dockerfile", ".dockerignore", "
 IGNORE = shutil.ignore_patterns("__pycache__", "tests", "node_modules", ".venv", "dist")
 
 
+OF_THE_PAGES = [d.parent for d in (REPO / "drivers").glob("*/driver.json") if json.loads(d.read_text()).get("pages")]
+
+
+def _but_the_pages(folder, names) -> set:
+    """What a copy of the drivers leaves out: IGNORE's, and the driver that hands out the pages, which whoever wants it adds (`with_the_pages_driver`; support.web_fixtures' `ui` its own)."""
+    return {*IGNORE(folder, names), *(d.name for d in OF_THE_PAGES if d.parent == Path(folder))}
+
+
 class Checkout:
     def __init__(self, root: Path):
         self.root = root
         for part in PARTS:
             source = REPO / part
             if source.is_dir():
-                shutil.copytree(source, root / part, symlinks=True, ignore=IGNORE)
+                shutil.copytree(source, root / part, symlinks=True, ignore=_but_the_pages if part == "drivers" else IGNORE)
             elif source.exists():
                 (root / part).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, root / part)
         (root / "run.sh").symlink_to(f"{LAUNCHER}/run.sh")
         (root / ".venv").symlink_to(REPO / ".venv")
         self.plugins, self.agents = root / "plugins", root / "agents"
+
+    def with_the_pages_driver(self) -> Checkout:
+        for d in OF_THE_PAGES:
+            shutil.copytree(d, self.root / d.relative_to(REPO), symlinks=True, ignore=IGNORE)
+        return self
 
     @property
     def command(self) -> list[str]:

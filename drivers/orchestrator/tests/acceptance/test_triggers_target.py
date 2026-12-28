@@ -8,9 +8,9 @@ own session ends its open `wait_sessions` with an empty list (REQUIREMENTS.md â€
 The record's format of the target (SET-88, as the user settled it): a named target is
 `"target": "<branch>"` (`{branch}` already expanded); a default-branch target is
 `"target_default": true` with no `target` key; a record created before SET-88 has neither key and
-matches on its own branch alone. The project's view marks the repo's default branch as the github
+matches on its own branch alone. The project's view marks the repo's default branch as a forge's
 plugin does: an entry `{"branch": <name>, "default": true}` of its `branches`, here in the answer of
-app's stand-in source `github/pulls`. Each value a message inserts is looked for as ORC-283 wraps it
+app's stand-in source `a-plugin/pulls`. Each value a message inserts is looked for as ORC-283 wraps it
 (`<event-data>â€¦</event-data>`, D())."""
 import threading
 import time
@@ -37,7 +37,7 @@ def view_marks(hub, *defaults, others=("dev",)):
     """App's view (its source's answer) listing `others` and `defaults`, each of the latter marked as the
     repo's default branch; refreshed and given a moment, so that the polling service has sent it."""
     branches = [{"branch": b, "date": None} for b in others] + [{"branch": b, "date": None, "default": True} for b in defaults]
-    hub.world.answer("app", "github", "pulls", {"lists": [{"title": "pulls", "items": [{"title": "x", "url": "u"}]}],
+    hub.world.answer("app", "a-plugin", "pulls", {"lists": [{"title": "pulls", "items": [{"title": "x", "url": "u"}]}],
                                                 "branches": branches})
     hub.fire([])
     time.sleep(1)
@@ -113,7 +113,7 @@ def test_ORC_272_where_its_own_branch_is_its_target_each_message_is_sent_once(hu
     aimed = hub.start("d9d9da", branch="fix/y", target="integ/a")
     assert hub.fire([event(branch="integ/a", head="0201")], lambda: len(has(hub.sent(aimed["id"]), "Loon")) >= 2), \
         f"ORC-272, ORC-284: the session targeting integ/a was sent nothing: {hub.sent(aimed['id'])}"
-    hub.world.emits("app", "github", "pulls", events=[], declared=T.DECLARED)
+    hub.world.emits("app", "a-plugin", "pulls", events=[], declared=T.DECLARED)
     time.sleep(3)  # the deliveries under way done
     got, control = has(hub.sent(same["id"]), "Loon"), has(hub.sent(aimed["id"]), "Loon")
     assert got == control, f"ORC-272: not each message once where its own branch is its target: {got} vs {control}"

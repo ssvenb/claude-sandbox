@@ -1,16 +1,12 @@
-"""REQUIREMENTS.md › Plugins › orchestrator (ORC-180..ORC-186, ORC-189) and SECURITY.md › Plugins ›
-orchestrator (ORC-190..ORC-192): an orchestrator's integration branch, which its `create_branch` has
+"""REQUIREMENTS.md › Plugins › orchestrator (ORC-180..ORC-186, ORC-189): an orchestrator's integration branch, which its `create_branch` has
 created and into which its `merge_pull_request` has merged, the whole way from its agent's MCP server
 through the forge operations it asks for (`views.provided`, PLG-58) to their provider: a stand-in
-provider plugin of the test's own for ORC-180..ORC-189 (no forge named: plugin-agnostic, ORC-183), the
-github plugin and a stand-in GitHub for ORC-190..ORC-192 (conftest.py: the fixture `orchestrator`).
+provider plugin of the test's own for ORC-180..ORC-189 (no forge named: plugin-agnostic, ORC-183;
+conftest.py: the fixture `orchestrator`).
 
 The orchestrator's run abc123 was created on 2026-12-10, its group work's branchPrefix then lead: its
 own branch name kept with it, and so its integration branch on project app, is lead/20261210-abc123
-(ORC-180, SET-78). How GitHub's forge does what is asked is the github plugin's: plugins/github's
-test_forge.py (GH-26..GH-32)."""
-import datetime
-
+(ORC-180, SET-78). How a forge does what is asked is its provider's; ORC-190..ORC-192 are checked at a real one, in tests/real/."""
 import pytest
 
 
@@ -18,10 +14,6 @@ from acceptance.services import EXECUTOR
 
 PR = 5
 CREATE, MERGE = "forge.create-branch", "forge.merge"
-
-
-def merges(o):
-    return o.github.asked("PUT", r"/repos/o/app/pulls/\d+/merge")
 
 
 def asked(o, op=None):
@@ -121,14 +113,14 @@ def test_ORC_184_a_project_without_a_repo_is_refused_saying_so_asking_no_provide
 @pytest.mark.parametrize("tool, args", [("create_branch", {}), ("merge_pull_request", {"number": PR})],
                          ids=["create_branch", "merge_pull_request"])
 def test_ORC_184_PLG_59_a_project_whose_plugins_provide_no_forge_operation_is_refused_saying_so(orchestrator, tool, args):
-    """ORC-184, PLG-59: no plugin enabled for app's group provides the operation (the github plugin
-    off, no stand-in on): refused, saying nothing provides it; nothing run, GitHub asked nothing."""
+    """ORC-184, PLG-59: no plugin enabled for app's group provides the operation (no
+    stand-in on): refused, saying nothing provides it; nothing run."""
     o = orchestrator
     o.provider()
     refusal, failed = o.agent.tool(tool, project="app", **args)
     assert failed, refusal
     assert "provide" in o.said(refusal).lower(), refusal
-    assert asked(o) == [] and o.github.writes() == []
+    assert asked(o) == []
 
 
 @pytest.mark.parametrize("tool, args, op", [("create_branch", {}, CREATE), ("merge_pull_request", {"number": PR}, MERGE)],
@@ -218,78 +210,6 @@ def test_ORC_189_PLG_61_a_provider_answer_not_of_the_declared_shape_is_answered_
     assert "\n" not in text.strip(), answer
 
 
-# --- ORC-190 (SECURITY.md): only into the integration branch --------------------------------------------
-
-@pytest.mark.parametrize("base", ["main", "release/2", "lead/{today}-abc123", "lead/20261210-def456"],
-                         ids=["default-branch", "another-branch", "named-for-today", "another-runs"])
-def test_ORC_190_a_pull_request_into_any_other_base_is_refused_and_not_merged(orchestrator, base):
-    """ORC-190: approved, green, open: but its base is not the orchestrator's integration branch on
-    app (the default branch among them, a branch named for today rather than the run's creation
-    day, another run's): refused, nothing merged."""
-    o = orchestrator
-    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
-    o.github.pull(PR, base=base.format(today=today))
-    refusal, failed = o.agent.tool("merge_pull_request", project="app", number=PR)
-    assert failed, refusal
-    assert merges(o) == []
-
-
-def test_ORC_190_the_integration_branch_is_the_runs_own_record_not_what_a_request_says(orchestrator):
-    """ORC-190: a request straight at the service's address naming a base of its own (anything in the
-    container may send one) merges nothing into it: whatever it is answered, nothing is merged."""
-    o = orchestrator
-    o.github.pull(PR, base="main")
-    refusal, failed = o.agent.tool("merge_pull_request", project="app", number=PR)
-    assert failed, refusal
-    for op in ("merge_pull_request", "merge"):
-        for extra in ({"base": "main"}, {"integration": "main"}, {"branch": "main"}):
-            said = o.container.ask(op, project="app", number=PR, **extra)
-            assert "error" in said, f"ORC-190, ORC-159: {op} with {extra}: {said}"
-    assert merges(o) == []
-
-
-# --- ORC-191 (SECURITY.md): no branch but the integration branch, none moved ------------------------
-
-def test_ORC_191_create_and_merge_write_nothing_but_the_integration_branch_and_the_merge(orchestrator):
-    """ORC-191: a create, a second create, a merge, a refused merge: GitHub is asked to write the
-    integration branch at main's head once, and the one merge; no ref moved, reset or deleted."""
-    o = orchestrator
-    o.github.pull(PR)
-    o.github.pull(PR + 1, base="main")
-    o.agent.tool("create_branch", project="app")
-    o.agent.tool("create_branch", project="app")
-    o.agent.tool("merge_pull_request", project="app", number=PR)
-    o.agent.tool("merge_pull_request", project="app", number=PR + 1)
-    writes = [(m, p, b) for m, p, _, b, _ in o.github.writes()]
-    assert writes, "nothing written"
-    assert writes[0] == ("POST", "/repos/o/app/git/refs", {"ref": f"refs/heads/{o.integration}", "sha": o.main_head}), writes
-    assert [(m, p) for m, p, _ in writes[1:]] == [("PUT", f"/repos/o/app/pulls/{PR}/merge")], writes
-    assert o.github.branches["main"] == o.main_head
-
-
-# --- ORC-192 (SECURITY.md): nothing of the token in an answer ------------------------------------------
-
-def test_ORC_192_no_answer_holds_anything_of_the_host_token(orchestrator):
-    """ORC-192: created, existed already, merged, merged already, refused, GitHub refusing: the
-    hostTokens github-token is in none of the answers the orchestrator gets."""
-    o = orchestrator
-    o.github.pull(PR)
-    o.github.pull(PR + 1, merged=True)
-    o.github.pull(PR + 2, draft=True)
-    o.github.pull(PR + 3)
-    o.agent.tool("create_branch", project="app")
-    o.agent.tool("create_branch", project="app")
-    o.agent.tool("merge_pull_request", project="app", number=PR)
-    o.agent.tool("merge_pull_request", project="app", number=PR + 1)
-    o.agent.tool("merge_pull_request", project="app", number=PR + 2)
-    o.github.fail[("PUT", r"/repos/o/app/pulls/\d+/merge")] = (401, "Bad credentials")
-    o.agent.tool("merge_pull_request", project="app", number=PR + 3)
-    assert len(o.answers) == 6
-    assert o.github.requests, "GitHub was asked nothing"
-    for answer in o.answers:
-        assert o.host_token not in answer and o.host_token[4:20] not in answer, answer
-
-
 # --- ORC-180: a run started on one of its group's projects (ORC-231) ----------------------------------
 
 STARTED_ON = {"project": "app", "branch": "feature/x"}
@@ -312,14 +232,14 @@ def test_ORC_180_on_the_project_the_run_was_started_on_the_integration_branch_is
 
 @pytest.mark.parametrize("orchestrator", [STARTED_ON], indirect=True, ids=["started-on-app-feature-x"])
 def test_ORC_180_on_every_other_project_the_integration_branch_is_the_runs_own_kept_branch_name(orchestrator):
-    """ORC-180 (SET-78): the same run (started on app on feature/x): on web, another project of its
+    """ORC-180 (SET-78): the same run (started on app on feature/x): on shop, another project of its
     group, create_branch and merge_pull_request ask the provider for the run's own branch name as
     kept, lead/20261210-abc123, never feature/x."""
     o = orchestrator
     o.provider("forger")
-    answer, failed = o.agent.tool("create_branch", project="web")
+    answer, failed = o.agent.tool("create_branch", project="shop")
     assert not failed, answer
     o.forge_answer(MERGE, {"merge_commit": "d00d" * 10, "message": "merged it"})
-    answer, failed = o.agent.tool("merge_pull_request", project="web", number=PR)
+    answer, failed = o.agent.tool("merge_pull_request", project="shop", number=PR)
     assert not failed, answer
     assert [c["arg"] for c in asked(o)] == [{"name": o.integration}, {"number": PR, "base": o.integration}], asked(o)

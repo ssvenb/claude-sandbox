@@ -4,13 +4,12 @@ server's HTTP API (GET /api/sessions/<id>/plugins/<plugin>/commands/<name>[?arg=
 
 The server runs on its own, as `ui` does, from a checkout of the test's own (SEC-28: plugin code
 runs only from the checkout the server and the executors run from) with a plugin of the test's own ("pages") beside
-the repo's, its projects those of the settings directory (~/.config/claude-sandbox/projects, SET-31); a session of project "proj" runs run 0a1b2c, open on the sandbox service with its executor (vscode_run.py: page commands
+the stand-in ones, its projects those of the settings directory (~/.config/claude-sandbox/projects, SET-31); a session of project "proj" runs run 0a1b2c, open on the sandbox service with its executor (vscode_run.py: page commands
 run under it, SBX-22), whose mirror is ~/.agent-workspaces/proj-20261112-0a1b2c, of which a command is told nothing. Each of the plugin's commands logs that it
 ran."""
 import http.client
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -22,7 +21,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO, load
 
-from acceptance.checkout import checkout
+from acceptance.checkout import stood_in
 from acceptance.services import POLL, SANDBOX, host_environment, needs_services, service_daemon, token
 from support.poll import leave
 
@@ -30,6 +29,7 @@ vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
 
 PLUGIN_PY = '''
 def register(api):
+    api.on_start(lambda run: run.workspace_mirror() and None)  # it has the run's mirror made (MIR-08)
     api.command("where", ["./where.sh"])
     api.command("echo", ["./echo.sh", "{arg}"])
     api.command("slow", ["./slow.sh"])
@@ -103,9 +103,7 @@ def pages(tmp_path, ui_dist):
     `pages.ask(name, arg=None, run="0a1b2c")` the page command's answer (status, JSON);
     `pages.log()` what the commands logged; `pages.mirror` the run's mirror."""
     needs_services()
-    own = checkout(tmp_path / "checkout")
-    shutil.copytree(REPO / "drivers/web", own.root / "drivers/web",
-                    ignore=shutil.ignore_patterns("tests", "__pycache__", "node_modules"))
+    own = stood_in(tmp_path / "checkout").with_the_pages_driver()
     (own.root / "web").mkdir()
     (own.root / "web/dist").symlink_to(REPO / "web/dist")  # the pages, as ui_dist built them
     root = own.plugins
@@ -234,8 +232,8 @@ def test_MIR_13_a_command_not_declared_or_given_the_wrong_argument_runs_none(pag
 
 
 def test_MIR_13_a_command_of_another_plugin_runs_none(pages):
-    """MIR-13: asked under a plugin that did not declare it (vs-code), the pages' command runs not."""
-    status, said = pages.ask("where", plugin="vs-code")
+    """MIR-13: asked under a plugin that did not declare it (a-plugin), the pages' command runs not."""
+    status, said = pages.ask("where", plugin="a-plugin")
     assert said.get("result") is None, said
     assert pages.log() == []
 

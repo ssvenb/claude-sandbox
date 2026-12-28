@@ -14,7 +14,7 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance.delegation_service import (DRIVER_UNIT, Asked, Delegating, OrchestratorDriver, needs_split, run_env, split)
-from acceptance.planning import Opened
+from acceptance.planning import Opened, of_the_agents
 from acceptance.services import ADDRESSES, SANDBOX, host_environment, needs_services, prepare, service_daemon
 from acceptance.services import until as waiting
 from interfaces.driver.host import sessions
@@ -273,7 +273,7 @@ def test_ORC_301_INST_90_the_driver_takes_its_settings_directory_from_the_enviro
 
 def read_by_the_driver(opened, settings, home) -> list[str]:
     """What of the user's own files the driver's own process opened or listed, but for the environment file it starts from (INST-90)."""
-    return [path for path in opened.below(settings, home / ".config/claude-sandbox", home / ".claude") if path != str(home / ".config/claude-sandbox/environment")]
+    return [path for path in opened.below(settings, home / ".config/claude-sandbox", *of_the_agents(home)) if path != str(home / ".config/claude-sandbox/environment")]
 
 
 def test_USR_01_USR_19_the_driver_opens_none_of_the_users_files_for_an_orchestrators_tools(apart, tmp_path):
@@ -282,7 +282,7 @@ def test_USR_01_USR_19_the_driver_opens_none_of_the_users_files_for_an_orchestra
     settings, opened = tmp_path / "settings", Opened(tmp_path / "heard")
     apart.service.start()
     apart.orchestrator.start(**opened.env)
-    container = apart.driver.open(WORK, run_env(os.environ, "work", "lead", RUN_ID=WORK, RUN_BRANCH=f"claude-code/20261227-{WORK}"))  # its own branch, for create_branch (ORC-180)
+    container = apart.driver.open(WORK, run_env(os.environ, "work", "lead", RUN_ID=WORK, RUN_BRANCH=f"an-agent/20261227-{WORK}"))  # its own branch, for create_branch (ORC-180)
     group = Asked(container, "group").answer()
     assert "app" in json.dumps(group.get("ok")) and "coder" in json.dumps(group.get("ok")) and "blog" not in json.dumps(group.get("ok")), f"ORC-55: {group}"
     refused = Asked(container, "start_session", project="app", role="lead", task="x").answer()

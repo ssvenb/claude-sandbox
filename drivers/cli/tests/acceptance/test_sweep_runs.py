@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.checkout import checkout
+from acceptance.checkout import TOK, stood_in
 from acceptance import sealed
 from acceptance.sweeping import LINES, Sweeper
 from acceptance.services import (ENVIRONMENT, Address, Wire, drop_block, needs_services, new_block, shown, token, where_to_look)
@@ -81,10 +81,10 @@ class Machine:
         settings = sb.home / ".config/claude-sandbox"
         (settings / "groups").mkdir(parents=True, exist_ok=True)
         (settings / "projects").mkdir(exist_ok=True)
-        (settings / "settings.json").write_text(json.dumps({"groups": ["g"], "agents": {"claude": {
-            "homeMount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
+        (settings / "settings.json").write_text(json.dumps({"groups": ["g"], "agents": {"an-agent": {
+            "mount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
         (settings / "roles.json").write_text(json.dumps({"c": {}, "lead": {"groupSettings": {"g": {"orchestrates": True}}}}))
-        (settings / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+        (settings / "auth.json").write_text(json.dumps(TOK))
         (settings / "auth.json").chmod(0o600)
         (settings / "groups/g.json").write_text(json.dumps({"agentProfile": "p"}))
         for project in ("p", "q"):
@@ -175,7 +175,7 @@ class Machine:
 @pytest.fixture
 def machine(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by name
     needs_services()
-    copy = checkout(sb.tmp / "checkout")
+    copy = stood_in(sb.tmp / "checkout")
     if credentials_service is not None:  # the services' jobs (the polling service's sources) are that checkout's
         credentials_service.root = copy.root
     made = Machine(sb, short_tmp, copy)
@@ -477,8 +477,8 @@ def test_SVC_61_SBX_55_SVC_65_without_the_sweeps_container_nothing_is_swept_and_
 
 
 def test_SVC_61_AGT_81_a_deletion_that_reported_a_failure_is_exit_status_1(machine):
-    """SVC-61 (AGT-81): the claude agent's forget-run hook raises as the kept run is deleted for good: what failed is printed, and the exit status is 1; the run is gone."""
-    file = machine.copy.root / "agents/claude/agent.py"
+    """SVC-61 (AGT-81): the agent's forget-run hook raises as the kept run is deleted for good: what failed is printed, and the exit status is 1; the run is gone."""
+    file = machine.copy.root / "agents/an-agent/agent.py"
     file.write_text(file.read_text() + "\n_as_shipped = register\n\n\ndef register(api):\n    _as_shipped(api)\n    api.forget_run(_fails)\n\n\ndef _fails(run_id):\n    raise RuntimeError('its shelf is locked')\n")
     machine.say({"p": {}})
     run = machine.kept("ab0002", "--project", "p", "--role", "c", "--branch", "feature/b")

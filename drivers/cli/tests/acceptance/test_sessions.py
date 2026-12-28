@@ -11,7 +11,6 @@ import threading
 import time
 
 import pytest
-from support.harness import REPO
 
 from acceptance.services import agents_creates, started_in, STATE, hand_docker, handed_to_docker
 
@@ -35,7 +34,6 @@ def test_INST_01_a_run_in_a_terminal_starts_a_new_session_with_the_terminal_atta
 
 
 TAKEN = "the container sandbox-0a1b2c runs already: it is another run's"  # INST-147's words
-HOOK = "🔒 claude: anthropic"  # what the claude agent's host hook says: the first run's says it, so a run that ran its hooks does
 
 
 class First:
@@ -45,7 +43,7 @@ class First:
     def __init__(self, cli, sb):
         self.cli, self.terminal = cli, cli.terminal("--run-id", "0a1b2c")
         self.terminal.until("agent up")
-        assert HOOK in self.terminal.shown, f"no hook of the agent's said a word:\n{self.terminal.shown}"
+        assert cli.hook in self.terminal.shown, f"no hook of the agent's said a word:\n{self.terminal.shown}"
         [self.session] = [row[0] for row in cli.listed()]
         self.record = sb.home / STATE / "runs/0a1b2c.json"
         (cli.docker.dir / "images.json").write_text("[]")
@@ -79,10 +77,10 @@ class First:
         self.terminal.until("you said: still there")
 
 
-def refused(said: str) -> None:
+def refused(said: str, hook: str) -> None:
     assert TAKEN in said, f"INST-147: the refused run does not say so:\n{said}"
     assert "running already" not in said, f"INST-01: it was attached to the other run's session:\n{said}"
-    assert HOOK not in said and "agent up" not in said, f"INST-147: a hook, or its container, of the refused run ran:\n{said}"
+    assert hook not in said and "agent up" not in said, f"INST-147: a hook, or its container, of the refused run ran:\n{said}"
 
 
 @pytest.mark.parametrize("how", ["--run-id", "--resume"])
@@ -94,7 +92,7 @@ def test_INST_01_INST_147_the_same_run_id_from_another_directory_is_another_run_
     other = cli.terminal(how, "0a1b2c", cwd=first.elsewhere)
     other.until(TAKEN)
     status = other.ended()
-    refused(other.shown)
+    refused(other.shown, cli.hook)
     assert status == 1, f"INST-147: exit {status}:\n{other.shown}"
     first.goes_on()
     first.terminal.type(b"bye\n")
@@ -112,7 +110,7 @@ def test_INST_147_a_refused_chat_is_a_session_of_its_own_whose_stop_leaves_the_f
         done = cli.script("--run-id", "0a1b2c", "--chat", cwd=first.elsewhere, timeout=40)
     except subprocess.TimeoutExpired as e:
         raise AssertionError(f"INST-147: the second run goes on beside the first, and is not refused: {e.stdout}") from None
-    refused(done.stdout + done.stderr)
+    refused(done.stdout + done.stderr, cli.hook)
     assert done.returncode == 1, f"INST-147: exit {done.returncode}:\n{done.stdout}\n{done.stderr}"
     [sid] = [s["id"] for s in cli.held.list() if s["id"] != first.session]
     assert sid in done.stdout.split() and cli.held.get(sid)["exit"] == 1, done.stdout
@@ -274,7 +272,7 @@ def test_INST_111_chat_from_a_script_starts_a_chat_session_prints_its_id_and_exi
     (cli.docker.dir / "on-start").write_text(handed_to_docker(sb) + HELD)
     hold = sb.tmp / "hold"
     hand_docker(sb, {"HOLD": hold})
-    proc = subprocess.Popen([REPO / "run.sh", "--run-id", "0a1b2c", "--chat"], env=cli.env(), cwd=cli.cwd, stdin=subprocess.DEVNULL,
+    proc = subprocess.Popen([cli.root / "run.sh", "--run-id", "0a1b2c", "--chat"], env=cli.env(), cwd=cli.cwd, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
 
     def killed():

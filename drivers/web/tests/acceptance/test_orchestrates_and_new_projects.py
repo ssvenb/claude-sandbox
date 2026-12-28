@@ -27,8 +27,8 @@ def roles_info(ui):
 
 
 def test_WEB_292_ORC_222_a_role_orchestrates_the_groups_its_orchestrates_setting_names(ui):
-    """WEB-292, ORC-222: groups work and home; lead sets `orchestrates: true` for work (and nothing of
-    the orchestrator plugin), `false` for home; coder sets nothing: /api/state's roles say lead
+    """WEB-292, ORC-222: groups work and home; lead sets `orchestrates: true` for work (and no
+    plugin), `false` for home; coder sets nothing: /api/state's roles say lead
     orchestrates work alone, coder none."""
     (home(ui) / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
     (home(ui) / "groups/home.json").write_text("{}")
@@ -36,15 +36,6 @@ def test_WEB_292_ORC_222_a_role_orchestrates_the_groups_its_orchestrates_setting
         "lead": {"groupSettings": {"work": {"orchestrates": True}, "home": {"orchestrates": False}}},
         "coder": {}}))
     assert roles_info(ui) == {"lead": ["work"], "coder": []}
-
-
-def test_WEB_292_ORC_222_the_orchestrator_plugins_switch_alone_does_not_make_a_role_orchestrate(ui):
-    """WEB-292, ORC-222: helper has the orchestrator plugin switched on for work but no `orchestrates`:
-    the server answers that it orchestrates no group (the plugin's switch is not the role's setting)."""
-    (home(ui) / "roles.json").write_text(json.dumps({
-        "helper": {"groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True}}}}}}))
-    assert roles_info(ui) == {"helper": []}, \
-        "a role with only the orchestrator plugin switched on is answered as orchestrating the group"
 
 
 @pytest.mark.parametrize("value", [True, False])
@@ -60,7 +51,7 @@ def test_WEB_275_ORC_222_a_role_saved_with_orchestrates_keeps_it(ui, value):
 
 def test_WEB_293_CFG_04_a_project_added_gets_its_repo_as_the_project_files_own_repo(ui):
     """WEB-293, CFG-04: adding project gadget of group work with a repo writes projects/gadget.json
-    with the repo at its top level (`repo`), and no plugin's section (git-workspace's included):
+    with the repo at its top level (`repo`), and no plugin's section:
     no plugin is switched on by it."""
     got = ui("/api/projects", json.dumps({"name": "gadget", "repo": URL, "group": "work"}).encode(), "POST")
     said = got.read().decode()

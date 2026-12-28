@@ -21,6 +21,7 @@
     {"part": "the compose file's template", "take": ["acceptance/test_stack_file.py"], "dist": "load"},
     {"part": "the repository's own checks", "take": ["acceptance/test_ci_auto_merge.py", "acceptance/test_ci_lab.py", "acceptance/test_ci_mermaid.py", "acceptance/test_ci_parts.py", "acceptance/test_ci_pull_request.py", "acceptance/test_ci_push.py", "acceptance/test_ci_trace.py", "acceptance/test_code_owners.py", "acceptance/test_layers.py", "acceptance/test_logging_code.py", "acceptance/test_logging_container_code.py", "acceptance/test_migration_code.py", "acceptance/test_documented.py", "acceptance/test_plugin_web_dependencies.py", "acceptance/test_service_contracts.py", "acceptance/test_service_files.py", "acceptance/test_storage_layers.py", "acceptance/test_unit_commands.py", "acceptance/test_user_files_code.py"]},
     {"part": "the real ones in a browser", "take": ["real/pages"], "needs": "pages"},
+    {"part": "the real ones behind the web server", "take": ["real/acceptance/pages"], "needs": "pages"},
     {"part": "each component by itself", "take": ["acceptance/test_component_layout.py"], "dist": "load"},
     {"part": "who names whom, and where links lead", "take": ["acceptance/test_component_mentions.py", "acceptance/test_document_links.py"]},
     {"part": "the web server's image for the registry", "take": ["acceptance/test_ci_web_image.py"], "dist": "load"},

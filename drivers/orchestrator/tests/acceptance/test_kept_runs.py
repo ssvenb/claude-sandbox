@@ -22,6 +22,7 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance.polling import Served
+from interfaces.driver.host.config import default_agent
 
 delegation_tests = load("drivers/orchestrator/tests/acceptance/test_delegation_service.py")
 world = delegation_tests.world  # the fixture, by name
@@ -49,8 +50,9 @@ os.environ.pop("SANDBOX_PLAN_FD", None)
 os.execv(sys.executable, [sys.executable, %(stub)r, *sys.argv[1:]])
 """
 
-SYSTEM = {"groups": ["work", "home"], "agents": {"claude": {
-    "homeMount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}
+AGENT = default_agent()
+[(TYPE, KIND), *_] = json.loads((REPO / "agents" / AGENT / "agent.json").read_text())["authTypes"].items()  # a type of authentication it has
+SYSTEM = {"groups": ["work", "home"], "agents": {AGENT: {"profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}
 
 
 @pytest.fixture
@@ -69,7 +71,7 @@ def kept(early, world, short_tmp, monkeypatch):
     (tmp / "settings.json").write_text(json.dumps(SYSTEM))
     for g in ("work", "home"):
         (tmp / f"groups/{g}.json").write_text(json.dumps({"agentProfile": "p"}))
-    (tmp / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    (tmp / "auth.json").write_text(json.dumps({"tok": {"type": TYPE, **{field: "t" for field in KIND["required"]}}}))
     (tmp / "auth.json").chmod(0o600)
     wrapper = tmp / "session-run.py"
     wrapper.write_text(WRAPPER % {"real": str(REAL), "stub": str(STUB)})
@@ -77,8 +79,8 @@ def kept(early, world, short_tmp, monkeypatch):
     if world.polling is not None:
         world.polling.stop()  # the test's own in its place
     served = Served(short_tmp, monkeypatch, world.env)
-    served.world.project("app", sources=(("github", "pulls", 3600),))
-    served.world.answer("app", "github", "pulls", {"lists": [{"title": "Pull requests", "items": [
+    served.world.project("app", sources=(("a-plugin", "pulls", 3600),))
+    served.world.answer("app", "a-plugin", "pulls", {"lists": [{"title": "Pull requests", "items": [
         {"url": "https://github.com/o/app/pull/7", "title": "Fix", "branch": BRANCH, "status": "pending"}]}]})
     client = served.client()
     client.refresh("app")

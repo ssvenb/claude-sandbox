@@ -1,5 +1,5 @@
 """Acceptance: how the web UI links a session's demo, and that the link opens it (REQUIREMENTS.md › Web UI › Demo servers behind sign-in: WEB-330, WEB-331, WEB-332; › Plugins › dev-server: DEV-60),
-in real browsers, on the dashboard of web/tests/e2e/conftest.py (`board`): its session's demo is listed as the dev-server plugin lists it, and a server on this machine stands in its container's
+in real browsers, on the dashboard of web/tests/e2e/conftest.py (`board`): its session's demo is listed as a plugin lists it, and a server on this machine stands in its container's
 place (acceptance/demos.py). The web UI is opened on loopback, behind a sign-in proxy's name, off loopback without a login, and behind a proxy of the user's own.
 
 What part 4.4 rests on (ARCHITECTURE.md, "To be shown first", step 1), a name under `localhost` leading a browser to this machine with no entry anywhere, is shown in Chromium, Firefox and
@@ -63,7 +63,7 @@ def demo():
 def running(board, web, demo):
     """The board with a session of its run, whose demo is `demo`, opened at a server that knows the demo's container by its name, as the web UI's container does (demos.names); the board's own, whose environment is not a test's to say, knows it not."""
     board.resume()
-    board.publish(demos.items(demos.listed(ui.RUN, demo.port), ui.RUN))
+    board.publish([demos.item(ui.RUN, demo.port)])
     board.base = f"http://127.0.0.1:{web('--port', 0).port}"
     board.goto(board.base)
     board.wait_for_selector(".window")

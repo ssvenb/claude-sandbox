@@ -1,0 +1,5 @@
+#!/bin/sh
+# The stand-in's tool in the container.
+. "${SANDBOX_LIB:-/usr/local/lib/sandbox}/common/container/output.sh"
+[ "$#" -gt 0 ] || die "a-tool: nothing to say"
+printf '%s\n' "$*"

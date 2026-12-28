@@ -98,6 +98,8 @@ ALLOWED = {
     "an experiment": ("lab/zz/README.md", "quokka, bilby and numbat"),
     "a page of research": ("research/zz.md", "quokka, bilby and numbat"),
     "an example": ("examples/zz.md", "quokka, bilby and numbat (QKA-01)"),
+    "a test of the example roles": ("tests/acceptance/test_example_zz.py", "# quokka, bilby and numbat (QKA-01)"),
+    "a plugin that names a service": ("plugins/quokka/zz_service.py", "# src/services/sandbox, the sandbox service"),
     "a test of the real ones together": ("tests/real/zz.py", "# quokka, bilby and numbat (QKA-01)"),
 }
 

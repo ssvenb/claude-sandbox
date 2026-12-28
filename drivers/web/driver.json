@@ -1,5 +1,7 @@
 {
   "name": "web",
+  "ordinaryWord": true,
+  "pages": true,
   "description": "The web UI: its driver, behind the web server that hands out the pages, and the Google sign-in in front of both.",
   "flags": [
     {"name": "--bind", "value": "HOST", "option": "web.address", "excludes": ["--sign-in"],

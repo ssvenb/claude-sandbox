@@ -199,7 +199,9 @@ def test_ci_04_a_push_changing_an_acceptance_folder_runs_it_and_nothing_else(tmp
     {"removed": [f"{BROKER}/tests/acceptance/test_acceptance.py"]},
 ], ids=["under examples/", "under a folder of no component", "a folder that is gone after it"])
 def test_ci_04_an_acceptance_folder_of_no_component_or_no_longer_there_runs_none(tmp_path, changes):
-    assert push(tmp_path, **changes)["acceptance"] == []
+    """CI-04; nor does such a file run the unit tests across components (CI-09, CI-18)."""
+    got = push(tmp_path, **changes)
+    assert (got["acceptance"], got["unit"], got["vitest"]) == ([], [], []), got
 
 
 # --- CI-06: what a push changes, against the branch's head before the push ------------------------------

@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """The requirements' model check (REQUIREMENTS.md, "The requirements' formal model"; FORMAL_MODEL.md).
 
-Thin glue: the semantics are the models' SMT-LIB. This reads REQUIREMENTS.md and SECURITY.md (each
-requirement's text and hash, SPEC-01..03), reads each model under spec/models (its SMT-LIB and its
+Thin glue: the semantics are the models' SMT-LIB. This reads REQUIREMENTS.md and SECURITY.md of the root's spec/ and of every
+component's (each requirement's text and hash, SPEC-01..03), reads each model under a spec/models (its SMT-LIB and its
 directives: sections, outcomes, clauses, marks, waivers), checks the references against the text
 (SPEC-04..05, 07..08, 12..16, 21..22), and asks Z3 the four questions of SPEC-17..20, one query a
-process, each stopped after 60 s (SPEC-23) and the whole check after 10 min (SPEC-25).
+process, each stopped after 60 s (SPEC-23) and the whole check after 10 min (SPEC-25), as many models at once as there are processors.
 
-    python3 -I spec/check.py [--z3 PATH] [--root DIR] [MODEL.smt2]...
+    python3 -I spec/check.py [--z3 PATH] [--root DIR]              the root's and every component's, with the lists of the root's (CMP-03, CMP-04)
+    python3 -I spec/check.py [...] plugins/<name>...               these components' alone (SPEC-50)
+    python3 -I spec/check.py [...] spec/models/x/x.smt2...         these models
     python3 -I spec/check.py --hash ID...      each requirement's current reference, ID@HASH
+    python3 -I spec/check.py --where ID...     the file and the line that hold each requirement
+    python3 -I spec/check.py --next AREA       the ID after the highest ever used in the area
+
+Which components there are and what each is built on is .github/ci.py's to say (CI-53).
 
 Exit status 0 when every model passes, 1 when the check fails (each failure said on stderr).
 """
@@ -16,20 +22,29 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
+import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+_spec = importlib.util.spec_from_file_location("ci", Path(__file__).resolve().parent.parent / ".github/ci.py")
+ci = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ci)
+
 DOCS = ("REQUIREMENTS.md", "SECURITY.md")
-DOCS_DIR = "spec"  # where DOCS live, under the root
+DOCS_DIR = "spec"  # where DOCS live, under the root and under a component
+EXEMPT, SHARED, IDS = "models/exempt.txt", "models/shared.txt", "models/ids.txt"  # in a spec/ folder; the last two the root's alone
 QUERY_SECONDS = 60  # SPEC-23
 TOTAL_SECONDS = 600  # SPEC-25
-ID = re.compile(r"[A-Z]+-\d+")
+LINK = re.compile(r"(`+)(?:(?!\1).)*?\1|\]\((?:[^()]|\([^()]*\))*\)")  # code, in which nothing is a link, or a link's target
 REF = re.compile(r"([A-Z]+-\d+)@([0-9a-f]{12})")
 BULLET = re.compile(r"- \*\*([A-Z]+-\d+)\*\*\s*(.*)")
 DIRECTIVES = {"sections", "outcome", "clause", "not-modelled", "waive"}
@@ -44,8 +59,9 @@ class Failed(Exception):
 # --- the text: requirements, their hashes and their sections ---------------------------------------------
 
 def normalize(text: str) -> str:
-    """SPEC-02: NFC, each run of whitespace one space, none at either end; markup as written."""
-    return " ".join(unicodedata.normalize("NFC", text).split())
+    """SPEC-02: NFC, each run of whitespace one space, none at either end, a link's target left out; its other markup as written."""
+    text = " ".join(unicodedata.normalize("NFC", text).split())
+    return LINK.sub(lambda m: m[0] if m[1] else "]", text)
 
 
 def digest(text: str) -> str:
@@ -59,6 +75,7 @@ class Requirement:
     text: str
     file: str
     section: str  # its heading path: "Installation and running › install.sh"
+    line: int = 0
 
     @property
     def hash(self) -> str:
@@ -89,7 +106,7 @@ def requirements(file: str, text: str) -> tuple[list[Requirement], set[str]]:
             headings.add(" › ".join(stack))
         bullet = BULLET.match(line)
         if bullet:
-            words = [bullet.group(2)]
+            words, at = [bullet.group(2)], i + 1
             j = i + 1
             while j < len(lines) and not lines[j].strip():
                 j += 1
@@ -99,7 +116,7 @@ def requirements(file: str, text: str) -> tuple[list[Requirement], set[str]]:
                     words.append(lines[k])
                     k += 1
                 i = k  # past the block's content; its closing fence below
-            found.append(Requirement(bullet.group(1), "\n".join(words), file, " › ".join(stack)))
+            found.append(Requirement(bullet.group(1), "\n".join(words), file, " › ".join(stack), at))
         i += 1
     return found, headings
 
@@ -162,9 +179,10 @@ class Clause:
 @dataclass
 class Model:
     file: str
+    folder: str = DOCS_DIR  # the spec/ folder it lies in
     smt: list[str] = field(default_factory=list)  # declarations and constraints, as written
     variables: list[str] = field(default_factory=list)  # the situation's: given in an example
-    sections: list[tuple[str, str, int]] = field(default_factory=list)  # (file, heading path, line)
+    sections: list[tuple[str, str, int]] = field(default_factory=list)  # (file from the root on, heading path, line)
     outcomes: dict[str, tuple[list[str], str]] = field(default_factory=dict)  # name → (values, decided when)
     clauses: list[Clause] = field(default_factory=list)
     marks: dict[str, tuple[str, int]] = field(default_factory=dict)  # id → (reason, line)
@@ -173,10 +191,10 @@ class Model:
     refs: list[tuple[str, str, int]] = field(default_factory=list)  # (id, hash, line)
 
 
-def read_model(path: Path, shown: str) -> tuple[Model, list[str]]:
-    """A model and what is wrong with its form (SPEC-05, SPEC-22)."""
+def read_model(path: Path, shown: str, folder: str = DOCS_DIR) -> tuple[Model, list[str]]:
+    """A model and what is wrong with its form (SPEC-05, SPEC-22); `folder`: the spec/ whose documents it names without a path (SPEC-07)."""
     source = path.read_text()
-    m, errors = Model(shown), []
+    m, errors = Model(shown, folder), []
 
     def text(n: Node) -> str:
         return source[n.start:n.end] if not n.string else f'"{n.value}"'
@@ -205,7 +223,7 @@ def read_model(path: Path, shown: str) -> tuple[Model, list[str]]:
         elif head == "sections":
             for s in items[1:]:
                 file, _, heading = str(s.value).partition(": ")
-                m.sections.append((file, heading, s.line))
+                m.sections.append((f"{folder}/{file}" if file in DOCS else file, heading, s.line))
         elif head == "outcome" and len(items) == 4 and isinstance(items[2].value, list):
             m.outcomes[items[1].atom()] = ([v.atom() for v in items[2].value], text(items[3]))
         elif head == "clause" and len(items) >= 4:
@@ -256,13 +274,14 @@ class Solver:
         self.z3, self.query_seconds = z3, query_seconds
         self.deadline = time.monotonic() + total_seconds
         self.total_seconds = total_seconds
-        self.queries = 0
+        self.queries, self.counting = 0, threading.Lock()
 
     def run(self, script: str, ids: list[str]) -> list[str]:
         left = self.deadline - time.monotonic()
         if left <= 0:
             raise Failed(f"the model check ran longer than {self.total_seconds} s: stopped (SPEC-25)")
-        self.queries += 1
+        with self.counting:
+            self.queries += 1
         limit = min(self.query_seconds, left)
         try:
             done = subprocess.run([self.z3, "-in", "-smt2"], input=script, capture_output=True, text=True,
@@ -307,7 +326,7 @@ def check_model(m: Model, reqs: dict[str, Requirement], headings: dict[str, set[
     # The text: references, sections, every requirement of them clause or mark (SPEC-08, 12..16).
     for rid, h, line in m.refs:
         if rid not in reqs:
-            failures.append(f"{m.file}:{line}: {rid}@{h}: no requirement in {' or '.join(DOCS)} has the ID {rid} (SPEC-12)")
+            failures.append(f"{m.file}:{line}: {rid}@{h}: no requirement has the ID {rid} (SPEC-12)")
         elif reqs[rid].hash != h:
             failures.append(f"{m.file}:{line}: {rid}: the reference's hash {h} is not its text's {reqs[rid].hash} "
                             f"(SPEC-13): the requirement changed; check its clause and update the hash")
@@ -387,22 +406,22 @@ def check_model(m: Model, reqs: dict[str, Requirement], headings: dict[str, set[
     return failures, said
 
 
-def read_exempt(path: Path, shown: str) -> tuple[list[tuple[str, str, str, int]], list[str]]:
-    """The exempt list's entries, (file, heading path, reason, line), and what is wrong with its form;
-    an entry with no reason fails naming it (SPEC-49). No file is an empty list."""
+def read_list(path: Path, shown: str, word: str, folder: str, rule: str) -> tuple[list[tuple[str, str, str, int]], list[str]]:
+    """The entries of a list of headings, the exempt one's or the shared one's (`word`), (file from the root on, heading path, reason, line), and what is
+    wrong with its form; an entry with no reason fails naming it (SPEC-49, CMP-03: `rule`). No file is an empty list."""
     if not path.exists():
         return [], []
     entries, errors = [], []
     for node in parse(path.read_text(), shown):
         items = node.value if isinstance(node.value, list) else []
-        if not (items and items[0].atom() == "exempt" and len(items) in (2, 3) and items[1].string):
-            errors.append(f"{shown}:{node.line}: an entry is (exempt \"FILE: Heading\" \"reason\")")
+        if not (items and items[0].atom() == word and len(items) in (2, 3) and items[1].string):
+            errors.append(f"{shown}:{node.line}: an entry is ({word} \"FILE: Heading\" \"reason\")")
             continue
         file, _, heading = items[1].value.partition(": ")
         reason = items[2].value.strip() if len(items) == 3 and items[2].string else ""
         if not reason:
-            errors.append(f"{shown}:{node.line}: {items[1].value}: the exempt entry gives no reason (SPEC-49)")
-        entries.append((file, heading, reason, node.line))
+            errors.append(f"{shown}:{node.line}: {items[1].value}: the {word} entry gives no reason ({rule})")
+        entries.append((f"{folder}/{file}", heading, reason, node.line))
     return entries, errors
 
 
@@ -429,61 +448,161 @@ def check_coverage(reqs: dict[str, Requirement], headings: dict[str, set[str]], 
     return failures
 
 
+def check_shared(reqs: dict[str, Requirement], headings: dict[str, set[str]], shared: list[tuple[str, str, str, int]], shown: str) -> list[str]:
+    """CMP-03: each heading of the root's that directly holds a requirement is on the root's list of what concerns more than one component, and each entry names a heading there is."""
+    failures = [f"{shown}:{line}: {file}: {heading}: no such heading (CMP-03)" for file, heading, _, line in shared if heading not in headings.get(file, set())]
+    holding = {(r.file, r.section) for r in reqs.values() if r.section and r.file.startswith(f"{DOCS_DIR}/")}
+    listed = {(file, heading) for file, heading, _, _ in shared}
+    return failures + [f"{file}: {heading}: holds requirements of the root's, but {shown} does not say why it concerns more than one component (CMP-03)" for file, heading in sorted(holding - listed)]
+
+
+def read_ids(path: Path) -> dict[str, str]:
+    """{area: the highest ID ever used in it} (CMP-04)."""
+    lines = path.read_text().splitlines() if path.exists() else []
+    return {line.strip().rpartition("-")[0]: line.strip() for line in lines if line.strip() and not line.startswith(";")}
+
+
+def number(rid: str) -> int:
+    return int(rid.rpartition("-")[2])
+
+
+def check_ids(reqs, highest: dict[str, str], shown: str) -> list[str]:
+    """CMP-04: no ID above the highest ever used in its area."""
+    failures = []
+    for r in reqs:
+        area = r.id.rpartition("-")[0]
+        if area not in highest:
+            failures.append(f"{r.file}:{r.line}: {r.id}: {shown} has no line for the area {area}: add the highest ID ever used in it (CMP-04)")
+        elif number(r.id) > number(highest[area]):
+            failures.append(f"{r.file}:{r.line}: {r.id} is above {highest[area]}, the highest ever used in its area by {shown} (CMP-04)")
+    return failures
+
+
+# --- the folders ------------------------------------------------------------------------------------------
+
+@dataclass
+class Repository:
+    """Every spec/ folder there is, the root's first, and every requirement in them."""
+    root: Path
+
+    def __post_init__(self):
+        self.components = [c for c in ci.every_component(self.root) if (self.root / c / DOCS_DIR).is_dir()]
+        self.folders = [DOCS_DIR, *(f"{c}/{DOCS_DIR}" for c in self.components)]
+        self.headings: dict[str, set[str]] = {}
+        self.reqs: dict[str, Requirement] = {}
+        self.twice: list[tuple[Requirement, Requirement]] = []
+        for file in (f"{folder}/{doc}" for folder in self.folders for doc in DOCS):
+            if not (self.root / file).is_file():
+                continue
+            found, self.headings[file] = requirements(file, (self.root / file).read_text())
+            for r in found:
+                if r.id in self.reqs:
+                    self.twice.append((self.reqs[r.id], r))
+                self.reqs[r.id] = r
+
+    def models(self, folder: str) -> list[Path]:
+        return sorted(p for p in (self.root / folder / "models").glob("*/*.smt2") if p.stem == p.parent.name)
+
+    def folder_of(self, model: Path) -> str:
+        """The spec/ folder that a model lies in; the root's for one that lies in none."""
+        path = self.shown(model)
+        return next((f for f in self.folders if path.startswith(f"{f}/")), DOCS_DIR)
+
+    def shown(self, path: Path) -> str:
+        return str(path.relative_to(self.root)) if path.is_absolute() and path.is_relative_to(self.root) else str(path)
+
+    def foreign(self, m: Model) -> list[str]:
+        """SPEC-07: the sections a component's model names that are neither its own nor of a component it is built on."""
+        its = [(file, heading, line) for file, heading, line in m.sections if not file.startswith(f"{m.folder}/")]
+        if m.folder == DOCS_DIR or not its:
+            return []
+        own, above = m.folder.removesuffix(f"/{DOCS_DIR}"), ci.built_on(self.root)
+        return [f"{m.file}:{line}: {file}: {heading}: a component's model names its own sections and those of what it is built on, which {file.partition(f'/{DOCS_DIR}/')[0]} is not (SPEC-07)"
+                for file, heading, line in its if own not in above.get(file.partition(f"/{DOCS_DIR}/")[0], ())]
+
+
+def check_lists(there: Repository, folders: list[str]) -> list[str]:
+    """What is wrong in these folders besides their models: headings without one (SPEC-48, SPEC-49), IDs (CMP-04) and, of the root's, those that are not shared (CMP-03)."""
+    failures, named = [], set()
+    for folder in there.folders:
+        for path in there.models(folder):
+            named |= {(f, h) for f, h, _ in read_model(path, there.shown(path), folder)[0].sections}
+    highest = read_ids(there.root / DOCS_DIR / IDS)
+    for a, b in there.twice:
+        if any(r.file.startswith(f"{folder}/") for r in (a, b) for folder in folders):
+            failures.append(f"{b.file}:{b.line}: {b.id} is the ID of more than one requirement: {a.file}:{a.line} has it too (CMP-04)")
+    for folder in folders:
+        own = {rid: r for rid, r in there.reqs.items() if r.file.startswith(f"{folder}/")}
+        shown = f"{folder}/{EXEMPT}"
+        exempt, errors = read_list(there.root / shown, shown, "exempt", folder, "SPEC-49")
+        failures += errors + check_coverage(own, there.headings, named, exempt, shown)
+        failures += check_ids(own.values(), highest, f"{DOCS_DIR}/{IDS}")
+        if folder == DOCS_DIR:
+            shared, errors = read_list(there.root / folder / SHARED, f"{folder}/{SHARED}", "shared", folder, "CMP-03")
+            failures += errors + check_shared(own, there.headings, shared, f"{folder}/{SHARED}")
+    return failures
+
+
+def check_path(path: Path, there: Repository, solver: Solver) -> tuple[list[str], list[str]]:
+    """One model: what fails, and what is said of it."""
+    folder, shown = there.folder_of(path), there.shown(path)
+    try:
+        m, errors = read_model(path, shown, folder)
+        errors += there.foreign(m)
+        if errors:
+            return errors, []
+        found, said = check_model(m, there.reqs, there.headings, solver)
+    except Failed as e:
+        return [str(e)], []
+    return found, [*said, f"{shown}: {len(m.clauses)} clauses, {len(m.marks)} not modelled, {len(m.outcomes)} outcomes" + ("" if found else ": passed")]
+
+
+def asked(a, there: Repository) -> list[str] | None:
+    """What --hash, --where or --next prints, and what of it there is not; None where none of them was asked for."""
+    if a.next:
+        if not (last := read_ids(there.root / DOCS_DIR / IDS).get(a.next)):
+            return [f"{DOCS_DIR}/{IDS} has no line for the area {a.next}"]
+        width = len(last.rpartition("-")[2])
+        print(f"{a.next}-{number(last) + 1:0{width}}")
+        return []
+    if not (ids := a.hash or a.where):
+        return None
+    for rid in ids:
+        if r := there.reqs.get(rid):
+            print(f"{rid}@{r.hash}" if a.hash else f"{rid} {r.file}:{r.line}")
+    return [f"no requirement has the ID {rid}" for rid in ids if rid not in there.reqs]
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("models", nargs="*", type=Path)
+    p.add_argument("what", nargs="*", help="components, or models; every spec/ folder without one")
     p.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     p.add_argument("--z3", default=shutil.which("z3") or "z3")
     p.add_argument("--hash", nargs="+", metavar="ID", help="print each requirement's reference, ID@HASH")
+    p.add_argument("--where", nargs="+", metavar="ID", help="print the file and the line that hold each requirement")
+    p.add_argument("--next", metavar="AREA", help="print the ID after the highest ever used in the area")
     p.add_argument("--query-seconds", type=float, default=QUERY_SECONDS, help=argparse.SUPPRESS)
     p.add_argument("--total-seconds", type=float, default=TOTAL_SECONDS, help=argparse.SUPPRESS)
     a = p.parse_args(argv)
-    solver = Solver(a.z3, a.query_seconds, a.total_seconds)
-    reqs, headings, failures = {}, {}, []
-    for doc in DOCS:
-        found, headings[doc] = requirements(doc, (a.root / DOCS_DIR / doc).read_text())
-        for r in found:
-            if r.id in reqs:
-                failures.append(f"{doc}: {r.id} is the ID of more than one requirement")
-            reqs[r.id] = r
-    if a.hash:
-        for rid in a.hash:
-            if rid not in reqs:
-                failures.append(f"no requirement has the ID {rid}")
-            else:
-                print(f"{rid}@{reqs[rid].hash}")
-        for f in failures:
-            print(f"❌ {f}", file=sys.stderr)
-        return 1 if failures else 0
-    models = a.models or sorted(p for p in (a.root / "spec/models").glob("*/*.smt2") if p.stem == p.parent.name)
-    if not a.models:  # the coverage rule is about every model (SPEC-48, SPEC-49)
-        exempt_path = a.root / "spec/models/exempt.txt"
+    solver, there = Solver(a.z3, a.query_seconds, a.total_seconds), Repository(a.root)
+    failures = asked(a, there)
+    if failures is None:
+        failures, models = [], [Path(w) for w in a.what if w.endswith(".smt2")]
+        folders = [f"{w.rstrip('/')}/{DOCS_DIR}" for w in a.what if not w.endswith(".smt2")] if a.what else there.folders
+        failures += [f"{folder}: there is no such folder of a component" for folder in folders if folder not in there.folders]
         try:
-            named = set()
-            for path in models:
-                named |= {(f, h) for f, h, _ in read_model(path, str(path))[0].sections}
-            exempt, errors = read_exempt(exempt_path, "spec/models/exempt.txt")
-            failures += errors + check_coverage(reqs, headings, named, exempt, "spec/models/exempt.txt")
+            failures += check_lists(there, [f for f in folders if f in there.folders]) if folders else []
         except Failed as e:
             failures.append(str(e))
-    try:
-        for path in models:
-            shown = str(path.relative_to(a.root)) if path.is_absolute() and path.is_relative_to(a.root) else str(path)
-            m, errors = read_model(path, shown)
-            if errors:
-                failures += errors
-                continue
-            found, said = check_model(m, reqs, headings, solver)
-            failures += found
-            for line in said:
-                print(line)
-            print(f"{shown}: {len(m.clauses)} clauses, {len(m.marks)} not modelled, {len(m.outcomes)} outcomes"
-                  + ("" if found else ": passed"))
-    except Failed as e:
-        failures.append(str(e))
+        models += [path for folder in folders for path in there.models(folder)]
+        with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+            for found, said in pool.map(lambda path: check_path(path, there, solver), models):
+                failures += found
+                for line in said:
+                    print(line)
+        print(f"{solver.queries} solver queries", file=sys.stderr)
     for f in failures:
         print(f"❌ {f}", file=sys.stderr)
-    print(f"{solver.queries} solver queries", file=sys.stderr)
     return 1 if failures else 0
 
 

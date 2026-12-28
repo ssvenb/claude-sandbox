@@ -105,10 +105,6 @@ def built_on(root: Path) -> dict:
     """{component: those built on it, directly or through others} (CI-53)."""
     every, allowed = every_component(root), rules(root)
     direct = {c: {u for u in every if u != c and allowed(u.removeprefix("src/"), c.removeprefix("src/"))} for c in every}
-    base = "src/services/interface"
-    for c, on in direct.items():  # what the services are built on, their base counts as built on too, though the rules have it use less (CI-53)
-        if c != base and base in every and any(u.startswith("src/services/") for u in on):
-            on.add(base)
     for plugin, its in manifests(root, "plugins").items():
         if its.get("builtOn"):
             direct.setdefault(its["builtOn"], set()).add(plugin)
@@ -285,8 +281,8 @@ def pull(paths, root: Path = Path(".")) -> dict:
         on = built_on(root) if any(map(component, paths)) else {}
         for path in paths:
             c = component(path)
-            if c is None:  # lab/ is read by the trace check alone (CI-22)
-                across = across or not path.endswith(".md") and not path.startswith(("spec/", "lab/"))
+            if c is None:  # lab/ and research/ are read by the trace check alone (CI-22, CI-54)
+                across = across or not path.endswith(".md") and not path.startswith(("spec/", "lab/", "research/"))
             elif not path.startswith(f"{c}/spec/"):
                 apart = c.startswith("src/services/") and c != "src/services/interface" and not shared(path, c, root)
                 higher = [] if apart else sorted(on.get(c, ()))

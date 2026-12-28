@@ -1,4 +1,5 @@
 {
   "name": "orchestrator",
+  "ordinaryWord": true,
   "description": "The orchestrator driver: what the orchestrators' tools do, and the events' delivery to sessions."
 }

@@ -266,7 +266,9 @@ def test_STK_34_a_build_that_fails_stops_it_and_leaves_the_stack(own):
 def test_STK_13_INST_135_earlier_images_of_the_web_servers_go_but_one_that_is_used(own):
     """STK-13, INST-135: a new image of the web server's was built: the one of before is gone, and the sandbox's own are there still; one that a container of the user's uses stays."""
     def now(name: str) -> str:
-        return next(i["id"] for i in own.stack.images if f"{name}:latest" in i["tags"])
+        found = next((i["id"] for i in own.stack.images if f"{name}:latest" in i["tags"]), None)
+        assert found, f"STK-39: there is no image {name}"
+        return found
 
     def another():
         with (own.root_ / "web/index.html").open("a") as f:

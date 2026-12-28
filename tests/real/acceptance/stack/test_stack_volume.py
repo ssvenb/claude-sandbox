@@ -142,7 +142,7 @@ def writes(host, s) -> list[str]:
 def test_DM_03_MIR_01_MIR_04_what_an_agent_writes_is_in_the_volume_as_the_users_where_the_projects_later_runs_find_it(stack, runs):
     """DM-03, STK-21, MIR-01, MIR-04, RTM-13, SEC-128: a run finds at /data nothing of what NAME put into the home at that path; what its agent writes at /data and in its /workspace is in the project's directory and in the run's mirror in the stack's volume, NAME's, and those two directories
     alone are mounted there; nothing of it is in the home. The run over, its mirror is gone from the volume, and a later run of the project finds the data, one of another project's does not."""
-    stack.sh(f"mkdir -p {DATA}/data/kept && echo by-hand >{DATA}/data/kept/by-hand", user=NAME)
+    stack.sh(f"mkdir -p {HOME_DATA}/data/kept && echo by-hand >{HOME_DATA}/data/kept/by-hand", user=NAME)
     before = at_home(stack)
     try:
         s = runs.start(project="kept").up()
@@ -158,7 +158,7 @@ def test_DM_03_MIR_01_MIR_04_what_an_agent_writes_is_in_the_volume_as_the_users_
         assert writes(stack, runs.start(project="other").up()) == ["of-the-agent"] and stack.sh(f"find {kept(DATA)}/data -name of-the-agent | wc -l").strip() == "2", "DM-03: the two projects share their data"
         assert at_home(stack) == before, f"STK-21: the runs left in the home {sorted(at_home(stack) - before)}"
     finally:
-        stack.sh(f"rm -rf {DATA} {kept(DATA)}/data/kept/of-the-agent {kept(DATA)}/data/other")
+        stack.sh(f"rm -rf {HOME_DATA} {kept(DATA)}/data/kept/of-the-agent {kept(DATA)}/data/other")
 
 
 # An image as the sandbox's run builds one, by its label, and the newest: the sandbox removes with it what another user wrote (ARCHITECTURE.md, Removing a volume), and it has no program to do so.

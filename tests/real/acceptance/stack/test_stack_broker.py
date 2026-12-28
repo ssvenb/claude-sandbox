@@ -216,7 +216,7 @@ def test_SEC_118_a_mount_comes_from_the_sandboxs_own_directories_alone(broker, p
 def test_SEC_118_a_link_in_one_of_them_leads_nowhere_else(broker, places):
     """SEC-118, SEC-109: in a directory of the table, in the stack's volume, which who has the sandbox service writes, lies a link to the settings, and one in the place of a directory on the way: refused, naming the path as asked."""
     base = WORKSPACES
-    broker.sh(f"ln -sfn {HOME}/.config/claude-sandbox {kept(base)}/link; ln -sfn {STATE} {kept(base)}/up; ln -sfn ../state {kept(base)}/beside; chown -h {UID}:{GID} {kept(base)}/link {kept(base)}/up {kept(base)}/beside")
+    broker.sh(f"ln -sfn {HOME}/.config/claude-sandbox {kept(base)}/link; ln -sfn {KEPT}/state {kept(base)}/up; ln -sfn ../state {kept(base)}/beside; chown -h {UID}:{GID} {kept(base)}/link {kept(base)}/up {kept(base)}/beside")
     for path in (f"{base}/link", f"{base}/up/service.key", f"{base}/up/sessions", f"{base}/beside/plugin-data", f"{base}/of-a-run/../../.ssh"):
         broker.names.append(name := f"claude-sandbox-m-{secrets.token_hex(4)}")
         said = broker.ask("sandbox.create", name=name, image=SERVICES_IMAGE, entrypoint="sleep", command=["60"], mounts=[{"source": path, "target": "/m"}])

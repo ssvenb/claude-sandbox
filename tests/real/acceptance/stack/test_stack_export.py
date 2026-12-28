@@ -107,13 +107,39 @@ def test_SEC_137_SEC_136_an_export_leaves_no_copy_on_the_host_or_in_a_container(
     try:
         found = on_the_host(stack, {"the token": [TOKEN.encode(), b64(TOKEN).rstrip("=").encode()], "the key": [KEY.encode(), json.dumps(KEY)[1:-1].encode(), b64(KEY).encode()]})
         assert found.pop(file, None) == ["the token", "the key"], f"the check itself: FILE is not found: {found}"
-        found = {at: its for at, its in found.items() if not at.startswith((f"{SETTINGS}/", f"{shlex.quote(stack.checkout)}"))}  # where this test laid them
+        found = {at: its for at, its in found.items() if not at.startswith((f"{SETTINGS}/", f"{stack.checkout}/", "/run/claude-sandbox-stack/credentials/"))}  # where this test laid them, its own sources, and the place at which root's program has the stack's volume mounted for the credentials service
         assert not found, f"SEC-137: also in {found}"
         assert TOKEN not in stack.sh("journalctl --no-pager -o cat; true") + done.said, "SEC-137: the token is in the journal, or printed"
         there = [n for n in names(stack) if stack.run(f"docker exec {n} grep -rqsF -- {TOKEN} /tmp /run").status == 0]
         assert not there, f"SEC-137: the token is in {there}"
     finally:
         stack.sh(f"rm -f {shlex.quote(file)}")
+
+
+@pytest.mark.parametrize("how", ["removed", "renamed"])
+def test_CFG_31_CFG_30_what_is_exported_after_an_authentication_with_a_file_went_can_be_imported(stack, how):
+    """CFG-31, CFG-30: `app`, which has a key, is removed, or saved under another name, as the web UI saves it: the export then has no file of an authentication that it does not have, nor the key of the one removed, and its import is taken, here and where nothing was entered."""
+    before = exported(stack.h)
+    assert before["authentication-files"].get("app"), "the check itself: `app` has no file"
+    try:
+        left = {"tok": {**before["authentications"]["tok"], "token": MASKED}, **({"moved": before["authentications"]["app"]} if how == "renamed" else {})}
+        assert "ok" in (said := asked(stack.h, "credentials", "settings", save="auth", value=left)), f"USR-19: {said}"
+        after = exported(stack.h)
+        stray = set(after["authentication-files"]) - set(after["authentications"])
+        assert not stray, f"CFG-31: it has the files of {stray}, of which it has no authentication"
+        assert how == "removed" or after["authentication-files"] == {"moved": before["authentication-files"]["app"]}, "CFG-31: the authentication's file did not go with it to its new name"
+        assert how == "renamed" or b64(KEY) not in json.dumps(after), "CFG-31: the key of an authentication that was removed is in it"
+        done = imported(stack.h, after)
+        assert done.status == 0 and exported(stack.h) == after, f"CFG-30: here: exit status {done.status}: {done.said[-1500:]}"
+        stack.docker("stop", "claude-sandbox-sandbox-1", "claude-sandbox-credentials-1")
+        stack.sh(f"find {KEPT}/state/credentials -mindepth 1 -maxdepth 1 ! -name 'signing*' -exec rm -r {{}} + ; rm -rf {KEPT}/state/sessions/settings")
+        assert "result" in stack.ask("stack.up")
+        answering(stack)
+        done = imported(stack.h, after)
+        assert done.status == 0 and exported(stack.h) == after, f"CFG-31: on a machine without settings: exit status {done.status}: {done.said[-1500:]}"
+    finally:
+        imported(stack.h, before)
+        put_back(stack.h, before)
 
 
 # --- CFG-30 ------------------------------------------------------------------------------------------------------------------------------
@@ -173,6 +199,21 @@ WRONG = {
     "a part that an export has not": ({"projects": {}, "logins": {"claude": "x"}}, ["logins"]),
     "a role of more than 640 KiB": ({"roles": {"big": {"briefing": "x" * (641 << 10)}}}, ["roles"]),
 }
+
+
+@pytest.mark.parametrize("name", ["..", "a..b", "n" * 201], ids=["two dots", "two dots within", "201 characters"])
+def test_CFG_32_an_authentications_name_that_cannot_be_kept_has_nothing_written_at_all(stack, name):
+    """CFG-32: FILE has, beside a project, this machine's settings and an authentication that are as they should be, one whose name with its file the storage does not take: exit status 1, naming it, and not one of the others is there: everything is as it was."""
+    before = exported(stack.h)
+    said = f"{name[:40]}"
+    done = imported(stack.h, {"settings": {**before["settings"], "groups": [*before["settings"]["groups"], "of-the-import"]}, "projects": {"of-the-import": {"group": GROUP}},
+                              "authentications": {"a-good-one": {"type": "claude-token", "token": "x"}, name: {"type": "github-app", "appId": "1"}},
+                              "authentication-files": {"app": {"privateKeyFile": b64("another key")}, name: {"privateKeyFile": b64(KEY)}}})
+    after = exported(stack.h)
+    if after != before:
+        put_back(stack.h, before)
+    assert after == before, f"CFG-32: written all the same: {[k for k in EXPORT if after.get(k) != before[k]]} are others; exit status {done.status}: {done.said[-800:]}"
+    assert done.status == 1 and said in done.said and KEY not in done.said, f"CFG-32: exit status {done.status}: {done.said[-1500:]}"
 
 
 @pytest.mark.parametrize("which", WRONG)

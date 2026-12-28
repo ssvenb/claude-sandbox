@@ -1,11 +1,13 @@
 """Acceptance tests of what a run has of the sandbox's own identity at Google (REQUIREMENTS.md: USR-03, USR-12 to USR-14, AUTH-04; SECURITY.md: SEC-141): a run of a checkout of the test's own, whose plugin
 `minter` logs what it is handed and mints with it by Google's own library, behind the stand-in for Google (tests/acceptance/own_identity.py). The credentials service's part: its test_own_identity.py."""
+import base64
 import json
 import os
 import time
 
 import pytest
 
+from acceptance import entered
 from acceptance.google_stub import PROVIDER, STS
 from acceptance.own_identity import claims
 from acceptance.services import settings_of
@@ -137,6 +139,35 @@ def test_USR_13_an_open_run_mints_after_its_token_is_signed_anew_and_every_other
         assert last["credentials"]["e"]["file"] == first["credentials"]["e"]["file"], "USR-13: the credential itself is another"
         assert {k: v for k, v in last["settings"].items() if v not in tokens} == {k: v for k, v in first["settings"].items() if v not in tokens}, "USR-13: another file of the plan has changed"
         assert json.loads(last["credentials"]["filed"]["file"]) == before
+    finally:
+        identity.let_go(proc)
+
+
+@pytest.mark.parametrize("what", ["removed", "given a file of its own"])
+def test_USR_13_an_entry_that_can_be_signed_for_no_more_does_not_keep_the_others_of_the_run_from_being_renewed(identity, faketime, what):
+    """USR-13: an open run mints with three entries on the sandbox's own identity; the second is removed, or gets a credential file: 31 and 62 minutes on the first and the third have another token each, and the run mints with them."""
+    names = ("first", "middle", "third")
+    for name in names:
+        identity.google.grant(identity.entry(name), name)
+    identity.services.extra.update(faketime.env)
+    identity.services.restart()
+    identity.enter()
+    identity.registered()
+    proc = identity.run(popen=True, routes=[{"auth": name} for name in names])
+    try:
+        seen = identity.until(lambda one: all(one["credentials"].get(name, {}).get("token") for name in names), 60, "USR-12: the run has not the three signed tokens")
+        if what == "removed":
+            kept = entered.ok(entered.authentications(identity.home, read="auth"))["config"]
+            entered.ok(entered.authentications(identity.home, save="auth", value={name: entry for name, entry in kept.items() if name != "middle"}))
+        else:
+            key = json.dumps(identity.google.key_file("middle@p.iam.gserviceaccount.com")).encode()
+            entered.ok(entered.authentications(identity.home, file=["middle", "credentialFile"], data=base64.b64encode(key).decode()))
+        had = {name: {seen["credentials"][name]["token"]} for name in ("first", "third")}
+        for ahead in ("+31m", "+62m"):
+            faketime.set(ahead)
+            for name, tokens in had.items():
+                one = identity.until(lambda one, name=name, tokens=tokens: one["credentials"][name]["token"] not in (None, *tokens), 45, f"USR-13: {name} has no other token at {ahead}, with `middle` {what}")
+                tokens.add(one["credentials"][name]["token"])
     finally:
         identity.let_go(proc)
 

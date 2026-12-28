@@ -340,6 +340,26 @@ def test_USR_19_AUTH_20_AUTH_03_an_authentications_file_is_kept_for_its_entry_an
     assert not loose, f"SEC-93: others may read {loose}"
 
 
+@pytest.mark.parametrize("how", ["removed", "renamed"])
+def test_AUTH_03_CFG_31_an_authentication_that_goes_leaves_no_file_behind(files, how):
+    """AUTH-03, CFG-31: an authentication with a file is removed, or saved under another name: nothing is kept under the name that is gone, no file is shown for it, and a new authentication of that name has none; the same after a restart. One that is renamed has its file under the new name (as the lead decided)."""
+    rest = {name: entry for name, entry in OTHER["auth"].items() if name != "coder"}
+    files.ok(read="auth")
+    assert files.key() == PEM, "the check itself: the entry has no file"
+    files.ok(save="auth", value={**rest, **({"moved": AUTH["coder"]} if how == "renamed" else {})})
+    for again in (False, True):
+        if again:
+            files.credentials.stop()
+            files.credentials.start()
+        assert files.key() is None, f"AUTH-03: the file of an authentication that was {how} is kept still"
+        shown = files.ok(read="auth")["files"]
+        assert set(shown) == ({"moved"} if how == "renamed" else set()), f"AUTH-03: files are shown of {sorted(shown)}"
+        moved = [entered.store(files.home, "credentials").ask("blob.get", {"collection": "authentication-files", "key": ["moved", field]}) for field in ("privateKeyFile", "privateKey")]
+        assert (PEM in moved) == (how == "renamed"), "AUTH-03: the file did not go with its authentication to the new name"
+    files.ok(save="auth", value={**rest, **({"moved": AUTH["coder"]} if how == "renamed" else {}), "coder": {"type": "an-app", "appId": "of-a-new-one"}})
+    assert "coder" not in files.ok(read="auth")["files"], "AUTH-03: a new authentication has the file of one of before"
+
+
 # --- what is asked for and nothing else -----------------------------------------------------------------------------------------------------------
 
 LEAD_OUT = {

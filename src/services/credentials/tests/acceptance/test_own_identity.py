@@ -2,6 +2,7 @@
 keeps, shows, signs and refuses, asked as a driver asks it (its op `google`, entered.py), and what the stand-in for Google (google_stub.py) is presented with. What a run is handed: the driver
 interface's test_own_identity_plan.py. Whether Google itself takes any of it only a person can try (ASM-40, ASM-41)."""
 import base64
+import contextlib
 import json
 import re
 import time
@@ -11,7 +12,7 @@ import pytest
 from acceptance import entered
 from acceptance.google_stub import IAM, OAUTH, OF_THE_HOST, PROVIDER, STS, external
 from acceptance.own_identity import claims, header, public
-from acceptance.services import STATE, Daemon, ask, greeted, address_of, holds, token, until
+from acceptance.services import STATE, Daemon, ask, greeted, address_of, holds, service_run, token, until
 
 ISSUER = re.compile(r"https://[0-9a-f]{32}\.claude-sandbox\.invalid")
 RUN = "0a1b2c-1a2b3c4d"
@@ -363,12 +364,68 @@ def test_SEC_140_SEC_141_the_signing_is_the_stacks_executors_alone_to_ask_for_an
     assert ops["google"]["callers"] == ["driver"] and ops["settings"]["callers"] == ["driver"], f"SEC-141: {ops['google']}, {ops['settings']}"
     named = {(op, arg) for op, of in ops.items() for arg in of["args"] if re.search(r"^(sub|subject|aud|audience|iat|exp|claims?|payload|text)$", arg)}
     assert not named, f"SEC-140: what is signed is the caller's to say: {named}"
-    asks = [("google", {}), ("google", {"check": "e"}), ("settings", {"read": "auth"})]
-    for who in (f"plugin:minter@{RUN}", f"agent:an-agent@{RUN}", "plugin:minter", "agent:an-agent", f"container@{RUN}", f"sibling@{RUN}", f"executor@{RUN}", "holder@0a1b2c3d"):
-        for op, args in asks:
-            said = ask(identity.home, op, args, who, "credentials")
-            assert said.get("error", {}).get("kind") == "refused", f"SEC-141: {who} is answered {str(said)[:500]} on {op}"
-    assert "eyJ" not in json.dumps([ask(identity.home, op, args, None, "credentials") for op, args in asks]), "SEC-126: a driver is answered with a signed token"
+    said = [ask(identity.home, op, args, None, "credentials") for op, args in (("google", {}), ("google", {"check": "e"}), ("settings", {"read": "auth"}))]
+    assert "eyJ" not in json.dumps(said), "SEC-126: a driver is answered with a signed token"
+
+
+# What hands out what the user has entered, or a token signed for it: the stack's executor's, but for the first two, which are the driver's. {a service, as services.py names it: [(an op, its args)]}
+HANDS_OUT = {"credentials": [("google", {"check": "own"}), ("settings", {"read": "auth"}), ("entered", {}), ("changes", {"names": ["auth:others"]}), *(("authentication", {"name": name, "mint": mint}) for name in ("own", "others") for mint in (False, True))],
+             "sessions": [("settings", {"read": "project:project"}), ("entered", {}), ("changes", {"names": ["project:project"]})]}
+EVERYBODYS = {"hello", "ping"}  # SVC-15: any caller's
+
+
+@contextlib.contextmanager
+def an_open_run(identity):
+    """A run that mints with the entry `own`, one of two on the sandbox's own identity, open: its id on the services."""
+    for name in ("own", "others"):
+        identity.google.grant(identity.entry(name), name)
+    identity.enter()
+    identity.registered()
+    proc = identity.run(popen=True, auth="own")
+    try:
+        identity.until(lambda one: one["credentials"].get("own"), 60, "USR-12: the run has no credential")
+        run = service_run(identity.sb.env["RUN_ID"])
+        for service in HANDS_OUT:
+            said = ask(identity.home, "job", {"id": "none"}, f"executor@{run}", service)  # what an executor of a run that is open may ask; else SVC-31 refuses it, whatever it asks
+            assert said.get("error", {}).get("kind") != "refused", f"the check itself: the run {run} is not open on {service}: {said}"
+        yield run
+    finally:
+        identity.let_go(proc)
+
+
+def test_SEC_141_USR_03_SVC_33_no_caller_of_an_open_run_is_handed_what_the_user_has_entered(identity):
+    """SEC-141, USR-03, SVC-33: while a run is open: its executor, whose token the host code of its plugins and agent can read, its plugin, its agent, its container, one beside it and a session's holder, and a plugin's and an agent's code without a run, ask for what the services keep of the settings and
+    the authentications, for what changed of it, and for an entry with a token signed for it, one that the run names and one that it does not: each is refused, naming the caller. The stack's executor is answered."""
+    with an_open_run(identity) as run:
+        wrong = []
+        for who in (f"executor@{run}", f"plugin:minter@{run}", f"agent:an-agent@{run}", f"container@{run}", f"sibling@{run}", "plugin:minter", "agent:an-agent", "holder@0a1b2c3d"):
+            for service, asks in HANDS_OUT.items():
+                for op, args in asks:
+                    said = ask(identity.home, op, args, who, service)
+                    if said.get("error", {}).get("kind") != "refused" or who not in said["error"]["message"]:
+                        wrong.append(f"{who} is answered on {op} {args} of {service}: {str(said)[:160]}")
+        assert not wrong, "SEC-141: " + "\n".join(wrong)
+        got = ask(identity.home, "authentication", {"name": "own", "mint": True}, "executor", "credentials")
+        assert "eyJ" in json.dumps(got), f"the check itself: the stack's executor is not handed a signed token: {str(got)[:500]}"
+
+
+def test_SVC_33_a_runs_executor_has_no_op_of_any_service_but_those_of_its_jobs(identity):
+    """SVC-33, SVC-27: every op that a service lists, the ones above and any there will be, asked with the token of an open run's executor: it is refused each but `jobs` and `job`, by which it has its work."""
+    sample = {"string": "own", "integer": 1, "number": 1, "boolean": True, "object": {}, "array": ["auth:others"], "null": None}
+    with an_open_run(identity) as run:
+        wrong, asked = [], 0
+        for daemon in identity.services.daemons:
+            with greeted(daemon.address, token(identity.home, "driver")) as w:
+                ops = w.call("hello")["ok"]["ops"]
+            for op, of in ops.items():
+                if op in EVERYBODYS | {"jobs", "job"}:
+                    continue
+                args = {name: run if name == "run" else sample[a["type"]] for name, a in of["args"].items() if a["required"]}
+                said, asked = ask(identity.home, op, args, f"executor@{run}", daemon.name), asked + 1
+                if said.get("error", {}).get("kind") != "refused":
+                    wrong.append(f"{op} of {daemon.name}: {str(said)[:160]}")
+        assert asked > 50, f"the check itself: {asked} ops were asked for"
+        assert not wrong, "SVC-33: the executor of a run is answered on " + "\n".join(wrong)
 
 
 # --- signed anew (AUTH-39) ------------------------------------------------------------------------------------------------------------
@@ -392,6 +449,32 @@ def test_AUTH_39_a_token_that_is_watched_is_signed_anew_every_30_minutes_and_one
         second = identity.until(lambda one: one["credentials"]["watched"]["token"] != first, 40, "AUTH-39: not signed anew after 30 min")["credentials"]["watched"]["token"]
         assert 1700 <= claims(second)["iat"] - claims(first)["iat"] <= 2000, f"AUTH-39: {claims(first)}, {claims(second)}"
         assert claims(second)["sub"] == "watched"
+    finally:
+        identity.let_go(proc)
+
+
+def test_AUTH_39_USR_05_USR_13_a_token_that_a_request_had_signed_anew_reaches_the_open_run_too(identity, faketime):
+    """AUTH-39, USR-05, USR-13: the token of an entry that an open run mints with is due, and somebody asks for the entry at that very moment (the stack's executor, again and again, as for a busy route's requests), so that it is signed anew for them and not by
+    the service of itself: the run has another token within 12 s all the same, each time."""
+    account = identity.entry("e")
+    identity.services.extra.update(faketime.env)
+    identity.services.restart()
+    identity.enter()
+    identity.registered()
+    identity.google.grant(account, "e")
+    proc = identity.run(popen=True, auth="e")
+    try:
+        had = identity.until(lambda one: one["credentials"].get("e", {}).get("token"), 60, "USR-12: the run has no signed token")["credentials"]["e"]["token"]
+        for ahead in ("+31m", "+62m", "+93m"):
+            faketime.set(ahead)
+            end = time.monotonic() + 3
+            while time.monotonic() < end:
+                try:
+                    said = ask(identity.home, "authentication", {"name": "e", "mint": True}, "executor", "credentials")
+                except OSError:  # the service's clock moved on by half an hour as the two shook hands, which it takes for one that never came to an end
+                    continue
+                assert "ok" in said, f"USR-04: the stack's executor asks for the entry: {said}"
+            had = identity.until(lambda one: one["credentials"]["e"]["token"] not in (None, had), 15, f"USR-13: at {ahead} the run has still the token of before")["credentials"]["e"]["token"]
     finally:
         identity.let_go(proc)
 

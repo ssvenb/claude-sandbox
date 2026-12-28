@@ -18,7 +18,7 @@ stateDiagram-v2
     state "Every unit test" as Whole
     state "No unit tests" as NoUnit
     state "Only tests/unit" as Cross
-    state "Changed acceptance folders run, no integration tests" as Acc
+    state "No integration or acceptance tests" as Acc
     state "Unit, integration and acceptance tests of what changed and what is built on it" as Integ
     state "No unit, integration or acceptance tests" as Nothing
     state "Lint, trace, architecture and Mermaid checks" as Checks
@@ -37,10 +37,10 @@ stateDiagram-v2
     Push --> NoUnit : only acceptance folders changed, or nothing (CI-09)
     Push --> Cross : only files of no component outside the shared harness changed (CI-18), no component's unit tests (CI-08)
     Push --> Whole : the default branch, and what an image is built from changed or not to be compared, whichever files the push changes (CI-44)
-    Whole --> Acc : (CI-04, CI-10)
-    Unit --> Acc : changed acceptance folders still there (CI-04), nothing else (CI-10)
-    NoUnit --> Acc : (CI-04, CI-10)
-    Cross --> Acc : (CI-04, CI-10)
+    Whole --> Acc : (CI-10)
+    Unit --> Acc : also where acceptance folders changed (CI-10)
+    NoUnit --> Acc : (CI-10)
+    Cross --> Acc : (CI-10)
     Ready --> Integ : of each changed component and each built on one (CI-05, CI-53, CI-55), of every component on shared files (CI-12)
     Ready --> Integ : a core component that another is built on, or a file of the root's, changed, also the tests across components and the image's (CI-54), else none of these
     Draft --> Nothing : (CI-11)
@@ -92,10 +92,11 @@ A push that changes a file of no component outside the shared test harness (`exa
 `.github/`, `install.sh`, `README.md`, `pyproject.toml`, …) runs the unit tests across
 components (CI-18) and no component's unit tests but those of the components it changes (CI-08). One that
 changes the shared test harness runs every component's unit tests (CI-17), and so does one to the default branch after which an image is due (CI-44). A push that changes nothing
-counts as changing only acceptance folders (CI-09).
+counts as changing only acceptance folders (CI-09). No push runs an integration or acceptance test, whatever it changes (CI-10):
+these run on a pull request that is not a draft alone (CI-05, CI-12, CI-54).
 
 What a push changes (CI-06) is taken on every branch against the last commit of the branch whose run finished:
-it had chosen its tests, whether they then passed or failed, and was not cancelled. So a later push that leaves an `acceptance/` folder alone does not run its tests again, but where the run
+it had chosen its tests, whether they then passed or failed, and was not cancelled. So a later push that leaves a component alone does not run its unit tests again, but where the run
 before it was cancelled (CI-19), or failed before it had chosen its tests, does. Where the branch has no such commit (a new one) or it is not an
 ancestor of the pushed commit (a force-push), it is every file changed by the push's commits: those
 reachable from the pushed commit, but neither from the head another branch had before the push nor from

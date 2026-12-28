@@ -127,9 +127,7 @@
 (clause CI-18@a3f31e9f1914 (and push (or pins tests-wf other-nocomp)) (cross-unit runs))
 (clause CI-17@353c934319b4 (and push (or harness conftest)) (c-unit runs) (cross-unit runs))
 (clause CI-09@89ad1eee8d24 (and push only-acceptance (not whole-unit)) (c-unit none) (cross-unit none))
-(clause CI-04@7a91042c41c1 (and push a-kept) (a-acceptance runs))
-(clause CI-10@654e33310e91 push (c-integration none) (x-integration none) (cross-integration none))
-(clause CI-10@654e33310e91 (and push (not a-kept)) (a-acceptance none))
+(clause CI-10@68d711231b55 push (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none))
 
 ; On a pull request event.
 (clause CI-05@9bf68dfa6a67 (and ready (or c-changed dep)) (c-unit runs) (c-integration runs) (a-acceptance runs))
@@ -141,7 +139,7 @@
 (clause CI-54@16c80d36fc78 (and ready core) (cross-unit runs) (x-integration runs) (cross-integration runs))
 (clause CI-54@16c80d36fc78 (and ready (not core)) (cross-unit none) (x-integration none) (cross-integration none))
 (not-modelled CI-55@1236ae87b2ac "which change of a service counts for what is built on it: the situation's dep, no outcome")
-(clause CI-11@277ff357c5d1 draft (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none))
+(clause CI-11@c005892fa969 draft (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none))
 
 ; On every event.
 (not-modelled CI-22@1c10d7ff616f "lab/ holds no component's tests: a standalone fact of the layout, its files are other-nocomp for CI-18, read only by the trace check (CI-23)")

@@ -797,11 +797,11 @@ files are in [What stays out of the port](../src/orchestration/spec/ARCHITECTURE
 
 ### The migration to the stack
 
-`migrate-to-stack.py`, from the default branch's version of before this restructuring to the stack of stage 6 (MIG-01 to MIG-19, SEC-134, SEC-135). This part goes with it.
+`migrate-to-stack.py`, from the default branch's version of before this restructuring to the stack of stage 6 (MIG-01 to MIG-20, SEC-134, SEC-135). This part goes with it.
 
 ```mermaid
 flowchart TD
-  check["checks: root, whose broker, the volume, free space, what the user had entered (MIG-05 to MIG-07, MIG-18)"] --> say["one line says what ends (MIG-08)"]
+  check["checks: root, whose broker, the volume, free space, Docker Engine 28.0 or later, what the user had entered (MIG-05 to MIG-07, MIG-18, MIG-20)"] --> say["one line says what ends (MIG-08)"]
   say --> drv["the drivers' and the sweep's units stopped"]
   drv --> ses["the old sandbox service stops each session, exit hooks run, 120 s at most (MIG-09)"]
   ses --> left["what is left of the runs' containers removed, the services' units stopped, the processes they had started beside them ended: the sessions' holders, the jobs' (MIG-10)"]

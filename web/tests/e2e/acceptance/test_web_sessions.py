@@ -225,8 +225,8 @@ def test_WEB_272_a_session_started_in_a_terminal_shows_how_to_attach_and_its_sto
                          meta={"project": "proj", "kind": "run", "role": "", "branch": "", "cwd": str(tmp_path)}, size=[24, 80])
     sid = (started.get("session") or started)["id"]
     board.wait_for_selector(".window")
-    listed = [x["project"] for x in state(board) if x["id"] == sid]
-    assert listed == ["proj"] and "proj" in board.locator(".window").inner_text(), f"INST-04: {listed}: {board.locator('.window').inner_text()}"
+    of_the_project = board.locator(".running .group").all_inner_texts()
+    assert [text.split("\n")[0] for text in of_the_project if "fe0030" in text] == ["proj"], f"INST-04: not among proj's running sessions: {of_the_project}"
     tab = board.context.new_page()
     tab.goto(f"{board.base}/chat#{sid}")
     tab.wait_for_selector(f"text=run.sh --attach {sid}")

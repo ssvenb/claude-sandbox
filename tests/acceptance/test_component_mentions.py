@@ -4,7 +4,7 @@ fails naming the file, the line and the component.
 Read through the check itself, on a copy of this checkout (architecture.py) that Git tracks, made once for the module: with a plugin, an agent and a
 driver of the test's own, whose names nothing here has, a file for each way to name one, one line at a number the test knows, and beside them files that may
 name what they name, so the check is seen to fail on the first and to say nothing of the others in the same run. That it passes on this checkout is
-CI's own check (CI-52, CMP-19).
+CI's own check (CI-52).
 
 A setting's key counts as a name by itself where it is compound: where it has a capital letter, `_` or `-` after its first character (`burrowDepth`,
 `burrow_depth`); a plain word (`depth`) counts in its plugin's section of the settings alone."""

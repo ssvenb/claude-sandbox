@@ -46,14 +46,14 @@ def tracked(under="") -> list:
 
 @pytest.mark.parametrize("c", COMPONENTS)
 def test_cmp_02_a_component_has_its_spec_its_readme_and_its_tests_beside_it(c):
-    """CMP-02: beside its tests/ a spec/ of these files and no other, and a README.md of its own; CI-01: its tests split into unit/, integration/ and
+    """CMP-02: beside its tests/ a README.md of its own and, where it has requirements, models or architecture of its own, a spec/ of these files and no other; CI-01: its tests split into unit/, integration/ and
     acceptance/, but for what they share and the pages' in a browser (CI-02)."""
     files = [f.removeprefix(f"{c}/") for f in tracked(c)]
     assert "README.md" in files, f"{c} has no README.md of its own"
     spec = [f for f in files if f.startswith("spec/")]
-    assert spec, f"{c} has no spec/"
     other = [f for f in spec if not re.fullmatch(r"spec/((REQUIREMENTS|SECURITY|ARCHITECTURE)\.md|models/.+)", f)]
     assert not other, f"{c}/spec/ has besides: {other}"
+    assert not (REPO / c / "spec").is_dir() or spec, f"{c}/spec/ holds none of them"
     apart = [f for f in files if re.search(r"^tests/.*test_[^/]*\.py$|^tests/.*\.test\.tsx?$", f) and not re.match(r"tests/(e2e/)?(unit|integration|acceptance)/", f)]
     assert any(f.startswith("tests/") for f in files) and not apart, f"{c}: tests outside unit/, integration/ and acceptance/: {apart}"
 

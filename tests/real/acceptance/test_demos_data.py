@@ -9,7 +9,7 @@ docker, items, until, COMMAND = its.conftest.docker, its.items, its.until, its.C
 @pytest.mark.parametrize("data_settings", [{}, {"readOnly": False}, {"readOnly": True}],
                          ids=["readOnly unset", "readOnly false", "readOnly true"])
 def test_DEV_103_the_demo_gets_the_projects_data_read_only_whatever_read_only_says(sb, hosted, docker, data_settings):
-    """DEV-103, SBX-09: a run with a demo (DEV-74) and data-mounts enabled: the demo container
+    """DEV-103, SBX-09, SEC-18: a run with a demo (DEV-74) and data-mounts enabled: the demo container
     gets the project's data directory at /data read-only, whether data-mounts' readOnly is
     unset, false or true, and nothing else at /data. (What the run's own container gets, and the mode
     it has, is src/services/sandbox/tests/acceptance/test_data_dir.py's: the sandbox service mounts it.)"""

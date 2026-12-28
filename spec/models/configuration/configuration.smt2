@@ -17,14 +17,23 @@
 
 (sections
   "REQUIREMENTS.md: Configuration › Project file"
-  "REQUIREMENTS.md: Configuration › Plugin access to configuration"
-  "REQUIREMENTS.md: Settings › Target branch"
-  "REQUIREMENTS.md: Settings › Run branch"
-  "REQUIREMENTS.md: Settings › Plugin settings"
-  "REQUIREMENTS.md: Settings › Environment"
+  "plugins/git-workspace/spec/REQUIREMENTS.md: Configuration › Project file"
+  "src/interfaces/driver/spec/REQUIREMENTS.md: Configuration › Project file"
+  "src/services/sandbox/spec/REQUIREMENTS.md: Configuration › Project file"
+  "src/interfaces/plugin/spec/REQUIREMENTS.md: Configuration › Plugin access to configuration"
+  "plugins/git-workspace/spec/REQUIREMENTS.md: Settings › Target branch"
+  "src/interfaces/driver/spec/REQUIREMENTS.md: Settings › Target branch"
+  "src/interfaces/driver/spec/REQUIREMENTS.md: Settings › Run branch"
+  "plugins/git-workspace/spec/REQUIREMENTS.md: Settings › Plugin settings"
+  "plugins/token-auth/spec/REQUIREMENTS.md: Settings › Plugin settings"
+  "src/interfaces/driver/spec/REQUIREMENTS.md: Settings › Plugin settings"
+  "drivers/web/spec/REQUIREMENTS.md: Settings › Environment"
+  "src/interfaces/driver/spec/REQUIREMENTS.md: Settings › Environment"
+  "src/interfaces/plugin/spec/REQUIREMENTS.md: Settings › Environment"
   "REQUIREMENTS.md: Plugins › Enabling plugins"
-  "REQUIREMENTS.md: Plugins › permissions"
-  "SECURITY.md: Plugins › permissions")
+  "src/interfaces/plugin/spec/REQUIREMENTS.md: Plugins › Enabling plugins"
+  "plugins/permissions/spec/REQUIREMENTS.md: Plugins › permissions"
+  "plugins/permissions/spec/SECURITY.md: Plugins › permissions")
 
 ; --- the situation: how the run was started --------------------------------------------------------------
 

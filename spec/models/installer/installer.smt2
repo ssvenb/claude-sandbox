@@ -19,13 +19,15 @@
 (sections
   "REQUIREMENTS.md: Installation and running › install-host.sh"
   "REQUIREMENTS.md: Installation and running › install.sh"
+  "drivers/web/spec/REQUIREMENTS.md: Installation and running › install.sh"
   "REQUIREMENTS.md: Installation and running › Drivers"
+  "drivers/cli/spec/REQUIREMENTS.md: Installation and running › Drivers"
   "REQUIREMENTS.md: Installation and running › Drivers › Systemd units"
   "REQUIREMENTS.md: Installation and running › The host services' environment"
   "REQUIREMENTS.md: Installation and running › Docker's build cache"
   "SECURITY.md: Installation and running › The host services' environment"
   "SECURITY.md: Installation and running › install-host.sh"
-  "SECURITY.md: Installation and running › install.sh")
+  "drivers/web/spec/SECURITY.md: Installation and running › install.sh")
 
 ; --- the situation ---------------------------------------------------------------------------------------
 

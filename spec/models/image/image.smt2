@@ -8,7 +8,8 @@
 ; finds it once it may check (INST-32): another session may just have built the same image.
 
 (sections
-  "REQUIREMENTS.md: Installation and running › Image build")
+  "plugins/project-setup/spec/REQUIREMENTS.md: Installation and running › Image build"
+  "src/services/sandbox/spec/REQUIREMENTS.md: Installation and running › Image build")
 
 ; --- the situation ---------------------------------------------------------------------------------------
 

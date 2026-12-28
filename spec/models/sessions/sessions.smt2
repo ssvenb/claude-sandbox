@@ -9,7 +9,9 @@
 ; "Stop with an error message" is a stop: run.sh starts no session and attaches to none after it.
 
 (sections
-  "REQUIREMENTS.md: Installation and running › Sessions"
+  "drivers/cli/spec/REQUIREMENTS.md: Installation and running › Sessions"
+  "src/services/sandbox/spec/REQUIREMENTS.md: Installation and running › Sessions"
+  "web/spec/REQUIREMENTS.md: Installation and running › Sessions"
   "REQUIREMENTS.md: Installation and running › Host prerequisites")
 
 ; --- the situation ---------------------------------------------------------------------------------------

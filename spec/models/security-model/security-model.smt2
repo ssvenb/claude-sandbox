@@ -15,7 +15,10 @@
 ; waived with that reason, and kept so that the check fails as soon as the two texts part.
 
 (sections
-  "SECURITY.md: Security model")
+  "SECURITY.md: Security model"
+  "plugins/data-mounts/spec/SECURITY.md: Security model"
+  "plugins/git-workspace/spec/SECURITY.md: Security model"
+  "src/services/sandbox/spec/SECURITY.md: Security model")
 
 ; --- the situation: a limit on the agent ----------------------------------------------------------------
 
@@ -97,8 +100,6 @@
 (declare-datatype Git ((g-none) (g-list) (g-diff-listed) (g-diff-unlisted)))
 (declare-const git Git)
 
-
-
 ; --- the situation: the project's data --------------------------------------------------------------------------------
 
 (declare-const dm Bool)               ; the project's data directory is mounted
@@ -130,7 +131,6 @@
 (outcome git-in (container nowhere) (not (= git g-none)))      ; where the git operation runs
 (outcome proxy-serves (own-run-only) false)                    ; whose routes the credential proxy serves a container
 (outcome demo-route (closed) false)                            ; a demo-only route, to the agent's container
-
 
 (outcome data (project-dir-only none) (or (not dm) data-up))   ; what of the data directory the container gets
 (outcome data-mode (read-only read-write-as-user) data-up)     ; what the agent may do to /data
@@ -169,7 +169,6 @@
 (clause SEC-10@3b560167d2f5 (and (not short-lived) (not exception) (not (= cred k-none))) (in-container no))
 (clause SEC-23@9974926c4f94 (and (not short-lived) (not exception) (not (= cred k-none))) (kept-in outside-agent))
 
-
 ; Sockets and the host.
 (clause SEC-15@548a2adc5a1b true (proxy-serves own-run-only))
 (clause SEC-16@2ac5fe5fedf0 true (demo-route closed))
@@ -199,7 +198,6 @@
 
 ; Code the host runs (SEC-28).
 (clause SEC-38@18da1c48bf80 (= code x-route-provider) (startup stops) (host-runs never))
-
 
 ; the project's data (SEC-18).
 (clause DM-03@089ea3f68e52 (and data-up (not read-only)) (data-mode read-write-as-user))

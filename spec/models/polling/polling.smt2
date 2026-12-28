@@ -1,21 +1,11 @@
-; The polling model (SPEC-31): the polling service, the plugin interface's host side (register,
-; sources, events functions, actions, filters, declarations, the provider interface, no bash host side) and the
-; workspace mirror, as clauses "condition over situation variables → outcome values". FORMAL_MODEL.md says how it is read.
-;
-; A situation is one event: a run's start (the sandbox's run, whichever driver started it: its
-; plugins loaded, its host stages, its mirror, its end), or, in the polling service, a project's
-; catalog, a source's call, a client's request, the composition of a view, the schedule of a source,
-; a change or the loss of a project's file, a time with no client, the service's own start; the
-; driver asking for a provided operation on a project (views.provided); or a page asking the web UI server for a page command. Each event has its own variables; those of the
-; others are false. "Stop the run with an error message" is a stop: nothing after it happens.
+; The part of the model `polling` of before step 6.1 that is `root`'s (FORMAL_MODEL.md says how a model is read).
 
 (sections
-  "REQUIREMENTS.md: Workspace mirror"
-  "REQUIREMENTS.md: Polling service"
-  "REQUIREMENTS.md: Plugins › The plugin interface"
-  "REQUIREMENTS.md: Plugins › The plugin interface › The provider interface"
-  "REQUIREMENTS.md: Plugins › The plugin interface › No bash host side"
-  "SECURITY.md: Polling service")
+  "src/services/poll/spec/REQUIREMENTS.md: Polling service"
+  "src/interfaces/plugin/spec/REQUIREMENTS.md: Plugins › The plugin interface"
+  "src/interfaces/plugin/spec/REQUIREMENTS.md: Plugins › The plugin interface › The provider interface"
+  "src/interfaces/plugin/spec/REQUIREMENTS.md: Plugins › The plugin interface › No bash host side"
+  "src/services/poll/spec/SECURITY.md: Polling service")
 
 (declare-datatype Ev ((e-run) (e-catalog) (e-call) (e-request) (e-compose) (e-schedule)
                       (e-change) (e-gone) (e-start) (e-page) (e-provided)))
@@ -26,7 +16,6 @@
 (define-fun in-req () Bool (= ev e-request))
 (define-fun in-compose () Bool (= ev e-compose))
 (define-fun in-sched () Bool (= ev e-schedule))
-(define-fun in-page () Bool (= ev e-page))
 (define-fun in-prov () Bool (= ev e-provided))
 
 ; --- the situation: loading the plugins (a run's start, a project's catalog) -----------------------------
@@ -48,23 +37,7 @@
 ; --- the situation: a run ---------------------------------------------------------------------------------
 
 (declare-const hook-fails Bool)    ; a plugin.py's host hook raises or calls die
-(declare-const asks Bool)          ; a plugin's host stage asks for a mirror (one or more)
-(declare-const resumed Bool)       ; the run is resumed (--resume)
-(declare-const existing Bool)      ; a directory under ~/.agent-workspaces ends in the run's -<RUN_ID>
-(declare-const empty-fails Bool)   ; that directory cannot be emptied
-(declare-const sigkill Bool)       ; the run's job is killed (SBX-05, or by hand): no on_exit hook runs
-(declare-const remove-fails Bool)  ; the mirror cannot be removed in full when the container is gone
-(declare-const orphan Bool)        ; at the run's start, a mirror of a run with no running session in the session daemon of the same HOME exists
-(declare-const orphan-fails Bool)  ; that mirror cannot be removed in full
-(assert (=> (not in-run)
-  (not (or hook-fails asks resumed existing empty-fails sigkill remove-fails orphan orphan-fails))))
 (define-fun staged () Bool (and in-run (not has-bash) (not raises)))   ; its host stages start
-(assert (=> (not resumed) (not existing)))     ; a new run's RUN_ID is new
-(assert (=> empty-fails (and staged asks existing)))
-(define-fun reuses () Bool (and staged asks resumed existing))
-(define-fun mirrored () Bool (and staged asks (not empty-fails)))      ; the run has its mirror
-(assert (=> remove-fails (and mirrored (not sigkill))))
-(assert (=> orphan-fails (and staged orphan)))
 
 ; --- the situation: a project's catalog ---------------------------------------------------------------------
 
@@ -155,14 +128,7 @@
 
 (declare-const addr-bad Bool)      ; its address is not a loopback address, or is in use
 (assert (=> (not (= ev e-start)) (not addr-bad)))
-(declare-const has-mirror Bool)    ; the run has a mirror on this machine
 (declare-const declared Bool)      ; the plugin declared the page command asked for
-(declare-const arg-ok Bool)        ; an argument given where its argv ends in {arg}, none where it does not
-(declare-const page-long Bool)     ; the command runs longer than 20 s
-(declare-const prints-json Bool)   ; it starts and prints JSON
-(assert (=> (not in-page) (not (or has-mirror declared arg-ok page-long prints-json))))
-(define-fun page-runs () Bool (and in-page has-mirror declared arg-ok))
-(assert (=> (not page-runs) (not (or page-long prints-json))))
 
 ; --- the situation: the driver asks for a provided operation (views.provided) ----------------------------
 
@@ -182,13 +148,6 @@
 (outcome names-plugin (yes) false)          ; the error message names the plugin and the exception's message
 (outcome names-file (yes) false)            ; the error names the host.sh or web.sh
 (outcome names-source (yes) false)          ; register's exception names the plugin and the source
-(outcome mirror (made reused none) staged)
-(outcome mirrors (one none) staged)
-(outcome emptied (yes) false)
-(outcome mirror-volume (handed) false)
-(outcome removed (yes) (and mirrored (not sigkill)))
-(outcome orphans (removed) (and staged orphan))
-(outcome sudo-hint (said) false)
 ; The catalog.
 (outcome catalog (fails) false)
 (outcome log (written nothing) cat-fails)
@@ -213,8 +172,6 @@
 (outcome events-sent (each none) (and call-ok has-events))         ; whether the call's events go to the subscribers
 (outcome undeclared (dropped-logged) false)  ; an undeclared event: sent to none, written to the log
 (outcome ev-note (named) false)              ; the view's note naming the plugin, the source and why
-; Requests.
-(outcome client (refused) false)
 (outcome conn (ended) false)
 (outcome polled (from-now stops) false)
 (outcome answer (view-now view-after view-as-is verdict refused)
@@ -239,30 +196,9 @@
 (outcome subscribers (told-gone) false)
 (outcome start (listens refused) (= ev e-start))
 (outcome exit-status (one) false)
-; Page commands.
-(outcome page-cmd (runs none) in-page)
 (outcome provided (answered none config-error failed) in-prov)   ; what views.provided answers
 (outcome provider-run (one none) in-prov)   ; whether a provider's function is run
 (outcome names-op (yes) false)              ; register's exception names the plugin and the operation
-(outcome page-answer (json none) in-page)
-
-; --- Workspace mirror -------------------------------------------------------------------------------------
-
-(clause MIR-01@ef32bf72ee8b (and staged asks (not reuses)) (mirror made))
-(clause MIR-08@e1fb2769b191 mirrored (mirror-volume handed))
-(clause MIR-02@c38376db04f9 (and staged asks) (mirrors one))
-(clause MIR-02@c38376db04f9 (and staged (not asks)) (mirror none) (mirrors none))
-(clause MIR-03@9d4ff4cc9fdc reuses (mirror reused) (emptied yes))
-(clause MIR-10@b897ee863151 (and staged empty-fails) (run-stops yes))
-(clause MIR-04@2aeebf5a5c4f (and mirrored (not sigkill)) (removed yes))
-(clause MIR-11@3f1ec557e469 (and staged orphan) (orphans removed))
-(clause MIR-05@3f444bd9acc7 (or (and staged empty-fails) remove-fails orphan-fails) (sudo-hint said))
-(not-modelled MIR-06@0742f48eae21 "where mirrors are (no setting): a standalone fact, no outcome of the model")
-(clause MIR-07@acc72b58a698 page-runs (page-cmd runs))
-(clause MIR-07@acc72b58a698 (and page-runs (not page-long) prints-json) (page-answer json))
-(clause MIR-09@8b413f28c621 (and in-page (not has-mirror)) (page-cmd none) (page-answer none))
-(clause MIR-12@fe5b787d4d66 (and page-runs (or page-long (not prints-json))) (page-answer none))
-(clause MIR-13@9f098ee6303c (and in-page (or (not declared) (not arg-ok))) (page-cmd none) (page-answer none))
 
 ; --- Polling service ---------------------------------------------------------------------------------------
 
@@ -350,9 +286,7 @@
 (not-modelled PLG-69@c4d95b4e4a01 "what api.events registers and what an events function returns: a standalone fact; its calls are POLL-40..POLL-43's")
 (not-modelled PLG-67@50bfddbd3d3f "a registration the plugin API does not offer: a standalone fact, cannot conflict")
 (clause PLG-51@e12e602da07e (and in-compose filter-fails) (filter-items as-were) (filter-note named))
-(not-modelled PLG-32@217a8f383406 "who runs the declarations (the sandbox service, the polling service): a standalone fact; page commands are MIR-07's")
 (clause PLG-40@486f45585d82 (and in-compose both-status) (status-cmd declared) (status-note named))
-
 
 ; --- Plugins › The plugin interface › The provider interface ---------------------------------------------
 

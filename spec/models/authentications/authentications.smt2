@@ -14,11 +14,15 @@
 ; container do not start.
 
 (sections
-  "REQUIREMENTS.md: Authentications › The authentication file"
-  "REQUIREMENTS.md: Authentications › Authentication types"
-  "REQUIREMENTS.md: Authentications › Authentication settings"
+  "src/interfaces/driver/spec/REQUIREMENTS.md: Authentications › The authentication file"
+  "src/services/credentials/spec/REQUIREMENTS.md: Authentications › The authentication file"
+  "web/spec/REQUIREMENTS.md: Authentications › The authentication file"
+  "src/interfaces/driver/spec/REQUIREMENTS.md: Authentications › Authentication types"
+  "src/interfaces/driver/spec/REQUIREMENTS.md: Authentications › Authentication settings"
   "SECURITY.md: Authentications › The authentication file"
-  "SECURITY.md: Authentications › Authentication types")
+  "src/services/credentials/spec/SECURITY.md: Authentications › The authentication file"
+  "src/services/credentials/spec/SECURITY.md: Authentications › Authentication types"
+  "web/spec/SECURITY.md: Authentications › Authentication types")
 
 ; --- the situation ---------------------------------------------------------------------------------------
 
@@ -160,8 +164,6 @@
 (clause AUTH-19@b95f661d680c (and named (not stops) (not has-fills)) (owner-reads itself))
 (clause AUTH-24@19375be8333a (and run (not stops)) (stage-env plan-dir))
 (clause AUTH-24@19375be8333a (= ctx c-suggest) (stage-env own-dir))
-
-
 
 ; --- SECURITY.md: Authentications › The authentication file ----------------------------------------------
 

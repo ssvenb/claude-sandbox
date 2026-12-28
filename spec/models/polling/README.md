@@ -1,48 +1,27 @@
 # The polling model
 
-`polling.smt2` models REQUIREMENTS.md's Workspace mirror, Polling service, Plugins › The plugin
-interface, › The plugin interface › The provider interface and › The plugin interface › No bash host
-side, and SECURITY.md's Polling service (SPEC-31). It covers a plugin's host side as the sandbox
-loads it, the run's mirror of `/workspace`, the polling service's catalogs, calls and requests, the
-driver's asks for a provided operation (`views.provided`), and the page commands the web UI server runs.
+`polling.smt2` models what the polling service does and what a plugin declares for it: REQUIREMENTS.md's Polling service, Plugins › The plugin interface, › The provider
+interface and › No bash host side, and SECURITY.md's Polling service. It covers a plugin's host side as the sandbox loads it, the service's catalogs, calls and
+requests, and the driver's asks for a provided operation (`views.provided`). The run's mirror and the page commands are models of their own, of the sandbox service
+and of the web UI's server.
 
-The first diagram shows one run: the sandbox's run, whichever driver started it. Each transition is
-labelled with its condition and the requirements whose clauses give it.
+The first diagram shows one run: the sandbox's run, whichever driver started it. Each transition is labelled with its condition and the requirements whose clauses give it.
 
 ```mermaid
 stateDiagram-v2
     state "Run starts" as Start
     state "Run stopped with an error message" as Stopped
     state "Plugins loaded" as Loaded
-    state "Host stages start, left-over mirrors removed" as Staged
-    state "No mirror" as NoMirror
-    state "New mirror mounted at /workspace" as Made
-    state "Resumed run's mirror emptied and mounted" as Reused
-    state "Container running, mirror's path handed on" as Running
-    state "Mirror removed" as Removed
-    state "Mirror left for the next run's start" as Left
-    state "sudo rm -rf hint said" as Hint
+    state "Host stages start" as Staged
 
     [*] --> Start
     Start --> Stopped : an enabled plugin has a host.sh or web.sh (PLG-39)
     Start --> Stopped : register raises, a bad interval or timeout, or an operation or events source its manifest does not declare among it (PLG-16, PLG-24, PLG-26, PLG-57, PLG-68)
     Start --> Loaded : every register returns (PLG-14)
-    Loaded --> Staged : the sandbox service opens the run, mirrors of runs with no running session in the same HOME's session daemon removed (MIR-11, MIR-05)
+    Loaded --> Staged
     Staged --> Stopped : a host hook raises or calls die (PLG-22)
-    Staged --> NoMirror : no plugin asks (MIR-02)
-    Staged --> Made : a plugin asks, no resumed run's directory (MIR-01, MIR-02)
-    Staged --> Reused : a plugin asks in a resumed run, its directory there (MIR-03)
-    Reused --> Stopped : it cannot be emptied (MIR-10, MIR-05)
-    Made --> Running : handed as a volume (MIR-08)
-    Reused --> Running : handed as a volume (MIR-08)
-    Running --> Removed : container gone, ended, failed, interrupted or killed, by the sandbox service (MIR-04)
-    Running --> Left : the run's job killed (SBX-05), no on_exit hook
-    Removed --> Hint : not everything could be removed (MIR-05)
-    NoMirror --> [*]
+    Staged --> [*]
     Stopped --> [*]
-    Removed --> [*]
-    Hint --> [*]
-    Left --> [*]
 ```
 
 The second diagram shows one project in the polling service, from a client's first ask to the loss
@@ -119,27 +98,8 @@ stateDiagram-v2
 The service runs as the user's systemd unit and does not exit when idle (POLL-01). It refuses to start where
 its address is not a loopback address or is in use (POLL-23).
 
-The fourth diagram shows a page asking the web UI server for a plugin's page command for a run.
-
-```mermaid
-stateDiagram-v2
-    state "Page asks for a command" as Ask
-    state "Command run in the run's mirror" as Runs
-    state "JSON answered" as Json
-    state "No result" as None
-
-    [*] --> Ask
-    Ask --> None : the run has no mirror (MIR-09)
-    Ask --> None : not declared, or an argument it does not take, or none it takes (MIR-13)
-    Ask --> Runs : declared, the run has a mirror (MIR-07, PLG-32)
-    Runs --> Json : prints JSON within 20 s (MIR-07)
-    Runs --> None : cannot start, longer than 20 s or no JSON (MIR-12)
-    Json --> [*]
-    None --> [*]
-```
-
-The third diagram shows the driver asking for a provided operation on a project (`views.provided`,
-such as the orchestrator driver's `forge.create-branch` or `forge.merge`).
+The fourth diagram shows the driver asking for a provided operation on a project (`views.provided`,
+such as `forge.create-branch` or `forge.merge`).
 
 ```mermaid
 stateDiagram-v2

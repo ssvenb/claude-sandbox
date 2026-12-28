@@ -12,11 +12,16 @@
 ; decided.
 
 (sections
-  "REQUIREMENTS.md: Settings › Sandbox and agent settings"
-  "REQUIREMENTS.md: Settings › Agent profiles"
-  "REQUIREMENTS.md: Settings › Model and reasoning effort"
-  "REQUIREMENTS.md: Settings › Mounts and ownership"
-  "SECURITY.md: Settings › Sandbox and agent settings")
+  "agents/claude/spec/REQUIREMENTS.md: Settings › Sandbox and agent settings"
+  "agents/copilot/spec/REQUIREMENTS.md: Settings › Sandbox and agent settings"
+  "src/interfaces/agent/spec/REQUIREMENTS.md: Settings › Sandbox and agent settings"
+  "src/interfaces/driver/spec/REQUIREMENTS.md: Settings › Sandbox and agent settings"
+  "src/interfaces/driver/spec/REQUIREMENTS.md: Settings › Agent profiles"
+  "agents/claude/spec/REQUIREMENTS.md: Settings › Model and reasoning effort"
+  "src/interfaces/driver/spec/REQUIREMENTS.md: Settings › Model and reasoning effort"
+  "src/orchestration/spec/REQUIREMENTS.md: Settings › Mounts and ownership"
+  "agents/claude/spec/SECURITY.md: Settings › Sandbox and agent settings"
+  "agents/copilot/spec/SECURITY.md: Settings › Sandbox and agent settings")
 
 ; --- the situation ---------------------------------------------------------------------------------------
 

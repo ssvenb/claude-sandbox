@@ -1,9 +1,12 @@
 """A session's demo for the tests of how it is reached (REQUIREMENTS.md › Web UI › Demo servers behind sign-in, WEB-330 to WEB-332; › Plugins › dev-server, DEV-59): what the dev-server
 plugin lists of it, and what serves in its container's place.
 
-    listed(run_id, port, address)   the entries the plugin keeps for a run whose demo listens on `port` and whose container has `address` on its outbound network: {key: text}, as its own hook
-                                    puts them in the plugin data service (DATA-09); `items(entries, run)` what its source makes of them, the project's `live` items. The hook runs in this
-                                    process, handed a stand-in for the run's helpers (Run): so no test names a field of the item, which is the plugin's and the web UI's own matter
+    listed(run_id, port)            the entries the plugin keeps for a run whose demo listens on `port`: {key: text}, as its own hook puts them in the plugin data service (DATA-09); `items(entries, run)`
+                                    what its source makes of them, the project's `live` items. The hook runs in this process, handed a stand-in for the run's helpers (Run): so no test names a field
+                                    of the item, which is the plugin's and the web UI's own matter. At the addresses that its container has by the runtime's word (NOBODY) nobody answers: it is found by its name alone
+    names({run_id: address}, …)     the environment of a web UI server to which each run's demo's container is known by its name, as Docker's resolver has it on the network that the two share (WEB-249, DEV-59): with
+                                    a dot at its end and without; `beside` {name: address} what else a name leads to. A name that is not among them leads nowhere (names/sitecustomize.py)
+    taken(ports, env)               `env` with, in the process that has it alone, each of these ports taken by another program: binding one fails as it does then; vacant(address, port) whether one is free on this machine
     Demo(says)                      a demo's server, at `.address` (a loopback address that nothing else of the sandbox's uses, so that 127.0.0.1 does not lead to it) and `.port`: answers each
                                     GET with a page whose text holds JSON, {"says", "path", "host", "cookie", "origin"}, what the request had; echoes each message of a WebSocket as `<says>: <message>`
     asked(port, host, …)            a GET through a server at that port, with that Host: (status, text); `demos_answer(text)` the JSON of a Demo's page, None where the page is not one
@@ -12,13 +15,16 @@ plugin lists of it, and what serves in its container's place.
     own_address()                   this machine's address towards the internet, which no container's network takes away meanwhile; None: it has none off loopback"""
 from __future__ import annotations
 
+import atexit
 import html
 import http.client
 import json
 import logging
 import os
 import re
+import shutil
 import socket
+import tempfile
 import threading
 import types
 from pathlib import Path
@@ -35,6 +41,9 @@ from support.harness import REPO, load
 from acceptance.services import until
 
 PLUGIN = REPO / "plugins/dev-server"
+HERE = Path(__file__).resolve().parent
+ADDRESS = "127.0.0.2"  # a demo's server's
+NOBODY = "127.0.0.9"
 QUIET = logging.getLogger("a test's demo")
 QUIET.addHandler(logging.NullHandler())
 QUIET.propagate = False
@@ -68,9 +77,9 @@ class Entries:
 class Run:
     """What the plugin's hook is handed of a run, its containers as the runtime port answers them (ARCHITECTURE.md › The runtime port)."""
 
-    def __init__(self, run_id: str, port: int, address: str):
+    def __init__(self, run_id: str, port: int):
         config = {"plugins": {"dev-server": {"command": f"serve --port {port}", "port": port}}}
-        self.address, self.data, self.registered = address, Entries(), []
+        self.data, self.registered = Entries(), []
         self.env = {**os.environ, "RUN_ID": run_id, "SANDBOX_ROLE": "coder", "SANDBOX_DEMO": "1", "PROJECT_CONFIG_JSON": json.dumps(config)}
         self.who = "Plugin 'dev-server'"
 
@@ -103,7 +112,7 @@ class Run:
         assert op == "workload.inspect", f"the check itself: dev-server asks for {op}, which the stand-in does not answer"
         beside = args["name"] in [s["name"] for s in self.registered]
         return {"id": "c" * 64, "name": args["name"], "image": "sha256:" + "a" * 64, "state": "running", "exit": None, "started": "2026-12-01T00:00:00Z", "labels": {},
-                "networks": {"0a1b2c3d-demo-out": self.address} if beside else {"0a1b2c3d-agent-out": "198.18.255.1"}, "mounts": []}
+                "networks": {"0a1b2c3d-demo-out": NOBODY, "0a1b2c3d-demo-served": NOBODY} if beside else {"0a1b2c3d-agent-out": "198.18.255.1"}, "mounts": []}
 
     def on_exit(self, fn):
         pass
@@ -121,20 +130,57 @@ def items(entries: dict, run: str) -> list[dict]:
     return [item for source in registered().sources.values() for item in (source.fn(view) or {}).get("live", [])]
 
 
-def listed(run_id: str, port: int, address: str) -> dict:
-    run = Run(run_id, port, address)
+def listed(run_id: str, port: int) -> dict:
+    run = Run(run_id, port)
     for hook in registered().starts:
         hook(run)
     assert until(lambda: items(run.data.kept, run_id), 60, 0.05), f"DEV-59: the plugin lists no demo: it kept {run.data.kept}"
     return dict(run.data.kept)
 
 
+def container(run_id: str) -> str:
+    """What the plugin calls the demo's container of that run (DEV-54)."""
+    return f"sandbox-demo-{run_id}"
+
+
+def names(runs: dict, beside: dict | None = None) -> dict:
+    led = {name: address for run_id, address in runs.items() for name in (container(run_id), f"{container(run_id)}.")} | (beside or {})
+    return {"PYTHONPATH": os.pathsep.join(filter(None, [str(HERE / "names"), os.environ.get("PYTHONPATH")])), "FAKE_CONTAINER_NAMES": ",".join(f"{name}={address}" for name, address in led.items())}
+
+
+# In a process of its own: other programs of this machine, a test beside this one among them, have these ports as ever.
+TAKEN = """
+import errno, os, socket
+bind = socket.socket.bind
+def refused(self, address):
+    if self.family in (socket.AF_INET, socket.AF_INET6) and address[1] in %r:
+        raise OSError(errno.EADDRINUSE, os.strerror(errno.EADDRINUSE))
+    return bind(self, address)
+socket.socket.bind = refused
+"""
+
+
+def taken(ports, env: dict) -> dict:
+    folder = Path(tempfile.mkdtemp(prefix="taken-"))
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    (folder / "sitecustomize.py").write_text(TAKEN % (tuple(ports),))
+    return {**env, "PYTHONPATH": os.pathsep.join([env["PYTHONPATH"], str(folder)])}
+
+
+def vacant(address: str, port: int) -> bool:
+    try:
+        socket.create_server((address, port)).close()
+        return True
+    except OSError:
+        return False
+
+
 # --- a demo's server -----------------------------------------------------------------------------------------------------------------------------------------------------
 
 class Demo:
-    def __init__(self, says: str = "the demo", address: str = "127.0.0.2"):
+    def __init__(self, says: str = "the demo", address: str = ADDRESS, port: int = 0):
         self.says, self.address = says, address
-        self.server = serve(self._echo, address, 0, process_request=self._page, logger=QUIET)
+        self.server = serve(self._echo, address, port, process_request=self._page, logger=QUIET)
         self.port = self.server.socket.getsockname()[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

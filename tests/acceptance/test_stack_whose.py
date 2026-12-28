@@ -1,12 +1,11 @@
-"""Whose a container is, on a host of the test's own with the services' stack up (stack_host.py: a real Docker under a real systemd): SECURITY.md SEC-119 (the broker) and SEC-121 (root's stack.py); ARCHITECTURE.md › Whose a container is; and
-REQUIREMENTS.md › install.sh: INST-152 with real units, for part 4.3b2 of stage 4: its step 1, and of SEC-121 what step 2 adds: a number counts from 1 up.
+"""Whose a container is, on a host of the test's own with the services' stack up (stack_host.py: a real Docker under a real systemd): SECURITY.md SEC-119 (the broker) and SEC-121 (root's stack.py); ARCHITECTURE.md › Whose a container is; for
+part 4.3b2 of stage 4: its step 1, and of SEC-121 what step 2 adds: a number counts from 1 up.
 
 Tried as whoever it is to hold off would: NAME, who may ask the broker and have it build images, and wants a container that Docker Compose takes for a service's; and with what a broker of before this step let through and Docker Compose itself
 left half made, put there by root. What holds before the step already, and is to go on holding: what a service may ask of a services' container, that
-a stranger hides no taken port, that no container without the stack's label is touched, and that install.sh does not restart the unit it runs in. The rule in every case: a service's own container runs, and no other has its place."""
+a stranger hides no taken port, and that no container without the stack's label is touched. The rule in every case: a service's own container runs, and no other has its place."""
 import json
 import re
-import shlex
 import time
 
 import pytest
@@ -148,7 +147,7 @@ STRAYS = {
     "the project's label alone": ("claude-sandbox-stranger", {}),
     "a one-off's labels": ("claude-sandbox-stranger", {**AGENTS, "oneoff": "True"}),
     "what Compose left half made": ("0123456789ab_claude-sandbox-agent-1", AGENTS),
-    "another service's name": ("claude-sandbox-agent-11", {**AGENTS, "service": "poll"}),
+    "another service's name": ("claude-sandbox-agent-11", {**AGENTS, "service": "poll", "container_number": "11"}),
     "the number 0": ("claude-sandbox-agent-0", {**AGENTS, "container_number": "0"}),
     "a number with a zero in front": ("claude-sandbox-agent-01", {**AGENTS, "container_number": "01"}),
     # Under a name that Compose would give, so that no name tells it from the service's own: each lacks one thing alone, and the last nothing but the lowest number.
@@ -232,6 +231,16 @@ def test_SEC_121_of_several_that_pass_for_one_services_the_lowest_number_counts(
     assert (said["running"], said["since"]) == (True, starts["2"]), f"SEC-121: not number 2's start of these: {starts}: {said}"
 
 
+@pytest.mark.parametrize("which", ["another service's name", "all but the service's label", "all, but another number than its name's"])
+def test_SEC_121_status_counts_none_whose_labels_and_name_do_not_agree(stack, which):
+    """SEC-121: such a container runs, and the services whose name or label it has have none of their own: `stack.status` says of each that it does not run."""
+    name, labels = STRAYS[which]
+    stack.stray(name, **labels)
+    stack.docker("rm", "--force", "claude-sandbox-agent-1", "claude-sandbox-poll-1")
+    said = stack.ask("stack.status")["result"]["containers"]
+    assert [n for n in ("agent", "poll") if said[n]["running"]] == [], f"SEC-121: a container with {which} is counted as a service's: {said}"
+
+
 @pytest.mark.parametrize("number", ["0", "01"])
 def test_SEC_121_only_a_number_from_1_up_is_a_services(stack, number):
     """SEC-121: a container that has all of the agent service's but its number, `0` or one with a zero in front, in its label and its name alike, which would be the first by its number: with the service's own there `stack.status` gives that one's start; with that one gone it says that the service
@@ -248,15 +257,15 @@ def test_SEC_121_only_a_number_from_1_up_is_a_services(stack, number):
 
 
 def test_SEC_121_STK_17_a_stranger_does_not_hide_that_a_services_port_is_taken(stack):
-    """SEC-121, STK-17: the agent service's own container is gone, another program has its port, and a container with the service's labels runs: `stack.up` fails naming the port and the service, as without the stranger, not as if the service ran."""
-    port = PORTS["agent"]
-    stack.docker("rm", "--force", "claude-sandbox-agent-1")
-    stack.stray("claude-sandbox-stranger", service="agent")
+    """SEC-121, STK-17: the sandbox service's own container is gone, another program has its port, and a container with the service's labels runs: `stack.up` fails naming the port and the service, as without the stranger, not as if the service ran."""
+    port = PORTS["sandbox"]
+    stack.docker("rm", "--force", "claude-sandbox-sandbox-1")
+    stack.stray("claude-sandbox-stranger", service="sandbox")
     stack.sh(f"systemd-run --quiet --unit cs-test-taken python3 -c \"import socket, time; s = socket.create_server(('127.0.0.1', {port})); time.sleep(3600)\"")
     try:
         assert stack.until(lambda: stack.run(f"timeout 2 bash -c '</dev/tcp/127.0.0.1/{port}'").status == 0, 20)
         said = stack.ask("stack.up")
-        assert "error" in said and "refused" not in said and re.search(rf"\b{port}\b", said["error"]) and "agent" in said["error"], f"STK-17: {said}"
+        assert "error" in said and "refused" not in said and re.search(rf"\b{port}\b", said["error"]) and "sandbox" in said["error"], f"STK-17: {said}"
     finally:
         stack.run("systemctl stop cs-test-taken; systemctl reset-failed cs-test-taken")
 
@@ -270,47 +279,3 @@ def test_SEC_121_no_container_without_the_stacks_label_is_touched(stack):
         assert "result" in stack.ask(op, **args)
         there = stack.docker("ps", "--quiet", "--no-trunc").split()
         assert set(theirs) <= set(there), f"SEC-121: {op} touched a container that has not the stack's label:\n{stack.docker('ps', '--all')}"
-
-
-# --- INST-152: a driver's unit, under a real systemd ----------------------------------------------------------------------------------------------------------------------------
-
-DRIVER = "claude-sandbox-orchestrator.service"
-
-
-def main_pid(host) -> str:
-    return host.sh(f"systemctl --user show -p MainPID --value {DRIVER}", user=NAME).strip()
-
-
-def test_INST_152_a_plain_install_restarts_a_drivers_unit_whose_code_changed_and_no_other(stack):
-    """INST-152, with the orchestrator driver's unit as install.sh registered it: run again with nothing changed, its process is the one of before; its own code changed, then the driver interface's: another process each time, and the unit active; and what it asks the services with is
-    the code that is there, since the process started after the file was written."""
-    first = main_pid(stack)
-    assert first != "0", f"the check itself: {DRIVER} does not run: {stack.run(f'systemctl --user status {DRIVER} --no-pager', user=NAME).said}"
-    assert stack.install().status == 0 and main_pid(stack) == first, "INST-152: restarted though nothing changed"
-    for file in ("drivers/orchestrator/main.py", "src/interfaces/driver/host/sessions.py"):
-        time.sleep(1.1)  # systemd says when a unit started in whole seconds
-        stack.sh(f"echo '# an update' >>{shlex.quote(f'{stack.checkout}/{file}')}", user=NAME)
-        stack.committed(f"an update of {file}")
-        before, done = main_pid(stack), stack.install()
-        assert done.status == 0, done.said[-2500:]
-        assert main_pid(stack) not in (before, "0"), f"INST-152: {file} changed, and the unit runs on with the code of before"
-        assert stack.sh(f"systemctl --user is-active {DRIVER}", user=NAME).strip() == "active"
-
-
-def test_INST_152_an_install_that_runs_in_the_unit_itself_does_not_restart_it(stack):
-    """INST-152: install.sh started by the unit's own process, after the driver's code changed: it runs to its end, with exit status 0, and the unit's process is the one of before: whoever runs it in there restarts it."""
-    place, said = f"{HOME}/.config/systemd/user/{DRIVER}.d", f"{HOME}/in-the-unit"
-    script = f"#!/bin/bash\nwhile [ ! -e {said}.go ]; do sleep 0.2; done\n{shlex.quote(stack.checkout)}/install.sh --yes --no-launchers --skip web >{said}.said 2>&1 </dev/null\necho $? >{said}.new && mv {said}.new {said}.status\nsleep 3600\n"
-    stack.sh(f"mkdir -p {place} && cat >{said}.sh && chmod 755 {said}.sh", user=NAME, input=script)
-    try:
-        stack.sh(f"cat >{place}/test.conf && systemctl --user daemon-reload && systemctl --user restart {DRIVER}", user=NAME, input=f"[Service]\nExecStart=\nExecStart={said}.sh\nEnvironment=HOME={HOME}\n")
-        pid = main_pid(stack)
-        time.sleep(1.1)
-        stack.sh(f"echo '# an update' >>{shlex.quote(stack.checkout)}/drivers/orchestrator/main.py", user=NAME)
-        stack.committed("an update of the driver")
-        stack.sh(f"touch {said}.go", user=NAME)
-        assert stack.until(lambda: stack.run(f"test -e {said}.status").status == 0 or main_pid(stack) != pid, 600, 1), "the check itself: install.sh did not end"  # it builds the image anew, which has the drivers' code (STK-05)
-        assert main_pid(stack) == pid, "INST-152: install.sh ended the unit it runs in, and itself with it"
-        assert stack.sh(f"cat {said}.status").strip() == "0", stack.sh(f"tail -c 2500 {said}.said")
-    finally:
-        stack.sh(f"rm -rf {place} {said}.*; systemctl --user daemon-reload; systemctl --user restart {DRIVER}", user=NAME)

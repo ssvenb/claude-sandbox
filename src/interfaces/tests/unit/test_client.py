@@ -1,9 +1,12 @@
 """src/interfaces/service/host/client.py: the services' client: the tokens a process was handed, and which it is a caller by
 (SVC-32, SEC-99, SEC-100); a call checked against the service's hello before anything of it is sent (SVC-49); several calls on
 one connection. Over a service stood in for (acceptance/services.py's StandIn), its ops the test's."""
+import os
+
 import pytest
 
 from acceptance.services import StandIn, address_of, token
+from interfaces.driver.host import sessions
 from interfaces.service.host import client
 from interfaces.service.host.client import Client, Error, Gone, Unreachable
 from services.interface import wire
@@ -32,8 +35,15 @@ def test_a_process_has_the_token_in_its_environment_and_those_its_job_was_handed
     assert client.token_of("plugin:p") == "plugin:p.mac"
 
 
+def test_SEC_125_the_drivers_token_that_this_process_was_given_goes_before_any_file(services_home):
+    """run.sh's, which the Docker broker gives it: whatever an earlier version left in the home is nobody's."""
+    sessions.go_by("driver.given")
+    assert client.file_token("driver", services_home.env) == client.file_token("driver", {"HOME": "/nowhere"}) == "driver.given"
+    assert client.file_token("executor", services_home.env) == token(services_home.path, "executor") and "driver.given" not in str(dict(os.environ))
+
+
 def test_the_drivers_and_the_executors_tokens_are_their_files(services_home):
-    """SEC-99."""
+    """SEC-124."""
     for identity in ("driver", "executor"):
         assert client.file_token(identity, services_home.env) == token(services_home.path, identity)
 

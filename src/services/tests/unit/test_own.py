@@ -439,25 +439,23 @@ def test_NET_08_no_network_to_be_had_starts_no_container_and_says_why(world):
     assert world.docker.ran == [] and world.svc._tied(RUN) == {}
 
 
-def test_WEB_111_one_that_asks_for_host_access_gets_a_network_of_its_own_of_that_kind(world):
+def test_NET_03_WEB_111_one_that_is_served_gets_a_network_of_its_own_that_leads_nowhere(world):
     p = world.open()
     for name in ("sandbox-page", "sandbox-other"):
-        p.register_container({"name": name, "image": "claude-agent:x", "host_access": True, "outbound": False})
+        p.register_container({"name": name, "image": "claude-agent:x", "served": True, "outbound": False})
     [[one], [other]] = [asked["networks"] for asked in world.docker.ran]
     assert one != other and set(world.docker.networks) == {one["name"], other["name"]}
-    assert all((n["outbound"], n["host_access"]) == (False, True) and n["labels"]["claude-sandbox.run"] == RUN for n in world.docker.networks.values())
-    assert not any("host_access" in asked for asked in world.docker.ran)
+    assert all(not n["outbound"] and not n.get("host_access") and n["labels"]["claude-sandbox.run"] == RUN for n in world.docker.networks.values())
     world.docker.fails["workload.run"] = Failed("no such image")
     with pytest.raises(Error, match="no such image"):
-        p.register_container({"name": "sandbox-third", "image": "claude-agent:x", "host_access": True})
+        p.register_container({"name": "sandbox-third", "image": "claude-agent:x", "served": True})
     assert set(world.docker.networks) == {one["name"], other["name"]}
 
 
-@pytest.mark.parametrize("way", ["outbound", "host_access"])
-def test_a_containers_way_is_true_or_false_and_one_of_the_two_at_most(world, way):
+@pytest.mark.parametrize("wrong", [{"outbound": "yes"}, {"served": "yes"}, {"served": 1}, {"host_access": True}], ids=str)
+def test_SBX_13_a_containers_way_is_true_or_false_and_the_hosts_processes_have_none(world, wrong):
     p = world.open()
-    assert way in refused(p.register_container, {"name": "x", "image": "claude-agent:x", way: "yes"})
-    assert "one of the two" in refused(p.register_container, {"name": "x", "image": "claude-agent:x", "outbound": True, "host_access": True})
+    assert next(iter(wrong)) in refused(p.register_container, {"name": "x", "image": "claude-agent:x", **wrong})
     assert world.docker.ran == [] and world.docker.networks == {}
 
 

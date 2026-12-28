@@ -14,12 +14,11 @@ token — and each run works on its own
 ## Quick start
 
 ```bash
-./install.sh              # once: checks the host, creates the uv environment, installs every driver
-                          # under drivers/ as its driver.json declares: builds the web UI, links
-                          # `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin, registers
-                          # the web UI's and the orchestrator's systemd user services; and builds the
-                          # image of the sandbox's services and brings them up in containers
-                          # (./install.sh --help: --skip DRIVER, --bind HOST, ...)
+./install.sh              # once: checks the host, creates the uv environment, links `claude-sandbox`
+                          # into ~/.local/bin, builds the image of the sandbox's services and the web
+                          # server's, with the web pages in it, and brings all of it up in containers:
+                          # then the web UI is at http://127.0.0.1:8787
+                          # (./install.sh --help: --skip DRIVER, --bind HOST, --sign-in HOST, ...)
 # every project is part of a project group, defined in this machine's settings, beside each agent's
 # profiles (what it runs with: its token, version)
 echo '{"groups": ["work"], "agents": {"claude": {"profiles": [{"name": "team", "auth": "team-token"}]}}}' \
@@ -53,11 +52,9 @@ claude-sandbox --stop a1b2c3                       # stop one, and forget it
 ```
 
 The host needs Docker Engine 28.0 or later with its compose plugin (and [Sysbox](https://github.com/nestybox/sysbox) for the `permissions`
-plugin's `docker` option), systemd, `git`, `jq`, `curl`, [uv](https://docs.astral.sh/uv/) and Node 20.19+.
+plugin's `docker` option), systemd, `git`, `jq`, `curl` and [uv](https://docs.astral.sh/uv/).
 `sudo ./install-host.sh --user NAME` sets up the machine for NAME, an ordinary user, `./install.sh` (as NAME) the rest:
-every driver under `drivers/` (`--skip DRIVER` leaves one out, `--skip web` the web UI's; `--bind HOST`
-has the web UI's service listen on HOST without a login, and a later run without it puts it back
-on loopback, with its login). `install.sh` never runs `install-host.sh`: it names what is missing,
+every driver under `drivers/` (`--skip DRIVER` leaves one out, `--skip web` the web UI's). `install.sh` never runs `install-host.sh`: it names what is missing,
 with the command. The containers' networks get their addresses from `10.213.0.0/16`; where a route of the
 host lies in it, `install-host.sh` says so and stops: give it another range with `--network-range CIDR`. 
 The sandbox's services run in containers of their own, of one image that `install.sh` builds from this checkout: a change of
@@ -65,12 +62,34 @@ the checkout takes effect for them with the next `./install.sh`. What they are i
 which `install-host.sh` writes; where an update changes that, `install.sh` says so and stops until `install-host.sh` was run again. They
 come up at boot without a login (`systemctl status claude-sandbox-stack.service`), and each one's lines are in the
 journal: `sudo journalctl -t claude-sandbox-<name>`, `<name>` one of `sandbox` (it holds the sessions), `agent`, `credentials`, `plugin-data`, `credproxy`,
-`delegation` and `poll`; so do `user-executor`, the one container that sees some of your home (below), and `sweep`, which once an hour deletes for good the runs that
+`delegation` and `poll`; so do the web UI's, `web-server` (it hands out the pages and passes everything else on), `web` and, with `--sign-in`, `sign-in`; `orchestrator`, which does what an
+orchestrator's tools ask; `user-executor`, the one container that sees some of your home (below), and `sweep`, which once an hour deletes for good the runs that
 nothing keeps any more (`claude-sandbox --sweep-runs` has it do so at once). A run's own processes, the `claude-sandbox` command itself and what executes its plugins' and its agent's code, run in two containers
 of that image too, `claude-sandbox-run-<session>` and `claude-sandbox-executor-<session>`: their lines are under `sudo journalctl -t claude-sandbox-run`. The
 journal takes a limited number of lines of all containers together (`RateLimitBurst` in `RateLimitIntervalSec` of `/etc/systemd/journald.conf`, by default
-10000 in 30 s, more on a disk with much free space) and drops what is beyond: a run that prints more at once loses lines there, never in its session. The
-drivers' own services (the web UI's, the orchestrator driver) are NAME's systemd user units, which `install.sh` registers.
+10000 in 30 s, more on a disk with much free space) and drops what is beyond: a run that prints more at once loses lines there, never in its session.
+
+**Where the web UI is, and who can reach it.** `./install.sh` publishes it in one of three ways, and each run goes by its own flags alone: a flag of the last run that it was not given again holds no longer, and it says so.
+The web UI's settings show, under General, the commands that update the sandbox, with the flags it was last installed with.
+
+- Without a flag the web UI is at `http://127.0.0.1:8787` (`--port N` for another port): every local user of this machine can open it, without a login, and nobody else.
+- With `--bind HOST`, a name or an address of this machine's such as a VPN's, it is there and not on loopback, without a login: whoever reaches HOST can start sandboxes as you, the agents' and the demos' containers on this machine among them.
+  It takes the ports 17840 to 17871 of that address too, one for each demo while it is live. Where the address comes up only after a boot, the web UI follows it within a minute.
+- With `--sign-in HOST` it is behind a Google sign-in, for the accounts of one email domain: whoever reaches this machine gets as far as the sign-in, at its port (4180) of every address, and no further: nothing else of the web UI is published, not to this machine's own processes either.
+- The sandbox service's port, `127.0.0.1:17810`, which `claude-sandbox` itself uses, every local user can connect to; without the key it answers nothing. `claude-sandbox` asks root's part for that key each time it runs, which gives it to your processes alone. No other service has a port on this machine.
+- Docker publishes a port past the rules of this machine's own firewall (`ufw`, say): only the address a port is published at keeps anybody out. No firewall rule of the sandbox's keeps a local user out, and none of its keys or tokens rests on one.
+
+**Behind a Google sign-in.** It needs an OAuth client of the type *Web application* (Google Cloud Console, Google Auth Platform → Clients) with the redirect URI `https://HOST/oauth2/callback`; with a consent screen of the type *Internal* Google
+itself keeps out every account outside your Workspace. Each session's demo is at `https://<RUN_ID>-<port>.HOST/`, behind the same sign-in, so `*.HOST` has to lead here too, by DNS and in the certificate.
+
+```bash
+export OAUTH2_PROXY_CLIENT_ID=... OAUTH2_PROXY_CLIENT_SECRET=... OAUTH2_PROXY_COOKIE_SECRET=$(openssl rand -hex 16)
+./install.sh --sign-in box.example.com --sign-in-domain example.com --tls-cert box.crt --tls-key box.key   # [--sign-in-port 4180] [--sign-in-flag=--cookie-expire=12h]
+```
+
+The sign-in's cookie is for HTTPS alone: without `--tls-cert` and `--tls-key` a TLS proxy of yours has to stand in front. A renewed certificate takes effect with the next `./install.sh`. The client's values and the key are handed to root's
+program and lie where root alone reads them. If Google is reached through a proxy, name it with `--env HTTPS_PROXY`: the sign-in's container has the proxy variables in its definition, so whoever may look at that,
+which takes root or the `docker` group, reads there a password that the proxy's address holds.
 
 **What the sandbox sees of your home.** One container, the user's executor, and it sees only what `./install.sh` mounted: the settings directory and Claude's config directory
 (`~/.claude`, or the one your settings name), to read and write, for your login is refreshed there; and to read alone, where they are there, Copilot's, `~/.claude.json`, the ca-certs plugin's directory, gcloud's,
@@ -85,7 +104,7 @@ and the directories of the files that a federated Google credential names. `./in
 a proxy's setting names as `${VAR}`. With it goes `SANDBOX_SETTINGS_DIR` (the directory of the sandbox's settings, projects and authentications; default `~/.config/claude-sandbox`) where set. The web UI's
 runs are started with that environment; a run you start in a terminal takes that terminal's. One that names another `SANDBOX_SETTINGS_DIR` is refused, with a message that names both. A proxy that listens on this machine's
 loopback is refused: no container reaches it. Neither `--env` nor `--mount` is remembered: give them with each `./install.sh`. The variables are in no
-container's definition, for `--env` may name one that holds a secret.
+container's definition, for `--env` may name one that holds a secret; but for a proxy's in the sign-in's (above).
 
 **Signing in to an agent.** The web UI's **Sign in to Claude** runs Claude Code in a container made from the agent's own image, with nothing of yours in it, and writes the login into `~/.claude`. Where there is no
 image yet the sign-in builds it first, for a few minutes, and shows what the build prints. Behind a proxy that opens TLS, that build does not have the ca-certs plugin's certificates: sign in with your own
@@ -95,9 +114,9 @@ What the sandbox keeps (the sessions with their conversations, the runs' records
 `claude-sandbox-<NAME's uid>`, which outlives every update and restart; nothing of the sandbox's removes it, and a backup of the home does not have it. On the host root alone gets at it:
 nobody else can put a file into a project's `/data` (the `data-mounts` plugin) or take one out. As root, `docker volume inspect -f '{{.Mountpoint}}' claude-sandbox-<uid>` says where it lies.
 
-Every local user of this machine can open connections to what an agent's container, a demo's container and a VS Code container
+Every local user of this machine can open connections to what an agent's container and a demo's container
 listen on, at the container's own address: no firewall rule of the sandbox's keeps them out. What an agent or a demo serves there
-answers them, without a sign-in; VS Code answers the web UI alone. So let a project's server show nothing there that another user
+answers them, without a sign-in. A VS Code container has no address that they reach: the web UI alone does. So let a project's server show nothing there that another user
 of the machine must not see. No token, key or secret of the sandbox rests on their being kept out.
 
 How it works, how to configure it, its plugins, agents, web UI and security model:
@@ -132,21 +151,25 @@ missing secret, and without the write permission its `Merge` job fails.
 
 ## Release notes
 
+- **The keys by which the sandbox's services know their callers are root's**, no longer files in your home, and one service alone has a port on this machine, `127.0.0.1:17810`: run
+  `sudo ./install-host.sh --user NAME` and `./install.sh` after updating. The sandbox needs no lingering any more: `sudo loginctl disable-linger NAME` switches it off, where nothing else of yours needs it.
+- **The web UI, its Google sign-in and the orchestrator driver run in containers**: run `sudo ./install-host.sh --user NAME` and `./install.sh` after updating. There is no `claude-sandbox-web` command, no systemd user unit and no Node on this
+  machine any more. `serve-oauth.py` is gone: `./install.sh --sign-in HOST` has its place (its `--host`; `--port`, `--domain` and what came after `--` are `--sign-in-port`, `--sign-in-domain` and `--sign-in-flag`).
+  With `--bind HOST` a demo has one of the ports 17840 to 17871, no longer any free one.
 - **What the sandbox keeps is in one Docker volume**, no longer in your home. A file for a project's `/data` can no longer be put into `~/.local/share/claude-sandbox/data` by hand:
   from the host, root alone gets at a project's data. The copy of a run's `/workspace` is no longer in `~/.agent-workspaces` either: the web UI's VS Code button shows it.
 - **Demos are reached through the web UI alone**: run `./install.sh` after updating. No port of a demo's container is published on this machine
-  any more. Opened at `localhost`, the web UI links a demo at `http://<RUN_ID>-<port>.localhost:<the web UI's port>/`; behind `serve-oauth.py`
-  as before. Started with `--bind HOST --insecure-no-login`, it opens a free port of that address for each demo while it is live: a firewall
-  of this machine's has to let those through. Behind a proxy of your own, a demo is `<RUN_ID>-<port>.` before the web UI's name, which the proxy has to pass on.
+  any more. Opened at `localhost`, the web UI links a demo at `http://<RUN_ID>-<port>.localhost:<the web UI's port>/`; behind the sign-in
+  as before. Behind a proxy of your own, a demo is `<RUN_ID>-<port>.` before the web UI's name, which the proxy has to pass on.
 - **The sandbox's services, and the runs' own processes, run in containers**. An installation of before is moved over once, by a script at the
   repository's root, and then set up like a fresh one: after updating the checkout, run
   `sudo ./migrate-to-stack.py --user NAME`, `sudo ./install-host.sh --user NAME` and `./install.sh`, in this order. The two installers stop, and name the script, until it was run.
   - **The script ends the running sessions**, says how many and which, and stops them in order, their exit hooks included. Each can be resumed; what is only in its
     `/workspace` is lost: **push your work first**. It then copies the sessions, the runs' records, the agents' home copies and the plugins' and projects' data into the
-    Docker volume (it checks first that there is room), removes the systemd user units, the command `claude-sandbox-web` and the Docker broker of
+    Docker volume (it checks first that there is room), removes the systemd user units, the command `claude-sandbox-web`, the services' key and tokens and the Docker broker of
     before, and says with which `--bind HOST` to run `./install.sh` where the web UI had one. Where the copy fails, the version before runs on.
-  - **What was in the home stays there** (`~/.local/state/claude-sandbox`, `~/.agent-workspaces`, `~/.local/share/claude-sandbox`), and nothing reads it any more but the services' key and
-    tokens: the script names the command that removes the rest. It follows no link in there: a directory of these, or one project's data in there, that you moved elsewhere and linked has to be in its place again first.
+  - **What was in the home stays there** (`~/.local/state/claude-sandbox`, `~/.agent-workspaces`, `~/.local/share/claude-sandbox`), and nothing reads it any more:
+    the script names the command that removes it. It follows no link in there: a directory of these, or one project's data in there, that you moved elsewhere and linked has to be in its place again first.
     Where `XDG_DATA_HOME` was set, move `claude-sandbox/data` from there to `~/.local/share` first.
   - The credential proxy's container does not reach the host's loopback: a route (`upstream-proxy`) or a `tokenUrl` at `localhost` or `127.0.0.1`
     stops the run. Have that service listen on an address of Docker's bridge too, and name it as `host.docker.internal`.

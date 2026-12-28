@@ -1,11 +1,10 @@
 """The environment file (REQUIREMENTS.md and SECURITY.md › Installation and running ›
-The host services' environment): the one install.sh writes into the home for the drivers that are still there (ARCHITECTURE.md, The steps of stage 5: until 5.9), and how the web UI
-server, the orchestrator driver (ORC-301), the user's job executor (JOB-04) and the sweep start from theirs; each a process of the test's, started by its own command. What install.sh puts into it and hands to root's program: test_stack_options.py; the file in the containers: test_stack_beside.py. The services of layer 3 take nothing of it but whether they write debug lines (SVC-07: src/services' test_service_interface.py)."""
+The host services' environment): how the web UI
+server, the orchestrator driver (ORC-301), the user's job executor (JOB-04) and the sweep start from theirs; each a process of the test's, started by its own command. What install.sh puts into it and hands to root's program, and that it writes none into the home: test_stack_options.py, test_web_options.py; the file in the containers: test_stack_beside.py. The services of layer 3 take nothing of it but whether they write debug lines (SVC-07: src/services' test_service_interface.py)."""
 import contextlib
 import os
 import secrets
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -15,7 +14,6 @@ import pytest
 from support.harness import REPO
 
 from acceptance.delegation_service import OrchestratorDriver, needs_split
-from acceptance.installers import drivers
 from acceptance.sweeping import Sweeper
 from acceptance.services import (ADDRESSES, EXECUTOR, KEY, SANDBOX, StandIn, UsersExecutor,
                                  drop_block, has_executor, host_environment, new_block, service_daemon, until, write_tokens)
@@ -32,30 +30,6 @@ TAKES = ["web UI server"]
 
 def env_file(home: Path) -> Path:
     return home / FILE
-
-
-# --- INST-93 (install.sh) ---------------------------------------------------------------------------
-
-@pytest.mark.parametrize("before", ["none", "group and world writable", "a link"])
-def test_inst_93_install_sh_writes_the_environment_file_for_the_user_alone(host, before):
-    """INST-93: the home's: a regular file of the user's own that no other reads or writes; a link there is replaced, never written
-    through."""
-    host.session()
-    file = env_file(host.home)
-    elsewhere = host.tmp / "elsewhere"
-    elsewhere.write_text("theirs\n")
-    if before != "none":
-        file.parent.mkdir(parents=True)
-        if before == "a link":
-            file.symlink_to(elsewhere)
-        else:
-            file.write_text("PATH=/x\n")
-            file.chmod(0o666)
-    done = host.install(root=drivers(host))
-    assert done.returncode == 0, done.stdout + done.stderr
-    st = file.lstat()
-    assert stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) in (0o600, 0o400) and st.st_uid == os.getuid()
-    assert elsewhere.read_text() == "theirs\n"
 
 
 # --- the host services' start ----------------------------------------------------------------------
@@ -90,8 +64,7 @@ def greeted_by(home: Path):
 
 
 def start(service: str, home: Path, inherited: dict, named=None) -> dict:
-    """`service` started in HOME `home` with `inherited` over this process's environment, as its user unit does (the web UI server,
-    WEB-210; the orchestrator driver, ORC-76; the user's job executor, JOB-03): {"env": its environment} once it runs,
+    """`service` started in HOME `home` with `inherited` over this process's environment, as its container does (STK-30): {"env": its environment} once it runs,
     or {"status", "said"} where it does not start. The web UI server's "env" is its environment as it was exec'd (what it took from the file is not in /proc's
     copy), and as "_dir" the settings directory it goes by, `named()` (greeted_by)."""
     # Started as from a terminal (no INVOCATION_ID: not in a systemd unit, as CI's runner is), with
@@ -125,7 +98,7 @@ def start(service: str, home: Path, inherited: dict, named=None) -> dict:
 
 
 def service_key(home: Path) -> None:
-    """The service key and the tokens install.sh writes (SVC-29, SEC-99), whatever the environment file is."""
+    """The service key and the tokens, where a container has them (SVC-29, SEC-99, SEC-124), whatever the environment file is."""
     key = home / KEY
     if not key.exists():
         key.parent.mkdir(parents=True, exist_ok=True)
@@ -136,8 +109,7 @@ def service_key(home: Path) -> None:
 
 
 def driver_started(home: Path, env: dict) -> dict:
-    """The orchestrator driver started as its user unit starts it (ORC-76: the command
-    drivers/orchestrator/driver.json gives, run from /): {"env": {}} once it runs on (it
+    """The orchestrator driver started as its container starts it (ORC-76: its program, run from /): {"env": {}} once it runs on (it
     refused nothing within 30 s, whether or not a delegation service answers it, ORC-300), {"status",
     "said"} where it does not start."""
     service_key(home)
@@ -243,19 +215,13 @@ def test_inst_94_an_unsafe_file_stops_each_service_naming_it(home, service, how)
 
 # --- INST-95 ---------------------------------------------------------------------------------------
 
-def test_inst_95_no_unit_has_systemd_read_the_environment_file(host):
-    """INST-95: neither the user units install.sh writes (this repository's drivers, a flag's drop-in
-    among them) nor the units install-host.sh writes (the broker's, the stack's) have systemd read it, nor does the compose file name it as `env_file`."""
-    host.session()
-    host.node()
-    done = host.install("--bind", "box")
-    assert done.returncode == 0, done.stdout + done.stderr
+def test_inst_95_neither_a_unit_nor_the_compose_file_reads_the_environment_file(host):
+    """INST-95: the units install-host.sh writes (the broker's, the stack's) do not have systemd read it, nor does the compose file name it as `env_file`."""
     host.root()
     system = host.install_host()
     assert system.returncode == 0, system.stdout + system.stderr
-    units = [p for p in [*host.user_units().rglob("*"), *host.units.rglob("*")] if p.is_file()]
-    assert {p.name for p in units} >= {"claude-sandbox-web.service", "claude-sandbox-orchestrator.service", "bind.conf",
-                                       "claude-sandbox-broker.service", "claude-sandbox-stack.service"}
+    units = [p for p in host.units.rglob("*") if p.is_file()]
+    assert {p.name for p in units} >= {"claude-sandbox-broker.service", "claude-sandbox-stack.service"}
     assert [p for p in units if "EnvironmentFile" in p.read_text()] == []
     compose = host.compose / "compose.yml"
     assert compose.is_file(), f"STK-02: install-host.sh wrote no {compose}"

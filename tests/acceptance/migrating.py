@@ -1,8 +1,8 @@
 """The migration script (REQUIREMENTS.md › Installation and running › The migration script: MIG-01 to MIG-16; SECURITY.md: SEC-134, SEC-135; ARCHITECTURE.md › Migrations), for the files that test it and for no other: test_migration.py, test_migration_cases.py, test_migration_code.py, test_migration_install.py,
 test_migration_install_host.py and test_stack_update.py. They go with it, and this file too (MIG-16).
 
-It moves an installation of the version before to what the integration branch has: it ends its sessions, copies what is kept of it in the three directories of the home into the stack's volume (MIG-06, MIG-07, MIG-11, MIG-12), and removes its Docker broker, all of its units, the web UI's launcher and the environment file; ./install.sh registers anew what is a unit still, a driver's alone: the sweep is a container of the stack. The three
-directories stay, and it names them with the command that removes them (MIG-15), but for the service key and the two tokens in one of them, by which the stack goes until step 5.11.
+It moves an installation of the version before to what the integration branch has: it ends its sessions, copies what is kept of it in the three directories of the home into the stack's volume (MIG-06, MIG-07, MIG-11, MIG-12), and removes its Docker broker, all of its units, the web UI's launcher, the environment file, the service key and the tokens beside it; ./install.sh registers anew what is a unit still, a driver's alone: the sweep is a container of the stack. The three
+directories stay, less that key and those tokens, and it names them with the command that removes them (MIG-15); and it says that lingering, where it is on, is needed no longer.
 
     migrate(host, …)            the command that migrates, on a host of the test's own (stack_host.py), as root: what it said. Named here alone
     names_the_script(…)         whether a refusal names that command (MIG-02, MIG-03)
@@ -37,6 +37,7 @@ OLD_UNITS = (*SERVICES, WEB, ORCHESTRATOR, *SWEEP)
 UNITS = f"{HOME}/.config/systemd/user"
 BROKER = "/usr/local/lib/claude-sandbox"  # root's copy of the Docker broker
 KEY, ENVIRONMENT = f"{STATE}/service.key", f"{HOME}/.config/claude-sandbox/environment"
+TOKENS = (f"{STATE}/driver.token", f"{STATE}/executor.token")  # what a later version laid beside the key, until root's program had them (MIG-13)
 LAUNCHER = f"{HOME}/.local/bin/claude-sandbox-web"
 DIRECTORIES = (STATE, WORKSPACES, DATA)  # what the sandbox keeps in the home
 PLACE = "/opt/of-before"  # the stand-in's: SERVICE, NOTE and what they tell
@@ -154,6 +155,8 @@ def installed(host, stand_in: list | None = None, lay_out=lambda: None, update: 
     host.sh(f"mkdir -p {shlex.quote(WEB_AT + '/drivers/web')} {UNITS}/{WEB}.d {HOME}/.local/bin && printf '#!/bin/sh\\nexec sleep infinity\\n' >{serve} && chmod 755 {serve} && ln -s {serve} {LAUNCHER}", user=NAME)
     host.sh(f"cat >{UNITS}/{WEB}", user=NAME, input=WEB_UNIT)
     host.sh(f"cat >{UNITS}/{WEB}.d/bind.conf", user=NAME, input=f'[Service]\nExecStart=\n{WEB_START} "--bind" "{BIND}" "--insecure-no-login"\n')
+    for file in TOKENS:
+        host.sh(f"umask 077; [ -e {file} ] || echo of-a-token >{file}", user=NAME)
     if stand_in is not None:
         host.sh(f"mkdir {PLACE} && chown {NAME}: {PLACE}")
         for name, text in {"note.py": NOTE, "service.py": SERVICE, "sessions.json": json.dumps(stand_in), "events": ""}.items():
@@ -198,7 +201,7 @@ def owned(host) -> list[str]:
 def left(host) -> list[str]:
     there = [f"{unit} runs" for unit in active(host)]
     there += [f"the container {name}" for name in owned(host)]
-    there += host.sh(f"find {UNITS} /etc/systemd/system -name 'claude-sandbox-*' 2>/dev/null; ls -d {BROKER} {ENVIRONMENT} /run/claude-sandbox/broker.sock 2>/dev/null; true").splitlines()
+    there += host.sh(f"find {UNITS} /etc/systemd/system -name 'claude-sandbox-*' 2>/dev/null; ls -d {BROKER} {ENVIRONMENT} {KEY} {' '.join(TOKENS)} /run/claude-sandbox/broker.sock 2>/dev/null; true").splitlines()
     if host.run(f"readlink {LAUNCHER}").said.strip().endswith("/drivers/web/serve.sh"):
         there.append(LAUNCHER)
     if host.run("systemctl is-active claude-sandbox-broker.service claude-sandbox-broker.socket").said.split().count("active"):

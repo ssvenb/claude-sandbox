@@ -6,7 +6,8 @@ listens on a port and says who it is.
 Pinned here: a plugin asks for its container's way out with `outbound: true` in what it registers (`run.register_container({…,
 "outbound": True})`), a field of the registration beside the workload's, and names no network (`networks` there is refused): the service makes it. Without a
 broker the networks' addresses are of the range CLAUDE_SANDBOX_NETWORK_RANGE (acceptance's running.py). NET-01, NET-06 and the executors' of NET-04 need the services in containers: tests/acceptance/test_stack_runs.py, test_stack_runs_end.py; so does NET-02, but for
-what it takes of the range: test_stack_agents.py; and NET-03: test_stack_tunnels.py."""
+what it takes of the range: test_stack_agents.py; and NET-03 of the credential proxy: test_stack_tunnels.py. NET-03 and NET-06 of the web UI's container are here, with a container in its place that has the labels the compose file's template
+gives that one, by which the sandbox service is to find it."""
 import ipaddress
 import os
 import shutil
@@ -15,8 +16,9 @@ import subprocess
 import time
 
 import pytest
+import yaml
 
-from support.harness import load
+from support.harness import REPO, load
 
 from acceptance import real_docker
 from acceptance.services import STATE, needs_services, until
@@ -24,6 +26,7 @@ from acceptance.services import STATE, needs_services, until
 running = load("src/orchestration/tests/acceptance/running.py")
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 OWNER = "claude-sandbox.owner"
+WEB = "cs-test-web-"  # what stands in for the web UI's container (WebUi)
 
 BESIDE = '''
 import os
@@ -39,8 +42,9 @@ def start(run):
     if os.environ.get("BESIDE"):
         container(run, "demo", outbound=True)
         container(run, "closed")
-    if os.environ.get("HOST_ACCESS"):
-        container(run, "page", host_access=True)
+    if os.environ.get("SERVED"):
+        container(run, "page", served=True)
+        container(run, "shown", served=True, outbound=True)
 '''
 # The user's docker, but for the build of the agent's image: real_docker's, whose program listens and says `agent`, with the build's tag and labels;
 # and it removes no image: a run tidies away the user's old ones (INST-136), and to this test's HOME every image of a real sandbox on this machine is old.
@@ -68,7 +72,7 @@ class Up:
     def __init__(self, runs, run_id: str, **env):
         self.runs, self.id = runs, run_id
         self.agent, self.demo, self.closed = f"sandbox-{run_id}", f"claude-sandbox-demo-{run_id}", f"claude-sandbox-closed-{run_id}"
-        self.page = f"claude-sandbox-page-{run_id}"
+        self.page, self.shown = f"claude-sandbox-page-{run_id}", f"claude-sandbox-shown-{run_id}"
         runs.cred.sb.env["RUN_ID"] = run_id
         self.image = None
         self.proc = runs.cred("beside", popen=True, **env)
@@ -132,8 +136,8 @@ class Runs:
         finally:
             images = {run.image for run in self.up if run.image}
             names = {f"sandbox-{run_id}" for run_id in self.ids}
-            names |= {f"claude-sandbox-{w}-{run_id}" for w in ("demo", "closed", "page") for run_id in self.ids}
-            names |= {c["Name"] for n in self.networks() for c in n["Containers"].values()}
+            names |= {f"claude-sandbox-{w}-{run_id}" for w in ("demo", "closed", "page", "shown") for run_id in self.ids}
+            names |= {c["Name"] for n in self.networks() for c in n["Containers"].values() if not c["Name"].startswith(WEB)}
             # Those that have ended are on no network any more: a run's executor, which the service was stopped before it removed.
             listed = real_docker.docker("ps", "--all", "--filter", "label=claude-sandbox.run", "--format", '{{.Names}} {{.Label "claude-sandbox.run"}}', check=False)
             names |= {name for name, run in map(str.split, listed.splitlines()) if run.partition("-")[0] in self.ids}
@@ -142,6 +146,8 @@ class Runs:
                     images.add(found["Image"])
                 real_docker.docker("rm", "--force", "--volumes", name, check=False)
             for n in self.networks():
+                for c in n["Containers"].values():  # a web UI's of a test beside this one, which this one's service took for its own too
+                    real_docker.docker("network", "disconnect", "--force", n["Name"], c["Name"], check=False)
                 real_docker.docker("network", "rm", n["Name"], check=False)
             # What the runs built, the one that got no container too: by its project's file, as the tag may be a project's of the user's.
             built = f"label=claude-sandbox.file={self.cred.sb.tmp / 'project.json'}"
@@ -211,27 +217,103 @@ def test_NET_05_no_container_of_one_run_connects_to_one_of_another_run(runs):
                     assert connects(name, host) is None, f"NET-05: {name} reached {to} at {host}"
 
 
-def test_SBX_13_WEB_111_a_container_with_host_access_is_reached_by_the_host_and_by_no_container_and_reaches_nothing(runs):
-    """SBX-13, WEB-111, NET-05, RTM-08: a plugin registers a container with `host_access`: a process of this machine reaches it at the address its one network gives it; the run's agent's container and the one beside it,
-    which have a way out, do not, nor does another run's; it reaches neither them nor anything outside, and its network, which nobody else is on, goes with the run."""
-    run, other = runs.start(HOST_ACCESS="1"), runs.start()
-    on = of(run.page)
-    assert len(on) == 1, f"WEB-111: on {on}"
-    [(net, address)] = on.items()
-    assert until(lambda: real_docker.reach(address, 8000) == "page", 20), f"SBX-13: this machine does not reach it at {address}"
-    assert {c["Name"] for c in real_docker.network(net)["Containers"].values()} == {run.page} and real_docker.network(net)["Internal"], f"WEB-111: {real_docker.network(net)}"
-    for name in (run.agent, run.demo, run.closed, other.agent, other.demo):
+class WebUi:
+    """What stands in for the web UI's container: this file's image, under a name of the test's own, with the labels that the compose file's template gives the container `web`, for this user."""
+
+    def __init__(self):
+        there = yaml.safe_load((REPO / "src/broker/compose.yml").read_text())["services"]
+        assert "web" in there, f"STK-30: the compose file's template has no container `web`, which the sandbox service is to find: {sorted(there)}"
+        labels = there["web"].get("labels") or {}
+        self.labels = {k: str(v).replace("@UID@", str(os.getuid())) for k, v in (labels.items() if isinstance(labels, dict) else (x.split("=", 1) for x in labels)) if "${" not in str(v)}
+        self.name = f"{WEB}{os.urandom(4).hex()}"
+        self.start()
+
+    def start(self) -> None:
+        """A container of its own, on no network of a run's."""
+        self.close()
+        real_docker.docker("run", "--detach", "--init", "--name", self.name, "--network", "bridge", *[x for k, v in self.labels.items() for x in ("--label", f"{k}={v}")], real_docker.image(), "python3", "/peer.py", "serve", "web", "8000")
+
+    def close(self) -> None:
+        real_docker.docker("rm", "--force", "--volumes", self.name, check=False)
+
+    def on(self, run) -> set[str]:
+        """The run's networks it is on: a sandbox service that another has, a test beside this one, takes it for its own web UI's too."""
+        return {n for n in of(self.name) if n != "bridge" and (real_docker.network(n)["Labels"] or {}).get("claude-sandbox.run", "").startswith(run.id)}
+
+
+@pytest.fixture
+def web():
+    made = []
+
+    def start() -> WebUi:
+        real_docker.needed()
+        made.append(WebUi())
+        return made[-1]
+    yield start
+    for one in made:
+        one.close()
+
+
+def members(net: str, ui: WebUi) -> set[str]:
+    """Of the network, but the web UI's of a test beside this one."""
+    return {name for c in real_docker.network(net)["Containers"].values() if (name := c["Name"]) == ui.name or not name.startswith(WEB)}
+
+
+def kinds(name: str) -> tuple[list[str], list[str]]:
+    """The container's networks that lead nowhere, and those that lead out."""
+    on = {n: real_docker.network(n)["Internal"] for n in of(name)}
+    return [n for n, internal in on.items() if internal], [n for n, internal in on.items() if not internal]
+
+
+def test_NET_03_SBX_13_a_served_container_is_reached_by_the_web_ui_alone_and_by_no_process_of_the_host(runs, web):
+    """NET-03, SBX-13, WEB-111, SEC-131, RTM-08, NET-05: a plugin registers two containers with `served`, one of them with a way out besides. Each is on a network of its own that leads nowhere, whose only other member is the web UI's container, which reaches it there by its name. No process of this machine reaches the first at any address, nor does the
+    run's agent's container, one beside it, or one of another run; and the first reaches neither them, nor the other served one, nor this machine at any address. Its network goes with the run, the web UI's container still on it."""
+    ui = web()
+    run, other = runs.start(SERVED="1"), runs.start()
+    of_page, out = kinds(run.page)
+    assert len(of_page) == 1 and not out, f"NET-03, WEB-111: on {of_page} and {out}"
+    of_shown, out = kinds(run.shown)
+    assert len(of_shown) == 1 and len(out) == 1 and of_shown != of_page, f"NET-03, NET-04: on {of_shown} and {out}"
+    for name, net in ((run.page, of_page[0]), (run.shown, of_shown[0])):
+        assert until(lambda: members(net, ui) == {name, ui.name}, 60), f"NET-03: on the network of {name}: {members(net, ui)}"  # noqa: B023
+        assert until(lambda: connects(ui.name, name), 60), f"NET-03: the web UI's container does not reach {name} by its name"  # noqa: B023
+        assert not real_docker.reach(of(name)[net], 8000), f"RTM-08: a process of this machine reaches {name} on the network it shares with the web UI's container"
+    address = of(run.page)[of_page[0]]
+    for name in (run.agent, run.demo, run.closed, run.shown, other.agent, other.demo):
         for host in (address, run.page):
-            assert connects(name, host) is None, f"WEB-111, NET-05: {name} reached it at {host}"
+            assert connects(name, host) is None, f"NET-05: {name} reached it at {host}"
     with real_docker.Outside() as here:
-        beside = [a for name in (run.agent, run.demo, other.agent) for a in of(name).values()]
+        beside = [a for name in (run.agent, run.demo, run.shown, other.agent) for a in of(name).values()]
         assert any(real_docker.reach(a, 8000) for a in beside), "the check itself: the others do not listen"
-        assert not [a for a in beside if connects(run.page, a)], "WEB-111: it reaches another container"
-        out = {n["Gateway"] for a in of(run.agent) for n in real_docker.network(a)["IPAM"]["Config"] if n.get("Gateway")}  # an isolated one has none
-        assert out and all(connects(run.agent, a, here.port) == "outside" for a in out), f"the check itself: who has a way out does not reach this machine at {out}"
-        assert not [a for a in out if connects(run.page, a, here.port)], "WEB-111: it has a way out"
+        assert not [a for a in beside if connects(run.page, a)], "NET-05: it reaches another container"
+        gateways = {c["Gateway"] for n in of(run.agent) for c in real_docker.network(n)["IPAM"]["Config"] if c.get("Gateway")}
+        first = [str(next(ipaddress.ip_network(c["Subnet"]).hosts())) for c in real_docker.network(of_page[0])["IPAM"]["Config"]]
+        assert gateways and all(connects(run.agent, a, here.port) == "outside" for a in gateways), f"the check itself: who has a way out does not reach this machine at {gateways}"
+        assert not [a for a in (*gateways, *here.addresses, *first) if connects(run.page, a, here.port)], "SEC-131: it reaches this machine"
     run.stop()
-    assert until(lambda: net not in real_docker.networks(), 30), f"NET-07: {net} is there still"
+    gone = {*of_page, *of_shown, *out}
+    assert until(lambda: not gone & set(real_docker.networks()), 30), f"NET-07: left: {gone & set(real_docker.networks())}"
+    assert real_docker.container(ui.name)["State"]["Running"], "NET-07: the web UI's container went with it"
+
+
+def test_NET_06_the_web_uis_container_made_anew_is_on_the_networks_of_what_it_serves_again(runs, web):
+    """NET-06, NET-03, NET-10: a run has two containers that are served and two that are not; the web UI's container is made anew: it is on the networks of the two again, and on no other of the run's, and reaches each; and so where the sandbox service was gone as it started. (How soon, with many: tests/acceptance/, on the services' stack.)"""
+    ui = web()
+    run = runs.start(SERVED="1")
+    wanted = {kinds(name)[0][0] for name in (run.page, run.shown) if kinds(name)[0]}
+    assert len(wanted) == 2, f"NET-03: the two are on {wanted}"
+    service = runs.cred.service.sandbox
+    for how in ("as it starts", "made anew", "made anew while the sandbox service is gone"):
+        if how != "as it starts":
+            if "gone" in how:
+                service.kill()
+            ui.start()
+            if "gone" in how:
+                service.start()
+        assert until(lambda: ui.on(run) >= wanted, 60), f"NET-06: {how}: the web UI's container is on {ui.on(run)}, not on {wanted}"
+        assert ui.on(run) == wanted, f"NET-10: {how}: it is on another network of the run too: {ui.on(run) - wanted}"
+        for name in (run.page, run.shown):
+            assert until(lambda: connects(ui.name, name), 60), f"NET-06: {how}: it does not reach {name}"  # noqa: B023
 
 
 # --- NET-07 --------------------------------------------------------------------------------------------------------------

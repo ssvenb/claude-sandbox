@@ -36,7 +36,7 @@ def host(script, tmp_path, monkeypatch):
     owners = {}  # {path: whom it was given to}: this user can give nothing away
     monkeypatch.setattr(script.os, "chown", lambda path, uid, gid, **kw: owners.update({str(path): (uid, gid)}))
     h = types.SimpleNamespace(volume=volumes / "claude-sandbox-4711/_data", owners=owners, home=home, units=home / ".config/systemd/user", broker=tmp_path / "lib", system=tmp_path / "system", calls=[], active=set(), containers=[], scopes=[],
-                              stuck=set(), environment="", docker=0, on_stop=lambda units: None)
+                              stuck=set(), environment="", linger="yes", docker=0, on_stop=lambda units: None)
     user = pwd.struct_passwd((ME.pw_name, "x", 4711, ME.pw_gid, "", str(home), "/bin/sh"))
     for folder in (h.units, h.broker, h.system, tmp_path / "run/systemd"):
         folder.mkdir(parents=True)
@@ -53,7 +53,12 @@ def host(script, tmp_path, monkeypatch):
         h.calls.append(argv)
         out, status = "", 0
         words = [a for a in argv[1:] if not a.startswith("-")]
-        if argv[0] == "docker":
+        if argv[0] == "loginctl":
+            assert argv == ("loginctl", "show-user", ME.pw_name, "--property=Linger")
+            if h.linger is None:
+                raise script.Stop("loginctl cannot be run")
+            out = f"Linger={h.linger}\n"
+        elif argv[0] == "docker":
             if words[0] == "ps":
                 out, status = "\n".join(h.containers), h.docker
             elif words[0] == "info":
@@ -314,22 +319,41 @@ def test_MIG_09_MIG_10_MIG_13_it_ends_and_removes_all_in_order_and_says_what_com
     launcher.symlink_to("/another checkout/drivers/web/serve.sh")
     environment.parent.mkdir(parents=True)
     environment.write_text("PATH=/secret\n")
-    live = [key, key.with_name("driver.token"), key.with_name("executor.token")]
-    for file in live:
-        file.write_text("the key")
+    keys = [key, key.with_name("driver.token"), key.with_name("executor.token")]
+    for file in keys:
+        file.write_text("of-the-key")
     assert script.main(["--user", ME.pw_name]) == 0
     said = capsys.readouterr()
     assert [set(units) for units in did(host, "stop")] == [set(script.STARTERS), {*script.SERVICES, script.SANDBOX}, {"claude-sandbox-job-1.scope", "run-r1.scope"}]
     order = [c[0] if c[0] == "docker" else c[2] for c in host.calls if c[:2] == ("docker", "rm") or c[:3] == ("systemctl", "--user", "stop")]
     assert order == ["stop", "docker", "stop", "stop"], "the drivers, the containers, the services, what these had started"
     assert not list(host.units.rglob("claude-sandbox-*")) and not host.broker.exists() and not list(host.system.iterdir())
-    assert not launcher.is_symlink() and not environment.exists() and all(file.read_text() == "the key" for file in live)
+    assert not launcher.is_symlink() and not any(file.exists() for file in (environment, *keys)) and all(f"    {file}" in said.out.splitlines() for file in keys)
     lines = said.out.splitlines()
     assert "  This ends 1 running session: what their agents have not pushed from /workspace is lost." in lines and "    0a  app  Fix [2J it now" in lines
-    assert "resumed" in said.out and "./install.sh --bind my.vpn" in lines[-1] and "sudo ./install-host.sh --user" in lines[-2]
-    assert "secret" not in said.out + said.err and "the key" not in said.out
+    assert "resumed" in said.out and "./install.sh --bind my.vpn" in lines[-1] and f"sudo loginctl disable-linger {ME.pw_name}" in "".join(lines[:-2]) and "sudo ./install-host.sh --user" in lines[-2]
+    assert "secret" not in said.out + said.err and "of-the-key" not in said.out + said.err
     host.calls.clear()
     assert script.main(["--user", ME.pw_name]) == 0 and did(host, "stop", "disable") == [], "MIG-14: a second run changes nothing"
+
+
+@pytest.mark.parametrize("linger", ["no", None])
+def test_MIG_15_nothing_is_said_of_lingering_where_it_is_not_on(script, host, capsys, linger):
+    host.linger = linger
+    assert script.main(["--user", ME.pw_name]) == 0
+    assert "linger" not in "".join(capsys.readouterr())
+
+
+def test_MIG_13_a_key_that_cannot_be_removed_stops_it_with_the_sandbox_services_unit_there(script, host, capsys):
+    """install.sh refuses until the next run has done the rest."""
+    key = put(host.home / STATE / "service.key", "the key")
+    key.parent.chmod(0o500)
+    try:
+        assert script.main(["--user", ME.pw_name]) == 1
+    finally:
+        key.parent.chmod(0o700)
+    assert str(key) in capsys.readouterr().err and (host.units / script.SANDBOX).exists() and key.exists()
+    assert script.main(["--user", ME.pw_name]) == 0 and not key.exists() and not (host.units / script.SANDBOX).exists()
 
 
 def test_MIG_14_a_run_after_one_cut_short_at_any_step_does_the_rest(script, host, monkeypatch):
@@ -412,11 +436,14 @@ def test_SEC_134_what_a_link_leads_to_stays_and_a_command_that_is_not_install_sh
     environment, launcher = host.home / script.ENVIRONMENT, host.home / script.LAUNCHER
     environment.parent.mkdir(parents=True)
     environment.symlink_to(kept / "file")
+    key = host.home / STATE / "service.key"
+    key.parent.mkdir(parents=True, exist_ok=True)
+    key.symlink_to(kept / "file")
     launcher.parent.mkdir(parents=True)
     launcher.symlink_to(kept / "file")
     script.remove_user_units(host.home, [script.SANDBOX])
     script.remove_files(host.home)
-    assert (kept / "file").read_text() == "mine" and launcher.is_symlink() and not environment.is_symlink() and not (host.units / f"{script.SANDBOX}.d").is_symlink()
+    assert (kept / "file").read_text() == "mine" and launcher.is_symlink() and not environment.is_symlink() and not key.is_symlink() and not (host.units / f"{script.SANDBOX}.d").is_symlink()
 
 
 def test_the_units_are_looked_for_where_the_users_systemd_has_them(script, host, tmp_path):
@@ -711,16 +738,15 @@ def test_MIG_13_with_the_broker_alone_nothing_is_copied_and_it_says_so_and_names
     assert "Nothing was copied" in said and str(host.home / DATA) in said and "rm -rf" not in said and "read by nothing" not in said, "the only copy of it is that in the home"
 
 
-def test_MIG_15_the_old_directories_are_named_with_their_size_and_a_command_that_spares_what_is_live(script, host, capsys):
+def test_MIG_15_the_old_directories_are_named_with_their_size_and_the_command_that_removes_them(script, host, capsys):
     state = host.home / STATE
-    live = [put(state / name, "live") for name in script.LIVE]
     put(state / "runs/r.json"), put(state / ".hidden"), put(host.home / DATA / "data/p/f", "x" * 3_000_000), put(host.home / ".agent-workspaces/w/x")
     assert script.main(["--user", ME.pw_name]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert [line for line in lines if line.startswith(f"    {host.home / DATA}  (3.0 MB)")] and [line for line in lines if line.startswith(f"    {state}  (")]
-    [command] = [line.partition("spares those files: ")[2] for line in lines if "sudo rm -rf" in line]
+    [command] = [line.partition("this removes them: ")[2] for line in lines if "sudo rm -rf" in line]
     subprocess.run(["bash", "-ec", 'sudo() { "$@"; }\n' + command], check=True)
-    assert sorted(state.iterdir()) == sorted(live) and not (host.home / DATA).exists() and not (host.home / ".agent-workspaces").exists()
+    assert command.startswith("sudo rm -rf ") and not any((host.home / place).exists() for place in (STATE, DATA, ".agent-workspaces"))
 
 
 def test_a_long_copy_says_how_far_it_is(script, host, monkeypatch, capsys):

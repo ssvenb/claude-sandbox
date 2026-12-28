@@ -324,8 +324,8 @@ class RunSandbox:
         return client.call("runtime", op=op, args=dict(args or {}))
 
     def register_container(self, spec: dict) -> str:
-        """A container started and tied to the run's session (SBX-13), `outbound` in it: with a way out (NET-04), `host_access`: reached by
-        the host's processes (WEB-111): its name."""
+        """A container started and tied to the run's session (SBX-13), `outbound` in it: with a way out (NET-04), `served`: reached by
+        the web UI (NET-03): its name."""
         return self.client.call("register_container", spec=dict(spec))
 
     def start_process(self, name: str, command: list, files: dict | None = None, serves: int | None = None) -> str:

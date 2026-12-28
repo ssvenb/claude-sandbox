@@ -7,12 +7,19 @@ import time
 
 import pytest
 from acceptance.services import settings_of
+from acceptance.token_broker import TokenBroker
 from support import plans
 from support.harness import REPO, host_environment, load
 
 from interfaces.driver.host import sessions
 
 cli = load("drivers/cli/main.py")
+
+
+@pytest.fixture(autouse=True)
+def _no_broker_here(monkeypatch):
+    """In this process nobody is asked for a token (drivers/cli/tests/unit); a run.sh of its own asks `state`'s broker."""
+    monkeypatch.setattr(cli, "prove", lambda prog: None)
 
 
 def summary(sid, **more):
@@ -72,13 +79,18 @@ def test_a_daemon_that_cannot_be_reached_is_a_refusal(monkeypatch, capsys):
 @pytest.fixture
 def state(sb, monkeypatch):
     """The session daemon of this test's own (HOME's sandbox service, the test's as every service: conftest.py): its
-    client in this process, and its sessions gone again afterwards."""
+    client in this process, and its sessions gone again afterwards; and what gives run.sh its token (SEC-125)."""
     monkeypatch.setenv("HOME", str(sb.home))
+    broker = TokenBroker(sb.home)
+    sb.env.update(broker.env)
+    for name, value in broker.env.items():
+        monkeypatch.setenv(name, value)
     sb.docker()  # whose containers the sessions' processes are in (SBX-32)
     held = sessions.connect()
     yield held
     for s in held.list():
         held.remove(s["id"])
+    broker.close()
 
 
 def test_run_sh_lists_what_another_driver_started(state):

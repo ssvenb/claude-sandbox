@@ -60,11 +60,12 @@ STAND_INS = {
                                        WIRE + '(wire.directory("credentials") / "runs" / "a" / "credentials" / "token").read_text()'),
     # the credential proxy has no working file (SVC-12: its routes are reached over tunnels, and it makes no directory for them): its own directory is no other than any here
     "service-without-working-files-writes": ("src/services/credproxy/host/stand_in_a.py", WIRE + '(wire.directory("credproxy") / "runs" / "a" / "0" / "routes").write_text("x")', HARMLESS),
-    # a driver, the driver interface, a plugin or an agent that names a place there; in its place, a token of
-    # the driver's or the user's executor's (SEC-99), or nothing there
-    "driver-interface-names-the-records": ("src/interfaces/driver/host/stand_in_c.py", PLACE % "runs/0a1b2c.json", PLACE % "driver.token"),
-    "driver-interface-names-the-key": ("src/interfaces/driver/host/stand_in_d.py", PLACE % "service.key", PLACE % "executor.token"),
-    "driver-names-the-offers": ("drivers/web/infra/stand_in_b.py", PLACE % "offers.json", PLACE % "driver.token"),
+    # a driver, the driver interface, a plugin or an agent that names a place there, the file of a token among them, which the service interface alone reads (SEC-100)
+    "driver-interface-names-the-records": ("src/interfaces/driver/host/stand_in_c.py", PLACE % "runs/0a1b2c.json", HARMLESS),
+    "driver-interface-names-the-key": ("src/interfaces/driver/host/stand_in_d.py", PLACE % "service.key", HARMLESS),
+    "driver-names-the-offers": ("drivers/web/infra/stand_in_b.py", PLACE % "offers.json", HARMLESS),
+    "driver-names-its-token": ("drivers/web/infra/stand_in_c.py", PLACE % "driver.token", HARMLESS),
+    "driver-interface-names-the-executors-token": ("src/interfaces/driver/host/stand_in_e.py", PLACE % "executor.token", HARMLESS),
     "driver-names-a-session": ("drivers/orchestrator/stand_in_a.py", f"print({HOME % 'sessions/0a1b2c3d/state.json'})",
                                HARMLESS),
     "plugin-names-its-entries": ("plugins/sto14-b/host/reach.py", f"print({HOME % 'plugin-data/plugins/sto14-b/key'})",
@@ -117,9 +118,8 @@ def breaking(tmp_path_factory):
     return build(root, breaking=True), arch.run_check(root)
 
 
-def test_STO_14_the_check_passes_on_a_services_own_namespace_its_working_files_and_the_drivers_token(allowed):
-    """STO-14: a service that opens its own namespace and reaches its working files, a driver and the driver interface
-    that name the driver's or the user's executor's token, and comments, docstrings and test code that name all the
+def test_STO_14_the_check_passes_on_a_services_own_namespace_and_its_working_files(allowed):
+    """STO-14: a service that opens its own namespace and reaches its working files, and comments, docstrings and test code that name all the
     rest, pass the check."""
     _, verdict = allowed
     assert verdict.code == 0, verdict.out[-6000:]
@@ -129,8 +129,8 @@ def test_STO_14_the_check_passes_on_a_services_own_namespace_its_working_files_a
 def test_STO_14_host_code_that_reaches_state_past_the_port_fails_the_check_naming_the_file_and_the_line(key, breaking):
     """STO-14: host code outside layer 3 that uses the port, outside the port that uses its backend; a service that
     opens another's namespace, or reads, lists, writes, renames or removes a file under claude-sandbox that is no
-    working file of its own; a driver, the driver interface, a plugin or an agent that names a place there but the
-    driver's and the user's executor's tokens (the service key among them): the check fails, naming the file and the line."""
+    working file of its own; a driver, the driver interface, a plugin or an agent that names a place there, the
+    service key and the driver's and the user's executor's tokens among them: the check fails, naming the file and the line."""
     placed, verdict = breaking
     where, line = placed[key], STAND_INS[key][1]
     assert verdict.code != 0, f"STO-14: the check passes, though {where.path}:{where.line} has `{line}`"

@@ -2,7 +2,7 @@
 the sandbox's code reaches a service (SVC-47), the standard library alone.
 
     client = Client("credentials", token)     token: the caller's (SVC-25); None for the driver, whose own
-                                              it reads from its file (SEC-99)
+                                              it was handed (hold), or reads from its container's file (SEC-124)
     client.call("put", name="vm-key", data="…")   the op's result, or Error (.kind, .message)
     with client.line() as line: line.call(…)  several requests on one connection, in their order
 
@@ -14,7 +14,7 @@ One that goes before it answers fails it too, and it is not asked again (SVC-80)
 wrappers on it, a function per op (SVC-48: the modules beside this one).
 
     token_of(identity)      the token this process was handed for a caller it is (SVC-32): its own, in its
-                            environment, or one of the several a run's job was given (hold)
+                            environment, or one of those it was given (hold): a run's job its several, run.sh the driver's
 """
 from __future__ import annotations
 
@@ -38,10 +38,10 @@ def own_token(env=None) -> str | None:
 
 
 def file_token(identity: str, env=None) -> str:
-    """The token of the driver or of the user's executor, from its file (SEC-99), or, a run's process's, from its container's secret (SEC-116): Error
-    where that is not sound (SEC-100)."""
+    """The token of the driver or of the user's executor: the one this process holds (hold), a run's process's, from its container's secret (SEC-116), or
+    from the file that its container has of it (SEC-124): Error where that is not sound (SEC-100)."""
     try:
-        return _handed(identity) or wire.secret(wire.state(env) / wire.TOKENS[identity]).decode().strip()
+        return _held.get(identity) or _handed(identity) or wire.secret(wire.state(env) / wire.TOKENS[identity]).decode().strip()
     except wire.Unsafe as e:
         raise Error("failed", str(e)) from None
 
@@ -57,7 +57,7 @@ def state_place(env=None) -> Path:
 
 
 def hold(tokens: dict) -> None:
-    """The tokens a run's job was given, for each of its hooks to be itself (SBX-02)."""
+    """The tokens this process was given, kept in its memory alone: a run's job's, for each of its hooks to be itself (SBX-02); the driver's, run.sh's (SEC-125)."""
     _held.update(tokens)
 
 

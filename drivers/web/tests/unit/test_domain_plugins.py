@@ -319,7 +319,7 @@ def test_a_demo_is_up_once_its_server_answers_not_once_its_port_takes_connection
     """The demo's lamp is lit by an HTTP answer, of any status."""
     def until(item, up):
         for _ in range(100):
-            if plugins.answering(item)["up"] == up:
+            if plugins.answering(item, ("127.0.0.1", item["port"]))["up"] == up:
                 return True
             time.sleep(0.05)
     monkeypatch.setattr(plugins, "UP_EVERY", 0)
@@ -333,10 +333,11 @@ def test_a_demo_is_up_once_its_server_answers_not_once_its_port_takes_connection
             except OSError:
                 return
     threading.Thread(target=mute, daemon=True).start()
-    item = {"run_id": "0a1b2c", "port": silent.getsockname()[1], "address": "127.0.0.1"}
-    assert plugins.answering(item) == {**item, "up": False}  # asked in the background: not up until it said so
+    item = {"run_id": "0a1b2c", "port": silent.getsockname()[1]}
+    where = silent.getsockname()
+    assert plugins.answering(item, where) == {**item, "up": False}  # asked in the background: not up until it said so
     time.sleep(0.3)
-    assert plugins.answering(item)["up"] is False
+    assert plugins.answering(item, where)["up"] is False
     silent.close()
     with socket.create_server(("127.0.0.1", 0)) as app:
         item = {**item, "port": app.getsockname()[1]}
@@ -348,19 +349,18 @@ def test_a_demo_is_up_once_its_server_answers_not_once_its_port_takes_connection
             c.close()
         threading.Thread(target=answer, daemon=True).start()
         assert until(item, True)
-    for item in ({"ref": "#3"}, {"port": 3000}):  # no address: nothing to ask
-        assert plugins.answering(item) == item
+    assert plugins.answering({"ref": "#3"}, None) == {"ref": "#3"}  # no container of its own: nothing to ask
 
 
 def test_a_servers_answer_is_taken_for_a_while_and_asked_once_at_a_time(monkeypatch):
     asked = []
     monkeypatch.setattr(plugins, "threading", NS(Thread=lambda target, args, daemon: NS(start=lambda: asked.append(args))))
     monkeypatch.setattr(plugins, "_up", {("h", 1): (time.monotonic(), True)})
-    assert plugins.answering({"address": "h", "port": 1})["up"] is True and asked == []  # fresh
+    assert plugins.answering({"port": 1}, ("h", 1))["up"] is True and asked == []  # fresh
     plugins._up[("h", 1)] = (-1, True)  # being asked
-    assert plugins.answering({"address": "h", "port": 1})["up"] is True and asked == []
+    assert plugins.answering({"port": 1}, ("h", 1))["up"] is True and asked == []
     plugins._up[("h", 1)] = (time.monotonic() - plugins.UP_EVERY - 1, True)  # old
-    plugins.answering({"address": "h", "port": 1})
+    plugins.answering({"port": 1}, ("h", 1))
     assert asked == [(("h", 1),)] and plugins._up[("h", 1)] == (-1, True)
 
 

@@ -11,7 +11,6 @@ from acceptance import stack_host
 from acceptance.services import PORTS
 from acceptance.stack_host import NAME, Up, answering
 from acceptance.stack_runs import Runs, container, ended, inside, lay_out, names, networks
-from acceptance.stack_stub import EVERY
 from acceptance.test_stack_runs import REACHES, members
 
 SANDBOX = "claude-sandbox-sandbox-1"
@@ -37,7 +36,7 @@ def stack(host):
     up, host.runs = Up(host), Runs(host)
     yield up
     if up.looked and host.installed.status == 0 and set(host.ids()) >= {"sandbox"}:
-        if set(host.ids()) != set(EVERY):
+        if set(host.ids()) != set(host.services):
             host.ask("stack.up")
         answering(host)
         host.runs.end()

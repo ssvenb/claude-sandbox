@@ -11,9 +11,9 @@ import pytest
 
 from acceptance import stack_host, stack_runs, vscode_code
 from acceptance.services import ADDRESSES, PORTS, addresses
-from acceptance.stack_host import HOME, NAME, STATE, UID, Up, places
+from acceptance.stack_host import HOME, NAME, STATE, UID, Up, places, service_key
 from acceptance.stack_runs import Runs, container, lay_out, names, token_of
-from acceptance.stack_stub import BESIDE
+from acceptance.stack_stub import BESIDE, OF_DRIVERS
 from acceptance.test_stack_runs import everywhere
 from acceptance.test_stack_tunnels import recipe
 from acceptance.test_stack_vscode import where
@@ -37,7 +37,7 @@ while True:
 # As root of the host, of each container {name: [its first process's ID, where something is mounted]}: {name: {place in it: {"is": device:inode, "sockets": [...], "key": [the files that hold the service key]}}}.
 LOOKS = r"""
 import base64, json, os, stat, sys
-key = open(sys.argv[2], "rb").read()
+key = bytes.fromhex(sys.argv[2])
 forms = {key, key.strip(), key.hex().encode(), base64.b64encode(key), base64.urlsafe_b64encode(key).rstrip(b"=")}
 def look(root, at):
     top = root + at
@@ -111,7 +111,7 @@ def mounted(host) -> dict:
     """What every container there is has mounted: LOOKS, each place with `source`, what the sandbox calls it in the stack's volume (STK-21), or Docker's own word of what is none of that."""
     all_ = {name: container(host, name) for name in names(host)}
     asked = {name: [c["State"]["Pid"], [m["Destination"] for m in c["Mounts"] if m["Type"] != "tmpfs"]] for name, c in all_.items()}
-    found = json.loads(host.python(LOOKS, json.dumps(asked), f"{STATE}/service.key", user="root"))
+    found = json.loads(host.python(LOOKS, json.dumps(asked), service_key(host).hex(), user="root"))
     known = places(host)
     for name, its in found.items():
         for m in all_[name]["Mounts"]:
@@ -128,7 +128,7 @@ PLACES = (r"{home}/\.agent-workspaces/[^/]+-{run}", r"{home}/\.local/share/claud
 def test_SVC_13_RTM_19_no_container_of_a_run_has_a_path_or_a_port_of_the_host(host, every):
     """SVC-13, RTM-19, SVC-40, SEC-128: of every kind of container of a run, each thing mounted lies at a volume's or a secret's place of this run's or its project's in the stack's volume, never the volume or more of it, so it is no service's directory, no directory of the run's and none of the user's or of the system's; Docker publishes no port of it. These, the services' and the two of the stack that are no service's (STK-30), are all the containers there are."""
     s = every()
-    assert set(names(host)) == services() | {f"claude-sandbox-{name}-1" for name in BESIDE} | set(s.kinds.values()), f"the check itself: a kind of container that this test does not know: {names(host)}"
+    assert set(names(host)) == services() | {f"claude-sandbox-{name}-1" for name in (*BESIDE, *OF_DRIVERS["orchestrator"])} | set(s.kinds.values()), f"the check itself: a kind of container that this test does not know: {names(host)}"
     allowed = [re.compile(p.format(home=re.escape(HOME), state=re.escape(STATE), run=s.run) + "(/.*)?") for p in PLACES]
     has = mounted(host)
     assert all(has[name] for name in s.kinds.values()), f"the check itself: a container with nothing mounted: {has}"
@@ -153,8 +153,7 @@ def test_SVC_13_the_service_key_is_in_the_services_containers_alone(host, every)
     s = every()
     has = {name: [path for one in its.values() for path in one["key"]] for name, its in mounted(host).items()}
     assert {name for name, found in has.items() if found} == services(), f"SVC-13: the service key is in {has}"
-    key = host.sh(f"od -An -v -tx1 {STATE}/service.key | tr -d ' \\n'").strip()
-    assert len(key) >= 64, "the check itself: the key"
+    key = service_key(host).hex()
     assert not [kind for kind, name in s.kinds.items() if key in (everywhere(host, name) + json.dumps(container(host, name))).lower()], "SVC-13: the service key is in a container of the run"
 
 

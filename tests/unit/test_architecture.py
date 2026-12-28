@@ -246,8 +246,9 @@ def uses(path: str, text: str, patterns, functions) -> dict[str, str]:
 
 # The one path past a layer: install.sh's part for the services reads the files a service's daemon loads, in whichever layer they are; and it has the
 # runtime port's own program for the services' stack run, a process of its own (STK-05, STK-06). It loads none of them, so only a
-# path is excepted here, never an import; and it has them from nowhere else, as it runs before there is any service to ask.
-COMPARES_FILE_TIMES_OF = {"src/interfaces/driver/host/installer.py": {SERVICE_INTERFACE, "orchestration", "broker", "storage"}}
+# path is excepted here, never an import; and it has them from nowhere else, as it runs before there is any service to ask. run.sh has that program run
+# too, for its token (rule 28, SEC-125): it can prove itself to no service before it has it, and the Docker adapter alone opens the broker's socket (SVC-88).
+COMPARES_FILE_TIMES_OF = {"src/interfaces/driver/host/installer.py": {SERVICE_INTERFACE, "orchestration", "broker", "storage"}, "drivers/cli/main.py": {"orchestration"}}
 
 
 def excepted(path: str, used: str, how: str) -> bool:
@@ -277,6 +278,8 @@ def test_the_installers_exception_is_for_paths_alone_and_for_what_it_names():
                          ("from services.interface import wire\n", False), ('X = "src/services/sandbox/host/sandbox.py"\n', False)):
         assert all(excepted(path, used, how) for used, how in uses(path, text, patterns, functions).items()) is passes, text
     assert not excepted("src/interfaces/driver/host/runs.py", "orchestration", "names the path src/orchestration")
+    assert excepted("drivers/cli/main.py", "orchestration", "names the path src/orchestration") and not excepted("drivers/cli/main.py", "orchestration", "imports orchestration.host")
+    assert not excepted("drivers/cli/main.py", "broker", "names the path src/broker") and not excepted("drivers/web/main.py", "orchestration", "names the path src/orchestration")
 
 
 def test_every_component_is_one_the_rules_know():
@@ -438,8 +441,21 @@ SERVICE_IS = {
 SANDBOX_HAS = {"sessions": ".local/state/claude-sandbox/sessions", "runs": ".local/state/claude-sandbox/runs", "volumes": ".local/state/claude-sandbox/volumes",
                "homes": ".local/state/claude-sandbox/agent/homes", "mirrors": ".agent-workspaces", "data": ".local/share/claude-sandbox"}
 # The containers that are no service's (STK-30): their program, and the one token each has. What the user's executor has of the home is an option, which is not in the template.
-BESIDE = {"user-executor": ("src/interfaces/driver/host/executor.py", "executor.token"), "sweep": ("src/interfaces/driver/host/sweeper.py", "driver.token")}
+BESIDE = {"user-executor": ("src/interfaces/driver/host/executor.py", "executor.token"), "sweep": ("src/interfaces/driver/host/sweeper.py", "driver.token"),
+          "orchestrator": ("drivers/orchestrator/main.py", "driver.token"), "web": ("drivers/web/main.py", "driver.token")}
 ASKED = {"interval": "30s", "timeout": "10s", "retries": 3, "start_period": "60s", "start_interval": "1s"}  # when a container is asked whether it is ready (STK-06)
+# The web UI's containers (NET-10, NET-11): what the web driver has besides, and the two that run an image of their own. Where they are published, and on which of `front` and `signed` the web server
+# is, is an option (STK-28), which is not in the template.
+WEB_BESIDES = {"networks": ["services", "web"], "dns_opt": ["ndots:0"], "labels": {"claude-sandbox.kind": "web", "claude-sandbox.service": "web"}, "command": ["--behind", "@WEB@"]}
+OF_THEIR_OWN = {
+    "web-server": {"image": "claude-sandbox-web-server", "networks": ["web"], "dns_opt": ["ndots:0"], "labels": {"claude-sandbox.owner": "@UID@"}, "healthcheck": {**ASKED, "test": ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]}},
+    "sign-in": {"image": None, "networks": ["front", "signed"], "dns_opt": ["ndots:0"], "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.mounted": "${CLAUDE_SANDBOX_MOUNTED_SIGN_IN:-}"}, "command": ["--config=/run/sign-in/settings.cfg"], "depends_on": ["web-server"],
+                "environment": {"SSL_CERT_FILE": "/run/sign-in/authorities.crt", "SSL_CERT_DIR": "/run/sign-in/none"}, "extra_hosts": ["host.docker.internal:host-gateway"],  # NET-09
+                "volumes": [{"type": "bind", "source": f"{STAGED}/sign-in.{name}", "target": f"/run/sign-in/{at}", "read_only": True, "bind": {"create_host_path": False}}
+                            for name, at in (("settings", "settings.cfg"), ("authorities", "authorities.crt"), ("certificate", "tls.crt"), ("key", "tls.key"))]}}
+OFFICIAL = re.compile(r"quay\.io/oauth2-proxy/oauth2-proxy:v[0-9.]+@sha256:[0-9a-f]{64}")  # STK-35
+ISOLATED = {"internal": True, "driver_opts": {f"com.docker.network.bridge.gateway_mode_ipv{v}": "isolated" for v in (4, 6)}}  # RTM-08
+NETWORKS = {"services": {}, "web": ISOLATED, "signed": ISOLATED, "front": {}}
 BROKER = {"type": "bind", "source": "/run/claude-sandbox", "target": "/run/claude-sandbox", "read_only": True, "bind": {"create_host_path": False}}
 
 
@@ -464,26 +480,32 @@ def opened_containers(text: str) -> list[str]:
             **SERVICE_IS, "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_SERVICES": wire.named()}, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.mounted": mounted},
             "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/{BESIDE[name][0]}"], "healthcheck": {**ASKED, "test": ["CMD", "test", "-e", str(environment.READY)]},
             "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}},
-            "volumes": [bound(BESIDE[name][1], f"{state}/{BESIDE[name][1]}", True), bound("environment", environment.FILE, True)],
+            "volumes": [bound(BESIDE[name][1], f"{state}/{BESIDE[name][1]}", True), {**bound("environment", environment.FILE, True), **({"target": str(environment.ELSEWHERE)} if name == "user-executor" else {})}],
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "user-executor" else {}),  # NET-09
-        } if name in BESIDE else {
+        } if name in BESIDE else {**SERVICE_IS, "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}}, **OF_THEIR_OWN[name]} if name in OF_THEIR_OWN else {
             **SERVICE_IS, "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_LOG": "${CLAUDE_SANDBOX_LOG:-}"},
             "healthcheck": {**ASKED, "test": ["CMD", "/opt/venv/bin/python", "/opt/claude-sandbox/src/services/interface/server/ready.py", name]}, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.kind": "service", "claude-sandbox.log": "${CLAUDE_SANDBOX_LOG:-}", "claude-sandbox.service": name,
                                      "claude-sandbox.mounted": mounted}, "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/{manifest.get('command')}"],
-            "ports": [f"127.0.0.1:{manifest.get('port')}:{manifest.get('port')}"], "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}},
+            **({"ports": [f"127.0.0.1:{manifest.get('port')}:{manifest.get('port')}"]} if name == "sandbox" else {}), "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}},
             "volumes": [bound("service.key", f"{state}/{wire.KEY}", True), *keeps],
             **({"depends_on": ["sandbox"]} if name != "sandbox" else {}),  # NET-06
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "credproxy" else {}),  # NET-09
         }
+        if name == "web":
+            wanted.update(networks=WEB_BESIDES["networks"], dns_opt=WEB_BESIDES["dns_opt"], labels={**wanted["labels"], **WEB_BESIDES["labels"]}, command=[*wanted["command"], *WEB_BESIDES["command"]])
+        if name == "sign-in" and OFFICIAL.fullmatch(has.get("image") or ""):
+            wanted["image"] = has["image"]
         for key in sorted({*has, *wanted}):
             if key not in wanted:
                 wrong.append(f"{name}: {key}: {json.dumps(has[key])}: a container of the stack has none")
             elif has.get(key) != wanted[key]:
                 wrong.append(f"{name}: {key}: {json.dumps(has.get(key))}, not {json.dumps(wanted[key])}")
-    for name in sorted(set(file["services"]) ^ {*wire.SERVICES, *BESIDE}):
+    for name in sorted(set(file["services"]) ^ {*wire.SERVICES, *BESIDE, *OF_THEIR_OWN}):
         wrong.append(f"{name}: {'no service of the stack' if name in file['services'] else 'it has no container'}")
-    if list(file["networks"]) != ["services"] or set(file["networks"]["services"]) != {"labels", "ipam"}:
-        wrong.append(f"networks: {json.dumps(file['networks'])}: the stack is on the one network `services`, an ordinary one")
+    for name in sorted({*file["networks"], *NETWORKS}):
+        its = {"labels": {"claude-sandbox.owner": "@UID@"}, **NETWORKS.get(name, {}), "ipam": {"config": [{"subnet": f"@{name.upper()}@"}]}}
+        if name not in NETWORKS or file["networks"].get(name) != its:
+            wrong.append(f"networks: {name}: {json.dumps(file['networks'].get(name))}: " + (f"not {json.dumps(its)}" if name in NETWORKS else "the stack has none"))
     unknown = {k for k in file if not k.startswith("x-")} - {"name", "services", "networks"}
     return wrong + [f"{key}: the stack has none" for key in sorted(unknown)]
 
@@ -496,7 +518,7 @@ def test_STK_14_the_compose_files_template_opens_no_container():
 @pytest.mark.parametrize("instead, by, named", [
     ("  poll:\n    <<: *service\n", "  poll:\n    <<: *service\n    network_mode: host\n", "poll: network_mode"),
     ("  poll:\n    <<: *service\n", "  poll:\n    <<: *service\n    cap_drop: []\n", "poll: cap_drop"),
-    ("127.0.0.1:17816:17816", "17816:17816", "poll: ports"), ("tag: claude-sandbox-poll", "tag: other", "poll: logging"),
+    ("127.0.0.1:17810:17810", "17810:17810", "sandbox: ports"), ("  poll:\n    <<: *service\n", "  poll:\n    <<: *service\n    ports: [\"127.0.0.1:17816:17816\"]\n", "poll: ports"), ("tag: claude-sandbox-poll", "tag: other", "poll: logging"),
     ("  read_only: true\n", "  read_only: false\n", "agent: read_only"), ("target: /run/claude-sandbox, read_only: true", "target: /run/claude-sandbox", "sandbox: volumes"),
     ("  sandbox:\n    <<: *service\n", "  sandbox:\n    <<: *service\n    stop_grace_period: 1m\n", "sandbox: stop_grace_period"),
     ("    depends_on: [sandbox]\n", "", "agent: depends_on"), ("claude-sandbox.service: poll", "claude-sandbox.service: agent", "poll: labels"),
@@ -703,10 +725,7 @@ def driver_names(drivers) -> dict[str, re.Pattern]:
     names = {}
     for d in drivers:
         names[f"drivers/{d.name}"] = re.compile(rf"(?<![\w-])drivers/{re.escape(d.name)}(?![\w-])")
-        declared = [it["name"] for it in d.get("launchers")] + [u["name"] for u in d.get("units")]
-        declared += [u["name"].removesuffix(".service") for u in d.get("units")]  # as systemctl takes it too
-        declared += [f["name"] for f in d.get("flags")]
-        for name in declared:
+        for name in [it["name"] for it in d.get("launchers")] + [f["name"] for f in d.get("flags")]:
             if name != PROJECT:
                 names[name] = re.compile(rf"(?<![\w./-]){re.escape(name)}(?![\w-])")
     return names
@@ -717,9 +736,9 @@ def names_a_driver(path: str, text: str, names) -> list[str]:
     return sorted(name for name, pattern in names.items() if pattern.search(code))
 
 
-# The one name of a driver's in the core: the unit of the driver that answers the orchestrators, which the
-# delegation service must name where none is connected (ORC-296, ORC-297).
-NAMES_ITS_DRIVER = {"src/services/delegation/host/contract.py": {"claude-sandbox-orchestrator", "claude-sandbox-orchestrator.service"}}
+# The one place of the core's that names a driver's flags: root's program, which goes by nothing of a checkout, so by no manifest, and is to tell itself which flags of install.sh's
+# are to be kept (SEC-122), and what it starts the web UI with (STK-28).
+NAMES_ITS_DRIVER = {"src/broker/stack.py": {"--bind", "--port", "--allow-host", "--sign-in", "--sign-in-port", "--sign-in-domain", "--sign-in-flag", "--tls-cert", "--tls-key"}}
 
 
 def test_the_core_and_the_installers_name_no_driver():
@@ -736,11 +755,9 @@ def test_the_core_and_the_installers_name_no_driver():
 
 @pytest.mark.parametrize("path, text, found", [
     ("install.sh", 'ln -sfn "$here/drivers/web/serve.sh" "$bin/x"\n', ["drivers/web"]),
-    ("install.sh", "service=claude-sandbox-web.service\n", ["claude-sandbox-web", "claude-sandbox-web.service"]),
     ("install.sh", "    --bind) BIND=$2 ;;\n", ["--bind"]),
-    ("src/services/x/host/x.py", 'START = "install.sh registers it as the user service claude-sandbox-orchestrator"\n',
-     ["claude-sandbox-orchestrator"]),
-    ("install.sh", "# the web driver's --bind, claude-sandbox-web.service\nx=1\n", []),
+    ("src/services/x/host/x.py", 'START = "see drivers/orchestrator"\n', ["drivers/orchestrator"]),
+    ("install.sh", "# the web driver's --bind, drivers/web\nx=1\n", []),
     ("install.sh", 'cfg="$HOME/.config/claude-sandbox/x"\n', []),
 ])
 def test_a_driver_named_in_code_is_seen_and_in_a_comment_is_not(path, text, found):
@@ -895,7 +912,7 @@ def test_every_agents_host_side_is_its_agent_py_alone():
 # The installation (INST-100): the installers and what they run.
 INSTALLATION = {"install.sh", "install-host.sh", "src/orchestration/host/configure-build-cache.sh"}
 # The launchers (INST-101): POSIX sh that starts Python, and nothing else. run.sh at the top is a link to the cli's.
-LAUNCHERS = {"run.sh", "drivers/cli/run.sh", "drivers/web/serve.sh", "drivers/orchestrator/serve.sh"}
+LAUNCHERS = {"run.sh", "drivers/cli/run.sh", "drivers/web/serve.sh"}
 # What runs in the container (the image's): a container side, a plugin's or an agent's container stages.
 CONTAINER_STAGES = {"install.sh", "root-init.sh", "agent-init.sh", "launch.sh"}
 
@@ -1449,10 +1466,9 @@ ITEMS = ("run.json", "home.json", "tied.json", "meta.json", "state.json")  # fil
 NAME = rf"(?!(?:{'|'.join(map(re.escape, ITEMS))})(?:/|$))[^/]*"  # what a `*` stands for: any name but those
 # Files that name a place there and may, each with why.
 NAMES_A_PLACE = {
-    "src/interfaces/driver/host/installer.py": "install.sh's (STO-14 leaves it and what it runs out): it writes the service key and the tokens",
     "src/broker/sandbox_api.py": "root's too: which directory of the stack's volume is which of the user's home in a container (STK-21)",
     "src/broker/broker.py": "root's (STO-14 is about drivers, plugins and agents): the directories a mount may come from (SEC-118)",
-    "src/broker/stack.py": "root's: what no option has mounted, the state among it, with the keys (SEC-122)",
+    "src/broker/stack.py": "root's: what no option has mounted, the state among it (SEC-122), and the keys, which it makes (STK-29)",
 }
 READ_CALLS = {"open", "io.open", "os.open", "os.listdir", "os.scandir", "os.walk", "os.stat", "os.lstat", "os.readlink", "os.access",
               "glob.glob", "glob.iglob"} | {f"os.path.{f}" for f in ("exists", "lexists", "isfile", "isdir", "islink", "getsize", "getmtime")}
@@ -1660,11 +1676,10 @@ def _reached(tree, places: Places) -> set:
 
 
 def _named(tree, places: Places, client: bool) -> set:
-    """Of other host code: each expression that names a place under claude-sandbox but the files of the driver's and the
-    user's executor's tokens; the service client (`client`), which reads the one of the two it is asked for, may name
-    their directory."""
+    """Of other host code: each expression that names a place under claude-sandbox; but the service client (`client`), which reads the one of the
+    driver's and the user's executor's tokens that its container has (SEC-100), may name these and their directory."""
     found, inner = set(), set()
-    may = set(places.wire.TOKENS.values()) | ({"", "X"} if client else set())
+    may = {"", "X", *places.wire.TOKENS.values()} if client else set()
     docstrings = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
                   and n.body and isinstance(n.body[0], ast.Expr)}
     for node in ast.walk(tree):  # outermost first: a part of a path that was looked at whole is not looked at again
@@ -1717,11 +1732,12 @@ HOME_STATE = 'os.path.expanduser("~/.local/state/claude-sandbox/{}")'
     ("src/services/interface/server/x.py", 'class S:\n    def f(self, run, n):\n        (run.dir / n).unlink()\n        (run.dir / "run.json").read_text()\n', [4]),
     # everyone else's names of them
     ("plugins/a/host/x.py", 'import os\nX = os.path.join(os.path.expanduser("~"), ".local/state", "claude-sandbox", "offers.json")\n', [2]),
-    ("agents/a/agent.py", 'X = f"{home}/.local/state/claude-sandbox/driver.token"\nY = f"{home}/.local/state/claude-sandbox/agent"\n', [2]),
+    ("agents/a/agent.py", 'X = f"{home}/.local/state/claude-sandbox/driver.token"\nY = f"{home}/.local/state/claude-sandbox/agent"\n', [1, 2]),
     ("drivers/a/x.py", '"""~/.local/state/claude-sandbox/runs"""\n# ~/.local/state/claude-sandbox/runs\nX = "~/.local/share/claude-sandbox/data"\n', []),
     ("src/interfaces/service/host/x.py", 'from services.interface import wire\nclass C:\n    def __init__(self, folder):\n        self.dir = folder or wire.directory("sandbox")\n'
                                          '    def f(self, run):\n        return self.dir / "runs" / run / "run.json"\n', [4, 6]),
-    ("src/interfaces/driver/host/installer.py", 'X = "~/.local/state/claude-sandbox/other"\n', []),
+    ("src/interfaces/driver/host/installer.py", 'X = "~/.local/state/claude-sandbox/driver.token"\n', [1]),
+    ("src/interfaces/service/host/x.py", 'X = "~/.local/state/claude-sandbox/driver.token"\nY = "~/.local/state/claude-sandbox/service.key"\n', [2]),
 ])
 def test_STO_14_a_reach_past_the_storage_port_is_reported_with_its_line(path, text, lines):
     found = past_a_services_state(path, text)
@@ -2108,10 +2124,10 @@ def test_SVC_84_only_the_service_interface_knows_where_a_service_is():
     assert all((REPO / p).is_file() for p in MAY_CONNECT)
 
 
-def test_SEC_101_only_the_services_and_the_installer_read_the_service_key():
+def test_SEC_101_only_the_services_and_roots_program_read_the_service_key():
     wrong = [w for p, text in host_texts().items() if layer(component_of(p)) != SERVICE_LAYER and p not in NAMES_A_PLACE
              for w in names_the_key(p, text)]
-    assert not wrong, "The service key outside the services and install.sh (SEC-101):\n  " + "\n  ".join(wrong)
+    assert not wrong, "The service key outside the services and root's program (SEC-101):\n  " + "\n  ".join(wrong)
 
 
 def lines_of(found: list[str]) -> list[int]:

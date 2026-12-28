@@ -1,68 +1,37 @@
-"""The systemd user units install.sh registers, the drivers' that are still on the host, and the service key, as it installs them (REQUIREMENTS.md › Services › Service daemons: SVC-04, SVC-05;
-the drivers' ORC-76, INST-152; SECURITY.md: SVC-29, SEC-99), over a host of stand-ins (installers.py): the unit files it writes and the systemctl and
-loginctl calls it makes. The services, the user's executor and the sweep have no unit of the user's: they all run in containers (STK-01, STK-30; test_stack_install.py, test_stack.py)."""
+"""What install.sh leaves alone on the host since the sandbox runs in the stack's containers: it registers no systemd user unit and needs neither a user session of systemd's nor lingering, and makes no key and no token (REQUIREMENTS.md › Installation and running: INST-158; › Services › Service daemons: SVC-05; › The services' containers: STK-29; SECURITY.md:
+SVC-29, SEC-99), over a host of stand-ins (installers.py): the files it writes, and the systemctl and loginctl calls it makes. On a real systemd: test_stack_secrets.py, test_stack.py."""
 import os
-import shutil
-import stat
-import time
 
 import pytest
 from support.harness import REPO
 
-from acceptance.installers import EXECUTOR_UNIT, ME, SWEEP_UNITS, calls, drivers
-from acceptance.services import PORTS, token
+from acceptance.installers import calls, drivers, tree
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
+STATE = ".local/state/claude-sandbox"  # where the keys were
 
 
-# --- STK-01, SVC-01: no unit of a service's ---------------------------------------------------------------
+# --- INST-158 ---------------------------------------------------------------------------------------------
 
-def test_STK_01_STK_30_no_service_is_a_user_unit_nor_the_users_executor_nor_the_sweep(host):
-    """STK-01, STK-30, SVC-01, JOB-03, SVC-63: on a host without any unit install.sh registers the drivers' (INST-68), and none of any service's, the user's executor's or the sweep's: no file, no call."""
-    host.session()
-    done = host.install(root=drivers(host))
-    assert done.returncode == 0, done.stdout + done.stderr
-    services = {*(f"claude-sandbox-{name}.service" for name in PORTS), EXECUTOR_UNIT, *SWEEP_UNITS}
-    there = {p.name for p in host.user_units().rglob("*")}
-    assert {"a.service", "b.service"} <= there, f"the check itself: {sorted(there)}"
-    called = [c for c in calls(done, "systemctl --user enable", "systemctl --user start", "systemctl --user restart") if services & set(c.split())]
-    assert not services & there and not called, f"STK-01: a service's unit is registered: {sorted(services & there)} {called}"
+def of_this_repository(host):
+    """A checkout with this repository's drivers but the web driver, whose image the host of stand-ins cannot build: their manifests as they are, and whatever their programs are called."""
+    return host.checkout(**{name: ((REPO / "drivers" / name / "driver.json").read_text(), {"serve.sh": "", "run.sh": ""}) for name in ("cli", "orchestrator")})
 
 
-ORC = "claude-sandbox-orchestrator.service"
-
-
-def with_the_orchestrator_driver(host):
-    """A checkout whose one driver is the repository's orchestrator driver: its driver.json as it is,
-    a serve.sh."""
-    return host.checkout(orchestrator=((REPO / "drivers/orchestrator/driver.json").read_text(), {"serve.sh": ""}))
-
-
-def test_ORC_76_install_sh_registers_the_orchestrator_driver_as_a_user_unit_enabled_and_started(host):
-    """ORC-76: the orchestrator driver is the user unit claude-sandbox-orchestrator.service, running its
-    serve.sh in this checkout, enabled and started."""
-    host.session()
-    root = with_the_orchestrator_driver(host)
-    done = host.install(root=root)
-    assert done.returncode == 0, done.stdout + done.stderr
-    unit = host.user_units() / ORC
-    assert unit.is_file(), f"ORC-76: no {unit}"
-    [start] = [it for it in unit.read_text().splitlines() if it.startswith("ExecStart=")]
-    assert f"{root}/drivers/orchestrator/serve.sh" in start, start
-    assert f"systemctl --user enable --now {ORC}" in calls(done, "systemctl --user enable"), done.log
-
-
-# --- SVC-04 ----------------------------------------------------------------------------------------
-
-def test_SVC_04_without_lingering_install_sh_stops_naming_enable_linger_before_any_unit(host):
-    """SVC-04."""
+@pytest.mark.parametrize("session", ["with a user session of systemd's", "without one"])
+def test_INST_158_install_sh_registers_no_user_unit_and_asks_nothing_of_lingering_or_a_user_session(host, session):
+    """INST-158, STK-01, STK-30, SVC-01, JOB-03: lingering is off for the user, and `systemctl --user` answers or does not: ./install.sh ends with exit status 0, writes no unit, starts neither `loginctl` nor `systemctl --user`, says nothing of lingering, and has the stack brought up."""
     host.session()
     host.linger("no")
-    done = host.install(root=drivers(host))
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert f"sudo loginctl enable-linger {ME}" in done.stdout + done.stderr
-    assert not host.user_units().exists() or not list(host.user_units().iterdir())
-    assert not calls(done, "systemctl --user enable"), done.log
+    if session == "without one":
+        host.stub("systemctl", 'case "$*" in *--user*|*cat*|*show-environment*) echo "Failed to connect to bus: No medium found" >&2; exit 1 ;; esac\n')
+    done = host.install(root=of_this_repository(host))
+    said = done.stdout + done.stderr
+    assert done.returncode == 0 and "stack.up" in host.stack.ops(), f"INST-158: exit status {done.returncode}:\n{said[-2500:]}"
+    there = sorted(p.name for p in host.user_units().rglob("*")) if host.user_units().exists() else []
+    assert not there, f"INST-158: there are the user units {there}"
+    assert not calls(done, "loginctl", "systemctl --user"), f"INST-158: {calls(done, 'loginctl', 'systemctl --user')}"
+    assert "linger" not in said and "enable-linger" not in said, f"INST-158: {[ln for ln in said.splitlines() if 'linger' in ln]}"
 
 
 # --- SVC-05 ----------------------------------------------------------------------------------------
@@ -78,181 +47,21 @@ def test_SVC_05_without_systemd_install_sh_registers_no_service_unit_says_why_an
         f"SVC-05: not said that the services need systemd and no run starts without them:\n{done.stdout}{done.stderr}"
 
 
-# --- a unit whose files changed (INST-152) ------------------------------------------------------
+# --- STK-29, SVC-29, SEC-99 ---------------------------------------------------------------------------------
 
-def own_src(root):
-    """The checkout's src/ a copy of its own (not a link to this one's), to change a service's file in."""
-    (root / "src").unlink()
-    shutil.copytree(REPO / "src", root / "src", ignore=shutil.ignore_patterns("tests", "__pycache__"))
-
-
-def running_since(host, started: float):
-    """systemctl --user: the units install.sh registered there, each active, started at `started`
-    (as `show` says it, every way it may be asked)."""
-    stamp = time.strftime("%a %Y-%m-%d %H:%M:%S UTC", time.gmtime(started))
-    usec = int(started * 1_000_000)
-    host.stub("systemctl", 'case "$1 $2" in\n'
-                           '  "--user cat") [ -e "$HOME/.config/systemd/user/$3" ] ;;\n'
-                           '  "--user is-active") echo active ;;\n'
-                           '  "--user show") for p in ActiveEnterTimestamp ExecMainStartTimestamp StateChangeTimestamp '
-                           f'InactiveExitTimestamp; do echo "$p={stamp}"; echo "${{p}}Realtime={usec}"; done; '
-                           'echo ActiveState=active; echo SubState=running ;;\n'
-                           '  cat*) exit 1 ;;\n'
-                           'esac\n')
-
-
-# --- SVC-29 ----------------------------------------------------------------------------------------
-
-def test_SVC_29_install_sh_writes_a_service_key_of_32_random_bytes_for_the_user_alone_and_keeps_it(host):
-    """SVC-29 (SECURITY.md): $HOME/.local/state/claude-sandbox/service.key, 32 bytes, 0600, where it is
-    missing; kept as it is by the next run."""
+@pytest.mark.parametrize("before", ["nothing there", "what an earlier version left"])
+def test_STK_29_SEC_101_install_sh_makes_no_key_and_no_token_and_touches_none(host, before):
+    """STK-29, SVC-29, SEC-99, SEC-101: root's program alone makes the service key and the tokens: after ./install.sh there is no file of either in the home, nor the directory where they were; where an earlier version left them, a link among them, each is as it was, and the run says nothing of what they hold."""
     host.session()
-    root = drivers(host)
-    assert host.install(root=root).returncode == 0
-    key = host.home / ".local/state/claude-sandbox/service.key"
-    assert key.is_file() and not key.is_symlink(), f"SVC-29: no {key}"
-    assert stat.S_IMODE(key.stat().st_mode) == 0o600 and key.stat().st_uid == os.getuid()
-    first = key.read_bytes()
-    assert len(first) == 32 and first != bytes(32)
-    assert host.install(root=root).returncode == 0
-    assert key.read_bytes() == first, "SVC-29: a second run replaced the key"
-    other = host.tmp / "home2"  # another user's HOME (Host.env's HOME is host.home): a key of its own
-    other.mkdir()
-    first_home, host.home = host.home, other
-    host.no_systemd()  # the stack that is there is the first HOME's
-    try:
-        done = host.install(root=root)
-    finally:
-        host.home = first_home
+    state, files = host.home / STATE, {"service.key": "k" * 32, "driver.token": "driver." + "1" * 64}
+    if before != "nothing there":
+        state.mkdir(parents=True, mode=0o700)
+        for name, text in files.items():
+            (state / name).write_text(text)
+        (state / "executor.token").symlink_to("/nowhere/at/all")
+    was = tree(state) if state.exists() else None
+    done = host.install(root=of_this_repository(host))
     assert done.returncode == 0, done.stdout + done.stderr
-    assert (other / ".local/state/claude-sandbox/service.key").read_bytes() != first, "the key is not random"
-
-
-# --- SEC-99 ----------------------------------------------------------------------------------------
-
-STATE = ".local/state/claude-sandbox"
-
-
-@pytest.mark.parametrize("identity", ["driver", "executor"])
-def test_SEC_99_install_sh_writes_the_drivers_and_the_users_executors_tokens_for_the_user_alone(host, identity):
-    """SEC-99: driver.token and executor.token beside the service key: the token of `driver`, of `executor` (SVC-29: the
-    identity, `.`, its HMAC-SHA256 under the key), 0600, the user's own; the next run leaves a file that holds it as it
-    is, and writes one that holds another, is gone or is open to others anew; a link there is replaced, never written
-    through."""
-    host.session()
-    root = drivers(host)
-    file = host.home / STATE / f"{identity}.token"
-    done = host.install(root=root)
-    assert done.returncode == 0, done.stdout + done.stderr
-
-    def sound(when):
-        assert file.is_file() and not file.is_symlink(), f"SEC-99: {when}: no {file}"
-        st = file.stat()
-        assert stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid(), f"SEC-99: {when}: {oct(st.st_mode)}"
-        assert file.read_text().strip() == token(host.home, identity), f"SEC-99: {when}: not the token of {identity}"
-    sound("after the first run")
-    os.utime(file, (1_700_000_000, 1_700_000_000))
-    assert host.install(root=root).returncode == 0
-    sound("after the second run")
-    assert file.stat().st_mtime == 1_700_000_000, "SEC-99: a file that holds the token already was written again"
-    elsewhere = host.tmp / "theirs"
-    elsewhere.write_text("theirs")
-    for how in ("another token", "gone", "a link", "a new key"):
-        if how == "another token":
-            file.write_text(f"{identity}." + "0" * 64)
-        elif how == "a new key":  # the key removed: a new one is made, and the old tokens are of no use
-            (host.home / STATE / "service.key").unlink()
-        else:
-            file.unlink()
-            if how == "a link":
-                file.symlink_to(elsewhere)
-        assert host.install(root=root).returncode == 0, how
-        sound(f"where there was {how}")
-    assert elsewhere.read_text() == "theirs", "SEC-99: written through a link"
-    said = done.stdout + done.stderr + "\n".join(done.log)
-    assert token(host.home, identity).rpartition(".")[2] not in said, "SVC-32: the token is on a command line or in what is said"
-
-
-# --- INST-152: the drivers' units ------------------------------------------------------------------------
-
-def of_drivers(host):
-    """A checkout with the drivers a and b (installers.py's), installed once, with every file of it two hours old and each unit running since one hour ago."""
-    host.session()
-    root = drivers(host)
-    own_src(root)
-    for test in ("drivers/a/tests/unit/test_x.py", "drivers/a/__pycache__/x.pyc"):
-        (root / test).parent.mkdir(parents=True)
-        (root / test).write_text("x")
-    done = host.install(root=root)
-    assert done.returncode == 0, done.stdout + done.stderr
-    old = time.time() - 7200
-    for top in ("src", "drivers"):
-        for f in (root / top).rglob("*"):
-            if f.is_file():
-                os.utime(f, (old, old))
-    running_since(host, time.time() - 3600)
-    return root
-
-
-def restarted(done) -> list:
-    """The drivers' units a run restarted, each as often as it did."""
-    return sorted(c.split()[-1] for c in calls(done, "systemctl --user restart", "systemctl --user try-restart", "systemctl --user start") if c.split()[-1] in ("a.service", "b.service"))
-
-
-# A file that changed since the units started: which of the drivers' units it restarts (ARCHITECTURE.md, The update: their own directory, src/interfaces, src/services/interface, src/common).
-STARTED_FROM = {"drivers/a/serve.sh": ["a.service"], "src/interfaces/driver/host/sessions.py": ["a.service", "b.service"], "src/interfaces/service/host/client.py": ["a.service", "b.service"],
-                "src/services/interface/wire.py": ["a.service", "b.service"], "src/common/host/__init__.py": ["a.service", "b.service"],
-                "nothing": [], "src/services/poll/host/daemon.py": [], "drivers/a/tests/unit/test_x.py": [], "drivers/a/__pycache__/x.pyc": []}
-
-
-@pytest.mark.parametrize("file", STARTED_FROM)
-def test_INST_152_install_sh_restarts_the_drivers_units_whose_code_changed_since_they_started(host, file):
-    """INST-152: a plain ./install.sh after one file was written anew: the running units of the drivers that were started from it are restarted, once each, and no other's: a driver's own code its own, what every driver asks the services with each; not for a service's own code, which runs
-    elsewhere, a test or a compiled file; nothing changed: none."""
-    root = of_drivers(host)
-    if file != "nothing":
-        assert (root / file).is_file(), f"the check itself: there is no {file}"
-        os.utime(root / file)
-    done = host.install(root=root)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert restarted(done) == STARTED_FROM[file], f"INST-152: {file} changed, and restarted were {restarted(done)}"
-
-
-def test_INST_152_the_drivers_are_restarted_only_once_the_services_are_there(host):
-    """INST-152, STK-06: the drivers' code changed, and the stack does not come up: exit status 1, and no driver's unit is restarted, to find no service; the next run, which brings it up, restarts them, after it asked for `stack.up`."""
-    root = of_drivers(host)
-    os.utime(root / "src/common/host/__init__.py")
-    host.stack.fails["stack.up"] = {"error": "port 17813 of 127.0.0.1, the plugin-data service's, is taken by another program"}
-    failed = host.install(root=root)
-    assert failed.returncode == 1 and restarted(failed) == [], f"INST-152: {restarted(failed)}\n{failed.stderr[-800:]}"
-    del host.stack.fails["stack.up"]
-    by_then, answer = [], host.stack._answer
-    host.stack._answer = lambda op, *a: (by_then.append([ln for ln in host.logfile.read_text().splitlines() if " restart " in ln and ln.endswith(("a.service", "b.service"))]) if op == "stack.up" else None) or answer(op, *a)
-    done = host.install(root=root)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert by_then == [[]] and restarted(done) == ["a.service", "b.service"], f"INST-152: restarted before the stack was up: {by_then}, in the end: {restarted(done)}"
-
-
-def test_INST_152_while_a_service_does_not_answer_no_driver_is_restarted(host):
-    """INST-152, STK-06: the stack is up and one service answers no `ping`: install.sh stops after its 60 s with exit status 1, the drivers' units as they were."""
-    root = of_drivers(host)
-    os.utime(root / "drivers/a/serve.sh")
-    host.stack.silent("poll")
-    done = host.install(root=root)
-    assert done.returncode == 1 and "claude-sandbox-poll" in done.stderr, f"STK-06: {done.stderr[-1500:]}"
-    assert restarted(done) == [], f"INST-152: restarted though a service does not answer: {restarted(done)}"
-
-
-def test_INST_152_a_unit_that_does_not_run_or_whose_driver_is_not_installed_is_left_as_it_is(host):
-    """INST-152: "a running unit of a driver it installs": with `--skip a`, a's unit is not restarted, b's is; and units that somebody stopped are not started."""
-    root = of_drivers(host)
-    os.utime(root / "drivers/a/serve.sh")
-    os.utime(root / "drivers/b/b.sh")
-    done = host.install("--skip", "a", root=root)
-    assert done.returncode == 0 and restarted(done) == ["b.service"], f"INST-152: with --skip a: {restarted(done)}"
-    systemctl = host.stubs / "systemctl"
-    text = systemctl.read_text()
-    assert "echo active ;;" in text and "ActiveState=active" in text, "the check itself: running_since() has another form"
-    systemctl.write_text(text.replace("echo active ;;", "echo inactive; exit 3 ;;").replace("ActiveState=active", "ActiveState=inactive").replace("SubState=running", "SubState=dead"))
-    done = host.install(root=root)
-    assert done.returncode == 0 and restarted(done) == [], f"INST-152: units that somebody stopped: {restarted(done)}"
+    assert (tree(state) if state.exists() else None) == was, f"STK-29: install.sh made or changed {sorted(p.name for p in state.rglob('*'))}"
+    assert not [p for p in host.home.rglob("*") if p.name in ("service.key", "driver.token", "executor.token") and p.parent != state], "STK-29: elsewhere in the home"
+    assert not [text for text in files.values() if text in done.stdout + done.stderr + "\n".join(done.log)], "SEC-101: it reads what lies there"

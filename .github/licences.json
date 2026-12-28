@@ -1,10 +1,24 @@
 {
-  "comment": "What the host image may hold beside the sandbox's own code (STK-33, CI-43): .github/host_image.py goes by it, and pushes no image that has anything else. A licence belongs here where it lets anybody pass on what is under it.",
+  "comment": "What the host image and the web server's may hold beside the sandbox's own code (STK-33, STK-34, CI-43): .github/host_image.py goes by it, and pushes no image that has anything else. A licence belongs into `licences` where it lets anybody pass on what is under it; into `alpine` where it lets anybody pass on what Alpine itself distributes, as it is and with its source there; `packages`: of those that name none, or none by its name, among them nginx.org's own.",
   "licences": ["0BSD", "Apache 2.0", "Apache-2.0", "BSD", "BSD-2-Clause", "BSD-3-Clause", "EPL-2.0", "ISC", "MIT", "MIT License", "MIT-0", "MPL-2.0", "PSF-2.0", "Unlicense"],
+  "alpine": ["curl", "FTL", "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-or-later", "IJG", "LGPL-2.1-or-later", "LGPL-3.0-or-later", "Libpng", "libtiff", "Public-Domain", "X11", "Zlib", "bzip2-1.0.6", "GD"],
   "packages": {
-    "khroma": "MIT"
+    "aom-libs": "BSD-2-Clause",
+    "khroma": "MIT",
+    "libmd": "BSD-3-Clause",
+    "nginx": "BSD-2-Clause",
+    "nginx-module-acme": "Apache-2.0",
+    "nginx-module-geoip": "BSD-2-Clause",
+    "nginx-module-image-filter": "BSD-2-Clause",
+    "nginx-module-njs": "BSD-2-Clause",
+    "nginx-module-xslt": "BSD-2-Clause"
   },
   "programs": {
+    "/docker-entrypoint.d/10-listen-on-ipv6-by-default.sh": "BSD-2-Clause",
+    "/docker-entrypoint.d/15-local-resolvers.envsh": "BSD-2-Clause",
+    "/docker-entrypoint.d/20-envsubst-on-templates.sh": "BSD-2-Clause",
+    "/docker-entrypoint.d/30-tune-worker-processes.sh": "BSD-2-Clause",
+    "/docker-entrypoint.sh": "BSD-2-Clause",
     "/usr/sbin/policy-rc.d": "Apache-2.0"
   }
 }

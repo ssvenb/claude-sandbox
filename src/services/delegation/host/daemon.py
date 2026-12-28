@@ -22,7 +22,7 @@ no service calls another (SVC-01), so this one starts no session, asks no forge 
     answer(request, part, last)   the driver's: a request's answer, {"ok": value} or {"error": {kind,
                                message}} as JSON text, in parts (a request's line is at most 1 MiB, SVC-22)
 
-A request that finds no driver connected within WAIT s fails, naming its unit (ORC-297); one whose driver
+A request that finds no driver connected within WAIT s fails, naming its container (ORC-297); one whose driver
 went before it answered fails, saying that it may have been carried out, and is handed out never again
 (ORC-298). What a run's requests are taken with is kept with the run, and holds after a restart of the
 service (ORC-64); a run whose process is gone is closed within 10 s (ORC-77).
@@ -133,9 +133,8 @@ class Delegation(Service):
         if call.run is not None:  # the run starts: nobody would answer its agent (ORC-296)
             with self.changed:
                 if not self.changed.wait_for(lambda: self.driver is not None, WAIT):
-                    raise Error("failed", f"no orchestrator driver is connected to the delegation service: start its systemd user "
-                                          f"unit {contract.DRIVER_UNIT} (systemctl --user start {contract.DRIVER_UNIT}), which "
-                                          "./install.sh registers")
+                    raise Error("failed", "no orchestrator driver is connected to the delegation service: its container says why "
+                                          f"({contract.DRIVERS_LINES}); where there is none, ./install.sh brings it up")
         with self.changed, found.lock:  # as one: a driver that connects finds the run or is told of it, and is before any request of it
             if found.closed.is_set():  # while a driver was waited for: nobody would let go of it any more
                 raise Error("conflict", f"run {found.id} is closed")
@@ -200,8 +199,8 @@ class Delegation(Service):
                 if request.driver is None and time.monotonic() >= until:
                     with self.changed:
                         if request.driver is None:
-                            return failed("no orchestrator driver is connected to the delegation service: its systemd user unit is "
-                                          f"{contract.DRIVER_UNIT} (on the host: systemctl --user status {contract.DRIVER_UNIT})")
+                            return failed("no orchestrator driver is connected to the delegation service: its container says why "
+                                          f"(on the host: {contract.DRIVERS_LINES})")
             return request.answer
         finally:
             with self.changed:

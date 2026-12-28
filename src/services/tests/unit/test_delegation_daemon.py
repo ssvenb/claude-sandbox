@@ -316,10 +316,10 @@ def test_an_answer_that_is_none_fails_the_request(daemon):
     driver.close()
 
 
-def test_ORC_297_a_request_waits_for_a_driver_then_fails_naming_its_unit(daemon):
+def test_ORC_297_a_request_waits_for_a_driver_then_fails_naming_what_shows_its_lines(daemon):
     sock = daemon.open()
     said = asking(sock, "group")()
-    assert said["error"]["kind"] == "failed" and contract.DRIVER_UNIT in said["error"]["message"]
+    assert said["error"]["kind"] == "failed" and contract.DRIVERS_LINES in said["error"]["message"]
     late = asking(sock, "group")
     time.sleep(0.3)
     driver = Driver(daemon)
@@ -353,9 +353,9 @@ def test_ORC_299_one_driver_at_a_time_the_one_before_given_a_moment_to_be_gone(d
     Driver(daemon).close()
 
 
-def test_ORC_296_a_plugins_serve_waits_for_a_driver_then_fails_naming_its_unit_and_install_sh(daemon):
+def test_ORC_296_a_plugins_serve_waits_for_a_driver_then_fails_naming_what_shows_its_lines_and_install_sh(daemon):
     daemon.driver().open_run("abc123", run_env(), starter=STARTER)
-    with pytest.raises(Error, match=f"{contract.DRIVER_UNIT}.*./install.sh") as e:
+    with pytest.raises(Error, match=f"{contract.DRIVERS_LINES}.*./install.sh") as e:
         daemon.plugin().delegation_serve()
     assert e.value.kind == "failed" and not_taken(daemon)
     late = []

@@ -6,8 +6,6 @@ the broker made: one isolated, on which the stack's own credential proxy is `cre
 
 In the container the plugins bring up what they always do: openconnect with the plugin's dnsmasq and split routes, against a real ocserv; NetBird's client, against NetBird's own servers (vpn_servers.py); and a Docker daemon under Sysbox, whose package is the real one. It needs /dev/net/tun and a kernel that Sysbox runs on,
 which CI's runners have: elsewhere a test whose part is missing is skipped, in CI it fails."""
-import hashlib
-import hmac
 import json
 import os
 import re
@@ -19,7 +17,7 @@ import pytest
 
 from acceptance import sealed, stack_host, vpn_servers
 from acceptance.services import PORTS
-from acceptance.stack_host import GID, NAME, STATE, UID, WORKSPACES, Up, answering, kept
+from acceptance.stack_host import GID, STATE, UID, WORKSPACES, Up, answering, kept, token
 from acceptance.stack_runs import inside
 from acceptance.test_stack_docker_restart import PINNED, no_sysbox
 
@@ -195,17 +193,12 @@ print(json.dumps(said))
 """
 
 
-def token(host) -> str:
-    key = bytes.fromhex(host.sh(f"od -An -v -tx1 {STATE}/service.key", user=NAME).replace(" ", "").replace("\n", ""))
-    return f"container@{RUN}." + hmac.new(key, f"container@{RUN}".encode(), hashlib.sha256).hexdigest()
-
-
 @pytest.mark.parametrize("kind", KINDS)
 def test_NET_02_SBX_36_a_container_on_two_networks_reaches_a_service_by_its_name_whatever_its_plugins_do(host, booted, kind):
     """NET-02, SBX-36, NET-04: with this in the container and up, `credproxy` leads to the stack's credential proxy, at its address on the container's own network and from the container's own there, and the handshake with the container's key is done; and a name of the internet leads out over the other network. Of a VPN
     the names it has a server of its own for still lead there, and what it routes goes into its tunnel: it is up, and not merely in nobody's way."""
     one = booted(kind)
-    said = inside(host, one.name, REACHED, token(host), PORTS["credproxy"], 10)
+    said = inside(host, one.name, REACHED, token(host, f"container@{RUN}"), PORTS["credproxy"], 10)
     found = f"with {kind}: {said}\n/etc/resolv.conf: {host.run(f'docker exec {one.name} cat /etc/resolv.conf').said}\n{host.run(f'docker exec {one.name} ip route').said}\n{host.run(f'docker exec {one.name} ip rule').said}"
     proxy = [e["IPAddress"] for n, e in json.loads(host.docker("inspect", "claude-sandbox-credproxy-1"))[0]["NetworkSettings"]["Networks"].items() if n.endswith(one.nets[0])]
     assert said["service"] == {"service": "credproxy", "from": one.address(0), "to": proxy[0]}, f"NET-02, SBX-36: {found}"

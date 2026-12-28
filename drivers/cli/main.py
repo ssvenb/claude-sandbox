@@ -14,15 +14,18 @@ leaves it running, and the web UI lists it as it lists its own.
 
 Without a terminal (a pipe, a script) any other run is refused: every run is a session of the daemon. All this adds to
 the driver interface (src/interfaces/driver/host) is the launcher beside it, the name the usage is
-printed under, and how sessions read in a terminal."""
+printed under, how sessions read in a terminal, and its token: run.sh is the one driver that is no container of the
+stack's, so it asks the Docker broker for the driver's each time it runs (SEC-125)."""
 import datetime
 import os
 import secrets
+import subprocess
 import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src"))
 
 from interfaces.driver.host import Die, records, refuse, runs, say, sessions, terminal  # noqa: E402
 
@@ -32,6 +35,24 @@ OURS = ("       {0} --list           the sessions held on this machine, whoever 
         "       {0} --stop <id>      stop one and forget it\n"
         "       {0} --sweep-runs     delete for good the kept runs nothing keeps any more")
 STOPPING = 30  # seconds a stopped session is given to end
+STACK = ROOT / "src/orchestration/host/stack.py"  # the runtime's program that asks the broker, which is its to ask (install.sh starts it too)
+
+
+class Stopped(Exception):
+    """A program this started has said why run.sh cannot go on."""
+
+
+def prove(prog):
+    """SEC-125: this process the driver's, by the token that the Docker broker gives it."""
+    done = subprocess.run([sys.executable, "-I", str(STACK), "token", Path(prog).name], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    if done.returncode:
+        raise Stopped
+    sessions.go_by(done.stdout)
+
+
+def connect(prog):
+    prove(prog)
+    return sessions.connect()
 
 
 def status(s):
@@ -128,12 +149,13 @@ def stop(held, s):
 def main(argv, prog="run.sh"):
     try:
         if argv == ["--sweep-runs"]:  # SVC-61
+            prove(prog)
             return records.sweep_now(dict(os.environ), say)
         if argv == ["--list"]:
-            say("\n".join(listing(sessions.connect().list())))
+            say("\n".join(listing(connect(prog).list())))
             return 0
         if argv[:1] in (["--attach"], ["--stop"]) and len(argv) == 2:
-            held = sessions.connect()
+            held = connect(prog)
             s = held.find(argv[1])
             if argv[0] == "--stop":
                 return stop(held, s)
@@ -147,13 +169,15 @@ def main(argv, prog="run.sh"):
             say(OURS.format(prog), file=sys.stderr)
             return code
         if opts["chat"]:
-            return chat(sessions.connect(), argv, opts)
+            return chat(connect(prog), argv, opts)
         # A run is a session, with this terminal attached: without one (a pipe, a script) there is nothing to attach.
         if not in_a_terminal():
             raise sessions.Conflict(f"{prog} needs a terminal: start it in one, or start the run from the web UI")
-        return held_run(sessions.connect(), argv, opts, prog)
+        return held_run(connect(prog), argv, opts, prog)
     except (sessions.Failed, sessions.NotFound, sessions.Conflict, ValueError, Die) as e:
         return refuse(Die(str(e)), Path(prog).name)  # LOG-03: the launcher, by its name
+    except Stopped:
+        return 1
     except KeyboardInterrupt:  # as it waits for a chat, which runs on
         return 130
 

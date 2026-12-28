@@ -24,8 +24,8 @@ Beyond what sandbox_api checks of a request's fields, the broker holds:
     (SEC-105): an address block of its own from --network-range, no IPv6, and closed to all but its members unless it
     is to be open; read back before the broker answers, and removed where it is not so. No container is made
     on Docker's shared bridge.
-  - The stack (stack.up, stack.restart, stack.status): root's compose file alone, with nothing of the caller's but a container's name and
-    the stack's options, each checked (stack.py, SEC-108, SEC-122); on a socket of its own, which no container has, and on no other (SEC-123).
+  - The stack (stack.up, stack.restart, stack.status, stack.token): root's compose file alone, with nothing of the caller's but a container's name and
+    the stack's options, each checked (stack.py, SEC-108, SEC-122); the driver's token for the user it runs for, by the kernel's word on the caller (SEC-125); on a socket of its own, which no container has, and on no other (SEC-123).
   - Images: a claude-agent[:…] or claude-sandbox-…[:…] tag, or the id of an image tagged so or one
     of the caller's containers runs. Never pulled.
   - The containers of a run's own processes (sandbox_api.OWN_KINDS) are of the host image, the caller's, and have nothing to
@@ -59,12 +59,16 @@ import subprocess
 import sys
 import termios
 import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it
 import sandbox_api as api  # noqa: E402
 import stack  # noqa: E402
+from common.host import Repeated, get_logger  # noqa: E402  stack.py has made it to be found
 from mounts import Sources, bind, unbind  # noqa: E402
 from sandbox_api import NoSuchContainer, Refused, DockerFailed  # noqa: E402
+
+log = get_logger("Docker broker")
 
 SOCKET = "/run/claude-sandbox/broker.sock"
 STACK_SOCKET = "/run/claude-sandbox-host/stack.sock"  # the stack's operations' own (SEC-123)
@@ -434,6 +438,8 @@ def peer_uid(conn):
 
 
 class Broker:
+    TRIES = 20.0  # seconds between two looks at whether the stack waits for an address (STK-31)
+
     def __init__(self, uids, sources, docker="docker", stage_dir=STAGE, binding=True, docker_socket=api.DOCKER_SOCKET,
                  network_range=api.RANGE, stack_file=stack.FILE):
         self.uids, self.sources, self.docker, self.docker_socket = set(uids), sources, docker, docker_socket
@@ -444,6 +450,18 @@ class Broker:
 
     def stack(self, uid):
         return stack.Stack(uid, file=self.stack_file, docker=self.docker)
+
+    def follow_stack(self):
+        """As long as this runs, and so as long as the sandbox service does, which is connected to it: the web server brought up once the address it is published at is there."""
+        failing = {uid: Repeated(log, "bringing up the web server, whose address was not there,") for uid in self.uids}
+        while True:
+            time.sleep(self.TRIES)
+            for uid, trying in failing.items():
+                try:
+                    self.stack(uid).follow()
+                    trying.succeeded()
+                except (Refused, DockerFailed, ValueError, OSError) as e:
+                    trying.failed(str(e), "it is tried again")
 
     def prepare(self):
         """The stage directory: root's alone, and emptied of what a broker before this one left."""
@@ -545,6 +563,7 @@ def main(argv=None):
         return its.get(os.path.basename(path)) or listener(path, user.pw_uid)
     if stacks := opts.stack_socket or (STACK_SOCKET if opts.socket == SOCKET else None):
         threading.Thread(target=broker.serve, args=(on(stacks), True), daemon=True).start()
+        threading.Thread(target=broker.follow_stack, daemon=True).start()
     broker.serve(on(opts.socket))
 
 

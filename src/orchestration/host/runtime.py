@@ -22,11 +22,11 @@ backend; the port checks a request's fields, hands it to the adapter of its one 
                                                          `mounts` the paths in the workload something is mounted at
     workload.log      name, tail                         its output
     workload.remove   name                               whether there was one
-    network.create    name, labels, outbound | host_access    a network that leads nowhere outside its members but where it
-                                                         is of one of those two kinds (RTM-08); one there is kept
+    network.create    name, labels, outbound             a network that leads nowhere outside its members, or, `outbound`,
+                                                         to the internet (RTM-08); one there is kept
     network.connect   network, name, aliases             -
     network.disconnect    network, name                  -
-    network.list      labels                             [{name, labels, outbound, host_access, members}, …]
+    network.list      labels                             [{name, labels, outbound, members}, …]
     network.remove    name                               whether there was one
     volume.create     name, labels                       -; one there is kept
     volume.list       labels                             [{name, labels}, …]
@@ -218,7 +218,7 @@ OPS = {
     "workload.inspect": {"name": NAMED},
     "workload.log": {"name": NAMED, "tail": (_number(0, 1 << 20), False)},
     "workload.remove": {"name": NAMED},
-    "network.create": {"name": (NETWORK_NAME, True), "labels": (_labels, False), "outbound": (_flag, False), "host_access": (_flag, False)},
+    "network.create": {"name": (NETWORK_NAME, True), "labels": (_labels, False), "outbound": (_flag, False)},
     "network.connect": {"network": (NETWORK_NAME, True), "name": NAMED, "aliases": ALIASES},
     "network.disconnect": {"network": (NETWORK_NAME, True), "name": NAMED},
     "network.list": {"labels": (_labels, False)},
@@ -246,8 +246,6 @@ def check(op: str, args: dict) -> dict:
     checked = _fields(args, OPS[op], op)
     if op == "workload.exec" and not checked["command"]:
         raise Refused("workload.exec: command: a list of words, not an empty one")
-    if op == "network.create" and checked.get("outbound") and checked.get("host_access"):
-        raise Refused("network.create: outbound or host_access: one of the two at most")
     if op == "image.build" and ("context" in checked) == ("recipe" in checked):
         raise Refused("image.build: context or recipe: one of the two")
     return checked

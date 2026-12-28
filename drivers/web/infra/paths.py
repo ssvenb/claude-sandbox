@@ -11,3 +11,4 @@ EXAMPLE = ROOT / ".claude-sandbox.example.json"  # what each plugin's section ma
 # for each of them (it picks the page by its path), and the scripts and styles that loads, under
 # their own paths. Read on every request, so a new build shows on reload.
 DIST = ROOT / "web/dist"
+POLICY = HERE.parent / "server/page-policy.txt"  # the content policy of /page, the web server's too

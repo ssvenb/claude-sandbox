@@ -77,7 +77,7 @@ def test_unknown_ops_versions_and_fields_are_refused():
                       ({"v": 1, "op": "image.build", "args": {"tag": "claude-agent:x", "allow": ["security.insecure"]}},
                        "unknown field 'allow'"),
                       ({"v": 1, "op": "network.create", "args": {"name": "x", "internal": False}}, "unknown field 'internal'"),
-                      ({"v": 1, "op": "network.create", "args": {"name": "x", "outbound": True, "host_access": True}}, "of one kind"),
+                      ({"v": 1, "op": "network.create", "args": {"name": "x", "outbound": True, "host_access": False}}, "unknown field 'host_access'"),
                       ({"v": 1, "op": "network.connect", "args": {"network": "x"}}, "id is missing"),
                       *(({"v": 1, "op": "sandbox.attach", "args": {"id": "x", "start": start}}, "start")
                         for start in (0, 7, -1, None, [1, 2], {"out": -1}, {"err": True}, {"out": 1.5}, {"out": 1, "in": 0})),
@@ -249,7 +249,7 @@ def test_the_other_ops_argv_carry_only_flags_of_the_fixed_list():
              api.build_argv(api.check("image.build", {"tag": "claude-agent:x", "build_args": {"A": "1"},
                                                       "labels": {"claude-sandbox.i": "d"}, "target": "t", "pull": True}), 7),
              api.images_argv(api.check("image.list", {"built": True})), api.kill_argv("c", 10), api.disconnect_argv("n", "c"),
-             api.network_remove_argv("n"), api.list_argv(7, api.check("sandbox.list", {"labels": {"claude-sandbox.run": "r"}})),
+             api.network_remove_argv("n"), api.members_argv("n"), api.list_argv(7, api.check("sandbox.list", {"labels": {"claude-sandbox.run": "r"}})),
              api.images_argv(api.check("image.list", {"reference": "claude-agent"}))]
     for argv in argvs:
         options = argv[:argv.index("c")] if "c" in argv else argv  # an exec's command comes after its container
@@ -381,7 +381,7 @@ def engine(monkeypatch):
     return Engine()
 
 
-@pytest.mark.parametrize("kind, internal, modes", [({}, True, {"isolated"}), ({"outbound": True}, False, set()), ({"host_access": True}, True, set())])
+@pytest.mark.parametrize("kind, internal, modes", [({}, True, {"isolated"}), ({"outbound": True}, False, set())])
 def test_SEC_105_a_network_is_a_name_labels_and_a_kind_the_rest_the_sandboxs(engine, kind, internal, modes):
     engine.create(labels={"claude-sandbox.run": "r"}, **kind)
     [n] = engine.networks_.values()
@@ -389,8 +389,7 @@ def test_SEC_105_a_network_is_a_name_labels_and_a_kind_the_rest_the_sandboxs(eng
     assert set(n["Options"].values()) == modes and (not modes or len(n["Options"]) == 2)
     assert n["Labels"] == {"claude-sandbox.run": "r", api.OWNER: "7"} and engine.blocks() == ["10.0.0.0/28"]
     [listed] = engine.execute("network.list", {})
-    assert listed == {"name": "n", "labels": {"claude-sandbox.run": "r"}, "outbound": kind == {"outbound": True},
-                      "host_access": kind == {"host_access": True}, "members": []}
+    assert listed == {"name": "n", "labels": {"claude-sandbox.run": "r"}, "outbound": kind == {"outbound": True}, "members": []}
 
 
 def test_each_network_has_a_block_no_other_network_of_the_machine_overlaps_until_the_range_is_used_up(engine):
@@ -402,6 +401,18 @@ def test_each_network_has_a_block_no_other_network_of_the_machine_overlaps_until
     engine.execute("network.remove", {"network": "a"})
     engine.create("b")
     assert engine.blocks()[-1] == "10.0.0.16/28"
+
+
+def test_NET_07_a_network_that_is_removed_is_left_first_by_each_container_that_does_not_run_too(engine, monkeypatch):
+    """Regression: Docker removes it from beside one that has ended or is about to start, which then never starts again ("network … not found"): the web driver's, after a boot, and any service's."""
+    engine.create("a")
+    [nid] = engine.networks_
+    engine.networks_[nid]["Containers"] = {"runs": {}}
+    real = engine.run
+    monkeypatch.setattr(engine, "run", lambda argv: real(argv) or ("runs\nstopped\n" if argv[0] == "ps" else ""))
+    engine.execute("network.remove", {"network": "a"})
+    assert ["ps", "--all", "--quiet", "--no-trunc", "--filter", f"network={nid}"] in engine.argv
+    assert [argv[-1] for argv in engine.argv if argv[:2] == ["network", "disconnect"]] == ["runs", "stopped"] and engine.argv[-1][:2] == ["network", "rm"]
 
 
 def test_a_block_another_process_took_meanwhile_is_passed_over_and_any_other_no_is_said(engine):
@@ -428,7 +439,7 @@ def test_RTM_08_an_isolated_network_this_machine_has_an_address_on_is_removed(en
     monkeypatch.setattr(api, "host_addresses", lambda nid: [ipaddress.ip_address("10.0.0.1")])
     with pytest.raises(api.DockerFailed, match="has the address 10.0.0.1 on it"):
         engine.create()
-    engine.create(host_access=True)  # which is to have one
+    engine.create(outbound=True)  # which is to have one
     assert len(engine.networks_) == 1
 
 

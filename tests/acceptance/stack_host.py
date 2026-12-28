@@ -16,6 +16,7 @@ the machine the tests run on: neither its Docker, nor its systemd, nor a stack i
       .reboot()              systemd shuts down cleanly and boots anew
       .close()               all of it gone, its Docker's images and volumes with it
 
+    service_key(host), token(host, identity)   the stack's key and a caller's token made from it; as_a_driver(host, code, …) a Python program as a driver's process runs one
     pings(host, *names), answering(host)   what each service answers a driver's `ping` with; that every one does; Up(host) the host with its stack up, else the test's first use of it fails
 
 Its Docker has a runtime `sysbox-runc` (runc by that name) and the build cache install-host.sh would set, so that it finds nothing to download or to restart; and
@@ -45,17 +46,18 @@ import pytest
 from support.harness import REPO
 
 from acceptance.real_docker import docker, engine
-from acceptance.services import PORTS
+from acceptance.services import PORTS, signed
 
 NAME, UID, GID = "nina", 1234, 1235  # an ordinary user, whose IDs are no image's own
 HOME = f"/home/{NAME}"
 STATE = f"{HOME}/.local/state/claude-sandbox"
-# The stack's volume on that host (STK-21; ARCHITECTURE.md, The stack's volume): root's alone to look into. In the home itself STATE has the service key and the tokens alone, until step 5.11.
+# The stack's volume on that host (STK-21; ARCHITECTURE.md, The stack's volume): root's alone to look into. In the home itself there is nothing of it: the keys are root's (KEYS).
 VOLUME = f"claude-sandbox-{UID}"
 KEPT = f"/var/lib/docker/volumes/{VOLUME}/_data"
 WORKSPACES, DATA = f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox"
 PARTS = {STATE: "state", WORKSPACES: "workspaces", DATA: "data"}
-KEYS = tuple(f"{STATE}/{name}" for name in ("service.key", "driver.token", "executor.token"))
+ROOTS = f"/var/lib/claude-sandbox/{UID}"  # what root's program keeps of the stack: the keys, the options, the environment file (STK-29)
+KEYS = {name: f"{ROOTS}/{name}" for name in ("service.key", "driver.token", "executor.token")}
 COMPOSE = "/etc/claude-sandbox/compose.yml"  # STK-01
 SOCKET = "/run/claude-sandbox/broker.sock"
 STACKS = "/run/claude-sandbox-host/stack.sock"  # the stack's operations' own (SEC-123)
@@ -68,7 +70,7 @@ FROM docker:29-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 FROM debian:trixie@sha256:a6a49c76a9f57125e5351d1fabd20e68b6ee5a0d4a2346dc95e793f240f081c9
 RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus dbus-user-session libpam-systemd procps iptables iproute2 \\
-      ca-certificates openssl python3 git jq curl util-linux fuse rsync lsb-release debconf && rm -rf /var/lib/apt/lists/* \\
+      ca-certificates openssl python3 git jq curl strace util-linux fuse rsync lsb-release debconf && rm -rf /var/lib/apt/lists/* \\
  && systemctl mask getty.target console-getty.service systemd-firstboot.service systemd-networkd-wait-online.service
 COPY --from=engine /usr/local/bin/ /usr/local/bin/
 COPY --from=engine /usr/local/libexec/docker/ /usr/local/libexec/docker/
@@ -152,6 +154,7 @@ class Done:
 
 class Host:
     checkout = f"{HOME}/sandbox checkout"  # a space in it, as a user's may have
+    left_out: tuple[str, ...] = ("web", "web-server", "sign-in")  # of the compose file's containers those that install.sh's flags leave out: `.install()` skips the web driver (INST-26); web_stack.py's hosts have it
 
     def __init__(self, of: str | None = None):
         tar = earlier(of) if of else None
@@ -239,6 +242,10 @@ rm -rf {new} {new}.index""", user=NAME)
         """The broker's answer to one request; {"error": why, "unreached": True} where its socket is not to be had."""
         return json.loads(self.python(ASK, at or (STACKS if op.startswith("stack.") else SOCKET), json.dumps({"v": 1, "op": op, "args": args}), user=who))
 
+    def options_with(self, **others) -> dict:
+        """All of the stack's options, which are handed over together (STK-28): those it has, as `stack.status` says them, and an environment file, less what `others` says otherwise. Not for a stack with the sign-in, whose secrets nobody says."""
+        return {**self.ask("stack.status")["result"]["options"], "environment": "SANDBOX_HOST_NAME=box\n", **others}
+
     def docker(self, *args: str) -> str:
         return self.sh(shlex.join(["docker", *args]))
 
@@ -262,7 +269,8 @@ rm -rf {new} {new}.index""", user=NAME)
     def services(self) -> list[str]:
         """The names of the containers of the compose file that root has there, a service's or one of STK-30, by which a test that is about none of them in particular knows whether the stack is up; which it has to have is STK-01's (test_stack.py)."""
         text = self.sh(f"cat {COMPOSE}")
-        return re.findall(r"^  ([a-z-]+):$", text.partition("\nservices:\n")[2].partition("\nnetworks:\n")[0], re.M)
+        found = re.findall(r"^  ([a-z-]+):$", text.partition("\nservices:\n")[2].partition("\nnetworks:\n")[0], re.M)
+        return [name for name in found if name not in self.left_out]
 
     def ids(self) -> dict:
         """{service: its container's id} of the stack."""
@@ -336,7 +344,33 @@ def places(host) -> dict:
 
 # --- the stack on it, as the tests ask -------------------------------------------------------------------------------------------
 
-# A client as any driver's process is one: the checkout's client half, in the checkout's Python, with the driver's token.
+def service_key(host) -> bytes:
+    """The stack's service key, as root reads what Docker mounts of it into the sandbox service's container."""
+    [source] = [m["Source"] for m in (host.service("sandbox") or {"Mounts": []})["Mounts"] if m["Destination"].endswith("/service.key")] or [None]
+    assert source, "SEC-124: the sandbox service's container has no service key mounted"
+    return bytes.fromhex(host.sh(f"od -An -v -tx1 {shlex.quote(source)}"))
+
+
+def token(host, identity: str) -> str:
+    """The token of that caller (SVC-29)."""
+    return signed(service_key(host), identity)
+
+
+DRIVER = f"{PROJECT}-sweep-1"  # the container of a driver that is always there (STK-30)
+
+
+def as_a_driver(host, code: str, *args, timeout: int = 300) -> Done:
+    """A Python program as a driver's process runs one: in the container of the sweep, by the image's code (its first argument: the directory of it), with the token and the addresses that this container has. No other service than the sandbox's is reached from the host itself (STK-10). Where the installation has no such
+    container, the version before's (migrating.py), whose drivers ran on the host: there, as NAME, by the checkout's code."""
+    if host.service("sweep") is None:
+        place = shlex.quote(host.checkout)
+        return host.run(f"{place}/.venv/bin/python - {place} {shlex.join(map(str, args))}", user=NAME, input=code, timeout=timeout)
+    run = shlex.join(["docker", "exec", "-i", DRIVER, "/opt/venv/bin/python", "-", "/opt/claude-sandbox", *map(str, args)])
+    host.until(lambda: (host.service("sweep") or {"State": {"Running": False}})["State"]["Running"], 60)  # made anew at this moment, maybe
+    return host.run(run, input=code, timeout=timeout)
+
+
+# A client as any driver's process is one, with the driver's token.
 CLIENT = """import json, sys
 sys.path.insert(0, sys.argv[1] + "/src")
 from interfaces.service.host.client import Client
@@ -352,7 +386,8 @@ print(json.dumps(said))
 
 def pings(host, *names) -> dict:
     """What each service answers a driver's `ping` with."""
-    return json.loads(host.sh(f"{shlex.quote(host.checkout)}/.venv/bin/python - {shlex.quote(host.checkout)} {' '.join(names)}", user=NAME, input=CLIENT))
+    done = as_a_driver(host, CLIENT, *names)
+    return json.loads(done.said) if done.status == 0 else dict.fromkeys(names, f"no driver's process runs: {done.said[-500:]}")
 
 
 def answering(host, within: float = 60) -> None:

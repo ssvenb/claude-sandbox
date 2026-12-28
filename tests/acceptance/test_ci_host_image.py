@@ -2,7 +2,7 @@
 to CI-44, STK-33; SECURITY.md, "Tests in CI": CI-38, CI-39), through the one job of .github/workflows that may write packages, as GitHub runs it:
 its `if:` for an event and for how the run's other jobs ended, then its steps, their scripts run for real in a checkout of a repository
 of their own (this one's code). `docker` and `gh` are stand-ins (Registry): a registry that is private, as one is before its owner says
-otherwise, and GitHub's answer to which commit the branch's head is. What the built image holds the stand-in says too (inside.json). The last two tests are on a real Docker and a registry of their own on this
+otherwise, and GitHub's answer to which commit the branch's head is. What the built image holds the stand-in says too (inside.json), as files that Docker would export. The last two tests are on a real Docker and a registry of their own on this
 machine, under the name ghcr.io to the job alone: none reaches GitHub's."""
 import base64
 import hashlib
@@ -32,7 +32,7 @@ RECIPE = "src/orchestration/host/host-image.Dockerfile"
 SOURCE = "src/common/host/__init__.py"  # code of the image's
 
 # docker and gh, by the name they are called under. HERE holds: registry.json {ref: image}, local.json {ref: image}, faults.json (what
-# fails: a pattern of its command line, and what it says), head (the default branch's), inside.json (what a look into an image finds), calls.jsonl (what was asked for, with its environment).
+# fails: a pattern of its command line, and what it says), head (the default branch's), inside.json (what an image holds, of which `export` makes its files), calls.jsonl (what was asked for, with its environment).
 STAND_IN = r'''#!@PYTHON@ -I
 import hashlib, json, os, re, sys
 from pathlib import Path
@@ -48,6 +48,10 @@ def end(status=0, says=""):
         f.write(json.dumps(call) + "\n")
     print(says, file=sys.stderr if status else sys.stdout)
     sys.exit(status)
+def end_quietly():
+    with open(HERE / "calls.jsonl", "a") as f:
+        f.write(json.dumps(call) + "\n")
+    sys.exit(0)
 def tree(top):
     return {p.relative_to(top).as_posix(): ["link", os.readlink(p)] if p.is_symlink() else [oct(p.stat().st_mode & 0o777), hashlib.sha256(p.read_bytes()).hexdigest(), p.read_text(errors="replace") if p.stat().st_size < 300 else ""]
             for p in sorted(Path(top).rglob("*")) if p.is_symlink() or p.is_file()}
@@ -88,11 +92,43 @@ if argv[0] == "build":
     given, [context] = options(argv[1:], {"--pull", "--no-cache", "--quiet"})
     pairs = lambda name: dict(v.split("=", 1) for v in given.get(name, []))
     call["build"] = {"options": given, "args": pairs("--build-arg"), "labels": pairs("--label"), "files": tree(context)}
-    write("local.json", {**read("local.json"), **{ref: {"config": {"Labels": call["build"]["labels"]}, "of": call["build"]["files"]["commit"][2].strip()} for ref in given["--tag"]}})
+    write("local.json", {**read("local.json"), **{ref: {"config": {"Labels": call["build"]["labels"]}, "of": call["build"]["files"].get("commit", ["", "", ""])[2].strip()} for ref in given["--tag"]}})
     end()
-if argv[0] == "run":
+if argv[:2] == ["image", "inspect"]:
+    end(0, json.dumps(["PATH=/opt/venv/bin:/usr/local/bin:/usr/bin"]))
+if argv[0] == "create":
     call["looked"] = [ref for ref in read("local.json") if ref in argv]
-    end(0, (HERE / "inside.json").read_text())
+    end(0, "the-container")
+if argv == ["export", "the-container"]:
+    import io, tarfile
+    its, out = read("inside.json"), tarfile.open(fileobj=sys.stdout.buffer, mode="w|")
+    def add(path, text="", mode=0o644):
+        entry = tarfile.TarInfo(path.lstrip("/"))
+        entry.size, entry.mode = len(text.encode()), mode
+        out.addfile(entry, io.BytesIO(text.encode()))
+    def folder(path):
+        entry = tarfile.TarInfo(path.lstrip("/"))
+        entry.type, entry.mode = tarfile.DIRTYPE, 0o755
+        out.addfile(entry)
+    for path in [*its["programs"].values(), *its["others"], "/usr/bin/git"]:
+        add(path, "#!/bin/sh\n", 0o755)
+    for name in its["npm"]:
+        folder(f"/usr/lib/node_modules/{name}")
+    add("/usr/lib/os-release", "ID=debian\nVERSION_CODENAME=trixie\n")
+    if its["debian"]:
+        add("/var/lib/dpkg/status", "".join(f"Package: {n}\nStatus: install ok installed\nSection: {of}\nVersion: {version[0] if version else '1.0-1'}\nDescription: x\n y\n\n" for n, of, *version in its["debian"]))
+        add("/var/lib/dpkg/info/git.list", "/.\n/usr\n/usr/bin\n/usr/bin/git\n")
+    if its.get("alpine"):
+        add("/lib/apk/db/installed", "".join(f"C:x\nP:{n}\nV:1\nL:{of}\nF:usr/bin\nR:git\na:0:0:755\n\n" for n, of in its["alpine"].items()))
+    for n, of in its["python"].items():
+        add(f"/opt/venv/lib/python3.13/site-packages/{n}-1.dist-info/METADATA", f"Metadata-Version: 2.4\nName: {n}\n" + (f"License-Expression: {of}\n" if of else "") + "\nLicense: a word of its description\n")
+    if its["pages"]:
+        add("/opt/claude-sandbox/web/dist/index.html")
+    out.close()
+    sys.stdout.flush()
+    end_quietly()
+if argv[0] == "rm":
+    end()
 if argv[0] == "tag":
     write("local.json", {**read("local.json"), argv[2]: read("local.json")[argv[1]]})
     end()
@@ -108,8 +144,8 @@ end(1, f"{tool}: unexpected call: {line}")
 '''
 
 
-# What the job's look into the image finds in one that may be passed on, as the program it runs in there prints it (.github/host_image.py's INSIDE).
-CLEAN = {"programs": {}, "npm": [], "debian": [["git", "vcs"], ["libc6", "libs"]], "python": {"fastapi": "MIT", "cryptography": "Apache-2.0 OR BSD-3-Clause"}, "others": ["/usr/sbin/policy-rc.d"], "pages": False}
+# What the job's look into the image finds in one that may be passed on; a package of Debian's may have its version as a third (.github/image_contents.py).
+CLEAN = {"programs": {}, "npm": [], "debian": [["git", "vcs"], ["libc6", "libs"]], "python": {"fastapi": "MIT", "cryptography": "Apache-2.0 OR BSD-3-Clause"}, "others": ["/usr/sbin/policy-rc.d"], "pages": False}  # and /usr/bin/git, a program that its package has brought
 
 
 # --- the workflow -----------------------------------------------------------------------------------------------------
@@ -223,11 +259,11 @@ class Registry:
     def fails(self, *faults) -> None:
         (self.here / "faults.json").write_text(json.dumps(faults))
 
-    def run(self, **env) -> SimpleNamespace:
-        """The job's steps, for a push of the commit checked out: whether one failed, what they said, and the calls."""
+    def run(self, image: str = "claude-sandbox-host", **env) -> SimpleNamespace:
+        """The job's steps as it runs them for that one of its images (CI-46), for a push of the commit checked out: whether one failed, what they said, and the calls."""
         job, github = pushing_job(), event(sha=self.commit)
         (self.here / "calls.jsonl").write_text("")
-        context = {"github": github, "needs": {}, "matrix": {}, "env": {}, "steps": {}, "secrets": {"GITHUB_TOKEN": TOKEN}}
+        context = {"github": github, "needs": {}, "matrix": {"image": image}, "env": {}, "steps": {}, "secrets": {"GITHUB_TOKEN": TOKEN}}
         said, failed = "", False
         for step in steps("\n".join(job.lines)):
             keys = mapping(step)
@@ -249,8 +285,8 @@ class Registry:
         return SimpleNamespace(failed=failed, said=said, calls=calls, builds=[c["build"] for c in calls if "build" in c],
                                pushed=[c["argv"][-1] for c in calls if c["argv"][0] == "push"])
 
-    def runs(self) -> SimpleNamespace:
-        done = self.run()
+    def runs(self, image: str = "claude-sandbox-host") -> SimpleNamespace:
+        done = self.run(image)
         assert not done.failed, done.said
         return done
 
@@ -443,8 +479,8 @@ def test_CI_43_every_thing_found_is_named_at_once_and_what_is_allowed_is_not(reg
 def test_CI_43_the_image_looked_at_is_the_one_that_is_pushed(registry):
     """CI-43: the look is into the very image the job has built, after the build and before the first push."""
     done = registry.runs()
-    order = [(c["argv"][0], c.get("looked")) for c in done.calls if c["argv"][0] in ("build", "run", "push")]
-    assert [o[0] for o in order] == ["build", "run", "push", "push"] and order[1][1] == [f"{IMAGE}:{registry.commit}"], f"CI-43: {order}"
+    order = [(c["argv"][0], c.get("looked")) for c in done.calls if c["argv"][0] in ("build", "create", "push")]
+    assert [o[0] for o in order] == ["build", "create", "push", "push"] and order[1][1] == [f"{IMAGE}:{registry.commit}"], f"CI-43: {order}"
 
 
 # --- every unit test before an image is pushed (CI-44) -----------------------------------------------------------------------
@@ -482,12 +518,13 @@ def every_unit_folder(registry) -> tuple:
 
 @pytest.fixture
 def pushed(registry):
-    """The repository with the tests across components too, its image in the registry."""
+    """The repository with the tests across components too, its images in the registry (that of the web server where the checkout has one: test_ci_web_image.py says where it has none)."""
     def tests(root):
         (root / "tests/unit").mkdir(parents=True)
         (root / "tests/unit/test_architecture.py").write_text("def test_it():\n    pass\n")
     registry.push(tests)
     registry.runs()
+    registry.run("claude-sandbox-web-server")
     return registry
 
 
@@ -499,7 +536,7 @@ def test_CI_44_a_push_whose_image_is_another_runs_every_unit_test(pushed):
     units, vitest = every_unit_folder(pushed)
     assert {"tests/unit", "src/broker/tests/unit", "src/services/tests/unit", "plugins/github/tests/unit", "drivers/web/tests/unit"} <= set(units) and vitest, f"the check itself: {units}, {vitest}"
     assert not done.failed and (done.unit, done.vitest) == (units, vitest), f"CI-44: the unit tests run are {done.unit}, {done.vitest}\n{done.said}"
-    assert not [c["argv"] for c in done.calls if c["argv"][0] in ("build", "push", "tag", "run")], "CI-44, CI-34: something is built or pushed before the tests"
+    assert not [c["argv"] for c in done.calls if c["argv"][0] in ("build", "push", "tag", "create", "run")], "CI-44, CI-34: something is built or pushed before the tests"
 
 
 def test_CI_44_CI_08_a_push_whose_image_is_the_same_runs_those_of_what_it_changes(pushed):
@@ -577,7 +614,7 @@ def test_CI_36_only_a_push_to_the_default_branch_builds_pushes_or_moves_anything
 
 
 def test_CI_36_CI_37_nothing_else_in_ci_pushes_an_image(registry):
-    """CI-36, CI-37: no other job names a registry or pushes; and the job itself pushes the host image alone."""
+    """CI-36, CI-37: no other job names a registry or pushes; and the job itself pushes the host image alone where it is that one's turn (the web server's: test_ci_web_image.py)."""
     job = pushing_job()
     pushes = re.compile(r"docker push|push:\s*true|--push|imagetools create|ghcr\.io|docker/login-action|docker login|type=registry")
     found = [f"{name}: {key}: {line.strip()}" for name, key, lines in every_job() if (name, key) != (job.workflow, job.key) for line in lines if pushes.search(line)]
@@ -652,9 +689,9 @@ exec '{shutil.which("docker")}' "$@"
         with urllib.request.urlopen(urllib.request.Request(f"http://{self.at}{path}", headers={"Authorization": f"Basic {basic}", "Accept": manifests}), timeout=30) as answer:
             return answer.headers.get("Docker-Content-Digest"), json.loads(answer.read() or b"null")
 
-    def tags(self) -> dict:
+    def tags(self, image: str = "claude-sandbox-host") -> dict:
         """Each tag of the image's, and its manifest's digest."""
-        return {tag: self.ask(f"/v2/an-owner/claude-sandbox-host/manifests/{tag}")[0] for tag in self.ask("/v2/an-owner/claude-sandbox-host/tags/list")[1]["tags"]}
+        return {tag: self.ask(f"/v2/an-owner/{image}/manifests/{tag}")[0] for tag in self.ask(f"/v2/an-owner/{image}/tags/list")[1]["tags"]}
 
     def asked(self) -> list:
         file = self.here / "asked"
@@ -664,7 +701,7 @@ exec '{shutil.which("docker")}' "$@"
 
     def close(self):
         real_docker.docker("rm", "--force", "--volumes", self.id)
-        images = real_docker.docker("images", "--format", "{{.Repository}}:{{.Tag}}", f"{self.at}/an-owner/claude-sandbox-host").split()
+        images = [ref for image in ("claude-sandbox-host", "claude-sandbox-web-server") for ref in real_docker.docker("images", "--format", "{{.Repository}}:{{.Tag}}", f"{self.at}/an-owner/{image}").split()]
         if images:
             real_docker.docker("rmi", "--force", *images, check=False)
 

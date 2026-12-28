@@ -2,7 +2,7 @@
 interface, for acceptance tests (REQUIREMENTS.md › Plugins › orchestrator, ORC-216, ORC-295): HOME's
 service at its address (SVC-71), the driver's
 ops, and the service and the orchestrator driver (drivers/orchestrator, ORC-76) as two processes of
-their own (Delegating), as its container and its unit start them.
+their own (Delegating), as the container of each starts it.
 
     open_run {run, env, starter}                   the driver's: the run's group, role, day and agent from
                                                    env (SANDBOX_GROUP, SANDBOX_ROLE, RUN_CREATED or RUN_DATE,
@@ -197,8 +197,8 @@ def run_env(base: dict, group: str = "work", role: str = "lead", **more) -> dict
 # --- the two processes: the delegation service and the orchestrator driver --------------------------
 
 DELEGATION = ("delegation", "delegation")  # the service's folder in src/services/ (SVC-02), its directory (SVC-10)
-DRIVER_UNIT = "claude-sandbox-orchestrator.service"  # ORC-76
-DRIVER_FOLDER = REPO / "drivers/orchestrator"
+DRIVER_UNIT = "sudo journalctl -t claude-sandbox-orchestrator"  # what ORC-296 and ORC-297 have a refusal name: no unit any more, but where the lines of its container are (STK-11)
+PROGRAM = REPO / "drivers/orchestrator/main.py"  # what its container runs (ORC-76, STK-30)
 STAND_INS = Path(__file__).resolve().parent / "orchestrator_driver.py"
 
 
@@ -211,18 +211,12 @@ def split() -> bool:
 def needs_split() -> None:
     """For a test of what the two do between them: fails where they are one process still."""
     assert split(), (f"ORC-58, SVC-02: {manifest_file(DELEGATION[0])} is missing: the delegation service is no service of "
-                     "layer 3 with a unit of its own, apart from the orchestrator driver (ORC-76, ORC-295)")
-
-
-def driver_command() -> list[str]:
-    """The orchestrator driver's unit's command, as driver.json declares it (ORC-76)."""
-    [unit] = [u for u in json.loads((DRIVER_FOLDER / "driver.json").read_text())["units"] if u["name"] == DRIVER_UNIT]
-    return [str(DRIVER_FOLDER / unit["command"])]
+                     "layer 3, apart from the orchestrator driver (ORC-76, ORC-295)")
 
 
 class OrchestratorDriver:
-    """The orchestrator driver, a process of its own in HOME `home` with `env`: as its unit starts it
-    (driver.json's command, run from /), or, with `set` ({name: value} of its module), its main() in a process that has them
+    """The orchestrator driver, a process of its own in HOME `home` with `env`: as its container starts it
+    (its program, in this Python, run from /), or, with `set` ({name: value} of its module), its main() in a process that has them
     (orchestrator_driver.py). `command`: the argv of a session's run from now on (planning.py's runs_as, which the sandbox service of the
     test's block goes by). `.said()` what it wrote (its log is its standard error), over every start."""
 
@@ -243,7 +237,7 @@ class OrchestratorDriver:
         runs_as(argv)
 
     def start(self, **extra) -> "OrchestratorDriver":
-        argv = [sys.executable, str(STAND_INS), str(self.stand_ins)] if self.set else driver_command()
+        argv = [sys.executable, str(STAND_INS), str(self.stand_ins)] if self.set else [sys.executable, str(PROGRAM)]
         with open(self.out, "a") as out:
             self.proc = subprocess.Popen(argv, env={**self.env, **extra}, cwd="/", stdin=subprocess.DEVNULL, stdout=out,
                                          stderr=subprocess.STDOUT, start_new_session=True)
@@ -280,7 +274,7 @@ class OrchestratorDriver:
 
 
 class Delegating:
-    """HOME's delegation service and orchestrator driver, each a process of its own as its container, or its unit, starts
+    """HOME's delegation service and orchestrator driver, each a process of its own as its container starts
     it, started with this process's environment: `.service` (acceptance/services.py's Daemon; None in a
     checkout whose driver's process is the service too), `.orchestrator` (an OrchestratorDriver),
     `.driver` the driver's side of the service. `command`, `set`: the driver's stand-ins;

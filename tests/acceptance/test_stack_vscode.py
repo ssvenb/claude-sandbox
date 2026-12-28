@@ -1,8 +1,7 @@
 """A run's VS Code with everything real but VS Code itself, on the services' stack (stack_host.py, stack_runs.py: a real Docker under a real systemd, the session started as every driver starts it), for step 5 of part 4.4 of stage 4:
-REQUIREMENTS.md › Web UI › VS Code: WEB-108, WEB-110 to WEB-112, WEB-116, WEB-142; › The sandbox service: SBX-13, SBX-14, SBX-23; › The runs' networks: NET-05, NET-07; SECURITY.md: SEC-113, SEC-114, WEB-114. The vs-code plugin is this
-checkout's, but for its image: a small one, in which `code` is a stand-in (vscode_code.py). The web UI server is this checkout's, as NAME, on loopback. What a browser does with it: web/tests/e2e/acceptance/test_vscode_tab.py;
+REQUIREMENTS.md › Web UI › VS Code: WEB-108, WEB-110 to WEB-112, WEB-116, WEB-142; › The sandbox service: SBX-13, SBX-14, SBX-23; › The runs' networks: NET-05, NET-07; SECURITY.md: SEC-114, WEB-114. The vs-code plugin is this
+checkout's, but for its image: a small one, in which `code` is a stand-in (vscode_code.py). The web UI is the stack's own, in its containers, on loopback (web_stack.py); that VS Code's container reaches nothing of the host: test_stack_web.py. What a browser does with it: web/tests/e2e/acceptance/test_vscode_tab.py;
 each way to ask at the container's port: drivers/web/tests/acceptance/test_vscode.py; with the real VS Code: test_stack_vscode_real.py, which has its host and its session from here."""
-import ipaddress
 import json
 import re
 import shlex
@@ -11,13 +10,11 @@ import pytest
 
 from acceptance import stack_host, stack_runs, vscode_code
 from acceptance.services import PORTS
-from acceptance.stack_host import GID, HOME, NAME, STATE, UID, Up, answering
+from acceptance.stack_host import GID, HOME, NAME, STATE, UID, Up, answering, as_a_driver
 from acceptance.stack_runs import Runs, container, inside, lay_out, mounted, names
-from acceptance.test_stack_demo import asked
+from acceptance.web_stack import WEB, WebHost, asked, opens
 
-PORT = 8792  # the web UI server's, on the test's own host
 LISTENS = 8099  # what a test has the agent's container listen at
-OPEN, LOOPBACK = 8793, 8794  # what a test has the test's own host listen at, on all its addresses and on its loopback alone
 PAGE = "X-Claude-Sandbox-Page"
 WHERE = """import json, sys
 sys.path.insert(0, sys.argv[1] + "/src")
@@ -27,7 +24,7 @@ try:
 except Error as e:
     print(json.dumps({"kind": e.kind, "message": e.message}))
 """
-# A request at the container's port, as any process of that host makes one: [status, body]
+# A request at the container's port, from the web driver's container, which alone reaches it: [status, body]
 DIRECT = r"""
 import http.client, json, sys
 host, port, path, headers = json.loads(sys.argv[1])
@@ -58,7 +55,7 @@ WS = {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": 
 def with_vscode(recipe: str | None = None):
     """A host with the stack and a project with VS Code, for a file's `host`; `recipe` in the place of the plugin's own Dockerfile."""
     stack_host.needed()
-    h = stack_host.Host()
+    h = WebHost()
     try:
         prepared = h.install_host()
         assert prepared.status == 0, prepared.said
@@ -67,7 +64,7 @@ def with_vscode(recipe: str | None = None):
             h.sh(f"cat >{shlex.quote(h.checkout)}/plugins/vs-code/vscode.Dockerfile", user=NAME, input=recipe)
             h.committed("a small image in the place of VS Code's")
         stack_runs.project(h, stack_runs.PROJECT, {"vs-code": {"enabled": True}})
-        h.installed = h.install()
+        h.installed = h.install_web()
         h.runs, h.one = Runs(h), None
         yield h
     finally:
@@ -89,8 +86,6 @@ def vscode(host):
         assert up.installed.status == 0
         if host.one is None:
             host.one = host.runs.start().up()
-            place = shlex.quote(host.checkout)
-            host.sh(f"systemd-run --user --quiet --unit=web-loopback {place}/.venv/bin/python {place}/drivers/web/main.py --port {PORT}", user=NAME)
         s = host.one
         s.name, s.page = f"claude-sandbox-vscode-{UID}-{s.run}", f"/plugins/vs-code/{s.run}/"
         said = where(host, s)
@@ -104,21 +99,21 @@ def vscode(host):
 
 
 def log(host) -> str:
-    return host.run("journalctl --user --no-pager -n 20 -u web-loopback; journalctl --no-pager -n 40 -o cat -t claude-sandbox-sandbox", user="root").said[-3000:]
+    return host.run("journalctl --no-pager -n 20 -o cat -t claude-sandbox-web; journalctl --no-pager -n 40 -o cat -t claude-sandbox-sandbox").said[-3000:]
 
 
 def through(host, path: str, ws: bool = False) -> list:
-    return asked(host, "127.0.0.1", PORT, f"127.0.0.1:{PORT}", path, ws)
+    got_ = asked(host, path, ws=ws)
+    return [got_.status, got_.body or got_.error]
 
 
 def where(host, s) -> dict:
     run = container(host, s.own)["Config"]["Labels"]["claude-sandbox.run"]
-    place = shlex.quote(host.checkout)
-    return json.loads(host.sh(f"{place}/.venv/bin/python - {place} {shlex.quote(run)}", user=NAME, input=WHERE))
+    return json.loads(as_a_driver(host, WHERE, run).said.splitlines()[-1])
 
 
-def direct(host, s, path: str, headers: dict, user: str = NAME) -> list:
-    return json.loads(host.python(DIRECT, json.dumps([s.where["host"], s.where["port"], path, headers]), user=user))
+def direct(host, s, path: str, headers: dict) -> list:
+    return inside(host, WEB, DIRECT, json.dumps([s.where["host"], s.where["port"], path, headers]))
 
 
 def got(host, s) -> list[dict]:
@@ -128,7 +123,7 @@ def got(host, s) -> list[dict]:
 
 def test_WEB_108_WEB_110_WEB_111_vs_code_is_served_through_the_web_ui_from_a_container_of_its_own(host, vscode):
     """WEB-108, WEB-110, WEB-111, SBX-13, SBX-23: VS Code in the run's container answers a request and a WebSocket made to the web UI server under /plugins/vs-code/<RUN_ID>/. The container runs as the user, without a
-    capability, on one network, which leads nowhere outside and has no other member; a driver is told the address it has there; Docker publishes no port of it."""
+    capability, on one network, which leads nowhere outside and whose one other member is the web UI's container; a driver is told where it is there; Docker publishes no port of it."""
     s = vscode()
     assert s.first[0] == 200, f"SBX-23: a driver was told where it is before it answers: {s.first}"
     status, said = through(host, f"{s.page}?folder=/workspace")
@@ -140,10 +135,9 @@ def test_WEB_108_WEB_110_WEB_111_vs_code_is_served_through_the_web_ui_from_a_con
     status = inside(host, s.name, "import json\nprint(json.dumps(dict(l.split(':', 1) for l in open('/proc/1/status').read().splitlines())))")
     assert int(status["CapEff"], 16) == int(status["CapPrm"], 16) == 0 and set(status["Uid"].split()) == {str(UID)}, f"WEB-111: {status}"
     assert not how["PortBindings"] and not how["PublishAllPorts"] and not any(c["NetworkSettings"]["Ports"].values()), f"WEB-111: it publishes {c['NetworkSettings']['Ports']}"
-    [(net, on)] = c["NetworkSettings"]["Networks"].items()
+    [net] = c["NetworkSettings"]["Networks"]
     network = json.loads(host.docker("network", "inspect", net))[0]
-    assert [m["Name"] for m in network["Containers"].values()] == [s.name] and network["Internal"], f"WEB-111: {network}"
-    assert on["IPAddress"] == s.where["host"], f"SBX-23: a driver is told {s.where['host']}, and the container has {on['IPAddress']}"
+    assert {m["Name"] for m in network["Containers"].values()} == {s.name, WEB} and network["Internal"], f"WEB-111, NET-03: {network}"
 
 
 def test_WEB_111_NET_05_vs_codes_container_reaches_no_other_and_none_reaches_it(host, vscode):
@@ -158,41 +152,24 @@ def test_WEB_111_NET_05_vs_codes_container_reaches_no_other_and_none_reaches_it(
     assert host.until(lambda: json.loads(host.python(REACHED, *agents))["reached"], 60), f"the check itself: this host does not reach the agent's container at any of {agents}"
     found = inside(host, s.name, REACHED, *services, *agents, *(f"{service}:{port}" for service, port in PORTS.items()))
     assert found["reached"] == [] and "00000000" not in found["routes"], f"WEB-111: VS Code's container has a way to {found}"
-    at = f"{s.where['host']}:{s.where['port']}"
-    assert json.loads(host.python(REACHED, at))["reached"] == [at], "RTM-08: the host does not reach it"
+    [address] = [e["IPAddress"] for e in container(host, s.name)["NetworkSettings"]["Networks"].values()]
+    at = f"{address}:{s.where['port']}"
+    assert opens(host, [(address, s.where["port"])], inside=WEB), "NET-03: the web UI's container does not reach it"
+    for user in (NAME, "root", "otto"):
+        assert json.loads(host.python(REACHED, at, user=user))["reached"] == [], f"RTM-08, SEC-113: a process of the host's, {user}'s, reaches it"
     for name in (s.agent, s.own, s.executor):
         assert inside(host, name, REACHED, at, f"{s.name}:{s.where['port']}")["reached"] == [], f"WEB-111, NET-05: {name} reaches VS Code's port"
 
 
-def test_WEB_111_vs_codes_container_reaches_what_listens_on_all_of_the_hosts_addresses_and_nothing_on_its_loopback(host, vscode):
-    """WEB-111, SEC-113 (accepted until stage 5): two programs of NAME's listen on the host, one on all its addresses, one on its loopback alone. VS Code's container, whose only neighbour is the host, connects to the first at its network's gateway address, and to the second neither there nor at 127.0.0.1, as to the web UI server, which listens on the
-    loopback alone too."""
-    s = vscode()
-    [net] = container(host, s.name)["NetworkSettings"]["Networks"]
-    [block] = [ipaddress.ip_network(c["Subnet"]) for c in json.loads(host.docker("network", "inspect", net))[0]["IPAM"]["Config"]]
-    [gateway] = [a for a in host.sh("hostname -I").split() if ":" not in a and ipaddress.ip_address(a) in block]  # the host's own address there: some engines leave the one they recorded empty
-    for name, address, port in (("open", "0.0.0.0", OPEN), ("loopback", "127.0.0.1", LOOPBACK)):
-        host.sh(f"systemd-run --user --quiet --unit=listens-{name} python3 -m http.server --bind {address} {port}", user=NAME)
-    try:
-        mine = [f"127.0.0.1:{OPEN}", f"127.0.0.1:{LOOPBACK}", f"127.0.0.1:{PORT}", f"{gateway}:{OPEN}"]
-        assert host.until(lambda: json.loads(host.python(REACHED, *mine))["reached"] == mine, 60), f"the check itself: this host does not reach each of {mine}"
-        assert host.until(lambda: inside(host, s.name, REACHED, f"{gateway}:{OPEN}")["reached"], 60), f"WEB-111: VS Code's container does not reach the host at {gateway}:{OPEN}"
-        found = inside(host, s.name, REACHED, *(f"{at}:{port}" for at in (gateway, "127.0.0.1") for port in (LOOPBACK, PORT)))
-        assert found["reached"] == [], f"WEB-111: VS Code's container reaches what listens on the host's loopback alone: {found['reached']}"
-    finally:
-        host.run("systemctl --user stop listens-open listens-loopback", user=NAME)
-
-
-def test_WEB_116_SEC_113_SEC_114_whoever_asks_without_the_secret_is_answered_403(host, vscode):
-    """WEB-116, SEC-113, SEC-114: the port answers every local user, the user themself, root and another, 403 without the secret, a WebSocket too, and VS Code gets none of it; with the secret, 32 bytes, it lets the
+def test_WEB_116_SEC_114_whoever_asks_without_the_secret_is_answered_403(host, vscode):
+    """WEB-116, SEC-114: from the web UI's container, the one place it is reached from, the port answers 403 without the secret, a WebSocket too, and VS Code gets none of it; with the secret, 32 bytes, it lets the
     request through. The web UI server's page has it nowhere."""
     s = vscode()
     secret = s.where["secret"]
     assert len(secret) >= 43, "SEC-114: fewer than 32 bytes, in hex or in base64"
-    for user in (NAME, "root", "otto"):
-        for headers in ({}, {PAGE: secret[::-1] + "x"}, WS):
-            status, said = direct(host, s, f"{s.page}?refused-{user}", headers, user)
-            assert status == 403, f"WEB-116: {user} with {sorted(headers)}: {status} {said[:300]}"
+    for headers in ({}, {PAGE: secret[::-1] + "x"}, WS):
+        status, said = direct(host, s, f"{s.page}?refused", headers)
+        assert status == 403, f"WEB-116: with {sorted(headers)}: {status} {said[:300]}"
     status, said = direct(host, s, f"{s.page}?let-in", {PAGE: secret})
     assert status == 200 and "?let-in" in said, f"WEB-116: with the secret: {status} {said[:300]}"
     paths = [g["path"] for g in got(host, s)]

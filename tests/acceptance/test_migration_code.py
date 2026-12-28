@@ -43,6 +43,13 @@ def test_MIG_01_no_other_code_goes_by_what_the_version_before_left():
     assert not wrong, "MIG-01: what the migration script alone is to know:\n  " + "\n  ".join(wrong)
 
 
+def test_MIG_01_INST_158_the_product_says_nothing_of_lingering_and_names_no_user_unit():
+    """MIG-01, INST-158, MIG-15: that lingering is needed no longer the migration script alone says, and the old units of the drivers and of the user's executor it alone knows: no other line of the product's code names `loginctl`, lingering or such a unit."""
+    pattern = r"\bloginctl\b|\blinger(ing)?\b|-linger\b|\bclaude-sandbox-(web|orchestrator|jobs)\.service\b"
+    wrong = [f"{path}:{n}: {line.strip()[:140]}" for path, text in product().items() for n, line in enumerate(text.splitlines(), 1) if re.search(pattern, line)]
+    assert not wrong, "INST-158:\n  " + "\n  ".join(wrong)
+
+
 def test_MIG_16_nothing_of_the_product_but_the_refusals_names_the_script():
     """MIG-16: so that one change can delete it, no code of the product but the two installers', which refuse (MIG-02, MIG-03), names the script; and these do."""
     names = {path for path, text in product().items() if re.search(r"migrate[-_]to[-_]stack", text)}

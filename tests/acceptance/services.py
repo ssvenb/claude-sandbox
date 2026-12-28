@@ -38,7 +38,7 @@ service's, the agent service's, the polling service's and the credential proxy's
 has them (DATA_FOLDERS, SANDBOX, AGENT, POLL, CREDPROXY), and the user's job executor (JOB-01), answer
 in the HOME of a test that uses `sb`, as
 install.sh and the stack have it answer on a user's machine (STK-06, JOB-03): its environment file, service
-key and tokens written where install.sh writes them (INST-88, SVC-29, SEC-99), the daemon started just before the test's
+key and tokens laid where the stack's containers have them (INST-88, STK-29, SEC-99, SEC-124), the daemon started just before the test's
 body runs (with the test's environment as its fixtures left it), answering by then, and stopped after it, with
 every process the test left behind that was handed its block (a run's executor, a session's holder). A checkout without
 the service, or whose service has no port in its manifest and so listens at no address, starts none.
@@ -624,7 +624,7 @@ class Wire:
 
 
 def driver_token(home) -> str:
-    """The driver's token in HOME `home`; where install.sh wrote no key there yet, one no service has a key of."""
+    """The driver's token in HOME `home`; where there is no key yet, one no service has a key of."""
     return token(home, "driver") if (Path(home) / KEY).is_file() else "driver." + "0" * 64
 
 

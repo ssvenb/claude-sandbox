@@ -11,8 +11,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import ADDRESSES, PORTS, addresses
-from acceptance.stack_host import HOME, NAME, STATE, Up, confined, host_image, kept
-from acceptance.stack_stub import EVERY
+from acceptance.stack_host import HOME, NAME, STATE, Up, confined, host_image, kept, token
 from acceptance.stack_runs import TOKEN, Runs, container, inside, lay_out, names, secret_of, token_of
 
 CODE = "/opt/claude-sandbox"  # ARCHITECTURE.md, The host image
@@ -70,14 +69,14 @@ def test_SBX_32_a_run_has_a_container_of_its_own_and_one_of_its_executors_of_the
         assert (labels.get("claude-sandbox.kind"), labels.get("claude-sandbox.session")) == (kind, s.id) and str(labels.get("claude-sandbox.run", "")).startswith(s.run), f"SBX-32: {labels}"
         assert "com.docker.compose.project" not in labels, f"SVC-38: {c['Name']} is the stack's"
         assert c["HostConfig"]["RestartPolicy"]["Name"] in ("", "no"), f"SBX-32: Docker starts {c['Name']} again: {c['HostConfig']['RestartPolicy']}"
-    assert set(names(host)) == {*(f"claude-sandbox-{n}-1" for n in EVERY), s.own, s.executor, s.agent}, f"SBX-32: {names(host)}"
+    assert set(names(host)) == {*(f"claude-sandbox-{n}-1" for n in host.services), s.own, s.executor, s.agent}, f"SBX-32: {names(host)}"
 
 
 def test_SBX_32_nothing_of_a_run_is_a_process_of_the_host_beside_its_containers(host, one):
-    """SBX-32, SVC-38: no holder, no run's process and no run's executor is a process of NAME's systemd: of the sandbox's own there run the drivers' units alone, and each process of a run's is in one of the run's containers."""
+    """SBX-32, SVC-38: no holder, no run's process and no run's executor is a process of NAME's systemd, nor is anything else of the sandbox's (INST-158), and each process of a run's is in one of the run's containers."""
     s = one()
     listed = host.sh("systemctl --user list-units --type=scope,service --state=running --no-legend --plain", user=NAME).splitlines()
-    assert not [line for line in listed if line.split()[0].startswith(("run-", "claude-sandbox-sandbox"))], f"SBX-32: {listed}"
+    assert not [line for line in listed if line.split()[0].startswith(("run-", "claude-sandbox"))], f"SBX-32: {listed}"
     inner = {pid for c in names(host) for pid in host.run(f"docker top {shlex.quote(c)} -eo pid").said.split()[1:]}
     holding = {line.split(None, 1)[0]: line for line in host.sh("ps -eo pid,args --no-headers").splitlines() if s.id in line or "holder.py" in line or "driver/host/__main__.py" in line}
     outside = {line for pid, line in holding.items() if pid not in inner and "ps -eo" not in line}
@@ -117,7 +116,7 @@ def test_SEC_116_the_drivers_token_is_in_the_runs_container_alone(host, one):
     """SEC-116, SBX-32: the secret of the run's container holds the driver's token (`driver`) and the holder's of this session (`holder`), the executor's its own (`token`); of the driver's, the holder's and the user's executor's tokens neither the executor's container nor the agent's has one, in
     a file or in a process's environment; the agent's has that of `container@<run>` and no other (SBX-36), which neither of the other two has; no container's definition has any, which whoever may ask Docker reads."""
     s = one()
-    driver, holder = host.sh(f"cat {STATE}/driver.token", user=NAME).strip(), f"holder@{s.id}"
+    driver, holder = token(host, "driver"), f"holder@{s.id}"
     run, executor = secret_of(host, s.own), secret_of(host, s.executor)
     assert run["driver"].strip() == driver and token_of(run["holder"]) == [holder], f"SBX-32: {sorted(run)}: {token_of(json.dumps(run))}"
     [mine] = token_of(executor["token"])

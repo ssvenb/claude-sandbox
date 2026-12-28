@@ -70,9 +70,11 @@ PARTS = {
         {"part": "the rest", "take": ""},
     ],
     "cross": [
-        # Each file with a host of its own (tests/acceptance/stack_host.py: systemd, a Docker Engine, the services' stack), which its tests share: one file, one worker.
-        {"part": "the services' stack on a host of its own", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
-            "stack", "stack_whose", "stack_broker", "stack_demo"))},
+        # The services' stack on a host of the test's own (tests/acceptance/stack_host.py: systemd, a Docker Engine, the services' stack). Each test leaves it as it found it, and together they
+        # take a quarter of an hour: each worker brings a host, and takes the next test.
+        {"part": "the services' stack on a host of its own", "dist": "load", "take": "tests/acceptance/test_stack.py"},
+        # Each file with such a host, which its tests share: one file, one worker.
+        {"part": "the stack's host: whose a container is, and the broker", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in ("stack_whose", "stack_broker"))},
         # A run's VS Code; and a run with every kind of container there is, VS Code's among them, for what none of them may have of the host.
         {"part": "the stack's host: VS Code", "take": "tests/acceptance/test_stack_vscode.py tests/acceptance/test_stack_vscode_real.py tests/acceptance/test_stack_boundaries.py"},
         # The same, but tests of half a minute and more, any of which may run on any host: each worker brings one, and takes the next test.
@@ -98,10 +100,24 @@ PARTS = {
             "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "migration_install", "migration_install_host", "services_install", "stack_install", "stack_options", "units"))])},
         # The host image for the container registry (host_image.py): one test builds it on the runner's own Docker, for minutes.
         {"part": "the host image for the registry", "dist": "load", "take": "tests/acceptance/test_ci_host_image.py"},
+        # The stack's keys, and run.sh as its thin client: a host each, side by side.
+        {"part": "the stack's host: the keys, and run.sh", "take": "tests/acceptance/test_stack_secrets.py tests/acceptance/test_stack_run_sh.py"},
+        # What the compose file's template may not open: the architecture check over a copy of the repository for each case, 20 s each; a worker has a copy of its own.
+        {"part": "the compose file's template", "dist": "load", "take": "tests/acceptance/test_stack_file.py"},
         # What the code and the workflows are to keep to: each check over a copy of the repository, some tens of seconds a file.
         {"part": "the repository's own checks", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
             "ci_auto_merge", "ci_lab", "ci_mermaid", "ci_parts", "ci_pull_request", "ci_push", "ci_trace", "code_owners", "core_names_no_plugin", "layers", "logging_code", "logging_container_code", "migration_code",
-            "documented", "plugin_web_dependencies", "service_contracts", "service_files", "stack_file", "storage_layers", "unit_commands", "user_files_code"))},
+            "documented", "plugin_web_dependencies", "service_contracts", "service_files", "storage_layers", "unit_commands", "user_files_code"))},
+        # The web server's image for it, by the same program.
+        {"part": "the web server's image for the registry", "dist": "load", "take": "tests/acceptance/test_ci_web_image.py"},
+        # The web UI's containers, whose web server's image is built on the test's host, and the orchestrator driver's: a host for each file, two side by side.
+        {"part": "the stack's host: the web UI", "take": "tests/acceptance/test_stack_web.py tests/acceptance/test_stack_orchestrator.py"},
+        {"part": "the stack's host: the web UI off loopback and behind the sign-in", "take": "tests/acceptance/test_stack_web_bind.py tests/acceptance/test_stack_web_sign_in.py"},
+        # 20 runs with a demo and VS Code each, on a runner of their own: a time is taken (NET-06).
+        {"part": "the stack's host: the web UI on the networks of 20 runs", "take": "tests/acceptance/test_stack_web_networks.py"},
+        {"part": "the stack's host: the web UI where a name server answers every name", "take": "tests/acceptance/test_stack_web_names.py"},
+        # What install.sh hands over of the web UI, over stand-ins, and the compose file as Docker reads it.
+        {"part": "the web UI's options", "dist": "load", "take": "tests/acceptance/test_web_options.py tests/acceptance/test_web_options_sign_in.py tests/acceptance/test_stack_file_web.py"},
         {"part": "run.sh, the launch, the chat bridges and the rest", "take": ""},
     ],
     "pages": [

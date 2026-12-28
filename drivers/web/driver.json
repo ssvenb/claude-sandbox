@@ -1,12 +1,19 @@
 {
   "name": "web",
-  "description": "The web UI's server.",
+  "description": "The web UI: its driver, behind the web server that hands out the pages, and the Google sign-in in front of both.",
   "flags": [
-    {"name": "--bind", "value": "HOST",
-     "help": "the service listens on HOST (a name or address, e.g. a VPN's) instead of loopback, without a login (bind only a private network, or use drivers/web/serve-oauth.py); a run without it puts the service back on loopback, with its login",
-     "unitArgs": {"unit": "claude-sandbox-web.service", "args": ["--bind", "{value}", "--insecure-no-login"]}}
-  ],
-  "launchers": [{"name": "claude-sandbox-web", "command": "serve.sh"}],
-  "units": [{"name": "claude-sandbox-web.service", "description": "claude-sandbox web UI",
-             "command": "serve.sh", "after": ["network-online.target"]}]
+    {"name": "--bind", "value": "HOST", "option": "web.address", "excludes": ["--sign-in"],
+     "help": "the web UI is reached at HOST, a name or an address of this machine's (a VPN's, say), in place of loopback, by whoever reaches it and without a login: name a private network's alone, or use --sign-in"},
+    {"name": "--port", "value": "N", "option": "web.port", "help": "the port it is reached at (8787)"},
+    {"name": "--allow-host", "value": "NAME", "option": "web.names", "repeat": true,
+     "help": "another name it may be opened by, such as a VPN's DNS name; .DOMAIN for any under it (repeatable)"},
+    {"name": "--sign-in", "value": "HOST", "option": "web.sign_in.host", "excludes": ["--bind"],
+     "help": "the web UI is reached behind a Google sign-in alone, at https://HOST, and each demo at a subdomain of HOST; takes the OAuth client from OAUTH2_PROXY_CLIENT_ID, OAUTH2_PROXY_CLIENT_SECRET and OAUTH2_PROXY_COOKIE_SECRET"},
+    {"name": "--sign-in-port", "value": "N", "option": "web.sign_in.port", "help": "the port of the sign-in, on every address of this machine (4180)"},
+    {"name": "--sign-in-domain", "value": "DOMAIN", "option": "web.sign_in.domain", "help": "the one email domain whose accounts it lets in (levatioai.com)"},
+    {"name": "--sign-in-flag", "value": "FLAG", "option": "web.sign_in.flags", "repeat": true,
+     "help": "a flag of oauth2-proxy's, such as --sign-in-flag=--cookie-expire=12h (repeatable): cookie-expire, cookie-refresh, prompt, banner, footer, reverse-proxy and its logging switches"},
+    {"name": "--tls-cert", "value": "FILE", "option": "web.sign_in.tls_cert", "help": "the sign-in serves HTTPS with this certificate, as FILE holds it now; without it a TLS proxy of yours stands in front"},
+    {"name": "--tls-key", "value": "FILE", "option": "web.sign_in.tls_key", "help": "the key of --tls-cert"}
+  ]
 }

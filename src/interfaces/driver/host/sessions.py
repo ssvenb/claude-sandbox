@@ -13,6 +13,7 @@ other driver sees it and may talk to it.
     held.wait(id)                       until that session has ended: its exit status
     held.list(), held.get(id), held.snapshot(id), held.prompt(id, …), held.tell(id, command),
     held.side(id, …), held.stop(id), held.remove(id), held.attach(id), held.watch()
+    go_by(token)                        the driver's token, for the driver that has no file of it: run.sh, once and before connect() (SEC-125)
     held.plugins_of(project, run_id, group)   the plugins that run started with, its role's included
                                         (WEB-305): None where it is not open on the sandbox service
 
@@ -35,6 +36,7 @@ from __future__ import annotations
 import os
 import time
 
+from interfaces.service.host import client as _services
 from interfaces.service.host import sandbox as _client
 from interfaces.service.host.sandbox import RUN_ID, Conflict, NotFound, pictures  # noqa: F401  what a driver hears a refusal as, and checks a first message with
 
@@ -157,6 +159,11 @@ class Sessions(_client.Client):
             if name in (s["id"], s["run_id"]):
                 return s
         raise NotFound(f"no session {name!r}: `--list` says which there are")
+
+
+def go_by(token: str) -> None:
+    """This process is the driver by `token` from now on, at every service; it stays in its memory."""
+    _services.hold({"driver": token})
 
 
 def connect(env=None) -> Sessions:

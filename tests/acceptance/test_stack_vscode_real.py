@@ -11,7 +11,8 @@ import pytest
 from acceptance import stack_host  # by this import test_ci_parts.py finds the files that bring a host of their own
 from acceptance.stack_host import NAME
 from acceptance.stack_runs import container, inside
-from acceptance.test_stack_vscode import PAGE, PORT, WS, direct, through, vscode, with_vscode  # noqa: F401  vscode: the fixture
+from acceptance.web_stack import PORT, WEB
+from acceptance.test_stack_vscode import PAGE, WS, direct, through, vscode, with_vscode  # noqa: F401  vscode: the fixture
 
 ASSET = "out/vs/code/browser/workbench/workbench.js"
 # VS Code's own first words on its editor's WebSocket (its remote protocol: a message has 13 bytes before it, its kind, two counters and its length): it is told `auth` and answers `sign`. With whoever's python has `websockets`.
@@ -47,23 +48,24 @@ def host():
     yield from with_vscode()
 
 
-def editor(host, s, at: str, headers: dict) -> list:
-    """[status, the server's first message] of the editor's WebSocket at `at` (host:port)."""
+def editor(host, s, at: str, headers: dict, inside_: str | None = None) -> list:
+    """[status, the server's first message] of the editor's WebSocket at `at` (host:port), asked on the host or in the container `inside_`."""
     commit = next(e.partition("=")[2] for e in container(host, s.name)["Config"]["Env"] if e.startswith("VSCODE_COMMIT="))
     url = f"ws://{at}{s.page}stable-{commit}?reconnectionToken=0a1b2c3d-0000-4000-8000-000000000001&reconnection=false&skipWebSocketFrames=false"
-    return json.loads(host.sh(f"{shlex.quote(host.checkout)}/.venv/bin/python - {shlex.quote(json.dumps([url, f'http://{at}', headers]))}", user=NAME, input=EDITOR))
+    python = f"docker exec -i {inside_} /opt/venv/bin/python" if inside_ else f"{shlex.quote(host.checkout)}/.venv/bin/python"
+    return json.loads(host.sh(f"{python} - {shlex.quote(json.dumps([url, f'http://{at}', headers]))}", user="root" if inside_ else NAME, input=EDITOR))
 
 
 def test_WEB_110_SBX_23_the_real_vs_code_answers_as_soon_as_it_is_said_to_be_there(host, vscode):  # noqa: F811
     """WEB-110, SBX-23, WEB-108: the plugin's own image is built and VS Code started in it: the first request made where the driver is told it is, right after that, is answered with VS Code's page; so is one through
-    the web UI server, on the run's mirror; and the container is on one network, which leads nowhere outside and nobody else is on (WEB-111)."""
+    the web UI server, on the run's mirror; and the container is on one network, which leads nowhere outside and which the web UI's container alone is on besides (WEB-111)."""
     s = vscode()
     assert s.first[0] == 200 and "workbench" in s.first[1], f"SBX-23: the first request was answered {s.first[0]} {s.first[1][:500]}"
     status, said = through(host, f"{s.page}?folder=/workspace")
     assert status == 200 and "workbench" in said and s.page.rstrip("/") in said, f"WEB-108: {status} {said[:500]}"
     [net] = container(host, s.name)["NetworkSettings"]["Networks"]
     network = json.loads(host.docker("network", "inspect", net))[0]
-    assert network["Internal"] and [m["Name"] for m in network["Containers"].values()] == [s.name], f"WEB-111: {network}"
+    assert network["Internal"] and {m["Name"] for m in network["Containers"].values()} == {s.name, WEB}, f"WEB-111: {network}"
 
 
 def test_WEB_116_WEB_108_the_editors_files_and_its_websocket_come_through_whole(host, vscode):  # noqa: F811
@@ -80,19 +82,19 @@ def test_WEB_116_WEB_108_the_editors_files_and_its_websocket_come_through_whole(
 print(json.dumps(hashlib.sha256(open(file, "rb").read()).hexdigest()))""", ASSET)
     assert its != hashlib.sha256(b"").hexdigest()
     for way, (host_, port, headers) in {"at its port": (s.where["host"], s.where["port"], secret), "through the web UI": ("127.0.0.1", PORT, {})}.items():
-        assert json.loads(host.python(FETCH, json.dumps([host_, port, path, headers]))) == [200, its], f"WEB-108: {way} {path} is not what VS Code has"
+        given = json.dumps([host_, port, path, headers])
+        assert (inside(host, WEB, FETCH, given) if headers else json.loads(host.python(FETCH, given))) == [200, its], f"WEB-108: {way} {path} is not what VS Code has"
     for way, (where, headers) in {"at its port": (at, secret), "through the web UI": (f"127.0.0.1:{PORT}", {})}.items():
-        status, said = editor(host, s, where, headers)
+        status, said = editor(host, s, where, headers, WEB if headers else None)
         assert status == 101 and said.get("type") == "sign", f"WEB-108: {way} the editor's WebSocket was answered {status} {said}"
 
 
 def test_WEB_116_SEC_114_the_real_vs_code_answers_nothing_without_the_secret(host, vscode):  # noqa: F811
-    """WEB-116, SEC-114: its page, a file of its and the editor's WebSocket, asked at its port without the secret or with another, by the user and by another local user: 403."""
+    """WEB-116, SEC-114: its page, a file of its and the editor's WebSocket, asked at its port, in the web UI's container, without the secret or with another: 403."""
     s = vscode()
     at = f"{s.where['host']}:{s.where['port']}"
     for headers in ({}, {PAGE: "0" * len(s.where["secret"])}):
-        for user in (NAME, "otto"):
-            for path, more in ((s.page, {}), ("/", {}), (f"{s.page}static/{ASSET}", {}), (f"{s.page}version", {}), (f"{s.page}stable-x", WS)):
-                status, said = direct(host, s, path, {**headers, **more}, user)
-                assert status == 403 and "workbench" not in said, f"WEB-116: {user} at {path} with {sorted(headers)}: {status} {said[:300]}"
-        assert editor(host, s, at, headers) == [403, ""], f"WEB-116: the editor's WebSocket opens with {sorted(headers)}"
+        for path, more in ((s.page, {}), ("/", {}), (f"{s.page}static/{ASSET}", {}), (f"{s.page}version", {}), (f"{s.page}stable-x", WS)):
+            status, said = direct(host, s, path, {**headers, **more})
+            assert status == 403 and "workbench" not in said, f"WEB-116: {path} with {sorted(headers)}: {status} {said[:300]}"
+        assert editor(host, s, at, headers, WEB) == [403, ""], f"WEB-116: the editor's WebSocket opens with {sorted(headers)}"

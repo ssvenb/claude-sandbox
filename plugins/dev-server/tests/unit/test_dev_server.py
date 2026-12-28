@@ -320,12 +320,12 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_lists_wher
     until(lambda: published(sb), "the demo")
     [item] = items_of(sb)
     # The run's entry of the plugin data service (DATA-10), in the diagnostics' format (LOG-15, LOG-10).
-    assert re.search(rf"^\d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d INFO dev-server: run abc123: "
-                     rf"the demo sandbox-demo-abc123 serves at {re.escape(ADDRESS)}:5173$", demo_log(sb), re.M), demo_log(sb)
+    assert re.search(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d INFO dev-server: run abc123: "
+                     r"the demo sandbox-demo-abc123 serves at its port 5173$", demo_log(sb), re.M), demo_log(sb)
     s.finish()
     assert passed(s) == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]}  # the sandbox's own
     assert item == {"run_id": "abc123", "ref": "demo", "demo": True, "port": 5173,  # marked: the dashboard puts it on the branch (WEB-229)
-                    "address": ADDRESS, "title": "The run's checkout, served by sandbox-demo-abc123"}  # what the web UI relays to
+                    "container": "sandbox-demo-abc123", "title": "The run's checkout, served by sandbox-demo-abc123"}  # what the web UI relays to, by its name
     [create] = docker.created()
     assert f"{mirror}:/workspace:rw" in binds(create)
     assert not create["HostConfig"].get("PortBindings") and not create["HostConfig"].get("PublishAllPorts")
@@ -343,16 +343,18 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_lists_wher
 
 
 def test_dev_server_demo_that_does_not_start_warns_the_runs_user_and_logs_why(sb, hosted, capfd):
-    """LOG-05: the demo failing to start (here: its container is given no address), its user
+    """LOG-05: the demo failing to start (here: there is a container of its name that is not the run's), its user
     warned, what failed and that the run goes on; LOG-15: an error line of demo.log."""
-    sb.docker().running("sandbox-abc123", image="sha256:" + "a" * 64)
+    docker = docker_of(sb)
+    docker.running("sandbox-abc123", image="sha256:" + "a" * 64)
+    docker.running("sandbox-demo-abc123")
     sb.config(DEMO)
     s = hosted("dev-server")
     until(lambda: " ERROR dev-server: " in demo_log(sb), "the demo's failure")
     err = capfd.readouterr().err
     assert "⚠️  dev-server: the demo sandbox-demo-abc123 did not start: " in err and "the run goes on without it" in err, err
-    assert re.search(r" ERROR dev-server: run abc123: the demo sandbox-demo-abc123 did not start: its container has no address on its outbound network; the run goes on without it",
-                     demo_log(sb)), demo_log(sb)
+    assert re.search(r" ERROR dev-server: run abc123: the demo sandbox-demo-abc123 did not start: .*sandbox-demo-abc123.*; the run goes on without it", demo_log(sb)), demo_log(sb)
+    assert items_of(sb) == []
     s.finish()
 
 
@@ -387,8 +389,7 @@ def test_dev_server_keeps_a_runs_demo_as_its_entry_items_and_shows_every_runs():
 @pytest.mark.parametrize("role, settings", [("1", {}), ("0", {}), ("1", {"port": None}), ("1", {"run": False}), ("1", {"command": ""}), ("1", {"port": "80"})],
                          ids=["a demo", "the role has none", "no port", "not run", "no command", "refused"])
 def test_dev_server_lists_no_demo_an_earlier_session_of_the_run_left_behind(role, settings):
-    """WEB-249, WEB-330: the item of a session whose exit hook never ran (a power cut) names an address that may be another
-    container's by now: it goes as the run starts again, with a demo this time or without; a new one is listed once it is up."""
+    """WEB-249, WEB-330: the item of a session whose exit hook never ran (a power cut): it goes as the run starts again, with a demo this time or without; a new one is listed once it is up."""
     plugin = load("plugins/dev-server/plugin.py")
     config = {k: v for k, v in {"command": "serve", "port": 5173, **settings}.items() if v is not None}
     data, exits, up = FakeData(run="abc123-00000000"), [], []
@@ -403,7 +404,7 @@ def test_dev_server_lists_no_demo_an_earlier_session_of_the_run_left_behind(role
     run = SimpleNamespace(data=data, env={"RUN_ID": "abc123", "SANDBOX_DEMO": role}, runtime=runtime, die=die, on_exit=exits.append, name="dev-server",
                           config=lambda filter=".", default=None: plugin_config({"PROJECT_CONFIG_JSON": json.dumps({"plugins": {"dev-server": config}})}, "dev-server", filter, default),
                           pass_value=lambda *_: None, plugin_siblings=lambda: [], plugin_spec=lambda *_: [], workspace_mirror=lambda: "mirror", register_container=lambda spec: spec["name"])
-    plugin.publish(run, {"run_id": "abc123", "demo": True, "port": 5173, "address": "198.18.0.2"})
+    plugin.publish(run, {"run_id": "abc123", "demo": True, "port": 5173, "container": "of-before"})
     view = SimpleNamespace(data=data)
     try:
         if settings.get("port") == "80":
@@ -415,7 +416,7 @@ def test_dev_server_lists_no_demo_an_earlier_session_of_the_run_left_behind(role
         up.append(True)
         if role == "1" and not settings:
             until(lambda: plugin.demos(view)["live"], "the new demo")
-            assert [i["address"] for i in plugin.demos(view)["live"]] == ["198.18.0.9"]
+            assert [i["container"] for i in plugin.demos(view)["live"]] == ["sandbox-demo-abc123"]
     finally:
         for fn in exits:
             fn()
@@ -586,7 +587,7 @@ def test_dev_server_shows_each_runs_demo_from_the_entry_its_host_stage_keeps(sb,
     daemon = data_daemon(sb.home, sb._env({}))
     try:
         assert viewed()["live"] == []  # no demo yet
-        demo = {"run_id": "abc123", "ref": "demo", "demo": True, "port": 5173, "address": ADDRESS, "title": "The run's checkout, served by sandbox-demo-abc123"}
+        demo = {"run_id": "abc123", "ref": "demo", "demo": True, "port": 5173, "container": "sandbox-demo-abc123", "title": "The run's checkout, served by sandbox-demo-abc123"}
         run = "abc123-00000000"
         assert "ok" in open_run(sb.home, run, {"HOME": str(sb.home)}, name="plugin-data")
         assert "ok" in ask(sb.home, "put", {"scope": "run", "key": "items", "data": json.dumps([demo, 3])}, f"plugin:dev-server@{run}")

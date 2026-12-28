@@ -41,9 +41,9 @@ only then (SBX-26).
                                         that asks (MIR-01, MIR-08), gone once the run is over (MIR-04)
     runtime(op, args?)                  an operation of the runtime port (layer 2) on the user's own
                                         containers and images (SBX-11, SBX-12), those of PORT
-    register_container(spec)            a container started and tied to the run's session (SBX-13), with `outbound` or
-                                        `host_access` on a network of its own (NET-04, WEB-111), and one that takes routes on another with the
-                                        credential proxy (NET-03): its name; removed as the run closes (SBX-14), before its job runs its
+    register_container(spec)            a container started and tied to the run's session (SBX-13), with `outbound` on a
+                                        network of its own that leads out (NET-04), and, `served` or taking routes, on another with the web UI's
+                                        container and the credential proxy (NET-03): its name; removed as the run closes (SBX-14), before its job runs its
                                         on_exit hooks, or as the daemon starts again (SBX-15)
     start_process(name, command, files?, serves?)   the program `command` in a container of its own, tied to the run's session (SBX-38): its name. `files`: of the
                                         run's plan, {path in it: base64}; `serves`: the port at which it serves the agent (SBX-39). As the run closes
@@ -1541,7 +1541,7 @@ class Sandbox(Service):
             raise Error("refused", f"{what}: labels: '{label}' is a label the sandbox keeps for itself")
         if workload.get("networks"):  # an empty list names none
             raise Error("refused", f"{what}: networks: a container's networks are the sandbox service's to give: ask for a way out "
-                                   "with register_container's outbound, or for the host's processes to reach it with host_access")
+                                   "with register_container's outbound, or for the web UI to reach it with served")
         for mount in workload.get("mounts") or []:
             source = mount["source"]
             if self.own.mounts(call.run, call.caller, source, "secret" in source or mount.get("readonly") is True):
@@ -1553,18 +1553,16 @@ class Sandbox(Service):
         """SBX-13: the container started, tied to the run's session first, so that whatever becomes of this
         daemon meanwhile it is removed with it; the one of its name the caller registered before removed
         before. SBX-16: none for a session that has ended, or ends as it starts. With `outbound` it is on a network of its
-        own that leads out (NET-04), with `host_access` on one that only the host's processes reach it on (WEB-111, RTM-08); one that takes routes on one
-        with the credential proxy too (NET-03), which it calls with its own token (SBX-36); any other on none."""
+        own that leads out (NET-04); where it takes routes, or is `served`, on one of its own that leads nowhere, with the credential proxy, which it calls with its own
+        token (SBX-36), and with the web UI's container (NET-03); any other on none."""
         run, who_ = call.run, call.caller.identity
         if run is None:
             raise Error("refused", f"{who_} may not call register_container: it is no run's")
-        ways = {way: spec.get(way, False) for way in ("outbound", "host_access")}
+        ways = {way: spec.get(way, False) for way in ("outbound", "served")}
         spec = {k: v for k, v in spec.items() if k not in ways}
         for way, asked in ways.items():
             if not isinstance(asked, bool):
                 raise Error("refused", f"register_container: {way}: true or false")
-        if all(ways.values()):
-            raise Error("refused", "register_container: outbound or host_access: one of the two at most")
         try:
             name = check("workload.run", spec)["name"]
         except PortError as e:
@@ -1599,12 +1597,15 @@ class Sandbox(Service):
         with self.turn_of(f"session {sid}"):  # what is made here the session's end finds, or it was before
             if run.closed.is_set():
                 raise over
-            if any(ways.values()):
-                made.append(self.own.network(run, name, **ways))
-            if routed(spec):
-                kind = self.own.kind(name, "-routes")
-                made.append(f"{sid}-{kind}")  # before it is: one the credential proxy cannot be put on is there
-                own = self.contained.siblings(sid, run.id, kind)
+            if ways["outbound"]:
+                made.append(self.own.network(run, name))
+            kind = self.own.kind(name, "-beside")
+            if ways["served"] or routed(spec):
+                made.append(f"{sid}-{kind}")  # before it is: one that the credential proxy or the web UI cannot be put on is there
+            if not routed(spec) and ways["served"]:
+                self.contained.network(sid, run.id, kind, services=("web",))
+            elif routed(spec):
+                own = self.contained.siblings(sid, run.id, kind, ways["served"])
                 spec = {**spec, "env": {**(spec.get("env") or {}), **own["env"]}, "mounts": [*spec["mounts"], own["mount"]]}
         return {**spec, **({"networks": [{"name": network} for network in made]} if made else {})}
 

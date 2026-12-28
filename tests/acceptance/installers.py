@@ -186,7 +186,7 @@ class Host:
         self.systemd.rmdir()
 
     def linger(self, on: str):
-        """loginctl, saying of every user that lingering is `on` (yes or no: SVC-04)."""
+        """loginctl, saying of every user that lingering is `on` (yes or no: what INST-158 says is no matter)."""
         self.stub("loginctl", f'case "$*" in *show-user*--value*|*--value*show-user*) echo "{on}" ;; '
                               f'*show-user*) echo "Linger={on}" ;; esac\n')
 
@@ -234,7 +234,7 @@ class Host:
         environment `uv sync`, a stand-in here, would have made."""
         root = self.tmp / name
         root.mkdir()
-        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock", "agents", "plugins", "Dockerfile", ".dockerignore", ".venv"):
+        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock", "agents", "plugins", "Dockerfile", ".dockerignore", ".venv", "web"):
             (root / link).symlink_to(REPO / link)
         (root / "drivers").mkdir()
         for driver, (manifest, files) in drivers.items():
@@ -318,18 +318,15 @@ def file_hosts(host, *extra) -> dict:
 
 
 A = {"name": "a",
-     "flags": [{"name": "--a-opt", "value": "V", "help": "a's option",
-                "unitArgs": {"unit": "a.service", "args": ["--opt", "{value}"]}}],
-     "launchers": [{"name": "a-cmd", "command": "run.sh"}],
-     "units": [{"name": "a.service", "description": "a's service", "command": "serve.sh"}]}
+     "flags": [{"name": "--a-opt", "value": "V", "help": "a's option"}],
+     "launchers": [{"name": "a-cmd", "command": "run.sh"}]}
 B = {"flags": [{"name": "--b-switch", "help": "b's switch"}],
-     "launchers": [{"name": "b-cmd", "command": "b.sh"}],
-     "units": [{"name": "b.service", "description": "b's service", "command": "b.sh"}]}
+     "launchers": [{"name": "b-cmd", "command": "b.sh"}]}
 
 
 def drivers(host, a=A, b=B, a_hook=None, name="checkout"):
-    """A checkout with drivers `a` (a hook, a flag to its unit, a launcher, a user unit), `b` (a
-    switch, a launcher, a user unit) and `c` (no manifest). Each hook says
+    """A checkout with drivers `a` (a hook, a flag, a launcher), `b` (a switch, a launcher) and `c`
+    (no manifest). Each hook says
     in the log what it was run with: its driver, SANDBOX*, INSTALL_*, DRIVER_FLAG_*, and `linked`
     where a's launcher is linked already."""
     said = (f'echo "hook $(basename "$(dirname "$0")") $(id -un) $(env | grep -E "^(SANDBOX|INSTALL_|DRIVER_FLAG_)" | sort | tr "\\n" " ")'

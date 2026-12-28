@@ -171,7 +171,7 @@ def test_WEB_296_PLG_27_GH_17_picking_an_offers_option_deletes_the_session_and_t
     assert not p.locator(DIALOG).count(), \
         f"asked again after its option was picked: {p.locator(DIALOG).all_inner_texts()}"
     assert gone(board, s), "the session was not deleted"
-    assert actions(board, 1) == ["github close-pr 3"]
+    assert actions(board, 1) == ["a-plugin close-pr 3"]
 
 
 # --- WEB-297: ask-only offers get a Yes/No notice of their own -------------------------------------------
@@ -186,9 +186,9 @@ def notice(p, text):
 
 
 @pytest.mark.parametrize("pick, answers, done", [
-    ("Close Session", {"5": "Yes", "6": "No"}, ["github close-pr 5"]),
+    ("Close Session", {"5": "Yes", "6": "No"}, ["a-plugin close-pr 5"]),
     ("Close Session", {"5": "No", "6": "No"}, []),
-    (OPTION, {"5": "No", "6": "Yes"}, ["github close-pr 3", "github close-pr 6"]),
+    (OPTION, {"5": "No", "6": "Yes"}, ["a-plugin close-pr 3", "a-plugin close-pr 6"]),
 ], ids=["close-yes-no", "close-no-no", "option-no-yes"])
 def test_WEB_297_PLG_27_each_ask_only_offer_is_a_yes_no_notice_and_only_yes_and_the_picked_option_are_tidied(board, pick, answers, done):
     offer(board, pr(3, option=OPTION), pr(5, ask="Close #5 too?"), pr(6, ask="Close #6 too?"))

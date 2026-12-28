@@ -1712,8 +1712,7 @@ class Sandbox(Service):
             raise
         started = self._ids({"mark": mark})
         if run.closed.is_set():
-            for cid in started:
-                self._ask("workload.remove", {"name": cid})
+            self._gone(entry, started)
             raise over
         if started:  # else it has ended, and is gone, by now
             tie(id=started[0])
@@ -1722,11 +1721,15 @@ class Sandbox(Service):
         """The container that `entry` of the record is of, by its id: none where there is none, or its start was cut short before there was one."""
         return [entry["id"]] if entry.get("id") else [c["id"] for c in self._ask("workload.list", {"labels": {TIED: entry["mark"]}})]
 
-    def _removed(self, entry: dict) -> None:
-        for cid in self._ids(entry):
-            if "secret" in entry:  # a plugin's process's (SBX-60)
+    def _gone(self, entry: dict, ids: list[str]) -> None:
+        """The entry's containers removed, the log of a plugin's process kept first (SBX-60)."""
+        for cid in ids:
+            if "secret" in entry:
                 self.contained.kept(entry["session"], cid)
             self._ask("workload.remove", {"name": cid})
+
+    def _removed(self, entry: dict) -> None:
+        self._gone(entry, self._ids(entry))
         if "secret" in entry:
             self._ask("secret.remove", {"name": entry["secret"]})
 

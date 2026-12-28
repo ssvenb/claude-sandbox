@@ -495,6 +495,33 @@ def test_SBX_60_the_end_of_each_containers_log_is_answered_while_it_runs_and_onc
     hold.let_go()
 
 
+def test_SBX_60_SBX_16_the_log_of_a_plugins_process_whose_run_closes_as_it_starts_is_kept(sb):
+    """Regression: its container was removed by who had started it, and its log with it."""
+    sid, going, go, said = sb.session(plan=PLAN), sandbox_daemon.threading.Event(), sandbox_daemon.threading.Event(), []
+    sb.hold(sid), sb.open(sid)
+    job = (e := sb.executes()).job()
+    p, name = RunSandbox(token(sb.home, f"agent:a@{RUN}"), sb.env), f"claude-sandbox-plugin-{sid}-a-late"
+    sb.fake.log[name] = "its last words"
+
+    def starts(args):
+        if args["name"] == name:
+            going.set(), go.wait(10)
+    sb.fake.fails["workload.run"] = starts
+
+    def asks():
+        with pytest.raises(Error, match="its run's session has ended") as no:
+            p.start_process("late", ["/w"])
+        said.append(no.value.kind)
+    asking = sandbox_daemon.threading.Thread(target=asks, daemon=True)
+    asking.start()
+    assert going.wait(10)
+    e.tell(job, exit=0, last=True)
+    sb.driver.close_run(RUN)
+    go.set()
+    asking.join(10)
+    assert said == ["refused"] and name not in sb.fake.workloads and logs(sb, sid).get(name) == "its last words"
+
+
 @pytest.mark.parametrize("op", ["workload.log", "log.put"])
 def test_SBX_60_a_log_that_cannot_be_had_or_kept_is_said_and_holds_up_no_removal(sb, monkeypatch, op):
     sid, said, real = sb.session(), [], sb.svc.sessions.store.ask

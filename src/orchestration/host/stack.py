@@ -224,7 +224,11 @@ def build_web_server(root: Path) -> None:
 # --- what install.sh was asked for of the stack (STK-28) --------------------------------------------------------
 
 def options(root: Path) -> None:
-    asked, drivers = json.load(sys.stdin), docker.root_stack.of_the_drivers(docker.root_stack.manifests(root / DRIVERS))
+    asked = json.load(sys.stdin)
+    try:
+        drivers = docker.root_stack.of_the_drivers(docker.root_stack.manifests(root / DRIVERS))
+    except docker.root_stack.Refused as e:  # SEC-146
+        raise Die(str(e)) from None
     found, shown = {"without": [name for name in asked["without"] if name in drivers["containers"]], "flags": asked["flags"]}, (drivers["published"] or {}).get("driver")
     if shown and shown not in found["without"]:
         found[shown] = reached(root, {option.removeprefix(f"{shown}."): its for option, its in asked["given"].items() if option.startswith(f"{shown}.")})

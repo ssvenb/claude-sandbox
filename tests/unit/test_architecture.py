@@ -596,7 +596,7 @@ def test_NET_10_NET_11_a_network_that_two_drivers_declare_is_refused_naming_both
     shown = json.loads((DRIVERS / A_PUBLISHED_DRIVER / "driver.json").read_text())
     other = {"networks": {name: {}}, "containers": {"z": {"command": ["main.py"], "networks": ["services", name]}}}
     root_stack().with_drivers((REPO / TEMPLATE).read_text(), {A_PUBLISHED_DRIVER: shown, "z": {**other, "networks": {"its-own": {}}, "containers": {"z": {"command": ["main.py"], "networks": ["services", "its-own"]}}}})
-    with pytest.raises(root_stack().Refused, match=f"{A_PUBLISHED_DRIVER} and z both declare the network {name}"):
+    with pytest.raises(root_stack().Refused, match=f"networks: {name}: drivers/{A_PUBLISHED_DRIVER}/driver.json and drivers/z/driver.json both declare it"):
         root_stack().with_drivers((REPO / TEMPLATE).read_text(), {A_PUBLISHED_DRIVER: shown, "z": other})
 
 
@@ -607,7 +607,7 @@ def test_NET_10_a_driver_declares_no_network_of_the_services():
 
 def test_CMP_14_two_drivers_that_are_both_published_are_refused():
     shown = {"containers": {"a": {}}, "published": {"asks": "a"}}
-    with pytest.raises(root_stack().Refused, match="the drivers a and b are both published"):
+    with pytest.raises(root_stack().Refused, match="drivers/a/driver.json and drivers/b/driver.json are both published"):
         root_stack().of_the_drivers({"a": shown, "b": shown})
 
 

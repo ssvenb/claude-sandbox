@@ -6,6 +6,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -160,6 +161,69 @@ def test_STK_02_the_file_is_the_users_from_the_template_whatever_their_home_is_c
 @pytest.mark.parametrize("uid, home", [("0", "/root"), ("1000", "home/x"), ("1000", "/home/x\nservices: {}")])
 def test_STK_02_no_file_is_made_for_root_or_for_a_home_that_is_no_path(uid, home):
     refused(lambda: stack.render(TEMPLATE, uid, "1000", home, "10.77.0.0/16", drivers=DRIVERS))
+
+
+# What a manifest may not say (SEC-146): (how the published driver's is changed, how the other's is, what the message says beside the manifest's path).
+OTHER = {"command": ["main.py"], "networks": ["services"]}
+REFUSED = {
+    **{f"a container called {name}": (None, lambda o, name=name: o["containers"].update({name: OTHER}), f"containers: {name}: the stack has one of that name itself")
+       for name in ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "delegation", "poll", "sweep", "user-executor")},
+    **{f"another driver's container, {name}": (None, lambda o, name=name: o["containers"].update({name: OTHER}), f"containers: {name}: drivers/{A_DRIVER}/driver.json and drivers/{SHOWN}/driver.json both declare it")
+       for name in (SHOWN, "a-server", "sign-in")},
+    **{f"another driver's network, {name}": (None, lambda o, name=name: o.update(networks={name: {}}), f"networks: {name}: drivers/{A_DRIVER}/driver.json and drivers/{SHOWN}/driver.json both declare it")
+       for name in ("pages", "signed", "front")},
+    "the services' network": (None, lambda o: o.update(networks={"services": {}}), "networks: services: the stack has one of that name itself"),
+    **{f"a network called {name}": (None, lambda o, name=name: o.update(networks={name: {}}), f"networks: {name}: @{name.upper()}@ is the user's in the template") for name in ("uid", "gid", "home")},
+    "a network of another driver's": (None, lambda o: o["containers"][A_DRIVER].update(networks=["services", "pages"]), f"containers: {A_DRIVER}: networks: each is"),
+    "another image on the services' network": (None, lambda o: o["containers"].update(more={"image": "claude-sandbox-web-server"}), "containers: more: networks: null: one of another image"),
+    "a shared network that leads out": (None, lambda o: (o.update(networks={"own": {}}), o["containers"].update(b={**OTHER, "networks": ["own"]}, c={**OTHER, "networks": ["own"]})), "networks: own: containers share it"),
+    "two published": (None, lambda o: o.update(published={"asks": A_DRIVER}), f"drivers/{A_DRIVER}/driver.json and drivers/{SHOWN}/driver.json are both published"),
+    "the sign-in on the program's network": (lambda m: (m["published"]["signIn"].update(network="pages"), m["containers"]["sign-in"].update(networks=["front", "pages"])), None, "published: signIn: network: pages: "),
+    "published on the program's network": (lambda m: (m["published"].update(network="pages"), m["containers"]["sign-in"].update(networks=["pages", "signed"])), None, "published: network: pages: "),
+    "published on the sign-in's network": (lambda m: (m["published"].update(network="signed"), m["containers"]["sign-in"].update(networks=["signed"])), None, "published: signIn: network: signed: "),
+    **{f"published on {name}": (lambda m, name=name: m["published"].update(network=name), None, "published: network: ") for name in ("services", "nowhere", None, ["front"])},
+    **{f"the sign-in on {name}": (lambda m, name=name: m["published"]["signIn"].update(network=name), None, "published: signIn: network: ") for name in ("services", "nowhere", None, ["front"])},
+    "published as nothing": (lambda m: m.update(published={}), None, "published: asks: null"),
+    "no sign-in": (lambda m: m["published"].pop("signIn"), None, "published: signIn: "),
+    **{f"no such {field}": (lambda m, field=field: m["published"].update({field: "nobody"}), None, f"published: {field}: \"nobody\"") for field in ("asks", "container")},
+    "no such container of the sign-in": (lambda m: m["published"]["signIn"].update(container="nobody"), None, "published: signIn: container: \"nobody\""),
+    "the sign-in is the published container": (lambda m: (m["published"].update(container="sign-in"), m["containers"].pop("a-server"), m["containers"]["sign-in"].pop("after")), None, "containers: sign-in: networks: "),
+    "a further container on one of the three": (lambda m: m["containers"].update(more={"image": "claude-sandbox-web-server", "networks": ["front"]}), None, "containers: more: networks: "),
+    **{f"the web server is handed the {what}": (lambda m, what=what: m["containers"]["a-server"].update(handed={what: "/x"}), None, f"containers: a-server: handed: {what}: ") for what in ("settings", "certificate", "key")},
+    **{f"another driver's container is handed the {what}": (None, lambda o, what=what: (o.update(networks={"own": {}}), o["containers"].update(more={"image": "claude-sandbox-web-server", "networks": ["own"], "handed": {what: "/x"}})),
+                                                          f"containers: more: handed: {what}: ") for what in ("settings", "certificate", "key")},
+}
+
+
+def checkout(folder, shown=None, other=None):
+    """A checkout's template and stand-in drivers in that folder, their manifests changed by these; the template's path."""
+    template = folder / "src/broker/compose.yml"
+    template.parent.mkdir(parents=True)
+    template.write_text(TEMPLATE)
+    for name, change in ((SHOWN, shown), (A_DRIVER, other)):
+        manifest = json.loads((DRIVERS / name / "driver.json").read_text())
+        if change:
+            change(manifest)
+        (folder / "drivers" / name).mkdir(parents=True)
+        (folder / "drivers" / name / "driver.json").write_text(json.dumps(manifest))
+    return template
+
+
+def rendering(template):
+    return subprocess.run([sys.executable, "-I", "-B", stack.__file__, "render", str(template), "1000", "1000", "/home/u", "10.77.0.0/16"], capture_output=True, text=True, check=False)
+
+
+@pytest.mark.parametrize("shown, other, says", REFUSED.values(), ids=REFUSED)
+def test_SEC_146_no_file_is_made_of_a_manifest_that_does_not_hold_to_the_rules_and_the_message_names_it(tmp_path, shown, other, says):
+    done = rendering(checkout(tmp_path, shown, other))
+    assert (done.returncode, done.stdout) == (1, "") and done.stderr.count("\n") == 1, "not refused, or not in one line"
+    assert f"drivers/{A_DRIVER if other else SHOWN}/driver.json" in done.stderr and says in done.stderr
+
+
+def test_SEC_146_a_file_is_made_of_manifests_that_hold_to_them(tmp_path):
+    """Among them a driver with a network of its own that leads out, whose container of another image is handed whom the host trusts."""
+    done = rendering(checkout(tmp_path, None, lambda o: (o.update(networks={"own": {}}), o["containers"].update(more={"image": "claude-sandbox-web-server", "networks": ["own"], "handed": {"authorities": "/x"}}))))
+    assert (done.returncode, done.stderr) == (0, "") and "\n  more:\n" in done.stdout
 
 
 @pytest.mark.parametrize("wrong, said", [("a link", "is a link"), ("its group's to write", "can be written by others"), ("others' to write", "can be written by others"),

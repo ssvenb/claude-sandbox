@@ -92,6 +92,7 @@ DEMO_PORTS = range(17840, 17872)  # in the published container the same
 WAITS = "published.waits"  # under STAGE: the published container is left out until its address is there (STK-31)
 HOST_NAME = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?")
 GIVEN = ("settings", "certificate", "key", "authorities")
+USERS = ("UID", "GID", "HOME")  # what the template has of its user, each as @NAME@
 SIGN_IN = "sign-in"  # in KEPT/<uid>: what the sign-in's container has mounted, each of GIVEN
 HANDED = f"{SIGN_IN}."  # and under STAGE
 AUTHORITIES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem")  # where systems keep those they trust: the first there is (STK-16)
@@ -132,7 +133,7 @@ def render(template, uid, gid, home, within, drivers=None):
     lines = [line for line in template.splitlines(keepends=True) if not line.lstrip().startswith("#")]
     text, its = with_drivers("".join(lines), manifests(drivers))
     last = ipaddress.ip_network(within).broadcast_address
-    values = {"UID": str(int(uid)), "GID": str(int(gid)), "HOME": quoted(os.path.normpath(home)),
+    values = {**dict(zip(USERS, (str(int(uid)), str(int(gid)), quoted(os.path.normpath(home))))),
               **{name.upper(): str(ipaddress.ip_network(f"{last - (n << 32 - BLOCK)}/{BLOCK}", strict=False)) for n, name in enumerate(("services", *its))}}
     return "# install-host.sh's: written anew each time it runs.\n" + re.sub(rf"@({'|'.join(values)})@", lambda m: values[m[1]], text)
 
@@ -154,14 +155,9 @@ def manifests(folder):
 
 def with_drivers(text, its):
     """(the file's text with these drivers' containers and networks in it, and what of them is told in the line DRIVERS; the names of those networks, in their order)."""
-    services, networks, whose = "".join(of_a_driver(name, one) for name, one in its.items()), {}, {}
-    for driver, one in its.items():
-        for n, how in one.get("networks", {}).items():
-            if n == "services":
-                raise Refused(f"drivers/{driver}/driver.json: networks: services: that is the services' own")
-            if n in whose:  # one network of the file, with the containers of both on it
-                raise Refused(f"the drivers {whose[n]} and {driver} both declare the network {n}: each has its own")
-            networks[n], whose[n] = how, driver
+    each_has_its_own(text, its)
+    services = "".join(of_a_driver(name, one) for name, one in its.items())
+    networks = {n: how for one in its.values() for n, how in one.get("networks", {}).items()}
     if wrong := [n for n, how in networks.items() if not WORD.fullmatch(n) or not isinstance(how, dict) or set(how) - {"isolated"}]:
         raise Refused(f"a driver's manifest: networks: {wrong[0]}: each is a name and {{\"isolated\": true}} or {{}}")
     end = text.index("\nnetworks:\n") + 1
@@ -171,11 +167,28 @@ def with_drivers(text, its):
     return VERSION.sub(lambda m: f"{m[0]}\nx-claude-sandbox-drivers: {json.dumps(of_the_drivers(its))}", text, count=1), list(networks)
 
 
+def each_has_its_own(text, its):
+    """Refused where a driver's container or network has the name of another driver's or of the template's own, `text` (SEC-146): the later would take the place of the other in the file."""
+    services, networks = text[text.index("\nservices:\n"):].split("\nnetworks:\n")
+    for kind, the_stacks in (("containers", services), ("networks", networks)):
+        taken, whose = re.findall(r"^  ([a-z0-9-]+):", the_stacks, re.M), {}
+        for driver, one in its.items():
+            for n in one.get(kind, {}):
+                where = f"drivers/{driver}/driver.json"
+                if n in taken:
+                    raise Refused(f"{where}: {kind}: {n}: the stack has one of that name itself")
+                if kind == "networks" and n.upper() in USERS:
+                    raise Refused(f"{where}: {kind}: {n}: @{n.upper()}@ is the user's in the template, and a network's block of addresses is put in by its name")
+                if n in whose:
+                    raise Refused(f"{kind}: {n}: {whose[n]} and {where} both declare it: each has its own")
+                whose[n] = where
+
+
 def of_the_drivers(its):
     """What up() goes by of the drivers with these manifests: the containers of each, the flags of install.sh that hold, and the one that is published, `published` of its manifest."""
     shown = [{"driver": name, **one["published"]} for name, one in its.items() if "published" in one]
     if len(shown) > 1:
-        raise Refused(f"the drivers {shown[0]['driver']} and {shown[1]['driver']} are both published: one is")
+        raise Refused(f"drivers/{shown[0]['driver']}/driver.json and drivers/{shown[1]['driver']}/driver.json are both published: one is")
     for name, one in its.items():
         keeps_apart(name, one)
     return {"containers": {name: list(one["containers"]) for name, one in its.items()}, "published": shown[0] if shown else None,
@@ -183,8 +196,9 @@ def of_the_drivers(its):
 
 
 def keeps_apart(driver, manifest):
-    """Refused where a driver's containers share a network that they are not to (STK-14): what runs another image than the host's never shares one with the services;
-    a network that two of them share leads nowhere; and of the published driver nobody reaches the server but its driver's program and the sign-in, nor the program but the server."""
+    """Refused where a driver's containers share a network that they are not to (STK-14, SEC-146): what runs another image than the host's never shares one with the services;
+    a network that two of them share leads nowhere; and of the published driver nobody reaches the server but its driver's program and the sign-in, nor the program but the server.
+    And where another container than that sign-in's is handed what is the sign-in's alone (SEC-124)."""
     containers, networks = manifest["containers"], manifest.get("networks", {})
     on = {name: set(c.get("networks", ["services"])) for name, c in containers.items()}
 
@@ -193,22 +207,37 @@ def keeps_apart(driver, manifest):
     for name, c in containers.items():
         if "image" in c and "services" in on[name]:
             raise wrong(name, "one of another image than the host's is on no network of the services'")
-    shared = {n for n in networks if sum(n in its for its in on.values()) > 1}
-    if shown := manifest.get("published"):
-        asks, front, sign_in = shown["asks"], shown["container"], shown["signIn"]
-        shared |= {sign_in["network"]}  # with a sign-in the published container is on it too
+    shared, sign_in = {n for n in networks if sum(n in its for its in on.values()) > 1}, None
+    if (shown := manifest.get("published")) is not None:
+        def named(where, there, what):
+            """The name at that place of `published`, one of `there`."""
+            n = shown
+            for part in where.split(": "):
+                n = n.get(part) if isinstance(n, dict) else None
+            if not isinstance(n, str) or n not in there:
+                raise Refused(f"drivers/{driver}/driver.json: published: {where}: {json.dumps(n)}: it is one of the manifest's own {what} ({', '.join(sorted(there))})")
+            return n
+        asks, front, sign_in = (named(where, containers, "containers") for where in ("asks", "container", "signIn: container"))
+        reached, signed = (named(where, networks, "networks") for where in ("network", "signIn: network"))
+        shared |= {signed}  # with a sign-in the published container is on it too
         between = on[asks] - {"services"}
-        wanted = {asks: {"services", *between}, front: between, sign_in["container"]: {shown["network"], sign_in["network"]}}
         if len(between) != 1:
             raise wrong(asks, "the published driver's program is on the services' network and on one that it shares with its server alone")
-        for where, n in (("network", shown["network"]), ("signIn: network", sign_in["network"])):
+        for where, n in (("network", reached), ("signIn: network", signed)):
             if n in between:
                 raise Refused(f"drivers/{driver}/driver.json: published: {where}: {n}: that one is between the driver's program and its server alone")
-        for name, its in on.items():
-            if name in wanted and its != wanted[name]:
-                raise wrong(name, f"the published driver's {name} is on {', '.join(sorted(wanted[name]))} and on no other")
-            if name not in wanted and its & (between | {shown["network"], sign_in["network"]}):
+        if signed == reached:
+            raise Refused(f"drivers/{driver}/driver.json: published: signIn: network: {signed}: the server is published at that one, so the sign-in shares another with it")
+        wanted = ((asks, {"services", *between}), (front, between), (sign_in, {reached, signed}))
+        for name, its in wanted:
+            if on[name] != its:
+                raise wrong(name, f"the published driver's {name} is on {', '.join(sorted(its))} and on no other")
+        for name in on.keys() - {asks, front, sign_in}:
+            if on[name] & (between | {reached, signed}):
                 raise wrong(name, "that one is between the published driver's own containers alone")
+    for name, c in containers.items():
+        if name != sign_in and (its := [what for what in c.get("handed", {}) if what != "authorities"]):
+            raise Refused(f"drivers/{driver}/driver.json: containers: {name}: handed: {its[0]}: that is for the sign-in of the published driver alone")
     for n in sorted(shared):
         if not networks[n].get("isolated"):
             raise Refused(f"drivers/{driver}/driver.json: networks: {n}: containers share it, so it is to be isolated")

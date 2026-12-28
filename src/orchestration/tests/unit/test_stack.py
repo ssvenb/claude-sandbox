@@ -377,6 +377,14 @@ def asked(root, broker, monkeypatch, capsys):
     return ask
 
 
+def test_SEC_146_a_manifest_that_roots_program_refuses_ends_it_with_what_that_says(root, monkeypatch, capsys):
+    (root / "drivers/other").mkdir()
+    (root / "drivers/other/driver.json").write_text(json.dumps({"containers": {"other": {}}, "published": {"asks": "other"}}))
+    monkeypatch.setattr(stack.sys, "stdin", io.StringIO(json.dumps({"without": [], "given": {}, "flags": []})))
+    with pytest.raises(Die, match="drivers/d/driver.json and drivers/other/driver.json are both published"):
+        stack.options(root)
+
+
 def test_INST_109_without_a_flag_it_is_loopback(asked):
     assert asked() == {"options": {"without": [], "d": {"address": "127.0.0.1", "port": 8787, "names": [], "demo_ports": False}, "flags": [["--at", "h"]]}, "flags": [["--at-port", "1"]], "published": True}
 

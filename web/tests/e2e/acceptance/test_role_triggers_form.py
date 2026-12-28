@@ -12,7 +12,7 @@ import json
 
 from support.standins import PLUGINS
 
-TRIGGERS = [{"event": "github.pr.ci-passed", "message": "CI passed on #{number} at {head}."},
+TRIGGERS = [{"event": "a-plugin.pr.ci-passed", "message": "CI passed on #{number} at {head}."},
             {"event": "my.own.event", "message": "Something of my own happened."}]
 
 FIELD = "dialog[open] .field:has(> .label :text-is('Triggers'))"
@@ -92,9 +92,9 @@ def test_WEB_326_a_trigger_added_in_the_form_is_saved(settings):
     is saved to the role's `triggers`."""
     open_coder(settings)
     assert shown(settings) == []
-    add(settings, "github.pr.approved", "#{number} approved by {reviewer}.")
+    add(settings, "a-plugin.pr.approved", "#{number} approved by {reviewer}.")
     save(settings)
-    assert saved_triggers(settings) == [{"event": "github.pr.approved", "message": "#{number} approved by {reviewer}."}]
+    assert saved_triggers(settings) == [{"event": "a-plugin.pr.approved", "message": "#{number} approved by {reviewer}."}]
 
 
 def test_WEB_326_a_triggers_event_name_and_message_changed_in_the_form_are_saved(settings):
@@ -103,10 +103,10 @@ def test_WEB_326_a_triggers_event_name_and_message_changed_in_the_form_are_saved
     settings.roles_file.write_text(json.dumps({"coder": {"triggers": TRIGGERS}}))
     open_coder(settings)
     unfold(settings)
-    settings.fill("dialog[open] [name='triggers.1.event']", "github.pr.merged")
+    settings.fill("dialog[open] [name='triggers.1.event']", "a-plugin.pr.merged")
     settings.fill("dialog[open] [name='triggers.1.message']", "#{number} was merged.")
     save(settings)
-    assert saved_triggers(settings) == [TRIGGERS[0], {"event": "github.pr.merged", "message": "#{number} was merged."}]
+    assert saved_triggers(settings) == [TRIGGERS[0], {"event": "a-plugin.pr.merged", "message": "#{number} was merged."}]
 
 
 def test_WEB_326_a_trigger_removed_in_the_form_is_gone_once_saved(settings):

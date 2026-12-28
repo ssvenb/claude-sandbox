@@ -1,5 +1,5 @@
 ; Where each requirement goes in step 6.1 (ARCHITECTURE.md, The move), for the script that makes the move and the check after it; this file goes with that step.
-; FILE: heading path | component | its requirements. `*`: every one of that heading that no other line of it names.
+; How it reads is in move.py's head. FILE: heading path | component | its requirements. `*`: every one of that heading that no other line of it names.
 
 REQUIREMENTS.md: Installation and running › Sessions | drivers/cli | *
 REQUIREMENTS.md: Installation and running › Sessions | src/services/sandbox | INST-147 INST-148 INST-02 INST-05 INST-141 INST-142
@@ -72,7 +72,6 @@ REQUIREMENTS.md: Web UI › Session lifecycle | web | *
 REQUIREMENTS.md: Web UI › VS Code | plugins/vs-code | *
 REQUIREMENTS.md: Web UI › Development server | web | *
 REQUIREMENTS.md: Agents | src/interfaces/agent | *
-REQUIREMENTS.md: Agents | root | AGT-03
 REQUIREMENTS.md: Agents › The agent interface | src/interfaces/agent | *
 REQUIREMENTS.md: Agents › claude | agents/claude | *
 REQUIREMENTS.md: Agents › claude › MCP servers | agents/claude | *
@@ -229,3 +228,106 @@ SECURITY.md: Plugins › virtualization | plugins/virtualization | *
 SECURITY.md: Plugins › mermaid | plugins/mermaid | *
 SECURITY.md: Logging | root | *
 SECURITY.md: Tests in CI | root | *
+
+; ARCHITECTURE.md. `from`: the part of what stands under a heading that begins with these words; `row`: a table's row.
+
+ARCHITECTURE.md: Rules | root | *
+ARCHITECTURE.md: Layers | root | *
+ARCHITECTURE.md: Layers › Where new code goes | root | *
+ARCHITECTURE.md: Layers › Host processes | root | *
+ARCHITECTURE.md: Layers › The stack | root | *
+ARCHITECTURE.md: Layers › The stack | src/broker | from **Whose a container is**
+ARCHITECTURE.md: Layers › The stack | src/broker | from **Docker's own restart**
+ARCHITECTURE.md: Layers › The stack | src/broker | from **What the sandbox service can reach**
+ARCHITECTURE.md: Layers › The host image | root | *
+ARCHITECTURE.md: Layers › The web server's image | root | *
+ARCHITECTURE.md: Layers › Jobs and their executors | src/interfaces/driver | *
+ARCHITECTURE.md: Layers › An agent's sign-in | src/services/sandbox | *
+ARCHITECTURE.md: Layers › The sandbox service | src/services/sandbox | *
+ARCHITECTURE.md: Layers › The sandbox service | src/interfaces/driver | from **A run's plan**
+ARCHITECTURE.md: Layers › The delegation service and the orchestrator driver | src/services/delegation | *
+ARCHITECTURE.md: The service interface | src/services/interface | *
+ARCHITECTURE.md: The service interface › The runs' networks | root | *
+ARCHITECTURE.md: The service interface › The web UI's containers | root | *
+ARCHITECTURE.md: The service interface › Stage 6: components on their own, the user's files in the sandbox, images from the registry | root | *
+ARCHITECTURE.md: The service interface › Stage 6: components on their own, the user's files in the sandbox, images from the registry › Step 6.1: each component on its own | root | *
+ARCHITECTURE.md: The service interface › Stage 6: components on their own, the user's files in the sandbox, images from the registry › Step 6.2: what the user has entered is the sandbox's | root | *
+ARCHITECTURE.md: The service interface › Stage 6: components on their own, the user's files in the sandbox, images from the registry › Step 6.3: images and logs | root | *
+ARCHITECTURE.md: The service interface › Stage 6: components on their own, the user's files in the sandbox, images from the registry › To be shown first in stage 6 | root | *
+ARCHITECTURE.md: Migrations | root | *
+ARCHITECTURE.md: Migrations › The migration to the stack | root | *
+ARCHITECTURE.md: How a run boots | root | *
+ARCHITECTURE.md: The agent interface | src/interfaces/agent | *
+ARCHITECTURE.md: The plugin interface | src/interfaces/plugin | *
+ARCHITECTURE.md: The plugin interface › `plugin.py` — `register(api)` | src/interfaces/plugin | *
+ARCHITECTURE.md: The plugin interface › `agent.py` — `register(api)` | src/interfaces/agent | *
+ARCHITECTURE.md: The plugin interface › The token interface | src/interfaces/plugin | *
+ARCHITECTURE.md: The plugin interface › The provider interface | src/interfaces/plugin | *
+ARCHITECTURE.md: The plugin interface › Settings | src/interfaces/driver | *
+ARCHITECTURE.md: The plugin interface › The project's view | src/interfaces/plugin | *
+ARCHITECTURE.md: The driver interface | src/interfaces/driver | *
+ARCHITECTURE.md: The credential proxy | src/services/credproxy | *
+ARCHITECTURE.md: The polling service | src/services/poll | *
+ARCHITECTURE.md: The web driver | drivers/web | *
+ARCHITECTURE.md: The runtime port | src/orchestration | *
+ARCHITECTURE.md: The runtime port › Volumes and secrets on Docker | src/orchestration | *
+ARCHITECTURE.md: The runtime port › Not neutral yet | src/orchestration | *
+ARCHITECTURE.md: The runtime port › The Docker broker | src/broker | *
+ARCHITECTURE.md: The storage port | src/orchestration | *
+ARCHITECTURE.md: The storage port › What each service keeps | src/orchestration | *
+ARCHITECTURE.md: The storage port › What stays out of the port | src/orchestration | *
+ARCHITECTURE.md: The storage port › Not neutral yet: what is kept | src/orchestration | *
+ARCHITECTURE.md: Feature mechanics | root | *
+ARCHITECTURE.md: Feature mechanics | src/interfaces/agent | row Chat bridge per agent
+ARCHITECTURE.md: Feature mechanics | agents/claude | row Claude retries a failed turn
+ARCHITECTURE.md: Feature mechanics | src/interfaces/agent | row Agent home copies without credentials
+ARCHITECTURE.md: Feature mechanics | src/interfaces/agent | row Agent credential-proxy routes
+ARCHITECTURE.md: Feature mechanics | src/interfaces/plugin | row Plugin build selection
+ARCHITECTURE.md: Feature mechanics | plugins/token-auth | row token-auth kinds
+ARCHITECTURE.md: Feature mechanics | src/services/sandbox | row Demo lock per branch
+ARCHITECTURE.md: Feature mechanics | plugins/orchestrator | row Orchestrator tools
+ARCHITECTURE.md: Feature mechanics | drivers/orchestrator | row Event triggers
+ARCHITECTURE.md: Feature mechanics | drivers/orchestrator | row Orchestrator's branches and merges
+ARCHITECTURE.md: Feature mechanics | src/interfaces/driver | row The run's branch
+ARCHITECTURE.md: Feature mechanics | src/interfaces/driver | row A pull request's run
+ARCHITECTURE.md: Feature mechanics | src/interfaces/driver | row Deferred forget
+ARCHITECTURE.md: Feature mechanics | plugins/gcp-vm | row gcp-vm broker
+ARCHITECTURE.md: Feature mechanics | plugins/vpn | row VPN services
+ARCHITECTURE.md: Feature mechanics | src/services/plugin_data | row dev-server's and gcp-vm's web UI items
+
+; The formal models: whole, or divided by whose the requirements of their clauses are.
+
+MODEL: dev-server | plugins/dev-server | dev-server | *
+MODEL: gcp-vm | plugins/gcp-vm | gcp-vm | *
+MODEL: upstream-proxy | plugins/upstream-proxy | upstream-proxy | *
+MODEL: chat-bridge | agents/claude | chat-bridge | *
+MODEL: web-sessions | web | web-sessions | *
+MODEL: web-settings | web | web-settings | *
+MODEL: small-plugins | plugins/ca-certs | ca-certs | plugins/ca-certs | (declare-const other-stop Bool) (define-fun stops () Bool (or (and ca (not ca-dir-ok)) other-stop))
+MODEL: small-plugins | plugins/vpn | vpn | plugins/vpn | (declare-const other-stop Bool) (define-fun stops () Bool (or bad-entry auth-bad (and vpn (not tun)) (and nb (= nb-auth a-key)) (and ac (or (not ac-server-ok) (not ac-lists-ok) (not openconnect) (not (= ac-login l-ok)))) (and pat (or (not groups-ok) (not expiry-ok) (not server-ok))) other-stop))
+MODEL: small-plugins | plugins/agent-status | agent-status | plugins/agent-status
+MODEL: small-plugins | plugins/data-mounts | data-mounts | plugins/data-mounts | (declare-const other-stop Bool) (define-fun stops () Bool other-stop)
+MODEL: small-plugins | plugins/virtualization | virtualization | plugins/virtualization | (declare-const other-stop Bool) (define-fun stops () Bool (or (and docker (not sysbox)) (and kvm (not kvm-dev)) other-stop))
+MODEL: workspace | plugins/git-workspace | git-workspace | plugins/git-workspace
+MODEL: workspace | plugins/vs-code | vs-code | plugins/vs-code
+MODEL: workspace | plugins/project-setup | project-setup | plugins/project-setup
+MODEL: agents | src/interfaces/agent | agent-interface | src/interfaces/agent
+MODEL: agents | agents/claude | claude | agents/claude | (assert (= agent a-claude))
+MODEL: agents | agents/copilot | copilot | agents/copilot | (assert (= agent a-copilot))
+MODEL: agents | agents/deepseek | deepseek | agents/deepseek | (assert (= agent a-deepseek))
+MODEL: tokens | plugins/token-auth | token-auth | plugins/token-auth src/interfaces/plugin
+MODEL: tokens | plugins/github | github | plugins/github | wide
+MODEL: polling | src/services/sandbox | mirror | src/services/sandbox
+MODEL: polling | drivers/web | page-commands | drivers/web
+MODEL: polling | root | polling | *
+MODEL: installer | root | installer | *
+MODEL: ci | root | ci | *
+MODEL: security-model | root | security-model | *
+MODEL: example-roles | root | example-roles | *
+MODEL: sessions | root | sessions | *
+MODEL: image | root | image | *
+MODEL: configuration | root | configuration | *
+MODEL: agent-settings | root | agent-settings | *
+MODEL: authentications | root | authentications | *
+MODEL: orchestrator | root | orchestrator | *
+MODEL: web-access | root | web-access | *

@@ -1301,11 +1301,20 @@ flowchart LR
 #### Step 6.1: each component on its own
 
 <a id="the-move"></a>
-**The move** (CMP-15, CMP-16), the first of the step's two parts. Its commits move the documents and change nothing else, by a script that goes by `spec/models/move.txt`: for each heading of the two requirements documents, the component of each of its requirements. 1928 requirements under 165 headings: 119 headings go whole, 46 are divided; 477 requirements stay at the root, 1451 go to 38 components.
+**The move** (CMP-15, CMP-16), the first of the step's two parts. Its commits move the documents and change nothing else, by a script, `spec/models/move.py`, that goes by `spec/models/move.txt`: for each heading of the two requirements documents, the component of each of its requirements; for each heading of this one, whose it is; for each model, whether it goes whole or is divided. 1928 requirements under 165 headings: 119 headings go whole, 46 are divided; 476 requirements stay at the root, 1452 go to 38 components.
+
+```sh
+python3 -I spec/models/move.py make                       # in the working tree; then git add -A and one commit
+python3 -I spec/models/move.py check BEFORE AFTER         # the move, and nothing but the move (CMP-16)
+python3 -I spec/models/cleared.py left                    # what is to be cleared
+python3 -I spec/models/cleared.py check MOVED CLEARED     # the list a reviewer reads (CMP-18)
+```
+
+Before it the model check has to read every folder (SPEC-02, SPEC-07, SPEC-48, SPEC-50, CMP-03 to CMP-05): the move writes each reference with the hash that leaves a link's target out.
 
 1. **Requirements.** For each component the script writes `spec/REQUIREMENTS.md` and `spec/SECURITY.md` with one line that says whose they are, and below it each heading that something of the component's stands under, **at the level and in the words it had, with the headings above it**, so that every heading path and every anchor stays. A bullet goes with what belongs to it (the code block, the table, the indented note right after it). What stands under a heading before its first bullet goes with the heading's `*` line. Order stays.
 2. **Nothing is reworded** but where a link leads: the target of each relative link is worked out anew from the file it stands in.
-3. **Checked** by the same script on the tree before and after: the same IDs, each once; for each the same hash by SPEC-02 as it now reads, which leaves out a link's target; the same text of all that is no requirement, but for headings that now stand in several files; `test_links.py` finds each link and anchor (CMP-06); the model check passes on every folder. A requirement added after the list was made is not in it, and the script stops and names it.
+3. **Checked** by the same script on the tree before and after: the same IDs, each once; for each the same hash by SPEC-02 as it now reads, which leaves out a link's target; the same text of all that is no requirement, but for headings that now stand in several files; `test_links.py` finds each link and anchor (CMP-06); the model check passes on every folder. Each model is the one that the script makes of it, and no other file has changed but by where its links lead. A requirement added under a divided heading after the list was made goes with the heading's `*`; one under a new heading is on no line, and the script stops and names it.
 4. **After the move**, in commits of their own: the README's parts, the tests, CI, the roles; and [the clearing](#nobody-names-another), with the check of names.
 
 By which rule the list was made, for what comes later:
@@ -1332,7 +1341,7 @@ By which rule the list was made, for what comes later:
 | Web UI, all but the next two | `web` | "the web UI server shall": `drivers/web` |
 | › Google sign-in | root: the stack's | |
 | › VS Code | `vs-code` | |
-| Agents, › The agent interface; › claude, › copilot, › deepseek | `src/interfaces/agent`; the agent named | AGT-03: root, a list of all |
+| Agents, › The agent interface; › claude, › copilot, › deepseek | `src/interfaces/agent`; the agent named | |
 | Workspace mirror | sandbox service | MIR-07, MIR-09, MIR-12, MIR-13: `drivers/web` |
 | Services: its beginning, the stage 6 table, The services' containers, Files belong to their service | root | STK-08, STK-18: `src/broker` |
 | › Service daemons, › The service interface's wire, › Callers | `src/services/interface` | |
@@ -1387,7 +1396,7 @@ FORMAL_MODEL.md stays at the root whole, as the model check's description; its l
 | `installer`, `ci`, `security-model`, `example-roles` | root | whole: their sections are the root's |
 | `sessions`, `image`, `configuration`, `agent-settings`, `authentications`, `orchestrator`, `web-access`, and `polling`'s rest | root | whole: each asks whether requirements of several components contradict each other, which no part of it could |
 
-- **Divided** means: a clause, a mark or a waiver goes where its requirement goes, unchanged; with it go the declarations it uses, those that these use, and every constraint that speaks of a variable among them, copied where two parts need one. This was tried on the solver: every part above passes, with the same clauses in all as before. The parts of `orchestrator`, `web-access` and of the polling service apart from the plugin interface do not: outcomes of theirs are decided by clauses of both.
+- **Divided** means: a clause, a mark or a waiver goes where its requirement goes, unchanged; with it go the declarations it uses, those that these use, and each constraint that speaks of variables among them alone, copied where two parts need one. A constraint that would bring another component's variables in stays out, but for `github`, whose part needs one: so a part allows more situations than the whole did, and its check is the stricter. What stops a run at its start is in each part its own reasons and one free `other-stop`. Each part's README with its diagram is written by hand, in `spec/models/move/`. This was tried on the solver: every part above passes, with the same clauses in all as before. The parts of `orchestrator`, `web-access` and of the polling service apart from the plugin interface do not: outcomes of theirs are decided by clauses of both.
 - **Each entry of the exempt list** goes with its heading; one whose heading is divided goes with each part.
 - **How the checks find their files afterwards**: by the tree, never by a list. The model check takes every folder `spec/` that Git tracks, or one component's; the trace check (CI-23) reads the requirements documents of each; the Mermaid check the models' READMEs of each; `test_architecture.py` has the component of a file from its path and its rules where they are, which CI reads too (CI-53).
 
@@ -1405,7 +1414,7 @@ FORMAL_MODEL.md stays at the root whole, as the model check's description; its l
 **Nobody names another** (CMP-07 to CMP-10). A deterministic check in place of the two there were (PLG-63, and the one on drivers in `test_architecture.py`), which both left out comments, tests, agents, documents and CI.
 It has no list of what is still to do: when the step is merged, nothing passes but the exceptions of CMP-10.
 
-**The clearing** (CMP-15, CMP-17 to CMP-19), the second part. How much there is: some 120 files of code, most in a comment alone; some 335 of tests, nearly half of which take `claude` where a stand-in agent would do (both counted before stage 5 was through); and by `move.txt` some 220 requirements, a quarter of them the root's and half of them
+**The clearing** (CMP-15, CMP-17 to CMP-19), the second part. How much there is: some 120 files of code, most in a comment alone; some 335 of tests, nearly half of which take `claude` where a stand-in agent would do (both counted before stage 5 was through); and by `cleared.py left` some 240 requirements, more than a quarter of them the root's and nearly half of them
 only because they cite the ID of a requirement that will be another component's.
 
 | How a requirement names another | Today, say | Cleared |
@@ -1417,6 +1426,7 @@ only because they cite the ID of a requirement that will be another component's.
 | it is wholly about one | SEC-18 to SEC-20 and DM-04, SEC-04, INST-29 | goes there with its ID |
 | the stack and its drivers | STK-30, INST-90, SEC-124: "the web UI server, the orchestrator driver, the sweep" | "each container that a driver's manifest declares" (CMP-14) |
 
+- **An ordinary word** (`github`, `permissions`) counts in quotes or backticks, but not with a component that has it as a setting's key of its own: `permissions` in token-auth's documents is a field of its tokens (CMP-09).
 - **What a reviewer reads.** Of the move nothing but that its check passed (CMP-16). Of the clearing, the list that its check prints (CMP-18): each requirement before and after, with what is gone of its names, numbers and quoted texts, so that a limit that was lost shows without a comparison by eye; and beside it the tests that hold it, which are the ones that held it before.
 - **Tests** take a stand-in plugin, agent or driver out of `tests/stubs/`, whose manifest declares what the test is about. A test that needs the real one is that component's own, or lies in `tests/real/`. Names stay, so that the check can find them.
 - **The root's models are an exception**, and one that cannot be avoided: `configuration` or `web-access` asks whether requirements of several components contradict each other, and names them by their IDs. Nothing but headings and IDs is let through there.

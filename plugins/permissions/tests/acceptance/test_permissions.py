@@ -8,6 +8,7 @@ import os
 
 import pytest
 from support.harness import REPO
+from support.standins import AN_AGENT, ANOTHER_AGENT
 
 TOOLS = {"apt": ["apt", "apt-get", "dpkg"], "npm": ["npm"], "pip": ["pip", "pip3"], "chown": ["chown", "chmod"],
          "mount": ["mount", "umount"], "network": ["ip", "iptables", "ip6tables"], "tcpdump": ["tcpdump"],
@@ -67,7 +68,7 @@ def test_PERM_01_grants_nothing_its_settings_do_not_switch_on(sb, root_stage, re
     assert "NPM=\n" in said.out, said.out
 
 
-@pytest.mark.parametrize("agent", ["claude", "copilot", "deepseek"])
+@pytest.mark.parametrize("agent", [AN_AGENT, ANOTHER_AGENT])
 def test_PERM_01_available_for_any_agent(sb, root_stage, agent):
     """PERM-01: whichever agent runs, the plugin's host stage hands over what its settings grant."""
     env = passed(sb, {"sudo": True}, AGENT=agent)

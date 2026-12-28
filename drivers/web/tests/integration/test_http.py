@@ -22,18 +22,22 @@ from domain import (
 
 from interfaces.driver.host import config, runs
 from interfaces.driver.host.settings_job import MASKED
-from acceptance.services import ADDRESSES, AGENT, SANDBOX, addresses, close_run, host_environment, service_daemon, until, value_of
-from acceptance import real_docker
+from acceptance.services import ADDRESSES, AGENT, SANDBOX, addresses, host_environment, service_daemon, until, value_of
 from acceptance.sign_ins import CODE, Alone, Container
 from support import plans
 from support.harness import REPO, checkout
-from support.harness import load
-from support.records import put_beside
-import docker_beside  # tests/stubs
-from support.web import FAKE_DOCKER, UI, api_server, configured, vscode_engine
+from support.standins import A_PLUGIN, A_PROVIDER, AN_AGENT, ANOTHER_PLUGIN, default_agent
+from support.web import UI, api_server, configured
+
+# Authentication types that a plugin of a test's declares: one with a file, one with nothing that must be, one with a secret.
+TYPES = {"github-app": {"required": ["appId", "privateKeyFile"], "optional": [], "secrets": []}, "gcp-service-account": {"required": [], "optional": [], "secrets": []},
+         "api-key": {"required": ["key"], "optional": [], "secrets": ["key"]}}
 
 
-vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
+def shipped(ui, name, manifest):
+    """A plugin of the test's beside the stand-ins in the server's checkout."""
+    (ui.root / "plugins" / name).mkdir()
+    (ui.root / "plugins" / name / "plugin.json").write_text(json.dumps({"name": name, "title": name, **manifest}))
 
 
 def test_the_pages_are_one_built_app_and_what_it_loads_is_served_under_its_own_path(ui):
@@ -63,59 +67,8 @@ def test_only_what_the_build_made_for_the_pages_is_served(ui, path):
     assert ui(path).status == 404
 
 
-def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_ends_with_the_run(ui):
-    vscode = "/plugins/vs-code/0a1b2c/"  # vs-code serves VS Code, one for each run
-    ui.viewed()  # the project's plugins listed: vs-code's server declared then, or a moment later
-    docker = ui.tmp / "bin/docker"
-    real_docker.needed()  # VS Code's container is a small real one
-    env = {"PATH": f"{ui.tmp}/bin:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
-    # A run that runs, open on the sandbox service: what a plugin's server starts is tied to its session (SBX-13).
-    run = vscode_run.Running(ui.tmp, env, wait=lambda sid: vscode_run.listed(lambda path: json.load(ui(path)), sid))
-    mirror = run.mirror
-    s = until(lambda: next((s for s in json.load(ui("/api/state"))["sessions"] if s["id"] == run.id and s["workspace"]), None), 20)  # the service tells of it
-    (ui.tmp / ".agent-workspaces/proj-20261112-ffffff").mkdir()  # another run's
-    assert s["workspace"] == "workspace/0a1b2c" and "vs-code" in s["plugins"]
-
-    def docker_is(script):
-        """For all but the run's own containers, which run on."""
-        docker.write_text(script)
-        docker_beside.beside(str(docker))
-    docker_is("#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
-    # Asked as soon as the view lists vs-code: the server waits for its part to declare it.
-    failed = ui(vscode + "?folder=/x")
-    assert failed.status == 502 and "did not build" in json.load(failed)["error"]  # what the plugin said
-    docker_is(FAKE_DOCKER)
-
-    seen = ui(vscode + "?folder=/x").read()  # started afresh, the failed one gone
-    assert seen.startswith(b"GET /plugins/vs-code/0a1b2c/?folder=/x HTTP/1.1\r\n")  # its path as it came
-    assert ui(vscode, b"body").read().startswith(b"POST /plugins/vs-code/0a1b2c/ ")  # the same server again
-    assert ui("/plugins/vs-code/0a1b2c").read().startswith(b"GET /plugins/vs-code/0a1b2c ")
-    created = json.loads(Path(f"{docker}.create").read_text())
-    networks = {n["Name"]: n for n in json.loads(Path(f"{docker}.own/networks.json").read_text()).values()}
-    assert networks[created["HostConfig"]["NetworkMode"]]["Internal"] is True  # one that leads nowhere (WEB-111)
-    volumes = created["HostConfig"]["Binds"]
-    store = ui.tmp / ".local/share/claude-sandbox/plugins/vs-code/0a1b2c"  # the plugin's volumes for the run (SBX-37)
-    assert f"{mirror}:/workspace:rw" in volumes and not any("ffffff" in v or v.startswith(f"{mirror.parent}:") for v in volumes)
-    assert any(v.startswith(f"{store}/") and v.endswith(":/data:rw") for v in volumes) and any(v.endswith(":/data/data/User:ro") for v in volumes)
-    assert ui("/plugins/vs-code/ffffff/").status == 502  # no session of that run here
-    assert ui("/plugins/vs-code/").status == 502  # no run named
-    # What a plugin serves may be a shell on this machine: our own page only.
-    assert ui(vscode, Origin="http://evil.example").status == 403
-    assert ui(vscode, Host="evil.example").status == 403
-    assert ui("/plugins/token-auth/0a1b2c/").status == 502  # serves nothing
-    assert ui("/pluginsx").status == 404
-    # The run's session deleted: its container goes with it (what the plugin kept for the run goes as the services are told of
-    # the deletion, WEB-112: test_access.py). Its record goes first: not every service answers here to be told of the run (SVC-36).
-    put_beside(ui.tmp, "0a1b2c", None)
-    assert json.load(ui(f"/api/sessions/{s['id']}", method="DELETE")) == {"failed": []}
-    assert "ok" in close_run(ui.tmp, run.service_run, "sandbox")  # as the run's process does, which ends with its session
-    assert until(lambda: Path(f"{docker}.gone").exists(), 15)
-    assert f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
-    assert ui(vscode).status == 502  # nor is it started again
-
-
 def test_a_plugins_websocket_passes_the_tunnel_as_it_came(tmp_path, monkeypatch):
-    """VS Code in the browser lives on its WebSocket: through the tunnel it reaches the plugin's server
+    """An editor in the browser lives on its WebSocket: through the tunnel it reaches the plugin's server
     with the browser's Host, path and subprotocol, both ways; another site's page is refused."""
     from websockets.exceptions import InvalidStatus
     from websockets.sync.client import connect as ws
@@ -132,15 +85,15 @@ def test_a_plugins_websocket_passes_the_tunnel_as_it_came(tmp_path, monkeypatch)
     call = api_server(tmp_path, monkeypatch)
     port = call.server.server_address[1]
     try:
-        with ws(f"ws://127.0.0.1:{port}/plugins/vs-code/0a1b2c/ws?t=1", subprotocols=["vscode"],
+        with ws(f"ws://127.0.0.1:{port}/plugins/a-plugin/0a1b2c/ws?t=1", subprotocols=["vscode"],
                 origin=f"http://127.0.0.1:{port}") as c:
-            assert json.loads(c.recv(timeout=5)) == {"host": f"127.0.0.1:{port}", "path": "/plugins/vs-code/0a1b2c/ws?t=1", "secret": "s3cret"}
+            assert json.loads(c.recv(timeout=5)) == {"host": f"127.0.0.1:{port}", "path": "/plugins/a-plugin/0a1b2c/ws?t=1", "secret": "s3cret"}
             assert c.subprotocol == "vscode"
             c.send("text")
             c.send(b"\x00bytes")
             assert (c.recv(timeout=5), c.recv(timeout=5)) == ("text", b"\x00bytes")
         with pytest.raises(InvalidStatus):  # another site's page
-            ws(f"ws://127.0.0.1:{port}/plugins/vs-code/0a1b2c/ws", origin="http://evil.example")
+            ws(f"ws://127.0.0.1:{port}/plugins/a-plugin/0a1b2c/ws", origin="http://evil.example")
     finally:
         call.server.shutdown()
         plugin.shutdown()
@@ -150,8 +103,8 @@ def test_the_page_gets_the_projects_view_from_the_polling_service(ui):
     """WEB-232, WEB-233: the server wants the project from the polling service, which has the project's plugins'
     sources run; the page gets its view."""
     said = ui.viewed()
-    # No plugin of this bare directory has anything to list, but the view is the polling service's own.
-    assert said["lists"] == [] and said["agent"] == "claude" and "git-workspace" in said["plugins"]
+    # No plugin has anything to list, but the view is the polling service's own.
+    assert said["lists"] == [] and said["agent"] == AN_AGENT and A_PLUGIN in said["plugins"]
     assert ui("/api/projects/etc").status == ui("/api/projects/%2Fetc").status == 404  # not a configured project
 
 
@@ -160,20 +113,19 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),  # noqa: E731
                                        "PUT", **headers)
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
-    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"git-workspace": {"enabled": True}, "vs-code": {"enabled": True}}})
-    virt = next(p for p in got["plugins"] if p["name"] == "virtualization")  # every plugin, as its manifest says
-    assert "defaultEnabled" not in virt and virt["description"] and virt["example"]["kvm"] is True
-    assert [(s["key"], s["scope"]) for s in virt["settings"]] == [("docker", "project"), ("kvm", "project")]
-    assert next(p for p in got["plugins"] if p["name"] == "permissions")["scope"] == "project"
+    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {A_PLUGIN: {"enabled": True}}})
+    its = next(p for p in got["plugins"] if p["name"] == A_PLUGIN)  # every plugin, as its manifest says
+    assert "defaultEnabled" not in its and its["description"]
+    assert [(s["key"], s["scope"]) for s in its["settings"]][:2] == [("careful", "project"), ("command", "project")]
+    assert next(p for p in got["plugins"] if p["name"] == A_PROVIDER)["scope"] == "project"
     assert any(s["key"] == "agent" and s["scope"] == "group" for s in got["kernel"]["settings"])  # and the sandbox's own
-    claude = next(a for a in got["agents"] if a["name"] == "claude")
-    assert any(s["key"] == "env" and s["scope"] == "profile" for s in claude["settings"])
-    assert claude["takes"] == ["model", "effort"] and not any(s["key"] in ("model", "effort") for s in claude["settings"])
+    agent = next(a for a in got["agents"] if a["name"] == AN_AGENT)
+    assert any(s["key"] == "env" and s["scope"] == "profile" for s in agent["settings"])
+    assert agent["takes"] == ["model", "effort"] and not any(s["key"] in ("model", "effort") for s in agent["settings"])
     assert {s["key"]: s["scope"] for s in got["kernel"]["settings"] if s.get("agentTakes")} == {"model": "role", "effort": "role"}
 
     config = {"group": "work", "repo": "https://github.com/o/r",
-              "plugins": {"git-workspace": {"enabled": True}, "virtualization": {"kvm": True}, "dev-server": {"command": "make"},
-                          "permissions": {"sudo": True}, "vs-code": {"enabled": True}},
+              "plugins": {A_PLUGIN: {"enabled": True, "careful": False, "command": "make"}, ANOTHER_PLUGIN: {"enabled": True}},
               "mine": [1]}  # whatever else the file holds is the page's to keep
     saved = json.load(put(config))
     assert saved["exists"] and saved["config"] == config == json.loads(file.read_text())
@@ -182,16 +134,14 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     # What the sandbox, its agents and its plugins declare is checked against its type, wherever its owner
     # keeps it; and a role's settings (its authentication methods, its git identity) or a setting of this
     # machine is not a project's.
-    for bad in ({"plugins": {"virtualization": {"docker": "yes"}}}, {"plugins": {"git-workspace": {"baseBranch": 1}}},
-                {"plugins": {"dev-server": {"command": "make", "port": "80"}}}, {"plugins": {"project-setup": {"apt": "ripgrep"}}},
-                {"plugins": {"dev-server": {"command": ["make"]}}},
-                {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "upstream": "https://x"}]}}},
-                {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "port": 70000, "upstream": "https://x"}]}}},
-                {"plugins": {"token-auth": {"tokens": []}}}, {"plugins": {"git-workspace": {"userName": "Bot"}}},
-                {"plugins": {"upstream-proxy": {"enabled": True}}},  # no switch: its routes run it
-                {"agents": {"claude": {"homeDir": "/h"}}},
-                {"agent": "claude"}, {"agentVersion": "1"}, {"agents": {"claude": {"env": {"A": "1"}}}},  # CFG-18: a group's, a profile's
-                {"effort": "high"}, {"model": "opus"}, {"orchestrates": True},  # a role's (SET-57, SET-77, ORC-222)
+    for bad in ({"plugins": {A_PLUGIN: {"careful": "yes"}}}, {"plugins": {A_PLUGIN: {"command": 1}}},
+                {"plugins": {A_PLUGIN: {"command": "make", "port": "80"}}}, {"plugins": {A_PLUGIN: {"names": "one"}}},
+                {"plugins": {A_PLUGIN: {"command": ["make"]}}}, {"plugins": {A_PLUGIN: {"port": 70000}}},
+                {"plugins": {A_PROVIDER: {"tokens": []}}}, {"plugins": {A_PLUGIN: {"roleNote": "Bot"}}}, {"plugins": {A_PLUGIN: {"groupNote": "Bot"}}},
+                {"plugins": {A_PROVIDER: {"enabled": True}}},  # no switch: its settings run it
+                {"agents": {AN_AGENT: {"mount": True}}},
+                {"agent": AN_AGENT}, {"agentVersion": "1"}, {"agents": {AN_AGENT: {"env": {"A": "1"}}}},  # CFG-18: a group's, a profile's
+                {"effort": "high"}, {"model": "large"}, {"orchestrates": True},  # a role's (SET-57, SET-77)
                 {"branchPrefix": "bot"},  # a group's (SET-23)
                 {"briefing": "B"}, {"group": "nobody"}, {"group": None}):
         assert put({"group": "work", **bad}).status == 400
@@ -202,102 +152,84 @@ def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     role = lambda name, body=None, method="PUT": ui(f"/api/roles/{name}", None if body is None else json.dumps(body).encode(), method)  # noqa: E731
     got = json.load(role("coder", {"label": "Coder", "briefing": "Code.", "groupSettings": {"work": {}}}))
     assert got["file"] == str(ui.tmp / ".config/claude-sandbox/roles.json") and list(got["config"]) == ["coder"]
-    assert role("coder", {"repo": "u"}).status == role("coder", {"agent": "claude"}).status == 400  # a project's key
+    assert role("coder", {"repo": "u"}).status == role("coder", {"agent": AN_AGENT}).status == 400  # a project's key
     assert role("coder", {"groupSettings": {"play": {}}}).status == 400  # no such group
-    assert role("coder", {"groupSettings": {"work": {"plugins": {"git-workspace": {"baseBranch": "main"}}}}}).status == 400  # the project's
+    assert role("coder", {"groupSettings": {"work": {"plugins": {A_PLUGIN: {"command": "make"}}}}}).status == 400  # the project's
     assert role("coder", {"groupSettings": {"work": {"branchPrefix": "coder"}}}).status == 400  # the group's (SET-23)
     json.load(role("reviewer", {}))
     state = json.load(ui("/api/state"))
     assert state["roles"] == [{"name": "coder", "label": "Coder", "orchestrates": []}, {"name": "reviewer", "orchestrates": []}]
-    # GH-19, WEB-185: the role Resolve runs as, this machine's: one roles.json holds, else refused naming it.
-    resolve = lambda r: ui("/api/settings", json.dumps({"groups": ["work", "home"], "plugins": {"github": {"resolveRole": r}}}).encode(), "PUT")  # noqa: E731
-    assert json.load(resolve("reviewer"))["config"]["plugins"] == {"github": {"resolveRole": "reviewer"}}
+    shipped(ui, "with-role", {"scope": "group", "settings": [{"key": "ownRole", "scope": "system", "type": "role"}]})
+    # WEB-185: a plugin's setting that names a role, this machine's: one roles.json holds, else refused naming it.
+    resolve = lambda r: ui("/api/settings", json.dumps({"groups": ["work", "home"], "plugins": {"with-role": {"ownRole": r}}}).encode(), "PUT")  # noqa: E731
+    assert json.load(resolve("reviewer"))["config"]["plugins"] == {"with-role": {"ownRole": "reviewer"}}
     refused = resolve("ghost")
     assert refused.status == 400 and "no role 'ghost'" in refused.read().decode()
     assert role("coder", method="DELETE").status == 200 and role("coder", method="DELETE").status == 404
 
     settings = lambda body: ui("/api/settings", json.dumps(body).encode(), "PUT")  # noqa: E731
-    machine = json.load(settings({"groups": ["work", "home"], "agents": {"claude": {"homeDir": "/h"}}}))
-    assert machine["config"] == {"groups": ["work", "home"], "agents": {"claude": {"homeDir": "/h"}}}
-    assert settings({"agent": "claude"}).status == 400
+    machine = json.load(settings({"groups": ["work", "home"], "agents": {AN_AGENT: {"mount": True}}}))
+    assert machine["config"] == {"groups": ["work", "home"], "agents": {AN_AGENT: {"mount": True}}}
+    assert settings({"agent": AN_AGENT}).status == 400
     assert settings({"groups": ["home"]}).status == 409  # the project is still in "work"
 
     # The groups, each with its projects: one is added and deleted at once.
     group = lambda name, method="POST": ui("/api/groups" + ("" if method == "POST" else "/" + name),  # noqa: E731
                                            json.dumps({"name": name}).encode() if method == "POST" else None, method)
-    assert json.load(group("play"))["groups"] == [{"name": "work", "agent": "claude", "projects": [ui.project]},
-                                                   {"name": "home", "agent": "claude", "projects": []},
-                                                   {"name": "play", "agent": "claude", "projects": []}]
+    assert json.load(group("play"))["groups"] == [{"name": "work", "agent": AN_AGENT, "projects": [ui.project]},
+                                                   {"name": "home", "agent": default_agent(), "projects": []},
+                                                   {"name": "play", "agent": default_agent(), "projects": []}]
     assert group("play").status == 409
     assert group("work", "DELETE").status == 409  # the project is in it
     assert [g["name"] for g in json.load(group("play", "DELETE"))["groups"]] == ["work", "home"]
 
     # A group's own settings: who works on the repo, for every project of it whatever its role.
-    git = {"userName": "Coder", "userEmail": "coder@x", "branchGuard": False}
+    own = {"groupNote": "Coder"}
     settings_of = lambda name, body=None: ui(f"/api/groups/{name}", None if body is None else json.dumps(body).encode(),  # noqa: E731
                                              None if body is None else "PUT")
-    assert json.load(settings_of("work"))["config"] == {"plugins": {"git-workspace": {"branchGuard": True}}}  # the fixture's
-    got = json.load(settings_of("work", {"branchPrefix": "coder", "plugins": {"git-workspace": git}}))
-    assert got["file"] == str(ui.tmp / ".config/claude-sandbox/groups/work.json") and got["config"]["plugins"]["git-workspace"] == git
+    assert json.load(settings_of("work"))["config"] == {"agent": AN_AGENT}  # the fixture's
+    got = json.load(settings_of("work", {"branchPrefix": "coder", "plugins": {A_PLUGIN: own}}))
+    assert got["file"] == str(ui.tmp / ".config/claude-sandbox/groups/work.json") and got["config"]["plugins"][A_PLUGIN] == own
     assert got["config"]["branchPrefix"] == "coder"  # the sandbox's own, the group's (SET-23)
     assert json.load(settings_of("home"))["config"] == {}
-    assert settings_of("work", {"plugins": {"git-workspace": {"baseBranch": "main"}}}).status == 400  # the project's
-    assert settings_of("work", {"plugins": {"token-auth": {"tokens": []}}}).status == 400  # a role's
+    assert settings_of("work", {"plugins": {A_PLUGIN: {"command": "make"}}}).status == 400  # the project's
+    assert settings_of("work", {"plugins": {A_PROVIDER: {"tokens": []}}}).status == 400  # a role's
     assert settings_of("play").status == settings_of("play", {}).status == 404
-    assert json.loads((ui.tmp / ".config/claude-sandbox/groups/work.json").read_text())["plugins"]["git-workspace"] == git
+    assert json.loads((ui.tmp / ".config/claude-sandbox/groups/work.json").read_text())["plugins"][A_PLUGIN] == own
 
 
 def test_a_groups_models_are_listed_with_its_credential_which_never_reaches_the_page(ui):
-    """WEB-187..WEB-189: the group's agent's own hook (agents/deepseek), its profile's key sent to
-    /models under its API URL alone; a claude group without a login says why."""
-    import http.server
-    asked = []
-
-    class Api(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802
-            asked.append((self.path, self.headers.get("x-api-key"), self.headers.get("Authorization")))
-            body = json.dumps({"object": "list", "data": [{"id": "deepseek-v4-pro"}, {"id": "deepseek-v4-flash"}]}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *_):
-            pass
-    server = http.server.HTTPServer(("127.0.0.1", 0), Api)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    """WEB-187..WEB-189: what the group's agent's own program lists with its profile's credential; a group whose agent has none says why."""
     config = ui.tmp / ".config/claude-sandbox"
-    (config / "auth.json").write_text(json.dumps({"ds": {"type": "api-key", "key": "sk-ds-secret"}}))
+    (config / "auth.json").write_text(json.dumps({"mine": {"type": "an-agent-token", "token": "s3cret-t0ken"}}))
     (config / "auth.json").chmod(0o600)
-    (config / "settings.json").write_text(json.dumps({"groups": ["work", "ds"], "agents": {"deepseek": {"profiles": [
-        {"name": "p", "auth": "ds", "apiUrl": f"http://127.0.0.1:{server.server_port}/gw"}]}}}))
-    (config / "groups/ds.json").write_text(json.dumps({"agent": "deepseek", "agentProfile": "p"}))
-    try:
-        got = ui("/api/groups/ds/models").read().decode()
-    finally:
-        server.shutdown()
-    assert json.loads(got) == {"agent": "deepseek", "models": [{"id": "deepseek-v4-pro", "name": "deepseek-v4-pro"},
-                                                               {"id": "deepseek-v4-flash", "name": "deepseek-v4-flash"}]}
-    assert asked == [("/gw/models", "sk-ds-secret", "Bearer sk-ds-secret")] and "sk-ds-secret" not in got
-    claude = json.load(ui("/api/groups/work/models"))  # this HOME has no Claude login
-    assert claude["agent"] == "claude" and "there is no Claude login" in claude["error"] and "models" not in claude
+    (config / "settings.json").write_text(json.dumps({"groups": ["work", "listed"], "agents": {AN_AGENT: {"profiles": [{"name": "p", "auth": "mine"}]}}}))
+    (config / "groups/listed.json").write_text(json.dumps({"agent": AN_AGENT, "agentProfile": "p"}))
+    got = ui("/api/groups/listed/models").read().decode()
+    assert json.loads(got) == {"agent": AN_AGENT, "models": [{"id": "large", "name": "Large"}, {"id": "small", "name": "Small"}]} and "s3cret" not in got
+    without = json.load(ui("/api/groups/work/models"))
+    assert without["agent"] == AN_AGENT and "no token to list them with" in without["error"] and "models" not in without
     assert ui("/api/groups/gone/models").status == 404
 
 
-def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
-    """A role's authentication methods for a group, checked as run.sh would: a kind each, of an authentication of that kind."""
+def test_a_plugins_list_of_kinds_takes_one_entry_per_kind_of_its_kind(ui):
+    """A role's tokens for a group, checked as run.sh would: a kind each, of an authentication of that kind."""
     auth = ui.tmp / ".config/claude-sandbox/auth.json"
     auth.parent.mkdir(parents=True, exist_ok=True)
     auth.write_text(json.dumps({"coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
     auth.chmod(0o600)
+    kinds = list(TYPES)[:2]
+    shipped(ui, "keeper", {"authTypes": TYPES, "enabledBy": "settings", "settings": [{"key": "tokens", "scope": "role", "type": "list", "items": {"type": "object", "title": "kind", "fields": [
+        {"key": "kind", "type": "enum", "choices": kinds, "required": True}, {"key": "auth", "type": "auth", "auth": kinds, "required": True}]},
+        "kinds": {kind: {"env": f"KEEPER_{n}", "fills": {}} for n, kind in enumerate(kinds)}}]})
     file = ui.tmp / ".config/claude-sandbox/roles.json"
     put = lambda tokens: ui("/api/roles/coder", json.dumps(  # noqa: E731
-        {"groupSettings": {"work": {"plugins": {"token-auth": {"tokens": tokens}}}}}).encode(), "PUT")  # noqa: E731
+        {"groupSettings": {"work": {"plugins": {"keeper": {"tokens": tokens}}}}}).encode(), "PUT")  # noqa: E731
     got = json.load(ui("/api/roles"))
-    [tokens] = [s for s in next(p for p in got["plugins"] if p["name"] == "token-auth")["settings"] if s["key"] == "tokens"]
+    [tokens] = [s for s in next(p for p in got["plugins"] if p["name"] == "keeper")["settings"] if s["key"] == "tokens"]
     assert tokens["kinds"] == ["github-app", "gcp-service-account"] and tokens["scope"] == "role"  # their names: the variables are run.sh's
     good = [{"kind": "github-app", "auth": "coder"}, {"kind": "gcp-service-account", "auth": "data"}]
-    assert put(good).status == 200 and json.loads(file.read_text())["coder"]["groupSettings"]["work"]["plugins"]["token-auth"] == {"tokens": good}
+    assert put(good).status == 200 and json.loads(file.read_text())["coder"]["groupSettings"]["work"]["plugins"]["keeper"] == {"tokens": good}
     for bad, says in (([{"kind": "github-app", "auth": "data"}], "'data' is a gcp-service-account, not a github-app"),
                       ([{"kind": "github-app", "auth": "coder"}, {"kind": "github-app", "auth": "coder"}], "one of each kind"),
                       ([{"kind": "github-app"}], "auth is required")):
@@ -319,6 +251,7 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
     assert ui("/api/projects/new", method="DELETE").status == 200
     assert json.load(ui("/api/state"))["projects"] == [ui.project]
 
+    shipped(ui, "keeper", {"authTypes": TYPES})
     file = ui.tmp / ".config/claude-sandbox/auth.json"
     got = json.load(ui("/api/auth"))
     files = file.parent / "auth-files"
@@ -460,35 +393,17 @@ def test_an_agents_sign_in_over_http_gives_its_link_and_takes_its_code_once(sign
         ports = {name: at[1] for name, at in addresses(os.environ[ADDRESSES]).items()} | {"sandbox": s.getsockname()[1]}
     monkeypatch.setenv(ADDRESSES, value_of(ports))
     Path(os.environ["HOME"], ".a").mkdir()  # the agent's config directory, which install.sh makes where it is missing (USR-20)
-    request.addfinalizer(Alone(os.environ["HOME"], Container("https://claude.com/x?a=1")).__enter__().__exit__)  # it plays the sign-in's container
+    request.addfinalizer(Alone(os.environ["HOME"], Container("https://example.com/x?a=1")).__enter__().__exit__)  # it plays the sign-in's container
     request.addfinalizer(service_daemon(os.environ["HOME"], AGENT, root=made.root).stop)
     try:
         assert call("GET", "/api/agents/a/sign-in")[0] == 405  # no GET starts one: an <img> could
-        assert call("POST", "/api/agents/a/sign-in/start")[:2] == (200, {"url": "https://claude.com/x?a=1"})
+        assert call("POST", "/api/agents/a/sign-in/start")[:2] == (200, {"url": "https://example.com/x?a=1"})
         assert call("POST", "/api/agents/a/sign-in", {"code": CODE})[:2] == (200, {"warning": ""})
         assert call("POST", "/api/agents/a/sign-in", {"code": "good"})[:2] == (409, {"error": "no sign-in under way: start it again"})
         assert call("GET", "/api/agents/a/sign-in-status")[0] == 400  # it declares no sign-in check
         manifest = json.loads((tmp_path / "agents/a/agent.json").read_text())
-        (tmp_path / "agents/a/agent.json").write_text(json.dumps({**manifest, "signedIn": ["cli", "status"]}))
+        (made.agents / "a/agent.json").write_text(json.dumps({**manifest, "signedIn": ["prog", "status"]}))
         assert call("GET", "/api/agents/a/sign-in-status")[:2] == (200, {"signedIn": True})
-    finally:
-        call.server.shutdown()
-
-
-def test_claudes_suggestions_over_http_are_your_configs_servers_and_why_no_connectors(tmp_path, monkeypatch, request):
-    """The claude agent's own `suggest` (host/routes.py --suggest), which the agent service has run with its
-    system settings: the Claude config directory one names, which holds no login here."""
-    call = api_server(tmp_path, monkeypatch)
-    request.addfinalizer(service_daemon(os.environ["HOME"], AGENT).stop)
-    claude_dir = tmp_path / "claude-config"
-    claude_dir.mkdir()
-    (claude_dir / ".claude.json").write_text(json.dumps({"mcpServers": {"linear": {"type": "http", "url": "https://x"}, "fs": {"command": "x"}}}))
-    (tmp_path / "settings.json").write_text(json.dumps({"agents": {"claude": {"homeDir": str(claude_dir)}}}))
-    try:
-        status, got, _ = call("GET", "/api/agents/claude/suggestions")
-        assert status == 200 and got["servers"] == ["fs", "linear"]
-        assert got["connectors"].startswith(f"no Claude login in {claude_dir}/.credentials.json to list your connectors with")
-        assert call("GET", "/api/agents/nope/suggestions")[:2] == (400, {"error": "agent 'nope' has no suggestions"})
     finally:
         call.server.shutdown()
 

@@ -51,7 +51,7 @@
             "type": "enum",
             "choices": ["both", "sandbox", "siblings"],
             "label": "Containers",
-            "description": "Which containers reach this route: the sandbox, its siblings (dev-server's demo) or both. A sibling runs the agent's code, so what it reaches the agent reaches too, one restart later: give the demo different access (another account, fewer paths), not more.",
+            "description": "Which containers reach this route: the sandbox, its siblings (a run's demo) or both. A sibling runs the agent's code, so what it reaches the agent reaches too, one restart later: give the demo different access (another account, fewer paths), not more.",
             "default": "both"
           },
           {

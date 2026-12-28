@@ -15,11 +15,11 @@ import time
 
 import pytest
 
-from support.harness import REPO, load
+from support.harness import REPO
 
 from acceptance.real_docker import Outside, Range, own_addresses, reach
 
-running = load("src/orchestration/tests/acceptance/running.py")
+from acceptance import running
 until, ME = running.until, running.ME
 KINDS = {"isolated": {}, "outbound": {"outbound": True}}  # RTM-08's two
 INTERNET = [("1.1.1.1", 443), ("8.8.8.8", 443)]

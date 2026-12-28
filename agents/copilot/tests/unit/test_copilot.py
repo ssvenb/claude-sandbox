@@ -35,14 +35,14 @@ def test_copilot_is_given_the_plugins_mcp_servers_for_the_session(sb):
     """$AGENT_MCP_SERVERS (agent_mcp_server) as --additional-mcp-config: local servers, every tool
     of theirs, beside those of its own ~/.copilot/mcp-config.json."""
     argv = stub_agent(sb)
-    plugins = {"gcp-vm": {"command": "python3", "args": ["-I", "/opt/plugins/gcp-vm/bin/mcp-server"], "timeout": 900000}}
+    plugins = {"a-plugin": {"command": "python3", "args": ["-I", "/opt/plugins/a-plugin/bin/mcp-server"], "timeout": 900000}}
     sb.sh("agent_run_stage launch", AGENT="copilot", AGENT_LAUNCH_CMD="fake-agent", RUN_ID="0a1b2c",
           AGENT_MCP_SERVERS=json.dumps(plugins)).ok()
     flag, config, *rest = argv()[1:]
     assert flag == "--additional-mcp-config" and rest == ["--name=sandbox-0a1b2c"]
-    assert json.loads(config) == {"mcpServers": {"gcp-vm": {
-        "type": "local", "tools": ["*"], "command": "python3", "args": ["-I", "/opt/plugins/gcp-vm/bin/mcp-server"],
-        "timeout": 900000}}}  # ORC-102: a server's tool-call timeout, as the Copilot CLI takes it
+    assert json.loads(config) == {"mcpServers": {"a-plugin": {
+        "type": "local", "tools": ["*"], "command": "python3", "args": ["-I", "/opt/plugins/a-plugin/bin/mcp-server"],
+        "timeout": 900000}}}  # a server's tool-call timeout, as the Copilot CLI takes it
 
 
 @pytest.mark.parametrize("status, calls, code", [
@@ -123,7 +123,7 @@ def test_copilot_token_stays_on_the_host_behind_the_proxy(proxied):
     file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "github_pat_secret"}})
     run = copilot(sb, routes=True, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="pat", SANDBOX_SETTINGS_DIR=file.parent).ok()
     assert run.env == PLACEHOLDER
-    assert run.mounts == [] and run.files == {"/run/credential-proxy/copilot": {"routes": b"47930 github 0\n47931 copilot-api 0\n"}}
+    assert run.mounts == [] and run.files == {"/run/credential-proxy/copilot": {"routes": b"47930 github-api 0\n47931 copilot-api 0\n"}}
     assert not any("github_pat_secret" in e for e in run.spec)
     github, capi = run.routes
     assert (github["upstream"], github["allowPaths"]) == ("https://api.github.com", ["/copilot_internal/"])

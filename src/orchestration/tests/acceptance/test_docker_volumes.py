@@ -10,11 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from support.harness import load
 
 from acceptance import real_docker
 
-running = load("src/orchestration/tests/acceptance/running.py")
+from acceptance import running
 
 RUN = "0a1b2c"
 MIRROR = f"workspace/{RUN}"

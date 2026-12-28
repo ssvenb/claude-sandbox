@@ -8,7 +8,7 @@ import pytest
 from support.harness import REPO
 
 HOOKS = REPO / "plugins/git-workspace/bin/hooks"
-BRANCH = "claude-code/20260102-abc123"
+BRANCH = "an-agent/20260102-abc123"
 BASE = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 GUARDED = {**BASE, "AGENT_BRANCH": BRANCH,  # what agent-init.sh exports when branchGuard is on

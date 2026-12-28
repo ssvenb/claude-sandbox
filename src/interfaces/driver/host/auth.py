@@ -19,12 +19,12 @@ Several may declare one type (each the ones it takes), identically. Projects and
 any of an entry: a plugin or an agent declares a setting of type "auth" that only names an entry, and which of its own (internal)
 variables each field of the entry fills:
 
-    {"key": "auth", "env": "GH_AUTH", "type": "auth", "auth": "github-app",
-     "fills": {"appId": "GH_APP_ID", "privateKeyFile": "GH_PRIVATE_KEY_FILE"}}
+    {"key": "auth", "env": "BOT_AUTH", "type": "auth", "auth": "bot-account",
+     "fills": {"id": "BOT_ID", "keyFile": "BOT_KEY_FILE"}}
 
-With GH_AUTH=reviewer its stages run with GH_APP_ID and GH_PRIVATE_KEY_FILE set from that entry, so
+With BOT_AUTH=reviewer its stages run with BOT_ID and BOT_KEY_FILE set from that entry, so
 they need not know. A setting of type "auth" without `fills` names an entry its owner reads itself
-(upstream-proxy's routes, whose host proxy reads the file; every host stage is handed the settings
+(a proxy's routes, whose host side reads the file; every host stage is handed the settings
 directory it is in as SANDBOX_SETTINGS_DIR, an absolute path: AUTH-19, AUTH-24). The web UI offers the names of the entries of the right type.
 
 A field ending in "File" (a private key, a credentials JSON) is not in the entry, nor configured
@@ -186,7 +186,7 @@ def entry(env: dict, name: str, kind: str, entries: dict | None = None, known: d
 def apply_auth(env: dict, owners) -> list[str]:
     """For each (owner, settings) — the enabled plugins and the agent — checks the entry each of its
     "auth" settings names, and fills, in place, the variables of those with `fills`. One without
-    (the claude agent's token, which its proxy reads itself) is checked all the same, so a name
+    (a token that its owner's proxy reads itself) is checked all the same, so a name
     that is not there stops the run before anything starts. The names used."""
     used, entries, known = [], None, None
     for owner, settings in owners:

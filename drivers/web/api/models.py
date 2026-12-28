@@ -74,7 +74,7 @@ class Upload(Shape):
 
 class NewSession(Shape):
     """A session to start: a project's, or a project group's (an orchestrator), on one of the group's projects or none."""
-    project: Optional[str] = Field(None, description="The project it runs on; with group, the project the group's run is started on (ORC-231)")
+    project: Optional[str] = Field(None, description="The project it runs on; with group, the project the group's run is started on")
     group: Optional[str] = Field(None, description="The project group it runs for instead: an orchestrator, which starts sessions on the group's projects")
     kind: SessionKind
     run_id: Optional[str] = None
@@ -82,7 +82,7 @@ class NewSession(Shape):
     images: Optional[List[Picture]] = None
     role: Optional[str] = Field(None, description="The role it runs as, any; the first without")
     branch: Optional[str] = Field(None, description="An existing branch its run works on (a pull request's) instead of one of its own")
-    base: Optional[str] = Field(None, description="The branch its run's own new branch is cut from (run.sh --base, GW-40)")
+    base: Optional[str] = Field(None, description="The branch its run's own new branch is cut from (run.sh --base)")
     ui: Literal["chat"] = Field("chat", description='Every session is a chat')
 
 
@@ -190,10 +190,10 @@ class Item(Shape):
     url: str
     title: str
     ref: Optional[str] = None
-    port: Optional[int] = Field(None, description="The port a running session serves it on: a live server (dev-server's demo)")
+    port: Optional[int] = Field(None, description="The port a running session serves it on: a live server (the run's demo, say)")
     up: Optional[bool] = Field(None, description='It answers yet: a demo is listed before its server listens')
     unavailable: Optional[str] = Field(None, description='Why it cannot be opened, in place of its url (WEB-331)')
-    demo: Optional[bool] = Field(None, description="It is the run's demo (dev-server's, DEV-74): the dashboard shows it on its branch's heading (WEB-229)")
+    demo: Optional[bool] = Field(None, description="It is the run's demo: the dashboard shows it on its branch's heading (WEB-229)")
     icon: Optional[str] = Field(None, description='An icon of the page\'s drawn before its ref ("vm"); one it lacks, none')
     note: Optional[str] = None
     status: Optional[ItemStatus] = None
@@ -213,7 +213,7 @@ class Branch(Shape):
     """A branch of a project's remote, for the start box."""
     branch: str
     date: Optional[str] = Field(None, description="When its last commit was made (ISO 8601)")
-    default: Optional[bool] = Field(None, description="Whether it is the repo's default branch, which no session works on (GH-33, GW-42)")
+    default: Optional[bool] = Field(None, description="Whether it is the repo's default branch, which no session works on")
 
 
 class SourceCall(Shape):
@@ -381,7 +381,6 @@ class PluginManifest(SettingsPart):
     enabledBy: Literal["switch", "settings"] = Field("switch", description='What runs it: its switch ("enabled"), or any of its settings being set (it has no switch)')
     requiredAgent: Optional[str] = None  # sent as null when a plugin names none
     requiredEnv: List[str] = None
-    example: Any = Field(None, description='Its section of .claude-sandbox.example.json')
     suggest: bool = Field(None, description="Whether it has a `suggest` command, which POST /api/plugins/<name>/suggestions runs for its controls")
     events: Dict[str, List[str]] = Field(None, description="The event names it declares (PLG-68), by source: what a role's triggers are offered")
 

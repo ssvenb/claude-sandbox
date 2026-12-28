@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.services import until, settings_of
-from acceptance.test_agent_settings import auth_of, container_stage, provider_plugin
+from acceptance.machine import auth_of, container_stage, provider_plugin
 
 SESSION = "sandbox-0a1b2c"
 USER = ("api.github.com", "GET", "/copilot_internal/user")
@@ -70,7 +70,7 @@ def test_agt33_with_no_auth_the_login_wins_over_a_plugins_credentials(machine):
     provider_plugin(machine)
     machine.project["plugins"] = {"creds": {"enabled": True}}
     done = machine.run().ok()
-    assert auth_of(done, "github") == auth_of(done, "copilot-api") == {"source": "login", "config": str(home / "config.json")}
+    assert auth_of(done, "github-api") == auth_of(done, "copilot-api") == {"source": "login", "config": str(home / "config.json")}
 
 
 # --- AGT-37, AGT-87: the launch in a terminal, and the run's session ---------------------------------
@@ -256,12 +256,12 @@ def test_agt42_a_config_json_that_is_not_a_json_object_is_left_out_with_a_warnin
 
 @pytest.mark.parametrize("credential", ["token", "login"])
 def test_agt43_agt48_copilots_routes_and_the_containers_placeholders(machine, https, credential):
-    """AGT-43, AGT-48: on a copilot-token or the login, a github route to GitHub's API allowing only
+    """AGT-43, AGT-48: on a copilot-token or the login, a github-api route to GitHub's API allowing only
     /copilot_internal/ with GET and POST; the container gets the two proxied URLs and the placeholder."""
     https.answer[USER] = (200, {"endpoints": {"api": DEFAULT_API}})
     copilot(machine, auth="ctok" if credential == "token" else None, home_mount=credential == "login")
     done = machine.run(**https.env).ok()
-    github = done.routes["github"]
+    github = done.routes["github-api"]
     assert github["upstream"] == "https://api.github.com"
     assert github["allowPaths"] == ["/copilot_internal/"] and sorted(github["allowMethods"]) == ["GET", "POST"]
     assert "copilot-api" in done.routes
@@ -297,7 +297,7 @@ def test_agt45_agt49_without_an_https_copilot_api_under_githubcopilot_com_the_de
     assert done.routes["copilot-api"]["upstream"] == DEFAULT_API
 
 
-ASKS = (("github", "GET", "/copilot_internal/user"), ("copilot-api", "POST", "/chat/completions"))
+ASKS = (("github-api", "GET", "/copilot_internal/user"), ("copilot-api", "POST", "/chat/completions"))
 
 
 def test_agt46_the_login_is_the_last_signed_in_accounts_else_the_only_one_and_a_changed_one_goes_within_2_s(machine, https, proxy):
@@ -309,7 +309,7 @@ def test_agt46_the_login_is_the_last_signed_in_accounts_else_the_only_one_and_a_
         "lastLoggedInUser": {"host": "https://github.com", "login": "me"},
         "copilotTokens": {"https://github.com:other": "gho_other", "https://github.com:me": "gho_mine"}}))
     done = machine.run(**https.env).ok()
-    p = proxy([done.routes["github"], done.routes["copilot-api"]], proxy_env(machine))
+    p = proxy([done.routes["github-api"], done.routes["copilot-api"]], proxy_env(machine))
     for ask in ASKS:
         assert p.request(*ask)[0] == 200
     assert [s["headers"]["authorization"] for s in proxy.upstream.seen] == ["Bearer gho_mine"] * 2
@@ -326,12 +326,12 @@ def test_agt46_the_login_is_the_last_signed_in_accounts_else_the_only_one_and_a_
 
 
 def test_agt46_cpx03_a_changed_copilot_token_goes_with_the_next_request_of_a_run_that_is_going_on(machine, https, proxy):
-    """AGT-46, CPX-03, UPX-29: the profile's auth names a copilot-token: both routes add it; the entry changed while the run goes on, the very next request on
+    """AGT-46, CPX-03: the profile's auth names a copilot-token: both routes add it; the entry changed while the run goes on, the very next request on
     either goes with the new token, though the run's plan has the one it started with."""
     https.answer[USER] = (200, {"endpoints": {"api": DEFAULT_API}})
     copilot(machine, auth="ctok", home_mount=False)
     done = machine.run(**https.env).ok()
-    p = proxy([done.routes["github"], done.routes["copilot-api"]], planned_env(machine))
+    p = proxy([done.routes["github-api"], done.routes["copilot-api"]], planned_env(machine))
     file = settings_of(machine.sb) / "auth.json"
     for token in ("copilot-secret-one", "changed-once", "changed-twice"):
         file.write_text(json.dumps({**json.loads(file.read_text()), "ctok": {"type": "copilot-token", "token": token}}))
@@ -346,12 +346,12 @@ def test_agt49_the_github_token_reaches_nothing_of_githubs_api_but_copilot_inter
     https.answer[USER] = (200, {"endpoints": {"api": DEFAULT_API}})
     copilot(machine)
     done = machine.run(**https.env).ok()
-    p = proxy([done.routes["github"]], proxy_env(machine))
-    assert p.request("github", "GET", "/copilot_internal/user")[0] == 200
-    assert p.request("github", "POST", "/copilot_internal/v2/token")[0] == 200
+    p = proxy([done.routes["github-api"]], proxy_env(machine))
+    assert p.request("github-api", "GET", "/copilot_internal/user")[0] == 200
+    assert p.request("github-api", "POST", "/copilot_internal/v2/token")[0] == 200
     for method, path in (("GET", "/user"), ("GET", "/repos/me/secret"), ("DELETE", "/copilot_internal/user"),
                          ("PUT", "/copilot_internal/user"), ("GET", "/copilot_internal/../user")):
-        assert p.request("github", method, path)[0] == 403, (method, path)
+        assert p.request("github-api", method, path)[0] == 403, (method, path)
     assert len(proxy.upstream.seen) == 2
 
 
@@ -380,5 +380,5 @@ def test_agt50_a_plugins_credentials_leave_no_route_nor_placeholder_of_the_agent
     provider_plugin(machine)
     machine.project["plugins"] = {"creds": {"enabled": True}}
     done = machine.run().ok()
-    assert not {"github", "copilot-api"} & set(done.routes)
+    assert not {"github-api", "copilot-api"} & set(done.routes)
     assert not {"COPILOT_DEBUG_GITHUB_API_URL", "COPILOT_API_URL", "COPILOT_GITHUB_TOKEN"} & set(done.env)

@@ -52,7 +52,7 @@ class Context:
         self.agent = resolve_agent(env)
         env["AGENT"] = self.agent.name
         self.root = plugin_root()
-        self.enabled = resolve(discover(self.root), env, project, self.agent.name)
+        self.enabled = resolve(discover(self.root), env, project, self.agent.name, self.agent.manifest.get("features", ()))
         env["SANDBOX_DEMO"] = "0"
         env["SANDBOX_SETTINGS_DIR"] = str(settings_dir(env))  # AUTH-24
         self.notes: list[str] = []  # what the view says of the project itself

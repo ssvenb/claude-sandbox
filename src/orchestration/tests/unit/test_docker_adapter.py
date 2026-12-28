@@ -9,6 +9,7 @@ import time
 import pytest
 
 from orchestration.host import Failed, NotFound, Overflow, Refused, docker
+from orchestration.host.image import REPOSITORY
 from orchestration.host.runtime import Runtime
 
 
@@ -52,7 +53,7 @@ def test_a_create_goes_to_that_socket(monkeypatch):
     sent = []
     monkeypatch.setattr(docker.api, "engine_create", lambda *a: sent.append(a) or "c1")
     local = Local({"DOCKER_HOST": "unix:///d.sock"})
-    assert local.op("sandbox.create", {"name": "sandbox-x", "image": "claude-agent:c", "env": {"T": "s3cret"}}) == {"id": "c1"}
+    assert local.op("sandbox.create", {"name": "sandbox-x", "image": f"{REPOSITORY}:c", "env": {"T": "s3cret"}}) == {"id": "c1"}
     [(socket, name, body)] = sent
     assert (socket, name, body["Env"]) == ("/d.sock", "sandbox-x", ["T=s3cret"]) and local.asked == []
 
@@ -68,7 +69,7 @@ def on(sb):
     return go
 
 
-GOOD = {"name": "sandbox-x", "image": "claude-agent:x"}
+GOOD = {"name": "sandbox-x", "image": f"{REPOSITORY}:x"}
 
 
 def test_a_workload_left_alone_is_a_plain_container(on):

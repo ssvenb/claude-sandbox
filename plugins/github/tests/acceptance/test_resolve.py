@@ -1,20 +1,20 @@
-"""Acceptance test of REQUIREMENTS.md's Web UI › Dashboard: plugin-provided project content (WEB-45): the
+"""Acceptance test of REQUIREMENTS.md's Web UI › Dashboard: plugin-provided project content: the
 first message an issue's Resolve starts a session with, as the project's view (the github plugin's
 issues, composed by the polling service) hands it to the page."""
 import re
 
-POLL = {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}
+POLL = {"a-github-provider": {"groupTokens": [{"kind": "github-app", "auth": "coder"}]}}
 
 
 def test_WEB_45_resolve_tells_the_agent_to_read_the_issue_with_its_comments_ask_then_fix_and_close_it(sb, github, viewed):
-    """WEB-45: Resolve's task names the issue and tells the agent to read it with its comments
+    """Resolve's task names the issue and tells the agent to read it with its comments
     (`gh issue view <n> --comments`), to ask the user about each open question or decision before
     changing anything, then to fix it with tests, push and open a pull request that closes it
     (`Closes #<n>`)."""
     sb.config({"repo": "https://github.com/o/r", "plugins": {"github": {"enabled": True}, **POLL}})
     github.issues = [{"number": 7, "title": "A bug", "url": "https://github.com/o/r/issues/7"}]
     said = viewed()
-    assert said["lists"], f"no issues listed (the view's token is the group's hostTokens', TOK-56): {said['notes']}"
+    assert said["lists"], f"no issues listed (the view's token is the group's groupTokens'): {said['notes']}"
     assert len(said["lists"][0]["items"]) == 1, said
     [issue] = said["lists"][0]["items"]
     start = issue["start"]

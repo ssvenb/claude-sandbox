@@ -1,4 +1,4 @@
-"""The runs' own containers (own_containers.py) beside a stand-in `docker` of a test's own, a script that knows its other containers alone (VS Code's, say): support/web.py's
+"""The runs' own containers (own_containers.py) beside a stand-in `docker` of a test's own, a script that knows its other containers alone (a page server's, say): support/web.py's
 vscode_engine puts this module's command where that script is, at PATH, with the script at PATH.other.
 
     beside(path)            the command put there, which leaves what is asked of the runs' own containers and of the networks to fake_docker.py, whose directory is PATH.own, and

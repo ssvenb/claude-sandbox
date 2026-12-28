@@ -273,7 +273,7 @@ def plugin_suggest(name: str, group: str) -> dict:
     A plugin declares it in its manifest (`"suggest": "<its program, relative to its directory>"`). It is
     run in the plugin's directory with JSON on stdin, {group, repos, value}: the project group the
     settings are made for, the repo of each of its projects (REPO_URL, as a run of it would have it),
-    and the value. Where that value is an entry of a {kind, auth} setting (token-auth's tokens), its
+    and the value. Where that value is an entry of a {kind, auth} setting (a list that declares `kinds`), its
     authentication fills the kind's variables, as for a run. What it prints, a JSON object, is the
     answer; what kept it from answering it says in it."""
     value = json.load(sys.stdin)

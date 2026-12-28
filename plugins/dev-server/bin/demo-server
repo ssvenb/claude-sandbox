@@ -32,11 +32,11 @@ if [ -n "${DEMO_SERVER_PLUGINS:-}" ]; then
   export ENABLED_PLUGINS="$DEMO_SERVER_PLUGINS"
   plugin_run_stage agent-init
 fi
-# The routes their host stage shared with it (upstream-proxy's for siblings): their loopback ports.
+# The routes their host stage shared with it (those for siblings): their loopback ports.
 [ ! -d "${CREDENTIAL_PROXY_ROOT:-/run/credential-proxy}" ] || credential_proxy_forward
 
 cd "${DEMO_SERVER_DIR:-/workspace}"
-until [ -e .git ]; do sleep 2; done  # git-workspace clones into the mirror once the sandbox boots
+until [ -e .git ]; do sleep 2; done  # the clone comes into the mirror once the sandbox boots
 printf '%s' "${DEMO_SERVER_SETUP:-[]}" | jq -r '.[]' | while IFS= read -r cmd; do
   echo "🔧 demo setup: $cmd"
   sh -c "$cmd" </dev/null || warn "dev-server: demo setup command failed: $cmd"

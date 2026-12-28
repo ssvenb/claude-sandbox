@@ -64,7 +64,7 @@ def offered(board):
     return board.eval_on_selector_all(".starter .choices [role=option] .name", "ns => ns.map(n => n.textContent)")
 
 
-@pytest.mark.parametrize("plugin", ["github", "git-workspace"])
+@pytest.mark.parametrize("plugin", ["a-plugin", "another-plugin"])
 def test_WEB_329_WEB_152_the_start_box_gives_the_failed_branches_sources_reason(board, sources, plugin):
     """WEB-329, WEB-152: no source lists branches; the first call of `plugin`'s source `branches` failed, and
     so did its source `issues`: the start box gives the reason of `branches`, not that of `issues` nor that no
@@ -81,10 +81,10 @@ def test_WEB_329_WEB_152_the_start_box_gives_the_failed_branches_sources_reason(
 def test_WEB_329_where_the_view_keeps_the_branches_the_start_box_lists_them_without_a_reason(board, sources):
     """WEB-329 (control, POLL-12): the source `branches` answered, then fails: the view still lists its
     branches, so the start box offers them and gives no reason."""
-    sources("github", branches={"ok": {"branches": [{"branch": "feat/kept", "date": "2026-12-01T00:00:00Z"}]}})
+    sources("a-plugin", branches={"ok": {"branches": [{"branch": "feat/kept", "date": "2026-12-01T00:00:00Z"}]}})
     board.click(".starter .pick[aria-label='Branch']")
     board.wait_for_selector(".starter .choices [role=option] .name:text-is('feat/kept')")
-    sources("github", branches={"error": REASON})
+    sources("a-plugin", branches={"error": REASON})
     board.reload()  # the view as it is now, the failure in it
     board.click(".starter .pick[aria-label='Branch']")
     board.wait_for_selector(".starter .choices [role=option] .name:text-is('feat/kept')")

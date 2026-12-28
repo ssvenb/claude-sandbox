@@ -1,7 +1,7 @@
 """The github plugin: its container stage (gh and git logged in with the run's tokens, the briefing),
-its run's tokens asked of the token interface (plugin.py's on_start, with token-auth providing them),
+its run's tokens asked of the token interface (plugin.py's on_start, a plugin of the test's own providing them: conftest.py),
 and the project's view (its sources and close-pr, through run.sh --web against a fake GitHub API,
-with token-auth's group hostTokens)."""
+with its group's tokens)."""
 import json
 import subprocess
 import time
@@ -59,7 +59,7 @@ def test_gh_and_git_are_logged_in_with_the_runs_token_and_the_agent_briefed(sb, 
     ('{"contents": "read", "metadata": "read"}', "contents: read, metadata: read", False),
 ])
 def test_the_agent_is_briefed_on_the_permissions_granted(sb, relocated, creds, granted, may, issues):
-    """GH-09: by what the token is granted (github-permissions, TOK-60), not by the role's access."""
+    """GH-09: by what the token is granted (github-permissions), not by the role's access."""
     sb.stub("sleep", "exit 1")
     (creds / "github-permissions").write_text(granted)
     run = relocated("github", {"/run/credentials": creds}, REPO_URL="https://github.com/o/r.git").ok()
@@ -74,7 +74,7 @@ def test_a_repo_on_an_enterprise_server_is_its_host_and_another_checkout_gets_no
     assert helpers(sb, "https://ghe.example.com")[1].endswith("/usr/bin/gh auth git-credential")
     assert subprocess.run(["git", "config", "--global", "--get-regexp", r"credential\..*/o/r"], env=sb._env({}),
                           capture_output=True, text=True).stdout == ""
-    assert run.prompt == ""  # no agent to brief (dev-server's demo)
+    assert run.prompt == ""  # no agent to brief (a demo's container)
 
 
 def test_gh_is_handed_each_new_token_as_it_arrives(sb, relocated, creds):
@@ -102,23 +102,23 @@ def test_without_a_github_token_gh_and_git_get_nothing_and_the_agent_is_told_not
 # --- the run: its tokens, asked of the token interface (plugin.py) -------------------------------------
 
 def test_a_run_gets_its_roles_three_tokens_mounted_from_whichever_plugin_provides_them(run_executor, sb, hosted, github):
-    """GH-03, TOK-21, TOK-33, TOK-60: registered by github, minted by token-auth (the role's entry),
+    """GH-03: registered by github, minted by the provider (the role's entry),
     each the token alone."""
-    github.mint.write_text('#!/bin/sh\necho "ghs${*:+ $*}-$GH_ACCESS"\n')
+    github.mint.write_text('#!/bin/sh\necho "ghs${*:+ $*}-$ACCESS"\n')
     sb.config({"plugins": {"github": {"enabled": True},
-                           "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", "access": "review"}],
-                                          "hostTokens": [{"kind": "github-app", "auth": "coder", "access": "read"}]}}})
-    s = hosted("token-auth github", GH_APP_ID="7", GH_PRIVATE_KEY_FILE=github.key, REPO_URL="https://github.com/o/r")
+                           "a-github-provider": {"tokens": [{"kind": "github-app", "auth": "coder", "access": "review"}],
+                                          "groupTokens": [{"kind": "github-app", "auth": "coder", "access": "read"}]}}})
+    s = hosted("a-github-provider github", REPO_URL="https://github.com/o/r")
     assert credentials_of(s) == {"github-token": "ghs-review", "github-token-all": "ghs --all-review",
                                  "github-permissions": "ghs --granted-review"}
-    assert not any("secret" in e.partition(":")[2] or str(github.key) in e for e in s.spec.entries)  # TOK-59
+    assert not any("secret" in e.partition(":")[2] or str(github.key) in e for e in s.spec.entries)
     assert "env:GITHUB_HOST=github.com" in s.spec.entries
 
 
 def test_a_groups_run_on_an_enterprise_server_logs_gh_in_to_the_host_its_tokens_are_for(run_executor, sb, hosted, github, relocated, creds):
     """#274 review: a project group's run has no repo to tell the host; its tokens' host is the one."""
-    sb.config({"plugins": {"github": {"enabled": True}, "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
-    s = hosted("token-auth github", GH_APP_ID="7", GH_PRIVATE_KEY_FILE=github.key, GH_HOST="ghe.example.com")
+    sb.config({"plugins": {"github": {"enabled": True}, "a-github-provider": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
+    s = hosted("a-github-provider github", A_GITHUB_HOST="ghe.example.com")
     assert "env:GITHUB_HOST=ghe.example.com" in s.spec.entries
     sb.stub("sleep", "exit 1")
     relocated("github", {"/run/credentials": creds}, REPO_URL="", GITHUB_HOST="ghe.example.com").ok()
@@ -128,45 +128,45 @@ def test_a_groups_run_on_an_enterprise_server_logs_gh_in_to_the_host_its_tokens_
 
 @pytest.mark.parametrize("plugins_, config", [
     ("github", {"github": {"enabled": True}}),  # no provider enabled
-    ("token-auth github", {"github": {"enabled": True}, "token-auth": {"tokens": [{"kind": "gcp-service-account", "auth": "data"}]}}),
-    # GH-22, TOK-55: a group's tokens without a role are never a run's
-    ("token-auth github", {"github": {"enabled": True}, "token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}),
+    ("a-github-provider github", {"github": {"enabled": True}, "a-github-provider": {"tokens": []}}),
+    # GH-22: a group's tokens without a role are never a run's
+    ("a-github-provider github", {"github": {"enabled": True}, "a-github-provider": {"groupTokens": [{"kind": "github-app", "auth": "coder"}]}}),
 ])
 def test_a_run_without_a_github_token_registers_none_and_goes_on(run_executor, sb, hosted, github, plugins_, config):
     """GH-11, PLG-35."""
     sb.config({"plugins": config})
-    s = hosted(plugins_, GCP_SERVICE_ACCOUNT="sa@p.iam.gserviceaccount.com", REPO_URL="https://github.com/o/r")
+    s = hosted(plugins_, REPO_URL="https://github.com/o/r")
     assert not {"github-token", "github-token-all", "github-permissions"} & set(credentials_of(s))
 
 
 def test_a_runs_token_that_cannot_be_minted_stops_it_naming_github_and_what_the_minter_said(run_executor, sb, hosted, github, capfd):
-    """TOK-11, PLG-36: all the provider's minter wrote to its standard error, its first line first."""
+    """PLG-36: all the provider's minter wrote to its standard error, its first line first."""
     from common.host import Die
     github.mint.write_text('#!/bin/sh\necho "mint-gh-token: HTTP 401" >&2\necho "check the App ID" >&2\nexit 1\n')
-    sb.config({"plugins": {"github": {"enabled": True}, "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
+    sb.config({"plugins": {"github": {"enabled": True}, "a-github-provider": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
     with pytest.raises(Die):
-        hosted("token-auth github", GH_APP_ID="7", GH_PRIVATE_KEY_FILE=github.key)
+        hosted("a-github-provider github")
     assert "Plugin 'github': Could not mint credential 'github-token':\nmint-gh-token: HTTP 401\ncheck the App ID" in capfd.readouterr().err
 
 
 # --- the project's view: sources and close-pr (the polling service's jobs) -----------------------------
 
-GH_OPEN = [{"number": 3, "title": "t", "url": "u3", "headRefName": "claude-code/20261112-09fc4c", "headRefOid": "c3", "isDraft": True,
+GH_OPEN = [{"number": 3, "title": "t", "url": "u3", "headRefName": "an-agent/20261112-09fc4c", "headRefOid": "c3", "isDraft": True,
             "statusCheckRollup": [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"},
                                   {"__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": None}]},
            {"number": 4, "title": "by hand", "url": "u4", "headRefName": "feature/login", "headRefOid": "c4", "isDraft": False,
             "statusCheckRollup": []},
            {"number": 5, "title": "fork", "url": "u5", "headRefName": "main", "headRefOid": "c5", "isDraft": False,
             "isCrossRepository": True, "statusCheckRollup": []}]
-GH_MERGED = [{"number": 2, "title": "m", "url": "u2", "headRefName": "claude-code/20261111-0a0a0a"}]
+GH_MERGED = [{"number": 2, "title": "m", "url": "u2", "headRefName": "an-agent/20261111-0a0a0a"}]
 GH_ISSUES = [{"number": 7, "title": "i", "url": "u7"}]
-POLL = {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}
+POLL = {"groupTokens": [{"kind": "github-app", "auth": "coder"}]}
 
 
 def project(sb, repo="https://github.com/o/r", github_=True, token_auth=POLL, **more):
-    """A project of a group that switches github on (GH-01) and gives the view token-auth's hostTokens."""
-    plugins_ = {"git-workspace": {"enabled": True}, **({"github": {"enabled": True}} if github_ else {}),
-                **({"token-auth": token_auth} if token_auth else {}), **more}
+    """A project of a group that switches github on (GH-01) and gives the view the provider's tokens."""
+    plugins_ = {"another-plugin": {"enabled": True}, **({"github": {"enabled": True}} if github_ else {}),
+                **({"a-github-provider": token_auth} if token_auth else {}), **more}
     sb.config({"repo": repo, "plugins": plugins_})
 
 
@@ -176,11 +176,11 @@ def test_the_view_lists_pull_requests_issues_and_branches_handed_to_no_run(sb, g
     project(sb)
     assert '"enabled": true' in (sb.tmp / "settings/groups/test.json").read_text()  # the group's switch
     github.open, github.merged, github.issues = GH_OPEN, GH_MERGED, GH_ISSUES
-    github.branches = [{"name": "claude-code/20261112-09fc4c", "target": {"committedDate": "2026-12-02T00:00:00Z"}},
+    github.branches = [{"name": "an-agent/20261112-09fc4c", "target": {"committedDate": "2026-12-02T00:00:00Z"}},
                        {"name": "main", "target": {"committedDate": "2026-12-01T00:00:00Z"}}]
     said = viewed()
     assert "github" in said["plugins"] and said["notes"] == []
-    assert said["branches"] == [{"branch": "claude-code/20261112-09fc4c", "date": "2026-12-02T00:00:00Z"},
+    assert said["branches"] == [{"branch": "an-agent/20261112-09fc4c", "date": "2026-12-02T00:00:00Z"},
                                 {"branch": "main", "date": "2026-12-01T00:00:00Z"}]
     assert {(m, p, t) for m, p, t, _ in github.requests} == {
         ("POST", "/graphql", "tok"), ("GET", "/repos/o/r/actions/runs?per_page=100", "tok"),
@@ -193,15 +193,15 @@ def test_the_view_lists_pull_requests_issues_and_branches_handed_to_no_run(sb, g
     # GH-35: what its events function compares, beside what the page shows.
     assert [(i["number"], i["fork"], i.get("draft"), i.get("reviews"), i.get("merged")) for i in said["run_items"]] == [
         (3, False, True, [], None), (4, False, False, [], None), (5, True, False, [], None), (2, False, None, None, True)]
-    assert [i["head_branch"] for i in said["run_items"]][:2] == ["claude-code/20261112-09fc4c", "feature/login"]
+    assert [i["head_branch"] for i in said["run_items"]][:2] == ["an-agent/20261112-09fc4c", "feature/login"]
     assert shown == [
-        {"ref": "#3", "title": "t", "url": "u3", "branch": "claude-code/20261112-09fc4c", "sha": "c3", "section": "Pull requests",
+        {"ref": "#3", "title": "t", "url": "u3", "branch": "an-agent/20261112-09fc4c", "sha": "c3", "section": "Pull requests",
          "on_delete": close("3", "t"), "note": "Draft", "status": "pending", "status_text": "CI: 1 of 2 checks running"},
         {"ref": "#4", "title": "by hand", "url": "u4", "branch": "feature/login", "sha": "c4", "section": "Pull requests",
          "on_delete": close("4", "by hand")},
         {"ref": "#5", "title": "fork", "url": "u5", "sha": "c5", "section": "Pull requests",  # a fork's: no branch (#407)
          "on_delete": close("5", "fork")},
-        {"ref": "#2", "title": "m", "url": "u2", "branch": "claude-code/20261111-0a0a0a",
+        {"ref": "#2", "title": "m", "url": "u2", "branch": "an-agent/20261111-0a0a0a",
          "note": "Merged", "status": "done", "status_text": "Merged"}]
     assert {s["name"]: s["seconds"] for s in said["catalog"]["sources"] if s["plugin"] == "github"} == {
         "pulls": 10, "branch-ci": 10, "issues": 60, "branches": 60}  # GH-18
@@ -209,14 +209,14 @@ def test_the_view_lists_pull_requests_issues_and_branches_handed_to_no_run(sb, g
     [issue] = issues["items"]
     assert issues["title"] == "Issues" and {k: issue[k] for k in ("ref", "title", "url")} == {"ref": "#7", "title": "i", "url": "u7"}
     task = issue["start"]["task"]
-    assert issue["start"]["label"] == "Resolve" and "role" not in issue["start"]  # unset: the page asks (WEB-177)
+    assert issue["start"]["label"] == "Resolve" and "role" not in issue["start"]  # unset: the page asks
     assert task.startswith("Resolve GitHub issue #7: i (u7).") and "gh issue view 7 --comments" in task and "Closes #7" in task
     assert "open questions or decisions" in task and "ask the user" in task
     assert "gh pr checks" not in task  # GH-10: the briefing's, not the task's
 
 
 def test_resolve_runs_as_githubs_resolve_role(sb, github, viewed):
-    """GH-19, WEB-176."""
+    """GH-19."""
     project(sb)
     github.issues = GH_ISSUES
     system = json.loads((sb.tmp / "settings/settings.json").read_text())
@@ -278,7 +278,7 @@ def tokenless(why):
 @pytest.mark.parametrize("repo", ["https://github.com/o/r", "https://gitlab.com/o/r"])
 @pytest.mark.parametrize("token_auth", [None, {"tokens": []}])
 def test_without_a_token_for_the_view_each_sources_call_fails_saying_why(sb, github, viewed, token_auth, repo):
-    """GH-21, PLG-35: no plugin enabled without a role provides github-app tokens (token-auth off, or
+    """GH-21, PLG-35: no plugin enabled without a role provides github-app tokens (the provider off, or
     set up for runs alone): wherever the project's repo is, each call fails, asking GitHub nothing."""
     project(sb, repo=repo, token_auth=token_auth)
     said = viewed()
@@ -298,10 +298,10 @@ def test_a_view_token_that_cannot_be_minted_fails_each_sources_call_with_the_min
 
 
 def test_the_views_token_is_minted_once_for_its_three_sources_and_kept(sb, github, viewed):
-    """TOK-58, through the view: the second look uses the kept token."""
+    """Through the view: the second look uses the kept token."""
     project(sb)
     mints = sb.tmp / "mints"
-    github.mint.write_text(f'#!/bin/sh\necho "$GH_APP_ID $REPO_URL" >>"{mints}"\necho ghs-app\n')
+    github.mint.write_text(f'#!/bin/sh\necho "$A_GITHUB_APP $REPO_URL" >>"{mints}"\necho ghs-app\n')
     viewed()
     viewed()
     assert {r[2] for r in github.requests} == {"ghs-app"}

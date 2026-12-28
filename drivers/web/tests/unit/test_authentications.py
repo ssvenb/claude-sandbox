@@ -14,6 +14,12 @@ from interfaces.plugin.host import plugins as plugin_interface
 def file(tmp_path, monkeypatch):
     path = tmp_path / "config/auth.json"
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(path.parent))  # auth.json of the settings directory (SET-31)
+    # What the sandbox ships declares the types: a plugin with one that has a file and one that has a secret.
+    keeper = tmp_path / "shipped/keeper"
+    keeper.mkdir(parents=True)
+    (keeper / "plugin.json").write_text(json.dumps({"authTypes": {
+        "github-app": {"required": ["appId", "privateKeyFile"], "optional": ["host"], "secrets": []}, "api-key": {"required": ["key"], "optional": [], "secrets": ["key"]}}}))
+    monkeypatch.setattr(plugin_interface, "ROOT", keeper.parent)
     return path
 
 

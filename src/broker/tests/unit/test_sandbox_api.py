@@ -12,8 +12,8 @@ api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)
 
 # What claude-sandbox sends: the run's sandbox with every plugin's part (vpn, permissions,
-# the mounts), VS Code's container, dev-server's demo, vs-code's cleanup.
-SANDBOX = {"name": "sandbox-abc123", "image": "claude-agent:claude-1a2b", "interactive": True, "tty": True,
+# the mounts), a plugin's page server, a plugin's demo, a plugin's cleanup.
+SANDBOX = {"name": "sandbox-abc123", "image": "claude-agent:an-agent-1a2b", "interactive": True, "tty": True,
            "remove": True, "host_gateway": True, "features": ["tun", "kvm", "sysbox"],
            "env": {"RUN_ID": "abc123", "NB_SETUP_KEY": "k"},
            "mounts": [{"source": "/home/u/.agent-workspaces/r-abc123", "target": "/workspace"},
@@ -25,7 +25,7 @@ VSCODE = {"name": "claude-sandbox-vscode-1000-abc123", "image": "claude-sandbox-
                       "target": "/data/data/User/settings.json", "readonly": True}],
           "command": ["python3", "/opt/vscode/vscode.py", "--serve"]}
 DEMO = {"name": "sandbox-demo-abc123", "image": "sha256:" + "a" * 64, "remove": True, "networks": [{"name": "abc123-0-demo-out"}],
-        "entrypoint": "/opt/plugins/dev-server/bin/demo-server",
+        "entrypoint": "/opt/plugins/a-plugin/bin/a-tool",
         "mounts": [{"source": "/home/u/m", "target": "/workspace"}]}
 CLEANUP = {"name": "sandbox-cleanup-abc123", "image": "b" * 12, "user": "0", "entrypoint": "find",
            "command": ["/mirror", "-mindepth", "1", "-delete"], "remove": True,
@@ -404,7 +404,7 @@ def test_each_network_has_a_block_no_other_network_of_the_machine_overlaps_until
 
 
 def test_NET_07_a_network_that_is_removed_is_left_first_by_each_container_that_does_not_run_too(engine, monkeypatch):
-    """Regression: Docker removes it from beside one that has ended or is about to start, which then never starts again ("network … not found"): the web driver's, after a boot, and any service's."""
+    """Regression: Docker removes it from beside one that has ended or is about to start, which then never starts again ("network … not found"): a driver's, after a boot, and any service's."""
     engine.create("a")
     [nid] = engine.networks_
     engine.networks_[nid]["Containers"] = {"runs": {}}

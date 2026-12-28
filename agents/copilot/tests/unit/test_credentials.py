@@ -8,11 +8,11 @@ import sys
 import types
 
 import pytest
+from services.credproxy.host import proxy as core
 from support.harness import REPO, load
 
 creds = load("agents/copilot/host/credentials.py")
 routes = load("agents/copilot/host/routes.py")
-core = load("src/services/credproxy/host/proxy.py")
 USER = {"host": "https://github.com", "login": "me"}
 
 
@@ -101,7 +101,7 @@ def test_the_routes_reach_githubs_copilot_api_and_the_accounts_copilot_api(monke
     auth = {"source": "token", "credential": "pat"}
     github, capi = routes.plan(47930, auth, "gho_x")
     assert seen == [("https://api.github.com/copilot_internal/user", "Bearer gho_x")]
-    assert github == {"name": "github", "port": 47930, "upstream": "https://api.github.com", "containers": "sandbox",
+    assert github == {"name": "github-api", "port": 47930, "upstream": "https://api.github.com", "containers": "sandbox",
                       "auth": {"provider": routes.PROVIDER, "options": auth}, "rewriteUrls": False, "stream": True,
                       "brief": False, "allowPaths": ["/copilot_internal/"], "allowMethods": ["GET", "POST"],
                       "containerEnv": {"COPILOT_DEBUG_GITHUB_API_URL": "http://127.0.0.1:47930"},
@@ -123,7 +123,7 @@ def test_the_command_line_prints_the_routes_or_says_what_is_wrong(tmp_path, monk
     path = tmp_path / "config.json"
     path.write_text(json.dumps({"copilotTokens": {"a:b": "gho_x"}}))
     assert routes.main(["--port", "47930", "--login", str(path)]) == 0
-    assert [r["name"] for r in json.loads(capsys.readouterr().out)] == ["github", "copilot-api"]
+    assert [r["name"] for r in json.loads(capsys.readouterr().out)] == ["github-api", "copilot-api"]
     path.write_text("{}")
     assert routes.main(["--port", "47930", "--login", str(path)]) == 1
     assert "❌ copilot: there is no Copilot login" in capsys.readouterr().err

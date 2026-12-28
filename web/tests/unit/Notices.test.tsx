@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Notices } from '@ui/components/common/Notices';
 import { ask, choose, DELETE, INFO_FOR, notify } from '@ui/lib/notices';
-import { shown } from './notices';
+import { shown } from '@testing/notices';
 
 /** The pages' own stylesheets, as written (vitest leaves a CSS import empty): all but base.css, the notices' own. */
 const pages = ['chat', 'dashboard', 'settings'].map(n => readFileSync(`${import.meta.dirname}/../../src/styles/${n}.css`, 'utf8')).join('\n');

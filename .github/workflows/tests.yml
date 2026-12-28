@@ -2,10 +2,11 @@ name: tests
 
 # Two stages (REQUIREMENTS.md, "Tests in CI"). Every push, pull request or not: the unit tests of each
 # component it changes (CI-03) and the acceptance folders it changes (CI-04), what it changes taken
-# against the branch's head before it (CI-06). A pull request that is not a draft, this repository's
-# integration stage: every unit test, and the integration and acceptance tests of the components it
-# changes and of those depending on them (CI-05); a draft runs none of them until it is marked ready
-# for review (CI-11).
+# against the branch's last commit whose run finished (CI-06), so that nothing of a cancelled run's is left out. A pull request that is not a draft, this repository's
+# integration stage: the unit, integration and acceptance tests of the components it changes and of those
+# built on them (CI-05, CI-53), and the tests across components and the image's where it changes the core or
+# the root (CI-54); a draft runs none of them until it is marked ready for review (CI-11). On every event:
+# the lint, the traces and the architecture's checks. What runs is .github/ci.py's to say.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -13,7 +14,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read  # the changes job lists the pull request's files
 
 # A new push cancels the older run of the same kind (push, or pull request) still going for the same
 # pull request or branch: only its newest commit's results count, and the runners' queue stays short.
@@ -21,72 +21,55 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# Each component's tests live beside it, split into unit/, integration/ and acceptance/ (CI-01:
-# src/<layer>/tests, plugins/<name>/tests, agents/<name>/tests, drivers/<name>/tests, web/tests); tests/
-# holds the shared harness and the tests that span components (tests/unit/test_architecture.py among
-# them: the layering); the image's and the pages' in a browser are tests/e2e and web/tests/e2e (CI-02).
-# On a pull request a job runs only when something its tests depend on changed; a job skipped that way
-# counts as passed.
+# Each component's tests live beside it, split into unit/, integration/ and acceptance/ (CI-01); tests/ holds
+# the shared harness and the tests that span components (tests/unit/test_architecture.py among them: the
+# layering); the image's tests are tests/e2e and the pages' in a browser the pages' own tests/e2e (CI-02).
+# A job skipped because an event has no tests for it counts as passed.
 jobs:
   changes:
     name: What changed
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
       packages: read  # the images' labels in the registry (CI-44)
+      actions: read  # which runs finished (CI-06)
     outputs:
-      # A draft pull request runs no integration stage (CI-05), nor the model check (SPEC-10).
-      core: ${{ !github.event.pull_request.draft && steps.filter.outputs.core || '' }}
-      plugins: ${{ !github.event.pull_request.draft && steps.filter.outputs.plugins || '' }}
-      # The image's and the tests across components': on a pull request into the default branch also any
-      # change to plugins/, agents/ or src/services/ (CI-21); into another branch, only what the image
-      # holds and, for the tests across components, no plugin's or agent's tests (CI-20).
-      cross: ${{ !github.event.pull_request.draft && (steps.filter.outputs.cross == 'true' || steps.kept.outputs.cross == 'true' || github.base_ref == github.event.repository.default_branch && steps.filter.outputs.broad == 'true') || '' }}
-      server: ${{ !github.event.pull_request.draft && steps.filter.outputs.server || '' }}
-      browser: ${{ !github.event.pull_request.draft && steps.filter.outputs.browser || '' }}
-      image: ${{ !github.event.pull_request.draft && (steps.filter.outputs.image == 'true' || steps.kept.outputs.image == 'true' || github.base_ref == github.event.repository.default_branch && steps.filter.outputs.broad == 'true') || '' }}
-      # The model check (SPEC-10): a push's from what it changes (CI-06), a ready pull request's from its filter.
-      spec: ${{ steps.push.outputs.spec || !github.event.pull_request.draft && steps.filter.outputs.spec || '' }}
-      # On a push: the unit folders (pytest's, the page test runner's) of the components it changes and
-      # each job's acceptance/ folders, space-separated; on a pull request that is not a draft, every
-      # unit folder (CI-05) and no acceptance folders alone; and every unit folder on a push that an image is to be pushed for (CI-44).
-      unit: ${{ steps.image.outputs.unit || steps.push.outputs.unit || steps.units.outputs.unit }}
-      vitest: ${{ steps.image.outputs.vitest || steps.push.outputs.vitest || steps.units.outputs.vitest }}
-      core_acceptance: ${{ steps.push.outputs.core_acceptance }}
-      plugins_acceptance: ${{ steps.push.outputs.plugins_acceptance }}
-      cross_acceptance: ${{ steps.push.outputs.cross_acceptance }}
-      server_acceptance: ${{ steps.push.outputs.server_acceptance }}
-      browser_acceptance: ${{ steps.push.outputs.browser_acceptance }}
-      image_acceptance: ${{ steps.push.outputs.image_acceptance }}
-      # The parts of the core's, the plugins' and the tests across components' jobs with tests to run (.github/ci.py's PARTS), a
-      # JSON matrix: a part with none starts no job.
-      core_parts: ${{ steps.parts.outputs.core }}
-      plugins_parts: ${{ steps.parts.outputs.plugins }}
-      cross_parts: ${{ steps.parts.outputs.cross }}
-      pages_parts: ${{ steps.parts.outputs.pages }}  # the web job's pages', without the list's brackets
+      # Of a push or of a pull request that is not a draft (.github/ci.py says what each holds); a draft's are empty: it runs none of
+      # these jobs (CI-11, SPEC-10). And every unit folder on a push that an image is to be pushed for (CI-44).
+      unit: ${{ steps.image.outputs.unit || steps.push.outputs.unit || steps.pull.outputs.unit }}
+      vitest: ${{ steps.image.outputs.vitest || steps.push.outputs.vitest || steps.pull.outputs.vitest }}
+      tests: ${{ steps.push.outputs.tests || steps.pull.outputs.tests || '[]' }}
+      pages: ${{ steps.push.outputs.pages || steps.pull.outputs.pages || '[]' }}
+      image: ${{ steps.push.outputs.image || steps.pull.outputs.image }}
+      agents: ${{ steps.push.outputs.agents || steps.pull.outputs.agents || '[]' }}
+      installers: ${{ steps.push.outputs.installers || steps.pull.outputs.installers }}
+      spec: ${{ steps.push.outputs.spec || steps.pull.outputs.spec }}
+      spec_models: ${{ steps.push.outputs.spec_models || steps.pull.outputs.spec_models }}
+      spec_shards: ${{ steps.push.outputs.spec_shards || steps.pull.outputs.spec_shards || '[0]' }}
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}  # every branch's history: the heads before the push
-      # CI-06, on every branch: what the push changes against the branch's head before it; a new branch or
-      # a force-push (that head no ancestor), every file its commits change against their first parent,
-      # its commits those no branch head before the push reaches (the old head fetched by its sha).
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}  # every branch's history: the heads before the push; a pull request's merge and its base
+      # CI-06, on every branch: what the push changes against the branch's last commit whose run of this workflow finished,
+      # so that what a cancelled run (CI-19) was to test is tested now; a new branch or a force-push past them all: every file its
+      # commits change against their first parent, its commits those that no other branch has and no finished run had.
       - name: The tests this push runs
         id: push
         if: github.event_name == 'push'
         env:
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          changed=$(python3 -I .github/ci.py changed "$GITHUB_REF_NAME" "$BEFORE")
+          changed=$(python3 -I .github/ci.py changed "$GITHUB_REF_NAME" "What changed")
           printf 'changed:\n%s\n' "$changed"
-          # A file of no component (examples/, spec/, .github/, run.sh, …) runs tests/unit: .github/ci.py (CI-18).
           printf '%s\n' "$changed" | python3 -I .github/ci.py push | tee -a "$GITHUB_OUTPUT"
-      # CI-05: a pull request that is not a draft runs every component's unit tests and tests/unit.
-      - name: Every unit test (a pull request ready for review)
-        id: units
+      # CI-07: the commit checked out is the merge that GitHub made of the pull request into its base, which is its first parent.
+      - name: The tests this pull request runs
+        id: pull
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-        run: python3 -I .github/ci.py units | tee -a "$GITHUB_OUTPUT"
+        run: |
+          changed=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)
+          printf 'changed:\n%s\n' "$changed"
+          printf '%s\n' "$changed" | python3 -I .github/ci.py pull | tee -a "$GITHUB_OUTPUT"
       # CI-44: no image is pushed of code whose unit tests failed on an earlier push and were not run again on this one.
       - name: Every unit test (a push one of whose images is another than the registry's)
         id: image
@@ -97,132 +80,6 @@ jobs:
           differs=$(python3 -I .github/host_image.py changed)
           echo "one of the images is to be built: $differs"
           if [ "$differs" != false ]; then python3 -I .github/ci.py units | tee -a "$GITHUB_OUTPUT"; fi
-      - name: The parts with tests to run
-        id: parts
-        env:
-          CORE: ${{ steps.push.outputs.core_acceptance }}
-          PLUGINS: ${{ steps.push.outputs.plugins_acceptance }}
-          CROSS: ${{ steps.push.outputs.cross_acceptance }}
-          PAGES: ${{ steps.push.outputs.browser_acceptance }}
-          PUSH: ${{ github.event_name == 'push' }}
-        run: |
-          # On a push, of its acceptance folders (none: no job); on a pull request, of every folder.
-          if [ "$PUSH" = true ] && [ -z "$CORE" ]; then echo 'core=[]'; else echo "core=$(python3 -I .github/ci.py matrix core $CORE)"; fi | tee -a "$GITHUB_OUTPUT"
-          if [ "$PUSH" = true ] && [ -z "$PLUGINS" ]; then echo 'plugins=[]'; else echo "plugins=$(python3 -I .github/ci.py matrix plugins $PLUGINS)"; fi | tee -a "$GITHUB_OUTPUT"
-          if [ "$PUSH" = true ] && [ -z "$CROSS" ]; then echo 'cross=[]'; else echo "cross=$(python3 -I .github/ci.py matrix cross $CROSS)"; fi | tee -a "$GITHUB_OUTPUT"
-          if [ "$PUSH" = true ] && [ -z "$PAGES" ]; then pages='[]'; else pages=$(python3 -I .github/ci.py matrix pages $PAGES); fi
-          pages=${pages#[} && echo "pages=${pages%]}" | tee -a "$GITHUB_OUTPUT"
-      - uses: dorny/paths-filter@v3
-        id: filter
-        if: github.event_name == 'pull_request'
-        with:
-          filters: |
-            shared: &shared
-              - conftest.py
-              - tests/support/**
-              - tests/stubs/**
-              - pyproject.toml
-              - uv.lock
-              - .github/workflows/tests.yml
-            # The layers (the backends, the runtime and storage ports, the services, the interfaces), and the
-            # command line driver, which is the driver interface's launcher.
-            core_code: &core_code
-              - run.sh
-              - drivers/cli/**
-              - drivers/orchestrator/**
-              - src/broker/**
-              - src/storage/**
-              - src/orchestration/**
-              - src/services/**
-              - src/interfaces/**
-              - src/common/**
-            # The core alone.
-            core:
-              - *shared
-              - *core_code
-            # The plugins' and agents' stages are sourced with the core's interfaces.
-            plugins:
-              - *shared
-              - *core_code
-              - plugins/**
-              - agents/**
-            # tests/integration: run.sh end to end with the real plugins, the manifests, every agent's
-            # launch and chat bridge, and the architecture's rules over all of it. The plugins' and
-            # agents' files but their tests: the kept step's.
-            cross:
-              - *shared
-              - *core_code
-              - drivers/**
-              - Dockerfile
-              - install.sh
-              - install-host.sh
-              - .github/ci.py  # with host_image.py: their tests are among them (CI-45)
-              - .github/host_image.py
-              - .github/image_contents.py
-              - .github/licences.json
-              - tests/integration/**
-              - tests/acceptance/**
-              - examples/roles/**  # the example roles' acceptance tests (tests/acceptance/test_example_role*.py)
-            # The web server, which goes through the driver interface (and with it the layers below)
-            # and reads the plugins' and agents' manifests; its job runs the installers for real.
-            server:
-              - *shared
-              - install.sh
-              - install-host.sh
-              - src/broker/**
-              - src/storage/**
-              - src/orchestration/host/**
-              - src/services/*/host/**
-              - src/interfaces/*/host/**
-              - src/common/**
-              - drivers/web/**
-              - plugins/*/plugin.json
-              - agents/*/agent.json
-            # The pages in a browser, served by the server.
-            browser:
-              - *shared
-              - web/**
-              - drivers/web/**
-              - src/interfaces/driver/host/**
-              - plugins/*/web/**
-              - agents/*/web/**
-            # What the image is built from, and its boot tests; the files it copies in: the kept step's.
-            image:
-              - *shared
-              - Dockerfile
-              - .dockerignore
-              - tests/e2e/**
-            # Into the default branch, any change to a plugin, an agent or a service, their tests
-            # included, runs the image's tests and the tests across components (CI-21).
-            broad:
-              - plugins/**
-              - agents/**
-              - src/services/**
-            # The requirements' model check (SPEC-10): the requirements, the models, the check's own
-            # code and tests (spec/), the solver's pins (pyproject.toml, uv.lock) and this workflow; on a
-            # pull request that is not a draft (a push: .github/ci.py's SPEC, the same files).
-            spec:
-              - spec/**
-              - pyproject.toml
-              - uv.lock
-              - .github/workflows/tests.yml
-      # The files the image takes and those of the plugins and agents but their tests: a file counts
-      # where it matches every pattern of a filter (CI-20; .dockerignore keeps the rest out of the image).
-      - uses: dorny/paths-filter@v3
-        id: kept
-        if: github.event_name == 'pull_request'
-        with:
-          predicate-quantifier: every
-          filters: |
-            image:
-              - '{src/orchestration/container/**,src/services/*/container/**,src/interfaces/*/container/**,plugins/**,agents/**}'
-              - '!{plugins,agents}/*/tests/**'
-              - '!**/.env*'
-              - '!**/__pycache__/**'
-              - '!**/*.private-key.pem'
-            cross:
-              - '{plugins,agents}/**'
-              - '!{plugins,agents}/*/tests/**'
 
   lint:
     name: Lint (ruff)
@@ -259,8 +116,23 @@ jobs:
       - run: uv sync --frozen
       - run: uv run pytest -q tests/acceptance/test_unit_commands.py
 
+  # CI-52, on every push and pull request, a draft's included: the checks that read the whole repository and start nothing of it.
+  architecture:
+    name: The architecture, the names and the links (CI-52)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --frozen
+      - run: |
+          set -- tests/unit/test_architecture.py tests/unit/test_mentions.py tests/unit/test_links.py
+          uv run pytest -q -rs -n 4 $(ls "$@" 2>/dev/null)
+          ls "$@"  # fails where one is missing, which pytest was not asked for
+
   # On a push: the unit tests of each component it changes (CI-03); on a pull request that is not a
-  # draft, every one (CI-05); pytest's and the page test runner's (the page's, the plugins' and agents'
+  # draft, also of those built on them (CI-05); pytest's and the page test runner's (the page's, the plugins' and agents'
   # page code), with the page's type check.
   unit:
     name: Unit tests
@@ -280,7 +152,7 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: "**/package-lock.json"
       - run: uv sync --frozen
       - name: pytest
         if: needs.changes.outputs.unit != ''
@@ -293,153 +165,58 @@ jobs:
           VITEST: ${{ needs.changes.outputs.vitest }}
         run: npm ci --prefix web && npm run typecheck --prefix web && npm test --prefix web -- $VITEST
 
-  # Parts side by side (.github/ci.py's PARTS["core"]), the tests of the one job they were split from,
-  # none twice and none left out: the orchestrator driver's (with the delegation service, whose
-  # tools it does: the integration-branch tests run them through a polling service of their own), the services',
-  # the ports' and their backends' (on the runner's own Docker, Engine 28.0 or later: INST-08) and the other layers' (src/*); only
-  # the parts with tests to run (the changes job's core_parts). The services a
-  # test starts listen on ports of its own (tests/acceptance/services.py's Block, handed on in
-  # CLAUDE_SANDBOX_SERVICES), so tests side by side never meet on one.
-  core:
-    name: Core (${{ matrix.part }})
+  # The integration and acceptance tests, on a push those of its acceptance folders (CI-04), on a pull request those of the components
+  # it changes and of those built on them (CI-05), and those across components (CI-54), in parts side by side, none twice and none left
+  # out: the `ci.json` in a component's acceptance/ folder says how its own are shared out (.github/ci.py). The services a test
+  # starts listen on ports of its own (tests/acceptance/services.py's Block, handed on in CLAUDE_SANDBOX_SERVICES), so tests side by
+  # side never meet on one. main's protection requires no check by name (none at all), so the parts' names are free.
+  tests:
+    name: Tests (${{ matrix.part }})
     needs: changes
-    if: >-
-      (needs.changes.outputs.core == 'true' || needs.changes.outputs.core_acceptance != '')
-      && needs.changes.outputs.core_parts != '[]'
+    if: needs.changes.outputs.tests != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.changes.outputs.core_parts) }}
+        include: ${{ fromJSON(needs.changes.outputs.tests) }}
     env:
       # pytest-xdist: four workers, each test file on one of them (its fixtures, its global state
       # with it), or test by test where the part says so (`dist`). Empty: this job's tests one after another.
-      XDIST: -n 4 --dist ${{ matrix.dist || 'loadfile' }}
+      XDIST: -n 4 --dist ${{ matrix.dist }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.13"  # the services' (SVC-86), and the image's python3 (Debian trixie), which runs the root helpers
-      - uses: actions/setup-node@v5  # services/chat's bridge library runs under node
+      - uses: actions/setup-node@v5  # the chat bridges run under node
         with:
           node-version: "22"
       - run: uv sync --frozen
-      # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05).
-      # This part's share of them (those in its components).
+      - if: matrix.apt != ''
+        env:
+          APT: ${{ matrix.apt }}
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq $APT
       - env:
-          ACCEPTANCE: ${{ needs.changes.outputs.core_acceptance }}
-          PART: ${{ matrix.part }}
+          TESTS: ${{ matrix.tests }}
+          READS: ${{ matrix.token && github.token || '' }}  # which reads alone: the Sysbox release lookup of install-host.sh on a test's host, under the API's rate limit
         run: |
-          set -- $(python3 -I .github/ci.py share core "$PART" $ACCEPTANCE)
-          if [ $# -gt 0 ]; then uv run pytest -q -rs "$@" $XDIST; fi  # -rs: say why a test was skipped
+          if [ -n "$READS" ]; then export GITHUB_TOKEN="$READS"; fi
+          unset READS
+          uv run pytest -q -rs --durations=60 $TESTS $XDIST  # -rs: say why a test was skipped; the slowest shown, to share them out by
 
-  # Parts side by side (.github/ci.py's PARTS["plugins"]), the tests of the one job they were split
-  # from, none twice and none left out: token-auth's clock test (TOK-14..TOK-16: minutes of real
-  # waiting, the longest of them) alone, upstream-proxy's tests, gcp-vm's VM lifetime tests (minutes
-  # of waiting on the broker's 10 s beat), its broker's others, the agents, github's with dev-server's, and everything else (`take` empty: what no other part
-  # takes, whatever plugin or agent comes next); only the parts with tests to run (plugins_parts).
-  # main's protection requires no check by name (none at all), so the parts' names are free.
-  plugins-agents:
-    name: Plugins and agents (${{ matrix.part }})
-    needs: changes
-    if: >-
-      (needs.changes.outputs.plugins == 'true' || needs.changes.outputs.plugins_acceptance != '')
-      && needs.changes.outputs.plugins_parts != '[]'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.changes.outputs.plugins_parts) }}
-    env:
-      # pytest-xdist: four workers, each test file on one of them (its fixtures, its global state
-      # with it), or test by test where the part says so (`dist`). Empty: this job's tests one after another.
-      XDIST: -n 4 --dist ${{ matrix.dist || 'loadfile' }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: "3.13"
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-      - run: uv sync --frozen
-      # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05).
-      # This part's share of them (its take's, or the rest's).
-      - env:
-          ACCEPTANCE: ${{ needs.changes.outputs.plugins_acceptance }}
-          PART: ${{ matrix.part }}
-        run: |
-          set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- plugins/* agents/*)}
-          set -- $(python3 -I .github/ci.py share plugins "$PART" "$@")
-          # libfaketime, where token-auth's tests are among them: its acceptance tests move a run's
-          # clock forward, as a host that slept finds it, to see its tokens refreshed every 40
-          # minutes (TOK-14..TOK-16).
-          case " $* " in *" plugins/token-auth"*) sudo apt-get update -qq && sudo apt-get install -y -qq faketime ;; esac
-          if [ $# -gt 0 ]; then uv run pytest -q -rs "$@" $XDIST; fi
-
-  # Parts side by side (.github/ci.py's PARTS["cross"]), the tests of the one job they were split from, none twice and none left
-  # out: the services' stack, each file on a host of its own (systemd and a Docker Engine in a container of the runner's Docker, on
-  # which the installers run as root and as a user; one installs Sysbox's package from GitHub); the installers over stand-ins; what
-  # the code and the workflows are to keep to; and everything else (`take` empty): run.sh and the CLI, the launch, the chat bridges; only the parts with tests to run (cross_parts).
-  cross:
-    name: Across components (${{ matrix.part }})
-    needs: changes
-    if: >-
-      (needs.changes.outputs.cross == 'true' || needs.changes.outputs.cross_acceptance != '')
-      && needs.changes.outputs.cross_parts != '[]'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.changes.outputs.cross_parts) }}
-    env:
-      # pytest-xdist: four workers, each test file on one of them (its fixtures, its global state
-      # with it), or test by test where the part says so (`dist`). Empty: this job's tests one after another.
-      XDIST: -n 4 --dist ${{ matrix.dist || 'loadfile' }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: "3.13"
-      - uses: actions/setup-node@v5  # the agents' chat bridges run under node
-        with:
-          node-version: "22"
-      - run: uv sync --frozen
-      # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05):
-      # the repository's tests/, and the command line driver's (drivers/cli: run.sh in a terminal), which
-      # no other job runs. This part's share of them; the slowest shown, to share them out by.
-      - env:
-          ACCEPTANCE: ${{ needs.changes.outputs.cross_acceptance }}
-          PART: ${{ matrix.part }}
-          GITHUB_TOKEN: ${{ github.token }}  # which reads alone: the Sysbox release lookup of install-host.sh on a test's host, under the API's rate limit
-        run: |
-          set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- . drivers/cli)}
-          set -- $(python3 -I .github/ci.py share cross "$PART" "$@")
-          # libfaketime, by which the sweep's container has its hour in a minute (SVC-63).
-          case " $* " in *" drivers/cli/tests/acceptance/test_sweep_runs.py "*) sudo apt-get update -qq && sudo apt-get install -y -qq faketime ;; esac
-          if [ $# -gt 0 ]; then uv run pytest -q -rs --durations=60 "$@" $XDIST; fi
-
-  # Parts side by side, the tests of the one job they were split from, none twice and none left
-  # out: the server's tests, and the pages' in a browser, as .github/ci.py's PARTS["pages"] shares them out. Each part
-  # installs for itself and is there only where its tests are to run, so a part never installs for
-  # nothing; the broker's check (a pull request's) is the server part's alone. The server's tests run in four pytest-xdist
-  # workers, each test file on one of them, as the pages' do: they mostly wait, so one after another they took three times as long.
+  # The tests that need the sandbox installed and its pages built, in parts as above: the web server's, and the pages' in a browser.
+  # They start servers of their own from the checkout, with the pages that the build here makes.
   web:
     name: Web (${{ matrix.part }})
     needs: changes
-    if: >-
-      needs.changes.outputs.server == 'true' || needs.changes.outputs.browser == 'true'
-      || needs.changes.outputs.server_acceptance != '' || needs.changes.outputs.browser_acceptance != ''
+    if: needs.changes.outputs.pages != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include: >-
-          ${{ fromJSON(format('[{0}{1}{2}]',
-          (needs.changes.outputs.server == 'true' || needs.changes.outputs.server_acceptance != '') && '{"part": "server", "server": true}' || '',
-          (needs.changes.outputs.server == 'true' || needs.changes.outputs.server_acceptance != '')
-          && (needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != '') && ', ' || '',
-          (needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != '') && needs.changes.outputs.pages_parts || '')) }}
+        include: ${{ fromJSON(needs.changes.outputs.pages) }}
+    env:
+      XDIST: -n 4 --dist ${{ matrix.dist }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6  # no python-version: install.sh makes the environment with the Python it needs itself (SVC-86)
@@ -447,24 +224,38 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: web/package-lock.json
-      # The installers themselves: the host's part as root (Sysbox, Docker's build cache), run twice
-      # to see the second change nothing; then the uv environment with the test tools and Playwright's
-      # Chromium. The web UI among the stack's containers, whose web server's image has pages that its build makes, is there for the broker's check alone, on a pull
-      # request: the tests start servers of their own from the checkout, with the pages that the next step builds there.
+          cache-dependency-path: "**/package-lock.json"
+      # The host's part as root, then the uv environment with the test tools and Playwright's Chromium.
+      - run: sudo --preserve-env=GITHUB_TOKEN ./install-host.sh --user "$(id -un)"
+        env: { GITHUB_TOKEN: "${{ github.token }}" }  # the Sysbox release lookup, under the API's rate limit
+      - run: ./install.sh --yes --dev --no-launchers --skip web
+      # What a server started from a checkout hands out.
+      - name: The pages
+        run: npm ci --prefix web --no-audit --no-fund && npm run build --prefix web
+      - env:
+          TESTS: ${{ matrix.tests }}
+          BROWSERS: ${{ matrix.browsers }}
+        run: |
+          uv run playwright install-deps chromium
+          if [ -n "$BROWSERS" ]; then uv run playwright install --with-deps $BROWSERS; fi
+          uv run pytest -q -rs --durations=25 $TESTS $XDIST
+
+  # The installers themselves, for real, on a pull request that changes the core or the root (CI-54): the host's part as root (Sysbox,
+  # Docker's build cache), run twice to see the second change nothing; then all of install.sh, the web UI among the stack's containers.
+  installers:
+    name: The installers, and Docker through the broker
+    needs: changes
+    if: needs.changes.outputs.installers == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6  # no python-version: install.sh makes the environment with the Python it needs itself (SVC-86)
       - run: sudo --preserve-env=GITHUB_TOKEN ./install-host.sh --user "$(id -un)"
         env: { GITHUB_TOKEN: "${{ github.token }}" }  # the Sysbox release lookup, under the API's rate limit
       - run: sudo ./install-host.sh --user "$(id -un)" | tee /tmp/again && ! grep -q "(installed\|added to\|restarted" /tmp/again
-      - run: ./install.sh --yes --dev --no-launchers $SKIP
-        id: install
-        env:
-          SKIP: ${{ (github.event_name != 'pull_request' || !matrix.server) && '--skip web' || '' }}
-      # WEB-10, WEB-343: what a server started from a checkout hands out.
-      - name: The pages
-        run: npm ci --prefix web --no-audit --no-fund && npm run build --prefix web
+      - run: ./install.sh --yes --dev --no-launchers
       # SVC-86, INST-08: whatever python3 the runner has, the environment's is one the services' wire can speak with.
       - name: The environment's Python (3.13 or later, with TLS 1.3 and pre-shared keys)
-        if: "!cancelled() && steps.install.outcome == 'success'"
         run: .venv/bin/python -c 'import ssl, sys; print(sys.version, ssl.OPENSSL_VERSION); sys.exit(not (sys.version_info >= (3, 13) and ssl.HAS_PSK and ssl.HAS_TLSv1_3))'
       # What install.sh started, the sandbox service at its port and the web UI at 127.0.0.1:8787, the stack's containers; and the Docker
       # broker install-host.sh set up (#154, #156), for real: through the runtime port, as a
@@ -472,9 +263,9 @@ jobs:
       # containers, a volume; what it refuses); what the broker refuses straight on its
       # socket, past the port's own checks; and its staged mounts, which need root.
       - name: Docker through the broker
-        if: github.event_name == 'pull_request'
+        env:
+          UNIT: ${{ needs.changes.outputs.unit }}
         run: |
-          [ -n "${{ matrix.server }}" ] || exit 0  # the server's part alone
           set -x
           test -S /run/claude-sandbox/broker.sock
           ctx=$(mktemp -d "$RUNNER_TEMP/ctx-XXXX") && printf 'FROM alpine\nCOPY seen /seen\n' >"$ctx/Dockerfile" && echo hello >"$ctx/seen"
@@ -488,47 +279,17 @@ jobs:
           [ "$(mine)" = "$before" ] && [ -z "$(sudo ls /run/claude-sandbox-broker)" ]  # nothing left, nothing staged
           ask '{"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "claude-sandbox-ci", "network": "bridge"}}' | grep '"refused":true'
           ask '{"v": 1, "op": "network.list", "args": {}}' | grep '"result":\[\]'  # the run's networks went with it (NET-07)
-          sudo .venv/bin/python -m pytest -q -rs -p no:cacheprovider src/broker -k staged
-      # The stack's containers stay up, the sandbox service's port, 17810, published on 127.0.0.1: the tests' own have others. But the web UI's is the one that the tests of
-      # the default port (WEB-02) and of the development server (WEB-118, SEC-76: what it passes on goes there) take.
-      - name: The installed web UI's container stopped, its port free
-        if: matrix.server && github.event_name == 'pull_request'
-        run: |
-          docker stop claude-sandbox-web-server-1
-          if (exec 3<>/dev/tcp/127.0.0.1/8787) 2>/dev/null; then echo "port 8787 is still taken:"; sudo ss -ltnp 'sport = :8787'; exit 1; fi
-      - name: The server
-        if: matrix.server
-        env:
-          ACCEPTANCE: ${{ needs.changes.outputs.server_acceptance }}
-        run: |
-          set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- drivers/web)}
-          # Each file on one worker: its fixtures, and port 8787 (test_access.py alone takes it).
-          if [ $# -gt 0 ]; then uv run pytest -q -rs -n 4 --dist loadfile "$@"; fi
-      # This part's share of the pages' tests, as plugins-agents splits its own.
-      # pytest-xdist (in the dev group): four workers, each test file on one (test_dev_server.py, the only
-      # one on fixed ports, 5173 and 8787, stays on one worker), or test by test where the part says so (`dist`); the slowest 25 shown.
-      - name: The pages in a browser
-        if: >-
-          !matrix.server && steps.install.outcome == 'success'
-          && (needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != '')
-        env:
-          PART: ${{ matrix.part }}
-        run: |
-          set -- ${{ needs.changes.outputs.browser_acceptance || 'web/tests/e2e' }}
-          set -- $(python3 -I .github/ci.py share pages "$PART" "$@")
-          # A demo's link is tried in the three engines (test_demo_links.py); install.sh has Chromium alone.
-          case " $* " in *test_demo_links.py*) uv run playwright install --with-deps firefox webkit ;; esac
-          if [ $# -gt 0 ]; then uv run playwright install-deps chromium && uv run pytest -q -rs -n 4 --dist ${{ matrix.dist || 'loadfile' }} --durations=25 "$@"; fi
+          case " $UNIT " in *" src/broker/"*) sudo .venv/bin/python -m pytest -q -rs -p no:cacheprovider src/broker -k staged ;; esac  # the broker's own (CI-05)
 
   image:
     name: Image boot tests (${{ matrix.agent }})
     needs: changes
-    if: needs.changes.outputs.image == 'true' || needs.changes.outputs.image_acceptance != ''
+    if: needs.changes.outputs.image != ''
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        agent: [claude, copilot, deepseek]
+        agent: ${{ fromJSON(needs.changes.outputs.agents) }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
@@ -554,40 +315,39 @@ jobs:
       - uses: docker/setup-buildx-action@v3
       # The image's layers cached per agent in GitHub's cache, a new scope each day so newer Debian
       # packages come in at least daily. No ENABLED_PLUGINS build arg: every plugin's install.sh runs,
-      # so each one is exercised; project-setup's recipes are a build arg its plugin.py passes (none by
-      # default): all of them.
+      # so each one is exercised; the recipes for a project's tools are a build arg (none by default): all of them.
       - uses: docker/build-push-action@v6
         with:
           context: .
           load: true
-          tags: claude-agent:${{ matrix.agent }}
+          tags: sandbox-e2e:${{ matrix.agent }}
           build-args: |
             AGENT=${{ matrix.agent }}
             AGENT_VERSION=${{ steps.keys.outputs.version }}
             BUILD_TOOLS=python-pip terraform ruff chromium playwright
           cache-from: type=gha,scope=image-${{ matrix.agent }}-${{ steps.keys.outputs.day }}
           cache-to: type=gha,mode=max,scope=image-${{ matrix.agent }}-${{ steps.keys.outputs.day }}
-      - run: uv run pytest -q ${{ needs.changes.outputs.image_acceptance || 'tests/e2e' }}
+      - run: uv run pytest -q $IMAGE
         env:
-          SANDBOX_E2E_IMAGE: claude-agent:${{ matrix.agent }}
+          IMAGE: ${{ needs.changes.outputs.image }}
+          SANDBOX_E2E_IMAGE: sandbox-e2e:${{ matrix.agent }}
           SANDBOX_E2E_AGENT: ${{ matrix.agent }}
 
-  # The requirements' model check (REQUIREMENTS.md, "The requirements' formal model"; FORMAL_MODEL.md):
-  # the check's own tests, then each model under spec/models against the requirements, with the Z3
-  # the spec group pins (pyproject.toml, its checksum in uv.lock). Ten minutes at most (SPEC-25). On a push
-  # and a pull request that is not a draft changing what it depends on (SPEC-10); a failure in any shard
-  # fails the event's check (SPEC-11).
+  # The requirements' model check (REQUIREMENTS.md, "The requirements' formal model"; FORMAL_MODEL.md), with the Z3 that the spec group
+  # pins (pyproject.toml, its checksum in uv.lock), on a push and a pull request that is not a draft (SPEC-10): of the components
+  # whose spec/ the event changes, with the root's models that name what it changes of them; of every one where it changes the root's; and
+  # where it changes the check itself, the check's own tests too. A failure in any shard fails the event's check (SPEC-11).
   spec:
     name: Requirements' model check (Z3)
     needs: changes
-    if: needs.changes.outputs.spec == 'true'
+    if: needs.changes.outputs.spec != ''
     # Each test_the_*_passes_on_the_repositorys_requirements runs the whole check (~40 s), so they are
     # dealt round-robin over the shards (issue #419); shard 0 also runs every other test and the check
     # itself. -vv: one line per test, so a slow run shows its progress.
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: ${{ fromJSON(needs.changes.outputs.spec_shards) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -596,23 +356,48 @@ jobs:
         with:
           python-version: "3.13"
       - name: The check's tests, shard ${{ matrix.shard }} of 4
+        if: needs.changes.outputs.spec_shards != '[0]'
         env:
           SHARD: ${{ matrix.shard }}
         run: |
           slow=$(uv run --frozen --group spec pytest --collect-only -q spec | sed -n 's/.*::\(test_the_[a-z_]*_passes_on_the_repositorys_requirements\)$/\1/p' \
                  | awk -v i="$SHARD" '(NR - 1) % 4 == i' | paste -sd '|' | sed 's/|/ or /g')
-          if [ "$SHARD" = 0 ]; then k="not passes_on_the_repositorys_requirements${slow:+ or $slow}"; else k="${slow:-no_such_test}"; fi
-          echo "this shard: $k"
-          uv run --frozen --group spec pytest -q -rs spec -vv -k "$k"
+          if [ "$SHARD" = 0 ]; then k="not passes_on_the_repositorys_requirements${slow:+ or $slow}"; else k=$slow; fi
+          echo "this shard: ${k:-nothing}"
+          if [ -n "$k" ]; then uv run --frozen --group spec pytest -q -rs spec -vv -k "$k"; fi
       - if: matrix.shard == 0
-        run: uv run --frozen --only-group spec python -I spec/check.py
+        env:
+          SPEC: ${{ needs.changes.outputs.spec }}
+          MODELS: ${{ needs.changes.outputs.spec_models }}
+        run: |
+          check() { uv run --frozen --only-group spec python -I spec/check.py "$@"; }
+          if [ "$SPEC" = all ]; then
+            check
+          else
+            for component in $SPEC; do check "$component"; done
+            if [ -n "$MODELS" ]; then check $MODELS; fi
+          fi
+
+  # What the auto-merge asks for (.github/auto_merge.py, CI-26): that all of the above ran for a pull request that is not a draft, whose
+  # changes may leave each other job nothing to do. A new job goes into its `needs`.
+  ready:
+    name: Ready for review, every test run
+    needs: [changes, lint, trace, unit-commands, architecture, unit, tests, web, installers, image, spec]
+    if: "!cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft"
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
 
   # On a push to the default branch alone (CI-36), once every other job of the run has succeeded or had nothing to do (CI-34: a new
   # job goes into `needs`): the host image and the web server's, each built and pushed to GitHub's container registry where what it is built from has changed
   # (.github/host_image.py: CI-32 to CI-44, CI-46), by itself, so that neither waits for the other or falls with it. The only job that may write packages (CI-38).
   host-image:
     name: ${{ matrix.image }} to the registry
-    needs: [changes, lint, trace, unit-commands, unit, core, plugins-agents, cross, web, image, spec]
+    needs: [changes, lint, trace, unit-commands, architecture, unit, tests, web, installers, image, spec, ready]
     if: >-
       !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
       && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch

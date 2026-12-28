@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ProjectPanel } from '@ui/components/dashboard/ProjectPanel';
 import { onBoard } from './board';
-import { item, project } from './fixtures';
+import { item, project } from '@testing/fixtures';
 
 describe('ProjectPanel', () => {
   it('is loading until its plugins said something', () => {
@@ -11,9 +11,9 @@ describe('ProjectPanel', () => {
   });
 
   it("shows its plugins' notes, its agent and its lists", () => {
-    const { container } = onBoard(<ProjectPanel project="/code/demo" info={project({ agent: 'claude', notes: ['gh is not signed in'] })}
+    const { container } = onBoard(<ProjectPanel project="/code/demo" info={project({ agent: 'an-agent', notes: ['gh is not signed in'] })}
       lists={[{ title: 'Issues', items: [item()] }]} ended={[]} />);
-    expect(container.querySelector('h3')!.textContent).toBe('democlaude');
+    expect(container.querySelector('h3')!.textContent).toBe('demoan-agent');
     expect(container.querySelector('.notes')!.textContent).toBe('gh is not signed in');
     expect(screen.getByText('Issues')).toBeTruthy();
   });
@@ -42,7 +42,7 @@ describe('ProjectPanel', () => {
 
   it('offers Start from this branch on an open pull request of no run, not on a run\'s or a merged one (WEB-274)', () => {
     const { actions } = onBoard(<ProjectPanel project="/code/demo" lists={[{ title: 'Pull requests', items: [
-      item({ ref: '#4', url: 'u4', branch: 'fix/by-hand' }), item({ ref: '#3', url: 'u3', branch: 'claude-code/20261112-abc123', run_id: 'abc123' }),
+      item({ ref: '#4', url: 'u4', branch: 'fix/by-hand' }), item({ ref: '#3', url: 'u3', branch: 'bot/20261112-abc123', run_id: 'abc123' }),
       item({ ref: '#2', url: 'u2', branch: 'old', status: 'done' })] }]} ended={[]} />);
     const starts = screen.getAllByRole('button', { name: 'Start from this branch' });
     expect(starts).toHaveLength(1);

@@ -161,7 +161,7 @@ try {
 }
 
 // What it runs on and can do: its model and effort, the models it offers and each one's efforts (the
-// composer's dropdowns, WEB-213, WEB-214: the efforts follow the model), its commands and skills.
+// composer's dropdowns: the efforts follow the model), its commands and skills.
 let listed = [];
 const effortsOf = id => listed.find(m => m.id === id)?.supportedReasoningEfforts || [];
 async function describe() {
@@ -198,7 +198,7 @@ async function slash(text) {
 }
 
 // A model or an effort: a pick in the composer, start_session's effort, or what a resumed run last
-// ran with (WEB-216, SET-75). One it no longer offers leaves it on the model it started on (WEB-219).
+// ran with (SET-75). One it no longer offers leaves it on the model it started on.
 let picks = Promise.resolve();
 async function pick(c) {
   if (c.type === 'model' && typeof c.id === 'string') {

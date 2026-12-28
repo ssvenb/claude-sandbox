@@ -3,7 +3,7 @@ import {
   announceDeleted, closeTab, isFresh, itemTab, onSessionDeleted, openPage, openPanel, openTab, pageAddress, pageOf, pageTab,
   panelAddress, panelOf, panelTab, remember, sessionTab,
 } from '@ui/lib/tabs';
-import { session } from './fixtures';
+import { session } from '@testing/fixtures';
 
 const tab = (href = 'about:blank') => ({ focus: vi.fn(), close: vi.fn(), location: { href } }) as unknown as Window;
 
@@ -88,29 +88,29 @@ describe('tabs', () => {
   });
 
   it("names a plugin page's tab and address, its argument encoded, and reads them back (WEB-283, WEB-11)", () => {
-    expect(pageTab('ab12', 'git-workspace', 'diff', 'web/a b.ts')).toBe('page-ab12-git-workspace-diff-web/a b.ts');
-    expect(pageAddress('ab12', 'mermaid', 'diagram')).toBe('/page#ab12/mermaid/diagram');
-    expect(pageAddress('ab12', 'git-workspace', 'diff', 'web/a b.ts')).toBe('/page#ab12/git-workspace/diff/web%2Fa%20b.ts');
-    expect(pageOf('#ab12/git-workspace/diff/web%2Fa%20b.ts')).toEqual({ id: 'ab12', plugin: 'git-workspace', page: 'diff', arg: 'web/a b.ts' });
-    expect(pageOf('#ab12/mermaid/diagram')).toEqual({ id: 'ab12', plugin: 'mermaid', page: 'diagram', arg: '' });
-    expect(pageOf('#ab12/mermaid')).toBeNull();
+    expect(pageTab('ab12', 'cloner', 'diff', 'web/a b.ts')).toBe('page-ab12-cloner-diff-web/a b.ts');
+    expect(pageAddress('ab12', 'drawer', 'diagram')).toBe('/page#ab12/drawer/diagram');
+    expect(pageAddress('ab12', 'cloner', 'diff', 'web/a b.ts')).toBe('/page#ab12/cloner/diff/web%2Fa%20b.ts');
+    expect(pageOf('#ab12/cloner/diff/web%2Fa%20b.ts')).toEqual({ id: 'ab12', plugin: 'cloner', page: 'diff', arg: 'web/a b.ts' });
+    expect(pageOf('#ab12/drawer/diagram')).toEqual({ id: 'ab12', plugin: 'drawer', page: 'diagram', arg: '' });
+    expect(pageOf('#ab12/drawer')).toBeNull();
     expect(pageOf('#ab12/p/q/%E0%A4%A')).toBeNull();
   });
 
   it("opens a plugin's page in its tab, and draws that tab anew where it is open already (WEB-284)", () => {
     const fresh = { ...tab(), location: { href: 'about:blank', replace: vi.fn() } } as unknown as Window;
     const open = vi.spyOn(window, 'open').mockReturnValue(fresh);
-    openPage('ab12', 'git-workspace', 'diff', 'a.py');
-    expect(open).toHaveBeenCalledWith('', 'page-ab12-git-workspace-diff-a.py');
-    expect(fresh.location.replace).toHaveBeenCalledWith('/page#ab12/git-workspace/diff/a.py');
-    const there = { focus: vi.fn(), location: { href: 'http://x/page#ab12/git-workspace/diff/a.py', pathname: '/page',
-      hash: '#ab12/git-workspace/diff/a.py', replace: vi.fn(), reload: vi.fn() } } as unknown as Window;
+    openPage('ab12', 'cloner', 'diff', 'a.py');
+    expect(open).toHaveBeenCalledWith('', 'page-ab12-cloner-diff-a.py');
+    expect(fresh.location.replace).toHaveBeenCalledWith('/page#ab12/cloner/diff/a.py');
+    const there = { focus: vi.fn(), location: { href: 'http://x/page#ab12/cloner/diff/a.py', pathname: '/page',
+      hash: '#ab12/cloner/diff/a.py', replace: vi.fn(), reload: vi.fn() } } as unknown as Window;
     open.mockReturnValue(there);
-    openPage('ab12', 'git-workspace', 'diff', 'a.py');
+    openPage('ab12', 'cloner', 'diff', 'a.py');
     expect(there.focus).toHaveBeenCalled();
     expect(there.location.reload).toHaveBeenCalled();
     expect(there.location.replace).not.toHaveBeenCalled();
     open.mockReturnValue(null);
-    expect(() => openPage('ab12', 'mermaid', 'diagram')).not.toThrow();  // the popup blocker said no
+    expect(() => openPage('ab12', 'drawer', 'diagram')).not.toThrow();  // the popup blocker said no
   });
 });

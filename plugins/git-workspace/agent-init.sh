@@ -1,12 +1,12 @@
 # shellcheck shell=sh
 # Agent stage: provision /workspace and the per-run branch: a clone of REPO_URL (whatever
-# credentials the run has authenticate it: the github plugin's git credentials from the run's github-app token, none for a public repo: CFG-16),
+# git credentials another plugin gave the run authenticate it, none for a public repo: CFG-16),
 # or, for a project with no repo, the empty repository the core started there: put on the branch.
 
 # Prefix and commit identity come from the running agent (what it says of itself through the agent
-# service), so a copilot run is not signed as Claude Code. An explicit BRANCH_PREFIX names the
+# service), so no run is signed as another agent's. An explicit BRANCH_PREFIX names the
 # identity of this run instead: work from a `feature-x` prefix should not show up authored as
-# "Claude Code".
+# the agent.
 agent_name=$(agent_identity name)
 if [ -n "${BRANCH_PREFIX:-}" ]; then
   agent_git_name="$BRANCH_PREFIX"
@@ -111,8 +111,8 @@ else
 fi
 
 # A target naming {branch} (integration/{branch}) is this run's own: {branch} becomes the run's
-# branch, now that it is known, and TARGET_BRANCH the expanded name for the agent's tools (the github plugin's
-# gh aims pull requests at it). It does not exist yet: something else creates it later.
+# branch, now that it is known, and TARGET_BRANCH the expanded name for the agent's tools (the forge's
+# command line aims pull requests at it). It does not exist yet: something else creates it later.
 target_later=
 case "${TARGET_BRANCH:-}" in
   *'{branch}'*)
@@ -133,7 +133,7 @@ esac
 
 # Where the work lands (the core's TARGET_BRANCH: a role's targetBranch for the project's group), for a run of its own branch: a new
 # run started on a branch origin had has its pull request, if any, already aimed. What a pull request is, and how the
-# agent opens one, is the forge's (the github plugin's gh passes --base, GH-08); this only says where it goes.
+# agent opens one, is the forge's plugin's to say; this only says where it goes.
 if [ -n "${TARGET_BRANCH:-}" ] && [ -n "${REPO_URL:-}" ] && ! { [ -n "$existing" ] && [ "${RESUME:-0}" != 1 ]; }; then
   printf " Its work lands on %s: a pull or merge request for it targets %s, not the repository's default branch." \
     "$TARGET_BRANCH" "$TARGET_BRANCH" | agent_brief

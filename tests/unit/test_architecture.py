@@ -248,7 +248,8 @@ def uses(path: str, text: str, patterns, functions) -> dict[str, str]:
 # runtime port's own program for the services' stack run, a process of its own (STK-05, STK-06). It loads none of them, so only a
 # path is excepted here, never an import; and it has them from nowhere else, as it runs before there is any service to ask. run.sh has that program run
 # too, for its token (rule 28, SEC-125): it can prove itself to no service before it has it, and the Docker adapter alone opens the broker's socket (SVC-88).
-COMPARES_FILE_TIMES_OF = {"src/interfaces/driver/host/installer.py": {SERVICE_INTERFACE, "orchestration", "broker", "storage"}, "drivers/cli/main.py": {"orchestration"}}
+RUN_SH = (REPO / "run.sh").resolve().relative_to(REPO)  # the driver's that has the commands at the checkout's top: a link to its launcher
+COMPARES_FILE_TIMES_OF = {"src/interfaces/driver/host/installer.py": {SERVICE_INTERFACE, "orchestration", "broker", "storage"}, f"{RUN_SH.parent}/main.py": {"orchestration"}}
 
 
 def excepted(path: str, used: str, how: str) -> bool:
@@ -278,8 +279,9 @@ def test_the_installers_exception_is_for_paths_alone_and_for_what_it_names():
                          ("from services.interface import wire\n", False), ('X = "src/services/sandbox/host/sandbox.py"\n', False)):
         assert all(excepted(path, used, how) for used, how in uses(path, text, patterns, functions).items()) is passes, text
     assert not excepted("src/interfaces/driver/host/runs.py", "orchestration", "names the path src/orchestration")
-    assert excepted("drivers/cli/main.py", "orchestration", "names the path src/orchestration") and not excepted("drivers/cli/main.py", "orchestration", "imports orchestration.host")
-    assert not excepted("drivers/cli/main.py", "broker", "names the path src/broker") and not excepted("drivers/web/main.py", "orchestration", "names the path src/orchestration")
+    runs = f"{RUN_SH.parent}/main.py"
+    assert excepted(runs, "orchestration", "names the path src/orchestration") and not excepted(runs, "orchestration", "imports orchestration.host")
+    assert not excepted(runs, "broker", "names the path src/broker") and not excepted("drivers/a-driver/main.py", "orchestration", "names the path src/orchestration")
 
 
 def test_every_component_is_one_the_rules_know():
@@ -297,7 +299,7 @@ def test_every_core_component_keeps_its_host_side_apart_from_its_container_side(
     both; one that only ever runs on the host (HOST_ONLY) has neither."""
     def side(p):
         return p.split("/")[len(component_of(p).split("/")) + 1]
-    core = [p for p in tracked() if p.startswith("src/") and component_of(p)]
+    core = [p for p in tracked() if p.startswith("src/") and component_of(p) and side(p) not in ("spec", "README.md")]  # what is said of it (CMP-02)
     parts = {SERVICE_INTERFACE: INTERFACE_PARTS}
     misplaced = [p for p in core if component_of(p) not in HOST_ONLY
                  and side(p) not in parts.get(component_of(p), ("host", "container", "__init__.py"))
@@ -336,6 +338,19 @@ def test_the_image_takes_only_container_sides():
 # --- RTM-06: no host code reaches past the runtime port ---------------------------------------------------
 
 ADAPTER = "src/orchestration/host/docker.py"  # the port's Docker adapter: the one user of the broker
+
+
+def python_literals(text: str) -> list[tuple[int, str]]:
+    """Each string literal of a Python file but its docstrings: (line, its value)."""
+    tree = ast.parse(text)
+    docstrings = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                docstrings.add(id(first.value))
+    return [(n.lineno, n.value) for n in ast.walk(tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docstrings]
 
 
 def brokers_own_names() -> set[str]:
@@ -424,7 +439,7 @@ def test_RTM_06_a_reach_past_the_port_is_reported_with_its_line(path, text, line
     assert sorted({int(w.split(" ")[0].rsplit(":", 1)[1]) for w in found}) == lines, found
 
 
-# --- STK-14: the services' containers, as the compose file's template has them ----------------------------------
+# --- STK-14: the containers of the stack, as root's file has them of the template and of the drivers' manifests (CMP-14) ----------
 
 TEMPLATE = "src/broker/compose.yml"
 HOME_, STAGED = "@HOME@", "/run/claude-sandbox-stack"
@@ -441,21 +456,11 @@ SERVICE_IS = {
 SANDBOX_HAS = {"sessions": ".local/state/claude-sandbox/sessions", "runs": ".local/state/claude-sandbox/runs", "volumes": ".local/state/claude-sandbox/volumes",
                "homes": ".local/state/claude-sandbox/agent/homes", "mirrors": ".agent-workspaces", "data": ".local/share/claude-sandbox"}
 # The containers that are no service's (STK-30): their program, and the one token each has. What the user's executor has of the home is an option, which is not in the template.
-BESIDE = {"user-executor": ("src/interfaces/driver/host/executor.py", "executor.token"), "sweep": ("src/interfaces/driver/host/sweeper.py", "driver.token"),
-          "orchestrator": ("drivers/orchestrator/main.py", "driver.token"), "web": ("drivers/web/main.py", "driver.token")}
+BESIDE = {"user-executor": ("src/interfaces/driver/host/executor.py", "executor.token"), "sweep": ("src/interfaces/driver/host/sweeper.py", "driver.token")}
 ASKED = {"interval": "30s", "timeout": "10s", "retries": 3, "start_period": "60s", "start_interval": "1s"}  # when a container is asked whether it is ready (STK-06)
-# The web UI's containers (NET-10, NET-11): what the web driver has besides, and the two that run an image of their own. Where they are published, and on which of `front` and `signed` the web server
-# is, is an option (STK-28), which is not in the template.
-WEB_BESIDES = {"networks": ["services", "web"], "dns_opt": ["ndots:0"], "labels": {"claude-sandbox.kind": "web", "claude-sandbox.service": "web"}, "command": ["--behind", "@WEB@"]}
-OF_THEIR_OWN = {
-    "web-server": {"image": "claude-sandbox-web-server", "networks": ["web"], "dns_opt": ["ndots:0"], "labels": {"claude-sandbox.owner": "@UID@"}, "healthcheck": {**ASKED, "test": ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]}},
-    "sign-in": {"image": None, "networks": ["front", "signed"], "dns_opt": ["ndots:0"], "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.mounted": "${CLAUDE_SANDBOX_MOUNTED_SIGN_IN:-}"}, "command": ["--config=/run/sign-in/settings.cfg"], "depends_on": ["web-server"],
-                "environment": {"SSL_CERT_FILE": "/run/sign-in/authorities.crt", "SSL_CERT_DIR": "/run/sign-in/none"}, "extra_hosts": ["host.docker.internal:host-gateway"],  # NET-09
-                "volumes": [{"type": "bind", "source": f"{STAGED}/sign-in.{name}", "target": f"/run/sign-in/{at}", "read_only": True, "bind": {"create_host_path": False}}
-                            for name, at in (("settings", "settings.cfg"), ("authorities", "authorities.crt"), ("certificate", "tls.crt"), ("key", "tls.key"))]}}
-OFFICIAL = re.compile(r"quay\.io/oauth2-proxy/oauth2-proxy:v[0-9.]+@sha256:[0-9a-f]{64}")  # STK-35
+OF_A_REGISTRY = re.compile(r"claude-sandbox-[a-z-]+|[a-z0-9./-]+:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}")  # STK-38: an image of another than the host's
+HANDED = {"settings", "authorities", "certificate", "key"}  # the files root hands a sign-in, and nothing else of the host's
 ISOLATED = {"internal": True, "driver_opts": {f"com.docker.network.bridge.gateway_mode_ipv{v}": "isolated" for v in (4, 6)}}  # RTM-08
-NETWORKS = {"services": {}, "web": ISOLATED, "signed": ISOLATED, "front": {}}
 BROKER = {"type": "bind", "source": "/run/claude-sandbox", "target": "/run/claude-sandbox", "read_only": True, "bind": {"create_host_path": False}}
 
 
@@ -464,55 +469,146 @@ def bound(name: str, target: str, read_only: bool) -> dict:
             "bind": {"create_host_path": False}}
 
 
-def opened_containers(text: str) -> list[str]:
-    """What of the template `text` opens a container of the stack (STK-14), or is not what ARCHITECTURE.md, The stack, lists for it: "service: key: …" each."""
+def rendered(drivers=REPO / "drivers") -> str:
+    """The file that install-host.sh writes of this checkout's template and these drivers, its user's IDs, home and networks still to come."""
+    text, _ = root_stack().with_drivers((REPO / TEMPLATE).read_text(), root_stack().manifests(drivers))
+    return text
+
+
+def root_stack():
+    from orchestration.host import docker
+    return docker.root_stack
+
+
+def wanted_of_a_driver(driver: str, name: str, its: dict) -> dict:
+    """What a container that a driver's manifest declares is to be (CMP-14), by what may differ between two of them."""
+    networks, mounted = its.get("networks", ["services"]), f"${{CLAUDE_SANDBOX_MOUNTED_{name.upper().replace('-', '_')}:-}}"
+    labels = {"claude-sandbox.owner": "@UID@", **({"claude-sandbox.kind": "relay", "claude-sandbox.service": "relay"} if its.get("relay") else {})}
+    found = {**SERVICE_IS, "networks": networks, **({"dns_opt": ["ndots:0"]} if networks != ["services"] else {}), **({"depends_on": its["after"]} if "after" in its else {})}
+    if "image" not in its:
+        from interfaces.driver.host import environment
+        from services.interface import wire
+        program, *more = its["command"]
+        return {**found, "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_SERVICES": wire.named()}, "labels": {**labels, "claude-sandbox.mounted": mounted},
+                "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/drivers/{driver}/{program}", *more], "healthcheck": {**ASKED, "test": ["CMD", "test", "-e", str(environment.READY)]},
+                "volumes": [bound("driver.token", f"{wire.STATE}/driver.token", True), bound("environment", environment.FILE, True)]}
+    handed = its.get("handed", {})
+    assert OF_A_REGISTRY.fullmatch(its["image"]) and set(handed) <= HANDED and not any(name.startswith("CLAUDE_SANDBOX") for name in its.get("environment", {})), name
+    return {**found, "image": its["image"], "labels": {**labels, **({"claude-sandbox.mounted": mounted} if handed else {})}, **{k: its[k] for k in ("command", "environment") if k in its},
+            **({"healthcheck": {**ASKED, "test": ["CMD", *its["asked"]]}} if "asked" in its else {}),
+            **({"extra_hosts": ["host.docker.internal:host-gateway"],  # NET-09
+                "volumes": [{"type": "bind", "source": f"{STAGED}/sign-in.{what}", "target": at, "read_only": True, "bind": {"create_host_path": False}} for what, at in handed.items()]} if handed else {})}
+
+
+def opened_containers(text: str, drivers=REPO / "drivers") -> list[str]:
+    """What of the file `text`, with the containers of these drivers, opens a container of the stack (STK-14), or is not what ARCHITECTURE.md, The stack, lists for it: "service: key: …" each."""
     import yaml
     from interfaces.driver.host import environment
     from services.interface import wire
-    file = yaml.safe_load(text)
+    file, manifests = yaml.safe_load(text), root_stack().manifests(drivers)
+    of_drivers = {name: (driver, its) for driver, one in manifests.items() for name, its in one["containers"].items()}
+    own = {name: ISOLATED if how.get("isolated") else {} for one in manifests.values() for name, how in one.get("networks", {}).items()}
     state, wrong = wire.STATE, []
     for name, has in file["services"].items():
         manifest = wire.manifest(name) if name in wire.SERVICES else {}
-        own = wire.DIRECTORIES.get(name)
-        keeps = [*(bound(n, at, False) for n, at in SANDBOX_HAS.items()), BROKER] if name == "sandbox" else [bound(own, f"{state}/{own}", False)] if own else []
+        keeps = [*(bound(n, at, False) for n, at in SANDBOX_HAS.items()), BROKER] if name == "sandbox" else [bound(at, f"{state}/{at}", False)] if (at := wire.DIRECTORIES.get(name)) else []
         mounted = f"${{CLAUDE_SANDBOX_MOUNTED_{name.upper().replace('-', '_')}:-}}"
         wanted = {
             **SERVICE_IS, "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_SERVICES": wire.named()}, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.mounted": mounted},
             "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/{BESIDE[name][0]}"], "healthcheck": {**ASKED, "test": ["CMD", "test", "-e", str(environment.READY)]},
-            "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}},
             "volumes": [bound(BESIDE[name][1], f"{state}/{BESIDE[name][1]}", True), {**bound("environment", environment.FILE, True), **({"target": str(environment.ELSEWHERE)} if name == "user-executor" else {})}],
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "user-executor" else {}),  # NET-09
-        } if name in BESIDE else {**SERVICE_IS, "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}}, **OF_THEIR_OWN[name]} if name in OF_THEIR_OWN else {
+        } if name in BESIDE else wanted_of_a_driver(of_drivers[name][0], name, of_drivers[name][1]) if name in of_drivers else {
             **SERVICE_IS, "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_LOG": "${CLAUDE_SANDBOX_LOG:-}"},
-            "healthcheck": {**ASKED, "test": ["CMD", "/opt/venv/bin/python", "/opt/claude-sandbox/src/services/interface/server/ready.py", name]}, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.kind": "service", "claude-sandbox.log": "${CLAUDE_SANDBOX_LOG:-}", "claude-sandbox.service": name,
-                                     "claude-sandbox.mounted": mounted}, "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/{manifest.get('command')}"],
-            **({"ports": [f"127.0.0.1:{manifest.get('port')}:{manifest.get('port')}"]} if name == "sandbox" else {}), "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}},
+            "healthcheck": {**ASKED, "test": ["CMD", "/opt/venv/bin/python", "/opt/claude-sandbox/src/services/interface/server/ready.py", name]},
+            "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.kind": "service", "claude-sandbox.log": "${CLAUDE_SANDBOX_LOG:-}", "claude-sandbox.service": name, "claude-sandbox.mounted": mounted},
+            "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/{manifest.get('command')}"],
+            **({"ports": [f"127.0.0.1:{manifest.get('port')}:{manifest.get('port')}"]} if name == "sandbox" else {}),
             "volumes": [bound("service.key", f"{state}/{wire.KEY}", True), *keeps],
             **({"depends_on": ["sandbox"]} if name != "sandbox" else {}),  # NET-06
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "credproxy" else {}),  # NET-09
         }
-        if name == "web":
-            wanted.update(networks=WEB_BESIDES["networks"], dns_opt=WEB_BESIDES["dns_opt"], labels={**wanted["labels"], **WEB_BESIDES["labels"]}, command=[*wanted["command"], *WEB_BESIDES["command"]])
-        if name == "sign-in" and OFFICIAL.fullmatch(has.get("image") or ""):
-            wanted["image"] = has["image"]
+        wanted["logging"] = {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}}
         for key in sorted({*has, *wanted}):
             if key not in wanted:
                 wrong.append(f"{name}: {key}: {json.dumps(has[key])}: a container of the stack has none")
             elif has.get(key) != wanted[key]:
                 wrong.append(f"{name}: {key}: {json.dumps(has.get(key))}, not {json.dumps(wanted[key])}")
-    for name in sorted(set(file["services"]) ^ {*wire.SERVICES, *BESIDE, *OF_THEIR_OWN}):
+    for name in sorted(set(file["services"]) ^ {*wire.SERVICES, *BESIDE, *of_drivers}):
         wrong.append(f"{name}: {'no service of the stack' if name in file['services'] else 'it has no container'}")
-    for name in sorted({*file["networks"], *NETWORKS}):
-        its = {"labels": {"claude-sandbox.owner": "@UID@"}, **NETWORKS.get(name, {}), "ipam": {"config": [{"subnet": f"@{name.upper()}@"}]}}
-        if name not in NETWORKS or file["networks"].get(name) != its:
-            wrong.append(f"networks: {name}: {json.dumps(file['networks'].get(name))}: " + (f"not {json.dumps(its)}" if name in NETWORKS else "the stack has none"))
+    for name in sorted({*file["networks"], "services", *own}):
+        its = {"labels": {"claude-sandbox.owner": "@UID@"}, **own.get(name, {}), "ipam": {"config": [{"subnet": f"@{name.upper()}@"}]}}
+        if name not in ("services", *own) or file["networks"].get(name) != its:
+            wrong.append(f"networks: {name}: {json.dumps(file['networks'].get(name))}: " + (f"not {json.dumps(its)}" if name in ("services", *own) else "the stack has none"))
     unknown = {k for k in file if not k.startswith("x-")} - {"name", "services", "networks"}
     return wrong + [f"{key}: the stack has none" for key in sorted(unknown)]
 
 
-def test_STK_14_the_compose_files_template_opens_no_container():
-    wrong = opened_containers((REPO / TEMPLATE).read_text())
-    assert not wrong, f"{TEMPLATE} (STK-14):\n  " + "\n  ".join(wrong)
+def test_STK_14_the_compose_file_opens_no_container():
+    wrong = opened_containers(rendered())
+    assert not wrong, f"{TEMPLATE} and the drivers' manifests (STK-14):\n  " + "\n  ".join(wrong)
+
+
+def test_STK_14_CMP_14_whatever_drivers_there_are_their_containers_are_held_to_the_same():
+    from support.standins import A_DRIVER, A_PUBLISHED_DRIVER, DRIVERS
+    text = rendered(DRIVERS)
+    assert not opened_containers(text, DRIVERS)
+    for name in (A_DRIVER, A_PUBLISHED_DRIVER):
+        assert f"{name}: cap_add: [\"ALL\"]: a container of the stack has none" in opened_containers(text.replace(f"  {name}:\n", f"  {name}:\n    cap_add: [ALL]\n", 1), DRIVERS)
+
+
+@pytest.mark.parametrize("container, says", [
+    ({"command": ["main.py"], "privileged": True}, "there is no field privileged"), ({"command": ["main.py"], "volumes": ["/:/host"]}, "there is no field volumes"),
+    ({"command": ["../../other.py"]}, "a program of the driver's folder"), ({"command": ["/bin/sh"]}, "a program of the driver's folder"), ({}, "a program of the driver's folder"),
+    ({"command": ["main.py"], "environment": {"A": "1"}}, "no variables"), ({"command": ["main.py"], "networks": ["host"]}, "networks: each is"), ({"command": ["main.py"], "networks": []}, "networks: each is"),
+    ({"image": "somebodys/image:latest"}, "a registry's by its digest"), ({"image": "claude-sandbox-web-server", "handed": {"service.key": "/x"}}, "root hands"),
+    ({"command": ["main.py", "a\nb"]}, "no line of text"), ({"command": ["main.py", 1]}, "no line of text"),
+])
+def test_CMP_14_a_container_that_a_manifest_may_not_have_is_refused_naming_it(container, says):
+    """Root writes the file, so what a manifest says is held to the few fields there are."""
+    with pytest.raises(root_stack().Refused, match=re.escape("drivers/a/driver.json: containers: b: ")) as e:
+        root_stack().of_a_driver("a", {"containers": {"b": container}})
+    assert says in str(e.value)
+
+
+@pytest.mark.parametrize("change, says", [
+    (lambda m: m["containers"]["a-server"]["networks"].append("services"), "a-server: networks"), (lambda m: m["containers"]["sign-in"]["networks"].append("services"), "sign-in: networks"),
+    (lambda m: m["containers"]["sign-in"]["networks"].append("pages"), "sign-in: networks"), (lambda m: m["containers"]["a-server"]["networks"].append("front"), "a-server: networks"),
+    (lambda m: m["containers"]["a-published-driver"]["networks"].append("front"), "a-published-driver: networks"), (lambda m: m["containers"]["a-published-driver"]["networks"].append("signed"), "a-published-driver: networks"),
+    (lambda m: m["containers"].update(more={"command": ["main.py"], "networks": ["services", "pages"]}), "more: networks"),
+    (lambda m: m["networks"].update(pages={}), "networks: pages"), (lambda m: m["networks"].update(signed={"isolated": False}), "networks: signed"),
+    (lambda m: (m["published"]["signIn"].update(network="pages"), m["containers"]["sign-in"].update(networks=["front", "pages"])), "published: signIn: network: pages"),
+    (lambda m: (m["published"].update(network="pages"), m["containers"]["sign-in"].update(networks=["pages", "signed"])), "published: network: pages"),
+])
+def test_STK_14_NET_10_NET_11_a_published_drivers_containers_share_no_other_network_than_they_are_to(change, says):
+    from support.standins import A_PUBLISHED_DRIVER, DRIVERS
+    manifest = json.loads((DRIVERS / A_PUBLISHED_DRIVER / "driver.json").read_text())
+    root_stack().of_the_drivers({"x": manifest})
+    change(manifest)
+    with pytest.raises(root_stack().Refused, match=says):
+        root_stack().of_the_drivers({"x": manifest})
+
+
+@pytest.mark.parametrize("name", ["pages", "signed", "front"])
+def test_NET_10_NET_11_a_network_that_two_drivers_declare_is_refused_naming_both(name):
+    """Regression: the later manifest's took the place of the other's, isolated or not, with the containers of both on it."""
+    from support.standins import A_PUBLISHED_DRIVER, DRIVERS
+    shown = json.loads((DRIVERS / A_PUBLISHED_DRIVER / "driver.json").read_text())
+    other = {"networks": {name: {}}, "containers": {"z": {"command": ["main.py"], "networks": ["services", name]}}}
+    root_stack().with_drivers((REPO / TEMPLATE).read_text(), {A_PUBLISHED_DRIVER: shown, "z": {**other, "networks": {"its-own": {}}, "containers": {"z": {"command": ["main.py"], "networks": ["services", "its-own"]}}}})
+    with pytest.raises(root_stack().Refused, match=f"networks: {name}: drivers/{A_PUBLISHED_DRIVER}/driver.json and drivers/z/driver.json both declare it"):
+        root_stack().with_drivers((REPO / TEMPLATE).read_text(), {A_PUBLISHED_DRIVER: shown, "z": other})
+
+
+def test_NET_10_a_driver_declares_no_network_of_the_services():
+    with pytest.raises(root_stack().Refused, match="drivers/z/driver.json: networks: services"):
+        root_stack().with_drivers((REPO / TEMPLATE).read_text(), {"z": {"networks": {"services": {}}, "containers": {"z": {"command": ["main.py"]}}}})
+
+
+def test_CMP_14_two_drivers_that_are_both_published_are_refused():
+    shown = {"containers": {"a": {}}, "published": {"asks": "a"}}
+    with pytest.raises(root_stack().Refused, match="drivers/a/driver.json and drivers/b/driver.json are both published"):
+        root_stack().of_the_drivers({"a": shown, "b": shown})
 
 
 @pytest.mark.parametrize("instead, by, named", [
@@ -530,7 +626,7 @@ def test_STK_14_the_compose_files_template_opens_no_container():
     ("  user-executor:\n    <<: *container\n", "  user-executor:\n    <<: *container\n    group_add: [docker]\n", "user-executor: group_add"),
 ])
 def test_STK_14_what_opens_a_container_is_named_with_its_service_and_key(instead, by, named):
-    text = (REPO / TEMPLATE).read_text()
+    text = rendered()
     assert text.count(instead) >= 1
     wrong = opened_containers(text.replace(instead, by, 1))
     assert [w for w in wrong if w.startswith(named)], wrong
@@ -546,7 +642,7 @@ STAGE_ENV = frozenset("""
     REPO_URL RUN_ID RUN_DATE RESUME AGENT ENABLED_PLUGINS PROJECT_CONFIG_FILE PROJECT_CONFIG_JSON
     SANDBOX_SETTINGS_DIR SANDBOX_ROLE SANDBOX_DEMO SANDBOX_HOST_NAME PLUGIN_NAME PLUGIN_DIR AGENT_DIR
     SANDBOX_WEB_BIND SANDBOX_WEB_NAME SANDBOX_WEB_SUBDOMAINS
-    HOST_UID RUN_BRANCH TARGET_BRANCH AGENT_UI AGENT_TASK AGENT_PROMPT AGENT_LAUNCH_CMD AGENT_MCP_SERVERS SANDBOX_LIB SANDBOX_NODE
+    HOST_UID RUN_BRANCH RUN_BASE TARGET_BRANCH AGENT_UI AGENT_TASK AGENT_PROMPT AGENT_LAUNCH_CMD AGENT_MCP_SERVERS SANDBOX_LIB SANDBOX_NODE
     SANDBOX_GROUP PUSH_PATHS PUSH_DENIED_PATHS AGENT_MODEL AGENT_EFFORT
 """.split())
 IMPLEMENTATIONS = ("plugins", "agents")
@@ -665,25 +761,12 @@ def test_reading_another_ones_variable_is_reported_and_the_cores_or_ones_own_is_
         "plugins/reader/agent-init.sh (plugins/reader) reads $THEIR_SETTING, which is plugins/setter's"]
 
 
-def test_the_coupling_this_replaced_would_be_reported():
-    """token-auth minted for git-workspace's REPO_URL: had REPO_URL not been the core's, that is what
-    the rule says of it."""
-    texts = implementation_texts()
-    texts["plugins/git-workspace/plugin.py"] += '\nos.environ["WORKSPACE_REPO"] = "origin"\n'
-    texts["plugins/token-auth/plugin.py"] += '\ndef mint(request):\n    return request.env.get("WORKSPACE_REPO")\n'
+def test_a_coupling_of_two_plugins_beside_those_there_are_is_reported():
+    """One plugin that mints for a variable that another sets: what the rule says of it, among the texts of every plugin and agent there is."""
+    texts = {**implementation_texts(), "plugins/a-plugin/plugin.py": 'import os\nos.environ["WORKSPACE_REPO"] = "origin"\n',
+             "plugins/another-plugin/plugin.py": 'def mint(request):\n    return request.env.get("WORKSPACE_REPO")\n'}
     assert variable_couplings(texts, declared_variables(manifests())) == [
-        "plugins/token-auth/plugin.py (plugins/token-auth) reads $WORKSPACE_REPO, which is plugins/git-workspace's"]
-
-
-def test_github_and_token_auth_meet_only_through_the_token_interface():
-    """PLG-33: the github plugin asks for a github-app token, naming no plugin; token-auth provides
-    one, naming none: neither uses the other's files or variables."""
-    patterns, functions = path_patterns(COMPONENTS), shell_functions(FILES)
-    for me, other in (("plugins/github", "plugins/token-auth"), ("plugins/token-auth", "plugins/github")):
-        for path in [p for p in FILES if component_of(p) == me]:
-            assert other not in uses(path, (REPO / path).read_text(), patterns, functions), path
-    assert 'run.token(TOKEN' in (REPO / "plugins/github/plugin.py").read_text()
-    assert 'api.provide_token("github-app"' in (REPO / "plugins/token-auth/plugin.py").read_text()
+        "plugins/another-plugin/plugin.py (plugins/another-plugin) reads $WORKSPACE_REPO, which is plugins/a-plugin's"]
 
 
 # --- a driver and what the sandbox ships -----------------------------------------------------------
@@ -710,62 +793,13 @@ def test_a_driver_reads_no_manifest_and_runs_no_hook_itself():
     ('"""Reads what agent.json says."""\n# kernel.json too\nx = 1\n', []),
 ])
 def test_a_manifest_read_is_seen_and_a_docstring_is_not(text, found):
-    assert manifest_reads("drivers/web/domain/x.py", text) == found
-
-
-# --- the core and the installers are driver-agnostic ----------------------------------------------
-
-# What names a driver: its directory, and what its manifest declares (its launchers, units with or
-# without their .service, and flags),
-# but for the project's own name, which the cli driver's launcher has too.
-PROJECT = "claude-sandbox"
-
-
-def driver_names(drivers) -> dict[str, re.Pattern]:
-    names = {}
-    for d in drivers:
-        names[f"drivers/{d.name}"] = re.compile(rf"(?<![\w-])drivers/{re.escape(d.name)}(?![\w-])")
-        for name in [it["name"] for it in d.get("launchers")] + [f["name"] for f in d.get("flags")]:
-            if name != PROJECT:
-                names[name] = re.compile(rf"(?<![\w./-]){re.escape(name)}(?![\w-])")
-    return names
-
-
-def names_a_driver(path: str, text: str, names) -> list[str]:
-    code = code_of(path, text)
-    return sorted(name for name, pattern in names.items() if pattern.search(code))
-
-
-# The one place of the core's that names a driver's flags: root's program, which goes by nothing of a checkout, so by no manifest, and is to tell itself which flags of install.sh's
-# are to be kept (SEC-122), and what it starts the web UI with (STK-28).
-NAMES_ITS_DRIVER = {"src/broker/stack.py": {"--bind", "--port", "--allow-host", "--sign-in", "--sign-in-port", "--sign-in-domain", "--sign-in-flag", "--tls-cert", "--tls-key"}}
-
-
-def test_the_core_and_the_installers_name_no_driver():
-    """ARCHITECTURE.md: nothing in src/, install.sh or install-host.sh names a driver; what they do
-    for one they take from its manifest. Comments and docstrings may name anything; the tests may too."""
-    from interfaces.driver.host import installer
-    names = driver_names(installer.load(REPO))
-    files = [p for p in tracked() if (p.startswith("src/") or p in ("install.sh", "install-host.sh"))
-             and "tests" not in p.split("/") and Path(p).suffix in CODE]
-    wrong = {p: found for p in files
-             if (found := set(names_a_driver(p, (REPO / p).read_text(), names)) - NAMES_ITS_DRIVER.get(p, set()))}
-    assert not wrong, wrong
-
-
-@pytest.mark.parametrize("path, text, found", [
-    ("install.sh", 'ln -sfn "$here/drivers/web/serve.sh" "$bin/x"\n', ["drivers/web"]),
-    ("install.sh", "    --bind) BIND=$2 ;;\n", ["--bind"]),
-    ("src/services/x/host/x.py", 'START = "see drivers/orchestrator"\n', ["drivers/orchestrator"]),
-    ("install.sh", "# the web driver's --bind, drivers/web\nx=1\n", []),
-    ("install.sh", 'cfg="$HOME/.config/claude-sandbox/x"\n', []),
-])
-def test_a_driver_named_in_code_is_seen_and_in_a_comment_is_not(path, text, found):
-    from interfaces.driver.host import installer
-    assert names_a_driver(path, text, driver_names(installer.load(REPO))) == found
+    assert manifest_reads("drivers/a-driver/domain/x.py", text) == found
 
 
 # --- the rules themselves, and that what breaks them is seen --------------------------------------
+
+MADE_UP = ("plugins/a-plugin", "plugins/another-plugin", "agents/an-agent", "drivers/a-driver")  # what the examples have beside the components there are
+
 
 @pytest.mark.parametrize("user, used, ok", [
     ("orchestration", "broker", True),
@@ -807,64 +841,64 @@ def test_a_driver_named_in_code_is_seen_and_in_a_comment_is_not(path, text, foun
     ("interfaces/plugin", COMMON, True),
     (SERVICE_CLIENT, COMMON, True),
     ("interfaces/driver", COMMON, True),
-    ("plugins/git-workspace", COMMON, True),
+    ("plugins/a-plugin", COMMON, True),
     ("orchestration", COMMON, True),
     ("broker", COMMON, True),
-    ("drivers/web", COMMON, False),                     # a driver: its interface alone
+    ("drivers/a-driver", COMMON, False),                     # a driver: its interface alone
     (COMMON, "orchestration", False),                   # it uses nothing
     (COMMON, "services/agent", False),
-    ("plugins/git-workspace", "interfaces/plugin", True),
-    ("plugins/git-workspace", SERVICE_CLIENT, True),    # what its interface may use
-    ("plugins/git-workspace", "services/agent", False),
-    ("plugins/git-workspace", SERVICE_INTERFACE, False),
-    ("plugins/git-workspace", "orchestration", False),
-    ("plugins/git-workspace", "broker", False),
-    ("plugins/git-workspace", "plugins/token-auth", False),
-    ("plugins/git-workspace", "agents/claude", False),
-    ("plugins/git-workspace", "interfaces/agent", False),
-    ("plugins/git-workspace", "interfaces/driver", False),
-    ("agents/claude", "interfaces/agent", True),
-    ("agents/claude", SERVICE_CLIENT, True),
-    ("agents/claude", "services/credproxy", False),
-    ("agents/claude", "plugins/token-auth", False),
-    ("agents/claude", "interfaces/plugin", False),
-    ("drivers/web", "interfaces/driver", True),
-    ("drivers/web", SERVICE_CLIENT, False),
-    ("drivers/web", "services/sandbox", False),
-    ("drivers/web", "orchestration", False),
-    ("drivers/web", "drivers/cli", False),
-    ("interfaces/driver", "drivers/cli", False),
-    ("interfaces/plugin", "plugins/git-workspace", False),
+    ("plugins/a-plugin", "interfaces/plugin", True),
+    ("plugins/a-plugin", SERVICE_CLIENT, True),    # what its interface may use
+    ("plugins/a-plugin", "services/agent", False),
+    ("plugins/a-plugin", SERVICE_INTERFACE, False),
+    ("plugins/a-plugin", "orchestration", False),
+    ("plugins/a-plugin", "broker", False),
+    ("plugins/a-plugin", "plugins/another-plugin", False),
+    ("plugins/a-plugin", "agents/an-agent", False),
+    ("plugins/a-plugin", "interfaces/agent", False),
+    ("plugins/a-plugin", "interfaces/driver", False),
+    ("agents/an-agent", "interfaces/agent", True),
+    ("agents/an-agent", SERVICE_CLIENT, True),
+    ("agents/an-agent", "services/credproxy", False),
+    ("agents/an-agent", "plugins/another-plugin", False),
+    ("agents/an-agent", "interfaces/plugin", False),
+    ("drivers/a-driver", "interfaces/driver", True),
+    ("drivers/a-driver", SERVICE_CLIENT, False),
+    ("drivers/a-driver", "services/sandbox", False),
+    ("drivers/a-driver", "orchestration", False),
+    ("drivers/a-driver", "drivers/another-driver", False),
+    ("interfaces/driver", "drivers/another-driver", False),
+    ("interfaces/plugin", "plugins/a-plugin", False),
 ])
 def test_what_may_use_what(user, used, ok):
     assert allowed(user, used) is ok
 
 
 @pytest.mark.parametrize("path, text, used", [
-    ("drivers/web/domain/x.py", "from orchestration.host import runtime\n", {"orchestration": "imports orchestration.host"}),
-    ("drivers/web/domain/x.py", "from interfaces.driver.host import runs\n", {"interfaces/driver": "imports interfaces.driver.host"}),
+    ("drivers/a-driver/domain/x.py", "from orchestration.host import runtime\n", {"orchestration": "imports orchestration.host"}),
+    ("drivers/a-driver/domain/x.py", "from interfaces.driver.host import runs\n", {"interfaces/driver": "imports interfaces.driver.host"}),
     ("src/services/agent/host/x.py", "from interfaces.plugin.host import plugins\n", {"interfaces/plugin": "imports interfaces.plugin.host"}),
     ("src/services/agent/host/x.py", "from ...poll.host import daemon\n", {"services/poll": "imports services.poll.host"}),
     ("src/interfaces/driver/host/x.py", "from . import runs\nfrom .stage import Stage\n", {}),
-    ("plugins/git-workspace/host/x.py", 'import sys\nsys.path.insert(0, "src/broker")\n', {"broker": "names the path src/broker"}),
-    ("plugins/git-workspace/host/x.py", '"""Reads src/broker/broker.py."""\n# src/broker too\n', {}),
-    ("plugins/git-workspace/agent-init.sh", "x=$(agent_meta .git)\n", {"interfaces/agent": "calls agent_meta"}),
+    ("plugins/a-plugin/host/x.py", 'import sys\nsys.path.insert(0, "src/broker")\n', {"broker": "names the path src/broker"}),
+    ("plugins/a-plugin/host/x.py", '"""Reads src/broker/broker.py."""\n# src/broker too\n', {}),
+    ("plugins/a-plugin/agent-init.sh", "x=$(agent_meta .git)\n", {"interfaces/agent": "calls agent_meta"}),
     # What a service has in the image is the service client's there.
-    ("plugins/git-workspace/agent-init.sh", "# agent_meta is the agent's\nagent_brief hi\n", {SERVICE_CLIENT: "calls agent_brief"}),
+    ("plugins/a-plugin/agent-init.sh", "# agent_meta is the agent's\nagent_brief hi\n", {SERVICE_CLIENT: "calls agent_brief"}),
     ("src/interfaces/driver/container/agent-stage.sh", "credential_proxy_forward\n", {SERVICE_CLIENT: "calls credential_proxy_forward"}),
-    ("agents/claude/chat.mjs", "// plugins/token-auth\nimport(`${lib}/services/agent/container/chat-bridge.mjs`)\n",
+    ("agents/an-agent/chat.mjs", "// plugins/another-plugin\nimport(`${lib}/services/agent/container/chat-bridge.mjs`)\n",
      {SERVICE_CLIENT: "names the path services/agent/container"}),
-    ("plugins/orchestrator/bin/orchestrator-mcp", "#!/usr/bin/env python3\nfrom services.agent.container import mcp_tools\n",
+    ("plugins/a-plugin/bin/a-tool.py", "#!/usr/bin/env python3\nfrom services.agent.container import mcp_tools\n",
      {SERVICE_CLIENT: "imports services.agent.container"}),
     ("src/services/agent/container/x.sh", 'ls "$SANDBOX_LIB/services/agent/container"\n', {}),  # its own
-    ("plugins/git-workspace/agent-init.sh", '. "$PLUGIN_ROOT/token-auth/agent-init.sh"\n', {"plugins/token-auth": "names the path $PLUGIN_ROOT/token-auth"}),
-    ("plugins/git-workspace/agent-init.sh", 'jq .git /opt/agents/claude/agent.json\n', {"agents/claude": "names the path agents/claude"}),
-    ("plugins/git-workspace/agent-init.sh", '. "$PLUGIN_ROOT/$name/agent-init.sh"; ls "$PLUGIN_DIR/host"\n', {}),
-    ("agents/claude/agent.py", "from interfaces.plugin.host import mirror\n", {"interfaces/plugin": "imports interfaces.plugin.host"}),
+    ("plugins/a-plugin/agent-init.sh", '. "$PLUGIN_ROOT/another-plugin/agent-init.sh"\n', {"plugins/another-plugin": "names the path $PLUGIN_ROOT/another-plugin"}),
+    ("plugins/a-plugin/agent-init.sh", 'jq .git /opt/agents/an-agent/agent.json\n', {"agents/an-agent": "names the path agents/an-agent"}),
+    ("plugins/a-plugin/agent-init.sh", '. "$PLUGIN_ROOT/$name/agent-init.sh"; ls "$PLUGIN_DIR/host"\n', {}),
+    ("agents/an-agent/agent.py", "from interfaces.plugin.host import mirror\n", {"interfaces/plugin": "imports interfaces.plugin.host"}),
     ("src/orchestration/container/entrypoint.sh", '. "$SANDBOX_LIB/interfaces/driver/container/root-stage.sh"\n',
      {"interfaces/driver": "names the path interfaces/driver/container"}),
-    ("agents/claude/host/x.py", "from services.sandbox.host.spec import Spec\n", {"services/sandbox": "imports services.sandbox.host.spec"}),
-    ("agents/claude/host.sh", 'ls "$SANDBOX/src/services/sandbox"\n', {"services/sandbox": "names the path src/services/sandbox"}),
+    ("agents/an-agent/host/x.py", "from services.sandbox.host.spec import Spec\n", {"services/sandbox": "imports services.sandbox.host.spec"}),
+    ("agents/an-agent/host.sh", 'ls "$SANDBOX/src/services/sandbox"\n', {"services/sandbox": "names the path src/services/sandbox"}),
     ("src/services/sandbox/host/sandbox.py", "from services.sandbox.host.spec import Spec\nfrom orchestration.host import image\n",
      {"orchestration": "imports orchestration.host"}),
     ("src/interfaces/driver/host/x.py", "from common.host import Die\n", {COMMON: "imports common.host"}),
@@ -872,27 +906,27 @@ def test_what_may_use_what(user, used, ok):
     ("src/interfaces/driver/host/x.py", "from interfaces.service.host import client\n", {SERVICE_CLIENT: "imports interfaces.service.host"}),
 ])
 def test_a_use_is_seen_and_a_comment_is_not(path, text, used):
-    found = uses(path, text, path_patterns(COMPONENTS), shell_functions(FILES))
+    found = uses(path, text, path_patterns([*COMPONENTS, *MADE_UP]), shell_functions(FILES))
     assert {c: how for c, how in found.items()} == used
 
 
 def test_a_break_of_the_layering_would_be_reported():
     """The examples above that break a rule are each a violation, by the same check the real files pass."""
-    patterns, functions = path_patterns(COMPONENTS), shell_functions(FILES)
-    for path, text in (("drivers/web/domain/x.py", "from orchestration.host import runtime\n"),
-                       ("plugins/git-workspace/agent-init.sh", "x=$(agent_meta .git)\n"),
+    patterns, functions = path_patterns([*COMPONENTS, *MADE_UP]), shell_functions(FILES)
+    for path, text in (("drivers/a-driver/domain/x.py", "from orchestration.host import runtime\n"),
+                       ("plugins/a-plugin/agent-init.sh", "x=$(agent_meta .git)\n"),
                        ("src/orchestration/container/entrypoint.sh", '. "$SANDBOX_LIB/interfaces/driver/container/root-stage.sh"\n'),
                        ("src/interfaces/driver/host/x.py", "from orchestration.host import runtime\n"),
                        ("src/interfaces/driver/host/x.py", "from services.interface import wire\n"),
                        ("src/interfaces/plugin/host/x.py", "from orchestration.host import image\n"),
                        ("src/interfaces/service/host/x.py", "from interfaces.driver.host import runs\n"),
-                       ("plugins/git-workspace/host/x.py", "from services.sandbox.host import sandbox\n"),
-                       ("agents/claude/host/x.py", "from services.sandbox.host.daemon import Daemon\n"),
-                       ("drivers/web/domain/x.py", "from interfaces.service.host import client\n"),
+                       ("plugins/a-plugin/host/x.py", "from services.sandbox.host import sandbox\n"),
+                       ("agents/an-agent/host/x.py", "from services.sandbox.host.daemon import Daemon\n"),
+                       ("drivers/a-driver/domain/x.py", "from interfaces.service.host import client\n"),
                        ("src/services/credproxy/host/x.py", "from services.agent.host import x\n"),
                        ("src/services/credproxy/host/x.py", "from interfaces.service.host import client\n"),
                        ("src/common/host/x.py", "from orchestration.host import image\n"),
-                       ("drivers/web/domain/x.py", "from common.host import Die\n")):
+                       ("drivers/a-driver/domain/x.py", "from common.host import Die\n")):
         used = uses(path, text, patterns, functions)
         assert used and not all(allowed(component_of(path), c) for c in used), path
 
@@ -911,18 +945,18 @@ def test_every_agents_host_side_is_its_agent_py_alone():
 
 # The installation (INST-100): the installers and what they run.
 INSTALLATION = {"install.sh", "install-host.sh", "src/orchestration/host/configure-build-cache.sh"}
-# The launchers (INST-101): POSIX sh that starts Python, and nothing else. run.sh at the top is a link to the cli's.
-LAUNCHERS = {"run.sh", "drivers/cli/run.sh", "drivers/web/serve.sh"}
+# The launchers (INST-101): POSIX sh that starts Python, and nothing else: a driver's run.sh and serve.sh, and run.sh at the top, a link to one of them.
+LAUNCHERS = {"run.sh", *(p for p in tracked() if re.fullmatch(r"drivers/[^/]+/(run|serve)\.sh", p))}
 # What runs in the container (the image's): a container side, a plugin's or an agent's container stages.
-CONTAINER_STAGES = {"install.sh", "root-init.sh", "agent-init.sh", "launch.sh"}
+CONTAINER_STAGES = {"install.sh", "install-first.sh", "install-last.sh", "root-init.sh", "agent-init.sh", "launch.sh"}
 
 
 def runs_in_the_container(path: str) -> bool:
     parts = path.split("/")
-    if "container" in parts or "tests" in parts or parts[0] in ("tests", "web", "examples"):
+    if "container" in parts or "tests" in parts or path.startswith(("web/", "examples/")):
         return True
     if parts[0] in ("plugins", "agents"):
-        return parts[-1] in CONTAINER_STAGES or "bin" in parts[2:-1]  # an authentication type's own too (token-auth)
+        return parts[-1] in CONTAINER_STAGES or "bin" in parts[2:-1]  # one in a directory of the plugin's too (an authentication type's)
     return False
 
 
@@ -949,10 +983,10 @@ def test_nothing_on_the_host_is_a_shell_script_but_the_installation_and_the_laun
 
 @pytest.mark.parametrize("paths, found", [
     (["src/services/x/host/stage.sh"], ["src/services/x/host/stage.sh"]),
-    (["agents/claude/home.sh", "agents/claude/launch.sh"], ["agents/claude/home.sh"]),
+    (["agents/an-agent/home.sh", "agents/an-agent/launch.sh"], ["agents/an-agent/home.sh"]),
     (["plugins/a/host.sh", "plugins/a/agent-init.sh", "src/services/x/container/x.sh"], ["plugins/a/host.sh"]),
-    (["install.sh", "drivers/web/setup.sh", "drivers/web/serve.sh"], []),
-    (["drivers/web/serve-oauth.sh"], ["drivers/web/serve-oauth.sh"]),
+    (["install.sh", "drivers/a-driver/setup.sh", str(RUN_SH)], []),
+    (["drivers/a-driver/serve-oauth.sh"], ["drivers/a-driver/serve-oauth.sh"]),
 ])
 def test_a_host_shell_script_is_seen(paths, found):
     assert host_shell_scripts(paths) == found
@@ -971,16 +1005,17 @@ def test_the_launchers_are_posix_sh_that_start_python_and_nothing_else():
 
 
 # A host Python file that starts a shell, by its argv's first word. One that runs in a container (a
-# `docker exec` into it) is the container side's business: those are named here, each with why.
+# `docker exec` into it) is the container side's business: what asks for `workload.exec` where it stands is told by that, the others are named here, each with why.
 SHELL_WORDS = {"sh", "bash", "/bin/sh", "/bin/bash", "dash", "zsh"}
-IN_A_CONTAINER = {"plugins/git-workspace/host/changes.py",  # its `sh -c` runs in the run's container (workload.exec)
-                  "src/orchestration/host/docker.py",  # what ends a command there does too
+IN_A_CONTAINER = {"src/orchestration/host/docker.py",  # what ends a command there
                   "src/services/sandbox/host/signing.py"}  # what an agent's sign-in's container is asked to do (workload.exec)
 
 
 def shells_started(text: str) -> list[int]:
-    """The lines of a Python file where a list or tuple begins with a shell's name: an argv that starts one."""
-    return sorted(n.lineno for n in ast.walk(ast.parse(text)) if isinstance(n, (ast.List, ast.Tuple)) and n.elts
+    """The lines of a Python file where a list or tuple begins with a shell's name: an argv that starts one, but for that of a `workload.exec`, which runs in a container."""
+    tree = ast.parse(text)
+    there = {id(n) for call in ast.walk(tree) if isinstance(call, ast.Call) and any(isinstance(a, ast.Constant) and a.value == "workload.exec" for a in call.args) for n in ast.walk(call)}
+    return sorted(n.lineno for n in ast.walk(tree) if isinstance(n, (ast.List, ast.Tuple)) and n.elts and id(n) not in there
                   and isinstance(n.elts[0], ast.Constant) and n.elts[0].value in SHELL_WORDS)
 
 
@@ -995,6 +1030,7 @@ def test_no_host_python_starts_a_shell():
     ('subprocess.run(["bash", str(script)])\n', [1]),
     ('subprocess.Popen(("sh", "-c", "sleep 1"))\n', [1]),
     ('x = ["python3", "sh"]\n# ["sh"]\n', []),
+    ('run.runtime("workload.exec", {"name": n, "command": ["sh", "-c", c]})\nrun.runtime("workload.run", {"command": ["sh"]})\n', [2]),
 ])
 def test_a_shell_started_is_seen(text, lines):
     assert shells_started(text) == lines
@@ -1175,10 +1211,10 @@ def test_SVC_51_no_host_code_but_the_credentials_service_writes_a_runs_credentia
 
 
 @pytest.mark.parametrize("path, text, found", [
-    ("plugins/gcp-vm/host/broker.py", 'open(os.path.join(args.credentials_dir, "key"), "w").write(k)\n', ["plugins/gcp-vm/host/broker.py:1"]),
+    ("plugins/a-plugin/host/worker.py", 'open(os.path.join(args.credentials_dir, "key"), "w").write(k)\n', ["plugins/a-plugin/host/worker.py:1"]),
     ("plugins/netbird/plugin.py", 'x = 1\nPath(home, ".local/state/claude-sandbox/credentials", "k").write_text(k)\n',
      ["plugins/netbird/plugin.py:2"]),
-    ("agents/claude/agent.py", 'os.replace(tmp, "/run/credentials/token")\n', ["agents/claude/agent.py:1"]),
+    ("agents/an-agent/agent.py", 'os.replace(tmp, "/run/credentials/token")\n', ["agents/an-agent/agent.py:1"]),
     ("plugins/netbird/plugin.py", 'run.put_credential("netbird-setup-key", key)\n', []),
     ("plugins/netbird/plugin.py", '# open(credentials_dir, "w")\nprint("/run/credentials")\n', []),
     ("src/services/credentials/host/daemon.py", 'os.replace(tmp, "/run/credentials/x")\n', []),
@@ -1190,7 +1226,7 @@ def test_SVC_51_a_write_in_the_credentials_services_place_is_reported_naming_fil
 # --- SVC-51 (part 2: the plugin data service's: the web UI's items) -------------------------------------
 
 # What names the plugin data service's place for the web UI's items: its directory (plugin-data/), and
-# the items files dev-server and gcp-vm kept before (items.json, the broker's --items-file).
+# the items files that plugins kept themselves before (items.json, --items-file).
 ITEMS_PLACE = re.compile(r"claude-sandbox/plugin-data|plugin_data_dir|items\.json|items_file|items-file")
 
 
@@ -1207,11 +1243,11 @@ def test_SVC_51_no_host_code_but_the_plugin_data_service_writes_the_web_uis_item
 
 
 @pytest.mark.parametrize("path, text, found", [
-    ("plugins/dev-server/plugin.py", 'os.replace(tmp, state / "items.json")\n', ["plugins/dev-server/plugin.py:1"]),
-    ("plugins/gcp-vm/host/broker.py", 'x = 1\nwith open(self.items_file, "w") as fh:\n', ["plugins/gcp-vm/host/broker.py:2"]),
-    ("plugins/gcp-vm/plugin.py", 'Path(home, ".local/state/claude-sandbox/plugin-data/x").write_text(t)\n', ["plugins/gcp-vm/plugin.py:1"]),
-    ("plugins/dev-server/plugin.py", 'run.data.put("run", "items", json.dumps(items))\n', []),
-    ("plugins/dev-server/plugin.py", '# os.replace(tmp, "items.json")\nprint("items.json")\n', []),
+    ("plugins/a-plugin/plugin.py", 'os.replace(tmp, state / "items.json")\n', ["plugins/a-plugin/plugin.py:1"]),
+    ("plugins/a-plugin/host/worker.py", 'x = 1\nwith open(self.items_file, "w") as fh:\n', ["plugins/a-plugin/host/worker.py:2"]),
+    ("plugins/a-plugin/plugin.py", 'Path(home, ".local/state/claude-sandbox/plugin-data/x").write_text(t)\n', ["plugins/a-plugin/plugin.py:1"]),
+    ("plugins/a-plugin/plugin.py", 'run.data.put("run", "items", json.dumps(items))\n', []),
+    ("plugins/a-plugin/plugin.py", '# os.replace(tmp, "items.json")\nprint("items.json")\n', []),
     ("src/services/plugin_data/host/daemon.py", 'os.replace(tmp, folder / "items.json")\n', []),
 ])
 def test_SVC_51_a_write_of_the_web_uis_items_is_reported_naming_file_and_line(path, text, found):
@@ -1222,7 +1258,7 @@ def test_SVC_51_a_write_of_the_web_uis_items_is_reported_naming_file_and_line(pa
 #
 # A plugin or an agent writes no file on the host itself (SVC-50): every write in its plugin.py,
 # agent.py, host/ modules and the programs it ships there is one in another's place, but what of those runs in a
-# container alone (WRITES_IN_A_CONTAINER). A service writes its own directory alone: a
+# container alone, which it says itself (IN_ONE_ALONE). A service writes its own directory alone: a
 # write of a service's module (or an interface's) that names another service's place is one. A write
 # is what Python does to the file system (WRITE_CALLS, WRITE_METHODS, an open to write) and each
 # file-writing command the code starts (WRITING_COMMANDS: through subprocess, os.system, os.popen,
@@ -1247,9 +1283,10 @@ SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
 WRAPPERS = {"sudo", "env", "nohup", "nice", "timeout", "exec", "command", "xargs"}  # what starts the command after it
 # Each service's place (SVC-10: its directory under ~/.local/state/claude-sandbox, the sandbox service's
 # the projects' data and the plugins' volumes too, SBX-09, SBX-37) and what else SVC-50 gives it (the agent service: the
-# user's agent login file), by the folder of its modules.
+# users' login files, which the agents' manifests name: `userFiles`, `writes`), by the folder of its modules.
+LOGINS = [f"{of['default'].removeprefix('~/')}/{name}" for file in sorted(REPO.glob("agents/*/agent.json")) for of in json.loads(file.read_text()).get("userFiles", []) for name in of.get("writes", [])]
 SERVICE_PLACES = {
-    "src/services/agent/": r"claude-sandbox/agent\b|\.claude/\.credentials\.json",
+    "src/services/agent/": "|".join([r"claude-sandbox/agent\b", *map(re.escape, LOGINS)]),
     "src/services/credentials/": r"claude-sandbox/credentials\b",
     "src/services/credproxy/": r"claude-sandbox/credproxy\b",
     "src/services/delegation/": r"claude-sandbox/delegation\b",
@@ -1257,10 +1294,8 @@ SERVICE_PLACES = {
     "src/services/poll/": r"claude-sandbox/poll\b",
     "src/services/sandbox/": r"claude-sandbox/sessions\b|claude-sandbox/data\b|claude-sandbox/plugins\b",
 }
-# A function of a host/ program that writes no file on the host, for it runs in a container alone, by file: vscode.py is mounted into
-# VS Code's container too, where `data` puts VS Code's settings into its /data, a volume of the plugin's (SBX-37); gcp-vm's broker runs in the
-# container of its run's job executor, and `path` puts a key into that one's /tmp for ssh.
-WRITES_IN_A_CONTAINER = {"plugins/vs-code/host/vscode.py": {"data"}, "plugins/gcp-vm/host/broker.py": {"path"}}
+# A function of a host/ program that writes no file on the host, for it runs in a container alone (its plugin's own, or that of its run's jobs), has this comment on its first line.
+IN_ONE_ALONE = re.compile(r"^\s*(?:async )?def (\w+)\(.*# in a container alone \(SVC-50\)$", re.M)
 
 
 def is_host_program(path: str) -> bool:
@@ -1421,7 +1456,7 @@ def foreign_writes(path: str, text: str) -> list[str]:
     found = []
     for line, source, function in host_writes(path, text):
         if parts[0] in ("plugins", "agents"):  # a plugin or an agent: no file on the host is its own
-            if function in WRITES_IN_A_CONTAINER.get(path, ()):
+            if function in IN_ONE_ALONE.findall(text):
                 continue
             found.append(f"{path}:{line}")
             continue
@@ -1709,7 +1744,7 @@ HOME_STATE = 'os.path.expanduser("~/.local/state/claude-sandbox/{}")'
 @pytest.mark.parametrize("path, text, lines", [
     # the port and its backend
     ("plugins/a/host/x.py", "import os\nfrom orchestration.host.storage import Storage\n", [2]),
-    ("drivers/web/infra/x.py", "from infra import storage\n", []),
+    ("drivers/a-driver/infra/x.py", "from infra import storage\n", []),
     (SVC.format("agent"), "from storage import files\nimport storage.files\n", [1, 2]),
     ("src/orchestration/host/docker.py", "from storage import files\n", [1]),
     (STORAGE_PORT, "import storage as backends\nfrom storage import files\n", []),
@@ -1718,7 +1753,7 @@ HOME_STATE = 'os.path.expanduser("~/.local/state/claude-sandbox/{}")'
     (SVC.format("plugin_data"), 'from orchestration.host.storage import Storage\nStorage("plugin-data", {})\nStorage("agent", {})\n', [3]),
     (SVC.format("agent"), 'from orchestration.host import storage\nME = "agent"\nstorage.Storage(ME, {})\ndef f(who):\n    storage.Storage(who, {})\n', [5]),
     # a service's files, however their path is put together
-    (SVC.format("agent"), f"import os\nopen({HOME_STATE.format('agent/runs/a/home.json')})\nopen({HOME_STATE.format('agent/homes/claude/x')})\n", [2]),
+    (SVC.format("agent"), f"import os\nopen({HOME_STATE.format('agent/runs/a/home.json')})\nopen({HOME_STATE.format('agent/homes/a/x')})\n", [2]),
     (SVC.format("credentials"), 'class C:\n    def f(self, run, name):\n        (run.dir / "credentials" / name).unlink()\n        (run.dir / "run.json").unlink()\n', [4]),
     (SVC.format("credentials"), 'from pathlib import Path\nTOP = Path.home() / ".local" / "state"\ndef f():\n    at = TOP / "claude-sandbox" / "credentials"\n    return list((at / "runs").iterdir())\n', [5]),
     (SVC.format("sandbox"), 'FILES = ("sock", "exit")\nclass S:\n    def __init__(self, sessions):\n        self.dir = sessions.dir / self.id\n'
@@ -1860,7 +1895,7 @@ def reads_as_a_driver(path: str, text: str) -> list[str]:
 def test_USR_01_no_service_no_driver_no_runs_process_and_no_run_s_executor_opens_the_users_files():
     drivers = {p for p in tracked() if is_host_python(p) and p.startswith(DRIVERS)}
     host = [*drivers, *(p for p in tracked() if is_host_program(p) and (p in OF_A_RUN or p.startswith(("src/services/", "plugins/", "agents/"))))]
-    assert OF_A_RUN | {"drivers/cli/main.py", "drivers/web/main.py", "drivers/orchestrator/main.py", *ASKED_BY_DRIVERS} <= set(host) and all((REPO / p).is_file() for p in OPENS_WHAT_IT_IS_NAMED)
+    assert OF_A_RUN | {p for p in tracked() if re.fullmatch(r"drivers/[^/]+/main\.py", p)} | set(ASKED_BY_DRIVERS) <= set(host) and drivers and all((REPO / p).is_file() for p in OPENS_WHAT_IT_IS_NAMED)
     owners = {p.split("/", 2)[0] + "/" + p.split("/", 2)[1]: manifest_of(p) for p in host if p.startswith(("plugins/", "agents/"))}
     named, wrong = named_paths(list(owners.values())), []
     for path in host:
@@ -1891,11 +1926,11 @@ def test_USR_01_a_user_s_file_opened_is_reported_with_its_line(path, text, lines
 
 
 def test_USR_01_a_driver_that_works_a_run_out_or_opens_a_file_for_one_is_reported():
-    cli, asks = "drivers/cli/main.py", ASKED_BY_DRIVERS[0]
+    cli, asks = "drivers/a-driver/main.py", ASKED_BY_DRIVERS[0]
     assert reads_as_a_driver(cli, "from interfaces.driver.host import runs, scopes\nruns.parse([])\nruns.plan_of({}, {})\nscopes.load_roles({})\n") == [
         f"{cli}:3 calls runs.plan_of, which reads the user's files", f"{cli}:4 calls scopes.load_roles, which reads the user's files"]
     assert [w.split(" ")[0] for w in reads_as_a_driver(asks, "from . import runs\ndef planned(a, env):\n    return runs.plan_of(runs.parse(a), env)\n")] == [f"{asks}:3"]
-    for path in (cli, asks, "drivers/web/domain/x.py", "drivers/orchestrator/main.py", "src/interfaces/driver/host/records.py"):
+    for path in (cli, asks, "drivers/a-driver/domain/x.py", "src/interfaces/driver/host/records.py"):
         assert reads_as_a_driver(path, "from interfaces.driver.host import auth\nauth.load({})\n") == [f"{path}:2 calls auth.load, which reads the user's files"]
         assert len(opened_of_the_users(path, 'import os\nopen(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json"))\n', set())) == 1
 
@@ -2297,7 +2332,7 @@ def test_SVC_88_nothing_of_the_hosts_crosses_a_containers_boundary():
 @pytest.mark.parametrize("text, lines", [
     ('"""host_path"""\nX = {"source": {"host_path": "/etc"}, "target": "/m"}\nY["source"] = dict(host_path=p)\n', [2, 3]),
     ('X = [{"source": "/etc", "target": "/m"}]\nY = {"source": f"{home}/x", "target": "/m"}\nZ = dict(source=str(home), target="/m")\nW = {"source": home / "x", "target": "/m"}\n', [1, 2, 3, 4]),
-    ('X = {"source": {"volume": v}, "target": "/m"}\nY = {"source": given["source"], "target": "/m"}\nZ = {"source": "github"}\nop("copy", args={"source": "string", "target": "string"})\n', []),
+    ('X = {"source": {"volume": v}, "target": "/m"}\nY = {"source": given["source"], "target": "/m"}\nZ = {"source": "a-forge"}\nop("copy", args={"source": "string", "target": "string"})\n', []),
     ("import socket\nsocket.socket(socket.AF_UNIX).bind(p)\na, b = socket.socketpair()\na, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)\nsocket.socket().bind(('', 0))\n", [2]),
     ("import socket as s\nfrom socket import AF_UNIX as U, socket\ns.socket(s.AF_UNIX)\nsocket(U)\n", [3, 4]),
     ("import asyncio, socketserver\nfrom socketserver import ThreadingUnixStreamServer as T\nT(p, h)\nsocketserver.UnixDatagramServer(p, h)\nasyncio.open_unix_connection(p)\nloop.create_unix_server(f, p)\n"
@@ -2319,170 +2354,3 @@ def test_SVC_88_what_is_the_hosts_is_reported_with_its_line(text, lines):
 ])
 def test_SVC_88_a_process_left_running_is_reported_with_its_line(text, lines):
     assert lines_of(left_running("plugins/a/plugin.py", text)) == lines
-
-
-# --- the core names no plugin (PLG-63) ------------------------------------------------------------
-
-# Where the core's code lives, and which of its files are code (Python, TypeScript, JavaScript).
-CORE_ROOTS = ("src/", "drivers/", "web/src/")
-SCRIPT_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
-
-
-def plugin_names(root: Path = REPO) -> list[str]:
-    return sorted(p.parent.name for p in (root / "plugins").glob("*/plugin.json"))
-
-
-def is_test_code(path: str) -> bool:
-    return "tests" in path.split("/") or ".test." in Path(path).name
-
-
-def core_code_files() -> list[str]:
-    return [p for p in tracked() if p.startswith(CORE_ROOTS) and not is_test_code(p)
-            and (Path(p).suffix in SCRIPT_SUFFIXES or is_python(p))]
-
-
-def python_literals(text: str) -> list[tuple[int, str]]:
-    """Each string literal of a Python file but its docstrings: (line, its value)."""
-    tree = ast.parse(text)
-    docstrings = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
-            first = node.body[0]
-            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
-                docstrings.add(id(first.value))
-    return [(n.lineno, n.value) for n in ast.walk(tree)
-            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docstrings]
-
-
-# A `/` after one of these (or at the start) opens a regular expression literal, not a division.
-_REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^") | {""}
-
-
-def script_literals(text: str) -> list[tuple[int, str]]:
-    """Each string literal of a TypeScript or JavaScript file (a template literal's text parts each
-    one), comments left out: (line, its text)."""
-    found, i, n, line = [], 0, len(text), 1
-    braces: list[int] = []  # for each `${` open in a template: the depth of braces inside it
-    last = ""  # the last significant character of code
-
-    def string(i: int, quote: str) -> int:
-        nonlocal line
-        start, buf = line, []
-        while i < n:
-            c = text[i]
-            if c == "\\" and i + 1 < n:
-                buf.append(text[i + 1])
-                line += text[i + 1] == "\n"
-                i += 2
-                continue
-            if c == quote:
-                found.append((start, "".join(buf)))
-                return i + 1
-            if quote == "`" and text.startswith("${", i):
-                found.append((start, "".join(buf)))
-                braces.append(0)
-                return i + 2
-            line += c == "\n"
-            buf.append(c)
-            i += 1
-        found.append((start, "".join(buf)))
-        return i
-
-    while i < n:
-        c = text[i]
-        if c == "\n":
-            line += 1
-            i += 1
-        elif c.isspace():
-            i += 1
-        elif text.startswith("//", i):
-            while i < n and text[i] != "\n":
-                i += 1
-        elif text.startswith("/*", i):
-            end = text.find("*/", i + 2)
-            end = n if end < 0 else end + 2
-            line += text.count("\n", i, end)
-            i = end
-        elif c in "'\"`":
-            i = string(i + 1, c)
-            last = c
-        elif c == "/" and (last in _REGEX_AFTER or re.search(r"\b(?:return|typeof|case|in|of)\s*$", text[max(0, i - 12):i])):
-            i += 1
-            in_class = False
-            while i < n and text[i] != "\n":
-                if text[i] == "\\":
-                    i += 2
-                    continue
-                if text[i] == "[":
-                    in_class = True
-                elif text[i] == "]":
-                    in_class = False
-                elif text[i] == "/" and not in_class:
-                    break
-                i += 1
-            i += 1
-            last = "/"
-        elif c == "{" and braces:
-            braces[-1] += 1
-            i += 1
-            last = c
-        elif c == "}" and braces:
-            if braces[-1] == 0:
-                braces.pop()
-                i = string(i + 1, "`")
-                last = "`"
-            else:
-                braces[-1] -= 1
-                i += 1
-                last = c
-        else:
-            last = c
-            i += 1
-    return found
-
-
-def plugin_paths(names) -> re.Pattern:
-    """A path to a plugin's section of the settings: `plugins.<name>`, `plugins["<name>"]`, or
-    `"plugins": {"<name>"` in JSON text."""
-    alt = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
-    return re.compile(rf"(?<![\w-])plugins\.({alt})(?![\w-])"
-                      rf"|(?<![\w-])plugins\[\s*[\"'`]({alt})[\"'`]\s*\]"
-                      rf"|\"plugins\"\s*:\s*\{{\s*\"({alt})\"")
-
-
-def names_a_plugin(path: str, text: str, names) -> list[tuple[int, str]]:
-    """Each string literal of a core file that is a plugin's name or holds a path to its section of
-    the settings: (line, the plugin)."""
-    literals = python_literals(text) if is_python(path) or path.endswith(".py") else script_literals(text)
-    paths, found = plugin_paths(names), []
-    for line, value in literals:
-        if value in names:
-            found.append((line, value))
-        else:
-            found += [(line, next(g for g in m.groups() if g)) for m in paths.finditer(value)]
-    return sorted(set(found))
-
-
-def test_PLG_63_the_core_names_no_plugin_in_a_string_literal():
-    """PLG-63 (rule 1): no string literal of the code under src/, drivers/ or web/src is a plugin's name or
-    holds a path to a plugin's section of the settings; comments, docstrings and test code may name them."""
-    names = set(plugin_names())
-    wrong = [f"{path}:{line}: names the plugin {plugin}" for path in core_code_files()
-             for line, plugin in names_a_plugin(path, (REPO / path).read_text(), names)]
-    assert not wrong, "the core names a plugin (PLG-63):\n" + "\n".join(wrong)
-
-
-@pytest.mark.parametrize("path, text, found", [
-    ("src/x.py", 'X = "github"\n', [(1, "github")]),
-    ("src/x.py", 'X = f"{a}.plugins.git-workspace.repo"\n', [(1, "git-workspace")]),
-    ("src/x.py", """X = '.plugins["vs-code"].enabled'\n""", [(1, "vs-code")]),
-    ("src/x.py", """X = '{"plugins": {"github": {}}}'\n""", [(1, "github")]),
-    ("src/x.py", '"""github, plugins.orchestrator"""\nX = 1  # "github"\n', []),
-    ("src/x.py", 'X = "githubx"\nY = "plugins.githubx"\nZ = "plugins/github"\n', []),
-    ("web/src/x.ts", 'const a = "github"; // "vs-code"\n/* "orchestrator" */\n', [(1, "github")]),
-    ("web/src/x.ts", "const a = `x.${b}.plugins.orchestrator.enabled`;\n", [(1, "orchestrator")]),
-    ("web/src/x.ts", "const a = `${`github`}`;\nconst b = x / 2; const c = 'vpn';\n", [(1, "github"), (2, "vpn")]),
-    ("web/src/x.ts", "const r = /[\"']/g;\nconst s = 'github';\n", [(2, "github")]),
-])
-def test_a_plugin_named_in_a_literal_is_seen_and_in_a_comment_is_not(path, text, found):
-    assert names_a_plugin(path, text, {"github", "git-workspace", "vs-code", "orchestrator", "vpn"}) == found

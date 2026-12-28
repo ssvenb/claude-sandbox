@@ -7,7 +7,7 @@ A worker, as long as its service: {"ready": true} first, then for each line it i
     read: what              what the file holds: `system`, `group:<name>`, `project:<name>`, `roles`; not_found where there is none. Of `projects` {each
                             project: the group its file names, "" for none}, of `groups` {each project group: the agent its runs take}, in their order; of
                             `auth` {exists, config, files}: the entries, MASKED for each value but those that
-                            their type declares as no secret (AUTH-13), and what each file in place is (AUTH-21)
+                            their type declares as no secret, and what each file in place is
     save: what, value       the file replaced in one step by `value`, once that is one the sandbox takes (checks.py) and holds no more than
                             settings.MOST bytes; of `role:<name>`, that role alone put in the roles' file. A secret of an entry sent as MASKED
                             keeps the value that is saved
@@ -146,7 +146,7 @@ def save(env: dict, what: str, value) -> None:
     if what == "system":
         checks.check_config(env, value, "system")
         unused(env, value)
-    elif of in ("role", "roles"):  # each role that is saved is checked; another stays as it is, whatever it names that has gone since (WEB-279)
+    elif of in ("role", "roles"):  # each role that is saved is checked; another stays as it is, whatever it names that has gone since
         held = scopes.load_roles(env)
         value, saved = ({**held, name: value}, [name]) if of == "role" else (value, [n for n in value if n not in held or value[n] != held[n]])
         for one in saved:
@@ -167,8 +167,8 @@ def save(env: dict, what: str, value) -> None:
 
 
 def unused(env: dict, system: dict) -> None:
-    """This machine's settings, about to be `system`: a project group goes only once no project and no role is in it any more (WEB-69), an agent's
-    profile once no project group names it (WEB-160)."""
+    """This machine's settings, about to be `system`: a project group goes only once no project and no role is in it any more, an agent's
+    profile once no project group names it."""
     old = scopes.load_system(env)
     gone = set(checks.groups(env)) - set(system.get("groups", []))
     using = [f"project {p}" for p in config.project_names(config.projects_dir(env)) if config.project_group(env, p) in gone]
@@ -182,7 +182,7 @@ def unused(env: dict, system: dict) -> None:
             own = scopes.load_group(env, group)
         except Die:
             continue
-        agent, profile = own.get("agent") or "claude", own.get("agentProfile")
+        agent, profile = own.get("agent") or config.default_agent(), own.get("agentProfile")
         if isinstance(agent, str) and profile in names(old, agent) - names(system, agent):
             named.append(f"group {group} ({agent} {profile})")
     if named:

@@ -19,13 +19,15 @@
 (sections
   "REQUIREMENTS.md: Installation and running › install-host.sh"
   "REQUIREMENTS.md: Installation and running › install.sh"
+  "drivers/web/spec/REQUIREMENTS.md: Installation and running › install.sh"
   "REQUIREMENTS.md: Installation and running › Drivers"
+  "drivers/cli/spec/REQUIREMENTS.md: Installation and running › Drivers"
   "REQUIREMENTS.md: Installation and running › Drivers › Systemd units"
   "REQUIREMENTS.md: Installation and running › The host services' environment"
   "REQUIREMENTS.md: Installation and running › Docker's build cache"
   "SECURITY.md: Installation and running › The host services' environment"
   "SECURITY.md: Installation and running › install-host.sh"
-  "SECURITY.md: Installation and running › install.sh")
+  "drivers/web/spec/SECURITY.md: Installation and running › install.sh")
 
 ; --- the situation ---------------------------------------------------------------------------------------
 
@@ -67,10 +69,6 @@
 ; install.sh's.
 (declare-const help Bool)            ; --help
 (declare-const lacks-host-tool Bool) ; the host lacks git, jq, curl, docker or python3
-(declare-const project Bool)         ; --project DIR
-(declare-const group Bool)           ; --group NAME
-(declare-const group-known Bool)     ; NAME is among the system's groups
-(declare-const project-file Bool)    ; <its name>.json exists
 (declare-const skip-unknown Bool)    ; --skip names no driver under drivers/
 (declare-const dup-declared Bool)    ; two drivers declare one launcher or flag, or a driver one of install.sh's own
 (declare-const bad-arg Bool)         ; an argument neither install.sh's own nor a driver's flag, two flags that exclude each other, or --env with a variable that is not set
@@ -81,23 +79,23 @@
 (declare-const launchers-linked Bool) ; the launchers are linked already, to this checkout
 (declare-const env-current Bool)     ; the stack's environment file says what this run would hand over
 (declare-const env-newline Bool)     ; a value install.sh would put into the environment file has a line break
-; The web driver stands for a driver with a container in the stack and a flag; the cli driver adds nothing the model asks about.
+; One driver stands for each with a container in the stack and flags, the one that is published; that of run.sh adds nothing the model asks about.
 (declare-const web-skipped Bool)     ; --skip web
-(declare-const web-flag Bool)        ; a flag the web driver declares is given (--bind)
-(declare-const bind Bool)            ; --bind HOST
-(declare-const prev-bind Bool)       ; the last run that passed its checks was given --bind (HOST)
-(declare-const sign-in Bool)         ; --sign-in HOST
-(declare-const prev-sign-in Bool)    ; the last run that passed its checks was given --sign-in
+(declare-const web-flag Bool)        ; a flag that this driver declares is given
+(declare-const bind Bool)            ; the flag that publishes it at HOST, without a login
+(declare-const prev-bind Bool)       ; the last run that passed its checks was given that flag
+(declare-const port-given Bool)      ; the flag that says at which port
+(declare-const sign-in Bool)         ; the flag that publishes it behind a sign-in
+(declare-const prev-sign-in Bool)    ; the last run that passed its checks was given that one
 (declare-const rerun Bool)           ; INST-25's re-run: same arguments, checkout, environment, unchanged host since a run with status 0
 
-(assert (=> (or bind sign-in) web-flag))
+(assert (=> (or bind sign-in port-given) web-flag))
 (assert (=> (and bind sign-in) bad-arg))   ; INST-61: flags that exclude each other
 (assert (not (and prev-bind prev-sign-in)))
 (assert (=> (not (= docker d-runs)) (and (not containers) (not services-run))))  ; no container without Docker
 (assert (=> no-python3 tools-missing))
 (assert (=> sysbox-half (not sysbox-ok)))
 (assert (=> services-gone (and cut-short (not services-run))))
-(assert (=> (not project) (not project-file)))
 
 ; --- install-host.sh: where its steps are reached ----------------------------------------------------------
 
@@ -127,10 +125,10 @@
 
 ; --- install.sh: where its steps are reached ---------------------------------------------------------------
 
-; The stops of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61, which INST-27..INST-30, INST-50,
+; The stops of INST-21, INST-53, INST-59, INST-60, INST-61, which INST-27, INST-29, INST-30,
 ; INST-88, INST-102, INST-109 name as coming before them.
 (define-fun is-checks-pass () Bool
-  (and is (not help) (not lacks-host-tool) (not (and project (not group))) (not skip-unknown)
+  (and is (not help) (not lacks-host-tool) (not skip-unknown)
        (not manifest-bad) (not dup-declared) (not bad-arg)))
 ; INST-19: run as NAME without root and without --help, up to the first error that stops it; a
 ; driver's launchers are linked after its hook (INST-65).
@@ -146,8 +144,6 @@
   (= prev-bind bind)
   (= prev-sign-in sign-in)
   (=> dev dev-present)
-  (=> project project-file)
-  (=> group group-known)
   env-current
   (=> (not no-launchers) launchers-linked))))
 (assert (=> (not is) (not rerun)))
@@ -178,8 +174,6 @@
 (outcome is-status (zero one) false)
 (outcome is-changes (none some) false)
 (outcome test-tools (installed) false)
-(outcome project-written (written as-was) (and is-checks-pass project group))
-(outcome groups (added as-was) false)
 (outcome web (installed nothing) (and is (not root) is-no-stop))
 (outcome web-earlier (launchers-as-were) false) ; what an earlier run installed of the driver
 (outcome web-container (runs none) (and is (not root) is-no-stop)) ; the driver's container in the stack
@@ -224,7 +218,7 @@
 
 ; --- install.sh ------------------------------------------------------------------------------------------
 
-(clause INST-19@0b930bd21e2b (and is (not root) is-no-stop (not web-skipped)) (web installed) (web-container runs))
+(clause INST-19@ddbfb7f41ce6 (and is (not root) is-no-stop (not web-skipped)) (web installed) (web-container runs))
 (not-modelled INST-20@61465dfb1c7e "a standalone fact (nothing machine-wide): no requirement of the model has install.sh install machine-wide")
 (clause INST-21@934f99c9a3d1 (and is lacks-host-tool) (is-stops yes) (is-status one))
 (clause INST-25@eeda4539720e rerun (is-changes none))
@@ -233,24 +227,21 @@
 (clause INST-53@e415584c65fb (and is skip-unknown) (is-stops yes) (is-changes none))
 (clause INST-54@e5d0ee2724bc (and is web-skipped) (web-earlier launchers-as-were) (web-container none))
 (clause INST-55@7bdc4a4940a2 (and is web-skipped web-flag) (flag-ignored said))
-(clause INST-27@71028785e2b5 (and is-checks-pass dev (not dev-present)) (test-tools installed) (is-changes some))
-(clause INST-28@564af1a0e6c1 (and is-checks-pass project group (not project-file)) (project-written written) (is-changes some))
-(clause INST-50@edfdc9db8fa3 (and is-checks-pass group (not group-known)) (groups added) (is-changes some))
-(clause INST-51@be97dd87f4de (and is project (not group)) (is-stops yes) (is-changes none))
-(clause INST-45@786066d360c7 (and is project project-file) (project-written as-was))
-(clause INST-29@a0837d9fff4a (and web-applies bind) (listen host))
-(clause INST-29@a0837d9fff4a (and web-applies bind (not prev-bind)) (is-changes some))
-(clause INST-109@5dd7ac1386ea (and web-applies (not bind) (not sign-in)) (listen loopback))
-(clause INST-109@5dd7ac1386ea (and web-applies (not bind) (not sign-in) (or prev-bind prev-sign-in)) (is-changes some))
-(clause INST-30@6602d95ee894 (and web-applies bind) (login off))
-(clause INST-102@7d9c785bff4b (and web-applies (not bind)) (login on))
-(clause INST-157@ec51822631ae (and web-applies sign-in (not bind)) (listen sign-in-alone))
-(clause INST-157@ec51822631ae (and web-applies sign-in (not bind) (not prev-sign-in)) (is-changes some))
-(clause INST-161@a0948f8e7727 (and web-applies (or (and prev-bind (not bind)) (and prev-sign-in (not sign-in)))) (flag-dropped said))
+(clause INST-27@9006482dda40 (and is-checks-pass dev (not dev-present)) (test-tools installed) (is-changes some))
+(clause INST-29@812b9f313d8b (and web-applies bind) (listen host))
+(clause INST-29@812b9f313d8b (and web-applies bind (not prev-bind)) (is-changes some))
+(clause INST-109@eff1a3990770 (and web-applies (not bind) (not sign-in)) (listen loopback))
+(clause INST-109@eff1a3990770 (and web-applies (not bind) (not sign-in) (or prev-bind prev-sign-in)) (is-changes some))
+(clause INST-30@cb43172a55c4 (and web-applies bind) (login off))
+(clause INST-102@71a7211674e5 (and web-applies (not bind)) (login on))
+(clause INST-157@70b794a39819 (and web-applies sign-in (not bind)) (listen sign-in-alone))
+(clause INST-157@70b794a39819 (and web-applies sign-in (not bind) (not prev-sign-in)) (is-changes some))
+(clause INST-161@4d9a68fdbfc8 (and web-applies (or (and prev-bind (not bind)) (and prev-sign-in (not sign-in)))) (flag-dropped said))
+(clause INST-164@79143e064457 (and web-applies sign-in port-given) (flag-ignored said))
 
 ; --- Drivers ---------------------------------------------------------------------------------------------
 
-(not-modelled INST-57@536c543fde17 "what of a driver is installed, not whether: no other requirement installs more")
+(not-modelled INST-57@ff2790a7afe3 "what of a driver is installed, not whether: no other requirement installs more")
 (not-modelled INST-58@c6c9c44e7155 "a directory with no manifest is no driver the model's situations hold")
 (clause INST-59@ef217bfd0b94 (and is manifest-bad) (is-stops yes) (is-changes none))
 (clause INST-59@ef217bfd0b94 (and ih manifest-bad (not no-python3))
@@ -258,7 +249,7 @@
 (clause INST-59@ef217bfd0b94 (and ih root (not user-root) manifest-bad no-python3)
   (packages installed) (sysbox as-was) (daemon as-was) (docker-group as-was))
 (clause INST-60@c1243df81169 (and is dup-declared) (is-stops yes) (is-changes none))
-(clause INST-61@d3eeb57f69b0 (and is bad-arg) (is-stops yes) (is-status one) (is-changes none))
+(clause INST-61@b98d988176b2 (and is bad-arg) (is-stops yes) (is-status one) (is-changes none))
 (not-modelled INST-62@7c78de011756 "what --help prints, not what it changes (INST-103 is)")
 (clause INST-103@f43853cc3c47 (and is help) (is-changes none))
 (clause INST-63@57233c929a28 (and installs-web (not no-launchers)) (launchers linked))
@@ -267,7 +258,7 @@
 (not-modelled INST-65@b2502d073c11 "the order of a run's steps, not their outcome")
 (not-modelled INST-66@ededcdfd11b3 "what a hook is handed, not whether it runs")
 (clause INST-67@4acd7dd3e34f (and is hook-fails) (is-stops yes) (is-status one))
-(not-modelled INST-76@9a46ea12ca3b "a fact of the cli driver's manifest, not of an installer run")
+(not-modelled INST-76@9a46ea12ca3b "a fact of the manifest of run.sh's driver, not of an installer run")
 
 ; --- Drivers › Systemd units -----------------------------------------------------------------------------
 
@@ -275,16 +266,16 @@
 
 ; --- The host services' environment ----------------------------------------------------------------------
 
-(clause INST-88@f3218deeaaac (and is-checks-pass (not env-newline)) (env-file written))
-(clause INST-88@f3218deeaaac (and is-checks-pass (not env-newline) (not env-current)) (is-changes some))
-(clause INST-140@8a0d9cbc6e9d (and is-checks-pass env-newline) (env-file as-was) (is-stops yes) (is-status one))
+(clause INST-88@acddf087cf01 (and is-checks-pass (not env-newline)) (env-file written))
+(clause INST-88@acddf087cf01 (and is-checks-pass (not env-newline) (not env-current)) (is-changes some))
+(clause INST-140@9261888e766f (and is-checks-pass env-newline) (env-file as-was) (is-stops yes) (is-status one))
 (not-modelled INST-89@ac2d4cb92134 "what the file holds, not whether it is written")
-(not-modelled INST-90@bf188ea1686f "a service's start, not an installer run")
-(not-modelled INST-91@699cb67c8c42 "a service's start, not an installer run")
+(not-modelled INST-90@6cbecc0443b3 "a service's start, not an installer run")
+(not-modelled INST-91@06475976230a "a service's start, not an installer run")
 (not-modelled INST-92@2148bd3aedc2 "run.sh's start, not an installer run")
 (not-modelled INST-93@3a2a77888173 "the file's mode, not whether it is written")
-(not-modelled INST-94@c99233110011 "a service's start, not an installer run")
-(not-modelled INST-95@d368c92d65d6 "how the services read the file, not an installer run")
+(not-modelled INST-94@8285cbc8cd3a "a service's start, not an installer run")
+(not-modelled INST-95@b727bf2f7ae3 "how the services read the file, not an installer run")
 
 ; --- Docker's build cache --------------------------------------------------------------------------------
 

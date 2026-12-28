@@ -1,5 +1,4 @@
-"""What is saved of the settings, checked before it lands in a file: what a run would refuse (WEB-55, WEB-185, WEB-327, SET-47, SET-61, SET-64, SET-71, CFG-18, CFG-26,
-TOK-57, TOK-65), each value against what the sandbox, its agents and its plugins declare (offered.py). For the job `settings` (settings_job.py):
+"""What is saved of the settings, checked before it lands in a file: what a run would refuse (SET-47, SET-61, SET-64, SET-71, CFG-18, CFG-26), each value against what the sandbox, its agents and its plugins declare (offered.py). For the job `settings` (settings_job.py):
 what a value may name it reads in the user's own files. A ValueError, or a Die, says what is wrong and where."""
 from __future__ import annotations
 
@@ -94,7 +93,7 @@ def check_setting(env: dict, spec: dict, value, where: str, roles: dict | None =
             raise ValueError(f"{where} must be a list")
         for i, item in enumerate(value):
             check_setting(env, spec.get("items", {"type": "string"}), item, f"{where}[{i}]", roles)
-        if spec.get("kinds"):  # {kind, auth} entries (token-auth's tokens): one per kind, of its type
+        if spec.get("kinds"):  # {kind, auth} entries: one per kind, of its type
             kinds = {k: {} for k in spec["kinds"]}
             config.kind_entries({"kinds": kinds}, value, where)
             entries = auth.load(env)
@@ -108,7 +107,7 @@ def check_setting(env: dict, spec: dict, value, where: str, roles: dict | None =
                                              and (not spec.get("choices") or v in spec["choices"]) for v in value.values())
         if ok and "keys" in spec and (unknown := [k for k in value if k not in spec["keys"]]):
             raise ValueError(f"{where}: no such key: {', '.join(unknown)}")
-    elif kind == "role":  # a role's name: one there is (WEB-185), alone or in a list
+    elif kind == "role":  # a role's name: one there is, alone or in a list
         ok = isinstance(value, str) and bool(scopes.ROLE_NAME.fullmatch(value))
         if ok and value not in (there := scopes.load_roles(env) if roles is None else roles):
             raise ValueError(f"{where}: no role '{value}' in {scopes.roles_file(env)}"
@@ -144,8 +143,8 @@ def applies(field: dict, siblings: dict, fields: list) -> bool:
 
 
 def check_role(env: dict, role, name: str = "this role", roles: dict | None = None) -> None:
-    """A role: its label, description and briefing, whether its sessions get a demo (`demo`,
-    DEV-74: true or false, unset for off), and what it sets for each project group
+    """A role: its label, description and briefing, whether its sessions get a demo (`demo`:
+    true or false, unset for off), and what it sets for each project group
     there is (in the project file's shape: its settings of scope "role", such as its authentication
     methods and who works on the repo). A model or an effort only where the group's agent takes one."""
     if not isinstance(role, dict):
@@ -183,7 +182,7 @@ def check_role(env: dict, role, name: str = "this role", roles: dict | None = No
 
 
 def check_triggers(role: dict) -> None:
-    """WEB-327: a role's `triggers` (ORC-269), where it has one, is a list of objects each holding
+    """A role's `triggers` (ORC-269), where it has one, is a list of objects each holding
     exactly a non-empty string `event` and a non-empty string `message`; else it is refused, naming
     each entry at fault by its index."""
     if "triggers" not in role:

@@ -1,0 +1,9 @@
+{
+  "name": "a-driver",
+  "description": "A stand-in for the tests: a driver with a flag, a launcher and a container of its own.",
+  "flags": [{"name": "--a-driver-port", "value": "N", "help": "the port it listens at"}],
+  "launchers": [{"name": "a-driver-run", "command": "run.sh"}],
+  "containers": {
+    "a-driver": {"command": ["main.py"], "networks": ["services"]}
+  }
+}

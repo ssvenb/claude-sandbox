@@ -103,7 +103,7 @@ def _run_id() -> str:
 
 def page_command(plugin: str, name: str, *arg: str) -> dict:
     """{"ok": the JSON the command prints}, run where this job does, in an empty directory of its own, and told nothing of the run's
-    mirror (MIR-07); {"not_found": why} where the plugin declared none of that name, or not with (or without) an argument (MIR-13)."""
+    mirror; {"not_found": why} where the plugin declared none of that name, or not with (or without) an argument."""
     api, _ = _plugin(plugin)
     argv = api.commands.get(name)
     if argv is None:

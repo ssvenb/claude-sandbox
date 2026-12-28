@@ -5,7 +5,7 @@ from the driver interface through the polling service to a stand-in GitHub (conf
 answers, and the fixture `forge`).
 
 Project app (group work, its repo o/app, the github plugin enabled for the group, the group's
-hostTokens entry minting HOST_TOKEN); the base asked about: lead/20261210-abc123."""
+groupTokens entry minting HOST_TOKEN); the base asked about: lead/20261210-abc123."""
 import os
 import re
 import socket
@@ -31,7 +31,7 @@ def merges(f):
 def test_GH_26_PLG_58_JOB_01_the_github_calls_are_made_by_a_job_of_the_users_executor(forge):
     """GH-26, PLG-58, JOB-01: every call GitHub gets for a forge operation comes from a job the polling service has the
     user's job executor run (the executor among the caller's ancestors), none from the driver's own process, and has the
-    hostTokens github-token (TOK-56) and no other."""
+    groupTokens github-token and no other."""
     f = forge
     f.github.pull(PR)
     f.provided(CREATE, {"name": f.integration})
@@ -39,7 +39,7 @@ def test_GH_26_PLG_58_JOB_01_the_github_calls_are_made_by_a_job_of_the_users_exe
     asked = f.github.rest()
     assert asked, "GitHub was asked nothing"
     for method, path, token, _, line in asked:
-        assert token == f.host_token, f"{method} {path}: not with the hostTokens github-token"
+        assert token == f.host_token, f"{method} {path}: not with the groupTokens github-token"
         assert line, f"{method} {path}: the caller could not be told"
         assert line[0][0] != os.getpid(), f"{method} {path}: asked by the driver's own process"
         assert any(EXECUTOR in cmd for _, cmd in line), f"{method} {path}: not asked by a job of the executor's: {line}"
@@ -177,7 +177,7 @@ def test_PLG_64_GH_30_a_merged_pull_request_of_another_base_is_not_answered_as_m
                          ids=["create", "merge"])
 @pytest.mark.parametrize("change, says", [
     (lambda f: f.project.pop("repo"), "repo"),
-    (lambda f: f.group["plugins"].pop("token-auth"), "token"),
+    (lambda f: f.group["plugins"].pop("a-github-provider"), "token"),
 ], ids=["no-repo", "no-host-token"])
 def test_GH_31_a_project_without_a_repo_on_github_or_a_host_token_fails_saying_which_asking_github_nothing(
         forge, op, arg, change, says):

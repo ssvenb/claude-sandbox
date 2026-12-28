@@ -117,7 +117,7 @@ def test_MIG_10_every_container_with_NAMEs_label_goes_before_the_services_do_and
     """MIG-10: the agent's container of a run, one of a run that has ended and a demo's, each with the owner's label and NAME's uid, are removed, all before the first service was told to stop, by Docker's own events; another user's and one without the label are there and run."""
     assert not owned(migrated), f"MIG-10: {owned(migrated)}"
     assert migrated.docker("ps", "--format", "{{.Names}}").split() and set(migrated.docker("ps", "--format", "{{.Names}}").split()) == {"sandbox-of-otto", "somebodys"}, "MIG-10: another's container was removed or ended"
-    destroyed = {name: int(when) for name, when in (line.split() for line in migrated.sh("docker events --since 1h --until \"$(date +%s)\" --filter event=destroy --format '{{.Actor.Attributes.name}} {{.TimeNano}}'").splitlines())}
+    destroyed = {name: int(when) for name, when in (line.split() for line in migrated.sh("docker events --since 1h --until \"$(date +%s.%N)\" --filter event=destroy --format '{{.Actor.Attributes.name}} {{.TimeNano}}'").splitlines())}
     first = min(e["at"] for e in migrated.events if e["what"] == "stopping" and e["of"] in SERVICES)
     ours = [name for name, (_, owner) in CONTAINERS.items() if owner == "1234"]
     assert all(destroyed.get(name, first) < first for name in ours), f"MIG-10: as the first service was told to stop these were there: {[n for n in ours if destroyed.get(n, first) >= first]}"

@@ -134,7 +134,7 @@ def test_upx_36_the_requests_own_credentials_and_host_are_not_relayed(proxy_sb, 
 @pytest.mark.parametrize("entries, mode, credential", [
     ({}, 0o600, "nobody"),                                                          # the file lacks it
     ({"gh": {"type": "github-app", "appId": "1"}}, 0o600, "gh"),                    # another type
-    ({"tok": {"type": "claude-token", "token": "t"}}, 0o600, "tok"),
+    ({"tok": {"type": "an-agent-token", "token": "t"}}, 0o600, "tok"),
     ({"k": {"type": "api-key"}}, 0o600, "k"),                                       # a required field missing
     ({"k": {"type": "api-key", "key": ""}}, 0o600, "k"),
     ({"o": {"type": "oauth2-client", "tokenUrl": "http://oauth.test/token", "clientId": "c"}}, 0o600, "o"),
@@ -144,7 +144,7 @@ def test_upx_36_the_requests_own_credentials_and_host_are_not_relayed(proxy_sb, 
     ({"k": {"type": "api-key", "key": "x"}}, 0o610, "k"),
     ({"k": {"type": "api-key", "key": "x"}}, 0o602, "k"),
     (None, None, "k"),                                                              # no file at all
-], ids=["missing-entry", "github-app", "claude-token", "no-key", "empty-key", "no-clientSecret", "no-tokenUrl",
+], ids=["missing-entry", "github-app", "an-agent-token", "no-key", "empty-key", "no-clientSecret", "no-tokenUrl",
         "group-read", "other-read", "group-exec", "other-write", "no-file"])
 def test_upx_08_a_credential_the_run_cannot_use_stops_it(proxy_sb, upx, entries, mode, credential):
     """UPX-08: a route's auth.credential naming an entry the file lacks, of another type, without a

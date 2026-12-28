@@ -72,7 +72,7 @@ IDS = 100                                                 # sessions one wait na
 NUMBER = 2_147_483_647                                    # a pull request's number, at most
 
 # Each tool's arguments (ORC-55): name → its kind (and whether it may be left out).
-OPS = {
+TOOLS = {
     "group": {},
     "start_session": {"project": "name", "role": "name", "task": "text", "branch": "branch?", "base": "branch?",
                       "target": "branch?", "effort": "effort?"},
@@ -91,6 +91,11 @@ OPS = {
 # The JSON type of each kind of argument: what the service interface's hello declares (SVC-15).
 TYPES = {"name": "string", "text": "string", "branch": "string", "effort": "string", "sid": "string", "sids": "array",
          "seconds": "integer", "index": "integer", "number": "integer", "answers": "object"}
+# The service's ops (CI-55), each with its arguments as the service interface declares them (Service.op), {name: type, or (type, False)}: the tools, what the run's host stage asks,
+# and what the driver does.
+OPS = {**{tool: {n: (TYPES[k.rstrip("?")], False) if k.endswith("?") else TYPES[k] for n, k in args.items()} for tool, args in TOOLS.items()},
+       "delegation_serve": {"run": ("string", False), "max_sessions": ("integer", False), "roles": ("array", False), "close": ("boolean", False)},
+       "requests": {}, "answer": {"request": "string", "part": "string", "last": ("boolean", False)}}
 
 
 class Refused(Exception):
@@ -142,12 +147,12 @@ def _check(kind: str, name: str, value):
 def check(op: str, args: dict) -> dict:
     """A tool's arguments, checked for their shape (ORC-159, ORC-82, ORC-85): each it takes (those
     left out that may be: None); Refused (bad_request) otherwise, unknown_op for no tool (SVC-20)."""
-    if op not in OPS:
-        raise Refused(f"no tool {op!r}: there are {', '.join(OPS)}", "unknown_op")
-    if not isinstance(args, dict) or set(args) - set(OPS[op]):
-        raise Refused(f"{op} takes {', '.join(OPS[op]) or 'no arguments'}", "bad_request")
+    if op not in TOOLS:
+        raise Refused(f"no tool {op!r}: there are {', '.join(TOOLS)}", "unknown_op")
+    if not isinstance(args, dict) or set(args) - set(TOOLS[op]):
+        raise Refused(f"{op} takes {', '.join(TOOLS[op]) or 'no arguments'}", "bad_request")
     checked = {}
-    for name, kind in OPS[op].items():
+    for name, kind in TOOLS[op].items():
         optional = kind.endswith("?")
         if name not in args or args[name] is None:
             if not optional:
@@ -161,5 +166,5 @@ def check(op: str, args: dict) -> dict:
 
 
 def declared(op: str) -> dict:
-    """A tool's args as the service interface declares them (Service.op): {name: type, or (type, False)}."""
-    return {n: (TYPES[k.rstrip("?")], False) if k.endswith("?") else TYPES[k] for n, k in OPS[op].items()}
+    """An op's arguments as the service interface declares them (Service.op)."""
+    return OPS[op]

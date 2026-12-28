@@ -5,8 +5,8 @@ import type { Session } from '@ui/api/types';
 import { useChatSession } from '@ui/hooks/useChatSession';
 import type { YouRecord } from '@ui/lib/transcript';
 import { LEAVE } from '@ui/plugins';
-import { FakeEventSource, item, project, REFUSED, refusal, serve, session, state } from './fixtures';
-import { answering } from './notices';
+import { FakeEventSource, item, project, REFUSED, refusal, serve, session, state } from '@testing/fixtures';
+import { answering } from '@testing/notices';
 
 const mine = session({ id: 'ab12', run_id: 'r1', branch: 'feat/r1' });
 let server: ReturnType<typeof serve>;
@@ -230,7 +230,7 @@ describe('useChatSession', () => {
     expect(window.close).not.toHaveBeenCalled();
   });
 
-  it("says why the run could not be resumed, a branch's demo another session holds, and stays on it (DEV-85)", async () => {
+  it("says why the run could not be resumed, a branch's demo another session holds, and stays on it (DEV_85)", async () => {
     server.routes['POST /api/sessions'] = refusal();
     const { result, stream } = await opened();
     const before = location.hash;

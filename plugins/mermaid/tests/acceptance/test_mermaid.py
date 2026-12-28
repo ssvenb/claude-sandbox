@@ -3,12 +3,13 @@
 the container (the plugin's own file, run as it is), and its web part's own pinned Mermaid (MMD-15).
 That the container has the command on the agent's PATH (MMD-02) and the briefing (MMD-07) are the
 image's to show: tests/e2e/acceptance/test_mermaid_image.py. What the web UI does with its output
-(MMD-08..MMD-14) is web/tests/e2e/acceptance/test_mermaid_diagram.py's."""
+(MMD-08..MMD-14) is tests/real/acceptance/browser/test_mermaid_diagram.py's."""
 import json
 import re
 
 import pytest
 from support.harness import REPO
+from support.standins import AN_AGENT, ANOTHER_AGENT
 
 DIAGRAM = "graph LR\n  Alpha --> Beta\n  Beta --> Gamma\n"
 LIMIT = 50_000
@@ -24,7 +25,7 @@ def no_diagram(done):
 ON = {"plugins": {"mermaid": {"enabled": True}}}
 
 
-@pytest.mark.parametrize("agent", ["claude", "copilot", "deepseek"])
+@pytest.mark.parametrize("agent", [AN_AGENT, ANOTHER_AGENT])
 def test_MMD_01_switched_on_by_the_role_for_the_group_the_plugin_runs_for_every_agent(run_sh, agent):
     """MMD-01: the run's role switches mermaid on for the run's project group (roles.json's
     groupSettings.test.plugins.mermaid.enabled true): the run runs mermaid, whatever agent it runs."""
@@ -38,11 +39,11 @@ def test_MMD_01_switched_on_by_the_role_for_the_group_the_plugin_runs_for_every_
 def test_MMD_01_not_switched_on_by_the_role_for_the_group_the_plugin_does_not_run(run_sh, groups):
     """MMD-01: off by default (PLG-01, PLG-05): the role has no switch, has it off, or has it on only
     for another project group: the run does not run mermaid. The plugin is there to be switched on
-    (plugins/mermaid), per role (its manifest's scope role, as the orchestrator plugin's)."""
+    (plugins/mermaid), per role (its manifest's scope role, switched on by a role)."""
     manifest = REPO / "plugins/mermaid/plugin.json"
     assert manifest.is_file(), "there is no mermaid plugin (plugins/mermaid/plugin.json)"
     assert json.loads(manifest.read_text()).get("scope") == "role", "the mermaid plugin is not switched on per role"
-    done = run_sh("claude", groups)
+    done = run_sh(AN_AGENT, groups)
     assert done.returncode == 0 and done.started, done.said
     assert "mermaid" not in done.plugins, done.plugins
 
@@ -146,7 +147,7 @@ def test_MMD_06_another_argument_gives_the_usage_and_exits_2(show, args):
 # --- MMD-15 ----------------------------------------------------------------------------------------
 
 def test_MMD_15_the_web_part_brings_mermaid_pinned_by_its_own_lock_and_the_core_names_it_not(tmp_path):
-    """MMD-15, WEB-289, WEB-290: plugins/mermaid/web has a package.json listing mermaid and a
+    """MMD-15: plugins/mermaid/web has a package.json listing mermaid and a
     package-lock.json pinning it (a version, its tarball's integrity), and its code imports it by
     name; neither web/package.json nor web/package-lock.json names mermaid."""
     web = REPO / "plugins/mermaid/web"

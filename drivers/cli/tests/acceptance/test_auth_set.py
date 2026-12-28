@@ -3,7 +3,7 @@ settings, through the command line driver: `run.sh --set` of an authentication s
 (AUTH-08), of a variable an authentication fills (AUTH-26), and what run.sh hands the host stages
 (AUTH-24); and that run.sh reads none of the user's files for it (USR-01, USR-02; stage 5, step 5.4).
 
-run.sh runs from a copy of this checkout, with a plugin of the test's own beside the shipped ones
+run.sh runs from a copy of this checkout, with a plugin of the test's own beside the stand-in ones
 (the sandbox runs plugin code only from the checkout it runs from: SEC-28), from a script: as its
 own session's process (`--chat`), its stdin closed. The plugin records the environment of its host
 stage; the settings directory (`SANDBOX_SETTINGS_DIR`) is the test's own, `~/.config/claude-sandbox`
@@ -13,14 +13,11 @@ import shutil
 import subprocess
 
 import pytest
-from support.harness import REPO, FakeDocker
+from support.harness import FakeDocker
 
+from acceptance.checkout import BASE, stood_in
 from acceptance.planning import Opened
 from acceptance.services import agents_creates, settings_of
-
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
-PARTS = ("src", "plugins", "agents", "drivers/cli", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
-IGNORE = shutil.ignore_patterns("__pycache__", "tests", "node_modules", ".venv", "dist")
 
 RECORDER = '''
 import json, os
@@ -37,7 +34,7 @@ WIDGET = {"title": "widget", "priority": 50, "scope": "project",
           "authTypes": {"widget-key": {"required": ["key", "keyFile"], "optional": ["host"], "secrets": ["key"]}},
           "settings": [{"key": "auth", "env": "WIDGET_AUTH", "type": "auth", "auth": "widget-key", "label": "Widget",
                         "fills": {"key": "WIDGET_KEY", "host": "WIDGET_HOST", "keyFile": "WIDGET_KEY_FILE"}}]}
-ENTRIES = {"tok": {"type": "claude-token", "token": "t"}, "tok2": {"type": "claude-token", "token": "t2"},
+ENTRIES = {"tok": {"type": "an-agent-token", "token": "t"}, "tok2": {"type": "an-agent-token", "token": "t2"},
            "w1": {"type": "widget-key", "key": "k1"}, "w2": {"type": "widget-key", "key": "k2", "host": "h2"}}
 CONFIG = {**BASE, "plugins": {"widget": {"enabled": True, "auth": "w1"}}}
 
@@ -46,19 +43,10 @@ CONFIG = {**BASE, "plugins": {"widget": {"enabled": True, "auth": "w1"}}}
 def runsh(sb, short_tmp, credentials_service):
     """`runsh(*args, **env)`: the copy's run.sh, done: (process, the widget's host stage's
     environment or None, whether a sandbox was created)."""
-    root = sb.tmp / "checkout"
-    for part in PARTS:
-        source = REPO / part
-        if source.is_dir():
-            shutil.copytree(source, root / part, symlinks=True, ignore=IGNORE)
-        else:
-            (root / part).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, root / part)
-    (root / "run.sh").symlink_to("drivers/cli/run.sh")
-    (root / ".venv").symlink_to(REPO / ".venv")
-    (root / "plugins/widget").mkdir()
-    (root / "plugins/widget/plugin.json").write_text(json.dumps(WIDGET))
-    (root / "plugins/widget/plugin.py").write_text(RECORDER)
+    copy = stood_in(sb.tmp / "checkout")
+    root = copy.root
+    sb.roots(copy.plugins, copy.agents)  # by whose manifests this process cuts a configuration into its files (sb.config)
+    copy.plugin("widget", WIDGET, RECORDER)
     if credentials_service is not None:  # the run's job is of the sandbox service's checkout: the copy, as an installed sandbox's is
         credentials_service.root = root
     sb.docker()
@@ -98,16 +86,16 @@ def test_AUTH_08_set_of_a_plugins_authentication_setting_takes_that_entry_for_th
 
 
 def test_AUTH_08_set_of_the_agents_authentication_setting_takes_that_entry(runsh):
-    """AUTH-08: `run.sh --set CLAUDE_AUTH=tok2`: the run's agent's setting names tok2."""
-    done, env, _ = runsh("--set", "CLAUDE_AUTH=tok2")
+    """AUTH-08: `run.sh --set AN_AGENT_AUTH=tok2`: the run's agent's setting names tok2."""
+    done, env, _ = runsh("--set", "AN_AGENT_AUTH=tok2")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert env.get("CLAUDE_AUTH") == "tok2"
+    assert env.get("AN_AGENT_AUTH") == "tok2"
 
 
-@pytest.mark.parametrize("var", ["WIDGET_KEY", "GH_HOST", "GCP_VM_SERVICE_ACCOUNT"])
+@pytest.mark.parametrize("var", ["WIDGET_KEY", "WIDGET_HOST", "A_TOKEN_HOST"])
 def test_AUTH_26_set_of_a_variable_an_authentication_fills_stops_the_run_with_status_1(runsh, var):
-    """AUTH-26: `run.sh --set` of a variable an auth setting (the widget's, gcp-vm's) or a kind
-    (token-auth's) fills: the run stops before its host stages, naming the variable, exit status 1."""
+    """AUTH-26: `run.sh --set` of a variable an auth setting (the widget's) or a kind
+    of a list (the stand-in provider's) fills: the run stops before its host stages, naming the variable, exit status 1."""
     done, env, created = runsh("--set", f"{var}=forged")
     said = done.stdout + done.stderr
     assert done.returncode == 1, f"exit {done.returncode}:\n{said}"

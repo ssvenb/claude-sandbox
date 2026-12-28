@@ -197,7 +197,7 @@ class Tunnel:
 
 
 def kinds(route: dict) -> tuple:
-    """Whose containers' a route is (UPX-10), as callers of the credential proxy (CPX-07)."""
+    """Whose containers' a route is, as callers of the credential proxy (CPX-07)."""
     return {"sandbox": ("container",), "siblings": ("sibling",)}.get(route.get("containers"), ("container", "sibling"))
 
 
@@ -322,7 +322,7 @@ class Proxy:
         self.home, self.run = home, run
         for r in routes:
             r["upstream"] = upstream.url
-        ok(services.open_run(home, run, env, services.AGENT[1], **services.agent_files(home, *[(Path(home) / f".{agent}", "directory", [])] if agent != "claude" else [])), "open_run on the agent service")
+        ok(services.open_run(home, run, env, services.AGENT[1], **services.agent_files(home, agent)), "open_run on the agent service")
         open_run(home, run, env, entries=entries_of(routes))
         ok(services.open_run(home, run, env, services.SANDBOX[1], agent=agent, plugins=[]), "open_run on the sandbox service")
         # The run's job executor, which the sandbox service starts where open_run names its command (JOB-02): it does not here.

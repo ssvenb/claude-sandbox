@@ -5,7 +5,7 @@ import type { JsonObject } from '@ui/api/types';
 import { Field } from '@ui/components/settings/Field';
 import { FormContext } from '@ui/components/settings/FormContext';
 import { slot } from '@ui/components/settings/slots';
-import { control } from './controls';
+import { control } from '@testing/controls';
 
 const add = () => fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
@@ -34,7 +34,7 @@ describe('ListControl', () => {
     expect(draft).toEqual({ value: [7] });
   });
 
-  it("offers every role but the one being edited, all ticked while unset (WEB-146, WEB-156, ORC-83)", () => {
+  it("offers every role but the one being edited, all ticked while unset (WEB-146, WEB-156)", () => {
     const draft: JsonObject = {};
     const form = { changed: () => {}, mark: () => {}, roles: ['lead', 'coder', 'reviewer'], role: 'lead' };
     const spec = { key: 'value', type: 'list' as const, items: { type: 'role' as const }, default: 'all' };
@@ -46,12 +46,12 @@ describe('ListControl', () => {
     expect(draft).toEqual({ value: ['reviewer'] });
   });
 
-  it("in a project group's section, offers no role that orchestrates that group, ticked or not (ORC-83)", () => {
+  it("in a project group's section, offers no role that orchestrates that group, ticked or not", () => {
     const draft: JsonObject = { value: ['boss', 'gone'] };
     const form = { changed: () => {}, mark: () => {}, roles: ['lead', 'boss', 'homelead', 'reviewer'], role: 'lead',
       roleOrchestrates: { lead: ['work'], boss: ['work'], homelead: ['home'] } };
     const spec = { key: 'value', type: 'list' as const, items: { type: 'role' as const }, default: 'all' };
-    const name = 'groupSettings.work.plugins.orchestrator.roles';
+    const name = 'groupSettings.work.plugins.conductor.roles';
     render(<FormContext value={form}><Field spec={spec} slot={slot(() => draft, 'value')} name={name} /></FormContext>);
     const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
     expect(boxes.map(b => b.name.slice(name.length + 1))).toEqual(['homelead', 'reviewer', 'gone']);
@@ -165,11 +165,11 @@ describe('ListControl', () => {
     });
 
     it('shows nothing when they cannot be fetched', async () => {
-      const fetch = serve({ error: 'claude is not installed' }, false);
+      const fetch = serve({ error: 'an-agent is not installed' }, false);
       const { container } = control({ type: 'list', items: items('/s3') });
       await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
       await new Promise(r => setTimeout(r));
-      expect(container.textContent).not.toContain('claude is not installed');
+      expect(container.textContent).not.toContain('an-agent is not installed');
       expect(screen.queryByRole('textbox')).toBeNull();
     });
   });

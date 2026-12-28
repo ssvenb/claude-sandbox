@@ -140,7 +140,7 @@ def passed_on(licence: str, besides=()) -> bool:
 def of_the_pages() -> dict:
     """{package: its licence} of what the web pages are built from: what each lock file has beside what the build alone needs."""
     found = {}
-    for file in [ROOT / "web/package-lock.json", *sorted(ROOT.glob("plugins/*/web/package-lock.json")), *sorted(ROOT.glob("agents/*/web/package-lock.json"))]:
+    for file in [*sorted(ROOT.glob("*/package-lock.json")), *sorted(ROOT.glob("plugins/*/*/package-lock.json")), *sorted(ROOT.glob("agents/*/*/package-lock.json"))]:
         for path, its in json.loads(file.read_text())["packages"].items():
             if path and not its.get("dev") and not its.get("link"):
                 name = path.rpartition("node_modules/")[2]
@@ -176,7 +176,7 @@ def push(name: str) -> None:
         return
     image = registry.at
     if found := not_to_be_pushed(name, f"{image}:{COMMIT}"):
-        raise Die("the image is not pushed, for it holds what may not be passed on (STK-33, STK-34, CI-43):" + "".join(f"\n   {one}" for one in found))
+        raise Die("the image is not pushed, for it holds what may not be passed on (STK-33, CI-43):" + "".join(f"\n   {one}" for one in found))
     signed_in(("push", f"{image}:{COMMIT}"))
     ok(f"{image}:{COMMIT} (pushed)")
     head = run("gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/git/ref/heads/{BRANCH}", "--jq", ".object.sha", env={**os.environ, "GH_TOKEN": TOKEN}).strip()

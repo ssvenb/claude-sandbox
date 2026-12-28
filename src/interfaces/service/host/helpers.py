@@ -6,7 +6,7 @@ in the run's job (SBX-01), and what they leave for later. Whoever hands them out
                                         service's op too (SBX-08), called as the hook's plugin or agent
                                         (Helpers.identity()); whose turn it is (own) the service is told
     helpers = Helpers(spec, "Plugin 'netbird'", env)
-    helpers.pass_value("GH_HOST", "github.com"); helpers.pass_files("/opt/x", {"a.pem": text})
+    helpers.pass_value("FORGE_HOST", "example.com"); helpers.pass_files("/opt/x", {"a.pem": text})
     helpers.pass_data_dir(…); helpers.pass_volume(helpers.plugin_volume("data"), "/data")
     helpers.runtime("workload.inspect", {"name": …})    an operation of the runtime port (SBX-11)
     helpers.register_container({…})                     a container tied to the run's session (SBX-13)

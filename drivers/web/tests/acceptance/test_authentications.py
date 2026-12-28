@@ -13,18 +13,37 @@ import stat
 import pytest
 
 ENTRIES = {
-    "g1": {"type": "gcp-service-account", "serviceAccount": "a@p.iam.gserviceaccount.com"},
-    "g2": {"type": "gcp-service-account"},
-    "coder": {"type": "github-app", "appId": "123"},
-    "pat": {"type": "netbird-pat", "key": "nbp-5ecret-a1"},
-    "setup": {"type": "netbird-setup-key", "key": "nbs-5ecret-b2"},
-    "tok": {"type": "claude-token", "token": "sk-ant-5ecret-c3"},
-    "oauth": {"type": "oauth2-client", "tokenUrl": "https://t.example/token", "clientId": "cid", "clientSecret": "cs-5ecret-d4"},
-    "key": {"type": "api-key", "key": "ak-5ecret-e5"},
+    "g1": {"type": "an-account", "serviceAccount": "a@p.iam.gserviceaccount.com"},
+    "g2": {"type": "an-account"},
+    "coder": {"type": "an-app", "appId": "123"},
+    "pat": {"type": "a-pat", "key": "nbp-5ecret-a1"},
+    "setup": {"type": "a-setup-key", "key": "nbs-5ecret-b2"},
+    "tok": {"type": "an-agent-token", "token": "sk-ant-5ecret-c3"},
+    "oauth": {"type": "an-oauth-client", "tokenUrl": "https://t.example/token", "clientId": "cid", "clientSecret": "cs-5ecret-d4"},
+    "key": {"type": "a-key", "key": "ak-5ecret-e5"},
 }
 SECRETS = ["nbp-5ecret-a1", "nbs-5ecret-b2", "sk-ant-5ecret-c3", "cs-5ecret-d4", "ak-5ecret-e5"]
 MASKED = "(saved, not shown)"
 PEM = b"-----BEGIN RSA PRIVATE KEY-----\nMIIEsecretbytes-f6\n-----END RSA PRIVATE KEY-----\n"
+
+# A plugin of the test's own: the types of ENTRIES but the agent's token, and a setting for each way to ask for one: of one type, of either of two in a list's items, of any of three.
+TYPED = {"name": "typed", "title": "Typed", "description": "Has authentications.", "scope": "project", "priority": 50,
+         "authTypes": {"an-account": {"required": [], "optional": ["serviceAccount"], "secrets": []}, "an-app": {"required": ["appId", "privateKeyFile"], "optional": ["host"], "secrets": []},
+                       "a-pat": {"required": ["key"], "optional": ["managementUrl"], "secrets": ["key"]}, "a-setup-key": {"required": ["key"], "optional": ["managementUrl"], "secrets": ["key"]},
+                       "an-oauth-client": {"required": ["tokenUrl", "clientId", "clientSecret"], "optional": [], "secrets": ["clientSecret"]}, "a-key": {"required": ["key"], "optional": [], "secrets": ["key"]}},
+         "settings": [{"key": "auth", "env": "TYPED_AUTH", "type": "auth", "auth": "an-account", "label": "Account"}, {"key": "otherAuth", "env": "TYPED_OTHER_AUTH", "type": "auth", "auth": "an-account", "label": "Other"},
+                      {"key": "services", "type": "list", "label": "Services", "items": {"type": "object", "title": "name", "fields": [
+                          {"key": "name", "type": "string", "label": "Name"}, {"key": "auth", "type": "auth", "auth": ["a-pat", "a-setup-key"], "label": "Credential"}]}},
+                      {"key": "credential", "type": "auth", "auth": ["an-account", "an-oauth-client", "a-key"], "label": "Credential"}]}
+
+
+@pytest.fixture
+def ui(ui):  # noqa: F811
+    """The shared one, with the plugin TYPED in its checkout."""
+    folder = ui.root / "plugins/typed"
+    folder.mkdir()
+    (folder / "plugin.json").write_text(json.dumps(TYPED))
+    return ui
 
 
 def auth_file(ui):
@@ -66,14 +85,14 @@ def settings_form(ui):
 def test_AUTH_07_the_settings_form_offers_the_names_of_the_authentications_of_the_types_a_setting_takes(ui):
     write(ui, ENTRIES)
     form = settings_form(ui)
-    assert form["gcp-vm/GCP_VM_AUTH"]["choices"] == ["g1", "g2"]
-    assert form["gcp-vm/GCP_VM_VM_AUTH"]["choices"] == ["g1", "g2"]
-    # A vpn service's auth (its list's items): the netbird-pat and netbird-setup-key entries.
-    vpn = [s for k, s in form.items() if k.startswith("vpn/") and "netbird-pat" in s["authTypes"]]
-    assert vpn, sorted(form)
-    assert sorted(vpn[0]["choices"]) == ["pat", "setup"]
-    assert form["claude/CLAUDE_AUTH"]["choices"] == ["tok"]
-    credential = [s for k, s in form.items() if k.startswith("upstream-proxy/")]
+    assert form["typed/TYPED_AUTH"]["choices"] == ["g1", "g2"]
+    assert form["typed/TYPED_OTHER_AUTH"]["choices"] == ["g1", "g2"]
+    # The auth of a list's items: the a-pat and a-setup-key entries.
+    listed = [s for k, s in form.items() if k.startswith("typed/") and "a-pat" in s["authTypes"]]
+    assert listed, sorted(form)
+    assert sorted(listed[0]["choices"]) == ["pat", "setup"]
+    assert form["an-agent/AN_AGENT_AUTH"]["choices"] == ["tok"]
+    credential = [s for k, s in form.items() if k.startswith("typed/") and "an-oauth-client" in s["authTypes"]]
     assert credential and sorted(credential[0]["choices"]) == ["g1", "g2", "key", "oauth"]
 
 
@@ -91,17 +110,17 @@ def test_AUTH_05_the_settings_form_offers_no_authentication_from_a_file_others_h
     path = write(ui, ENTRIES, mode)
     form = settings_form(ui)
     assert all(s["choices"] == [] for s in form.values()), {k: s["choices"] for k, s in form.items()}
-    said = json.dumps(form["gcp-vm/GCP_VM_AUTH"])
+    said = json.dumps(form["typed/TYPED_AUTH"])
     assert str(path) in said and "chmod 600" in said, said
 
 
-@pytest.mark.parametrize("content", ["[]", '{"g1": "gcp-service-account"}', "{not json"])
+@pytest.mark.parametrize("content", ["[]", '{"g1": "an-account"}', "{not json"])
 def test_AUTH_28_the_settings_form_offers_no_authentication_from_a_file_not_an_object_of_entries(ui, content):
     """AUTH-28: refused, naming the file: no authentication offered."""
     path = write(ui, content)
     form = settings_form(ui)
     assert all(s["choices"] == [] for s in form.values()), {k: s["choices"] for k, s in form.items()}
-    assert str(path) in json.dumps(form["gcp-vm/GCP_VM_AUTH"])
+    assert str(path) in json.dumps(form["typed/TYPED_AUTH"])
 
 
 # --- the menu General (AUTH-05, AUTH-13, SEC-47, SEC-48, AUTH-20, AUTH-21) ----------------------------
@@ -142,7 +161,7 @@ def test_SEC_48_saving_a_secret_as_saved_not_shown_keeps_the_value_saved_under_t
     answer = ui("/api/auth", json.dumps(config).encode(), "PUT")
     assert answer.status == 200, answer.read()
     saved = json.loads(path.read_text())
-    assert saved["pat"] == {"type": "netbird-pat", "key": "nbp-5ecret-a1", "managementUrl": "https://nb.example"}
+    assert saved["pat"] == {"type": "a-pat", "key": "nbp-5ecret-a1", "managementUrl": "https://nb.example"}
     assert saved["tok"]["token"] == "sk-ant-5ecret-c3" and saved["oauth"]["clientSecret"] == "cs-5ecret-d4"
 
 
@@ -175,11 +194,11 @@ def mode_of(path):
 def test_SEC_47_the_web_UI_writes_the_authentication_file_readable_by_the_user_alone_each_time(open_umask, ui):
     """SEC-47: written anew, and written again, the file is mode 0600."""
     path = auth_file(ui)
-    entries = {"g1": {"type": "gcp-service-account"}}
+    entries = {"g1": {"type": "an-account"}}
     answer = ui("/api/auth", json.dumps(entries).encode(), "PUT")
     assert answer.status == 200, answer.read()
     assert mode_of(path) == 0o600, oct(mode_of(path))
-    answer = ui("/api/auth", json.dumps({**entries, "g2": {"type": "gcp-service-account"}}).encode(), "PUT")
+    answer = ui("/api/auth", json.dumps({**entries, "g2": {"type": "an-account"}}).encode(), "PUT")
     assert answer.status == 200, answer.read()
     assert mode_of(path) == 0o600, oct(mode_of(path))
     assert sorted(json.loads(path.read_text())) == ["g1", "g2"]
@@ -201,7 +220,7 @@ def test_AUTH_20_an_uploaded_File_fields_file_is_stored_at_its_entrys_place_read
 def test_AUTH_21_the_menu_General_shows_whether_a_File_fields_file_is_in_place_its_kind_size_and_time_not_its_contents(ui):
     """AUTH-21: coder's privateKeyFile in place: its kind, size and when it was put there; g1's
     credentialFile not in place; nothing of the file's contents."""
-    write(ui, {**ENTRIES, "coder2": {"type": "github-app", "appId": "456"}})
+    write(ui, {**ENTRIES, "coder2": {"type": "an-app", "appId": "456"}})
     put = ui("/api/auth/coder/files/privateKeyFile", PEM, "PUT", **{"Content-Type": "application/octet-stream"})
     assert put.status == 200, put.read()
     stored = auth_file(ui).parent / "auth-files/coder/privateKey"

@@ -229,6 +229,7 @@ def listing(host, *tops: str) -> dict:
 
 def snapshot(host) -> dict:
     """The units and what they run, root's part, the containers, and NAME's home but for what the services there write by themselves."""
+    host.until(lambda: "ActiveState=activating" not in host.sh("systemctl --user show --property=ActiveState 'claude-sandbox-*'", user=NAME), 60)  # one that comes up between two looks is no difference
     pids = host.sh("systemctl --user show --property=Id,MainPID,ActiveState 'claude-sandbox-*'", user=NAME)
     roots = host.sh("systemctl show --property=Id,MainPID,ActiveState 'claude-sandbox-*'")
     return {**listing(host, "/etc/systemd/system", "/etc/claude-sandbox", BROKER, f"{HOME}/.config", f"{HOME}/.local/bin", f"{HOME}/.local/share", f"{HOME}/.agent-workspaces"), "units": sorted(pids.splitlines()), "root's units": sorted(roots.splitlines()),

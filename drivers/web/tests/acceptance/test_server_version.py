@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-from support.harness import REPO, checkout
+from support.harness import checkout
 
 from acceptance.services import SANDBOX, drop_block, host_environment, needs_services, new_block, service_daemon
 
@@ -29,8 +29,7 @@ class Its:
 
     def __init__(self, home: Path):
         self.home, self.root, self.log, self.started = home, home / "checkout", home / "calls.log", []
-        checkout(self.root)
-        shutil.copytree(REPO / "drivers/web", self.root / "drivers/web", symlinks=True, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        checkout(self.root).with_the_pages_driver()
         (home / "bin").mkdir()
         for path, then in ((home / "bin/git", f'exec {shutil.which("git")} "$@"\n'), (home / "bin/systemctl", ""), (self.root / "install.sh", "")):
             path.write_text(LOGGED.format(log=self.log) + then)

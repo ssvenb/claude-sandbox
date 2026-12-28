@@ -1,5 +1,5 @@
-"""Acceptance: how the web UI links a session's demo, and that the link opens it (REQUIREMENTS.md › Web UI › Demo servers behind sign-in: WEB-330, WEB-331, WEB-332; › Plugins › dev-server: DEV-60),
-in real browsers, on the dashboard of web/tests/e2e/conftest.py (`board`): its session's demo is listed as the dev-server plugin lists it, and a server on this machine stands in its container's
+"""Acceptance: how the web UI links a session's demo, and that the link opens it (REQUIREMENTS.md › Web UI › Demo servers behind sign-in: WEB-330, WEB-331, WEB-332),
+in real browsers, on the dashboard of web/tests/e2e/conftest.py (`board`): its session's demo is listed as a plugin lists it, and a server on this machine stands in its container's
 place (acceptance/demos.py). The web UI is opened on loopback, behind a sign-in proxy's name, off loopback without a login, and behind a proxy of the user's own.
 
 What part 4.4 rests on (ARCHITECTURE.md, "To be shown first", step 1), a name under `localhost` leading a browser to this machine with no entry anywhere, is shown in Chromium, Firefox and
@@ -24,7 +24,7 @@ from acceptance import demos
 from acceptance.services import until
 
 sync_api = pytest.importorskip("playwright.sync_api")
-conftest = load("web/tests/e2e/acceptance/conftest.py")
+settings_page = load("web/tests/e2e/acceptance/settings_page.py")
 ENGINES = ["chromium", "firefox", "webkit"]
 TAG = ui.HEADING  # where the branch's demo tag is, on the dashboard
 BUTTON = "header"  # where the demo's button is, in the session's chat
@@ -63,7 +63,7 @@ def demo():
 def running(board, web, demo):
     """The board with a session of its run, whose demo is `demo`, opened at a server that knows the demo's container by its name, as the web UI's container does (demos.names); the board's own, whose environment is not a test's to say, knows it not."""
     board.resume()
-    board.publish(demos.items(demos.listed(ui.RUN, demo.port), ui.RUN))
+    board.publish([demos.item(ui.RUN, demo.port)])
     board.base = f"http://127.0.0.1:{web('--port', 0).port}"
     board.goto(board.base)
     board.wait_for_selector(".window")
@@ -76,7 +76,7 @@ class Front(threading.Thread):
     def __init__(self, port, folder):
         super().__init__(daemon=True)
         folder.mkdir()
-        _, cert, key = conftest._tls(folder)
+        _, cert, key = settings_page.certificates(folder)
         self.tls, self.to, self.server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), port, socket.create_server(("127.0.0.1", 0))
         self.tls.load_cert_chain(cert, key)
         self.port = self.server.getsockname()[1]
@@ -165,7 +165,7 @@ def linked(page, where: str) -> tuple[str, str]:
         demos_ = [(href, written) for text, href, written in chips if "demo" in text.lower()]
         if len(demos_) == 1 and any(href.endswith(PULL) for _, href, _ in chips):
             return demos_[0]
-        assert time.monotonic() < end, f"DEV-60: at {page.url} there is not one link to the demo beside the run's pull request: {chips}"
+        assert time.monotonic() < end, f"at {page.url} there is not one link to the demo beside the run's pull request: {chips}"
         page.wait_for_timeout(100)
 
 
@@ -225,7 +225,7 @@ def test_WEB_330_WEB_332_a_name_under_localhost_leads_the_browser_to_this_machin
 
 @pytest.mark.parametrize("browser", ENGINES, indirect=True)
 def test_WEB_332_WEB_330_DEV_60_opened_on_loopback_the_demo_is_a_name_under_localhost_that_opens_it(running, demo):
-    """WEB-332, WEB-330, DEV-60, WEB-230: opened at 127.0.0.1, the dashboard's demo tag and the button in the session's chat link the demo at http://<RUN_ID>-<port>.localhost:<the page's
+    """WEB-332, WEB-330, WEB-230: opened at 127.0.0.1, the dashboard's demo tag and the button in the session's chat link the demo at http://<RUN_ID>-<port>.localhost:<the page's
     port>/, and a click opens the demo there, its WebSocket among it."""
     port = running.base.rsplit(":", 1)[1]
     host = f"{ui.RUN}-{demo.port}.localhost:{port}"

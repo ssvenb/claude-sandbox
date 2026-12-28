@@ -63,7 +63,7 @@ def agent_root() -> Path:
 
 
 def resolve_agent(env: dict) -> Agent:
-    name = env.get("AGENT") or "claude"
+    name = env.get("AGENT", "")  # set for every run: the group's, else the one the sandbox takes by itself (SET-48)
     root = agent_root()
     # Refused naming the agents shipped, whatever the name is (SET-69).
     available = " ".join(sorted(p.parent.name for p in root.glob("*/agent.json")))

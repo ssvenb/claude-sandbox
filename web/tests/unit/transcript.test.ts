@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatEvent, Snapshot } from '@ui/api/events';
 import { Transcript, type AskRecord, type SayRecord, type ToolRecord, type ToolsRecord, type YouRecord } from '@ui/lib/transcript';
-import { session } from './fixtures';
+import { session } from '@testing/fixtures';
 
 const fed = (...events: ChatEvent[]) => {
   const t = new Transcript();
@@ -20,8 +20,8 @@ describe('transcript', () => {
   });
 
   it('learns about the agent once it says hello, and once it is ready', () => {
-    const t = fed({ type: 'hello', agent: 'claude' }, { type: 'ready', model: 'opus', commands: [{ name: 'compact' }] });
-    expect(t.info).toEqual({ agent: 'claude', model: 'opus', commands: [{ name: 'compact' }] });
+    const t = fed({ type: 'hello', agent: 'an-agent' }, { type: 'ready', model: 'opus', commands: [{ name: 'compact' }] });
+    expect(t.info).toEqual({ agent: 'an-agent', model: 'opus', commands: [{ name: 'compact' }] });
     expect(t.ready).toBe(true);
   });
 

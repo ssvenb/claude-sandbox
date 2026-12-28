@@ -148,7 +148,7 @@ def copied(ports: dict) -> Path:
     """A copy of this checkout, its services' manifests declaring `ports`, in a directory of its own."""
     from acceptance.checkout import checkout
     tree = Path(tempfile.mkdtemp(prefix="cs-", dir="/tmp")) / "claude-sandbox"
-    checkout(tree)
+    checkout(tree).with_the_pages_driver()  # as this one is
     with_ports(tree, ports)
     Path(f"{tree}.commit").write_text(commit() + "\n")
     return tree
@@ -713,12 +713,13 @@ def agents_container(run_id: str) -> str:
     return f"sandbox-{run_id}"
 
 
-def agent_files(home, *more: tuple) -> dict:
-    """What a driver hands the agent service with a run of claude's (`agent_files` of its open_run: USR-17), as claude's `userFiles` come to in `home`, and `more` (path, kind, writes):
-    {} where the service takes none (before stage 4's part 4.3a)."""
+def agent_files(home, agent: str, *more: tuple) -> dict:
+    """What a driver hands the agent service with a run of this agent's (`agent_files` of its open_run: USR-17), as the `userFiles` of its manifest, a stand-in's too, come to in
+    `home`, and `more` (path, kind, writes): {} where the service takes none (before stage 4's part 4.3a)."""
     if not takes(home, AGENT[1], "open_run", "agent_files"):
         return {}
-    found = [(f"{home}/.claude", "directory", [".credentials.json"]), (f"{home}/.claude.json", "file", []), *more]
+    its = next(json.loads(f.read_text()) for f in (REPO / "agents" / agent / "agent.json", REPO / "tests/stubs/agents" / agent / "agent.json") if f.is_file())
+    found = [*((f["default"].replace("~", str(home), 1), f["kind"], f.get("writes", [])) for f in its.get("userFiles", [])), *more]
     return {"agent_files": [{"path": str(path), "kind": kind, "writes": list(writes)} for path, kind, writes in found]}
 
 
@@ -1231,7 +1232,7 @@ def has_executor(root: Path = REPO) -> bool:
 def settings_of(sb) -> Path:
     """The settings directory (SET-31) of a test that uses `sb`: a directory of its own beside HOME, made and named in `sb`'s environment. Never one that HOME, or
     anything else of the user's, lies in: the jobs of the user's executor give nothing of the settings directory (ARCHITECTURE.md, The lock of a refreshed login), so
-    the user's agents' directories and logins would be refused with it. What a shared fixture (support.plugins' `github`) put in `sb.tmp` as its settings directory
+    the user's agents' directories and logins would be refused with it. What a shared fixture (support.plugins') put in `sb.tmp` as its settings directory
     is moved here."""
     folder = sb.tmp / "settings"
     if not folder.exists():

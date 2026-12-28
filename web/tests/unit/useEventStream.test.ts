@@ -1,7 +1,7 @@
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useEventStream } from '@ui/hooks/useEventStream';
-import { FakeEventSource } from './fixtures';
+import { FakeEventSource } from '@testing/fixtures';
 
 describe('useEventStream', () => {
   beforeEach(() => {

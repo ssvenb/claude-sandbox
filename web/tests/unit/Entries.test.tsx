@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Entries } from '@ui/components/chat/Entries';
 import { Transcript } from '@ui/lib/transcript';
 import { inChat } from './chat';
-import { session } from './fixtures';
+import { session } from '@testing/fixtures';
 
 const column = (...steps: ((t: Transcript) => void)[]) => {
   const t = new Transcript();

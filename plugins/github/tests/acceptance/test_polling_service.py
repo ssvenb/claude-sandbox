@@ -84,7 +84,7 @@ def test_GH_25_GH_46_POLL_12_the_last_lists_stay_with_a_note_and_the_events_are_
 @pytest.mark.parametrize("lost", ["none configured", "the mint failed"])
 def test_GH_21_POLL_12_without_a_token_the_last_lists_stay_with_a_note_and_the_events_are_caught_up(
         hub, view, github, credentials_service, lost):
-    """GH-21, POLL-12, POLL-39, POLL-41: the project's github-app token goes, its `hostTokens` entry taken
+    """GH-21, POLL-12, POLL-39, POLL-41: the project's github-app token goes, its `groupTokens` entry taken
     away (PLG-35) or its mint failing (PLG-36; the credentials service started anew, so that it keeps no
     earlier token, CRED-12): each of the four sources' calls fails with one line saying that there is none
     and why, and asks GitHub nothing; the view keeps the pull requests, the issues and the branches. What
@@ -99,13 +99,13 @@ def test_GH_21_POLL_12_without_a_token_the_last_lists_stay_with_a_note_and_the_e
     assert before and not failed(before), f"the project is not listed: {view()}"
     stream.take(0, quiet=1)
 
-    forge, mint, tokens = hub.forge, github.mint.read_text(), hub.forge.group["plugins"].pop("token-auth")
+    forge, mint, tokens = hub.forge, github.mint.read_text(), hub.forge.group["plugins"].pop("a-github-provider")
     if lost == "none configured":
         why = "no plugin enabled for the project without a role provides github-app tokens"
         forge.write()
     else:
         why = "mint-gh-token: HTTP 500 try later"
-        forge.group["plugins"]["token-auth"] = tokens
+        forge.group["plugins"]["a-github-provider"] = tokens
         github.mint.write_text(f'#!/bin/sh\necho "{why}" >&2\necho "more" >&2\nexit 1\n')
         credentials_service.restart()
     # Until the polling service has noticed: some note says why there is no token.
@@ -125,7 +125,7 @@ def test_GH_21_POLL_12_without_a_token_the_last_lists_stay_with_a_note_and_the_e
     assert len(hub.github.log) == asked, f"GH-21: GitHub was asked: {_hub.shown(hub.github.log[asked:])}"
     assert stream.take(0, quiet=1) == [], "a failed call gave events"
 
-    forge.group["plugins"]["token-auth"] = tokens
+    forge.group["plugins"]["a-github-provider"] = tokens
     forge.write()
     github.mint.write_text(mint)
     after = until(lambda: not failed(v := view()) and v, 30, every=1)

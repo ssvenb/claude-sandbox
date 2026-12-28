@@ -9,7 +9,7 @@ import os
 from domain import errors, projects
 
 from interfaces.driver.host import Die, agents, scopes, settings
-from interfaces.driver.host.delegation import orchestrates  # the project groups a role orchestrates (ORC-03)
+from interfaces.driver.host.delegation import orchestrates  # the project groups a role orchestrates
 
 ABOUT = ("label", "description")  # what the page shows of a role when one is picked
 

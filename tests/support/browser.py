@@ -1,4 +1,4 @@
-"""What the pages' tests in a real browser share besides their fixtures (web/tests/e2e/conftest.py):
+"""What the pages' tests in a real browser share besides their fixtures (support/board.py):
 the run the dashboard's fixture (`board`) belongs to, its stand-in docker, and the steps the tests take
 on it (a tab a click opens, a new session, deleting one, a start box's picks, …)."""
 import json
@@ -6,9 +6,9 @@ import urllib.request
 
 RUN = "abc123"  # the run the fixture's first pull request and checkout belong to
 
-# A run's container (sandbox-<run>) is there and runs. What runs in it with python3 (git-workspace's
-# changes, fed on its input) runs here, in the run's mirror under HOME; asked for the agent's uid:gid
-# (`docker exec --user 0 …`), it answers with ours. The rest (VS Code's container and image) is
+# A run's container (sandbox-<run>) is there and runs. What runs in it with python3 (a plugin's
+# program, fed on its input) runs here, in the run's mirror under HOME; asked for the agent's uid:gid
+# (`docker exec --user 0 …`), it answers with ours. The rest (a page server's container and image) is
 # fake-docker's (support.web's FAKE_DOCKER).
 DOCKER = """#!/bin/sh
 for a in "$@"; do case $a in sandbox-*) run=${a#sandbox-} ;; esac; done
@@ -41,7 +41,7 @@ def opens_tab(page, click):
 
 
 def new_session(board):
-    """A session on the project, from its + (which opens the start box on it, WEB-34) and the start box's button."""
+    """A session on the project, from its + (which opens the start box on it) and the start box's button."""
     board.click(".project button[aria-label='New session']")
     board.click(".starter button[type=submit]")
 

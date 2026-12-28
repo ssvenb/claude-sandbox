@@ -18,8 +18,8 @@
       "scope": "group",
       "type": "string",
       "label": "Commit author name",
-      "description": "Name the agent's commits are authored under. Default: the group's branch prefix when one is set, else the agent's own (Claude Code, GitHub Copilot CLI).",
-      "placeholder": "Claude Code"
+      "description": "Name the agent's commits are authored under. Default: the group's branch prefix when one is set, else the agent's own.",
+      "placeholder": "the agent's name"
     },
     {
       "key": "userEmail",
@@ -27,7 +27,7 @@
       "type": "string",
       "label": "Commit author email",
       "description": "Email the agent's commits are authored under. Default: <branch prefix>@sandbox.local when the group sets a branch prefix, else <agent>@sandbox.local.",
-      "placeholder": "claude@sandbox.local"
+      "placeholder": "agent@sandbox.local"
     },
     {
       "key": "baseBranch",

@@ -219,7 +219,7 @@ def note(**kw):
 
 def test_VM_59_the_broker_acts_as_the_auth_authentication(gcp, sb, tmp_path):
     """SECURITY.md VM-59: without a credentialFile its token is minted as your application default credentials
-    impersonating its serviceAccount. With one: tests/acceptance/test_stack_gcp_vm.py, where there is a run's plan to have the file from (SBX-38)."""
+    impersonating its serviceAccount. With one: tests/real/acceptance/stack/test_stack_gcp_vm.py, where there is a run's plan to have the file from (SBX-38)."""
     auth = sb.tmp / "stub/google/auth"
     (auth / "note.py").write_text(STUB_LOG)
     (auth / "impersonated_credentials.py").write_text(

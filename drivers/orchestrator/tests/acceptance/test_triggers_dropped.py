@@ -101,7 +101,7 @@ def test_ORC_111_a_wait_sessions_call_wants_nothing_from_the_polling_service(hub
     """ORC-111: the orchestrator driver wants nothing for `wait_sessions`: a wait on a session of web
     (its role without triggers) leaves web unasked at the polling service."""
     hub.roles({"lead": ORCHESTRATING, "plain": {}})
-    hub.start("e3e3e3", role="plain", project="web", parent=LEAD)
+    hub.start("e3e3e3", role="plain", project="shop", parent=LEAD)
     lead.settle()
     lead.tool("wait_sessions", timeout=6)
     lead.tool("list_sessions")

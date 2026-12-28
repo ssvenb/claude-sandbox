@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthFileInfo, JsonObject } from '@ui/api/types';
 import { AuthFilesContext, type AuthFiles } from '@ui/components/settings/AuthFiles';
 import { Field } from '@ui/components/settings/Field';
-import { inForm } from './controls';
-import { serve } from './fixtures';
-import { answering } from './notices';
+import { inForm } from '@testing/controls';
+import { serve } from '@testing/fixtures';
+import { answering } from '@testing/notices';
 
 const KEY = { kind: 'OpenSSH private key', size: 2048, modified: Date.now() / 1000 };
 let server: ReturnType<typeof serve>;

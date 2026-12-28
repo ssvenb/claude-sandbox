@@ -39,7 +39,7 @@ def session(**over):
     """A session as /api/state lists one: an ended one of proj unless `over` says otherwise."""
     return {"id": "s-" + (over.get("run_id") or over.get("title") or "x"), "project": "proj", "group": "", "parent": "",
             "kind": "run", "run_id": None, "role": "", "branch": "", "started": 1765000000.0, "exit": 0, "status": None,
-            "workspace": None, "plugins": [], "items": [], "title": "", "activity": "", "said": "", "agent": "claude",
+            "workspace": None, "plugins": [], "items": [], "title": "", "activity": "", "said": "", "agent": "an-agent",
             "model": None, "cost": None, "context": None, "waiting": 0, "todos": None, **over}
 
 
@@ -213,7 +213,7 @@ def test_WEB_84_WEB_76_a_started_session_is_a_chat_showing_thought_not_what_was_
 
 
 def test_WEB_272_a_session_started_in_a_terminal_shows_how_to_attach_and_its_stop_button(board, tmp_path):
-    """WEB-272: a session started in a terminal (as run.sh without --chat starts it: the session
+    """INST-04: a session started in a terminal is among its project's sessions on the dashboard. WEB-272: such a session (as run.sh without --chat starts it: the session
     daemon's terminal session) shows in its tab a notice naming `run.sh --attach <id>`, no
     conversation, and its stop button."""
     import sys
@@ -225,6 +225,8 @@ def test_WEB_272_a_session_started_in_a_terminal_shows_how_to_attach_and_its_sto
                          meta={"project": "proj", "kind": "run", "role": "", "branch": "", "cwd": str(tmp_path)}, size=[24, 80])
     sid = (started.get("session") or started)["id"]
     board.wait_for_selector(".window")
+    of_the_project = board.locator(".running .group").all_inner_texts()
+    assert [text.split("\n")[0] for text in of_the_project if "fe0030" in text] == ["proj"], f"INST-04: not among proj's running sessions: {of_the_project}"
     tab = board.context.new_page()
     tab.goto(f"{board.base}/chat#{sid}")
     tab.wait_for_selector(f"text=run.sh --attach {sid}")
@@ -277,104 +279,7 @@ def test_WEB_100_on_a_touch_screen_enter_is_a_new_line_and_only_the_button_sends
         touch.close()
 
 
-# --- Changed files ---------------------------------------------------------------------------------
-
-def test_WEB_126_WEB_192_the_changed_files_are_a_tree_with_status_counts_and_path_on_hover(board):
-    """WEB-126: while the run's container runs, the files it changed since its base, committed or not,
-    untracked ones too. WEB-192: a tree of folders, each file by its name with its full path on hover,
-    its status A/M/D and +n/−n where above 0."""
-    git(board.checkout, "init", "-q", "-b", "main")
-    (board.checkout / "app.py").write_text("a\nb\n")
-    (board.checkout / "gone.py").write_text("x\n")
-    git(board.checkout, "add", ".")
-    git(board.checkout, "commit", "-qm", "base")
-    (board.checkout / "app.py").write_text("a\nc\nd\n")
-    (board.checkout / "gone.py").unlink()
-    (board.checkout / "web/src").mkdir(parents=True)
-    (board.checkout / "web/src/New.tsx").write_text("x\n")  # untracked
-    s = board.resume()
-    tab = chat(board, s)
-    tab.wait_for_selector("#changes .file:has-text('app.py')")
-    tab.click("#changes summary:has-text('web')")
-    if tab.is_hidden("#changes .file:has-text('New.tsx')"):
-        tab.click("#changes summary:has-text('src')")
-    rows = {" ".join(t.split()) for t in tab.locator("#changes .file:visible").all_inner_texts()}
-    assert rows == {"M app.py +2 −1", "D gone.py −1", "A New.tsx +1"}, rows
-    assert tab.get_attribute("#changes .file:has-text('New.tsx')", "title") == "web/src/New.tsx" or \
-        tab.locator("#changes .file:has-text('New.tsx') [title='web/src/New.tsx']").count() == 1
-
-
-def test_WEB_199_WEB_200_the_diff_is_side_by_side_from_1200_px_and_one_column_below(board):
-    """WEB-199: at 1200 px wide the diff shows old and new side by side. WEB-200: at 1199 px one
-    column, the removed lines above the added ones. The diff is in a tab of its own (WEB-195), whose
-    window is resized (WEB-197, the diff's close button over the chat, is gone)."""
-    git(board.checkout, "init", "-q", "-b", "main")
-    (board.checkout / "app.py").write_text("a\nb\n")
-    git(board.checkout, "add", ".")
-    git(board.checkout, "commit", "-qm", "base")
-    (board.checkout / "app.py").write_text("a\nc\n")
-    s = board.resume()
-    tab = chat(board, s, width=1200)
-    tab.wait_for_selector("#changes .file:has-text('app.py')")
-    diff = opens_tab(tab, lambda: tab.click("#changes .file:has-text('app.py')"))
-    diff.set_viewport_size({"width": 1200, "height": 800})
-    diff.wait_for_selector("table.split")
-    diff.set_viewport_size({"width": 1199, "height": 800})
-    diff.wait_for_selector("table.unified")
-    lines = [r.split("\t")[-1].strip() for r in diff.locator("table.unified tr").all_inner_texts()]
-    assert lines.index("b") < lines.index("c")
-
-
 # --- Layout and appearance -------------------------------------------------------------------------
-
-def test_WEB_93_WEB_97_WEB_89_panels_beside_the_chat_from_1200_px_in_tabs_of_their_own_below(board):
-    """WEB-93: at 1200 px wide, the changed files and the side chats (WEB-89: the stand-in's bridge,
-    claude's, takes them) are panels either side of the chat. WEB-97, WEB-89: at 1199 px, each opens
-    in a browser tab of its own from its button in the header (/panel#<id>/left, /panel#<id>/right),
-    not over the chat."""
-    subprocess.run(["git", "-C", board.checkout, "init", "-q", "-b", "main"], check=True)
-    (board.checkout / "app.py").write_text("a\n")
-    s = board.resume()
-    tab = chat(board, s, width=1200)
-    tab.wait_for_selector("#changes .file:has-text('app.py')")
-    tab.wait_for_selector("#sidechat .say:has-text('An earlier side answer.')")
-    ends = lambda sel: tab.eval_on_selector(sel, "e => { const r = e.getBoundingClientRect(); return [r.left, r.right]; }")  # noqa: E731
-    assert ends("#changes")[1] <= ends("#scroll")[0] and ends("#scroll")[1] <= ends("#sidechat")[0]
-    tab.set_viewport_size({"width": 1199, "height": 800})
-    tab.wait_for_selector("#sidechat", state="hidden")
-    assert tab.is_hidden("#changes")
-    with tab.context.expect_page(timeout=10_000) as opened:
-        tab.click("header button[aria-label='Side chats']")
-    side = opened.value
-    side.wait_for_selector("text=An earlier side answer.")
-    assert side.url == f"{board.base}/panel#{s['id']}/right", side.url
-    assert tab.is_hidden("#sidechat")
-    with tab.context.expect_page(timeout=10_000) as opened:
-        tab.click("header .files")
-    files = opened.value
-    files.wait_for_selector(".file:has-text('app.py')")
-    assert files.url == f"{board.base}/panel#{s['id']}/left", files.url
-    assert tab.is_hidden("#changes")
-
-
-def test_WEB_95_WEB_273_a_panel_is_put_away_from_its_edge_and_brought_back_from_the_header(board):
-    """WEB-95: the tab on a panel's edge puts it away, and so does Enter on its focused edge. WEB-273:
-    while away, the chat's header has a button that brings it back."""
-    subprocess.run(["git", "-C", board.checkout, "init", "-q", "-b", "main"], check=True)
-    (board.checkout / "app.py").write_text("a\n")
-    s = board.resume()
-    tab = chat(board, s, width=1400)
-    tab.wait_for_selector("#changes .file:has-text('app.py')")
-    assert tab.is_hidden("header button[aria-label='Show side chats']")
-    tab.click("#pane-right button[aria-label='Hide side chats']")
-    tab.wait_for_selector("#sidechat", state="hidden")
-    tab.click("header button[aria-label='Show side chats']")
-    tab.wait_for_selector("#sidechat", state="visible")
-    tab.locator("#pane-left [role=separator]").press("Enter")
-    tab.wait_for_selector("#changes", state="hidden")
-    tab.click("header button[aria-label='Show changed files']")
-    tab.wait_for_selector("#changes .file:has-text('app.py')")
-
 
 def test_WEB_98_WEB_137_the_switch_is_auto_until_set_then_day_or_night_until_auto_again(board):
     """WEB-98: until the user sets it, the switch is on auto and the pages follow the browser.
@@ -582,24 +487,28 @@ def test_WEB_278_WEB_294_delete_in_a_sessions_tab_header_spins_while_offers_dial
     check_delete_spinner(page, page.locator("button[aria-label='Delete session']"), hits)
 
 
-# --- WEB-123, WEB-207, ORC-74, WEB-181, WEB-183, WEB-292: a role that orchestrates a group --------------
+# --- WEB-123, WEB-207, WEB-181, WEB-183, WEB-292: a role that orchestrates a group --------------
 
 ORCHESTRATING = {
     "lead": {"label": "Lead", "groupSettings": {"work": {"orchestrates": True}}},  # orchestrates work, no plugin switched on
-    # the orchestrator plugin switched on for work, but orchestrating no group
-    "helper": {"label": "Helper", "groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True}}}}},
+    # a plugin switched on for work, but orchestrating no group
+    "helper": {"label": "Helper", "groupSettings": {"work": {"plugins": {"draws": {"enabled": True}}}}},
     "coder": {"label": "Coder"},
 }
 
 
 def roles(board, value=ORCHESTRATING):
+    """roles.json; helper's plugin `draws`, a role's to switch on, is the test's own."""
+    draws = board.web_json.parent / "plugins/draws"  # the server's checkout
+    draws.mkdir(exist_ok=True)
+    (draws / "plugin.json").write_text(json.dumps({"name": "draws", "title": "Draws", "description": "A role's.", "scope": "role", "priority": 52, "settings": []}))
     (home(board) / "roles.json").write_text(json.dumps(value))
     board.reload()
     board.wait_for_selector(".starter .pick[aria-label='Role']")
 
 
 def test_WEB_207_WEB_292_a_role_that_orchestrates_the_group_has_no_project_pick(board):
-    """WEB-207, WEB-292, ORC-222: lead orchestrates work (its `orchestrates`, no orchestrator plugin
+    """WEB-207, WEB-292: lead orchestrates work (its `orchestrates`, no plugin
     switched on): with lead and work picked, the start box offers no project pick (its Repo pick in its
     place: test_orchestrator_repo_pick.py, with the branch pick it offers only while a project is
     picked there)."""
@@ -610,8 +519,8 @@ def test_WEB_207_WEB_292_a_role_that_orchestrates_the_group_has_no_project_pick(
         "the start box offers a project for a role that orchestrates the group"
 
 
-def test_WEB_123_WEB_292_a_role_with_only_the_orchestrator_plugin_switched_on_starts_the_groups_projects(board):
-    """WEB-123, WEB-292, ORC-222: helper has the orchestrator plugin switched on for work but does not
+def test_WEB_123_WEB_292_a_role_with_only_a_plugin_switched_on_starts_the_groups_projects(board):
+    """WEB-123, WEB-292: helper has a plugin switched on for work but does not
     orchestrate it: the start box offers work's project proj and a branch, as for any other role."""
     roles(board)
     choose(board, "Role", "Helper")
@@ -623,7 +532,7 @@ def test_WEB_123_WEB_292_a_role_with_only_the_orchestrator_plugin_switched_on_st
 
 
 def test_ORC_74_starting_as_a_role_that_orchestrates_the_group_starts_the_groups_run(board):
-    """ORC-74, WEB-207, ORC-222: starting with lead (it orchestrates work) and work picked starts the
+    """WEB-207: starting with lead (it orchestrates work) and work picked starts the
     group's run as lead: a session of group work, of no project."""
     roles(board)
     choose(board, "Role", "Lead")
@@ -636,7 +545,7 @@ def test_ORC_74_starting_as_a_role_that_orchestrates_the_group_starts_the_groups
 
 
 def resolve(board, role):
-    """Resolve on proj's issue #7, as `role` (the item's own role, as github's resolveRole gives it:
+    """Resolve on proj's issue #7, as `role` (the item's own role, as the plugin that lists it gives it:
     no question asked)."""
     lists = json.loads(board.web_json.read_text())["lists"]
     lists[0]["items"][0]["start"]["role"] = role
@@ -657,7 +566,7 @@ def resolve(board, role):
 
 
 def test_WEB_181_WEB_292_resolve_as_a_role_that_orchestrates_the_group_starts_the_groups_run(board):
-    """WEB-181, WEB-292, ORC-222, ORC-231: Resolve runs as lead, which orchestrates work (its
+    """WEB-181, WEB-292: Resolve runs as lead, which orchestrates work (its
     `orchestrates`): it starts a new run of group work as lead on the issue's project proj, with a
     branch of its own (New branch: no existing branch named), not a session on proj."""
     started = resolve(board, "lead")
@@ -665,8 +574,8 @@ def test_WEB_181_WEB_292_resolve_as_a_role_that_orchestrates_the_group_starts_th
     assert not started["branch"] or started["branch"].endswith(started["run_id"]), started
 
 
-def test_WEB_183_WEB_292_resolve_as_a_role_with_only_the_orchestrator_plugin_switched_on_starts_a_session_on_the_project(board):
-    """WEB-183, WEB-292, ORC-222: Resolve runs as helper, which has the orchestrator plugin switched on
+def test_WEB_183_WEB_292_resolve_as_a_role_with_only_a_plugin_switched_on_starts_a_session_on_the_project(board):
+    """WEB-183, WEB-292: Resolve runs as helper, which has a plugin switched on
     for work but does not orchestrate it: it starts a session on proj as helper."""
     started = resolve(board, "helper")
     assert (started["project"], started["role"]) == ("proj", "helper"), started

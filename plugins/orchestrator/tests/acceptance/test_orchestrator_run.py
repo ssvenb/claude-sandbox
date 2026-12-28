@@ -3,7 +3,7 @@ group's run with the orchestrator plugin (`--group test`, as the session daemon 
 `docker` stood in for: tests/stubs/fake_docker.py), the user's delegation service and orchestrator
 driver running (as the container of each starts it, in the run's HOME: ORC-58, ORC-59, ORC-76) or not; what the run's container is handed
 (SBX-36) and what the service answers it (ORC-216); the agent's stage, which registers its MCP server; and that one's word on a service that is away. The network
-it reaches the service over (NET-02) needs real containers: tests/acceptance/test_stack_agents.py."""
+it reaches the service over (NET-02) needs real containers: tests/real/acceptance/stack/test_stack_agents.py."""
 import json
 import re
 import os
@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 from support.harness import REPO, FakeDocker
+from acceptance import on_its_own
+from acceptance.checkout import BASE, TOK
 from acceptance.services import (ADDRESSES, PORTS, StandIn, addresses, agents_creates, host_environment, manifest, needs_services, prepare, settings_of,
                                  shown, where_to_look)
 
@@ -22,7 +24,6 @@ from acceptance.delegation_service import DRIVER_UNIT, Container, Delegating, ne
 
 from interfaces.driver.host import runs
 
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
 
 def orchestrator(**settings):
@@ -42,12 +43,13 @@ def orchestrates_only():
 
 
 @pytest.fixture
-def run_sh(sb, short_tmp):
+def run_sh(sb, short_tmp, credentials_service):
     needs_services()
+    on_its_own.a_checkout(sb, "plugins/orchestrator", credentials_service)
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     auth = settings_of(sb) / "auth.json"
-    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    auth.write_text(json.dumps(TOK))
     auth.chmod(0o600)
     settings_of(sb)
 

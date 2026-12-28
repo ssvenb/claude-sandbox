@@ -1,0 +1,4 @@
+; What of this component's no model needs to name (SPEC-48, SPEC-49).
+
+(exempt "REQUIREMENTS.md: Logging › User output"
+  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")

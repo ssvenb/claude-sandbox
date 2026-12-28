@@ -11,9 +11,8 @@ router = APIRouter(route_class=Route)
 
 PAGE = {"methods": ["GET", "HEAD"], "response_class": HTMLResponse, "include_in_schema": False}
 
-# A plugin's page (/page, WEB-283) draws what the session's agent wrote (a diagram, say: SECURITY.md ›
-# Plugins › mermaid): whatever it holds, the browser loads nothing for it from another address
-# (SEC-84, SEC-85). The pages' own scripts and styles, inline ones too (index.html's), and the web
+# A plugin's page (/page, WEB-283) draws what the session's agent wrote (a diagram, say): whatever it holds, the browser loads nothing for it from another address
+# (SEC-85). The pages' own scripts and styles, inline ones too (index.html's), and the web
 # font stylesheet index.html names stay allowed; nothing else from elsewhere is. One file holds the policy for the web server and this one.
 PAGE_POLICY = paths.POLICY.read_text().strip()
 

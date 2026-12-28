@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
 """Layer 3, the credential proxy's daemon (REQUIREMENTS.md › Services › The credential proxy): one per
 user, its container's command (service.json), on the service interface (services/interface).
-Its control is on the service interface, its data plane HTTP in that interface's tunnels (UPX-03, AGT-10):
+Its control is on the service interface, its data plane HTTP in that interface's tunnels:
 
     serve(name, routes, env)   a run's plugin or agent: the route set `name` of the caller's run
                                (CPX-01), its routes as credential_proxy_serve takes them (proxy.py says
                                what a route holds), their `${VAR}`s and proxy variables from `env`, the
-                               environment of the run that serves them (CPX-02, UPX-25, UPX-41), never
+                               environment of the run that serves them (CPX-02), never
                                this daemon's: {sandbox?, siblings?}, for each kind of container its routes,
                                [{name, port, brief}]
     stop(name)                 that route set no longer served, the tunnels to it ended
     tunnel(name, route)        a run's agent container's, or one's beside it: HTTP on that route of that route set of its run, where the route is
                                for such a container (CPX-07)
 
-A route set is served from the run's `serve` until its `stop` or the run's close (UPX-24): no two runs share one. What a restarted daemon serves it
+A route set is served from the run's `serve` until its `stop` or the run's close: no two runs share one. What a restarted daemon serves it
 from again is kept in the run's record (the storage port's).
 
-A route's `auth.credential` is asked of the user's executor for each request (UPX-29: the worker user-files), in the settings directory
+A route's `auth.credential` is asked of the user's executor for each request (the worker user-files), in the settings directory
 the run's driver had (`user`, which open_run takes: {settings_dir, host_files}); this service opens none of the user's files (USR-01). Its `auth.provider`, an agent's or a plugin's code, is
 run as a job of the run's executor (SVC-41) as the caller that served it, with the run's environment, never
 in this process (CPX-03, CPX-05): the job answers {headers, reuse?, files?}, and its headers are added to each request for `reuse`
-seconds, but not once the user's executor has told that a file `files` names has changed (a new login: AGT-13), nor once the authentication its options
+seconds, but not once the user's executor has told that a file `files` names has changed (a new login), nor once the authentication its options
 name (`credential`), asked for with each request too and handed to the job, is another. A job that fails or runs
 longer than 30 s answers the request 502, nothing relayed, and runs again for the next one (CPX-04).
 """
@@ -42,6 +42,7 @@ from common.host import get_logger  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
 from services.interface.server.jobs import UNHEARD, USERS, Failed, UserFiles  # noqa: E402
+from services.credproxy.host import contract  # noqa: E402
 
 SERVICE = "credproxy"  # its name, and its directory's (SVC-10)
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")  # a route set's name, and that of its directory in a container
@@ -125,10 +126,10 @@ class CredentialProxy(Service):
         self.files = UserFiles(self.jobs)
         self.sets: dict = {}  # (run id, name): RouteSet
         self.sets_lock = threading.Lock()
-        self.op("serve", args={"name": "string", "routes": "array", "env": "object"},
+        self.op("serve", args=contract.declared("serve"),
                 callers=("plugin", "agent"))(self.serve_set)
-        self.op("stop", args={"name": "string"}, callers=("plugin", "agent"))(self.stop_set)
-        self.op("tunnel", args={"name": "string", "route": "string"}, callers=tuple(KINDS), tunnel=True)(self.tunnel)
+        self.op("stop", args=contract.declared("stop"), callers=("plugin", "agent"))(self.stop_set)
+        self.op("tunnel", args=contract.declared("tunnel"), callers=tuple(KINDS), tunnel=True)(self.tunnel)
 
     def namespace(self, env):
         return Storage("credproxy", RUNS, env)
@@ -221,7 +222,7 @@ class CredentialProxy(Service):
         return make
 
     def _given(self, run: Run):
-        """An authentication as it is now, where the run has its own (UPX-29)."""
+        """An authentication as it is now, where the run has its own."""
         user = run.args.get("user") or {}
         return lambda name: self.files.get(name, user.get("settings_dir"), user.get("host_files"))
 

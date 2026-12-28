@@ -18,12 +18,12 @@ that run alone (SVC-31):
                                      what the directory holds, each replacing what is of its name at the top of the copy, whose other
                                      names stay; not_found where there is nothing at `source`
     agent_home_put(path, data), agent_home_remove(path), agent_home_prune(keep)
-    login_lock(path)                 a stream: the user's login file `path` (the claude agent's .credentials.json) as it is once the
+    login_lock(path)                 a stream: the user's login file `path` (one its manifest says is written, AGS-13) as it is once the
                                      exclusive lock on its directory is the caller's, {"file": its text, null for none, "version": its version,
                                      "fixed"?: why it is not to be written, where it is not}; the lock goes with the stream, however it ends (AGS-13)  (the agent's)
     agent_login_put(path, key, value, entry?)   that file with `value` as its `key` (or `key`'s `entry`),
                                      its other keys kept, replaced in one step (AGS-08), {"version": the new one's}: refused from a caller that does not hold its
-                                     lock. What the agent's provider refreshed (a job of the credential proxy's, AGT-12, AGT-29)  (the agent's)
+                                     lock. What the agent's provider refreshed (a job of the credential proxy's)  (the agent's)
 
 The user's own files this service opens none of (USR-01): the user's executor does, in the jobs `user-tree` and `user-login`.
 
@@ -69,6 +69,7 @@ from orchestration.host.runtime import PortError, Runtime  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Service, hung_up  # noqa: E402
 from services.interface.server.jobs import SAID, Talking, first_line  # noqa: E402
+from services.agent.host import contract  # noqa: E402
 
 SERVICE = "agent"  # its name, and its directory's (SVC-10)
 RUN_ID = re.compile(r"[0-9a-f]{6}")
@@ -228,23 +229,22 @@ class Agent(Service):
         both, plugin, agent = ("plugin", "agent"), ("plugin",), ("agent",)
         self.op("agent_auth_provide", callers=plugin)(self.auth_provide)
         self.op("agent_auth_provided", callers=both)(lambda call: bool(self._run(call).state.get("auth")))
-        self.op("agent_home_handed", args={"entries": "array"}, callers=agent)(self.home_handed)
+        self.op("agent_home_handed", args=contract.declared("agent_home_handed"), callers=agent)(self.home_handed)
         self.op("agent_home_spec", callers=plugin)(lambda call: list(self._run(call).state.get("home") or []))
         self.op("agent_home", callers=agent)(lambda call: self.volume_of(call))
-        self.op("agent_home_copy", args={"source": "string", "target": "string", "exclude": ("array", False)},
+        self.op("agent_home_copy", args=contract.declared("agent_home_copy"),
                 callers=agent)(self.home_copy)
-        self.op("agent_home_put", args={"path": "string", "data": "string"}, callers=agent)(self.home_put)
-        self.op("agent_home_remove", args={"path": "string"}, callers=agent)(self.home_remove)
-        self.op("agent_home_prune", args={"keep": "array"}, callers=agent)(self.home_prune)
-        self.op("login_lock", args={"path": "string"}, callers=agent, stream=True)(self.login_lock)
-        self.op("agent_login_put", args={"path": "string", "key": "string", "value": "object", "entry": ("string", False)},
+        self.op("agent_home_put", args=contract.declared("agent_home_put"), callers=agent)(self.home_put)
+        self.op("agent_home_remove", args=contract.declared("agent_home_remove"), callers=agent)(self.home_remove)
+        self.op("agent_home_prune", args=contract.declared("agent_home_prune"), callers=agent)(self.home_prune)
+        self.op("login_lock", args=contract.declared("login_lock"), callers=agent, stream=True)(self.login_lock)
+        self.op("agent_login_put", args=contract.declared("agent_login_put"),
                 callers=agent)(self.login_put)
-        named = {"agent": "string"}
-        self.op("signed_in", args=named)(lambda call, agent: self.command("agent-signed-in", agent))
-        self.op("sign_in", args=named, stream=True)(self.sign_in)
-        self.op("sign_in_code", args={**named, "code": "string"})(self.sign_in_code)
-        self.op("suggest", args=named)(lambda call, agent: self.command("agent-suggest", agent))
-        self.op("models", args={**named, "group": "string"})(lambda call, agent, group: self.command("agent-models", agent, group))
+        self.op("signed_in", args=contract.declared("signed_in"))(lambda call, agent: self.command("agent-signed-in", agent))
+        self.op("sign_in", args=contract.declared("sign_in"), stream=True)(self.sign_in)
+        self.op("sign_in_code", args=contract.declared("sign_in_code"))(self.sign_in_code)
+        self.op("suggest", args=contract.declared("suggest"))(lambda call, agent: self.command("agent-suggest", agent))
+        self.op("models", args=contract.declared("models"))(lambda call, agent, group: self.command("agent-models", agent, group))
 
     def namespace(self, env):
         """Its open runs, and `homes`, by run: whose home copy is the run's ({agent, run_id}), kept until forget_run."""

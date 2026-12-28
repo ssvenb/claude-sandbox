@@ -4,7 +4,7 @@ through the broker"): asked as a plugin of a run asks it, at the address of the 
 install.sh started (REQUIREMENTS.md › Runtime port; SBX-11): a build from a recipe, a container, a volume of a plugin's (SBX-37) and a container with a way out (NET-04), the broker as root, its mounts staged,
 what is refused (a path and a port of the host's, RTM-19; the names, the labels and the images of the sandbox's own, SBX-46, SBX-51, SBX-53), what the broker itself refuses its user of a service's container (SEC-119), and that no container but the run's own is reached,
 a service's least of all (SBX-43); before it, that the sandbox service install.sh started answers at its port of this machine and no other service at its own (STK-10), that each is ready in its container of the stack (STK-01, STK-06, STK-08), and that
-the user's job executor, the sweep, the orchestrator driver and the web UI's two run beside them (STK-30), with no systemd user unit of the sandbox's at all (INST-158); and that the web UI answers where install.sh without a flag has it (INST-109). The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
+the user's job executor, the sweep and the drivers' containers run beside them (STK-30), with no systemd user unit of the sandbox's at all (INST-158); and that the web UI answers where install.sh without a flag has it. The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
 interface's (SVC-14), in its TLS 1.3 connection with the key of the caller's token (SEC-97).
 
     runtime_check.py CONTEXT     a build context, which a plugin may neither build from nor mount; exit status 1 and why where something is wrong
@@ -82,7 +82,8 @@ def broker(op, **args):
         return json.loads(s.makefile("rb").readline())
 
 
-BESIDE = {"user-executor", "sweep", "orchestrator", "web", "web-server"}  # STK-30: the containers of the stack that are no service's, without --sign-in
+# STK-30: the containers of the stack that are no service's: these two, and the drivers' by their manifests (CMP-14), but those that are handed files of an option's (the sign-in's).
+BESIDE = {"user-executor", "sweep"} | {name for f in (SERVICES.parents[1] / "drivers").glob("*/driver.json") for name, its in json.loads(f.read_text()).get("containers", {}).items() if "handed" not in its}
 
 
 def installed():
@@ -116,13 +117,13 @@ def at_the_web_ui(path, host="127.0.0.1:8787"):
 
 
 def web_ui():
-    """INST-109, WEB-340, SEC-75: the web server hands out the page, and passes the API's requests on to the web driver, which answers a name that is not its own with 403."""
+    """the web server hands out the page, and passes the API's requests on to its driver, which answers a name that is not its own with 403."""
     page, state, strange = at_the_web_ui("/"), at_the_web_ui("/api/state"), at_the_web_ui("/api/state", host="elsewhere.example")
     for name, (status, kind, body) in (("/", page), ("/api/state", state), ("/api/state under another name", strange)):
         print(f"the web UI, {name}: {status} {kind} {body[:120]!r}", flush=True)
-    assert page[0] == 200 and page[1].startswith("text/html") and "<script" in page[2], f"WEB-340: the page is {page[:2]}"
-    assert state[0] == 200 and isinstance(json.loads(state[2]), dict), f"WEB-340: the API is not behind it: {state[:2]}"
-    assert strange[0] == 403, f"SEC-75: a request under another name is answered with {strange[0]}"
+    assert page[0] == 200 and page[1].startswith("text/html") and "<script" in page[2], f"the page is {page[:2]}"
+    assert state[0] == 200 and isinstance(json.loads(state[2]), dict), f"the API is not behind it: {state[:2]}"
+    assert strange[0] == 403, f"a request under another name is answered with {strange[0]}"
 
 
 def there():

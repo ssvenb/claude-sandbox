@@ -17,7 +17,7 @@ run's deletion: for good, or kept while something keeps it.
                                    record marked `"deleted": true`. What failed, as agents.forget_run says it
     sweep_deleted_runs(env, say)   the kept runs that nothing keeps any more deleted for good (SVC-57..
                                    SVC-60, SVC-62): the sweep's container's alone (sweeper.py, SVC-65); its exit status
-    sweep_now(env, say)            one asked of that container (SBX-55): each line it says, its exit status: run.sh --sweep-runs (SVC-61)
+    sweep_now(env, say)            one asked of that container (SBX-55): each line it says, its exit status: run.sh --sweep-runs
 
 A record's keys besides pin's (config.pin): "project" (its project, a project group's run's the one it
 was started on, else ""), "group" (a project group's run's group, else ""), "works_on" (the branch it works on), "role", "parent" (the RUN_ID of the
@@ -87,7 +87,7 @@ def project_files(recs) -> list[str]:
 
 def works_on(rec: dict) -> str:
     """The branch the run works on (SET-82); for a record that keeps none (SET-86), the branch a
-    project group's run was started on (ORC-235), else its own branch name, else ""."""
+    project group's run was started on, else its own branch name, else ""."""
     on = rec.get("on") if isinstance(rec.get("on"), dict) else {}
     return _text(rec.get("works_on")) or _text(on.get("branch")) or _text(rec.get("branch"))
 
@@ -99,7 +99,7 @@ def project_of(rec: dict) -> str:
 
 def target_keys(target: str, works_on: str) -> dict:
     """A new run's target branch as its record keeps it (SET-88): {"target": name}, each `{branch}`
-    replaced by the branch the run works on (SET-16), for a target it is given or its role's
+    replaced by the branch the run works on, for a target it is given or its role's
     (`target`, TARGET_BRANCH as SET-13 resolves it), else {"target_default": True}."""
     return {"target": target.replace("{branch}", works_on)} if target else {"target_default": True}
 

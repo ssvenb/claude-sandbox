@@ -53,7 +53,7 @@ LINGER = 5  # seconds whoever was answered has to go
 BLOCK = 1 << 16
 
 
-def data(data):
+def data(data):  # in a container alone (SVC-50)
     """VS Code's data directory (extensions, settings), with MACHINE applied over what is already
     there: other settings changed in VS Code itself are kept, a file that is not plain JSON (one
     with comments) is replaced. Run in the container: the directory is its to write, so this machine

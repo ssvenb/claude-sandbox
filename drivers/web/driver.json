@@ -1,6 +1,32 @@
 {
   "name": "web",
+  "ordinaryWord": true,
+  "pages": true,
   "description": "The web UI: its driver, behind the web server that hands out the pages, and the Google sign-in in front of both.",
+  "networks": {"web": {"isolated": true}, "signed": {"isolated": true}, "front": {}},
+  "containers": {
+    "web": {"command": ["main.py", "--behind", "@WEB@"], "networks": ["services", "web"], "relay": true},
+    "web-server": {
+      "image": "claude-sandbox-web-server",
+      "recipe": "server/Dockerfile", "takes": ["web", "plugins/*/web", "agents/*/web"],
+      "networks": ["web"],
+      "asked": ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+    },
+    "sign-in": {
+      "image": "quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048",
+      "command": ["--config=/run/sign-in/settings.cfg"],
+      "networks": ["front", "signed"],
+      "after": ["web-server"],
+      "environment": {"SSL_CERT_FILE": "/run/sign-in/authorities.crt", "SSL_CERT_DIR": "/run/sign-in/none"},
+      "handed": {"settings": "/run/sign-in/settings.cfg", "authorities": "/run/sign-in/authorities.crt", "certificate": "/run/sign-in/tls.crt", "key": "/run/sign-in/tls.key"}
+    }
+  },
+  "published": {
+    "asks": "web",
+    "container": "web-server", "port": 8080, "network": "front",
+    "signIn": {"container": "sign-in", "port": 4180, "network": "signed"},
+    "arguments": {"address": "--bind", "port": "--port", "demo_ports": "--insecure-no-login", "names": "--allow-host"}
+  },
   "flags": [
     {"name": "--bind", "value": "HOST", "option": "web.address", "excludes": ["--sign-in"],
      "help": "the web UI is reached at HOST, a name or an address of this machine's (a VPN's, say), in place of loopback, by whoever reaches it and without a login: name a private network's alone, or use --sign-in"},

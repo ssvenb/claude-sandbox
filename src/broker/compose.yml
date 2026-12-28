@@ -1,7 +1,8 @@
 # The stack (ARCHITECTURE.md › The stack): the template of /etc/claude-sandbox/compose.yml, which install-host.sh
-# writes for the one user its broker serves (stack.py render: @UID@, @GID@, @HOME@ and the networks' blocks, @SERVICES@, @WEB@, @SIGNED@, @FRONT@) and which root's stack.py alone
-# brings up. A change of this file counts its version up: ./install.sh then asks for install-host.sh to be run again (STK-09).
-x-claude-sandbox-version: 8
+# writes for the one user its broker serves (stack.py render: @UID@, @GID@, @HOME@ and the networks' blocks, @SERVICES@ here) and which root's stack.py alone
+# brings up. The drivers' containers and networks are not in it: stack.py adds what each driver's manifest declares (`containers`, `networks`, `published`: CMP-14), by the anchors
+# here. A change of this file, or of what a manifest declares there, counts its version up: ./install.sh then asks for install-host.sh to be run again (STK-09).
+x-claude-sandbox-version: 9
 name: claude-sandbox
 
 # What each container is: the user's own, with nothing to gain (SEC-110), and no way from one of its networks to another (SEC-107). stack.py has one made
@@ -30,11 +31,11 @@ x-labels: &labels {claude-sandbox.owner: "@UID@", claude-sandbox.kind: service, 
 x-asked: &asked {interval: 30s, timeout: 10s, retries: 3, start_period: 60s, start_interval: 1s}
 x-connected: &connected {<<: *asked, test: [CMD, test, -e, /tmp/claude-sandbox-ready]}
 
-# A network on which the host has no address (RTM-08), beside `internal`.
+# A network of a driver's on which the host has no address (RTM-08), beside `internal`, so that no process of the host is on it.
 x-isolated: &isolated {com.docker.network.bridge.gateway_mode_ipv4: isolated, com.docker.network.bridge.gateway_mode_ipv6: isolated}
 
-# The web UI's containers ask for one another, and for a demo, by a container's name, which has no dot: with this Docker answers such a name alone, and passes none that it does not know on
-# to the host's name server, whose answer would be a stranger's address (WEB-249, WEB-342, SEC-112). Not `ndots:1`: a name without a dot at its end would be tried with a search domain first.
+# A container that passes requests on asks for another by its name, which has no dot: with this Docker answers such a name alone, and passes none that it does not know on
+# to the host's name server, whose answer would be a stranger's address. Not `ndots:1`: a name without a dot at its end would be tried with a search domain first.
 x-alone: &alone ["ndots:0"]
 
 # What is mounted, each at its place in the home: the sources are what stack.py opened of it, as the broker opens a mount's, and
@@ -43,6 +44,11 @@ x-alone: &alone ["ndots:0"]
 x-key: &key {type: bind, source: /run/claude-sandbox-stack/service.key, target: "@HOME@/.local/state/claude-sandbox/service.key", read_only: true, bind: {create_host_path: false}}
 # Of the containers that are no service's: the environment file, and where the services are (SVC-71).
 x-environment: &environment {type: bind, source: /run/claude-sandbox-stack/environment, target: "@HOME@/.config/claude-sandbox/environment", read_only: true, bind: {create_host_path: false}}
+
+# What a driver's container has mounted, and the sweep's: the driver's token, by which it asks the services, and the environment file.
+x-drivers: &drivers
+  - {type: bind, source: /run/claude-sandbox-stack/driver.token, target: "@HOME@/.local/state/claude-sandbox/driver.token", read_only: true, bind: {create_host_path: false}}
+  - *environment
 
 # The sandbox service comes first, to put the others on the open runs' networks (NET-06), whose containers it knows by the labels
 # claude-sandbox.kind and claude-sandbox.service. It alone has the Docker broker's socket (SEC-111): the directory by its own path, which is root's and which stack.py
@@ -155,80 +161,10 @@ services:
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/interfaces/driver/host/sweeper.py]
     healthcheck: *connected
     logging: {driver: journald, options: {tag: claude-sandbox-sweep}}
-    volumes:
-      - {type: bind, source: /run/claude-sandbox-stack/driver.token, target: "@HOME@/.local/state/claude-sandbox/driver.token", read_only: true, bind: {create_host_path: false}}
-      - *environment
-
-  # The orchestrator driver (ORC-76).
-  orchestrator:
-    <<: *container
-    environment: *asks
-    labels: {claude-sandbox.owner: "@UID@", claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_ORCHESTRATOR:-}"}
-    command: [/opt/venv/bin/python, /opt/claude-sandbox/drivers/orchestrator/main.py]
-    healthcheck: *connected
-    logging: {driver: journald, options: {tag: claude-sandbox-orchestrator}}
-    volumes: &drivers
-      - {type: bind, source: /run/claude-sandbox-stack/driver.token, target: "@HOME@/.local/state/claude-sandbox/driver.token", read_only: true, bind: {create_host_path: false}}
-      - *environment
-
-  # The web driver, whose further arguments are the stack's options. It listens on the network `web` alone (SEC-127); the sandbox service puts it, which it knows by its labels, on the
-  # networks of the demos and of VS Code (NET-03, NET-06).
-  web:
-    <<: *container
-    environment: *asks
-    labels: {claude-sandbox.owner: "@UID@", claude-sandbox.kind: web, claude-sandbox.service: web, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_WEB:-}"}
-    command: [/opt/venv/bin/python, /opt/claude-sandbox/drivers/web/main.py, --behind, "@WEB@"]
-    networks: [services, web]
-    dns_opt: *alone
-    healthcheck: *connected
-    logging: {driver: journald, options: {tag: claude-sandbox-web}}
     volumes: *drivers
 
-  # The web server (WEB-340), the browser's one address. The options say where it is published, on `front`, or that the sign-in is in front of it, on `signed` (NET-11).
-  web-server:
-    <<: *container
-    image: claude-sandbox-web-server
-    labels: {claude-sandbox.owner: "@UID@"}
-    networks: [web]
-    dns_opt: *alone
-    healthcheck: {<<: *asked, test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/"]}
-    logging: {driver: journald, options: {tag: claude-sandbox-web-server}}
-
-  # The Google sign-in (WEB-15), there with an option alone; where it is published and its proxy variables come with that. Its image has no program for a health check: stack.py asks it (STK-06).
-  # It comes after the web server, whose port it may take over. It trusts the authorities it is handed, and none of its image's (STK-36).
-  sign-in:
-    <<: *container
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
-    environment: {SSL_CERT_FILE: /run/sign-in/authorities.crt, SSL_CERT_DIR: /run/sign-in/none}
-    depends_on: [web-server]
-    labels: {claude-sandbox.owner: "@UID@", claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_SIGN_IN:-}"}
-    command: [--config=/run/sign-in/settings.cfg]
-    networks: [front, signed]
-    dns_opt: *alone
-    extra_hosts: ["host.docker.internal:host-gateway"]
-    logging: {driver: journald, options: {tag: claude-sandbox-sign-in}}
-    volumes:
-      - {type: bind, source: /run/claude-sandbox-stack/sign-in.settings, target: /run/sign-in/settings.cfg, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: /run/claude-sandbox-stack/sign-in.authorities, target: /run/sign-in/authorities.crt, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: /run/claude-sandbox-stack/sign-in.certificate, target: /run/sign-in/tls.crt, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: /run/claude-sandbox-stack/sign-in.key, target: /run/sign-in/tls.key, read_only: true, bind: {create_host_path: false}}
-
-# `services`: the services and what asks them, with a way out. `web` and `signed`: two of the web UI's containers each, isolated as the runs' networks are (RTM-08), so that no process of the host
-# is on them (SEC-127, SEC-133). `front`: the one container of the web UI's that is published. Their blocks are the last of the range the broker takes the runs' networks from (INST-144).
+# `services`: the services and what asks them, with a way out. A driver's own follow it. Their blocks are the last of the range the broker takes the runs' networks from (INST-144).
 networks:
   services:
     labels: {claude-sandbox.owner: "@UID@"}
     ipam: {config: [{subnet: "@SERVICES@"}]}
-  web:
-    labels: {claude-sandbox.owner: "@UID@"}
-    internal: true
-    driver_opts: *isolated
-    ipam: {config: [{subnet: "@WEB@"}]}
-  signed:
-    labels: {claude-sandbox.owner: "@UID@"}
-    internal: true
-    driver_opts: *isolated
-    ipam: {config: [{subnet: "@SIGNED@"}]}
-  front:
-    labels: {claude-sandbox.owner: "@UID@"}
-    ipam: {config: [{subnet: "@FRONT@"}]}

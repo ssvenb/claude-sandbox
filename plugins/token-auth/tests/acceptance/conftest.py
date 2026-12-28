@@ -31,14 +31,13 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from support.harness import FakeDocker
+from acceptance import on_its_own
 from acceptance.services import agents_creates
 
-from acceptance.checkout import checkout
+from acceptance.checkout import BASE, TOK
 from acceptance.services import credentials_service, pytest_runtest_call, settings_of  # noqa: F401  the credentials service's daemon
-from interfaces.driver.host import views
 
 # The agent runs on a token of auth.json; plugins off unless a test switches them on.
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
 # A consumer of the token interface that names no provider: what it is answered for each request,
 # one JSON line each, in $PROBE_LOG (PLG-33). Its kinds and requests: $PROBE_ASK ("kind:which …").
@@ -74,6 +73,18 @@ def source(view):
     return {"notes": [json.dumps(a) for a in asked]}
 
 ASK = "github-app:repo github-app:all github-app:granted github-app:host"
+'''
+
+# A plugin that has the run's github-app tokens kept as its credentials: a file of the sandbox's each, minted once every host stage is done and every 40 minutes after (CRED-06).
+KEEPS = '''
+from functools import partial
+
+def register(api):
+    for name, which in (("github-token", "repo"), ("github-token-all", "all"), ("github-permissions", "granted")):
+        api.credential(name, 2400, partial(kept, which))
+
+def kept(which, run):
+    return run.token("github-app", which)
 '''
 
 
@@ -214,15 +225,13 @@ def github_api(sb):
 
 
 @pytest.fixture
-def own_checkout(sb, monkeypatch, credentials_service):  # noqa: F811  the fixture, by name
-    """A checkout of the test's own (acceptance/checkout.py: the repo's plugins, unchanged) with the
-    probe beside them: runs, the view's jobs and the credentials service's daemon start from it, since
+def own_checkout(sb, credentials_service):  # noqa: F811  the fixture, by name
+    """A checkout of the test's own (acceptance/on_its_own.py: this plugin, unchanged, and the stand-ins) with the
+    probe and what has its tokens kept beside them: runs, the view's jobs and the credentials service's daemon start from it, since
     the sandbox runs plugin code only from the checkout it runs from (SEC-28)."""
-    copy = checkout(sb.tmp / "checkout")
+    copy = on_its_own.a_checkout(sb, "plugins/token-auth", credentials_service)
+    copy.plugin("keeps-tokens", {"priority": 12, "scope": "group"}, KEEPS)
     copy.plugin("probe", {"priority": 90, "scope": "group"}, PROBE)
-    monkeypatch.setattr(views, "JOB", copy.job)
-    if credentials_service is not None:
-        credentials_service.root = copy.root
     return copy
 
 
@@ -254,7 +263,7 @@ def run(sb, short_tmp, own_checkout, github_api):
     sb.docker(on_start=f'"{sys.executable}" -I "{sb.tmp / "seen.py"}"\n', on_build=f'date +%s.%N >"{sb.tmp / "built"}"\n')
     sb.env.update(SEEN=str(sb.tmp / "seen.json"), TMPDIR=str(short_tmp))
     auth = settings_of(sb) / "auth.json"
-    auth.write_text(json.dumps({**json.loads(auth.read_text()), "tok": {"type": "claude-token", "token": "t"}}))
+    auth.write_text(json.dumps({**json.loads(auth.read_text()), **TOK}))
     auth.chmod(0o600)
     settings_of(sb)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
     sb.env["PROBE_LOG"] = str(sb.tmp / "probe.jsonl")
@@ -336,14 +345,14 @@ def merge(a: dict, b: dict) -> dict:
     return out
 
 
-def with_tokens(*entries, github=False, probe=True, repo="https://github.com/acme/widgets.git", **plugins):
-    """A configuration whose role's tokens for the group are `entries`: the probe on, github on or off,
+def with_tokens(*entries, kept=False, probe=True, repo="https://github.com/acme/widgets.git", **plugins):
+    """A configuration whose role's tokens for the group are `entries`: the probe on, keeps-tokens on or off,
     the project's repo `repo` (the project file's own `repo`, CFG-04; none: "")."""
     found = {"token-auth": {"tokens": list(entries)}} if entries else {}
     if probe:
         found["probe"] = {"enabled": True}
-    if github:
-        found["github"] = {"enabled": True}
+    if kept:
+        found["keeps-tokens"] = {"enabled": True}
     return {**({"repo": repo} if repo else {}), "plugins": {**found, **plugins}}
 
 
@@ -373,3 +382,5 @@ def faketime(sb):
                                      "NO_FAKE_STAT": "1"})
     env.set = lambda offset: file.write_text(offset + "\n")
     return env
+
+standins = on_its_own.standins("plugins/token-auth")

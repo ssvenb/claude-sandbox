@@ -15,8 +15,7 @@ diff, 3 lines of context): refused for a path that is not among them, before git
     changes.py --diff BASE_BRANCH PATH    (BASE_BRANCH "": the default)
 
 The base is the run's, recorded with it when it started (its container's environment), not the
-view's configuration's, which has no role and so not the targetBranch a run was cut from
-(WEB-126, WEB-196).
+view's configuration's, which has no role and so not the targetBranch a run was cut from.
 """
 import json
 import os

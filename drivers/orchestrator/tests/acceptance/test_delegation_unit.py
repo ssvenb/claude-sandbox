@@ -31,7 +31,7 @@ def hello(d) -> dict:
 
 def test_ORC_58_SVC_02_the_delegation_services_manifest_gives_its_command():
     """ORC-58, SVC-02: the delegation service is one of the stack's containers, whose command src/services/delegation/service.json gives (its name and port:
-    test_service_interface.py); the orchestrator driver is another container of it (ORC-76, STK-30: tests/acceptance/test_stack_file_web.py)."""
+    test_service_interface.py); the orchestrator driver is another container of it (ORC-76, STK-30: tests/real/acceptance/stack/test_stack_file_web.py)."""
     needs_split()
     found = manifest(DELEGATION[0])
     assert isinstance(found.get("command"), str) and found["command"].strip(), f"SVC-02: {found}"

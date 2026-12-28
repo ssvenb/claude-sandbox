@@ -1,5 +1,5 @@
 """drivers/web/domain/signin.py: the agent's hooks are the driver interface's to ask for
-(src/interfaces/tests/unit/test_driver_agents.py); what comes of them, as the server answers it."""
+(src/interfaces/driver/tests/unit/test_driver_agents.py); what comes of them, as the server answers it."""
 import pytest
 from domain import errors, signin
 

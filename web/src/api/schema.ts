@@ -68,7 +68,7 @@ export interface Branch {
   branch: string;
   /** When its last commit was made (ISO 8601) */
   date?: string | null;
-  /** Whether it is the repo's default branch, which no session works on (GH-33, GW-42) */
+  /** Whether it is the repo's default branch, which no session works on */
   default?: boolean | null;
 }
 
@@ -124,13 +124,13 @@ export interface Item {
   url: string;
   title: string;
   ref?: string | null;
-  /** The port a running session serves it on: a live server (dev-server's demo) */
+  /** The port a running session serves it on: a live server (the run's demo, say) */
   port?: number | null;
   /** It answers yet: a demo is listed before its server listens */
   up?: boolean | null;
   /** Why it cannot be opened, in place of its url (WEB-331) */
   unavailable?: string | null;
-  /** It is the run's demo (dev-server's, DEV-74): the dashboard shows it on its branch's heading (WEB-229) */
+  /** It is the run's demo: the dashboard shows it on its branch's heading (WEB-229) */
   demo?: boolean | null;
   /** An icon of the page's drawn before its ref ("vm"); one it lacks, none */
   icon?: string | null;
@@ -183,7 +183,7 @@ export interface NewProject {
 
 /** A session to start: a project's, or a project group's (an orchestrator), on one of the group's projects or none. */
 export interface NewSession {
-  /** The project it runs on; with group, the project the group's run is started on (ORC-231) */
+  /** The project it runs on; with group, the project the group's run is started on */
   project?: string | null;
   /** The project group it runs for instead: an orchestrator, which starts sessions on the group's projects */
   group?: string | null;
@@ -195,7 +195,7 @@ export interface NewSession {
   role?: string | null;
   /** An existing branch its run works on (a pull request's) instead of one of its own */
   branch?: string | null;
-  /** The branch its run's own new branch is cut from (run.sh --base, GW-40) */
+  /** The branch its run's own new branch is cut from (run.sh --base) */
   base?: string | null;
   /** Every session is a chat */
   ui?: "chat";
@@ -249,8 +249,6 @@ export interface PluginManifest {
   enabledBy?: "switch" | "settings";
   requiredAgent?: string | null;
   requiredEnv?: string[];
-  /** Its section of .claude-sandbox.example.json */
-  example?: unknown;
   /** Whether it has a `suggest` command, which POST /api/plugins/<name>/suggestions runs for its controls */
   suggest?: boolean;
   /** The event names it declares (PLG-68), by source: what a role's triggers are offered */

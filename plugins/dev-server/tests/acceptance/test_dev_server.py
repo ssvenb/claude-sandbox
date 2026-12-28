@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › dev-server, DATA-09 and DATA-10 (DEV-02, DEV-51, DEV-52, DEV-55, DEV-57,
-DEV-59..DEV-61, DEV-74, DEV-75, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100, DEV-103), and of the demo's own part in how it is reached (WEB-23, WEB-25). Through the
+DEV-59..DEV-61, DEV-74, DEV-75, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100, DEV-103), and of the demo's own part in how it is reached. Through the
 interfaces they name: the plugin's host stage (plugin.py, as a run's host stage runs it: what it
 hands the sandbox, the demo container it asks Docker for, the run it refuses and what it says), its
 agent stage (agent-init.sh, as the boot sources it), the agent's tools (bin/mcp-server) and the
@@ -230,23 +230,23 @@ def test_DEV_100_no_port_gets_no_demo_container_whatever_the_role(run, docker):
     assert not demo_started(docker)
 
 
-# --- WEB-23, DEV-59, DEV-60, WEB-25: how the demo is reached -----------------------------------------
+# --- DEV-59, DEV-60: how the demo is reached -----------------------------------------
 
 WEB_UI = {"a terminal": {}, "the web UI off loopback": {"SANDBOX_WEB_BIND": "0.0.0.0"},
           "behind the sign-in": {"SANDBOX_WEB_BIND": "127.0.0.1", "SANDBOX_WEB_SUBDOMAINS": "1"}}
 
 
-@pytest.mark.parametrize("web", WEB_UI.values(), ids=WEB_UI)
-def test_WEB_23_DEV_59_no_port_of_the_demo_is_published_and_its_containers_name_is_listed(sb, run, docker, web):
-    """WEB-23, DEV-59: from wherever the run was started, the demo's container is made with no port published
+@pytest.mark.parametrize("started_from", WEB_UI.values(), ids=WEB_UI)
+def test_WEB_23_DEV_59_no_port_of_the_demo_is_published_and_its_containers_name_is_listed(sb, run, docker, started_from):
+    """DEV-59: from wherever the run was started, the demo's container is made with no port published
     on the host; the run's live item, marked as its demo (DEV-60), has the demo's `port` and the container's
     name, by which alone the web UI server finds it, and no address: neither one that the container has, which another's may be later, nor 127.0.0.1."""
-    stage = run({"command": COMMAND, "port": 5173}, **web)
+    stage = run({"command": COMMAND, "port": 5173}, **started_from)
     until(lambda: items(sb), "the demo's item")
     [item] = items(sb)
     [created] = docker.created()
     stage.finish()
-    assert published(created) == {}, f"WEB-23: the demo's container publishes {published(created)}"
+    assert published(created) == {}, f"the demo's container publishes {published(created)}"
     assert (item.get("run_id"), item.get("demo"), item.get("port")) == ("abc123", True, 5173), f"DEV-59, DEV-60: {item}"
     said = json.dumps(item)
     named = [value for value in item.values() if isinstance(value, str) and value.rstrip(".") == "sandbox-demo-abc123"]
@@ -270,14 +270,14 @@ def test_DEV_59_NET_03_NET_04_the_demos_container_is_on_a_network_that_leads_now
 
 
 def test_WEB_25_the_demos_container_is_told_whose_demo_it_is(sb, run, docker):
-    """WEB-25: the demo container's environment has SANDBOX_DEMO_NAME=<RUN_ID>-<port>, by which a web UI
+    """the demo container's environment has SANDBOX_DEMO_NAME=<RUN_ID>-<port>, by which a web UI
     server that runs there knows its own subdomain."""
     stage = run({"command": COMMAND, "port": 5173})
     until(docker.created, "the demo container")
     [created] = docker.created()
     stage.finish()
     given = dict(e.split("=", 1) for e in created["Env"])
-    assert given.get("SANDBOX_DEMO_NAME") == "abc123-5173", f"WEB-25: {sorted(given)}"
+    assert given.get("SANDBOX_DEMO_NAME") == "abc123-5173", f"{sorted(given)}"
 
 
 # --- DEV-61: the demo goes with its run's session ---------------------------------------------------
@@ -319,7 +319,7 @@ def test_DEV_61_SBX_14_the_demo_is_tied_to_the_session_the_sandbox_service_remov
 @pytest.mark.parametrize("settings, demo", [({"port": 5173}, False), ({}, True), ({"port": 5173, "run": False}, True), ({"port": 5173, "command": ""}, True)],
                          ids=["its role has no demo now", "no port now", "not run now", "no command now"])
 def test_WEB_249_SEC_112_a_demo_an_earlier_session_left_listed_is_listed_no_more_once_the_run_starts_again(sb, run, docker, settings, demo):
-    """WEB-249, SEC-112, DEV-59: a session with a demo ends without its exit hook (a power cut), so its demo stays listed, at an
+    """DEV-59: a session with a demo ends without its exit hook (a power cut), so its demo stays listed, at an
     address that may be another container's by now; the run starts again, with no demo: none is listed for it."""
     before = run({"command": COMMAND, "port": 5173})
     until(lambda: items(sb), "the demo's item")
@@ -327,7 +327,7 @@ def test_WEB_249_SEC_112_a_demo_an_earlier_session_left_listed_is_listed_no_more
     stages.closed(before.credentials)  # its process gone: the services take the run as over, and no exit hook has run
     assert items(sb), "the check itself: the demo went with its session"
     run({"command": COMMAND, **settings}, demo=demo)
-    assert items(sb) == [], "WEB-249: the demo of the session before is listed still"
+    assert items(sb) == [], "the demo of the session before is listed still"
 
 
 def kept(sb) -> list[str]:
@@ -456,13 +456,13 @@ def test_DEV_99_a_failing_demo_setup_command_is_warned_and_the_rest_go_on(sb, de
 
 
 @pytest.mark.parametrize("ignored", [".git/x", "node_modules/x.js", "a/b/node_modules/x.js", "pkg/.venv/x",
-                                     "src/__pycache__/x.pyc", "web/dist/app.js"])
+                                     "src/__pycache__/x.pyc", "pages/dist/app.js"])
 def test_DEV_57_a_change_restarts_the_demo_server_but_not_under_tool_directories(sb, demo, ignored):
     """DEV-57: a file under /workspace changes: the demo server restarts; a file under a directory
     named .git, node_modules, .venv, __pycache__ or dist, at any depth, does not."""
     log = sb.tmp / "log"
     (demo.work / ".git").mkdir()
-    for d in ("a/b/node_modules", "node_modules", "pkg/.venv", "src/__pycache__", "web/dist", "src/deep"):
+    for d in ("a/b/node_modules", "node_modules", "pkg/.venv", "src/__pycache__", "pages/dist", "src/deep"):
         (demo.work / d).mkdir(parents=True, exist_ok=True)
     demo([], f"echo server >>{log}; exec sleep 60")
     until(lambda: "server" in lines(log), "the server's start")
@@ -476,29 +476,11 @@ def test_DEV_57_a_change_restarts_the_demo_server_but_not_under_tool_directories
 
 # --- DEV-103: the project's data in the demo container --------------------------------------------
 
-@pytest.mark.parametrize("data_settings", [{}, {"readOnly": False}, {"readOnly": True}],
-                         ids=["readOnly unset", "readOnly false", "readOnly true"])
-def test_DEV_103_the_demo_gets_the_projects_data_read_only_whatever_read_only_says(sb, hosted, docker, data_settings):
-    """DEV-103, SBX-09, SEC-18: a run with a demo (DEV-74) and data-mounts enabled: the demo container
-    gets the project's data directory (DM-01) at /data read-only, whether data-mounts' readOnly is
-    unset, false or true, and nothing else at /data. (What the run's own container gets, and the mode
-    DM-02 gives it, is src/services/tests/acceptance/test_data_dir.py's: the sandbox service mounts it.)"""
-    sb.config({"plugins": {"dev-server": {"command": COMMAND, "port": 5173}, "data-mounts": data_settings}})
-    stage = hosted("data-mounts dev-server", SANDBOX_DEMO="1")
-    until(lambda: items(sb), "the demo's link")
-    stage.finish()
-    data = sb.home / ".local/share/claude-sandbox/data/project"
-    [created] = docker.created()
-    binds = created["HostConfig"].get("Binds") or []
-    at_data = [b for b in binds if b.split(":")[1:2] == ["/data"]]
-    assert at_data == [f"{data}:/data:ro"], binds
-
-
 def test_NET_04_NET_05_the_demo_asks_for_a_network_of_its_own_and_is_on_no_shared_bridge(sb, hosted, docker):
     """NET-04, NET-05: the demo, whose code may fetch what it needs, is registered with a way out (`outbound`), which
     the sandbox service gives it as a network of its own: not Docker's shared bridge, where every container of every
     run reached it, and not none. (What such a network lets through:
-    src/services/tests/acceptance/test_run_networks.py, on a real Docker.)"""
+    src/services/sandbox/tests/acceptance/test_run_networks.py, on a real Docker.)"""
     sb.config({"plugins": {"dev-server": {"command": COMMAND, "port": 5173}}})
     stage = hosted("dev-server", SANDBOX_DEMO="1")
     until(lambda: items(sb), "the demo's link")
@@ -516,7 +498,7 @@ def register(api):
 
 def test_DEV_103_SBX_09_the_demo_gets_the_data_directory_through_the_sandbox_services_sibling_mount(sb, hosted, docker, tmp_path):
     """DEV-103, SBX-09: the demo's data mount is the sandbox service's, not dev-server's: a plugin of the
-    run that is no sibling and not data-mounts calls run.pass_data_dir("/elsewhere", False) (read-write
+    run that is no sibling calls run.pass_data_dir("/elsewhere", False) (read-write
     for the run's container); the demo container gets the project's data directory read-only at
     /elsewhere, and nothing at /data (dev-server mounts nothing of it itself)."""
     import shutil

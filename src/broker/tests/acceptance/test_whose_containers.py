@@ -1,6 +1,6 @@
 """Acceptance tests of whose a container is, asked of the Docker broker itself (SECURITY.md: SEC-119; ARCHITECTURE.md › Whose a container is), for step 1 of part 4.3b2 of stage 4: as whoever took over the sandbox service, or a program of the
 user's, would ask, on the broker's socket and past every check of the sandbox service's (SBX-51, SBX-53), over a real Docker. What makes a container the services' in the eyes of the sandbox service, of Docker Compose and of root's stack.py is
-a label or a name: the broker makes none with either, whether the request or the image brings it. The stack's own containers, on a host that has one: tests/acceptance/test_stack_whose.py.
+a label or a name: the broker makes none with either, whether the request or the image brings it. The stack's own containers, on a host that has one: tests/real/acceptance/stack/test_stack_whose.py.
 
 Two hold before the step already and are to go on holding: Compose's label named in a request (the broker takes no label but the sandbox's), and what only looks like the services'.
 

@@ -1,0 +1,9 @@
+{
+  "needs": "pages",
+  "parts": [
+    {"part": "integration tests", "take": ["integration"]},
+    {"part": "session windows and demos", "take": ["acceptance/test_session_windows.py", "acceptance/test_demo_links.py"], "dist": "load", "browsers": "firefox webkit"},
+    {"part": "sessions and settings", "take": ["acceptance/test_web_sessions.py", "acceptance/test_web_settings.py", "acceptance/test_delete_dialog.py", "acceptance/test_delete_prompt.py", "acceptance/test_pr_resume.py"], "dist": "load"},
+    {"part": "other tests"}
+  ]
+}

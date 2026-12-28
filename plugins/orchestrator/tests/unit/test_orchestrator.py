@@ -6,6 +6,7 @@ import importlib.util
 import json
 
 import pytest
+from interfaces.plugin.host import plugins
 from support.harness import REPO
 
 WHERE = "credproxy=credproxy:17814,delegation=delegation:17815"  # as an orchestrator's container is handed it (SBX-36)
@@ -84,7 +85,7 @@ def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_service_is_ther
                 CLAUDE_SANDBOX_SERVICES=WHERE, ORCHESTRATES="1").ok()
     servers = json.loads(run.out.splitlines()[-1])
     # ORC-102: the agent waits longer for a tool call than wait_sessions may take (600 s)
-    assert servers == {"orchestrator": {"command": "env", "args": [f"CLAUDE_SANDBOX_SERVICES={WHERE}", "python3", str(REPO / "plugins/orchestrator/bin/orchestrator-mcp")],
+    assert servers == {"orchestrator": {"command": "env", "args": [f"CLAUDE_SANDBOX_SERVICES={WHERE}", "python3", str(plugins.ROOT / "orchestrator/bin/orchestrator-mcp")],
                                         "timeout": 900_000}}
     assert "## You are an orchestrator" in run.prompt and "list_sessions" in run.prompt
     assert "`wait_sessions`" in run.prompt and "`delete_session`" in run.prompt
@@ -99,7 +100,7 @@ def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_service_is_ther
 
 
 def test_an_agent_that_gives_a_tool_call_less_time_has_the_server_wait_within_it(sb):
-    """ORC-102: the agent's agent_mcp_tool_limit (deepseek's 60 s, which no server config raises) goes to the server."""
+    """ORC-102: the agent's agent_mcp_tool_limit (60 s, say, which no server config raises) goes to the server."""
     run = sb.sh('agent_mcp_tool_limit 60; ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf %s "$AGENT_MCP_SERVERS"',
                 CLAUDE_SANDBOX_SERVICES=WHERE, ORCHESTRATES="1").ok()
     assert json.loads(run.out.splitlines()[-1])["orchestrator"]["args"][3:] == ["--agent-limit", "60"]

@@ -190,8 +190,7 @@ def _operation_error(op: dict) -> GceError | None:
 
 def google_token(service_account: str, credential_file: str):
     """A function returning a cloud-platform access token for service_account, minted as the host's
-    application default credentials (or as credential_file, a workload identity federation config),
-    as token-auth's gcp-service-account does; re-minted before it lapses."""
+    application default credentials (or as credential_file, a workload identity federation config),; re-minted before it lapses."""
     import google.auth
     import google.auth.transport.requests
     from google.auth import identity_pool, impersonated_credentials
@@ -280,7 +279,7 @@ class Entries:
     def remove(self, key: str) -> None:
         self.data.remove("run", key)
 
-    def path(self, key: str) -> str | None:
+    def path(self, key: str) -> str | None:  # in a container alone (SVC-50)
         text = self.get(key)
         if text is None:
             return None

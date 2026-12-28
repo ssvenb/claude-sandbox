@@ -1,5 +1,5 @@
-"""agents/claude/host/models.py: the models Anthropic's API lists, for a role's model (WEB-187),
-asked with the credential the group's runs use, which never comes out of it (WEB-188)."""
+"""agents/claude/host/models.py: the models Anthropic's API lists, for a role's model,
+asked with the credential the group's runs use, which never comes out of it."""
 import json
 import os
 import time
@@ -54,7 +54,7 @@ def test_without_a_token_your_login_lists_them(tmp_path):
 
 
 def test_no_credential_no_answer_or_an_error_is_said_without_the_secret(tmp_path):
-    """WEB-189: why they cannot be listed."""
+    """Why they cannot be listed."""
     get = answering()
     out = models.main({"CLAUDE_HOME_MOUNT": "0"}, get)
     assert "no credential to list them with" in out["error"] and get.asked == []
@@ -68,7 +68,7 @@ def test_no_credential_no_answer_or_an_error_is_said_without_the_secret(tmp_path
 
 @pytest.mark.parametrize("off", ["0", "false", "no", "off"])
 def test_your_login_is_not_sent_while_the_mount_is_off_as_the_agent_reads_it(tmp_path, off):
-    """WEB-188: the credential the group's runs use; agent.py's off (any of its words) is off here
+    """SEC-144: the credential the group's runs use; agent.py's off (any of its words) is off here
     too, and a value it refuses is the list's error."""
     (tmp_path / "claude").mkdir()
     (tmp_path / "claude/.credentials.json").write_text(json.dumps({"claudeAiOauth": {
@@ -83,7 +83,7 @@ def test_your_login_is_not_sent_while_the_mount_is_off_as_the_agent_reads_it(tmp
 
 
 def test_a_redirect_is_the_lists_error_and_never_followed(tmp_path, monkeypatch):
-    """WEB-188: the credential goes to Anthropic's /v1/models alone, not to where a 3xx points."""
+    """SEC-144: the credential goes to Anthropic's /v1/models alone, not to where a 3xx points."""
     env = {"CLAUDE_AUTH": "team", "SANDBOX_SETTINGS_DIR": auth_file(tmp_path, {"team": {"type": "claude-token", "token": "sk-ant-oat-secret"}})}
     with redirecting() as (url, asked):
         monkeypatch.setattr(models.routes, "API", url)

@@ -34,8 +34,8 @@ def secrets(tmp_path):
 # --- volumes ---------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name, place", [
-    ("home/claude/0a1b2c", f"{STATE}/agent/homes/claude/0a1b2c"), ("data/My project", f"{SHARE}/data/My project"),
-    ("plugin/vs-code/0a1b2c/data", f"{SHARE}/plugins/vs-code/0a1b2c/data")])
+    ("home/an-agent/0a1b2c", f"{STATE}/agent/homes/an-agent/0a1b2c"), ("data/My project", f"{SHARE}/data/My project"),
+    ("plugin/a-plugin/0a1b2c/data", f"{SHARE}/plugins/a-plugin/0a1b2c/data")])
 def test_a_volume_is_made_at_its_place_closed_to_others_and_one_there_is_left_as_it_is(volumes, tmp_path, name, place):
     volumes.create(name, {})
     assert volumes.within(name) == str(tmp_path / place) and mode(tmp_path / place) == mode((tmp_path / place).parent) == 0o700
@@ -47,7 +47,7 @@ def test_a_volume_is_made_at_its_place_closed_to_others_and_one_there_is_left_as
     assert volumes.remove(name) is True and volumes.remove(name) is False and volumes.list({}) == []
 
 
-@pytest.mark.parametrize("name", ["home/claude/../x", "home/claude/0a1b2", "home/Claude/0a1b2c", "data/..", "data/a/b", "data/a\0b", "plugin/p/0a1b2c",
+@pytest.mark.parametrize("name", ["home/an-agent/../x", "home/an-agent/0a1b2", "home/An-agent/0a1b2c", "data/..", "data/a/b", "data/a\0b", "plugin/p/0a1b2c",
                                   "plugin/p/0a1b2c/.x", "plugin/p/0a1b2c/" + "x" * 65, "workspace/x", "etc/passwd", "sandbox/x"])
 def test_a_name_of_no_kind_is_refused_and_makes_nothing(volumes, tmp_path, name):
     for ask in (lambda: volumes.create(name, {}), lambda: volumes.within(name), lambda: volumes.remove(name)):

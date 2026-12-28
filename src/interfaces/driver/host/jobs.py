@@ -151,7 +151,7 @@ def main(argv: list[str]) -> int:
         return 2
     how, fn, is_bare = found
     as_job()  # LOG-16: no info or debug line on its standard error
-    if argv[1] != "page-command":  # that one runs in the empty directory its executor gave it (MIR-07)
+    if argv[1] != "page-command":  # that one runs in the empty directory its executor gave it
         os.chdir(SANDBOX)
     if is_bare:
         bare()

@@ -9,7 +9,9 @@
 ; "Stop with an error message" is a stop: run.sh starts no session and attaches to none after it.
 
 (sections
-  "REQUIREMENTS.md: Installation and running › Sessions"
+  "drivers/cli/spec/REQUIREMENTS.md: Installation and running › Sessions"
+  "src/services/sandbox/spec/REQUIREMENTS.md: Installation and running › Sessions"
+  "web/spec/REQUIREMENTS.md: Installation and running › Sessions"
   "REQUIREMENTS.md: Installation and running › Host prerequisites")
 
 ; --- the situation ---------------------------------------------------------------------------------------
@@ -69,8 +71,8 @@
 
 ; --- Sessions --------------------------------------------------------------------------------------------
 
-(clause INST-01@aaabd22a34b5 (and runs-a-run tty (not live)) (starts yes) (attaches yes))
-(clause INST-147@6d4078924b4e (and taken (or tty (= mode m-chat))) (session ends) (said runs-already))
+(clause INST-01@030a75098cb6 (and runs-a-run tty (not live)) (starts yes) (attaches yes))
+(clause INST-147@533770f4b413 (and taken (or tty (= mode m-chat))) (session ends) (said runs-already))
 (clause INST-148@76459eff98b7 (and ending (or tty (= mode m-chat))) (first-hook after-other))
 (clause INST-116@7cbf9815acc7 (and runs-a-run tty live (not web-session)) (starts no) (attaches yes))
 (clause INST-02@b92355a70e3b (and attached (or (= end closes) (= end detaches))) (session runs))
@@ -82,8 +84,8 @@
 (clause INST-114@7bf53520d3e5 (and attached (= end run-ends)) (removed yes))
 (clause INST-06@e29328ba8f25 (and stop known) (session ends) (removed yes) (status zero))
 (clause INST-110@1a7d8dcc2c42 (= mode m-list) (lists yes) (status zero))
-(not-modelled INST-143@0d09265f89a6 "a standalone fact: what one listed line holds for an orchestrator's run on a project; the model's outcome is whether run.sh lists, not what a line says")
-(clause INST-111@5cd3848a10e2 (= mode m-chat) (starts yes) (status of-run))
+(not-modelled INST-143@05a4f01ac5e8 "a standalone fact: what one listed line holds for an orchestrator's run on a project; the model's outcome is whether run.sh lists, not what a line says")
+(clause INST-111@29c8548adc32 (= mode m-chat) (starts yes) (status of-run))
 (clause INST-07@737805307d37 (and (or runs-a-run attach) (not tty))
   (starts no) (attaches no) (error yes) (status one))
 (clause INST-112@f18c2ea3b302 (and (or attach stop) (not known)) (attaches no) (error yes) (status one))
@@ -92,11 +94,12 @@
 
 ; --- Host prerequisites ----------------------------------------------------------------------------------
 
-(not-modelled INST-141@d81a03525685 "a standalone fact (where the session folders are, fixed under HOME, and at which address the session daemon is reached): no outcome of a run.sh call")
+(not-modelled INST-141@44c77c17f6b6 "a standalone fact (where the session folders are, fixed under HOME, and at which address the session daemon is reached): no outcome of a run.sh call")
 (not-modelled INST-142@24a4872a6afb "which session daemon a call reaches (the sandbox service's container, never one a process starts): the model takes the session daemon as one, no outcome of a run.sh call tells them apart")
-(not-modelled INST-08@53f7bdd8b45b "a standalone fact (what the host needs): no outcome of a run.sh call")
+(not-modelled INST-08@c557014d4fc8 "a standalone fact (what the host needs): no outcome of a run.sh call")
 (not-modelled INST-99@6c7555db37ed "a standalone fact (no bash needed): what the host side is written in, not what a call does")
-(not-modelled INST-100@691e5994c50a "a standalone fact (which shell scripts the host side has), not what a call does")
-(not-modelled INST-101@30ee6a0c5b6f "a standalone fact (what the launchers run under and do), not what a call does")
-(not-modelled INST-09@c85521ed2a48 "a host prerequisite of an option; the refusal without Sysbox is VIRT-03's, outside the modelled sections")
-(not-modelled INST-162@a45a21b1a37f "whom run.sh asks, and that it opens no file: how it does its work, no outcome of a call")
+(not-modelled INST-100@a15b2d7adcdc "a standalone fact (which shell scripts the host side has), not what a call does")
+(not-modelled INST-101@b65fa8f4b268 "a standalone fact (what the launchers run under and do), not what a call does")
+(not-modelled INST-09@ba733ad07ab7 "a host prerequisite of an option; the refusal without Sysbox is VIRT-03's, outside the modelled sections")
+(not-modelled INST-162@17f3f02f6c33 "whom run.sh asks, and that it opens no file: how it does its work, no outcome of a call")
+(not-modelled INST-163@c0975b5759bd "what run.sh --log prints: a standalone fact, no outcome of a start, an attachment or a stop")

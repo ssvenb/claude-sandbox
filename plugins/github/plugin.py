@@ -1,6 +1,6 @@
 """The github plugin's host side: what is GitHub's of a project, with the GitHub tokens it asks the
 token interface for (naming no plugin: an enabled one that provides github-app tokens answers,
-token-auth's role `tokens` in a run, its group `hostTokens` in the view).
+for a run by its role, for the view by its group).
 
     on_start      the host the run's tokens are for (GITHUB_HOST), where an enabled plugin provides them
     credentials   the run's github-token (its repo), github-token-all (every repo of the App) and
@@ -55,7 +55,7 @@ FAILED = ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STAR
 RUNNING = ("PENDING", "EXPECTED")
 CLOSED_FROM = "Closed from the sandbox's web UI, with the session that worked on it."
 NUMBER = re.compile(r"[1-9][0-9]{0,9}")
-# A branch's name, as the delegation contract takes one (ORC-82).
+# A branch's name, as the delegation contract takes one.
 BRANCH = re.compile(r"(?![-./])(?!.*\.\.)(?!.*//)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}(?<![./])")
 
 
@@ -186,7 +186,7 @@ def pulls(view):
     items = []
     for pr in found["open"]:
         number = pr["number"]
-        # A fork's branch is not origin's: it offers no Start from this branch (WEB-274, GW-40), nor ties to a run.
+        # A fork's branch is not origin's: it offers no Start from this branch, nor ties to a run.
         branch = {} if pr.get("isCrossRepository") else {"branch": pr["headRefName"]}
         item = {"ref": f"#{number}", "title": pr["title"], "url": pr["url"], **branch,
                 "sha": pr.get("headRefOid"), "section": "Pull requests",
@@ -319,7 +319,7 @@ def resolve_task(issue: dict) -> str:
 
 def issues(view):
     """The open issues, each with a Resolve: as this machine's resolveRole where it names one
-    (GH-19, WEB-176), else as the role the page asks for."""
+    (GH-19), else as the role the page asks for."""
     project = _project(view)
     if project is None:
         return {}
@@ -343,7 +343,7 @@ def branches(view):
     if found["more"]:  # bounded, so a source keeps to its time: said, never silently short
         view.note(f"github branches: the repo has more than {len(found['branches'])} branches; "
                   "the start box lists those with the newest commits")
-    # The repo's default branch, marked, for the start box to leave out (GH-33, WEB-30): listed even
+    # The repo's default branch, marked, for the start box to leave out (GH-33): listed even
     # where it is not among the newest.
     listed = [{"branch": b["name"], "date": b["date"], **({"default": True} if b["name"] == found.get("default") else {})}
               for b in found["branches"]]
@@ -376,7 +376,7 @@ def _acting(view):
         raise ValueError(f"the project has no repo on GitHub (its repo: {view.repo or 'none'})")
     if project.token is None:
         why = view.notes[-1] if view.notes else ""
-        raise ValueError(f"the project's configuration without a role has no {TOKEN} token (token-auth's hostTokens)"
+        raise ValueError(f"the project's configuration without a role has no {TOKEN} token"
                          + (f": {why}" if why else ""))
     return project
 

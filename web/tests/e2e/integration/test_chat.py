@@ -1,5 +1,5 @@
 """The web UI in a real browser (a session's chat: what the agent says and does, its commands, calls, messages and questions; fonts and day or night), on the dashboard of
-web/tests/e2e/conftest.py (`board`)."""
+tests/support/board.py (`board`)."""
 import json
 
 from support.browser import new_session, opens_tab, state
@@ -31,7 +31,7 @@ def test_a_chat_draws_what_the_agent_says_and_does(board):
 
     assert tab.inner_text(".turn") == "4 s · $0.10 · 3% context"
     assert " ".join(tab.inner_text("#plan summary").split()) == "Plan All done 3 of 3"
-    assert tab.inner_text("header .who span") == f"proj / {state(board)[0]['run_id']} / claude, fable"
+    assert tab.inner_text("header .who span") == f"proj / {state(board)[0]['run_id']} / {board.agent}, fable"
 
     assert tab.query_selector("#suggest") is None  # no next prompt is offered
     tab.fill("#input", "now fail")
@@ -48,14 +48,14 @@ def test_a_chat_draws_what_the_agent_says_and_does(board):
 def test_a_chat_offers_the_agents_commands_models_and_efforts_and_can_interrupt_it(board):
     """WEB-213, WEB-214, WEB-216: the model and the effort it runs on, each a dropdown, a pick told its agent."""
     tab = opens_tab(board, lambda: new_session(board))
-    tab.wait_for_selector("header .who span:has-text('claude, fable')")
+    tab.wait_for_selector(f"header .who span:has-text('{board.agent}, fable')")
     assert (tab.input_value("#model"), tab.input_value("#effort")) == ("fable", "medium")
     assert tab.locator("#model option").all_inner_texts() == ["Fable (Fable 5.2)", "Opus (Opus 5.5)"]
     assert tab.locator("#effort option").all_inner_texts() == ["low", "medium", "high"]
     # The page heard its models as the agent said them; the server, which checks a pick against them, gathers changes for a moment first.
     assert until(lambda: state(board)[0]["model"] == "fable"), "the server never had what the agent offers"
     tab.select_option("#model", "opus")
-    tab.wait_for_selector("header .who span:has-text('claude, opus')")  # the agent took it
+    tab.wait_for_selector(f"header .who span:has-text('{board.agent}, opus')")  # the agent took it
     tab.select_option("#effort", "high")
 
     tab.type("#input", "/")  # its commands and skills, as in the terminal

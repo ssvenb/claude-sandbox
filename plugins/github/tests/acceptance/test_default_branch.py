@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › github: GH-33, the repo's default branch named in
-the project's view for the start box (WEB-30), as the polling service composes the view.
+the project's view for the start box, as the polling service composes the view.
 
 GitHub here is support.plugins' `github` stand-in behind a front of this file's own that also answers
 the repo's default branch as GitHub does, however the plugin asks it: GraphQL's
@@ -16,7 +16,7 @@ import urllib.request
 
 import pytest
 
-POLL = {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}
+POLL = {"a-github-provider": {"groupTokens": [{"kind": "github-app", "auth": "coder"}]}}
 DEFAULT = "trunk-of-r"  # the repo's default branch: a name no other part of the view would give
 BRANCHES = [{"name": n, "target": {"committedDate": d}} for n, d in (  # as GitHub's GraphQL lists them
     ("feature/x", "2026-12-18T10:00:00Z"), (DEFAULT, "2026-12-17T10:00:00Z"), ("release/1", "2026-12-16T10:00:00Z"))]

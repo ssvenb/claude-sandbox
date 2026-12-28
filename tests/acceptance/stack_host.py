@@ -7,7 +7,7 @@ the machine the tests run on: neither its Docker, nor its systemd, nor a stack i
     Host()                   one, booted: a user NAME with lingering on, this checkout at `.checkout`, a git repository with one commit (`.commit`); with `of=<commit>` an earlier
                              version's (BEFORE), as this repository's history has it, until `.updated()` puts this checkout in its place
       .sh(command, user=)    a shell command there, as root unless `user` says who: its output; `.run(…)` the same with its exit status, `.said`
-      .install_host(*args)   sudo ./install-host.sh --user NAME …; `.install(*args)`  ./install.sh --yes --no-launchers --skip web … as NAME
+      .install_host(*args)   sudo ./install-host.sh --user NAME …; `.install(*args)`  ./install.sh --yes --no-launchers --skip DRIVER … as NAME, without the driver that hands out the pages
       .ask(op, **args)       one request on the broker's socket, one of the stack's (`stack.…`) on its own (or `at=`), as NAME (or `who=`), on its wire: {"result"} or {"error", "refused"?}
       .service(name)         Docker's own word on the service's container (None: there is none); `.containers()` every one there is, by its name
       .build(tag, recipe)    an image NAME has the broker build of that recipe, as any program of theirs may: the build's exit status
@@ -47,6 +47,7 @@ from support.harness import REPO
 
 from acceptance.real_docker import docker, engine
 from acceptance.services import PORTS, signed
+from acceptance.stack_stub import OF_DRIVERS, OF_THE_PAGES, WITH_THE_SIGN_IN
 
 NAME, UID, GID = "nina", 1234, 1235  # an ordinary user, whose IDs are no image's own
 HOME = f"/home/{NAME}"
@@ -154,7 +155,8 @@ class Done:
 
 class Host:
     checkout = f"{HOME}/sandbox checkout"  # a space in it, as a user's may have
-    left_out: tuple[str, ...] = ("web", "web-server", "sign-in")  # of the compose file's containers those that install.sh's flags leave out: `.install()` skips the web driver (INST-26); web_stack.py's hosts have it
+    # Of the compose file's containers those that install.sh's flags leave out: `.install()` skips the driver that hands out the pages (INST-26); web_stack.py's hosts have it.
+    left_out: tuple[str, ...] = tuple(c for its in (OF_DRIVERS, WITH_THE_SIGN_IN) for c in its[OF_THE_PAGES])
 
     def __init__(self, of: str | None = None):
         tar = earlier(of) if of else None
@@ -234,7 +236,7 @@ rm -rf {new} {new}.index""", user=NAME)
         return self.run(f"cd / && {shlex.quote(self.checkout)}/install-host.sh --user {user} {shlex.join(args)}", env=given, timeout=600)
 
     def install(self, *args, env: dict | None = None) -> Done:
-        return self.run(f"{shlex.quote(self.checkout)}/install.sh --yes --no-launchers --skip web {shlex.join(args)}", user=NAME, env=env, timeout=1200)
+        return self.run(f"{shlex.quote(self.checkout)}/install.sh --yes --no-launchers --skip {OF_THE_PAGES} {shlex.join(args)}", user=NAME, env=env, timeout=1200)
 
     # --- the broker and Docker ------------------------------------------------------------------------------
 

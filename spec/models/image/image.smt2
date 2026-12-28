@@ -8,7 +8,8 @@
 ; finds it once it may check (INST-32): another session may just have built the same image.
 
 (sections
-  "REQUIREMENTS.md: Installation and running › Image build")
+  "plugins/project-setup/spec/REQUIREMENTS.md: Installation and running › Image build"
+  "src/services/sandbox/spec/REQUIREMENTS.md: Installation and running › Image build")
 
 ; --- the situation ---------------------------------------------------------------------------------------
 
@@ -62,8 +63,8 @@
 (clause INST-31@07d5c8c051a1 rebuilds (docker-build runs))
 (clause INST-31@07d5c8c051a1 built (container started))
 (clause INST-32@34a8d2380634 (and runsh other-build) (waits yes))
-(clause INST-33@162d272e9d4e (and runsh (or (not group-run) on-project)) (tag-name per-project))
-(clause INST-33@162d272e9d4e (and runsh group-run (not on-project)) (tag-name per-group))
+(clause INST-33@7c9bfb9914f4 (and runsh (or (not group-run) on-project)) (tag-name per-project))
+(clause INST-33@7c9bfb9914f4 (and runsh group-run (not on-project)) (tag-name per-group))
 (not-modelled INST-132@4bb316855401 "a fact across sessions (two tags differ): the model's situation is one session's")
 (clause INST-34@475d634d5127 built (tag moved))
 (clause INST-46@d7e1f400f5c7 runsh (start-removal yes))
@@ -72,13 +73,13 @@
 (not-modelled INST-136@b48000dd261a "which images are old, not when they are removed (INST-46, INST-137 are)")
 (clause INST-137@03c5baa1482e (and starts (not other-build-at-end)) (end-removal yes))
 (clause INST-137@03c5baa1482e (and starts other-build-at-end) (end-removal deferred))
-(not-modelled INST-135@8b5762708f8c "programs other than a session's run, and which images it may remove, are not the model's situation (one session's start)")
+(not-modelled INST-135@3dcba080ad53 "programs other than a session's run, and which images it may remove, are not the model's situation (one session's start)")
 (not-modelled INST-138@ec8c97bd5164 "which images go (INST-136's old ones), not when: INST-46 and INST-137 decide that")
-(not-modelled INST-134@96ce7d312b4a "what the build inputs are, not whether they changed (the situation's up-to-date)")
+(not-modelled INST-134@3f004fea7a4c "what the build inputs are, not whether they changed (the situation's up-to-date)")
 (clause INST-35@841e9fdf90cc (and runsh up-to-date) (docker-build skipped) (container started))
 (clause INST-36@47aaf0871031 (and runsh up-to-date newer-base) (base earlier))
 (clause INST-133@bb301415b7a3 built (base newest))
-(clause INST-37@1fdcf1f6e532 manual (docker-build runs))
+(clause INST-37@c4e336ff3d4c manual (docker-build runs))
 (clause INST-38@5572a27aa1f7 (and builds (or (= tools absent) (= tools empty))) (recipe-tools none))
 (clause INST-47@55910c5521a7 (and builds (= tools recipes)) (recipe-tools named))
 (clause INST-130@5859228b94ac (and rebuilds build-fails) (container none) (tag kept) (exit-status build-status))

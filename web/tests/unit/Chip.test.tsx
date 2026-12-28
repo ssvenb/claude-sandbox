@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { Chip, StatusMark } from '@ui/components/common/Chip';
-import { item } from './fixtures';
+import { item } from '@testing/fixtures';
 
 describe('Chip', () => {
   it('links to its item by its ref, with its status mark spelled out and its tooltip', () => {

@@ -1,6 +1,6 @@
 """The dev-server plugin's host side: the project's server command, from its config —
 
-    { "plugins": { "dev-server": { "command": "pnpm dev --host 0.0.0.0 --port 3000", "port": 3000,
+    { "plugins": { "dev-server": { "command": "HOST=0.0.0.0 PORT=3000 pnpm dev", "port": 3000,
                                    "demoSetup": ["./scripts/seed-demo-data"],
                                    "ignore": [".next", "next-env.d.ts"] } } }
 
@@ -9,12 +9,12 @@ there is published. With a port, and where the run's role has `demo` on (SANDBOX
 DEV-74), it runs a second time for you: once the run's container is up, a sibling one from the same
 image serves the agent's checkout (the run's mirror), runs demoSetup first, restarts the command when
 a file changes that neither git nor .ignore's name patterns ignore (bin/demo-server), and the web UI
-relays to it (WEB-23: no port of it is published): a button in its chat, a demo tag on its branch's
-heading in the dashboard's running now (WEB-229). At most one
+relays to it (no port of it is published): a button in its chat, a demo tag on its branch's
+heading in the dashboard's running now. At most one
 running session of a branch has one: the core refuses another before it starts (the branch's demo
 lock, DEV-80). The manifest's `demo` names the settings the core needs on to give a run one. The
 agent's code runs in there, never on this machine. It gets what the sibling plugins hand the
-sandbox, and with .agentHome true the agent's home (the run's copy of your ~/.claude, when the
+sandbox, and with .agentHome true the agent's home (the run's copy of your agent's config directory, when the
 sandbox has it too: settings and conversations, never your login), never the App key or the host's
 Docker socket.
 
@@ -26,7 +26,7 @@ it to anything else is refused (DEV-94).
                   once the run's container runs, tied to the run's session: the sandbox service removes
                   it with that (DEV-61); the exit hook takes its link away
     demos         each run's demo, as `live` items (every 2 s): a button in its session's chat, and a
-                  demo tag on its branch's heading in the dashboard's running now (WEB-229), as the
+                  demo tag on its branch's heading in the dashboard's running now, as the
                   runs' host stages keep them: each run's entry `items` in the plugin data service (DATA-09)
 """
 import json
@@ -111,7 +111,7 @@ def start(run):
     # What the sibling plugins hand the sandbox (plugin_siblings: a proxy's routes, certificates,
     # Sysbox and its Docker daemon): the demo container takes their spec entries and runs their
     # container stages (bin/demo-server). And, with .agentHome true, the agent's home
-    # (AGENT_HOME_SPEC: Claude's copy of your ~/.claude, without your login: DEV-66).
+    # (AGENT_HOME_SPEC: the run's copy of your agent's config directory, without your login: DEV-66).
     siblings = run.plugin_siblings()
     spec = list(run.plugin_spec(*siblings))
     if home:
@@ -129,7 +129,7 @@ def start(run):
                "mounts": base["mounts"] + [{"source": {"volume": mirror}, "target": "/workspace", "readonly": False}],
                "outbound": True,  # what it serves may fetch what it needs, over a network of its own (NET-04)
                "served": True,  # and the web UI reaches it, over another (NET-03)
-               "env": {**base["env"], "SANDBOX_DEMO_NAME": f"{run_id}-{port}",  # whose demo it is, for a web UI in there (WEB-25)
+               "env": {**base["env"], "SANDBOX_DEMO_NAME": f"{run_id}-{port}",  # whose demo it is, for a web UI in there
                        "DEMO_SERVER_PLUGINS": " ".join(siblings), "HOST_UID": str(os.getuid()),
                        "DEMO_SERVER_COMMAND": command, "DEMO_SERVER_IGNORE": json.dumps(ignore),
                        "DEMO_SERVER_SETUP": json.dumps(setup, separators=(",", ":"), ensure_ascii=False)}}
@@ -157,7 +157,7 @@ def start(run):
             run.register_container({**request, "image": image})
             if stop.is_set():  # the run ended meanwhile, and the container with it: no link
                 return
-            # Where the web UI relays to, by the container's name (DEV-59); the link is the web UI's to make (WEB-332).
+            # Where the web UI relays to, by the container's name (DEV-59); the link is the web UI's to make.
             publish(run, {"run_id": run_id, "ref": "demo", "demo": True, "port": port, "container": name,
                           "title": f"The run's checkout, served by {name}"})
             note("info", f"run {run_id}: the demo {name} serves at its port {port}")

@@ -135,8 +135,8 @@ services_back() {
 }
 trap services_back EXIT
 
-# The permissions plugin's docker option (off by default) runs its sandboxes under Sysbox, for a Docker
-# daemon of its own. The same check as plugins/virtualization/plugin.py: the binary alone is not enough, Docker must list the runtime.
+# A sandbox with a Docker daemon of its own (a plugin's option, off by default) runs under Sysbox. The same check as
+# the run's (runtime.info): the binary alone is not enough, Docker must list the runtime.
 step "Sysbox"
 sysbox_registered() { docker info --format '{{range $name, $_ := .Runtimes}}{{$name}} {{end}}' 2>/dev/null | grep -qw sysbox-runc; }
 # A pinned version the caller asked for is a failure where it does not install, not a warning.
@@ -166,7 +166,7 @@ else
   elif have sysbox-runc; then why="Sysbox ${sysbox_installed:-of an unknown version} is installed, not the pinned $SYSBOX_VERSION"
   else why="sysbox-runc is missing"; fi
   if ! have dpkg; then
-    warn "$why, and this is no .deb host: install Sysbox (https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md), or switch the permissions plugin's docker option off in your projects."
+    warn "$why, and this is no .deb host: install Sysbox (https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md), or give no project's sandboxes a Docker daemon of their own."
   else
     arch=$(dpkg --print-architecture)
     if [ -n "$SYSBOX_VERSION" ]; then
@@ -180,7 +180,7 @@ else
     tmp=$(mktemp -d) && chmod 755 "$tmp"
     if [ -z "$deb" ] || ! curl -fsSLo "$tmp/sysbox.deb" "$deb"; then
       rm -rf "$tmp"
-      sysbox_failed "Sysbox's .deb did not download (${deb:-no release found}): sandboxes with the permissions plugin's docker option on will not start until it installs."
+      sysbox_failed "Sysbox's .deb did not download (${deb:-no release found}): sandboxes with a Docker daemon of their own will not start until it installs."
     elif [ -n "$SYSBOX_SHA256" ] && ! printf '%s  %s\n' "$SYSBOX_SHA256" "$tmp/sysbox.deb" | sha256sum -c --status; then
       actual=$(sha256sum "$tmp/sysbox.deb" | cut -d' ' -f1)
       rm -rf "$tmp"
@@ -196,7 +196,7 @@ else
       ok "sysbox-runc (installed${SYSBOX_VERSION:+ $SYSBOX_VERSION})"
     else
       rm -rf "$tmp"
-      sysbox_failed "Sysbox did not install (see above): sandboxes with the permissions plugin's docker option on will not start until it does. Its package installs beside no container, not even one that has ended (docker ps --all): remove those there are and run this again."
+      sysbox_failed "Sysbox did not install (see above): sandboxes with a Docker daemon of their own will not start until it does. Its package installs beside no container, not even one that has ended (docker ps --all): remove those there are and run this again."
     fi
   fi
 fi

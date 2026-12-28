@@ -76,7 +76,7 @@ def route(name: str, port: int, upstream: str, auth: dict, **extra) -> dict:
 def plan(port: int, auth: dict, token: str) -> list[dict]:
     local = "http://127.0.0.1:{}"
     return [
-        route("github", port, GITHUB_API, auth, allowPaths=["/copilot_internal/"], allowMethods=["GET", "POST"],
+        route("github-api", port, GITHUB_API, auth, allowPaths=["/copilot_internal/"], allowMethods=["GET", "POST"],
               containerEnv={"COPILOT_DEBUG_GITHUB_API_URL": local.format(port)},
               credentialEnv=["COPILOT_GITHUB_TOKEN"]),
         route("copilot-api", port + 1, copilot_api(token), auth,

@@ -3,11 +3,24 @@ a setting: WEB-185 (a setting of type `role`, or a list setting of roles, naming
 not hold is refused on save, naming the role) and WEB-279 (deleting a role another role still names
 goes through, leaving that other role's settings as they are). Through the server's HTTP API, as the
 settings form and its JSON view save (PUT /api/roles/<name>, PUT /api/settings) and the Roles sheet
-deletes (DELETE /api/roles/<name>). The list of roles shipped: the orchestrator plugin's `roles` (a
-role's, per project group); the setting of type `role`: github's `resolveRole` (this machine's)."""
+deletes (DELETE /api/roles/<name>). The list of roles: the plugin `picky`'s `roles` (a
+role's, per project group), and its setting of type `role`: `runsAs` (this machine's)."""
 import json
 
 import pytest
+
+
+PICKY = {"name": "picky", "title": "Picky", "description": "Has settings of roles.", "scope": "role", "priority": 50, "settings": [
+    {"key": "roles", "scope": "role", "type": "list", "items": {"type": "role"}, "label": "Roles it may start"}, {"key": "runsAs", "scope": "system", "type": "role", "label": "Runs as"}]}
+
+
+@pytest.fixture
+def ui(ui):  # noqa: F811
+    """The shared one, with the plugin PICKY in its checkout."""
+    folder = ui.root / "plugins/picky"
+    folder.mkdir()
+    (folder / "plugin.json").write_text(json.dumps(PICKY))
+    return ui
 
 
 def roles_file(ui):
@@ -16,7 +29,7 @@ def roles_file(ui):
 
 def lead(*names):
     """Role lead: an orchestrator of group work that may start `names`."""
-    return {"groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True, "roles": list(names)}}}}}
+    return {"groupSettings": {"work": {"plugins": {"picky": {"enabled": True, "roles": list(names)}}}}}
 
 
 def put_role(ui, name, role):
@@ -45,11 +58,11 @@ def test_WEB_185_a_list_of_roles_roles_json_holds_is_saved(ui):
 
 
 def test_WEB_185_a_role_setting_naming_a_role_roles_json_does_not_hold_is_refused_naming_it(ui):
-    """WEB-185: this machine's settings name `ghost` as the role Resolve runs as (github's
-    resolveRole, of type role): saving them is refused, naming ghost, settings.json left as it was."""
+    """WEB-185: this machine's settings name `ghost` as the role something runs as (picky's
+    runsAs, of type role): saving them is refused, naming ghost, settings.json left as it was."""
     machine = ui.tmp / ".config/claude-sandbox/settings.json"
     before = machine.read_text()
-    got = ui("/api/settings", json.dumps({**json.loads(before), "plugins": {"github": {"resolveRole": "ghost"}}}).encode(), "PUT")
+    got = ui("/api/settings", json.dumps({**json.loads(before), "plugins": {"picky": {"runsAs": "ghost"}}}).encode(), "PUT")
     said = got.read().decode()
     assert got.status == 400, said[:300]
     assert "ghost" in said, said[:300]

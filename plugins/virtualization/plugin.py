@@ -13,8 +13,8 @@ def register(api):
 def start(run):
     docker = run.env.get("VIRTUALIZATION_DOCKER") or "0"
     kvm = run.env.get("VIRTUALIZATION_KVM") or "0"
-    run.pass_build_arg("VIRTUALIZATION_DOCKER", docker)
-    run.pass_build_arg("VIRTUALIZATION_KVM", kvm)
+    run.pass_build_arg("WITH_DOCKER", docker)
+    run.pass_build_arg("WITH_KVM", kvm)
 
     # Docker: run the sandbox under Sysbox, so the agent gets a Docker daemon of its own inside it.
     # Never the host's socket: with it the agent could reach every other sandbox and be root on the host.

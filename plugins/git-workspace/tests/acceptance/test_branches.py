@@ -10,16 +10,23 @@ origin a bare repository of the test's own. GW-40's and GW-09's go through the r
 driver starts it (`machine`: runs.command(), what run.sh runs, docker stood in for), then the agent
 stage with the environment that run handed its container."""
 import json
+import shutil
 
 import pytest
-from support.harness import git
+from support.harness import REPO, git
 
-from acceptance import test_agent_settings
-
-machine = test_agent_settings.machine  # the fixture, as it is
+from acceptance.checkout import IGNORE
+from acceptance.machine import Machine
 
 RUN_ID, RUN_DATE = "0a1b2c", "20261214"
-OWN = f"claude-code/{RUN_DATE}-{RUN_ID}"  # the run's branch: claude's prefix, the run's date and id
+OWN = f"an-agent/{RUN_DATE}-{RUN_ID}"  # the run's branch: the agent's prefix, the run's date and id
+
+
+@pytest.fixture
+def machine(sb, short_tmp, credentials_service):
+    made = Machine(sb, short_tmp, services=credentials_service)
+    shutil.copytree(REPO / "plugins/git-workspace", made.own().plugins / "git-workspace", ignore=IGNORE)
+    return made
 
 
 @pytest.fixture
@@ -59,7 +66,7 @@ def started(sb, relocated, origin):
         sb.config(config)
         host = sb.plugin("git-workspace", **({"TARGET_BRANCH": target} if target else {})).ok()
         ws = sb.tmp / "workspace"
-        stage = relocated("git-workspace", {"/workspace": ws}, AGENT="claude", RUN_ID=RUN_ID, RUN_DATE=RUN_DATE,
+        stage = relocated("git-workspace", {"/workspace": ws}, AGENT="an-agent", RUN_ID=RUN_ID, RUN_DATE=RUN_DATE,
                           **{"RESUME": "0", "REPO_URL": str(origin["path"]), "RUN_BRANCH": OWN, **host.env, **({"TARGET_BRANCH": target} if target else {}), **env},
                           after='echo "TARGET_BRANCH=${TARGET_BRANCH:-}"; echo "AGENT_BRANCH=$AGENT_BRANCH"')
         return stage, ws
@@ -116,7 +123,7 @@ def launched(machine, relocated, origin, sb):
         assert "git-workspace" in env.get("ENABLED_PLUGINS", "").split(), env
         env["REPO_URL"] = str(origin["path"])
         ws = sb.tmp / "workspace"
-        stage = relocated("git-workspace", {"/workspace": ws}, **{"AGENT": "claude", **env},
+        stage = relocated("git-workspace", {"/workspace": ws}, **{"AGENT": "an-agent", **env},
                           after='echo "AGENT_BRANCH=$AGENT_BRANCH"')
         return done, stage, ws
     return run
@@ -129,7 +136,7 @@ def test_GW_40_run_sh_base_cuts_the_runs_branch_from_origins_branch_of_that_name
     stage.ok()
     commit, branch = head(ws)
     assert commit == origin["dev"], f"cut from {commit}, not origin's dev ({origin['dev']}):\n{stage.out}"
-    assert branch == said(stage, "AGENT_BRANCH") == done.env.get("RUN_BRANCH") and branch.startswith("claude-code/"), branch
+    assert branch == said(stage, "AGENT_BRANCH") == done.env.get("RUN_BRANCH") and branch.startswith("an-agent/"), branch
 
 
 def test_GW_40_SET_20_the_base_given_wins_over_the_projects_base_branch(launched, origin):

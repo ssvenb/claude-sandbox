@@ -52,7 +52,7 @@ class Session:
         self.ui = summary.get("ui", "chat")  # "terminal": a run someone started in a terminal (run.sh), listed here too
         self.project, self.kind = meta.get("project", ""), meta.get("kind", "run")
         self.role, self.branch = meta.get("role", ""), meta.get("branch", "")
-        self.base = meta.get("base", "")  # the branch its own was cut from, where it was given one (GW-40)
+        self.base = meta.get("base", "")  # the branch its own was cut from, where it was given one
         # A project group's run (an orchestrator) has a group instead of a project; a run another
         # run's agent started names that run (its parent).
         self.group, self.parent = meta.get("group", ""), meta.get("parent", "")
@@ -102,7 +102,7 @@ class Session:
     def worked_on(self, rec):
         """The branch it works on: the one its run's record (`rec`) keeps (SET-82) where this machine keeps
         it, of the session's project; else the one it was started on; else, for a project group's run
-        started on a project (ORC-231), the run's own as the sandbox kept it (SET-78), for the
+        started on a project, the run's own as the sandbox kept it (SET-78), for the
         orchestrators band to show (WEB-308); "" while none is known. A project group's run on no
         project works on no project's branch."""
         if not self.project:
@@ -354,11 +354,11 @@ def start(project, kind, run_id, task=None, images=None, role=None, branch=None,
     """A new session, or the live one it would double. A new run takes `role`, any (the first
     without one: named here, so resuming it takes the same); a resumed one the role it ran as.
     A new run on `branch` (a pull request's) works on that existing branch instead of one of its
-    own; one given `base` on a branch of its own cut from that one (GW-40), as is a resumed one again.
+    own; one given `base` on a branch of its own cut from that one, as is a resumed one again.
     A resumed one goes back to the branch it ran on, and stays the session of the run that started
     it (its parent, an orchestrator's), if one did. With `group`, a project group's run: an
     orchestrator, which starts sessions on the group's projects; started on `project` where one is
-    given (ORC-231), on `branch` of it where given, else on no project's repo and with no branch."""
+    given, on `branch` of it where given, else on no project's repo and with no branch."""
     images = held.pictures(images)  # checked before a run is started for them
     project, group = project or "", group or ""
     if not (project or group):

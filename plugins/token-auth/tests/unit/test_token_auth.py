@@ -1,6 +1,6 @@
 """plugins/token-auth: which kinds it builds in and mints for, its host side (plugin.py: its hooks and
 its token providers) and its container stage (gcp-service-account; github-app has none: gh and git
-are the github plugin's)."""
+are another plugin's)."""
 import json
 import os
 import shutil
@@ -15,7 +15,7 @@ from common.host import Die
 
 
 def test_token_auth_sets_up_only_the_kinds_it_minted_for(sb):
-    """No kinds, or github-app alone (its container side is the github plugin's): no gh login, no
+    """No kinds, or github-app alone (its container side is another plugin's): no gh login, no
     metadata server, nothing told; an unknown one is not sourced."""
     sb.stub("gh", f'echo "gh $*" >>{sb.tmp}/gh-calls\n')
     for kinds in ("", "gitlab", "github-app"):
@@ -53,7 +53,7 @@ def root(sb):
     (root / "token-auth").unlink()
     shutil.copytree(REPO / "plugins/token-auth", root / "token-auth")
     (root / "token-auth/github-app/mint.py").write_text(
-        '#!/bin/sh\necho "gh${*:+ $*} $GH_APP_ID $GH_PRIVATE_KEY_FILE $GH_HOST $GH_ACCESS ${GH_PERMISSIONS:-none} ${REPO_URL:-norepo}"\n')
+        '#!/bin/sh\necho "gh${*:+ $*} $GH_APP_ID $GH_PRIVATE_KEY_FILE $GH_APP_HOST $GH_ACCESS ${GH_PERMISSIONS:-none} ${REPO_URL:-norepo}"\n')
     (root / "token-auth/gcp-service-account/mint.py").write_text(
         '#!/bin/sh\necho "ya29 $GCP_SERVICE_ACCOUNT ${GCP_CREDENTIAL_FILE:-none}"\n')
     sb.roots(plugins_dir=root)  # the checkout's, for this test (SEC-28)
@@ -103,7 +103,7 @@ def test_token_auth_builds_in_and_sets_up_only_the_configured_kinds(hosted, root
 
 def test_github_app_never_passes_the_key(hosted, root, key):
     """TOK-59: nothing of the App's authentication reaches the container."""
-    s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GH_HOST="ghe.example.com")
+    s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GH_APP_HOST="ghe.example.com")
     assert s.spec.entries == ["env:TOKEN_AUTH_KINDS=github-app"]
 
 
@@ -275,7 +275,7 @@ class Provided:
                    for k, _, gives, answers in self.api.providers)
 
 
-APP = {"GH_APP_ID": "7", "GH_HOST": "github.com", "REPO_URL": "https://github.com/o/r"}
+APP = {"GH_APP_ID": "7", "GH_APP_HOST": "github.com", "REPO_URL": "https://github.com/o/r"}
 
 
 def test_github_app_provides_the_runs_three_tokens_from_its_roles_entry(sb, root, key):
@@ -292,7 +292,7 @@ def test_github_app_provides_the_runs_three_tokens_from_its_roles_entry(sb, root
     # Where its tokens are for, minting nothing: the authentication's host (a GitHub Enterprise Server's).
     (root / "token-auth/github-app/mint.py").write_text("#!/bin/sh\nexit 1\n")
     assert t.token("github-app", "host") == "github.com"
-    assert tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **{**APP, "GH_HOST": "ghe.example.com"}).token("github-app", "host") == "ghe.example.com"
+    assert tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **{**APP, "GH_APP_HOST": "ghe.example.com"}).token("github-app", "host") == "ghe.example.com"
 
 
 def test_a_view_takes_the_groups_host_tokens_never_a_roles(sb, root, key):
@@ -379,7 +379,7 @@ def test_a_view_takes_the_well_formed_host_tokens_entries_a_run_refuses_a_malfor
 
 
 def test_a_project_group_runs_repo_token_is_minted_as_every_repos(sb, root, key):
-    """TOK-69, ORC-54 (TOK-21, TOK-35, TOK-36 not for it): a project group's run (its role orchestrates
+    """TOK-69 (TOK-21, TOK-35, TOK-36 not for it): a project group's run (its role orchestrates
     the group) with a repo: its repo token and what it is granted are minted as every repo's (--all),
     from the installation owning its repo (REPO_URL handed on)."""
     sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", "access": "review"}]}}})

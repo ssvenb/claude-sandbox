@@ -1,5 +1,5 @@
 """The containers of the plugins' processes (REQUIREMENTS.md › The sandbox service: SBX-38, SBX-39) in a stand-in Docker, for the tests of a plugin or of the sandbox service that have no host of their own: each runs its program as a process of this machine (plugin_docker.py). What a real
-Docker does with one is tests/acceptance/test_stack_plugin_processes.py's.
+Docker does with one is tests/real/acceptance/stack/test_stack_plugin_processes.py's.
 
     containers = PluginContainers(sb)          after `sb.docker(…)`, whose `docker` it takes the place of
       .started(run_id="", name="")             each such container that was started, in their order, of the run and of the process `name` alone: a Container

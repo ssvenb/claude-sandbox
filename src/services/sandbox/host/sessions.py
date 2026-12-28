@@ -52,7 +52,7 @@ TAIL = 1 << 16  # bytes of what a terminal session printed last that someone att
 SIZE = (24, 80)  # a terminal's rows and columns until it is told
 RUN_ID = re.compile(r"[0-9a-f]{6}")
 EFFORT = re.compile(r"[a-z]{1,20}")  # a reasoning effort's name: whichever the agent knows is its bridge's business
-MODEL = re.compile(r"[^\x00-\x1f\x7f]{1,200}")  # a model's id, as its agent names it (DeepSeek's are JSON): the bridge's business too
+MODEL = re.compile(r"[^\x00-\x1f\x7f]{1,200}")  # a model's id, as its agent names it (some are JSON): the bridge's business too
 STATES = {"working", "idle", "question"}  # what a chat's agent says it is doing
 RS = b"\x1e"  # leads each chat event on a chat session's stdout; any other line is boot output
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x08\x0b-\x1f]")
@@ -284,7 +284,7 @@ class Session:
 
     def lost(self, status=None):
         """Its holder is gone: it said how its process ended; else it went without a word, killed with
-        the machine (a reboot): resumed by its starter (`lost`, WEB-37). `status`: with which its container ended, where that is known. Caller holds
+        the machine (a reboot): resumed by its starter (`lost`). `status`: with which its container ended, where that is known. Caller holds
         `lock`."""
         said, code = self._exited()
         self.revive = not said
@@ -343,7 +343,7 @@ class Session:
 
     def _exited(self):
         """How its holder said it ended: (whether it said so, the exit status). -1 where it did not, or
-        what it said cannot be read (WEB-240)."""
+        what it said cannot be read."""
         try:
             found = self._ask("record.get", "exits")
         except PortError:
@@ -506,7 +506,7 @@ class Session:
             if kind == "tool" and not e.get("parent"):
                 self.tool = {"name": str(e.get("name")), "input": brief(e.get("input"))}
             elif kind in ("delta", "text") and into.get("kind") != "thinking" and not into.get("parent"):
-                self.said = into["text"].strip()  # whole: the dashboard's extended view shows it all (WEB-322)
+                self.said = into["text"].strip()  # whole: the dashboard's extended view shows it all
             return self._tell(e)
         if kind == "status":
             if e.get("state") in STATES:
@@ -1085,10 +1085,10 @@ class Sessions:
 
         `plan` is what is kept of a run's plan with the session (planned.py); `hand(id)` puts what its containers are handed, once it is kept.
 
-        `locks` ({name: what it is, or "" where the starter cannot say}, a branch's demo: DEV-80) are what the session holds for as long
+        `locks` ({name: what it is, or "" where the starter cannot say}, a branch's demo) are what the session holds for as long
         as it runs: a start that would hold one a running session of another key holds is refused
         (Conflict, naming that session), before anything of it starts. Checked and taken under
-        `lock`, so of two starts at once one wins (DEV-88); one that ended holds nothing (DEV-90, DEV-91)."""
+        `lock`, so of two starts at once one wins; one that ended holds nothing."""
         if ui not in UIS:
             raise ValueError(f"a session is one of: {', '.join(UIS)}")
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):

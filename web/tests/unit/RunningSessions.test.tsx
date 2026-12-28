@@ -4,7 +4,7 @@ import { DashboardContext } from '@ui/components/dashboard/DashboardContext';
 import { RunningSessions } from '@ui/components/dashboard/RunningSessions';
 import type { Item } from '@ui/api/types';
 import { onBoard } from './board';
-import { item, session } from './fixtures';
+import { item, session } from '@testing/fixtures';
 
 describe('RunningSessions', () => {
   it("draws a window per session under its project group, its project and its branch, the branch's pull request on its heading (WEB-31, WEB-163, WEB-166)", () => {

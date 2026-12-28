@@ -14,6 +14,7 @@ from pathlib import Path
 
 from support.harness import REPO
 
+from acceptance.ci_tree import PAGES
 from acceptance.services import BLOCKS
 from acceptance.stack_stub import Stack
 
@@ -191,7 +192,7 @@ class Host:
                               f'*show-user*) echo "Linger={on}" ;; esac\n')
 
     def node(self):
-        """Node and npm that build nothing (the web driver's install hook)."""
+        """Node and npm that build nothing (a driver's install hook)."""
         self.stub("node", 'case "$1" in -p) echo 1 ;; *) echo v22.0.0 ;; esac\n')
         self.stub("npm", '[ "$1" = --version ] && echo 10.0.0; exit 0\n')
 
@@ -234,7 +235,7 @@ class Host:
         environment `uv sync`, a stand-in here, would have made."""
         root = self.tmp / name
         root.mkdir()
-        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock", "agents", "plugins", "Dockerfile", ".dockerignore", ".venv", "web"):
+        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock", "agents", "plugins", "Dockerfile", ".dockerignore", ".venv", PAGES):
             (root / link).symlink_to(REPO / link)
         (root / "drivers").mkdir()
         for driver, (manifest, files) in drivers.items():

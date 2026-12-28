@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { here, liveItems, openPulls, runItems, sections, tip } from '@ui/lib/items';
-import { item, project, session } from './fixtures';
+import { item, project, session } from '@testing/fixtures';
 
 describe('items', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('gives the open pull requests a session can be started on: listed with a branch, merged ones and doubles left out', () => {
     const open = item({ url: 'https://gh/pull/1', branch: 'fix/a', section: 'Pull requests' });
-    const run = item({ url: 'https://gh/pull/2', branch: 'claude-code/20261204-abc123', run_id: 'abc123', section: 'Pull requests' });
+    const run = item({ url: 'https://gh/pull/2', branch: 'bot/20261204-abc123', run_id: 'abc123', section: 'Pull requests' });
     const said = project({
       lists: [{ title: 'Pull requests', items: [open, item({ url: 'https://gh/issues/3' })] }],
       run_items: [run, open, item({ url: 'https://gh/pull/4', branch: 'old', status: 'done' })],

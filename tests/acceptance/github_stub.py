@@ -65,7 +65,7 @@ class GitHub:
         at = next(self.ids)
         return at, f"2026-12-23T{at // 3600 % 24:02}:{at // 60 % 60:02}:{at % 60:02}Z"
 
-    def pull(self, number, sha, files=("plugins/github/plugin.py",), base="main", title="a change", **more):
+    def pull(self, number, sha, files=("plugins/x/plugin.py",), base="main", title="a change", **more):
         """An open pull request of a branch of the repository; its files' names, or whole entries."""
         self.files[number] = [{"filename": f, "status": "modified"} if isinstance(f, str) else f for f in files]
         self.reviews.setdefault(number, [])

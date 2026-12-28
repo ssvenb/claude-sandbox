@@ -10,9 +10,9 @@ are the options of the event input's list (its `list` attribute's <datalist>), w
 free to take any name typed in. A trigger folded away (a row to click open) is opened first."""
 import json
 
-from support.harness import REPO
+from support.standins import PLUGINS
 
-TRIGGERS = [{"event": "github.pr.ci-passed", "message": "CI passed on #{number} at {head}."},
+TRIGGERS = [{"event": "a-plugin.pr.ci-passed", "message": "CI passed on #{number} at {head}."},
             {"event": "my.own.event", "message": "Something of my own happened."}]
 
 FIELD = "dialog[open] .field:has(> .label :text-is('Triggers'))"
@@ -21,7 +21,7 @@ FIELD = "dialog[open] .field:has(> .label :text-is('Triggers'))"
 def declared_events():
     """Every event name the manifest of a plugin under plugins/ declares (PLG-68), enabled or not."""
     names = set()
-    for manifest in (REPO / "plugins").glob("*/plugin.json"):
+    for manifest in PLUGINS.glob("*/plugin.json"):
         for listed in (json.loads(manifest.read_text()).get("events") or {}).values():
             names.update(listed)
     return names
@@ -92,9 +92,9 @@ def test_WEB_326_a_trigger_added_in_the_form_is_saved(settings):
     is saved to the role's `triggers`."""
     open_coder(settings)
     assert shown(settings) == []
-    add(settings, "github.pr.approved", "#{number} approved by {reviewer}.")
+    add(settings, "a-plugin.pr.approved", "#{number} approved by {reviewer}.")
     save(settings)
-    assert saved_triggers(settings) == [{"event": "github.pr.approved", "message": "#{number} approved by {reviewer}."}]
+    assert saved_triggers(settings) == [{"event": "a-plugin.pr.approved", "message": "#{number} approved by {reviewer}."}]
 
 
 def test_WEB_326_a_triggers_event_name_and_message_changed_in_the_form_are_saved(settings):
@@ -103,10 +103,10 @@ def test_WEB_326_a_triggers_event_name_and_message_changed_in_the_form_are_saved
     settings.roles_file.write_text(json.dumps({"coder": {"triggers": TRIGGERS}}))
     open_coder(settings)
     unfold(settings)
-    settings.fill("dialog[open] [name='triggers.1.event']", "github.pr.merged")
+    settings.fill("dialog[open] [name='triggers.1.event']", "a-plugin.pr.merged")
     settings.fill("dialog[open] [name='triggers.1.message']", "#{number} was merged.")
     save(settings)
-    assert saved_triggers(settings) == [TRIGGERS[0], {"event": "github.pr.merged", "message": "#{number} was merged."}]
+    assert saved_triggers(settings) == [TRIGGERS[0], {"event": "a-plugin.pr.merged", "message": "#{number} was merged."}]
 
 
 def test_WEB_326_a_trigger_removed_in_the_form_is_gone_once_saved(settings):
@@ -123,7 +123,7 @@ def test_WEB_326_a_trigger_removed_in_the_form_is_gone_once_saved(settings):
 
 def test_WEB_326_the_event_names_every_plugins_manifest_declares_are_offered(settings):
     """WEB-326, PLG-68: a trigger's event name offers those the manifest of any plugin under plugins/
-    declares, whether or not the plugin is enabled (github is not, for group work): exactly those."""
+    declares, whether or not the plugin is enabled (a-plugin is not, for group work): exactly those."""
     declared = declared_events()
     assert declared, "no plugin under plugins/ declares an event (PLG-68)"
     open_coder(settings)

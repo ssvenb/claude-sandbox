@@ -14,9 +14,9 @@ describe('Boot', () => {
   });
 
   it('says the agent is starting once it said hello, and that the sandbox is ready', () => {
-    const { container, rerender } = render(<Boot boot={boot} ready={false} failed={false} agent="claude" />);
+    const { container, rerender } = render(<Boot boot={boot} ready={false} failed={false} agent="an-agent" />);
     expect(summary(container)[1]).toBe('Starting the agent');
-    rerender(<Boot boot={boot} ready failed={false} agent="claude" />);
+    rerender(<Boot boot={boot} ready failed={false} agent="an-agent" />);
     expect(summary(container)).toEqual(['✓', 'Sandbox ready', '']);
   });
 

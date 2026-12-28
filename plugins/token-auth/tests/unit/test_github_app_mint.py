@@ -51,7 +51,7 @@ def app_key(tmp_path_factory):
 def gh_env(monkeypatch, app_key):
     monkeypatch.setenv("GH_APP_ID", "4242")
     monkeypatch.setenv("GH_PRIVATE_KEY_FILE", str(app_key / "key.pem"))
-    monkeypatch.delenv("GH_HOST", raising=False)
+    monkeypatch.delenv("GH_APP_HOST", raising=False)
     monkeypatch.delenv("REPO_URL", raising=False)
     monkeypatch.delenv("GH_ACCESS", raising=False)
     monkeypatch.delenv("GH_PERMISSIONS", raising=False)
@@ -197,7 +197,7 @@ def test_github_token_all_ignores_the_chosen_permissions(gh_env, monkeypatch):
 
 
 def test_github_granted_says_what_the_token_gets_and_mints_nothing(gh_env, monkeypatch, capsys):
-    """TOK-60: what the token is granted, the briefing's source (GH-09), capped at the installation."""
+    """TOK-60: what the token is granted, the briefing's source, capped at the installation."""
     monkeypatch.setenv("GH_PERMISSIONS", json.dumps({"contents": "write", "pages": "write"}))
     api = mint_with(monkeypatch, ["--granted"], granted={"contents": "write", "pages": "read", "metadata": "read"})
     assert json.loads(capsys.readouterr().out) == {"contents": "write", "metadata": "read", "pages": "read"}
@@ -233,7 +233,7 @@ def test_github_without_repo_url_takes_the_first_installation(gh_env, monkeypatc
 
 
 def test_github_enterprise_uses_the_v3_api(gh_env, monkeypatch, capsys):
-    monkeypatch.setenv("GH_HOST", "ghe.example.com")
+    monkeypatch.setenv("GH_APP_HOST", "ghe.example.com")
     monkeypatch.setenv("REPO_URL", "https://ghe.example.com/acme/widgets.git")
     base = "https://ghe.example.com/api/v3"
     FakeAPI(monkeypatch, {

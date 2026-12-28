@@ -1,7 +1,7 @@
 """The web server's sessions (drivers/web/domain/sessions.py) on the session daemon: chats on a
 stand-in run.sh under real holders, from boot to their end, stopped and resumed, through a restart
 of the server and a machine that went down. The daemon itself, as a process of its own, is the
-sandbox service's to test (src/services/tests/integration/test_sessions.py).
+sandbox service's to test (src/services/sandbox/tests/integration/test_sessions.py).
 """
 import json
 import os
@@ -13,8 +13,10 @@ from pathlib import Path
 import pytest
 from acceptance.services import until
 from domain import errors, sessions, state
+from support.demos import demo_plugin
 from support.locks import Watched
 from support.records import keep
+from support.standins import AN_AGENT
 from support.web import restart, sent_prompts
 
 from interfaces.driver.host import config, runs
@@ -40,7 +42,7 @@ def test_prompts_typed_while_the_sandbox_starts_wait_and_reach_the_agent_in_orde
     chat.until(s, lambda r: r.status() == "question")
     assert s.shown() == "question" and s.json(s.records())["model"] == "fable"
     boot = "\n".join(e["text"] for e in real.events if e["type"] == "boot")  # a message typed meanwhile sits in between
-    assert "🤖 Agent: claude" in boot and "Cloning into /workspace" in boot
+    assert "🤖 Agent: " in boot and "Cloning into /workspace" in boot
     assert [c["name"] for c in s.info["commands"]][0] == "compact"
 
 
@@ -94,12 +96,12 @@ def test_a_resumed_chat_whose_start_model_is_no_longer_offered_warns_and_runs_on
     chat.until(s, lambda r: r.ready)
     s.stop()
     chat.until(s, lambda r: r.exit is not None)
-    keep(dict(os.environ), s.run_id, {"agent": "claude", "profile": "", "model": "claude-old-1", "effort": ""})
+    keep(dict(os.environ), s.run_id, {"agent": "an-agent", "profile": "", "model": "an-agent-old-1", "effort": ""})
     again = chat("resume", s.run_id)
-    real = chat.until(again, lambda r: any(e["type"] == "notice" and "claude-old-1" in e["text"] for e in r.events))
+    real = chat.until(again, lambda r: any(e["type"] == "notice" and "an-agent-old-1" in e["text"] for e in r.events))
     chat.until(again, lambda r: r.info.get("model") == "fable")
-    assert [e["text"] for e in real.events if e["type"] == "notice" and "claude-old-1" in e["text"]] == [
-        "The model claude-old-1 is no longer offered: this session runs on fable."]
+    assert [e["text"] for e in real.events if e["type"] == "notice" and "an-agent-old-1" in e["text"]] == [
+        "The model an-agent-old-1 is no longer offered: this session runs on fable."]
 
 
 def holder_of(sid: str) -> int:
@@ -174,15 +176,18 @@ def test_a_project_groups_session_runs_as_a_projects_does(chat):
     chat.until(s, lambda r: r.exit is not None)
 
 
-# --- one demo per branch (DEV-80..DEV-92) -----------------------------------------------------------
+# --- one demo per branch ----------------------------------------------------------------------------
 
 @pytest.fixture
 def demos(chat, monkeypatch):
-    """Project app (group work), whose dev-server has a demo port; roles coder (`demo` on) and reviewer."""
+    """Project app (group work), whose plugin with-demo has a demo port; roles coder (`demo` on) and reviewer."""
     tmp = chat.tmp
+    demo_plugin(tmp / "plugins", monkeypatch)
     (tmp / "projects").mkdir()
     (tmp / "projects/app.json").write_text(json.dumps({"group": "work", "plugins": {
-        "dev-server": {"enabled": True, "command": "npm run dev -- --host 0.0.0.0", "port": 5173}}}))
+        "with-demo": {"enabled": True, "command": "npm run dev -- --host 0.0.0.0", "port": 5173}}}))
+    (tmp / "groups").mkdir()
+    (tmp / "groups/work.json").write_text(json.dumps({"agent": AN_AGENT}))
     (tmp / "settings.json").write_text(json.dumps({"groups": ["work"]}))
     (tmp / "roles.json").write_text(json.dumps({"coder": {"label": "Coder", "demo": True}, "reviewer": {"label": "Reviewer"}}))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp))  # projects/, settings.json, roles.json, groups/ (SET-31)
@@ -190,8 +195,8 @@ def demos(chat, monkeypatch):
     return chat
 
 
-def test_a_branch_has_one_running_session_with_a_demo_until_it_ends(demos):
-    """DEV-80, DEV-81, DEV-83, DEV-84, DEV-89, DEV-90: started on the branch, a second coder there is refused
+def test_DEV_89_DEV_90_a_branch_has_one_running_session_with_a_demo_until_it_ends(demos):
+    """Started on the branch, a second coder there is refused
     (nothing of it started, nothing listed), a reviewer (no demo) is not, and once the first has ended the
     branch is free again."""
     first = sessions.start("app", "run", None, "build it", role="coder", branch="fix/x")
@@ -203,7 +208,7 @@ def test_a_branch_has_one_running_session_with_a_demo_until_it_ends(demos):
     assert str(refused.value).startswith(
         f"The demo of branch fix/x of app is held by another session: run {first.run_id}, role coder, “build it”")
     assert [s.id for s in state.sessions.values()] == [first.id] and len(demos.daemon.all.sessions) == 1
-    review = sessions.start("app", "run", None, "review it", role="reviewer", branch="fix/x")  # DEV-89
+    review = sessions.start("app", "run", None, "review it", role="reviewer", branch="fix/x")  
     other = sessions.start("app", "run", None, "build that", role="coder", branch="fix/y")  # another branch
     assert "demo" not in demos.real(review).meta and demos.real(other).meta["demo"] is True
     first.stop()
@@ -213,7 +218,7 @@ def test_a_branch_has_one_running_session_with_a_demo_until_it_ends(demos):
 
 
 def test_a_resumed_session_takes_its_branchs_demo_lock_and_is_refused_where_another_holds_it(demos):
-    """DEV-81, DEV-83: an ended session on a branch is not resumed while another session holds its demo."""
+    """An ended session on a branch is not resumed while another session holds its demo."""
     first = sessions.start("app", "run", None, "build it", role="coder", branch="fix/x")
     demos.until(first, lambda r: r.ready)
     first.stop()
@@ -228,10 +233,10 @@ def test_a_resumed_session_takes_its_branchs_demo_lock_and_is_refused_where_anot
 
 
 def test_a_session_on_a_branch_of_its_own_holds_it_once_it_carries_its_runs_id(demos):
-    """DEV-82: a session started on another's per-run branch contends with that session."""
+    """A session started on another's per-run branch contends with that session."""
     own = sessions.start("app", "run", None, "build it", role="coder")
     demos.until(own, lambda r: r.ready)
-    pushed = f"claude-code/20261209-{own.run_id}"
+    pushed = f"a-prefix/20261209-{own.run_id}"
     with pytest.raises(errors.Conflict) as refused:
         sessions.start("app", "run", None, "help", role="coder", branch=pushed)
     assert str(refused.value).startswith(f"The demo of branch {pushed} of app is held by another session: run {own.run_id}, role coder")
@@ -239,12 +244,12 @@ def test_a_session_on_a_branch_of_its_own_holds_it_once_it_carries_its_runs_id(d
 
 
 def test_a_run_of_its_own_branch_resumed_while_another_session_holds_that_branch_is_refused_naming_it(demos):
-    """DEV-84 the other way round: the resumed run does not know its branch; the holder, started on it, does."""
+    """The other way round: the resumed run does not know its branch; the holder, started on it, does."""
     own = sessions.start("app", "run", None, "build it", role="coder")
     demos.until(own, lambda r: r.ready)
     own.stop()
     demos.until(own, lambda r: r.exit is not None)
-    pushed = f"claude-code/20261209-{own.run_id}"
+    pushed = f"a-prefix/20261209-{own.run_id}"
     helper = sessions.start("app", "run", None, "help", role="coder", branch=pushed)
     with pytest.raises(errors.Conflict) as refused:
         sessions.start("app", "resume", own.run_id)
@@ -252,8 +257,8 @@ def test_a_run_of_its_own_branch_resumed_while_another_session_holds_that_branch
         f"The demo of branch {pushed} of app is held by another session: run {helper.run_id}, role coder, “help”")
 
 
-def test_of_a_web_start_and_another_drivers_at_once_on_one_branch_one_starts(demos, monkeypatch):
-    """DEV-88 across drivers: the web UI's start and one of another driver (an orchestrator's, run.sh's:
+def test_DEV_88_of_a_web_start_and_another_drivers_at_once_on_one_branch_one_starts(demos, monkeypatch):
+    """Across drivers: the web UI's start and one of another driver (an orchestrator's, run.sh's:
     the driver interface's own client of the daemon), which the web server's lock does not order. The
     web's is held as its container is to be started until the other has found the daemon's lock held (or got
     past the check, as it would if the check and the start were apart); then it goes on."""

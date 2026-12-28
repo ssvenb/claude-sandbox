@@ -9,7 +9,7 @@ it handed.
 
     spec = Spec()
     with spec.own("netbird", "Plugin 'netbird'"):       # what is handed meanwhile is netbird's
-        Passing(spec, "Plugin 'netbird'", env).pass_value("GH_HOST", "github.com")
+        Passing(spec, "Plugin 'netbird'", env).pass_value("A_HOST", "example.com")
     workload(spec.entries)                              # as fields of the runtime port's workload
 
 The spec's entries are typed, never `docker run` flags:
@@ -321,7 +321,7 @@ class Passing:
 
     def pass_feature(self, name: str) -> None:
         """What the container may do beyond the ordinary, from a closed list: tun (a tun device and
-        NET_ADMIN: the vpn plugin's tunnels), net_admin, kvm (/dev/kvm), sysbox (the Sysbox runtime: a
+        NET_ADMIN: for tunnels), net_admin, kvm (/dev/kvm), sysbox (the Sysbox runtime: a
         Docker daemon of its own)."""
         if name not in FEATURES:
             raise Refused(f"{self.who} wants the feature '{name}': there are tun, net_admin, kvm and sysbox.")

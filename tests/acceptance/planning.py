@@ -225,3 +225,10 @@ class Opened:
         assert self.heard(), "the check itself: nothing at all was heard"
         places = {os.path.abspath(p) for p in places} | {os.path.realpath(p) for p in places}
         return sorted({one for one in self.heard() if any(one == p or one.startswith(f"{p}/") for p in places)})
+
+
+def of_the_agents(home: Path) -> list[Path]:
+    """The places in HOME `home` of the user's own files that this checkout's agents declare (`userFiles` in their manifests)."""
+    found = [f["default"] for file in (REPO / "agents").glob("*/agent.json") for f in json.loads(file.read_text()).get("userFiles", [])]
+    assert found, "the check itself: no agent of this checkout declares a file of the user's"
+    return [Path(one.replace("~", str(home), 1)) for one in found]

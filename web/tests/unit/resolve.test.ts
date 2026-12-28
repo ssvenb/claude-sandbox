@@ -3,7 +3,7 @@ import { roleFor, sessionFor, type Places } from '@ui/lib/resolve';
 
 const coder = { name: 'coder', label: 'Coder', orchestrates: [] };
 const lead = { name: 'lead', label: 'Lead', orchestrates: ['work'] };
-const resolve = { label: 'Resolve', task: 'Resolve GitHub issue #7' };
+const resolve = { label: 'Resolve', task: 'Resolve Forge issue #7' };
 
 describe('roleFor', () => {
   it('runs as the role the item names, without asking (WEB-176)', () => {

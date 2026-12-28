@@ -24,7 +24,7 @@ AHEAD = 64  # parts of a container's output read ahead of the run's process
 CREDENTIALS = "/run/credentials"  # where the container finds the run's credentials, a secret of the credentials service's (CRED-01)
 REMOVED = 137  # the exit status of a container that was removed: killed, as Docker has it
 # What of the run's environment its container gets beside what the hooks pass: the core's, for every stage. The run's branch (SET-80), the group's
-# branch prefix where it sets one (SET-23), and whether the run's role orchestrates its group (ORC-222); debug on in the run is debug on in its
+# branch prefix where it sets one (SET-23), and whether the run's role orchestrates its group; debug on in the run is debug on in its
 # container-side helpers (LOG-13); the repo the run works on, with none the container starts an empty one (agent-stage.sh); where its work
 # lands; a chat's bridge, the agent's first message, and what its briefing opens with.
 CORE = ("RUN_ID", "RUN_DATE", "RESUME", "AGENT", "ENABLED_PLUGINS", "RUN_BRANCH", "BRANCH_PREFIX", "ORCHESTRATES", "CLAUDE_SANDBOX_LOG", "REPO_URL",
@@ -71,7 +71,7 @@ def kept(build_args: list[str], keep, images: list) -> list[str]:
 
 def owner_of(env: dict) -> tuple[str, str, str, str]:
     """Whose image a run of this environment has (INST-33): (its agent, "project" or "group", that one's name, the project's file or ""). One image per
-    agent and project, a group's run its own; a group's run on a project (ORC-231) has the project's. The file is a text here: it says which project of
+    agent and project, a group's run its own; a group's run on a project has the project's. The file is a text here: it says which project of
     that name it is."""
     file = env.get("PROJECT_CONFIG_FILE") or ""
     if not file:
@@ -361,9 +361,9 @@ class Carried:
         way_out = self.service.own.network(self.run, self.name)
         # What the plugins handed the sandbox (env, mounts, features) over the core's own, the run's credentials, and the host's own
         # services at host.docker.internal from inside: the container has a way out of its
-        # own (NET-05) beside its network with the services it may call (NET-02), and nothing it serves is published (dev-server's demo container shows you the checkout).
+        # own (NET-05) beside its network with the services it may call (NET-02), and nothing it serves is published (what is to be reached runs in a container beside it).
         # Detached, and there until the run is over: what it prints and how it ends are its log's (RTM-17).
-        core = {"HOST_UID": str(os.getuid()),  # whose the host's mounts are (Claude's ~/.claude): the agent's user takes that uid
+        core = {"HOST_UID": str(os.getuid()),  # whose the host's mounts are (the agent's home among them): the agent's user takes that uid
                 **{name: env[name] for name in CORE if env.get(name)}, "ENABLED_PLUGINS": env.get("ENABLED_PLUGINS", "")}
         self._kept("starting")
         self.service.start_agents(self.run, {

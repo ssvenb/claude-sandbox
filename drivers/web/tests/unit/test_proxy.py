@@ -89,7 +89,7 @@ def test_a_body_goes_on_with_its_length_or_chunked(tcp):
 
 
 def test_an_upload_streams_to_the_server_as_it_comes(tmp_path):
-    """A big body (a file dropped into VS Code) is not held in memory until it is all there: the
+    """A big body (a file dropped into a plugin's editor) is not held in memory until it is all there: the
     server has its first half while the browser still sends the second."""
     listener, half, got, first = socket.create_server(("127.0.0.1", 0)), b"x" * (1 << 20), bytearray(), threading.Event()
 

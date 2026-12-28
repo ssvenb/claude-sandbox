@@ -46,7 +46,7 @@ def plugins(env=None) -> list[tuple[str, dict]]:
 
 def _keys_from(spec, directory: Path):
     """A setting with its maps' `keysFrom` ([a JSON file of the plugin's, an object in it]) read
-    into `keys`: the keys a map's value may have (token-auth's repository permissions: TOK-65).
+    into `keys`: the keys a map's value may have (the permissions a token may ask for, say).
     A file outside the plugin's folder, or one it cannot read, is a ValueError."""
     if not isinstance(spec, dict):
         return spec
@@ -76,7 +76,7 @@ def agents(env=None) -> list[tuple[str, dict]]:
 
 
 def chats() -> set[str]:
-    """The agents with a chat bridge (their chat.mjs): the ones a chat session can run (WEB-134)."""
+    """The agents with a chat bridge (their chat.mjs): the ones a chat session can run."""
     return {n for n, _ in _each(agent_root(), "agent.json") if (agent_root() / n / "chat.mjs").is_file()}
 
 

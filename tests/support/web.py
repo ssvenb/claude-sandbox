@@ -14,26 +14,34 @@ import pytest
 
 from support.harness import load, REPO, fake_engine, host_environment
 
+from support.standins import default_agent, pages_driver
+
 import docker_beside  # tests/stubs, as fake_engine is
 import own_containers
-sys.path.insert(0, str(REPO / "drivers/web"))
+from interfaces.plugin.host import plugins as plugin_interface
+sys.path.insert(0, str(pages_driver()))
 import main
 from domain import sessions, state
+from infra import paths
 
-UI = REPO / "web"  # the pages: a React app, built into UI/dist, which the server serves
+UI = paths.DIST.parent  # the pages: a React app, built into UI/dist, which the server serves
 
 
 def signed_in(home) -> None:
-    """A login of Claude's in HOME `home`: without one the dashboard says "Signed out" on every page (AGS-17), and with one, on a machine with no image of the agent's to check it
-    in, it cannot tell and does not ask (WEB-250)."""
-    file = Path(home) / ".claude/.credentials.json"
+    """A login of the default agent's in HOME `home`, where its manifest has one: without one the dashboard says "Signed out" on every page (AGS-17), and with one, on a machine
+    with no image of the agent's to check it in, it cannot tell and does not ask."""
+    its = json.loads((REPO / "agents" / default_agent() / "agent.json").read_text()) if (REPO / "agents" / default_agent()).is_dir() else {}
+    where = next((f["default"].removeprefix("~/") + "/" + f["writes"][0] for f in its.get("userFiles", []) if f.get("writes")), None)
+    if where is None:
+        return
+    file = Path(home) / where
     file.parent.mkdir(mode=0o700, exist_ok=True)
     file.write_text('{"claudeAiOauth": {"accessToken": "t"}}')
     file.chmod(0o600)
 
 
 def build_ui():
-    """Makes sure web/dist is there and no older than what it is built from: `npm run build`
+    """Makes sure the pages' build is there and no older than what it is built from: `npm run build`
     (after `npm ci`, without node_modules) when it is not: the pages' own sources and the plugins' and agents'. Without npm, a build that is there is
     used as it is, and with none the test is skipped. Returns dist."""
     dist = UI / "dist"
@@ -54,11 +62,17 @@ def build_ui():
     return dist
 
 
+def switched_on(root) -> dict:
+    """The plugins under `root` with a page part that a project switches on, as its file does."""
+    its = {f.parent.name: json.loads(f.read_text()) for f in sorted(Path(root).glob("*/plugin.json")) if any(f.parent.glob("*/index.tsx"))}
+    return {name: {"enabled": True} for name, m in its.items() if m.get("scope", "project") == "project" and m.get("enabledBy", "switch") == "switch"}
+
+
 def configured(tmp_path, monkeypatch, name="proj", repo=None):
     """A projects directory (projects/ of the settings directory tmp_path) holding <name>.json, its repo `repo` (a git URL, else one of its name), for this test."""
     listing = tmp_path / "projects"
     listing.mkdir(exist_ok=True)
-    (listing / f"{name}.json").write_text(json.dumps({"repo": repo or f"https://github.com/o/{name}.git", "plugins": {"git-workspace": {"enabled": True}}}))
+    (listing / f"{name}.json").write_text(json.dumps({"repo": repo or f"https://github.com/o/{name}.git", "plugins": switched_on(plugin_interface.ROOT)}))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # the settings directory (SET-31): projects/ is the listing
     # A deleted run's agent home copies go (their agent.py's forget_run): this test's, never yours.
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -69,9 +83,9 @@ def configured(tmp_path, monkeypatch, name="proj", repo=None):
 
 
 # Stands in for `docker` as the runtime port's Docker adapter calls it (src/orchestration/host/docker.py),
-# with vscode_engine() as Docker's API: a run's VS Code container is a small real one, the plugin's own program in it before a
-# stand-in for VS Code that echoes each request's head back as the response's body.
-FAKE_DOCKER = load("drivers/web/tests/acceptance/vscode_run.py").DOCKER
+# with vscode_engine() as Docker's API: the container of a run's page server is a small real one, the plugin's own program in it before a
+# stand-in for its editor that echoes each request's head back as the response's body.
+FAKE_DOCKER = load(str(pages_driver().relative_to(REPO) / "tests/acceptance/vscode_run.py")).DOCKER
 
 
 def vscode_engine(fake_docker):

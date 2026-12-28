@@ -160,7 +160,7 @@ def test_issues_are_the_open_ones(api, github):
 
 
 def test_branches_pages_through_every_branch(api, github):
-    """GH-13, WEB-30: any branch, not the first hundred alone; each page after the cursor of the one before."""
+    """GH-13: any branch, not the first hundred alone; each page after the cursor of the one before."""
     node = lambda n: {"name": n, "target": {"committedDate": "2026-12-01T10:00:00Z"}}  # noqa: E731
     api.replies = [
         (200, {"data": {"repository": {"branches": {"nodes": [node("a")], "pageInfo": {"hasNextPage": True, "endCursor": "c1"}}}}}),

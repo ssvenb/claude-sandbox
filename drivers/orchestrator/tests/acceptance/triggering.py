@@ -5,7 +5,7 @@ live sessions on the event's branch, as each session's role's `triggers` in `rol
 
 The whole way, with no orchestrator run open at all (ORC-271): HOME's sandbox service (the session
 daemon, tests/stubs/chat_run.py standing in for each run), HOME's polling service (a stand-in job's,
-acceptance/polling.py: the plugins are tested on their own) whose source `github/pulls` of project app has an
+acceptance/polling.py: the plugins are tested on their own) whose source `a-plugin/pulls` of project app has an
 events function answering what the test has it emit, and HOME's delegation service and orchestrator
 driver (drivers/orchestrator), each a process of its own. Sessions are started as the web UI starts them
 (`held.run`), each run's record (SET-82) written as run.sh writes it when the run is created. What a
@@ -26,6 +26,7 @@ from acceptance.planning import Planner
 from acceptance.polling import Served
 from acceptance.services import host_environment, SANDBOX, STATE, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
 from interfaces.driver.host import sessions
+from interfaces.driver.host.config import default_agent
 from acceptance.services import needs_services
 
 STUB = REPO / "tests/stubs/chat_run.py"
@@ -34,10 +35,10 @@ LEAD = "abc123"  # an orchestrator's run, where a test opens one
 TASK = "look around"  # every session's first message: a turn that ends idle
 DEFAULT = ":default:"  # hub.start's target: the record's mark of the repo's default branch (SET-88); no branch's name
 
-PASSED, FAILED, APPROVED, PUSHED = "github.pr.ci-passed", "github.pr.ci-failed", "github.pr.approved", "github.pr.pushed"
+PASSED, FAILED, APPROVED, PUSHED = "a-plugin.pr.ci-passed", "a-plugin.pr.ci-failed", "a-plugin.pr.approved", "a-plugin.pr.pushed"
 OPAQUE = "made.up/Évent ✓"  # a name of no plugin's meaning (ORC-276)
 # Every event name app's source may emit, declared in its catalog from the start (POLL-42: an undeclared one is never sent).
-DECLARED = [PASSED, FAILED, APPROVED, PUSHED, "github.pr", "GITHUB.PR.CI-PASSED", OPAQUE]
+DECLARED = [PASSED, FAILED, APPROVED, PUSHED, "a-plugin.pr", "A-PLUGIN.PR.CI-PASSED", OPAQUE]
 
 
 def event(name=PASSED, branch="fix/x", **fields):
@@ -61,7 +62,7 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
     settings = tmp_path / "settings"
     (settings / "projects").mkdir(parents=True)
     (settings / "groups").mkdir()
-    for name in ("app", "blog", "web"):
+    for name in ("app", "blog", "shop"):
         (settings / f"projects/{name}.json").write_text(json.dumps({"group": "work"}))
     (settings / "groups/work.json").write_text("{}")
     (settings / "settings.json").write_text(json.dumps({"groups": ["work"]}))
@@ -85,10 +86,10 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
     served = Served(tmp_path / "poll", monkeypatch, dict(os.environ))
     request.addfinalizer(served.stop)
     world = served.world
-    world.project("app", sources=(("github", "pulls", 3600),))
-    world.emits("app", "github", "pulls", events=[], declared=DECLARED)
-    world.project("blog", sources=(("github", "pulls", 5),))  # polled every 5 s once asked: its wants seen (ORC-111)
-    world.project("web", sources=(("github", "pulls", 5),))
+    world.project("app", sources=(("a-plugin", "pulls", 3600),))
+    world.emits("app", "a-plugin", "pulls", events=[], declared=DECLARED)
+    world.project("blog", sources=(("a-plugin", "pulls", 5),))  # polled every 5 s once asked: its wants seen (ORC-111)
+    world.project("shop", sources=(("a-plugin", "pulls", 5),))
     held = sessions.connect()
     env = {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
 
@@ -121,11 +122,11 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
         target (SET-88): `"target": <target>` for a name, `"target_default": true` for DEFAULT, none
         for None (a record created before SET-88). With `group`, that group's run on `project`, as an orchestrating
         role's is (ORC-231; as a project's run it is refused, ORC-157)."""
-        own = f"claude-code/20261221-{run_id}"
+        own = f"an-agent/20261221-{run_id}"
         path = record_file(run_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         aimed = {} if target is None else {"target_default": True} if target == DEFAULT else {"target": target}
-        path.write_text(json.dumps({"agent": "claude", "profile": "", "created": "20261221", "branch": own,
+        path.write_text(json.dumps({"agent": default_agent(), "profile": "", "created": "20261221", "branch": own,
                                     "project": project, "group": group, "works_on": branch or own, "role": role,
                                     "parent": parent, "started": "2026-12-21T10:00:00Z", **aimed}))
         s = held.run(project, "run", run_id, role=role, branch=branch, task=task, env=env, parent=parent, group=group)["session"]
@@ -164,7 +165,7 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
         """App's source answering with an events function that returns `events` on each call, called
         again every second (a refresh, as a client asks it) until `until_()` holds; whether it did. With
         no `until_`, called three times, a second apart."""
-        world.emits(project, "github", "pulls", events=events, declared=DECLARED)
+        world.emits(project, "a-plugin", "pulls", events=events, declared=DECLARED)
         client = served.client()
         end_ = time.monotonic() + (within if until_ else 3)
         while time.monotonic() < end_:
@@ -199,7 +200,7 @@ def has(sent, marker):
 
 def worker_pids(world, project):
     lines = world.log.read_text().splitlines() if world.log.exists() else []
-    return [int(line.split()[5]) for line in lines if line.startswith(f"worker {project} github pulls ")]
+    return [int(line.split()[5]) for line in lines if line.startswith(f"worker {project} a-plugin pulls ")]
 
 
 def note_of(text):

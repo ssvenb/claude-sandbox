@@ -20,7 +20,7 @@ plugin (PLG-14):
         api.credential("github-token", 2400, minted)   # a timed credential: minted by the credentials service
 
     def start(run):                      # the run's context (Run): the host stage's helpers (PLG-21)
-        run.pass_value("GH_HOST", run.config(".host", "github.com"))
+        run.pass_value("FORGE_HOST", run.config(".host", "example.com"))
         run.put_credential("vm-key", key)   # a file of /run/credentials, until removed (remove_credential)
         run.data.put("run", "items", text)  # an entry of the plugin's in the plugin data service (PLG-53)
 
@@ -186,7 +186,7 @@ class Api:
     def action(self, name: str, fn):
         """`fn(view, arg)` when the page's user agrees to an item's `on_delete` naming it (PLG-27):
         `arg` is the item's, data to check. It succeeds by returning (what it returns, JSON, is the
-        action's result: the orchestrator driver's operations answer with it, GH-26); what it raises is
+        action's result: a driver that asks for an operation answers with it); what it raises is
         the message the page shows with the item (PLG-28)."""
         self._name("action", name, self.actions)
         self.actions[name] = _function(self.name, f"action '{name}'", fn)
@@ -223,15 +223,15 @@ class Api:
         self.filters.append(["map", _filter(self.name, "map", filter)])
 
     def command(self, name: str, argv):
-        """A command run for a run, a job of its executor's (SBX-22), in an empty directory (MIR-07), when the plugin's
-        page code asks (PLG-32), the run's id in WEB_RUN_ID; the JSON it prints is the answer. `argv`'s
+        """A command run for a run, a job of its executor's (SBX-22), in an empty directory, when the plugin's
+        page code asks, the run's id in WEB_RUN_ID; the JSON it prints is the answer. `argv`'s
         first, a path relative to the plugin's directory where it has a slash in it; a last `{arg}`
         stands for the page's argument, which a command without one is refused."""
         self._name("command", name, self.commands)
         self.commands[name] = self._argv(f"command '{name}'", argv)
 
     def server(self, argv):
-        """The plugin's HTTP server for a run (PLG-32), a job of its executor's (SBX-23), which the web server asks for
+        """The plugin's HTTP server for a run, a job of its executor's (SBX-23), which the web server asks for
         on the first request under /plugins/<plugin>/<run id>/ and passes every such request to, behind its own
         guard: run with the run's id in WEB_RUN_ID, its paths under WEB_BASE. On its standard input it finds {"port", "secret"}: it
         listens on that port, prints a line {"host", "port"}, where it is reached, once it accepts connections there, and answers each request
@@ -243,7 +243,7 @@ class Api:
 
     def on_status(self, argv):
         """What is run, on this machine, a job of the user's executor (POLL-44), each time a session of the project changes
-        status as the page shows it (PLG-32), with {project, run_id, session, url, status, before}
+        status as the page shows it, with {project, run_id, session, url, status, before}
         as JSON on stdin: `status` and `before` are starting, working, idle, question, or null once
         it ended."""
         if self.on_status_argv is not None:
@@ -254,7 +254,7 @@ class Api:
 
     def provide_token(self, kind: str, mint, gives=None, answers=("repo",)):
         """Tokens of the authentication type `kind` for other plugins (PLG-33): `mint(request)`
-        returns the token alone (a str), never what it is minted from (TOK-59), or {"token": it,
+        returns the token alone (a str), never what it is minted from, or {"token": it,
         "reuse": seconds} where the credentials service may answer later requests of the same
         configuration with it that long (CRED-12), or None where it gives none of that type in the
         request's configuration; what it raises is a failed mint (PLG-36). Each mint is a job of the
@@ -487,11 +487,11 @@ class Run(Helpers):
         return self._ask("token", lambda c: c.token(kind, which))
 
     def has_token(self, kind: str) -> bool:
-        """Whether a plugin enabled in the run gives tokens of type `kind`, minting nothing (GH-11)."""
+        """Whether a plugin enabled in the run gives tokens of type `kind`, minting nothing."""
         return self._ask("has_token", lambda c: c.has_token(kind))
 
     def token_fd(self) -> int:
-        """The plugin's token for a process it starts (the gcp-vm broker), on a descriptor that
+        """The plugin's token for a process it starts (a broker beside the sandbox), on a descriptor that
         process inherits (SVC-32: never on its command line): the read end of a pipe holding it,
         which the caller hands the process (pass_fds) and closes."""
         token = self._credentials().client.token
@@ -551,7 +551,7 @@ class Run(Helpers):
     def agent_home_spec(self) -> list[str]:
         """What the agent's home stage handed the sandbox (the agent service's: its home, never its
         login), for a container of the run's beside it to take too, as plugin_spec gives a sibling
-        plugin's (dev-server's demo with agentHome, DEV-66)."""
+        plugin's (a demo that takes the agent's home)."""
         return agent_service.agent_home_spec(self)
 
     def credential_proxy_serve(self, instance: str, routes) -> None:

@@ -22,7 +22,7 @@ def stand_in(monkeypatch):
     def plan_of(opts, env, *_):
         asked.append((opts, dict(env)))
         return {"run": {"env": {"RUN_ID": opts["run_id"], "SANDBOX_ROLE": opts["role"] or asked.role, "SANDBOX_DEMO": "1" if asked.demo else "0",
-                                "RUN_BRANCH": opts["branch"] or f"claude-code/20261226-{opts['run_id']}", "PROJECT_CONFIG_FILE": f"/projects/{opts['project']}.json" if opts["project"] else ""}},
+                                "RUN_BRANCH": opts["branch"] or f"an-agent/20261226-{opts['run_id']}", "PROJECT_CONFIG_FILE": f"/projects/{opts['project']}.json" if opts["project"] else ""}},
                 "files": [], "paths": {}, "user": {}}
 
     def run(self, kind, args, *, input=None, **how):

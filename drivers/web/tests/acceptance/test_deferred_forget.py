@@ -20,7 +20,7 @@ import pytest
 from acceptance.services import host_environment, needs_services
 from support.web import STUB
 
-from acceptance.checkout import checkout
+from acceptance.checkout import TOK, stood_in
 from acceptance.planning import runs_as
 from domain import sessions, state
 from interfaces.driver.host import views
@@ -54,12 +54,12 @@ class Machine:
 
     def __init__(self, sb, tmp_path, monkeypatch, credentials_service):
         self.sb = sb
-        self.copy = checkout(sb.tmp / "checkout")
+        self.copy = stood_in(sb.tmp / "checkout")
         credentials_service.root = self.copy.root
         self.answer_file = sb.tmp / "answer.json"
         self.copy.plugin("lister", {"scope": "project", "priority": 50},
                          LISTER.format(answer=str(self.answer_file)))
-        # An agent `marker` beside the shipped ones, which no run runs: its forget-run hook (AGT-79) logs
+        # An agent `marker` beside the stand-in ones, which no run runs: its forget-run hook (AGT-79) logs
         # each RUN_ID it is handed to `forgot`, as every agent's is handed a run deleted for good.
         self.forgot = sb.tmp / "forgot"
         self.copy.agent("marker", {"name": "marker", "title": "Marker", "scope": "project", "section": "agents"},
@@ -68,10 +68,10 @@ class Machine:
         settings = sb.home / ".config/claude-sandbox"
         (settings / "groups").mkdir(parents=True, exist_ok=True)
         (settings / "projects").mkdir(exist_ok=True)
-        (settings / "settings.json").write_text(json.dumps({"groups": ["g"], "agents": {"claude": {
-            "homeMount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
+        (settings / "settings.json").write_text(json.dumps({"groups": ["g"], "agents": {"an-agent": {
+            "mount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
         (settings / "roles.json").write_text(json.dumps({"r": {}, "lead": {"groupSettings": {"g": {"orchestrates": True}}}}))
-        (settings / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+        (settings / "auth.json").write_text(json.dumps(TOK))
         (settings / "auth.json").chmod(0o600)
         (settings / "groups/g.json").write_text(json.dumps({"agentProfile": "p"}))
         (settings / f"projects/{PROJECT}.json").write_text(json.dumps(

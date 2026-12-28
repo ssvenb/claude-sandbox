@@ -80,7 +80,7 @@ function Items({ of, onOpen }: { of: Folder; onOpen: (f: ChangedFile) => void })
       ))}
       {of.files.map(f => (
         <li key={f.path} className="file" title={f.path}>
-          {/* Its diff, in a tab of its own (WEB-195). */}
+          {/* Its diff, in a tab of its own. */}
           <button onClick={() => onOpen(f)}>
             <span className={'st ' + f.status} title={STATUS[f.status] ?? f.status}>{f.status}</span>
             <span className="name">{f.path.slice(f.path.lastIndexOf('/') + 1)}</span>

@@ -75,7 +75,7 @@ only then (SBX-26).
     sweep_now, sweep_requests, sweep_said(id, line? | exit?)   the driver's: a sweep asked of the sweep's container (SBX-55; sweeps.py)
     agent_command(command, env?, login, build?)   an agent's code's without a run, a stream both ways: its sign-in, or its sign-in check, in a container of its own
                                         from the agent's image (SBX-57; signing.py)
-    run_plugins(run)                    the driver's: the names of the plugins an open run started with (WEB-305),
+    run_plugins(run)                    the driver's: the names of the plugins an open run started with,
                                         None where it is not open; nothing else of its environment
 
 What it keeps of a run (its spec, where its job is) is in the run's record `runs`, taken back with the
@@ -107,7 +107,7 @@ from orchestration.host.storage import Storage  # noqa: E402
 from services.interface import wire  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service, check_args, hung_up  # noqa: E402
 from services.sandbox.host import planned, reach, sandbox  # noqa: E402
-from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, PROCESS, RUN, SESSION, Contained, container, secret  # noqa: E402
+from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, PROCESS, RELAY, RUN, SESSION, Contained, container, secret  # noqa: E402
 from services.sandbox.host.renewing import Renewing  # noqa: E402
 from services.sandbox.host.settings import Settings  # noqa: E402
 from services.sandbox.host.signing import Signing  # noqa: E402
@@ -116,6 +116,7 @@ from services.interface.server.jobs import USERS, Failed  # noqa: E402
 from services.sandbox.host import sessions as held  # noqa: E402
 from services.sandbox.host.own import KEEPS, TIED, Own, run_id_of  # noqa: E402
 from services.sandbox.host.spec import FILE, Passing, Spec, bad_project_name, data_volume, project_name, secret_entry, unpacked, volume_entry  # noqa: E402
+from services.sandbox.host import contract  # noqa: E402
 
 SERVICE = "sandbox"  # its name (its directory: sessions, SVC-10)
 RUNNERS = ("plugin", "agent")  # a run's plugins and its agent: the helpers' callers (SBX-08)
@@ -254,7 +255,7 @@ def _ended(c: dict | None) -> str:
 
 
 def routed(spec: dict) -> bool:
-    """Whether a container beside the agent's takes routes: it has the file of a route set mounted (UPX-10)."""
+    """Whether a container beside the agent's takes routes: it has the file of a route set mounted (SBX-36)."""
     return any(os.path.normpath(mount["target"]).startswith(f"{wire.ROUTES}/") for mount in spec.get("mounts") or [])
 
 
@@ -309,75 +310,66 @@ class Sandbox(Service):
         self.told: set[str] = set()  # the sessions of which a plugin's process still ends (SBX-38)
         self.coming: dict[str, float] = {}  # by run: when its executor, whose container was started, is to be connected (SBX-35)
         session = dict(callers=("driver",))
-        self.op("start", args={"args": ("array", False), "env": ("object", False), "directory": ("string", False),
-                               "argv": ("array", False), "ui": ("string", False),
-                               "run_id": ("string", False), "key": ("string", False), "meta": ("object", False),
-                               "info": ("object", False), "prompt": ("object", False), "title": ("string", False),
-                               "size": ("array", False), "effort": ("string", False), "model": ("string", False),
-                               "locks": ("object", False)}, **session)(_session(self.start_session))
+        self.op("start", args=contract.declared("start"), **session)(_session(self.start_session))
         self.op("list", **session)(_session(lambda call: self.sessions.list()))
-        self.op("get", args={"id": "string"}, **session)(_session(lambda call, id: self._summary(self.sessions.get(id))))
-        self.op("snapshot", args={"id": "string"}, **session)(
+        self.op("get", args=contract.declared("get"), **session)(_session(lambda call, id: self._summary(self.sessions.get(id))))
+        self.op("snapshot", args=contract.declared("snapshot"), **session)(
             _session(lambda call, id: self.sessions.listen_once(self.sessions.get(id))))
-        self.op("prompt", args={"id": "string", "text": ("string", False), "images": ("array", False),
-                                "files": ("array", False), "nonce": ("string", False)}, **session)(_session(self.prompt))
-        self.op("tell", args={"id": "string", "command": "object"}, **session)(_session(self.tell))
-        self.op("side", args={"id": "string", "side": ("string", False), "text": ("string", False),
-                              "close": ("boolean", False)}, **session)(_session(self.side))
-        self.op("stop", args={"id": "string"}, **session)(_session(self.stop_session))
-        self.op("remove", args={"id": "string"}, **session)(_session(self.remove))
-        self.op("attach", args={"id": "string", "most": ("integer", False), "since": ("integer", False)},
+        self.op("prompt", args=contract.declared("prompt"), **session)(_session(self.prompt))
+        self.op("tell", args=contract.declared("tell"), **session)(_session(self.tell))
+        self.op("side", args=contract.declared("side"), **session)(_session(self.side))
+        self.op("stop", args=contract.declared("stop"), **session)(_session(self.stop_session))
+        self.op("remove", args=contract.declared("remove"), **session)(_session(self.remove))
+        self.op("attach", args=contract.declared("attach"),
                 stream=True, **session)(self.attach)
         self.op("watch", stream=True, **session)(self.watch_sessions)
-        self.op("hold_session", args={"session": "string", "end": "integer"}, callers=("holder",), stream=True)(self.hold_session)
+        self.op("hold_session", args=contract.declared("hold_session"), callers=("holder",), stream=True)(self.hold_session)
         # A run's: its hooks' helpers (SBX-08), its job's own, the spec its process asks for.
         helper = dict(callers=RUNNERS)
-        self.op("pass_env", args={"values": "object"}, **helper)(self._helper(self.pass_env))
-        self.op("pass_value", args={"name": "string", "value": "string"}, **helper)(
+        self.op("pass_env", args=contract.declared("pass_env"), **helper)(self._helper(self.pass_env))
+        self.op("pass_value", args=contract.declared("pass_value"), **helper)(
             self._helper(lambda h, name, value: h.pass_value(name, value)))
-        self.op("pass_volume", args={"volume": "string", "container_dir": "string", "read_only": ("boolean", False)}, **helper)(self.pass_volume)
-        self.op("pass_files", args={"container_dir": "string", "files": "object"}, **helper)(self.pass_files)
-        self.op("plugin_volume", args={"name": "string"}, callers=("plugin",))(self.plugin_volume)
-        self.op("pass_feature", args={"name": "string"}, **helper)(self._helper(lambda h, name: h.pass_feature(name)))
-        self.op("pass_build_arg", args={"name": "string", "value": "string"}, **helper)(
+        self.op("pass_volume", args=contract.declared("pass_volume"), **helper)(self.pass_volume)
+        self.op("pass_files", args=contract.declared("pass_files"), **helper)(self.pass_files)
+        self.op("plugin_volume", args=contract.declared("plugin_volume"), callers=("plugin",))(self.plugin_volume)
+        self.op("pass_feature", args=contract.declared("pass_feature"), **helper)(self._helper(lambda h, name: h.pass_feature(name)))
+        self.op("pass_build_arg", args=contract.declared("pass_build_arg"), **helper)(
             self._helper(lambda h, name, value: h.pass_build_arg(name, value)))
-        self.op("pass_data_dir", args={"container_dir": "string", "read_only": ("boolean", False)}, **helper)(
+        self.op("pass_data_dir", args=contract.declared("pass_data_dir"), **helper)(
             self.pass_data_dir)
-        self.op("sibling_pass", args={"helper": ("string", False), "args": ("array", False)}, **helper)(self.sibling_pass)
+        self.op("sibling_pass", args=contract.declared("sibling_pass"), **helper)(self.sibling_pass)
         self.op("plugin_siblings", **helper)(self.plugin_siblings)
-        self.op("plugin_spec", args={"names": "array"}, **helper)(self.plugin_spec)
+        self.op("plugin_spec", args=contract.declared("plugin_spec"), **helper)(self.plugin_spec)
         self.op("workspace_mirror", **helper)(self.workspace_mirror)
-        self.op("runtime", args={"op": "string", "args": ("object", False)}, **helper)(self.runtime)
-        self.op("register_container", args={"spec": "object"}, **helper)(self.register_container)
-        self.op("start_process", args={"name": "string", "command": "array", "files": ("object", False), "serves": ("integer", False)}, **helper)(self.start_process)
-        self.op("turn", args={"owner": ("string", False), "label": ("string", False), "siblings": ("boolean", False)},
+        self.op("runtime", args=contract.declared("runtime"), **helper)(self.runtime)
+        self.op("register_container", args=contract.declared("register_container"), **helper)(self.register_container)
+        self.op("start_process", args=contract.declared("start_process"), **helper)(self.start_process)
+        self.op("turn", args=contract.declared("turn"),
                 callers=("agent",))(self.turn)
-        self.op("declared", args={"credentials": ("array", False), "providers": ("array", False), "error": ("string", False)},
+        self.op("declared", args=contract.declared("declared"),
                 callers=("agent",))(self.done_loading)
-        self.op("go_wait", args={"wait": "integer"}, callers=("agent",))(self.go_wait)
-        self.op("staged", args={"error": ("string", False)}, callers=("agent",))(self.done_staging)
-        self.op("exit_wait", args={"wait": "integer"}, callers=("agent",))(self.exit_wait)
-        self.op("declarations", args={"run": "string", "wait": "integer"}, callers=("driver",))(self.declarations)
-        self.op("go", args={"run": "string"}, callers=("driver",))(self.go)
-        self.op("hand_plan", args={"plan": "object"}, callers=("driver",))(self.hand_plan)
-        self.op("page_command", args={"run": "string", "plugin": "string", "name": "string", "arg": ("string", False)},
+        self.op("go_wait", args=contract.declared("go_wait"), callers=("agent",))(self.go_wait)
+        self.op("staged", args=contract.declared("staged"), callers=("agent",))(self.done_staging)
+        self.op("exit_wait", args=contract.declared("exit_wait"), callers=("agent",))(self.exit_wait)
+        self.op("declarations", args=contract.declared("declarations"), callers=("driver",))(self.declarations)
+        self.op("go", args=contract.declared("go"), callers=("driver",))(self.go)
+        self.op("hand_plan", args=contract.declared("hand_plan"), callers=("driver",))(self.hand_plan)
+        self.op("page_command", args=contract.declared("page_command"),
                 callers=("driver",))(self.page_command)
-        self.op("page_server", args={"run": "string", "plugin": "string"}, callers=("driver",))(self.page_server)
-        self.op("host_stages", args={"run": "string", "wait": "integer"}, callers=("driver",))(self.host_stages)
-        self.op("run_container", args={"run": "string", "tty": "boolean", "size": ("array", False), "start": ("object", False),
-                                       "known": ("object", False)}, callers=("driver",), stream=True)(self.run_container)
+        self.op("page_server", args=contract.declared("page_server"), callers=("driver",))(self.page_server)
+        self.op("host_stages", args=contract.declared("host_stages"), callers=("driver",))(self.host_stages)
+        self.op("run_container", args=contract.declared("run_container"), callers=("driver",), stream=True)(self.run_container)
         self.op("runtime_ready", callers=("driver",))(self.runtime_ready)
-        self.op("remove_container", args={"container": "string"}, callers=("driver",))(self.remove_container)
-        self.op("records", args={"op": "string", "args": ("object", False)}, callers=("driver",))(self.records)
-        self.op("settings", args={"read": ("string", False), "save": ("string", False), "value": ("object", False), "remove": ("string", False),
-                                  "file": ("array", False), "data": ("string", False)}, callers=("driver",))(lambda call, **asked: self.settings.ask(asked))
+        self.op("remove_container", args=contract.declared("remove_container"), callers=("driver",))(self.remove_container)
+        self.op("records", args=contract.declared("records"), callers=("driver",))(self.records)
+        self.op("settings", args=contract.declared("settings"), callers=("driver",))(lambda call, **asked: self.settings.ask(asked))
         self.op("sweep", callers=("driver",), stream=True)(self.sweep)
         self.op("sweep_now", callers=("driver",), stream=True)(self.sweeps.now)
         self.op("sweep_requests", callers=("driver",), stream=True)(self.sweeps.requests)
-        self.op("sweep_said", args={"id": "string", "line": ("string", False), "exit": ("integer", False)}, callers=("driver",))(self.sweeps.said)
-        self.op("agent_command", args={"command": "array", "env": ("object", False), "login": "object", "build": ("boolean", False)}, callers=("poll",),
+        self.op("sweep_said", args=contract.declared("sweep_said"), callers=("driver",))(self.sweeps.said)
+        self.op("agent_command", args=contract.declared("agent_command"), callers=("poll",),
                 stream=True)(self.agent_command)
-        self.op("run_plugins", args={"run": "string"}, callers=("driver",))(self.run_plugins)
+        self.op("run_plugins", args=contract.declared("run_plugins"), callers=("driver",))(self.run_plugins)
 
     # --- the daemon ---------------------------------------------------------------------------------
 
@@ -1511,7 +1503,7 @@ class Sandbox(Service):
         if IMAGE_ID.fullmatch(image):  # what an ID leads to never changes
             found = [i for i in self._images() if i["id"].removeprefix("sha256:").startswith(image.removeprefix("sha256:"))]
             if not found or any(reach.given(i["labels"], str(os.getuid()), (reach.INPUTS,)) and not any(map(reach.image, i["names"])) for i in found):
-                try:  # dev-server's demo is of its run's agent's image, whose name another may have by now
+                try:  # a container beside the agent may be of the agent's image (a demo is), whose name another may have by now
                     agents = self._ask("workload.inspect", {"name": sandbox.container_name(self._plain(run))})["image"]
                 except Error:
                     agents = ""
@@ -1603,7 +1595,7 @@ class Sandbox(Service):
             if ways["served"] or routed(spec):
                 made.append(f"{sid}-{kind}")  # before it is: one that the credential proxy or the web UI cannot be put on is there
             if not routed(spec) and ways["served"]:
-                self.contained.network(sid, run.id, kind, services=("web",))
+                self.contained.network(sid, run.id, kind, services=(RELAY,))
             elif routed(spec):
                 own = self.contained.siblings(sid, run.id, kind, ways["served"])
                 spec = {**spec, "env": {**(spec.get("env") or {}), **own["env"]}, "mounts": [*spec["mounts"], own["mount"]]}
@@ -1662,9 +1654,11 @@ class Sandbox(Service):
                     workload = self.contained.process(sid, run.id, of, command, run.args["env"], its if serves else None)
                 self._start(run, at, entry, workload, over, own=True)
             except Error:
-                self._unname(run, at)
-                with contextlib.suppress(Error):
+                try:
                     self._ask("secret.remove", {"name": value})
+                    self._unname(run, at)  # only now: by the record the session's end finds the secret, whatever becomes of this daemon meanwhile (SBX-15)
+                except Error as e:
+                    self.log.debug(f"run {run.id}: the secret of {at}, which did not start, is not removed yet: {e.message}; it goes with the session")
                 raise
         if entry["keys"]:
             self.renewing.again(run)  # its caller may have read them before they were put anew
@@ -1705,7 +1699,8 @@ class Sandbox(Service):
             with contextlib.nullcontext() if own else self._fit(run, "register_container", spec["image"]):
                 self._ask("workload.run", {**spec, "labels": {**(spec.get("labels") or {}), **self.contained.labels(run.state["session"], run.id), TIED: mark}})
         except Error:
-            self._unname(run, name)
+            if "secret" not in entry:  # else whoever made that has it removed first
+                self._unname(run, name)
             raise
         started = self._ids({"mark": mark})
         if run.closed.is_set():

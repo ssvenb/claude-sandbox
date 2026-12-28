@@ -621,10 +621,10 @@ def ci(world, short_tmp, monkeypatch):
     if world.polling is not None:
         world.polling.stop()  # the test's own in its place
     served = Served(short_tmp, monkeypatch, world.env)  # the run's environment: the one its views are read with
-    served.world.project("app", sources=(("github", "pulls", 3600),))
+    served.world.project("app", sources=(("a-plugin", "pulls", 3600),))
 
     def set_(status):
-        served.world.answer("app", "github", "pulls", {"lists": [{"title": "Pull requests", "items": [
+        served.world.answer("app", "a-plugin", "pulls", {"lists": [{"title": "Pull requests", "items": [
             {"url": "https://github.com/o/app/pull/7", "title": "Fix", "branch": "fix/x", "status": status}]}]})
         served.client().refresh("app")
     set_("pending")
@@ -935,7 +935,7 @@ def given(args, flag):
 
 def test_ORC_176_a_start_with_a_base_cuts_its_own_branch_from_that_branch_as_run_sh_base_does(world, argv):
     """ORC-176: start_session's `base` dev: the session's run is started on a branch of its own
-    (no --branch) with `--base dev`, as run.sh --base does (GW-40)."""
+    (no --branch) with `--base dev`, as run.sh --base does."""
     agent = world.open()
     started, failed = agent.tool("start_session", project="app", role="coder", task="hi", base="dev")
     assert not failed, started

@@ -127,19 +127,19 @@ def test_a_runs_plugin_server_is_started_on_first_use_and_relayed_to_with_its_se
     with socket.create_server(("127.0.0.1", 0)) as server:
         host, port = server.getsockname()
         monkeypatch.setattr(plugins, "plugin_server", lambda name, run_id: {"host": host, "port": port, "secret": f"{name}-{run_id}"})
-        assert through.get("/plugins/vs-code/0a1b2c/?folder=/x").text == "relayed"
-        assert through.get("/plugins/vs-code/0a1b2c").text == "relayed"
-        assert through.get("/plugins/vs-code/ffffff/").text == "relayed"  # another run's, its own
+        assert through.get("/plugins/a-plugin/0a1b2c/?folder=/x").text == "relayed"
+        assert through.get("/plugins/a-plugin/0a1b2c").text == "relayed"
+        assert through.get("/plugins/a-plugin/ffffff/").text == "relayed"  # another run's, its own
         assert through.get("/pluginsx").text == "app"
         assert [(p, secret, drop, where()) for p, secret, drop, where in through.relayed] == [
-            ("/plugins/vs-code/0a1b2c/", "vs-code-0a1b2c", False, (host, port)),
-            ("/plugins/vs-code/0a1b2c", "vs-code-0a1b2c", False, (host, port)),
-            ("/plugins/vs-code/ffffff/", "vs-code-ffffff", False, (host, port))]
+            ("/plugins/a-plugin/0a1b2c/", "a-plugin-0a1b2c", False, (host, port)),
+            ("/plugins/a-plugin/0a1b2c", "a-plugin-0a1b2c", False, (host, port)),
+            ("/plugins/a-plugin/ffffff/", "a-plugin-ffffff", False, (host, port))]
         with through.relayed[0][3](ws=True) as c:  # a WebSocket's: a connection of its own
             assert c.getpeername() == (host, port)
 
 
-@pytest.mark.parametrize("path", ["/plugins/vs-code/", "/plugins/vs-code", "/plugins/vs-code/0A1B2C/", "/plugins/vs-code/x/"])
+@pytest.mark.parametrize("path", ["/plugins/a-plugin/", "/plugins/a-plugin", "/plugins/a-plugin/0A1B2C/", "/plugins/a-plugin/x/"])
 def test_a_plugin_server_without_a_run_is_a_bad_gateway(through, monkeypatch, path):
     monkeypatch.setattr(plugins, "plugin_server", lambda *_: pytest.fail("started"))
     got = through.get(path)
@@ -151,10 +151,10 @@ def test_a_plugins_server_not_declared_yet_is_unavailable_for_now(through, monke
     def early(name, run_id):
         raise plugins.NotReady(f"{name}'s part of project p's view has not come yet: try again in a moment")
     monkeypatch.setattr(plugins, "plugin_server", early)
-    got = through.get("/plugins/vs-code/0a1b2c/")
+    got = through.get("/plugins/a-plugin/0a1b2c/")
     assert (got.status_code, got.headers["retry-after"]) == (503, "5")
-    assert got.json() == {"error": "vs-code's part of project p's view has not come yet: try again in a moment"}
-    with pytest.raises(WebSocketDisconnect) as e, through.websocket_connect("/plugins/vs-code/0a1b2c/ws"):
+    assert got.json() == {"error": "a-plugin's part of project p's view has not come yet: try again in a moment"}
+    with pytest.raises(WebSocketDisconnect) as e, through.websocket_connect("/plugins/a-plugin/0a1b2c/ws"):
         pass
     assert e.value.code == 1013
 

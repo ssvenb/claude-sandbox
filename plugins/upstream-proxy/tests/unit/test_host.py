@@ -160,7 +160,7 @@ def test_upstream_proxy_refuses_a_project_file_that_still_holds_grants(proxy_sb)
 
 
 @pytest.mark.parametrize("auth", [
-    {"provider": "agents/claude/host/credentials.py", "options": {"source": "login", "credentials": "/x"}},
+    {"provider": "agents/an-agent/host/credentials.py", "options": {"source": "login", "credentials": "/x"}},
     {"credential": "api", "options": {}}, "a key"])
 def test_upstream_proxy_refuses_a_route_whose_auth_is_more_than_a_credential(proxy_sb, auth):
     """A provider is code the proxy runs on this machine: an agent's or a plugin's to name, never a

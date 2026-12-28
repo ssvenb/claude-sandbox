@@ -108,12 +108,12 @@ check_host() {
 }
 why() {
   case "$1" in
-    git) echo "git-workspace reads the repo you launch from" ;;
+    git) echo "a run started in a repo is one of that repo" ;;
     jq) echo "the plugins' host stages read their settings with it" ;;
     curl) echo "downloading uv when missing" ;;
     docker) echo "sandboxes are containers" ;;
     python3) echo "install.sh and the host services run on it" ;;
-    sysbox-runc) echo "the virtualization plugin's docker option runs sandboxes under it" ;;
+    sysbox-runc) echo "a sandbox with a Docker daemon of its own runs under it" ;;
     *) echo "below 40GB (in $daemon_json), nearly every session start rebuilds the image from scratch" ;;
   esac
 }
@@ -125,7 +125,7 @@ for cmd in $TOOLS; do have "$cmd" && ok "$cmd"; done
 for gap in ${MISSING[@]+"${MISSING[@]}"}; do warn "$gap is missing: $(why "$gap")."; done
 for gap in ${LACKING[@]+"${LACKING[@]}"}; do warn "$gap is not set up: $(why "$gap")."; done
 if have sysbox-runc && have docker && ! sysbox_registered; then
-  warn "sysbox-runc is installed but this Docker daemon does not list it as a runtime: the virtualization plugin's docker option will refuse to start. Docker Desktop's daemon cannot use it; use Docker Engine on this host, or switch the virtualization plugin's docker option off in your projects."
+  warn "sysbox-runc is installed but this Docker daemon does not list it as a runtime: a sandbox with a Docker daemon of its own will refuse to start. Docker Desktop's daemon cannot use it; use Docker Engine on this host, or give no project's sandboxes one."
 fi
 if have docker && have python3 && ! host_info >/dev/null; then
   warn "docker is installed but its daemon does not answer: start it, and run $host_hint (it sets up claude-sandbox's Docker broker for you)."
@@ -186,5 +186,5 @@ python3 -I "$installer" install "$here" "$@" || exit 1
 
 step "Done"
 say "  A project is a file in ~/.config/claude-sandbox/projects, its name the file's, of a project group of ~/.config/claude-sandbox/settings.json:"
-say "    echo '{\"group\": \"work\", \"repo\": \"https://github.com/owner/repo\", \"plugins\": {\"git-workspace\": {\"enabled\": true}}}' > ~/.config/claude-sandbox/projects/my-app.json"
-say "    # its \"repo\": a git URL, which git-workspace (switched on) clones; then start a run of it with --project my-app (the commands above)"
+say "    see $here/examples/projects for one: its \"repo\", a git URL, and the plugins it switches on, of which one clones that repo;"
+say "    then start a run of it with --project and that name (the commands above)"

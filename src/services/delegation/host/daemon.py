@@ -95,13 +95,12 @@ class Delegation(Service):
         self.changed = threading.Condition()  # who is connected, and what waits for it
         self.driver: Driver | None = None
         self.asked: dict[str, Request] = {}  # the requests not answered yet
-        self.op("delegation_serve", args={"run": ("string", False), "max_sessions": ("integer", False),
-                                          "roles": ("array", False), "close": ("boolean", False)},
+        self.op("delegation_serve", args=contract.declared("delegation_serve"),
                 callers=("driver", "plugin"))(self.serve_run)
         self.op("requests", callers=("driver",), stream=True)(self.requests)
-        self.op("answer", args={"request": "string", "part": "string", "last": ("boolean", False)},
+        self.op("answer", args=contract.declared("answer"),
                 callers=("driver",))(self.take_answer)
-        for tool in contract.OPS:
+        for tool in contract.TOOLS:
             self.op(tool, args=contract.declared(tool), callers=("container",))(self._tool(tool))
 
     def namespace(self, env):

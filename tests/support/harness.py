@@ -30,6 +30,7 @@ import host_engine  # noqa: E402
 from interfaces.driver.host import config as host_config, scopes  # noqa: E402
 from interfaces.plugin.host import plugins  # noqa: E402
 from interfaces.agent.host import agents as agent_interface  # noqa: E402
+from support.standins import default_agent  # noqa: E402
 
 
 
@@ -120,14 +121,17 @@ def checkout(dest: Path, plugins_dir=None, agents_dir=None):
     """A checkout of the test's own (acceptance/checkout.py's): the sandbox runs plugin and agent code
     only from the checkout it runs from (SEC-28), so a run, a job or a service started from it
     (`.command`, `.job`) is how a process of its own finds a test's plugins and agents. With
-    `plugins_dir`/`agents_dir`, its plugins/ or agents/ is that directory (a link to it) in place of
-    the shipped ones."""
+    `plugins_dir`/`agents_dir`, its plugins/ is that directory (a link to it: a test may change them) or its agents/ a copy of it, in place of
+    the shipped ones: an agent's provider is taken from the checkout alone, links followed."""
     from acceptance.checkout import checkout as copy
     made = copy(Path(dest))
     for part, instead in (("plugins", plugins_dir), ("agents", agents_dir)):
         if instead is not None:
             shutil.rmtree(made.root / part)
-            (made.root / part).symlink_to(Path(instead).resolve())
+            if part == "agents":
+                shutil.copytree(instead, made.root / part, ignore=shutil.ignore_patterns("tests", "node_modules", "__pycache__"))
+            else:
+                (made.root / part).symlink_to(Path(instead).resolve())
     return made
 
 
@@ -151,7 +155,7 @@ class Sandbox:
             "RUN_ID": "abc123",
             "RUN_DATE": "20260102",
             "RESUME": "0",
-            "AGENT": "claude",
+            "AGENT": default_agent(),
         }
 
     def config(self, data: dict, role: str = "test") -> Path:
@@ -159,11 +163,11 @@ class Sandbox:
         (interfaces/driver/host/scopes.py): the project's file (in its group, "test" unless it names one),
         that group's settings, the sandbox's own settings (which define that group) and the role `role` (the only one,
         when there is anything of it: its briefing, label and description, and its settings of
-        scope "role" (token-auth's tokens) for the project's group). What belongs in an agent's
+        scope "role" (a token provider's tokens) for the project's group). What belongs in an agent's
         profile (its token, the agent's version) is its one profile, "test", the group's."""
         parts = scopes.split(data, host_config.declared(self.env))
         if profile := parts.pop("profile"):
-            run = data.get("agent") or self.env.get("AGENT") or "claude"
+            run = data.get("agent") or self.env["AGENT"]
             agents = profile.pop("agents", {})
             if profile:  # the sandbox's own (agentVersion): the run's agent's profile
                 agents[run] = {**profile, **agents.get(run, {})}
@@ -173,6 +177,8 @@ class Sandbox:
                 parts["system"].setdefault("agents", {}).setdefault(agent, {})["profiles"] = [{"name": "test", **fields}]
                 if agent == run:  # a group naming no profile runs with none (SET-50)
                     parts["group"].setdefault("agentProfile", "test")
+        if (agent := self.env.get("AGENT")) and agent != default_agent():  # of a run that says no other: its group's
+            parts["group"].setdefault("agent", agent)
         path = self.tmp / "project.json"
         settings = scopes.settings_dir(self.env)
         settings.mkdir(parents=True, exist_ok=True)
@@ -205,7 +211,8 @@ class Sandbox:
         process's interfaces (roots()), the polling service's jobs (views.JOB) and a run as a process
         of its own (runs.command()) run from."""
         from interfaces.driver.host import runs, views
-        made = checkout(self.tmp / "test-checkout", plugins_dir, agents_dir)
+        made = checkout(self.tmp / "test-checkout", *(given if given is not None else interface.ROOT if interface.ROOT != REPO / name else None  # what the test has so far
+                                                      for given, interface, name in ((plugins_dir, plugins, "plugins"), (agents_dir, agent_interface, "agents"))))
         self.roots(made.plugins, made.agents)
         self._monkeypatch.setattr(views, "JOB", made.job)
         self._monkeypatch.setattr(runs, "command", lambda: list(made.command))
@@ -300,7 +307,7 @@ class Sandbox:
         they bring), as the boot's agent stage does. Its briefing is open: AGENT_PROMPT_FILE."""
         prompt = self.tmp / "prompt"
         prompt.write_text("")
-        lib = container_lib(self.tmp, env.pop("PLUGIN_ROOT", REPO / "plugins"), env.pop("AGENT_ROOT", REPO / "agents"))
+        lib = container_lib(self.tmp, env.pop("PLUGIN_ROOT", plugins.ROOT), env.pop("AGENT_ROOT", agent_interface.ROOT))
         script = f"""set -e
 . "{lib}/interfaces/plugin/container/plugins.sh"
 . "{lib}/interfaces/agent/container/agents.sh"

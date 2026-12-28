@@ -45,13 +45,13 @@ def test_TOK_01_token_auth_runs_in_a_run_whose_role_has_a_token_entry_for_its_gr
     assert done.build_args.get("TOKEN_AUTH_KINDS") == "github-app"
 
 
-@pytest.mark.parametrize("agent", ["copilot", "deepseek"])
+@pytest.mark.parametrize("agent", ["another-agent"])
 def test_TOK_01_token_auth_is_available_for_any_agent(run, sb, agent):
     """TOK-01: whichever agent the run's group runs, token-auth runs with a token entry."""
     auth = json.loads((settings_of(sb) / "auth.json").read_text())
-    tokens = {"copilot": {"type": "copilot-token", "token": "gho"}, "deepseek": {"type": "api-key", "key": "sk"}}
+    tokens = {"another-agent": {"type": "another-agent-token", "token": "gho"}}
     (settings_of(sb) / "auth.json").write_text(json.dumps({**auth, "agent-key": tokens[agent]}))
-    done = run(config={**run.tokens(GH), "agent": agent, "agents": {agent: {"auth": "agent-key", "homeMount": False}}}, AGENT=agent)
+    done = run(config={**run.tokens(GH), "agent": agent, "agents": {agent: {"auth": "agent-key"}}}, AGENT=agent)
     assert "token-auth" in (done.build_args.get("ENABLED_PLUGINS") or "").split(), done.stderr
     assert run.answer(done, "repo") == {"kind": "github-app", "which": "repo", "token": "ghs_7_1"}
 
@@ -94,7 +94,7 @@ def test_TOK_06_a_role_with_tokens_for_another_group_only_has_none_in_this_one(r
 # --- TOK-02, TOK-59: minted on the host, nothing of the authentication enters the container --------
 
 def test_TOK_02_tokens_are_minted_on_the_host_from_the_authentication_whose_key_never_enters_the_container(run, github_api):
-    done = run.ok(run(config=run.tokens(GH, github=True)))
+    done = run.ok(run(config=run.tokens(GH, kept=True)))
     # The minter signed with the App's key here, on the host: the stand-in GitHub verified the JWT as App 7's.
     assert github_api.minted() and all(r["app"] == "7" for r in github_api.minted())
     key = github_api.key("coder")
@@ -115,7 +115,7 @@ def test_TOK_02_tokens_are_minted_on_the_host_from_the_authentication_whose_key_
 ], ids=["second-of-a-kind", "unknown-kind", "no-such-authentication", "authentication-of-another-kind"])
 def test_TOK_66_a_wrong_list_of_token_entries_stops_the_run_naming_it_before_any_host_stage(run, entries, named):
     """TOK-03, TOK-66."""
-    done = run(config=run.tokens(*entries, github=True))
+    done = run(config=run.tokens(*entries, kept=True))
     stopped_early(done)
     assert any(n in done.stderr for n in named), done.stderr
 
@@ -200,8 +200,8 @@ def test_TOK_08_set_gh_auth_hands_the_entrys_paths_on(run):
 # --- TOK-09, TOK-11, TOK-12, TOK-13: the first mint -----------------------------------------------
 
 def test_TOK_09_every_token_is_first_minted_once_every_host_stage_is_done_before_the_image_is_built(run, github_api):
-    """The probe's host stage comes last (priority 90): the github plugin's tokens are minted after it."""
-    done = run.ok(run(config=run.tokens(GH, github=True), PROBE_ASK=""))
+    """The probe's host stage comes last (priority 90): the kept tokens are minted after it."""
+    done = run.ok(run(config=run.tokens(GH, kept=True), PROBE_ASK=""))
     minted = [r["time"] for r in github_api.minted()]
     assert len(minted) == 2 and done.staged and done.built  # github-token, github-token-all
     assert done.staged[0] < min(minted) and max(minted) < done.built
@@ -212,14 +212,14 @@ def test_TOK_09_every_token_is_first_minted_once_every_host_stage_is_done_before
 def test_TOK_11_a_failed_first_mint_stops_the_run_with_what_the_minter_wrote_before_the_image_is_built(
         run, github_api, fail, said):
     github_api.fail = fail
-    done = run(config=run.tokens(GH, github=True), PROBE_ASK="")
+    done = run(config=run.tokens(GH, kept=True), PROBE_ASK="")
     assert done.returncode != 0 and done.build is None and done.create is None
     assert "mint-gh-token:" in done.stderr and said in done.stderr and "Bad credentials" in done.stderr
 
 
 def test_TOK_11_a_first_mint_that_prints_no_token_stops_the_run_before_the_image_is_built(run, github_api):
     github_api.empty = True
-    done = run(config=run.tokens(GH, github=True), PROBE_ASK="")
+    done = run(config=run.tokens(GH, kept=True), PROBE_ASK="")
     assert done.returncode != 0 and done.build is None and done.create is None
     assert "github-token" in done.stderr
 
@@ -265,7 +265,7 @@ def test_TOK_36_TOK_37_without_permissions_an_entry_asks_for_what_its_access_nam
     ({"permissions": ["contents"]}, "permissions"),
 ], ids=["access", "level", "organization-permission", "unknown-permission", "not-a-map"])
 def test_TOK_38_a_wrong_access_or_permissions_stops_the_run_naming_what_is_wrong(run, entry, named):
-    done = run(config=run.tokens({**GH, **entry}, github=True))
+    done = run(config=run.tokens({**GH, **entry}, kept=True))
     assert done.returncode != 0 and done.build is None and done.create is None
     assert named in done.stderr, done.stderr
 
@@ -331,7 +331,7 @@ def test_TOK_60_what_the_runs_github_token_is_granted_is_answered_capped_minting
 
 def test_TOK_10_a_github_app_token_comes_from_the_installation_that_owns_the_repo(run, github_api):
     github_api.order = [9, 7]  # the App's first installation is another's
-    done = run.ok(run(config=run.tokens(GH, github=True), PROBE_ASK="github-app:repo"))
+    done = run.ok(run(config=run.tokens(GH, kept=True), PROBE_ASK="github-app:repo"))
     assert run.answer(done, "repo")["token"].startswith("ghs_7_")
     asked = [(r["method"], r["path"]) for r in github_api.requests]
     assert ("GET", "/repos/acme/widgets/installation") in asked and ("GET", "/app/installations") not in asked
@@ -387,7 +387,7 @@ def test_TOK_56_PLG_36_a_views_failed_mint_says_why_with_the_minters_first_line(
 # --- TOK-18 (SECURITY.md): where a run's tokens are ---------------------------------------------------
 
 def test_TOK_18_each_token_is_a_file_of_its_own_in_a_directory_only_the_user_can_reach_mounted_read_only(run):
-    done = run.ok(run(config=run.tokens(GH, github=True), PROBE_ASK=""))
+    done = run.ok(run(config=run.tokens(GH, kept=True), PROBE_ASK=""))
     [bind] = [b for b in done.binds if b.split(":")[1] == "/run/credentials"]
     assert bind.endswith(":/run/credentials:ro")
     assert set(done.seen["files"]) == {"github-token", "github-token-all", "github-permissions"}
@@ -404,7 +404,7 @@ def test_TOK_17_LOG_04_the_run_names_the_credentials_services_journal_when_it_fi
     """TOK-17, LOG-04: the line the run shows when it first mints its tokens names its credentials
     and `sudo journalctl -t claude-sandbox-credentials`, where its refreshes are logged now that the service runs
     in the stack (STK-11), not the journal of a user unit there is no more (STK-01); no refresh log any more."""
-    done = run.ok(run(config=run.tokens(GH, github=True), PROBE_ASK=""))
+    done = run.ok(run(config=run.tokens(GH, kept=True), PROBE_ASK=""))
     named = [line for line in done.stdout.splitlines() if JOURNAL in line]
     assert len(named) == 1, f"TOK-17: no one line naming `{JOURNAL}`:\n{done.stdout}"
     assert "github-token" in named[0], named[0]

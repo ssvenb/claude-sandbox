@@ -1,5 +1,5 @@
 // The diagrams show-mermaid printed (../bin/show-mermaid, MMD-03), as the session's tool calls
-// carried them back (WEB-282): a block of its own in what came back,
+// carried them back: a block of its own in what came back,
 //
 //     <<<mermaid-plugin diagram {"title": "…"}>>>
 //     the diagram

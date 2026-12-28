@@ -1,0 +1,21 @@
+{
+  "name": "a-plugin",
+  "title": "A Plugin",
+  "description": "A stand-in for the tests: a plugin with settings, a polling source, a page and a container of its own.",
+  "scope": "project",
+  "priority": 30,
+  "sibling": true,
+  "requiredEnv": [],
+  "hostFiles": [{"env": "A_PLUGIN_DIR", "default": "/usr/local/share/ca-certificates", "kind": "directory"}],
+  "operations": {"things.close": {"takes": {"name": "string"}, "answers": {"closed": "boolean"}}},
+  "events": {"things": ["a-plugin.thing.new"]},
+  "settings": [
+    {"key": "careful", "type": "boolean", "label": "Careful", "description": "Whether it warns before it starts.", "default": true},
+    {"key": "command", "env": "A_PLUGIN_COMMAND", "type": "string", "label": "Command", "description": "What it runs in the sandbox.", "monospace": true},
+    {"key": "port", "type": "integer", "min": 1, "max": 65535, "label": "Port", "description": "Set: its own container listens there."},
+    {"key": "names", "type": "list", "label": "Names", "description": "The things its source lists."},
+    {"key": "groupNote", "scope": "group", "type": "string", "label": "Note of the group"},
+    {"key": "roleNote", "scope": "role", "env": "A_PLUGIN_ROLE_NOTE", "type": "string", "label": "Note of the role"},
+    {"key": "certificates", "scope": "system", "env": "A_PLUGIN_DIR", "type": "path", "label": "Directory", "placeholder": "/usr/local/share/ca-certificates"}
+  ]
+}

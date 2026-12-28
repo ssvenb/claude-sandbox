@@ -7,14 +7,16 @@ FROM node:${SANDBOX_NODE_VERSION}-trixie-slim AS sandbox-node
 FROM debian:trixie-slim AS installers
 COPY agents /i/agents
 COPY plugins /i/plugins
-RUN find /i -type f ! -name install.sh -delete
+# And apart those of the plugins that install in a layer of their own, before every other plugin or after them (install-first.sh, install-last.sh).
+RUN find /i -type f ! -name 'install*.sh' -delete \
+    && for phase in first last; do mkdir "/i/$phase"; for f in /i/plugins/*/install-$phase.sh; do [ ! -f "$f" ] || cp -r "$(dirname "$f")" "/i/$phase/"; done; done
 
-# Plain Debian, no Node: the project gets the Node it asks for (project-setup's node setting), or
+# Plain Debian, no Node: the project gets the Node it asks for (a plugin's to install), or
 # none. The sandbox's own tools run on a Node of their own, below.
 FROM debian:trixie-slim
 
 # What a fresh Debian has, plus jq, which the boot scripts need. Every other tool comes from a
-# plugin's install.sh (project-setup for what the repo being worked on needs).
+# plugin's install.sh, what the repo being worked on needs too.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bash \
         ca-certificates \
@@ -31,7 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # gives it the host user's uid at boot.
 RUN groupadd -g 1000 node && useradd -m -u 1000 -g node -s /bin/bash node
 
-# Extra root CAs from the ca-certs plugin (PEM, empty when it is off), so HTTPS during the build
+# Extra root CAs that a plugin hands over (PEM, empty without one), so HTTPS during the build
 # works behind a TLS-intercepting proxy too. The ENV points Node and Python at the system store,
 # which is a superset of their own bundles.
 ARG EXTRA_CA_CERTS=
@@ -44,7 +46,7 @@ ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
     REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 
 # The sandbox's own Node: the agent's CLI, its chat bridge and the MCP servers run on it. It stays
-# off PATH, so the agent's shell sees the project's Node (/opt/node, project-setup's node setting)
+# off PATH, so the agent's shell sees the project's Node (/opt/node, where a plugin installs one)
 # or none, never this one; sandbox-node-bins.sh puts the commands its npm installs on PATH. Its
 # npm's global prefix is /opt/sandbox-node, next to the node it runs on.
 COPY --from=sandbox-node /usr/local/bin/node /opt/sandbox-node/bin/node
@@ -62,43 +64,42 @@ ENV SANDBOX_NODE=/opt/sandbox-node/bin/node \
 # build arg changes every RUN after its ARG line: a project's own packages (or plugin mix) then
 # rebuild only the small layers after the one they belong to, and most projects share the big one.
 #
-# 1. project-setup's recipes ($BUILD_TOOLS: Chromium, Playwright, Terraform...), keyed on them and
-#    its install.sh alone. Empty is none: its plugin.py passes the list (every recipe when its config
-#    names none), so the layer is a no-op when project-setup is off.
+# 1. What a plugin installs first (its install-first.sh): $BUILD_TOOLS, the recipes of tools that a
+#    project asks for (Chromium, Playwright, Terraform...), keyed on them and on those plugins' scripts alone.
+#    Empty is none, so the layer is a no-op while no plugin passes any.
 ARG BUILD_TOOLS=
-RUN --mount=type=bind,from=installers,source=/i/plugins/project-setup,target=/tmp/project-setup \
-    sh /tmp/project-setup/install.sh tools
+RUN --mount=type=bind,from=installers,source=/i/first,target=/tmp/first \
+    set -eu; for f in /tmp/first/*/install-first.sh; do [ ! -f "$f" ] || sh "$f"; done
 
 # 2. Every other plugin's install.sh. Only those in ENABLED_PLUGINS (resolved by run.sh, empty means
-# all) get installed, so flipping a flag rebuilds from here. TOKEN_AUTH_KINDS is token-auth's (the
-# kinds of token whose tools it installs; the default is every kind). PERMISSIONS_TOOLS is
-# permissions' (the tools it may sudo). VIRTUALIZATION_DOCKER and VIRTUALIZATION_KVM are
-# virtualization's switches for Docker Engine and QEMU (1: install; the default is both, as for
-# every plugin, and its plugin.py always says which).
+# all) get installed, so flipping a flag rebuilds from here. What a plugin passes with pass_build_arg is
+# here by its name, with what installs all there is as the default: the kinds of token whose tools are
+# wanted (TOKEN_AUTH_KINDS), the tools the agent may sudo (PERMISSIONS_TOOLS), whether Docker Engine and
+# QEMU are (WITH_DOCKER, WITH_KVM: 1).
 ARG ENABLED_PLUGINS=
 ARG TOKEN_AUTH_KINDS="github-app gcp-service-account"
 ARG PERMISSIONS_TOOLS=
-ARG VIRTUALIZATION_DOCKER=1
-ARG VIRTUALIZATION_KVM=1
+ARG WITH_DOCKER=1
+ARG WITH_KVM=1
 RUN --mount=type=bind,from=installers,source=/i/plugins,target=/tmp/plugins \
     set -eu; for f in /tmp/plugins/*/install.sh; do \
       [ -f "$f" ] || continue; \
       name=$(basename "$(dirname "$f")"); \
-      [ "$name" != project-setup ] || continue; \
+      [ ! -f "${f%.sh}-first.sh" ] && [ ! -f "${f%.sh}-last.sh" ] || continue; \
       if [ -n "$ENABLED_PLUGINS" ]; then \
         case " $ENABLED_PLUGINS " in *" $name "*) ;; *) echo "⏭️  $name (disabled)"; continue ;; esac; \
       fi; \
       echo "📦 $name"; sh "$f"; \
     done
 
-# 3. The project's own: its Node (BUILD_NODE) and packages (BUILD_TOOLS_APT/_NPM/_PIP), all
-# project-setup's (see its plugin.py) and all empty when it is off.
+# 3. The project's own, which a plugin installs last (its install-last.sh): its Node (BUILD_NODE) and
+# packages (BUILD_TOOLS_APT/_NPM/_PIP), all empty while no plugin passes them.
 ARG BUILD_NODE=
 ARG BUILD_TOOLS_APT=
 ARG BUILD_TOOLS_NPM=
 ARG BUILD_TOOLS_PIP=
-RUN --mount=type=bind,from=installers,source=/i/plugins/project-setup,target=/tmp/project-setup \
-    sh /tmp/project-setup/install.sh extras
+RUN --mount=type=bind,from=installers,source=/i/last,target=/tmp/last \
+    set -eu; for f in /tmp/last/*/install-last.sh; do [ ! -f "$f" ] || sh "$f"; done
 
 # Only the agent named by AGENT gets its CLI installed. AGENT_VERSION (resolved on the host, empty
 # means latest) is part of this layer's cache key, so the layer rebuilds exactly when a new release

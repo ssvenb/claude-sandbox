@@ -110,7 +110,7 @@ def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
     proxy = credentials.credproxy = RunCredentialProxy(stage, run, {"entries": list(auth.load(stage.env))})
     proxy.daemon = None
 
-    names = [f"plugin:{name}@{run}" for name in loaded] + [f"agent:{stage.env.get('AGENT') or 'claude'}@{run}"]
+    names = [f"plugin:{name}@{run}" for name in loaded] + [f"agent:{stage.env['AGENT']}@{run}"]
 
     def opening(service, name):
         def opener():
@@ -163,7 +163,7 @@ class Opened:
 
     def _ready(self, within: float = 20.0) -> None:
         """Once a run of its id from before has ended with all it had, until when no hook of this one's runs (SBX-26)."""
-        job, end = RunSandbox(signed(f"agent:{self.env.get('AGENT') or 'claude'}@{self.run}", self.env), self.env), time.monotonic() + within
+        job, end = RunSandbox(signed(f"agent:{self.env['AGENT']}@{self.run}", self.env), self.env), time.monotonic() + within
         while True:
             try:
                 job.client.call("go_wait", wait=0)

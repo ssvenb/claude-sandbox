@@ -76,7 +76,7 @@ def test_LOG_18_a_run_whose_first_mint_fails_is_logged_by_the_sandbox_service_na
     sees, the sandbox service logs one error line naming the run's id and why. Its daemon's standard
     error is no journal here: `TIMESTAMP ERROR COMPONENT: MESSAGE` (LOG-10)."""
     github_api.fail = 502
-    done = run("--run-id", "7e57a2", config=run.tokens(GH, github=True), PROBE_ASK="")
+    done = run("--run-id", "7e57a2", config=run.tokens(GH, kept=True), PROBE_ASK="")
     assert done.returncode != 0, done.stdout
     sandbox = credentials_service.sandbox if credentials_service is not None else None
     assert sandbox is not None, "SBX: no sandbox service answering for the run"

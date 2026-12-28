@@ -1,0 +1,7 @@
+{
+  "needs": "pages",
+  "parts": [
+    {"part": "integration tests", "take": ["integration"]},
+    {"part": "acceptance tests"}
+  ]
+}

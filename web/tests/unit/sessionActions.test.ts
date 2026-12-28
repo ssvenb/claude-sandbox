@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteAfterAsking, stopAfterAsking } from '@ui/lib/sessionActions';
-import { session } from './fixtures';
-import { answering } from './notices';
+import { session } from '@testing/fixtures';
+import { answering } from '@testing/notices';
 
 // The server, as fetch sees it: each call's method and path, and what each path answers.
 let calls: string[];

@@ -73,7 +73,7 @@
       "type": "string",
       "label": "Branch prefix",
       "description": "Leading segment of each run's own branch, <prefix>/<date>-<id>, named once when the run is created and kept with it. Default: the agent's own prefix, else its name.",
-      "placeholder": "claude-code"
+      "placeholder": "my-agent"
     },
     {
       "key": "orchestrates",

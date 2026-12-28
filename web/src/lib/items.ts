@@ -24,7 +24,7 @@ export const here = (i: Item): Item => i.demo && LOOPBACK.test(location.hostname
 /** The items a session carries itself, while it runs. */
 export const liveItems = (s: Session): Item[] => (s.items ?? []).map(here);
 
-/** Its demo (dev-server's, marked `demo`: DEV-74), which the dashboard shows on its branch's heading
+/** Its demo (marked `demo`), which the dashboard shows on its branch's heading
  *  (WEB-229); and the rest of what it carries, which stays on its window. */
 export const demoItems = (s: Session): Item[] => liveItems(s).filter(i => i.demo);
 export const otherLiveItems = (s: Session): Item[] => liveItems(s).filter(i => !i.demo);

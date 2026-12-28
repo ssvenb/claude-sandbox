@@ -1,7 +1,7 @@
 {
   "name": "data-mounts",
   "title": "Data mounts",
-  "description": "Mounts the project's own persistent data directory at /data, so files survive from one session to the next. It lies in the sandbox's Docker volume: from the host, nobody but root can put a file there or take one out. Security: each run finds what the agent of any earlier run of the project left there and, unless read-only, can change it: switch this on only where you would let the agent have and change all of that. The dev-server demo container gets /data too, always read-only.",
+  "description": "Mounts the project's own persistent data directory at /data, so files survive from one session to the next. It lies in the sandbox's Docker volume: from the host, nobody but root can put a file there or take one out. Security: each run finds what the agent of any earlier run of the project left there and, unless read-only, can change it: switch this on only where you would let the agent have and change all of that. The demo container of a run's server gets /data too, always read-only.",
   "scope": "project",
   "priority": 15,
   "sibling": true,

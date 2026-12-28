@@ -12,7 +12,7 @@ import urllib.request
 import pytest
 from support.harness import REPO, load
 
-from acceptance.planning import Opened, runs_as
+from acceptance.planning import Opened, of_the_agents, runs_as
 from acceptance.services import AGENT, POLL, SANDBOX, executors_of, holds, service_daemon, until
 from interfaces.driver.host import sessions
 
@@ -119,7 +119,7 @@ def test_USR_01_USR_19_the_web_ui_server_opens_none_of_the_users_files_for_what_
     assert not (web.settings / "auth-files/app/privateKey").exists()
     web.ok("/api/sessions", {"project": "proj", "kind": "run", "role": "reviewer"}, "POST")
     assert web.ok("/api/state")["default_role"] == "coder"
-    found = [path for path in opened.below(web.settings, web.home / ".claude", web.home / ".claude.json", web.home / ".copilot") if path != str(web.settings / "environment")]
+    found = [path for path in opened.below(web.settings, *of_the_agents(web.home)) if path != str(web.settings / "environment")]
     assert not found, f"USR-01: the web UI server itself opened the user's own files: {[path.removeprefix(str(web.home)) for path in found]}"
 
 

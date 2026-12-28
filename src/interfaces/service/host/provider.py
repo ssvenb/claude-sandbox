@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Layer 4, the service client: what a credential proxy's route's provider (`auth.provider`, an agent's or
 a plugin's code: `provider(options, core)`) is given and run with. It says what authenticates a request,
-in a job of the credential proxy's (CPX-03) or as a run checks its routes before they are served (UPX-08),
+in a job of the credential proxy's (CPX-03) or as a run checks its routes before they are served,
 never in the proxy's daemon. `core` is this module:
 
     in_job                               whether this is a request's job, not a check at the run's start
@@ -64,7 +64,7 @@ def provide(path: str, options: dict, given: dict | None = None) -> dict:
     proxy's (CPX-03: the driver interface's, views.py job credential-provider), with the run's
     environment, the caller's token and the authentication its options name, `given`: {headers, reuse?, files?},
     `reuse` and `files` where the provider says how long its headers hold (its `reuse()`: {seconds,
-    files}, `files` {path: version} or a list of paths) until a file it names changes (a new login, AGT-13)."""
+    files}, `files` {path: version} or a list of paths) until a file it names changes (a new login)."""
     global AUTH_FILE, GIVEN, login, in_job
     AUTH_FILE, GIVEN, login, in_job = auth_file_in(os.environ), given, Login, True
     found = load_provider(path, options)

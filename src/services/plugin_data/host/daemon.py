@@ -43,6 +43,7 @@ from common.host import get_logger  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Service  # noqa: E402
 from services.plugin_data.host.entries import ENTRY_MAX, SCOPES, SERVICE, key_ok  # noqa: E402
+from services.plugin_data.host import contract  # noqa: E402
 
 CALLERS = ("plugin", "poll")
 
@@ -78,7 +79,6 @@ class Entry(NamedTuple):
 class PluginData(Service):
     def __init__(self):
         super().__init__(SERVICE, log=get_logger("plugin data service"))
-        keyed = {"scope": "string", "key": "string", "run": ("string", False)}
 
         def op(name, **how):  # an agent's code has no entries, whatever a plugin is called
             def declared(fn):
@@ -87,11 +87,11 @@ class PluginData(Service):
                     return fn(call, **args)
                 self.op(name, callers=CALLERS, **how)(ask)
             return declared
-        op("put", args={**keyed, "data": "string"})(self.put)
-        op("get", args=keyed)(self.get)
-        op("list", args={"scope": "string", "prefix": ("string", False), "run": ("string", False)})(self.list)
-        op("remove", args=keyed)(self.remove)
-        op("append", args={**keyed, "line": "string"})(self.append)
+        op("put", args=contract.declared("put"))(self.put)
+        op("get", args=contract.declared("get"))(self.get)
+        op("list", args=contract.declared("list"))(self.list)
+        op("remove", args=contract.declared("remove"))(self.remove)
+        op("append", args=contract.declared("append"))(self.append)
         op("runs")(self.its_runs)
 
     def namespace(self, env):

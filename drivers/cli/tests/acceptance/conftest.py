@@ -12,16 +12,17 @@ import termios
 import time
 
 import pytest
-from support.harness import REPO
+from support.standins import AN_AGENT
 
 from interfaces.driver.host import sessions
+from acceptance.checkout import BASE, TOK, stood_in
 from acceptance.services import agents_creates, needs_services, settings_of
 from acceptance.token_broker import TokenBroker
 
 # The agent in its container, stood in for: it says it is up, says back what it is told, and leaves
 # with status 5 when told "bye".
 AGENT = 'echo "agent up"; while read -r line; do echo "you said: $line"; [ "$line" != bye ] || exit 5; done'
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
+HOOK = "the agent's host hook ran"  # what the stand-in agent says in a run that runs its hooks
 
 
 class Terminal:
@@ -103,13 +104,25 @@ def state(sb, tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def cli(sb, state):
+def own_checkout(sb):
+    """The checkout whose run.sh the tests call: one of the test's own, with the stand-in plugins and agents."""
+    return stood_in(sb.tmp / "checkout")
+
+
+@pytest.fixture
+def cli(sb, state, own_checkout, credentials_service):  # noqa: F811  the fixture, by name
     """`cli.terminal(*args)`: run.sh in a new terminal; `cli.script(*args)`: run.sh from a script;
-    `cli.listed()`: the rows of `run.sh --list`; `cli.held`: the session daemon's client."""
+    `cli.listed()`: the rows of `run.sh --list`; `cli.held`: the session daemon's client. run.sh is `own_checkout`'s, whose
+    services are HOME's; `cli.root` its root, `cli.hook` what its agent's host hook says."""
     needs_services()
+    copy = own_checkout
+    with open(copy.agents / AN_AGENT / "agent.py", "a") as f:
+        f.write(f"\n\n_as_it_was = register\n\n\ndef register(api):\n    _as_it_was(api)\n    api.on_start(lambda run: print({HOOK!r}, flush=True))\n")
+    sb.roots(copy.plugins, copy.agents)  # by whose manifests this process cuts a configuration into its files (sb.config)
+    credentials_service.root = copy.root
     fake = sb.docker(on_start=AGENT)
     auth = settings_of(sb) / "auth.json"
-    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    auth.write_text(json.dumps(TOK))
     auth.chmod(0o600)
     sb.env.update(SANDBOX_SETTINGS_DIR=str(settings_of(sb)), TERM="xterm")
     host_environment(sb.home, sb.env)
@@ -117,6 +130,7 @@ def cli(sb, state):
     opened = []
 
     class Cli:
+        root, hook = copy.root, HOOK
         held = sessions.connect(env=sb._env({}))
         docker = fake
         cwd = sb.cwd
@@ -128,12 +142,12 @@ def cli(sb, state):
 
         @staticmethod
         def terminal(*args, cwd=None, **env):
-            opened.append(Terminal([REPO / "run.sh", *args], sb._env(env), cwd or sb.cwd))
+            opened.append(Terminal([copy.root / "run.sh", *args], sb._env(env), cwd or sb.cwd))
             return opened[-1]
 
         @staticmethod
         def script(*args, input="", cwd=None, timeout=90, **env):
-            return subprocess.run([REPO / "run.sh", *args], env=sb._env(env), cwd=cwd or sb.cwd, input=input,
+            return subprocess.run([copy.root / "run.sh", *args], env=sb._env(env), cwd=cwd or sb.cwd, input=input,
                                   capture_output=True, text=True, timeout=timeout)
 
         @staticmethod

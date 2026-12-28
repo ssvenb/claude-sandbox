@@ -5,8 +5,8 @@ Its input, one JSON object, is the service's:
 
     args        the run's arguments, as run.sh takes them (runs.parse)
     env         the environment the run is started with
-    directory   the one it is started in, by which a run without a project or a project group is known (INST-01); left out where the driver names none
-    effort      the reasoning effort its starter asks for (ORC-84), if any
+    directory   the one it is started in, by which a run without a project or a project group is known; left out where the driver names none
+    effort      the reasoning effort its starter asks for, if any
     record      the run's record, null for none
     files       the projects' files that the runs' records name (INST-138)
 
@@ -16,8 +16,8 @@ Its answer, what the service starts the session with:
     argv, ui    the run's process, in its container, and what its stdio is: "chat" or "terminal"
     key         what makes two sessions the same run (sessions.key)
     meta        what every list says of the session (sessions.py)
-    locks       its branch's demo lock, where the run has a demo (DEV-80)
-    model, effort   those a chat's agent is told ahead of its first message (SET-75, ORC-86), null for none
+    locks       its branch's demo lock, where the run has a demo
+    model, effort   those a chat's agent is told ahead of its first message (SET-75), null for none
 
 Where there can be no plan it fails, and what it says then is what the driver's user reads."""
 from __future__ import annotations
@@ -40,11 +40,11 @@ PER_RUN = re.compile(r".+/[0-9]{8}-([0-9a-f]{6})")
 
 def demo_locks(project, run_id, branch=""):
     """The demo lock of a project's branch, which a session with a demo holds ({name: what it is}),
-    keyed on the project's name and the branch's (DEV-80). A session on a branch of its own (none
+    keyed on the project's name and the branch's. A session on a branch of its own (none
     given) holds its run's: the branch carries the run's id (PER_RUN), so whoever names that branch
-    later contends with it (DEV-82), and nobody can before it is pushed. Its lock says nothing of
+    later contends with it, and nobody can before it is pushed. Its lock says nothing of
     what it is ("": its branch is not known here), so a refusal names the branch as the holder,
-    started on it, does (DEV-84)."""
+    started on it, does."""
     if not branch:
         return {f"demo {project} run {run_id}": ""}
     what = f"The demo of branch {branch} of {project}"
@@ -75,7 +75,7 @@ def worked_out(args: list, env: dict, directory: str = "", effort: str = "", rec
     plan = runs.plan_of(opts, {**env, "SANDBOX_SETTINGS_DIR": settings_dir(env)}, directory, record, files)
     ran, run_id, chat, resumed = plan["run"]["env"], plan["run"]["env"]["RUN_ID"], opts["chat"], record if opts["resume"] and record else {}
     project, group, demo = opts["project"] or "", opts["group"] or "", ran["SANDBOX_DEMO"] == "1"
-    # The demo's project and branch as the run goes by them, not as it was asked for: a resumed project group's are its record's (ORC-235). A run on no project has no project's file.
+    # The demo's project and branch as the run goes by them, not as it was asked for: a resumed project group's are its record's. A run on no project has no project's file.
     name, branch = Path(ran.get("PROJECT_CONFIG_FILE") or "").stem, ran["RUN_BRANCH"]
     if (own := PER_RUN.fullmatch(branch)) and own[1] == run_id:  # on a branch of its own
         branch = ""

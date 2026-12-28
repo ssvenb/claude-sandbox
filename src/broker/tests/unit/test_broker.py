@@ -19,7 +19,7 @@ ME = os.getuid()
 CID = "c" * 64
 MINE = {"Id": "a" * 64, "Name": "/sandbox-abc123", "Image": "sha256:" + "1" * 64,
         "Config": {"Tty": False, "Labels": {"claude-sandbox.owner": str(ME)}}}
-AGENTS = {"Id": "sha256:" + "9" * 64, "RepoTags": ["claude-agent:claude"], "Config": {"Labels": {"claude-sandbox.kind": "project"}}}  # an image as `docker image inspect` has it
+AGENTS = {"Id": "sha256:" + "9" * 64, "RepoTags": ["claude-agent:an-agent"], "Config": {"Labels": {"claude-sandbox.kind": "project"}}}  # an image as `docker image inspect` has it
 THEIRS = {"Id": "b" * 64, "Name": "/sandbox-def456", "Image": "sha256:" + "2" * 64, "Config": {"Labels": {"claude-sandbox.owner": str(ME + 1)}}}
 
 
@@ -31,7 +31,7 @@ class Recorded(broker.Connection):
         b = broker.Broker({ME}, broker.Sources(roots), docker="docker", stage_dir="/nonexistent",
                           binding=False)
         super().__init__(b, None, ME)
-        self.calls, self.streams, self.images, self.bodies = [], [], {"claude-agent:claude": AGENTS, **(images or {})}, []
+        self.calls, self.streams, self.images, self.bodies = [], [], {"claude-agent:an-agent": AGENTS, **(images or {})}, []
 
     def run(self, argv):
         self.calls.append(argv)
@@ -67,7 +67,7 @@ class Recorded(broker.Connection):
 
 def create(tmp_path, **args):
     r = Recorded([str(tmp_path)])
-    r.execute("sandbox.create", {"name": "sandbox-abc123", "image": "claude-agent:claude", **args})
+    r.execute("sandbox.create", {"name": "sandbox-abc123", "image": "claude-agent:an-agent", **args})
     return r
 
 
@@ -118,11 +118,11 @@ def test_another_users_container_is_no_such_container(tmp_path, op, args):
 # --- which images ----------------------------------------------------------------------------------
 
 def test_an_image_is_claude_sandboxs_by_its_tag_or_an_image_of_the_callers_containers(tmp_path):
-    images = {"d" * 12: {"Id": "sha256:" + "d" * 64, "RepoTags": ["claude-agent:claude-x"]}, "claude-agent:claude-x": {"Id": "sha256:" + "d" * 64}, "claude-sandbox-vscode": {"Id": "sha256:" + "e" * 64},
+    images = {"d" * 12: {"Id": "sha256:" + "d" * 64, "RepoTags": ["claude-agent:an-agent-x"]}, "claude-agent:an-agent-x": {"Id": "sha256:" + "d" * 64}, "claude-sandbox-vscode": {"Id": "sha256:" + "e" * 64},
               MINE["Image"]: {"Id": MINE["Image"], "RepoTags": []},  # dangling, but the run's own
               THEIRS["Image"]: {"Id": THEIRS["Image"], "RepoTags": ["alpine:latest"]}}
     r = Recorded([str(tmp_path)], images)
-    for image in ("claude-agent:claude-x", "claude-sandbox-vscode", "d" * 12, MINE["Image"]):
+    for image in ("claude-agent:an-agent-x", "claude-sandbox-vscode", "d" * 12, MINE["Image"]):
         assert r.allow_image(image) == r.images[image]
     for image in (THEIRS["Image"], "e" * 12):
         with pytest.raises(broker.Refused):
@@ -160,7 +160,7 @@ def test_SEC_119_no_container_has_a_label_by_which_the_services_are_known_whoeve
     ("claude-sandbox-agent-1x", False), ("claude-sandbox-agents-1", False), ("claude-sandbox-agent", False), ("x-claude-sandbox-agent-1", False), ("claude-sandbox-agent-1-2", False)])
 def test_SEC_119_no_container_has_a_name_of_a_services_and_no_image_is_looked_at_for_it(tmp_path, name, taken):
     r = Recorded([str(tmp_path)])
-    asked = {"name": name, "image": "claude-agent:claude"}
+    asked = {"name": name, "image": "claude-agent:an-agent"}
     if not taken:
         assert r.execute("sandbox.create", asked) == {"id": CID}
         return
@@ -173,7 +173,7 @@ def test_SEC_119_a_name_of_another_form_is_none_to_docker_either():
     """What Docker would take for a service's name though the rule does not see it: with a slash in front, say."""
     for name in ("/claude-sandbox-agent-1", "claude-sandbox-agent-1\n", " claude-sandbox-agent-1", "claude-sandbox-agent-\u0661"):
         with pytest.raises(broker.Refused):
-            api.check("sandbox.create", {"name": name, "image": "claude-agent:claude"})
+            api.check("sandbox.create", {"name": name, "image": "claude-agent:an-agent"})
 
 
 @pytest.mark.parametrize("labels", [{"com.docker.compose.service": "agent"}, {}], ids=["a service's", "one with the project's label alone"])

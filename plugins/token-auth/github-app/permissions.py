@@ -4,7 +4,7 @@ server on the host): the repository permissions the App's installation on each r
 group has accepted, their union, each with the repos whose installation lacks it.
 
     stdin   {"group": …, "repos": [git URL, …], "value": the token entry}
-    env     GH_APP_ID, GH_PRIVATE_KEY_FILE, GH_HOST: the entry's authentication, filled as for a run
+    env     GH_APP_ID, GH_PRIVATE_KEY_FILE, GH_APP_HOST: the entry's authentication, filled as for a run
     stdout  {"permissions": {key: {"name": readable name, "lacking": ["owner/repo", …]}}, "error": why some or all are missing}
 
 It never fails: what kept it from asking GitHub is the `error`, so the form still shows the saved
@@ -19,8 +19,8 @@ import urllib.error
 import urllib.request
 
 KNOWN = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "permissions.json")))
-GH_HOST = os.environ.get("GH_HOST") or "github.com"
-API = "https://api.github.com" if GH_HOST == "github.com" else f"https://{GH_HOST}/api/v3"
+GH_APP_HOST = os.environ.get("GH_APP_HOST") or "github.com"
+API = "https://api.github.com" if GH_APP_HOST == "github.com" else f"https://{GH_APP_HOST}/api/v3"
 
 
 def app_jwt():

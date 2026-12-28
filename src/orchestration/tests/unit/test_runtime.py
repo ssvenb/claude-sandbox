@@ -5,8 +5,9 @@ import json
 import pytest
 
 from orchestration.host import Failed, Refused, docker, runtime
+from orchestration.host.image import REPOSITORY
 
-GOOD = {"name": "sandbox-x", "image": "claude-agent:x"}
+GOOD = {"name": "sandbox-x", "image": f"{REPOSITORY}:x"}
 
 
 def test_a_whole_workload_is_taken_as_it_is():

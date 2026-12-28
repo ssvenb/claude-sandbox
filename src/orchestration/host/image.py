@@ -16,8 +16,8 @@ REPOSITORY = "claude-agent"
 
 
 def tag(agent: str, kind: str, name: str) -> str:
-    """A session's image's tag (INST-33): `claude-agent:<agent>-<name>-<hash>` for a project's
-    (`kind` "project"), `claude-agent:<agent>-group-<name>-<hash>` for a project group's ("group"),
+    """A session's image's tag (INST-33): `REPOSITORY:<agent>-<name>-<hash>` for a project's
+    (`kind` "project"), `REPOSITORY:<agent>-group-<name>-<hash>` for a project group's ("group"),
     whatever its other build args. `<hash>` (the first 12 hex digits of the SHA-256 of
     `<agent>:<kind>:<name>`) keeps apart what the readable part, with what a tag may not hold
     replaced and cut to fit 128 characters, would not (`a b` and `a-b`, INST-132). A rebuild moves
@@ -40,7 +40,7 @@ OWNER = "claude-sandbox.owner"  # whose it is, by uid: the backend's own, set as
 AGENT_LABEL, KIND_LABEL, NAME_LABEL = "claude-sandbox.agent", "claude-sandbox.kind", "claude-sandbox.name"
 FILE_LABEL = "claude-sandbox.file"  # a project's: its file's absolute path, wherever it is
 HOST_REPOSITORY = "claude-sandbox-host"  # the host image (STK-05), which the services run
-WEB_SERVER_REPOSITORY = "claude-sandbox-web-server"  # the web server's (STK-34), of the kind (KIND_LABEL) "web-server"
+WEB_SERVER_REPOSITORY = "claude-sandbox-web-server"  # the web server's, of the kind (KIND_LABEL) "web-server"
 HOST_LABEL = "claude-sandbox.host-image"  # on each host image, so that an earlier one is known without its name (STK-13)
 
 

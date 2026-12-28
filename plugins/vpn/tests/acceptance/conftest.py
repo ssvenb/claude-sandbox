@@ -43,6 +43,8 @@ from pathlib import Path
 import pytest
 from support.harness import REPO, FakeDocker, load
 
+from acceptance import on_its_own
+from acceptance.checkout import BASE, IGNORE, TOK
 from acceptance.broker_stub import broker  # noqa: F401
 from acceptance.services import agents_creates, run_credentials, settings_of
 
@@ -53,8 +55,6 @@ import fake_anyconnect  # noqa: E402  the tests' own stand-in, beside this file
 fake_nb = load("plugins/vpn/tests/acceptance/fake_netbird.py")
 PAT = fake_nb.PAT
 FAKE_OPENCONNECT = HERE / "fake_openconnect.py"
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
-TOK = {"tok": {"type": "claude-token", "token": "t"}}
 
 
 @pytest.fixture(autouse=True)
@@ -363,10 +363,11 @@ def _alive(pid: int) -> bool:
 # --- a run end to end --------------------------------------------------------------------------------
 
 @pytest.fixture
-def driven(sb, short_tmp):
+def driven(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by name
     """driven(config, **env): the driver interface's run of the project with `config` (BASE's agent
     added), as a session starts it, against the stand-in docker."""
     from interfaces.driver.host import runs
+    on_its_own.a_checkout(sb, "plugins/vpn", credentials_service)
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     add_auth(sb, TOK)
@@ -383,3 +384,14 @@ def driven(sb, short_tmp):
 
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+
+from acceptance.authed import authed as _authed  # noqa: E402,F401  the fixture
+
+standins = on_its_own.standins("plugins/vpn")
+
+
+@pytest.fixture
+def authed(_authed):  # noqa: F811
+    """acceptance/authed.py's, with this plugin in its checkout."""
+    shutil.copytree(REPO / "plugins/vpn", _authed.checkout / "plugins/vpn", ignore=IGNORE)
+    return _authed

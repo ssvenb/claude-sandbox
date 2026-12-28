@@ -4,7 +4,7 @@ import type { NewSession, RoleInfo, Session, SessionStatus } from '../api/types'
 /** A project's name: the last part of its path. */
 export const projectName = (path: string): string => path.replace(/\/+$/, '').split('/').pop() ?? '';
 
-/** A project group's run (an orchestrator): it has a group, and a project only where it was started on one (ORC-231). */
+/** A project group's run (an orchestrator): it has a group, and a project only where it was started on one. */
 export const isGroupRun = (s: Pick<Session, 'project' | 'group'>): boolean => !!s.group;
 
 /** Where a session runs, by name: its project's, else its project group's. */

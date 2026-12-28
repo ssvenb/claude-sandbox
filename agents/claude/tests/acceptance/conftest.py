@@ -2,8 +2,7 @@
 › Chat bridge).
 
     machine     this machine's settings and a run on them, as a driver starts it (the sandbox's run:
-                runs.command()), `docker` stood in for: tests/acceptance/test_agent_settings.py's,
-                as it is
+                runs.command()), `docker` stood in for: tests/acceptance/machine.py's
     https       HTTPS servers of the test's (`.answer[(host, method, path)] = (status, body)`), reached
                 through an HTTPS proxy of the test's (`.env`: HTTPS_PROXY and the CA to trust), which
                 records each request (`.seen`): Anthropic's API, claude.ai's OAuth endpoint, an MCP
@@ -18,9 +17,18 @@ import os
 import pytest
 
 from acceptance.credproxy import Proxy, Upstream
+from acceptance.machine import Login, Machine
 from acceptance.https_hosts import https  # noqa: F401 — the fixture, as it is
-from acceptance.test_agent_settings import machine  # noqa: F401 — the fixture, as it is
 from acceptance.services import needs_services
+
+LOGIN = Login(".claude", {"settings.json": {"env": {"KEPT": "k", "MY_FLAG": "0"}},
+                          ".credentials.json": {"claudeAiOauth": {"accessToken": "login-secret", "refreshToken": "r", "expiresAt": 4102444800000}}}, "homeMount", "homeDir")
+ENTRIES = {"tok": {"type": "claude-token", "token": "claude-secret-one"}, "tok2": {"type": "claude-token", "token": "claude-secret-two"}}
+
+
+@pytest.fixture
+def machine(sb, short_tmp):
+    return Machine(sb, short_tmp, "claude", ENTRIES, {"claude": LOGIN})
 
 
 # --- the credential proxy on a run's routes --------------------------------------------------------
@@ -44,3 +52,9 @@ def proxy(sb):
     upstream.close()
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+
+
+@pytest.fixture
+def https_names():
+    """The hosts that `https` has servers for."""
+    return ("api.anthropic.com", "platform.claude.com", "mcp-proxy.anthropic.com", "auth.example.com", "mcp.example.com", "api.github.com")

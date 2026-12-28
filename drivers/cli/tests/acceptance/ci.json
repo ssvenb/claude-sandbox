@@ -1,0 +1,5 @@
+{
+  "parts": [
+    {"part": "the sweep of kept runs", "take": ["acceptance/test_sweep_runs.py"], "dist": "load", "apt": "faketime"}
+  ]
+}

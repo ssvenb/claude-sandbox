@@ -75,10 +75,10 @@ CONFINED = {"ReadonlyRootfs": True, "Tmpfs": {"/tmp": ""},  # Docker's own optio
 
 # What a plugin may add to a container, by name, and the HostConfig each one is.
 FEATURES = {
-    "tun": {"CapAdd": ["NET_ADMIN"], "Devices": ["/dev/net/tun"]},  # the vpn plugin's tunnels, in its own netns
+    "tun": {"CapAdd": ["NET_ADMIN"], "Devices": ["/dev/net/tun"]},  # a tunnel of a plugin's, in its own netns
     "net_admin": {"CapAdd": ["NET_ADMIN"]},
     "kvm": {"Devices": ["/dev/kvm"]},  # permissions' kvm option
-    "sysbox": {"Runtime": "sysbox-runc"},  # permissions' docker option: a Docker daemon of its own
+    "sysbox": {"Runtime": "sysbox-runc"},  # a Docker daemon of the sandbox's own
 }
 # Every flag a `docker` argv built here may carry (start_argv & co.): the test that it carries
 # nothing else is how a request's fields stay fields. sandbox.create is no argv at all (create_body).
@@ -307,7 +307,7 @@ OPS = {
     # The stack (SEC-108): root's own compose file, and nothing of the caller's but the name of a container in it and the stack's options (STK-28), of
     # which stack.py says what each may be (SEC-122). The broker answers these on a socket of their own alone (STACK, SEC-123).
     "stack.up": {"mounts": (_option("mounts", list), None), "environment": (_option("environment", str), None),
-                 "without": (_option("without", list), None), "web": (_option("web", dict), None), "flags": (_option("flags", list), None)},
+                 "without": (_option("without", list), None), "flags": (_option("flags", list), None)},  # and the published driver's, called after it: check()
     "stack.restart": {"container": (_str(NAME, "container"), REQUIRED)},
     "stack.status": {},
     "stack.token": {},
@@ -322,7 +322,9 @@ LASTING = {"sandbox.attach", "sandbox.watch"}
 def check(op, args):
     if op not in OPS:
         raise Refused(f"no operation {op!r}")
-    return _record(OPS[op], op)(args if args is not None else {})
+    args = args if args is not None else {}
+    its = {name: v for name, v in args.items() if name not in OPS[op] and isinstance(v, dict)} if op == "stack.up" and isinstance(args, dict) else {}  # stack.py knows the driver
+    return {**_record(OPS[op], op)({name: v for name, v in args.items() if name not in its} if its else args), **its}
 
 
 def request(op, args):

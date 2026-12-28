@@ -1,5 +1,5 @@
 """plugins/gcp-vm/plugin.py: the broker it starts, what it hands the sandbox, what it refuses, how it takes the broker's end, and the
-VMs it shows the web UI. The run is a stand-in; with the services and the broker: ../acceptance, tests/acceptance/test_stack_gcp_vm.py."""
+VMs it shows the web UI. The run is a stand-in; with the services and the broker: ../acceptance, tests/real/acceptance/stack/test_stack_gcp_vm.py."""
 import json
 import types
 

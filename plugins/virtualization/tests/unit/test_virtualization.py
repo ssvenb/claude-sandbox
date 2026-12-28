@@ -7,7 +7,7 @@ from support.harness import REPO, load, stage
 
 def test_virtualization_off_builds_in_neither(sb):
     run = sb.plugin("virtualization").ok()
-    assert run.builds == {"VIRTUALIZATION_DOCKER": "0", "VIRTUALIZATION_KVM": "0"} and run.spec == []
+    assert run.builds == {"WITH_DOCKER": "0", "WITH_KVM": "0"} and run.spec == []
 
 
 def test_virtualization_tells_the_agent_about_kvm_only_with_it_on(sb):
@@ -27,7 +27,7 @@ def test_virtualization_docker_runs_the_sandbox_under_sysbox_without_the_host_so
     sb.docker(runtimes="io.containerd.runc.v2 runc sysbox-runc")
     run = sb.plugin("virtualization", VIRTUALIZATION_DOCKER="1").ok()
     assert run.spec == ["env:VIRTUALIZATION_DOCKER=1", "feature:sysbox"]  # never the host's socket
-    assert run.builds == {"VIRTUALIZATION_DOCKER": "1", "VIRTUALIZATION_KVM": "0"} and run.env == {"VIRTUALIZATION_DOCKER": "1"}
+    assert run.builds == {"WITH_DOCKER": "1", "WITH_KVM": "0"} and run.env == {"VIRTUALIZATION_DOCKER": "1"}
 
 
 @pytest.mark.parametrize("fails", [False, True])
@@ -39,7 +39,7 @@ def test_virtualization_docker_needs_sysbox(sb, fails):
 @pytest.mark.skipif(not os.path.exists("/dev/kvm"), reason="no /dev/kvm on this host")
 def test_virtualization_kvm_passes_the_device(sb):
     run = sb.plugin("virtualization", VIRTUALIZATION_KVM="1").ok()
-    assert "feature:kvm" in run.spec and run.builds == {"VIRTUALIZATION_DOCKER": "0", "VIRTUALIZATION_KVM": "1"}
+    assert "feature:kvm" in run.spec and run.builds == {"WITH_DOCKER": "0", "WITH_KVM": "1"}
     assert run.env["KVM_DEVICE_GID"] == str(os.stat("/dev/kvm").st_gid)
 
 
@@ -84,7 +84,7 @@ def test_kvm_hands_over_the_runtimes_hosts_device_and_its_group(group):
     run = Run({"kvm": group, "nested_containers": False}, VIRTUALIZATION_KVM="1")
     virtualization.start(run)
     assert run.spec == ["env:VIRTUALIZATION_KVM=1", "feature:kvm", f"env:KVM_DEVICE_GID={group}"]
-    assert run.builds == {"VIRTUALIZATION_DOCKER": "0", "VIRTUALIZATION_KVM": "1"}
+    assert run.builds == {"WITH_DOCKER": "0", "WITH_KVM": "1"}
 
 
 @pytest.mark.parametrize("info", [{"kvm": False}, {}, RuntimeError("no Docker")])
@@ -96,7 +96,7 @@ def test_kvm_refuses_a_host_without_the_device_or_that_is_not_known(info):
 def test_a_switch_set_but_not_1_is_off():
     run = Run(VIRTUALIZATION_DOCKER="", VIRTUALIZATION_KVM="0")
     virtualization.start(run)
-    assert run.spec == [] and run.builds == {"VIRTUALIZATION_DOCKER": "0", "VIRTUALIZATION_KVM": "0"}
+    assert run.spec == [] and run.builds == {"WITH_DOCKER": "0", "WITH_KVM": "0"}
 
 
 @pytest.mark.parametrize("ip, dnsmasq, starts", [(0, 0, True), (1, 0, False), (0, 2, False)])

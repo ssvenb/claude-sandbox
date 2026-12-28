@@ -1,18 +1,18 @@
-"""A run's VS Code for the web UI server's acceptance tests (REQUIREMENTS.md › Web UI › VS Code): a session
+"""A run whose plugins have page servers, for the web UI server's acceptance tests: a session
 of a run that runs, started on HOME's sandbox service as a driver starts one, its run open there as the
 run's process opens it (so that a plugin's page server may register a container tied to it, SBX-13), its
 host stages run by its job, so that its page servers may mount what their hooks were handed (SBX-42), its
-mirror there; and a stand-in docker for the run's VS Code container.
+mirror there; and a stand-in docker for the container of a run's editor, a page server's.
 
     running(home, env, …)    a Running: `.id` the session's, `.mirror`; `.stop()`; `.remove()`, its run's last, as
                              another driver deletes it (SVC-53); `.service_run` the run's id on the services; `.root` the checkout
                              whose plugins it runs: `root`, else a copy of this one of its own
-    reached_at(running, plugin)   where the sandbox service says a driver reaches the run's page server, VS Code's by default: {"host", "port", "secret"} (SBX-23)
+    reached_at(running, plugin)   where the sandbox service says a driver reaches the page server of the run's plugin `plugin`: {"host", "port", "secret"} (SBX-23)
     listed(ask_json, id)     whether the web UI server lists the session (`ended`: as an ended one)
-    DOCKER, engine(docker)   the stand-in, a program at the path `docker`, and Docker's API for it: its DOCKER_HOST. The VS Code container, the one whose program is told `--serve`, is a real one of this machine's
-                             Docker (real_docker.needed()), since the plugin's own program in it, which it was made with, is what guards its port (WEB-116): of a small image in which `code` is a stand-in that
+    DOCKER, engine(docker)   the stand-in, a program at the path `docker`, and Docker's API for it: its DOCKER_HOST. The editor's container, the one whose program is told `--serve`, is a real one of this machine's
+                             Docker (real_docker.needed()), since the plugin's own program in it, which it was made with, is what guards its port: of a small image in which `code` is a stand-in that
                              answers each request with its head (acceptance/vscode_code.py), under a name of its own, on Docker's shared bridge in place of its network (how that one is: test_tied_containers.py,
-                             test_run_networks.py, and tests/acceptance/test_stack_vscode.py for all of it as it is); until it is removed. Each call's argv in <docker>.log, its definition in <docker>.create, the real
+                             test_run_networks.py, and the stack's tests for all of it as it is); until it is removed. Each call's argv in <docker>.log, its definition in <docker>.create, the real
                              container's ID in <docker>.real, each time it is removed its name in <docker>.rm. Everything else, the runs' own containers
                              among it (SBX-32), is the tests' stand-in Docker's (tests/stubs/fake_docker.py), whose state is in <docker>.others
     code_got(docker)         what `code` in the container was asked: [{"method", "path", "secret", "cookie"}]
@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 
 from support.harness import REPO, fake_engine
+from support.standins import AGENTS, AN_AGENT, default_agent
 
 from acceptance import real_docker, vscode_code
 from acceptance.checkout import checkout
@@ -36,7 +37,7 @@ from acceptance.services import started_in, AGENT, SANDBOX, STATE, ask, close_ru
 from interfaces.driver.host import records, sessions
 
 RUN = "0a1b2c"
-STILL = "still"  # the runs' agent: claude's but for its host side, which does nothing
+STILL = "still"  # the runs' agent: the stand-in's but for its host side, which does nothing
 
 LABEL = "claude-sandbox-test-vscode"  # of the real containers, with the process ID of the tests that had them made
 
@@ -189,13 +190,18 @@ def still(root: Path) -> None:
     """The agent STILL among those of the checkout `root`."""
     target = root / "agents" / STILL
     if not target.exists():
-        shutil.copytree(REPO / "agents/claude", target, ignore=shutil.ignore_patterns("agent.py", "tests", "__pycache__"))
+        shutil.copytree(AGENTS / AN_AGENT, target, ignore=shutil.ignore_patterns("agent.py", "tests", "__pycache__"))
         (target / "agent.py").write_text(STAGED)
 
 
+def serving(root: Path) -> list[str]:
+    """The plugins of the checkout `root` that have a page server (PLG-32)."""
+    return sorted(f.parent.name for f in (root / "plugins").glob("*/plugin.py") if "api.server(" in f.read_text())
+
+
 class Running:
-    """A session of run `run_id` of `project` that runs, in HOME `home` (see the module's docstring), with the plugins vs-code, `pages` where its
-    checkout has one, and `plugins`. Without `mirror` the run has none, its host stages not run."""
+    """A session of run `run_id` of `project` that runs, in HOME `home` (see the module's docstring), with the plugins of its
+    checkout that have a page server, and `plugins`. Without `mirror` the run has none, its host stages not run."""
 
     def __init__(self, home, env: dict, project="proj", run_id=RUN, wait=lambda sid: True, root=None, mirror=True,
                  plugins=()):
@@ -205,8 +211,8 @@ class Running:
         kept = self.home / STATE / "runs"
         kept.mkdir(parents=True, exist_ok=True)
         (kept / f"{run_id}.json").write_text(json.dumps(
-            {"agent": "claude", "profile": "", "created": "20261112", "branch": f"claude-code/20261112-{run_id}",
-             "project": project, "group": "", "works_on": f"claude-code/20261112-{run_id}", "role": "", "parent": "",
+            {"agent": default_agent(), "profile": "", "created": "20261112", "branch": f"an-agent/20261112-{run_id}",
+             "project": project, "group": "", "works_on": f"an-agent/20261112-{run_id}", "role": "", "parent": "",
              "services": [self.service_run]}))
         self.held = sessions.connect(env=self.env)
         pid = self.home / f"session-{run_id}.pid"
@@ -221,7 +227,7 @@ class Running:
         # commands and servers are (SBX-22, SBX-23); its job loads its agent and plugins and waits for a `go`.
         self.root = Path(root) if root is not None else checkout(self.home / f"checkout-{run_id}").root
         still(self.root)
-        enabled = [*plugins, "vs-code", "pages"]
+        enabled = [*plugins, *serving(self.root)]
         env = {**env, "RUN_ID": run_id, "RUN_DATE": "20261112", "AGENT": STILL, "ENABLED_PLUGINS": " ".join(enabled), "RESUME": "0",
                "REPO_URL": f"https://github.com/o/{project}.git", "WORKSPACE_MIRRORS": f"{self.home}/.agent-workspaces",
                "PROJECT_CONFIG_JSON": json.dumps({"plugins": {name: {"enabled": True} for name in enabled}})}
@@ -231,7 +237,7 @@ class Running:
         said = open_run(self.home, self.service_run, env, SANDBOX[1], agent=STILL, session=self.id, executor=executor_command(self.root),
                         plugins=[{"name": name, "sibling": False} for name in enabled])
         assert "ok" in said, f"open_run: {said}"
-        if mirror:  # its host stages (vs-code's hook asks for the mirror, MIR-08), done once the agent's, the last, has said so
+        if mirror:  # its host stages (a page server's hook asks for the mirror, MIR-08), done once the agent's, the last, has said so
             staged = self.home / f"staged-{run_id}"
             staged.unlink(missing_ok=True)
             assert "ok" in (said := ask(self.home, "go", {"run": self.service_run}, None, SANDBOX[1])), f"go: {said}"
@@ -260,7 +266,7 @@ def listed(ask_json, sid: str, ended=False) -> bool:
 
 
 
-def reached_at(running: Running, plugin="vs-code") -> dict:
+def reached_at(running: Running, plugin: str) -> dict:
     said = ask(running.home, "page_server", {"run": running.service_run, "plugin": plugin}, None, SANDBOX[1])
     assert set(said) == {"ok"} and set(said["ok"]) == {"host", "port", "secret"}, f"SBX-23: page_server answers {said}"
     return said["ok"]

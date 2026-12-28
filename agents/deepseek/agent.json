@@ -7,7 +7,7 @@
   "npmPackage": "@deepseek-ai/dsh",
   "git": {
     "branchPrefix": "deepseek",
-    "userName": "DeepSeek Harness"
+    "name": "DeepSeek Harness"
   },
   "authTypes": {
     "api-key": {"required": ["key"], "optional": [], "secrets": ["key"]}

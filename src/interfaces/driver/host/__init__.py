@@ -1,5 +1,5 @@
-"""Layer 5, the driver interface, on YOUR machine: the one thing a driver (the command line in
-drivers/cli, the web UI's server in drivers/web) uses, and where a run is put together.
+"""Layer 5, the driver interface, on YOUR machine: the one thing a driver (a
+command line, a web UI's server) uses, and where a run is put together.
 
     config.py   a project's file (~/.config/claude-sandbox/projects/<name>.json), and the settings it layers
     scopes.py   the files a setting is made in: the system's, a group's, a role's, the project's

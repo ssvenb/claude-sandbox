@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code hook: say in the terminal stream whether the agent is working, idle, or waiting on
+"""A hook of the agent's: say in the terminal stream whether the agent is working, idle, or waiting on
 an answer.
 
 The state goes out as a user variable, `ESC ] 1337 ; SetUserVar=agent_status=<base64> BEL` (the

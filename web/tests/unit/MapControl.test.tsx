@@ -1,6 +1,6 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { control } from './controls';
+import { control } from '@testing/controls';
 
 describe('MapControl', () => {
   it('edits name and value pairs, a row each', () => {

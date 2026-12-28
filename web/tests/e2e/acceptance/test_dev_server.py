@@ -126,7 +126,7 @@ def test_WEB_118_the_pages_are_served_with_hot_reload_on_port_5173(dev):
     assert "/@vite/client" in body, body[:500]
 
 
-@pytest.mark.parametrize("path", ["/api/state", "/plugins/vs-code/abc123/"])
+@pytest.mark.parametrize("path", ["/api/state", "/plugins/a-plugin/abc123/"])
 @pytest.mark.parametrize("origin", [None, f"http://localhost:{DEV}"])
 def test_WEB_118_api_and_plugins_requests_are_passed_on_to_the_web_ui_server(dev, stand_in, path, origin):
     """WEB-118: a request for /api or /plugins, with no Origin or the development server's own, is
@@ -148,14 +148,14 @@ def test_WEB_118_own_origin_by_address_is_passed_on(dev, stand_in):
 
 def test_WEB_118_websockets_under_plugins_are_passed_on(dev, stand_in):
     """WEB-118: a WebSocket for /plugins, from the development server's own origin, is passed on."""
-    q = f"/plugins/vs-code/abc123/ws?t={time.monotonic_ns()}"
+    q = f"/plugins/a-plugin/abc123/ws?t={time.monotonic_ns()}"
     status, body = ask(dev, q, f"http://localhost:{DEV}", upgrade=True)
     assert status == 101, (status, body)
     assert reached(stand_in, q)
 
 
 @pytest.mark.parametrize("method", ["GET", "POST"])
-@pytest.mark.parametrize("path", ["/api/state", "/plugins/vs-code/abc123/"])
+@pytest.mark.parametrize("path", ["/api/state", "/plugins/a-plugin/abc123/"])
 def test_SEC_76_a_request_from_another_origin_is_refused_and_not_passed_on(dev, stand_in, path, method):
     """SEC-76: a request for /api or /plugins whose Origin is not the development server's own is
     refused, and the web UI server never sees it."""
@@ -168,7 +168,7 @@ def test_SEC_76_a_request_from_another_origin_is_refused_and_not_passed_on(dev, 
 
 def test_SEC_76_a_websocket_from_another_origin_is_refused_and_not_passed_on(dev, stand_in):
     """SEC-76: a WebSocket for /plugins whose Origin is another site's is refused, not passed on."""
-    q = f"/plugins/vs-code/abc123/ws?t={time.monotonic_ns()}"
+    q = f"/plugins/a-plugin/abc123/ws?t={time.monotonic_ns()}"
     status, body = ask(dev, q, EVIL, upgrade=True)
     time.sleep(0.2)
     assert not reached(stand_in, q), f"passed on to the web UI server (answered {status})"

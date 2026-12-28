@@ -1,12 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatHeader } from '@ui/components/chat/ChatHeader';
-import { item, session } from './fixtures';
+import { item, session } from '@testing/fixtures';
 
 function header(over: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
   const onStop = vi.fn(async () => {}), onDelete = vi.fn(async () => {});
   const props = {
-    session: session({ project: '/code/demo', run_id: 'r1', title: 'Fix it' }), gone: false, info: { agent: 'claude', model: 'opus' },
+    session: session({ project: '/code/demo', run_id: 'r1', title: 'Fix it' }), gone: false, info: { agent: 'an-agent', model: 'opus' },
     state: 'working' as const, items: [], bar: null, actions: null, onStop, onDelete, ...over,
   };
   return { onStop, onDelete, ...render(<ChatHeader {...props} />) };
@@ -15,14 +15,14 @@ function header(over: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
 describe('ChatHeader', () => {
   it('says which session this is, of which project, run and agent, and how it is doing', () => {
     const { container } = header();
-    expect(container.querySelector('.who')!.textContent).toBe('Fix itdemo / r1 / claude, opus');
+    expect(container.querySelector('.who')!.textContent).toBe('Fix itdemo / r1 / an-agent, opus');
     expect(container.querySelector('.state')!.textContent).toBe('Working');
   });
 
   it('names the role it runs as after its run, its description on hover', () => {
     const { container } = header({ role: { name: 'coder', label: 'Coder', description: 'Writes it' } });
     const who = container.querySelector('.who span')!;
-    expect([who.textContent, who.getAttribute('title')]).toEqual(['demo / r1 / Coder / claude, opus', 'Writes it']);
+    expect([who.textContent, who.getAttribute('title')]).toEqual(['demo / r1 / Coder / an-agent, opus', 'Writes it']);
   });
 
   it("stops and deletes the session; an ended one only deletes", () => {
@@ -82,7 +82,7 @@ describe('ChatHeader', () => {
 
   it("names a project group's session (an orchestrator) by its group, and the orchestrator that started one", () => {
     const { container, unmount } = header({ session: session({ project: '', group: 'work', run_id: 'ffffff', title: 'Split it up' }) });
-    expect(container.querySelector('.who span')!.textContent).toBe('work (project group) / ffffff / claude, opus');
+    expect(container.querySelector('.who span')!.textContent).toBe('work (project group) / ffffff / an-agent, opus');
     unmount();
     const { container: child } = header({ startedBy: 'Started by orchestrator ffffff (Split it up)' });
     expect(child.querySelector('.who .parent')!.textContent).toBe('Started by orchestrator ffffff (Split it up)');

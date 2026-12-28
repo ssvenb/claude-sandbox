@@ -1,0 +1,18 @@
+; What of this component's no model needs to name (SPEC-48, SPEC-49).
+
+(exempt "REQUIREMENTS.md: Services › Callers"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › Jobs"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › Runs"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › Service daemons"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › The service interface's wire"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "SECURITY.md: Services › Callers"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "SECURITY.md: Services › Service daemons"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "SECURITY.md: Services › The service interface's wire"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")

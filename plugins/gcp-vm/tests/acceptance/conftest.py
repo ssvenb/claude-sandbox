@@ -1,6 +1,6 @@
 """Fixtures of gcp-vm's acceptance tests: a run's host stage over gcp-vm (support.plugins' `hosted`), whose broker is a process of
 the plugin's in a container of its own (SBX-38), which a stand-in Docker runs as a process of this machine
-(tests/acceptance/plugin_containers.py; in a real one: tests/acceptance/test_stack_gcp_vm.py). It talks to a stand-in Compute Engine
+(tests/acceptance/plugin_containers.py; in a real one: tests/real/acceptance/stack/test_stack_gcp_vm.py). It talks to a stand-in Compute Engine
 (../fake_gce.py's, with the VM's guest attributes, deletes Google holds back or refuses, and a Compute Engine that cannot be
 reached), logs in to the VM with a stand-in ssh that checks the VM's host key as OpenSSH would (fake_ssh.py), and relays `ssh vm`
 to an echo server standing in for the VM's port 22. Its clock can be moved forward, as a host

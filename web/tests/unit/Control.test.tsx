@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { placeholder } from '@ui/components/settings/Control';
-import { control } from './controls';
+import { control } from '@testing/controls';
 
 describe('Control', () => {
   it('shows the default in an empty field, else its own placeholder', () => {

@@ -1,0 +1,6 @@
+# This layer is made of tests, which the image's own .dockerignore leaves out.
+**
+!src
+!tests/e2e
+!plugins/*/tests/image
+**/__pycache__

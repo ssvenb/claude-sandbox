@@ -1,14 +1,14 @@
 #!/bin/sh
 # Build-time install (root, during docker build): the recipes in $BUILD_TOOLS, then the project's
-# Node ($BUILD_NODE, into /opt/node, which the Dockerfile puts on PATH) and the packages in
+# Node ($BUILD_NODE, into /opt/node, which the image has on PATH) and the packages in
 # $BUILD_TOOLS_APT / _NPM / _PIP. All are build args (see plugin.py and the Dockerfile's defaults).
 # The sandbox's own Node is not this one: the Dockerfile copies it from the official image.
 # The lists hold names validated on the host and are expanded unquoted; -f keeps ruff==0.6.* a name.
 #
 #   install.sh [tools | extras]
 #
-# The Dockerfile runs it in two layers: `tools` (the recipes, heavy and shared by most projects)
-# early, `extras` (the Node and the packages, the project's own) late. With neither, both.
+# The image build runs it in two layers: `tools` (the recipes, heavy and shared by most projects) before every other plugin's install
+# (install-first.sh), `extras` (the Node and the packages, the project's own) after them (install-last.sh). With neither, both.
 set -euf
 phase=${1:-all}
 case "$phase" in all | tools | extras) ;; *) echo "project-setup: no phase '$phase' (tools, extras)" >&2; exit 2 ;; esac

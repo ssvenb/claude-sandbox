@@ -1,7 +1,7 @@
 # shellcheck shell=sh
 # Layer 3, the credential proxy service, container side. Sourced by the agent interface (node)
-# before the agent's and the plugins' stages, and by a container beside the sandbox (dev-server's
-# demo): has each route of the route sets the container was handed listen on its loopback port, each connection
+# before the agent's and the plugins' stages, and by a container beside the sandbox that
+# takes routes: has each route of the route sets the container was handed listen on its loopback port, each connection
 # there a tunnel to the credential proxy (forward.py), so ordinary HTTP clients reach it. No secret
 # here but the container's own token: the credential lives in the host proxy on the far side, which alone
 # decides what a route may reach.

@@ -205,13 +205,13 @@ def test_sessions_are_listed_started_and_read(api, monkeypatch):
     assert started[-1] == ("proj", "run", None, "review", None, {"role": "reviewer", "branch": None, "group": None, "base": None})
     api.post("/api/sessions", json={"project": "proj", "kind": "run", "branch": "fix/login"})
     assert started[-1] == ("proj", "run", None, None, None, {"role": None, "branch": "fix/login", "group": None, "base": None})
-    api.post("/api/sessions", json={"project": "proj", "kind": "run", "base": "fix/by-hand"})  # GW-40, WEB-274
+    api.post("/api/sessions", json={"project": "proj", "kind": "run", "base": "fix/by-hand"})  # WEB-274
     assert started[-1] == ("proj", "run", None, None, None, {"role": None, "branch": None, "group": None, "base": "fix/by-hand"})
 
 
 @pytest.mark.parametrize("body", [{"project": "/etc", "kind": "run"}, {"project": "proj", "kind": "shell"},
                                   {"project": "proj", "kind": "run", "ui": "terminal"}, {"kind": "run"},
-                                  {"project": "proj", "group": "work", "kind": "run"},  # proj is of home (ORC-233)
+                                  {"project": "proj", "group": "work", "kind": "run"},  # proj is of home
                                   {"group": "play", "kind": "run"}])
 def test_a_session_of_no_project_or_not_a_chat_is_not_started(api, monkeypatch, body):
     monkeypatch.setattr(sessions, "start", lambda *_, **__: pytest.fail("started"))
@@ -228,7 +228,7 @@ def test_a_project_groups_session_is_started_for_a_configured_group(api, monkeyp
 
 
 def test_a_project_groups_session_is_started_on_one_of_its_projects(api, monkeypatch):
-    """ORC-231, ORC-74: the group's run on proj, of the group, on a branch of it."""
+    """The group's run on proj, of the group, on a branch of it."""
     started = []
     monkeypatch.setattr(sessions, "start", lambda *args, **kw: started.append((*args, kw)) or Chat("c2"))
     got = api.post("/api/sessions", json={"group": "home", "project": "proj", "kind": "run", "role": "lead", "branch": "fix/x"})
@@ -255,8 +255,8 @@ def test_a_project_groups_session_is_deleted_with_no_plugins_to_ask(api, monkeyp
     assert api.delete("/api/sessions/g1").json() == {"failed": []} and forgotten == ["0a1b2c"] and state.sessions == {}
 
 
-def test_deleting_an_orchestrators_run_deletes_the_sessions_it_started_tidying_up_nothing_of_theirs(api, monkeypatch):
-    """ORC-103: each as WEB-104 does (stopped, forgotten, its run's servers and agent's copy gone),
+def test_ORC_103_deleting_an_orchestrators_run_deletes_the_sessions_it_started_tidying_up_nothing_of_theirs(api, monkeypatch):
+    """Each as WEB-104 does (stopped, forgotten, its run's servers and agent's copy gone),
     their branches and pull requests left as they are; another orchestrator's and a person's stay.
     SVC-56: the sessions it started are deleted before its own."""
     forgotten, tidied, ended = [], [], []
@@ -316,7 +316,7 @@ def test_a_deletion_tidies_up_what_the_refreshed_view_offers_not_an_older_one(ap
 
 
 def test_deleting_a_runs_last_session_ends_its_plugin_servers(api, monkeypatch):
-    """What they kept for it goes with the run, as it is forgotten (WEB-112), and what of that failed is said."""
+    """What they kept for it goes with the run, as it is forgotten, and what of that failed is said."""
     ended = []
     monkeypatch.setattr(sessions, "forget_run", lambda run_id, project="": ["could not remove everything"])
     monkeypatch.setattr(plugins, "end_servers", ended.append)
@@ -401,7 +401,7 @@ def test_WEB_335_the_server_says_the_commit_it_runs_and_the_commands_that_update
 def test_WEB_335_the_command_that_updates_it_has_the_flags_it_was_installed_with_as_a_shell_takes_them(api, monkeypatch):
     import shlex
     monkeypatch.setattr(system, "UPDATE", ["git pull", "./install.sh"])
-    flags = [["--bind", "vpn.box"], ["--mount", "/home/me/files of $a project's"], ["--skip", "orchestrator"]]
+    flags = [["--bind", "vpn.box"], ["--mount", "/home/me/files of $a project's"], ["--skip", "a-driver"]]
     system.installed_with(flags)
     pull, command = api.get("/api/server").json()["update"]
     assert pull == "git pull" and shlex.split(command) == ["./install.sh", *(word for one in flags for word in one)]
@@ -415,18 +415,18 @@ def test_a_projects_view_is_what_the_page_draws_of_it(api, monkeypatch):
     item = {"url": "https://x/pr/1", "title": "PR 1"}
     monkeypatch.setattr(plugins, "refresh", lambda *_: pytest.fail("refreshed"))
     monkeypatch.setattr(plugins, "view", lambda name: {
-        "lists": [{"title": "PRs", "items": [item]}], "notes": [], "agent": "claude", "plugins": ["git-workspace"],
+        "lists": [{"title": "PRs", "items": [item]}], "notes": [], "agent": "an-agent", "plugins": ["a-plugin"],
         "run_items": [], "live": ["/f"], "commands": {"x": {"y": ["rm", "-rf"]}}, "on_status": {}})
     got = api.get("/api/projects/proj").json()
-    assert got == {"lists": [{"title": "PRs", "items": [item]}], "notes": [], "agent": "claude", "plugins": ["git-workspace"], "run_items": []}
+    assert got == {"lists": [{"title": "PRs", "items": [item]}], "notes": [], "agent": "an-agent", "plugins": ["a-plugin"], "run_items": []}
     assert api.get("/api/projects/etc").status_code == api.get("/api/projects/%2Fetc").status_code == 404
 
 
 def test_a_projects_view_says_how_each_sources_last_call_went(api, monkeypatch):
     """WEB-329, POLL-39: for the start box, why a source named `branches` failed."""
-    sources = [{"plugin": "github", "source": "branches", "last_call": "failed", "error": "HTTP 502"},
-               {"plugin": "github", "source": "pulls", "last_call": "succeeded"},
-               {"plugin": "github", "source": "issues", "last_call": "not yet"}]
+    sources = [{"plugin": "a-plugin", "source": "branches", "last_call": "failed", "error": "HTTP 502"},
+               {"plugin": "a-plugin", "source": "pulls", "last_call": "succeeded"},
+               {"plugin": "a-plugin", "source": "issues", "last_call": "not yet"}]
     monkeypatch.setattr(plugins, "view", lambda name: plugins.drawable({"lists": [], "notes": [], "sources": sources}))
     assert api.get("/api/projects/proj").json()["sources"] == sources
 
@@ -484,10 +484,10 @@ def test_authentications_and_their_files_are_read_saved_and_deleted(api, monkeyp
 
 def test_an_agents_sign_in_is_started_by_a_post_for_its_link_then_its_code(api, monkeypatch):
     codes = []
-    monkeypatch.setattr(signin, "sign_in", lambda agent: iter([{"link": f"https://claude.com/{agent}"}]))
+    monkeypatch.setattr(signin, "sign_in", lambda agent: iter([{"link": f"https://an-agent.com/{agent}"}]))
     monkeypatch.setattr(signin, "sign_in_code", lambda agent, code: codes.append((agent, code)) or "")
     monkeypatch.setattr(signin, "signed_in", lambda agent: agent == "a")
-    assert api.post("/api/agents/a/sign-in/start").json() == {"url": "https://claude.com/a"}
+    assert api.post("/api/agents/a/sign-in/start").json() == {"url": "https://an-agent.com/a"}
     assert api.post("/api/agents/a/sign-in", json={"code": "c"}).json() == {"warning": ""} and codes == [("a", "c")]
     monkeypatch.setattr(signin, "sign_in_code", lambda agent, code: "a: the after-sign-in hook failed: x")
     assert api.post("/api/agents/a/sign-in", json={"code": "c"}).json() == {"warning": "a: the after-sign-in hook failed: x"}
@@ -512,7 +512,7 @@ def test_WEB_339_a_sign_ins_start_says_what_the_build_prints_a_line_each_and_las
 def test_no_get_starts_an_agents_sign_in(api, monkeypatch):
     """#86: a GET passes guard() without an Origin, so any page could start one with an <img>."""
     started = []
-    monkeypatch.setattr(signin, "sign_in", lambda agent: started.append(agent) or "https://claude.com/a")
+    monkeypatch.setattr(signin, "sign_in", lambda agent: started.append(agent) or "https://an-agent.com/a")
     for path in ("/api/agents/a/sign-in", "/api/agents/a/sign-in/start"):
         assert api.get(path, follow_redirects=False).status_code == 405
     assert started == []
@@ -546,10 +546,10 @@ def test_what_a_request_carries_is_handed_on_as_plain_data():
 
 def test_a_plugins_suggestions_are_its_suggest_commands(api, monkeypatch):
     asked = []
-    monkeypatch.setattr(projects, "plugin_suggestions", lambda *a: asked.append(a) or {"permissions": {}, "error": "why"})
-    got = api.post("/api/plugins/token-auth/suggestions", json={"group": "work", "value": {"kind": "github-app"}})
-    assert got.json() == {"permissions": {}, "error": "why"}
-    assert asked == [("token-auth", "work", {"kind": "github-app"})]
+    monkeypatch.setattr(projects, "plugin_suggestions", lambda *a: asked.append(a) or {"names": {}, "error": "why"})
+    got = api.post("/api/plugins/a-token-provider/suggestions", json={"group": "work", "value": {"kind": "github-app"}})
+    assert got.json() == {"names": {}, "error": "why"}
+    assert asked == [("a-token-provider", "work", {"kind": "github-app"})]
 
 
 def test_an_agents_suggestions_are_its_commands(api, monkeypatch):

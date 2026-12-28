@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ToolCall } from '@ui/components/chat/ToolCall';
 import type { ToolRecord } from '@ui/lib/transcript';
 import { inChat } from './chat';
-import { answering } from './notices';
+import { answering } from '@testing/notices';
 
 const call = (over: Partial<ToolRecord> = {}): ToolRecord => ({
   kind: 'tool', key: 1, v: 0, up: null, call: 'c1', name: 'Bash', input: { command: 'make', description: 'Builds it' },

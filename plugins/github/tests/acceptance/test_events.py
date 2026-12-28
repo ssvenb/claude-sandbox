@@ -9,7 +9,7 @@ The manifest (plugin.json) as the sandbox reads it, in the shape the user agreed
 (types JSON's names; each field's type as PLG-55 gave it, else as the github plugin's code takes it:
 `number` an integer). What `register(api)` registers is read by handing it an api that records each
 call (PLG-14). The events, the whole way: project app (group work, repo o/app, the github plugin enabled
-for the group, its hostTokens minting the view's token: conftest's `forge`) on HOME's polling service, a
+for the group, its groupTokens minting the view's token: conftest's `forge`) on HOME's polling service, a
 subscriber of the project (the driver interface's client, `subscribe`) getting what the github plugin's
 events functions emit, and GitHub a stand-in (conftest's RestGitHub) that answers, besides its REST calls,
 GitHub's GraphQL for the project's pull requests (`open` and `merged`, as the plugin's query names them:

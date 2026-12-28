@@ -12,31 +12,9 @@
   "the model check's own rules, tested by spec/tests/test_check.py")
 (exempt "REQUIREMENTS.md: The requirements' formal model › What the model check finds"
   "the model check's own rules, tested by spec/tests/test_check.py")
-
-; The new layer-3 services (REQUIREMENTS.md and SECURITY.md: Services), not modelled yet.
-(exempt "REQUIREMENTS.md: Services › Callers"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
 (exempt "REQUIREMENTS.md: Services › Files belong to their service"
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › Jobs"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › Runs"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › Service daemons"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › The agent service"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
 (exempt "REQUIREMENTS.md: Services › The client half"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › The credential proxy"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › The credentials service"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › The plugin data service"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › The sandbox service"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › The service interface's wire"
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
 (exempt "SECURITY.md: Services › Callers"
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
@@ -44,19 +22,9 @@
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
 (exempt "SECURITY.md: Services › Service daemons"
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "SECURITY.md: Services › The agent service"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "SECURITY.md: Services › The credentials service"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "SECURITY.md: Services › The plugin data service"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "SECURITY.md: Services › The sandbox service"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "SECURITY.md: Services › The service interface's wire"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
 (exempt "REQUIREMENTS.md: Services › The services' containers"
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › A run's plan and the user's own files"
+(exempt "REQUIREMENTS.md: Services › A run's plan and what the user has entered"
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
 (exempt "REQUIREMENTS.md: Services › The runs' networks"
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
@@ -68,20 +36,10 @@
 ; The runtime port, layer 2 (REQUIREMENTS.md and SECURITY.md: Runtime port), not modelled yet.
 (exempt "REQUIREMENTS.md: Runtime port"
   "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the runtime port's implementation")
-(exempt "SECURITY.md: Runtime port"
-  "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the runtime port's implementation")
 
 ; The storage port, layer 2 (REQUIREMENTS.md and SECURITY.md: Storage port), not modelled yet.
 (exempt "REQUIREMENTS.md: Storage port"
   "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the storage port's implementation")
-(exempt "SECURITY.md: Storage port"
-  "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the storage port's implementation")
-
-; The mermaid plugin (REQUIREMENTS.md and SECURITY.md: Plugins › mermaid), not modelled yet.
-(exempt "REQUIREMENTS.md: Plugins › mermaid"
-  "new plugin; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the plugin's implementation")
-(exempt "SECURITY.md: Plugins › mermaid"
-  "new plugin; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the plugin's implementation")
 
 ; Logging (REQUIREMENTS.md and SECURITY.md: Logging): conventions, not modelled.
 (exempt "REQUIREMENTS.md: Logging › User output"
@@ -106,3 +64,6 @@
 ; The auto-merge's trust rules; ci.smt2 takes them as conditions of CI-24 and CI-27.
 (exempt "SECURITY.md: Tests in CI"
   "SPEC-47 and its test in spec/tests/, which the requirements engineer may not change, name REQUIREMENTS.md's section alone; ci.smt2 holds an approval that counts (CI-28) and a fork (CI-29) as situation variables")
+
+(exempt "REQUIREMENTS.md: Components"
+  "how the repository is laid out and what its files may name, each rule checked over the whole tree by a test of its own")

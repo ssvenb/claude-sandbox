@@ -2,7 +2,7 @@
 jobs.py). Core code alone: they load no plugin's or agent's, and are handed no token. ARCHITECTURE.md says what goes over them.
 
     user-files            a worker, as long as its service: files watched, each change told with the file's version (USR-05, USR-09), a file looked at
-                          (POLL-48), an entry of the authentication file as it is now with what its files hold (UPX-29, USR-11, USR-12)
+                          (POLL-48), an entry of the authentication file as it is now with what its files hold (USR-11, USR-12)
     user-tree PATH NAME…  what is at PATH as `cp -a` sees it, less the names given (of what is in it itself, not deeper), as a tar whose names
                           are relative to it: "." the directory (or the file, or the link; PATH/. is what a link leads to) itself (AGS-03)
     user-login PATH       an agent's login file: the exclusive lock (flock) on its directory taken, waiting for whoever has it, then what it holds;

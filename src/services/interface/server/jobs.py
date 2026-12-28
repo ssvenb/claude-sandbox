@@ -447,7 +447,7 @@ class UserFiles:
         files.fresh(paths, mark)    whether none of them is known to have changed since then: what was derived from them may be used again
         files.look(path)            its version now (POLL-48)
         files.get(name, …)          an entry of the authentication file as it is now, what its files hold, and the host files it needs
-                                    (UPX-29, USR-11): the worker's answer; Error where it cannot be had
+                                    (USR-11): the worker's answer; Error where it cannot be had
 
     `told(path, version)` is called, no lock held, as the worker says that a file changed (USR-05). Without an executor nothing is told: the
     service goes on with what it has, and hears of what changed meanwhile once one connects."""

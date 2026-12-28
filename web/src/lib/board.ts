@@ -10,8 +10,8 @@ const URGENCY: Record<SessionStatus, number> = { question: 0, working: 1, starti
 /** The ones waiting on you first, then the latest. */
 const byUrgency = (a: Session, b: Session) => URGENCY[a.status ?? 'idle'] - URGENCY[b.status ?? 'idle'] || b.started - a.started;
 
-/** Whether a session is one of the project's own: a project group's run started on it (ORC-231) is
- *  its group's, in the orchestrators band, never the project's (ORC-232). */
+/** Whether a session is one of the project's own: a project group's run started on it is
+ *  its group's, in the orchestrators band, never the project's. */
 const ofProject = (s: Session, project: string) => s.project === project && !s.group;
 
 /** The one session of a run that carries its items: the live one, else the latest. */

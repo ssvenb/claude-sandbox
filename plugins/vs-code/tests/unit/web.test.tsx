@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@ui/api/types';
 import { LEAVE } from '@ui/plugins';
 import ui from '../../web/index';
-import { serve, session } from '../../../../web/tests/unit/fixtures';
-import { answering } from '../../../../web/tests/unit/notices';
+import { serve, session } from '@testing/fixtures';
+import { answering } from '@testing/notices';
 
 const URL = '/plugins/vs-code/0a1b2c/?folder=%2Fworkspace';  // its run's VS Code
 let said: string[];

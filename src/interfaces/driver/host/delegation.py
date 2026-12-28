@@ -1,4 +1,4 @@
-"""The delegation contract, for the driver that does what it asks (drivers/orchestrator): the delegation
+"""The delegation contract, for the driver that does what it asks: the delegation
 service, which hands the driver the orchestrator runs' requests (ORC-295); and what of the settings
 the driver needs to answer them: the group's projects, the roles there are, asked of the sandbox service (settings.py: USR-19; a Die
 where it, or the user's executor, does not answer). The sessions themselves a
@@ -11,14 +11,14 @@ driver asks the driver interface's `sessions` for.
     projects(env, group)    the projects of a project group, by name
     repo(env, project)      the repo a project's file names, "" for none
     roles(env)              every role: {name: {label, description}}
-    orchestrates(role)      the project groups a role orchestrates (its `orchestrates`, ORC-222)
+    orchestrates(role)      the project groups a role orchestrates (its `orchestrates`)
     orchestrators(env, group)   the roles that orchestrate `group`: none it may start (ORC-65)
 
     service = RunDelegation(env, run, starter)   a run on the delegation service, where it answers:
-    service.open()          open_run (SVC-34), with the environment its sessions run with (its starter's,
-                            ORC-67), and the run held; nothing where the service does not answer, or what
+    service.open()          open_run (SVC-34), with the environment its sessions run with (its starter's),
+                            and the run held; nothing where the service does not answer, or what
                             answers is not the user's (SEC-98): a run that delegates is refused then by its
-                            plugin (ORC-63, ORC-87)
+                            plugin (ORC-63)
     service.close()         close_run (SVC-35): its requests taken no longer
 
 What a session the driver starts runs with is the environment the run's open handed the service: the
@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from interfaces.service.host.client import Error
 from interfaces.service.host.delegation import (  # noqa: F401  the contract's names, as a driver speaks it
-    BRANCH, OPS, Delegation, Refused, check)
+    BRANCH, TOOLS, Delegation, Refused, check)
 
 from . import config, settings
 from .holds import Hold
@@ -67,7 +67,7 @@ def _roles(env: dict) -> dict:
 
 
 def orchestrates(role) -> list[str]:
-    """The project groups `role` orchestrates: its `orchestrates` there, the sandbox's own setting (ORC-222)."""
+    """The project groups `role` orchestrates: its `orchestrates` there, the sandbox's own setting."""
     per_group = role.get("groupSettings") if isinstance(role, dict) else None
     if not isinstance(per_group, dict):
         return []
@@ -78,7 +78,7 @@ def orchestrates(role) -> list[str]:
 
 
 def orchestrators(env: dict, group: str) -> set[str]:
-    """The roles that orchestrate `group`: an orchestrator starts none of them (ORC-65, ORC-73)."""
+    """The roles that orchestrate `group`: an orchestrator starts none of them (ORC-65)."""
     return {name for name, r in _roles(env).items() if group in orchestrates(r)}
 
 
@@ -88,7 +88,7 @@ class RunDelegation:
     that a run's plugin may ask it to take the run's requests (delegation_serve)."""
 
     def __init__(self, env: dict, run: str, starter: dict | None = None):
-        """`starter`: the environment of the run's starter, what its sessions run with, never the run's own (ORC-67)."""
+        """`starter`: the environment of the run's starter, what its sessions run with, never the run's own."""
         self.env, self.run, self.starter = env, run, starter
         self.opened = self.hold = None
 

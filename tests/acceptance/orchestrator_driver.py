@@ -1,7 +1,7 @@
-"""The orchestrator driver (drivers/orchestrator/main.py, ORC-76) with a test's stand-ins, run as a
+"""The driver that does what the delegation service is asked with a test's stand-ins, run as a
 process of its own by acceptance/delegation_service.py's OrchestratorDriver:
 
-    orchestrator_driver.py STAND_INS     a JSON file: {"set": {name: value} of the driver's module (how often
+    orchestrator_driver.py PROGRAM STAND_INS     the driver's main.py; a JSON file: {"set": {name: value} of the driver's module (how often
                                          it looks), where it has that name}
 
 Everything else is the driver as its unit starts it: its main(), without arguments. What a session's run is
@@ -14,9 +14,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 
 
-def main(stand_ins: Path) -> int:
+def main(path: Path, stand_ins: Path) -> int:
     sys.path[0] = str(REPO / "src")  # in place of this folder, whose services.py is no package `services`
-    path = REPO / "drivers/orchestrator/main.py"
     spec = importlib.util.spec_from_file_location("orchestrator_main", path)
     driver = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = driver
@@ -29,4 +28,4 @@ def main(stand_ins: Path) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1])))
+    sys.exit(main(Path(sys.argv[1]), Path(sys.argv[2])))

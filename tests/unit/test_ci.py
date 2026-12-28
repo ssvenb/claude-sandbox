@@ -214,12 +214,18 @@ def test_changed_with_an_unreachable_last_commit_warns_and_takes_more_not_fewer(
     assert "::warning::" in capsys.readouterr().err
 
 
-def test_the_last_commit_whose_run_finished_is_none_that_was_cancelled_or_failed_before_it_chose(monkeypatch):
-    """CI-06: what a cancelled run left untested the next one tests."""
+def test_the_last_commit_whose_run_finished_is_none_that_was_cancelled_or_failed_before_it_chose(tmp_path, monkeypatch):
+    """CI-06: what a cancelled run left untested the next one tests. Asked of a stand-in `gh`."""
     def run(sha, conclusion, status="completed"):
         return {"id": sha, "head_sha": sha, "status": status, "conclusion": conclusion}
     runs = [run("e", None, "in_progress"), run("d", "cancelled"), run("c", "failure"), run("b", "failure"), run("a", "success")]
-    jobs = {"c": "failure", "b": "success"}  # how the job that chooses the tests ended
+    chose = {"c": "failure", "b": "success"}  # how the job that chooses the tests ended
+    answers = {"repos/o/r/actions/workflows/tests.yml/runs": {"workflow_runs": runs},
+               **{f"repos/o/r/actions/runs/{sha}/jobs": {"jobs": [{"name": "What changed", "conclusion": how, "steps": []}]} for sha, how in chose.items()}}
+    gh = tmp_path / "gh"
+    gh.write_text(f"#!{sys.executable}\nimport json, sys\nanswers = {answers!r}\nprint(json.dumps(next(answers[a] for a in sys.argv if a in answers)))\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("GITHUB_WORKFLOW_REF", "o/r/.github/workflows/tests.yml@refs/heads/x")
-    monkeypatch.setattr(ci, "github", lambda path, **asked: {"workflow_runs": runs} if path.endswith("/runs") else {"jobs": [{"name": "What changed", "conclusion": jobs[path.split("/")[-2]], "steps": []}]})
     assert ci.last_finished("x", "What changed") == "b"

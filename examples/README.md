@@ -33,7 +33,7 @@ and exactly one final pull request goes from it into the default branch. The rol
 | quality-engineer |   names; only **/acceptance/** and .github/**
 +------------------+
    |
-   |  pushes; CI runs the changed acceptance folders: each test must fail, on an assertion
+   |  runs them locally, then pushes: each test must fail, on an assertion
    |  hands on its head commit, its CI run and the failing tests
    v
  3. CODE  (same branch)

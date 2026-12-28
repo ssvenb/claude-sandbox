@@ -405,7 +405,7 @@ def test_the_example_quality_engineer_writes_failing_acceptance_tests_through_th
 
 
 def test_the_example_quality_engineer_pushes_only_acceptance_tests_and_reports_its_ci_run():
-    """ORC-135, ORC-136, ORC-259."""
+    """ORC-135, ORC-136, ORC-259, ORC-306."""
     token = _token("quality-engineer")
     assert token["allowedPaths"] == ["**/acceptance/**", ".github/**"]  # ORC-135
     assert token["deniedPaths"] == ["lab/**"]  # ORC-259: no acceptance/ folder under lab/
@@ -413,10 +413,12 @@ def test_the_example_quality_engineer_pushes_only_acceptance_tests_and_reports_i
     assert token["permissions"]["actions"] == "read"  # it reads its CI run
     flat = " ".join(_briefing("quality-engineer").split())
     assert "The only files you change lie in `acceptance/` folders outside `lab/` and under `.github/`." in flat  # ORC-135, ORC-259
-    assert "CI runs your acceptance tests on that push" in flat  # ORC-136, CI-04
+    assert "CI runs none of your acceptance tests on that push" in flat  # ORC-136, CI-10
+    assert "Before each push, run locally the acceptance tests that are new or that you changed: CI runs none on a push." in flat  # ORC-306
+    assert "Name in your final message each acceptance test you could not run locally (such as one that needs a built image) and why." in flat  # ORC-306
     assert "Open no pull request." in flat
     final = flat[flat.index("In your final message"):]
-    for part in ("your head commit", "the CI run", "whether it failed there and why"):
+    for part in ("your head commit", "the CI run", "whether it failed in your local run and why"):
         assert part in final, part  # ORC-136
 
 
@@ -427,6 +429,14 @@ def test_the_example_coder_changes_no_acceptance_test_and_asks_instead():
     assert "change none of them nor any workflow nor any other file under `.github/`" in tests
     assert "ask your user, naming the file and why" in tests
     assert ".github/pr-screenshots" not in _briefing("coder")  # a push there would be refused
+
+
+def test_the_example_coder_runs_the_acceptance_tests_of_its_change_before_each_push():
+    """ORC-307."""
+    tests = " ".join(_section(_briefing("coder"), "## Tests", "## Bugs").split())
+    assert "the acceptance tests that failed in its local run: make those tests pass." in tests
+    assert "Before each push, run locally the acceptance tests of what your change touches, those your task names among them: CI runs none on a push." in tests
+    assert "Name in your message each you could not run locally (such as one that needs a built image) and why." in tests
 
 
 def test_the_example_coder_opens_a_draft_and_marks_it_ready_only_after_the_review():
@@ -479,7 +489,7 @@ def test_the_example_orchestrator_runs_the_quality_engineer_before_the_coder_and
     flat = " ".join(_briefing("lead").split())
     step = flat[flat.index("**Acceptance tests.**"):flat.index("**Code.**")]
     assert "A `quality-engineer` session" in step and "the requirements engineer's branch" in step  # ORC-139
-    assert "head commit, its CI run and the tests that failed in it" in flat  # ORC-139: handed on
+    assert "head commit, its CI run and the tests that failed in its local run" in flat  # ORC-139: handed on
     assert "A coder's question about an acceptance test or a file under `.github/` goes to the quality engineer" in flat  # ORC-140
     assert "its new head commit" in flat  # ORC-140
 
@@ -488,9 +498,9 @@ def test_the_example_reviewer_holds_the_acceptance_tests_to_the_quality_engineer
     """ORC-141, ORC-142, ORC-116."""
     tests = " ".join(_section(_briefing("reviewer"), "## Tests", "## Real coding issues").split())
     assert "an acceptance test changed after the quality engineer's head commit" in tests  # ORC-141
-    assert ("an acceptance test of the quality engineer that neither failed in its run nor has a reason it gave"
+    assert ("an acceptance test of the quality engineer that neither failed in its local run nor has a reason it gave"
             in tests)  # ORC-142
-    assert "your task names its head commit and CI run" in " ".join(tests.split())  # ORC-142
+    assert "your task names its head commit and the tests that failed in its local run where it wrote any" in " ".join(tests.split())  # ORC-142
 
 
 def test_the_example_quality_engineer_owns_ci_and_its_stages_in_any_repository():
@@ -500,7 +510,7 @@ def test_the_example_quality_engineer_owns_ci_and_its_stages_in_any_repository()
     layout = flat[flat.index("## Test layout and CI"):flat.index("## Where the tests go")]
     for part in ("`<component>/tests/unit/`", "`<component>/tests/integration/`", "`<component>/tests/acceptance/`",
                  "on every push: the unit tests of each component the branch changes outside its `acceptance/` folder",
-                 "the tests of each `acceptance/` folder the branch changes",
+                 "whether or not it has a pull request, and no integration or acceptance tests",
                  "in the integration stage: the integration and acceptance tests of each component changed and of each component that depends on one changed",
                  "That stage runs on a pull request that is not a draft.",
                  "where they lack one, add it"):

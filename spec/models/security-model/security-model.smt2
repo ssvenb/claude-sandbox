@@ -165,20 +165,20 @@
 
 ; Credentials.
 (clause SEC-09@73d6096c2618 long-lived (in-container no))
-(clause SEC-10@ddc2d8bdbefd for-container (in-container credentials-file))
-(clause SEC-10@ddc2d8bdbefd (and (not short-lived) (not exception) (not (= cred k-none))) (in-container no))
-(clause SEC-23@5259df970a80 (and (not short-lived) (not exception) (not (= cred k-none))) (kept-in outside-agent))
+(clause SEC-10@3b560167d2f5 for-container (in-container credentials-file))
+(clause SEC-10@3b560167d2f5 (and (not short-lived) (not exception) (not (= cred k-none))) (in-container no))
+(clause SEC-23@9974926c4f94 (and (not short-lived) (not exception) (not (= cred k-none))) (kept-in outside-agent))
 
 
 ; Sockets and the host.
 (clause SEC-15@548a2adc5a1b true (proxy-serves own-run-only))
-(clause SEC-16@663d28fa8b05 true (demo-route closed))
+(clause SEC-16@2ac5fe5fedf0 true (demo-route closed))
 (not-modelled SEC-17@08ac3028e61c "a requirement on the host's set-up (the user's groups), no outcome of a run; INST-13 and INST-14 are the installer's model's")
 
 ; data-mounts.
-(clause SEC-18@832fefe8e1a9 data-up (data project-dir-only))
-(clause SEC-18@832fefe8e1a9 (and data-up read-only) (data-mode read-only))
-(clause DM-04@1a69fa761f62 (and dm name-bad) (startup stops))
+(clause SEC-18@63d4255e4b8d data-up (data project-dir-only))
+(clause SEC-18@63d4255e4b8d (and data-up read-only) (data-mode read-only))
+(clause DM-04@04e8aad7faf7 (and dm name-bad) (startup stops))
 (clause SEC-19@868b0d1b4531 (not dm) (data none))
 (not-modelled SEC-20@2f100efc46dd "what the documentation says of data-mounts: a standalone fact, cannot conflict")
 
@@ -190,7 +190,7 @@
 
 ; Credentials (SEC-09, SEC-10).
 (clause TOK-18@e7a55a21bf38 (= cred k-run-token) (in-container credentials-file) (cred-dir user-only))
-(clause GH-22@f0a5465484bf (= cred k-host-token) (in-container no))
+(clause GH-22@9b7cc66ef8f1 (= cred k-host-token) (in-container no))
 (clause NB-06@0dbbb6a0a889 nb-user-key (startup stops) (in-container no))
 (clause NB-14@bee802236226 (= cred k-nb-minted) (in-container credentials-file))
 (clause SEC-79@b39b6b89c267 exception (in-container credentials-file))

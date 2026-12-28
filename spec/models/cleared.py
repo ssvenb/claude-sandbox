@@ -55,8 +55,15 @@ def tree(root, rev):
 
 
 def requirements(files):
-    """{ID: (component, document, heading path, its text with all that belongs to it)}."""
+    """{ID: (component, document, heading path, its text with all that belongs to it)}; the component is, while the documents are not moved, the one that move.txt has it go to."""
     found = {}
+    if move.spec_folders(files) == [""]:
+        listed = move.List(files[f"{move.HERE}/move.txt"])
+        for doc in move.REQS:
+            for s in move.sections(files[f"spec/{doc}"]):
+                for rid, lines in s.blocks:
+                    found[rid] = listed.whose(doc, s, rid), doc, " › ".join(s.path), "\n".join(move.tidy(lines))
+        return found
     for f in move.spec_folders(files):
         for doc in move.REQS:
             for s in move.sections(files.get(f"{f}spec/{doc}", "")):
@@ -98,7 +105,7 @@ def patterns(files, reqs):
             continue
         kinds, name, _ = m.groups()
         c, its = f"{kinds}/{name}", json.loads(text)
-        words = {its.get("title", ""), *values(its, "launchers", "flags", "requiredEnv", "hostFiles", "userFiles")}
+        words = {its.get("title", ""), *values(its, "launchers", "requiredEnv", "hostFiles", "userFiles"), *(f for f in values(its, "flags") if re.search(r"(?<=.)[A-Z_-]", f.removeprefix("--")))}
         for setting in its.get("settings") or []:
             words |= {setting.get("env") or "", setting["key"] if re.search(r"(?<!^)[A-Z_-]", setting.get("key", "")) else ""}
             for one in [setting, *setting.get("kinds", {}).values()]:

@@ -259,13 +259,13 @@
 
 ; --- REQUIREMENTS.md: Web UI › Demo servers behind sign-in -----------------------------------------------
 
-(clause WEB-20@1bd3f74abf42 (and relayed subdomains published) (demo relayed) (demo-signin same))
+(clause WEB-20@541adee5e854 (and relayed subdomains published) (demo relayed) (demo-signin same))
 (clause WEB-21@3751920df0fd oauth-runs (signin-cookie domain-wide))
 (clause WEB-23@68a5fd44eb2a true (demo-published none))
 (clause WEB-24@4dbc7065a00a (and relayed published) (demo-host-header unchanged))
 (clause WEB-25@c223470b64b7 (and asked (= hk hk-demo) self-demo) (host-name accepted))
 (clause WEB-122@2523f43db0c8 (and asked (= hk hk-under)) (host-name accepted))
-(clause WEB-249@91b9bc1e533b (and relayed (not published)) (demo r502))
+(clause WEB-249@7959535cb3e6 (and relayed (not published)) (demo r502))
 (clause WEB-330@28827acbbdac (and relayed (not subdomains) published) (demo relayed))   ; under WEB-122's names none: `relayed`, and SEC-75 refuses
 (clause WEB-331@2906e36506a4 (and serving off-lo published port-free) (demo-port opened))
 (clause WEB-331@2906e36506a4 (and serving off-lo published (not port-free)) (demo-port none))
@@ -285,7 +285,7 @@
 
 (clause WEB-108@7e3051d3b8b6 (and (= ev e-click) session-runs (not vsc-error)) (tab shows-vscode) (tab-per-run one))
 (clause WEB-328@5b0b005a452e (not session-runs) (vsc-button none))
-(clause WEB-334@02aac5a12ced booting (vsc-button none))
+(clause WEB-334@a1342ddd2bf9 booting (vsc-button none))
 (clause WEB-109@3bf6d3d9a9c2 vsc-start (vsc-runs-in container))
 (clause WEB-110@e6a0ff25eae9 vsc-start (vsc-server started))
 (clause WEB-110@e6a0ff25eae9 (and vsc-start stale) (image built))
@@ -296,8 +296,8 @@
 (clause WEB-115@131f6efa7dd0 vsc-start (vsc-ai off))
 (clause WEB-116@b451b60eacbd vsc-start (vsc-port secret-only))
 (clause WEB-143@c204234bd8f9 (and passes (= path p-vscode) (= vsc v-ok)) (answer vscode))
-(clause WEB-252@f0c634fd31fe (and passes (= path p-vscode) (or (not session-runs) (= vsc v-bad))) (answer r502))
-(clause WEB-253@960364c37a2a (and passes (= path p-vscode) session-runs (= vsc v-late)) (answer r503))
+(clause WEB-252@a60f5df80a3d (and passes (= path p-vscode) (or (not session-runs) (= vsc v-bad))) (answer r502))
+(clause WEB-253@0ad040a26836 (and passes (= path p-vscode) session-runs (= vsc v-late)) (answer r503))
 (clause WEB-251@50b29cf7d317 (and (= ev e-click) vsc-error) (tab closed))
 (clause WEB-254@9a62cee4096f (and (= ev e-leave) tab-open) (tab closed))
 
@@ -316,7 +316,7 @@
 (clause WEB-144@d950331eadfe (and serve (not bind-given)) (listen-host loopback))
 (clause WEB-13@73b67126d361 (and server-runs bind-refused) (bind-check refuses) (start stops) (serve-exit s2))
 (clause WEB-14@6bb06da9a8f6 (and server-runs off-lo insecure) (bind-check passes))
-(clause SEC-127@7b24b62e1b85 (= ev e-run-net) (run-net refused))
+(clause SEC-127@c9498a06fe35 (= ev e-run-net) (run-net refused))
 (clause SEC-133@c4574f03cf18 (= ev e-web-net) (web-net refused))
 (not-modelled SEC-130@3e3eed7b816c "what the documentation says of the published ports: a standalone fact, cannot conflict")
 (clause SEC-75@36f14eb8df0c (and asked (not relayed) (not accepted)) (host-name refused) (answer r403))
@@ -329,8 +329,8 @@
 ; --- SECURITY.md: Web UI › Demo servers behind sign-in ---------------------------------------------------
 
 (clause SEC-112@159f7d4a1a6d (and relayed (not published)) (demo-own never))
-(clause WEB-22@190d08d5a24a (and relayed subdomains published) (demo relayed) (run-cookies signin-removed))
-(clause WEB-22@190d08d5a24a (and passes subdomains (= path p-vscode) (= vsc v-ok)) (run-cookies signin-removed))
+(clause WEB-22@93729ac1ff79 (and relayed subdomains published) (demo relayed) (run-cookies signin-removed))
+(clause WEB-22@93729ac1ff79 (and passes subdomains (= path p-vscode) (= vsc v-ok)) (run-cookies signin-removed))
 
 ; --- SECURITY.md: Web UI › VS Code -----------------------------------------------------------------------
 

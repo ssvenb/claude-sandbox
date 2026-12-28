@@ -100,19 +100,20 @@
 (clause SET-09@7a00cc819d8c (and (= agent copilot) auth) (credentials token))
 (clause SET-10@57309e36462d (and (= agent copilot) (not auth) (not signed-in) (not plugin-creds))
   (credentials refused) (run refused))
-(clause SET-70@f3ca9bd41caa (and login-agent (not auth) (not signed-in) plugin-creds) (credentials plugin))
+(clause SET-70@8948ce83a710 (and login-agent (not auth) (not signed-in) plugin-creds) (credentials plugin))
 
 ; SECURITY.md
 (clause SET-43@63dcd053b7d4 (and (= agent claude) signed-in (not auth)) (credentials login))
+(not-modelled SEC-144@1b3950b81bb4 "where the models are asked for: a standalone fact, no outcome of a run's settings")
 (clause SET-44@283a2ea3b118 (and (= agent copilot) signed-in (not auth)) (credentials login))
 
 ; --- Agent profiles --------------------------------------------------------------------------------------
 
 (not-modelled SET-45@ad1f486e64e9 "a standalone fact: where the profiles are read from")
-(not-modelled SET-46@ddf24aa3d14e "a standalone fact: what a profile holds; SET-66 refuses anything else")
+(not-modelled SET-46@978b6ba89d7b "a standalone fact: what a profile holds; SET-66 refuses anything else")
 (clause SET-47@8648e2e0cd31 bad-name (run refused))
 (clause SET-66@3a3dec08aab2 unknown-key (run refused))
-(clause SET-48@9df1ba7a0cdd fresh (agent-of group))
+(clause SET-48@5aef0d5ac861 fresh (agent-of group))
 (clause SET-69@ba0c1b0796df (= agent unshipped) (run refused))
 (clause SET-49@56a5dab15ca5 (and fresh (= group-profile p-found)) (profile named))
 (clause SET-50@13311fd7298a (and fresh (= group-profile p-unset)) (profile defaults))
@@ -121,20 +122,20 @@
 (clause SET-54@777121b74be2 keeps (agent-of kept))
 (clause SET-54@777121b74be2 (and keeps (not (= kept-profile p-missing))) (profile started))
 (clause SET-67@51dfa4a4f63c (and keeps (= kept-profile p-missing)) (profile none) (run refused))
-(clause SET-75@7ad092d972d4 (and resumed picked-model offered) (model picked))
-(clause SET-75@7ad092d972d4 (and resumed (not picked-model) offered) (model started))
-(clause SET-75@7ad092d972d4 (and resumed picked-effort) (effort picked))
-(clause SET-75@7ad092d972d4 (and resumed (not picked-effort)) (effort started))
+(clause SET-75@0d673b6d54e8 (and resumed picked-model offered) (model picked))
+(clause SET-75@0d673b6d54e8 (and resumed (not picked-model) offered) (model started))
+(clause SET-75@0d673b6d54e8 (and resumed picked-effort) (effort picked))
+(clause SET-75@0d673b6d54e8 (and resumed (not picked-effort)) (effort started))
 ; Outside the modelled sections, given a clause for SET-75's exception (Web UI › Session chat).
 (clause WEB-219@5e22b596c9b8 (and resumed chat (not offered) role-or-default) (model role))
 (clause WEB-219@5e22b596c9b8 (and resumed chat (not offered) (not role-or-default) (= agent claude)) (model opus-5-5))
 
 ; --- Model and reasoning effort --------------------------------------------------------------------------
 
-(not-modelled SET-57@7431e634ac4a "a standalone fact: where a claude run's reasoning effort is read from; SET-59 and SET-75 decide the run's")
-(not-modelled SET-77@6731f709958c "a standalone fact: where a run's model is read from and what it holds, taken as written (no alias check at the run: WEB-281 refuses one on saving); SET-60 and SET-75 decide the run's")
-(clause SET-59@b60ebb90ae2f (and (= agent claude) fresh (not ss-effort) (not (= role-effort s-unset))) (effort role))
-(clause SET-59@b60ebb90ae2f (and (= agent claude) fresh (not ss-effort) (= role-effort s-unset)) (effort medium))
+(not-modelled SET-57@125c03df90f5 "a standalone fact: where a claude run's reasoning effort is read from; SET-59 and SET-75 decide the run's")
+(not-modelled SET-77@ac8f2fdea1d7 "a standalone fact: where a run's model is read from and what it holds, taken as written (no alias check at the run: WEB-281 refuses one on saving); SET-60 and SET-75 decide the run's")
+(clause SET-59@382124c74f75 (and (= agent claude) fresh (not ss-effort) (not (= role-effort s-unset))) (effort role))
+(clause SET-59@382124c74f75 (and (= agent claude) fresh (not ss-effort) (= role-effort s-unset)) (effort medium))
 ; Outside the modelled sections, given a clause for SET-59's exception (Plugins › orchestrator).
 (clause ORC-84@028d9289d57e ss-effort (effort session))
 (clause SET-60@003c25329835 (and (= agent claude) fresh role-or-default) (model role))
@@ -142,9 +143,9 @@
 (clause SET-61@c0b9ebc675b2 (= role-effort s-invalid) (run refused))
 (clause SET-71@9e1d877e3d00 (= role-model s-invalid) (run refused))
 (clause SET-62@41cb452a667f legacy-key (legacy ignored))
-(clause SET-64@250515925a4e (and (not (= role-effort s-unset)) (or (= group-agent copilot) (= group-agent deepseek)))
+(clause SET-64@6bcfc6d4556f (and (not (= role-effort s-unset)) (or (= group-agent copilot) (= group-agent deepseek)))
   (run refused))
-(clause SET-64@250515925a4e (and (not (= role-model s-unset)) (= group-agent copilot)) (run refused))
+(clause SET-64@6bcfc6d4556f (and (not (= role-model s-unset)) (= group-agent copilot)) (run refused))
 
 ; --- Mounts and ownership --------------------------------------------------------------------------------
 

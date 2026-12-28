@@ -19,8 +19,6 @@
   "the cache of every image that is built on the machine")
 (shared "REQUIREMENTS.md: Configuration › Project file"
   "export and import go through run.sh, the broker and the services that keep what is entered")
-(shared "REQUIREMENTS.md: Web UI › Google sign-in"
-  "the sign-in's container is the stack's, set up by the installer and root's program")
 (shared "REQUIREMENTS.md: Web UI › Demo servers behind sign-in"
   "the sign-in's cookie and what is relayed to a demo hang together")
 (shared "REQUIREMENTS.md: Services › The client half"
@@ -71,16 +69,10 @@
   "the environment file is the drivers', the sweep's and the executor's alike")
 (shared "SECURITY.md: Installation and running › install-host.sh"
   "root's part of the host")
-(shared "SECURITY.md: Installation and running › install.sh"
-  "how the web UI is published is the installer's, root's program's and the driver's together")
 (shared "SECURITY.md: Installation and running › The migration script"
   "it handles what every service keeps; the section goes with the script (MIG-16)")
 (shared "SECURITY.md: Authentications › The authentication file"
   "an export goes through run.sh, the broker and two services; what is documented is of all that hold a token")
-(shared "SECURITY.md: Web UI › Network exposure"
-  "who reaches what of the stack: the web server, the web driver, the sign-in and the sandbox service")
-(shared "SECURITY.md: Web UI › Google sign-in"
-  "which flags the installer and root's program let through")
 (shared "SECURITY.md: Services › Service daemons"
   "which of the stack's ports is published")
 (shared "SECURITY.md: Services › Callers"

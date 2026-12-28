@@ -112,7 +112,7 @@
 ; --- REQUIREMENTS.md: Tests in CI ---------------------------------------------------------------------
 
 (not-modelled CI-01@4be9ba24062d "the tests' layout: a standalone fact, cannot conflict")
-(not-modelled CI-02@30848788eed9 "the tests' layout: a standalone fact, cannot conflict")
+(not-modelled CI-02@fff9c8860fd6 "the tests' layout: a standalone fact, cannot conflict")
 (not-modelled CI-06@af78da824374 "what a push changes: the situation's change variables, no outcome")
 (not-modelled CI-07@897ca60a97dc "what a pull request changes: the situation's change variables, no outcome")
 
@@ -163,19 +163,19 @@
 (clause CI-34@760a383ea363 (and to-trunk (not checks-ok)) (image none) (main-tag stays))
 (clause CI-35@1e8dc2ec0662 (and to-trunk image-due image-fails) (main-tag stays) (image-check failed))
 (clause CI-36@4c3021fc3bed (not (or to-trunk weekly)) (image none) (main-tag stays))
-(not-modelled CI-37@75e7e3984561 "which images are never pushed: a standalone fact, the model's image is one of the four that are")
-(not-modelled CI-46@35c41ef87e7b "the web server's image goes by the same rules, by itself: the model's image, its inputs and its tag stand for any of the four")
+(not-modelled CI-37@67becdae8d00 "which images are never pushed: a standalone fact, the model's image is one of the four that are")
+(not-modelled CI-46@52cc61b98070 "the web server's image goes by the same rules, by itself: the model's image, its inputs and its tag stand for any of the four")
 (clause CI-47@51b80e3f4f32 weekly (c-unit runs) (cross-unit runs))
 (clause CI-47@51b80e3f4f32 (and weekly image-due (not image-fails) (not foreign)) (image pushed))
 (clause CI-47@51b80e3f4f32 (and weekly (not image-due)) (image none) (main-tag stays))
 (clause CI-48@b08fc1dd0088 (and weekly image-due image-fails) (main-tag stays) (image-check failed))
 (not-modelled CI-49@2cc117ed5b5e "when the archive is made and what it holds: it follows the tags, whose outcomes are above")
 (not-modelled CI-50@3abf76365770 "a failing archive: the one there stays, no outcome of an image or its tag")
-(clause CI-43@bb0055ac08c2 (and image-due foreign) (image none) (main-tag stays) (image-check failed))
+(clause CI-43@aceb1483ade2 (and image-due foreign) (image none) (main-tag stays) (image-check failed))
 (clause CI-44@db6ba17b800d whole-unit (c-unit runs) (cross-unit runs))
 
 ; The auto-merge.
 (clause CI-24@ba20bea1bc2c (and p-qualifies (not p-refused)) (auto-merge merged))
 (not-modelled CI-25@cba81f944624 "when a pull request changes only files under plugins/ and web/: the situation's p-merges-itself, no outcome")
-(not-modelled CI-26@cd01145d0490 "when a pull request's CI is green: the situation's p-green, no outcome")
+(not-modelled CI-26@e30428f2e0ed "when a pull request's CI is green: the situation's p-green, no outcome")
 (clause CI-27@697e5e814f30 (or (not p-qualifies) p-refused) (auto-merge left))

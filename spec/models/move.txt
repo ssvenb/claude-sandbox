@@ -7,6 +7,7 @@ REQUIREMENTS.md: Installation and running › Sessions | web | INST-04
 REQUIREMENTS.md: Installation and running › Host prerequisites | root | *
 REQUIREMENTS.md: Installation and running › install-host.sh | root | *
 REQUIREMENTS.md: Installation and running › install.sh | root | *
+REQUIREMENTS.md: Installation and running › install.sh | drivers/web | INST-29 INST-109 INST-164
 REQUIREMENTS.md: Installation and running › The migration script | root | *
 REQUIREMENTS.md: Installation and running › Drivers | root | *
 REQUIREMENTS.md: Installation and running › Drivers | drivers/cli | INST-76
@@ -42,15 +43,16 @@ REQUIREMENTS.md: Settings › Environment | src/interfaces/driver | SET-31
 REQUIREMENTS.md: Settings › Environment | drivers/web | *
 REQUIREMENTS.md: Settings › Environment | src/interfaces/plugin | SET-33
 REQUIREMENTS.md: Settings › Mounts and ownership | src/orchestration | *
-REQUIREMENTS.md: Web UI › Installation and launch | drivers/web | WEB-02 WEB-03 WEB-255 WEB-05 WEB-242
+REQUIREMENTS.md: Web UI › Installation and launch | drivers/web | WEB-02 WEB-03 WEB-255 WEB-05 WEB-242 WEB-336 WEB-340 WEB-341 WEB-342
 REQUIREMENTS.md: Web UI › Installation and launch | web | *
-REQUIREMENTS.md: Web UI › Google sign-in | root | *
+REQUIREMENTS.md: Web UI › Google sign-in | drivers/web | *
 REQUIREMENTS.md: Web UI › Demo servers behind sign-in | web | WEB-20 WEB-23 WEB-332 WEB-26
 REQUIREMENTS.md: Web UI › Demo servers behind sign-in | root | WEB-21
 REQUIREMENTS.md: Web UI › Demo servers behind sign-in | drivers/web | *
 REQUIREMENTS.md: Web UI › Dashboard: starting a session | web | *
 REQUIREMENTS.md: Web UI › Dashboard: running sessions and projects | web | *
 REQUIREMENTS.md: Web UI › Dashboard: plugin-provided project content | web | *
+REQUIREMENTS.md: Web UI › Dashboard: plugin-provided project content | plugins/git-workspace | WEB-126
 REQUIREMENTS.md: Web UI › Dashboard: plugin-provided project content | drivers/web | WEB-233
 REQUIREMENTS.md: Web UI › Claude sign-in state | web | *
 REQUIREMENTS.md: Web UI › Project settings form | web | *
@@ -92,13 +94,16 @@ REQUIREMENTS.md: Services › Jobs | src/services/sandbox | JOB-02 JOB-12 JOB-14
 REQUIREMENTS.md: Services › The client half | src/interfaces/service | *
 REQUIREMENTS.md: Services › The client half | root | SVC-68 SVC-82 SVC-83 SVC-84 SVC-88
 REQUIREMENTS.md: Services › The services' containers | root | *
+REQUIREMENTS.md: Services › The services' containers | drivers/web | STK-32 STK-34 STK-35 STK-36 STK-42 STK-44
+REQUIREMENTS.md: Services › The services' containers | drivers/orchestrator | STK-43
 REQUIREMENTS.md: Services › The services' containers | src/broker | STK-08 STK-18
 REQUIREMENTS.md: Services › A run's plan and what the user has entered | root | USR-01 USR-25
 REQUIREMENTS.md: Services › A run's plan and what the user has entered | src/interfaces/driver | *
 REQUIREMENTS.md: Services › A run's plan and what the user has entered | src/services/sandbox | USR-13
 REQUIREMENTS.md: Services › A run's plan and what the user has entered | src/services/agent | USR-23
 REQUIREMENTS.md: Services › The runs' networks | src/services/sandbox | *
-REQUIREMENTS.md: Services › The runs' networks | root | NET-05 NET-09 NET-10 NET-11
+REQUIREMENTS.md: Services › The runs' networks | root | NET-05 NET-09
+REQUIREMENTS.md: Services › The runs' networks | drivers/web | NET-10 NET-11
 REQUIREMENTS.md: Services › Files belong to their service | root | *
 REQUIREMENTS.md: Services › The credentials service | src/services/credentials | *
 REQUIREMENTS.md: Services › The plugin data service | src/services/plugin_data | *
@@ -171,9 +176,12 @@ REQUIREMENTS.md: The requirements' formal model › Model and text in step | roo
 REQUIREMENTS.md: The requirements' formal model › What the model check finds | root | *
 REQUIREMENTS.md: Tests in CI | root | *
 SECURITY.md: Security model | root | *
+SECURITY.md: Security model | plugins/git-workspace | SEC-04
+SECURITY.md: Security model | plugins/data-mounts | SEC-18 SEC-19 SEC-20
+SECURITY.md: Security model | src/services/sandbox | DM-04
 SECURITY.md: Installation and running › The host services' environment | root | *
 SECURITY.md: Installation and running › install-host.sh | root | *
-SECURITY.md: Installation and running › install.sh | root | *
+SECURITY.md: Installation and running › install.sh | drivers/web | *
 SECURITY.md: Installation and running › The migration script | root | *
 SECURITY.md: Authentications › The authentication file | root | *
 SECURITY.md: Authentications › The authentication file | src/services/credentials | SEC-140 SEC-141
@@ -183,8 +191,7 @@ SECURITY.md: Settings › Sandbox and agent settings | agents/claude | *
 SECURITY.md: Settings › Sandbox and agent settings | agents/copilot | SET-44
 SECURITY.md: Web UI › Installation and launch | web | *
 SECURITY.md: Web UI › Network exposure | drivers/web | *
-SECURITY.md: Web UI › Network exposure | root | SEC-127 SEC-133 SEC-130
-SECURITY.md: Web UI › Google sign-in | root | *
+SECURITY.md: Web UI › Google sign-in | drivers/web | *
 SECURITY.md: Web UI › Settings menu › Roles | drivers/web | *
 SECURITY.md: Web UI › Demo servers behind sign-in | drivers/web | *
 SECURITY.md: Web UI › VS Code | plugins/vs-code | *
@@ -204,6 +211,7 @@ SECURITY.md: Services › Jobs | src/interfaces/driver | *
 SECURITY.md: Services › Jobs | root | SEC-81 SEC-126
 SECURITY.md: Services › The services' containers | src/broker | *
 SECURITY.md: Services › The services' containers | root | SEC-110 SEC-111 SEC-128
+SECURITY.md: Services › The services' containers | drivers/web | SEC-143
 SECURITY.md: Services › The runs' networks | src/services/sandbox | *
 SECURITY.md: Services › The runs' networks | root | SEC-113
 SECURITY.md: Services › The credentials service | src/services/credentials | *

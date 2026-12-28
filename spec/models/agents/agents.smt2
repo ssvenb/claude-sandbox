@@ -159,7 +159,7 @@
 ; --- REQUIREMENTS.md: Agents -----------------------------------------------------------------------------
 
 (not-modelled AGT-01@008ce5d9a042 "one agent per container, the run's agent: SET-48 and SET-54's choice, in the agent settings' model; no outcome here")
-(not-modelled AGT-03@6fc3db2c8530 "the agents shipped, a standalone fact, cannot conflict")
+(not-modelled AGT-03@1775dd99f63b "the agents shipped, a standalone fact, cannot conflict")
 (not-modelled AGT-04@a5b6485d70e9 "what the image holds, the image build's (SPEC-27): no outcome of a run's start")
 (not-modelled AGT-05@9c737c03f577 "a consequence of INST-33's tags, in the image build's model")
 (not-modelled AGT-89@8405b74d1e6c "how the run's container is started (an init process as its PID 1): a standalone fact, no outcome of a run's start")
@@ -185,6 +185,8 @@
 (clause AGT-06@936278435bb9 (and up claude by-token) (credential token))
 (clause AGT-06@936278435bb9 (and up claude by-login) (credential login))
 (clause AGT-06@936278435bb9 (and up claude by-plugin) (credential plugin))
+(not-modelled AGT-97@b9145a054217 "the authentication types that are declared: a standalone fact of the manifest, no outcome of a run")
+(not-modelled AGT-100@c0129fa51bf0 "which CLI the agent is: a standalone fact, cannot conflict")
 (clause AGT-08@f95e2d9a337b (and up claude own-cred) (credential-in-container none))
 (clause AGT-09@63c044652e4f (and up claude terminal) (ui terminal-cli))
 (clause AGT-09@63c044652e4f (and up claude terminal briefing) (system-prompt briefing))
@@ -211,7 +213,7 @@
 (clause AGT-16@6bad8c2e4d2d (and up claude names-conn) (connectors reached))
 (clause AGT-16@6bad8c2e4d2d (and up claude (not names-conn)) (connectors none))
 (not-modelled AGT-17@3d747b3d60a8 "the setting's scope, the configuration's: a standalone fact, cannot conflict")
-(clause AGT-18@ffed40e63f77 (and up claude (not names-conn)) (connectors none) (claude-json listed-only))
+(clause AGT-18@d8d4a509462b (and up claude (not names-conn)) (connectors none) (claude-json listed-only))
 (not-modelled AGT-19@6bb179bb103c "the settings form's lists, the web UI's: no outcome of a run")
 (not-modelled AGT-20@7e3f997fdab8 "how the list names a connector: what names-conn means")
 (clause AGT-21@d4694cc55ae4 (and loaded claude names-conn) (connectors-listed with-login))
@@ -219,9 +221,9 @@
 (clause AGT-23@53abba299f21 (and up claude names-conn) (connector-entry proxied-with-session))
 (clause AGT-25@807d17c8b147 (and up claude names-conn) (connector-route to-mcp-proxy))
 (clause AGT-26@59f9966929e0 (and up claude) (container-lists no))
-(clause AGT-31@cca38923f211 (and up claude) (claude-json listed-only))
+(clause AGT-31@5350298181b8 (and up claude) (claude-json listed-only))
 (waive redundancy AGT-16@6bad8c2e4d2d "where the setting is unset, AGT-18 says it too, for readers; AGT-16 is the rule")
-(waive redundancy AGT-18@ffed40e63f77 "AGT-16 and AGT-31 say it too; AGT-18 spells out the unset case for readers")
+(waive redundancy AGT-18@d8d4a509462b "AGT-16 and AGT-31 say it too; AGT-18 spells out the unset case for readers")
 (clause AGT-32@aa7c672817a8 (and loaded claude mcp-missing) (startup stops))
 (clause AGT-86@ec55a908edcc (and loaded claude mcp-bad) (startup stops))
 
@@ -230,6 +232,8 @@
 (clause AGT-33@7f39d0a6084d (and up copilot by-token) (credential token))
 (clause AGT-33@7f39d0a6084d (and up copilot by-login) (credential login))
 (clause AGT-33@7f39d0a6084d (and up copilot by-plugin) (credential plugin))
+(not-modelled AGT-98@96d6de4415fe "the authentication types that are declared: a standalone fact of the manifest, no outcome of a run")
+(not-modelled AGT-101@d207b562dc74 "which CLI the agent is: a standalone fact, cannot conflict")
 (clause AGT-36@c21cbeaf2240 (and up copilot own-cred) (credential-in-container none))
 (clause AGT-37@f22603f74fa2 (and up copilot terminal) (ui terminal-cli))
 (clause AGT-37@f22603f74fa2 (and up copilot terminal briefing task) (first-message briefing-task))
@@ -240,7 +244,7 @@
 (clause AGT-87@98d5528e492b (and up copilot resumed (not kept)) (conversation new))
 (clause AGT-38@99aae78c7e00 (and up copilot) (copilot-home mounted))
 (clause AGT-39@468828093add (and up copilot) (kept-until-deleted yes))
-(clause AGT-43@8ef3d372f109 (and up copilot own-cred) (github-route declared) (route-allows listed-only))
+(clause AGT-43@450272f10647 (and up copilot own-cred) (github-route declared) (route-allows listed-only))
 (clause AGT-44@a8034298e7ee (and up copilot own-cred (= capi capi-named)) (api-route declared) (capi-upstream named))
 (clause AGT-44@a8034298e7ee (and up copilot own-cred) (api-route declared))
 (clause AGT-45@3bd4b4d87ad8 (and up copilot own-cred (not (= capi capi-named))) (capi-upstream default))
@@ -249,13 +253,15 @@
 (clause AGT-47@228be3f99cec (and loaded copilot by-login (not login-ok)) (startup stops))
 (clause AGT-48@1b899c1f3b9a (and up copilot own-cred) (container-env proxied))
 (clause AGT-50@a3993d825397 (and up copilot by-plugin) (api-route none) (github-route none) (container-env none))
-(not-modelled AGT-93@82f53ad86c63 "which command signs in to Copilot and where its login lies: a standalone fact; a sign-in's outcome is the services'")
+(not-modelled AGT-93@ed1341995337 "which command signs in to Copilot and where its login lies: a standalone fact; a sign-in's outcome is the services'")
 (clause AGT-95@ca92b5f4bcee (and up copilot (not resumed)) (home-from sandbox-alone))
 
 ; --- REQUIREMENTS.md: Agents › deepseek ------------------------------------------------------------------
 
 (clause AGT-52@50ec3fbc30e9 (and up deepseek auth-set) (credential token))
 (clause AGT-52@50ec3fbc30e9 (and up deepseek (not auth-set) plugin-auth) (credential plugin))
+(not-modelled AGT-99@56f0b5fbacac "the authentication types that are declared: a standalone fact of the manifest, no outcome of a run")
+(not-modelled AGT-102@64cc28f53252 "which CLI the agent is: a standalone fact, cannot conflict")
 (clause AGT-53@d31330e0fdcb (and loaded deepseek (not auth-set) (not plugin-auth)) (startup stops))
 (clause AGT-54@564b92207cea (and up deepseek chat) (ui bridge))
 (clause AGT-55@bd6e39e76cab (and up deepseek terminal) (ui refused) (exit status-1))
@@ -279,3 +285,4 @@
 ; --- SECURITY.md: Agents › deepseek ----------------------------------------------------------------------
 
 (clause AGT-65@f6bffe73b5c0 (and up deepseek auth-set) (credential-in-container none))
+(not-modelled SEC-145@7370a61a0b94 "where the models are asked for: a standalone fact, no outcome of a start")

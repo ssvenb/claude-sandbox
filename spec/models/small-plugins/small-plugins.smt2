@@ -194,6 +194,7 @@
 (clause VPN-02@b8058456e359 (and vpn up) (services each-on-its-own))
 (clause VPN-03@332d806c5fad bad-entry (startup stops))
 (clause VPN-04@5e9a6582b774 auth-bad (startup stops))
+(not-modelled VPN-08@2393c7856542 "the authentication types that are declared: a standalone fact of the manifest, no outcome of a run")
 (clause VPN-05@ed7d99c0f0dc (and vpn up) (tun-device added))
 (clause VPN-06@741cf55c74d3 (and vpn (not tun)) (startup stops))
 (clause VPN-07@9b0af954b2b9 old-section (old-section-read never))
@@ -242,7 +243,7 @@
 
 ; --- REQUIREMENTS.md: Plugins › agent-status --------------------------------------------------------------------
 
-(clause AST-01@80e774335e51 (and ast (not claude)) (ast-runs no))
+(clause AST-01@14bb22040f43 (and ast (not claude)) (ast-runs no))
 (clause AST-02@3394c02ecb73 (and ast-on terminal-ok (or (= hook h-prompt) (= hook h-tool))) (terminal-var working))
 (clause AST-02@3394c02ecb73 (and ast-on terminal-ok (or (= hook h-question) (= hook h-permission))) (terminal-var question))
 (clause AST-02@3394c02ecb73 (and ast-on terminal-ok (= hook h-stop)) (terminal-var idle))

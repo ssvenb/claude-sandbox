@@ -67,5 +67,3 @@
 
 (exempt "REQUIREMENTS.md: Components"
   "how the repository is laid out and what its files may name, each rule checked over the whole tree by a test of its own")
-(exempt "REQUIREMENTS.md: Components › How step 6.1 is made"
-  "requirements on the one change that brings step 6.1, checked by the scripts they name; the section goes with that change")

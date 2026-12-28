@@ -58,6 +58,7 @@ print("Signed in successfully as me", flush=True)
 '''
 RECIPE = r"""FROM python:3.13-alpine
 RUN adduser -D -u 1000 node && echo "the build says $((40 + 2))"
+RUN apk add --no-cache nodejs && mkdir -p /opt/sandbox-node/bin && ln -s /usr/bin/node /opt/sandbox-node/bin/node
 COPY agents/claude/stand-in /usr/local/bin/claude
 COPY agents/copilot/stand-in /usr/local/bin/copilot
 RUN chmod 755 /usr/local/bin/claude /usr/local/bin/copilot

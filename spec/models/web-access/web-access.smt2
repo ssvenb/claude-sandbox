@@ -235,7 +235,7 @@
 (clause WEB-340@55663881c13f (and request stack (not path-ok)) (web-server r400))
 (not-modelled WEB-341@4124841eec44 "how a request, its answer and a WebSocket are passed on, unchanged and unhurried: a standalone fact, cannot conflict")
 (clause WEB-342@aac81d2fb68d (and request stack (not at-web) (not driver-up) path-ok) (web-server r502))
-(clause WEB-343@192fd49627db (and passes (not stack) (= path p-page) built) (page-from web-ui-server))
+(clause WEB-343@515c0206fc69 (and passes (not stack) (= path p-page) built) (page-from web-ui-server))
 (not-modelled WEB-289@b456657df3b7 "what the build installs and bundles: a standalone fact, cannot conflict")
 (not-modelled WEB-290@8f35e1d90e49 "what the core's package files name: a standalone fact, cannot conflict")
 (clause WEB-291@7e1d833487c9 (and builds (not deps-ok)) (pages none) (build-exit b1))
@@ -265,7 +265,7 @@
 (clause WEB-24@4dbc7065a00a (and relayed published) (demo-host-header unchanged))
 (clause WEB-25@c223470b64b7 (and asked (= hk hk-demo) self-demo) (host-name accepted))
 (clause WEB-122@2523f43db0c8 (and asked (= hk hk-under)) (host-name accepted))
-(clause WEB-249@273a45415bd4 (and relayed (not published)) (demo r502))
+(clause WEB-249@91b9bc1e533b (and relayed (not published)) (demo r502))
 (clause WEB-330@28827acbbdac (and relayed (not subdomains) published) (demo relayed))   ; under WEB-122's names none: `relayed`, and SEC-75 refuses
 (clause WEB-331@2906e36506a4 (and serving off-lo published port-free) (demo-port opened))
 (clause WEB-331@2906e36506a4 (and serving off-lo published (not port-free)) (demo-port none))
@@ -289,7 +289,7 @@
 (clause WEB-109@3bf6d3d9a9c2 vsc-start (vsc-runs-in container))
 (clause WEB-110@e6a0ff25eae9 vsc-start (vsc-server started))
 (clause WEB-110@e6a0ff25eae9 (and vsc-start stale) (image built))
-(clause WEB-111@1ad363c7d198 vsc-start (vsc-user user) (vsc-caps none) (vsc-net own-closed))
+(clause WEB-111@219cd66956ce vsc-start (vsc-user user) (vsc-caps none) (vsc-net own-closed))
 (clause WEB-142@3232d2ecb2da vsc-start (vsc-mounts run-only))
 (clause WEB-112@33c4e549a9da (and (= ev e-delete) server-up) (cleanup removed))
 (clause WEB-113@d9586993c8a5 vsc-start (vsc-checkout-code in-container))
@@ -335,7 +335,7 @@
 ; --- SECURITY.md: Web UI › VS Code -----------------------------------------------------------------------
 
 (clause WEB-114@fa4e103442ec vsc-start (vsc-trust restricted))
-(clause SEC-131@1ce39bb3dd3c vsc-start (vsc-host unreachable))
+(clause SEC-131@860391321b2b vsc-start (vsc-host unreachable))
 
 ; --- SECURITY.md: Web UI › Development server ------------------------------------------------------------
 

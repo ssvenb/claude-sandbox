@@ -107,7 +107,7 @@ def start(run):
         run.die("Copilot needs credentials: pick a copilot-token authentication (a fine-grained PAT with the "
                 "'Copilot Requests' permission) for the copilot agent's profile (its auth), or switch its homeMount "
                 "(Mount ~/.copilot) on")
-    done = _ran(run, "routes.py", "--first-port", str(PROXY_PORT), *args, "--token-fd")
+    done = _ran(run, "routes.py", "--port", str(PROXY_PORT), *args, "--token-fd")
     if done.returncode:
         run.die(_said(done, "routes.py"))
     if done.stderr:  # its warnings (⚠️  …), passed on as they are

@@ -32,15 +32,20 @@ HEADING = re.compile(r"(#{1,6}) +(.*?)\s*$")
 
 # --- the names there are (CMP-08) and how they are written (CMP-09) -------------------------------------------------------
 
+def compound(word: str) -> bool:
+    """Whether it has a capital letter, `_` or `-` after its first character."""
+    return bool(re.search(r"(?<=.)[A-Z_-]", word))
+
+
 def declared(manifest: dict) -> dict[str, set[str]]:
-    """The names a manifest has for its component: its title, its launchers and variables as words, its flags, and its settings' keys that are
-    compound, since a plain word (`command`) is no name by itself."""
+    """The names a manifest has for its component: its title, its launchers and variables as words, and of its flags and its settings' keys those that are
+    compound, since a plain word (`command`, `--port`) is no name by itself."""
     settings = [s for s in manifest.get("settings", []) if isinstance(s, dict)]
     kinds = [k for s in settings for k in s.get("kinds", {}).values()]
     files = [f for key in ("hostFiles", "userFiles") for f in manifest.get(key, [])]
     variables = [*manifest.get("requiredEnv", []), *(one.get("env") for one in [*settings, *kinds, *files]), *(v for one in [*settings, *kinds] for v in one.get("fills", {}).values())]
-    keys = [s["key"] for s in settings if re.search(r"(?<=.)[A-Z_-]", s.get("key", ""))]
-    return {"words": {manifest.get("title"), *(one["name"] for one in manifest.get("launchers", []))}, "exact": {*variables, *keys}, "flags": {f["name"] for f in manifest.get("flags", [])}}
+    keys = [s["key"] for s in settings if compound(s.get("key", ""))]
+    return {"words": {manifest.get("title"), *(one["name"] for one in manifest.get("launchers", []))}, "exact": {*variables, *keys}, "flags": {f["name"] for f in manifest.get("flags", []) if compound(f["name"].removeprefix("--"))}}
 
 
 @dataclass

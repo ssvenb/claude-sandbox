@@ -1,5 +1,5 @@
 """src/services/sandbox/host/settings.py: what a driver asks of the settings, passed on to the worker of the user's executor and its answers back, each to
-whoever asked. The executor is the test's (acceptance/services.py's); the real one behind the service: src/services/tests/acceptance/test_settings.py."""
+whoever asked. The executor is the test's (acceptance/services.py's); the real one behind the service: src/interfaces/driver/tests/acceptance/test_settings.py."""
 import base64
 import json
 import threading

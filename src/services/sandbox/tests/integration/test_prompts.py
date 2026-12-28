@@ -25,9 +25,9 @@ import host_engine  # tests/stubs, which support.harness puts on the path
 from acceptance import real_docker
 from acceptance.services import needs_services, until
 
-prompts = load("src/services/tests/acceptance/test_prompts.py")
-contained = load("src/services/tests/acceptance/contained.py")
-fixtures = load("src/services/tests/acceptance/conftest.py")
+prompts = load("src/services/sandbox/tests/acceptance/test_prompts.py")
+contained = load("src/services/sandbox/tests/acceptance/contained.py")
+fixtures = load("src/services/sandbox/tests/acceptance/conftest.py")
 a_checkouts_run = fixtures.cred
 AGENTS_OWN = {"agentVersion": "1.2.3", "agents": {AN_AGENT: {"auth": "tok"}}}
 

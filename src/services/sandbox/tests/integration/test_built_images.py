@@ -4,7 +4,7 @@ import pytest
 from support.harness import load
 from orchestration.host.image import REPOSITORY
 
-theirs = load("src/services/tests/acceptance/test_built_images.py")
+theirs = load("src/services/sandbox/tests/acceptance/test_built_images.py")
 pytestmark = theirs.pytestmark
 port = theirs.port
 

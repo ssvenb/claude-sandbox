@@ -7,7 +7,7 @@ The server behind the pages: it lists the sessions and each project's view, star
 
 `./install.sh` publishes it in one of three ways, and each run of it goes by its own flags alone. The web UI's settings show, under General, the commands that update the sandbox, with the flags it was last installed with.
 
-- Without a flag it is at `http://127.0.0.1:8787` (`--port N` for another port): every local user of this machine can open it, without a login, and nobody else.
+- Without a flag the web UI is at `http://127.0.0.1:8787` (`--port N` for another port): every local user of this machine can open it, without a login, and nobody else.
 - With `--bind HOST`, a name or an address of this machine's such as a VPN's, it is there and not on loopback, without a login: whoever reaches HOST can start sandboxes as you, the agents' and the demos' containers on this
   machine among them. It takes the ports 17840 to 17871 of that address too, one for each demo while it is live. Where the address comes up only after a boot, the web UI follows it within a minute.
   Names it may be opened by besides are given with `--allow-host NAME`.

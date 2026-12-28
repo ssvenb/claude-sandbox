@@ -18,8 +18,8 @@ ME = str(os.getuid())
 
 # A driver that is published, by a server whose image it has a recipe of.
 D = {"containers": {"d": {"command": ["main.py"], "networks": ["services", "within"]}, "d-server": {"image": image.WEB_SERVER_REPOSITORY, "recipe": "server/Dockerfile", "takes": ["pages", "plugins/*/web"], "networks": ["within"]},
-                    "sign-in": {"image": f"registry.example.com/x:1@sha256:{'0' * 64}", "networks": ["within"]}}, "networks": {"within": {}},
-     "published": {"asks": "d", "container": "d-server", "port": 8080, "network": "within", "signIn": {"container": "sign-in", "port": 4180, "network": "within"}, "arguments": {}}}
+                    "sign-in": {"image": f"registry.example.com/x:1@sha256:{'0' * 64}", "networks": ["front", "signed"]}}, "networks": {"within": {"isolated": True}, "signed": {"isolated": True}, "front": {}},
+     "published": {"asks": "d", "container": "d-server", "port": 8080, "network": "front", "signIn": {"container": "sign-in", "port": 4180, "network": "signed"}, "arguments": {}}}
 
 
 @pytest.fixture

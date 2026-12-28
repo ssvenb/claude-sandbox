@@ -309,7 +309,7 @@ def test_scripts_run_directly_are_executable_in_git():
     direct = ["run.sh", "install.sh", "src/services/sandbox/host/holder.py", "src/services/sandbox/host/daemon.py",
               "src/orchestration/container/agent-setup.sh", "src/orchestration/host/configure-build-cache.sh",
               "src/interfaces/driver/host/executor.py", "src/services/credproxy/host/proxy.py", "src/services/credproxy/container/forward.py"] + [
-        path for path in modes if re.match(r"plugins/.+/(host|root|bin)/", path) and not path.endswith(".sh")
+        path for path in modes if re.match(r"plugins/(?!.*/tests/).+/(host|root|bin)/", path) and not path.endswith(".sh")
         or re.match(r"plugins/.+/mint\.py$|drivers/[^/]+/(main\.py|(run|serve)\.sh)$", path)]  # a host/*.sh would be sourced, not run
     for path in direct:  # a symlink runs its target, which is listed too
         assert modes[path] in ("100755", "120000"), path

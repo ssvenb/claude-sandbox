@@ -1,5 +1,5 @@
 """A run a driver asks the sandbox service for (USR-02, USR-04): what src/services/sandbox/host/daemon.py has the user's executor, a test's here, work out, and what becomes of its answer. What
-the job makes of it: src/interfaces/tests/unit/test_plan_job.py; what the run's containers are handed of a plan: test_contained.py."""
+the job makes of it: src/interfaces/driver/tests/unit/test_plan_job.py; what the run's containers are handed of a plan: test_contained.py."""
 import json
 import threading
 

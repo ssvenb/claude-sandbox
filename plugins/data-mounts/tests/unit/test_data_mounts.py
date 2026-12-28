@@ -1,5 +1,5 @@
 """plugins/data-mounts: it asks the sandbox service for the project's data directory (DM-01, DM-02,
-SBX-09); what the service names, makes and mounts is src/services/tests/unit/test_data_dir.py's."""
+SBX-09); what the service names, makes and mounts is src/services/sandbox/tests/unit/test_data_dir.py's."""
 import pytest
 from support.harness import load
 

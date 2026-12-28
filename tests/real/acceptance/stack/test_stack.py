@@ -270,7 +270,8 @@ def test_STK_40_LOG_20_an_image_has_nobodys_user_and_names_its_commit(stack, ima
     images(stack)
     done = of_the_image(stack, image, "sh", "-c", "getent passwd sandbox | cut -d: -f1,3,4,6; cat /opt/claude-sandbox.commit; echo; ls /home; cat /etc/passwd /etc/group")
     lines = [line for line in done.said.splitlines() if line]
-    assert lines[0] == f"sandbox:1000:1000:{INSIDE}" and lines[1] == stack.commit[:len(lines[1])] and len(lines[1]) == 40, f"STK-40, LOG-20: {lines[:3]}"
+    history = stack.sh(f"git -C {shlex.quote(stack.checkout)} rev-list HEAD", user=NAME).split()  # one whose inputs a later commit left as they were is kept, and names the commit it was built from (STK-39)
+    assert lines[0] == f"sandbox:1000:1000:{INSIDE}" and lines[1] in history, f"STK-40, LOG-20: {lines[:3]}, the clone's commits: {history}"
     assert lines[2] == "sandbox" and not [line for line in lines[3:] if NAME in line or f":{UID}:" in line], f"STK-40: {lines[2:]}"
 
 
@@ -289,7 +290,7 @@ def files_of(host, image: str) -> list[str]:
 
 
 # What each image has of the sandbox's own code, and what it has not (STK-38; ARCHITECTURE.md, One image for each trust boundary): patterns of paths.
-HAS = {SERVICES_IMAGE: ([f"src/services/{n.replace('-', '_')}/host/daemon.py" for n in IN_THE_STACK] + ["Dockerfile", "plugins/vpn/plugin.py", "agents/claude/agent.json"], [r"drivers/", r"src/interfaces/driver/host/", r"src/broker/(?!sandbox_api\.py$)"]),
+HAS = {SERVICES_IMAGE: ([f"src/services/{n.replace('-', '_')}/host/daemon.py" for n in IN_THE_STACK] + ["Dockerfile", "plugins/vpn/plugin.py", "agents/claude/agent.json"], [r"drivers/", r"src/interfaces/driver/host/", r"src/broker/(?!(__pycache__/)?sandbox_api(\.cpython-\d+)?\.pyc?$)"]),
        RUNS_IMAGE: (["src/interfaces/driver/host/executor.py", "src/interfaces/driver/host/__main__.py", "plugins/vpn/plugin.py", "agents/claude/agent.py"], [r"drivers/", r"src/services/[^/]+/host/daemon\.py", r"src/broker/"]),
        DRIVERS_IMAGE: (["drivers/orchestrator/main.py", "drivers/web/main.py", "src/interfaces/driver/host/sweeper.py", "plugins/vpn/plugin.json", "agents/claude/agent.json"], [r"(plugins|agents)/(?![^/]+/(plugin|agent)\.json$)", r"src/services/[^/]+/host/daemon\.py", r"src/broker/", r"drivers/cli/"])}
 
@@ -452,7 +453,7 @@ def test_STK_16_STK_39_the_hosts_store_is_in_every_container_and_in_no_image(sta
 
 def test_STK_16_STK_28_another_authority_of_the_hosts_counts_from_the_next_install_and_builds_no_image(stack):
     """STK-16, STK-28, STK-06, STK-39: an authority more in the host's system store: the containers go by those of before until the next install.sh, which hands the store over anew: the same images, each container that trusts it made anew; taken out again, likewise."""
-    its, more = images(stack), "another authority of the host's"
+    its, more = images(stack), "another authority of this host"
     stack.sh(f"openssl req -x509 -newkey rsa:2048 -nodes -keyout /root/more.key -out /usr/local/share/ca-certificates/more.crt -days 3 -subj '/CN={more}' 2>/dev/null; update-ca-certificates >/dev/null 2>&1")
     try:
         assert more not in trusted(stack, "credproxy"), "STK-16: before install.sh has handed it over"

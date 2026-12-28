@@ -113,7 +113,7 @@
 
 (not-modelled CI-01@4be9ba24062d "the tests' layout: a standalone fact, cannot conflict")
 (not-modelled CI-02@fff9c8860fd6 "the tests' layout: a standalone fact, cannot conflict")
-(not-modelled CI-06@af78da824374 "what a push changes: the situation's change variables, no outcome")
+(not-modelled CI-06@bcbcc1143f88 "what a push changes: the situation's change variables, no outcome")
 (not-modelled CI-07@897ca60a97dc "what a pull request changes: the situation's change variables, no outcome")
 
 ; On a push.

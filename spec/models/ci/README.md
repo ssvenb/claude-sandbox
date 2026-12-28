@@ -93,11 +93,12 @@ components (CI-18) and no component's unit tests but those of the components it 
 changes the shared test harness runs every component's unit tests (CI-17), and so does one to the default branch after which an image is due (CI-44). A push that changes nothing
 counts as changing only acceptance folders (CI-09).
 
-What a push changes (CI-06) is taken on every branch against the branch's head before the push, so a
-later push that leaves an `acceptance/` folder alone does not run its tests again. Where the branch is new
-or that head is not an ancestor of the pushed commit (a force-push), it is every file changed by the
-push's commits: those reachable from the pushed commit and from no branch head the repository held
-before the push, each against its first parent (a root commit: all its files).
+What a push changes (CI-06) is taken on every branch against the last commit of the branch whose run finished,
+so a later push that leaves an `acceptance/` folder alone does not run its tests again, but where the run
+before it was cancelled (CI-19) does. Where the branch has no such commit (a new one) or it is not an
+ancestor of the pushed commit (a force-push), it is every file changed by the push's commits: those
+reachable from the pushed commit, but neither from the head another branch had before the push nor from
+that last commit, each against its first parent (a root commit: all its files).
 
 What is built on what CI reads from the architecture's rules (CI-53). A plugin, an agent, the pages or the command line's driver has nothing built on it, so a pull
 request that changes one of these alone runs its own tests and nothing across components (CI-54). A change of a service counts for the others only where it is one

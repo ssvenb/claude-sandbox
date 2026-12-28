@@ -20,6 +20,8 @@ AGT-102 from AGT-03
 PLG-08 from AST-01
 CFG-13 because the example that it links to lies in another file
 CMP-02 because it says outright that a component with none of the documents has no spec/
+CI-06 because a push whose run the next push cancels (CI-19) was left untested
+CMP-09 because it says outright that a test's function name, with an underscore in the ID, names none
 
 test test_CFG_28_a_repo_without_git_workspace_switched_on_starts_the_run_and_clones_nothing now test_CFG_28_a_repo_without_a_plugin_that_clones_it_starts_the_run_and_clones_nothing
 test test_ORC_224_a_role_orchestrating_without_the_orchestrator_plugin_runs_the_groups_run_refusing_nothing now test_ORC_224_ORC_50_a_role_orchestrating_without_the_plugin_runs_the_groups_run_refusing_nothing

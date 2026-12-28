@@ -1,6 +1,6 @@
 # The claude agent's model
 
-`claude.smt2` models this agent's requirements but its chat bridge's, which is [a model of its own](../chat-bridge/README.md): one start of a run, from its host hook to
+`claude.smt2` models this agent's requirements but its chat bridge's, which is [a model of its own](../../chat-bridge/README.md): one start of a run, from its host hook to
 launching its CLI, with at most one request on its route. "No own credential" means that the profile sets no `auth` and nobody is signed in on the dashboard.
 
 Each transition is labelled with its condition and the requirements whose clauses give it. What holds wherever the run goes on is not drawn: the credential stays out of the container (AGT-08), the routes allow only their listed paths (AGT-10),

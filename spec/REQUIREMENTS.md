@@ -2560,7 +2560,7 @@ on names it. The root describes the framework alone. Which section of the docume
 | `drivers/web`: `web/` | it hands out the pages of that folder where it is started from a checkout (WEB-343), and its container's web server is built with them (STK-34) |
 | `examples/`, with its requirements and their model in the root's `spec/`, and the tests of these, which are the root's (`tests/acceptance/test_example_*.py`) | the example projects, groups and roles are settings that switch plugins and agents on; nothing of the product reads them |
 | `tests/real/` | the tests of the real plugins, agents and drivers together (CI-54): what two of them break together no component's own tests find |
-| a model of the root's (SPEC-07): the headings and the IDs of the requirements that it holds against each other, and nothing else | it asks whether requirements of several components contradict each other, which no component's own model can |
+| a model of the root's (SPEC-07) with its `README.md`: the headings and the IDs of the requirements that it holds against each other, and nothing else; `spec/models/ids.txt`: the highest ID of each area (CMP-04) | it asks whether requirements of several components contradict each other, which no component's own model can; an ID is never used again, so one list has them all |
 | this table, and the check itself where it has it | it says whom it lets name whom |
 | until they go: `migrate-to-stack.py` with its tests and what the documents say of it (MIG-16), and the sections of these documents on stage 6 | the script knows the version before; the sections say what is moved from where |
 

@@ -98,16 +98,18 @@ def patterns(files, reqs):
             continue
         kinds, name, _ = m.groups()
         c, its = f"{kinds}/{name}", json.loads(text)
-        words = {its.get("title", ""), *values(its, "launchers", "flags", "requiredEnv")}
+        words = {its.get("title", ""), *values(its, "launchers", "flags", "requiredEnv", "hostFiles", "userFiles")}
         for setting in its.get("settings") or []:
             words |= {setting.get("env") or "", setting["key"] if re.search(r"(?<!^)[A-Z_-]", setting.get("key", "")) else ""}
+            for one in [setting, *setting.get("kinds", {}).values()]:
+                words |= {one.get("env") or "", *one.get("fills", {}).values()}
         ways = [rf"{kinds}/{re.escape(name)}(?![\w-])", rf"\b{kinds}\.{re.escape(name)}(?![\w-])", rf"""\.{kinds}\["{re.escape(name)}"\]"""]
         plain = re.escape(name)
         if its.get("ordinaryWord") or name in ORDINARY:
             ways += [rf"[`\"']{plain}[`\"']", rf"\b{plain} (?:plugin|agent|driver)\b", rf"\b(?:plugin|agent|driver) {plain}(?![\w-])"]
         else:
             words.add(name)
-        ways += [rf"(?<![\w-]){re.escape(w)}(?![\w-])" for w in words if len(w) > 2 and w.lower() not in ORDINARY]
+        ways += [rf"(?<![\w-]){re.escape(w)}(?!\w)" for w in words if len(w) > 2 and w.lower() not in ORDINARY]
         found[c] = re.compile("|".join(ways))
         built.own[c] = keys(its.get("settings"))
         if its.get("builtOn"):
@@ -127,7 +129,7 @@ TABLE = "CMP-10"  # whose table says who may name whom
 def named(text, c, names, built, owner):
     """{component: how a text of c's names it} of those that it may not."""
     found = defaultdict(set)
-    plain = re.sub(r"claude-sandbox[\w-]*(?:[:/.][\w./-]+)?", " ", move.bare(text))  # the project's own name, and what is made of it
+    plain = re.sub(r"claude-sandbox[\w-]*", " ", text)  # the project's own name, and what is made of it; where a link leads counts too
     for other, way in names.items():
         found[other] |= {m[0] for m in way.finditer(plain) if m[0].strip("`\"'") not in built.own.get(c, ()) or m[0][0] not in "`\"'"}
     for m in ID.finditer(plain):
@@ -218,6 +220,11 @@ def check(before, after):
             wrong.append(f"{rid} has changed, though it named no component that it is not built on, and {SPLIT} says of nothing that it took over")
         for name in sorted(tested[rid] - tested2[rid]):
             wrong.append(f"{rid}: the test {name} named it, and is gone or names it no more")
+    rest, rest2 = move.held(before)[2], move.held(after)[2]
+    for title, lines in (("gone", rest - rest2), ("new", rest2 - rest)):
+        its = [f"{doc}: {line}" for doc, rid, line in lines if not rid]
+        if its:
+            print(f"## Other text of the documents, {title}\n\n" + "\n".join(its) + "\n")
     print(f"{changed} requirements changed, {len(set(now) - set(was))} new, {len(was)} before")
     return wrong
 

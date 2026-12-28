@@ -314,8 +314,9 @@ class Links:
                 for a in by_id(text):
                     self.id[doc, a] = c, f"{file}#{a}"
             for n, anchor in own.items():
-                holds = by_owner = [c for c in by if n in by[c]]
-                self.star[doc, anchor] = by_owner[0] if len(holds) == 1 else ROOT if ROOT in holds else None
+                # of a heading that stands in several files, the one that has the most of what stands under it
+                under = Counter({c: sum(len(lines) for k, its in by[c].items() if every[k].path[:len(every[n].path)] == every[n].path for lines in its) for c in by})
+                self.star[doc, anchor] = max(sorted(under), key=lambda c: under[c])
 
     @staticmethod
     def fits(every, k, text, m):
@@ -331,7 +332,7 @@ class Links:
         there = self.heading.get((doc, anchor))
         if not there:
             raise Wrong(f"a link to {doc}#{anchor}, which leads nowhere")
-        for c in (reader, self.star.get((doc, anchor)), ROOT, *there):
+        for c in (reader, self.star[doc, anchor], ROOT, *there):
             if c in there:
                 return there[c]
 
@@ -549,14 +550,15 @@ def moved(before):
                 by_hand = f"{HERE}/move/{c.replace('/', '+')}/{new_name}.md"
                 if by_hand not in before:
                     raise Wrong(f"{by_hand} is missing: the README.md of the part {new_name} of the model {name}")
-                readmes[f"{place}/README.md"] = (by_hand, before[by_hand], f"{HERE}/{name}/README.md")
+                readmes[f"{place}/README.md"] = (by_hand, before[by_hand])
     for doc, by in new.items():
         for c, text in by.items():
             now = f"{folder(c)}/{doc}"
             out[now] = relinked(text, f"spec/{doc}", now, c, links, files) if c == ROOT else \
                 "\n".join([*text.split("\n")[:4], relinked("\n".join(text.split("\n")[4:]), f"spec/{doc}", now, c, links, files)])
+    out.update(dict.fromkeys((p for p in before if p.startswith(f"{HERE}/move/")), None))  # they are the parts' README.md now
     exempt(before, out, owner, texts)
-    for now, (_, text, was) in readmes.items():
+    for now, (was, text) in readmes.items():
         out[now] = relinked(text, was, now, now.split("/spec/")[0] if "/spec/" in now else ROOT, links, files)
     for path, text in before.items():
         if not path.endswith(".md") or path.startswith((*UNREAD, f"{HERE}/move/")) or path in {f"spec/{d}" for d in DOCS}:

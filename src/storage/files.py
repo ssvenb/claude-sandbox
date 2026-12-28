@@ -196,7 +196,7 @@ class Backend:
         try:
             st = os.fstat(fd)
             _foreign(st, shown)
-            if make and stat.S_IMODE(st.st_mode) != 0o700:
+            if make and st.st_mode & 0o077:  # tightened alone (SEC-93): one that is not even the user's to write to stays so
                 os.fchmod(fd, 0o700)
         except BaseException:
             os.close(fd)

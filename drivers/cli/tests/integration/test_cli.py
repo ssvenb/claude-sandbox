@@ -126,7 +126,7 @@ def test_the_usage_names_what_the_command_line_adds():
     asked = subprocess.run([REPO / "run.sh", "--help"], capture_output=True, text=True, timeout=60)
     usage, *ours = asked.stderr.splitlines()
     assert asked.returncode == 0 and usage.startswith(f"Usage: {REPO / 'run.sh'} [--project NAME | --group NAME]")
-    assert [line.split()[:2] for line in ours if line.lstrip().startswith(str(REPO))] == [[str(REPO / "run.sh"), flag] for flag in ("--list", "--attach", "--stop", "--sweep-runs", "--export", "--import")]
+    assert [line.split()[:2] for line in ours if line.lstrip().startswith(str(REPO))] == [[str(REPO / "run.sh"), flag] for flag in ("--list", "--attach", "--stop", "--log", "--sweep-runs", "--export", "--import")]
     wrong = subprocess.run([REPO / "run.sh", "--nope"], capture_output=True, text=True, timeout=60)
     assert wrong.returncode == 1 and wrong.stderr.splitlines()[0] == "Unknown argument: --nope" and "--import" in wrong.stderr.splitlines()[-1]
 

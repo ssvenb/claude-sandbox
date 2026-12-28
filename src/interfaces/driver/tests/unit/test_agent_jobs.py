@@ -93,7 +93,8 @@ def test_USR_23_a_sign_in_that_leaves_no_login_has_failed(sign_in, agent, login)
 
 
 @pytest.mark.parametrize("prints", ["First copy your one-time code: WDJB-MJHT\nthen open https://example.com/x?a=1 in a browser",
-                                    "\033[1mWDJB-MJHT\033[0m is your code. Open https://example.com/x?a=1\n"])
+                                    "\033[1mWDJB-MJHT\033[0m is your code. Open https://example.com/x?a=1\n",
+                                    "To authenticate, visit https://example.com/x?a=1 and enter code WDJB-MJHT\nWaiting for authorization...\n"])  # Copilot CLI 1.0.129's words
 def test_AGT_92_a_sign_in_that_shows_a_code_gives_it_with_the_link_and_waits_for_none(sign_in, agent, login, tmp_path, prints):
     manifest = tmp_path / "agents/a/agent.json"
     manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "signInCode": "shown"}))

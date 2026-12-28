@@ -16,16 +16,11 @@ from services.interface import wire  # noqa: E402
 RUN = "abc123-e2e"
 ENV = {"HOME": "/run/e2e-proxy"}
 
-
-class Proxy(CredentialProxy):
-    def _given(self, run):
-        return lambda name: {"entry": {"type": "api-key", "key": "upstream-secret"}, "files": {}, "host_files": {}}
-
-
 os.umask(0o077)
 wire.key_file(ENV).parent.mkdir(parents=True)
 wire.key_file(ENV).write_text("ab" * 32)
-proxy = Proxy()
+proxy = CredentialProxy()
+proxy.files.get = lambda name: {"entry": {"type": "api-key", "key": "upstream-secret"}, "files": {}}
 proxy.start(ENV)
 serving = threading.Thread(target=proxy.serve)
 serving.start()

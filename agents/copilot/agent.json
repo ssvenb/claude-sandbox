@@ -6,7 +6,7 @@
   "section": "agents",
   "managedSettings": "/etc/github-copilot/managed-settings.json",
   "npmPackage": "@github/copilot",
-  "signIn": ["sh", "-c", "umask 077 && mkdir -p ~/.copilot && echo '{\"storeTokenPlaintext\": true}' >~/.copilot/config.json && exec copilot login"],
+  "signIn": ["sh", "-c", "umask 077 && mkdir -p ~/.copilot && echo '{\"storeTokenPlaintext\": true}' >~/.copilot/config.json && exec copilot login --device-code"],
   "signInCode": "shown",
   "login": ".copilot/config.json",
   "git": {

@@ -23,6 +23,7 @@ from support.standins import AN_AGENT
 import host_engine  # tests/stubs, which support.harness puts on the path
 
 from acceptance import real_docker
+from acceptance.entered import of_the_project
 from acceptance.services import needs_services, until
 from acceptance.services_fixtures import settings_of
 
@@ -86,7 +87,7 @@ class Planned(prompts.Chat):
 
     def __init__(self, cred, folder, name, *args, run_id, **env):
         needs_services(cred.copy.root)
-        done = subprocess.run([sys.executable, "-c", STARTS, str(cred.copy.root / "src"), run_id, *args, "--chat"], cwd=cred.sb.cwd, env=cred.sb._env(env), capture_output=True, text=True, timeout=60, check=False)
+        done = subprocess.run([sys.executable, "-c", STARTS, str(cred.copy.root / "src"), run_id, *of_the_project(args), "--chat"], cwd=cred.sb.cwd, env=cred.sb._env(env), capture_output=True, text=True, timeout=60, check=False)
         assert done.returncode == 0, done.stderr
         super().__init__(cred.sb.home, folder, name, session=json.loads(done.stdout.splitlines()[-1]))
 
@@ -154,10 +155,8 @@ def real(cred, tmp_path):
         (told / "heard").touch()
         (told / "heard").chmod(0o666)
         cred.sb.env["RUN_ID"] = run_id
-        file = cred.sb.config({**runs.config, **AGENTS_OWN, "plugins": {"contained": {"enabled": True}}})
-        project = file.with_name(f"{runs.project}.json")
-        shutil.copy(file, project)
-        one = Planned(cred, tmp_path, "real", "--run-id", run_id, run_id=run_id, PROJECT_CONFIG_FILE=str(project))
+        cred.sb.config({**runs.config, **AGENTS_OWN, "plugins": {"contained": {"enabled": True}}})
+        one = Planned(cred, tmp_path, "real", "--run-id", run_id, run_id=run_id)
         made.append(one)
         one.told = lambda: [json.loads(line) for line in (told / "heard").read_text().split("\n")[:-1]]
         return one.ready(120)

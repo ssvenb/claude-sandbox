@@ -8,6 +8,7 @@ the machine the tests run on: neither its Docker, nor its systemd, nor a stack i
                              version's (BEFORE), as this repository's history has it, until `.updated()` puts this checkout in its place
       .sh(command, user=)    a shell command there, as root unless `user` says who: its output; `.run(…)` the same with its exit status, `.said`
       .install_host(*args)   sudo ./install-host.sh --user NAME …; `.install(*args)`  ./install.sh --yes --no-launchers --skip DRIVER … as NAME, without the driver that hands out the pages
+      .enter()               what the directory SETTINGS on it holds (settings.json, projects/, auth.json …: entered.py, staged()) entered as a driver enters it; nothing before install.sh ran the first time, which does it
       .ask(op, **args)       one request on the broker's socket, one of the stack's (`stack.…`) on its own (or `at=`), as NAME (or `who=`), on its wire: {"result"} or {"error", "refused"?}
       .service(name)         Docker's own word on the service's container (None: there is none); `.containers()` every one there is, by its name
       .build(tag, recipe)    an image NAME has the broker build of that recipe, as any program of theirs may: the build's exit status
@@ -45,6 +46,7 @@ import pytest
 
 from support.harness import REPO
 
+from acceptance import entered
 from acceptance.real_docker import docker, engine
 from acceptance.services import PORTS, signed
 from acceptance.stack_stub import OF_DRIVERS, OF_THE_PAGES, WITH_THE_SIGN_IN
@@ -62,6 +64,7 @@ KEYS = {name: f"{ROOTS}/{name}" for name in ("service.key", "driver.token", "exe
 COMPOSE = "/etc/claude-sandbox/compose.yml"  # STK-01
 SOCKET = "/run/claude-sandbox/broker.sock"
 STACKS = "/run/claude-sandbox-host/stack.sock"  # the stack's operations' own (SEC-123)
+SETTINGS = f"{HOME}/.config/claude-sandbox"  # where a test lays what NAME is to have entered: nothing of the product opens it (USR-01)
 PROJECT = "claude-sandbox"
 IMAGE = "claude-sandbox-test-host:1"
 LABEL = "claude-sandbox.test-host"
@@ -159,7 +162,7 @@ class Host:
     left_out: tuple[str, ...] = tuple(c for its in (OF_DRIVERS, WITH_THE_SIGN_IN) for c in its[OF_THE_PAGES])
 
     def __init__(self, of: str | None = None):
-        tar = earlier(of) if of else None
+        tar, self.of = earlier(of) if of else None, of
         cleared()
         self.id = f"cs-test-host-{secrets.token_hex(4)}"
         docker("run", "--detach", "--privileged", "--cgroupns", "private", "--name", self.id, "--hostname", "box", "--label", f"{LABEL}={os.getpid()}",
@@ -236,7 +239,25 @@ rm -rf {new} {new}.index""", user=NAME)
         return self.run(f"cd / && {shlex.quote(self.checkout)}/install-host.sh --user {user} {shlex.join(args)}", env=given, timeout=600)
 
     def install(self, *args, env: dict | None = None) -> Done:
-        return self.run(f"{shlex.quote(self.checkout)}/install.sh --yes --no-launchers --skip {OF_THE_PAGES} {shlex.join(args)}", user=NAME, env=env, timeout=1200)
+        return self.up_first(self.run(f"{shlex.quote(self.checkout)}/install.sh --yes --no-launchers --skip {OF_THE_PAGES} {shlex.join(args)}", user=NAME, env=env, timeout=1200))
+
+    # --- what NAME has entered --------------------------------------------------------------------------------
+
+    entered = False
+
+    def up_first(self, done: Done) -> Done:
+        """After an install.sh: once the stack is up for the first time, what SETTINGS holds is entered. Never again by itself: what is there after another install.sh, or a boot, is what the services kept (CFG-29)."""
+        if done.status == 0 and not self.entered and self.of is None:
+            self.entered = True
+            self.enter()
+        return done
+
+    def enter(self) -> None:
+        if not self.entered:
+            return
+        what = json.loads(self.python(f"{Path(entered.__file__).read_text()}\nimport sys\nprint(json.dumps(staged(sys.argv[1])))", SETTINGS))
+        done = as_a_driver(self, f"{Path(entered.__file__).read_text()}{ENTERS}", json.dumps(what))
+        assert done.status == 0, f"USR-19: what NAME enters is not kept: {done.said[-3000:]}"
 
     # --- the broker and Docker ------------------------------------------------------------------------------
 
@@ -307,6 +328,23 @@ try:
     print(line.decode() if line else json.dumps({"error": "it hung up", "unreached": True}))
 except OSError as e:
     print(json.dumps({"error": str(e), "unreached": True}))
+"""
+
+# entered.py's own put(), by the image's client: its two services asked as the driver whose token this container has. Nothing where they keep nothing yet (entered.keeps()).
+ENTERS = """
+import sys
+sys.path.insert(0, sys.argv[1] + "/src")
+from interfaces.service.host.client import Client, Error
+def _asked(service):
+    def ask(home, _as=None, **what):
+        try:
+            return {"ok": Client(service, timeout=120.0).call("settings", **what)}
+        except Error as e:
+            return {"error": {"kind": e.kind, "message": e.message}}
+    return ask
+settings, authentications = _asked("sandbox"), _asked("credentials")
+if "settings" in Client("credentials").hello()["ops"]:
+    put(None, json.loads(sys.argv[2]))
 """
 
 BUILD = r"""

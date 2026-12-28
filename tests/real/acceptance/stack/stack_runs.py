@@ -2,7 +2,7 @@
 SBX-35; › The runs' networks; ARCHITECTURE.md › What a run's containers are handed). All of it is real, the services, Docker, the host image and the run's process, but the agent's
 image: a small one whose program does nothing and ends with SIGTERM; the project's agent is claude, with a token.
 
-    lay_out(host)               before install.sh: that image's recipe, the plugin `probe` (PROBE) and the agent's login in place, the checkout committed
+    lay_out(host)               before install.sh: that image's recipe, the plugin `probe` (PROBE), the checkout committed, and in SETTINGS what NAME is to have entered, which the first install.sh's `.up_first()` enters
     project(host, name, …)      a project of that name; `plugins` beside the probe
     roles(host)                 the roles CODER, a project's run's, LEAD, which orchestrates the group with the orchestrator plugin, and HELPER, which has the plugin and orchestrates nothing (ORC-222, ORC-223)
     Runs(host)                  what a driver does, with the driver interface, in a driver's container (stack_host.as_a_driver):
@@ -17,6 +17,7 @@ image: a small one whose program does nothing and ends with SIGTERM; the project
       .left()                   how often its `on_exit` hook ran, by the plugin's own entries
     ended(host, session)        what is there still of a session that is over
     mounted(host, container)  what it has mounted: {where in it: what the sandbox calls the source, in the stack's volume}
+    asked(host, service, op, …) what a service answers a driver's request
     inside(host, container, code, *args)   a Python program in a running container, as its user: what it prints, as JSON"""
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ import re
 import secrets
 import shlex
 
-from acceptance.stack_host import HOME, NAME, STATE, as_a_driver, kept, places
+from acceptance.stack_host import NAME, SETTINGS, STATE, as_a_driver, kept, places
 
 GROUP, PROJECT, TOKEN = "g", "p", "of-the-agents-login"
 CODER, LEAD, HELPER = "coder", "lead", "helper"
@@ -84,23 +85,42 @@ def lay_out(host) -> None:
     host.sh(f"mkdir -p {place}/plugins/probe && cat >{place}/plugins/probe/plugin.py", user=NAME, input=PROBE)
     host.sh(f"cat >{place}/plugins/probe/plugin.json", user=NAME, input=json.dumps(PLUGIN))
     host.committed("a small image of the agent's, and a plugin")
-    settings = f"{HOME}/.config/claude-sandbox"
+    settings = SETTINGS
     host.sh(f"mkdir -p {settings}/projects && cat >{settings}/settings.json", user=NAME, input=json.dumps({
-        "groups": [GROUP], "agents": {"claude": {"homeMount": False, "profiles": [{"name": "main", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
+        "groups": [GROUP], "agents": {"claude": {"profiles": [{"name": "main", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
     host.sh(f"mkdir -p {settings}/groups && cat >{settings}/groups/{GROUP}.json", user=NAME, input=json.dumps({"agentProfile": "main"}))
     host.sh(f"umask 077 && cat >{settings}/auth.json", user=NAME, input=json.dumps({"tok": {"type": "claude-token", "token": TOKEN}}))
     project(host, PROJECT)
 
 
 def project(host, name: str, plugins: dict | None = None, **more) -> None:
-    host.sh(f"cat >{HOME}/.config/claude-sandbox/projects/{name}.json", user=NAME, input=json.dumps({
+    host.sh(f"cat >{SETTINGS}/projects/{name}.json", user=NAME, input=json.dumps({
         "group": GROUP, "repo": "https://github.com/o/widget.git", "plugins": {"probe": {"enabled": True}, **(plugins or {})}, **more}))
+    host.enter()
 
 
 def roles(host) -> None:
     plugin = {"plugins": {"orchestrator": {"enabled": True}}}
-    host.sh(f"cat >{HOME}/.config/claude-sandbox/roles.json", user=NAME, input=json.dumps({
+    host.sh(f"cat >{SETTINGS}/roles.json", user=NAME, input=json.dumps({
         CODER: {}, LEAD: {"groupSettings": {GROUP: {"orchestrates": True, **plugin}}}, HELPER: {"groupSettings": {GROUP: plugin}}}))
+    host.enter()
+
+
+ASKED = """import json, sys
+sys.path.insert(0, sys.argv[1] + "/src")
+from interfaces.service.host.client import Client, Error
+try:
+    print(json.dumps({"ok": Client(sys.argv[2], timeout=120.0).call(sys.argv[3], **json.loads(sys.argv[4]))}))
+except Error as e:
+    print(json.dumps({"error": {"kind": e.kind, "message": e.message}}))
+"""
+
+
+def asked(host, service: str, op: str, /, **args) -> dict:
+    """What a service answers a driver's one request: {"ok": …} or {"error": {kind, message}} (the forms: acceptance/entered.py)."""
+    done = as_a_driver(host, ASKED, service, op, json.dumps(args))
+    assert done.status == 0, f"a driver's process ended with status {done.status}: {done.said[-2000:]}"
+    return json.loads(done.said.splitlines()[-1])
 
 
 def inside(host, container: str, code: str, *args):

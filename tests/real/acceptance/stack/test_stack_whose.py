@@ -70,14 +70,14 @@ ON_ONE = {"sandbox.start": {}, "sandbox.stop": {"timeout": 0}, "sandbox.remove":
 
 @pytest.mark.parametrize("op", ON_ONE)
 def test_SEC_119_a_container_of_the_stack_is_to_NAME_as_if_there_were_none(stack, op):
-    """SEC-119: NAME names a service's container, the user's executor's or the sweep's to the broker, by its name, its ID and the first 12 characters of it, to start, stop or remove it, to run a command in it (one that reads the service key), for its output and to attach to it:
+    """SEC-119: NAME names a service's container, the stack's executor's or the sweep's to the broker, by its name, its ID and the first 12 characters of it, to start, stop or remove it, to run a command in it (one that reads the service key), for its output and to attach to it:
     answered as for a container that never was, word for word but its name; every service's container is the one of before, running since it did."""
     before = running(stack)
     since = {n: stack.service(n)["State"]["StartedAt"] for n in before}
     never = json.dumps(stack.ask(op, id="claude-sandbox-never", **ON_ONE[op])).replace("claude-sandbox-never", "<name>")
     assert json.loads(never).get("missing") is True, f"SEC-106: {never}"
     wrong = {}
-    for name in ("agent", "poll", "user-executor", "sweep"):
+    for name in ("agent", "poll", "jobs", "sweep"):
         for named in (f"claude-sandbox-{name}-1", before[name], before[name][:12]):
             said = json.dumps(stack.ask(op, id=named, **ON_ONE[op])).replace(named, "<name>")
             if said != never:
@@ -119,7 +119,7 @@ def test_SEC_119_NAME_gets_no_container_that_compose_would_take_for_a_services(s
     before = stack.docker("ps", "--all", "--quiet", "--no-trunc")
     asked = [{"name": "claude-sandbox-stranger", "image": image, **more} for image in ("claude-sandbox-mine", "claude-sandbox-mine:on-top")
              for more in ({}, {"mounts": [{"source": f"{HOME}/shared", "target": "/m"}]})]
-    asked += [{"name": f"claude-sandbox-{name}-{n}", "image": "claude-sandbox-host"} for name in ("agent", "sandbox", "user-executor", "sweep", "web", "orchestrator") for n in (1, 2)]
+    asked += [{"name": f"claude-sandbox-{name}-{n}", "image": "claude-sandbox-host"} for name in ("agent", "sandbox", "jobs", "sweep", "web", "orchestrator") for n in (1, 2)]
     asked += [{"name": "0123456789ab_claude-sandbox-agent-1", "image": "claude-sandbox-host"}]  # as Compose names a new one for a moment
     for args in asked:
         said = stack.ask("sandbox.create", entrypoint="sleep", command=["600"], **args)

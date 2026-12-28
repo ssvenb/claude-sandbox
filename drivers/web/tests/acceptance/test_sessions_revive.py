@@ -19,6 +19,7 @@ import pytest
 from support.harness import REPO, Sandbox
 from support.web import STUB
 
+from acceptance.entered import served
 from acceptance.planning import runs_as
 from acceptance.services import SANDBOX, drop_block, kill_each, needs_services, new_block, prepare, service_daemon, until
 from interfaces.driver.host import sessions
@@ -71,6 +72,7 @@ def test_WEB_37_SBX_34_the_server_resumes_a_chat_lost_with_the_machine_as_soon_a
     place, and carries on its turn."""
     home, env = machine
     daemon = service_daemon(home, SANDBOX, env)
+    credentials = served(home, env, REPO)
     runs_as([home / "stub/run.sh"])
     held = sessions.connect(env=env)
     chat = held.run("proj", "run", "0a1b2c", task="long", env=env)["session"]
@@ -107,6 +109,8 @@ def test_WEB_37_SBX_34_the_server_resumes_a_chat_lost_with_the_machine_as_soon_a
         for s in held.list():
             held.remove(s["id"])
         daemon.stop()
+        if credentials is not None:
+            credentials.stop()
 
 
 def test_WEB_36_a_restart_of_the_server_cuts_no_session_off(own_services, machine):
@@ -115,6 +119,7 @@ def test_WEB_36_a_restart_of_the_server_cuts_no_session_off(own_services, machin
     interrupt and hands the agent, still the same one, the next prompt."""
     home, env = machine
     daemon = service_daemon(home, SANDBOX, env)
+    credentials = served(home, env, REPO)
     runs_as([home / "stub/run.sh"])
     held, servers = sessions.connect(env=env), []
 
@@ -157,3 +162,5 @@ def test_WEB_36_a_restart_of_the_server_cuts_no_session_off(own_services, machin
         for s in held.list():
             held.remove(s["id"])
         daemon.stop()
+        if credentials is not None:
+            credentials.stop()

@@ -4,7 +4,7 @@ server's HTTP API (GET /api/sessions/<id>/plugins/<plugin>/commands/<name>[?arg=
 
 The server runs on its own, as `ui` does, from a checkout of the test's own (SEC-28: plugin code
 runs only from the checkout the server and the executors run from) with a plugin of the test's own ("pages") beside
-the stand-in ones, its projects those of the settings directory (~/.config/claude-sandbox/projects, SET-31); a session of project "proj" runs run 0a1b2c, open on the sandbox service with its executor (vscode_run.py: page commands
+the stand-in ones, its project entered (acceptance/entered.py); a session of project "proj" runs run 0a1b2c, open on the sandbox service with its executor (vscode_run.py: page commands
 run under it, SBX-22), whose mirror is ~/.agent-workspaces/proj-20261112-0a1b2c, of which a command is told nothing. Each of the plugin's commands logs that it
 ran."""
 import http.client
@@ -22,6 +22,7 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance.checkout import stood_in
+from acceptance.entered import served
 from acceptance.services import POLL, SANDBOX, host_environment, needs_services, service_daemon, token
 from support.poll import leave
 
@@ -116,7 +117,7 @@ def pages(tmp_path, ui_dist):
         (root / "pages" / name).chmod(0o755)
     (root / "pages/who.py").write_text(WHO.format(python=sys.executable, log=log))
     (root / "pages/who.py").chmod(0o755)
-    listing = tmp_path / ".config/claude-sandbox/projects"  # the settings directory's (SET-31)
+    listing = tmp_path / ".config/claude-sandbox/projects"  # what is entered (served)
     listing.mkdir(parents=True)
     (listing / "proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git",
                                                   "plugins": {"pages": {"enabled": True}}}))
@@ -137,6 +138,7 @@ def pages(tmp_path, ui_dist):
     # And its polling service's, which makes the project's catalog the page commands come from (POLL-01:
     # no client starts one), of the server's checkout, whose plugins it runs (SEC-28).
     polling = service_daemon(tmp_path, POLL, env, root=own.root)
+    credentials = served(tmp_path, env, own.root)
     proc = subprocess.Popen([sys.executable, own.root / "drivers/web/main.py", "--port", "0"],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1].rstrip("/")
@@ -189,6 +191,8 @@ def pages(tmp_path, ui_dist):
     proc.stdout.close()
     if polling is not None:
         polling.stop()
+    if credentials is not None:
+        credentials.stop()
     if sandbox is not None:
         sandbox.stop()
     leave(env)

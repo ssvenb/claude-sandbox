@@ -12,7 +12,9 @@ import time
 
 import pytest
 
-from acceptance.services import agents_creates, started_in, STATE, hand_docker, handed_to_docker
+from acceptance.checkout import BASE
+from acceptance.entered import PROJECT
+from acceptance.services import agents_creates, started_in, STATE, hand_docker, handed_to_docker, settings_of
 
 DETACH = b"\x10\x11"  # Ctrl-P Ctrl-Q
 
@@ -20,7 +22,7 @@ DETACH = b"\x10\x11"  # Ctrl-P Ctrl-Q
 def web_session(cli, run_id="0a1b2c", key=None):
     """A session as the web UI's server starts one: a chat, not a terminal."""
     return cli.held.start(argv=[sys.executable, "-c", "import time; time.sleep(60)"], **started_in(cli.home, cli.cwd), ui="chat",
-                          run_id=run_id, key=key or f"{cli.cwd}/{run_id}", meta={"project": "", "role": "coder"})["session"]
+                          run_id=run_id, key=key or f"{PROJECT}/{run_id}", meta={"project": PROJECT, "role": "coder"})["session"]
 
 
 def test_INST_01_a_run_in_a_terminal_starts_a_new_session_with_the_terminal_attached(cli):
@@ -47,8 +49,9 @@ class First:
         [self.session] = [row[0] for row in cli.listed()]
         self.record = sb.home / STATE / "runs/0a1b2c.json"
         (cli.docker.dir / "images.json").write_text("[]")
-        self.elsewhere = sb.tmp / "elsewhere"
-        self.elsewhere.mkdir()
+        projects = settings_of(sb) / "projects"
+        (projects / "another.json").write_text((projects / f"{PROJECT}.json").read_text())
+        cli.enter()
         self.before = self.kept()
 
     def kept(self) -> dict:
@@ -84,12 +87,12 @@ def refused(said: str, hook: str) -> None:
 
 
 @pytest.mark.parametrize("how", ["--run-id", "--resume"])
-def test_INST_01_INST_147_the_same_run_id_from_another_directory_is_another_run_refused_while_the_first_runs(cli, sb, how):
-    """INST-01, INST-147: a run is its run id and its project, project group or (without either) directory: started, or resumed, from another directory while the
+def test_INST_01_INST_147_the_same_run_id_of_another_project_is_another_run_refused_while_the_first_runs(cli, sb, how):
+    """INST-01, INST-147: a run is its run id and its project or project group: started, or resumed, of another project while the
     first runs, it is not attached to the first's session but refused, saying whose container runs, with status 1, before a hook of it ran, an image was built
     or the run's record changed; the first goes on. Once the first has ended, the other starts."""
     first = First(cli, sb)
-    other = cli.terminal(how, "0a1b2c", cwd=first.elsewhere)
+    other = cli.terminal("--project", "another", how, "0a1b2c")
     other.until(TAKEN)
     status = other.ended()
     refused(other.shown, cli.hook)
@@ -97,7 +100,7 @@ def test_INST_01_INST_147_the_same_run_id_from_another_directory_is_another_run_
     first.goes_on()
     first.terminal.type(b"bye\n")
     assert first.terminal.ended() == 5
-    again = cli.terminal(how, "0a1b2c", cwd=first.elsewhere)
+    again = cli.terminal("--project", "another", how, "0a1b2c")
     again.until("agent up")
     assert "running already" not in again.shown
 
@@ -107,7 +110,7 @@ def test_INST_147_a_refused_chat_is_a_session_of_its_own_whose_stop_leaves_the_f
     container runs on, and its session answers."""
     first = First(cli, sb)
     try:
-        done = cli.script("--run-id", "0a1b2c", "--chat", cwd=first.elsewhere, timeout=40)
+        done = cli.script("--project", "another", "--run-id", "0a1b2c", "--chat", timeout=40)
     except subprocess.TimeoutExpired as e:
         raise AssertionError(f"INST-147: the second run goes on beside the first, and is not refused: {e.stdout}") from None
     refused(done.stdout + done.stderr, cli.hook)
@@ -200,8 +203,12 @@ def test_INST_05_INST_44_INST_114_a_session_that_ended_meanwhile_is_attached_to_
 
 
 def test_INST_05_a_run_that_stops_before_its_agent_starts_ends_the_session_with_its_status(cli, sb):
-    """INST-05: the run stopped before its agent started (its project's file names no agent it knows)."""
-    sb.config({"agents": {"nope": {}}, "agent": "nope"})
+    """INST-05: the run stopped before its agent started (a plugin's hook refuses it)."""
+    refuses = cli.root / "plugins/refuses"
+    refuses.mkdir()
+    (refuses / "plugin.json").write_text(json.dumps({"title": "refuses", "priority": 50, "scope": "project"}))
+    (refuses / "plugin.py").write_text("def register(api):\n    api.on_start(lambda run: run.die('not today'))\n")
+    sb.config({**BASE, "plugins": {"refuses": {"enabled": True}}})
     t = cli.terminal("--run-id", "0a1b2c")
     code = t.ended()
     assert code != 0
@@ -338,6 +345,33 @@ def test_INST_07_a_run_without_a_terminal_is_refused_with_status_1(cli):
     assert cli.starts() == 0
 
 
+@pytest.mark.parametrize("where", ["a project's checkout", "an empty directory"])
+@pytest.mark.parametrize("how", ["--chat", "in a terminal"])
+def test_CFG_20_a_session_of_neither_a_project_nor_a_project_group_is_refused_wherever_it_is_started(cli, sb, how, where):
+    """CFG-20: `run.sh` with neither `--project` nor `--group`, from a script with `--chat` or in a terminal, in a directory with a checkout or an empty one, and with the variables that named a file or a directory of settings before set (SET-31): an error message that names both options, exit status 1, no session."""
+    there = sb.cwd if where == "a project's checkout" else sb.tmp / "empty"
+    there.mkdir(exist_ok=True)
+    if where == "a project's checkout":
+        subprocess.run(["git", "init", "-q", "-b", "main", str(there)], check=True)
+    named = {"PROJECT_CONFIG_FILE": str(settings_of(sb) / f"projects/{PROJECT}.json"), "SANDBOX_SETTINGS_DIR": str(settings_of(sb))}
+    if how == "--chat":
+        done = cli.script("--run-id", "0a1b2c", "--chat", as_it_is=True, cwd=there, **named)
+        status, said = done.returncode, done.stderr
+    else:
+        t = cli.terminal("--run-id", "0a1b2c", as_it_is=True, cwd=there, **named)
+        status, said = t.ended(60), t.shown
+    assert status == 1 and "--project" in said and "--group" in said, f"CFG-20: exit status {status}: {said}"
+    assert cli.listed() == [] and cli.starts() == 0, "CFG-20: a session was started"
+
+
+@pytest.mark.parametrize("name", ["nosuch", "a/b", ".hidden", ".."])
+def test_CFG_21_a_project_there_is_not_is_refused_naming_its_file(cli, name):
+    """CFG-21: `run.sh --project NAME` of a project there is not, or of a name that is none: an error message that names the file `NAME.json`, exit status 1, no session."""
+    done = cli.script("--project", name, "--chat")
+    assert done.returncode == 1 and f"{name}.json" in done.stderr, f"CFG-21: exit status {done.returncode}: {done.stderr}"
+    assert cli.listed() == [] and cli.starts() == 0, "CFG-21: a session was started"
+
+
 def test_INST_07_attach_without_a_terminal_is_refused_with_status_1(cli):
     """INST-07: --attach <id> from a script, to a session that is there."""
     t = cli.terminal("--run-id", "0a1b2c")
@@ -387,7 +421,7 @@ def test_SBX_52_run_sh_resume_in_a_terminal_loses_no_prompt_that_was_not_deliver
     def chat(name):
         """A chat of the run, its process the stand-in bridge: (its session's id, its notes)."""
         notes = tmp_path / f"{name}.notes"
-        said = cli.held.start(argv=bridge.argv(notes), **started_in(cli.home, cli.cwd), ui="chat", run_id="0a1b2c", key=f"{cli.cwd}/0a1b2c", meta={"project": "", "role": ""})
+        said = cli.held.start(argv=bridge.argv(notes), **started_in(cli.home, cli.cwd), ui="chat", run_id="0a1b2c", key=f"{PROJECT}/0a1b2c", meta={"project": PROJECT, "role": ""})
         assert said["new"], said
         wait(lambda: cli.held.snapshot(said["session"]["id"])["ready"], "the chat's agent is ready")
         return said["session"]["id"], notes

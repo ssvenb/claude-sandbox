@@ -5,11 +5,13 @@ import json
 
 from support.browser import choose
 
+from acceptance.entered import Kept
+
 ROLES = {"coder": {"label": "Coder"}, "reviewer": {"label": "Reviewer"}, "tester": {"label": "Tester"}}
 
 
 def home(board):
-    return board.project.parent / ".config/claude-sandbox"
+    return Kept(board.project.parent)
 
 
 def machine(board, **settings):

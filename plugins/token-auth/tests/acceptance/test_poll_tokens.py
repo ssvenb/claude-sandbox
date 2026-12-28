@@ -54,8 +54,6 @@ def view_of(sb, an_app, short_tmp, monkeypatch, credentials_service):
     def start(host_tokens):
         sb.config({"repo": "https://github.com/o/r", "plugins": {"reader": {"enabled": True},
                                                                   "token-auth": {"hostTokens": host_tokens}}})
-        (settings_of(sb) / "projects").mkdir(exist_ok=True)  # the project's file in the settings directory's projects/
-        (settings_of(sb) / "projects/project.json").write_text((sb.tmp / "project.json").read_text())
         for name, value in sb._env({}).items():
             monkeypatch.setenv(name, value)
         host_environment(sb.home, sb._env({}))

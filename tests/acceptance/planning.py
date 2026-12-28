@@ -4,7 +4,7 @@ service, which asks the user's executor for the job `plan`.
     runs_as(argv, root)    from now on what a chat session runs in the place of a run: `argv`, before the run's arguments. The run's program is the host image's (STK-07), here
                            that of the checkout `root` which the test's sandbox service runs from (by default the one services.py made for it, Block.tree): its file there is
                            replaced, whoever says which command a session runs; without `--chat` it is the run itself still
-    Planner(home, …)       the user's executor for the sandbox service alone, a thread of the test's: it starts each job as the real one does (views.py job KIND), and connects
+    Planner(home, …)       the stack's executor for the sandbox service alone (or for the one `name` names), a thread of the test's: it starts each job as the real one does (views.py job KIND), and connects
                            again whenever the service is back (JOB-05). For a HOME in which another stand-in is the polling service's executor (polling.py's Stand): a
                            real one would connect there too, and be the second (JOB-10)
     Asked(home, argv, …)   a driver of the test's own, a process `argv` that asks for a run, while the test itself is the user's executor of the sandbox service:
@@ -55,16 +55,16 @@ def runs_as(argv: list, root: Path | None = None) -> None:
 
 
 class Planner(threading.Thread):
-    def __init__(self, home, env: dict | None = None, root: Path = REPO):
+    def __init__(self, home, env: dict | None = None, root: Path = REPO, name: str = SANDBOX[1]):
         super().__init__(daemon=True)
-        self.home, self.env, self.root = home, dict(os.environ if env is None else env), root
+        self.home, self.env, self.root, self.name_ = home, dict(os.environ if env is None else env), root, name
         self.over, self.jobs = threading.Event(), {}
         self.start()
 
     def run(self) -> None:
         while not self.over.is_set():
             try:
-                executor = Executor(self.home, SANDBOX[1], plays_files=False)
+                executor = Executor(self.home, self.name_, plays_files=False)
             except (OSError, AssertionError):  # the service is away
                 self.over.wait(0.2)
                 continue
@@ -83,7 +83,7 @@ class Planner(threading.Thread):
         if "start" in said:
             job = said["start"]
             self.jobs[job["id"]] = carried = Carried(executor, job, self.env, self.root)
-            if job["kind"] not in ("user-files", "settings"):  # workers, which read on (USR-19)
+            if job["kind"] not in (*services.WATCHES, "settings"):  # workers, which read on (USR-19)
                 fed(carried.proc, job.get("input"))
         elif "say" in said and said["say"]["id"] in self.jobs:
             try:

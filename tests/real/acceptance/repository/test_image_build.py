@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parents[3] / "acceptance"
 
 # As tests/integration/test_run.py runs a session: a token, and plugins that need neither the network,
 # a GitHub App nor a Docker socket.
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {
+BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"auth": "tok"}}, "plugins": {
     name: {"enabled": True} for name in ("dev-server", "agent-status")}}
 
 OLD_LABEL = {"claude-sandbox.inputs": "e" * 64}  # what the sandbox's run's builds carry
@@ -97,8 +97,8 @@ class Docker:
 class Session:
     """Sessions of the sandbox's run, each a process of its own, as a driver starts one."""
 
-    def __init__(self, sb, docker: Docker, projects: Path):
-        self.sb, self.docker, self.projects = sb, docker, projects
+    def __init__(self, sb, docker: Docker, projects: Path, services):
+        self.sb, self.docker, self.projects, self.services = sb, docker, projects, services
         self.checkout = REPO
         self.group_names = ()
 
@@ -123,11 +123,20 @@ class Session:
             if not group.exists():
                 shutil.copy(settings_of(self.sb) / "groups" / "test.json", group)
 
+    def enter(self) -> None:
+        """What the test has written until now is what the services keep; but for a project whose group is gone, which goes with it."""
+        there = json.loads((settings_of(self.sb) / "settings.json").read_text())["groups"]
+        for file in self.projects.glob("*.json"):
+            if json.loads(file.read_text())["group"] not in there:
+                file.unlink()
+        self.services.enter()
+
     def argv(self, args) -> list[str]:
         main = self.checkout / "src/interfaces/driver/host/__main__.py"
         return [sys.executable, str(main), *args] if self.checkout != REPO else [*runs.command(), *args]
 
     def run(self, *args, timeout=90, **env):
+        self.enter()
         done = subprocess.run(self.argv(args), cwd=self.sb.cwd, env=self.sb._env(env), capture_output=True,
                               text=True, timeout=timeout, check=False)
         done.output = done.stdout + done.stderr
@@ -135,6 +144,7 @@ class Session:
 
     def start(self, *args, out: Path, **env):
         needs_services()
+        self.enter()
         return subprocess.Popen(self.argv(args), cwd=self.sb.cwd, env=self.sb._env(env), stdout=open(out, "w"),
                                 stderr=subprocess.STDOUT)
 
@@ -146,7 +156,7 @@ class Session:
 
 
 @pytest.fixture
-def session(sb, short_tmp):
+def session(sb, short_tmp, credentials_service):
     sb.docker()
     sb.stub("docker", f'exec "{sys.executable}" "{HERE / "image_docker.py"}" "$@"\n')
     sb.env["TMPDIR"] = str(short_tmp)
@@ -156,7 +166,7 @@ def session(sb, short_tmp):
     projects = settings_of(sb) / "projects"
     projects.mkdir()
     sb.config(BASE)
-    return Session(sb, Docker(sb.tmp / "fake-docker"), projects)
+    return Session(sb, Docker(sb.tmp / "fake-docker"), projects, credentials_service)
 
 
 def only(docker: "Docker", tag: str) -> dict:

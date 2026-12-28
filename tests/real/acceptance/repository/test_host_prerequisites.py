@@ -8,10 +8,11 @@ import subprocess
 import pytest
 
 from support.harness import REPO, FakeDocker
+from acceptance.entered import of_the_project
 from acceptance.services import STATE, settings_of
 from acceptance.token_broker import TokenBroker
 
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
+BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"auth": "tok"}}}
 # INST-08: what the host may need, the options that need more being off; docker is the stand-in.
 ALLOWED = ("git", "jq", "curl", "python3", "uv", "bash", "sh",
            "sed", "grep", "find", "tar", "getent", "gpasswd", "hostname", "systemctl")
@@ -25,7 +26,7 @@ COREUTILS = ("arch", "base64", "basename", "cat", "chgrp", "chmod", "chown", "cp
 
 @pytest.fixture(autouse=True)
 def the_sandboxs_settings(sb):
-    """The test's settings directory is the sandbox's, by its environment file, and not run.sh's alone (USR-24): named before the services start, as install.sh would have it."""
+    """The directory in which the test lays what is entered (entered.py) is named before the services start."""
     settings_of(sb)
 
 
@@ -49,7 +50,7 @@ def setup(sb, config, runtimes="runc"):
 def chat(sb, path=None):
     """run.sh --chat to its end: `.said`, what the session, whose id it printed, printed itself."""
     env = sb._env({"PATH": path} if path else {})
-    done = subprocess.run([REPO / "run.sh", "--run-id", "0a1b2c", "--chat"], env=env, cwd=sb.cwd, input="",
+    done = subprocess.run([REPO / "run.sh", *of_the_project(["--run-id", "0a1b2c", "--chat"])], env=env, cwd=sb.cwd, input="",
                           capture_output=True, text=True, timeout=120)
     assert done.stdout.split(), f"INST-111: no session's id printed: {done.stderr}"
     done.said = (sb.home / STATE / "sessions" / done.stdout.split()[0] / "out").read_text(errors="replace")

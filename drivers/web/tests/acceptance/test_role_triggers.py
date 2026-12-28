@@ -7,6 +7,8 @@ import re
 
 import pytest
 
+from acceptance.entered import Kept
+
 GOOD = [{"event": "github.pr.ci-passed", "message": "CI passed on #{number} at {head}."},
         {"event": "my.own.event", "message": "Something happened."}]
 
@@ -16,7 +18,7 @@ def put_role(ui, body):
 
 
 def roles_json(ui):
-    return ui.tmp / ".config/claude-sandbox/roles.json"
+    return Kept(ui.tmp) / "roles.json"
 
 
 def saved_well_formed(ui):

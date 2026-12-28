@@ -1,109 +1,105 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › token-auth, its gcp-service-account kind: the token
-minted on the host (TOK-28, token-auth's own minter against a stand-in Google: the security token
-service and the IAM credentials API a workload identity federation file names), and the container's
+minted on the host (TOK-28, token-auth's own minter against the stand-in for Google), and the container's
 ambient Google identity (TOK-29, TOK-30, TOK-31: token-auth's container stage, sourced as the boot
 sources it, its metadata server real)."""
-import http.server
 import json
 import subprocess
 import sys
-import threading
 
 import pytest
 from support.harness import REPO
-from acceptance.services import reachable, settings_of
+from acceptance import entered
+from acceptance.google_stub import IAM, OAUTH, PROVIDER, Google, account_of
+from acceptance.services import settings_of
 
 SA = "sandbox@proj.iam.gserviceaccount.com"
 
 
 @pytest.fixture
-def google(sb):
-    """A stand-in Google over HTTP: /v1/token (the security token service) and the IAM credentials
-    API's generateAccessToken; .requests (path, body)."""
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_POST(self):  # noqa: N802
-            n = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(n).decode()
-            try:
-                body = json.loads(raw)
-            except ValueError:
-                body = raw
-            google.requests.append((self.path, body))
-            if self.path == "/v1/token":
-                out = {"access_token": "federated-token", "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
-                       "token_type": "Bearer", "expires_in": 3600}
-            elif self.path.endswith(":generateAccessToken"):
-                account = self.path.split("/serviceAccounts/")[1].split(":")[0]
-                out = {"accessToken": f"ya29.for-{account}", "expireTime": "2099-01-01T00:00:00Z"}
-            else:
-                self.send_response(404)
-                self.end_headers()
-                return
-            data = json.dumps(out).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def log_message(self, *a):
-            pass
-
-    server = http.server.ThreadingHTTPServer((reachable(), 0), Handler)  # not on loopback, which no credential of a run may name (USR-14)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    google = type("Google", (), {"requests": [], "url": f"http://{reachable()}:{server.server_port}"})()
-    yield google
-    server.shutdown()
+def google(sb, github_api, credentials_service):
+    """The stand-in for Google (acceptance/google_stub.py); GitHub's certificate authority beside its own in what the services trust."""
+    made = Google(sb.tmp / "google")
+    made.ca.write_text(made.ca.read_text() + github_api.ca.read_text())
+    credentials_service.extra.update(made.env, NO_PROXY="localhost,127.0.0.1", no_proxy="localhost,127.0.0.1")
+    sb.env.update(credentials_service.extra)
+    yield made
+    made.close()
 
 
-def federation_file(sb, google, account=SA):
-    """The authentication "data"'s uploaded credentialFile: a workload identity federation
-    configuration whose subject token is a file of this machine's."""
-    subject = sb.tmp / "subject-token"
-    subject.write_text("the-hosts-own-credential")
-    return {"type": "external_account",
-            "audience": "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/pool/providers/host",
-            "subject_token_type": "urn:ietf:params:oauth:token-type:jwt", "token_url": f"{google.url}/v1/token",
-            "service_account_impersonation_url": f"{google.url}/v1/projects/-/serviceAccounts/{account}:generateAccessToken",
-            "credential_source": {"file": str(subject)}}
+def data(sb, credential=None, account=SA) -> None:
+    """The authentication "data", and its uploaded credentialFile."""
+    file = settings_of(sb) / "auth.json"
+    file.write_text(json.dumps({**json.loads(file.read_text()), "data": {"type": "gcp-service-account", "serviceAccount": account}}))
+    if credential is not None:
+        place = settings_of(sb) / "auth-files/data/credential"
+        place.parent.mkdir(parents=True)
+        place.write_text(json.dumps(credential))
 
 
-def test_TOK_28_a_gcp_token_is_minted_for_the_authentications_service_account_with_its_credential_file(run, sb, google):
-    """TOK-28: answered through the token interface, and the run's gcp-token minted as well: an
-    hour's access token for the service account, with the authentication's credentialFile."""
-    auth = json.loads((settings_of(sb) / "auth.json").read_text())
-    auth["data"] = {"type": "gcp-service-account", "serviceAccount": SA}
-    (settings_of(sb) / "auth.json").write_text(json.dumps(auth))
-    credential = settings_of(sb) / "auth-files/data/credential"
-    credential.parent.mkdir(parents=True)
-    credential.write_text(json.dumps(federation_file(sb, google)))
-    credential.chmod(0o600)
-    done = run.ok(run(config=run.tokens({"kind": "gcp-service-account", "auth": "data"}),
-                      PROBE_ASK="gcp-service-account:repo", CLOUDSDK_CONFIG=str(sb.tmp / "no-gcloud"),
-                      GOOGLE_APPLICATION_CREDENTIALS=str(sb.tmp / "no-adc.json")))
-    assert run.answer(done, "repo", "gcp-service-account")["token"] == f"ya29.for-{SA}"
-    assert done.seen["files"]["gcp-token"]["text"].strip() == f"ya29.for-{SA}"
-    exchanged = [b for p, b in google.requests if p == "/v1/token"]
-    assert exchanged and all("the-hosts-own-credential" in json.dumps(b) for b in exchanged)  # the file's credential
-    impersonated = [b for p, b in google.requests if p.endswith(f"/serviceAccounts/{SA}:generateAccessToken")]
-    assert impersonated and all(b.get("lifetime") == "3600s" for b in impersonated)
+def registered(sb, google) -> None:
+    state = entered.ok(entered.google(sb.home), "AUTH-41")
+    google.register(state["issuer"], state["key_sets"][0])
+    entered.ok(entered.google(sb.home, provider=PROVIDER), "AUTH-38")
 
 
-def test_TOK_28_a_failed_gcp_mint_is_answered_as_failed_with_the_minters_first_line(run, sb, credentials_service):
-    """TOK-28, PLG-36: no login of the host's and no credentialFile."""
-    auth = json.loads((settings_of(sb) / "auth.json").read_text())
-    auth["data"] = {"type": "gcp-service-account", "serviceAccount": SA}
-    (settings_of(sb) / "auth.json").write_text(json.dumps(auth))
-    # No login of the host's, for the view's job and for the credentials service's daemon, whose own
-    # environment a view's provider mints with (SVC-44).
-    nowhere = {"CLOUDSDK_CONFIG": str(sb.tmp / "no-gcloud"), "GOOGLE_APPLICATION_CREDENTIALS": str(sb.tmp / "no-adc.json")}
-    if credentials_service is not None:
-        credentials_service.restart(**nowhere)
-    said, answers = run.view(run.tokens(**{"token-auth": {"hostTokens": [{"kind": "gcp-service-account", "auth": "data"}]}}),
-                             PROBE_ASK="gcp-service-account:repo", **nowhere)
+def minted(run) -> str:
+    """The token that a run with a gcp-service-account entry gets of the token interface: the one kept as its gcp-token is of the same account."""
+    done = run.ok(run(config=run.tokens({"kind": "gcp-service-account", "auth": "data"}), PROBE_ASK="gcp-service-account:repo"))
+    said = run.answer(done, "repo", "gcp-service-account")
+    assert "token" in said, f"TOK-28: {said}"
+    assert account_of(done.seen["files"]["gcp-token"]["text"].strip()) == account_of(said["token"])
+    return said["token"]
+
+
+@pytest.mark.parametrize("whose", ["the account's own key", "another account's key", "a login"])
+def test_TOK_28_a_gcp_token_is_minted_for_the_authentications_service_account_with_its_credential_file(run, sb, google, whose):
+    """TOK-28: answered through the token interface, and the run's gcp-token minted as well: an hour's access token for the service account, with the authentication's credentialFile, of whichever type: it
+    has the credential act as the service account, or goes by it directly where it is that account's own."""
+    if whose == "the account's own key":
+        by, credential = SA, google.key_file(SA)
+    elif whose == "another account's key":
+        by, credential = "minter@proj.iam.gserviceaccount.com", google.key_file("minter@proj.iam.gserviceaccount.com")
+    else:
+        by, credential = "a.user@example.com", google.login_file()
+    google.creators[by] = {SA}
+    data(sb, credential)
+    assert account_of(minted(run)) == SA
+    assert {a["by"] for a in google.access if a["account"] == SA} == {by}, f"TOK-28: {google.access}"
+    assert whose != "the account's own key" or not google.requests(IAM), "TOK-28: the account was made to act as itself"
+    assert all(json.loads(r["body"]).get("lifetime") == "3600s" for r in google.requests(IAM) if r["path"].endswith(":generateAccessToken"))
+
+
+def test_TOK_28_a_gcp_token_is_minted_on_the_sandboxs_own_identity(run, sb, google):
+    """TOK-28, USR-12: without a credentialFile the authentication is on the sandbox's own identity: the token is had with the one signed for the entry "data"."""
+    data(sb)
+    registered(sb, google)
+    google.grant(SA, "data")
+    assert account_of(minted(run)) == SA
+    assert set(google.subjects()) == {"data"} and not google.requests(OAUTH)
+
+
+def test_TOK_28_USR_04_a_projects_view_mints_on_the_sandboxs_own_identity_too(run, sb, google):
+    """TOK-28, USR-04: code without a run (the project's view) has the credential from the stack's executor."""
+    data(sb)
+    registered(sb, google)
+    google.grant(SA, "data")
+    said, answers = run.view(run.tokens(**{"token-auth": {"hostTokens": [{"kind": "gcp-service-account", "auth": "data"}]}}), PROBE_ASK="gcp-service-account:repo")
+    assert [account_of(a["token"] or "") for a in answers] == [SA], f"TOK-28: {answers} {said['notes']}"
+
+
+def test_TOK_28_a_failed_gcp_mint_is_answered_as_failed_with_the_minters_first_line(run, sb, google):
+    """TOK-28, PLG-36: a credential that has ended: the view says why in one line."""
+    data(sb, {**google.login_file(), "refresh_token": "1//ended"})
+    said, answers = run.view(run.tokens(**{"token-auth": {"hostTokens": [{"kind": "gcp-service-account", "auth": "data"}]}}), PROBE_ASK="gcp-service-account:repo")
     assert answers == [{"kind": "gcp-service-account", "which": "repo", "token": None}]
     [note] = [n for n in said["notes"] if "no gcp-service-account token" in n]
     assert "mint-gcp-token:" in note and "\n" not in note
+
+
+def test_TOK_75_AUTH_16_a_google_authentication_names_its_service_account():
+    """TOK-75, AUTH-16: the type gcp-service-account requires `serviceAccount`; `project` and `credentialFile` are optional."""
+    declared = json.loads((REPO / "plugins/token-auth/plugin.json").read_text())["authTypes"]["gcp-service-account"]
+    assert declared["required"] == ["serviceAccount"] and set(declared["optional"]) == {"project", "credentialFile"} and declared["secrets"] == [], f"TOK-75: {declared}"
 
 
 # --- the container: the service account as its ambient Google identity -----------------------------

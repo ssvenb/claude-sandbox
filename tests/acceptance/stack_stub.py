@@ -13,7 +13,6 @@ itself, in a real Docker under a real systemd: stack_host.py.
       .options        what the last `stack.up` handed over (STK-28), None before the first
       .secrets        values that `stack.status` leaves out of the options (STK-08): a test's, of the sign-in's
       .fails          {op: an answer in place of its own}, `{"error": …}`; of one image's build alone: "image.build <its name>"
-      .refuses        {path: why} of the mounts that a `stack.up` is refused for, as root's program does where the host image has something of its own there (SEC-122)
       .silent(name)   from now on the container `name` is not ready, and answers nobody where it is a service's
 
 The broker's operations for the stack, as these tests pin them (ARCHITECTURE.md › The Docker broker, The stack's options; its wire, {"v": 1, "op", "args"}), on a socket of their own (SEC-123), `/run/claude-sandbox-host/stack.sock`, which a process
@@ -23,7 +22,7 @@ that is to find another in its place has in CLAUDE_SANDBOX_STACK, as CLAUDE_SAND
                                           "containers": {<name>: {"running": true | false, "ready": true | false, "since": <RFC 3339>, "image": <the image's id>}}}, and what later steps add
     stack.up       {<option>: …} | {}    null: every container of the stack is there and runs, by these options; {}: by those it has
                                          "without": the drivers skipped, and by a name of its own where the container that a driver publishes is reached, or its sign-in,
-                                         "mounts": [{"path", "source", "write"}]: the executor's of the user's own files (USR-20), "environment": the environment file's text (INST-88),
+                                         "certificates": {<its path below /usr/local/share/ca-certificates>: base64}: those added to the host by hand (STK-37), "environment": the environment file's text (INST-88),
                                          "flags": those of the last ./install.sh as they were typed (INST-161), each its name and its value, a text; of `--env` the variable's name alone, of a key's file the path
     stack.restart  {"container": <name>} null
     an error                             {"error": <text>}, with "refused": true where the request or the file is not to be taken (RTM-04's `refused`);
@@ -48,7 +47,7 @@ from support.harness import REPO
 from acceptance.services import ADDRESSES, CALLERS, KEY, PORTS, StandIn
 
 IN_THE_STACK = list(PORTS)  # STK-01, SVC-01: every service of layer 3
-BESIDE = ["sweep", "user-executor"]  # STK-30: the containers of the stack that are no service's and no driver's
+BESIDE = ["sweep", "jobs"]  # STK-30: the containers of the stack that are no service's and no driver's
 DRIVERS = {f.parent.name: json.loads(f.read_text()) for f in sorted((REPO / "drivers").glob("*/driver.json"))}
 # STK-30, CMP-14: each driver's containers, left out where it is skipped (INST-26); and apart those that are handed files of an option's, there with it alone (the sign-in's).
 OF_DRIVERS = {name: [c for c, its in d["containers"].items() if "handed" not in its] for name, d in DRIVERS.items() if d.get("containers")}
@@ -87,7 +86,7 @@ class Service(StandIn):
 
 class Stack:
     def __init__(self, home: Path, value: str):
-        self.asked, self.built, self.images, self.containers, self.fails, self.refuses = [], [], [], [], {}, {}
+        self.asked, self.built, self.images, self.containers, self.fails = [], [], [], [], {}
         self.template, self.engine = template_version() or 1, "28.0.4"
         self.services = {}
         self._bring_up({})
@@ -180,8 +179,6 @@ class Stack:
         if op.startswith("stack."):
             if self.template is None:
                 return {"error": "refused: there is no compose file", "refused": True}
-            if wrong := [m["path"] for m in args.get("mounts") or [] if m["path"] in self.refuses]:
-                return {"error": f"refused: the option mounts: {wrong[0]!r}: {self.refuses[wrong[0]]}", "refused": True}
             if op == "stack.up":
                 self.options = args or self.options
                 self._bring_up(self.options or {})

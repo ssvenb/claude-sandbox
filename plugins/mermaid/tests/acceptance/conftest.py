@@ -12,6 +12,7 @@ from support.standins import AN_AGENT, ANOTHER_AGENT
 from support.harness import REPO, FakeDocker
 from acceptance import on_its_own
 from acceptance.checkout import TOK
+from acceptance.entered import of_the_project
 from acceptance.services import settings_of
 
 PLUGIN = REPO / "plugins/mermaid"
@@ -52,7 +53,6 @@ def run_sh(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by n
     auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps({**TOK, "other": {"type": "another-agent-token", "token": "c"}}))
     auth.chmod(0o600)
-    settings_of(sb)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
 
     def run(agent, groups):
         config = {"agentVersion": "1.2.3", "agent": agent,
@@ -67,7 +67,8 @@ def run_sh(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by n
         system["groups"] = sorted({*system.get("groups", []), "other"})
         settings_file.write_text(json.dumps(system))
         (settings_of(sb) / "groups/other.json").write_text("{}")
-        done = subprocess.run([*runs.command(), "--role", "r"], cwd=sb.cwd, env=sb._env({"AGENT": agent}),
+        credentials_service.enter()
+        done = subprocess.run([*runs.command(), *of_the_project(["--role", "r"])], cwd=sb.cwd, env=sb._env({"AGENT": agent}),
                               capture_output=True, text=True, timeout=120, check=False)
         created = FakeDocker(sb.tmp / "fake-docker").created()
         env = dict(e.split("=", 1) for e in created[-1]["Env"]) if created else {}

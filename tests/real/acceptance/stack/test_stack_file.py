@@ -52,7 +52,7 @@ def mounts_of(name: str) -> dict:
 
 
 def test_STK_02_STK_01_STK_30_the_file_has_the_seven_services_and_the_containers_of_STK_30_and_no_other(host):
-    """STK-01, STK-02, STK-30, SVC-01: the project `claude-sandbox`; a service by each name of SVC-71, `user-executor` and `sweep`, the drivers' and the web server's, and the sign-in's, which runs with an option alone; of the first nine the image the host image, the command the daemon's or a program
+    """STK-01, STK-02, STK-30, SVC-01: the project `claude-sandbox`; a service by each name of SVC-71, `jobs` and `sweep`, the drivers' and the web server's, and the sign-in's, which runs with an option alone; of the first nine the image the host image, the command the daemon's or a program
     in that image; its template's version kept. The file is root's to write alone (0644)."""
     found = written(host)
     assert found["name"] == "claude-sandbox" and set(found["services"]) - {"sign-in"} == set(EVERY), f"STK-02: {sorted(found['services'])}"
@@ -98,18 +98,19 @@ def test_STK_02_SEC_109_SEC_111_a_service_mounts_its_own_and_only_through_roots_
     assert "docker.sock" not in json.dumps(s) and "broker.sock" not in json.dumps(s), "SEC-111"
 
 
-TOKENS = {"sweep": "driver.token", "user-executor": "executor.token"}
+TOKENS = {"sweep": "driver.token", "jobs": "executor.token"}
 
 
 @pytest.mark.parametrize("name", BESIDE)
 def test_STK_02_SEC_109_SEC_122_a_container_beside_the_services_mounts_its_token_and_the_environment_file_and_no_key(host, name):
-    """ARCHITECTURE.md's list, STK-14, SVC-33, SEC-109, SEC-129: the file has the sweep's and the user's executor's container mount, read-only, its own token and the environment file, each from root's place, and nothing else: not the service key, not another's token, not the broker's directory, no directory of the home; what the executor has of the user's
-    own files is an option of the stack's (USR-20, SEC-122), which is not in this file."""
+    """ARCHITECTURE.md's list, STK-14, SVC-33, SEC-109, SEC-129: the file has the sweep's and the stack's executor's container mount, read-only, its own token and the environment file, each from root's place, and nothing else: not the service key, not another's token, not the broker's directory, no directory of the home (USR-01). The certificates that the executor alone
+    has besides (STK-37) are an option of the stack's, for whose place this file may have a mount more, from root's place and read-only like the others."""
     s = of(written(host), name)
     binds = [v for v in s.get("volumes") or [] if v["type"] != "tmpfs"]
     assert all(v["type"] == "bind" and v.get("read_only") is True and v["source"].startswith(STAGED) and v.get("bind", {}).get("create_host_path") is False for v in binds), f"SEC-109: {binds}"
     names = sorted(v["target"].rpartition("/")[2] for v in binds)
-    assert names == sorted([TOKENS[name], "environment"]), f"STK-14: {name} mounts {[v['target'] for v in binds]}"
+    more = [v["target"] for v in binds if v["target"].rpartition("/")[2] not in (TOKENS[name], "environment")]
+    assert {TOKENS[name], "environment"} <= set(names) and len(more) <= (name == "jobs") and not [at for at in more if at.startswith(str(host.svc_home))], f"STK-14: {name} mounts {[v['target'] for v in binds]}"
 
 
 def test_STK_01_NET_06_every_other_service_starts_after_the_sandbox_service(host):
@@ -141,7 +142,7 @@ def test_STK_03_SEC_111_roots_unit_comes_after_the_brokers_socket(host):
 
 def test_STK_02_NET_09_INST_144_the_services_are_on_one_network_of_the_sandboxs_range(host):
     """STK-02, STK-22, INST-144, NET-09: the file declares no volume, the stack's being none of Compose's (ARCHITECTURE.md, The stack's volume); the services are on one network, `services`, and on no other, with a way out, whose addresses are of the range the broker takes the runs' networks from, the one `--network-range` gives; the credential proxy's
-    container and the user's executor's alone of these have the name host.docker.internal for the host."""
+    container and the stack's executor's alone of these have the name host.docker.internal for the host."""
     found = written(host, "--network-range", "10.77.0.0/16")
     assert not found.get("volumes"), f"STK-22: Compose knows of a volume, which a command of its own could remove: {found['volumes']}"
     found["services"] = {n: found["services"][n] for n in OTHERS}
@@ -151,7 +152,7 @@ def test_STK_02_NET_09_INST_144_the_services_are_on_one_network_of_the_sandboxs_
     [config] = net["ipam"]["config"]
     assert ipaddress.ip_network(config["subnet"]).subnet_of(ipaddress.ip_network("10.77.0.0/16")), f"INST-144: {config}"
     hosts = {n: s.get("extra_hosts") for n, s in found["services"].items() if s.get("extra_hosts")}
-    assert sorted(hosts) == ["credproxy", "user-executor"] and all(re.search(r"host\.docker\.internal\W+host-gateway", json.dumps(h)) for h in hosts.values()), f"NET-09: {hosts}"
+    assert sorted(hosts) == ["credproxy", "jobs"] and all(re.search(r"host\.docker\.internal\W+host-gateway", json.dumps(h)) for h in hosts.values()), f"NET-09: {hosts}"
 
 
 def test_STK_03_roots_unit_brings_it_up_once_docker_runs_and_a_second_run_changes_nothing(host):
@@ -284,10 +285,10 @@ def test_STK_14_STK_10_a_published_port_beside_the_sandbox_services_fails_the_ch
 OPENS_THE_HOME = ['{type: bind, source: /run/claude-sandbox-stack/claude, target: "@HOME@/.claude", bind: {create_host_path: false}}', '"@HOME@/.claude:@HOME@/.claude:ro"']
 
 
-@pytest.mark.parametrize("name", ["agent", "sweep"])
+@pytest.mark.parametrize("name", ["agent", "sweep", "jobs"])
 @pytest.mark.parametrize("value", OPENS_THE_HOME, ids=["as root's program stages it", "by its path"])
-def test_STK_14_SEC_129_a_directory_of_the_home_in_another_container_than_the_executors_fails_the_check(copy, name, value):
-    """STK-14, SEC-129: a service, or the sweep, given a directory of the user's home that is none of its own: the check fails, naming the container and `volumes`."""
+def test_STK_14_SEC_129_USR_01_a_directory_of_the_home_in_any_container_fails_the_check(copy, name, value):
+    """STK-14, SEC-129, USR-01: a service, the sweep, or the stack's executor given a directory of the user's home that is none of its own: the check fails, naming the container and `volumes`."""
     file, kept = copy / TEMPLATE, template(copy)
     assert re.search(rf"^  {name}:\s*$", kept, re.M), f"STK-30: the template has no container `{name}`"
     file.write_text(opened(kept, name, "volumes", value))
@@ -300,16 +301,16 @@ def test_STK_14_SEC_129_a_directory_of_the_home_in_another_container_than_the_ex
 
 @pytest.mark.parametrize("key, value", [("ports", '"127.0.0.1:19999:19999"'), ("volumes", '"/run/claude-sandbox:/run/claude-sandbox:ro"'), ("volumes", '"/run/claude-sandbox-host:/run/claude-sandbox-host:ro"'),
                                         ("volumes", '{type: bind, source: /run/claude-sandbox-stack/service.key, target: /run/service.key, read_only: true}'), ("network_mode", "host")], ids=["a port", "the broker's directory", "the stack's socket", "the service key", "the host's network"])
-def test_STK_14_SEC_123_the_users_executor_opened_fails_the_check(copy, key, value):
-    """STK-14, SEC-123, SVC-33, SEC-129: the user's executor given a published port, the broker's directory, the directory of the stack's socket, the service key or the host's network: the check fails, naming `user-executor` and the key."""
+def test_STK_14_SEC_123_the_stacks_executor_opened_fails_the_check(copy, key, value):
+    """STK-14, SEC-123, SVC-33, SEC-129: the stack's executor given a published port, the broker's directory, the directory of the stack's socket, the service key or the host's network: the check fails, naming `jobs` and the key."""
     file, kept = copy / TEMPLATE, template(copy)
-    assert re.search(r"^  user-executor:\s*$", kept, re.M), "STK-30: the template has no container `user-executor`"
-    file.write_text(opened(kept, "user-executor", key, value))
+    assert re.search(r"^  jobs:\s*$", kept, re.M), "STK-30: the template has no container `jobs`"
+    file.write_text(opened(kept, "jobs", key, value))
     try:
         verdict = arch.run_check(copy)
     finally:
         file.write_text(kept)
-    assert verdict.code != 0 and [ln for ln in verdict.out.splitlines() if "user-executor" in ln and re.search(rf"\b{key}\b", ln)], f"STK-14: {verdict.out[-1500:]}"
+    assert verdict.code != 0 and [ln for ln in verdict.out.splitlines() if "jobs" in ln and re.search(rf"\b{key}\b", ln)], f"STK-14: {verdict.out[-1500:]}"
 
 
 def test_STK_09_the_templates_version_is_past_that_of_the_step_before():
@@ -331,3 +332,8 @@ def test_STK_09_STK_29_the_templates_version_is_past_that_of_the_programs_that_m
     """STK-09, STK-29, STK-10: root's stack.py that makes the keys, the broker that gives the token, and the file that publishes one service's port come with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 7, that of steps 5.8 to 5.10 (5.1 had 5, and each pull request after it one more:
     REQUIREMENTS.md, Stage 5, Built together)."""
     assert template_version() > 7, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with root's programs of before, which mount the keys from the home"
+
+
+def test_STK_09_JOB_03_the_templates_version_is_past_that_of_the_programs_that_mounted_the_users_own_files():
+    """STK-09, JOB-03, USR-01, STK-08: root's stack.py without the option `mounts`, with the certificates and with `stack.export` and `stack.import`, and the file with the container `jobs`, come with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 9, that of step 6.1."""
+    assert template_version() > 9, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with root's programs of before, which mount the user's own files"

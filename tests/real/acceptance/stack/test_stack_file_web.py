@@ -1,6 +1,6 @@
 """The orchestrator driver, the web UI and its sign-in in the compose file that install-host.sh writes, for steps 5.8 to 5.10 of stage 5 (REQUIREMENTS.md › Services › The services' containers: STK-02, STK-09, STK-10, STK-11, STK-14, STK-30, STK-35; › The runs' networks: NET-09 to NET-11; › Installation and
 running: INST-144; SECURITY.md: SEC-107, SEC-110, SEC-122, SEC-124, SEC-129), over a host of stand-ins (installers.py): the file as it is written, less what the stack's options say (STK-28), which root's program adds: where the web UI is published, whether the web server is on `front` or on `signed` and whether there is a sign-in at all. So nothing here asks for those.
-And what `tests/unit/test_architecture.py` says of a driver's manifest, or the template, that opens one of the new containers (STK-14, CMP-14). The services', the user's executor and the sweep: test_stack_file.py. What the running containers are: test_stack_web*.py."""
+And what `tests/unit/test_architecture.py` says of a driver's manifest, or the template, that opens one of the new containers (STK-14, CMP-14). The services', the stack's executor and the sweep: test_stack_file.py. What the running containers are: test_stack_web*.py."""
 import contextlib
 import ipaddress
 import json
@@ -105,7 +105,7 @@ def test_SEC_124_the_sign_in_has_its_own_files_alone_and_no_value_in_the_file(fi
 # --- NET-10, NET-11, NET-09: the networks -----------------------------------------------------------------------------------------------------------------------------------------------------
 
 def test_NET_10_NET_11_the_containers_are_on_the_networks_that_are_theirs(file):
-    """NET-10, NET-11, STK-30 (ARCHITECTURE.md, The web UI's containers): the orchestrator driver on `services` alone; the web driver on `services` and on `web`; the web server on `web`, and of the others at most on `front` or `signed`, which the options say; the sign-in on neither `services` nor `web`; and no service, nor the sweep or the user's executor, on one of these."""
+    """NET-10, NET-11, STK-30 (ARCHITECTURE.md, The web UI's containers): the orchestrator driver on `services` alone; the web driver on `services` and on `web`; the web server on `web`, and of the others at most on `front` or `signed`, which the options say; the sign-in on neither `services` nor `web`; and no service, nor the sweep or the stack's executor, on one of these."""
     on = {name: networks(its) for name, its in file["services"].items()}
     assert on.get("orchestrator") == {"services"} and on.get("web") == {"services", "web"}, f"NET-10: {on.get('orchestrator')} {on.get('web')}"
     assert "web" in on["web-server"] and on["web-server"] <= {"web", "front", "signed"}, f"NET-11: {on['web-server']}"

@@ -10,6 +10,7 @@ from support.harness import checkout, load
 
 from acceptance import real_docker
 from acceptance.delegation_service import DELEGATION
+from acceptance.entered import Kept
 from acceptance.services import AGENT, CREDPROXY, DATA, STATE, Daemon, data_folder, manifest, needs_services, until
 
 access = load("drivers/web/tests/acceptance/test_access.py")
@@ -27,7 +28,7 @@ def ui(ui):  # noqa: F811  the shared one, with the other services beside it
     for 10 s (SVC-08). The sessions a test leaves are deleted while they still answer."""
     needs_services()
     env = {"PATH": f"{ui.tmp}/bin:{os.environ['PATH']}", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": ""}
-    others = [("credentials", "credentials"), (data_folder(), DATA), AGENT, CREDPROXY, DELEGATION]
+    others = [(data_folder(), DATA), AGENT, CREDPROXY, DELEGATION]
     started = [Daemon(ui.tmp, env, name=name, folder=folder).start(wait=False)
                for folder, name in others if manifest(folder) is not None]
     for d in started:
@@ -211,7 +212,7 @@ def test_WEB_110_PLG_32_a_runs_vs_code_outlives_a_restart_of_the_web_ui_server(o
     docker.parent.mkdir()
     docker.write_text(DOCKER)
     docker.chmod(0o755)
-    (home / ".config/claude-sandbox/projects/proj.json").write_text(
+    (Kept(home) / "projects/proj.json").write_text(
         json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"vs-code": {"enabled": True}}}))
     env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_run.engine(docker)}
     (home / "engine.sock").symlink_to(env["DOCKER_HOST"].removeprefix("unix://"))
@@ -267,7 +268,7 @@ def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_no_project_data_direct
     project's beside it), the run's VS Code container gets no bind at /project-data and no bind of
     anything under data/ (its /data stays its own data directory)."""
     real_docker.needed()
-    listing = ui.tmp / ".config/claude-sandbox/projects/proj.json"
+    listing = Kept(ui.tmp) / "projects/proj.json"
     config = json.loads(listing.read_text())
     config.setdefault("plugins", {})["data-mounts"] = {"enabled": True}
     listing.write_text(json.dumps(config))
@@ -312,7 +313,7 @@ def test_WEB_252_vs_code_for_no_run_or_a_run_of_no_session_is_answered_502_with_
 def test_WEB_252_vs_code_for_a_project_without_the_plugin_is_answered_502_naming_it(ui):
     """WEB-252: a run (its session running) of a project the vs-code plugin is not enabled for: 502, the
     reason naming it."""
-    (ui.tmp / ".config/claude-sandbox/projects/plain.json").write_text(
+    (Kept(ui.tmp) / "projects/plain.json").write_text(
         json.dumps({"group": "work", "repo": "https://github.com/o/plain.git"}))
     stand_in_docker(ui)
     a_run(ui, "0b0b0b", "plain")
@@ -350,7 +351,7 @@ def test_WEB_253_vs_code_while_its_part_of_the_view_has_not_come_is_held_then_50
     for a run whose session has ended is answered 502 at once (WEB-252)."""
     made = checkout(tmp_path / "checkout").with_the_pages_driver()
     made.plugin("slow-view", {"description": "slow", "scope": "project", "priority": 50, "requiredEnv": []}, SLOW)
-    (home / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps(
+    (Kept(home) / "projects/proj.json").write_text(json.dumps(
         {"group": "work", "plugins": {"vs-code": {"enabled": True}, "slow-view": {"enabled": True}}}))
     polling_from(home, made.root)  # the view's plugins, slow-view among them, the test's checkout's
     started = server("--port", 0, main=made.root / "drivers/web/main.py")

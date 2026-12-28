@@ -11,6 +11,8 @@ import subprocess
 import pytest
 from support.harness import REPO
 
+from acceptance.entered import Kept
+
 FADED = """e => { let o = 1, f = false;
     for (let n = e; n && n.nodeType === 1; n = n.parentElement) {
         const s = getComputedStyle(n); o *= parseFloat(s.opacity);
@@ -78,7 +80,7 @@ def test_WEB_54_a_roles_json_view_edits_the_roles_entry_of_roles_json(settings):
 
 def test_WEB_54_a_projects_json_view_edits_the_whole_file(settings):
     """WEB-54: a project form's JSON view holds the whole project file, and saving it writes it."""
-    file = settings.roles_file.parent / "projects/proj.json"
+    file = settings.kept / "projects/proj.json"
     held = json.loads(file.read_text())
     open_project(settings)
     settings.click(".modes button:has-text('JSON')")
@@ -94,7 +96,7 @@ def test_WEB_54_a_projects_json_view_edits_the_whole_file(settings):
 def test_WEB_56_saving_from_the_form_keeps_what_the_form_has_no_control_for(settings):
     """WEB-56: proj's file holds keys no control shows (in a-plugin's section, a plugin of no
     manifest); a setting changed in its form and saved: they are still there."""
-    file = settings.roles_file.parent / "projects/proj.json"
+    file = settings.kept / "projects/proj.json"
     held = json.loads(file.read_text())
     held.setdefault("plugins", {}).setdefault("a-plugin", {})["extra"] = [1, 2]
     held["plugins"]["retired"] = {"x": 1}
@@ -190,7 +192,7 @@ def test_WEB_275_the_role_form_has_a_switch_per_group_for_a_plugin_saved_to_grou
     """WEB-275: groups work and home; coder has the plugin leads enabled for work: the section of
     each group has its switch, on for work and off for home; switching home's on
     and work's off and saving writes groupSettings.<group>.plugins.leads.enabled."""
-    home = settings.roles_file.parent
+    home = settings.kept
     (home / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
     (home / "groups/home.json").write_text("{}")
     settings.roles_file.write_text(json.dumps({"coder": {"groupSettings": {"work": {"plugins": {"leads": {"enabled": True}}}}}}))
@@ -222,7 +224,7 @@ def test_WEB_275_ORC_222_the_role_form_has_a_switch_per_group_for_orchestrates_s
     plugin switched on): the section of each group has a switch for whether the role
     orchestrates it, on for work and off for home; switching home's on and work's off and saving
     writes groupSettings.<group>.orchestrates, the plugins' switches left as it was."""
-    home = settings.roles_file.parent
+    home = settings.kept
     (home / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
     (home / "groups/home.json").write_text("{}")
     settings.roles_file.write_text(json.dumps({"coder": {"groupSettings": {"work": {"orchestrates": True}}}}))
@@ -256,7 +258,7 @@ def test_WEB_275_the_role_form_has_a_switch_per_group_for_a_second_plugin_saved_
     """WEB-275 (a second plugin): groups work and home; coder has the plugin draws on for work: the section of each group
     has its switch beside leads', on for work and off for home; switching home's on
     and work's off and saving writes groupSettings.<group>.plugins.draws.enabled."""
-    home = settings.roles_file.parent
+    home = settings.kept
     (home / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
     (home / "groups/home.json").write_text("{}")
     settings.roles_file.write_text(json.dumps({"coder": {"groupSettings": {"work": {"plugins": {"draws": {"enabled": True}}}}}}))
@@ -287,7 +289,7 @@ def test_WEB_293_CFG_04_a_project_added_in_the_projects_sheet_gets_the_project_f
     settings.fill("input[name='new-project.work.repo']", "https://github.com/o/gadget.git")
     settings.click("[aria-label='Group work'] button.add")
     settings.wait_for_selector("[aria-label='Group work'] button[aria-label='Delete project gadget']")
-    written = json.loads((settings.roles_file.parent / "projects/gadget.json").read_text())
+    written = json.loads((settings.kept / "projects/gadget.json").read_text())
     assert written == {"group": "work", "repo": "https://github.com/o/gadget.git"}, \
         f"the project file is not its group and its own repo alone: {written}"
 
@@ -303,13 +305,11 @@ def test_WEB_191_saving_a_role_whose_model_is_no_longer_listed_saves_it_without_
     """WEB-191 (with WEB-190): group home runs an agent whose list of models (its manifest's `models` command, here the test's)
     no longer has the role's model: the dropdown shows none, and saving the role writes
     roles.json without home's model, the rest of the role kept."""
-    home = board.project.parent / ".config/claude-sandbox"
+    home = Kept(board.project.parent)
     roles = home / "roles.json"
     (board.web_json.parent / "agents/an-agent/host/models.py").write_text(MODELS)  # the server's checkout
     (home / "auth.json").write_text(json.dumps({"ds": {"type": "an-agent-token", "token": "sk-ds"}}))
-    (home / "auth.json").chmod(0o600)
     (home / "settings.json").write_text(json.dumps({"groups": ["work", "home"], "agents": {"an-agent": {"profiles": [{"name": "p", "auth": "ds"}]}}}))
-    (home / "groups").mkdir(exist_ok=True)
     (home / "groups/home.json").write_text(json.dumps({"agent": "an-agent", "agentProfile": "p"}))
     roles.write_text(json.dumps({"coder": {"label": "Coder", "groupSettings": {"home": {"model": "small-3-gone"}, "work": {"effort": "high"}}}}))
     open_role(board)
@@ -422,7 +422,7 @@ def test_WEB_146_a_list_of_roles_shows_a_role_roles_json_lacks_ticked_and_marked
     reviewer (not), none for lead, and one for ghost, ticked and marked as no such role; unticked
     and saved, ghost is gone from the list."""
     lead = {"groupSettings": {"work": {"plugins": {"leads": {"enabled": True, "roles": ["coder", "ghost"]}}}}}
-    settings.roles_file.write_text(json.dumps({"lead": lead, "coder": {}, "reviewer": {}}))
+    settings.roles_file.lay({"lead": lead, "coder": {}, "reviewer": {}})
     open_role(settings, "lead")
     settings.click("[data-nav='group-work']")
     name = "groupSettings.work.plugins.leads.roles"
@@ -445,8 +445,8 @@ def test_WEB_184_a_role_setting_naming_a_role_roles_json_lacks_shows_it_picked_a
     """WEB-184: this machine's settings name ghost (no role of roles.json) as the role something runs
     as (the plugin leads' runsAs, of type role): on the General sheet its dropdown has the roles by
     label (coder) and ghost, picked and marked as no such role; another picked and saved replaces it."""
-    machine = settings.roles_file.parent / "settings.json"
-    machine.write_text(json.dumps({"groups": ["work"], "plugins": {"leads": {"runsAs": "ghost"}}}))
+    machine = settings.kept / "settings.json"
+    machine.lay({"groups": ["work"], "plugins": {"leads": {"runsAs": "ghost"}}})
     settings.roles_file.write_text(json.dumps({"coder": {"label": "Coder"}}))
     settings.click("button[aria-label='General settings']")
     settings.wait_for_selector("dialog[open] form h2:text-is('General')")

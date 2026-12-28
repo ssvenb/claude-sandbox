@@ -113,7 +113,7 @@ def everywhere(host, name: str) -> str:
 
 
 def test_SEC_116_the_drivers_token_is_in_the_runs_container_alone(host, one):
-    """SEC-116, SBX-32: the secret of the run's container holds the driver's token (`driver`) and the holder's of this session (`holder`), the executor's its own (`token`); of the driver's, the holder's and the user's executor's tokens neither the executor's container nor the agent's has one, in
+    """SEC-116, SBX-32: the secret of the run's container holds the driver's token (`driver`) and the holder's of this session (`holder`), the executor's its own (`token`); of the driver's, the holder's and the stack's executor's tokens neither the executor's container nor the agent's has one, in
     a file or in a process's environment; the agent's has that of `container@<run>` and no other (SBX-36), which neither of the other two has; no container's definition has any, which whoever may ask Docker reads."""
     s = one()
     driver, holder = token(host, "driver"), f"holder@{s.id}"

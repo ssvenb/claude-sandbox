@@ -24,6 +24,9 @@ auth.json, auth-files/<entry>/<field without File>). Nothing of the product read
                                 (`authentications`), `authentication-files`, blobs (entry, field), and `signing`, one record; agent `logins`, blobs (agent)
     an export's FILE (CFG-31)   {"settings": {…}, "roles": {…}, "groups": {name: {…}}, "projects": {name: {…}}, "authentications": {name: {…}}, "authentication-files": {name: {field: base64}}},
                                 the field by its whole name (`credentialFile`); an import takes any of these left out
+    the broker's operations     `stack.export` {} → that object; `stack.import` {"what": such an object} → a list of texts, what was put there, by which run.sh prints one line each: `settings`, `roles`,
+                                `group <name>`, `project <name>`, `authentication <name>`, `file <entry>/<field>`; or refused as every operation is, {"error": text}, the text naming each thing at fault
+    the stack's option          `certificates` (STK-37): {path below /usr/local/share/ca-certificates: base64}
 """
 from __future__ import annotations
 
@@ -124,7 +127,8 @@ def put(home, new: dict) -> None:
     kept = authentications(home, read="auth").get("ok") or {}
     for name in sorted(set(there) - set(new["projects"])):
         did(f"project:{name} (removed)", settings(home, remove=f"project:{name}"))
-    did("auth", authentications(home, save="auth", value=new["authentications"]))
+    if new["authentications"] or kept.get("config"):
+        did("auth", authentications(home, save="auth", value=new["authentications"]))
     for name, files in new["authentication-files"].items():
         for field, data in files.items():
             did(f"file {name}/{field}", authentications(home, file=[name, field], data=data))
@@ -169,3 +173,107 @@ def of_the_project(args) -> list:
     """A run's arguments, `--project project` before them where they name neither a project nor a project group: since step 6.2 no run is started without one of the two (CFG-20)."""
     args = [str(a) for a in args]
     return args if {"--project", "--group"} & set(args) else ["--project", PROJECT, *args]
+
+
+# --- what is kept, by the names it had as files: for tests of a server, which look at what a save left and change it beside the server ------------------------
+
+FILES = {"settings.json": "system", "roles.json": "roles", "auth.json": "auth"}
+
+
+class Kept:
+    """What the services of `home` keep of what the user has entered: `kept / "roles.json"`, `/ "settings.json"`, `/ "groups/<name>.json"`, `/ "projects/<name>.json"`, `/ "auth.json"` and
+    `/ "auth-files/<entry>/<field without File>"`, each a Held. Until the services keep it (keeps()) each is the file of that name in the settings directory `~/.config/claude-sandbox`."""
+
+    def __init__(self, home):
+        self.home, self.new = Path(home), False
+
+    def moved(self) -> bool:
+        self.new = self.new or keeps(self.home)
+        return self.new
+
+    def __truediv__(self, name) -> Held:
+        return Held(self, str(name))
+
+
+class Held:
+    """One of them, with the names of pathlib's: `.read_text()` (JSON's text; FileNotFoundError where there is none), `.read_bytes()`, `.write_text(text)` entered as a driver enters it,
+    `.unlink()`, `.exists()`; `.lay(value)`: what no save would take, laid in the storage port beside the service, which is taken to read what it keeps at each request."""
+
+    def __init__(self, kept: Kept, name: str):
+        self.kept, self.name, self.file = kept, name, kept.home / ".config/claude-sandbox" / name
+        folder, _, rest = name.partition("/")
+        self.what = FILES.get(name) or f"{folder.removesuffix('s')}:{rest.removesuffix('.json')}"
+        self.entry = (rest.partition("/")[0], rest.partition("/")[2] + "File") if folder == "auth-files" else None
+
+    def __truediv__(self, name) -> Held:
+        return Held(self.kept, f"{self.name}/{name}")
+
+    def __str__(self) -> str:
+        return self.name
+
+    def _port(self, op: str, **more):
+        if self.entry:
+            return store(self.kept.home, "credentials").ask(f"blob.{op}", {"collection": "authentication-files", "key": list(self.entry), **more})
+        if self.what == "auth":
+            return store(self.kept.home, "credentials").ask(f"record.{op}", {"collection": "authentications", "key": ["authentications"], **more})
+        return store(self.kept.home, "sandbox").ask(f"record.{op}", {"collection": "settings", "key": [self.what.replace(":", "/")], **more})
+
+    def read_bytes(self) -> bytes:
+        if not self.kept.moved():
+            return self.file.read_bytes()
+        found = self._port("get") if self.entry or self.what == "auth" else settings(self.kept.home, read=self.what).get("ok")  # the port, for a secret, which no service answers
+        if found is None:
+            raise FileNotFoundError(self.name)
+        return found if self.entry else json.dumps(found["value"] if self.what == "auth" else found).encode()
+
+    def read_text(self) -> str:
+        return self.read_bytes().decode()
+
+    def exists(self) -> bool:
+        try:
+            self.read_bytes()
+        except FileNotFoundError:
+            return False
+        return True
+
+    def write_bytes(self, data: bytes) -> None:
+        if not self.kept.moved():
+            for folder in (self.file.parent.parent, self.file.parent):
+                folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self.file.write_bytes(data)
+            if self.entry or self.what == "auth":
+                self.file.chmod(0o600)
+            return
+        if self.entry:
+            said = authentications(self.kept.home, file=list(self.entry), data=base64.b64encode(data).decode())
+        else:
+            said = (authentications if self.what == "auth" else settings)(self.kept.home, save=self.what, value=json.loads(data))
+        if "ok" not in (said or {}):
+            raise Refused(self.name, (said or {}).get("error") or {"kind": "none", "message": str(said)})
+
+    def write_text(self, text: str) -> None:
+        self.write_bytes(text.encode())
+
+    def lay(self, value) -> None:
+        if not self.kept.moved():
+            self.write_text(json.dumps(value))
+        else:
+            self._port("put", value=value)
+
+    def unlink(self) -> None:
+        if not self.kept.moved():
+            return self.file.unlink()
+        said = authentications(self.kept.home, remove=f"file:{'/'.join(self.entry)}") if self.entry else settings(self.kept.home, remove=self.what)
+        assert "ok" in said, f"USR-19: {self.name} is not removed: {said}"
+        return None
+
+
+def served(home, env: dict, root) -> object:
+    """For a fixture that starts a server's services one by one: the credentials service of `home` beside them where none answers yet (its Daemon, to stop, else None), and what the fixture has written into
+    `~/.config/claude-sandbox` entered, where the services keep it and nothing is entered yet."""
+    from acceptance.services import service_daemon
+    started = service_daemon(home, (CREDENTIALS, CREDENTIALS), env, root=root)
+    folder = Path(home) / ".config/claude-sandbox"
+    if keeps(home) and (folder / "settings.json").is_file() and not settings(home, read="system").get("ok"):
+        put(home, staged(folder))
+    return started

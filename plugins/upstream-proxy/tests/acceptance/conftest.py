@@ -23,11 +23,13 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
+import jwt
 import pytest
 from support.standins import AN_AGENT, ANOTHER_AGENT
 from acceptance import on_its_own
 from acceptance.checkout import TOK
 from acceptance.credproxy import Door
+from acceptance.entered import of_the_project
 from acceptance.services import STATE, agents_creates, settings_of
 
 MOUNT = "/run/credential-proxy/upstream-proxy"
@@ -205,7 +207,7 @@ def net(tmp_path):
 class Google:
     """Google's token endpoint (application default credentials: an authorized user's refresh token),
     IAM's generateAccessToken (impersonation), STS (workload identity federation, access
-    boundaries) and the resource manager (a federated credential's project). Each token says how it was minted: ya29.user-<refresh token>, ya29.wif-<subject
+    boundaries) and the resource manager (a federated credential's project). Each token says how it was minted: ya29.user-<refresh token>, ya29.key-<the account whose key it is>, ya29.wif-<subject
     token>, ya29.sa-<account>-by-<the caller's token>, ya29.down-<the token downscoped>.
     `refuse[host] = status` makes that host refuse; `lifetime` is each token's, in seconds."""
 
@@ -223,8 +225,9 @@ class Google:
     def oauth(self, seen):
         if refused := self._refused(seen):
             return refused
+        whose = f"user-{seen.form['refresh_token']}" if "refresh_token" in seen.form else f"key-{jwt.decode(seen.form['assertion'], options={'verify_signature': False})['iss']}"
         return 200, {"Content-Type": "application/json"}, {
-            "access_token": f"ya29.user-{seen.form.get('refresh_token')}", "expires_in": self.lifetime,
+            "access_token": f"ya29.{whose}", "expires_in": self.lifetime,
             "token_type": "Bearer"}
 
     def iam(self, seen):
@@ -264,10 +267,10 @@ def google(net):
 # --- the run ----------------------------------------------------------------------------------
 
 @pytest.fixture
-def proxy_sb(sb, short_tmp, net):
-    """A project whose runs' host proxies live under a short TMPDIR, reach only the stand-in network,
-    and read `auth` (an authentication file only its owner may read) — application default
-    credentials: an authorized user's, refresh token "adc"."""
+def proxy_sb(sb, short_tmp, net, credentials_service):  # noqa: F811  the fixture, by name
+    """A project whose runs' host proxies live under a short TMPDIR and reach only the stand-in network; `.auth(entries)` enters the
+    authentications, `.credential(entry, file)` an entry's credentialFile (None: takes it out), each from then on; `.lay(entries)` such as no save would take. This machine's user has a Google login of
+    their own too, refresh token "adc", which nothing goes by (USR-14)."""
     sb.env["TMPDIR"] = str(short_tmp)
     sb.env.update(net.env())
     adc = sb.tmp / "adc.json"
@@ -275,18 +278,32 @@ def proxy_sb(sb, short_tmp, net):
                                "refresh_token": "adc"}))
     sb.env["GOOGLE_APPLICATION_CREDENTIALS"] = str(adc)
     sb.env["CLOUDSDK_CONFIG"] = str(sb.tmp / "no-gcloud")
-    # The settings directory (SET-31): auth.json, and where sb.config writes the sandbox's files.
     settings_of(sb)
-    sb.auth = lambda entries, mode=0o600: write_auth(sb, entries, mode)
+    sb.auth = lambda entries: write_auth(sb, entries)
+    sb.credential = lambda entry, file: write_credential(sb, entry, file)
+    sb.lay = credentials_service.lay_authentications
     sb.auth({})
     return sb
 
 
-def write_auth(sb, entries: dict, mode: int = 0o600) -> Path:
-    file = Path(sb.env["SANDBOX_SETTINGS_DIR"]) / "auth.json"  # the settings directory's (SET-31)
+def write_auth(sb, entries: dict) -> None:
+    file = settings_of(sb) / "auth.json"
     file.write_text(json.dumps(entries))
-    file.chmod(mode)
-    return file
+    file.chmod(0o600)
+    if hasattr(sb, "enter"):  # once there are services to keep it (services.py's Pending)
+        sb.enter()
+
+
+def write_credential(sb, entry: str, file: dict | None) -> None:
+    place = settings_of(sb) / "auth-files" / entry / "credential"
+    place.parent.mkdir(parents=True, exist_ok=True)
+    if file is None:
+        place.unlink()
+    else:
+        place.write_text(json.dumps(file))
+        place.chmod(0o600)
+    if hasattr(sb, "enter"):
+        sb.enter()
 
 
 def routes_config(*routes, **settings) -> dict:
@@ -427,7 +444,7 @@ def run_sh(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by n
         if settings is not None:
             config["plugins"] = {"upstream-proxy": settings}
         sb.config(config)
-        done = subprocess.run(runs.command(), cwd=sb.cwd, env=sb._env({"AGENT": agent}), capture_output=True,
+        done = subprocess.run([*runs.command(), *of_the_project([])], cwd=sb.cwd, env=sb._env({"AGENT": agent}), capture_output=True,
                               text=True, timeout=120, check=False)
         created = agents_creates(FakeDocker(sb.tmp / "fake-docker").calls())
         return done, ({**created[-1][2], "name": created[-1][1]} if created else None)

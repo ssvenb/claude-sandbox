@@ -15,6 +15,7 @@
     {"part": "the stack's host: the stack's volume, and what a migration copies into it", "take": ["real/acceptance/stack/test_stack_volume.py", "acceptance/test_migration_copy.py"]},
     {"part": "the stack's host: the migration from the version before", "take": ["real/acceptance/stack/test_stack_update.py", "acceptance/test_migration_cases.py"], "dist": "load"},
     {"part": "the stack's host: a migration's copy that does not go through at once", "take": ["acceptance/test_migration_copy_cases.py"], "dist": "load"},
+    {"part": "the stack's host: a migration of what the user had entered", "take": ["acceptance/test_migration_settings.py"]},
     {"part": "the installers", "take": ["integration/test_install.py", "acceptance/test_build_cache.py", "real/acceptance/repository/test_host_prerequisites.py", "acceptance/test_install_host.py", "real/acceptance/repository/test_install_sh.py", "acceptance/test_logging_installers.py", "acceptance/test_migration_install.py", "acceptance/test_migration_install_host.py", "real/acceptance/repository/test_services_install.py", "real/acceptance/stack/test_stack_install.py", "real/acceptance/stack/test_stack_options.py", "real/acceptance/repository/test_units.py"], "dist": "load"},
     {"part": "the host image for the registry", "take": ["real/acceptance/repository/test_ci_host_image.py"], "dist": "load"},
     {"part": "the stack's host: the keys, and run.sh", "take": ["real/acceptance/stack/test_stack_secrets.py", "real/acceptance/stack/test_stack_run_sh.py"]},

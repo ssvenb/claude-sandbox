@@ -52,7 +52,7 @@ def test_STK_06_STK_05_install_sh_builds_the_host_image_then_brings_the_stack_up
     asked = [a for a in user.stack.asked if a["op"] in CHANGES]
     assert [a["op"] for a in asked if a["args"].get("tag", "").partition(":")[0] != "claude-sandbox-web-server"] == ["image.build", "stack.up"] and asked[-1]["op"] == "stack.up", f"STK-06: {[a['op'] for a in asked]}"
     asked = [asked[0], asked[-1]]
-    assert asked[0]["args"]["tag"].partition(":")[0] in ("claude-sandbox-host", "claude-sandbox-web-server") and set(asked[1]["args"]) <= {"without", "web", "mounts", "environment", "flags"} and {"mounts", "environment"} <= set(asked[1]["args"]), f"STK-28: {asked[1]}"
+    assert asked[0]["args"]["tag"].partition(":")[0] in ("claude-sandbox-host", "claude-sandbox-web-server") and "mounts" not in asked[1]["args"] and {"certificates", "environment"} <= set(asked[1]["args"]), f"STK-28: {asked[1]}"
     context = built(user)["context"]
     assert "Dockerfile" in context, context[:20]
     there = sorted(p.name for p in (user.home / STATE).rglob("*"))
@@ -142,8 +142,8 @@ def test_STK_05_every_manifests_host_packages_are_named_in_the_images_recipe(use
     assert not missing, f"STK-05: the recipe installs no {missing}"
 
 
-def test_STK_30_INST_25_an_install_registers_no_unit_of_a_service_the_users_executor_or_the_sweep(user):
-    """STK-01, STK-30, JOB-03, SVC-63: a fresh installation has no user unit of a service's, the user's executor's or the sweep's, and install.sh registers and starts none."""
+def test_STK_30_INST_25_an_install_registers_no_unit_of_a_service_the_stacks_executor_or_the_sweep(user):
+    """STK-01, STK-30, JOB-03, SVC-63: a fresh installation has no user unit of a service's, the stack's executor's or the sweep's, and install.sh registers and starts none."""
     done = ok(user.go())
     named = [c for c in calls(done, "systemctl --user enable", "systemctl --user start", "systemctl --user restart") if set(UNITS) & set(c.split())]
     assert not named and not [p for p in user.user_units().rglob("*") if p.name in UNITS], f"STK-30: {named}"
@@ -197,8 +197,8 @@ def test_STK_05_a_build_that_fails_stops_it_and_leaves_the_stack(user):
 
 
 def test_STK_06_SVC_08_containers_that_do_not_answer_within_60_s_are_each_named(user):
-    """STK-06: the stack is up, and two services, the user's executor, the web server and the orchestrator driver are not ready (`stack.status`): after 60 s install.sh stops with exit status 1 and a message that names the five, with the commands that say more of each, and no other container."""
-    for name in ("poll", "plugin-data", "user-executor", "web-server", "orchestrator"):
+    """STK-06: the stack is up, and two services, the stack's executor, the web server and the orchestrator driver are not ready (`stack.status`): after 60 s install.sh stops with exit status 1 and a message that names the five, with the commands that say more of each, and no other container."""
+    for name in ("poll", "plugin-data", "jobs", "web-server", "orchestrator"):
         user.stack.silent(name)
     began = time.monotonic()
     said = stops(user.go(), *where_to_look("poll"), *where_to_look("plugin-data"), EXECUTORS_LINES, "sudo journalctl -t claude-sandbox-web-server", "sudo journalctl -t claude-sandbox-orchestrator")

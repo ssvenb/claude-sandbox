@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from acceptance.entered import Kept
+
 BAD = [
     # TOK-38: permissions not a map of repository permissions to read or write.
     ([{"kind": "github-app", "auth": "coder", "permissions": {"issues": "admin"}}], "tokens[0]"),
@@ -20,11 +22,8 @@ BAD = [
 
 @pytest.fixture
 def put_tokens(ui):
-    auth = ui.tmp / ".config/claude-sandbox/auth.json"
-    auth.parent.mkdir(parents=True, exist_ok=True)
-    auth.write_text(json.dumps({"coder": {"type": "github-app", "appId": "1"}, "data": {"type": "gcp-service-account"}}))
-    auth.chmod(0o600)
-    file = ui.tmp / ".config/claude-sandbox/roles.json"
+    (Kept(ui.tmp) / "auth.json").write_text(json.dumps({"coder": {"type": "github-app", "appId": "1"}, "data": {"type": "gcp-service-account", "serviceAccount": "sa@p.iam.gserviceaccount.com"}}))
+    file = Kept(ui.tmp) / "roles.json"
 
     def put(tokens):
         return ui("/api/roles/coder", json.dumps(

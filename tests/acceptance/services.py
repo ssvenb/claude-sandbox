@@ -1279,7 +1279,7 @@ class Pending:
             self.project(path)
             self.enter()
             return path
-        sb.config = config
+        sb.config, sb.write_config, sb.enter = config, made, self.enter  # the second: written alone, for a test that changes it before it is entered
 
     def folder(self) -> Path:
         """The directory of the test's that has what the user is to have entered."""
@@ -1306,6 +1306,15 @@ class Pending:
         entered.keep_login(self.sb.home, agent, data)
         if was:
             self.agent.start()
+
+    def lay_authentications(self, entries: dict) -> None:
+        """The authentication file holds this, which no save would take (an entry that lacks a field, say, as the migration may leave one, MIG-19): laid while the credentials service is stopped."""
+        (self.folder() / "auth.json").write_text(json.dumps(entries))
+        if self.daemon is None or not entered.keeps(self.daemon.home):
+            return
+        self.daemon.stop()
+        entered.store(self.daemon.home, "credentials").ask("record.put", {"collection": "authentications", "key": ["authentications"], "value": entries})
+        self.daemon.start()
 
     @property
     def daemons(self) -> list:

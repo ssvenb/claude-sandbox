@@ -5,6 +5,7 @@ import os
 import pytest
 from support.standins import beside
 
+from acceptance.entered import served
 from acceptance.services import ENVIRONMENT, credentials_service, pytest_runtest_call, user_executor  # noqa: F401
 
 
@@ -17,6 +18,16 @@ def standins(monkeypatch):
     for interface, root in zip((plugins, agents), beside(component)):
         monkeypatch.setattr(interface, "ROOT", root)
     return component
+
+
+@pytest.fixture
+def ui(ui):  # noqa: F811  the shared one, by name
+    """The server with its services (support.web_fixtures), the credentials service among them, and what that fixture wrote entered (acceptance/entered.py)."""
+    env = {"PATH": f"{ui.tmp}/bin:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": ""}
+    daemon = served(ui.tmp, env, ui.root)
+    yield ui
+    if daemon is not None:
+        daemon.stop()
 
 
 @pytest.fixture

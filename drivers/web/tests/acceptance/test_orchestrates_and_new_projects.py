@@ -12,11 +12,13 @@ import json
 
 import pytest
 
+from acceptance.entered import Kept
+
 URL = "https://github.com/o/gadget.git"
 
 
 def home(ui):
-    return ui.tmp / ".config/claude-sandbox"
+    return Kept(ui.tmp)
 
 
 def roles_info(ui):

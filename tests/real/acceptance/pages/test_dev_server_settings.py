@@ -7,6 +7,8 @@ import json
 
 import pytest
 
+from acceptance.entered import Kept
+
 SETTING = '.plugins["dev-server"]'
 COMMAND = "npm run dev -- --host 0.0.0.0 --port 5173"
 
@@ -14,7 +16,7 @@ COMMAND = "npm run dev -- --host 0.0.0.0 --port 5173"
 @pytest.fixture
 def saving(ui):
     """save(dev_server): PUT the project's configuration with these dev-server settings: (status, said)."""
-    file = ui.tmp / ".config/claude-sandbox/projects/proj.json"
+    file = Kept(ui.tmp) / "projects/proj.json"
     base = json.loads(file.read_text())
 
     def save(settings):

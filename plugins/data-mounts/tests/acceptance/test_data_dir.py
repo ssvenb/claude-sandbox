@@ -3,11 +3,13 @@ SEC-18, SEC-19)."""
 import os
 import shutil
 import stat
+import subprocess
 
 import pytest
 from support.harness import REPO
 
-from acceptance.data_dir import DATA, PROBE, binds_at, created, is_rw, project_file, said, the_runs_container
+from acceptance.checkout import BASE
+from acceptance.data_dir import DATA, binds_at, created, is_rw, the_runs_container
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -78,20 +80,13 @@ def test_SEC_19_without_data_mounts_nothing_of_data_is_mounted(cred):
 
 # --- DM-04: a project's name that is no directory of its own -------------------------------------------
 
-@pytest.mark.parametrize("file, name", [(".json", ""), ("..json", "."), ("...json", "..")])
-def test_DM_04_a_bad_project_name_is_refused_by_the_sandbox_service_before_the_container_starts(cred, file, name):
-    """DM-04 (SECURITY.md), SBX-09: the project's name empty, `.` or `..` (its file .json, ..json,
-    ...json): the sandbox service refuses the pass_data_dir call (the kind `refused`), makes and mounts
-    nothing, and the run (data-mounts enabled) stops with an error message before its container starts.
-    (A name holding a `/` or a NUL cannot come from a file's name or a variable of the environment.)"""
-    cred.plugin("probe", PROBE, priority=10)
-    named = project_file(cred, file)
-    done = cred("probe", "data-mounts", PROJECT_CONFIG_FILE=str(named))
-    got = said(done)
-    assert got.get("kind") == "refused", f"DM-04: the project name {name!r}: pass_data_dir answered {got}"
-    assert done.returncode != 0, f"DM-04: the run with the project name {name!r} did not stop:\n{done.said}"
-    assert not done.created, f"DM-04: the container was created for the project name {name!r}"
-    assert done.said.strip(), "DM-04: the run stopped without an error message"
-    share = cred.sb.home / ".local/share"
-    assert not (share / "claude-sandbox").exists() or list((share / "claude-sandbox").rglob("*")) == [], \
-        f"DM-04: made for the project name {name!r}: {list((share / 'claude-sandbox').rglob('*'))}"
+@pytest.mark.parametrize("name", ["", ".", "..", "a/b", "../other"])
+def test_DM_04_CFG_21_a_run_of_a_project_whose_name_is_no_directory_of_its_own_stops_and_nothing_is_made(cred, name):
+    """DM-04 (SECURITY.md), CFG-21: `--project` with a name that is empty, `.` or `..`, or holds a `/`: the run stops with an error message before its container starts, and nothing is made where
+    the projects' data lies. (That the sandbox service itself refuses such a name: its own test_data_dir.py.)"""
+    cred.sb.config({**BASE, "plugins": {"data-mounts": {"enabled": True}}})
+    done = subprocess.run([*cred.copy.command, "--project", name, "--run-id", cred.sb.env["RUN_ID"]], cwd=cred.sb.cwd, env=cred.sb._env({}), capture_output=True, text=True, timeout=120, check=False)
+    assert done.returncode != 0 and done.stderr.strip(), f"DM-04: the run of the project {name!r} did not stop with a message: exit status {done.returncode}:\n{done.stdout}{done.stderr}"
+    assert not created(cred), f"DM-04: a container was created for the project {name!r}"
+    share = cred.sb.home / ".local/share/claude-sandbox"
+    assert not share.exists() or not list(share.rglob("*")), f"DM-04: made for the project {name!r}: {list(share.rglob('*'))}"

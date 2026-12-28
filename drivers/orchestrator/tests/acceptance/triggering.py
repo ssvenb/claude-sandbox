@@ -21,7 +21,7 @@ import time
 import pytest
 from support.harness import REPO
 
-from acceptance.delegation_service import Delegating, reaching, run_env
+from acceptance.delegation_service import Delegating, entering, reaching, run_env
 from acceptance.planning import Planner
 from acceptance.polling import Served
 from acceptance.services import host_environment, SANDBOX, STATE, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
@@ -57,7 +57,7 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
     source emitting `events` on each call, called again every second until `until()` holds;
     `hub.sent(sid)`: what the session was sent after its task; `hub.restart()`: the delegation
     service and the orchestrator driver started anew (`hub.service`, a Delegating); `hub.err()`: the
-    driver's log so far; `hub.served`: the polling service; `hub.executed(env)`: another user's executor in the place of the one there, its environment `env`."""
+    driver's log so far; `hub.served`: the polling service; `hub.enter()`: what the test wrote into `hub.settings` entered (entered.py)."""
     needs_services()
     settings = tmp_path / "settings"
     (settings / "projects").mkdir(parents=True)
@@ -77,11 +77,12 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
         monkeypatch.delenv(name, raising=False)
     host_environment(home, os.environ)
     prepare(home, dict(os.environ))  # the service key (SVC-29)
-    executors = [Planner(home)]  # the user's executor for the runs' plans (USR-02) and the settings (USR-19); for the polling service `served` has another
+    executors = [Planner(home)]  # the stack's executor for the runs' plans (USR-02) and the settings (USR-19); for the polling service `served` has another
     request.addfinalizer(lambda: executors[-1].stop())
     daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}, executor=False)  # what the stand-in run goes by is in its container's environment
     if daemon is not None:
         request.addfinalizer(daemon.stop)
+    enter = entering(home, settings, request)
     (tmp_path / "poll").mkdir()
     served = Served(tmp_path / "poll", monkeypatch, dict(os.environ))
     request.addfinalizer(served.stop)
@@ -110,7 +111,8 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
 
     def roles(given):
         (settings / "roles.json").write_text(json.dumps(given))
-    h.roles = roles
+        enter()
+    h.roles, h.enter = roles, enter
 
     def record_file(run_id):
         return home / STATE / "runs" / f"{run_id}.json"  # where the sandbox service keeps it (SVC-10, SBX-17)
@@ -183,12 +185,6 @@ def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
         """The delegation service and the orchestrator driver stopped and started again, in the same HOME."""
         h.service.restart()
     h.restart = restart
-
-    def executed(env):
-        """The user's executor stopped, and another started with `env` in its place."""
-        executors[-1].stop()
-        executors.append(Planner(home, env))
-    h.executed = executed
 
     h.err = h.service.orchestrator.said
     yield h

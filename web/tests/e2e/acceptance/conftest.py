@@ -12,6 +12,7 @@ from support.harness import load
 from support.standins import AGENTS, A_PLUGIN, PLUGINS
 
 from acceptance.checkout import TOK, handed_little, stood_in
+from acceptance.entered import Kept, keep_login, served
 from acceptance.services import commit, needs_services, own_block  # noqa: F401
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -37,19 +38,22 @@ def _ports_of_its_own(own_block):  # noqa: F811  the fixture, by name
 
 @pytest.fixture(autouse=True)
 def _a_login_of_the_agents(tmp_path):
-    """Each test's home has a login of the stand-in agent's, as a user's has who signed in: without one the dashboard, which finds the agent signed out (AGS-17), asks on every page whether to sign in; with it and no
+    """The agent service keeps a login of the stand-in agent's, as one does of a user who signed in: without one the dashboard, which finds the agent signed out (AGS-17), asks on every page whether to sign in; with it and no
     image on that machine, the check cannot tell whether it is good, and the dashboard asks nothing (SBX-59, WEB-250)."""
     login = tmp_path / ".an-agent/login.json"
     login.parent.mkdir(mode=0o700, exist_ok=True)
     login.write_text("{}")
     login.chmod(0o600)
+    keep_login(tmp_path, "an-agent", "{}")
 
 
 @pytest.fixture
 def board(board):
-    """web/tests/e2e/conftest.py's. The page asks for /api/state every 3 s to its end: an answer a test's route is still making up as
+    """web/tests/e2e/conftest.py's, what it wrote entered (acceptance/entered.py). The page asks for /api/state every 3 s to its end: an answer a test's route is still making up as
     the browser goes would be an error of the test's teardown."""
-    handed_little(board.web_json.parent)  # the server's checkout
+    root = board.web_json.parent  # the server's checkout
+    handed_little(root)
+    served(board.project.parent, {}, root)
     yield board
     board.unroute_all(behavior="ignoreErrors")
 
@@ -119,10 +123,9 @@ def recorded(tmp_path, short_tmp):
     from acceptance.services import ADDRESSES, Block, Pending, end_strays
     from support.harness import Sandbox
 
-    board_settings = tmp_path / ".config/claude-sandbox"
-    board_settings.mkdir(parents=True, exist_ok=True)
+    # The board's: roles.json is entered with the board where it is made after this, and here where it is there already.
+    board_settings = Kept(tmp_path)
     (board_settings / "roles.json").write_text(json.dumps(ROLES))
-    (board_settings / "projects").mkdir(exist_ok=True)
     machine = Sandbox(short_tmp)
     for name in ("RUN_ID", "RUN_DATE", "RESUME"):
         machine.env.pop(name, None)
@@ -155,6 +158,7 @@ def recorded(tmp_path, short_tmp):
             (board_settings / "projects/other.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/other.git"}))
         if not started:
             services.start(wait=True)
+            services.enter()
             started.append(True)
         machine.docker()
         argv = [*args] if "--resume" in args else [*args, "--run-id", run_id]

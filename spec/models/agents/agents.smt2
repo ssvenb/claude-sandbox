@@ -185,7 +185,7 @@
 (clause AGT-06@936278435bb9 (and up claude by-token) (credential token))
 (clause AGT-06@936278435bb9 (and up claude by-login) (credential login))
 (clause AGT-06@936278435bb9 (and up claude by-plugin) (credential plugin))
-(clause AGT-08@ee61e909111d (and up claude own-cred) (credential-in-container none))
+(clause AGT-08@f95e2d9a337b (and up claude own-cred) (credential-in-container none))
 (clause AGT-09@63c044652e4f (and up claude terminal) (ui terminal-cli))
 (clause AGT-09@63c044652e4f (and up claude terminal briefing) (system-prompt briefing))
 (clause AGT-09@63c044652e4f (and up claude terminal (not briefing)) (system-prompt none))
@@ -230,7 +230,7 @@
 (clause AGT-33@7f39d0a6084d (and up copilot by-token) (credential token))
 (clause AGT-33@7f39d0a6084d (and up copilot by-login) (credential login))
 (clause AGT-33@7f39d0a6084d (and up copilot by-plugin) (credential plugin))
-(clause AGT-36@6152e9a7d22a (and up copilot own-cred) (credential-in-container none))
+(clause AGT-36@c21cbeaf2240 (and up copilot own-cred) (credential-in-container none))
 (clause AGT-37@f22603f74fa2 (and up copilot terminal) (ui terminal-cli))
 (clause AGT-37@f22603f74fa2 (and up copilot terminal briefing task) (first-message briefing-task))
 (clause AGT-37@f22603f74fa2 (and up copilot terminal briefing (not task)) (first-message briefing-wait))
@@ -278,4 +278,4 @@
 
 ; --- SECURITY.md: Agents › deepseek ----------------------------------------------------------------------
 
-(clause AGT-65@d93ee8504167 (and up deepseek auth-set) (credential-in-container none))
+(clause AGT-65@f6bffe73b5c0 (and up deepseek auth-set) (credential-in-container none))

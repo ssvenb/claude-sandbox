@@ -125,7 +125,7 @@
 (clause UPX-13@c7fe4ebd1601 (and up gcp (not cred-file)) (mint-with own-identity))
 (clause UPX-13@c7fe4ebd1601 (and relayed gcp) (sent token-bearer))
 (not-modelled UPX-14@7e26921faee9 "a precondition in Google Cloud's IAM, not the sandbox's behaviour; a missing grant is UPX-23's stop")
-(clause UPX-15@3801fdabe983 (and up gcp boundary) (downscoped yes))
+(clause UPX-15@3e0aaf727ed9 (and up gcp boundary) (downscoped yes))
 (clause UPX-23@fe4eae45e0f0 (and runs gcp (not mint-ok)) (startup stops))
 (clause UPX-16@ee405656763b (and request lists permitted) (allowlist passes))
 (clause UPX-16@ee405656763b (and request lists (not permitted)) (allowlist refuses) (answer r403))

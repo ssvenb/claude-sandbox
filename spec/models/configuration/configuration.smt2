@@ -176,7 +176,7 @@
 
 ; --- Configuration › Project file -------------------------------------------------------------------------
 
-(not-modelled CFG-01@df0e3b891d46 "a standalone fact: where a project's settings are read from and how the file is laid out")
+(not-modelled CFG-01@8418a1d82436 "a standalone fact: where a project's settings are read from and how the file is laid out")
 (clause CFG-02@79a74e7bb353 (or (= source src-files) (= source src-set)) (setting-from taken))
 (clause CFG-02@79a74e7bb353 (not (or (= source src-files) (= source src-set))) (setting-from ignored))
 (clause CFG-03@df47d6f2841a by-project (project-file named))
@@ -193,7 +193,7 @@
 (clause CFG-20@5bfcbe7681d4 (= start st-neither) (project-file refused) (run refused))
 (not-modelled CFG-12@af6670d4841d "a standalone fact: what a project file may leave out; CFG-19 refuses one without a group")
 (not-modelled CFG-17@e9f821c91b36 "a standalone fact: CFG-15 gives a plugin its fallback where there is no project file")
-(not-modelled CFG-13@e6bf8b5782b4 "a standalone fact: what crosses into the container, no outcome of the configuration")
+(not-modelled CFG-13@b1329a7b9834 "a standalone fact: what crosses into the container, no outcome of the configuration")
 (clause CFG-18@4083363f8416 misplaced (run refused))
 (clause CFG-26@410e0b0e8313 undeclared (run refused))
 (not-modelled CFG-27@62836918374f "says only what does not refuse the run; no requirement of these sections says the run goes on")

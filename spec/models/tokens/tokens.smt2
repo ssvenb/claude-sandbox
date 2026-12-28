@@ -253,7 +253,7 @@
 
 (clause TOK-01@b68300b58504 tok-on (token-auth runs))
 (not-modelled TOK-02@a54a49bc0b7f "where a token is minted and from what: a standalone fact (SEC-09), no outcome of a configuration")
-(not-modelled TOK-03@ee992b63e672 "the shape of a list of entries; a run's refusal of another is TOK-66's (the situation's entries-wrong), a view's TOK-63's (poll-wrong), the role form's TOK-65's")
+(not-modelled TOK-03@bf59d6d0ee49 "the shape of a list of entries; a run's refusal of another is TOK-66's (the situation's entries-wrong), a view's TOK-63's (poll-wrong), the role form's TOK-65's")
 (clause TOK-66@a9c22b8c5145 stop-entries (run-stops yes))
 (clause TOK-04@272934a9e713 (and in-run grouped) (takes-role yes))
 (clause TOK-04@272934a9e713 (and in-run (not grouped)) (takes-role no))

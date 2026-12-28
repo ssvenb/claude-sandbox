@@ -243,7 +243,7 @@
 
 ; --- REQUIREMENTS.md: Web UI › Google sign-in ------------------------------------------------------------
 
-(clause WEB-15@eac76d23e72e oauth-runs (sign-in runs))
+(clause WEB-15@d95ccebee7a2 oauth-runs (sign-in runs))
 (clause WEB-16@c5325ce18bb7 (and oauth-runs (not oport-given)) (proxy-port p4180))
 (clause WEB-16@c5325ce18bb7 (and oauth-runs oport-given) (proxy-port given))
 (clause WEB-120@6c8a1fb7b867 (and oauth-runs extra-args) (passed-on passed))
@@ -259,7 +259,7 @@
 
 ; --- REQUIREMENTS.md: Web UI › Demo servers behind sign-in -----------------------------------------------
 
-(clause WEB-20@3813cde15492 (and relayed subdomains published) (demo relayed) (demo-signin same))
+(clause WEB-20@1bd3f74abf42 (and relayed subdomains published) (demo relayed) (demo-signin same))
 (clause WEB-21@3751920df0fd oauth-runs (signin-cookie domain-wide))
 (clause WEB-23@68a5fd44eb2a true (demo-published none))
 (clause WEB-24@4dbc7065a00a (and relayed published) (demo-host-header unchanged))

@@ -167,13 +167,13 @@
 (clause SEC-09@73d6096c2618 long-lived (in-container no))
 (clause SEC-10@ddc2d8bdbefd for-container (in-container credentials-file))
 (clause SEC-10@ddc2d8bdbefd (and (not short-lived) (not exception) (not (= cred k-none))) (in-container no))
-(clause SEC-23@55607e503aa1 (and (not short-lived) (not exception) (not (= cred k-none))) (kept-in outside-agent))
+(clause SEC-23@5259df970a80 (and (not short-lived) (not exception) (not (= cred k-none))) (kept-in outside-agent))
 
 
 ; Sockets and the host.
 (clause SEC-15@548a2adc5a1b true (proxy-serves own-run-only))
 (clause SEC-16@663d28fa8b05 true (demo-route closed))
-(not-modelled SEC-17@e685e1a247f1 "a requirement on the host's set-up (the user's groups), no outcome of a run; INST-13 and INST-14 are the installer's model's")
+(not-modelled SEC-17@08ac3028e61c "a requirement on the host's set-up (the user's groups), no outcome of a run; INST-13 and INST-14 are the installer's model's")
 
 ; data-mounts.
 (clause SEC-18@832fefe8e1a9 data-up (data project-dir-only))

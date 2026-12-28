@@ -7,7 +7,7 @@ CI-33, CI-35, CI-37, CI-40 to CI-44, CI-46 to CI-48; SECURITY.md: CI-38, CI-39).
     images.py push IMAGE     builds IMAGE, looks at what is in it and pushes it, where what it is built from has changed, once the other jobs have succeeded (CI-34, CI-36)
     images.py weekly IMAGE   the same whatever has changed, without a build cache, and where a package of it is of another version than in the one that the tag `main` names (CI-47)
 
-    images.py unpushed       every image whose tag `main` is not of what this commit has it built from, or of which nobody without a login can say that, a JSON list: for archive.py, which makes no archive then (CI-49)
+    images.py unpushed       every image whose tag `main` is not of what this commit has it built from, or of which nobody without a login can say that, a JSON list: for archive.py, which makes no archive then (CI-56)
 
     GH_TOKEN     the run's own GITHUB_TOKEN: signs in to the registry and asks GitHub for the branch's head; the build never has it; `names` and `unpushed` need none
 

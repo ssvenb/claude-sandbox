@@ -483,6 +483,20 @@ def test_orc_193_the_example_lead_starts_a_part_that_builds_on_research_or_a_poc
     assert not missing, f"the lead's bullet on a part that builds on other work lacks {missing}: {said}"
 
 
+@pytest.mark.parametrize("says", [
+    r"as few parts as possible.{0,120}?a full integration run and a review",
+    r"a part of its own only where work has to be reviewed or merged by itself.{0,30}?another part builds on it.{0,30}?different sessions can build parts side by side",
+    r"never one part for each small step",
+    r"where you are unsure, take fewer and larger parts",
+], ids=["as few as possible, for what each costs", "when a part is one of its own", "none for each small step", "where it is unsure"])
+def test_orc_305_the_example_lead_splits_a_tasks_work_into_as_few_parts_as_possible(says):
+    """ORC-305, in the section on the integration branch, beside what it says of parts (ORC-193)."""
+    sections = re.split(r"(?m)^## ", _role("lead")["briefing"])
+    [its] = [" ".join(s.split()) for s in sections if s.startswith("The integration branch")] or [""]
+    assert its, "the check itself: the briefing has no section on the integration branch"
+    assert re.search(says, its, re.I), f"ORC-305: the section does not say: {says}"
+
+
 def test_orc_290_the_example_lead_asks_the_user_where_the_integration_branch_cannot_be_created():
     """ORC-290: where `create_branch` is refused or fails, ask the user how to go on, and start no
     `researcher` or `poc-engineer` session with the default branch as its target instead."""

@@ -1,4 +1,4 @@
-"""Acceptance tests of the archive of the host's part, which CI puts on the repository's GitHub release (REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, and by them CI-34 and CI-36; › Installation and running: what the host's part is; SECURITY.md: CI-51): the job of tests.yml that may write the repository's
+"""Acceptance tests of the archive of the host's part, which CI puts on the repository's GitHub release (REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56, and by them CI-34 and CI-36; › Installation and running: what the host's part is; SECURITY.md: CI-51): the job of tests.yml that may write the repository's
 contents, run as GitHub runs it after the images' (ci_registry.py), with stand-ins of docker, gh and the registry. The release is called `main` and its tag `archive`: a tag of the branch's name would stand in for the branch in `git fetch origin main`. The archive has one folder, `claude-sandbox-<commit>`, and in
 it images.json, `{<image>: "sha256:…"}`. The last test asks a real registry for the digests; what the installers and run.sh do out of an archive: test_stack_archive.py."""
 import io
@@ -129,8 +129,8 @@ def test_CI_49_it_is_left_where_neither_has_changed(pushed):
     assert pushed.releases == was and unpacked(there(pushed), first), "CI-49"
 
 
-def test_CI_49_CI_33_an_older_commit_puts_none_in_place_of_a_newer_ones(pushed):
-    """CI-49, CI-33: the branch has moved on as the run gets to it: the archive, maybe the newer commit's already, stays."""
+def test_CI_56_CI_33_an_older_commit_puts_none_in_place_of_a_newer_ones(pushed):
+    """CI-56, CI-33: the branch has moved on as the run gets to it: the archive, maybe the newer commit's already, stays."""
     archived(pushed)
     was = there(pushed)
     pushed.push(append(HOSTS))
@@ -148,19 +148,27 @@ def test_CI_34_CI_49_it_is_made_once_the_images_are_through_and_not_where_a_test
     assert not starts(job=job, cancelled=True), "CI-19"
 
 
-@pytest.mark.parametrize("fault", ["docker build .*{}:", "docker push .*{}:[0-9a-f]{{40}}$", "docker push .*{}:main$"], ids=["its build", "its push", "the move of its tag"])
-def test_CI_49_CI_46_it_is_left_where_an_image_that_has_changed_was_not_pushed(pushed, fault):
-    """CI-49, CI-46: a push changes the host's part and what three images are built from, and one of them does not get into the registry: the archive of before stays, whole, naming the images it was made with, and the job says for which image; its check passes, that image's own has failed. The next push,
-    though it changes neither, brings that image, and with it the archive of both."""
+NOT_PUSHED = {"its build failed": "docker build .*{}:", "its push failed": "docker push .*{}:[0-9a-f]{{40}}$", "the move of its tag failed": "docker push .*{}:main$", "it holds what may not be passed on": None}
+
+
+@pytest.mark.parametrize("why", NOT_PUSHED)
+def test_CI_56_CI_46_no_archive_where_an_image_that_has_changed_was_not_pushed(pushed, why):
+    """CI-56, CI-46, CI-43: a push changes the host's part and what three images are built from, and one of them does not get into the registry, or its tag main not to it: the archive of before stays, whole, with the images it was made with, and the job says for which image; its own check passes, that image's has
+    failed. The next push, though it changes neither, brings that image, and with it the archive of both."""
     archived(pushed)
     was, first = there(pushed), pushed.commit
     pushed.push(lambda root: (append(SHARED)(root), append(HOSTS)(root)))
-    pushed.fails([fault.format(RUNS), "it went wrong"])
-    failed = [image for image in EVERY if pushed.run(image).failed]
+    if NOT_PUSHED[why]:
+        pushed.fails([NOT_PUSHED[why].format(RUNS), "it went wrong"])
+    failed = []
+    for image in EVERY:
+        pushed.holds(**({"npm": ["@anthropic-ai/claude-code"]} if image == RUNS and not NOT_PUSHED[why] else {}))
+        failed += [image] * pushed.run(image).failed
     assert failed == [RUNS], f"the check itself: {failed}"
     done = archived(pushed)
-    assert there(pushed) == was and unpacked(was, first) and RUNS in done.said, f"CI-49: {done.said}"
+    assert there(pushed) == was and unpacked(was, first) and RUNS in done.said, f"CI-56: {done.said}"
     pushed.fails()
+    pushed.holds()
     commit = pushed.push(append("README.md"))
     for image in EVERY:
         pushed.runs(image)
@@ -169,8 +177,20 @@ def test_CI_49_CI_46_it_is_left_where_an_image_that_has_changed_was_not_pushed(p
     assert files[HOSTS][1].endswith(b"# a change\n") and json.loads(files["images.json"][1]) == of_main(pushed), "CI-49: the next push"
 
 
-def test_CI_49_CI_48_a_weekly_build_that_fails_for_one_brings_it_the_others(pushed):
-    """CI-49, CI-48: nothing that an image is built from has changed: the one whose weekly build fails fits as before, and the archive has its old digest beside the new ones of the others."""
+def test_CI_56_CI_42_no_archive_where_nobody_can_say_what_an_image_was_built_from(pushed):
+    """CI-56, CI-42: the image that a tag main names has no label to compare by, and was not pushed anew: the archive stays."""
+    archived(pushed)
+    was = there(pushed)
+    pushed.push(append(HOSTS))
+    images = pushed.images
+    images[f"{OWNER}/{RUNS}:main"]["config"]["Labels"] = {}
+    pushed.images = images
+    done = archived(pushed)
+    assert there(pushed) == was and RUNS in done.said, f"CI-56: {done.said}"
+
+
+def test_CI_56_CI_49_CI_48_a_weekly_build_that_fails_with_its_inputs_unchanged_holds_no_archive_back(pushed):
+    """CI-56, CI-49, CI-48: nothing that an image is built from has changed: the one whose weekly build fails fits as before, and the archive has its old digest beside the new ones of the others."""
     archived(pushed)
     before = of_main(pushed)
     pushed.holds(versions={"libc6": "2.0-1"})

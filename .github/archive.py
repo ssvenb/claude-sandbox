@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The host's part of the sandbox as an archive on the repository's GitHub release `main`, whose tag is `archive`: a tag of the branch's name would stand in for the branch wherever git is
-asked for it (REQUIREMENTS.md, "Tests in CI": CI-49, CI-50; SECURITY.md: CI-51). Run by tests.yml after the job `images`, in a checkout of the default branch's commit.
+asked for it (REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56; SECURITY.md: CI-51). Run by tests.yml after the job `images`, in a checkout of the default branch's commit.
 
     archive.py publish              makes the archive of this commit with the digests that the images' tags `main` name now, and puts it on the release in place of the one there, unless that one holds the same,
-                                    or an image is not of this commit's inputs, whose build or push failed: what the archive names is to fit its host's part
+                                    or an image is not of this commit's inputs, whose build or push failed: what the archive names is to fit its host's part (CI-56)
     archive.py make FILE DIGESTS    makes it alone, as FILE; DIGESTS, a JSON object, is what its images.json says: {image: "sha256:…"}
     archive.py list                 the files of the host's part, one a line
 
@@ -192,7 +192,7 @@ def publish() -> None:
     if unpushed := json.loads(run(sys.executable, "-I", str(ROOT / ".github/images.py"), "unpushed")):
         print(f"  the archive is left as it is: what {', '.join(unpushed)} is built from has changed, and the registry's is not of it")
         return
-    if (head := api(f"git/ref/heads/{branch}", "--jq", ".object.sha").strip()) != commit:  # that commit's own run has a newer host's part
+    if (head := api(f"git/ref/heads/{branch}", "--jq", ".object.sha").strip()) != commit:  # CI-56: that commit's own run has a newer host's part
         print(f"  the archive is left as it is: {branch} is at {head} by now")
         return
     release = next((r for r in json.loads(api("releases?per_page=100")) if r["tag_name"] == TAG), None)

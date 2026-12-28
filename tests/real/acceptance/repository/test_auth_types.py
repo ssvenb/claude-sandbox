@@ -58,6 +58,7 @@ def taken(setting) -> set:
 
 
 def test_AUTH_16_each_type_is_declared_with_the_tables_fields_by_every_plugin_or_agent_declaring_it():
+    """AUTH-16: each of them declares its own types so (AGT-97: claude; AGT-98: copilot; AGT-99: deepseek; TOK-75: token-auth; UPX-42: upstream-proxy; VM-128: gcp-vm; VPN-08: vpn), and one that two declare is the same with both."""
     declared = {}
     for owner, manifest in manifests():
         for kind, spec in (manifest.get("authTypes") or {}).items():
@@ -70,6 +71,7 @@ def test_AUTH_16_each_type_is_declared_with_the_tables_fields_by_every_plugin_or
 
 
 def test_AUTH_16_each_type_is_named_by_the_settings_the_table_says():
+    """AUTH-16: each of them declares its own types so (AGT-97: claude; AGT-98: copilot; AGT-99: deepseek; TOK-75: token-auth; UPX-42: upstream-proxy; VM-128: gcp-vm; VPN-08: vpn), and the settings that name an entry of one are these alone."""
     named = {}
     for owner, manifest in manifests():
         for setting in manifest.get("settings") or []:

@@ -24,7 +24,7 @@ that is to find another in its place has in CLAUDE_SANDBOX_STACK, as CLAUDE_SAND
     stack.up       {<option>: …} | {}    null: every container of the stack is there and runs, by these options; {}: by those it has
                                          "without": the drivers skipped, and by a name of its own where the container that a driver publishes is reached, or its sign-in,
                                          "mounts": [{"path", "source", "write"}]: the executor's of the user's own files (USR-20), "environment": the environment file's text (INST-88),
-                                         "flags": those of the last ./install.sh as they were typed (INST-161, WEB-335), each its name and its value, a text; of `--env` the variable's name alone, of a key's file the path
+                                         "flags": those of the last ./install.sh as they were typed (INST-161), each its name and its value, a text; of `--env` the variable's name alone, of a key's file the path
     stack.restart  {"container": <name>} null
     an error                             {"error": <text>}, with "refused": true where the request or the file is not to be taken (RTM-04's `refused`);
                                          without: `failed`"""

@@ -15,6 +15,7 @@ import pytest
 
 from support.harness import REPO
 
+from acceptance.ci_tree import PAGES
 from acceptance import architecture as arch
 from acceptance.services import Daemon, prepare
 
@@ -29,7 +30,7 @@ def components() -> list:
     """CMP-01, from the tree."""
     def inside(folder, but=()):
         return [f"{folder}/{d.name}" for d in sorted((REPO / folder).iterdir()) if d.is_dir() and d.name not in ("tests", "__pycache__", *but)]
-    return [*(c for kind in KINDS for c in inside(kind)), "web", *inside("src", ("services", "interfaces")), *inside("src/services"), *inside("src/interfaces")]
+    return [*(c for kind in KINDS for c in inside(kind)), PAGES, *inside("src", ("services", "interfaces")), *inside("src/services"), *inside("src/interfaces")]
 
 
 COMPONENTS = components()

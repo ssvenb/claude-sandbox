@@ -1,6 +1,6 @@
 """Acceptance tests of REQUIREMENTS.md › Workspace mirror, a run's part (MIR-01, MIR-03, MIR-04, MIR-05,
 MIR-08, MIR-10, MIR-11), and › Plugins › The plugin interface, a run's part (PLG-16, PLG-22, PLG-24,
-PLG-26, PLG-32, PLG-39, PLG-57).
+PLG-26, PLG-39, PLG-57).
 
 Through a run end to end as a driver starts one (the driver interface's run, with --run-id or
 --resume), against the stand-in docker, with plugin.py plugins of the test's own in a checkout of
@@ -334,7 +334,7 @@ def test_PLG_39_a_plugin_enabled_for_a_run_with_a_bash_host_side_stops_it_naming
 
 
 def test_PLG_32_a_runs_host_stage_runs_no_page_command_server_or_status_command(run, sb):
-    """PLG-32: a plugin declaring a page command, a server and a status command (each marking that it
+    """a plugin declaring a page command, a server and a status command (each marking that it
     ran) is run: the run's host stage runs none of them."""
     ran = sb.tmp / "declared-ran"
     run.sandbox.plugin("decl", '''

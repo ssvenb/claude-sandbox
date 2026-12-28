@@ -197,7 +197,7 @@ class Tunnel:
 
 
 def kinds(route: dict) -> tuple:
-    """Whose containers' a route is (UPX-10), as callers of the credential proxy (CPX-07)."""
+    """Whose containers' a route is, as callers of the credential proxy (CPX-07)."""
     return {"sandbox": ("container",), "siblings": ("sibling",)}.get(route.get("containers"), ("container", "sibling"))
 
 

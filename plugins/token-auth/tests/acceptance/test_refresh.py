@@ -90,7 +90,7 @@ def test_TOK_14_TOK_15_TOK_16_TOK_17_TOK_19_TOK_74_LOG_22_LOG_34_LOG_35_LOG_36_L
     daemon = credentials_service.daemon
     done_file = sb.tmp / "container-done"
     sb.docker(on_start=f'while [ ! -e "{done_file}" ]; do sleep 1; done\n')
-    proc = run("--run-id", RUN_ID, config=run.tokens(GH, github=True), popen=True, PROBE_ASK="", **faketime.env)
+    proc = run("--run-id", RUN_ID, config=run.tokens(GH, kept=True), popen=True, PROBE_ASK="", **faketime.env)
     seen_tokens = []
     try:
         def tokens_dir():

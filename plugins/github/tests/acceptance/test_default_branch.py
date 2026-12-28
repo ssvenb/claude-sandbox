@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › github: GH-33, the repo's default branch named in
-the project's view for the start box (WEB-30), as the polling service composes the view.
+the project's view for the start box, as the polling service composes the view.
 
 GitHub here is support.plugins' `github` stand-in behind a front of this file's own that also answers
 the repo's default branch as GitHub does, however the plugin asks it: GraphQL's

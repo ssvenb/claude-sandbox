@@ -10,7 +10,7 @@ mirror there; and a stand-in docker for the container of a run's editor, a page 
     reached_at(running, plugin)   where the sandbox service says a driver reaches the page server of the run's plugin `plugin`: {"host", "port", "secret"} (SBX-23)
     listed(ask_json, id)     whether the web UI server lists the session (`ended`: as an ended one)
     DOCKER, engine(docker)   the stand-in, a program at the path `docker`, and Docker's API for it: its DOCKER_HOST. The editor's container, the one whose program is told `--serve`, is a real one of this machine's
-                             Docker (real_docker.needed()), since the plugin's own program in it, which it was made with, is what guards its port (WEB-116): of a small image in which `code` is a stand-in that
+                             Docker (real_docker.needed()), since the plugin's own program in it, which it was made with, is what guards its port: of a small image in which `code` is a stand-in that
                              answers each request with its head (acceptance/vscode_code.py), under a name of its own, on Docker's shared bridge in place of its network (how that one is: test_tied_containers.py,
                              test_run_networks.py, and the stack's tests for all of it as it is); until it is removed. Each call's argv in <docker>.log, its definition in <docker>.create, the real
                              container's ID in <docker>.real, each time it is removed its name in <docker>.rm. Everything else, the runs' own containers

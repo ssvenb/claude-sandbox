@@ -478,7 +478,7 @@ def test_agt13_a_new_login_goes_with_the_requests_of_a_run_that_is_going_on(mach
 
 
 def test_agt11_cpx03_a_changed_claude_token_goes_with_the_next_request_of_a_run_that_is_going_on(machine, proxy):
-    """AGT-11, CPX-03, UPX-29: the profile's auth names a claude-token: the entry changed in the user's authentication file while the run goes on, the very next request goes with
+    """AGT-11, CPX-03: the profile's auth names a claude-token: the entry changed in the user's authentication file while the run goes on, the very next request goes with
     the new token, each time, though the run's plan has the one it started with; the entry gone, 502, nothing relayed."""
     done = machine.run().ok()
     file, plan = settings_of(machine.sb) / "auth.json", machine.sb.tmp / "plan"
@@ -493,7 +493,7 @@ def test_agt11_cpx03_a_changed_claude_token_goes_with_the_next_request_of_a_run_
         assert proxy.upstream.seen[-1]["headers"]["authorization"] == f"Bearer {token}", "CPX-03: the token of before the entry changed"
     relayed = len(proxy.upstream.seen)
     file.write_text(json.dumps({n: e for n, e in entries.items() if n != "tok"}))
-    assert p.request("anthropic", "POST", "/v1/messages")[0] == 502 and len(proxy.upstream.seen) == relayed, "UPX-34: relayed though the entry is gone"
+    assert p.request("anthropic", "POST", "/v1/messages")[0] == 502 and len(proxy.upstream.seen) == relayed, "relayed though the entry is gone"
 
 
 # --- AGT-16, AGT-18, AGT-31: what the run reaches over MCP -----------------------------------------

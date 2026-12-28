@@ -1,5 +1,5 @@
 """Acceptance tests of what the driver asks of the agents through the agent service (REQUIREMENTS.md › Services › The agent
-service, AGS-11, AGS-12, AGS-16, AGS-17; › The user's own files: USR-23; WEB-72, WEB-339, AGT-19, AGT-78, AGT-79, AGT-81): its daemon and the user's job executor in HOME, of a checkout
+service, AGS-11, AGS-12, AGS-16, AGS-17; › The user's own files: USR-23, AGT-78, AGT-79, AGT-81): its daemon and the user's job executor in HOME, of a checkout
 of the test's own with an agent `mine`. Its `suggest` and `models` are a program on the executor's PATH; its `signIn` and `signedIn` run nowhere there: the job asks the sandbox service for a container, whose place
 is taken by one that is played (acceptance/sign_ins.py). The container itself, on a real Docker: tests/real/acceptance/stack/test_stack_sign_in.py; what the sandbox service does before there is one: test_agent_command.py.
 
@@ -204,7 +204,7 @@ def agents(home, tmp_path):
 # --- AGS-11 ---------------------------------------------------------------------------------------------------------
 
 def test_AGS_11_AGS_16_WEB_72_AGT_78_a_sign_in_gives_its_link_takes_its_code_and_runs_the_hooks(agents):
-    """AGS-11, AGS-16, AGS-17, WEB-72: not signed in; the sign-in's command, run in a container the job asks the sandbox service for, prints a link, which is the answer; handed the code its page
+    """AGS-11, AGS-16, AGS-17: not signed in; the sign-in's command, run in a container the job asks the sandbox service for, prints a link, which is the answer; handed the code its page
     ended on, it signs in, and the agent's after-sign-in hooks run (AGT-78), as agent:mine under the user's executor;
     signed in then. The agent's program runs nowhere else."""
     assert agents.ok("signed_in", agent="mine") is False
@@ -252,7 +252,7 @@ def test_AGS_16_a_login_the_agents_program_does_not_take_is_signed_out(agents):
 
 
 def test_SBX_59_WEB_250_without_an_image_the_check_cannot_tell(agents):
-    """SBX-59, WEB-250: there is a login file and no image of the agent's: the check fails, saying why; it is not answered as signed out."""
+    """SBX-59: there is a login file and no image of the agent's: the check fails, saying why; it is not answered as signed out."""
     agents.signed()
     agents.container.build = ["Step 1"]
     assert "image" in agents.error("signed_in", agent="mine")
@@ -321,7 +321,7 @@ def test_AGS_16_USR_17_the_login_file_is_in_the_directory_this_machines_settings
 
 
 def test_WEB_339_SBX_58_while_the_image_is_built_the_stream_has_what_the_build_prints(agents):
-    """WEB-339, SBX-58: no image yet: `sign_in` hands on what the build prints while the build goes on, and the link last, once there is one; the code then signs in."""
+    """SBX-58: no image yet: `sign_in` hands on what the build prints while the build goes on, and the link last, once there is one; the code then signs in."""
     agents.container.build = ["Step 1/3 : FROM debian\n", "Step 2/3 : RUN install the agent\n"]
     agents.container.go.clear()
     text, early = [], []
@@ -339,12 +339,12 @@ def test_WEB_339_SBX_58_while_the_image_is_built_the_stream_has_what_the_build_p
         release.cancel()
         agents.container.go.set()
     assert found[-1] == {"link": LINK} and all(set(e) == {"building"} for e in found[:-1]), f"ARCHITECTURE.md, An agent's sign-in: {found}"
-    assert early and "".join(text).index("Step 1/3") < "".join(text).index("Step 2/3"), f"WEB-339: what the build prints came only once it was over: {found}"
+    assert early and "".join(text).index("Step 1/3") < "".join(text).index("Step 2/3"), f"what the build prints came only once it was over: {found}"
     assert agents.ok("sign_in_code", agent="mine", code=CODE) == ""
 
 
 def test_WEB_339_SBX_58_a_build_that_fails_ends_the_sign_in_with_its_last_lines(agents):
-    """SBX-58, WEB-339: the image's build fails: the sign-in ends with an error, the build's last lines in what the stream had (a failed job's own message is one line, SVC-46), and no code is waited for."""
+    """SBX-58: the image's build fails: the sign-in ends with an error, the build's last lines in what the stream had (a failed job's own message is one line, SVC-46), and no code is waited for."""
     last = "npm error network\nexit code: 1"
     agents.container.build, agents.container.fails = ["Step 1\n", last + "\n"], f"the image was not built:\n{last}"
     found = agents.sign_in()
@@ -375,7 +375,7 @@ def test_AGS_11_SBX_57_a_second_sign_in_ends_the_one_under_way(agents):
 
 
 def test_AGS_11_AGT_81_a_hook_that_fails_leaves_the_sign_in_and_is_named(agents):
-    """AGS-11, AGT-81, WEB-277: the after-sign-in hook raises: signed in all the same, and the answer says why, naming the
+    """AGS-11, AGT-81: the after-sign-in hook raises: signed in all the same, and the answer says why, naming the
     agent."""
     Path(f"{agents.log_file}.broken").touch()
     agents.link()

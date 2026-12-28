@@ -328,6 +328,6 @@ def test_SEC_114_the_secret_never_comes_to_the_page(pages):
         seen[path] = "".join(map(str, asked(pages, "GET", path, [])))
     pages.running["0a1b2c"].stop()
     status, headers, said = asked(pages, "GET", "/plugins/pages/0a1b2c/", [])
-    assert status == 502, f"WEB-252: {status}"
+    assert status == 502, f"{status}"
     seen["its answer once the run is over"] = headers + said
     assert not [what for what, text in seen.items() if where["secret"] in text], "SEC-114: the secret came to the page"

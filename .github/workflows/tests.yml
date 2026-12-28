@@ -228,7 +228,7 @@ jobs:
       - run: sudo --preserve-env=GITHUB_TOKEN ./install-host.sh --user "$(id -un)"
         env: { GITHUB_TOKEN: "${{ github.token }}" }  # the Sysbox release lookup, under the API's rate limit
       - run: ./install.sh --yes --dev --no-launchers --skip web
-      # WEB-10, WEB-343: what a server started from a checkout hands out.
+      # What a server started from a checkout hands out.
       - name: The pages
         run: npm ci --prefix web --no-audit --no-fund && npm run build --prefix web
       - env:

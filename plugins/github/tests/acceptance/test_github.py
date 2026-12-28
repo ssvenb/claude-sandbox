@@ -38,7 +38,7 @@ def test_GH_03_CRED_01_CRED_06_the_runs_github_tokens_are_minted_as_the_credenti
     assert done.returncode == 0, done.stderr
     assert any(b.endswith(":/run/credentials:ro") for b in done.binds)
     assert done.seen == {"github-token": "tok", "github-token-all": "tok", "github-permissions": "tok"}
-    assert "🔑 Credentials: github-token github-token-all github-permissions" in done.stdout  # refreshed as the run's (TOK-14)
+    assert "🔑 Credentials: github-token github-token-all github-permissions" in done.stdout  # refreshed as the run's
     [source] = [Path(b.split(":")[0]) for b in done.binds if b.split(":")[1] == "/run/credentials"]
     service = Path(sb.env["HOME"]) / ".local/state/claude-sandbox/credentials"
     assert service in source.parents, f"CRED-01: /run/credentials is {source}, not a run's directory in {service}"
@@ -124,7 +124,7 @@ def test_GH_08_a_pull_request_on_the_runs_repo_without_a_base_targets_the_runs_t
 
 def test_GH_09_GH_10_the_agent_is_briefed_on_what_its_tokens_may_do_and_on_seeing_ci_to_green(container):
     """GH-09; GH-10: seeing its pull request's CI through to green is in the briefing, which tells the
-    session it learns of its CI's results from the messages its role's triggers send it (ORC-272), and
+    session it learns of its CI's results from the messages its role's triggers send it, and
     not to wait for, watch or poll its checks (no `gh pr checks --watch`)."""
     run = container(REPO_URL=REPO_URL).ok()
     assert "which it may use with these permissions and no others: contents: write, metadata: read, pull_requests: write" in run.prompt

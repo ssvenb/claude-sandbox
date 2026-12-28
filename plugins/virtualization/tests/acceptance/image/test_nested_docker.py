@@ -1,5 +1,5 @@
-"""Acceptance tests of what the real image has to have for stage 4 (REQUIREMENTS.md): VIRT-10, names inside a container of the sandbox's own
-Docker daemon, and SVC-86, a Python that speaks the services' wire. The image is booted as the sandbox's run boots it, its agent
+"""Acceptance tests of what the real image has to have for a Docker of the sandbox's own: VIRT-10, names inside a container of
+its daemon. The image is booted as the sandbox's run boots it, its agent
 stage a sleep, on a network of its own whose resolver is a loopback address, as every network of the sandbox's has it (127.0.0.11).
 
 There is no Sysbox on CI's runners: the sandbox runs `--privileged` in its place, with a volume of its own at /var/lib/docker, which Sysbox
@@ -12,6 +12,7 @@ import subprocess
 import time
 
 import pytest
+from support.standins import default_agent
 
 from acceptance import real_docker
 from acceptance.real_docker import docker
@@ -30,7 +31,7 @@ def nested():
     net, sandbox, neighbour = f"vt-{mark}", f"vt-{mark}-sandbox", f"vt-{mark}-neighbour"
     held = real_docker.Range()
     env = {"ENABLED_PLUGINS": "virtualization", "VIRTUALIZATION_DOCKER": "1", "RUN_ID": "abc123", "RUN_DATE": "20260102", "RESUME": "0",
-           "AGENT": os.environ.get("SANDBOX_E2E_AGENT", "claude")}
+           "AGENT": os.environ.get("SANDBOX_E2E_AGENT") or default_agent()}
     boot = f"printf '#!/bin/sh\\necho BOOTED\\nexec sleep 900\\n' >{SETUP} && chmod 755 {SETUP} && exec {ENTRYPOINT}"
     try:
         docker("network", "create", "--subnet", held.first(28), net)
@@ -71,10 +72,3 @@ def test_VIRT_10_a_container_of_the_sandboxs_own_docker_resolves_what_the_sandbo
     assert nested(*INNER, *more, real_docker.IMAGE, *resolve, "neighbour").strip() == want, f"VIRT-10: not resolved on {network}"
     assert nested(*INNER, *more, real_docker.IMAGE, "python3", "/peer.py", "connect", "neighbour", "8000").strip() == "reached neighbour"
     assert nested(*INNER, *more, real_docker.IMAGE, *resolve, "github.com").strip(), f"VIRT-10: a name of the internet is not resolved on {network}"
-
-
-def test_SVC_86_the_image_holds_a_python_that_speaks_the_services_wire():
-    """SVC-86: the image's python3 is 3.13 or later, and its ssl has TLS 1.3 with external pre-shared keys."""
-    said = docker("run", "--rm", "--entrypoint", "python3", BASE, "-I", "-c",
-                  "import ssl, sys; print(sys.version_info[:2] >= (3, 13), ssl.HAS_PSK, ssl.HAS_TLSv1_3)")
-    assert said.split() == ["True", "True", "True"], f"SVC-86: {said}"

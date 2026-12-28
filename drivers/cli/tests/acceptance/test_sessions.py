@@ -320,7 +320,7 @@ def test_INST_111_chat_in_a_terminal_does_the_same(cli, sb):
 
 
 def test_INST_111_a_chat_whose_run_fails_prints_why_after_its_id(cli):
-    """INST-111, WEB-87: the run ends before its agent is up (its image's build fails): run.sh, which printed the session's id as it started, prints once it has ended what the run said outside its conversation,
+    """INST-111: the run ends before its agent is up (its image's build fails): run.sh, which printed the session's id as it started, prints once it has ended what the run said outside its conversation,
     the build's own words among it, and exits with the run's status."""
     (cli.docker.dir / "on-build").write_text("echo 'no space left on the test device' >&2; exit 17\n")
     done = cli.script("--run-id", "0a1b2c", "--chat")

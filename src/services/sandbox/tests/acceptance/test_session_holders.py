@@ -1,5 +1,5 @@
 """Acceptance tests of a session's holder and the sandbox service (REQUIREMENTS.md › Services › The sandbox service, SBX-27 to
-SBX-29; SVC-32, SVC-38, SVC-82, WEB-37): a session started by the driver's `start` on the service's daemon in HOME, its
+SBX-29; SVC-32, SVC-38, SVC-82): a session started by the driver's `start` on the service's daemon in HOME, its
 process one of the test's own that writes what it hears to a file; the holder is the process above it.
 
 What goes over the holder's connection (SBX-27) is ARCHITECTURE.md's (A session's holder): `hold_session {session, end}`, answered
@@ -400,7 +400,7 @@ def test_SVC_31_a_holder_may_ask_nothing_of_another_session(sandbox, session):
 # --- SBX-28 ----------------------------------------------------------------------------------------------------------
 
 def test_SBX_34_WEB_37_a_session_whose_holder_is_killed_is_ended_and_lost(sandbox, session):
-    """SBX-34, SBX-28, WEB-37: the holder and the session's process killed at once, without a word (their container killed): the session is ended, and `lost`, for its starter to resume; one whose process ended by itself, its
+    """SBX-34, SBX-28: the holder and the session's process killed at once, without a word (their container killed): the session is ended, and `lost`, for its starter to resume; one whose process ended by itself, its
     holder saying how, is ended and not lost."""
     s, sound = session("gone"), session("sound")
     os.kill(sound.pid, signal.SIGTERM)
@@ -408,7 +408,7 @@ def test_SBX_34_WEB_37_a_session_whose_holder_is_killed_is_ended_and_lost(sandbo
     assert not sound.summary()["lost"], sound.summary()
     kill_each(s.holder, s.pid)
     assert until(lambda: s.summary()["exit"] is not None, 10 + SLOW, 0.1), "SBX-34: the session still counts as running"
-    assert s.summary()["lost"] is True, f"WEB-37: {s.summary()}"
+    assert s.summary()["lost"] is True, f"{s.summary()}"
 
 
 def test_SBX_28_a_session_whose_holder_holds_no_connection_for_10_s_is_ended_and_lost(sandbox, played):
@@ -420,7 +420,7 @@ def test_SBX_28_a_session_whose_holder_holds_no_connection_for_10_s_is_ended_and
     after = time.monotonic()
     assert until(lambda: s.summary()["exit"] is not None, 10 + SLOW, 0.1), "SBX-28: the session still counts as running"
     assert time.monotonic() - before >= 9.9, f"SBX-28: taken as ended after {time.monotonic() - after:.1f} s"
-    assert s.summary()["lost"] is True, f"WEB-37: {s.summary()}"
+    assert s.summary()["lost"] is True, f"{s.summary()}"
 
 
 def test_SBX_28_a_service_that_starts_again_waits_30_s_for_the_holders_and_shows_the_sessions_as_running(sandbox, session):

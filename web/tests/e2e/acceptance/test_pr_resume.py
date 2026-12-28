@@ -1,5 +1,5 @@
 """Acceptance: REQUIREMENTS.md › Web UI › Dashboard, a pull request's run found from the runs' records
-(WEB-44, WEB-127, WEB-150, WEB-161..WEB-163, WEB-168, GH-16), a pull request's Resume going to the top
+(WEB-44, WEB-127, WEB-150, WEB-161..WEB-163, WEB-168), a pull request's Resume going to the top
 orchestrator run (WEB-312..WEB-315) and "Continue on this branch" (WEB-316), in a real browser: the
 dashboard of web/tests/e2e/conftest.py (`board`), served with the stand-in run.sh and the stand-in
 polling job (web.json).
@@ -227,7 +227,7 @@ def test_WEB_316_a_pull_request_of_no_recorded_run_gets_continue_on_this_branch_
 def test_WEB_316_a_record_of_another_project_or_of_no_own_branch_name_gives_continue_not_resume(board, recorded):
     """WEB-316: #52 on feat/side, which only a run of project other works on (its record), and #53 on
     feat/legacy, which only run d00001 works on, created before runs kept their own branch name (its
-    record keeps the project and branch a project group's run was started on, ORC-235, SET-86, and no
+    record keeps the project and branch a project group's run was started on, SET-86, and no
     own branch name, SET-81): each gets Continue on this branch, and no Resume (WEB-44)."""
     recorded("d00002", "--project", "other", "--role", "coder", "--branch", "feat/side")
     legacy = board.project.parent / ".local/state/claude-sandbox/runs/d00001.json"
@@ -352,10 +352,10 @@ def test_WEB_168_an_ended_orchestrator_run_gets_resume_only_where_its_record_kee
     assert board.locator(".orchestrators .window.ended button[aria-label='Resume session']").count() == 1
 
 
-# --- GH-16: the delete dialog offers to close the pull request of the run's branch -----------------------
+# --- the delete dialog offers to close the pull request of the run's branch -----------------------
 
 def test_GH_16_deleting_the_last_session_of_a_run_offers_to_close_the_open_pull_request_on_its_recorded_branch(board, recorded):
-    """GH-16: run 0a0101's record keeps feat/close in proj; the plugin lists open #81 on
+    """run 0a0101's record keeps feat/close in proj; the plugin lists open #81 on
     feat/close (naming no run) with its offer: deleting the run's last session offers **Close session
     and PR**."""
     recorded("0a0101", "--project", "proj", "--role", "coder", "--branch", "feat/close")
@@ -371,5 +371,5 @@ def test_GH_16_deleting_the_last_session_of_a_run_offers_to_close_the_open_pull_
     dialog = p.locator(":is([role=alertdialog], [role=dialog], dialog[open]):has(:text-is('Delete this session?'))").last
     dialog.wait_for(state="visible", timeout=10_000)
     options = [" ".join(t.split()) for t in dialog.locator("button:visible").all_inner_texts()]
-    assert "Close session and PR" in options, f"GH-16: the delete dialog offers {options}"
+    assert "Close session and PR" in options, f"the delete dialog offers {options}"
     dialog.get_by_role("button", name="Cancel", exact=True).click()

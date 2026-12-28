@@ -1,8 +1,8 @@
-"""A session's demo for the tests of how it is reached (REQUIREMENTS.md › Web UI › Demo servers behind sign-in, WEB-330 to WEB-332; › Plugins, DEV-59): what a
+"""A session's demo for the tests of how it is reached: what a
 plugin lists of it, and what serves in its container's place.
 
-    item(run_id, port)              the live item of a run's demo that listens on `port`, as the plugin that starts one lists it (DEV-59)
-    names({run_id: address}, …)     the environment of a web UI server to which each run's demo's container is known by its name, as Docker's resolver has it on the network that the two share (WEB-249, DEV-59): with
+    item(run_id, port)              the live item of a run's demo that listens on `port`, as the plugin that starts one lists it
+    names({run_id: address}, …)     the environment of a web UI server to which each run's demo's container is known by its name, as Docker's resolver has it on the network that the two share: with
                                     a dot at its end and without; `beside` {name: address} what else a name leads to. A name that is not among them leads nowhere (names/sitecustomize.py)
     taken(ports, env)               `env` with, in the process that has it alone, each of these ports taken by another program: binding one fails as it does then; vacant(address, port) whether one is free on this machine
     Demo(says)                      a demo's server, at `.address` (a loopback address that nothing else of the sandbox's uses, so that 127.0.0.1 does not lead to it) and `.port`: answers each
@@ -45,12 +45,12 @@ QUIET.propagate = False
 # --- what a plugin lists ------------------------------------------------------------------------------------------------------------------------------------
 
 def item(run_id: str, port: int) -> dict:
-    """The live item of a run's demo that listens on `port`, as the plugin that starts one lists it (DEV-59), by which the web UI server finds it."""
+    """The live item of a run's demo that listens on `port`, as the plugin that starts one lists it, by which the web UI server finds it."""
     return {"run_id": run_id, "ref": "demo", "demo": True, "port": port, "container": container(run_id), "title": "The run's demo"}
 
 
 def container(run_id: str) -> str:
-    """What the demo's container of that run is called (DEV-54)."""
+    """What the demo's container of that run is called."""
     return f"sandbox-demo-{run_id}"
 
 

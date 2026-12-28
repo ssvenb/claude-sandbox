@@ -80,7 +80,7 @@ def setup(configured):
 # --- SET-82: the project and the branch the run works on ------------------------------------------------
 
 def test_SET_82_a_projects_run_and_a_groups_run_on_a_project_keep_them_alike(configured):
-    """SET-82: a project's run and a project group's run started on that project (ORC-231), each on
+    """SET-82: a project's run and a project group's run started on that project, each on
     feature/zz9: both records keep the project and the branch the run works on, and alike (where one
     keeps them, the other does)."""
     setup(configured)
@@ -166,7 +166,7 @@ def test_SET_85_a_record_of_no_role_resumes_as_the_role_given(configured):
 
 def test_SET_85_a_record_of_no_role_resumed_without_one_takes_the_first_role(configured):
     """SET-85: a run whose record keeps no role, resumed given none: it runs as the first role of
-    roles.json (r, WEB-29)."""
+    roles.json (r)."""
     setup(configured)
     configured.run("--project", PROJECT, "--role", ROLE, "--run-id", "0a1b59").ok()
     older_record(configured, "0a1b59")

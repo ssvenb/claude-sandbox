@@ -38,7 +38,7 @@ class Session:
         return f"{self.run_id}-{self.demo.port}.{name}"
 
     def demo_over(self):
-        """The demo's item gone, as the plugin takes it away (DEV-61); what served it answers on."""
+        """The demo's item gone, as the plugin takes it away; what served it answers on."""
         self.listing.over(self)
 
     def close(self):
@@ -214,7 +214,7 @@ def test_WEB_249_a_live_demos_run_with_another_port_and_another_run_are_answered
 
 @pytest.mark.parametrize("end", ["the plugin takes it away", "the session is over, its item left behind"])
 def test_WEB_249_SEC_112_a_demo_that_has_ended_is_answered_502(loopback, session, end):
-    """WEB-249, SEC-112: a demo's page still open once its demo has ended gets 502, no page of the web UI's own: where the plugin took the demo's item away (DEV-61), and where the session has
+    """WEB-249, SEC-112: a demo's page still open once its demo has ended gets 502, no page of the web UI's own: where the plugin took the demo's item away, and where the session has
     ended and its item is there still, as after a run whose process was killed; what answers at the address the demo had is then no demo of a session's."""
     s = session(loopback.port)
     host = s.named(f"localhost:{loopback.port}")

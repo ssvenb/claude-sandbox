@@ -40,7 +40,7 @@ def marked_default(record):
 
 
 def test_SET_88_the_roles_target_branch_is_kept_with_branch_expanded(configured):
-    """SET-88, SET-13, SET-16: the role's targetBranch `integration/{branch}`, the run on feature/tt8 with
+    """SET-88, SET-13: the role's targetBranch `integration/{branch}`, the run on feature/tt8 with
     no plugin: the record keeps `"target": "integration/feature/tt8"`."""
     setup(configured, target="integration/{branch}")
     configured.run("--project", PROJECT, "--run-id", "0b8802", "--branch", BRANCH).ok()

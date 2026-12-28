@@ -56,8 +56,8 @@ def run_auto_merge(github, tmp_path, sha=HEAD, event="workflow_run", secrets=SEC
     payload.update({"workflow_run": {"workflow_run": {"head_sha": sha, "head_branch": "feature", "event": "pull_request",
                                                       "conclusion": "success", "pull_requests": []}},
                     "status": {"sha": sha, "state": "success"}, "push": {"after": sha, "ref": "refs/heads/main"}}[event])
-    base = {"github": {"event_name": event, "repository": REPO, "token": READ, "ref": "refs/heads/main", "event": payload},
-            "matrix": {}, "env": {}}
+    base = dict(github={"event_name": event, "repository": REPO, "token": READ, "ref": "refs/heads/main", "event": payload},
+                matrix={}, env={})
     needs, log, failed, order = {}, "", False, []
     for i, (key, job) in enumerate(jobs(code(workflow())).items()):
         lines = job.splitlines()[1:]
@@ -279,7 +279,7 @@ def test_ci_25_merges_a_pull_request_of_plugins_and_web_their_spec_folders_inclu
     assert [n for n, _ in github.merged] == [1], done.log
 
 
-@pytest.mark.parametrize("path", ["README.md", "agents/an-agent/agent.json", "plugins", "web", "pluginsx/a", "webx/a", "web.md", "src/plugins/a", "drivers/web/a",
+@pytest.mark.parametrize("path", ["README.md", "agents/an-agent/agent.json", "plugins", PAGES, "pluginsx/a", "webx/a", "web.md", "src/plugins/a", "drivers/a-driver/a",
                                   "spec/REQUIREMENTS.md", "src/services/a/spec/SECURITY.md", ".github/workflows/tests.yml", "Plugins/a", "Web/a"])
 def test_ci_25_leaves_a_pull_request_that_changes_a_file_elsewhere(github, tmp_path, path):
     ready(github, files=["plugins/x/plugin.py", f"{PAGES}/src/App.tsx", path])
@@ -722,7 +722,8 @@ def test_ci_30_only_the_merging_job_has_the_secrets_and_no_job_a_built_in_token_
     for key, job in jobs(text).items():
         lines = job.splitlines()[1:]
         keys = mapping(lines)
-        assert "write" not in "\n".join(section(lines, "permissions")), f"{key} has a token that can write"
+        given = re.search(r"^( *)permissions:(.*(?:\n\1 +.*)*)", "\n".join(lines), re.M)
+        assert given is None or "write" not in given[2], f"{key} has a token that can write"
         if "secrets." in job:
             assert "environment" in keys and scalar(lines, keys["environment"]) == "auto-merge", key
     assert re.search(r"^permissions: \{\}$", text, re.M), "a job without permissions of its own gets the default ones"

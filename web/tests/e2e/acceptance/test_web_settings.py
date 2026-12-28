@@ -210,7 +210,7 @@ def test_WEB_275_the_role_form_has_a_switch_per_group_for_a_plugin_saved_to_grou
 
 
 def orchestrates_switch(page, group):
-    """The switch in the role form's section for `group` for whether the role orchestrates it (ORC-222)."""
+    """The switch in the role form's section for `group` for whether the role orchestrates it."""
     name = f"groupSettings.{group}.orchestrates"
     found = page.query_selector(f"[data-card='group-{group}'] [name='{name}']")
     assert found, f"no switch [name='{name}'] in the role form's section for group {group}"
@@ -218,7 +218,7 @@ def orchestrates_switch(page, group):
 
 
 def test_WEB_275_ORC_222_the_role_form_has_a_switch_per_group_for_orchestrates_saved_to_group_settings(settings):
-    """WEB-275, ORC-222: groups work and home; coder orchestrates work (`orchestrates: true`, no
+    """WEB-275: groups work and home; coder orchestrates work (`orchestrates: true`, no
     plugin switched on): the section of each group has a switch for whether the role
     orchestrates it, on for work and off for home; switching home's on and work's off and saving
     writes groupSettings.<group>.orchestrates, the plugins' switches left as it was."""

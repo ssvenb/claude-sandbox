@@ -43,7 +43,7 @@ CONTEXTS = {  # the dev-server settings besides ignore, and whether the run's ro
 }
 MALFORMED = {"string": ".next", "null": None, "true": True, "object": {"0": ".next"}, "number in it": [".next", 1],
              "null in it": [".next", None], "list in it": [[".next"]], "empty entry": [".next", ""],
-             "slash": ["web/.next"], "slash at the end": [".next/"]}
+             "slash": ["pages/.next"], "slash at the end": [".next/"]}
 
 
 @pytest.mark.parametrize("context", CONTEXTS)
@@ -163,16 +163,16 @@ def test_DEV_106_DEV_107_a_server_that_writes_a_file_at_each_start_is_started_on
 @pytest.mark.parametrize("ignore, kept, restarting", [
     # Folders and files, at any depth, by their whole name; and nothing else.
     ([".next", "next-env.d.ts"],
-     [".next/x", "web/.next/deep/x", "next-env.d.ts", "web/next-env.d.ts"],
+     [".next/x", "pages/.next/deep/x", "next-env.d.ts", "pages/next-env.d.ts"],
      [".nextish/x", "src/app.py"]),
     # Shell patterns (*, ?, [...]), whatever files of the checkout's root they match; no regular
     # expressions; names a shell or a command could take for something else.
     (["*.tsbuildinfo", "gen-?.ts", "out[0-9]", "a.b", "my cache", "it's", "-gen"],
-     ["root.tsbuildinfo", "web/other.tsbuildinfo", "web/gen-1.ts", "out7/x", "a.b", "my cache/x", "it's", "web/-gen"],
+     ["root.tsbuildinfo", "pages/other.tsbuildinfo", "pages/gen-1.ts", "out7/x", "a.b", "my cache/x", "it's", "pages/-gen"],
      ["gen-12.ts", "outx/x", "axb"]),
     # * and ? also match a leading dot; /workspace itself is no name to match.
     (["*cache", ".*", "?", "checkout"],
-     [".mycache/x", "web/.env", "a/x"],
+     [".mycache/x", "pages/.env", "a/x"],
      ["src/app.py"]),
 ], ids=["names", "patterns", "dots"])
 def test_DEV_106_a_change_of_what_ignore_matches_does_not_restart_the_demo(demo, ignore, kept, restarting):
@@ -189,14 +189,14 @@ def test_DEV_107_a_change_of_a_file_git_ignores_does_not_restart_the_demo(demo):
     .git/info/exclude) do not restart the demo, with no setting; DEV-57: a tracked file a rule matches,
     a new file no rule matches and one a rule excepts (!) do."""
     (demo.work / ".gitignore").write_text(".env\n*.log\n!kept.log\n/build/\n")
-    (demo.work / "web").mkdir()
-    (demo.work / "web/.gitignore").write_text("generated\n")
+    (demo.work / "pages").mkdir()
+    (demo.work / "pages/.gitignore").write_text("generated\n")
     (demo.work / ".git/info").mkdir(exist_ok=True)
     (demo.work / ".git/info/exclude").write_text("scratch\n")
     demo.commit("tracked.log")
     demo.start()
-    demo.keeps_on(".env", "src/é a.log", "build/x", "web/generated/deep/x", "scratch/x")
-    demo.restarts_on("tracked.log", "src/new é.py", "kept.log", "web/build/x")
+    demo.keeps_on(".env", "src/é a.log", "build/x", "pages/generated/deep/x", "scratch/x")
+    demo.restarts_on("tracked.log", "src/new é.py", "kept.log", "pages/build/x")
 
 
 @pytest.mark.parametrize("broken", ["no repository", "a broken index"])

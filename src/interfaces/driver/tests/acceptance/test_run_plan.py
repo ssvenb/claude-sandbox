@@ -98,9 +98,9 @@ sys.path.insert(0, {src!r})
 from interfaces.driver.host import sessions
 kind, run_id = sys.argv[1:]
 held = sessions.connect()
-if kind == "terminal":  # as run.sh in a terminal starts one (INST-01)
+if kind == "terminal":  # as run.sh in a terminal starts one
     said = held.terminal(["--project", "p", "--role", "r", "--run-id", run_id], project="p", run_id=run_id, role="r", size=[24, 80])
-elif kind == "group":  # a project group's run on a project (ORC-231)
+elif kind == "group":  # a project group's run on a project
     said = held.run("p", "run", run_id, role="r", group="g")
 else:  # as the web UI and the orchestrator do
     said = held.run("p", kind, run_id, role="r")
@@ -818,7 +818,7 @@ def test_USR_17_the_agent_service_is_handed_the_paths_of_the_agents_userFiles_an
 @pytest.fixture
 def leading(planned):
     """A project group's run on project p, its role orchestrating the group, whose branch a forge provider of the test's makes, which the run's process asks the polling
-    service for (ORC-236): the calls it had, `leading()`."""
+    service for: the calls it had, `leading()`."""
     from acceptance import forger as groups
     calls = planned.sb.tmp / "forge-calls.jsonl"
     planned.copy.plugin("forger", {"scope": "project", "priority": 90, "operations": groups.OPERATIONS}, groups.FORGER.format(
@@ -835,14 +835,14 @@ def leading(planned):
 
 
 def test_POLL_22_ORC_236_a_groups_run_on_a_project_has_its_branch_made_by_the_polling_service(planned, leading):
-    """POLL-22, ORC-236: a session of a group's run on a project: its process, whose settings directory is the plan's, names to the polling service the one its driver read
+    """POLL-22: a session of a group's run on a project: its process, whose settings directory is the plan's, names to the polling service the one its driver read
     the plan from: it is served, and the run's branch is made on the forge, before the container."""
     found = planned.run("group")
     assert found["settings"] != str(planned.dir), "USR-03: the job is handed the user's settings directory"
     asked = leading()
     [created] = planned.created()
     branch = dict(e.split("=", 1) for e in created["Env"])["RUN_BRANCH"]
-    assert [c["arg"].get("name") for c in asked] == [branch] and asked[0]["containers_before"] == 0, f"ORC-236: asked to make {asked}, for {branch}"
+    assert [c["arg"].get("name") for c in asked] == [branch] and asked[0]["containers_before"] == 0, f"asked to make {asked}, for {branch}"
 
 
 # --- USR-24 ----------------------------------------------------------------------------------------------------------------

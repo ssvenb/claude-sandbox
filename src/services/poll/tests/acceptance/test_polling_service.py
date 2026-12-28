@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md › Polling service (POLL-03..POLL-30), the polling service's part
-of › Plugins › The plugin interface (PLG-14, PLG-17, PLG-24, PLG-26, PLG-31, PLG-32, PLG-40, PLG-50, PLG-51,
+of › Plugins › The plugin interface (PLG-14, PLG-17, PLG-24, PLG-26, PLG-31, PLG-40, PLG-50, PLG-51,
 PLG-67: no tie filter), POLL-39 (each source's last call said),
 › The plugin interface › The provider interface (PLG-55..PLG-62; the operations a provider's manifest
 declares, PLG-68)
@@ -755,10 +755,10 @@ def test_PLG_51_a_filter_that_fails_or_runs_past_5_s_leaves_the_items_with_a_not
     assert any("m" in n.split() or "m'" in n or "'m'" in n for n in view["notes"]), view["notes"]
 
 
-# --- PLG-32, PLG-40: what is declared -------------------------------------------------------------------
+# --- PLG-40: what is declared -------------------------------------------------------------------
 
 def test_PLG_32_neither_the_polling_service_nor_a_view_runs_a_plugins_page_command_server_or_status_command(poll):
-    """PLG-32: a's page command, server and status command (each marking that it ran) are declared
+    """a's page command, server and status command (each marking that it ran) are declared
     in the view; the service runs none of them."""
     tool = f"#!/bin/sh\necho \"ran $0\" >> {poll.marks}/log\necho '{{}}'\n"
     poll.plugin("a", LISTER.format(name="a", seconds=3600) + '''

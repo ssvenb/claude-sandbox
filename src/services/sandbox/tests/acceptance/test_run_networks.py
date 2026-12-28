@@ -269,12 +269,12 @@ def kinds(name: str) -> tuple[list[str], list[str]]:
 
 
 def test_NET_03_SBX_13_a_served_container_is_reached_by_the_web_ui_alone_and_by_no_process_of_the_host(runs, web):
-    """NET-03, SBX-13, WEB-111, SEC-131, RTM-08, NET-05: a plugin registers two containers with `served`, one of them with a way out besides. Each is on a network of its own that leads nowhere, whose only other member is the web UI's container, which reaches it there by its name. No process of this machine reaches the first at any address, nor does the
+    """NET-03, SBX-13, RTM-08, NET-05: a plugin registers two containers with `served`, one of them with a way out besides. Each is on a network of its own that leads nowhere, whose only other member is the web UI's container, which reaches it there by its name. No process of this machine reaches the first at any address, nor does the
     run's agent's container, one beside it, or one of another run; and the first reaches neither them, nor the other served one, nor this machine at any address. Its network goes with the run, the web UI's container still on it."""
     ui = web()
     run, other = runs.start(SERVED="1"), runs.start()
     of_page, out = kinds(run.page)
-    assert len(of_page) == 1 and not out, f"NET-03, WEB-111: on {of_page} and {out}"
+    assert len(of_page) == 1 and not out, f"NET-03: on {of_page} and {out}"
     of_shown, out = kinds(run.shown)
     assert len(of_shown) == 1 and len(out) == 1 and of_shown != of_page, f"NET-03, NET-04: on {of_shown} and {out}"
     for name, net in ((run.page, of_page[0]), (run.shown, of_shown[0])):
@@ -292,7 +292,7 @@ def test_NET_03_SBX_13_a_served_container_is_reached_by_the_web_ui_alone_and_by_
         gateways = {c["Gateway"] for n in of(run.agent) for c in real_docker.network(n)["IPAM"]["Config"] if c.get("Gateway")}
         first = [str(next(ipaddress.ip_network(c["Subnet"]).hosts())) for c in real_docker.network(of_page[0])["IPAM"]["Config"]]
         assert gateways and all(connects(run.agent, a, here.port) == "outside" for a in gateways), f"the check itself: who has a way out does not reach this machine at {gateways}"
-        assert not [a for a in (*gateways, *here.addresses, *first) if connects(run.page, a, here.port)], "SEC-131: it reaches this machine"
+        assert not [a for a in (*gateways, *here.addresses, *first) if connects(run.page, a, here.port)], "it reaches this machine"
     run.stop()
     gone = {*of_page, *of_shown, *out}
     assert until(lambda: not gone & set(real_docker.networks()), 30), f"NET-07: left: {gone & set(real_docker.networks())}"
@@ -300,7 +300,7 @@ def test_NET_03_SBX_13_a_served_container_is_reached_by_the_web_ui_alone_and_by_
 
 
 def test_NET_06_the_web_uis_container_made_anew_is_on_the_networks_of_what_it_serves_again(runs, web):
-    """NET-06, NET-03, NET-10: a run has two containers that are served and two that are not; the web UI's container is made anew: it is on the networks of the two again, and on no other of the run's, and reaches each; and so where the sandbox service was gone as it started. (How soon, with many: tests/acceptance/, on the services' stack.)"""
+    """NET-06, NET-03: a run has two containers that are served and two that are not; the web UI's container is made anew: it is on the networks of the two again, and on no other of the run's, and reaches each; and so where the sandbox service was gone as it started. (How soon, with many: tests/acceptance/, on the services' stack.)"""
     ui = web()
     run = runs.start(SERVED="1")
     wanted = {kinds(name)[0][0] for name in (run.page, run.shown) if kinds(name)[0]}
@@ -314,7 +314,7 @@ def test_NET_06_the_web_uis_container_made_anew_is_on_the_networks_of_what_it_se
             if "gone" in how:
                 service.start()
         assert until(lambda: ui.on(run) >= wanted, 60), f"NET-06: {how}: the web UI's container is on {ui.on(run)}, not on {wanted}"
-        assert ui.on(run) == wanted, f"NET-10: {how}: it is on another network of the run too: {ui.on(run) - wanted}"
+        assert ui.on(run) == wanted, f"{how}: it is on another network of the run too: {ui.on(run) - wanted}"
         for name in (run.page, run.shown):
             assert until(lambda: connects(ui.name, name), 60), f"NET-06: {how}: it does not reach {name}"  # noqa: B023
 

@@ -78,7 +78,7 @@ def isolated(network: dict) -> bool:
 
 
 def test_SBX_13_NET_03_a_container_that_is_served_is_on_a_network_of_its_own_that_the_host_does_not_reach(port):
-    """SBX-13, NET-03, WEB-111, NET-07: `served` in what is registered: the container is on one network, made for it alone, that leads nowhere outside and that no process of the host reaches (RTM-08), with no port published; another container that asks for it has
+    """SBX-13, NET-03, NET-07: `served` in what is registered: the container is on one network, made for it alone, that leads nowhere outside and that no process of the host reaches (RTM-08), with no port published; another container that asks for it has
     another; one that asks for `served: false`, or not at all, has none; the network is gone once the run is over."""
     port.open()
     asked = {"claude-sandbox-page-0a1b2c": {"served": True}, "claude-sandbox-other-0a1b2c": {"served": True, "outbound": False}, "claude-sandbox-not-0a1b2c": {"served": False}, "claude-sandbox-none-0a1b2c": {}}

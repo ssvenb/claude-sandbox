@@ -13,9 +13,10 @@ import uuid
 import pytest
 
 from support.harness import REPO
+from support.standins import default_agent
 
 BASE = os.environ.get("SANDBOX_E2E_IMAGE")
-AGENT = os.environ.get("SANDBOX_E2E_AGENT", "claude")
+AGENT = os.environ.get("SANDBOX_E2E_AGENT") or default_agent()
 pytestmark = [pytest.mark.skipif(not BASE, reason="SANDBOX_E2E_IMAGE is not set (CI's image job sets it)"), pytest.mark.skipif(AGENT != "claude", reason="the claude agent alone has a sign-in")]
 MANIFEST = json.loads((REPO / "agents/claude/agent.json").read_text())
 LOGIN = {"claudeAiOauth": {"accessToken": "sk-ant-oat01-made-up", "refreshToken": "sk-ant-ort01-made-up", "expiresAt": 4102444800000, "scopes": ["user:inference", "user:profile"], "subscriptionType": "max"}}

@@ -17,7 +17,7 @@ from acceptance.ci_tree import AGENT, BROKER, BUILT_ON, CODE, EVERY, PAGES, PLUG
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github/workflows/tests.yml"
 DEFAULT = "main"
-INTEG = "claude-code/20261218-integ"
+INTEG = "an-agent/20261218-integ"
 
 
 # --- the workflow, read as text ------------------------------------------------------------------------
@@ -203,6 +203,11 @@ def condition(value, context) -> bool:
 
 # --- an event ---------------------------------------------------------------------------------------------------
 
+def its_event(*, github, **_) -> dict:
+    """GitHub's own context of a context: the event and what it is of."""
+    return github
+
+
 def run_script(step) -> str:
     """A step's `run:` script, dedented ("" where it has none)."""
     keys = mapping(step)
@@ -248,7 +253,7 @@ def execute(step, context, root, bin_, tmp_path, check=True):
     GITHUB_OUTPUT read back, or (check False) its exit status."""
     output = tmp_path / "github_output"
     output.write_text("")
-    github = context["github"]
+    github = its_event(**context)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
     env.update(context["env"], **env_of(step, context), GITHUB_OUTPUT=str(output), GITHUB_REPOSITORY="o/r",
                GITHUB_EVENT_NAME=github["event_name"], GITHUB_BASE_REF=github.get("base_ref") or "",
@@ -315,7 +320,7 @@ class Event:
                            "event": {"repository": {"default_branch": DEFAULT}, "pull_request": {"draft": draft},
                                      "before": None}, "token": "t"}
         self.jobs = jobs(WORKFLOW.read_text())
-        context = {"github": self.github, "steps": {}, "matrix": {}, "env": {}, "needs": {}}
+        context = {**dict(github=self.github), "steps": {}, "matrix": {}, "env": {}, "needs": {}}
         changes = self.jobs["changes"]
         for step in steps(changes):
             keys = mapping(step)
@@ -333,7 +338,7 @@ class Event:
         git(self.root, "commit", "-q", "--allow-empty", "-m", message)
 
     def context(self, matrix=None) -> dict:
-        return {"github": self.github, "needs": {"changes": {"outputs": self.outputs, "result": "success"}}, "matrix": matrix or {},
+        return {**dict(github=self.github), "needs": {"changes": {"outputs": self.outputs, "result": "success"}}, "matrix": matrix or {},
                 "steps": {}, "env": {}}
 
     def runs(self, name, matrix=None) -> bool:
@@ -377,7 +382,7 @@ class Event:
         """What the jobs' pytest and the page's test runner are given: {component, or "the root": the kinds of its tests}, the
         image's tests the root's kind `image`."""
         given = []
-        for name in ("unit", "tests", "web", "image"):
+        for name in "unit tests web image".split():
             for part in self.parts(name):
                 self.log.write_text("")
                 self.run_tests(name, part)

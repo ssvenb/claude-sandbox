@@ -3,7 +3,7 @@ and in running now (WEB-31): one fixed height (WEB-317), each text on one line c
 ellipsis and shown whole in the extended view (WEB-318), a click anywhere but on buttons and badges with
 an action opening its conversation (WEB-319), the compact window (WEB-320), icon badges (WEB-321),
 the info button and its extended view (WEB-322) and how it closes (WEB-323), the role badge's
-monogram (WEB-324), the extended view's layout (WEB-325), and the VM badge (VM-72, VM-102); in a real browser, on the dashboard of web/tests/e2e/conftest.py (`board`).
+monogram (WEB-324), the extended view's layout (WEB-325), and the VM badge; in a real browser, on the dashboard of web/tests/e2e/conftest.py (`board`).
 
 The sessions are listed by the page's /api/state answers (as test_web_sessions.py's `listed` does):
 running and ended runs of group work in the band, running sessions of proj in running now, with
@@ -46,7 +46,7 @@ SESSIONS = [
     session(run_id="fe0097", title=LONG, said=SAID),
     session(run_id="fe0098", title="Working", status="working", activity="Bash: " + SAID),
     session(run_id="fe009a", title="Asking", status="question"),  # WEB-320: the question colour
-    # running now, with a role, an orchestrator that started it, a pull request and a VM (WEB-321, VM-72)
+    # running now, with a role, an orchestrator that started it, a pull request and a VM (WEB-321)
     session(run_id="fe0099", title=BADGED, said=SAID, role="reviewer", parent="fe0091", items=[PR, VM]),
     # running now, with roles of a two-word, a one-word and a one-letter label (WEB-324)
     session(run_id="fe009b", title="Coder", role="coding-agent"),
@@ -799,14 +799,14 @@ def test_WEB_325_an_extended_view_taller_than_the_room_scrolls(board):
     assert got["scrolls"], f"the extended view taller than the room does not scroll: {got}"
 
 
-# --- VM-72, VM-102: the VM badge on a session's window --------------------------------------------
+# --- the VM badge on a session's window --------------------------------------------
 
 def vm_badge(w):
     return w.locator("[aria-label*='VM']:not(button)").first
 
 
 def test_VM_72_the_vm_is_an_icon_badge_on_the_window_named_in_its_extended_view_and_goes_with_the_vm(board):
-    """VM-72: while the run has its VM, its window shows a VM icon badge (no text "VM"), its label in the
+    """while the run has its VM, its window shows a VM icon badge (no text "VM"), its label in the
     window's extended view (WEB-322); the badge goes once the VM is no longer listed."""
     board.set_viewport_size({"width": 1400, "height": 900})
     listed(board)
@@ -824,7 +824,7 @@ def test_VM_72_the_vm_is_an_icon_badge_on_the_window_named_in_its_extended_view_
 
 
 def test_VM_102_WEB_319_a_click_on_the_vm_badge_opens_the_cloud_console_not_the_conversation(board):
-    """VM-102, WEB-319: a click on the window's VM badge opens the VM in the Google Cloud console,
+    """WEB-319: a click on the window's VM badge opens the VM in the Google Cloud console,
     not the session's conversation."""
     board.set_viewport_size({"width": 1400, "height": 900})
     listed(board)

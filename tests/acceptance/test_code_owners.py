@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from acceptance.ci_tree import PAGES
+
 ROOT = Path(__file__).resolve().parents[2]
 PLACES = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]  # in the order GitHub looks
 OWNER = r"@[\w-]+(/[\w.-]+)?|[^@\s]+@[^@\s]+"  # a user, a team, an email address
@@ -75,7 +77,7 @@ def test_ci_31_one_person_owns_every_file_outside_plugins_and_web():
     text = code_owners()
     paths = [p for p in tracked() if not p.startswith(APPROVED)] + PLACES + [
         "new", ".new", "new/deeply/nested.py", ".github/workflows/new.yml", "docs/plugins", "docs/web", "spec/SECURITY.md"] + [
-        f"{where}{name}{below}" for name in ("plugins", "web") for where, below in (("", ""), ("", ".md"), ("", "-new/a.py"), ("src/", "/a.py"), ("drivers/", "/deeply/a.py"), (".github/", "/a.py"))] + [
+        f"{where}{name}{below}" for name in ("plugins", PAGES) for where, below in (("", ""), ("", ".md"), ("", "-new/a.py"), ("src/", "/a.py"), ("drivers/", "/deeply/a.py"), (".github/", "/a.py"))] + [
         "Plugins/a.py", "Web/a.ts"]
     found = {p: owners(text, p) for p in paths}
     without = [p for p, named in found.items() if not named]

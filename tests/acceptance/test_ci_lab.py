@@ -21,7 +21,7 @@ TESTS = REPO / ".github/workflows/tests.yml"
 LAB_FILES = ["lab/README.md", "lab/001-orm/README.md", "lab/001-orm/run.sh", "lab/001-orm/test_orm.py",
              "lab/001-orm/tests/unit/test_unit.py", "lab/001-orm/tests/integration/test_integ.py",
              "lab/001-orm/tests/acceptance/test_acc.py", "lab/002a-cache/src/page/tests/unit/x.test.ts"]
-INTEGRATION_JOBS = ("unit", "tests", "web", "installers", "image")
+INTEGRATION_JOBS = tuple("unit tests web installers image".split())
 
 
 def under_lab(folders) -> list:

@@ -326,7 +326,7 @@ def test_agt46_the_login_is_the_last_signed_in_accounts_else_the_only_one_and_a_
 
 
 def test_agt46_cpx03_a_changed_copilot_token_goes_with_the_next_request_of_a_run_that_is_going_on(machine, https, proxy):
-    """AGT-46, CPX-03, UPX-29: the profile's auth names a copilot-token: both routes add it; the entry changed while the run goes on, the very next request on
+    """AGT-46, CPX-03: the profile's auth names a copilot-token: both routes add it; the entry changed while the run goes on, the very next request on
     either goes with the new token, though the run's plan has the one it started with."""
     https.answer[USER] = (200, {"endpoints": {"api": DEFAULT_API}})
     copilot(machine, auth="ctok", home_mount=False)

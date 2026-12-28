@@ -149,7 +149,7 @@ def written(path: Path, text: str, times: tuple | None = None) -> Path:
     return path
 
 
-# --- user-files (USR-05, UPX-29) ---------------------------------------------------------------------------------------
+# --- user-files (USR-05) ---------------------------------------------------------------------------------------
 
 def test_USR_05_the_executor_tells_of_each_change_of_a_watched_file_within_2_s_and_of_no_other(executor, poll, tmp_path):
     """USR-05: a worker `user-files`, `ready`, is told to watch files (`{"watch": [path, …]}`), one of which is not there yet, nor its directory: each time
@@ -291,9 +291,9 @@ def test_USR_09_a_change_while_no_executor_was_connected_is_told_once_one_is_bac
 
 
 def test_USR_04_UPX_29_the_worker_gives_an_entry_of_the_authentication_file_as_it_is_with_its_files_and_nothing_else(executor, poll, settings):
-    """USR-04, UPX-29: asked `{"get": <name>}`, the worker answers that entry of the authentication file as it is then, with what each of its files (AUTH-03)
+    """USR-04: asked `{"get": <name>}`, the worker answers that entry of the authentication file as it is then, with what each of its files (AUTH-03)
     that is in place holds, in base64 by its field's name without `File`, and no other entry; asked again once the file has changed, the new one. An entry that is
-    not there, or a file that others may read (AUTH-05), it says so (`error`), giving none. UPX-07: none of it is on a command line, in an environment
+    not there, or a file that others may read (AUTH-05), it says so (`error`), giving none. None of it is on a command line, in an environment
     or in what the executor says."""
     key, pem, new, other = (f"secret-{os.urandom(12).hex()}" for _ in range(4))
     entry = {"type": "api-key", "key": key, "credentialFile": "nowhere"}
@@ -303,18 +303,18 @@ def test_USR_04_UPX_29_the_worker_gives_an_entry_of_the_authentication_file_as_i
     with Processes() as seen:
         assert asked(poll, job, {"get": "k"}) == {"get": "k", "entry": entry, "files": {"credential": b64(pem)}, "host_files": {}}
         written(file, json.dumps({"k": {"type": "api-key", "key": new}, "o": {"type": "api-key", "key": other}}))
-        assert asked(poll, job, {"get": "k"})["entry"] == {"type": "api-key", "key": new}, "UPX-29: not the entry as it is now"
+        assert asked(poll, job, {"get": "k"})["entry"] == {"type": "api-key", "key": new}, "not the entry as it is now"
         for wrong in ("nobody", "mode"):
             if wrong == "mode":
                 file.chmod(0o644)
             said = asked(poll, job, {"get": "nobody" if wrong == "nobody" else "k"})
-            assert set(said) == {"get", "error"} and said["error"].strip() and not holds(json.dumps(said), new), f"AUTH-05, UPX-34: {wrong}: {said}"
+            assert set(said) == {"get", "error"} and said["error"].strip() and not holds(json.dumps(said), new), f"AUTH-05: {wrong}: {said}"
         written(file, f"no JSON {new}")
         said = asked(poll, job, {"get": "k"})
         assert set(said) == {"get", "error"} and not holds(json.dumps(said), new), "USR-04: an authentication file that is no JSON"
     everywhere = "\n".join([*seen.lines, *seen.environs, executor.said()])
     for secret in (key, pem, new, other):
-        assert not holds(everywhere, secret), "UPX-07: a secret of the authentication file is on a command line, in an environment or in a log"
+        assert not holds(everywhere, secret), "a secret of the authentication file is on a command line, in an environment or in a log"
 
 
 ADC = "GOOGLE_APPLICATION_CREDENTIALS"
@@ -352,7 +352,7 @@ def test_USR_11_USR_04_an_entry_of_google_comes_with_the_users_application_defau
 
 
 def test_USR_04_USR_11_a_get_looks_where_the_service_says_the_runs_driver_had_its_files(executor, poll, home, settings, tmp_path):
-    """USR-04, UPX-29, USR-11: `settings_dir` and `host_files` in a `get`: the entry and its files are those of that settings directory, and the user's Google login the file
+    """USR-04, USR-11: `settings_dir` and `host_files` in a `get`: the entry and its files are those of that settings directory, and the user's Google login the file
     named there; without them, the next one again, the executor's own."""
     google = {"type": "gcp-service-account"}
     other = tmp_path / "other"
@@ -530,7 +530,7 @@ def free(folder: Path) -> bool:
 def test_AGS_13_user_login_gives_the_file_once_it_has_its_directorys_lock_and_holds_it_until_the_job_ends(agents_executor, agents, home):
     """AGS-13: the job `user-login PATH`, while another holds the exclusive lock on the file's directory (flock: the user's own CLI), says nothing of
     the file; the lock let go, it takes it and prints the file as it is then; it holds the lock while it lives, and the lock goes with it: ended by its service, or
-    its service gone. UPX-07: what the file holds is on no command line, in no environment and in no log."""
+    its service gone. What the file holds is on no command line, in no environment and in no log."""
     old, new = (f"secret-{os.urandom(12).hex()}" for _ in range(2))
     file = written(home / ".an-agent/login.json", json.dumps({"oauth": {"accessToken": old}}, indent=2))
     theirs = os.open(file.parent, os.O_RDONLY)

@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md › Services › The credential proxy (CPX-01..CPX-05), the
-route sets of a plugin as they are the credential proxy's (UPX-24, UPX-25, UPX-41), and the
+route sets of a plugin as they are the credential proxy's, and the
 service-wide requirements as they hold of it (SVC-02, SVC-41; SECURITY.md's SEC-81).
 
 The credential proxy's daemon is started as its container starts it (src/services/credproxy/service.json's
@@ -143,7 +143,7 @@ def test_CPX_01_hello_offers_serve_and_stop_to_a_runs_plugins_and_agent_alone(pr
 
 
 def test_CPX_01_UPX_24_a_runs_route_set_is_served_until_the_run_closes(proxyd, upstream):
-    """CPX-01, UPX-24, SVC-31: the run closes (close_run, the driver's): its route set is no longer served, whose container is refused as one of a run
+    """CPX-01, SVC-31: the run closes (close_run, the driver's): its route set is no longer served, whose container is refused as one of a run
     that is not open; nor is it once the run is opened anew, which has served none."""
     opened(proxyd)
     home = proxyd.home
@@ -152,7 +152,7 @@ def test_CPX_01_UPX_24_a_runs_route_set_is_served_until_the_run_closes(proxyd, u
     close_run(home, RUN)
     assert door.ask().get("error", {}).get("kind") == "refused", f"CPX-01: {door.ask()}"
     opened(proxyd)
-    assert door.ask().get("error", {}).get("kind") == "not_found", f"UPX-24: the run opened anew has the routes of before: {door.ask()}"
+    assert door.ask().get("error", {}).get("kind") == "not_found", f"the run opened anew has the routes of before: {door.ask()}"
 
 
 def test_CPX_01_a_caller_of_a_run_not_open_may_not_serve(proxyd, upstream):
@@ -166,7 +166,7 @@ def test_CPX_01_a_caller_of_a_run_not_open_may_not_serve(proxyd, upstream):
 
 
 def test_UPX_24_two_runs_with_the_same_routes_each_get_a_route_set_of_their_own(proxyd, upstream):
-    """UPX-24: two runs of the same project serve the same routes with the same environment: each gets
+    """two runs of the same project serve the same routes with the same environment: each gets
     a route set of its own, and a run stopping its set leaves the other's served."""
     home = proxyd.home
     opened(proxyd, RUN)
@@ -177,14 +177,14 @@ def test_UPX_24_two_runs_with_the_same_routes_each_get_a_route_set_of_their_own(
     assert request(a, "GET", "/first").status == 200
     ok(call(home, CREDPROXY[1], "stop", {"name": "a-set"}, f"plugin:prov@{RUN}"), "stop")
     assert request(b, "GET", "/still").status == 200
-    assert a.ask().get("error", {}).get("kind") == "not_found", f"UPX-24: {a.ask()}"
+    assert a.ask().get("error", {}).get("kind") == "not_found", f"{a.ask()}"
 
 
-# --- CPX-02, UPX-25, UPX-41: the serving run's environment --------------------------------------------
+# --- CPX-02: the serving run's environment --------------------------------------------
 
 def test_CPX_02_UPX_25_a_routes_VARs_expand_from_the_serving_runs_environment_never_the_daemons(
         home, tree, proxyd, upstream, other_upstream):
-    """CPX-02, UPX-25: the daemon's own environment sets UPX_UPSTREAM to one upstream, each of two runs
+    """CPX-02: the daemon's own environment sets UPX_UPSTREAM to one upstream, each of two runs
     to another: each run's route set reaches the upstream of the run that served it."""
     third = Upstream(b"{}")
     try:
@@ -197,15 +197,15 @@ def test_CPX_02_UPX_25_a_routes_VARs_expand_from_the_serving_runs_environment_ne
         b = served(home, f"plugin:prov@{OTHER}", "a-set", routes,
                    run_env(home, UPX_UPSTREAM=other_upstream.url))["api"]
         assert request(a, "GET", "/a").status == 200 and request(b, "GET", "/b").status == 200
-        assert [s["path"] for s in upstream.seen] == ["/a"], "UPX-25: the first run's upstream"
-        assert [s["path"] for s in other_upstream.seen] == ["/b"], "UPX-25: the second run's upstream"
+        assert [s["path"] for s in upstream.seen] == ["/a"], "the first run's upstream"
+        assert [s["path"] for s in other_upstream.seen] == ["/b"], "the second run's upstream"
         assert third.seen == [], "CPX-02: the daemon's own environment was used"
     finally:
         third.close()
 
 
 def test_CPX_02_UPX_41_HTTP_PROXY_of_the_serving_run_carries_its_requests(proxyd):
-    """CPX-02, UPX-41: the serving run's environment sets HTTP_PROXY (the daemon's does not): a request
+    """CPX-02: the serving run's environment sets HTTP_PROXY (the daemon's does not): a request
     to its http upstream goes through that proxy, naming the upstream's host alone."""
     via = Upstream(b'{"via": "proxy"}')
     try:
@@ -220,7 +220,7 @@ def test_CPX_02_UPX_41_HTTP_PROXY_of_the_serving_run_carries_its_requests(proxyd
 
 
 def test_CPX_02_UPX_41_the_daemons_own_proxy_variables_are_never_used(home, tree, proxyd, upstream):
-    """CPX-02, UPX-41: the daemon's own environment sets HTTP_PROXY, the serving run's sets none: the
+    """CPX-02: the daemon's own environment sets HTTP_PROXY, the serving run's sets none: the
     request goes to the upstream itself, not through the daemon's proxy."""
     via = Upstream(b'{"via": "proxy"}')
     try:
@@ -371,7 +371,7 @@ def test_CPX_03_CPX_05_SVC_41_SEC_81_a_provider_runs_as_a_job_of_the_run_never_i
 
 def test_CPX_04_a_failing_provider_answers_502_without_relaying_and_runs_again_for_the_next_request(
         proxyd, jobs, tree, upstream, short_tmp):
-    """CPX-04 (UPX-34): the route's provider job fails: the request is answered 502 and not relayed;
+    """CPX-04: the route's provider job fails: the request is answered 502 and not relayed;
     the next request runs the provider again, and once it gives a credential, the request is relayed."""
     home = up(proxyd).home
     log, mode, auth = provided(tree, home, "plugin", short_tmp)

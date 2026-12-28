@@ -176,7 +176,7 @@ def push(name: str) -> None:
         return
     image = registry.at
     if found := not_to_be_pushed(name, f"{image}:{COMMIT}"):
-        raise Die("the image is not pushed, for it holds what may not be passed on (STK-33, STK-34, CI-43):" + "".join(f"\n   {one}" for one in found))
+        raise Die("the image is not pushed, for it holds what may not be passed on (STK-33, CI-43):" + "".join(f"\n   {one}" for one in found))
     signed_in(("push", f"{image}:{COMMIT}"))
     ok(f"{image}:{COMMIT} (pushed)")
     head = run("gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/git/ref/heads/{BRANCH}", "--jq", ".object.sha", env={**os.environ, "GH_TOKEN": TOKEN}).strip()

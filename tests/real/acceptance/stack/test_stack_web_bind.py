@@ -48,7 +48,7 @@ def at_host(host, path: str = "/", name: str = f"{HOST}:{PORT}", port: int = POR
 
 
 def test_INST_29_STK_10_WEB_336_the_web_server_is_published_at_host_and_nowhere_else(stack):
-    """INST-29, INST-30, STK-10, WEB-336: at HOST's address the page and the API answer, without a login; Docker publishes there the web UI's port and the 32 of the demos, at no other address of the host's, loopback among them, and nothing of the web driver's."""
+    """INST-29, INST-30, STK-44, STK-10, WEB-336: at HOST's address the page and the API answer, without a login; Docker publishes there the web UI's port and the 32 of the demos, at no other address of the host's, loopback among them, and nothing of the web driver's."""
     wanted = {p: {ADDRESS} for p in (PORT, *DEMOS)}
     assert published(stack, SERVER) == wanted and published(stack, WEB) == {}, f"STK-10: {published(stack, SERVER)} {published(stack, WEB)}"
     assert MARK in at_host(stack).body and at_host(stack, "/api/state").status == 200, f"INST-30: {at_host(stack, '/api/state')}"

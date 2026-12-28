@@ -45,7 +45,7 @@ def test_SBX_09_pass_data_dir_makes_the_projects_data_directory_mode_0700_and_mo
 
 
 def test_SBX_09_SEC_18_the_data_directory_is_under_HOME_whatever_XDG_DATA_HOME_says(cred):
-    """SBX-09, SEC-18: XDG_DATA_HOME set, and a project's data directory there: the run's container gets ~/.local/share/claude-sandbox/data/<project>, made as
+    """SBX-09: XDG_DATA_HOME set, and a project's data directory there: the run's container gets ~/.local/share/claude-sandbox/data/<project>, made as
     ever, and nothing of what XDG_DATA_HOME names, where nothing is made."""
     cred.plugin("probe", PROBE, priority=10)
     cred.plugin("keeps", KEEPS)
@@ -58,7 +58,7 @@ def test_SBX_09_SEC_18_the_data_directory_is_under_HOME_whatever_XDG_DATA_HOME_s
     assert data.is_dir() and stat.S_IMODE(data.stat().st_mode) == 0o700, f"SBX-09: {data} was not made:\n{done.said}"
     container = the_runs_container(cred, done)
     assert [m[0] for m in binds_at(container, "/probe-data") + binds_at(container, "/data")] == [str(data)] * 2
-    assert not [b for b in container["HostConfig"]["Binds"] if b.startswith(str(xdg))], "SEC-18: a directory under XDG_DATA_HOME is mounted"
+    assert not [b for b in container["HostConfig"]["Binds"] if b.startswith(str(xdg))], "a directory under XDG_DATA_HOME is mounted"
     assert sorted(xdg.rglob("*")) == before, "SBX-09: made under XDG_DATA_HOME"
 
 

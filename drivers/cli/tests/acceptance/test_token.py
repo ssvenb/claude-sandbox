@@ -36,7 +36,7 @@ def test_SEC_125_run_sh_has_its_token_of_the_broker_and_asks_for_it_each_time(cl
 
 
 def test_SEC_125_a_run_in_a_terminal_and_one_attached_to_it_go_by_the_brokers_token(cli, token_broker):
-    """SEC-125, INST-01, INST-04: a run started in a terminal, and attached to from a second one, each by the token it asked for; the environment and the command line of neither process, nor of one it started, has it, nor does what they show."""
+    """SEC-125, INST-01: a run started in a terminal, and attached to from a second one, each by the token it asked for; the environment and the command line of neither process, nor of one it started, has it, nor does what they show."""
     digits = driver_token(cli.home).rpartition(".")[2]
     with nothing_in_the_home(cli):
         first = cli.terminal("--run-id", "0a1b2c")

@@ -1,23 +1,17 @@
 """A checkout of the test's own with an authentication file and plugins that record what they are handed of it (`authed`), for the tests of the authentications."""
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-from support.harness import REPO, FakeDocker
+from support.harness import FakeDocker
 from support.plugins import view_env, view_of
 
+from acceptance.checkout import BASE, TOK, stood_in
 from acceptance.services import agents_creates, settings_of
 from interfaces.driver.host import views
 
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
-TOK = {"tok": {"type": "claude-token", "token": "t"}}
-
-# What a run reads of its checkout; the copy's .venv is this one's.
-PARTS = ("src", "plugins", "agents", "drivers", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
-IGNORE = shutil.ignore_patterns("__pycache__", "tests", "node_modules", ".venv", "dist")
 
 # A plugin's host stage writing its environment to $LOG (a JSON line per stage), and its view's
 # source saying the same as a note.
@@ -88,17 +82,11 @@ def authed(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the 
     adds a recording plugin to it, `.auth(entries)` writes auth.json (the agent's "tok" in it too),
     `.file(entry, field, data)` an entry's file at its place, `.run(config, *args, **env)` a run and
     `.view(config, **env)` the project's view. HOME's services and the user's job executor are that checkout's."""
-    root = sb.tmp / "checkout"
+    copy = stood_in(sb.tmp / "checkout")
+    root = copy.root
     credentials_service.root = root
-    for part in PARTS:
-        source = REPO / part
-        if source.is_dir():
-            shutil.copytree(source, root / part, symlinks=True, ignore=IGNORE)
-        else:
-            (root / part).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, root / part)
-    (root / ".venv").symlink_to(REPO / ".venv")
-    monkeypatch.setattr(views, "JOB", [sys.executable, "-I", str(root / "src/interfaces/driver/host/views.py"), "job"])
+    sb.roots(copy.plugins, copy.agents)  # by whose manifests this process cuts a configuration into its files (sb.config)
+    monkeypatch.setattr(views, "JOB", copy.job)
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     settings = settings_of(sb)

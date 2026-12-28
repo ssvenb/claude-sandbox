@@ -438,7 +438,7 @@ def logged(done, what):
 
 def service_run(sb):
     """The run's id on the services: its RUN_ID, `-` and the first 8 hex digits of the SHA-256 of the
-    directory it was started in (INST-01, as test_credentials.py has it)."""
+    directory it was started in (as test_credentials.py has it)."""
     import hashlib
     key = os.path.realpath(sb.cwd)
     return f"{sb.env['RUN_ID']}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"

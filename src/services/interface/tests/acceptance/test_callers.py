@@ -80,7 +80,7 @@ def test_SVC_25_SVC_27_every_identitys_key_is_taken_and_refused_the_drivers_ops_
         refused(w.call("forget_run", {"run": RUN}), identity, "forget_run")
 
 
-# What a run's container, and one beside it, may call (SVC-26): of the delegation service its tools (ORC-55), of the credential proxy its tunnel (CPX-07), of the others nothing.
+# What a run's container, and one beside it, may call (SVC-26): of the delegation service its tools, of the credential proxy its tunnel (CPX-07), of the others nothing.
 TOOLS = {"group", "start_session", "list_sessions", "read_session", "send_message", "answer_question", "interrupt_session", "stop_session", "resume_session", "delete_session", "wait_sessions", "create_branch", "merge_pull_request"}
 MAY = {"delegation": (TOOLS, set()), "credproxy": ({"tunnel"}, {"tunnel"})}
 

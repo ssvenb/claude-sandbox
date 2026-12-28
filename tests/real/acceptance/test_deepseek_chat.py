@@ -1,7 +1,7 @@
 """Acceptance tests: REQUIREMENTS.md › Web UI › Session chat and › Session lifecycle as the deepseek agent's
 chat bridge meets them (WEB-80, WEB-103, WEB-105), through its wire (chat.mjs's events, what the page's
 composer and chat draw: src/services/sandbox/container/chat-wire.mjs) with DeepSeek Harness's ACP agent
-stood in for: the SDK's stand-in (tests/stubs/sdk, as it is) under a wrapper of this file's that has
+stood in for: the SDK's stand-in (agents/deepseek/tests/sdk, as it is) under a wrapper of this file's that has
 it say what dsh's ACP agent says besides: its slash commands and skills (`available_commands_update`).
 """
 import json
@@ -12,7 +12,7 @@ import pytest
 from support.harness import REPO
 
 needs_node = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
-STUB = REPO / "tests/stubs/sdk/node_modules/@agentclientprotocol/sdk/index.mjs"
+STUB = REPO / "agents/deepseek/tests/sdk/node_modules/@agentclientprotocol/sdk/index.mjs"
 COMMANDS = [  # dsh's own slash commands and skills, as its ACP agent lists them
     {"name": "compact", "description": "Compact the conversation"},
     {"name": "review", "description": "Review the changes", "input": {"hint": "what to review"}},

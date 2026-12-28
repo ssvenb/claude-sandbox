@@ -13,7 +13,7 @@ import pytest
 from support.harness import REPO
 
 IMAGE_DOCKER = REPO / "tests/acceptance/image_docker.py"
-ROUTES = {"claude": {"anthropic"}, "copilot": {"github", "copilot-api"}, "deepseek": {"deepseek"}}
+ROUTES = {"claude": {"anthropic"}, "copilot": {"github-api", "copilot-api"}, "deepseek": {"deepseek"}}
 HOMES = {"claude": "/home/node/.claude", "copilot": "/home/node/.copilot", "deepseek": "/home/node/.dsh"}
 AUTH = {"claude": "tok", "copilot": "ctok", "deepseek": "dkey"}
 
@@ -39,6 +39,21 @@ def test_agt01_the_runs_container_runs_the_runs_agent_alone(machine, agent):
     assert set(done.routes) & ROUTES[agent] and not set(done.routes) & others, done.routes
     targets = {b.split(":")[1] for b in done.binds}
     assert not {h for a, h in HOMES.items() if a != agent} & targets, done.binds
+
+
+# --- AGT-100, AGT-101, AGT-102: which program each runs ---------------------------------------------
+
+PACKAGES = {"claude": ("AGT-100", "@anthropic-ai/claude-code"), "copilot": ("AGT-101", "@github/copilot"), "deepseek": ("AGT-102", "@deepseek-ai/dsh")}
+
+
+@pytest.mark.parametrize("agent", PACKAGES)
+def test_AGT_100_AGT_101_AGT_102_the_run_names_its_agents_npm_package_and_builds_its_version_in(machine, agent):
+    """AGT-100 (claude: Claude Code), AGT-101 (copilot: GitHub Copilot CLI), AGT-102 (deepseek: DeepSeek Harness): the run says which package of npm's, in which version, it runs, and has its image built with that."""
+    its, package = PACKAGES[agent]
+    on(machine, agent)
+    done = machine.run("--chat").ok()
+    assert f"{package}@1.2.3" in done.out, f"{its}: {done.out[-1500:]}"
+    assert (done.build_args["AGENT"], done.build_args["AGENT_VERSION"]) == (agent, "1.2.3"), f"{its}: {done.build_args}"
 
 
 # --- AGT-05: an image per agent ------------------------------------------------------------------------

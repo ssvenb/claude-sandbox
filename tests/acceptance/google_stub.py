@@ -1,4 +1,4 @@
-"""A federated Google credential and the Google that takes it (REQUIREMENTS.md › A run's plan and the user's own files: USR-12, USR-13, USR-14; TOK-28; UPX-13): Google's
+"""A federated Google credential and the Google that takes it (REQUIREMENTS.md › A run's plan and the user's own files: USR-12, USR-13, USR-14): Google's
 own library reads the credential, so what is checked is that it finds the files it names, wherever they were put for it.
 
     google = Google()                its security token service, over HTTP at an address of this machine that is not loopback's (USR-14, CPX-10): each token it gives says

@@ -1,4 +1,4 @@
-"""What run.sh finds of the Docker broker in a test that runs it outside the stack (acceptance/services.py): the socket of the stack's operations, which gives the driver's token (REQUIREMENTS.md › Installation and running: INST-162; SECURITY.md: SEC-125; the operation as stack_host.py's real one has it: `stack.token` {} → {"result": <the token>}).
+"""What run.sh finds of the Docker broker in a test that runs it outside the stack (acceptance/services.py): the socket of the stack's operations, which gives the driver's token (SECURITY.md: SEC-125; the operation as stack_host.py's real one has it: `stack.token` {} → {"result": <the token>}).
 
     TokenBroker(home)     started: `.env` what the environment of a run.sh that is to find it has (CLAUDE_SANDBOX_STACK, as stack_stub.py pins it), `.asked` each request it had, in their order,
                           `.says` what it answers in place of the token of HOME's service key, where a test sets it: a dict, or None: it hangs up; `.deaf()`, `.close()`"""

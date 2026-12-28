@@ -1,6 +1,6 @@
 """REQUIREMENTS.md › Services › The sandbox service: the runs' records and the agents' last offers (SBX-17, SBX-18),
 one sweep at a time (SBX-19), what forget_run leaves of a run (SVC-36), where the records lie (SVC-10, STO-12,
-SEC-93), and the plugins an open run started with (WEB-305). Asked at the service's address as the driver interface asks (acceptance/services.py). The wire, whose terms
+SEC-93), and the plugins an open run started with. Asked at the service's address as the driver interface asks (acceptance/services.py). The wire, whose terms
 are the storage port's (ARCHITECTURE.md › The storage port), as `runtime` has the runtime port's:
 
     records {"op": "record.get" | "record.put" | "record.remove" | "record.list", "args": {<field>: …}}
@@ -247,7 +247,7 @@ def test_SVC_36_forget_run_removes_what_the_service_keeps_of_the_run_but_its_rec
     assert records.ok("record.get") == {"value": RECORD, "version": version}, "SVC-36: forget_run touched the run's record"
 
 
-# --- WEB-305: the plugins an open run started with ------------------------------------------------------------
+# --- the plugins an open run started with ------------------------------------------------------------
 
 STARTED_WITH = {"ENABLED_PLUGINS": "one-plugin another-plugin", "RUN_ID": RUN_ID, "GH_TOKEN": "hunter2-very-secret"}
 
@@ -262,15 +262,15 @@ def run_plugins(records, run=RUN, who=None) -> dict:
 
 
 def test_WEB_305_hello_lists_run_plugins_as_the_drivers_alone(records):
-    """WEB-305, SVC-15: `run_plugins` takes the run's id on the services (`run`), is no stream, and is the driver's alone."""
+    """SVC-15: `run_plugins` takes the run's id on the services (`run`), is no stream, and is the driver's alone."""
     with records.d.wire() as w:
         ops = w.call("hello")["ok"]["ops"]
     assert ops.get("run_plugins") == {"args": {"run": {"type": "string", "required": True}}, "stream": False, "tunnel": False, "callers": ["driver"]}, \
-        f"WEB-305: the sandbox service lists run_plugins as {ops.get('run_plugins')}"
+        f"the sandbox service lists run_plugins as {ops.get('run_plugins')}"
 
 
 def test_WEB_305_run_plugins_answers_the_open_runs_plugins_and_nothing_else_of_its_environment(records):
-    """WEB-305: two runs open, each answered its own ENABLED_PLUGINS as a list of names, and nothing else (the
+    """two runs open, each answered its own ENABLED_PLUGINS as a list of names, and nothing else (the
     environment holds a secret); one that started with no plugin, an empty list; the same after a restart of the daemon."""
     other, bare = "f00000-1a2b3c4d", "f00001-1a2b3c4d"
     opened(records, STARTED_WITH)
@@ -281,29 +281,29 @@ def test_WEB_305_run_plugins_answers_the_open_runs_plugins_and_nothing_else_of_i
             records.d.kill()
             records.d.start()
         said = [run_plugins(records, run) for run in (RUN, other, bare)]
-        assert said == [{"ok": ["one-plugin", "another-plugin"]}, {"ok": ["a-third"]}, {"ok": []}], f"WEB-305: {when}: {said}"
+        assert said == [{"ok": ["one-plugin", "another-plugin"]}, {"ok": ["a-third"]}, {"ok": []}], f"{when}: {said}"
 
 
 def test_WEB_305_run_plugins_answers_null_where_no_such_run_is_open(records):
-    """WEB-305: null for a run never opened, though another run of its RUN_ID is open, and for one that was closed."""
+    """null for a run never opened, though another run of its RUN_ID is open, and for one that was closed."""
     opened(records, STARTED_WITH)
     never = run_plugins(records, f"{RUN_ID}-99999999")
-    assert never == {"ok": None}, f"WEB-305: a run never opened: {never}"
+    assert never == {"ok": None}, f"a run never opened: {never}"
     assert "ok" in close_run(records.home, RUN, SANDBOX[1])
     closed = run_plugins(records)
-    assert closed == {"ok": None}, f"WEB-305: a run that was closed: {closed}"
+    assert closed == {"ok": None}, f"a run that was closed: {closed}"
 
 
 @pytest.mark.parametrize("who", [f"plugin:p@{RUN}", f"agent:mine@{RUN}", "plugin:p"])
 def test_WEB_305_SVC_27_run_plugins_is_refused_to_a_caller_that_is_not_the_driver(records, who):
-    """WEB-305, SVC-27: the open run's own plugin, its agent and a polling job are refused, naming the caller and the op."""
+    """SVC-27: the open run's own plugin, its agent and a polling job are refused, naming the caller and the op."""
     opened(records, STARTED_WITH)
     err = run_plugins(records, who=who).get("error", {})
-    assert err.get("kind") == "refused" and who in err["message"] and "run_plugins" in err["message"], f"WEB-305: {err}"
+    assert err.get("kind") == "refused" and who in err["message"] and "run_plugins" in err["message"], f"{err}"
 
 
 def test_WEB_305_the_service_client_asks_the_service_for_a_runs_plugins(records):
-    """WEB-305: the service client's run_plugins(run), in an environment that names the service's address and a HOME with
+    """the service client's run_plugins(run), in an environment that names the service's address and a HOME with
     the driver's token and nothing of the service's state: the open run's plugins, and None once it is closed: it
     asks the service and reads no run.json."""
     import shutil
@@ -315,6 +315,6 @@ def test_WEB_305_the_service_client_asks_the_service_for_a_runs_plugins(records)
     assert asked.list() == [], "the client does not reach the service at its address"
     opened(records, STARTED_WITH)
     said = asked.run_plugins(RUN)
-    assert said == ["one-plugin", "another-plugin"], f"WEB-305: the client answered {said} of an open run"
+    assert said == ["one-plugin", "another-plugin"], f"the client answered {said} of an open run"
     assert "ok" in close_run(records.home, RUN, SANDBOX[1])
     assert asked.run_plugins(RUN) is None

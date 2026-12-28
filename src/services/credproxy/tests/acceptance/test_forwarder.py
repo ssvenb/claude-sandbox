@@ -110,7 +110,7 @@ class Proxy(sealed.Rogue):
 
 @pytest.mark.parametrize("who", ["container", "sibling"])
 def test_CPX_08_each_route_answers_at_its_port_of_the_loopback_address_alone(home, proxyd, upstream, ports, who):
-    """CPX-08, UPX-03: of two route sets with three routes each has its port on 127.0.0.1, at which a request is answered by that route's upstream; at another address of the machine nothing listens there. For the agent's container and for one beside it, each with its own token."""
+    """CPX-08: of two route sets with three routes each has its port on 127.0.0.1, at which a request is answered by that route's upstream; at another address of the machine nothing listens there. For the agent's container and for one beside it, each with its own token."""
     one, two, three = ports
     served(home, PLUGIN, SET, [route(upstream, "one", one), route(upstream, "two", two)], env(home))
     served(home, PLUGIN, "more", [route(upstream, "three", three)], env(home))

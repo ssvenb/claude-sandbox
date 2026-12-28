@@ -1,15 +1,15 @@
-"""What stands in for VS Code's own program in a run's VS Code container (REQUIREMENTS.md › Web UI › VS Code): a small image in place of the plugin's, which would have some hundred MB fetched, and in it
-CODE as `code`. All else is as it is in the real one: the plugin's program that the container starts, which has the port and guards it (WEB-116), its settings, its volumes and the mirror.
+"""What stands in for the program of a run's editor in its container: a small image in place of the plugin's, which would have some hundred MB fetched, and in it
+CODE as `code`. All else is as it is in the real one: the plugin's program that the container starts, which has the port and guards it, its settings, its volumes and the mirror.
 
     CODE      `code serve-web`: serves on `--host` and `--port` (127.0.0.1 and 8000 without them, as the real one), under `--server-base-path` alone, but only two seconds after it was started, as the real one
-              takes its time: who says before that that VS Code is there has its first request fail. Answers a request with its head as it came, less the page server's header (SEC-114), and a WebSocket with one
+              takes its time: who says before that that the editor is there has its first request fail. Answers a request with its head as it came, less the page server's header (SEC-114), and a WebSocket with one
               message, WS; each it got is a line of LOG in its container: {"method", "path", "secret": the header's values, "cookie": its Cookie headers'}
     BASE      the image it runs in; RECIPE  a Dockerfile with both"""
 import base64
 
 BASE = "python:3.13-alpine"
 LOG = "/tmp/code-requests"
-WS = "VS Code!"
+WS = "the editor!"
 CODE = r'''#!/usr/bin/env python3
 import base64, hashlib, json, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,7 +21,7 @@ for i, word in enumerate(words):
         name, eq, value = word[2:].partition("=")
         given[name] = value if eq else words[i + 1] if i + 1 < len(words) and not words[i + 1].startswith("--") else ""
 if "socket-path" in given:
-    sys.exit("code: VS Code's server is to be on the container's loopback, not on a socket (WEB-116)")
+    sys.exit("code: the editor's server is to be on the container's loopback, not on a socket")
 base, page = given.get("server-base-path", ""), "x-claude-sandbox-page"
 class Code(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"

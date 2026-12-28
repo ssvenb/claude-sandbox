@@ -35,7 +35,7 @@ def told(home, op: str, args: dict, identity: str, name: str) -> dict:
 
 
 def is_open(home, run, name=DATA) -> bool:
-    """Whether the run is open: its plugin's request is refused where it is not (SVC-31); the sandbox service says it of the plugins the run started with (WEB-305)."""
+    """Whether the run is open: its plugin's request is refused where it is not (SVC-31); the sandbox service says it of the plugins the run started with."""
     if name == SANDBOX[1]:
         said = ask(home, "run_plugins", {"run": run}, name=name)
         assert "ok" in said, said

@@ -1,5 +1,5 @@
 """Acceptance: REQUIREMENTS.md › Session lifecycle, the delete dialog of a session (WEB-294..WEB-299,
-WEB-104, WEB-234) and the plugins' offers to tidy up with it (PLG-27, PLG-66, GH-17), in a real
+WEB-104, WEB-234) and the plugins' offers to tidy up with it (PLG-27, PLG-66), in a real
 browser: the dashboard of web/tests/e2e/conftest.py (`board`), whose stand-in polling job answers
 web.json and logs each action it is asked to run to `actions` ("<plugin> <action> <arg>").
 
@@ -16,7 +16,7 @@ from support.poll import write_whole
 
 DIALOG = ":is([role=alertdialog], [role=dialog], dialog[open])"
 DELETE_DIALOG = f"{DIALOG}:has(:text-is('Delete this session?'))"
-OPTION = "Close session and PR"  # the option label of the plugin that lists it (GH-16)
+OPTION = "Close session and PR"  # the option label of the plugin that lists it
 
 
 # --- helpers --------------------------------------------------------------------------------------
@@ -35,12 +35,12 @@ BRANCH = "feat/dialog"  # the branch the board's run RUN works on, as its record
 @pytest.fixture(autouse=True)
 def recorded_run(board, recorded):
     """The board's run RUN has a record on its machine, kept by run.sh, that keeps BRANCH in proj as the
-    branch it works on: its pull requests are those on BRANCH (GH-16), not those a plugin tied to it."""
+    branch it works on: its pull requests are those on BRANCH, not those a plugin tied to it."""
     recorded(RUN, "--project", "proj", "--role", "coder", "--branch", BRANCH)
 
 
 def pr(n, **on_delete):
-    """An open pull request #n of the run (on the branch its record keeps, GH-16; naming no run), with
+    """An open pull request #n of the run (on the branch its record keeps; naming no run), with
     its on_delete (PLG-66: `option` and/or `ask`)."""
     return {"ref": f"#{n}", "title": f"PR {n}", "url": f"https://example.test/pr/{n}", "branch": BRANCH,
             "section": "Pull requests", "status": "ok", "status_text": "CI: passing",
@@ -118,7 +118,7 @@ def press_delete(p, where):
 
 @pytest.mark.parametrize("where", ["window", "ended", "tab"])
 def test_WEB_294_PLG_66_GH_16_the_trash_can_shows_delete_this_session_with_cancel_close_session_and_each_option(board, where):
-    """WEB-294, PLG-66, GH-16: on the session's window (running), in the ended sessions list (ended) and
+    """WEB-294, PLG-66: on the session's window (running), in the ended sessions list (ended) and
     in its tab's header, the dialog **Delete this session?** with Cancel, Close Session and one option
     per offer naming an `option` label, and nothing else: the ask-only offer is no option of it."""
     offer(board, pr(3, option=OPTION, ask="Close #3 too?"), pr(5, ask="Close #5 too?"))
@@ -159,7 +159,7 @@ def test_WEB_295_cancel_closes_the_dialog_and_leaves_the_session_its_tabs_and_it
     assert p.locator(".window").count() == 1, "the session is no longer listed as running"
 
 
-# --- WEB-296, PLG-27, GH-17: an offer's option ----------------------------------------------------------
+# --- WEB-296, PLG-27: an offer's option ----------------------------------------------------------
 
 def test_WEB_296_PLG_27_GH_17_picking_an_offers_option_deletes_the_session_and_tidies_it_up_without_asking_again(board):
     offer(board, pr(3, option=OPTION, ask="Close #3 too?"))

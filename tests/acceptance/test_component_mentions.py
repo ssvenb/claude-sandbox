@@ -15,6 +15,8 @@ import re
 import subprocess
 import sys
 
+from pathlib import Path
+
 import pytest
 
 from support.harness import REPO
@@ -22,7 +24,7 @@ from support.harness import REPO
 from acceptance import architecture as arch
 
 CHECK = "tests/unit/test_mentions.py"
-PAGES = "web"
+PAGES = Path("web/").name
 PLUGIN = {"title": "Quokka Finder", "description": "A stand-in.", "requiredEnv": ["QUOKKA_HOME"], "settings": [
     {"key": "burrowDepth", "type": "integer", "label": "Depth"}, {"key": "depth", "type": "integer", "label": "Depth"}, {"key": "lantern", "type": "string", "label": "Its light"},
     {"key": "tunnels", "type": "list", "items": {"type": "object", "fields": [{"key": "candle", "type": "string", "label": "A light in it"}]}, "label": "Tunnels"}]}

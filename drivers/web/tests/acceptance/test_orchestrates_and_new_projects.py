@@ -1,10 +1,10 @@
 """Acceptance tests: REQUIREMENTS.md › Web UI, the server's part of a role orchestrating a project
 group and of a new project (issue #438), through the server's HTTP API:
 
-- WEB-292 (with ORC-222): the server answers which project groups a role orchestrates
+- WEB-292: the server answers which project groups a role orchestrates
   (`RoleInfo.orchestrates`, in /api/state's `roles`) from the role's own
   `groupSettings.<group>.orchestrates`, a setting of the sandbox's own, not from a plugin's switch;
-- WEB-275 (with ORC-222): a role saved with `groupSettings.<group>.orchestrates` keeps it;
+- WEB-275: a role saved with `groupSettings.<group>.orchestrates` keeps it;
 - WEB-293 (with CFG-04): a project added (POST /api/projects, the Projects sheet's) gets its repo as
   the project file's own `repo`, and no plugin switched on.
 """
@@ -27,7 +27,7 @@ def roles_info(ui):
 
 
 def test_WEB_292_ORC_222_a_role_orchestrates_the_groups_its_orchestrates_setting_names(ui):
-    """WEB-292, ORC-222: groups work and home; lead sets `orchestrates: true` for work (and no
+    """WEB-292: groups work and home; lead sets `orchestrates: true` for work (and no
     plugin), `false` for home; coder sets nothing: /api/state's roles say lead
     orchestrates work alone, coder none."""
     (home(ui) / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
@@ -40,7 +40,7 @@ def test_WEB_292_ORC_222_a_role_orchestrates_the_groups_its_orchestrates_setting
 
 @pytest.mark.parametrize("value", [True, False])
 def test_WEB_275_ORC_222_a_role_saved_with_orchestrates_keeps_it(ui, value):
-    """WEB-275, ORC-222: saving role lead (PUT /api/roles/lead, as the role form saves it) with
+    """WEB-275: saving role lead (PUT /api/roles/lead, as the role form saves it) with
     `groupSettings.work.orchestrates` true or false is accepted and written to roles.json as given."""
     role = {"groupSettings": {"work": {"orchestrates": value}}}
     got = ui("/api/roles/lead", json.dumps(role).encode(), "PUT")

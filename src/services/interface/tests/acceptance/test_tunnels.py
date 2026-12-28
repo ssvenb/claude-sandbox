@@ -136,7 +136,7 @@ def test_CPX_01_serve_answers_each_kind_of_container_its_routes(home, proxyd, up
 
 @pytest.mark.parametrize("containers, has", [("sandbox", {"container"}), ("siblings", {"sibling"}), ("both", {"container", "sibling"}), (None, {"container", "sibling"})])
 def test_CPX_07_SEC_16_UPX_10_a_route_is_had_by_the_containers_it_is_for_and_by_no_other(home, proxyd, upstream, containers, has):
-    """CPX-07, CPX-01, UPX-10, SEC-16: a route for the sandbox, for its siblings, for both, and one that does not say: a container it is for has its request answered over a tunnel; the other is refused with the kind `not_found`, naming the route, and nothing of its is relayed."""
+    """CPX-07, CPX-01, SEC-16: a route for the sandbox, for its siblings, for both, and one that does not say: a container it is for has its request answered over a tunnel; the other is refused with the kind `not_found`, naming the route, and nothing of its is relayed."""
     its = route(upstream)
     its.update(containers=containers) if containers else its.pop("containers")
     door = served(home, PLUGIN, SET, [its], env(home))["api"]
@@ -163,7 +163,7 @@ def test_CPX_07_a_route_the_run_does_not_serve_is_not_found_and_the_connection_g
 
 
 def test_SEC_15_SEC_103_two_runs_with_the_same_routes_each_have_their_own_by_their_key(home, proxyd, upstream, another):
-    """SEC-15, SEC-103, UPX-24: two runs serve a set and a route of the same names, each to an upstream of its own; the second a set more. Whatever address a container's connection comes from, it has its own run's, by its key; the other's set is `not_found`, as one there is none of is."""
+    """SEC-15, SEC-103: two runs serve a set and a route of the same names, each to an upstream of its own; the second a set more. Whatever address a container's connection comes from, it has its own run's, by its key; the other's set is `not_found`, as one there is none of is."""
     mine = served(home, PLUGIN, SET, [route(upstream)], env(home))["api"]
     theirs = served(home, f"plugin:a-plugin@{OTHER}", SET, [route(another)], env(home))["api"]
     more = served(home, f"plugin:a-plugin@{OTHER}", "more", [route(another, "theirs-alone")], env(home))["theirs-alone"]
@@ -321,13 +321,13 @@ def test_SVC_87_each_byte_goes_unchanged_and_in_order_both_ways(home, proxyd):
 
 
 def test_SVC_87_UPX_40_a_request_cut_short_by_the_clients_end_still_gets_its_answer(home, proxyd, upstream):
-    """SVC-87, UPX-40: the client ends its sending in the middle of a body: the proxy hears of the end, answers 400 on the direction that is still open and relays nothing; then the connection ends."""
+    """SVC-87: the client ends its sending in the middle of a body: the proxy hears of the end, answers 400 on the direction that is still open and relays nothing; then the connection ends."""
     door = served(home, PLUGIN, SET, [route(upstream)], env(home))["api"]
     with door.tunnel() as tunnel:
         tunnel.sendall(b"POST /cut HTTP/1.1\r\nHost: h\r\nContent-Length: 100\r\n\r\n" + b"x" * 50)
         tunnel.end()
         answer = tunnel.rest()
-    assert answer.startswith(b"HTTP/1.1 400 "), f"UPX-40: {answer[:300]!r}"
+    assert answer.startswith(b"HTTP/1.1 400 "), f"{answer[:300]!r}"
     assert upstream.seen == []
 
 

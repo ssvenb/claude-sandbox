@@ -135,7 +135,7 @@ def wrapper(sb, creds):
 # them: the driver interface's `views.provided(project, name, arg)` (PLG-56, PLG-58), which has the
 # polling service of HOME (started as its container starts it, from the test's checkout) run the one enabled
 # provider as an action; the stand-in provider's minter answering HOST_TOKEN for the group's groupTokens
-# entry (TOK-56); and GitHub, a stand-in (RestGitHub) at GITHUB_API_URL, which answers GitHub's REST API,
+# entry; and GitHub, a stand-in (RestGitHub) at GITHUB_API_URL, which answers GitHub's REST API,
 # these calls and no others (any other: 404 Not Found):
 #
 #     GET  /repos/{owner}/{repo}                          the repo: {"default_branch": "main", …}

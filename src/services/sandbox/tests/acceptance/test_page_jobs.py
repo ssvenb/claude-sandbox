@@ -1,5 +1,5 @@
 """Acceptance tests of a plugin's page commands and page server as jobs of the sandbox service (REQUIREMENTS.md › Services ›
-The sandbox service, SBX-22 to SBX-24; MIR-07, PLG-32, SVC-67; SECURITY.md: SEC-114): asked by the driver of the service's daemon in HOME, of a
+The sandbox service, SBX-22 to SBX-24, SVC-67; SECURITY.md: SEC-114): asked by the driver of the service's daemon in HOME, of a
 run opened there with its executor's command (JOB-02) and the plugin `pages` of a checkout of the test's own.
 
     page_command {"run", "plugin", "name", "arg"?}    the JSON the command prints
@@ -195,13 +195,13 @@ def decoded(secret: str) -> bytes:
 # --- SBX-22 ---------------------------------------------------------------------------------------------------------
 
 def test_SBX_22_SVC_67_a_page_command_runs_under_the_runs_executor_in_an_empty_directory_with_its_environment(pages):
-    """SBX-22, MIR-07: the command the plugin's register(api) declared runs with WEB_RUN_ID the run's, and the
+    """SBX-22: the command the plugin's register(api) declared runs with WEB_RUN_ID the run's, and the
     JSON it prints is the answer; JOB-01: under the run's executor, not the service nor this process, in a session of its
     own; SVC-44: with the run's environment (OF_THE_RUN), not the server's; SVC-67, SVC-32: with the token of
     plugin:pages@<run> in it, never on its command line."""
     pages.open()
     said = pages.ok("page_command", run=RUN, plugin="pages", name="who")
-    assert said["listed"] == [], f"MIR-07: its directory, {said['cwd']}, is not empty: {said['listed']}"
+    assert said["listed"] == [], f"its directory, {said['cwd']}, is not empty: {said['listed']}"
     env = said["env"]
     assert env.get("WEB_RUN_ID") == RUN_ID and env.get("OF_THE_RUN") == "a value of the run's", env
     mine = token(pages.home, f"plugin:pages@{RUN}")
@@ -212,7 +212,7 @@ def test_SBX_22_SVC_67_a_page_command_runs_under_the_runs_executor_in_an_empty_d
 
 
 def test_MIR_07_a_page_command_is_told_nothing_of_where_the_mirror_is(pages):
-    """MIR-07, SBX-22 (MIR-08): neither its directory, its environment, its command line, its input nor what it has open names the run's mirror or a place in it, nor does the job the service sends the run's executor; the directory it
+    """SBX-22 (MIR-08): neither its directory, its environment, its command line, its input nor what it has open names the run's mirror or a place in it, nor does the job the service sends the run's executor; the directory it
     runs in is none of the mirror's, the checkout's or the user's home, and what it leaves there is not there for the next command. Each of two at once has its own."""
     (pages.mirror / "of-the-agent").write_text("planted")
     pages.open()
@@ -221,16 +221,16 @@ def test_MIR_07_a_page_command_is_told_nothing_of_where_the_mirror_is(pages):
     with ThreadPoolExecutor(2) as two:
         for said in two.map(lambda _: pages.ok("page_command", run=RUN, plugin="pages", name="leaves"), range(4)):
             told = json.dumps({**said, "chain": None})
-            assert not [p for p in places if p in told], f"MIR-07: it is told of the mirror: {[p for p in places if p in told]} in {told[:1500]}"
-            assert said["listed"] == [], f"MIR-07: its directory has {said['listed']}"
+            assert not [p for p in places if p in told], f"it is told of the mirror: {[p for p in places if p in told]} in {told[:1500]}"
+            assert said["listed"] == [], f"its directory has {said['listed']}"
             where = Path(os.path.realpath(said["cwd"]))
-            assert not [p for p in (pages.mirror, pages.copy.root, pages.home) if where.is_relative_to(os.path.realpath(p)) and not where.is_relative_to(pages.home / STATE)], f"MIR-07: it runs in {where}"
+            assert not [p for p in (pages.mirror, pages.copy.root, pages.home) if where.is_relative_to(os.path.realpath(p)) and not where.is_relative_to(pages.home / STATE)], f"it runs in {where}"
             seen.append(said)
     assert not (pages.mirror / "left").exists()
 
 
 def test_MIR_07_the_job_the_service_sends_for_a_page_command_names_no_path(home, tmp_path, docker_env):
-    """MIR-07, SBX-22: what goes to the run's executor (ARCHITECTURE.md: `page-command PLUGIN NAME [ARG]`): these three words, and nothing of the mirror's place in its input, its environment or anywhere else of it."""
+    """SBX-22: what goes to the run's executor (ARCHITECTURE.md: `page-command PLUGIN NAME [ARG]`): these three words, and nothing of the mirror's place in its input, its environment or anywhere else of it."""
     p = Pages(home, tmp_path, docker_env)
     try:
         said = open_run(home, RUN, p.env, SANDBOX[1], agent="an-agent", plugins=[{"name": "pages", "sibling": False}])
@@ -242,13 +242,13 @@ def test_MIR_07_the_job_the_service_sends_for_a_page_command_names_no_path(home,
             executor.answer(job, {"ok": {"said": 1}})
             assert asked.result(30) == {"ok": {"said": 1}}
         assert (job["kind"], job["args"]) == ("page-command", ["pages", "echo", "x"]), job
-        assert ".agent-workspaces" not in json.dumps(job), f"MIR-07: the job names the mirror's place: {job}"
+        assert ".agent-workspaces" not in json.dumps(job), f"the job names the mirror's place: {job}"
     finally:
         p.close()
 
 
 def test_SBX_22_MIR_09_a_run_without_a_mirror_runs_no_page_command(home, tmp_path, docker_env):
-    """SBX-22, MIR-09: a run whose hooks asked for no mirror: `not_found`, and nothing run, though its plugin declares the command."""
+    """SBX-22: a run whose hooks asked for no mirror: `not_found`, and nothing run, though its plugin declares the command."""
     p = Pages(home, tmp_path, docker_env)
     try:
         said = open_run(home, RUN, p.env, SANDBOX[1], agent="an-agent", plugins=[{"name": "pages", "sibling": False}], executor=executor_command(p.copy.root))
@@ -260,7 +260,7 @@ def test_SBX_22_MIR_09_a_run_without_a_mirror_runs_no_page_command(home, tmp_pat
 
 
 def test_SBX_22_the_pages_argument_is_the_last_one_as_data(pages):
-    """SBX-22, MIR-07: the argument takes the place of a last `{arg}`, one argument, as it came."""
+    """SBX-22: the argument takes the place of a last `{arg}`, one argument, as it came."""
     pages.open()
     for arg in ("--help", "a b; touch pwned", "$(touch pwned)"):
         assert pages.ok("page_command", run=RUN, plugin="pages", name="echo", arg=arg)["argv"] == ["echo", arg]
@@ -280,7 +280,7 @@ def test_SBX_22_a_run_a_plugin_or_a_command_there_is_not_is_not_found_and_runs_n
 
 def test_SBX_22_SVC_42_SVC_46_a_command_that_fails_prints_no_json_or_runs_on_is_an_error(pages):
     """SBX-22, SVC-46: a command that exits with status 1 or prints no JSON: `failed`, with the first line it wrote to its
-    standard error; SVC-42, MIR-12: one still running after 20 s: `timeout`, and it is killed."""
+    standard error; SVC-42: one still running after 20 s: `timeout`, and it is killed."""
     pages.open()
     assert "the page is torn" in pages.error("page_command", "failed", run=RUN, plugin="pages", name="fail")
     pages.error("page_command", "failed", run=RUN, plugin="pages", name="nojson")
@@ -293,7 +293,7 @@ def test_SBX_22_SVC_42_SVC_46_a_command_that_fails_prints_no_json_or_runs_on_is_
 
 def test_SBX_23_JOB_08_a_page_server_is_one_a_run_reached_where_the_service_says_and_outlives_its_restart(pages):
     """SBX-23, SEC-114: the server the plugin declared is started on the first ask, handed its port and its secret on its standard input, and answers where the service says ({"host", "port", "secret"}); asked again,
-    the same one; JOB-08, WEB-110: the service's daemon killed and started again, the server runs on and is the answer still, with the same secret, none other started."""
+    the same one; JOB-08: the service's daemon killed and started again, the server runs on and is the answer still, with the same secret, none other started."""
     pages.open()
     where = pages.ok("page_server", run=RUN, plugin="pages")
     assert set(where) == {"host", "port", "secret"}, f"SBX-23: {where}"

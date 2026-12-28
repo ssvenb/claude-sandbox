@@ -1,5 +1,5 @@
 """Acceptance tests of what the services do with the user's own files after a run's start (REQUIREMENTS.md › Services › A run's plan and the user's
-own files: USR-04, USR-05, USR-09, USR-11; › Polling service: POLL-05, POLL-27, POLL-48; CRED-12, CPX-03; UPX-29, UPX-34; SECURITY.md: UPX-07), for part 4.2 of stage 4: they
+own files: USR-04, USR-05, USR-09, USR-11; › Polling service: POLL-05, POLL-27, POLL-48; CRED-12, CPX-03), for part 4.2 of stage 4: they
 have the user's executor look at them, and look at none themselves.
 
 Seen for the polling service and the credentials service with files that are nowhere: the paths a catalog's job names are of a directory there is not, so
@@ -455,8 +455,8 @@ class Routed:
 
 
 def test_UPX_29_USR_04_a_route_goes_with_the_entry_the_users_executor_finds_now_and_never_the_plans(home, proxyd, upstream, tmp_path):
-    """UPX-29, USR-04: a route's credential is the entry of the user's authentication file as it is then, taken through the user's executor: not that of the
-    run's plan, which was made as the run started; changed, it goes with the very next request, each time. UPX-34: the entry gone, or the file one that
+    """USR-04: a route's credential is the entry of the user's authentication file as it is then, taken through the user's executor: not that of the
+    run's plan, which was made as the run started; changed, it goes with the very next request, each time. The entry gone, or the file one that
     others may read: 502, nothing relayed."""
     settings = home / ".config/claude-sandbox"
     file = auth_file(settings, {"k": {"type": "api-key", "key": "the-users-key-0"}})
@@ -466,11 +466,11 @@ def test_UPX_29_USR_04_a_route_goes_with_the_entry_the_users_executor_finds_now_
         for n in range(4):
             auth_file(settings, {"k": {"type": "api-key", "key": f"the-users-key-{n}"}})
             status, key, _ = route.ask()
-            assert (status, key) == (200, f"the-users-key-{n}"), f"UPX-29: request {n} went with {key} ({status})"
+            assert (status, key) == (200, f"the-users-key-{n}"), f"request {n} went with {key} ({status})"
         file.chmod(0o644)
-        assert route.ask()[:2] == (502, None), "UPX-34, AUTH-05: relayed though others may read the authentication file"
+        assert route.ask()[:2] == (502, None), "AUTH-05: relayed though others may read the authentication file"
         auth_file(settings, {})
-        assert route.ask()[:2] == (502, None), "UPX-34: relayed though the entry is gone"
+        assert route.ask()[:2] == (502, None), "relayed though the entry is gone"
         auth_file(settings, {"k": {"type": "api-key", "key": "back-again"}})
         assert route.ask()[:2] == (200, "back-again")
     finally:
@@ -478,7 +478,7 @@ def test_UPX_29_USR_04_a_route_goes_with_the_entry_the_users_executor_finds_now_
 
 
 def test_UPX_34_USR_04_without_the_users_executor_a_route_answers_502_and_reads_no_file_itself(home, proxyd, upstream, tmp_path):
-    """USR-04, UPX-34, JOB-06: the user's executor is not there: the proxy, which could read both files as its user, relays nothing: 502; the executor
+    """USR-04, JOB-06: the user's executor is not there: the proxy, which could read both files as its user, relays nothing: 502; the executor
     back, the next request goes on."""
     auth_file(home / ".config/claude-sandbox", {"k": {"type": "api-key", "key": "the-users-key"}})
     route = Routed(home, upstream, tmp_path, "the-plans-key")
@@ -492,7 +492,7 @@ def test_UPX_34_USR_04_without_the_users_executor_a_route_answers_502_and_reads_
 
 
 def test_UPX_07_a_routes_credential_is_in_the_proxys_memory_alone(home, proxyd, upstream, tmp_path):
-    """UPX-07: the entry's key, which a request went with, and an oauth2-client's secret, with the token minted from it: on no command line and in no environment
+    """the entry's key, which a request went with, and an oauth2-client's secret, with the token minted from it: on no command line and in no environment
     of any process (the user's executor's worker among them), in no file the proxy keeps, in nothing it or the executor says, nor in a 502's body."""
     key, secret = (f"secret-{os.urandom(12).hex()}" for _ in range(2))
     entries = {"k": {"type": "api-key", "key": key}, "o": {"type": "oauth2-client", "tokenUrl": "http://127.0.0.1:9/token", "clientId": "c", "clientSecret": secret}}
@@ -502,16 +502,16 @@ def test_UPX_07_a_routes_credential_is_in_the_proxys_memory_alone(home, proxyd, 
     try:
         with Processes() as seen:
             route = Routed(home, upstream, tmp_path, "the-plans-key")
-            assert until(lambda: route.ask()[:2] == (200, key), 30, 0.5), f"UPX-29: {route.ask()}"
+            assert until(lambda: route.ask()[:2] == (200, key), 30, 0.5), f"{route.ask()}"
             auth_file(settings, {**entries, "k": entries["o"]})
             status, went, body = route.ask()
-            assert (status, went) == (502, None), "UPX-34: relayed though no token can be had"
+            assert (status, went) == (502, None), "relayed though no token can be had"
     finally:
         executor.stop()
     kept = [p for p in state_dir(home, CREDPROXY[1]).rglob("*") if p.is_file()]
     everywhere = "\n".join([*seen.lines, *seen.environs, proxyd.said(), executor.said(), body, *(p.read_text(errors="replace") for p in kept)])
     for what, held in (("key", key), ("client's secret", secret)):
-        assert not holds(everywhere, held), f"UPX-07: an entry's {what} is on a command line, in an environment, a file, a log or an answer"
+        assert not holds(everywhere, held), f"an entry's {what} is on a command line, in an environment, a file, a log or an answer"
 
 
 PROVIDER = '''
@@ -635,7 +635,7 @@ def entry_of(tokens: dict):
 
 
 def test_CPX_03_UPX_29_a_provider_is_handed_the_entry_its_options_name_and_asked_again_once_that_is_another(home, mine):
-    """CPX-03, UPX-29: a route's provider whose options name an authentication (`credential`): for each request the proxy asks the user's executor for the entry;
+    """CPX-03: a route's provider whose options name an authentication (`credential`): for each request the proxy asks the user's executor for the entry;
     the provider's job finds what was answered on its standard input, and nothing of it is on its command line; its credential is reused only while the entry is
     the same: changed, the very next request has a job anew; gone, it is answered 502, nothing relayed. A provider whose options name none is handed
     nothing."""
@@ -659,7 +659,7 @@ def test_CPX_03_UPX_29_a_provider_is_handed_the_entry_its_options_name_and_asked
                     run.answer(start, {"headers": {"Authorization": f"Bearer {held}"}, "reuse": 3000, "files": {}})
                 asking.join(30)
                 assert got == [(200, held)], f"CPX-03: {[status for status, _ in got]}"
-                assert len(users.files.gets) > gets, "UPX-29: a request for which the entry was not asked for"
+                assert len(users.files.gets) > gets, "a request for which the entry was not asked for"
                 assert run.said(0.3) is None, "CPX-03: a job though the entry is the same"
             goes(first, job=True)
             goes(first, job=False)
@@ -667,7 +667,7 @@ def test_CPX_03_UPX_29_a_provider_is_handed_the_entry_its_options_name_and_asked
             goes(second, job=True)
             goes(second, job=False)
             del tokens["tok"]
-            assert route.request() == (502, None), "UPX-34: relayed though the entry is gone"
+            assert route.request() == (502, None), "relayed though the entry is gone"
             assert run.said(0.3) is None
 
 
@@ -686,8 +686,8 @@ def test_CPX_03_a_provider_whose_options_name_no_authentication_is_handed_none(h
 
 
 def test_CPX_03_a_changed_token_of_a_running_run_goes_with_the_very_next_request(home, mine):
-    """CPX-03, UPX-29: the run's agent is on a `an-agent-token`, both executors the real ones: the entry changed in the user's authentication file, the very next request
-    goes with the new token, each time; unchanged, the provider is not asked again. UPX-07: the token is on no command line, in no environment and in nothing the
+    """CPX-03: the run's agent is on a `an-agent-token`, both executors the real ones: the entry changed in the user's authentication file, the very next request
+    goes with the new token, each time; unchanged, the provider is not asked again. The token is on no command line, in no environment and in nothing the
     proxy or the executor says."""
     settings = home / ".config/claude-sandbox"
     tokens = [f"secret-{os.urandom(12).hex()}" for _ in range(3)]
@@ -706,7 +706,7 @@ def test_CPX_03_a_changed_token_of_a_running_run_goes_with_the_very_next_request
     finally:
         executor.stop()
     for held in tokens:
-        assert not holds(everywhere, held), "UPX-07: the token is on a command line, in an environment or in a log"
+        assert not holds(everywhere, held), "the token is on a command line, in an environment or in a log"
 
 
 # --- which files a run's routes go by (USR-04, USR-11) ----------------------------------------------------------------------------
@@ -767,7 +767,7 @@ class Google(http.server.ThreadingHTTPServer):
 
 @pytest.mark.parametrize("given", [True, False], ids=["with-the-users-login", "with-none"])
 def test_USR_11_USR_01_a_google_routes_login_is_what_the_users_executor_gave_and_no_file_the_proxy_finds(home, upstream, tmp_path, given):
-    """USR-11, USR-01, UPX-13: a route on a `gcp-service-account` entry without its own credentialFile mints with the user's application default credentials as the user's
+    """USR-11, USR-01: a route on a `gcp-service-account` entry without its own credentialFile mints with the user's application default credentials as the user's
     executor gave them with the entry (`host_files`); where it gave none, the proxy looks for no file: not at their place in its HOME, nor at the variable in the run's
     environment, where one lies that would do; the request is answered 502 (no metadata server answers here), nothing relayed."""
     google = Google()
@@ -795,7 +795,7 @@ def test_USR_11_USR_01_a_google_routes_login_is_what_the_users_executor_gave_and
             else:
                 status = request(door, "GET", "/v1", timeout=120).status
                 assert google.asked == 0, "USR-01: the proxy found the user's Google login by itself"
-                assert status == 502 and not upstream.seen, f"UPX-34: answered {status}"
+                assert status == 502 and not upstream.seen, f"answered {status}"
             assert users.files.gets, "USR-04: the entry was not asked of the user's executor"
             assert not holds(d.said(), json.loads(key)["private_key"][100:160]), "USR-11: the login is in the proxy's log"
     finally:
@@ -824,8 +824,8 @@ def on_google(home, upstream, **env) -> Path:
 @pytest.mark.parametrize("held", ["its-credential-file", "the-users-google-login"])
 @pytest.mark.parametrize("kind", google_stub.KINDS)
 def test_USR_12_UPX_13_the_proxy_mints_with_a_federated_credential_by_the_further_files_as_they_are_now(home, upstream, federal, tmp_path, kind, held):
-    """USR-12, USR-04, UPX-13: a route on an entry whose credential is a federated one, both the user's: the credential proxy, handed the further files with the entry, mints by them, whichever they are: the token goes upstream; renewed, the next mint
-    goes by the new ones. gcloud's directory is where the user's executor has it (CLOUDSDK_CONFIG), which the proxy knows nothing of. UPX-07: the token or the key lies in no file of the proxy's after the mint and in no log."""
+    """USR-12, USR-04: a route on an entry whose credential is a federated one, both the user's: the credential proxy, handed the further files with the entry, mints by them, whichever they are: the token goes upstream; renewed, the next mint
+    goes by the new ones. gcloud's directory is where the user's executor has it (CLOUDSDK_CONFIG), which the proxy knows nothing of. The token or the key lies in no file of the proxy's after the mint and in no log."""
     fed = google_stub.Federated(kind, tmp_path / "gcloud", federal)
     settings = home / ".config/claude-sandbox"
     auth_file(settings, {"g": {"type": "gcp-service-account"}})
@@ -848,7 +848,7 @@ def test_USR_12_UPX_13_the_proxy_mints_with_a_federated_credential_by_the_furthe
             fed.renew()
         left = [p for place in (own, state_dir(home, CREDPROXY[1])) for p in place.rglob("*") if p.is_file()]
         kept = "\n".join([d.said(), executor.said(), *(p.read_text(errors="replace") for p in left)])
-        assert not [x for x in secrets if holds(kept, x)], f"UPX-07: a further file's secret is in a log or a file of the proxy's: {left}"
+        assert not [x for x in secrets if holds(kept, x)], f"a further file's secret is in a log or a file of the proxy's: {left}"
     finally:
         executor.stop()
         d.stop()

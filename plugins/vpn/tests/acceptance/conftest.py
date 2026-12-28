@@ -44,7 +44,7 @@ import pytest
 from support.harness import REPO, FakeDocker, load
 
 from acceptance import on_its_own
-from acceptance.checkout import BASE, TOK
+from acceptance.checkout import BASE, IGNORE, TOK
 from acceptance.broker_stub import broker  # noqa: F401
 from acceptance.services import agents_creates, run_credentials, settings_of
 
@@ -385,6 +385,13 @@ def driven(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by n
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
 
-from acceptance.authed import authed  # noqa: E402,F401  the fixture
+from acceptance.authed import authed as _authed  # noqa: E402,F401  the fixture
 
 standins = on_its_own.standins("plugins/vpn")
+
+
+@pytest.fixture
+def authed(_authed):  # noqa: F811
+    """acceptance/authed.py's, with this plugin in its checkout."""
+    shutil.copytree(REPO / "plugins/vpn", _authed.checkout / "plugins/vpn", ignore=IGNORE)
+    return _authed

@@ -227,7 +227,7 @@ def test_SBX_44_the_lines_to_a_bridge_that_confirms_are_numbered_from_1_and_show
     one.prompt("after", images=[{"type": "image/png", "data": PNG}])
     assert numbered(it.given(3)) == [(1, "before"), (2, "interrupt"), (3, "after")], f"SBX-44: {it.lines}"
     assert it.lines[2]["images"] == [{"type": "image/png", "data": PNG}], it.lines[2]
-    assert [(e["text"], e.get("queued")) for e in one.users()] == [("before", True), ("after", True)], f"SBX-44, WEB-333: {one.users()}"
+    assert [(e["text"], e.get("queued")) for e in one.users()] == [("before", True), ("after", True)], f"SBX-44: {one.users()}"
     it.emit(type="got", n=2)
     assert until(lambda: [e.get("queued", False) for e in one.users()] == [False, True], 10, 0.05), f"SBX-44: confirmed up to line 2: {one.users()}"
     it.emit(type="got", n=3)
@@ -237,7 +237,7 @@ def test_SBX_44_the_lines_to_a_bridge_that_confirms_are_numbered_from_1_and_show
     while len([e for e in heard if e.get("type") == "sent"]) < 2:
         heard.append(event_of(listening.recv()))
     listening.close()
-    assert [e["id"] for e in heard if e.get("type") == "sent"] == ids, f"WEB-333: {heard}"
+    assert [e["id"] for e in heard if e.get("type") == "sent"] == ids, f"{heard}"
     assert not [e for e in one.snapshot()["events"] if e["type"] in ("got", "sent")], "SBX-44: how lines are confirmed is no part of the conversation"
 
 
@@ -682,7 +682,7 @@ def test_SBX_45_what_did_not_reach_the_agent_before_the_session_ended_is_marked_
             heard.append(event_of(listening.recv()))
         listening.close()
         ids = [e["id"] for e in over["events"] if e["type"] == "user"][1:]
-        assert [e["id"] for e in heard if e.get("type") == "undelivered"] == ids, f"SBX-45, WEB-333: {[e for e in heard if e.get('type') != 'text']}"
+        assert [e["id"] for e in heard if e.get("type") == "undelivered"] == ids, f"SBX-45: {[e for e in heard if e.get('type') != 'text']}"
     sandbox.kill()  # what is not delivered is kept, whatever becomes of the service meanwhile
     sandbox.start()
     assert shown(one.snapshot()["events"]) == wanted, "SBX-45: another after a restart"
@@ -698,7 +698,7 @@ def test_SBX_45_what_did_not_reach_the_agent_before_the_session_ended_is_marked_
 
 
 def test_SBX_45_WEB_88_what_waited_for_an_agent_that_never_got_ready_goes_from_session_to_session(chat):
-    """SBX-45, WEB-88: prompts accepted while the sandbox starts, which ends before its agent is ready, twice over: marked as not delivered each time, with what was typed to the next one after them; the third session's agent has them all, once and in order."""
+    """SBX-45: prompts accepted while the sandbox starts, which ends before its agent is ready, twice over: marked as not delivered each time, with what was typed to the next one after them; the third session's agent has them all, once and in order."""
     texts = []
     for n in range(2):
         one = chat("w", held=("boot",))

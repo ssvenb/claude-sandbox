@@ -1,4 +1,4 @@
-"""A forge provider of the tests' own (PLG-56), for a project group's run on one of its projects, whose branch it makes (ORC-236)."""
+"""A forge provider of the tests' own (PLG-56), for a project group's run on one of its projects, whose branch it makes."""
 # A provider plugin of the test's own (PLG-56): it provides forge.create-branch, records each call
 # (its argument, and how many agents' containers, `sandbox-<RUN_ID>`, the stand-in docker had created by then) in CALLS, and
 # answers what ANSWER holds: {"raise": message} raises, anything else is its answer.

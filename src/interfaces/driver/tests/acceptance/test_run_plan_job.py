@@ -145,7 +145,7 @@ def test_INST_138_USR_02_the_plan_says_of_a_project_whose_file_is_elsewhere_whet
 
 
 def test_DEV_80_DEV_83_USR_02_a_run_whose_plan_has_a_demo_holds_its_branch_against_another(planned):
-    """DEV-80, DEV-83, DEV-84, USR-02: that a run has a demo, which its role and its project's settings say, is known by its plan: while the session of one on fix/x runs, another run on fix/x is refused, naming the
+    """USR-02: that a run has a demo, which its role and its project's settings say, is known by its plan: while the session of one on fix/x runs, another run on fix/x is refused, naming the
     branch and the first run, and there is no session of it; the first one's session says that it has a demo."""
     planned.copy.plugin("waits", {"title": "waits", "priority": 1, "scope": "project", "settings": []}, of_the_plan.WAITS)
     planned.sb.env["CHANGED"] = str(planned.sb.tmp / "changed")
@@ -170,11 +170,11 @@ print(json.dumps(sessions.connect().run("p", "run", {run_id!r}, role="r", branch
     first = drive(RUN_ID)
     try:
         assert first.returncode == 0, first.stderr[-2000:]
-        assert [s["meta"].get("demo") for s in sessions(planned)] == [True], f"DEV-80: {sessions(planned)}"
+        assert [s["meta"].get("demo") for s in sessions(planned)] == [True], f"{sessions(planned)}"
         second = drive("0d0d0d")
         said = second.stdout + second.stderr
-        assert second.returncode != 0 and "fix/x" in said and RUN_ID in said, f"DEV-83, DEV-84: the second run on the branch: exit {second.returncode}\n{said[-2000:]}"
-        assert [s["run_id"] for s in sessions(planned)] == [RUN_ID], f"DEV-83: {sessions(planned)}"
+        assert second.returncode != 0 and "fix/x" in said and RUN_ID in said, f"the second run on the branch: exit {second.returncode}\n{said[-2000:]}"
+        assert [s["run_id"] for s in sessions(planned)] == [RUN_ID], f"{sessions(planned)}"
     finally:
         for s in sessions(planned):  # its demo's container is the stand-in docker's: nothing is to be waited for
             ask(planned.sb.home, "remove", {"id": s["id"]}, name=SANDBOX[1])
@@ -182,7 +182,7 @@ print(json.dumps(sessions.connect().run("p", "run", {run_id!r}, role="r", branch
 
 
 def test_DEV_81_DEV_83_ORC_235_a_resumed_groups_run_holds_the_branch_that_its_record_keeps(planned):
-    """DEV-81, DEV-83, ORC-235, USR-02: a project group's run with a demo was started on project p's branch fix/x, which its record keeps: resumed with neither named, it is refused while the session of a run of p on fix/x runs that has a demo, naming the
+    """USR-02: a project group's run with a demo was started on project p's branch fix/x, which its record keeps: resumed with neither named, it is refused while the session of a run of p on fix/x runs that has a demo, naming the
     branch and that run, and there is no session of it. Once that one is gone it is resumed."""
     planned.copy.plugin("waits", {"title": "waits", "priority": 1, "scope": "project", "settings": []}, of_the_plan.WAITS)
     planned.sb.env["CHANGED"] = str(planned.sb.tmp / "changed")
@@ -212,8 +212,8 @@ def test_DEV_81_DEV_83_ORC_235_a_resumed_groups_run_holds_the_branch_that_its_re
         assert first.returncode == 0, first.stderr[-2000:]
         refused = drive(resume)
         said = refused.stdout + refused.stderr
-        assert refused.returncode != 0 and "fix/x" in said and RUN_ID in said, f"DEV-81, DEV-83: the group's run on the branch: exit {refused.returncode}\n{said[-2000:]}"
-        assert [s["run_id"] for s in sessions(planned)] == [RUN_ID], f"DEV-83: {sessions(planned)}"
+        assert refused.returncode != 0 and "fix/x" in said and RUN_ID in said, f"the group's run on the branch: exit {refused.returncode}\n{said[-2000:]}"
+        assert [s["run_id"] for s in sessions(planned)] == [RUN_ID], f"{sessions(planned)}"
         ask(planned.sb.home, "remove", {"id": json.loads(first.stdout.splitlines()[-1])["id"]}, name=SANDBOX[1])
         again = drive(resume)
         assert again.returncode == 0, f"the check itself: nothing else stands in its way: {again.stderr[-2000:]}"
@@ -226,7 +226,7 @@ def test_DEV_81_DEV_83_ORC_235_a_resumed_groups_run_holds_the_branch_that_its_re
 @pytest.mark.parametrize("picked, asked, wanted", [({}, "low", ("of-the-start", "low")), ({"model": "of-the-pick"}, "low", ("of-the-pick", "low")), ({"model": "of-the-pick", "effort": "high"}, "low", ("of-the-pick", "high"))],
                          ids=["nothing-picked", "a-model-picked", "both-picked"])
 def test_SET_75_ORC_86_USR_02_a_resumed_run_goes_on_with_the_model_and_effort_its_record_has(planned, picked, asked, wanted):
-    """SET-75, ORC-86, USR-02: the run's record says on which model it was started and what was picked in its composer since: its resumed session has the model last picked, else the one it was started on, and the effort last picked, else the one that
+    """SET-75, USR-02: the run's record says on which model it was started and what was picked in its composer since: its resumed session has the model last picked, else the one it was started on, and the effort last picked, else the one that
     the resume asks for. The driver hands over none of it but that effort: the record is the service's, and goes to the user's executor with the job."""
     put_beside(planned.sb.home, RUN_ID, {"agent": AN_AGENT, "profile": "p", "created": "20261220", "branch": f"an-agent/20261220-{RUN_ID}", "project": "p", "role": "r", "works_on": f"an-agent/20261220-{RUN_ID}",
                                          "parent": "", "model": "of-the-start", **({"picked": picked} if picked else {})})
@@ -234,7 +234,7 @@ def test_SET_75_ORC_86_USR_02_a_resumed_run_goes_on_with_the_model_and_effort_it
     done = subprocess.run([sys.executable, "-c", script, "resume", RUN_ID], cwd=planned.sb.cwd, env=planned.sb._env({}), capture_output=True, text=True, timeout=90)
     assert done.returncode == 0, done.stderr[-2000:]
     info = json.loads(done.stdout.splitlines()[-1])["info"]
-    assert (info.get("model"), info.get("effort")) == wanted, f"SET-75, ORC-86: the resumed session has {info}"
+    assert (info.get("model"), info.get("effort")) == wanted, f"SET-75: the resumed session has {info}"
 
 
 # --- a start that comes to nothing: USR-02 ------------------------------------------------------------------------------------------------
@@ -292,10 +292,10 @@ def test_JOB_07_USR_02_an_executor_that_goes_as_it_works_the_plan_out_leaves_no_
     assert planned.run()["greeting"] == "hello"
 
 
-# --- the run that is there already: INST-116 ----------------------------------------------------------------------------------------------
+# --- the run that is there already ----------------------------------------------------------------------------------------------
 
 def test_INST_116_USR_02_a_run_that_runs_already_is_handed_back_whatever_became_of_its_settings(planned):
-    """INST-116, USR-02: a start of a run whose session runs starts no second one, also where no plan could be worked out for it any more: the project's file and the rest of the settings are gone."""
+    """USR-02: a start of a run whose session runs starts no second one, also where no plan could be worked out for it any more: the project's file and the rest of the settings are gone."""
     planned.copy.plugin("waits", {"title": "waits", "priority": 1, "scope": "project", "settings": []}, of_the_plan.WAITS)
     of_the_plan.with_plugin(planned, "waits")
     planned.sb.env["CHANGED"] = str(planned.sb.tmp / "changed")
@@ -304,25 +304,25 @@ def test_INST_116_USR_02_a_run_that_runs_already_is_handed_back_whatever_became_
         assert first.returncode == 0, first.stderr[-2000:]
         planned.gone()
         again = planned.drive("resume")
-        assert again.returncode == 0, f"INST-116: the run that runs is not handed back:\n{again.stderr[-2000:]}"
+        assert again.returncode == 0, f"the run that runs is not handed back:\n{again.stderr[-2000:]}"
         ids = [json.loads(done.stdout.splitlines()[-1])["id"] for done in (first, again)]
-        assert ids[0] == ids[1] and [s["id"] for s in sessions(planned)] == ids[:1], f"INST-116: {ids}, {sessions(planned)}"
+        assert ids[0] == ids[1] and [s["id"] for s in sessions(planned)] == ids[:1], f"{ids}, {sessions(planned)}"
     finally:
         (planned.sb.tmp / "changed").touch()
     planned.logged(ids[0])
 
 
 def test_INST_116_USR_02_two_starts_of_one_run_at_once_give_one_session(planned):
-    """INST-116, USR-02: two drivers ask for the same run at once, while no plan of it is worked out yet: both are handed the same session, and there is one."""
+    """USR-02: two drivers ask for the same run at once, while no plan of it is worked out yet: both are handed the same session, and there is one."""
     planned.copy.plugin("waits", {"title": "waits", "priority": 1, "scope": "project", "settings": []}, of_the_plan.WAITS)
     of_the_plan.with_plugin(planned, "waits")
     planned.sb.env["CHANGED"] = str(planned.sb.tmp / "changed")
     drivers = [subprocess.Popen(planned.driver(), cwd=planned.sb.cwd, env=planned.sb._env({}), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
     try:
         said = [driver.communicate(timeout=120) for driver in drivers]
-        assert [driver.returncode for driver in drivers] == [0, 0], f"INST-116: {[err[-1000:] for _, err in said]}"
+        assert [driver.returncode for driver in drivers] == [0, 0], f"{[err[-1000:] for _, err in said]}"
         ids = {json.loads(out.splitlines()[-1])["id"] for out, _ in said}
-        assert len(ids) == 1 and [s["id"] for s in sessions(planned)] == list(ids), f"INST-116: {ids}, {sessions(planned)}"
+        assert len(ids) == 1 and [s["id"] for s in sessions(planned)] == list(ids), f"{ids}, {sessions(planned)}"
     finally:
         (planned.sb.tmp / "changed").touch()
         for driver in drivers:

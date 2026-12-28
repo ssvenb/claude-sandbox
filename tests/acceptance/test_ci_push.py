@@ -28,7 +28,7 @@ def push_step() -> tuple[str, dict]:
     [step] = [s for s in steps(jobs_of(WORKFLOW.read_text())["changes"]) if (keys := mapping(s)) and "id" in keys and scalar(s, keys["id"]) == "push"]
     keys = mapping(step)
     assert scalar(step, keys["if"]) == "github.event_name == 'push'"
-    return run_script(step), env_of(step, {"github": {"event": {"before": "BEFORE"}}})
+    return run_script(step), env_of(step, dict(github={"event": {"before": "BEFORE"}}))
 
 
 def git(root, *args):

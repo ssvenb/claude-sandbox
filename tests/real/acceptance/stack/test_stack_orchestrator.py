@@ -66,7 +66,7 @@ def asks(host, lead, tool: str, **args) -> dict:
 
 
 def test_STK_30_ORC_76_it_is_one_container_of_the_host_image_ready_beside_the_services(stack):
-    """STK-30, ORC-76, STK-06: one container, `orchestrator`, of the project claude-sandbox, from the host image; `stack.status` says that it runs and is ready; it publishes nothing and listens nowhere; no process of its is on the host itself, and NAME has no unit of its."""
+    """STK-43, STK-30, ORC-76, STK-06: one container, `orchestrator`, of the project claude-sandbox, from the host image; `stack.status` says that it runs and is ready; it publishes nothing and listens nowhere; no process of its is on the host itself, and NAME has no unit of its."""
     assert ready(stack), f"STK-06: {stack.ask('stack.status')}"
     assert container(stack, DRIVER)["Image"] == host_image(stack), "STK-30: another image"
     assert len([n for n in names(stack) if "orchestrator" in n]) == 1 and published(stack, DRIVER) == {} and listening(stack, DRIVER) == [], f"ORC-76, STK-10: {names(stack)} {listening(stack, DRIVER)}"

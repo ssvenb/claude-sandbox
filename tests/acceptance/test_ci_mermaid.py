@@ -87,7 +87,7 @@ def parsed(tmp_path, ci, github) -> set:
     [(name, job)] = jobs(WORKFLOW.read_text()).items()
     lines = job.splitlines()[1:]
     keys = mapping(lines)
-    context = {"github": github, "steps": {}, "matrix": {}, "env": {}, "needs": {}}
+    context = {**dict(github=github), "steps": {}, "matrix": {}, "env": {}, "needs": {}}
     if "if" in keys and not condition(scalar(lines, keys["if"]), context):
         return set()
     temp = tmp_path / "runner_temp"

@@ -1,19 +1,19 @@
 """The delegation service (src/services/delegation, ORC-58) as a driver reaches it on the service
 interface, for acceptance tests (REQUIREMENTS.md › Plugins › orchestrator, ORC-216, ORC-295): HOME's
 service at its address (SVC-71), the driver's
-ops, and the service and the driver that does what it is asked (ORC-76) as two
+ops, and the service and the driver that does what it is asked as two
 processes of their own (Delegating), as the container of each starts it.
 
     open_run {run, env, starter}                   the driver's: the run's group, role, day and agent from
                                                    env (SANDBOX_GROUP, SANDBOX_ROLE, RUN_CREATED or RUN_DATE,
-                                                   AGENT); `starter` the environment its sessions get (ORC-67):
+                                                   AGENT); `starter` the environment its sessions get:
                                                    no request of a run opened without it is taken
     delegation_serve {run?, max_sessions?, roles?, close?}
                                                    nothing: the run's requests are taken from now on (ORC-61);
                                                    close: true, no longer (ORC-62)
     close_run {run}                                the driver's
-    the tools of ORC-55 by name                    the run's container's, at the same address as the others', by
-                                                   the key of container@<run> (ORC-56, SVC-26)
+    the tools by name                              the run's container's, at the same address as the others', by
+                                                   the key of container@<run> (SVC-26)
 
 The container (Container) has the token at /run/claude-sandbox/token and the service's address in CLAUDE_SANDBOX_SERVICES (SBX-36). A test
 runs the container's programs on this machine, where that path is not a test's to write: it names another directory in SANDBOX_HANDED, as the
@@ -178,15 +178,15 @@ def reaching(tool) -> None:
     """`tool(name)`, an agent's, reaches the delegation service and is answered: asked before a test's first use of the tools, so that no refusal a test
     waits for is that of a client which never got there."""
     said, failed = tool("group")
-    assert not failed and "group" in said, f"ORC-56, SBX-36: the orchestrator's tools, with the container's token and the service's address, do not reach the delegation service: {said}"
+    assert not failed and "group" in said, f"SBX-36: the orchestrator's tools, with the container's token and the service's address, do not reach the delegation service: {said}"
 
 
-RUNS_OWN = ("SANDBOX_GROUP", "SANDBOX_ROLE")  # what of a run's environment its sessions never get (ORC-67)
+RUNS_OWN = ("SANDBOX_GROUP", "SANDBOX_ROLE")  # what of a run's environment its sessions never get
 
 
 def starter_of(env: dict) -> dict:
     """The run's starter's environment, as its driver hands it with open_run (`starter`): the one its
-    sessions get (ORC-67), without the run's group and role."""
+    sessions get, without the run's group and role."""
     return {k: v for k, v in env.items() if k not in RUNS_OWN}
 
 
@@ -199,7 +199,7 @@ def run_env(base: dict, group: str = "work", role: str = "lead", **more) -> dict
 
 DELEGATION = ("delegation", "delegation")  # the service's folder in src/services/ (SVC-02), its directory (SVC-10)
 DRIVER_UNIT = "sudo journalctl -t claude-sandbox-orchestrator"  # what ORC-296 and ORC-297 have a refusal name: no unit any more, but where the lines of its container are (STK-11)
-PROGRAM = next(p for p in sorted((REPO / "drivers").glob("*/main.py")) if re.search(r"^from .*\bimport\b.*\bdelegation\b", p.read_text(), re.M))  # what the container of the service's driver runs (ORC-76, STK-30)
+PROGRAM = next(p for p in sorted((REPO / "drivers").glob("*/main.py")) if re.search(r"^from .*\bimport\b.*\bdelegation\b", p.read_text(), re.M))  # what the container of the service's driver runs (STK-30)
 STAND_INS = Path(__file__).resolve().parent / "orchestrator_driver.py"
 
 
@@ -212,7 +212,7 @@ def split() -> bool:
 def needs_split() -> None:
     """For a test of what the two do between them: fails where they are one process still."""
     assert split(), (f"ORC-58, SVC-02: {manifest_file(DELEGATION[0])} is missing: the delegation service is no service of "
-                     "layer 3, apart from its driver (ORC-76, ORC-295)")
+                     "layer 3, apart from its driver (ORC-295)")
 
 
 class OrchestratorDriver:

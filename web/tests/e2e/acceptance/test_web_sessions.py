@@ -485,7 +485,7 @@ def test_WEB_278_WEB_294_delete_in_a_sessions_tab_header_spins_while_offers_dial
     check_delete_spinner(page, page.locator("button[aria-label='Delete session']"), hits)
 
 
-# --- WEB-123, WEB-207, ORC-74, WEB-181, WEB-183, WEB-292: a role that orchestrates a group --------------
+# --- WEB-123, WEB-207, WEB-181, WEB-183, WEB-292: a role that orchestrates a group --------------
 
 ORCHESTRATING = {
     "lead": {"label": "Lead", "groupSettings": {"work": {"orchestrates": True}}},  # orchestrates work, no plugin switched on
@@ -506,7 +506,7 @@ def roles(board, value=ORCHESTRATING):
 
 
 def test_WEB_207_WEB_292_a_role_that_orchestrates_the_group_has_no_project_pick(board):
-    """WEB-207, WEB-292, ORC-222: lead orchestrates work (its `orchestrates`, no plugin
+    """WEB-207, WEB-292: lead orchestrates work (its `orchestrates`, no plugin
     switched on): with lead and work picked, the start box offers no project pick (its Repo pick in its
     place: test_orchestrator_repo_pick.py, with the branch pick it offers only while a project is
     picked there)."""
@@ -518,7 +518,7 @@ def test_WEB_207_WEB_292_a_role_that_orchestrates_the_group_has_no_project_pick(
 
 
 def test_WEB_123_WEB_292_a_role_with_only_a_plugin_switched_on_starts_the_groups_projects(board):
-    """WEB-123, WEB-292, ORC-222: helper has a plugin switched on for work but does not
+    """WEB-123, WEB-292: helper has a plugin switched on for work but does not
     orchestrate it: the start box offers work's project proj and a branch, as for any other role."""
     roles(board)
     choose(board, "Role", "Helper")
@@ -530,7 +530,7 @@ def test_WEB_123_WEB_292_a_role_with_only_a_plugin_switched_on_starts_the_groups
 
 
 def test_ORC_74_starting_as_a_role_that_orchestrates_the_group_starts_the_groups_run(board):
-    """ORC-74, WEB-207, ORC-222: starting with lead (it orchestrates work) and work picked starts the
+    """WEB-207: starting with lead (it orchestrates work) and work picked starts the
     group's run as lead: a session of group work, of no project."""
     roles(board)
     choose(board, "Role", "Lead")
@@ -564,7 +564,7 @@ def resolve(board, role):
 
 
 def test_WEB_181_WEB_292_resolve_as_a_role_that_orchestrates_the_group_starts_the_groups_run(board):
-    """WEB-181, WEB-292, ORC-222, ORC-231: Resolve runs as lead, which orchestrates work (its
+    """WEB-181, WEB-292: Resolve runs as lead, which orchestrates work (its
     `orchestrates`): it starts a new run of group work as lead on the issue's project proj, with a
     branch of its own (New branch: no existing branch named), not a session on proj."""
     started = resolve(board, "lead")
@@ -573,7 +573,7 @@ def test_WEB_181_WEB_292_resolve_as_a_role_that_orchestrates_the_group_starts_th
 
 
 def test_WEB_183_WEB_292_resolve_as_a_role_with_only_a_plugin_switched_on_starts_a_session_on_the_project(board):
-    """WEB-183, WEB-292, ORC-222: Resolve runs as helper, which has a plugin switched on
+    """WEB-183, WEB-292: Resolve runs as helper, which has a plugin switched on
     for work but does not orchestrate it: it starts a session on proj as helper."""
     started = resolve(board, "helper")
     assert (started["project"], started["role"]) == ("proj", "helper"), started

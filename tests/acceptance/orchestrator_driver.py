@@ -1,4 +1,4 @@
-"""The driver that does what the delegation service is asked (ORC-76) with a test's stand-ins, run as a
+"""The driver that does what the delegation service is asked with a test's stand-ins, run as a
 process of its own by acceptance/delegation_service.py's OrchestratorDriver:
 
     orchestrator_driver.py PROGRAM STAND_INS     the driver's main.py; a JSON file: {"set": {name: value} of the driver's module (how often

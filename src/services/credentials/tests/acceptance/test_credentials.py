@@ -262,7 +262,7 @@ def test_AGT_77_SVC_27_the_delegation_service_refuses_a_runs_agent_delegation_se
     assert said.get("error", {}).get("kind") == "refused" and who in said["error"]["message"] and "delegation_serve" in said["error"]["message"], f"AGT-77: {said}"
 
 
-# --- PLG-52, CRED-06, SVC-41, SVC-44, SVC-45, SVC-32, TOK-09 -------------------------------------------
+# --- PLG-52, CRED-06, SVC-41, SVC-44, SVC-45, SVC-32 -------------------------------------------
 
 MINTER = COMMON + '''
 def register(api):
@@ -279,7 +279,7 @@ def mint(run):
 def test_PLG_52_CRED_06_a_declared_credential_is_minted_by_a_job_of_the_service_after_the_host_stages(cred):
     """PLG-52, CRED-06: api.credential(name, interval, mint) in register(api): mint(run) is run for the
     run, its answer the file `minted` in /run/credentials, first after every host stage and before the
-    image is built (TOK-09); SVC-41: as a job, a process of its own (not the run's hooks' process, not
+    image is built; SVC-41: as a job, a process of its own (not the run's hooks' process, not
     its child) in a session of its own."""
     cred.plugin("minter", MINTER)
     done = cred.ok(cred("minter", RUN_VAR="xyz"))
@@ -291,12 +291,12 @@ def test_PLG_52_CRED_06_a_declared_credential_is_minted_by_a_job_of_the_service_
     first = mints[0]
     assert first["pid"] != hook["pid"] and first["ppid"] != hook["pid"], f"SVC-41: the mint ran in the run's process: {first}"
     assert first["sid"] == first["pid"], f"SVC-41: the mint job is not in a session of its own: {first}"
-    assert hook["time"] < first["time"] < done.built, "TOK-09: not minted between the host stages and the build"
+    assert hook["time"] < first["time"] < done.built, "not minted between the host stages and the build"
 
 
 def service_run(sb):
     """The run's id on the services (SVC-45's `<run>`): its RUN_ID, `-` and the first 8 hex digits of
-    the SHA-256 of what else makes it the run (INST-01): here, without --project or --group, the
+    the SHA-256 of what else makes it the run: here, without --project or --group, the
     directory it was started in."""
     key = os.path.realpath(sb.cwd)
     return f"{sb.env['RUN_ID']}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"
@@ -383,7 +383,7 @@ def test_CRED_08_two_plugins_declaring_one_credential_stop_the_run_naming_both_b
     assert entries(done, "hook") == [], "CRED-08: a host stage ran"
 
 
-# --- CRED-09, SVC-42, SVC-46, SVC-43 (a first mint that fails: TOK-11) ---------------------------------
+# --- CRED-09, SVC-42, SVC-46, SVC-43 (a first mint that fails) ---------------------------------
 
 SLOW = COMMON + '''
 import subprocess
@@ -401,7 +401,7 @@ def mint(run):
 
 def test_CRED_09_SVC_42_a_mint_past_its_timeout_is_killed_with_what_it_started_and_the_run_stops(cred):
     """CRED-09, SVC-42: a first mint past its timeout (6 s): killed, and every process it started; the
-    run stops before its image is built (TOK-11)."""
+    run stops before its image is built."""
     cred.plugin("slow", SLOW)
     began = time.monotonic()
     done = cred("slow")
@@ -428,7 +428,7 @@ def mint(run):
 @pytest.mark.parametrize("status", ["3", "0"], ids=["exit-3", "no-answer"])
 def test_SVC_46_a_mint_that_exits_non_zero_or_answers_nothing_fails_with_its_first_line_of_stderr(cred, status):
     """SVC-46: a job exiting 3, or 0 having printed no answer: failed, with the first line it wrote to
-    its standard error; the first mint's failure stops the run with it (TOK-11)."""
+    its standard error; the first mint's failure stops the run with it."""
     cred.plugin("failing", FAILING)
     done = cred("failing", MINT_EXIT=status)
     assert done.returncode != 0 and not done.created, f"the run went on:\n{done.said}"

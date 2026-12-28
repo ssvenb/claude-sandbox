@@ -27,6 +27,9 @@ tests are shared out from the `ci.json` in its `acceptance/` folder, where it ha
      "apt": "PACKAGE...", "browsers": "NAME...",          what is installed for them: Debian's packages, Playwright's browsers
      "token": true}                                       they have GitHub's read-only token (the API's rate limit)
 
+What of a component's acceptance tests has to have the image lies in `acceptance/image/`: the image's job runs it, with
+the image's own tests; without an image, beside the others, it is skipped.
+
 `needs`, `apt` and `browsers` may stand in a part too, for it alone, and `dist`: how pytest-xdist deals the part's tests out ("load": test
 by test, where they share no state within a file; else file by file). The standard library alone."""
 import ast
@@ -266,7 +269,7 @@ def push(paths, root: Path = Path(".")) -> dict:
                 acceptance.append(f)
         elif not (c and path.startswith(f"{c}/spec/")):
             changed.append(c or ROOT)
-    return outputs(changed, acceptance, paths, root)
+    return outputs(changed, acceptance, paths, root, pushed=True)
 
 
 def pull(paths, root: Path = Path(".")) -> dict:
@@ -291,9 +294,12 @@ def pull(paths, root: Path = Path(".")) -> dict:
     return {**outputs(chosen, stage(chosen, root), paths, root), "installers": ["true"] * across}
 
 
-def outputs(unit_of, found, paths, root: Path) -> dict:
+def outputs(unit_of, found, paths, root: Path, pushed=False) -> dict:
     """Each output's name and value: a list (written space-separated) or a JSON text."""
     image = [f for f in found if within(f, "tests/e2e")]
+    whole = "tests/e2e" in image  # with it what a component has to show in the image; else, of a push, what it changes of that (CI-04)
+    theirs = [d.relative_to(root).as_posix() for d in sorted(root.glob("*/*/tests/acceptance/image"))]
+    image += [d for d in theirs if whole or any(within(d, f) and any(within(p, d) for p in paths) for f in found if pushed)]
     made = parts([f for f in found if f not in image], root)
     return {**units(unit_of, root), **{name: json.dumps(its) for name, its in made.items()}, "image": image,
             "agents": json.dumps([m.partition("/")[2] for m in manifests(root, "agents")]) if image else "[]", "installers": [], **model_check(paths, root)}

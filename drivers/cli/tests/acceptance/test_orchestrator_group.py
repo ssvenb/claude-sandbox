@@ -7,7 +7,7 @@ from acceptance.services import settings_of
 
 
 def orchestrator_role(sb, role="lead", group="test", plugins=None):
-    """Project app in `group`; `role` orchestrates that group (ORC-222: `groupSettings.<group>.orchestrates`),
+    """Project app in `group`; `role` orchestrates that group (`groupSettings.<group>.orchestrates`),
     with `plugins` for it; coder does not orchestrate it, though it has them for it too."""
     more = {"plugins": plugins} if plugins else {}
     (settings_of(sb) / "projects").mkdir(exist_ok=True)
@@ -24,9 +24,9 @@ def plugins():
 
 
 def test_ORC_157_a_projects_run_as_an_orchestrator_role_of_its_group_stops_naming_the_groups_run(cli, sb, plugins):
-    """ORC-157, ORC-222: `run.sh --project app --role lead`, lead orchestrating app's group test (its
+    """`run.sh --project app --role lead`, lead orchestrating app's group test (its
     `orchestrates`): an error naming
-    `--group test --role lead` and (ORC-231) the group's run on app's repo,
+    `--group test --role lead` and the group's run on app's repo,
     `--group test --role lead --project app`, exit status 1, and no container started."""
     orchestrator_role(sb, plugins=plugins)
     t = cli.terminal("--project", "app", "--role", "lead")
@@ -37,7 +37,7 @@ def test_ORC_157_a_projects_run_as_an_orchestrator_role_of_its_group_stops_namin
 
 
 def test_ORC_157_a_projects_run_as_another_role_of_the_group_is_no_orchestrator_and_starts(cli, sb, plugins):
-    """ORC-157, ORC-222: coder does not orchestrate the group (whatever plugins it has for
+    """coder does not orchestrate the group (whatever plugins it has for
     it): its project run starts as any."""
     orchestrator_role(sb, plugins=plugins)
     t = cli.terminal("--project", "app", "--role", "coder")
@@ -46,7 +46,7 @@ def test_ORC_157_a_projects_run_as_another_role_of_the_group_is_no_orchestrator_
 
 
 def test_INST_143_list_prints_the_project_a_groups_run_was_started_on(cli, sb):
-    """INST-143 (ORC-231, ORC-51): `run.sh --group test --role lead --project app`, lead orchestrating
+    """INST-143: `run.sh --group test --role lead --project app`, lead orchestrating
     group test: the group's run starts on app, and `run.sh --list` prints app as its session's project
     (not the group's `@test`)."""
     orchestrator_role(sb)
@@ -54,6 +54,6 @@ def test_INST_143_list_prints_the_project_a_groups_run_was_started_on(cli, sb):
     try:
         t.until("agent up", within=60)
     except AssertionError as e:
-        raise AssertionError(f"ORC-51, ORC-231: the group's run on app did not start: {e}") from None
+        raise AssertionError(f"the group's run on app did not start: {e}") from None
     rows = [r for r in cli.listed() if r[2] == "0a1b2c"]
     assert [r[1] for r in rows] == ["app"], rows

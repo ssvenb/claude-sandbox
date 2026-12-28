@@ -1,7 +1,7 @@
 """REQUIREMENTS.md › Plugins › orchestrator: the settings form's choice of the roles an orchestrator
-may start (ORC-83), in a real browser (conftest.py's `settings`: the web UI's server serving a home of
+may start, in a real browser (conftest.py's `settings`: the web UI's server serving a home of
 the test's own, project group work). Which roles orchestrate a group is their own
-`groupSettings.<group>.orchestrates` (ORC-222), not a plugin's switch."""
+`groupSettings.<group>.orchestrates`, not a plugin's switch."""
 import json
 
 ROLES = {
@@ -36,7 +36,7 @@ def settled_boxes(page, group, expected, within=10):
 
 
 def test_ORC_83_ORC_222_the_roles_choice_lists_only_the_roles_the_orchestrator_may_start_for_the_group(settings):
-    """ORC-83, ORC-222: neither the role being edited nor a role that orchestrates that group (its
+    """Neither the role being edited nor a role that orchestrates that group (its
     `orchestrates`, whatever its plugins' switches); a role with that plugin
     switched on but not orchestrating the group is offered; every box ticked while `roles` is not set."""
     home = settings.roles_file.parent

@@ -147,7 +147,7 @@ def test_MMD_06_another_argument_gives_the_usage_and_exits_2(show, args):
 # --- MMD-15 ----------------------------------------------------------------------------------------
 
 def test_MMD_15_the_web_part_brings_mermaid_pinned_by_its_own_lock_and_the_core_names_it_not(tmp_path):
-    """MMD-15, WEB-289, WEB-290: plugins/mermaid/web has a package.json listing mermaid and a
+    """MMD-15: plugins/mermaid/web has a package.json listing mermaid and a
     package-lock.json pinning it (a version, its tarball's integrity), and its code imports it by
     name; neither web/package.json nor web/package-lock.json names mermaid."""
     web = REPO / "plugins/mermaid/web"

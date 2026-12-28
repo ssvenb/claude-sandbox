@@ -1,4 +1,4 @@
-"""Acceptance tests of a sweep asked for through the sandbox service (REQUIREMENTS.md › Services › The sandbox service: SBX-55; › Service daemons: SVC-61, SVC-63, SVC-27): what a driver that asks (`sweep_now`), the sweep's container (`sweep_requests`, `sweep_said`) and the service between them say to each other, the
+"""Acceptance tests of a sweep asked for through the sandbox service (REQUIREMENTS.md › Services › The sandbox service: SBX-55; › Service daemons: SVC-63, SVC-27): what a driver that asks (`sweep_now`), the sweep's container (`sweep_requests`, `sweep_said`) and the service between them say to each other, the
 container's place taken by the test. What a sweep does: test_sweep_runs.py, of the driver that run.sh is. On the wire (ARCHITECTURE.md, the sandbox service's ops), each op the driver's identity's alone:
 
     sweep_requests {}                         a stream, the container's, as long as it lives: {"event": {"sweep": <id>}} for each sweep somebody asks for
@@ -120,7 +120,7 @@ def test_SBX_55_a_container_that_connects_within_the_10_s_is_handed_the_request(
 
 
 def test_SBX_55_a_container_that_goes_while_it_sweeps_fails_the_request(sandbox, stream):
-    """SBX-55, SVC-61: the container's connection ends in the middle of a sweep: the driver, which waits for its end, is told that it failed, and does not wait for ever."""
+    """SBX-55: the container's connection ends in the middle of a sweep: the driver, which waits for its end, is told that it failed, and does not wait for ever."""
     container = stream("sweep_requests")
     driver = stream("sweep_now")
     said(sandbox, id=container.asked(), line="Deleted run a1a1a1 for good.")

@@ -48,7 +48,7 @@ def binds(its: dict) -> list[dict]:
 # --- STK-30, STK-35: which, and from which image ---------------------------------------------------------------------------------------------------------------------------
 
 def test_STK_30_STK_34_STK_35_each_runs_the_image_that_is_its_own(file):
-    """STK-30, STK-02, STK-34, STK-35: the web driver and the orchestrator driver run the host image, by a program of their own under /opt/claude-sandbox; the web server `claude-sandbox-web-server`; the sign-in oauth2-proxy's official image, named by its digest. Compose builds and fetches none of them by itself."""
+    """STK-42, STK-30, STK-02, STK-34, STK-35: the web driver and the orchestrator driver run the host image, by a program of their own under /opt/claude-sandbox; the web server `claude-sandbox-web-server`; the sign-in oauth2-proxy's official image, named by its digest. Compose builds and fetches none of them by itself."""
     for name in DRIVERS:
         its = of(file, name)
         words = [*(its.get("entrypoint") or []), *(its.get("command") or [])]

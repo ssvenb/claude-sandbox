@@ -1,5 +1,5 @@
-"""Acceptance tests of the settings as a driver reads and saves them (REQUIREMENTS.md › Services › A run's plan and the user's own files: USR-19, USR-04; SECURITY.md: SEC-126, SEC-129,
-AUTH-13), step 5.5 of stage 5: a driver asks the sandbox service (its op `settings`), which has the user's executor do it (the worker `settings`), in the settings directory alone.
+"""Acceptance tests of the settings as a driver reads and saves them (REQUIREMENTS.md › Services › A run's plan and the user's own files: USR-19, USR-04; SECURITY.md: SEC-126, SEC-129),
+step 5.5 of stage 5: a driver asks the sandbox service (its op `settings`), which has the user's executor do it (the worker `settings`), in the settings directory alone.
 
 What is asked and answered is ARCHITECTURE.md's, The worker `settings`: `{"read": what}`, `{"save": what, "value"}`, `{"remove": what}` and `{"file": [entry, field], "data": base64}`, what being
 `system`, `groups`, `group:<name>`, `projects`, `project:<name>`, `roles` or `auth`. The op takes what the worker takes, and answers what that prints. Seen from two sides:
@@ -185,17 +185,17 @@ def test_USR_19_what_is_not_there_is_answered_as_that_and_the_next_is_answered(f
     assert "ok" in said or nothing(said), f"USR-19: `auth` with nothing there: {said}"
 
 
-# --- the authentications, read (SEC-126, AUTH-13, AUTH-21) ------------------------------------------------------------------------------------
+# --- the authentications, read (SEC-126) ------------------------------------------------------------------------------------
 
 def test_SEC_126_AUTH_13_AUTH_21_the_authentications_are_read_without_a_secret_and_their_files_with_what_they_are_alone(files):
-    """SEC-126, AUTH-13: each authentication is there with its fields, `(saved, not shown)` in the place of each secret's value; AUTH-21: of a file in place, its kind, its size and when it was put there; and no byte of a secret or of the file."""
+    """SEC-126: each authentication is there with its fields, `(saved, not shown)` in the place of each secret's value; of a file in place, its kind, its size and when it was put there; and no byte of a secret or of the file."""
     said = files.ok(read="auth")
     no_secret(said)
     found = entries(said, set(AUTH))
     assert found["key"]["key"] == found["tok"]["token"] == MASKED and found["coder"]["appId"] == "123", f"SEC-126: {found}"
-    assert len(PEM) in numbers(said), f"AUTH-21: the file's size, {len(PEM)}, is not said: {str(said)[:1500]}"
-    assert any(int(n) == PUT_THERE for n in numbers(said)) or any("2023-11-14" in t for t in texts(said)), f"AUTH-21: when the file was put there is not said: {str(said)[:1500]}"
-    assert any("RSA" in t for t in texts(said)), f"AUTH-21: the file's kind is not said: {str(said)[:1500]}"
+    assert len(PEM) in numbers(said), f"the file's size, {len(PEM)}, is not said: {str(said)[:1500]}"
+    assert any(int(n) == PUT_THERE for n in numbers(said)) or any("2023-11-14" in t for t in texts(said)), f"when the file was put there is not said: {str(said)[:1500]}"
+    assert any("RSA" in t for t in texts(said)), f"the file's kind is not said: {str(said)[:1500]}"
 
 
 @pytest.mark.parametrize("how", ["open-to-others", "no-json", "no-object", "no-entries"])
@@ -252,7 +252,7 @@ def test_USR_19_a_file_that_was_not_there_is_made_and_one_removed_is_gone(files)
 
 
 def test_AUTH_13_SEC_126_a_secret_saved_as_it_was_shown_stays_and_none_is_answered_of_a_new_one(files):
-    """AUTH-13, SEC-126, USR-19: an entry saved with `(saved, not shown)` for its secret keeps the one it has; one typed anew is saved and not shown again; a new entry with it, for which there is none saved, is refused, naming it, and the
+    """SEC-126, USR-19: an entry saved with `(saved, not shown)` for its secret keeps the one it has; one typed anew is saved and not shown again; a new entry with it, for which there is none saved, is refused, naming it, and the
     file stays as it is."""
     typed = "ak-typed-just-now"
     no_secret(files.ask(save="auth", value={**AUTH, "tok": {"type": "an-agent-token", "token": MASKED}, "key": {"type": "a-key", "key": typed}}), typed)
@@ -263,7 +263,7 @@ def test_AUTH_13_SEC_126_a_secret_saved_as_it_was_shown_stays_and_none_is_answer
     before = held.read_bytes()
     error = files.error(save="auth", value={**entries(said, set(AUTH)), "renamed": {"type": "a-key", "key": MASKED}})
     no_secret(error, typed)
-    assert "renamed" in error["message"] and held.read_bytes() == before, f"AUTH-13: {error}"
+    assert "renamed" in error["message"] and held.read_bytes() == before, f"{error}"
 
 
 REFUSED = {  # what is saved, and what the refusal has to name
@@ -323,7 +323,7 @@ def test_USR_19_AUTH_20_an_authentications_file_is_saved_at_its_place_for_the_us
     assert place.stat().st_ino != inode, "USR-19: written in place"
     said = files.ok(read="auth")
     no_secret(said, body)
-    assert len(data) in numbers(said), f"AUTH-21: its size is not said: {str(said)[:1500]}"
+    assert len(data) in numbers(said), f"its size is not said: {str(said)[:1500]}"
 
 
 # --- in the settings directory alone -----------------------------------------------------------------------------------------------------------

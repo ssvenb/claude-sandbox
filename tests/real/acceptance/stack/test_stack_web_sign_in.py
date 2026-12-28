@@ -119,7 +119,7 @@ def test_STK_35_an_image_that_cannot_be_fetched_stops_install_sh_and_the_stack_g
 # --- what is published, and who gets to it (SEC-133) ---------------------------------------------------------------------------------------------------------------------------------
 
 def test_INST_157_WEB_337_STK_10_the_sign_ins_port_alone_is_published(stack):
-    """INST-157, WEB-337, STK-10, WEB-276: Docker publishes the sign-in's port on every address, and neither the web server's nor the web driver's anywhere, no demo's either; it answers over HTTPS and gives no page over plain HTTP."""
+    """INST-157, WEB-337, STK-44, STK-10, WEB-276: Docker publishes the sign-in's port on every address, and neither the web server's nor the web driver's anywhere, no demo's either; it answers over HTTPS and gives no page over plain HTTP."""
     assert set(published(stack, SIGN_IN)) == {PORT} and published(stack, SIGN_IN)[PORT] & {"0.0.0.0", ""}, f"WEB-337: {published(stack, SIGN_IN)}"
     assert published(stack, SERVER) == {} and published(stack, WEB) == {}, f"INST-157: {published(stack, SERVER)} {published(stack, WEB)}"
     own = ["127.0.0.1", *(a for a in stack.sh("hostname -I").split() if ":" not in a)]
@@ -297,7 +297,7 @@ def test_SEC_124_WEB_338_SEC_110_its_secrets_are_its_own_and_in_no_definition(st
 
 
 def test_SEC_77_SEC_122_an_option_of_the_sign_in_that_is_not_to_be_is_refused(stack):
-    """SEC-122, SEC-77: root's program is handed what install.sh hands it, but for one thing: a flag that is not allowed, a port that is one of the stack's own, a field more: refused, and nothing is another."""
+    """SEC-143, SEC-122, SEC-77: root's program is handed what install.sh hands it, but for one thing: a flag that is not allowed, a port that is one of the stack's own, a field more: refused, and nothing is another."""
     stack.sh("cat >/tmp/relay.py; rm -f /tmp/relay.sock /tmp/relay.json; systemd-run --user --quiet --collect --unit cs-relay python3 -I /tmp/relay.py", user=NAME, input=RELAY)
     try:
         assert stack.until(lambda: stack.run("test -S /tmp/relay.sock").status == 0, 30), "the check itself: the relay does not run"

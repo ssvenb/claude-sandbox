@@ -73,7 +73,7 @@ def looked(cred):
 
 
 def service_run(sb) -> str:
-    """The run's id on the services: its RUN_ID and a digest of the directory it was started in (INST-01)."""
+    """The run's id on the services: its RUN_ID and a digest of the directory it was started in."""
     return f"{sb.env['RUN_ID']}-{hashlib.sha256(os.path.realpath(sb.cwd).encode()).hexdigest()[:8]}"
 
 

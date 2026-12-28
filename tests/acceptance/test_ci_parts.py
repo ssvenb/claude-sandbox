@@ -14,6 +14,7 @@ import pytest
 
 from support.harness import REPO
 
+from acceptance.ci_tree import PAGES
 from acceptance import ci_tree
 from acceptance.test_ci_pull_request import jobs
 
@@ -114,7 +115,7 @@ def test_a_part_with_no_tests_to_run_starts_no_job(tmp_path):
     (tmp_path / ci_tree.PLUGIN / "tests/acceptance/ci.json").write_text(json.dumps(slow))
     pushed = asked("push", f"{ci_tree.PLUGIN}/tests/acceptance/test_acceptance.py", root=tmp_path)
     assert [p["part"] for p in json.loads(pushed["tests"])] == [f"{ci_tree.PLUGIN}: slow"] and pushed["pages"] == "[]"
-    assert "if: needs.changes.outputs.tests != '[]'" in job_text("tests") and "if: needs.changes.outputs.pages != '[]'" in job_text("web")
+    assert "if: needs.changes.outputs.tests != '[]'" in job_text("tests") and "if: needs.changes.outputs.pages != '[]'" in job_text(PAGES)
 
 
 def test_what_a_component_s_tests_need_is_installed_for_its_parts_and_for_no_other(tmp_path):
@@ -188,7 +189,7 @@ def test_the_keys_step_passes_the_registrys_version_on(tmp_path):
 
 # --- the tests in parallel (issue #461, proposals 2 and 5) ------------------------------------------
 
-@pytest.mark.parametrize("job, dist", [("unit", "loadfile"), ("tests", "${{ matrix.dist }}"), ("web", "${{ matrix.dist }}")])
+@pytest.mark.parametrize("job, dist", [("unit", "loadfile"), ("tests", "${{ matrix.dist }}"), (PAGES, "${{ matrix.dist }}")])
 def test_the_jobs_pytest_runs_in_four_workers_each_file_on_one(job, dist, every):
     """Issue #461, proposal 2: pytest-xdist's flags, set once per job (its XDIST), on its pytest run: each file on one worker, but in a part
     that says otherwise (`dist`)."""

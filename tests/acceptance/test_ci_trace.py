@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from acceptance.ci_tree import PAGES
 from acceptance.test_ci_pull_request import condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
 
 REPO = Path(__file__).resolve().parents[2]
@@ -23,7 +24,7 @@ JOB = "trace"
 HEADER = "| ID | Page | Assumption | Status | Experiment |\n|----|------|------------|--------|------------|\n"
 
 
-COMPONENTS = ["plugins/a-plugin", "web", "src/common", "src/services/a_service"]  # one of each depth that a component lies at (CMP-01)
+COMPONENTS = ["plugins/a-plugin", PAGES, "src/common", "src/services/a_service"]  # one of each depth that a component lies at (CMP-01)
 
 
 def the_job() -> tuple[Path, str]:
@@ -85,7 +86,7 @@ def check(tmp_path, files: dict, event="push", draft=False) -> tuple[bool | None
               "base_ref": "" if event == "push" else "main", "head_ref": "" if event == "push" else "feature",
               "event": {"before": "0" * 40, "repository": {"default_branch": "main"},
                         **({"pull_request": {"draft": draft}} if event == "pull_request" else {})}}
-    context = {"github": github, "steps": {}, "matrix": {}, "env": {}, "needs": {}}
+    context = {**dict(github=github), "steps": {}, "matrix": {}, "env": {}, "needs": {}}
     lines = job.splitlines()[1:]
     keys = mapping(lines)
     if "if" in keys and not condition(scalar(lines, keys["if"]), context):

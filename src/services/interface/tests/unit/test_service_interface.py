@@ -568,7 +568,7 @@ def over(conn) -> bool:
 def test_SVC_35_the_connections_of_a_closing_runs_callers_end_but_its_executors_and_nobody_elses(served):
     """An idle one and one in a tunnel, one that waits for its answer behind that; what is kept of them goes too."""
     free, waiting = threading.Event(), threading.Event()
-    served.op("wait", callers=("plugin",))(lambda call: waiting.set() or free.wait(30) and server.hung_up(call.conn))
+    served.op("wait", callers=("plugin",))(lambda call: waiting.set() or free.wait(30) and bool(until(lambda: server.hung_up(call.conn))))  # they are cut one after the other
     client = Client(NAME, None, served.env)
     for run in ("r1", "r2"):
         client.call("open_run", run=run, env={})

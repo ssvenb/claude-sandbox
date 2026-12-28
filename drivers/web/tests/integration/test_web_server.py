@@ -1,5 +1,5 @@
 """The web server's configuration (drivers/web/server/nginx.conf), run by the nginx of its image's recipe, on a real Docker with the options that the compose file gives its container: what nginx and Docker's
-resolver make of them, which no stand-in says. The pages, and the image as install.sh builds it: tests/acceptance/test_stack_web.py."""
+resolver make of them, which no stand-in says. The pages, and the image as install.sh builds it: tests/real/acceptance/stack/test_stack_web.py."""
 import json
 import re
 import secrets

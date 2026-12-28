@@ -1,5 +1,5 @@
 """src/broker/stack.py: root's part of the services' stack, with Docker stood in for (`docker`: a program that says what the test does and notes how it was
-started) and this user in root's place. What it does on a real Docker, as root: tests/acceptance/test_stack.py."""
+started) and this user in root's place. What it does on a real Docker, as root: tests/real/acceptance/stack/test_stack.py."""
 import hashlib
 import hmac
 import json

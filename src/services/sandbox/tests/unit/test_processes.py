@@ -1,5 +1,5 @@
 """src/services/sandbox/host/daemon.py's start_process: the containers of the plugins' processes (SBX-38, SBX-39), what each is handed, how it ends and what waits for that (SBX-14..SBX-16,
-SBX-26, NET-07), over a runtime of the test's (support/runtime.py); and process.py, such a container's first program. On a real Docker: tests/acceptance/test_stack_plugin_processes.py."""
+SBX-26, NET-07), over a runtime of the test's (support/runtime.py); and process.py, such a container's first program. On a real Docker: tests/real/acceptance/stack/test_stack_plugin_processes.py."""
 import base64
 import json
 import os

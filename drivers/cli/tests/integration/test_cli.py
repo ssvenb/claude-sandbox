@@ -238,7 +238,7 @@ def test_a_run_in_a_terminal_is_a_session_with_the_terminal_attached_and_ends_wi
     assert terminals.listed() == []  # its end was seen here: nothing left to list
 
 
-def test_a_run_with_a_demo_on_a_branch_whose_demo_another_run_holds_is_refused_naming_it_with_status_1(terminals, sb):
+def test_DEV_86_DEV_90_a_run_with_a_demo_on_a_branch_whose_demo_another_run_holds_is_refused_naming_it_with_status_1(terminals, sb):
     """Said, and nothing of it started; once the holder has ended, the branch is free."""
     sb.config({**BASE, "demo": True, "plugins": {"shown": {"enabled": True, "port": 3000}}})
     t = terminals("--run-id", "0a1b2c", "--branch", "fix/x", "--task", "build it")

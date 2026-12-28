@@ -41,7 +41,7 @@ describe('NewSession', () => {
     expect(actions.start).not.toHaveBeenCalled();
   });
 
-  it('keeps its message when the start is refused, to start it again', async () => {
+  it('keeps its message when the start is refused, to start it again (DEV_85)', async () => {
     const { actions } = onBoard(<NewSession projects={['/code/a']} />);
     actions.start.mockResolvedValueOnce(false);  // refused: a branch's demo another session holds; the action said why
     const container = document.body;

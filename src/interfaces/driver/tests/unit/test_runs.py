@@ -1009,7 +1009,7 @@ def test_a_run_has_a_demo_where_its_role_and_a_plugins_settings_give_it_one(sb, 
     assert orchestrate.stages[0].env["SANDBOX_DEMO"] == ("1" if demo else "0")
 
 
-def test_a_resumed_run_has_a_demo_by_its_roles_demo_as_it_is_now(sb, orchestrate):
+def test_DEV_77_a_resumed_run_has_a_demo_by_its_roles_demo_as_it_is_now(sb, orchestrate):
     """Not as it was at its start."""
     served_plugin(sb)
     config = {**BASE, "plugins": {**BASE["plugins"], "served": {"enabled": True, "port": 3000}}}
@@ -1019,7 +1019,7 @@ def test_a_resumed_run_has_a_demo_by_its_roles_demo_as_it_is_now(sb, orchestrate
     assert orchestrate.stages[0].env["SANDBOX_DEMO"] == "1"
 
 
-def test_a_resumed_run_has_a_demo_by_its_projects_run_as_it_is_now(sb, orchestrate):
+def test_DEV_77_a_resumed_run_has_a_demo_by_its_projects_run_as_it_is_now(sb, orchestrate):
     """The project's `run` switched off since its start takes the demo away,
     and back on gives it again."""
     served_plugin(sb)
@@ -1034,7 +1034,7 @@ def test_a_resumed_run_has_a_demo_by_its_projects_run_as_it_is_now(sb, orchestra
 
 
 @pytest.mark.parametrize("value", ["yes", 1, 0, "true"])
-def test_a_roles_demo_that_is_not_true_or_false_refuses_the_run_naming_the_role_and_demo(sb, orchestrate, capsys, value):
+def test_DEV_76_a_roles_demo_that_is_not_true_or_false_refuses_the_run_naming_the_role_and_demo(sb, orchestrate, capsys, value):
     assert orchestrate(config={**BASE, "demo": value}) == 1
     assert f"Role 'test' in {sb.tmp / 'roles.json'}: .demo must be true or false" in capsys.readouterr().err
     assert orchestrate.stages == []

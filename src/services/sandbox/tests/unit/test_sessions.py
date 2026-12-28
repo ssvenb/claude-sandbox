@@ -159,7 +159,7 @@ def test_a_refusal_says_what_is_held_as_whichever_of_the_two_can(held, holds, as
         f"The demo of branch c/20261209-0a1b2c of app is held by another session: run {holder.run_id}, role coder, “Fix the board”")
 
 
-def test_a_lock_is_held_only_while_its_session_runs(held):
+def test_DEV_90_DEV_91_a_lock_is_held_only_while_its_session_runs(held):
     """An ended session (stopped, failed, its holder gone with the machine) holds nothing."""
     first = start(locks=DEMO)
     first._end(0)
@@ -169,7 +169,7 @@ def test_a_lock_is_held_only_while_its_session_runs(held):
     assert start(locks=DEMO).exit is None
 
 
-def test_sessions_without_a_lock_or_with_others_are_never_refused_for_one(held):
+def test_DEV_89_sessions_without_a_lock_or_with_others_are_never_refused_for_one(held):
     """A session without a demo starts on any branch, and holds nothing."""
     start(locks=DEMO)
     plain = start()
@@ -191,7 +191,7 @@ def test_a_refused_resume_leaves_the_ended_session_of_its_run_as_it_was(held):
     assert ALL.sessions[ended.id] is ended and ended.dir.exists()
 
 
-def test_of_two_starts_at_once_that_would_take_one_lock_one_wins(held, monkeypatch):
+def test_DEV_88_of_two_starts_at_once_that_would_take_one_lock_one_wins(held, monkeypatch):
     """The check and the start are one step, under the sessions' lock. The first start is held
     in the making of its session until the second has either found the sessions' lock held (as it
     must) or got past the check to make a session of its own (as it would if the two were apart):
@@ -765,7 +765,7 @@ def test_a_session_whose_holder_went_with_the_server_is_ended_from_what_it_left(
 
 
 @pytest.mark.parametrize("left", [b"", b"\xff\xfe"], ids=["empty", "unreadable"])
-def test_a_session_whose_holder_was_killed_writing_its_exit_file_is_kept_ended_at_minus_one(left):
+def test_WEB_240_a_session_whose_holder_was_killed_writing_its_exit_file_is_kept_ended_at_minus_one(left):
     """An exit file left empty (or not a number) still says the process ended: the session
     is taken back ended, with exit status -1, not dropped and not resumed."""
     s = start("resume", "0a1b2d")

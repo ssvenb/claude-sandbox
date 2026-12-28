@@ -158,7 +158,7 @@ def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stop
     assert again["meta"]["parent"] == "abc123" and again["meta"]["kind"] == "resume"
 
 
-def test_a_start_or_resume_on_a_branch_whose_demo_another_session_holds_is_refused_naming_it(world, monkeypatch):
+def test_DEV_87_a_start_or_resume_on_a_branch_whose_demo_another_session_holds_is_refused_naming_it(world, monkeypatch):
     """The tool call is answered with the error, and nothing is started."""
     demo_plugin(world.checkout.plugins, monkeypatch)
     (world.tmp / "projects/app.json").write_text(json.dumps({"group": "work", "plugins": {

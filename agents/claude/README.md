@@ -18,7 +18,7 @@ Or a `claude-token` authentication (`claude setup-token`), which a profile names
 
 A role may name the model and the reasoning effort.
 
-- After changing `homeDir`, run `./install.sh` again. An MCP server that you add on this machine is known with the next `./install.sh`, or restart of the machine.
+- After changing `homeDir`, run `./install.sh` again. What you change in `~/.claude.json`, an MCP server that you add on this machine say, counts from the next `./install.sh` or restart of the machine on: the sandbox has that file as it was then.
 - Behind a proxy that opens TLS the web UI's first sign-in cannot build the image: sign in with your own Claude Code on this machine, or start with a token.
 
 **Security.** Your login, the token and the MCP servers' own tokens stay on this machine: the credential proxy adds them to Claude Code's requests, and lets through only the servers and connectors that the role names.

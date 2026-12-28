@@ -1,5 +1,5 @@
 """src/services/sandbox/host/signing.py and what of sandbox.py finds and builds its image: an agent's command in a container of its own (SBX-57 to SBX-59, SEC-132), the runtime port stood in
-for by processes of this machine: the container's program is a shell, its home a directory. On a real Docker: tests/acceptance/test_stack_sign_in.py."""
+for by processes of this machine: the container's program is a shell, its home a directory. On a real Docker: tests/real/acceptance/stack/test_stack_sign_in.py."""
 import base64
 import logging
 import os

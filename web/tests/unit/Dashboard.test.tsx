@@ -252,7 +252,7 @@ describe('Dashboard', () => {
       expect(started(server)).toEqual([]);
     });
 
-    it("says why the server refused the start, at the issue, and opens no session", async () => {
+    it("says why the server refused the start, at the issue, and opens no session (DEV_85)", async () => {
       const server = board('coder');
       server.routes['POST /api/sessions'] = refusal();
       await resolveIt();
@@ -264,7 +264,7 @@ describe('Dashboard', () => {
     });
   });
 
-  it("says why the server refused to resume an ended session, at that session, which stays to resume later", async () => {
+  it("says why the server refused to resume an ended session, at that session, which stays to resume later (DEV_85)", async () => {
     const ended = session({ id: 'gone', run_id: 'r1', title: 'Fix the board', exit: 0, resumable: true });
     const server = serve({
       'GET /api/state': state([ended], ['demo']),

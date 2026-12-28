@@ -65,7 +65,7 @@ def test_git_workspace_neither_cuts_from_nor_requires_a_target_of_the_runs_own_b
     assert passed(REPO_URL=url, TARGET_BRANCH=target, BASE_BRANCH="main")["BASE_BRANCH"] == "main"
 
 
-def test_a_run_cut_from_its_roles_target_branch_shows_only_its_own_changes(tmp_path, sb, passed):
+def test_WEB_196_a_run_cut_from_its_roles_target_branch_shows_only_its_own_changes(tmp_path, sb, passed):
     """Regression (WEB-126, #274 review): the view has no role, so it named origin's
     default branch as the base, and a run cut from develop listed develop's own commits too."""
     origin, work = tmp_path / "origin.git", tmp_path / "work"

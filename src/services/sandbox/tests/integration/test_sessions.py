@@ -307,7 +307,7 @@ def served(tmp_path, docker, monkeypatch):
     shutil.rmtree(home, ignore_errors=True)
 
 
-def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_branch_is_free_once_it_ended(served, monkeypatch):
+def test_DEV_88_DEV_90_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_branch_is_free_once_it_ended(served, monkeypatch):
     """Across drivers: each start a client of its own, at the daemon's address. The first is held
     as it starts its container, until the second has found the sessions' lock held (or got past the check
     to start one of its own, as it would if the check and the start were apart). Then the ended one holds nothing."""

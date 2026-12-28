@@ -299,6 +299,7 @@
 (not-modelled ORC-144@b9008003a00c "which tests the quality engineer runs locally: no step of the review cycle")
 (not-modelled ORC-148@cdc72c9a08e0 "what the reviewer reports as a bug: the situation's findings")
 (not-modelled ORC-165@4ca05382c202 "the requirements engineer's push paths: a standalone fact, the tokens' model (SPEC-32) holds allowedPaths")
+(not-modelled ORC-305@d1b24cfc6b09 "into how many parts the lead splits a task: the situation's split")
 (not-modelled ORC-303@dbb3156f555e "where the requirements engineer writes a requirement: a standalone fact of its briefing, cannot conflict")
 (not-modelled ORC-166@b221b554bb71 "how the requirements engineer treats ARCHITECTURE.md: a standalone fact, cannot conflict")
 (not-modelled ORC-167@173d54f7010c "the form of a requirement: a standalone fact, cannot conflict")

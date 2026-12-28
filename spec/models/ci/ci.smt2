@@ -174,8 +174,9 @@
 (clause CI-47@51b80e3f4f32 (and weekly image-due (not image-fails) (not foreign)) (image pushed))
 (clause CI-47@51b80e3f4f32 (and weekly (not image-due)) (image none) (main-tag stays))
 (clause CI-48@b08fc1dd0088 (and weekly image-due image-fails) (main-tag stays) (image-check failed))
-(not-modelled CI-49@2cc117ed5b5e "when the archive is made and what it holds: it follows the tags, whose outcomes are above")
-(not-modelled CI-50@3abf76365770 "a failing archive: the one there stays, no outcome of an image or its tag")
+(not-modelled CI-49@159688c01f79 "when the archive is made and what it holds: it follows the tags, whose outcomes are above")
+(not-modelled CI-56@63a8c3a5c64b "when no archive is put on the release: the one there stays, no outcome of an image or its tag")
+(not-modelled CI-50@f2a5d6d9f7ad "a failing archive: the one there stays, no outcome of an image or its tag")
 (clause CI-43@aceb1483ade2 (and image-due foreign) (image none) (main-tag stays) (image-check failed))
 (clause CI-44@db6ba17b800d whole-unit (c-unit runs) (cross-unit runs))
 

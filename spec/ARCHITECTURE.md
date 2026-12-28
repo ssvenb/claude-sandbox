@@ -208,7 +208,7 @@ layer 4's or above. A service reaches code of a higher layer only as a job it na
 | a directory of the user's that the user's executor is to see | a manifest's `hostFiles` or `userFiles`, or a setting they read, from which install.sh works out [what is mounted](../src/interfaces/driver/spec/ARCHITECTURE.md#what-the-users-executor-has-mounted); never a mount of its own in the compose file |
 | something the user says about the stack itself (where the web UI is published, say) | a flag of install.sh and an option of `stack.up` that root's program checks (STK-28, SEC-122) |
 | a driver that keeps running | a container in its manifest's `containers` (CMP-14, STK-30), with the `networks` it is on, and the version of the compose file's template; the web pages: the web server's image, never the drivers' |
-| a host program a plugin or an agent needs | a Debian package in its manifest's `hostPackages`, which the host image gets (STK-05) |
+| a host program a plugin or an agent needs | a Debian package in its manifest's `hostPackages`, which the runs' image gets (STK-38) |
 | a file of the user's a plugin's or an agent's hook reads | its manifest's `hostFiles`, which the run's plan carries (USR-03); one several plugins need, with an authentication's type: the core's `kernel.json` (USR-11) |
 | a file of the user's own agent (its config directory, its login) that the agent's code has copied, read under a lock or written | the agent's manifest's `userFiles`, and in its `writes` what may be written (USR-17, AGS-14, AGS-15); it is in no plan |
 | what a hook has to know of the host: a device, its name | `runtime.info` (RTM-05); `SANDBOX_HOST_NAME` of the plan (USR-10); never a look at the host itself |
@@ -248,9 +248,9 @@ layer 4's or above. A service reaches code of a higher layer only as a job it na
    │ sandbox alone has the broker's socket, and starts for each run, on the run's networks:
    ▼
  ═══ containers of a run (not in the compose file: a service's re-creation ends none) ═══════════════════════════
-   the run's container         holder, and under it the run's process               image claude-sandbox-host
-   its executor's container    the run's job, mints, providers, page commands        image claude-sandbox-host
-   a plugin's process          a broker of its own, say                             image claude-sandbox-host
+   the run's container         holder, and under it the run's process               image claude-sandbox-runs
+   its executor's container    the run's job, mints, providers, page commands        image claude-sandbox-runs
+   a plugin's process          a broker of its own, say                             image claude-sandbox-runs
    the agent's container       sandbox-<RUN_ID>                                      image claude-agent:…
    containers beside it        a demo · an editor                                   theirs
 ```
@@ -269,25 +269,26 @@ from its template (`src/broker/compose.yml`, beside root's `stack.py`) and the `
 `SANDBOX_COMPOSE_DIR` has install-host.sh write it to another directory, for the installers' tests alone: neither the broker nor `stack.py` goes by it (SEC-108).
 
 The template has a line of its own, `x-claude-sandbox-version: <integer>`, which the rendered file keeps: its version, raised with each change of
-the template or of what a driver's manifest declares there (STK-09); `tests/unit/test_architecture.py` holds each container of the rendered file to a list of keys and values, so that whatever is not listed fails (STK-14). The file's containers are keyed by their names of SVC-71 (`agent`, `plugin-data`, …), those of the drivers' manifests (STK-30), `sweep` and `user-executor`, each runs the image `claude-sandbox-host`, and all
+the template or of what a driver's manifest declares there (STK-09); `tests/unit/test_architecture.py` holds each container of the rendered file to a list of keys and values, so that whatever is not listed fails (STK-14). The file's containers are keyed by their names of SVC-71 (`agent`, `plugin-data`, …), those of the drivers' manifests (STK-30), `sweep` and `user-executor`, each runs [the image of its trust boundary](#the-sandboxs-images), and all
 are on its network `services`; but `web-server` and `sign-in` run images of their own and are on none but the web UI's networks. What the user may say about it, [the options](#the-stacks-options), root's program writes into a second file beside it, `/run/claude-sandbox-stack/options.yml`.
 
 | | |
 |---|---|
 | **Starts** | `claude-sandbox-stack.service` (`Type=oneshot`, `RemainAfterExit`) runs root's own copy, `python3 -I <broker dir>/stack.py up` (`/usr/local/lib/claude-sandbox`), once Docker runs, at each boot, without a login (lab/035). It needs Docker's compose plugin, which install-host.sh installs where it is missing (the package `docker-compose-plugin`, INST-08, INST-11). `restart: unless-stopped` brings back one that crashed |
-| **Restart and update without the `docker` group** | `./install.sh` builds the host image through the broker as the user, then asks it for `stack.up`; `stack.restart` makes one container anew. Both run root's `stack.py` on root's file and take a container's name and [the stack's options](#the-stacks-options) at most (SEC-108), on a socket of their own that no container has (SEC-123) |
+| **Restart and update without the `docker` group** | `./install.sh` takes the images' digests from the archive it was unpacked with (STK-05), or in a clone builds the images through the broker as the user (STK-39), then asks the broker for `stack.up`; `stack.restart` makes one container anew. Both run root's `stack.py` on root's file and take a container's name and [the stack's options](#the-stacks-options) at most (SEC-108), on a socket of their own that no container has (SEC-123) |
 | **A change of the stack itself** (a service, a mount, a network) | needs `sudo ./install-host.sh --user NAME` again: `./install.sh` compares the template's version with `stack.status` and says so (STK-09) |
-| **Image** | [`claude-sandbox-host`](#the-host-image). The services, the drivers, the user's executor and a run's own containers run it, and nothing mounts the checkout, so an edit takes effect with the next `./install.sh` (STK-07). The web server's is another, and the sign-in's is oauth2-proxy's official one, named by its digest in its driver's manifest and fetched by `stack.py` in `stack.up` before anything changes, never at a boot |
+| **Image** | [three of the sandbox's own](#the-sandboxs-images) (STK-38): the services run `claude-sandbox-services`; the user's executor and a run's own containers `claude-sandbox-runs`; the drivers and the sweep `claude-sandbox-drivers`. Nothing mounts the checkout, so an edit takes effect with the next `./install.sh` (STK-07). The web server's is another, `claude-sandbox-web-server`, and the sign-in's is oauth2-proxy's official one, named by its digest in its driver's manifest. What the machine does not have of the images that a digest is given of, and the sign-in's, `stack.py` fetches in `stack.up` before anything changes, never at a boot or a restart |
 | **Order** | the other services `depends_on` the sandbox service's container: whenever the stack is brought up it starts first, so that it can connect the others to the open runs' networks (NET-06) well within the 90 s they keep a run that nobody holds (SVC-37). The stack's unit comes after `claude-sandbox-broker.socket`, whose directory the sandbox service has mounted |
 | **What makes a container anew** (STK-06) | its image's ID, its definition, or one of the two labels `stack.py` fills in: the log level that the environment file asks for (`claude-sandbox.log`, SVC-07), and a digest of what the container has mounted, each secret's digest and each directory's or file's inode (`claude-sandbox.mounted`). Compose compares them with those the container was made with. So a new service key or a replaced directory takes effect with the next `up` whichever attempt mounted it, also after one that failed or a `restart` between; the digest gives nothing of the key away. And a container that was down as a network of its went, a run's that is over, could never start again, since Docker looks for the network: `up` looks for such and has Compose make them anew |
 | **Ready** | each container has a health check of its own, which `stack.status` hands on: a service pings itself, a driver and the user's executor say whether they are connected to every service they use. `web-server`'s asks itself for `/`. The sign-in's image has no program for a check, so root's `stack.py` asks its published port for `/ping`. install.sh waits for it (STK-06), since it reaches one service's port alone |
 | **Which container is which service's** | for root's program Docker Compose's labels and the container's name; for the sandbox service the label `claude-sandbox.service: <name>`, by which it finds and watches them (NET-06). [Nobody else's container has any of them](../src/broker/spec/ARCHITECTURE.md#whose-a-container-is) (SEC-119, SEC-121) |
-| **Each container** | the user's uid and gid, no capability, `no-new-privileges`, a read-only root file system with a `/tmp`, an init process, `HOME` the user's (SEC-110); `ip_forward=0` and `rp_filter=1` (SEC-107) |
+| **Each container** | the user's uid and gid, no capability, `no-new-privileges`, a read-only root file system with a `/tmp`, an init process (SEC-110); from the sandbox's own images `HOME` is `/home/sandbox`, but in the user's executor the user's own home, and root hands each an `/etc/passwd` and the host's certificate authorities (STK-40, STK-16); `ip_forward=0` and `rp_filter=1` (SEC-107) |
 | **Network** | `services`: an outbound network with the services of the stack alone, its subnet inside the range of the runs' networks (INST-144), with a way out, on which the drivers and the user's executor reach the services too. The sandbox service's port alone is published, on `127.0.0.1`, for run.sh (STK-10). A driver's own networks are in its manifest: the web UI's. The runs' networks are connected later, by the sandbox service. The credential proxy's container, the user's executor's and the web UI's sign-in's have the name `host.docker.internal` for the host (NET-09). A driver's container on a network of its own, which passes requests on by a container's name, has Docker's option `ndots:0`: a name that nobody has then leads nowhere |
-| **Diagnostics** | the journal: `sudo journalctl -t claude-sandbox-<name>` (STK-11). The web server writes no line for a request, and its errors at `crit` alone, since the others hold the request's whole address (SEC-87) |
+| **Diagnostics** | the journal: `sudo journalctl -t claude-sandbox-<name>` (STK-11); a run's own containers log [into Docker's own files](../src/broker/spec/ARCHITECTURE.md#the-containers-log). The web server writes no line for a request, and its errors at `crit` alone, since the others hold the request's whole address (SEC-87) |
 
-| Container | Of [the stack's volume](#the-stacks-volume), at its place in the home | Else |
+| Container | Of [the stack's volume](#the-stacks-volume), at its place in `/home/sandbox` | Else |
 |---|---|---|
+| each from the sandbox's own images | below | read-only: `/etc/passwd`; the certificate authorities, at `/etc/ssl/certs/ca-certificates.crt`, unless the host has none |
 | each service's | below | read-only: the service key |
 | sandbox | `sessions/`, `runs/`, `volumes/` and `agent/homes/` of the state; the mirrors; the projects' data and plugins' volumes | read-only `/run/claude-sandbox`, the directory of the broker's socket and not the socket, which is another file after the socket unit's restart |
 | agent, credentials, plugin-data, credproxy, delegation | its own directory of the state | |
@@ -295,7 +296,7 @@ are on its network `services`; but `web-server` and `sign-in` run images of thei
 | web, orchestrator, sweep | nothing | read-only: the driver's token, the environment file |
 | web-server | nothing | nothing |
 | sign-in | nothing | read-only: its settings with its secrets, the certificate authorities; in its environment the proxy variables |
-| user-executor | nothing | read-only: its token; the environment file, at `/run/stack/environment` and not at its place in the home as in the other three: the settings directory, which is that place, is itself mounted there, and Docker would make a file of root's in the user's own; [what it has of the user's home](../src/interfaces/driver/spec/ARCHITECTURE.md#what-the-users-executor-has-mounted) |
+| user-executor | nothing | read-only: its token, at `/run/stack/executor.token`, and the environment file, at `/run/stack/environment`, neither at its place in the home as in the other three: the settings directory, which is the environment file's place, is itself mounted there, and Docker would make a file of root's in the user's own; [what it has of the user's home](../src/interfaces/driver/spec/ARCHITECTURE.md#what-the-users-executor-has-mounted) |
 
 The compose file names no path of the user's directly, and none of the volume's. NAME could put a link in place of a directory of theirs, and Docker,
 as root, would follow it. So `stack.py` opens each source as the broker opens a mount's (no link on the way, SEC-109), in the volume as in the home, bind-mounts what it opened under
@@ -312,19 +313,21 @@ the unit then starts them.
 | `workspaces/` | `~/.agent-workspaces` | the mirrors of `/workspace` |
 | `data/` | `~/.local/share/claude-sandbox` | the projects' data (`/data`), the plugins' volumes |
 
-The paths in the containers are those the code always had, so the file backend, the Docker adapter and the services stay as they are; only who opens a mount's source for Docker (`stack.py`, the broker) looks in the volume, at the place
+`~` is the containers' home here, `/home/sandbox` (STK-40). Below it the paths are those the code always had, so the file backend, the Docker adapter and the services stay as they are; only who opens a mount's source for Docker (`stack.py`, the broker) looks in the volume, at the place
 `docker volume inspect` gives. The user cannot open it on the host: nobody but root puts a file into a project's `/data` or takes one out, and none is meant to. A backup of the home no longer has the sandbox's state. As root, `docker volume inspect -f '{{.Mountpoint}}' claude-sandbox-<uid>`
 says where it lies. A later backend of the storage port (a database) takes `state/` over without any of this.
 
 <a id="the-stacks-options"></a>
-**The stack's options** (STK-28, SEC-122). All that install.sh may say about the stack, five options, handed over together with `stack.up` as JSON. `stack.py` checks each and keeps them in `/var/lib/claude-sandbox/<uid>/options.json`, so that a boot brings up the same:
+**The stack's options** (STK-28, SEC-122). All that install.sh may say about the stack, seven options, handed over together with `stack.up` as JSON. `stack.py` checks each and keeps them in `/var/lib/claude-sandbox/<uid>/options.json`, so that a boot brings up the same:
 
 | Option | From | Becomes |
 |---|---|---|
 | `without`: names of drivers | `--skip` | that driver's containers are not in the project, and one that is there is removed |
 | one called after the driver that is published (`published` in its manifest): `{address, port, names, demo_ports}` or `{sign_in: {…}}` | that driver's flags, as its manifest maps them | the published ports, of its published container or of its sign-in; the arguments of the one that is told how it is reached; the sign-in's settings, networks and that it is there at all |
-| `mounts`: `[{path, source, write}]` | what install.sh works out, and `--mount` | [what the user's executor has mounted](../src/interfaces/driver/spec/ARCHITECTURE.md#what-the-users-executor-has-mounted). An empty directory that the image has on the way to a mount (`~/.config/claude-sandbox`) is nothing of its own (SEC-122) |
+| `mounts`: `[{path, source, write}]` | what install.sh works out, and `--mount` | [what the user's executor has mounted](../src/interfaces/driver/spec/ARCHITECTURE.md#what-the-users-executor-has-mounted). An empty directory that the image has at a mount's place is nothing of its own (SEC-122) |
 | `environment`: the environment file's text | INST-88 | the secret `environment` |
+| `images`: `{image: digest}` | `images.json` of the archive (CI-49); none in a clone, whose images were built here | each image, fetched by its digest where the machine does not have it, from the one registry that the template names (`x-claude-sandbox-registry`), and then given its name, by which the compose file, the sandbox service and the broker have it (STK-05). An image that is none of the stack's, or what is no digest, is refused |
+| `authorities`: a bundle, 4 MiB at most | the host's system store as install.sh runs, the first there is of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`, `/etc/ssl/cert.pem`; empty where it has none (STK-16) | the file `authorities.crt`, mounted in place of Debian's bundle; an empty one is not mounted, and Debian's holds. The sign-in's authorities too |
 | `flags`: `[[flag, value]]` | the flags of this `./install.sh` that hold for as long as they are given, `--skip` among them, as they were typed (INST-161) | nothing of the stack. `stack.status` gives them back to the next `./install.sh`, and the driver that is published is started with them, for the update command that it shows. Each is a name and one line of text: a file's path, a variable's name, never what the file holds or the secret. No other container has them, a run's and an agent's least of all |
 
 **An address that is not there at a boot** (STK-31): `up` leaves the web server out and notes it; the broker, which runs as long as the sandbox service is connected to it, looks every 20 s and, once the address is there, has that one container started and no other touched. While install-host.sh has the stack's containers out of the way (INST-151) it starts nothing.
@@ -339,12 +342,13 @@ The options go over a socket of their own, `/run/claude-sandbox-host/stack.sock`
 | `service.key`, made by root's program | each service |
 | `driver.token`, made from it | web, orchestrator, sweep; run.sh by `stack.token` |
 | `executor.token`, made from it | user-executor |
+| `passwd`, which `stack.py` writes: NAME's uid and gid as the user `sandbox`; `authorities.crt`, of the option. No secrets, but kept as these are | each from the sandbox's own images, a run's own among them, which the broker hands them to |
 | `environment`, install.sh's | web, orchestrator, sweep, user-executor |
-| `sign-in/`: oauth2-proxy's settings file, which `stack.py` writes from the options, the client's three values in it; the TLS certificate and key; the certificate authorities, a copy of the host's bundle | sign-in |
+| `sign-in/`: oauth2-proxy's settings file, which `stack.py` writes from the options, the client's three values in it; the TLS certificate and key; the certificate authorities, those of the option `authorities` | sign-in |
 
 **One user of a machine** (STK-18). Before 4.3a a second user could move the ports by hand (`CLAUDE_SANDBOX_SERVICES`) and use the `docker` group. Now root's part is there once: the ports
 of the manifests, the broker's socket and units, `/etc/claude-sandbox/compose.yml`, the project `claude-sandbox`, `/run/claude-sandbox-stack`, the services' block of addresses (the last of the range),
-the journal's identifiers and the image `claude-sandbox-host`, which holds the user's name, IDs and home. Ports made from the uid would lift one of these alone, so that was not done:
+the journal's identifiers and the images' names, each of which leads to one image at a time, though an image holds nothing of any user (STK-40). Ports made from the uid would lift one of these alone, so that was not done:
 of the ports only the sandbox service's and the web UI's are left with stage 5, and each of the others needs the user's name or uid in it before two can share a machine. The user decided that this is no part of stage 5. The volume and the secrets have the uid in their names, so that a second NAME does not find the first one's.
 
 <a id="what-a-drivers-container-can-reach"></a>
@@ -360,22 +364,24 @@ of the ports only the sandbox service's and the web UI's are left with stage 5, 
 **The web server's and the sign-in's containers** hold less still. The web server has the pages, which are the same for everybody, and no secret: whoever took it over could change what the browser is shown, and so act as whoever has the web UI open. The sign-in has its own secrets: whoever took it over could let
 anybody through to the web UI. Neither reaches a service, a run or the stack's volume.
 
-<a id="the-host-image"></a>
-### The host image
+<a id="the-sandboxs-images"></a>
+### The sandbox's images
 
-Debian trixie, pinned by digest, built by install.sh through the runtime port (STK-05, lab/021). `image.build` takes a context directory with its own
-Dockerfile, so install.sh lays one out: the recipe, the checkout less its `.git` and the tests, and the host's certificates.
+`claude-sandbox-services`, `claude-sandbox-runs` and `claude-sandbox-drivers`, [one for each trust boundary](#one-image-for-each-trust-boundary) (STK-38), are three targets of one recipe, `src/orchestration/host/images.Dockerfile`: Debian trixie, pinned by digest,
+with every package in its newest version. CI builds and pushes them, and the machine fetches them by digest (STK-05); in a clone install.sh builds them, by the same code, through the runtime port (STK-39, lab/021). `image.build` takes a context directory with its own
+Dockerfile, so `stack.py` of the runtime port lays one out for each image: the recipe, what the image holds of the checkout, `pyproject.toml` with `uv.lock`, the commit and the host's certificates.
 
 | In it | Where, and why |
 |---|---|
-| the checkout's code | `/opt/claude-sandbox`, whatever the checkout's own place is. It holds all that the agent's image is built from, since the sandbox service builds that one from here (`Dockerfile`, `src/`, `agents/`, `plugins/`), and beside that only `drivers/`, which that image takes nothing of, so that the digest of what it is built from (INST-134) is the checkout's; the commit it was built from is beside it, `/opt/claude-sandbox.commit`: a daemon reads the version it logs (LOG-20) from `<code>.commit`, `<code>` being the directory its code lies in. A daemon that a test runs from a checkout has no such file beside it and asks git |
-| the Python environment | `/opt/venv`, Python 3.13 with the packages of `uv.lock`, never the checkout's `.venv` (lab/022) |
-| **no web pages** | nor `web/`, Node or oauth2-proxy (STK-05): the pages are in the web server's image. |
-| programs | `jq`, `git`, `curl`, `ca-certificates`, and every manifest's `hostPackages`; `PATH` includes `/usr/sbin`, where Debian has openconnect |
-| **no agent's program** | An agent's CLI is not the sandbox's to pass on, and this image is pushed to a registry that may be public (STK-33). CI looks into the image before it pushes it (CI-43). [An agent's sign-in](../src/services/sandbox/spec/ARCHITECTURE.md#an-agents-sign-in) runs in a container of that agent's own image instead |
-| a user | NAME's name, uid, gid and home in `/etc/passwd`: ssh starts for no uid without an entry (lab/021) |
-| the home directory | NAME's own, 0700 and empty, with `.local/state/claude-sandbox` and the other directories on the way to a mount; those on the way to an option's mount Docker makes, as root, which is no matter to the user's executor. Were they missing, the runtime would make them as root, and the services refuse a state directory that is not the user's (SVC-11, SEC-94) |
-| the host's certificates (STK-16) | added to Debian's bundle: the first there is of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`, `/etc/ssl/cert.pem`. `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` name the bundle in every container from the image. A run's own such variables do not count (USR-16, USR-18) |
+| the checkout's code | `/opt/claude-sandbox`, whatever the checkout's own place is: what the programs of the image's containers use, worked out from the code (`contents.py`, by `image-contents.json` beside it; STK-41). The commit it was built from is beside it, `/opt/claude-sandbox.commit`: a daemon reads the version it logs (LOG-20) from `<code>.commit`, `<code>` being the directory its code lies in. A daemon that a test runs from a checkout has no such file beside it and asks git |
+| beside that code | services: as data, all that the agent's image is built from, since the sandbox service builds that one from here (`Dockerfile`, `src/`, `agents/`, `plugins/`), so that the digest of what it is built from (INST-134) is the checkout's. Runs: `plugins/` and `agents/`, whose code runs there. Drivers: the plugins' and agents' manifests alone |
+| the Python environment | `/opt/venv`, Python 3.13 with the packages of the image's own group of `uv.lock` (`services`, `runs`, `drivers`), never the checkout's `.venv` (lab/022) |
+| **no web pages** | nor `web/`, Node or oauth2-proxy: the pages are in the web server's image |
+| programs | `python3` and `ca-certificates`; services: `jq`; runs: `jq`, `git` and every manifest's `hostPackages`. `PATH` includes `/usr/sbin`, where Debian has openconnect |
+| **no agent's program** | An agent's CLI is not the sandbox's to pass on, and these images are pushed to a registry that may be public (STK-33). CI looks into each before it pushes it (CI-43). [An agent's sign-in](../src/services/sandbox/spec/ARCHITECTURE.md#an-agents-sign-in) runs in a container of that agent's own image instead |
+| nobody's user | `sandbox`, uid and gid 1000. Each container runs with NAME's uid and gid and is handed an `/etc/passwd` of root's in which these are `sandbox`'s (STK-40): ssh starts for no uid without an entry (lab/021) |
+| the home directory | `/home/sandbox`, empty, root's, open to every uid to pass through; what lies in it is mounted. A service's state directory, on the way to its mounts, is a `tmpfs` of NAME's own that nobody writes to (0500): the services refuse one that is not the user's (SVC-11, SEC-94) |
+| **no certificates of a host's** | Debian's bundle, `/etc/ssl/certs/ca-certificates.crt`, which `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` name; [the host's](#the-stacks-options) are mounted in its place as the container starts (STK-16). A run's own such variables do not count (USR-16, USR-18). In a build in a clone the steps that fetch something have the host's mounted for themselves alone (STK-39) |
 
 The commands of a run's containers name programs of the image, never of the checkout a driver runs from: `runs.command()` is
 `/opt/venv/bin/python /opt/claude-sandbox/src/interfaces/driver/host/__main__.py`, and the executor's command likewise, which the run's process names from there. A driver of another
@@ -458,7 +464,7 @@ networks of its own runs that are not open (NET-07) and none of another installa
 <a id="what-stage-5-leaves-to-stage-6"></a>
 ### Stage 6: components on their own, the user's files in the sandbox, images from the registry
 
-Three pull requests, with their requirements in [REQUIREMENTS.md](REQUIREMENTS.md#stage-6-of-the-restructuring-in-three-steps): 6.1 first and alone, then 6.2 and 6.3 beside each other. When all three are in, nothing of the sandbox is tied to the host but
+Three pull requests, with their requirements in [REQUIREMENTS.md](REQUIREMENTS.md#stage-6-of-the-restructuring-in-three-steps): 6.1 first and alone, then 6.2, and after it 6.3, which takes the next version of the compose file's template after 6.2's (6.3 alone would leave the containers' home at `/home/sandbox` while the user's files are still in the user's own home). When all three are in, nothing of the sandbox is tied to the host but
 root's layer 1 (Docker, Sysbox, the broker, the compose file, the stack's unit) and `run.sh`. The rest of this document describes the sandbox as stage 5 leaves it; each step of stage 6 brings the parts of it in line that the step changes, and with 6.1 each part lies where [the move](#the-move) puts it.
 
 ```mermaid
@@ -752,7 +758,7 @@ If 1 or 2 fails for a reason that no command puts right, or the organisation ref
 
 | | |
 |---|---|
-| **The archive** | `claude-sandbox.tar.gz` on the GitHub release `main`: the host's part, and `images.json` with the digest of each image. It names which images go together, also where they were built for different commits; the commit without an image of its own needs no rule |
+| **The archive** | `claude-sandbox.tar.gz` on the GitHub release with the tag `archive`, titled `main` (a tag named like the branch would have `git fetch origin main` fetch the tag). In its one top folder, `claude-sandbox-<commit>`: the host's part, and `images.json` with the digest of each image. It names which images go together, also where they were built for different commits; the commit without an image of its own needs no rule. Where an image that is due was not pushed, no archive is put there (CI-56). GitHub replaces no file of a release in one step, so the new one is uploaded under another name and two renames put it in place; a failure between them may leave the old one under another name until the next run that reaches the release (CI-50) |
 | **Install and update** | download, unpack, `sudo ./install-host.sh --user NAME`, `./install.sh`; the second only where the template changed (STK-09) |
 | **Debian's security updates** | the weekly build, which takes every package's newest version; the machine has them with its next `./install.sh`, for which the General sheet shows the commands (WEB-335) |
 | **An ARM machine** | builds from a clone, as whoever develops the sandbox does: CI pushes `linux/amd64` alone |

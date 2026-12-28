@@ -57,7 +57,7 @@ def once(host, what: str, make):
 def image(host) -> str:
     """The agent's image: the checkout's Dockerfile, with these two plugins and an agent that has no program to install."""
     host.sh(f"rm -rf /root/image && cp -r {shlex.quote(host.checkout)} /root/image && mkdir /root/image/agents/bare && touch /root/image/agents/bare/agent.json")
-    host.sh(f"docker build --quiet --tag {IMAGE} --build-arg AGENT=bare --build-arg 'ENABLED_PLUGINS=vpn virtualization' --build-arg VIRTUALIZATION_KVM=0 /root/image", timeout=1200)
+    host.sh(f"docker build --quiet --tag {IMAGE} --build-arg AGENT=bare --build-arg 'ENABLED_PLUGINS=vpn virtualization' --build-arg WITH_KVM=0 /root/image", timeout=1200)
     return IMAGE
 
 

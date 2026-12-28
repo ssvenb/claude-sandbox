@@ -501,7 +501,7 @@ python3 -I spec/models/move.py check BEFORE AFTER         # the move, and nothin
 python3 -I spec/models/cleared.py tests BEFORE AFTER      # each test of a reworded requirement is there and names it (CMP-19)
 ```
 
-`BEFORE` is each time the commit before the first of what is checked: of the commits that reword documents, of the move, of those that clear tests; `AFTER` the last of it, for the tests the last of the change. `cleared.py` reads the documents before the move and after it, so its `check` may also be run up to the change's last commit, where one was reworded after the move.
+`BEFORE` is each time the commit before the first of what is checked: of the commits that reword documents, of the move, of those that clear tests; `AFTER` the last of it, for the tests the last before the scripts are removed. `cleared.py` reads the documents before the move and after it, so its `check` may also be run up to that one, where one was reworded after the move.
 
 **The move** (CMP-16) is one commit that changes nothing else, made by a script, `spec/models/move.py`, that goes by `spec/models/move.txt`: for each heading of the two requirements documents, the component of each of its requirements; for each heading of this one, whose it is; for each model, whether it goes whole or is divided. 1944 requirements under 165 headings: 119 headings go whole, 46 are divided; 442 requirements stay at the root, 1502 go to 38 components.
 

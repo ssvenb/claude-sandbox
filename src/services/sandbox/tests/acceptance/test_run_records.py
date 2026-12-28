@@ -93,12 +93,12 @@ def test_SBX_17_a_runs_record_is_put_read_listed_and_removed_its_content_as_give
     assert [e["key"] for e in records.ok("record.list", key=None)] == [["f00000"]]
 
 
-def test_SBX_17_SVC_10_what_the_agents_offered_is_one_record_in_offers_json(records):
-    """SBX-17, SVC-10: the record `offers`, whatever it holds, kept in offers.json beside the services' directories,
+def test_SBX_17_SVC_10_what_the_agents_offered_is_one_record_in_sessions_offers_json(records):
+    """SBX-17, SVC-10: the record `offers`, whatever it holds, kept in sessions/offers.json, the sandbox service's own directory,
     for the user alone."""
     version = records.ok("record.put", "offers", "offers", value=OFFERS, expect=None)
     assert records.ok("record.get", "offers", "offers") == {"value": OFFERS, "version": version}
-    file = records.home / STATE / "offers.json"
+    file = records.home / STATE / "sessions/offers.json"
     assert file.is_file() and json.loads(file.read_text()) == OFFERS, f"SVC-10: nothing of it at {file}"
     assert stat.S_IMODE(file.stat().st_mode) == 0o600, f"SEC-93: {oct(file.stat().st_mode)}"
 

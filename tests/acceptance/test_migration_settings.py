@@ -277,11 +277,16 @@ BROKEN = {
     "a link that leads nowhere": ("projects/kept.json", "rm AT && ln -s /nowhere/at/all AT"),
     "a link to a file of root's": ("auth.json", "rm AT && ln -s /root/theirs AT"),
     "a directory": ("settings.json", "rm AT && mkdir AT"),
+    # a link inside the settings directory that leads to what could be taken over: none is followed
+    "a link to a good file of the user's": ("roles.json", f"cp AT {HOME}/roles-elsewhere.json && ln -sf {HOME}/roles-elsewhere.json AT"),
+    "a link to a good file beside it": ("projects/kept.json", "cp AT AT.of-mine && ln -sf kept.json.of-mine AT"),
+    "a directory that is a link": ("projects", f"mv AT {HOME}/projects-elsewhere && ln -s {HOME}/projects-elsewhere AT"),
+    "an authentication's directory that is a link": ("auth-files/coder-app", f"mv AT {HOME}/coder-app-elsewhere && ln -s {HOME}/coder-app-elsewhere AT"),
 }
 
 
 def test_MIG_18_MIG_17_what_cannot_be_taken_over_stops_it_before_anything_ends_and_the_directory_is_the_one_that_the_environment_file_names(request):
-    """MIG-18: one after the other, a file of the settings directory is no JSON, no object, more than 640 KiB, a link that leads nowhere or to a file of root's, or a directory: exit status 1 and a message that names the file, nothing of what it holds, before a session was asked to end or a unit stopped; every unit, container and file is as it was. MIG-17: that directory is the one that
+    """MIG-18: one after the other, a file of the settings directory is no JSON, no object, more than 640 KiB, a link that leads nowhere, to a file of root's or to a good one of the user's own, a directory, or below a directory that is a link: no link is followed: exit status 1 and a message that names the file, nothing of what it holds, before a session was asked to end or a unit stopped; every unit, container and file is as it was. MIG-17: that directory is the one that
     SANDBOX_SETTINGS_DIR names in the environment file; the default one beside it, whose files are broken too, is not looked at. With all of them good it goes through, and the volume has them."""
     stack_host.needed()
     h = stack_host.Host(of=BEFORE)
@@ -293,7 +298,7 @@ def test_MIG_18_MIG_17_what_cannot_be_taken_over_stops_it_before_anything_ends_a
     wrong = []
     for what, (name, how) in BROKEN.items():
         at = f"{ELSEWHERE}/{name}"
-        h.sh(f"cp -p '{at}' /tmp/as-it-was", user=NAME)
+        h.sh(f"cp -a '{at}' /tmp/as-it-was", user=NAME)
         h.sh(how.replace("AT", shlex.quote(at)), user=NAME)
         before, heard = snapshot(h), len(events(h))
         done = migrate(h)
@@ -301,6 +306,9 @@ def test_MIG_18_MIG_17_what_cannot_be_taken_over_stops_it_before_anything_ends_a
         if done.status != 1 or name not in message or "Traceback" in done.said:
             wrong.append(f"{what} ({name}): exit status {done.status}: {done.said[-600:]}")
             assert done.status == 1, f"MIG-18: it goes on though of {name} it cannot take over what it holds: {what}:\n{done.said[-2500:]}"
+        if "a link to a good" in what or "that is a link" in what:
+            if "link" not in message:
+                wrong.append(f"{what} ({name}): it does not say that it is a link: {done.said[-600:]}")
         if (changed := differ(before, snapshot(h))) or [e for e in events(h)[heard:] if e["what"] in ("stop", "stopping")]:
             wrong.append(f"{what} ({name}): a session or a unit was ended first, or this is another: {changed[:5]}")
         if "of-roots-alone" in done.said or SECRETS[0] in done.said:

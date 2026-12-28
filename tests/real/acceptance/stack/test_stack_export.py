@@ -201,9 +201,9 @@ WRONG = {
 }
 
 
-@pytest.mark.parametrize("name", ["..", "a..b", "n" * 201], ids=["two dots", "two dots within", "201 characters"])
-def test_CFG_32_an_authentications_name_that_cannot_be_kept_has_nothing_written_at_all(stack, name):
-    """CFG-32: FILE has, beside a project, this machine's settings and an authentication that are as they should be, one whose name with its file the storage does not take: exit status 1, naming it, and not one of the others is there: everything is as it was."""
+@pytest.mark.parametrize("name", ["..", "a..b", "n" * 201, "my app", "-app"], ids=["two dots", "two dots within", "201 characters", "a space", "a dash first"])
+def test_CFG_32_AUTH_47_an_authentications_name_that_cannot_be_kept_has_nothing_written_at_all(stack, name):
+    """CFG-32, AUTH-47: FILE has, beside a project, this machine's settings and an authentication that are as they should be, one whose name with its file the storage does not take: exit status 1, naming it, and not one of the others is there: everything is as it was."""
     before = exported(stack.h)
     said = f"{name[:40]}"
     done = imported(stack.h, {"settings": {**before["settings"], "groups": [*before["settings"]["groups"], "of-the-import"]}, "projects": {"of-the-import": {"group": GROUP}},
@@ -214,6 +214,18 @@ def test_CFG_32_an_authentications_name_that_cannot_be_kept_has_nothing_written_
         put_back(stack.h, before)
     assert after == before, f"CFG-32: written all the same: {[k for k in EXPORT if after.get(k) != before[k]]} are others; exit status {done.status}: {done.said[-800:]}"
     assert done.status == 1 and said in done.said and KEY not in done.said, f"CFG-32: exit status {done.status}: {done.said[-1500:]}"
+
+
+def test_AUTH_47_CFG_30_an_authentication_without_a_file_is_imported_under_any_name(stack):
+    """AUTH-47: no other entry is refused for its name: one whose type requires no file, under names that no file could have: imported, and exported again."""
+    before = exported(stack.h)
+    more = {name: {"type": "claude-token", "token": "x"} for name in ("my token", "a..b", "-t", "n" * 201)}
+    try:
+        done = imported(stack.h, {"authentications": {**before["authentications"], **more}, "authentication-files": before["authentication-files"]})
+        assert done.status == 0, f"AUTH-47: exit status {done.status}: {done.said[-1500:]}"
+        assert exported(stack.h)["authentications"] == {**before["authentications"], **more}
+    finally:
+        put_back(stack.h, before)
 
 
 @pytest.mark.parametrize("which", WRONG)

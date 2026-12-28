@@ -216,7 +216,7 @@ PLACES = {
     "exits": ("sandbox", "exits", "record", [SESSION], f"sessions/{SESSION}/exit"),
     "tied": ("sandbox", "tied", "record", [RUN], f"sessions/runs/{RUN}/tied.json"),
     "run-records": ("sandbox", "run-records", "record", [RUN_ID], f"runs/{RUN_ID}.json"),
-    "offers": ("sandbox", "offers", "record", ["offers"], "offers.json"),
+    "offers": ("sandbox", "offers", "record", ["offers"], "sessions/offers.json"),
     "homes": ("agent", "homes", "record", [RUN], f"agent/runs/{RUN}/home.json"),
     "run-entries": ("plugin-data", "run-entries", "log", ["keeper", RUN, "notes/a"], f"plugin-data/runs/{RUN}/entries/keeper/notes+a"),
     "entries": ("plugin-data", "entries", "log", ["keeper", "notes/a"], "plugin-data/plugins/keeper/notes+a"),

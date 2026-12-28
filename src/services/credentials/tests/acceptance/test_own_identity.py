@@ -352,8 +352,8 @@ def test_SEC_140_the_private_half_leaves_the_credentials_service_nowhere(identit
         identity.let_go(proc)
 
 
-def test_SEC_140_SEC_141_the_signing_is_the_stacks_executors_alone_to_ask_for_and_by_an_entrys_name_alone(identity):
-    """SEC-141: whoever else asks the credentials service with any op of its that is not theirs is refused, and the driver, which may ask for much, is answered with no signed token. SEC-140: no op takes a
+def test_SEC_140_SEC_141_SEC_147_the_signing_is_the_stacks_executors_alone_to_ask_for_and_by_an_entrys_name_alone(identity):
+    """SEC-141, SEC-147: whoever else asks the credentials service with any op of its that is not theirs is refused, and the driver, which may ask for much, is answered with no signed token. SEC-140: no op takes a
     subject, an audience, a time or a text to sign."""
     identity.entry("e")
     identity.enter()
@@ -372,6 +372,7 @@ def test_SEC_140_SEC_141_the_signing_is_the_stacks_executors_alone_to_ask_for_an
 HANDS_OUT = {"credentials": [("google", {"check": "own"}), ("settings", {"read": "auth"}), ("entered", {}), ("changes", {"names": ["auth:others"]}), *(("authentication", {"name": name, "mint": mint}) for name in ("own", "others") for mint in (False, True))],
              "sessions": [("settings", {"read": "project:project"}), ("entered", {}), ("changes", {"names": ["project:project"]})]}
 EVERYBODYS = {"hello", "ping"}  # SVC-15: any caller's
+THE_DRIVERS = {"google", "settings"}  # which answer with no secret (SEC-126)
 
 
 @contextlib.contextmanager
@@ -393,11 +394,19 @@ def an_open_run(identity):
         identity.let_go(proc)
 
 
-def test_SEC_141_USR_03_SVC_33_no_caller_of_an_open_run_is_handed_what_the_user_has_entered(identity):
-    """SEC-141, USR-03, SVC-33: while a run is open: its executor, whose token the host code of its plugins and agent can read, its plugin, its agent, its container, one beside it and a session's holder, and a plugin's and an agent's code without a run, ask for what the services keep of the settings and
+def test_SEC_141_SEC_147_USR_03_SVC_33_no_caller_of_an_open_run_is_handed_what_the_user_has_entered(identity):
+    """SEC-141, SEC-147, USR-03, SVC-33: each op that hands out what the user has entered declares the stack's executor alone its caller, and the driver is refused it too. While a run is open: its executor, whose token the host code of its plugins and agent can read, its plugin, its agent, its container, one beside it and a session's holder, and a plugin's and an agent's code without a run, ask for what the services keep of the settings and
     the authentications, for what changed of it, and for an entry with a token signed for it, one that the run names and one that it does not: each is refused, naming the caller. The stack's executor is answered."""
     with an_open_run(identity) as run:
         wrong = []
+        for service, asks in HANDS_OUT.items():
+            with greeted(address_of(identity.home, service), token(identity.home, "driver")) as w:
+                ops = w.call("hello")["ok"]["ops"]
+            for op, args in ((op, args) for op, args in asks if op not in THE_DRIVERS):
+                if ops[op]["callers"] != ["stack-executor"]:
+                    wrong.append(f"{op} of {service} declares {ops[op]['callers']}")
+                if (said := ask(identity.home, op, args, "driver", service)).get("error", {}).get("kind") != "refused":
+                    wrong.append(f"the driver is answered on {op} {args} of {service}: {str(said)[:160]}")
         for who in (f"executor@{run}", f"plugin:minter@{run}", f"agent:an-agent@{run}", f"container@{run}", f"sibling@{run}", "plugin:minter", "agent:an-agent", "holder@0a1b2c3d"):
             for service, asks in HANDS_OUT.items():
                 for op, args in asks:
@@ -409,8 +418,8 @@ def test_SEC_141_USR_03_SVC_33_no_caller_of_an_open_run_is_handed_what_the_user_
         assert "eyJ" in json.dumps(got), f"the check itself: the stack's executor is not handed a signed token: {str(got)[:500]}"
 
 
-def test_SVC_33_a_runs_executor_has_no_op_of_any_service_but_those_of_its_jobs(identity):
-    """SVC-33, SVC-27: every op that a service lists, the ones above and any there will be, asked with the token of an open run's executor: it is refused each but `jobs` and `job`, by which it has its work."""
+def test_SEC_147_SVC_33_a_runs_executor_has_no_op_of_any_service_but_those_of_its_jobs(identity):
+    """SEC-147, SVC-33, SVC-27: every op that a service lists, the ones above and any there will be, asked with the token of an open run's executor: it is refused each but `jobs` and `job`, by which it has its work."""
     sample = {"string": "own", "integer": 1, "number": 1, "boolean": True, "object": {}, "array": ["auth:others"], "null": None}
     with an_open_run(identity) as run:
         wrong, asked = [], 0

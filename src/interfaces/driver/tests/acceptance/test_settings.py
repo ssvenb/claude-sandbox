@@ -25,7 +25,8 @@ KIB = 1 << 10
 KEY, TOKEN = "ak-5ecret-of-key", "sk-ant-5ecret-of-tok"
 BODY = "MIIEsecretbytes-of-the-key"
 PEM = f"-----BEGIN RSA PRIVATE KEY-----\n{BODY}\n-----END RSA PRIVATE KEY-----\n".encode()
-TYPES = {"a-key": {"required": ["key"], "optional": [], "secrets": ["key"]}, "an-app": {"required": ["appId", "privateKeyFile"], "optional": [], "secrets": []}}
+TYPES = {"a-key": {"required": ["key"], "optional": [], "secrets": ["key"]}, "an-app": {"required": ["appId", "privateKeyFile"], "optional": [], "secrets": []},
+         "a-cloud": {"required": ["account"], "optional": ["credentialFile"], "secrets": []}}
 AUTH = {"tok": {"type": "an-agent-token", "token": TOKEN}, "key": {"type": "a-key", "key": KEY}, "coder": {"type": "an-app", "appId": "123"}}
 CONTENT = {
     "system": {"groups": ["g", "h"], "agents": {"an-agent": {"profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}},
@@ -358,6 +359,38 @@ def test_AUTH_03_CFG_31_an_authentication_that_goes_leaves_no_file_behind(files,
         assert (PEM in moved) == (how == "renamed"), "AUTH-03: the file did not go with its authentication to the new name"
     files.ok(save="auth", value={**rest, **({"moved": AUTH["coder"]} if how == "renamed" else {}), "coder": {"type": "an-app", "appId": "of-a-new-one"}})
     assert "coder" not in files.ok(read="auth")["files"], "AUTH-03: a new authentication has the file of one of before"
+
+
+# --- the name of an authentication with a file (AUTH-47) -----------------------------------------------------------------------------------------------
+
+NO_FILES_NAME = {"201 letters": "n" * 201, "a space": "my app", "a letter that is none of a to z": "müller", "a dot first": ".app", "a dash first": "-app", "two dots": "a..b", "a slash": "a/b", "a colon": "a:b"}
+
+
+@pytest.mark.parametrize("which", NO_FILES_NAME)
+def test_AUTH_47_an_entry_that_needs_a_file_is_refused_under_a_name_that_no_file_can_have_and_no_other_is(files, which):
+    """AUTH-47: an entry whose type requires a file, saved under a name that is not 1 to 200 letters, digits, `.`, `_`, `-`, starts with `.` or `-`, or holds `..`: refused, naming the entry, and all is as it was. Entries of that name whose types require none are saved and read;
+    a file uploaded for one of them, whose type may have one, is refused, naming the entry."""
+    name = NO_FILES_NAME[which]
+    files.ok(read="auth")
+    before = files.all()
+    said = files.error(save="auth", value={**OTHER["auth"], name: {"type": "an-app", "appId": "1"}})
+    assert name[:40] in said["message"], f"AUTH-47: the entry is not named: {said}"
+    assert files.all() == before, "AUTH-47: something of a save that was refused is kept"
+    for entry in ({"type": "a-key", "key": "ak-of-this-one"}, {"type": "a-cloud", "account": "x"}):
+        files.ok(save="auth", value={**OTHER["auth"], name: entry})
+        assert files.held("auth")[name] == entry and name in entries(files.ok(read="auth"), {"tok", "key", "coder"}), "AUTH-47: an entry without a file is not kept under its name"
+    before = files.all()
+    said = files.error(file=[name, "credentialFile"], data=base64.b64encode(b"{}").decode())
+    assert name[:40] in said["message"], f"AUTH-47: the entry is not named: {said}"
+    assert files.all() == before and name not in files.ok(read="auth")["files"], "AUTH-47: something of a file that was refused is kept"
+
+
+@pytest.mark.parametrize("name", ["n" * 200, "A.b_c-1", "7", "_x", "a.", "a.b.c-"], ids=["200 letters", "each kind", "a digit", "an underscore first", "a dot last", "single dots"])
+def test_AUTH_47_an_entry_with_a_file_is_taken_under_each_name_that_a_file_can_have(files, name):
+    """AUTH-47: 1 to 200 letters, digits, `.`, `_` and `-`, not starting with `.` or `-` and without `..`: the entry is saved, and its file is kept for it."""
+    files.ok(save="auth", value={**OTHER["auth"], name: {"type": "an-app", "appId": "1"}})
+    files.ok(file=[name, "privateKeyFile"], data=base64.b64encode(PEM).decode())
+    assert name in files.ok(read="auth")["files"], "AUTH-47: its file is not shown"
 
 
 # --- what is asked for and nothing else -----------------------------------------------------------------------------------------------------------

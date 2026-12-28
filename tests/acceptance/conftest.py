@@ -6,7 +6,7 @@ import pytest
 from support.harness import REPO
 
 from acceptance.ci_tree import PAGES
-from acceptance.installers import Host, drivers
+from acceptance.installers import A, Host, drivers
 from acceptance.stack_stub import template_version
 
 
@@ -19,9 +19,10 @@ def host(tmp_path):
 
 @pytest.fixture
 def user(host):
-    """The host with a user session of systemd, a broker and a stack; `.root` a checkout whose src/, agents/ and plugins/ are its own; `.go(*args, **env)` install.sh run there, the requests of before forgotten."""
+    """The host with a user session of systemd, a broker and a stack; `.root` a checkout whose src/, agents/ and plugins/ are its own, and whose driver `a` has a container (CMP-14), its program `drivers/a/main.py`, and so its code in an image (STK-38); `.go(*args, **env)` install.sh run there, the requests of before forgotten."""
     host.session()
-    host.root_ = drivers(host)
+    host.root_ = drivers(host, a={**A, "containers": {"a": {"command": ["main.py"]}}})
+    (host.root_ / "drivers/a/main.py").write_text("")
     for name in ("src", "agents", "plugins", "Dockerfile", ".dockerignore"):
         (host.root_ / name).unlink()
     ignore = shutil.ignore_patterns("tests", "__pycache__", "node_modules", PAGES)

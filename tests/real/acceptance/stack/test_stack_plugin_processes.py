@@ -1,9 +1,9 @@
 """A plugin's process that outlives its hook, in a container of its own, on the services' stack (stack_host.py, stack_runs.py: a real Docker under a real systemd, runs started as every driver starts them), for step 4 of part 4.4 of stage 4: REQUIREMENTS.md › The sandbox service: SBX-14,
-SBX-15, SBX-16, SBX-26, SBX-38, SBX-39, SBX-43; › The runs' networks: NET-01, NET-02, NET-04, NET-07, NET-09; › A run's plan: USR-12, USR-13, USR-16; › Service daemons: SVC-38; › The services' containers: STK-11; SECURITY.md: SVC-32, SEC-107, SEC-110, SEC-116, SEC-117. The first
-of them, what the others rest on, is ARCHITECTURE.md's row of step 4 in "To be shown first": it needs root's broker and the host image, and nothing of step 4. The first such process, gcp-vm's broker: test_stack_gcp_vm.py.
+SBX-15, SBX-16, SBX-26, SBX-38, SBX-39, SBX-43; › The runs' networks: NET-01, NET-02, NET-04, NET-07, NET-09; › A run's plan: USR-12, USR-13, USR-16; › Service daemons: SVC-38; SBX-60; › The services' containers: STK-11; SECURITY.md: SVC-32, SEC-107, SEC-110, SEC-116, SEC-117. The first
+of them, what the others rest on, is ARCHITECTURE.md's row of step 4 in "To be shown first": it needs root's broker and the runs' image, and nothing of step 4. The first such process, gcp-vm's broker: test_stack_gcp_vm.py.
 
-The plugin `keeper` starts the processes that the run's environment asks for (KEEPER). Each is one program (KEEP), which says what becomes of it, a JSON line each time with the clock's time, on its standard output: the journal has it under claude-sandbox-run (STK-11), also once the container is
-gone. What the exit hook has to say it says to the processes that are still there, over the run's network (HEARS), not to a service, which may have closed the run by then. All of it is one machine's clock, so what came first is told by the times; no time is measured but the one a requirement sets, and that only from below, which no slow machine makes false.
+The plugin `keeper` starts the processes that the run's environment asks for (KEEPER). Each is one program (KEEP), which says what becomes of it, a JSON line each time with the clock's time, on its standard output: Docker's own log of the container has it (STK-11), and once that is
+gone the sandbox service, which `run.sh --log` asks (SBX-60, INST-163). What the exit hook has to say it says to the processes that are still there, over the run's network (HEARS), not to a service, which may have closed the run by then. All of it is one machine's clock, so what came first is told by the times; no time is measured but the one a requirement sets, and that only from below, which no slow machine makes false.
 
 Pinned from ARCHITECTURE.md (part 4.4): `run.start_process(name, command, files=[…], serves=port)`, its answer the container's name, `claude-sandbox-plugin-<session>-<plugin>-<name>`; `token` and `secret` at /run/claude-sandbox of the process, `plugin-<plugin>` there of the agent."""
 import json
@@ -195,10 +195,18 @@ def hook(host, s) -> dict:
     return inside(host, s.executor, "print(open('/tmp/keeper.json').read())")
 
 
+def logged(host, s) -> str:
+    """The logs of the session's containers, as `run.sh --log` prints them (INST-163), also of those that are gone (SBX-60)."""
+    done = host.run(f"cd / && {shlex.quote(host.checkout)}/run.sh --log {s.id}", user=NAME)
+    assert done.status == 0, f"INST-163, SBX-60: exit status {done.status}: {done.said[-800:]}"
+    return done.said
+
+
 def told(host, s, name: str = "p", what: str = "") -> list[dict]:
-    """What the process printed, as the journal has it, in its order."""
+    """What the process printed, in its order: as Docker's own log has it while its container is there, and as the sandbox service kept it once that is gone."""
     mark = s.processes[name]["mark"]
-    lines = host.sh(f"journalctl --no-pager -o cat -t claude-sandbox-run | grep -F {mark}; true").splitlines()
+    there = host.run(f"docker logs {of(s, name)} 2>&1")
+    lines = [line.strip() for line in (there.said if there.status == 0 else logged(host, s)).splitlines() if mark in line]
     found = [json.loads(line) for line in lines if line.startswith("{")]
     return [e for e in found if e.get("keeper") == mark and what in ("", e["what"])]
 
@@ -286,7 +294,7 @@ def one(host):
 
 def test_SBX_38_a_plugins_process_runs_in_a_container_of_its_own_once_start_process_answers(host, one):
     """SBX-38, STK-07, SVC-38: `run.start_process` answers the name of a container, `claude-sandbox-plugin-<session>-<plugin>-<name>`, which runs as it answers: from the image `claude-sandbox-runs`, by its ID; labelled as a plugin's, of this run and session; none of the stack's, and none that Docker starts again by itself.
-    What runs in it is the program named, a path in the plugin's directory, with its arguments, as the user; its lines are in the journal under claude-sandbox-run (STK-11)."""
+    What runs in it is the program named, a path in the plugin's directory, with its arguments, as the user; its lines are in Docker's own log of it (STK-11)."""
     s = one()
     found = hook(host, s)["processes"]
     assert {name: p["container"] for name, p in found.items()} == {name: of(s, name) for name in ("quiet", "server", "brief")}, f"SBX-38: {found}"
@@ -367,11 +375,11 @@ def test_SBX_38_USR_12_SEC_117_it_has_the_files_of_the_plan_that_it_names_at_the
 
 
 def test_SEC_110_SEC_107_it_is_NAMEs_with_nothing_to_gain(host, one):
-    """SEC-110, SEC-107, STK-11: its container runs as NAME, with no capability and none to be had, a read-only root, nothing to write to but /tmp, forwards nothing and checks a packet's source on each of its networks; its log is the journal."""
+    """SEC-110, SEC-107, STK-11: its container runs as NAME, with no capability and none to be had, a read-only root, nothing to write to but /tmp, forwards nothing and checks a packet's source on each of its networks; its log is Docker's own."""
     s = one()
     for name in ("quiet", "server"):
         c = confined(host, of(s, name), [])
-        assert c["HostConfig"]["LogConfig"]["Type"] == "journald" and c["HostConfig"]["LogConfig"]["Config"].get("tag") == "claude-sandbox-run", f"STK-11: {c['HostConfig']['LogConfig']}"
+        assert c["HostConfig"]["LogConfig"]["Type"] in ("local", "json-file"), f"STK-11: {c['HostConfig']['LogConfig']}"
         assert not any(c["NetworkSettings"]["Ports"].values()) and not c["HostConfig"]["PortBindings"], f"SEC-82: it publishes {c['NetworkSettings']['Ports']}"
 
 
@@ -482,7 +490,7 @@ def test_SBX_14_SBX_38_SBX_16_a_sessions_end_tells_each_process_to_end_and_the_e
     for name in ("quick", "slow"):
         assert told(stack, s, name, "told")[0]["at"] <= said["ran"], "SBX-14: the exit hook ran before the process was told"
     assert {name: late.get("kind") for name, late in said["late"].items()} == dict.fromkeys(("late", "quick", "slow"), "refused"), f"SBX-16: a process started as the session ends: {said['late']}"
-    assert not stack.sh(f"journalctl --no-pager -o cat -t claude-sandbox-run | grep -F {s.processes['quick']['mark']}-late; true"), "SBX-16: it ran all the same"
+    assert f"{s.processes['quick']['mark']}-late" not in logged(stack, s), "SBX-16: it ran all the same"
 
 
 def test_SBX_38_SBX_26_NET_07_one_that_does_not_end_has_30_s_and_the_runs_networks_and_a_resumed_run_wait_for_it(stack):

@@ -164,7 +164,7 @@ def package(root):
 
 
 # {what of the clone is changed: (how, the images that are built for it: STK-38)}; the services' image has the plugins' files, as what the agents' images are built from, and the drivers' their manifests.
-CHANGED = {"a service's code": (change("src/services/credentials/host/daemon.py"), {SERVICES_IMAGE}), "a job's of the driver interface": (change("src/interfaces/driver/host/executor.py"), {RUNS_IMAGE}), "a driver's code": (lambda root: (root / "drivers/a/main.py").write_text("# new\n"), {DRIVERS_IMAGE}),
+CHANGED = {"a service's code": (change("src/services/credentials/host/daemon.py"), {SERVICES_IMAGE}), "a job's of the driver interface": (change("src/interfaces/driver/host/executor.py"), {RUNS_IMAGE}), "a driver's code": (change("drivers/a/main.py"), {DRIVERS_IMAGE}), "the code of a driver that has no container": (change("drivers/b/b.sh"), set()),
            "a plugin's code": (change("plugins/vpn/plugin.py"), {SERVICES_IMAGE, RUNS_IMAGE}), "a plugin's hostPackages": (package, set(OF_THE_SANDBOX)), "what all of them share": (change("src/common/host/__init__.py"), set(OF_THE_SANDBOX)),
            "the agent's recipe": (change("Dockerfile"), {SERVICES_IMAGE}), "nothing but the files' times": (lambda root: [os.utime(f) for f in (root / "src").rglob("*.py")], set()),
            "tests and a document": (lambda root: [((root / p).parent.mkdir(parents=True, exist_ok=True), (root / p).write_text("x")) for p in ("src/services/tests/unit/test_new.py", "plugins/vpn/tests/unit/test_new.py", "drivers/a/tests/unit/test_new.py", "src/broker/README.md", "plugins/vpn/README.md")], set()),
@@ -216,7 +216,6 @@ def test_STK_30_INST_25_an_install_registers_no_unit_of_a_service_the_users_exec
 @pytest.mark.parametrize("image, source", [(SERVICES_IMAGE, "src/services/credentials/host/daemon.py"), (RUNS_IMAGE, "src/interfaces/driver/host/executor.py"), (DRIVERS_IMAGE, "drivers/a/main.py")])
 def test_STK_13_INST_135_an_earlier_image_goes_but_one_that_is_used_and_no_other_image(user, image, source):
     """STK-13, INST-135: after another of the three images is built, each earlier one of it that is the user's and that no container uses is removed; one a container of the user's uses stays, and so do the other two, the agents' images and one built by hand."""
-    (user.root_ / "drivers/a/main.py").write_text("# of before\n")
 
     def now(name: str) -> str:
         return next((i["id"] for i in user.stack.images if f"{name}:latest" in i["tags"]), "")

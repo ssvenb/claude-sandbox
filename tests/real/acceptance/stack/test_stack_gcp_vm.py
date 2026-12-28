@@ -15,7 +15,8 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.google_stub import token_of as minted_for
-from acceptance.stack_host import HOME, HOME_STATE, NAME, STATE, Up, answering, kept
+from acceptance.stack_host import HOME, HOME_STATE, NAME, STATE, Up, answering, images, kept
+from acceptance.stack_stub import RUNS_IMAGE
 from real.acceptance.stack.stack_runs import RECIPE, TOKEN, Runs, container, ended, lay_out, names, project, secret_of, token_of
 from real.acceptance.stack.test_stack_runs import everywhere, members
 
@@ -178,12 +179,12 @@ def left(host, s) -> list[str]:
 
 
 def test_VM_58_SEC_82_VM_101_SBX_39_the_broker_has_a_container_of_its_own_and_the_agent_its_address_and_secret_alone(stack):
-    """VM-58, SEC-82, VM-101, SBX-39: a run has one broker, in a container of its own from the host image, on the agent's network as `gcp-vm`; no port of it is published and it has nothing of the host mounted but its secret, nor does the host listen for it, on a port or a socket. The agent's container has of it the secret alone, which is in no environment and no definition,
+    """VM-58, SEC-82, VM-101, SBX-39: a run has one broker, in a container of its own from the image `claude-sandbox-runs`, on the agent's network as `gcp-vm`; no port of it is published and it has nothing of the host mounted but its secret, nor does the host listen for it, on a port or a socket. The agent's container has of it the secret alone, which is in no environment and no definition,
     and neither the plugin's token, nor the credential, nor the service account's name."""
     s = started(stack).up()
     name = broker(stack, s)
     c, a = container(stack, name), container(stack, s.agent)
-    assert c["Image"] == container(stack, "claude-sandbox-sandbox-1")["Image"] and c["State"]["Running"], f"SBX-38: {c['Image']}"
+    assert c["Image"] == images(stack)[RUNS_IMAGE] and c["State"]["Running"], f"SBX-38: {c['Image']}"
     assert not c["HostConfig"]["PortBindings"] and not any(c["NetworkSettings"]["Ports"].values()), f"SEC-82: it publishes {c['NetworkSettings']['Ports']}"
     assert [m["Destination"] for m in c["Mounts"] if m["Type"] != "tmpfs" and not stack_host.of_itself(m["Destination"])] == ["/run/claude-sandbox"], f"SEC-82: it has mounted {c['Mounts']}"
     listening = stack.sh("ss --no-header --listening --tcp --unix --processes")

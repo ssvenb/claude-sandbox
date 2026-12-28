@@ -289,14 +289,14 @@ def files_of(host, image: str) -> list[str]:
 
 
 # What each image has of the sandbox's own code, and what it has not (STK-38; ARCHITECTURE.md, One image for each trust boundary): patterns of paths.
-HAS = {SERVICES_IMAGE: ([f"src/services/{n.replace('-', '_')}/host/daemon.py" for n in IN_THE_STACK] + ["Dockerfile", "plugins/vpn/plugin.py", "agents/claude/agent.json"], [r"drivers/", r"src/interfaces/driver/host/", r"src/broker/"]),
+HAS = {SERVICES_IMAGE: ([f"src/services/{n.replace('-', '_')}/host/daemon.py" for n in IN_THE_STACK] + ["Dockerfile", "plugins/vpn/plugin.py", "agents/claude/agent.json"], [r"drivers/", r"src/interfaces/driver/host/", r"src/broker/(?!sandbox_api\.py$)"]),
        RUNS_IMAGE: (["src/interfaces/driver/host/executor.py", "src/interfaces/driver/host/__main__.py", "plugins/vpn/plugin.py", "agents/claude/agent.py"], [r"drivers/", r"src/services/[^/]+/host/daemon\.py", r"src/broker/"]),
        DRIVERS_IMAGE: (["drivers/orchestrator/main.py", "drivers/web/main.py", "src/interfaces/driver/host/sweeper.py", "plugins/vpn/plugin.json", "agents/claude/agent.json"], [r"(plugins|agents)/(?![^/]+/(plugin|agent)\.json$)", r"src/services/[^/]+/host/daemon\.py", r"src/broker/", r"drivers/cli/"])}
 
 
 @pytest.mark.parametrize("image", OF_THE_SANDBOX)
 def test_STK_38_an_image_holds_the_code_of_its_own_containers_and_none_of_another_boundarys(stack, image):
-    """STK-38, STK-07, CMP-13: the services' image has the seven services, and as data what an agent's image is built from; the runs' the driver interface with the plugins and the agents; the drivers' the drivers' programs and of the plugins and agents the manifests alone. None has root's program, a file of
+    """STK-38, STK-07, CMP-13: the services' image has the seven services, and as data what an agent's image is built from; the runs' the driver interface with the plugins and the agents; the drivers' the drivers' programs and of the plugins and agents the manifests alone. None has root's programs (the services' has the client side of the runtime port, sandbox_api.py, which lies beside them), a file of
     `.git`, a test, a document, a file of variables or a private key; and none the pages."""
     images(stack)
     files, (wanted, nothing) = files_of(stack, image), HAS[image]

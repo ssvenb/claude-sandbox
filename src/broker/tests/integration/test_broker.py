@@ -31,7 +31,7 @@ CID = "f" * 64
 # The stand-in. `ps`
 # lists those with the label it is asked for; `inspect` answers them as docker does. `exec`
 # says whether it has a terminal, echoes a line of stdin when interactive, and exits 7; `build` keeps its stdin, the context
-# (and waits for a signal, with the file `sleep`).
+# (and waits for a signal, with the file `sleep`); `logs` prints on both outputs.
 FAKE = f"""#!{sys.executable}
 import json, os, signal, sys, time
 here = {{here!r}}
@@ -70,6 +70,11 @@ elif args[0] == "build":
     print("built", flush=True)
     if os.path.exists(here + "/sleep"):
         time.sleep(30)
+elif args[0] == "logs":  # a container's that printed on both outputs in turn, its last line without an end
+    for i in range(100):
+        os.write(1, b"out %d\\n" % i)
+        os.write(2, b"err %d\\n" % i)
+    os.write(1, b"the end")
 elif args[0] == "rm":
     json.dump([c for c in cs if c["Id"] != args[-1]], open(state, "w"))
 elif args[0] == "info":
@@ -151,6 +156,13 @@ def test_a_sandbox_is_created_owned_started_and_streams_its_stdio(box):
     with open(out, "wb") as f:
         code = box.op("sandbox.exec", {"id": cid, "command": ["sh"], "interactive": True}, stdin=b"typed\n", stdout=f.fileno())
     assert code == 7 and out.read_text() == "no tty\nread: typed\n"  # the command's own status
+
+
+def test_STK_11_SBX_60_a_containers_log_has_the_lines_of_both_outputs_in_the_order_of_dockers_log(box):
+    """Regression: each output came through a pipe of its own, so that their order was lost, and a line without an end ran into the next."""
+    box.op("sandbox.create", {"name": "sandbox-abc123", "image": "claude-agent:an-agent"})
+    said = box.runtime.ask("workload.log", {"name": "sandbox-abc123"})
+    assert said.splitlines() == [*(f"{which} {i}" for i in range(100) for which in ("out", "err")), "the end"]
 
 
 def test_a_terminal_asked_for_is_a_pty_of_the_brokers(box):

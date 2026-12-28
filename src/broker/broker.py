@@ -261,7 +261,7 @@ class Connection(api.Executor):
             stdio = {"stdin": slave, "stdout": slave, "stderr": slave}
         else:
             stdio = {"stdin": subprocess.PIPE if interactive else subprocess.DEVNULL,
-                     "stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+                     "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT if argv[0] == "logs" else subprocess.PIPE}  # a log in one, in its order
         with self.proc_lock:
             if self.gone:
                 return 130
@@ -276,8 +276,7 @@ class Connection(api.Executor):
         else:
             if interactive:
                 threading.Thread(target=self.feed, args=(proc.stdin.fileno(), proc.stdin), daemon=True).start()
-            pumps += [threading.Thread(target=self.pump, args=(proc.stdout.fileno(), "out"), daemon=True),
-                      threading.Thread(target=self.pump, args=(proc.stderr.fileno(), "err"), daemon=True)]
+            pumps += [threading.Thread(target=self.pump, args=(pipe.fileno(), which), daemon=True) for pipe, which in ((proc.stdout, "out"), (proc.stderr, "err")) if pipe]
         for p in pumps:
             p.start()
         code = proc.wait()

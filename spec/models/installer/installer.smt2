@@ -241,7 +241,7 @@
 
 ; --- Drivers ---------------------------------------------------------------------------------------------
 
-(not-modelled INST-57@536c543fde17 "what of a driver is installed, not whether: no other requirement installs more")
+(not-modelled INST-57@ff2790a7afe3 "what of a driver is installed, not whether: no other requirement installs more")
 (not-modelled INST-58@c6c9c44e7155 "a directory with no manifest is no driver the model's situations hold")
 (clause INST-59@ef217bfd0b94 (and is manifest-bad) (is-stops yes) (is-changes none))
 (clause INST-59@ef217bfd0b94 (and ih manifest-bad (not no-python3))

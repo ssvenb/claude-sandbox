@@ -153,7 +153,7 @@ def test_STK_02_the_file_is_the_users_from_the_template_whatever_their_home_is_c
     assert agent["user"] == "1234:1235" and agent["environment"]["HOME"].replace("$$", "$") == odd and not re.search("@[A-Z]+@", json.dumps(found))
     assert [v["target"].replace("$$", "$") for v in agent["volumes"]][-1] == f"{odd}/.local/state/claude-sandbox/agent"
     assert {name: n["ipam"]["config"][0]["subnet"] for name, n in found["networks"].items()} == {"services": "10.77.255.240/28", "pages": "10.77.255.224/28", "signed": "10.77.255.208/28", "front": "10.77.255.192/28"}
-    assert found["services"][SHOWN]["command"][-1] == "10.77.255.224/28", "SEC-127: the driver is told another network than the one it shares with its server"
+    assert found["services"][SHOWN]["command"][-1] == "10.77.255.224/28", "the driver is told another network than the one it shares with its server"
     assert found["x-claude-sandbox-version"] >= 1
 
 
@@ -980,7 +980,7 @@ def test_INST_95_another_word_than_debug_reaches_no_definition_and_restart_goes_
     assert env["CLAUDE_SANDBOX_LOG"] == "debug" and "of-nina" not in json.dumps([argv, env]) and "of-nina" not in (world.tmp / "stage/options.yml").read_text()
 
 
-# --- how the web UI is reached, and the flags (STK-10, STK-28, STK-31, STK-35, SEC-122, SEC-124) ----------------------------------
+# --- how the web UI is reached, and the flags (STK-10, STK-28, STK-31, SEC-122, SEC-124) ----------------------------------
 
 LOOPBACK = {"address": "127.0.0.1", "port": 8787, "names": [], "demo_ports": False}
 BOUND = {"address": "127.0.0.9", "port": 9123, "names": ["vpn.box", ".x.example"], "demo_ports": True}  # an address that this machine has, in the place of one off loopback
@@ -1150,7 +1150,7 @@ def test_STK_35_the_sign_ins_image_is_fetched_before_anything_is_another_and_nev
     whole.stack().up()
     argv = whole.calls()[-1][0]
     assert "sign-in" not in argv[argv.index("--remove-orphans"):] and "a-server" in argv and len(whole.calls("pull")) == asked
-    assert image in capsys.readouterr().err and told(whole)["a-server"] == {"networks": {"signed": {}}}, "INST-157: published without the sign-in"
+    assert image in capsys.readouterr().err and told(whole)["a-server"] == {"networks": {"signed": {}}}, "published without the sign-in"
 
 
 def test_a_port_that_moves_from_one_container_of_the_stack_to_another_is_not_taken(whole):

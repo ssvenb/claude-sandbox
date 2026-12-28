@@ -96,10 +96,10 @@ SIGN_IN = "sign-in"  # in KEPT/<uid>: what the sign-in's container has mounted, 
 HANDED = f"{SIGN_IN}."  # and under STAGE
 AUTHORITIES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem")  # where systems keep those they trust: the first there is (STK-16)
 SECRETS = ("client_id", "client_secret", "cookie_secret", "tls_cert", "tls_key")  # of the option's `sign_in`: kept in those files alone
-# What may go on to oauth2-proxy (SEC-77): `--NAME=VALUE` of these, `--NAME` alone of the switches. None says who may sign in, or where a request goes.
+# What may go on to oauth2-proxy: `--NAME=VALUE` of these, `--NAME` alone of the switches. None says who may sign in, or where a request goes.
 SWITCHES = ("reverse-proxy", "request-logging", "auth-logging", "standard-logging", "silence-ping-logging")
 MAY_SAY = ("cookie-expire", "cookie-refresh", "prompt", "banner", "footer", *SWITCHES)
-PROXIES = tuple(n for name in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY") for n in (name, name.lower()))  # what the sign-in has of the environment file (STK-36)
+PROXIES = tuple(n for name in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY") for n in (name, name.lower()))  # what the sign-in has of the environment file
 FLAGS = ("--skip", "--env", "--mount")  # INST-161: install.sh's own that hold for as long as they are given; a driver's are in the file
 LONG, MANY, BIG = 4096, 200, 1 << 18  # characters of a value, values of a list, bytes of a certificate's or a key's file, at most
 FETCH = 600  # seconds the sign-in's image may take to be fetched
@@ -176,7 +176,7 @@ def of_the_drivers(its):
 
 
 def keeps_apart(driver, manifest):
-    """Refused where a driver's containers share a network that they are not to (NET-10, NET-11, SEC-127, SEC-133): what runs another image than the host's never shares one with the services;
+    """Refused where a driver's containers share a network that they are not to (STK-14): what runs another image than the host's never shares one with the services;
     a network that two of them share leads nowhere; and of the published driver nobody reaches the server but its driver's program and the sign-in, nor the program but the server."""
     containers, networks = manifest["containers"], manifest.get("networks", {})
     on = {name: set(c.get("networks", ["services"])) for name, c in containers.items()}
@@ -513,7 +513,7 @@ class Stack:
         return {n: value for n, value in given.items() if not (n == name and out)}
 
     def fetched(self, config, options):
-        """STK-35: the sign-in's image there, fetched from its registry where it is not; DockerFailed naming it where it cannot be."""
+        """The sign-in's image there, fetched from its registry where it is not; DockerFailed naming it where it cannot be."""
         if "sign_in" in reached(config, options) and not self.has_image(image := config["services"][sign_in_of(config)]["image"]):
             try:
                 self.run(["pull", "--quiet", image], wait=FETCH)
@@ -693,7 +693,7 @@ class Stack:
         return "debug" if self.variables(user).get(LOG.encode()) == b"debug" else ""
 
     def proxies(self, user):
-        """STK-36: what the sign-in has of the environment file, which oauth2-proxy takes from its environment alone."""
+        """What the sign-in has of the environment file, which oauth2-proxy takes from its environment alone."""
         return {name: value.decode(errors="replace") for name in PROXIES if (value := self.variables(user).get(name.encode())) is not None}
 
     def put(self, name, fd):
@@ -729,7 +729,7 @@ class Stack:
 
     def up(self, /, mounts=None, environment=None, without=None, flags=None, **of_drivers):
         """STK-06, STK-08: every container of the stack there and running, one whose image, definition, log level or mounts are others made anew. With
-        options, by these from now on; without, by those it has, and then fetching nothing: a sign-in without its image and a published container without its address are left out (STK-35, STK-31)."""
+        options, by these from now on; without, by those it has, and then fetching nothing: a sign-in without its image and a published container without its address are left out (STK-31)."""
         given = {"mounts": mounts, "environment": environment, "without": without, "flags": flags, **of_drivers}
         with self.alone():
             _, config, user = self.read()
@@ -968,7 +968,7 @@ def _file(value):
 
 
 def _flags(value):
-    """SEC-77: the first that may not go on to oauth2-proxy."""
+    """The first that may not go on to oauth2-proxy."""
     if not isinstance(value, list) or len(value) > MANY:
         return "not a list of flags"
     for flag in value:
@@ -1044,7 +1044,7 @@ def arguments(its, flags):
 
 def handed(sign_in, shown):
     """What the sign-in's container has mounted, {name: its bytes}: oauth2-proxy's settings, with its secrets, the certificate and its key, empty where there are none, and the
-    authorities that this host trusts (STK-36)."""
+    authorities that this host trusts."""
     host, tls = sign_in["host"], "tls_cert" in sign_in
     at = f"0.0.0.0:{shown['signIn']['port']}"
     settings = {

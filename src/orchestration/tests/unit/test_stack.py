@@ -129,12 +129,6 @@ def test_STK_40_whoever_the_container_runs_as_reads_an_images_files(root, tmp_pa
     assert {p.stat().st_mode & 0o777 for p in (code, *code.rglob("*")) if p.is_dir()} == {0o755}
 
 
-def test_INST_134_the_code_in_the_services_image_gives_an_agents_image_the_digest_the_checkout_does(tmp_path):
-    """The sandbox service builds the agents' images from there."""
-    stack.lay_out(REPO, tmp_path, SERVICES)
-    assert image.inputs(tmp_path / "checkout", ["A=1"]) == image.inputs(REPO, ["A=1"])
-
-
 def test_STK_39_in_a_clone_each_image_is_built_but_that_of_a_driver_left_out(root, port, monkeypatch):
     for without, more in (([], [image.WEB_SERVER_REPOSITORY]), (["d"], [])):
         port.images, port.built = [], []

@@ -13,7 +13,7 @@ import tomllib
 import pytest
 from support.harness import REPO
 
-from orchestration.host import contents
+from orchestration.host import contents, image as images, stack
 
 DESCRIBED = contents.described()
 IMAGES = list(DESCRIBED)
@@ -149,3 +149,9 @@ def test_STK_41_an_image_has_the_python_packages_that_its_code_imports_and_no_ot
     there = {module for package in needs(group(image)) for module in provides(package)}
     lacking = {module: path for module, path in asked.items() if module not in there and module.rpartition(".")[0] not in there}
     assert not lacking, f"STK-41: {image} has no package of {lacking}"
+
+
+def test_INST_134_the_code_in_the_services_image_gives_an_agents_image_the_digest_the_checkout_does(tmp_path):
+    """The sandbox service builds the agents' images from there."""
+    stack.lay_out(REPO, tmp_path, "claude-sandbox-services")
+    assert images.inputs(tmp_path / "checkout", ["A=1"]) == images.inputs(REPO, ["A=1"])

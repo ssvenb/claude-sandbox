@@ -3,10 +3,11 @@ has the plugin's part, and their manifests are held to what the real ones are.""
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
-from interfaces.driver.host import auth, catalog, config
+from interfaces.driver.host import auth, catalog, config, plan
 from interfaces.plugin.host import api, plugins
 from support.standins import A_DRIVER, A_PLUGIN, A_PROVIDER, AGENTS, AN_AGENT, ANOTHER_AGENT, ANOTHER_PLUGIN, DRIVERS, PLUGINS
 
@@ -78,3 +79,10 @@ def test_their_authentication_types_and_settings_are_known_where_they_are_the_pl
 def test_the_driver_declares_a_flag_a_launcher_and_a_container():
     manifest = json.loads((DRIVERS / A_DRIVER / "driver.json").read_text())
     assert manifest["flags"] and manifest["launchers"] and list(manifest["containers"]) == [A_DRIVER]
+
+
+def test_what_they_hand_a_run_of_this_machines_by_default_is_little():
+    """Regression: a directory that is all but empty on one machine and holds a browser on another, with which no run started there."""
+    defaults = [d["default"] for file in PLUGINS.glob("*/plugin.json") for d in json.loads(file.read_text()).get("hostFiles", [])]
+    size = {top: sum(f.stat().st_size for f in Path(top).rglob("*") if f.is_file()) for top in defaults if top.startswith("/")}
+    assert size and max(size.values()) < plan.MOST / 2, size

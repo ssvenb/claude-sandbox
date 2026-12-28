@@ -18,12 +18,13 @@ from pathlib import Path
 import pytest
 
 from support.harness import load
-from support.standins import AGENTS, AN_AGENT
+from support.standins import AN_AGENT
 
 import host_engine  # tests/stubs, which support.harness puts on the path
 
 from acceptance import real_docker
 from acceptance.services import needs_services, until
+from acceptance.services_fixtures import settings_of
 
 prompts = load("src/services/sandbox/tests/acceptance/test_prompts.py")
 contained = load("src/services/sandbox/tests/acceptance/contained.py")
@@ -75,8 +76,7 @@ print(json.dumps(sessions.connect().chat(sys.argv[3:], run_id=sys.argv[2])["sess
 @pytest.fixture
 def cred(a_checkouts_run, sb):
     """A run of a checkout of the test's own (the acceptance tests'), whose agent is the stand-in, with its token."""
-    shutil.copytree(AGENTS / AN_AGENT, a_checkouts_run.copy.agents / AN_AGENT)  # no link: its provider is to lie in the checkout
-    file = fixtures.settings_of(sb) / "auth.json"
+    file = settings_of(sb) / "auth.json"
     file.write_text(json.dumps({"tok": {"type": "an-agent-token", "token": "t"}}))
     return a_checkouts_run
 

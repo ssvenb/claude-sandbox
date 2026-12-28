@@ -1,29 +1,34 @@
 # The requirements' formal model
 
-Selected areas of [REQUIREMENTS.md](REQUIREMENTS.md) and [SECURITY.md](SECURITY.md) have a formal
-model beside them. It is an abstract representation of what the requirements say, written in SMT-LIB 2.
+Selected areas of [REQUIREMENTS.md](REQUIREMENTS.md) and [SECURITY.md](SECURITY.md), the root's and each component's
+(`<component>/spec/`), have a formal model beside them. It is an abstract representation of what the requirements say, written in SMT-LIB 2.
 The model check asks the [Z3](https://github.com/Z3Prover/z3) solver whether two requirements contradict
 each other, whether one can never apply, where none decides an outcome, and whether one adds nothing. It
 does not test the system: the markdown stays the source of truth, and the model follows it. The model
-check's own requirements are SPEC-01..SPEC-39 and SPEC-41..SPEC-49 in REQUIREMENTS.md, "The requirements' formal model".
+check's own requirements are the SPEC ones in REQUIREMENTS.md, "The requirements' formal model", and CMP-03 to CMP-05.
 
 ## Layout
 
 | Path | What it is |
 |------|------------|
-| `spec/models/<area>/<area>.smt2` | One area's model: SMT-LIB 2 plus the directives below. `installer/installer.smt2` models the installers (SPEC-09); `sessions/sessions.smt2` run.sh's sessions and the host prerequisites (SPEC-26); `image/image.smt2` the image build (SPEC-27); `configuration/configuration.smt2` the project file, plugin access to configuration, target branch, plugin settings, environment, enabling plugins and permissions (SPEC-28); `agent-settings/agent-settings.smt2` the agent settings (SPEC-29); `authentications/authentications.smt2` the authentication file, types and settings (SPEC-30); `polling/polling.smt2` the workspace mirror, the polling service and the plugin interface (SPEC-31); `tokens/tokens.smt2` the token interface, token-auth and github (SPEC-32); `upstream-proxy/upstream-proxy.smt2` the upstream-proxy plugin (SPEC-33); `agents/agents.smt2` the agents, their interface, and the claude, copilot and deepseek agents with claude's MCP servers (SPEC-34); `chat-bridge/chat-bridge.smt2` the claude agent's chat bridge (SPEC-35); `orchestrator/orchestrator.smt2` the orchestrator plugin, its runs, its tools, the delegation service and the sessions it starts (SPEC-36); `example-roles/example-roles.smt2` the example roles' briefings (SPEC-37); `gcp-vm/gcp-vm.smt2` the gcp-vm plugin (SPEC-38); `web-access/web-access.smt2` the web UI's installation and launch, network exposure, Google sign-in, demo servers behind sign-in, Claude sign-in state, VS Code and development server (SPEC-39); `web-sessions/web-sessions.smt2` the web UI's dashboard, session chat, start-up, side chats, layout and session lifecycle (SPEC-41); `web-settings/web-settings.smt2` the web UI's project settings form and settings menu (SPEC-42); `dev-server/dev-server.smt2` the dev-server plugin (SPEC-43); `workspace/workspace.smt2` the workspace plugins: git-workspace, vs-code and project-setup (SPEC-44); `small-plugins/small-plugins.smt2` the small plugins: ca-certs, netbird, agent-status, data-mounts and virtualization (SPEC-45); `security-model/security-model.smt2` SECURITY.md's Security model, the principles the sandbox's security rests on (SPEC-46); `ci/ci.smt2` the tests in CI (SPEC-47). |
-| `spec/models/exempt.txt` | The exempt list: the headings of REQUIREMENTS.md and SECURITY.md that directly hold requirements and that no model needs to name, one `(exempt "FILE: Heading › Subheading" "reason")` each (SPEC-48, SPEC-49). |
-| `spec/models/<area>/README.md` | The model's Mermaid state diagram, drawn by the requirements engineer and kept in step with the model. |
-| `spec/check.py` | The model check: a thin glue that reads the markdown, hashes the requirements, holds each model's references to the text, runs Z3 on each query and reports. The standard library alone. |
-| `spec/tests/` | The check's tests: each SPEC requirement on small models of its own, and the installer's, the sessions', the image build's, the configuration's, the agent settings', the authentications', the polling model's, the tokens', the upstream-proxy's, the agents', the chat bridge's, the orchestrator's, the example roles', the gcp-vm plugin's, the web UI access's, the web UI sessions', the web UI settings', the dev-server plugin's, the workspace plugins', the small plugins', the security model's and the CI models, and the coverage rule on the repository's requirements. |
+| `models/<area>/<area>.smt2` of a `spec/` folder | One area's model: SMT-LIB 2 plus the directives below. A component's lies in its own `spec/models/`; one that asks whether requirements of several components contradict each other in the root's. Which models there are the check prints. |
+| `models/<area>/README.md` | The model's Mermaid state diagram, drawn by the requirements engineer and kept in step with the model. |
+| `models/exempt.txt` of a `spec/` folder | Its exempt list: the headings of that folder's REQUIREMENTS.md and SECURITY.md that directly hold requirements and that no model needs to name, one `(exempt "FILE: Heading › Subheading" "reason")` each (SPEC-48, SPEC-49). |
+| `spec/models/shared.txt` | The root's alone: why each of its headings that directly hold requirements concerns more than one component, one `(shared "FILE: Heading › Subheading" "reason")` each (CMP-03). |
+| `spec/models/ids.txt` | The highest ID ever used in each area, a line each (CMP-04). |
+| `spec/check.py` | The model check: a thin glue that reads the markdown of every `spec/` folder, hashes the requirements, holds each model's references to the text, runs Z3 on each query and reports. Which components there are and what each is built on it takes from `.github/ci.py`. The standard library alone. |
+| `spec/tests/` | The check's tests: each of its requirements on small models of their own. That the repository's models pass is the check's own run. |
 | `pyproject.toml`, `uv.lock` | The `spec` dependency group pins the Z3 version (`z3-solver==…`); `uv.lock` holds its checksums. The check runs the wheel's `z3` binary on SMT-LIB text, so all the semantics are in the models. |
 
 Run it as CI does:
 
 ```sh
-uv run --frozen --only-group spec python -I spec/check.py          # every model under spec/models
-uv run --frozen --only-group spec python -I spec/check.py --hash INST-25 INST-107   # current references
-uv run --frozen --group spec pytest -q spec                          # the check's own tests
+uv run --frozen --only-group spec python -I spec/check.py                       # the root's models and every component's, as many at once as there are processors
+uv run --frozen --only-group spec python -I spec/check.py plugins/<name>        # one component's `spec/` alone (SPEC-50)
+uv run --frozen --only-group spec python -I spec/check.py --hash INST-25        # current references
+uv run --frozen --only-group spec python -I spec/check.py --where INST-25       # the file and the line that hold a requirement (CMP-05)
+uv run --frozen --only-group spec python -I spec/check.py --next INST           # the next ID of an area (CMP-04)
+uv run --frozen --group spec pytest -q spec                                     # the check's own tests
 ```
 
 ## A requirement's text and its hash
@@ -31,7 +36,8 @@ uv run --frozen --group spec pytest -q spec                          # the check
 A requirement's text is the rest of its bullet line after `**ID**`. A fenced code block right after the
 bullet, with only blank lines between, is part of it too; lines indented under the bullet (a note) are
 not (SPEC-01). The text is normalized to Unicode NFC, with each run of whitespace made one space and none
-at either end; markup (backticks, links, emphasis) stays as written, so a change of markup alone changes
+at either end, and a link's target left out (`[text](target)` counts as `[text]`), so that a requirement keeps its hash when a document
+moves; other markup (backticks, a link's brackets, emphasis) stays as written, so a change of it alone changes
 the hash (SPEC-02). The hash is the first 12 hexadecimal digits of the SHA-256 of the normalized text,
 in UTF-8 (SPEC-03).
 
@@ -59,7 +65,8 @@ reads and does not pass on:
 (waive redundancy ID@HASH "reason")            ; a clause the model keeps though others cover it (SPEC-21)
 ```
 
-- A **section** is a heading path, `FILE: Heading › Subheading`, from the level-2 heading down. Every
+- A **section** is a heading path, `FILE: Heading › Subheading`, from the level-2 heading down. `FILE` is `REQUIREMENTS.md` or `SECURITY.md` of the `spec/` folder that the
+  model lies in, or one of a component that this one is built on, by its path (`drivers/<name>/spec/SECURITY.md: …`); a model of the root's may name any component's (SPEC-07). Every
   requirement directly under a modelled section has one or more clauses or a `not-modelled` mark, never
   both (SPEC-14, SPEC-16).
 - A **clause** is a condition over the situation variables (any SMT-LIB Boolean term, usually naming
@@ -108,18 +115,17 @@ that misread it), never waived.
 
 ## CI
 
-The `spec` job of `.github/workflows/tests.yml` runs the check's tests and then the check. The `changes`
-job (dorny/paths-filter) gates it on a pull request, draft or not, that changes a file under `spec/**` (the requirements, the
-models, the check's code and its tests), `pyproject.toml` or `uv.lock` (which pin the solver), or the
-workflow itself, and on no other pull request and on no push (SPEC-10). A job
-skipped that way counts as passed. A failing check fails the job, and with it the pull request's checks
+The `spec` job of `.github/workflows/tests.yml` runs the check on a push and on a pull request that is not a draft (SPEC-10): for the component whose `spec/` changes, with each model of
+the root's that names a section of the changed file; for every `spec/` folder where the root's changes; and with the check's own tests where the check's code or tests, the files that pin the solver
+(`pyproject.toml`, `uv.lock`) or the workflow change. What it is to check `.github/ci.py` works out. A job
+skipped because nothing of it changes counts as passed. A failing check fails the job, and with it the checks of the push or the pull request
 (SPEC-11).
 
 ## Adding an area
 
-1. Name the area's sections in REQUIREMENTS.md's SPEC requirements, as SPEC-09 does for the installer,
-   so that what is modelled is itself a requirement.
-2. Create the directory `spec/models/<area>/`, with `<area>.smt2` holding its `sections`, its situation variables and constraints, and its
+1. Decide whose the area is: a component's model names its own sections and those of what it is built on; one that holds requirements of several components against each
+   other is the root's.
+2. Create the directory `models/<area>/` in that `spec/` folder, with `<area>.smt2` holding its `sections`, its situation variables and constraints, and its
    outcomes, each with where it must be decided, and a `README.md` holding the model's Mermaid state
    diagram.
 3. For each requirement of those sections, write its clause(s) or a `not-modelled` mark with a reason;
@@ -128,11 +134,10 @@ skipped that way counts as passed. A failing check fails the job, and with it th
    text really has it. A real finding goes to whoever owns the requirements, with the IDs, the example
    situation and the options for rewording. Waive a gap or redundancy only with their agreement and a
    reason.
-5. The check picks up every `spec/models/<area>/<area>.smt2` by itself; add a test in `spec/tests/` for the area's
-   model as the installer's has.
+5. The check picks up every `models/<area>/<area>.smt2` of every `spec/` folder by itself.
 
-Every heading of REQUIREMENTS.md and SECURITY.md that directly holds a requirement must be named by a
-model or be on the exempt list, `spec/models/exempt.txt`, with a reason; else the check fails, naming
+Every heading of a REQUIREMENTS.md or SECURITY.md that directly holds a requirement must be named by a
+model of the repository or be on the exempt list of the same `spec/` folder, `models/exempt.txt`, with a reason; else the check fails, naming
 the heading (SPEC-48). An exempt entry for a heading its file does not have, for one a model names, or
 with no reason fails the check, naming the entry (SPEC-49): when a model comes to name a heading, remove
-its entry. The rule runs when the check runs on every model (no model given on the command line).
+its entry. The rule runs whenever a folder is checked, not where models are given on the command line.

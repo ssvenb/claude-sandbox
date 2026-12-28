@@ -1,19 +1,18 @@
 """Layer 3, the delegation service, host side: the contract between an orchestrator's container and
-what serves it on this machine (the delegation service, drivers/orchestrator/main.py: one daemon per
-user, ORC-58), so neither knows the other. An orchestrator is a run whose agent starts sessions on
+what serves it on this machine, so neither knows the other: the delegation service (daemon.py beside this
+file, one per user, ORC-58) and the orchestrator driver, which does what is asked (ORC-295). An orchestrator is a run whose agent starts sessions on
 the projects of its project group and talks to them.
 
 The service is on the service interface (ORC-216). The driver opens the run on it (open_run, with
 the environment the run's sessions run with: its starter's, ORC-67); the run's host stage asks it,
-as the plugin of the run, for a socket of the run's own (`delegation_serve`: serve.py beside this
-file), and mounts the directory it answers with read-only at /run/delegation in the container; it
-asks it to close that socket once the run is over (`delegation_serve` with `close`).
+as the plugin of the run, to take the requests of its container (`delegation_serve`: the service client's
+delegation.py), and to take them no longer once the run is over (`delegation_serve` with `close`).
 
-A run's socket, in the container, speaks the service interface's wire (hello first; then
-{"v": 1, "op": <tool>, "args": {…}}, answered {"ok": …} or {"error": {"kind", "message"}}), every
-request on it the run's container's (container@<run>, SVC-26). Nothing it sends is trusted: every
+The container calls the service as any caller does, by its name on the network the two share (NET-02) and
+with the token it was handed (SBX-36), whose identity, container@<run>, says which run asks (SVC-26, ORC-302): each tool is
+an op of its name. Nothing it sends is trusted: every
 name and text is data, checked here for its shape (a request of another shape: the kind
-bad_request; one naming no tool: unknown_op, ORC-159) and by the service for what it may reach
+bad_request; one naming no tool: unknown_op, ORC-159) and by the driver for what it may reach
 (refused, not_found, conflict, failed). The tools (ORC-55):
 
     group                                   {group, projects, roles, max, running}: what it may start
@@ -40,7 +39,7 @@ bad_request; one naming no tool: unknown_op, ORC-159) and by the service for wha
                                             its branch and pull request left as they are: {id, run_id}
     wait_sessions {ids?, timeout?}          a long poll: answered once one of those sessions (else every
                                             one it started) has changed since the previous answer to a
-                                            wait (before the first: since the socket opened), or once
+                                            wait (before the first: since the run's requests are taken), or once
                                             `timeout` seconds (0 to WAIT, WAIT when left out) have passed:
                                             [{id, run_id, status, next, pull?}] of the changed ones, []
                                             when none did. Changed: new events, another status (a new
@@ -61,9 +60,7 @@ from __future__ import annotations
 
 import re
 
-VERSION = 1
-SOCKET = "sessions.sock"           # its name in the directory mounted into the container
-CONTAINER_DIR = "/run/delegation"  # where that directory is in the container
+DRIVERS_LINES = "sudo journalctl -t claude-sandbox-orchestrator"  # what shows them, as ORC-296 and ORC-297 have a refusal say
 TEXT = 100_000                     # characters of a task or a message
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")  # a project's or a role's name
 SID = re.compile(r"[A-Za-z0-9_-]{1,64}")                  # a session's id, a question's
@@ -75,7 +72,7 @@ IDS = 100                                                 # sessions one wait na
 NUMBER = 2_147_483_647                                    # a pull request's number, at most
 
 # Each tool's arguments (ORC-55): name → its kind (and whether it may be left out).
-OPS = {
+TOOLS = {
     "group": {},
     "start_session": {"project": "name", "role": "name", "task": "text", "branch": "branch?", "base": "branch?",
                       "target": "branch?", "effort": "effort?"},
@@ -94,6 +91,11 @@ OPS = {
 # The JSON type of each kind of argument: what the service interface's hello declares (SVC-15).
 TYPES = {"name": "string", "text": "string", "branch": "string", "effort": "string", "sid": "string", "sids": "array",
          "seconds": "integer", "index": "integer", "number": "integer", "answers": "object"}
+# The service's ops (CI-55), each with its arguments as the service interface declares them (Service.op), {name: type, or (type, False)}: the tools, what the run's host stage asks,
+# and what the driver does.
+OPS = {**{tool: {n: (TYPES[k.rstrip("?")], False) if k.endswith("?") else TYPES[k] for n, k in args.items()} for tool, args in TOOLS.items()},
+       "delegation_serve": {"run": ("string", False), "max_sessions": ("integer", False), "roles": ("array", False), "close": ("boolean", False)},
+       "requests": {}, "answer": {"request": "string", "part": "string", "last": ("boolean", False)}}
 
 
 class Refused(Exception):
@@ -145,12 +147,12 @@ def _check(kind: str, name: str, value):
 def check(op: str, args: dict) -> dict:
     """A tool's arguments, checked for their shape (ORC-159, ORC-82, ORC-85): each it takes (those
     left out that may be: None); Refused (bad_request) otherwise, unknown_op for no tool (SVC-20)."""
-    if op not in OPS:
-        raise Refused(f"no tool {op!r}: there are {', '.join(OPS)}", "unknown_op")
-    if not isinstance(args, dict) or set(args) - set(OPS[op]):
-        raise Refused(f"{op} takes {', '.join(OPS[op]) or 'no arguments'}", "bad_request")
+    if op not in TOOLS:
+        raise Refused(f"no tool {op!r}: there are {', '.join(TOOLS)}", "unknown_op")
+    if not isinstance(args, dict) or set(args) - set(TOOLS[op]):
+        raise Refused(f"{op} takes {', '.join(TOOLS[op]) or 'no arguments'}", "bad_request")
     checked = {}
-    for name, kind in OPS[op].items():
+    for name, kind in TOOLS[op].items():
         optional = kind.endswith("?")
         if name not in args or args[name] is None:
             if not optional:
@@ -164,5 +166,5 @@ def check(op: str, args: dict) -> dict:
 
 
 def declared(op: str) -> dict:
-    """A tool's args as the service interface declares them (Service.op): {name: type, or (type, False)}."""
-    return {n: (TYPES[k.rstrip("?")], False) if k.endswith("?") else TYPES[k] for n, k in OPS[op].items()}
+    """An op's arguments as the service interface declares them (Service.op)."""
+    return OPS[op]

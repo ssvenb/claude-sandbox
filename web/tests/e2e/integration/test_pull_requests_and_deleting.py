@@ -1,5 +1,5 @@
 """The web UI in a real browser (a run's pull requests and published ports, and stopping and deleting a session with its tabs), on the dashboard of
-web/tests/e2e/conftest.py (`board`)."""
+tests/support/board.py (`board`)."""
 import json
 
 from support.browser import (
@@ -13,7 +13,7 @@ from support.browser import (
     delete,
     opens_tab,
 )
-from support.poll import write_whole
+from support.poll import until, write_whole
 
 
 def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projects_panel(board):
@@ -53,16 +53,20 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
 
 def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_tag_on_its_branchs_heading(board):
     """WEB-32, WEB-229..WEB-231: what a plugin publishes for a running session stays on its window; its
-    demo (marked `demo`, as dev-server writes it) goes on its branch's heading, and nowhere while its
+    demo (marked `demo`, as a plugin writes it) goes on its branch's heading, and nowhere while its
     branch is not known."""
-    board.unrecord(RUN)  # no record of its run: its branch not known yet
     board.resume()
+    file = board.checkout.parents[1] / f".local/state/claude-sandbox/runs/{RUN}.json"
+    board.wait_for_selector(".window.idle")  # its agent is there, and so
+    until(lambda: "services" in json.loads(file.read_text()))  # its run has written what it does there
+    board.unrecord(RUN)  # no record of its run: its branch not known yet
+    board.reload()
     port = board.base.rsplit(":", 1)[1]
     # `{host}` is whatever name the page was opened by.
     board.publish([{"run_id": RUN, "ref": ":3000", "title": "Port 3000 of the sandbox",
                     "url": f"http://{{host}}:{port}/published"},
-                   {"run_id": RUN, "ref": "demo", "demo": True, "title": "through the web UI's subdomain",
-                    "port": 5173, "url": f"//{RUN}-5173.{{hostport}}/"}])
+                   {"run_id": RUN, "ref": "demo", "demo": True, "title": "The run's checkout",
+                    "port": 5173, "container": "localhost"}])
     # Its branch not known yet (a branch of its own, not pushed): the port on its window, which the same
     # answer of the server brings as the demo, and the demo nowhere (WEB-231).
     board.wait_for_selector(f"{ROW} a.badge[aria-label^=':3000']")
@@ -72,16 +76,15 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
     board.reload()
     board.wait_for_selector(f"{HEADING} a.chip:has-text('demo')")
     board.wait_for_selector(f"{ROW} a.badge[aria-label^='preview']")  # the row's chips all in: none moves under the click
-    assert board.text_content(f"{HEADING} .name") == f"claude-code/20261112-{RUN}"
+    assert board.text_content(f"{HEADING} .name") == board.own
     assert board.query_selector(f"{ROW} a.badge[aria-label^='demo']") is None and board.query_selector(f"{HEADING} a.chip:has-text(':3000')") is None
     published = opens_tab(board, lambda: board.click(f"{ROW} a.badge[aria-label^=':3000']"))
     assert published.url == f"{board.base}/published"
     # A server it runs that says its port is a button, its lamp lit once it answers: nothing answers the demo.
     assert board.query_selector(f"{HEADING} a.chip.live:has-text('demo') .lamp:not(.up)")
     assert not board.query_selector("a.chip.live:has-text(':3000')")
-    host = board.base.split("//", 1)[1]
-    # Where the chat's demo button opens (WEB-230).
-    assert board.get_attribute(f"{HEADING} a.chip:has-text('demo')", "href") == f"//{RUN}-5173.{host}/"
+    # Where the chat's demo button opens (WEB-230): the board is opened on loopback (WEB-332).
+    assert board.get_attribute(f"{HEADING} a.chip:has-text('demo')", "href") == f"http://{RUN}-5173.localhost:{port}/"
     board.publish([])  # its servers stopped
     board.wait_for_selector("a.badge[aria-label^=':3000']", state="detached")
     board.wait_for_selector("a.chip:has-text('demo')", state="detached")
@@ -93,20 +96,19 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
 
 def test_deleting_a_session_closes_its_tabs_and_only_its_own(board):
     board.resume()
+    board.wait_for_selector(".window.idle")
     session = opens_tab(board, lambda: board.click(".window .open"))
-    code = opens_tab(session, lambda: session.click("button[aria-label='VS Code']"))  # from the session's own page
-    assert f"/plugins/vs-code/{RUN}/?folder=" in code.url  # its run's own VS Code
     its_pr = opens_tab(board, lambda: board.click(f"{HEADING} a.chip:has-text('#3')"))
     issue = opens_tab(board, lambda: board.click("text=A bug"))
 
     delete(board)
-    for tab in (session, code, its_pr):
+    for tab in (session, its_pr):
         closes(tab, board)
     assert not issue.is_closed() and not board.is_closed()
 
 
 def test_deleting_a_session_closes_its_open_pull_request_only_when_its_option_is_picked(board):
-    """GH-16, WEB-296: the run's open #3 is the delete dialog's option; Close Session leaves it open."""
+    """WEB-296: the run's open #3 is the delete dialog's option; Close Session leaves it open."""
     board.resume()
     board.wait_for_selector(f"{HEADING} a.chip.fail")
     delete(board)  # Close Session
@@ -124,15 +126,15 @@ def test_deleting_a_session_closes_its_open_pull_request_only_when_its_option_is
         if board.actions.exists():
             break
         board.wait_for_timeout(100)
-    assert board.actions.read_text() == "github close-pr 3\n"
+    assert board.actions.read_text() == f"{board.lister} close-pr 3\n"
 
 
 def test_deleting_asks_about_a_pull_request_opened_since_the_page_last_looked(board):
     board.resume()
     board.wait_for_selector(f"{HEADING} a.chip.fail")
     said = json.loads(board.web_json.read_text())
-    said["run_items"].append({"ref": "#5", "title": "Just opened", "url": "u5", "branch": f"claude-code/20261112-{RUN}",
-                              "on_delete": {"plugin": "github", "action": "close-pr", "arg": "5", "ask": "Close #5 too?"}})
+    said["run_items"].append({"ref": "#5", "title": "Just opened", "url": "u5", "branch": board.own,
+                              "on_delete": {"plugin": board.lister, "action": "close-pr", "arg": "5", "ask": "Close #5 too?"}})
     write_whole(board.web_json, json.dumps(said))  # the stand-in job reads it every second
     delete(board)  # the page has not read the project's view again: the server has it refreshed (WEB-234)
     board.wait_for_selector(NOBODY)

@@ -1,33 +1,32 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { saveAuth, saveGroup, saveMachine } from '@ui/api/sessions';
+import { describe, expect, it, vi } from 'vitest';
+import { registerWithGoogle, saveAuth, saveGroup, saveMachine } from '@ui/api/sessions';
 import { rolesOf, SettingsDialog, type OpenSettings } from '@ui/components/settings/SettingsDialog';
 import type { ProjectConfig, RoleInfo } from '@ui/api/types';
 import { Notices } from '@ui/components/common/Notices';
 import { notify } from '@ui/lib/notices';
-import './notices';
+import { SignInRow } from '@ui/components/common/SignInButton';
+import '@testing/notices';
 
-const declared: ProjectConfig = { file: '/c/demo.json', exists: true, config: {}, kernel: { sections: [{ key: 'general', title: 'General' }], settings: [] }, agents: [], plugins: [] };
+// An agent's page part with a row of its own.
+vi.mock('@ui/plugins', async real => ({ ...await real(), AGENTS: [{ name: 'an-agent', Rows: [() => <SignInRow agent="an-agent" label="Sign in to An Agent" />] }] }));
+
+const declared: ProjectConfig = { exists: true, config: {}, kernel: { sections: [{ key: 'general', title: 'General' }], settings: [] }, agents: [], plugins: [] };
 const project = (opening: number): OpenSettings => ({ opening, project: '/p/demo', declared: { ...declared, config: { group: 'work' } }, groups: ['work'] });
 const path = () => [...document.querySelectorAll('.path .crumb, .path h2')].map(e => e.textContent);
 vi.mock('@ui/api/sessions', async real => ({ ...await real(), saveAuth: vi.fn(async () => ({})), saveMachine: vi.fn(async () => ({})),
-  saveGroup: vi.fn(async () => ({})) }));
+  saveGroup: vi.fn(async () => ({})), registerWithGoogle: vi.fn(async () => ({})),
+  getServer: vi.fn(() => new Promise(() => {})) }));  // the General sheet's section Server: ServerCard.test.tsx
 
-const machine: ProjectConfig = { ...declared, file: '/c/settings.json', config: { groups: ['work'], plugins: { 'ca-certs': { dir: '/certs' } }, agents: { claude: { homeDir: '/h' } } },
+const machine: ProjectConfig = { ...declared, config: { groups: ['work'], plugins: { 'certs': { dir: '/certs' } }, agents: { 'an-agent': { dir: '/h' } } },
   kernel: { sections: [{ key: 'general', title: 'General' }, { key: 'agents', title: 'Agents' }], settings: [] },
-  agents: [{ name: 'claude', title: 'Claude Code', section: 'agents', settings: [{ key: 'homeDir', label: 'Config directory', scope: 'system' }] }],
-  plugins: [{ name: 'ca-certs', description: 'Certs', scope: 'system', settings: [{ key: 'dir', label: 'Certificates directory', scope: 'system' }] },
-    { name: 'git-workspace', description: 'Git', scope: 'project', settings: [{ key: 'branchPrefix', label: 'Branch prefix', scope: 'group' }, { key: 'baseBranch', label: 'Base branch', scope: 'project' }] }] } as ProjectConfig;
-const sandbox: OpenSettings = { opening: 1, auth: { file: '/c/auth.json', exists: true, config: { gh: { type: 'pat', token: '***' } }, files: {}, types: {} }, machine };
+  agents: [{ name: 'an-agent', title: 'An Agent', section: 'agents', settings: [{ key: 'dir', label: 'Config directory', scope: 'system' }] }],
+  plugins: [{ name: 'certs', description: 'Certs', scope: 'system', settings: [{ key: 'dir', label: 'Certificates directory', scope: 'system' }] },
+    { name: 'cloner', description: 'Git', scope: 'project', settings: [{ key: 'branchPrefix', label: 'Branch prefix', scope: 'group' }, { key: 'cutFrom', label: 'Base branch', scope: 'project' }] }] } as ProjectConfig;
+const sandbox: OpenSettings = { opening: 1, google: { issuer: 'https://0.invalid', provider: null, key_sets: [{ keys: [] }], subjects: {} }, auth: { config: { gh: { type: 'pat', token: '***' } }, files: {}, types: {} }, machine };
 const cards = (c: Element) => [...c.querySelectorAll('[data-card]')].map(e => e.getAttribute('data-card'));
 
 describe('SettingsDialog', () => {
-  beforeEach(() => {
-    // jsdom's dialogs neither open nor close.
-    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.open = true; };
-    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.open = false; };
-  });
-
   it("opens over the page with a project's settings, and closes once there are none", () => {
     const props = { onClose: vi.fn(), onSaved: vi.fn() };
     const { rerender, container } = render(<SettingsDialog settings={project(1)} {...props} />);
@@ -51,19 +50,16 @@ describe('SettingsDialog', () => {
   it("is the sandbox's own settings without a project: your authentications and this machine's but its agents'", () => {
     const { container } = render(<SettingsDialog settings={sandbox} onClose={vi.fn()} onSaved={vi.fn()} />);
     expect(path()).toEqual(['General']);
-    expect(container.textContent).not.toContain('/c/auth.json');  // no file paths
-    expect(container.textContent).not.toContain('/c/settings.json');
     expect(container.querySelector("[data-card='auth'] .head h3")!.textContent).toBe('Authentications');
-    expect(cards(container)).toEqual(['auth', 'plugin-ca-certs', 'server']);  // the projects and the agents are the menu's own
-    expect([...container.querySelectorAll('.nav button')].map(b => b.textContent)).toEqual(['Authentications', 'ca-certs', 'Server']);
-    expect(screen.getByRole('button', { name: 'Update and restart', hidden: true })).toBeTruthy();  // the server's update: a row of its section
+    expect(cards(container)).toEqual(['auth', 'google', 'plugin-certs', 'server']);  // the projects and the agents are the menu's own
+    expect([...container.querySelectorAll('.nav button')].map(b => b.textContent)).toEqual(['Authentications', 'Google', 'certs', 'Server']);
   });
 
-  it("shows the role Resolve runs as on the General sheet: a dropdown of the roles by label, 'Ask each time' while unset (GH-19, WEB-184)", () => {
-    const github = { name: 'github', title: 'GitHub', scope: 'group',
-      settings: [{ key: 'resolveRole', type: 'role', label: 'Resolve issues as', scope: 'system', placeholder: 'Ask each time' }] };
+  it("shows the role Resolve runs as on the General sheet: a dropdown of the roles by label, 'Ask each time' while unset (WEB-184)", () => {
+    const forge = { name: 'forge', title: 'Forge', scope: 'group',
+      settings: [{ key: 'ownRole', type: 'role', label: 'Resolve issues as', scope: 'system', placeholder: 'Ask each time' }] };
     const roles = { ...declared, file: '/c/roles.json', config: { coder: { label: 'Coder' }, reviewer: {} } };
-    render(<SettingsDialog settings={{ ...sandbox, machine: { ...machine, plugins: [...machine.plugins, github] } as ProjectConfig, roles }}
+    render(<SettingsDialog settings={{ ...sandbox, machine: { ...machine, plugins: [...machine.plugins, forge] } as ProjectConfig, roles }}
       onClose={vi.fn()} onSaved={vi.fn()} />);
     const select = screen.getByRole('combobox', { name: 'Resolve issues as', hidden: true }) as HTMLSelectElement;
     expect([...select.options].map(o => o.textContent)).toEqual(['Ask each time', 'Coder', 'reviewer']);
@@ -74,23 +70,23 @@ describe('SettingsDialog', () => {
     vi.mocked(saveMachine).mockClear();
     const { container } = render(<SettingsDialog settings={{ opening: 1, agents: machine }} onClose={vi.fn()} onSaved={vi.fn()} />);
     expect(path()).toEqual(['Agents']);
-    expect(cards(container)).toEqual(['agents-claude-code']);  // a section per agent
-    expect(screen.getByRole('button', { name: 'Sign in to Claude' })).toBeTruthy();  // Claude's own row, under its settings
-    expect((container.querySelector("input[name='agents.claude.homeDir']") as HTMLInputElement).value).toBe('/h');
+    expect(cards(container)).toEqual(['agents-an-agent']);  // a section per agent
+    expect(screen.getByRole('button', { name: 'Sign in to An Agent' })).toBeTruthy();  // the agent's own row, under its settings
+    expect((container.querySelector("input[name='agents.an-agent.dir']") as HTMLInputElement).value).toBe('/h');
     await act(async () => fireEvent.submit(container.querySelector('form')!));
     expect(saveMachine).toHaveBeenCalledWith(machine.config);  // the rest of the file kept as it is
   });
 
   it("is a project group's settings: those of scope group alone, saved to the group", async () => {
-    const group = { ...machine, file: '/c/groups/work.json', config: { plugins: { 'git-workspace': { branchPrefix: 'bot' } } } };
+    const group = { ...machine, file: '/c/groups/work.json', config: { plugins: { 'cloner': { branchPrefix: 'bot' } } } };
     const onSaved = vi.fn();
     const { container } = render(<SettingsDialog settings={{ opening: 1, group: 'work', declared: group }} onClose={vi.fn()} onSaved={onSaved} />);
     expect(path()).toEqual(['Projects', 'work']);
-    expect(cards(container)).toEqual(['plugin-git-workspace']);
+    expect(cards(container)).toEqual(['plugin-cloner']);
     expect([...container.querySelectorAll('.fields label')].map(l => l.textContent)).toEqual(['Branch prefix']);
     expect(container.querySelector('button[role=switch]')).toBeNull();  // switched on or off in a project
     await act(async () => fireEvent.submit(container.querySelector('form')!));
-    expect(saveGroup).toHaveBeenCalledWith('work', { plugins: { 'git-workspace': { branchPrefix: 'bot' } } });
+    expect(saveGroup).toHaveBeenCalledWith('work', { plugins: { 'cloner': { branchPrefix: 'bot' } } });
     expect(onSaved).toHaveBeenCalled();
   });
 
@@ -112,6 +108,19 @@ describe('SettingsDialog', () => {
     expect(saveMachine).toHaveBeenCalledWith(machine.config);  // its agents' kept as they are
     expect(saveAuth).toHaveBeenCalledWith({ gh: { type: 'pat', token: '***' } });
     expect(onSaved).toHaveBeenCalled();
+  });
+
+  it("saves the provider's name at Google where it is another, and says why it is refused (AUTH-38)", async () => {
+    const onSaved = vi.fn();
+    const { container } = render(<SettingsDialog settings={sandbox} onClose={vi.fn()} onSaved={onSaved} />);
+    await act(async () => fireEvent.submit(container.querySelector('form')!));
+    expect(registerWithGoogle).not.toHaveBeenCalled();
+    fireEvent.change(container.querySelector("input[name='google.provider']")!, { target: { value: ' projects/1 ' } });
+    vi.mocked(registerWithGoogle).mockRejectedValueOnce(new Error("it ends before 'locations'"));
+    await act(async () => fireEvent.submit(container.querySelector('form')!));
+    expect(registerWithGoogle).toHaveBeenCalledWith('projects/1');
+    expect(screen.getAllByRole('alert').map(a => a.textContent)).toContain("it ends before 'locations'");
+    expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
   it('writes neither file when the JSON lacks one of them', async () => {
@@ -152,8 +161,8 @@ describe('SettingsDialog', () => {
     const roles = { ...declared, file: '/c/roles.json', config: { coder: {} },
       kernel: { sections: [{ key: 'general', title: 'General' }], settings: [
         { key: 'effort', label: 'Reasoning effort', scope: 'role' as const, type: 'enum' as const, agentTakes: true, choices: ['low', 'high'] }] },
-      agents: [{ name: 'claude', settings: [], takes: ['effort'] }, { name: 'copilot', settings: [], takes: [] }] };
-    const { container } = render(<SettingsDialog settings={{ opening: 1, roles, role: 'coder', groups: ['work', 'home'], groupAgents: { work: 'claude', home: 'copilot' } }}
+      agents: [{ name: 'an-agent', settings: [], takes: ['effort'] }, { name: 'another-agent', settings: [], takes: [] }] };
+    const { container } = render(<SettingsDialog settings={{ opening: 1, roles, role: 'coder', groups: ['work', 'home'], groupAgents: { work: 'an-agent', home: 'another-agent' } }}
       onClose={vi.fn()} onSaved={vi.fn()} />);
     expect(container.querySelector("select[name='groupSettings.work.effort']")).not.toBeNull();
     expect(container.querySelector("select[name='groupSettings.home.effort']")).toBeNull();
@@ -185,10 +194,10 @@ describe('SettingsDialog', () => {
 });
 
 describe('rolesOf', () => {
-  it('takes the project groups each role orchestrates from the server\'s answer, reading no role setting (WEB-292, ORC-83)', () => {
+  it('takes the project groups each role orchestrates from the server\'s answer, reading no role setting (WEB-292)', () => {
     const roles = { config: {
       lead: { groupSettings: { work: { orchestrates: true } } },
-      plugged: { groupSettings: { work: { plugins: { orchestrator: { enabled: true } } } } },
+      plugged: { groupSettings: { work: { plugins: { 'conductor': { enabled: true } } } } },
       coder: {},
     } } as unknown as ProjectConfig;
     expect(rolesOf(roles).roleOrchestrates).toEqual({});

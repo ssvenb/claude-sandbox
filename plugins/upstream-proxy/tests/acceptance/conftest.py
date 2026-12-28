@@ -1,5 +1,6 @@
 """upstream-proxy's acceptance tests: the plugin as a run's host stage runs it (support.harness's
-Sandbox.plugin), the sockets it hands the container, and the hosts the proxy then reaches.
+Sandbox.plugin), the routes it hands each container, a request on them over a tunnel of that
+container's (acceptance/credproxy.py's Door), and the hosts the proxy then reaches.
 
 The host proxy runs in a process of its own, with the run's environment. That environment points it
 at a stand-in network (`net`): an HTTP proxy on this machine (http_proxy, https_proxy) through which
@@ -9,27 +10,29 @@ the test's own (SSL_CERT_FILE, REQUESTS_CA_BUNDLE). What each host was asked is 
 sees which host a credential went to."""
 from __future__ import annotations
 
-import base64
 import datetime
 import glob
 import http.client
 import json
 import os
-import signal
-import socket
 import socketserver
 import ssl
 import threading
-import time
 import urllib.parse
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
+import jwt
 import pytest
+from support.standins import AN_AGENT, ANOTHER_AGENT
+from acceptance import on_its_own
+from acceptance.checkout import TOK
+from acceptance.credproxy import Door
+from acceptance.entered import of_the_project
+from acceptance.services import STATE, agents_creates, settings_of
 
 MOUNT = "/run/credential-proxy/upstream-proxy"
-PLACEHOLDER = "proxied-on-the-host"
 GOOGLE_HOSTS = ("oauth2.googleapis.com", "iamcredentials.googleapis.com", "sts.googleapis.com", "*.googleapis.com")
 
 
@@ -184,10 +187,6 @@ class Net:
         with self.lock:
             return [s for s in self.seen if s.host == host]
 
-    def hosts_reached(self) -> set:
-        with self.lock:
-            return {s.host for s in self.seen}
-
 
 def echo(seen: Seen):
     """An upstream that answers 200 with what it was asked."""
@@ -208,7 +207,7 @@ def net(tmp_path):
 class Google:
     """Google's token endpoint (application default credentials: an authorized user's refresh token),
     IAM's generateAccessToken (impersonation), STS (workload identity federation, access
-    boundaries) and the resource manager (a federated credential's project). Each token says how it was minted: ya29.user-<refresh token>, ya29.wif-<subject
+    boundaries) and the resource manager (a federated credential's project). Each token says how it was minted: ya29.user-<refresh token>, ya29.key-<the account whose key it is>, ya29.wif-<subject
     token>, ya29.sa-<account>-by-<the caller's token>, ya29.down-<the token downscoped>.
     `refuse[host] = status` makes that host refuse; `lifetime` is each token's, in seconds."""
 
@@ -226,8 +225,9 @@ class Google:
     def oauth(self, seen):
         if refused := self._refused(seen):
             return refused
+        whose = f"user-{seen.form['refresh_token']}" if "refresh_token" in seen.form else f"key-{jwt.decode(seen.form['assertion'], options={'verify_signature': False})['iss']}"
         return 200, {"Content-Type": "application/json"}, {
-            "access_token": f"ya29.user-{seen.form.get('refresh_token')}", "expires_in": self.lifetime,
+            "access_token": f"ya29.{whose}", "expires_in": self.lifetime,
             "token_type": "Bearer"}
 
     def iam(self, seen):
@@ -267,10 +267,10 @@ def google(net):
 # --- the run ----------------------------------------------------------------------------------
 
 @pytest.fixture
-def proxy_sb(sb, short_tmp, net):
-    """A project whose runs' host proxies live under a short TMPDIR, reach only the stand-in network,
-    and read `auth` (an authentication file only its owner may read) — application default
-    credentials: an authorized user's, refresh token "adc"."""
+def proxy_sb(sb, short_tmp, net, credentials_service):  # noqa: F811  the fixture, by name
+    """A project whose runs' host proxies live under a short TMPDIR and reach only the stand-in network; `.auth(entries)` enters the
+    authentications, `.credential(entry, file)` an entry's credentialFile (None: takes it out), each from then on; `.lay(entries)` such as no save would take. This machine's user has a Google login of
+    their own too, refresh token "adc", which nothing goes by (USR-14)."""
     sb.env["TMPDIR"] = str(short_tmp)
     sb.env.update(net.env())
     adc = sb.tmp / "adc.json"
@@ -278,23 +278,32 @@ def proxy_sb(sb, short_tmp, net):
                                "refresh_token": "adc"}))
     sb.env["GOOGLE_APPLICATION_CREDENTIALS"] = str(adc)
     sb.env["CLOUDSDK_CONFIG"] = str(sb.tmp / "no-gcloud")
-    # The settings directory (SET-31): auth.json, and where sb.config writes the sandbox's files.
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
-    sb.auth = lambda entries, mode=0o600: write_auth(sb, entries, mode)
+    settings_of(sb)
+    sb.auth = lambda entries: write_auth(sb, entries)
+    sb.credential = lambda entry, file: write_credential(sb, entry, file)
+    sb.lay = credentials_service.lay_authentications
     sb.auth({})
-    yield sb
-    for pid_file in glob.glob(f"{short_tmp}/credential-proxy-*/proxy.pid"):
-        try:
-            os.kill(int(open(pid_file).read()), signal.SIGKILL)
-        except (OSError, ValueError):
-            pass
+    return sb
 
 
-def write_auth(sb, entries: dict, mode: int = 0o600) -> Path:
-    file = Path(sb.env["SANDBOX_SETTINGS_DIR"]) / "auth.json"  # the settings directory's (SET-31)
+def write_auth(sb, entries: dict) -> None:
+    file = settings_of(sb) / "auth.json"
     file.write_text(json.dumps(entries))
-    file.chmod(mode)
-    return file
+    file.chmod(0o600)
+    if hasattr(sb, "enter"):  # once there are services to keep it (services.py's Pending)
+        sb.enter()
+
+
+def write_credential(sb, entry: str, file: dict | None) -> None:
+    place = settings_of(sb) / "auth-files" / entry / "credential"
+    place.parent.mkdir(parents=True, exist_ok=True)
+    if file is None:
+        place.unlink()
+    else:
+        place.write_text(json.dumps(file))
+        place.chmod(0o600)
+    if hasattr(sb, "enter"):
+        sb.enter()
 
 
 def routes_config(*routes, **settings) -> dict:
@@ -309,37 +318,39 @@ def proxy_dirs(sb) -> list[str]:
     return glob.glob(f"{sb.env['TMPDIR']}/credential-proxy-{os.getuid()}-*")
 
 
-def mounted(stage, target: str = MOUNT) -> Path:
-    """The host directory the sandbox gets mounted at `target` (its spec's mount entry)."""
-    for entry in stage.spec.entries:
-        if entry.startswith("mount:"):
-            _, _, mount_target, source = entry.split(":", 3)
-            if mount_target == target:
-                return Path(source)
-    raise AssertionError(f"nothing mounted at {target}: {stage.spec.entries}")
+def run_of(stage) -> str:
+    """The run's id on the services (SVC-34), as the driver interface names it."""
+    from interfaces.driver.host.credentials import service_run
+    return service_run(stage.env["RUN_ID"], stage.env.get("PROJECT_CONFIG_FILE") or os.getcwd())
 
 
-class _Unix(http.client.HTTPConnection):
-    def __init__(self, path: str, timeout: float):
+def handed(stage, siblings: bool = False) -> dict | None:
+    """{route: its port} of the file `routes` that the sandbox, or a container beside it, is handed at MOUNT (ARCHITECTURE.md: a line `<port> <route> <brief>`
+    each), which is all there is of the plugin's there, a secret (PLG-70) and no directory of the host; None where it is handed nothing."""
+    lines = stage.spec.spec_of("upstream-proxy") if siblings else stage.spec.entries
+    its = [line for line in lines if MOUNT in line.split(":")[1:3]]
+    if not its:
+        return None
+    assert len(its) == 1 and its[0].startswith(f"secret:{MOUNT}:"), f"UPX-03, SVC-13: at {MOUNT} there is not a secret with the routes, but {its}"
+    folder = Path(stage.env["HOME"]) / STATE / "sessions/secrets" / its[0].rpartition(":")[2].removeprefix("sandbox/")
+    assert [f.name for f in folder.iterdir()] == ["routes"], f"UPX-03: {sorted(f.name for f in folder.iterdir())}"
+    words = [line.split() for line in (folder / "routes").read_text().splitlines()]
+    assert all(len(w) == 3 and w[2] in ("0", "1") for w in words), words
+    return {w[1]: int(w[0]) for w in words}
+
+
+def door(stage, route: str = "api", who: str = "container") -> Door:
+    """The plugin's route as the run's agent's container has it, or (`sibling`) one beside that."""
+    return Door(Path(stage.env["HOME"]), run_of(stage), "upstream-proxy", route, who)
+
+
+class _Tunnelled(http.client.HTTPConnection):
+    def __init__(self, to: Door, timeout: float):
         super().__init__("127.0.0.1", timeout=timeout)
-        self.unix = path
+        self.to = to
 
     def connect(self):
-        # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and the
-        # credential proxy's run directories lie deep in HOME (CPX-01).
-        import tempfile
-        link = Path(tempfile.mkdtemp(prefix="ux-", dir="/tmp")) / "d"
-        link.symlink_to(Path(self.unix).parent)
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(self.timeout)
-        try:
-            self.sock.connect(str(link / Path(self.unix).name))
-        except OSError:
-            self.sock.close()
-            raise
-        finally:
-            link.unlink()
-            link.parent.rmdir()
+        self.sock = self.to.tunnel(self.timeout)
 
 
 @dataclass
@@ -353,10 +364,10 @@ class Answer:
         return json.loads(self.body)
 
 
-def ask(sock: Path, method: str = "GET", target: str = "/", headers: dict | None = None, body=None,
+def ask(to: Door, method: str = "GET", target: str = "/", headers: dict | None = None, body=None,
         chunked: bool = False, timeout: float = 30) -> Answer:
-    """One request over a route's socket, its target sent as it is."""
-    conn = _Unix(str(sock), timeout)
+    """One request on a route, over a tunnel of its own, its target sent as it is."""
+    conn = _Tunnelled(to, timeout)
     try:
         conn.putrequest(method, target, skip_host=True, skip_accept_encoding=True)
         headers = {"Host": "127.0.0.1:18080", **(headers or {})}
@@ -384,23 +395,10 @@ def ask(sock: Path, method: str = "GET", target: str = "/", headers: dict | None
         conn.close()
 
 
-def wait_for(check, timeout: float = 10.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if check():
-            return True
-        time.sleep(0.05)
-    return False
-
-
-def basic(user: str, password: str) -> str:
-    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
-
-
 def serve(sb, *routes, asks=(), during=None, settings=None, **env):
     """A run of the project with these routes (and the plugin's other `settings`): while it lasts,
     each of `asks` (ask()'s arguments, `route` the route's name, the first's by default) is sent over
-    the socket the sandbox is handed, then `during(stage)`. The run, and the answers in order."""
+    a tunnel of the sandbox's, then `during(stage)`. The run, and the answers in order."""
     sb.config(routes_config(*routes, **(settings or {})))
     answers = []
 
@@ -408,7 +406,7 @@ def serve(sb, *routes, asks=(), during=None, settings=None, **env):
         for a in asks:
             a = dict(a)
             name = a.pop("route", routes[0]["name"])
-            answers.append(ask(mounted(stage) / f"{name}.sock", **a))
+            answers.append(ask(door(stage, name), **a))
         if during is not None:
             during(stage)
     return sb.plugin("upstream-proxy", during=meanwhile, **env), answers
@@ -418,12 +416,12 @@ def serve(sb, *routes, asks=(), during=None, settings=None, **env):
 def upx():
     """The helpers above, for the tests (a conftest is not theirs to import)."""
     import types
-    return types.SimpleNamespace(route=route, config=routes_config, ask=ask, mounted=mounted, dirs=proxy_dirs,
-                                 wait_for=wait_for, basic=basic, serve=serve, MOUNT=MOUNT, PLACEHOLDER=PLACEHOLDER)
+    return types.SimpleNamespace(route=route, config=routes_config, ask=ask, door=door, handed=handed, run_of=run_of, dirs=proxy_dirs,
+                                 serve=serve, MOUNT=MOUNT)
 
 
 @pytest.fixture
-def run_sh(sb, short_tmp):
+def run_sh(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by name
     """run.sh as the session daemon starts it (runs.command()), its docker a stand-in, and an agent
     run(agent, plugin_settings): the finished run (its stdout, stderr, status) and the sandbox's
     create body (None where it made none)."""
@@ -432,25 +430,26 @@ def run_sh(sb, short_tmp):
     from support.harness import FakeDocker
 
     from interfaces.driver.host import runs
+    on_its_own.a_checkout(sb, "plugins/upstream-proxy", credentials_service)
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
-    auth = sb.tmp / "auth.json"
-    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}, "ds": {"type": "api-key", "key": "k"},
-                                "cp": {"type": "copilot-token", "token": "c"}}))
+    auth = settings_of(sb) / "auth.json"
+    auth.write_text(json.dumps({**TOK, "other": {"type": "another-agent-token", "token": "c"}}))
     auth.chmod(0o600)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
+    settings_of(sb)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
 
     def run(agent: str, settings: dict | None):
         config = {"agentVersion": "1.2.3", "agent": agent,
-                  "agents": {"claude": {"homeMount": False, "auth": "tok"}, "copilot": {"homeMount": False, "auth": "cp"},
-                             "deepseek": {"auth": "ds"}}}
+                  "agents": {AN_AGENT: {"auth": "tok"}, ANOTHER_AGENT: {"auth": "other"}}}
         if settings is not None:
             config["plugins"] = {"upstream-proxy": settings}
         sb.config(config)
-        done = subprocess.run(runs.command(), cwd=sb.cwd, env=sb._env({"AGENT": agent}), capture_output=True,
+        done = subprocess.run([*runs.command(), *of_the_project([])], cwd=sb.cwd, env=sb._env({"AGENT": agent}), capture_output=True,
                               text=True, timeout=120, check=False)
-        created = FakeDocker(sb.tmp / "fake-docker").created()
-        return done, (created[-1] if created else None)
+        created = agents_creates(FakeDocker(sb.tmp / "fake-docker").calls())
+        return done, ({**created[-1][2], "name": created[-1][1]} if created else None)
     return run
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+
+standins = on_its_own.standins("plugins/upstream-proxy")

@@ -2,13 +2,11 @@ import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dashboard from '@ui/pages/Dashboard';
 import { fireEvent } from '@testing-library/react';
-import { item, project, REFUSED, refusal, serve, session, state } from './fixtures';
-import { shown } from './notices';
+import { item, project, REFUSED, refusal, serve, session, state } from '@testing/fixtures';
+import { shown } from '@testing/notices';
 
 describe('Dashboard', () => {
   beforeEach(() => {
-    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };  // jsdom has no dialogs
-    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
     const orchestrator = session({ id: 'o', project: '', group: 'work', run_id: 'ffffff', title: 'Split it up' });
     const ended = session({ id: 'e', project: '', group: 'work', run_id: 'eeeeee', title: 'Earlier', exit: 0 });
     const child = session({ id: 'c', run_id: 'cccccc', parent: 'ffffff', title: 'Fix the login' });
@@ -85,13 +83,13 @@ describe('Dashboard', () => {
     const heading = container.querySelector('.running .branch h4')!;
     expect([...heading.querySelectorAll('a.chip')].map(a => a.textContent)).toEqual(['✓#3', 'demo']);
     const tag = heading.querySelectorAll<HTMLAnchorElement>('a.chip')[1]!;
-    expect(tag.getAttribute('href')).toBe(`//aaaaaa-5173.${location.host}/`);  // the chat's demo button's address (WEB-230)
+    expect(tag.getAttribute('href')).toBe(`http://aaaaaa-5173.${location.host}/`);  // the chat's demo button's address (WEB-230)
     // Never on a window (WEB-32); what else a session publishes stays on its own, its branch known or not.
     expect([...container.querySelectorAll('.running .window a.badge')].map(a => a.getAttribute('aria-label'))).toEqual(['Server :3000, starting', 'Server :3000, starting']);
     expect(container.querySelector('.running .branch.none')!.textContent).not.toContain('demo');  // branch not known (WEB-231)
     expect([...container.querySelectorAll('.running a.chip.live')].filter(a => a.textContent === 'demo')).toHaveLength(1);
     fireEvent.click(tag, { button: 0 });
-    expect(opened.location.replace).toHaveBeenCalledWith(`//aaaaaa-5173.${location.host}/`);
+    expect(opened.location.replace).toHaveBeenCalledWith(`http://aaaaaa-5173.${location.host}/`);
   });
 
   it("leaves out the running-now side while only a project group's run is running, letting the projects take the width (WEB-33)", async () => {
@@ -126,7 +124,7 @@ describe('Dashboard', () => {
     expect(server.calls.filter(([key]) => key === 'POST /api/sessions')).toEqual([]);
   });
 
-  it("opens the start box from a pull request's Start from this branch on a new branch cut from its branch, which the run is started with (WEB-274, GW-40)", async () => {
+  it("opens the start box from a pull request's Start from this branch on a new branch cut from its branch, which the run is started with (WEB-274)", async () => {
     const pr = item({ url: 'https://example.com/pr/4', ref: '#4', title: 'By hand', branch: 'fix/by-hand', section: 'Pull requests' });
     const server = serve({
       'GET /api/state': state([], ['demo'], ['work'], { demo: 'work' }),
@@ -204,7 +202,7 @@ describe('Dashboard', () => {
 
   describe("an issue's Resolve", () => {
     const issue = (role?: string) => item({ url: 'https://example.com/issues/7', ref: '#7', title: 'Login fails',
-      start: { label: 'Resolve', task: 'Resolve GitHub issue #7.', ...(role ? { role } : {}) } });
+      start: { label: 'Resolve', task: 'Resolve Forge issue #7.', ...(role ? { role } : {}) } });
     const roles = [{ name: 'coder', label: 'Coder', description: 'Codes.', orchestrates: [] }, { name: 'lead', label: 'Lead', orchestrates: ['work'] }];
     const board = (role?: string, them = roles) => {
       const server = serve({
@@ -230,21 +228,21 @@ describe('Dashboard', () => {
       expect(started(server)).toEqual([]);
       await resolveIt();
       fireEvent.click(await screen.findByRole('button', { name: /Coder/ }));
-      await vi.waitFor(() => expect(started(server)).toEqual([{ project: 'demo', kind: 'run', role: 'coder', task: 'Resolve GitHub issue #7.' }]));
+      await vi.waitFor(() => expect(started(server)).toEqual([{ project: 'demo', kind: 'run', role: 'coder', task: 'Resolve Forge issue #7.' }]));
     });
 
     it("starts the project group's run on the project, told the project and its repo, as a role orchestrating it, set or picked (WEB-176, WEB-181, WEB-182)", async () => {
       const server = board('lead');
       await resolveIt();
       await vi.waitFor(() => expect(started(server)).toEqual([{ group: 'work', project: 'demo', kind: 'run', role: 'lead',
-        task: 'This is for the project demo (repo: https://github.com/o/demo): start the sessions on it there.\n\nResolve GitHub issue #7.' }]));
+        task: 'This is for the project demo (repo: https://github.com/o/demo): start the sessions on it there.\n\nResolve Forge issue #7.' }]));
       expect(screen.queryByRole('dialog', { name: 'Resolve: as which role?' })).toBeNull();  // set: not asked
     });
 
     it('runs as the one role there is without asking (WEB-179)', async () => {
       const server = board(undefined, [roles[0]!]);
       await resolveIt();
-      await vi.waitFor(() => expect(started(server)).toEqual([{ project: 'demo', kind: 'run', role: 'coder', task: 'Resolve GitHub issue #7.' }]));
+      await vi.waitFor(() => expect(started(server)).toEqual([{ project: 'demo', kind: 'run', role: 'coder', task: 'Resolve Forge issue #7.' }]));
     });
 
     it('starts nothing on a role there is not, saying so (WEB-180)', async () => {
@@ -254,7 +252,7 @@ describe('Dashboard', () => {
       expect(started(server)).toEqual([]);
     });
 
-    it("says why the server refused the start, at the issue, and opens no session (DEV-85)", async () => {
+    it("says why the server refused the start, at the issue, and opens no session (DEV_85)", async () => {
       const server = board('coder');
       server.routes['POST /api/sessions'] = refusal();
       await resolveIt();
@@ -266,7 +264,7 @@ describe('Dashboard', () => {
     });
   });
 
-  it("says why the server refused to resume an ended session, at that session, which stays to resume later (DEV-85)", async () => {
+  it("says why the server refused to resume an ended session, at that session, which stays to resume later (DEV_85)", async () => {
     const ended = session({ id: 'gone', run_id: 'r1', title: 'Fix the board', exit: 0, resumable: true });
     const server = serve({
       'GET /api/state': state([ended], ['demo']),

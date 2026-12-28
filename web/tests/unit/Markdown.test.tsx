@@ -31,7 +31,7 @@ describe('Markdown', () => {
     expect(el.querySelector('.code code')!.textContent).toBe('const a = 1;');
   });
 
-  it("draws GitHub's tables in a scroller, task lists and two-tilde strikethrough only", () => {
+  it("draws Forge's tables in a scroller, task lists and two-tilde strikethrough only", () => {
     const el = md('| a |\n|---|\n| 1 |\n\n- [x] done\n\n~~gone~~ ~5 min');
     expect(el.querySelector('.scroller > table')).toBeTruthy();
     expect(el.querySelector('input[type=checkbox]')).toBeTruthy();

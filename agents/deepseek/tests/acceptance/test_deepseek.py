@@ -1,6 +1,6 @@
 """Acceptance tests: REQUIREMENTS.md › Agents › deepseek (AGT-52, AGT-53, AGT-56, AGT-57, AGT-60..AGT-62,
 AGT-66, AGT-88), through the sandbox's run (the run process every driver starts), the chat bridge
-(chat.mjs, DeepSeek Harness's SDK stood in for: tests/stubs/sdk) with what the run handed the
+(chat.mjs, DeepSeek Harness's SDK stood in for: agents/deepseek/tests/sdk) with what the run handed the
 container, and the driver interface's forget_run (what a driver calls once a run is deleted for good).
 """
 import json
@@ -8,7 +8,7 @@ import shutil
 
 import pytest
 
-from acceptance.test_agent_settings import provider_plugin
+from acceptance.machine import provider_plugin
 
 needs_node = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 V4_PRO, FLASH = "deepseek-v4-pro", "deepseek-v4-flash"  # of what the SDK's stand-in offers
@@ -60,7 +60,7 @@ def test_agt88_a_plugins_credentials_leave_no_route_nor_placeholder_of_the_agent
 
 @pytest.mark.parametrize("api_url, upstream", [(None, "https://api.deepseek.com"),
                                                ("https://gateway.example.com/deepseek", "https://gateway.example.com/deepseek"),
-                                               ("http://127.0.0.1:8080/", "http://127.0.0.1:8080")],
+                                               ("http://192.0.2.1:8080/", "http://192.0.2.1:8080")],
                          ids=["default", "a path prefix", "http"])
 def test_agt60_agt61_the_deepseek_route_goes_to_the_profiles_api_url(machine, api_url, upstream):
     """AGT-60, AGT-61: an api-key: a deepseek route to the profile's apiUrl (default

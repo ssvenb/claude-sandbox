@@ -1,6 +1,8 @@
 """The web's fixtures: its pages built, the server in a subprocess, chats on the stand-in run.sh, an
 agent that signs in. Registered for every test by the root conftest.py."""
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -8,19 +10,24 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
-from support.harness import REPO, host_environment
+from support import plans
+from support.harness import REPO, checkout, fake_engine
+from support.standins import AN_AGENT, beside, pages_driver
 
-sys.path.insert(0, str(REPO / "drivers/web"))
+sys.path.insert(0, str(pages_driver()))
 from domain import sessions, state
-from infra import paths
-from support.web import STUB, UI, build_ui, vscode_engine  # noqa: F401
+from support.web import STUB, UI, build_ui, signed_in, switched_on, vscode_engine  # noqa: F401
 
 from interfaces.driver.host import runs
 from interfaces.driver.host import sessions as held
+from interfaces.service.host.sandbox import RunSandbox
+from services.interface import wire
 from services.sandbox.host import daemon as session_daemon_
-from acceptance.services import POLL, SANDBOX, prepare, service_daemon
+from acceptance.entered import lay
+from acceptance.services import ADDRESSES, AGENT, POLL, SANDBOX, drop_block, host_environment, new_block, prepare, service_daemon, until as until_
 
 
 @pytest.fixture(scope="session")
@@ -28,29 +35,55 @@ def ui_dist():
     return build_ui()
 
 
+def from_checkout(dest, standins) -> Path:
+    """The checkout that a server and its services run from: this one, or for a component's own tests a copy with the stand-in plugins and agents, and the component itself
+    (support/standins.py), the pages' driver and their build."""
+    if standins is None:
+        return REPO
+    made = checkout(dest, *beside(standins)).root
+    links = {one.name: one.resolve() for one in (made / "plugins").iterdir()}  # a directory of the test's own, which may put a plugin beside them
+    (made / "plugins").unlink()
+    (made / "plugins").mkdir()
+    for name, one in links.items():
+        (made / "plugins" / name).symlink_to(one)
+    shutil.copytree(pages_driver(), made / "drivers" / pages_driver().name, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    (made / UI.name).mkdir()
+    (made / UI.name / "dist").symlink_to(UI / "dist")
+    return made
+
+
+PORT = next(f["name"] for f in json.loads((pages_driver() / "driver.json").read_text())["flags"] if re.fullmatch(r"\w+\.port", f.get("option", "")))  # its program's flag, as its manifest calls it
+
+
 @pytest.fixture
-def ui(tmp_path, ui_dist):
+def ui(tmp_path, ui_dist, standins):
+    root = from_checkout(tmp_path / "checkout", standins)
     project = tmp_path / "proj"
     project.mkdir()
-    listing = tmp_path / ".config/claude-sandbox/projects"  # the settings directory's (SET-31), HOME's default
+    listing = tmp_path / ".config/claude-sandbox/projects"  # what is laid with the services that keep it (acceptance/entered.py)
     listing.mkdir(parents=True)
-    # A plugin is off until switched on: VS Code and git-workspace by the project (GW-01); its repo the project file's own (CFG-04).
-    (listing / "proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git",
-                                                   "plugins": {"git-workspace": {"enabled": True}, "vs-code": {"enabled": True}}}))
+    # A plugin is off until switched on; its repo is the project file's own (CFG-04).
+    (listing / "proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": switched_on(root / "plugins")}))
     (tmp_path / ".config/claude-sandbox/groups").mkdir()
-    (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({"plugins": {"git-workspace": {"branchGuard": True}}}))
+    (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({"agent": AN_AGENT} if standins else {}))
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
-    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
+    env = {"PATH": f"{tmp_path}/bin:{os.path.dirname(sys.executable)}:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
+           ADDRESSES: os.environ[ADDRESSES],  # the environment file does not say it (INST-90)
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")}
     host_environment(tmp_path, env)
+    signed_in(tmp_path)
+    lay(tmp_path, tmp_path / ".config/claude-sandbox")
     # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer (INST-142).
-    sandbox = service_daemon(tmp_path, SANDBOX, env)
-    # And its polling service, as its unit has it answer (POLL-01: no client starts one).
-    polling = service_daemon(tmp_path, POLL, env)
-    proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", listing,
-                             ], stdout=subprocess.PIPE, text=True, env=env)
+    sandbox = service_daemon(tmp_path, SANDBOX, env, root=root)
+    # And its polling service, as its container has it answer (POLL-01: no client starts one).
+    polling = service_daemon(tmp_path, POLL, env, root=root)
+    # And the agent service, which has the agents' commands run (AGS-11).
+    agents = service_daemon(tmp_path, AGENT, env, root=root)
+    # And the credentials service, which keeps the authentications (AUTH-01).
+    credentials = service_daemon(tmp_path, ("credentials", "credentials"), env, root=root)
+    proc = subprocess.Popen([sys.executable, root / pages_driver().relative_to(REPO) / "main.py", PORT, "0"], stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
 
     def call(path, body=None, method=None, **headers):
@@ -59,6 +92,7 @@ def ui(tmp_path, ui_dist):
             return urllib.request.urlopen(req, timeout=30)
         except urllib.error.HTTPError as e:
             return e
+    call.root = root
     call.project, call.tmp = "proj", tmp_path
 
     def viewed(test=lambda v: True, within=30):
@@ -80,35 +114,52 @@ def ui(tmp_path, ui_dist):
     proc.terminate()
     proc.wait(5)
     # The session daemon and the polling service outlive the server, as they should: this test's go with the test.
-    for daemon in (sandbox, polling):
+    for daemon in (sandbox, agents, credentials, polling):
         if daemon is not None:
             daemon.stop()
+    proc.stdout.close()
+    fake_engine.stop(env["DOCKER_HOST"])
 
 
 @pytest.fixture
-def session_daemon(monkeypatch):
+def session_daemon(monkeypatch, request):
     """The sandbox service's daemon (the session daemon) in this process, in a HOME of its own (a short
-    path), and the server asking that one (never yours): `.all` are its sessions, `.of(s)` the one a
-    server's session mirrors."""
+    path), which is the server's too: it asks that one (never yours) for its sessions and the runs' records.
+    `.all` are its sessions, `.of(s)` the one a server's session mirrors; `.docker` the stand-in Docker its sessions' containers are in."""
     import os
     import tempfile
-    from pathlib import Path
+    block = None
+    if "credentials_service" in request.fixturenames:  # an acceptance test's: its ports first
+        request.getfixturevalue("credentials_service")
+    else:
+        block = new_block()
     home = Path(tempfile.mkdtemp(prefix="wd-", dir="/tmp"))
     prepare(home, {"PATH": os.environ["PATH"]})
     monkeypatch.setattr(session_daemon_, "SETTLE", 0.01)
+    standing = plans.docker()
+    docker = standing.__enter__()
+    for name, value in docker.named.items():  # its own environment's say (RTM-02), which is this process's
+        monkeypatch.setenv(name, value)
     served = session_daemon_.Sandbox()
-    served.start({"HOME": str(home), "PATH": os.environ["PATH"]})
-    monkeypatch.setattr(paths, "STATE", served.dir)
-    served.all = served.sessions
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], ADDRESSES: os.environ[ADDRESSES]}
+    served.address = wire.address("sandbox", env)  # the test's own port, not its manifest's (SVC-71)
+    served.start(env)
+    monkeypatch.setenv("HOME", str(home))
+    served.all, served.docker = served.sessions, docker
     served.of = lambda s: served.all.get(s.id)
     threading.Thread(target=served.serve, daemon=True).start()
     monkeypatch.setattr(sessions.daemon, "client", held.Sessions(env={**os.environ, "HOME": str(home)}))
+    env = {**os.environ, "HOME": str(home)}
+    monkeypatch.setattr(runs, "RunSandbox", lambda: RunSandbox(None, env))  # what a run's container is asked of, too
     monkeypatch.setattr(state, "sessions", {})
     sessions.following.clear()
     yield served
     sessions.following.set()  # a server that followed it (restore()) stops
     served.stop()
+    standing.__exit__(None, None, None)
     shutil.rmtree(home, ignore_errors=True)
+    if block is not None:
+        drop_block(block)
 
 
 @pytest.fixture
@@ -118,13 +169,10 @@ def chat(tmp_path, monkeypatch, session_daemon):
     stub = tmp_path / "run.sh"
     shutil.copy(STUB, stub)
     stub.chmod(0o755)
-    docker = tmp_path / "bin/docker"
-    docker.parent.mkdir()
-    # Docker answers (revive() waits on it after a restart); the rest does nothing.
-    docker.write_text("#!/bin/sh\n[ \"$1\" != info ] || echo '{\"Runtimes\": {}}'\n")
-    docker.chmod(0o755)
+    (tmp_path / "bin").mkdir()  # a test's own programs
     monkeypatch.setattr(runs, "command", lambda: [str(stub)])  # what a session's process is
-    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
+    start_plans = plans.stand_in(monkeypatch)  # of no project there is
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin:{session_daemon.docker.named['PATH'].partition(':')[0]}:/usr/bin:/bin")
     monkeypatch.setenv("STUB_BOOT", "0.05")
     started = []
 
@@ -143,32 +191,10 @@ def chat(tmp_path, monkeypatch, session_daemon):
                     return real
             time.sleep(0.02)
         raise AssertionError(f"still {real and real.status()}: {real and real.events[-3:]}")
-    start.until, start.tmp, start.real, start.daemon = until, tmp_path, session_daemon.of, session_daemon
+    start.until, start.tmp, start.real, start.daemon, start.plans = until, tmp_path, session_daemon.of, session_daemon, start_plans
     yield start
     live = session_daemon.all.live()
     for real in live:
         real.stop()
-    for real in live:
-        for _ in range(500):
-            if real.exit is not None:
-                break
-            time.sleep(0.02)
+    assert until_(lambda: all(real.exit is not None for real in live), 20)
     state.sessions.clear()
-
-
-@pytest.fixture
-def signing_agent(tmp_path, monkeypatch):
-    """An agent whose `signIn` is `cli login`: like `claude auth login`, it prints its link (in an OSC 8
-    hyperlink), then takes the code from stdin. `cli` is put in tmp_path; the caller puts it on a PATH."""
-    agents = tmp_path / "agents"
-    (agents / "a").mkdir(parents=True)
-    (agents / "a/agent.json").write_text(json.dumps({"signIn": ["cli", "login"]}))
-    (agents / "b").mkdir()
-    (agents / "b/agent.json").write_text("{}")
-    from interfaces.agent.host import agents as agent_interface
-    monkeypatch.setattr(agent_interface, "ROOT", agents)  # where the driver interface's catalog finds agents (SEC-28: no AGENT_ROOT)
-    cli = tmp_path / "cli"
-    cli.write_text("#!/bin/sh\nprintf 'Opening\\nvisit: \\033]8;;https://claude.com/x?a=1\\007https://claude.com/x?a=1\\033]8;;\\007\\n'\n"
-                   "printf 'Paste code here if prompted > '\nread c\n[ \"$c\" = good ] || { echo 'Bad code'; exit 1; }\n")
-    cli.chmod(0o755)
-    return cli

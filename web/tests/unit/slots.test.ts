@@ -7,8 +7,8 @@ describe('slots', () => {
     let held: JsonObject | undefined;
     const s = slot(create => (create ? (held ??= {}) : held), 'agent');
     expect(s.get()).toBeUndefined();
-    s.set('claude');
-    expect(held).toEqual({ agent: 'claude' });
+    s.set('an-agent');
+    expect(held).toEqual({ agent: 'an-agent' });
     s.set(undefined);
     expect(held).toEqual({});
   });

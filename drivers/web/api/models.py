@@ -74,7 +74,7 @@ class Upload(Shape):
 
 class NewSession(Shape):
     """A session to start: a project's, or a project group's (an orchestrator), on one of the group's projects or none."""
-    project: Optional[str] = Field(None, description="The project it runs on; with group, the project the group's run is started on (ORC-231)")
+    project: Optional[str] = Field(None, description="The project it runs on; with group, the project the group's run is started on")
     group: Optional[str] = Field(None, description="The project group it runs for instead: an orchestrator, which starts sessions on the group's projects")
     kind: SessionKind
     run_id: Optional[str] = None
@@ -82,7 +82,7 @@ class NewSession(Shape):
     images: Optional[List[Picture]] = None
     role: Optional[str] = Field(None, description="The role it runs as, any; the first without")
     branch: Optional[str] = Field(None, description="An existing branch its run works on (a pull request's) instead of one of its own")
-    base: Optional[str] = Field(None, description="The branch its run's own new branch is cut from (run.sh --base, GW-40)")
+    base: Optional[str] = Field(None, description="The branch its run's own new branch is cut from (run.sh --base)")
     ui: Literal["chat"] = Field("chat", description='Every session is a chat')
 
 
@@ -139,13 +139,30 @@ class Failed(Shape):
     failed: List[str] = Field(description='The urls whose tidying up failed')
 
 
-class SignInLink(Shape):
-    url: str
+class SignInStep(Shape):
+    """A line of a sign-in's start: what the build of the agent's image prints, where it is built first (WEB-339); last the page to sign in at, or why there is none;
+    where the sign-in shows the code to type in there itself (WEB-344), that with it, and last what failed of the agent's follow-up, once it is through."""
+    building: str | None = None
+    url: str | None = None
+    code: str | None = None
+    warning: str | None = None
+    error: str | None = None
 
 
 class SignedIn(Shape):
     """Signed in; what failed of the agent's follow-up to it ("" where nothing did: WEB-277)."""
     warning: str
+
+
+class SignInOf(Shape):
+    """An agent that has a sign-in."""
+    name: str
+    code: Literal["asked", "shown"] = Field(description="Whether its page ends on a code, asked for here, or the sign-in shows one to type in there")
+    used: bool = Field(description="Whether a project group runs it with no `auth` in its profile")
+
+
+class SignIns(Shape):
+    agents: List[SignInOf]
 
 
 class SignInStatus(Shape):
@@ -167,15 +184,9 @@ class PluginSuggestions(RootModel[Dict[str, Any]]):
     """What a plugin's `suggest` printed: a JSON object of its own, for its own control."""
 
 
-class UnitRestartFailed(Shape):
-    unit: str = Field(description="A unit a driver declares, other than the server's own")
-    message: str = Field(description='What systemd said when it refused or failed to restart it')
-
-
-class Synced(Shape):
-    restarting: bool = Field(description='Under systemd: the server restarts itself')
-    failed: List[UnitRestartFailed] = Field(
-        description="The drivers' units whose restart was refused or failed, or that were not restarted: the update is not applied in full")
+class ServerInfo(Shape):
+    commit: str = Field(description='The commit the server runs; "unknown" where nothing says')
+    update: List[str] = Field(description="The commands that update it, run in the checkout in this order")
 
 
 class PluginResult(Shape):
@@ -189,13 +200,14 @@ class Start(Shape):
 
 
 class Item(Shape):
-    """Something a plugin lists for a project or a run: a pull request, an issue, a published port."""
+    """Something a plugin lists for a project or a run: a pull request, an issue, a server it runs."""
     url: str
     title: str
     ref: Optional[str] = None
-    port: Optional[int] = Field(None, description="The port a running session serves it on: a live server (dev-server's demo)")
-    up: Optional[bool] = Field(None, description='It answers yet: a demo is published before its server listens')
-    demo: Optional[bool] = Field(None, description="It is the run's demo (dev-server's, DEV-74): the dashboard shows it on its branch's heading (WEB-229)")
+    port: Optional[int] = Field(None, description="The port a running session serves it on: a live server (the run's demo, say)")
+    up: Optional[bool] = Field(None, description='It answers yet: a demo is listed before its server listens')
+    unavailable: Optional[str] = Field(None, description='Why it cannot be opened, in place of its url (WEB-331)')
+    demo: Optional[bool] = Field(None, description="It is the run's demo: the dashboard shows it on its branch's heading (WEB-229)")
     icon: Optional[str] = Field(None, description='An icon of the page\'s drawn before its ref ("vm"); one it lacks, none')
     note: Optional[str] = None
     status: Optional[ItemStatus] = None
@@ -215,7 +227,7 @@ class Branch(Shape):
     """A branch of a project's remote, for the start box."""
     branch: str
     date: Optional[str] = Field(None, description="When its last commit was made (ISO 8601)")
-    default: Optional[bool] = Field(None, description="Whether it is the repo's default branch, which no session works on (GH-33, GW-42)")
+    default: Optional[bool] = Field(None, description="Whether it is the repo's default branch, which no session works on")
 
 
 class SourceCall(Shape):
@@ -263,7 +275,7 @@ class Session(Shape):
     started: float
     exit: Optional[int] = Field(description='Its exit code once it has ended')
     status: Optional[SessionStatus] = Field(description='Null once it has ended')
-    workspace: Optional[str] = Field(description='Where its checkout is mirrored on this machine, if anywhere')
+    workspace: Optional[str] = Field(description="The mirror of its run's checkout, if it has one")
     plugins: List[str] = Field(description="Its project's enabled plugins")
     run_plugins: List[str] = Field(description="The plugins its run started with, its role's included, whose web parts get it; its project's where its run's are not known")
     items: List[Item]
@@ -305,7 +317,6 @@ class AppState(Shape):
     project_groups: Dict[str, str] = Field(description='The project group of each project; "" for none')
     roles: List[RoleInfo] = Field(description="The roles, in their order: every project's sessions take one")
     default_role: Optional[str] = Field(None, description="The role a project's + preselects: defaultRole where it names a role, else none (the first)")
-    projects_file: str
     sessions: List[Session]
     runs: List[RunRecord] = Field(default_factory=list, description="The runs whose records this machine keeps (SET-82, SET-83, SET-87): where a pull request's Resume goes (WEB-44, WEB-312)")
 
@@ -383,7 +394,6 @@ class PluginManifest(SettingsPart):
     enabledBy: Literal["switch", "settings"] = Field("switch", description='What runs it: its switch ("enabled"), or any of its settings being set (it has no switch)')
     requiredAgent: Optional[str] = None  # sent as null when a plugin names none
     requiredEnv: List[str] = None
-    example: Any = Field(None, description='Its section of .claude-sandbox.example.json')
     suggest: bool = Field(None, description="Whether it has a `suggest` command, which POST /api/plugins/<name>/suggestions runs for its controls")
     events: Dict[str, List[str]] = Field(None, description="The event names it declares (PLG-68), by source: what a role's triggers are offered")
 
@@ -402,10 +412,9 @@ class Kernel(Shape):
 
 
 class ProjectConfig(Shape):
-    """A file of settings, a project's, the roles' or this machine's, with what the sandbox declares."""
-    file: str
+    """Settings, a project's, the roles' or this machine's, with what the sandbox declares."""
     exists: bool
-    config: Dict[str, Any] = Field(json_schema_extra={"tsType": "JsonObject"}, description="What the file holds")
+    config: Dict[str, Any] = Field(json_schema_extra={"tsType": "JsonObject"}, description="What is entered")
     kernel: Kernel
     agents: List[SettingsPart]
     plugins: List[PluginManifest]
@@ -423,15 +432,37 @@ class AuthFileState(Shape):
     file: Optional[AuthFileInfo]
 
 
+class GoogleProvider(Shape):
+    provider: str = Field(description="The provider's name, as Google calls it")
+
+
+class GoogleEntry(Shape):
+    entry: str = Field(description="An authentication of the type gcp-service-account")
+
+
+class GoogleState(Shape):
+    """The sandbox as its own identity at Google: what is to be registered there, public halves alone."""
+    issuer: str
+    provider: str | None
+    key_sets: List[Dict[str, Any]] = Field(json_schema_extra={"tsType": "JsonObject[]"}, description="One JSON Web Key Set; while there is a second key that with both, then that with the new one alone")
+    subjects: Dict[str, str | None] = Field(description="Of each authentication on the sandbox's own identity its subject, null where its name can be none")
+
+
+class GoogleChecked(Shape):
+    """What Google said to the credential that a run naming the entry would have."""
+    ok: bool
+    step: Literal["exchange", "credential", "service account"] | None = None
+    status: int | None = None
+    said: str | None = None
+
+
 class AuthType(Shape):
     required: List[str]
     optional: List[str]
 
 
 class AuthConfig(Shape):
-    """Your authentications' file, every secret masked, and what each type of entry holds."""
-    file: str
-    exists: bool
+    """Your authentications, every secret masked, and what each type of entry holds."""
     config: Dict[str, Any] = Field(json_schema_extra={"tsType": "JsonObject"}, description="The entries, every secret masked")
     files: Dict[str, Dict[str, AuthFileInfo]] = Field(description='Entry name → field → what is there')
     types: Dict[str, AuthType]

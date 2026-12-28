@@ -65,7 +65,7 @@ class GitHub:
         at = next(self.ids)
         return at, f"2026-12-23T{at // 3600 % 24:02}:{at // 60 % 60:02}:{at % 60:02}Z"
 
-    def pull(self, number, sha, files=("plugins/github/plugin.py",), base="main", title="a change", **more):
+    def pull(self, number, sha, files=("plugins/x/plugin.py",), base="main", title="a change", **more):
         """An open pull request of a branch of the repository; its files' names, or whole entries."""
         self.files[number] = [{"filename": f, "status": "modified"} if isinstance(f, str) else f for f in files]
         self.reviews.setdefault(number, [])
@@ -133,8 +133,6 @@ class GitHub:
         if m := re.fullmatch(r"/collaborators/([^/]+)/permission", path):
             return handler.answer(200, {"permission": self.permissions.get(m[1], "read")})
         key = None
-        if path == "":
-            return handler.answer(200, {"full_name": REPO, "default_branch": "main"})
         if path == "/pulls":
             found = [{k: v for k, v in p.items() if k not in ("changed_files", "merged")} for p in self.pulls.values()
                      if query.get("state", "open") in (p["state"], "all")

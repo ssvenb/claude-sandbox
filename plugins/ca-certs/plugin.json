@@ -4,16 +4,9 @@
   "description": "Installs extra CA certificates (e.g. a corporate TLS-intercepting proxy's root) into the container's trust store, so HTTPS from inside the sandbox verifies like it does on the host.",
   "scope": "system",
   "priority": 1,
+  "hostPackages": ["openssl"],
   "sibling": true,
   "requiredEnv": [],
-  "settings": [
-    {
-      "key": "dir",
-      "env": "CA_CERTS_DIR",
-      "type": "path",
-      "label": "Certificates directory",
-      "description": "Host directory holding the extra certificates, PEM or DER. Default: the system store.",
-      "placeholder": "/usr/local/share/ca-certificates"
-    }
-  ]
+  "hostCertificates": true,
+  "settings": []
 }

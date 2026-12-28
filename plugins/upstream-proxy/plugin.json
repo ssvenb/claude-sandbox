@@ -1,14 +1,14 @@
 {
   "name": "upstream-proxy",
   "title": "Upstream proxy",
-  "description": "The project's routes through the core credential proxy: credential-injecting reverse proxies on the HOST, exposed to the agent over bind-mounted unix sockets. The agent talks plain HTTP to 127.0.0.1 and never sees the API keys, which stay in the host process.",
+  "description": "The project's routes through the core credential proxy: credential-injecting reverse proxies on the HOST, which the agent reaches through tunnels. The agent talks plain HTTP to 127.0.0.1 and never sees the API keys, which stay in the host process.",
   "scope": "project",
   "priority": 15,
   "enabledBy": "settings",
   "sibling": true,
   "requiredEnv": [],
   "authTypes": {
-    "gcp-service-account": {"required": [], "optional": ["serviceAccount", "project", "credentialFile"], "secrets": []},
+    "gcp-service-account": {"required": ["serviceAccount"], "optional": ["project", "credentialFile"], "secrets": []},
     "api-key": {"required": ["key"], "optional": [], "secrets": ["key"]},
     "oauth2-client": {"required": ["tokenUrl", "clientId", "clientSecret"], "optional": ["audience"], "secrets": ["clientSecret"]}
   },
@@ -51,7 +51,7 @@
             "type": "enum",
             "choices": ["both", "sandbox", "siblings"],
             "label": "Containers",
-            "description": "Which containers reach this route: the sandbox, its siblings (dev-server's demo) or both. A sibling runs the agent's code, so what it reaches the agent reaches too, one restart later: give the demo different access (another account, fewer paths), not more.",
+            "description": "Which containers reach this route: the sandbox, its siblings (a run's demo) or both. A sibling runs the agent's code, so what it reaches the agent reaches too, one restart later: give the demo different access (another account, fewer paths), not more.",
             "default": "both"
           },
           {
@@ -124,7 +124,7 @@
                 "type": "auth",
                 "auth": ["api-key", "oauth2-client", "gcp-service-account"],
                 "label": "Credential",
-                "description": "What the proxy authenticates with, from your authentications; nothing: no authentication. An api-key is sent as is, an oauth2-client's token or a gcp-service-account's (minted with its credential file, else your application default credentials) as Authorization: Bearer."
+                "description": "What the proxy authenticates with, from your authentications; nothing: no authentication. An api-key is sent as is, an oauth2-client's token or a gcp-service-account's (minted with its credential file, else on the sandbox's own identity at Google) as Authorization: Bearer."
               },
               {
                 "key": "header",

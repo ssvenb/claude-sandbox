@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › github: GH-33, the repo's default branch named in
-the project's view for the start box (WEB-30), as the polling service composes the view.
+the project's view for the start box, as the polling service composes the view.
 
 GitHub here is support.plugins' `github` stand-in behind a front of this file's own that also answers
 the repo's default branch as GitHub does, however the plugin asks it: GraphQL's
@@ -16,7 +16,7 @@ import urllib.request
 
 import pytest
 
-POLL = {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}
+POLL = {"a-github-provider": {"groupTokens": [{"kind": "github-app", "auth": "coder"}]}}
 DEFAULT = "trunk-of-r"  # the repo's default branch: a name no other part of the view would give
 BRANCHES = [{"name": n, "target": {"committedDate": d}} for n, d in (  # as GitHub's GraphQL lists them
     ("feature/x", "2026-12-18T10:00:00Z"), (DEFAULT, "2026-12-17T10:00:00Z"), ("release/1", "2026-12-16T10:00:00Z"))]
@@ -104,20 +104,10 @@ def config(**plugins):
     return {"repo": "https://github.com/o/r", "plugins": {"github": {"enabled": True}, **plugins}}
 
 
-def test_GH_33_the_projects_view_names_the_repos_default_branch_as_github_answers_it(sb, github, default_branch, viewed):
-    """GH-33 (GH-12's conditions hold: the github plugin on, origin on GitHub, the view's github-app
-    token, GitHub answering): the project's view names the repo's default branch trunk-of-r, as
-    GitHub answers it, as the default branch (not only among the branches it lists, GH-13)."""
-    sb.config(config(**POLL))
-    github.branches = BRANCHES
-    said = viewed()
-    assert named_as_default(said, DEFAULT), \
-        f"the view names no default branch {DEFAULT!r} (GitHub asked for it: {default_branch.asked}): {json.dumps(said)}"
-
-
 def test_GH_33_the_default_branch_named_is_the_one_github_answers_not_a_guess(sb, github, default_branch, viewed):
-    """GH-33: GitHub answers release/1 as the repo's default branch (neither main nor the newest
-    branch): the view names release/1 as the default branch."""
+    """GH-33 (GH-12's conditions hold: the github plugin on, origin on GitHub, the view's github-app
+    token, GitHub answering): GitHub answers release/1 as the repo's default branch (neither main nor the newest
+    branch): the view names release/1 as the default branch (not only among the branches it lists, GH-13)."""
     sb.config(config(**POLL))
     github.branches = BRANCHES
     default_branch.name = "release/1"

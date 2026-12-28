@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deep-merge Claude Code settings fragments into one policy file on stdout.
+"""Deep-merge settings fragments of the agent's into one policy file on stdout.
 
 Objects merge key-by-key and lists concatenate, so several plugins can each contribute an
 entry to the same hooks array. Later files win on scalar conflicts.

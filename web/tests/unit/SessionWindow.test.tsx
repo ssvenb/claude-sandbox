@@ -1,10 +1,11 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { badgesOf, doing, SessionWindow } from '@ui/components/dashboard/SessionWindow';
+import { DashboardContext } from '@ui/components/dashboard/DashboardContext';
+import { badgesOf, doing, SessionChips, SessionWindow } from '@ui/components/dashboard/SessionWindow';
 import { roleFill } from '@ui/lib/session';
 import type { Item, Session } from '@ui/api/types';
 import { onBoard } from './board';
-import { item, session } from './fixtures';
+import { item, session } from '@testing/fixtures';
 
 const at = (s: Session, items: Item[] = []) => onBoard(<SessionWindow session={s} items={items} />).container;
 const pr = item({ ref: '#3', title: 'Fix it', url: 'https://example.com/pr/3', status: 'ok' });
@@ -53,7 +54,7 @@ describe('SessionWindow', () => {
     expect(at(session({ project: '', group: 'work' })).querySelector('.branch')).toBeNull();
   });
 
-  it('opens its session on a click anywhere on it but its buttons and the badges that open something (WEB-319, VM-102)', () => {
+  it('opens its session on a click anywhere on it but its buttons and the badges that open something (WEB-319)', () => {
     const s = session({ project: 'proj', group: 'work', branch: 'lead/x', said: 'Reading' });
     const { container, actions } = onBoard(<SessionWindow session={s} items={[pr, vm]} role={{ name: 'coder' }} />);
     for (const q of ['article', '.doing', '.branch', '.badge.role']) fireEvent.click(container.querySelector(q)!);
@@ -70,6 +71,21 @@ describe('SessionWindow', () => {
     fireEvent.click(container.querySelector('button.open')!);
     expect(actions.show.mock.calls.length).toBe(5);  // its title, once: not again through the window
     expect([actions.stop.mock.calls[0], actions.remove.mock.calls[0]]).toEqual([[s], [s]]);
+  });
+
+  it('keeps a link the same link when others come before it, on a window and in a row, so that a click on it opens no other', () => {
+    const s = session();
+    for (const [links, shown] of [
+      ['a.badge', (items: Item[]) => <SessionWindow session={s} items={items} />],
+      ['a.chip', (items: Item[]) => <SessionChips session={s} items={items} />]] as const) {
+      const { container, actions, rerender } = onBoard(shown([server, vm]));
+      const before = [...container.querySelectorAll(links)];
+      rerender(<DashboardContext value={actions}>{shown([pr, server, vm])}</DashboardContext>);
+      const after = [...container.querySelectorAll(links)];
+      expect([after.length, after[1] === before[0], after[2] === before[1]]).toEqual([3, true, true]);
+      fireEvent.click(before[1]!);
+      expect(actions.openItem).toHaveBeenLastCalledWith(expect.anything(), vm, s);
+    }
   });
 
   it('spins its Stop and Delete buttons and ignores clicks on them until their action is done (WEB-278)', async () => {

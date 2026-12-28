@@ -1,6 +1,6 @@
 """Fixtures of the github plugin's acceptance tests: a run end to end (the driver interface's run, as a
 session starts it: runs.command()) against the stand-in docker, with support.plugins' `github` (a
-stand-in GitHub API, and token-auth's github-app minter stood in for: its token "tok", the
+stand-in GitHub API, and a provider of github-app tokens: its token "tok", the
 authentication "coder"), and gh and git in the container (support.plugins' `relocated`)."""
 import json
 import os
@@ -10,10 +10,14 @@ import sys
 
 import pytest
 from support.harness import FakeDocker, load
+from support.poll import write_whole
 
 from interfaces.driver.host import runs
+from acceptance import on_its_own
+from acceptance.checkout import BASE, TOK, by_default
+from acceptance.entered import of_the_project
+from acceptance.services import agents_creates, needs_services, settings_of
 
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
 # The sandbox's container, stood in for: what the run mounted at /run/credentials (each file's text),
 # copied to $SEEN before the "container" ends.
@@ -30,23 +34,32 @@ json.dump(seen, open(os.environ["SEEN"], "w"))
 
 
 @pytest.fixture
+def github(github, sb):  # noqa: F811  support.plugins', by name
+    """support.plugins' `github`, what the user is to have entered in a directory beside HOME (settings_of())."""
+    by_default(github.checkout.root)
+    github.key = settings_of(sb) / "auth-files/coder/privateKey"
+    return github
+
+
+@pytest.fixture
 def run(sb, short_tmp, github):
     """run(config, *args, **env): a run of the project (group "test", role "test") with `config`: done,
     with .create (the sandbox's create body), .env, .binds, .build_args and .seen (its /run/credentials)."""
     (sb.tmp / "seen.py").write_text(SEEN)
     sb.docker(on_start=f'"{sys.executable}" -I "{sb.tmp / "seen.py"}"\n')
-    auth = sb.tmp / "auth.json"
-    auth.write_text(json.dumps({**json.loads(auth.read_text()), "tok": {"type": "claude-token", "token": "t"}}))
+    auth = settings_of(sb) / "auth.json"
+    auth.write_text(json.dumps({**json.loads(auth.read_text()), **TOK}))
     auth.chmod(0o600)
     sb.env.update(TMPDIR=str(short_tmp), SEEN=str(sb.tmp / "seen.json"))
 
     def go(config, *args, **env):
+        needs_services()
         sb.config({**BASE, **config})
         (sb.tmp / "seen.json").unlink(missing_ok=True)
-        done = subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
+        done = subprocess.run([*runs.command(), *of_the_project(args)], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
                               timeout=120, check=False)
         calls = FakeDocker(sb.tmp / "fake-docker").calls()
-        creates = [c[2] for c in calls if c[0] == "create"]
+        creates = [c[2] for c in agents_creates(calls)]
         builds = [c for c in calls if c[0] == "build"]
         done.create = creates[-1] if creates else None
         done.env = dict(e.split("=", 1) for e in done.create["Env"]) if done.create else {}
@@ -121,9 +134,9 @@ def wrapper(sb, creds):
 #
 # The github plugin's providers of `forge.create-branch` and `forge.merge` (PLG-55), as a driver asks for
 # them: the driver interface's `views.provided(project, name, arg)` (PLG-56, PLG-58), which has the
-# polling service of HOME (started as its unit starts it, from the test's checkout) run the one enabled
-# provider as an action; token-auth's github-app minter answering HOST_TOKEN for the group's hostTokens
-# entry (TOK-56); and GitHub, a stand-in (RestGitHub) at GITHUB_API_URL, which answers GitHub's REST API,
+# polling service of HOME (started as its container starts it, from the test's checkout) run the one enabled
+# provider as an action; the stand-in provider's minter answering HOST_TOKEN for the group's groupTokens
+# entry; and GitHub, a stand-in (RestGitHub) at GITHUB_API_URL, which answers GitHub's REST API,
 # these calls and no others (any other: 404 Not Found):
 #
 #     GET  /repos/{owner}/{repo}                          the repo: {"default_branch": "main", …}
@@ -140,10 +153,11 @@ def wrapper(sb, creds):
 import hashlib  # noqa: E402
 import http.server  # noqa: E402
 import re  # noqa: E402
+import socket  # noqa: E402
 import threading  # noqa: E402
 import types  # noqa: E402
 
-HOST_TOKEN = "ghs_hostTokensSecret0123456789"
+HOST_TOKEN = "ghs_groupTokensSecret0123456789"
 OWNER, NAME = "o", "app"
 MAIN_HEAD = "a" * 40
 INTEGRATION = "lead/20261210-abc123"  # the base the forge operations are asked about here
@@ -163,9 +177,10 @@ def lineage(pid):
     return found
 
 
-def peer_pid(port: int):
-    """The process holding the TCP connection whose local port is `port`, on this machine: None where
-    it cannot be told."""
+def peer_pid(client, server):
+    """The process whose end of the TCP connection from `client` to `server`, both (address, port) over IPv4, is `client`, on this
+    machine (/proc): None where it cannot be told. By both ends: another connection may have the same port number at another address or to another peer."""
+    ends = [f"{int.from_bytes(socket.inet_aton(ip), sys.byteorder):08X}:{port:04X}" for ip, port in (client, server)]
     inodes = set()
     for table in ("/proc/net/tcp", "/proc/net/tcp6"):
         try:
@@ -174,7 +189,7 @@ def peer_pid(port: int):
             continue
         for row in lines:
             fields = row.split()
-            if int(fields[1].rsplit(":", 1)[1], 16) == port:
+            if fields[1].endswith(ends[0]) and fields[2].endswith(ends[1]):  # a client's IPv6 socket ends with them too
                 inodes.add(fields[9])
     wanted = {f"socket:[{i}]" for i in inodes}
     for pid in os.listdir("/proc"):
@@ -214,7 +229,7 @@ class RestGitHub:
                     body = raw.decode(errors="replace")
                 token = (self.headers.get("Authorization") or "").split()[-1:] or [""]
                 path = self.path.split("?", 1)[0]
-                fake.requests.append((self.command, path, token[0], body, lineage(peer_pid(self.client_address[1]))))
+                fake.requests.append((self.command, path, token[0], body, lineage(peer_pid(self.client_address, self.connection.getsockname()))))
                 status, out, *more = fake.route(self.command, path, body, **fake.takes(self.path))
                 if status is None:  # no answer at all: the connection ends
                     fake.log.append(types.SimpleNamespace(method=self.command, path=path, asked=None, status=None, out=None))
@@ -332,19 +347,20 @@ def forge(sb, github, short_tmp, monkeypatch, request):
     """The github plugin's forge operations as the driver asks for them (see above): `.provided(name,
     arg)` → (its answer, None) or (None, the error as text); `.github` the stand-in GitHub (project app,
     group work, its repo o/app); `.group` and `.project` the files' settings, `.write()` writes them again."""
+    needs_services()
     from interfaces.driver.host import views
     gh = RestGitHub()
     github.mint.write_text(f"#!/bin/sh\necho {HOST_TOKEN}\n")
-    settings = sb.tmp  # the settings directory (SET-31), auth.json's "coder" there (the github fixture's)
+    settings = settings_of(sb)  # what is entered (entered.py), the authentication "coder" there (the github fixture's)
     home = short_tmp / "forge-home"
     home.mkdir()
     for name, value in (("HOME", str(home)), ("SANDBOX_SETTINGS_DIR", str(settings)), ("GITHUB_API_URL", gh.url),
-                        ("CLAUDE_SANDBOX_BROKER", ""), ("SANDBOX_POLL_IDLE", "30")):
+                        ("CLAUDE_SANDBOX_BROKER", "")):
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         monkeypatch.delenv(name, raising=False)
-    from support.harness import host_environment
+    from acceptance.services import host_environment
     host_environment(home, os.environ)
     daemon = request.getfixturevalue("credentials_service")
     if daemon is not None:
@@ -353,18 +369,21 @@ def forge(sb, github, short_tmp, monkeypatch, request):
 
     w = types.SimpleNamespace(tmp=sb.tmp, github=gh, host_token=HOST_TOKEN, main_head=MAIN_HEAD, integration=INTEGRATION)
     w.group = {"plugins": {"github": {"enabled": True},
-                           "token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}}
+                           "a-github-provider": {"groupTokens": [{"kind": "github-app", "auth": "coder"}]}}}
     w.project = {"group": "work", "repo": f"https://github.com/{OWNER}/{NAME}"}
 
     def write():
         (settings / "projects").mkdir(exist_ok=True)
         (settings / "groups").mkdir(exist_ok=True)
-        (settings / "projects/app.json").write_text(json.dumps(w.project))
-        (settings / "groups/work.json").write_text(json.dumps(w.group))
-        (settings / "roles.json").write_text("{}")
+        # Each in one step: the services run already when they are written again
+        write_whole(settings / "projects/app.json", json.dumps(w.project))
+        write_whole(settings / "groups/work.json", json.dumps(w.group))
+        write_whole(settings / "roles.json", "{}")
         system = settings / "settings.json"
         known = json.loads(system.read_text()) if system.exists() else {}
-        system.write_text(json.dumps({**known, "groups": ["work"]}))
+        write_whole(system, json.dumps({**known, "groups": ["work"]}))
+        if daemon is not None:
+            daemon.enter()
     w.write = write
     write()
 
@@ -390,3 +409,5 @@ from acceptance.services import credentials_service, pytest_runtest_call  # noqa
 
 hub = load("plugins/github/tests/acceptance/hub.py").hub  # the stand-in world of the plugin's sources
 worker = load("plugins/github/tests/acceptance/hub.py").worker  # a source's job worker, its clock the test's
+
+standins = on_its_own.standins("plugins/github")

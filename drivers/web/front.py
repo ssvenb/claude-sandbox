@@ -1,11 +1,12 @@
-"""What comes before the API: the guard, a plugin's server for a run under /plugins/<name>/<run id>/, a run's demo
-subdomain, and what a page loads."""
+"""What comes before the API: a demo's name relayed to it, the guard, a plugin's server for a run under
+/plugins/<name>/<run id>/, and what a page loads."""
+import ipaddress
 import re
 import socket
 
-from domain import plugins, state
+from domain import demos, plugins, state
 from fastapi.responses import FileResponse, JSONResponse
-from infra import paths, processes
+from infra import paths
 from interfaces.driver.host import get_logger
 from proxy import relay
 from starlette.concurrency import run_in_threadpool
@@ -21,7 +22,7 @@ def guard(c, headers):
     server on another, and the name is what rebinding forges."""
     host = headers.get("host", "")
     origin = headers.get("origin")
-    # https too: behind a TLS proxy (serve-oauth.py) the page is https://<Host>, the same site.
+    # https too: behind a TLS proxy (the sign-in's, WEB-276) the page is https://<Host>, the same site.
     if allowed(c.hosts, without_port(host)) and origin in (None, f"http://{host}", f"https://{host}"):
         state.page_origin = origin or f"{headers.get('x-forwarded-proto', 'http')}://{host}"
         return True
@@ -29,8 +30,8 @@ def guard(c, headers):
 
 
 class Front:
-    """What comes before the API, as ASGI: a demo subdomain relayed (behind whatever sign-in is in
-    front of us, serve-oauth.py, not our guard: the page is the sandbox's, on an origin of its own),
+    """What comes before the API, as ASGI: a demo's name, <RUN_ID>-<port>.<a name of ours>, relayed to it (behind
+    whatever sign-in is in front of us, not our guard: the page is the sandbox's, on an origin of its own),
     then our guard, a plugin's server for a run under /plugins/<name>/<run id>/, and what a page loads."""
 
     def __init__(self, app, c):
@@ -41,13 +42,18 @@ class Front:
             return await self.app(scope, receive, send)
         scope["sandbox"] = self.c
         h = Headers(scope=scope)
-        # Only the server serve-oauth.py starts relays subdomains: any other (this server as a run's
-        # demo, behind that one's relay, which passes the Host header through) serves them itself.
-        if self.c.subdomains and (sub := PORT_HOST.fullmatch(without_port(h.get("host", "")))) and sub[3] in self.c.hosts:
-            def open_port(ws=False, run_id=sub[1], port=int(sub[2])):
-                where = plugins.published(run_id, port)
+        name = without_port(h.get("host", ""))
+        # A name listed whole is ours first: this server's own as a run's demo itself (main.py, WEB-25).
+        if not listed(self.c.hosts, name) and (sub := PORT_HOST.fullmatch(name)) and allowed(self.c.hosts, sub[3]):
+            where = demos.live().get((sub[1], int(sub[2])))
+
+            def open_port(ws=False):
+                if where is None:
+                    raise ValueError(f"no live session's demo has port {sub[2]} of run {sub[1]}")
                 return socket.create_connection(where, timeout=10) if ws else where
-            return await relay(scope, receive, send, open_port, drop_cookies=True)
+            # Under a listed `.domain` (WEB-122) no demo is relayed (WEB-330): a live one's is the guard's to refuse.
+            if where is None or listed(self.c.hosts, sub[3]):
+                return await relay(scope, receive, send, open_port, drop_cookies=self.c.subdomains)
         if not guard(self.c, h):
             log.debug(f"forbidden: Host={h.get('host')!r} Origin={h.get('origin')!r} {scope.get('method', 'WS')} {scope['path']}")
             if scope["type"] == "websocket":
@@ -57,7 +63,7 @@ class Front:
             try:
                 if not (run := re.match(r"/plugins/[\w-]+/([0-9a-f]{6})(?:/|$)", scope["path"])):
                     raise ValueError("a plugin's server is a run's: /plugins/<plugin>/<run id>/")
-                path = await run_in_threadpool(plugins.plugin_server, m[1], run[1])
+                server = await run_in_threadpool(plugins.plugin_server, m[1], run[1])
             except plugins.NotReady as e:  # its part of the view has not come yet: a moment later it may have
                 if scope["type"] == "websocket":
                     return await send({"type": "websocket.close", "code": 1013})
@@ -66,8 +72,9 @@ class Front:
                 if scope["type"] == "websocket":
                     return await send({"type": "websocket.close", "code": 1011})
                 return await JSONResponse({"error": str(e)}, 502)(scope, receive, send)
-            return await relay(scope, receive, send, lambda ws=False: processes.connect(path), uds=path)
-        if scope["type"] == "http" and scope["method"] in ("GET", "HEAD") and (asset := static(scope["path"])):
+            where = server["host"], server["port"]
+            return await relay(scope, receive, send, lambda ws=False: socket.create_connection(where, timeout=10) if ws else where, secret=server["secret"], drop_cookies=self.c.subdomains)
+        if self.c.pages and scope["type"] == "http" and scope["method"] in ("GET", "HEAD") and (asset := static(scope["path"])):
             return await FileResponse(asset, media_type=STATIC[asset.suffix])(scope, receive, send)
         await self.app(scope, receive, send)
 
@@ -77,13 +84,21 @@ def without_port(host):
     return re.sub(r":[^:\]]*$", "", host)
 
 
+def listed(hosts, name):
+    """A name of ours as it stands: with 0.0.0.0 among them any IPv4 address, which no name server can make lead elsewhere (WEB-242)."""
+    return name in hosts or "0.0.0.0" in hosts and ipv4(name)
+
+
+def ipv4(name):
+    try:
+        return bool(ipaddress.IPv4Address(name))
+    except ValueError:
+        return False
+
+
 def allowed(hosts, name):
-    """A name of ours: listed, under a listed `.domain`, or a demo subdomain <RUN_ID>-<port>.<a listed
-    name> (this server as a run's demo, behind another's relay, which passes the Host header through:
-    whoever owns the listed name owns that one too, so it stops DNS rebinding as well)."""
-    if (sub := PORT_HOST.fullmatch(name)) and sub[3] in hosts:
-        return True
-    return name in hosts or any(h.startswith(".") and name.endswith(h) for h in hosts)
+    """A name of ours: listed, or under a listed `.domain` and none of a demo's form (WEB-122)."""
+    return listed(hosts, name) or not PORT_HOST.fullmatch(name) and any(h.startswith(".") and name.endswith(h) for h in hosts)
 
 
 STATIC = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".map": "application/json",

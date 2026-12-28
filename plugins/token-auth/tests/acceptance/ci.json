@@ -1,0 +1,6 @@
+{
+  "apt": "faketime",
+  "parts": [
+    {"part": "the refresh", "take": ["acceptance/test_refresh.py"]}
+  ]
+}

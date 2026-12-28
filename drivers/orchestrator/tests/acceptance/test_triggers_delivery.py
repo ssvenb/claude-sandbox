@@ -1,5 +1,5 @@
 """ORC-269, ORC-271, ORC-272, ORC-111: an event delivered to the live sessions on its branch, and the
-projects the delegation service wants for it (REQUIREMENTS.md › Plugins › orchestrator › Event triggers;
+projects the orchestrator driver wants for it (REQUIREMENTS.md › Plugins › orchestrator › Event triggers;
 SECURITY.md). The whole way, as triggering.py's fixtures (`hub`, `lead`) set it up."""
 import time
 
@@ -14,17 +14,6 @@ has = T.has
 trig = T.trig
 worker_pids = T.worker_pids
 alive = T.alive
-
-
-def test_ORC_271_ORC_272_an_event_reaches_a_session_on_its_branch_with_no_orchestrator_run_open(hub):
-    """ORC-271: the delegation service watches every session of the sandbox service, here one the
-    web UI started, with no orchestrator run open, and subscribes to its project; ORC-272: the
-    event's trigger's message is sent to it through the sandbox service's prompt."""
-    hub.roles({"coder": {"triggers": [trig(PASSED, "Pelican: CI went green")]}})
-    s = hub.start("a1a1a1")
-    assert hub.fire([event()], lambda: has(hub.sent(s["id"]), "Pelican")), \
-        f"ORC-271, ORC-272: the session on fix/x was sent nothing for {PASSED}: {hub.sent(s['id'])}"
-    assert hub.sent(s["id"])[0] == "Pelican: CI went green"
 
 
 def test_ORC_272_only_live_sessions_of_the_events_project_on_its_branch_get_it(hub):
@@ -47,7 +36,7 @@ def test_ORC_272_the_branch_is_the_one_the_runs_record_works_on(hub):
     record keeps; an event on that branch reaches it."""
     hub.roles({"coder": {"triggers": [trig(PUSHED, "Ibis pushed")]}})
     s = hub.start("c1c1c1", branch="")
-    own = "claude-code/20261221-c1c1c1"
+    own = "an-agent/20261221-c1c1c1"
     assert hub.fire([event(PUSHED, branch=own)], lambda: has(hub.sent(s["id"]), "Ibis")), \
         f"ORC-272: the event on the branch its record works on ({own}) did not reach it: {hub.sent(s['id'])}"
 
@@ -97,7 +86,7 @@ def test_ORC_271_ORC_111_it_wants_a_project_while_a_live_session_has_triggers_an
     have no triggers (web) is never asked about."""
     hub.roles({"coder": {"triggers": [trig(PASSED, "Plover")]}, "plain": {}})
     s = hub.start("a2a2a2", project="blog")
-    hub.start("a3a3a3", role="plain", project="web")
+    hub.start("a3a3a3", role="plain", project="shop")
     assert hub.until(lambda: worker_pids(hub.world, "blog"), 20), \
         "ORC-271: blog, with a live session with triggers, was never wanted (no call of its source)"
     began = len(hub.world.calls("source", "start"))

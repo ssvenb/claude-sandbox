@@ -10,16 +10,23 @@ origin a bare repository of the test's own. GW-40's and GW-09's go through the r
 driver starts it (`machine`: runs.command(), what run.sh runs, docker stood in for), then the agent
 stage with the environment that run handed its container."""
 import json
+import shutil
 
 import pytest
-from support.harness import git
+from support.harness import REPO, git
 
-from acceptance import test_agent_settings
-
-machine = test_agent_settings.machine  # the fixture, as it is
+from acceptance.checkout import IGNORE
+from acceptance.machine import Machine
 
 RUN_ID, RUN_DATE = "0a1b2c", "20261214"
-OWN = f"claude-code/{RUN_DATE}-{RUN_ID}"  # the run's branch: claude's prefix, the run's date and id
+OWN = f"an-agent/{RUN_DATE}-{RUN_ID}"  # the run's branch: the agent's prefix, the run's date and id
+
+
+@pytest.fixture
+def machine(sb, short_tmp, credentials_service):
+    made = Machine(sb, short_tmp, services=credentials_service)
+    shutil.copytree(REPO / "plugins/git-workspace", made.own().plugins / "git-workspace", ignore=IGNORE)
+    return made
 
 
 @pytest.fixture
@@ -59,7 +66,7 @@ def started(sb, relocated, origin):
         sb.config(config)
         host = sb.plugin("git-workspace", **({"TARGET_BRANCH": target} if target else {})).ok()
         ws = sb.tmp / "workspace"
-        stage = relocated("git-workspace", {"/workspace": ws}, AGENT="claude", RUN_ID=RUN_ID, RUN_DATE=RUN_DATE,
+        stage = relocated("git-workspace", {"/workspace": ws}, AGENT="an-agent", RUN_ID=RUN_ID, RUN_DATE=RUN_DATE,
                           **{"RESUME": "0", "REPO_URL": str(origin["path"]), "RUN_BRANCH": OWN, **host.env, **({"TARGET_BRANCH": target} if target else {}), **env},
                           after='echo "TARGET_BRANCH=${TARGET_BRANCH:-}"; echo "AGENT_BRANCH=$AGENT_BRANCH"')
         return stage, ws
@@ -79,25 +86,12 @@ def said(stage, name):
 @pytest.mark.parametrize("target", [None, "integration/{branch}"])
 def test_SET_20_else_from_the_repos_default_branch(started, origin, target):
     """SET-20, GW-09: no baseBranch, and no target branch of the role's (or one naming {branch}, SET-16):
-    cut from the repo's own default branch, origin/HEAD (main)."""
+    cut from the repo's own default branch, origin/HEAD (main). SET-38: origin does not have
+    integration/{branch}: the run starts all the same."""
     stage, ws = started({}, target=target)
     stage.ok()
+    assert "❌" not in stage.err, stage.err
     assert head(ws) == (origin["main"], OWN)
-
-
-def test_SET_20_a_resumed_runs_branch_it_pushed_before_is_not_cut_again(started, origin, sb):
-    """SET-20: a resumed run whose branch origin has (it pushed it before): that branch, as it was, not
-    one cut from the base branch."""
-    seed = origin["seed"]
-    git("checkout", "-q", "-B", OWN, origin["dev"], cwd=seed)
-    (seed / "g").write_text("the run's")
-    git("add", "g", cwd=seed)
-    git("commit", "-q", "-m", "the run's", cwd=seed)
-    git("push", "-q", "origin", f"HEAD:{OWN}", cwd=seed)
-    pushed = git("rev-parse", "HEAD", cwd=seed).strip()
-    stage, ws = started({"plugins": {"git-workspace": {"baseBranch": "trunk"}}}, RESUME="1")
-    stage.ok()
-    assert head(ws) == (pushed, OWN)
 
 
 # --- GW-40, GW-09, SET-20: the base branch a run is given ------------------------------------------
@@ -129,7 +123,7 @@ def launched(machine, relocated, origin, sb):
         assert "git-workspace" in env.get("ENABLED_PLUGINS", "").split(), env
         env["REPO_URL"] = str(origin["path"])
         ws = sb.tmp / "workspace"
-        stage = relocated("git-workspace", {"/workspace": ws}, **{"AGENT": "claude", **env},
+        stage = relocated("git-workspace", {"/workspace": ws}, **{"AGENT": "an-agent", **env},
                           after='echo "AGENT_BRANCH=$AGENT_BRANCH"')
         return done, stage, ws
     return run
@@ -142,7 +136,7 @@ def test_GW_40_run_sh_base_cuts_the_runs_branch_from_origins_branch_of_that_name
     stage.ok()
     commit, branch = head(ws)
     assert commit == origin["dev"], f"cut from {commit}, not origin's dev ({origin['dev']}):\n{stage.out}"
-    assert branch == said(stage, "AGENT_BRANCH") == done.env.get("RUN_BRANCH") and branch.startswith("claude-code/"), branch
+    assert branch == said(stage, "AGENT_BRANCH") == done.env.get("RUN_BRANCH") and branch.startswith("an-agent/"), branch
 
 
 def test_GW_40_SET_20_the_base_given_wins_over_the_projects_base_branch(launched, origin):
@@ -182,14 +176,6 @@ def test_SET_16_each_branch_in_the_target_is_the_runs_own_branch_in_the_containe
     stage, _ = started({}, target=target)
     stage.ok()
     assert said(stage, "TARGET_BRANCH") == expanded
-
-
-def test_SET_38_origin_need_not_have_a_target_of_the_runs_own_branch(started, origin):
-    """SET-38: integration/{branch}, which origin does not have: the run starts, its branch made."""
-    stage, ws = started({}, target="integration/{branch}")
-    stage.ok()
-    assert "❌" not in stage.err, stage.err
-    assert head(ws)[1] == OWN
 
 
 # --- SET-76, SET-20, GW-08: a target branch the run is given ---------------------------------------
@@ -243,7 +229,7 @@ def test_GW_01_CFG_28_a_repo_without_git_workspace_switched_on_runs_with_nothing
 
 
 def test_GW_01_CFG_16_git_workspace_switched_on_clones_the_repo(launched, origin):
-    """GW-01, CFG-16: the project's `repo` and `.plugins["git-workspace"].enabled` true: git-workspace
+    """GW-01, GW-02, CFG-16: the project's `repo` and `.plugins["git-workspace"].enabled` true: git-workspace
     is among the run's plugins (launched checks it) and its agent stage clones the repo."""
     _, stage, ws = launched()
     stage.ok()

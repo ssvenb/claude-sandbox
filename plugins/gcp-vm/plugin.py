@@ -1,14 +1,14 @@
-"""The gcp-vm plugin's host side. Starts this run's VM broker (host/broker.py) on YOUR machine and
-hands the container nothing but its socket: the identity that creates VMs stays in the broker, so
+"""The gcp-vm plugin's host side. Starts this run's VM broker (host/broker.py) in a container of its own
+(SBX-38), which the agent's reaches at its address with a secret, and has nothing else of (SBX-39, VM-101): the identity
+that creates VMs stays in the broker, so
 the agent gets one VM, through `vm up`, and no way to make another or past the quota.
 
-    on_start      the run's broker, serving on the socket the sandbox service makes and mounts
-                  read-only at /run/gcp-vm (pass_socket, SEC-82), and the agent's key for its VM in
+    on_start      the run's broker, serving the agent at the port PORT of `gcp-vm`, and the agent's key for its VM in
                   /run/credentials while the VM exists (VM-73: the broker puts it with the
                   credentials service, as this plugin of the run); what it keeps (its keys, the VM's
                   host keys, its log broker.log, broker.json) the run's entries of the plugin data
-                  service (SEC-73, DATA-10); the exit hook stops it (it deletes the VM) and removes
-                  the run's entries, keys and all
+                  service (SEC-73, DATA-10). As the session ends the sandbox service tells it to end (it deletes the VM);
+                  the exit hook waits for that and removes the run's entries, keys and all
     vms           each run's VM, while it exists, as a chip on its session (`live` items, every 2 s):
                   the run's entry `items` in the plugin data service, which the broker puts (DATA-09)
 
@@ -19,25 +19,27 @@ the one GCP_VM_VM_AUTH (vmAuth) names, if any.
 import json
 import os
 import re
-import shutil
-import signal
-import subprocess
 import threading
 import time
-from collections import deque
-from pathlib import Path
 
 from common.host import failed_command, say, stamped, warn
 
-READY = 30  # seconds the broker has to say it serves on its socket once started (VM-117)
+PORT = 7022  # where the broker serves the agent, in its own container (SEC-82); bin/vm knows it too
+READY = 30  # seconds the broker has to say it serves on its port once started (VM-117)
+LOOK = 0.2  # seconds between two looks at whether it runs, as somebody waits for it
+WATCH = 2.0  # and as nobody does
+ENDS = 40  # seconds the exit hook waits for the broker's end at most: more than it has (30 from the session's end on, SBX-38)
+FILES = ("GCP_VM_CREDENTIAL_FILE",)  # of the run's plan, what it mints with (VM-59)
 LIVE = 2  # seconds between two looks at the runs' VMs: what comes and goes within seconds
 SERVICE_ACCOUNT = re.compile(r"[^@\s]+@[^@\s]+\.gserviceaccount\.com")
 REGION = re.compile(r"[a-z]+-[a-z]+[0-9]+")
 MACHINE_TYPE = "n2-standard-4"
 ITEMS = "items"  # the run's entry in the plugin data service the broker keeps its VM's chip in (DATA-09)
-BROKER_ENTRY = "broker.json"  # the run's entry naming its broker's process: {"pid", "start"}
+BROKER_ENTRY = "broker.json"  # the run's entry the broker says with that the run has one
+BROKERS = "brokers/"  # the plugin's own entry of each run's broker, for the other runs' brokers (VM-83)
 LOG = "broker.log"  # the run's entry the broker logs to (VM-106)
-SERVING = " serving "  # what the broker logs once it serves on its socket (host/broker.py's main)
+GONE = "gone"
+SERVING = " serving "  # what the broker logs once it serves on its port (host/broker.py's main)
 
 
 def register(api):
@@ -68,18 +70,9 @@ def start(run):
     if vm_auth and not SERVICE_ACCOUNT.fullmatch(env.get("GCP_VM_SERVICE_ACCOUNT_VM") or ""):
         run.die(f"authentication '{vm_auth}' (.plugins[\"gcp-vm\"].vmAuth, the VM's) must be a gcp-service-account "
                 "with a serviceAccount (…@….iam.gserviceaccount.com).")
-    if not shutil.which("ssh", path=env.get("PATH")):
-        run.die("the broker needs ssh (openssh-client) on this machine.")
 
-    # A broker of this run still going (its run killed, the run resumed) ends first, and its VM with
-    # it (VM-58): the run's entry broker.json names its process.
-    _stop_earlier(run)
-    # Its socket is the sandbox service's (SEC-82, SBX-06): made there, mounted read-only at /run/gcp-vm,
-    # handed here listening; the broker serves on it and binds none itself.
-    sock = run.pass_socket("vm.sock", "/run/gcp-vm")
-
-    args = ["--socket-fd", str(sock), "--run-id", env["RUN_ID"], "--project", project, "--region", region,
-            "--service-account", account, "--owner-pid", str(os.getpid())]
+    # A broker of this run from before is gone (VM-58, SBX-26).
+    args = ["--port", str(PORT), "--run-id", env["RUN_ID"], "--project", project, "--region", region, "--service-account", account]
     for flag, name in (("--credential-file", "GCP_VM_CREDENTIAL_FILE"), ("--machine-type", "GCP_VM_MACHINE_TYPE"),
                        ("--disk-gb", "GCP_VM_DISK_GB"), ("--image", "GCP_VM_IMAGE"), ("--network", "GCP_VM_NETWORK"),
                        ("--subnetwork", "GCP_VM_SUBNETWORK")):
@@ -90,47 +83,19 @@ def start(run):
 
     # The agent's key for each VM goes to the credentials service while the VM exists (VM-73); its own
     # keys, the VM's host keys, its log (broker.log) and its chip to the plugin data service, the run's
-    # entries (SEC-73, VM-106, DATA-09, DATA-10), as this plugin of the run: its token on a descriptor
-    # the broker inherits, never on its command line (SVC-32). It writes no file on the host itself.
-    token = run.token_fd()
-    args += ["--token-fd", str(token)]
+    # entries (SEC-73, VM-106, DATA-09, DATA-10), as this plugin of the run: its container is handed the token (SBX-38).
     served_before = broker_log(run).count(SERVING)
-    try:
-        broker = subprocess.Popen([str(run.dir / "host/broker.py"), *args], stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env, pass_fds=(token, sock))
-    finally:
-        os.close(token)
-        os.close(sock)
-
-    # Once the container is gone: the broker deletes the VM (it sends the delete and goes; Google
-    # finishes it), and the run's entries, keys and log and all, go with it (SEC-73).
-    last = deque(maxlen=5)  # the last lines of its standard error (LOG-25)
+    broker = run.start_process("broker", ["host/broker.py", *args], files=FILES, serves=PORT)
     stopping = threading.Event()
 
-    def watch():
-        """LOG-25: the broker exiting on its own with a status other than 0, logged in broker.log
-        with its last lines of standard error; LOG-05: its user warned."""
-        for line in broker.stderr:
-            last.append(line.decode("utf-8", "replace").rstrip("\n"))
-        code = broker.wait()
-        if code == 0 or stopping.is_set():
-            return
-        said = failed_command([f"run {env['RUN_ID']}: the broker"], code, "\n".join(last))
-        try:
-            run.data.append("run", LOG, stamped("info", "gcp-vm", said))
-        except Exception:  # noqa: BLE001 - the service gone: the user is warned all the same (LOG-33's aside)
-            pass
-        warn("gcp-vm", f"the broker exited (status {code}): the run's VM is no longer created or deleted for it "
-                       f"(log: the run's entry {LOG} of the plugin data service)")
-    threading.Thread(target=watch, daemon=True, name="broker").start()
-
     def stop():
+        """The run is over, and the broker was told so: it sends the VM's deletion and goes (VM-81). The run's entries, keys and log and all, go after
+        it, which writes them (SEC-73)."""
         stopping.set()
-        broker.terminate()
-        try:
-            broker.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            pass
+        until = time.monotonic() + ENDS
+        while _ended(run, broker) is None and time.monotonic() < until:
+            time.sleep(LOOK)
+        _no_broker(run)
         _forget(run)
     run.on_exit(stop)
 
@@ -138,12 +103,31 @@ def start(run):
     # the log held before it started (a broker of the run's before may have said it too).
     deadline = time.monotonic() + READY
     while broker_log(run).count(SERVING) <= served_before:
-        if broker.poll() is not None:
-            stopping.set()  # its run's start ends with why: no warning besides (VM-117)
-            run.die(f"the broker exited during startup.\n{broker_log(run)}")
+        if (code := _ended(run, broker)) is not None:
+            run.die(f"the broker exited during startup (status {code}).\n{broker_log(run)}{_last_lines(run, broker)}")
         if time.monotonic() > deadline:
-            run.die(f"the broker did not answer on its socket in {READY} s.\n{broker_log(run)}")
-        time.sleep(0.1)
+            run.die(f"the broker did not answer on its port {PORT} in {READY} s.\n{broker_log(run)}{_last_lines(run, broker)}")
+        time.sleep(LOOK)
+
+    def watch():
+        """LOG-25: the broker exiting on its own with a status other than 0, logged in broker.log
+        with its last lines; LOG-05: its user warned."""
+        while (code := _ended(run, broker)) is None:
+            if stopping.wait(WATCH):
+                return
+        if stopping.is_set() or code == GONE:  # the session's end
+            return
+        said = failed_command([f"run {env['RUN_ID']}: the broker"], code, _last_lines(run, broker))
+        _no_broker(run)
+        if code == 0:
+            return
+        try:
+            run.data.append("run", LOG, stamped("info", "gcp-vm", said))
+        except Exception:  # noqa: BLE001 - the service gone: the user is warned all the same (LOG-33's aside)
+            pass
+        warn("gcp-vm", f"the broker exited (status {code}): the run's VM is no longer created or deleted for it "
+                       f"(log: the run's entry {LOG} of the plugin data service)")
+    threading.Thread(target=watch, daemon=True, name="broker").start()
 
     machine_type = env.get("GCP_VM_MACHINE_TYPE") or MACHINE_TYPE
     run.pass_value("GCP_VM_MACHINE_TYPE", machine_type)
@@ -153,24 +137,31 @@ def start(run):
           "of the plugin data service)")
 
 
-def _stop_earlier(run) -> None:
-    """VM-58: a broker of this run still going, as its entry broker.json names it: it ends (SIGTERM;
-    it deletes its VM), waited for 10 s at most."""
+def _ended(run, broker: str) -> int | str | None:
+    """The exit status of the broker's container, GONE where it is there no more, or the run is not; None while it runs, or nobody can say."""
     try:
-        named = json.loads(run.data.get("run", BROKER_ENTRY) or "{}")
-        pid, start = int(named["pid"]), named["start"]
-    except (ValueError, KeyError, TypeError):
-        return
-    if not start or started(pid) != start:
-        return
+        found = run.runtime("workload.inspect", {"name": broker})
+    except Exception as e:  # noqa: BLE001 - the service away, or the runtime: it is asked again
+        return GONE if getattr(e, "kind", None) in ("not_found", "refused") else None
+    return found["exit"] if found["state"] == "ended" else None
+
+
+def _last_lines(run, broker: str) -> str:
+    """The last 5 lines it printed: what it could not put in its log."""
     try:
-        os.kill(pid, signal.SIGTERM)
-    except OSError:
-        return
-    for _ in range(100):
-        if started(pid) != start:
-            return
-        time.sleep(0.1)
+        return run.runtime("workload.log", {"name": broker, "tail": 5}).rstrip("\n")
+    except Exception:  # noqa: BLE001 - nothing to show
+        return ""
+
+
+def _no_broker(run) -> None:
+    """The run's broker has ended: what it said of itself removed, with which its chip goes (VM-72), and its VM
+    is any later broker's to delete (VM-83)."""
+    for scope, key in (("run", BROKER_ENTRY), ("plugin", f"{BROKERS}{run.env['RUN_ID']}")):
+        try:
+            run.data.remove(scope, key)
+        except Exception as e:  # noqa: BLE001 - the service gone: the run is closed there soon, which says the same
+            warn("gcp-vm", f"that the run's broker has ended could not be noted: {getattr(e, 'message', None) or e}")
 
 
 def _forget(run) -> None:
@@ -192,34 +183,13 @@ def broker_log(run) -> str:
 
 # --- the project's view ----------------------------------------------------------------------------
 
-def started(pid) -> str | None:
-    """When process `pid` started (its stat's starttime), None where it does not run."""
-    try:
-        fields = Path(f"/proc/{int(pid)}/stat").read_text().rsplit(")", 1)[1].split()
-    except (OSError, IndexError, TypeError, ValueError):
-        return None
-    return None if fields[0] in ("Z", "X") else fields[19]
-
-
-def broker_gone(view, run: str, keys: list) -> bool:
-    """Whether the run's broker, as its entry broker.json names it, no longer runs: it no longer has
-    the VM (VM-72), whatever the entry items still says (a run whose process was killed is closed on
-    the plugin data service before its broker could take its chip away)."""
-    if BROKER_ENTRY not in keys:
-        return False
-    try:
-        named = json.loads(view.data.get("run", BROKER_ENTRY, run=run) or "{}")
-    except ValueError:
-        return False
-    return not isinstance(named, dict) or started(named.get("pid")) != named.get("start")
-
-
 def vms(view):
     """Each run's VM while it exists, on its session: the runs' entries `items`, as the brokers last
-    put them (DATA-09), each item with its `run_id`; none of a run whose broker no longer runs."""
-    found = []
+    put them (DATA-09), each item with its `run_id`; none of a run whose broker no longer runs (its entry
+    broker.json gone, or the run not open: DATA-13)."""
+    found, is_open = [], view.data.runs()
     for run, keys in view.data.list("run").items():
-        if ITEMS not in keys or broker_gone(view, run, keys):
+        if ITEMS not in keys or BROKER_ENTRY not in keys or not is_open.get(run):
             continue
         try:
             listed = json.loads(view.data.get("run", ITEMS, run=run) or "[]")

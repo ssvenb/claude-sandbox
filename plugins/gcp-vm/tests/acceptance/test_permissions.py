@@ -13,7 +13,7 @@ R = fake.REGION
 
 def listed_permissions() -> set[str]:
     """The permissions of VM-89's custom role (`gcloud iam roles create … --permissions`)."""
-    text = (REPO / "spec/REQUIREMENTS.md").read_text()
+    text = (REPO / "plugins/gcp-vm/spec/REQUIREMENTS.md").read_text()
     block = text[text.index("gcloud iam roles create sandboxVmBroker"):]
     block = block[:block.index("gcloud projects add-iam-policy-binding")]
     return set(re.findall(r"compute\.[a-zA-Z]+\.[a-zA-Z]+", block.replace("\\\n", "")))

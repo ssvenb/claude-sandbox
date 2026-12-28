@@ -1,16 +1,15 @@
 """agents/copilot/host: the provider the credential proxy loads for Copilot's routes (credentials.py),
-the routes (routes.py), and the run's config.json without its tokens (strip-config.py)."""
+and the routes (routes.py)."""
 import io
 import json
-import subprocess
-import sys
 
 import pytest
+from interfaces.service.host import provider as core
+from services.credproxy.host import proxy
 from support.harness import REPO, load
 
 creds = load("agents/copilot/host/credentials.py")
 routes = load("agents/copilot/host/routes.py")
-core = load("src/services/credproxy/host/proxy.py")
 USER = {"host": "https://github.com", "login": "me"}
 
 
@@ -26,24 +25,27 @@ def test_the_login_is_the_last_accounts_plain_text_token(config, token):
     assert creds.login_token(config) == token
 
 
-def test_the_config_may_hold_comment_lines(tmp_path):
-    path = tmp_path / "config.json"
-    path.write_text('// written by Copilot\n{"copilotTokens": {"a:b": "gho_x"}}\n')
-    assert creds.read_config(str(path)) == {"copilotTokens": {"a:b": "gho_x"}}
-    path.write_text("{nope")
-    assert creds.read_config(str(path)) == {} and creds.read_config(str(tmp_path / "absent")) == {}
+def test_the_config_may_hold_comment_lines():
+    assert creds.parsed('// written by Copilot\n{"copilotTokens": {"a:b": "gho_x"}}\n') == {"copilotTokens": {"a:b": "gho_x"}}
+    assert creds.parsed("{nope") == {} and creds.parsed(None) == {}
 
 
-def test_a_login_is_read_on_every_request(tmp_path):
-    path = tmp_path / "config.json"
-    path.write_text(json.dumps({"lastLoggedInUser": USER, "copilotTokens": {"https://github.com:me": "gho_1"}}))
-    login = creds.provider({"source": "login", "config": str(path)}, core)
-    assert login.headers() == {"Authorization": "Bearer gho_1"}
-    path.write_text(json.dumps({"lastLoggedInUser": USER, "copilotTokens": {"https://github.com:me": "gho_2"}}))
-    assert login.headers() == {"Authorization": "Bearer gho_2"}
-    path.write_text("{}")
-    with pytest.raises(RuntimeError, match="is gone"):
-        login.headers()
+def test_the_login_is_the_one_that_the_agent_service_keeps_and_holds_until_another_is(kept_login):
+    """AGS-08, CPX-03: its version is what the proxy reuses the headers for."""
+    kept_login.text = json.dumps({"lastLoggedInUser": USER, "copilotTokens": {"https://github.com:me": "gho_kept"}})
+    login = creds.provider({"source": "login"}, core)
+    assert login.headers() == {"Authorization": "Bearer gho_kept"} and login.reuse() == {"seconds": 300, "files": {"login:copilot": kept_login.version}}
+
+
+@pytest.mark.parametrize("text", [None, "{}", "garbage", json.dumps({"lastLoggedInUser": USER})])
+def test_AGT_47_without_one_or_without_a_token_in_plain_text_it_says_to_sign_in(kept_login, monkeypatch, text):
+    kept_login.text = text
+    with pytest.raises(ValueError, match="sign in to Copilot on the dashboard, or pick a copilot-token") as e:
+        creds.provider({"source": "login"}, core)
+    assert ("holds no token in plain text" in str(e.value)) is (text is not None)
+    monkeypatch.setattr(core, "kept", None)  # nobody there to ask
+    with pytest.raises(ValueError, match="there is no Copilot login"):
+        creds.provider({"source": "login"}, core)
 
 
 def test_a_copilot_token_is_read_from_your_authentications(tmp_path, monkeypatch):
@@ -59,20 +61,16 @@ def test_a_copilot_token_is_read_from_your_authentications(tmp_path, monkeypatch
 @pytest.mark.parametrize("options, message", [
     ({}, "options.source is one of token, login"),
     ({"source": "token"}, "names a copilot-token authentication"),
-    ({"source": "login"}, "names your Copilot CLI config.json"),
-    ({"source": "login", "config": "/nonexistent/config.json"}, "no Copilot login stored as plain text"),
 ])
 def test_what_a_source_needs(options, message):
     with pytest.raises(ValueError, match=message):
         creds.provider(options, core)
 
 
-def test_the_proxy_loads_it_as_an_agents_provider(tmp_path):
-    path = tmp_path / "config.json"
-    path.write_text(json.dumps({"copilotTokens": {"a:b": "gho_x"}}))
-    route = core._Route({"name": "a", "upstream": "https://api.github.com",
-                         "auth": {"provider": str(REPO / "agents/copilot/host/credentials.py"),
-                                  "options": {"source": "login", "config": str(path)}}})
+def test_the_proxy_loads_it_as_an_agents_provider(kept_login):
+    kept_login.text = json.dumps({"copilotTokens": {"a:b": "gho_x"}})
+    route = proxy._Route({"name": "a", "upstream": "https://api.github.com",
+                          "auth": {"provider": str(REPO / "agents/copilot/host/credentials.py"), "options": {"source": "login"}}}, provider=core.load_provider)
     assert route.injector.headers() == {"Authorization": "Bearer gho_x"}
 
 
@@ -95,7 +93,7 @@ def test_the_routes_reach_githubs_copilot_api_and_the_accounts_copilot_api(monke
     auth = {"source": "token", "credential": "pat"}
     github, capi = routes.plan(47930, auth, "gho_x")
     assert seen == [("https://api.github.com/copilot_internal/user", "Bearer gho_x")]
-    assert github == {"name": "github", "port": 47930, "upstream": "https://api.github.com", "containers": "sandbox",
+    assert github == {"name": "github-api", "port": 47930, "upstream": "https://api.github.com", "containers": "sandbox",
                       "auth": {"provider": routes.PROVIDER, "options": auth}, "rewriteUrls": False, "stream": True,
                       "brief": False, "allowPaths": ["/copilot_internal/"], "allowMethods": ["GET", "POST"],
                       "containerEnv": {"COPILOT_DEBUG_GITHUB_API_URL": "http://127.0.0.1:47930"},
@@ -112,43 +110,15 @@ def test_the_copilot_api_is_the_default_one_unless_github_names_one_of_its_own(m
     assert routes.copilot_api("t") == "https://api.githubcopilot.com"
 
 
-def test_the_command_line_prints_the_routes_or_says_what_is_wrong(tmp_path, monkeypatch, capsys):
+def test_the_command_line_prints_the_routes_or_says_what_is_wrong(kept_login, monkeypatch, capsys):
     answering(monkeypatch, OSError("offline"))
-    path = tmp_path / "config.json"
-    path.write_text(json.dumps({"copilotTokens": {"a:b": "gho_x"}}))
-    assert routes.main(["--port", "47930", "--login", str(path)]) == 0
-    assert [r["name"] for r in json.loads(capsys.readouterr().out)] == ["github", "copilot-api"]
-    path.write_text("{}")
-    assert routes.main(["--port", "47930", "--login", str(path)]) == 1
+    monkeypatch.setattr(routes, "load_core", lambda token_fd=None: core)
+    kept_login.text = json.dumps({"copilotTokens": {"a:b": "gho_x"}})
+    for more in ([], ["--provided"]):  # AGT-33: the login wins over what a plugin brings
+        assert routes.main(["--port", "47930", *more]) == 0
+        found = json.loads(capsys.readouterr().out)
+        assert [r["name"] for r in found] == ["github-api", "copilot-api"] and found[0]["auth"]["options"] == {"source": "login"}
+    kept_login.text = None
+    assert routes.main(["--port", "47930", "--provided"]) == 0 and json.loads(capsys.readouterr().out) == []  # AGT-50
+    assert routes.main(["--port", "47930"]) == 1
     assert "❌ copilot: there is no Copilot login" in capsys.readouterr().err
-
-
-# --- strip-config.py --------------------------------------------------------------------------
-
-def strip(src, dst="-"):
-    return subprocess.run([sys.executable, REPO / "agents/copilot/host/strip-config.py", src, dst],
-                          capture_output=True, text=True)
-
-
-def test_the_runs_config_keeps_your_settings_and_none_of_your_tokens(tmp_path):
-    src = tmp_path / "config.json"
-    src.write_text(json.dumps({"theme": "dark", "lastLoggedInUser": USER, "copilotTokens": {"a:b": "1"},
-                               "copilot_tokens": {"a:b": "2"}, "authTokens": {"m": "3"}}))
-    done = strip(src)
-    assert done.returncode == 0
-    assert json.loads(done.stdout) == {"theme": "dark", "lastLoggedInUser": USER}
-
-
-def test_a_config_it_cannot_read_is_not_copied(tmp_path):
-    src = tmp_path / "config.json"
-    src.write_text("{nope")
-    done = strip(src)
-    assert done.returncode == 1 and done.stdout == ""
-
-
-def test_it_writes_no_file_its_json_goes_to_stdout_alone(tmp_path):
-    """SVC-50: the agent service puts the copy's config.json; strip-config.py writes no file."""
-    src, dst = tmp_path / "config.json", tmp_path / "copy.json"
-    src.write_text("{}")
-    done = strip(src, dst)
-    assert done.returncode == 2 and not dst.exists() and done.stdout == ""

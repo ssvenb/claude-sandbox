@@ -78,8 +78,8 @@ def test_ORC_276_an_events_name_is_compared_for_equality_alone(hub):
     """ORC-276: a trigger whose `event` is the event's name exactly is sent; one of another case, a
     prefix, a pattern, or with a space more is not; a name of no meaning to the service is taken
     as any other."""
-    hub.roles({"coder": {"triggers": [trig("GITHUB.PR.CI-PASSED", "Loon case"), trig("github.pr", "Loon prefix"),
-                                      trig("github.pr.*", "Loon pattern"), trig(PASSED + " ", "Loon space"),
+    hub.roles({"coder": {"triggers": [trig("A-PLUGIN.PR.CI-PASSED", "Loon case"), trig("a-plugin.pr", "Loon prefix"),
+                                      trig("a-plugin.pr.*", "Loon pattern"), trig(PASSED + " ", "Loon space"),
                                       trig(PASSED, "Loon exact"), trig(OPAQUE, "Loon opaque")]}})
     s = hub.start("c7c7c7")
     assert hub.fire([event(), event(OPAQUE, head="5555ee")],

@@ -1,25 +1,32 @@
-"""Fixtures of gcp-vm's acceptance tests: a run's host stage over gcp-vm (support.plugins' `hosted`),
-whose broker talks to a stand-in Compute Engine (../fake_gce.py's, with the VM's guest attributes,
-deletes Google holds back or refuses, and a Compute Engine that cannot be reached), logs in to the VM
-with a stand-in ssh that checks the VM's host key as OpenSSH would (fake_ssh.py), and relays `ssh vm`
+"""Fixtures of gcp-vm's acceptance tests: a run's host stage over gcp-vm (support.plugins' `hosted`), whose broker is a process of
+the plugin's in a container of its own (SBX-38), which a stand-in Docker runs as a process of this machine
+(tests/acceptance/plugin_containers.py; in a real one: tests/real/acceptance/stack/test_stack_gcp_vm.py). It talks to a stand-in Compute Engine
+(../fake_gce.py's, with the VM's guest attributes, deletes Google holds back or refuses, and a Compute Engine that cannot be
+reached), logs in to the VM with a stand-in ssh that checks the VM's host key as OpenSSH would (fake_ssh.py), and relays `ssh vm`
 to an echo server standing in for the VM's port 22. Its clock can be moved forward, as a host
 finds it after minutes went by (a sitecustomize on the broker's PYTHONPATH adds an offset to
-time.monotonic and time.time).
+time.monotonic and time.time); with FAKE_HOST_NAME the broker's own machine has that name.
 
-    gcp      gcp.start(**env): the run's host stage (gcp-vm on, settings() and env), its Stage;
+What runs in the agent's container (`vm`, the tools' server, agent-init.sh) finds what that container has (SBX-39, VM-101): what the
+plugin's hook passed, the name `gcp-vm`, which leads to the broker's container, and in the directory SANDBOX_HANDED names, for which it
+looks at /run/claude-sandbox without it, the broker's secret as `plugin-gcp-vm`.
+
+    gcp      gcp.start(**env): the run's host stage (gcp-vm on, settings() and env), its Stage; gcp.finish(stage): the run over, as
+             its session's end has it: the broker told to end, then the exit hooks;
+             gcp.broker(run_id): the broker's container; gcp.kill_broker(run_id): it and its session gone at once, as on a host's reboot
              gcp.vm(*args): `vm` in the sandbox, done (gcp.vm_bg: running); gcp.gce: the project;
              gcp.later(seconds): the broker's clock moved on; gcp.logins(): the broker's SSH logins;
              gcp.agent_init(): the container's agent stage; gcp.agent_trusts(key): whether the
              agent's `ssh vm` takes that host key; gcp.until(cond): cond() once true, within seconds
 """
+import contextlib
 import json
 import os
-import shutil
+import re
 import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -27,7 +34,10 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
-from acceptance.services import STATE, run_entries
+from acceptance.plugin_containers import Container, PluginContainers, names_env
+from acceptance.services import DATA, close_run, needs_services, run_entries, settings_of
+from interfaces.plugin.host import api
+from support import stages as support_stages
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -39,8 +49,9 @@ MCP_SERVER = REPO / "plugins/gcp-vm/bin/mcp-server"
 SA = "vms@p.iam.gserviceaccount.com"
 VM_SA = "reader@p.iam.gserviceaccount.com"
 NAME = "sandbox-vm-abc123"
-BROKER_ENTRY = "broker.json"  # the run's entry of gcp-vm naming its broker's process: {"pid", "start"}
-SESSIONS = f"{STATE}/sessions"  # the sandbox service's directory, under HOME (SVC-10)
+SECRET = "plugin-gcp-vm"  # the broker's secret among what the agent's container is handed (SBX-39; ARCHITECTURE.md, part 4.4)
+NOWHERE = "127.0.0.2"  # where nothing listens
+ELSEWHERE = "127.0.1.%d"
 
 CLOCK = '''
 import os, subprocess, threading, queue, selectors, time  # theirs keep the real clock
@@ -55,6 +66,11 @@ if _file:
             return 0.0
     time.monotonic = lambda: _mono() + _offset()
     time.time = lambda: _wall() + _offset()
+if os.environ.get("FAKE_HOST_NAME"):  # the name this process's own machine has: a container's, say
+    import platform, socket
+    socket.gethostname = socket.getfqdn = platform.node = lambda *_: os.environ["FAKE_HOST_NAME"]
+    _uname = os.uname
+    os.uname = lambda: os.uname_result((_uname()[0], os.environ["FAKE_HOST_NAME"], *_uname()[2:]))
 '''
 
 
@@ -64,31 +80,11 @@ def public_key(kind="ed25519") -> str:
     return key.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode()
 
 
+CREDENTIAL = HERE / "conftest.py"  # the credential of the authentication "vms", in place: Google's library is stood in for, and reads nothing of it
+
+
 def settings(**extra):
-    return {"GCP_VM_AUTH": "vms", "GCP_VM_SERVICE_ACCOUNT": SA, "GCP_VM_REGION": fake.REGION, **extra}
-
-
-def gone(pid: int) -> bool:
-    try:
-        return open(f"/proc/{pid}/stat").read().rsplit(") ", 1)[1][0] == "Z"
-    except OSError:
-        return True
-
-
-def running(run_id: str) -> list[int]:
-    """The brokers of the run that run, by their command line (host/broker.py … --run-id <run_id>): for
-    a run whose stage opened it on no plugin data service (test_lifetime.py's run process of its own),
-    where no entry broker.json names its broker."""
-    found = []
-    for pid in filter(str.isdigit, os.listdir("/proc")):
-        try:
-            args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-        except OSError:
-            continue
-        if any(a.endswith(b"broker.py") for a in args) and b"--run-id" in args \
-                and args[args.index(b"--run-id") + 1:][:1] == [run_id.encode()] and not gone(int(pid)):
-            found.append(int(pid))
-    return found
+    return {"GCP_VM_AUTH": "vms", "GCP_VM_SERVICE_ACCOUNT": SA, "GCP_VM_REGION": fake.REGION, "GCP_VM_CREDENTIAL_FILE": str(CREDENTIAL), **extra}
 
 
 class Gce(fake.GceState):
@@ -203,44 +199,37 @@ class Gce(fake.GceState):
 
 
 class Gcp:
-    def __init__(self, sb, hosted, short_tmp, gce, port, sshd):
-        self.sb, self.hosted, self.gce, self.port, self.sshd = sb, hosted, gce, port, sshd
+    def __init__(self, sb, hosted, short_tmp, gce, port, sshd, containers):
+        self.sb, self.hosted, self.gce, self.port, self.sshd, self.containers = sb, hosted, gce, port, sshd, containers
         self.ssh_dir = sb.tmp / "fake-ssh"
         self.clock_file = sb.tmp / "clock"
         self.offset = 0.0
         self.tmp = Path(short_tmp)
         self.stages: dict = {}  # each run id's latest stage start() returned
-        self.pids: set[int] = set()  # each broker's process learnt from its entry broker.json
-        self.links = Path(tempfile.mkdtemp(prefix="gv-", dir="/tmp"))  # short links to long socket directories
         self.agent_home = sb.tmp / "agent-home"
         self.agent_home.mkdir()
 
-    def mount(self, run_id="abc123") -> tuple[str, Path] | None:
-        """The read-only mount at /run/gcp-vm of the latest stage start() returned for the run:
-        (its mode, its source directory), or None (no stage of the run started here)."""
-        stage = self.stages.get(run_id)
-        found = [e.split(":", 3)[1:] for e in stage.spec.entries if e.startswith("mount:")] if stage else []
-        found = [(mode, Path(source)) for mode, target, source in found if target == "/run/gcp-vm"]
-        return found[-1] if found else None
+    def broker(self, run_id="abc123") -> Container:
+        """The container of the run's broker, the last started."""
+        return self.containers.one(run_id)
 
-    def socket(self, run_id="abc123") -> Path:
-        """The broker's socket `vm.sock` in the source of the run's mount at /run/gcp-vm, wherever that
-        is (a short link to it where its path is too long for AF_UNIX); for a run's stage this process
-        did not start, the newest vm.sock under TMPDIR or the sandbox service's sessions."""
-        mounted = self.mount(run_id)
-        if mounted is not None:
-            sock = mounted[1] / "vm.sock"
-        else:
-            found = [p for root in (self.tmp, self.sb.home / SESSIONS) if root.is_dir() for p in root.rglob("vm.sock")]
-            found.sort(key=lambda p: (run_id in str(p), p.lstat().st_mtime))
-            if not found:
-                return self.tmp / "no-broker.sock"
-            sock = found[-1]
-        if len(str(sock)) < 100:
-            return sock
-        link = self.links / str(len(list(self.links.iterdir())))
-        link.symlink_to(sock.parent)
-        return link / sock.name
+    def close(self, stage, *services) -> None:
+        """The run of that stage closed on these services, as its session's end has it."""
+        for name in services or ("sessions", "credentials", DATA):
+            close_run(self.sb.home, stage.credentials.run, name)
+
+    def gone(self, stage) -> None:
+        """The run closed everywhere, and none of its exit hooks to run any more, as where its executor is gone too."""
+        self.close(stage)
+        stage.spec.exits.clear()
+
+    def finish(self, stage) -> None:
+        """The run over: its broker told to end, as the sandbox service does (SBX-14; that it does: test_lifetime.py), then its exit hooks run, then the run closed."""
+        broker = self.broker(stage.env["RUN_ID"])
+        broker.kill(signal.SIGTERM)
+        assert self.until(lambda: not broker.runs(), 60), "SBX-38, VM-81: the broker does not end by a SIGTERM"
+        stage.finish()
+        self.close(stage)
 
     def entries(self, run_id="abc123") -> dict:
         """gcp-vm's entries of the run in the plugin data service, as its polling job reaches them
@@ -255,58 +244,57 @@ class Gcp:
         return next(iter(runs), None)
 
     def start(self, **env):
-        """The run's host stage. A broker of before that it stops is reaped here, as its run's process
-        (this one: the stage ran in it) would be: no zombie for the new start to wait 10 s on."""
-        earlier = list(self.pids | set(self._announced().values()))
-        done = threading.Event()
-
-        def reap():
-            while not done.is_set() and earlier:
-                for pid in list(earlier):
-                    try:
-                        if os.waitpid(pid, os.WNOHANG)[0]:
-                            earlier.remove(pid)
-                    except ChildProcessError:
-                        earlier.remove(pid)
-                time.sleep(0.05)
-        reaper = threading.Thread(target=reap, daemon=True)
-        reaper.start()
-        try:
-            stage = self.hosted("gcp-vm", **settings(**env))
-        finally:
-            done.set()
-            reaper.join()
-        run_id = stage.env.get("RUN_ID") or "abc123"
+        """The run's host stage; where a stage of the run started before, its session is over."""
+        run_id = env.get("RUN_ID") or "abc123"
+        before = self.stages.pop(run_id, None)
+        if before is not None:
+            self.gone(before)
+        stage = self.hosted("gcp-vm", **settings(**env))
         self.stages[run_id] = stage
-        self.pids.update(pid for run, pid in self._announced().items() if run.startswith(f"{run_id}-"))
         return stage
 
-    def _announced(self) -> dict:
-        """Each run's broker as gcp-vm's run entry broker.json names it: {run on the services: pid}."""
-        try:
-            found = run_entries(self.sb.home, "gcp-vm")
-        except Exception:  # noqa: BLE001 - no plugin data service answering: no broker it names
-            return {}
-        pids = {}
-        for (run, key), data in found.items():
-            try:
-                if key == BROKER_ENTRY:
-                    pids[run] = int(json.loads(data)["pid"])
-            except (TypeError, ValueError, KeyError):
-                pass
-        return pids
+    def vm_env(self, run_id="abc123", broker=True, **env) -> dict:
+        """What a process in the run's agent's container has: `broker` false, one whose broker does not answer."""
+        container = self.broker(run_id)
+        folder = self.sb.tmp / f"agent-{run_id}"
+        folder.mkdir(exist_ok=True)
+        if "secret" in (held := container.secret()):  # renamed into place: a `vm` that runs already reads the old one or the new one, never an empty one
+            fresh = self.sb.tmp / f"agent-{run_id}-{os.urandom(4).hex()}"
+            fresh.write_text(held["secret"])
+            fresh.chmod(0o600)
+            fresh.replace(folder / SECRET)
+        passed = dict(e.removeprefix("env:").split("=", 1) for e in self.stages[run_id].spec.entries if e.startswith("env:")) if run_id in self.stages else {}
+        return names_env({**os.environ, **passed, "SANDBOX_HANDED": str(folder), "HOME": str(self.agent_home), "PATH": self.sb.env["PATH"], **env},
+                         gcp_vm=container.address if broker else NOWHERE)
 
-    def vm_env(self, run_id="abc123", **env):
-        return {**os.environ, "GCP_VM_SOCKET": str(self.socket(run_id)), "HOME": str(self.agent_home),
-                "PATH": self.sb.env["PATH"], **env}
-
-    def vm(self, *args, stdin=b"", timeout=60, run_id="abc123"):
+    def vm(self, *args, stdin=b"", timeout=60, run_id="abc123", **env):
         return subprocess.run([sys.executable, str(VM), *args], input=stdin, capture_output=True, timeout=timeout,
-                              env=self.vm_env(run_id))
+                              env=self.vm_env(run_id, **env))
 
     def vm_bg(self, *args, run_id="abc123"):
         return subprocess.Popen([sys.executable, str(VM), *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, env=self.vm_env(run_id))
+
+    def port_named(self, run_id="abc123") -> int:
+        """The port of the broker's address, as `vm` names it where nobody answers there (VM-122)."""
+        said = self.vm("status", run_id=run_id, broker=False).stderr.decode()
+        found = re.search(r"\bgcp-vm:(\d+)\b", said)
+        assert found, f"VM-122: vm does not name the broker's address, gcp-vm:<port>: {said}"
+        return int(found[1])
+
+    def sent(self, *args, run_id="abc123") -> dict:
+        """The first request that `vm` sends the broker, a line of JSON, with the secret in it: taken by somebody in the broker's place."""
+        with socket.create_server((ELSEWHERE % os.urandom(1)[0], self.port_named(run_id))) as server:
+            env = names_env(self.vm_env(run_id), gcp_vm=server.getsockname()[0])
+            proc = subprocess.Popen([sys.executable, str(VM), *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+            server.settimeout(30)
+            with server.accept()[0] as conn:
+                conn.settimeout(30)
+                line = conn.makefile("rb").readline()
+            proc.wait(30)
+        said = json.loads(line)
+        assert isinstance(said, dict), f"the check itself: vm {args} sends {line!r}"
+        return said
 
     def status(self, run_id="abc123"):
         done = self.vm("status", run_id=run_id)
@@ -338,24 +326,13 @@ class Gcp:
         else:
             path.unlink(missing_ok=True)
 
-    def broker_pid(self, run_id="abc123") -> int:
-        """The run's broker's process, as gcp-vm's run entry broker.json names it."""
-        found = [pid for run, pid in self._announced().items() if run.startswith(f"{run_id}-")] or running(run_id)
-        assert found, f"no entry {BROKER_ENTRY} of run {run_id} names its broker: {sorted(run_entries(self.sb.home, 'gcp-vm'))}"
-        self.pids.add(found[0])
-        return found[0]
-
     def kill_broker(self, run_id="abc123"):
-        """The broker gone at once, as on a host's reboot: no exit hook, no delete."""
-        pid = self.broker_pid(run_id)
-        os.kill(pid, signal.SIGKILL)
-        try:
-            os.waitpid(pid, 0)  # the run's stage started it from this process: no zombie left behind
-        except ChildProcessError:
-            pass
-        self.until(lambda: not os.path.exists(f"/proc/{pid}"), 10)
+        """The broker gone at once, as on a host's reboot: no exit hook, no delete; and its session with it, so that the run is open no more."""
+        broker = self.broker(run_id)
+        broker.kill()
+        assert self.until(lambda: not broker.runs(), 20), "the check itself: the broker goes on"
+        self.gone(self.stages.pop(run_id))
 
-    gone = staticmethod(gone)
     public_key = staticmethod(public_key)
     settings = staticmethod(settings)
 
@@ -370,8 +347,8 @@ class Gcp:
 
     def agent_init(self, **env):
         """The container's agent stage for gcp-vm (its agent-init.sh), in the agent's home."""
-        return self.sb.sh(f". {REPO}/plugins/gcp-vm/agent-init.sh\necho \"$AGENT_MCP_SERVERS\"",
-                          GCP_VM_SOCKET=self.socket(), PLUGIN_DIR=REPO / "plugins/gcp-vm", HOME=self.agent_home, **env)
+        its = {k: v for k, v in self.vm_env().items() if os.environ.get(k) != v}
+        return self.sb.sh(f". {REPO}/plugins/gcp-vm/agent-init.sh\necho \"$AGENT_MCP_SERVERS\"", **{**its, "PLUGIN_DIR": REPO / "plugins/gcp-vm", **env})
 
     def agent_trusts(self, key: str) -> tuple[bool, str]:
         """Whether the agent's `ssh vm` (its ~/.ssh/config, as agent-init.sh left it) takes the host key."""
@@ -382,7 +359,19 @@ class Gcp:
 
 
 @pytest.fixture
-def gcp(sb, hosted, short_tmp):
+def gcp(sb, hosted, short_tmp, monkeypatch):
+    needs_services()
+    sb.docker()
+    containers = PluginContainers(sb)
+    on_the_service = support_stages.on_the_service
+
+    def opened(stage, *more):
+        """The run open on the services the broker calls as the plugin, as a run's process has it before any hook runs: this stage's opens each with a hook's first call."""
+        credentials = on_the_service(stage, *more)
+        stage.spec.state[api.OPEN]()
+        stage.spec.state[api.DATA_OPEN]()
+        return credentials
+    monkeypatch.setattr(support_stages, "on_the_service", opened)
     gce = Gce()
     server = fake.Server(gce)
     server.handle_error = lambda *args: None  # a call dropped on purpose (Gce.unreachable) is not news
@@ -403,25 +392,23 @@ def gcp(sb, hosted, short_tmp):
     threading.Thread(target=echo, daemon=True).start()
     stub = fake.google_stub(sb.tmp / "stub")
     (stub / "sitecustomize.py").write_text(CLOCK)
-    g = Gcp(sb, hosted, short_tmp, gce, sshd.getsockname()[1], sshd)
+    g = Gcp(sb, hosted, short_tmp, gce, sshd.getsockname()[1], sshd, containers)
     g.ssh_dir.mkdir()
     g.present(gce.hostkeys[0])
     sb.stub("ssh", f'exec "{sys.executable}" "{HERE / "fake_ssh.py"}" "$@"\n')
     sb.env.update(TMPDIR=str(short_tmp), GCP_VM_API=server.url, GCP_VM_SSH_PORT=str(g.port),
-                  SANDBOX_SETTINGS_DIR=str(sb.tmp), PYTHONPATH=str(stub), FAKE_SSH_DIR=str(g.ssh_dir),
+                  SANDBOX_SETTINGS_DIR=str(settings_of(sb)), PYTHONPATH=str(stub), FAKE_SSH_DIR=str(g.ssh_dir),
                   FAKE_CLOCK_FILE=str(g.clock_file),
                   PATH=f"{sb.bin}:{os.path.dirname(sys.executable)}:{os.environ['PATH']}")
     yield g
     if gce.hold_listing is not None:
         gce.hold_listing.set()
     gce.hold_deletes = False
-    for pid in g.pids | set(g._announced().values()):
-        try:
-            if b"broker" in Path(f"/proc/{pid}/cmdline").read_bytes():
-                os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-    shutil.rmtree(g.links, ignore_errors=True)
+    for broker in containers.started():
+        broker.kill()
+    for stage in g.stages.values():  # over: its exit hooks find the broker ended, and what the plugin has of threads in this process says nothing in the next test
+        with contextlib.suppress(Exception):
+            stage.finish()
     try:
         sshd.close()
     except OSError:
@@ -432,10 +419,10 @@ def gcp(sb, hosted, short_tmp):
 class Mcp:
     """bin/mcp-server as the agent runs it: call(name) is a tool's (text, isError)."""
 
-    def __init__(self, sock, state, **env):
-        self.proc = subprocess.Popen(["python3", "-I", str(MCP_SERVER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     text=True, env={**os.environ, "SANDBOX_LIB": str(REPO / "src"),
-                                                     "GCP_VM_SOCKET": str(sock), "GCP_VM_MCP_STATE": str(state), **env})
+    def __init__(self, state, env: dict):
+        # Without the -I it has in the container: the name of the broker's container is found here by way of PYTHONPATH.
+        self.proc = subprocess.Popen(["python3", str(MCP_SERVER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     text=True, env={**env, "SANDBOX_LIB": str(REPO / "src"), "GCP_VM_MCP_STATE": str(state)})
         self.id = 0
         assert self.send("initialize", {"protocolVersion": "2025-06-18"})["serverInfo"]["name"] == "gcp-vm"
 
@@ -460,11 +447,11 @@ class Mcp:
 
 @pytest.fixture
 def mcp(gcp, short_tmp):
-    """mcp(**env): the agent's gcp-vm tools, on the run's broker."""
+    """mcp(**env): the agent's gcp-vm tools, on the run's broker (`broker` false: on one that does not answer)."""
     servers = []
 
-    def start(sock=None, **env):
-        servers.append(Mcp(sock or gcp.socket(), short_tmp / "mcp-state", **env))
+    def start(broker=True, **env):
+        servers.append(Mcp(short_tmp / "mcp-state", gcp.vm_env(broker=broker, **env)))
         return servers[-1]
     yield start
     for s in servers:

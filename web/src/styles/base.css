@@ -119,11 +119,12 @@ a.chip.ok { border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
 a.chip.fail { border-color: color-mix(in srgb, var(--fail) 45%, transparent); }
 a.chip.pending { border-color: color-mix(in srgb, var(--lamp) 45%, transparent); }
 a.chip.done { border-color: color-mix(in srgb, var(--ask) 45%, transparent); }
-/* A server the run serves (dev-server's demo): a button in the links' colour, not a state's, opening in a
+/* A server the run serves (its demo, say): a button in the links' colour, not a state's, opening in a
    tab, its lamp a grey ring while it starts and green, breathing, once it answers. */
 a.chip.live { gap: 6px; padding: 2px 10px 2px 9px; font-weight: 600; color: var(--link);
               background: color-mix(in srgb, var(--link) 12%, transparent); border-color: color-mix(in srgb, var(--link) 45%, transparent); }
 a.chip.live:hover { border-color: var(--link); }
+a.chip.live[aria-disabled] { color: var(--muted); background: transparent; border: 1px dashed var(--muted); }
 a.chip.live svg { width: 12px; height: 12px; opacity: .8; }
 a.chip.live .lamp { width: 7px; height: 7px; }
 a.chip.live .lamp.up { border-color: var(--ok); background: var(--ok); animation: breathe 2s ease-out infinite; }

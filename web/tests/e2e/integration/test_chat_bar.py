@@ -1,5 +1,5 @@
 """The web UI in a real browser (the chat bars: pasted images and attached files sent with a message, and the background tasks' panel), on the dashboard of
-web/tests/e2e/conftest.py (`board`)."""
+tests/support/board.py (`board`)."""
 import base64
 import json
 

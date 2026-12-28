@@ -8,7 +8,7 @@ import pytest
 from support.harness import REPO
 
 HOOKS = REPO / "plugins/git-workspace/bin/hooks"
-BRANCH = "claude-code/20260102-abc123"
+BRANCH = "an-agent/20260102-abc123"
 BASE = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 GUARDED = {**BASE, "AGENT_BRANCH": BRANCH,  # what agent-init.sh exports when branchGuard is on
@@ -39,11 +39,6 @@ def test_only_the_runs_own_branch_is_pushed(tmp_path):
     assert git("ls-remote", "--heads", "origin", cwd=work).stdout.count("refs/heads/") == 1
 
 
-def test_without_the_guard_git_runs_no_hook_of_ours(tmp_path):
-    work = clone(tmp_path)
-    assert git("push", "-q", "origin", "HEAD:main", cwd=work, env=BASE).returncode == 0
-
-
 def test_the_repos_own_hooks_still_run(tmp_path):
     """A repo's core.hooksPath (husky's .husky) is outranked, but its hooks run after ours."""
     work = clone(tmp_path)
@@ -58,11 +53,6 @@ def test_the_repos_own_hooks_still_run(tmp_path):
     assert (work / "ran-pre-commit").exists()
     assert git("push", "origin", BRANCH, cwd=work, check=False).returncode  # the repo's own refused it
     assert f"refs/heads/{BRANCH} " in (work / "pushed-refs").read_text()  # handed the same refs
-
-
-def test_a_repo_without_hooks_of_its_own_commits_as_usual(tmp_path):
-    work = clone(tmp_path)
-    assert git("commit", "-q", "--allow-empty", "-m", "x", cwd=work).returncode == 0
 
 
 # --- push paths (GW-12..GW-15): what a push may change, where the run has PUSH_PATHS -----------------

@@ -42,7 +42,7 @@ def start(run):
                 "of the deepseek agent")
 
     # The run's home copy, the agent service's (AGS-02, AGT-62).
-    run.pass_mount(run.agent_home(), "/home/node/.dsh")
+    run.pass_volume(run.agent_home(), "/home/node/.dsh")
 
     # The role's model for the run's project group (the sandbox's AGENT_MODEL); unset: deepseek-v4-pro (chat.mjs).
     if env.get("AGENT_MODEL"):

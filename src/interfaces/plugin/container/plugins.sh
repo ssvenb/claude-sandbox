@@ -1,7 +1,7 @@
 # shellcheck shell=sh
 # Layer 4, the plugin interface, container side: what runs a plugin's container stages, and what
 # they are sourced with. Sourced by the driver interface's boot stages (root, then node), and by a
-# container beside the sandbox that runs some plugins' stages itself (dev-server's demo).
+# container beside the sandbox that runs some plugins' stages itself (a demo's).
 # $ENABLED_PLUGINS was already resolved and validated on the host; here we only run the stages.
 #
 # A root-init.sh or agent-init.sh reaches the agent through the agent service alone (agent_brief,

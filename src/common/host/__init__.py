@@ -14,13 +14,15 @@ Two channels:
                  (LOG-12). stamped() gives a log file's lines in that format (LOG-15).
 
 And what keeps secrets out of them (SECURITY.md › Logging): bare_url() (SEC-87), failed_command()
-(LOG-24, SEC-90); Repeated, a repeated operation's failures said once per reason (LOG-34..LOG-36).
+(LOG-24, SEC-90); on_loopback(), whether a URL leads to this machine's own loopback; Repeated, a repeated operation's failures said once per reason (LOG-34..LOG-36).
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import re
+import socket
 import sys
 import time
 from datetime import datetime
@@ -58,13 +60,18 @@ def ok(text: str, file=None) -> None:
     say(f"  ✓ {text}", file=file)
 
 
+def warning(component: str, message: str) -> str:
+    """The line a warning is said with (LOG-02)."""
+    return f"⚠️  {component}: {message}"
+
+
 def warn(component: str, message: str) -> None:
     """LOG-02: `⚠️  COMPONENT: MESSAGE` on standard error, and the caller goes on."""
-    print(f"⚠️  {component}: {message}", file=sys.stderr, flush=True)
+    print(warning(component, message), file=sys.stderr, flush=True)
 
 
 # A refusal that names who refuses first, as the sandbox's stage helpers and interfaces do ("Plugin
-# 'netbird': …", "Agent 'claude' …"): its component is that plugin or agent (LOG-03), however many
+# 'netbird': …", "Agent 'NAME' …"): its component is that plugin or agent (LOG-03), however many
 # processes its text crossed on its way (a stage job's answer, a session's).
 OWNER = re.compile(r"(?:Plugin|Agent) '([^'\n]+)'(: )?")
 
@@ -175,9 +182,6 @@ class Logger(logging.LoggerAdapter):
         kwargs.setdefault("extra", {})["component"] = self.component
         return msg, kwargs
 
-    def debug_on(self) -> bool:
-        return debug_on()
-
 
 def get_logger(component: str) -> Logger:
     """LOG-08: the diagnostics logger of `component` (lower case, as the user knows it)."""
@@ -194,6 +198,25 @@ def bare_url(url: str) -> str:
         return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
     except ValueError:
         return str(url).split("?", 1)[0].split("#", 1)[0]
+
+
+def on_loopback(url: str) -> bool:
+    """Whether the host of `url` is this machine's loopback (CPX-10, USR-14, USR-15): `localhost`, a name under it, or an address of 127.0.0.0/8 or ::1, in whichever
+    form a resolver takes one."""
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host.partition("%")[0])
+    except ValueError:
+        try:
+            address = ipaddress.ip_address(socket.inet_aton(host))  # 127.1, 0x7f000001
+        except (OSError, ValueError, UnicodeError):
+            return False
+    return (getattr(address, "ipv4_mapped", None) or address).is_loopback
 
 
 def masked(text: str, secrets=()) -> str:

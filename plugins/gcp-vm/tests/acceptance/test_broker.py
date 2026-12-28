@@ -1,17 +1,15 @@
 """gcp-vm's broker through `vm` in the sandbox (REQUIREMENTS.md › Plugins › gcp-vm › Broker, › VM and
 agent tools): what `vm up`, `vm status`, `vm quota` and `vm down` do with the run's one VM."""
 import json
+import re
 import socket
-import subprocess
-import sys
 import time
 
 import pytest
-from support.harness import REPO, load
+from support.harness import load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
 NAME = "sandbox-vm-abc123"
-VM = REPO / "plugins/gcp-vm/bin/vm"
 
 
 def test_VM_50_at_most_one_vm_for_the_run_with_nested_virtualization(gcp):
@@ -37,7 +35,8 @@ def test_VM_61_up_creates_the_vm_and_exits_0_once_it_runs_and_takes_the_brokers_
     time.sleep(2)
     assert up.poll() is None, "vm up ended before the VM was running"
     gcp.gce.instances[NAME]["status"] = "RUNNING"
-    time.sleep(4)
+    assert gcp.until(gcp.logins, 30), "the broker never tried to log in"
+    time.sleep(1)  # that login refused, and what `vm up` makes of it
     assert up.poll() is None, "vm up ended before the broker's SSH login worked"
     gcp.ssh_down(False)
     out, err = up.communicate(timeout=60)
@@ -60,8 +59,9 @@ def test_VM_119_VM_69_a_vm_not_running_within_5_minutes_is_deleted_and_up_exits_
     gcp.start()
     gcp.gce.new_status = "PROVISIONING"
     up = gcp.vm_bg("up")
-    assert gcp.until(lambda: gcp.gce.instances, 30)
-    time.sleep(1)
+    # The 5 minutes run once the broker looks whether the VM runs: the clock is moved on after that
+    looks = ("GET", f"/projects/p/zones/{fake.REGION}-a/instances/{NAME}")
+    assert gcp.until(lambda: looks in gcp.gce.calls, 30), "the broker never looked whether the VM runs"
     gcp.later(301)
     out, err = up.communicate(timeout=60)
     assert up.returncode == 1 and b"running" in err.lower(), err
@@ -76,7 +76,8 @@ def test_VM_119_a_vm_that_stops_before_it_runs_is_deleted_and_up_exits_1(gcp):
     gcp.start()
     gcp.gce.new_status = "PROVISIONING"
     up = gcp.vm_bg("up")
-    assert gcp.until(lambda: gcp.gce.instances, 30)
+    # PROVISIONING is set just after the VM is there: waited for, or it would overwrite TERMINATED
+    assert gcp.until(lambda: gcp.gce.instances.get(NAME, {}).get("status") == "PROVISIONING", 30)
     gcp.gce.instances[NAME]["status"] = "TERMINATED"
     out, err = up.communicate(timeout=60)
     assert up.returncode == 1 and b"TERMINATED" in err, err
@@ -218,37 +219,28 @@ def test_VM_121_compute_engine_out_of_reach_ends_up_with_exit_1(gcp):
     assert gcp.gce.instances == {} and gcp.status() == {"vm": None}
 
 
-def test_VM_122_vm_without_the_broker_exits_1_naming_the_socket(gcp, short_tmp):
-    """VM-122"""
-    sock = short_tmp / "none.sock"
+def test_VM_122_vm_without_the_broker_exits_1_naming_the_address(gcp):
+    """VM-122: nothing answers at the broker's address, where another one's container is up: each command exits 1 and names the address, `<host>:<port>`, the host being the plugin's name on the agent's network (SBX-39)."""
+    gcp.start()
     for op in ("up", "status", "down", "quota"):
-        done = subprocess.run([sys.executable, str(VM), op], capture_output=True, timeout=30,
-                              env={**gcp.vm_env(), "GCP_VM_SOCKET": str(sock)})
-        assert done.returncode == 1 and str(sock).encode() in done.stderr, (op, done.stderr)
+        done = gcp.vm(op, broker=False)
+        said = done.stderr.decode()
+        assert done.returncode == 1 and re.search(r"\bgcp-vm:\d+\b", said) and "Traceback" not in said, (op, done.returncode, said)
+    assert gcp.gce.inserts() == [], "the check itself: a broker was reached"
 
 
-def test_VM_58_a_new_run_start_stops_the_runs_earlier_broker_and_its_vm(gcp):
-    """VM-58: a broker of the same run that still runs is stopped (deleting its VM) and one new one started."""
+def test_VM_58_VM_81_a_run_started_again_has_one_broker_a_new_one_and_the_earlier_ones_vm_is_deleted(gcp):
+    """VM-58, VM-81, SBX-26: a run's session ends with a VM up, and the run is started again: the earlier broker has ended, having sent its VM's deletion, before the new one starts; the run has one broker, with no VM."""
     gcp.start()
     assert gcp.vm("up").returncode == 0
-    before = gcp.broker_pid()
+    before = gcp.broker()
     gcp.start()
-    assert gcp.until(lambda: gcp.gone(before), 10)
-    assert gcp.broker_pid() != before
-    assert gcp.until(lambda: gcp.gce.instances == {}, 10)
+    now = gcp.broker()
+    assert now.id != before.id and len(gcp.containers.started("abc123")) == 2, f"VM-58: the run's brokers: {[c.name for c in gcp.containers.started()]}"
+    assert not before.runs() and now.runs(), "VM-58: the earlier broker runs beside the new one"
+    assert before.exit() == 0, f"VM-81: the earlier broker ended with {before.exit()}: it was killed, or failed: {before.log()[-1500:]}"
+    assert gcp.gce.deletes() and gcp.gce.instances == {}, "VM-81: the earlier broker's VM is still there"
     assert gcp.status() == {"vm": None}
-
-
-def test_VM_58_a_start_that_is_refused_leaves_the_earlier_broker_alone(gcp):
-    """VM-58: a start VM-112 stops does not stop the run's broker that runs."""
-    from common.host import Die
-    gcp.start()
-    assert gcp.vm("up").returncode == 0
-    before = gcp.broker_pid()
-    with pytest.raises(Die):
-        gcp.start(GCP_VM_REGION="europe-west4-a")
-    assert not gcp.gone(before)
-    assert list(gcp.gce.instances) == [NAME]
 
 
 def test_VM_108_the_quota_is_checked_on_every_up_that_would_create_a_vm(gcp):
@@ -262,12 +254,11 @@ def test_VM_108_the_quota_is_checked_on_every_up_that_would_create_a_vm(gcp):
         assert ("GET", f"/projects/p/regions/{fake.REGION}") in calls[:insert]
         assert ("GET", "/projects/p") in calls[:insert]
         assert gcp.vm("down").returncode == 0
-    for ask in ({"op": "up", "quota": False}, {"op": "up", "skipQuota": True, "force": True}):
-        gcp.gce.regional["N2_CPUS"] = [24, 24]
-        with socket.socket(socket.AF_UNIX) as s:
-            s.connect(str(gcp.socket()))
-            s.sendall(json.dumps(ask).encode() + b"\n")
+    gcp.gce.regional["N2_CPUS"] = [24, 24]
+    ours = gcp.sent("up")
+    for more in ({}, {"quota": False}, {"skipQuota": True, "force": True}):
+        with socket.create_connection((gcp.broker().address, gcp.port_named()), 60) as s:
+            s.sendall(json.dumps({**ours, **more}).encode() + b"\n")
             answer = json.loads(s.makefile().readline())
-        assert "vm" not in answer or not answer["vm"], answer
+        assert answer.get("error") == "quota" and "vm" not in answer, (more, answer)
         assert gcp.gce.instances == {}
-

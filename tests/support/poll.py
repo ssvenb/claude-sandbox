@@ -3,15 +3,14 @@ interface's (the service knows no plugin), and the world it answers from."""
 import json
 import os
 import queue
-import signal
-import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-from services.poll.host import client as poll_client
-from services.poll.host import daemon
+from acceptance.services import StandIn
+
+CHANGES = {"changes": {"args": {"names": {"type": "array", "required": True}}, "stream": True, "tunnel": False, "callers": ["stack-executor"]}}
 
 # The job command: what it answers is the world file's, each call logged as "kind args… start|end".
 FAKE_JOB = r'''
@@ -52,7 +51,7 @@ if kind == "worker":  # a source's job worker (POLL-10): ready, then a call a li
 world = json.load(open(os.environ["FAKE_WORLD"]))
 log.write(" ".join([kind, *args[:3], "start"]) + "\n"); log.flush()
 key = "/".join(args[:3]) if kind in ("source", "action") else (args[0] if args else "")
-said = world.get(kind, {}) if kind == "paths" else world.get(kind, {}).get(key, {"error": "nothing for " + key})
+said = world.get(kind, {}).get(key, {"error": "nothing for " + key})
 if isinstance(said, dict) and "escape" in said:  # leaves a process of a session of its own behind
     import subprocess
     open(said.pop("escape"), "w").write(str(subprocess.Popen(["sleep", "60"], start_new_session=True).pid))
@@ -64,7 +63,7 @@ if isinstance(said, dict) and said.pop("vary", False):  # an answer of its own e
 if kind == "action" and "ok" in said:
     log.write(f"arg {args[3]}\n")
 log.write(" ".join([kind, *args[:3], "end"]) + "\n"); log.flush()
-print(json.dumps(said if kind != "paths" else {"ok": said}))
+print(json.dumps(said))
 '''
 
 
@@ -91,8 +90,7 @@ class World:
         self.projects = tmp / "projects"
         self.projects.mkdir()
         self.keep_files = False  # a project's file a driver's test wrote is left as it is
-        self.data = {"paths": {"projects_dir": str(self.projects), "settings_dir": str(tmp / "settings")},
-                     "catalog": {}, "source": {}, "action": {}}
+        self.data = {"catalog": {}, "source": {}, "action": {}}
         self.save()
 
     @classmethod
@@ -115,15 +113,38 @@ class World:
         if not (self.keep_files and (self.projects / f"{name}.json").exists()):
             (self.projects / f"{name}.json").write_text("{}")  # (rewritten: a change to it, POLL-05)
         names = plugins or list(dict.fromkeys(s[0] for s in sources))
-        catalog = {"agent": "claude", "repo": "https://x/r", "checkout": "/m/*-{run_id}",
+        catalog = {"agent": "an-agent", "repo": "https://x/r",
                    "plugins": [{"name": n, "declarations": {}, "filters": [], "notes": [], "actions": ["close"]} for n in names],
                    "sources": [{"plugin": pl, "name": nm, "seconds": sec, "timeout": 2} for pl, nm, sec in sources],
-                   "files": {str(self.projects / f"{name}.json"): daemon.signature(str(self.projects / f"{name}.json"))}, **more}
+                   "files": {f"project:{name}": self.version(f"project:{name}")}, **more}
         self.data["catalog"][name] = {"ok": catalog}
         for pl, nm, _ in sources:
             self.answer(name, pl, nm, {"lists": [{"title": nm, "items": [{"title": f"{pl}/{nm}", "url": "u"}]}]})
         self.save()
         return catalog
+
+    def version(self, name: str):
+        """Of `project:<name>`: another once its file was written again, None without one; of anything else always the same."""
+        sort, _, own = name.partition(":")
+        try:
+            return "as it was" if sort != "project" else (self.projects / f"{own}.json").stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def kept(self, home):
+        """The sandbox service of `home`, stood in for: it keeps the projects' files (USR-04, USR-05), a context (acceptance/services.py's StandIn)."""
+        def stream(names):
+            told = {n: self.version(n) for n in names}
+            yield {"ok": dict(told)}
+            while not over.closed:
+                time.sleep(0.05)
+                for n in names:
+                    if (now := self.version(n)) != told[n]:
+                        told[n] = now
+                        yield {"event": {"changed": n, "version": now}}
+        over = StandIn(home, "sandbox", CHANGES, answer=lambda request: stream(request["args"]["names"]) if request["op"] == "changes" else {"ok": None})
+        over.closed = False
+        return over
 
     def answer(self, project, plugin, source, part=None, error=None, sleep=0):
         said = {"ok": part} if error is None else {"error": error}
@@ -189,103 +210,55 @@ def pushed(held, test, within=5.0):
     end = time.monotonic() + within
     while (left := end - time.monotonic()) > 0:
         try:
-            line = held.pushes.get(timeout=left)
+            m = held.pushes.get(timeout=left)
         except queue.Empty:
             return None
-        if line is None:
+        if m is None:
             held.pushes.put(None)
             return None
-        m = json.loads(line)
         if "view" in m and test(m["view"]):
             return m["view"]
     return None
 
 
-class Daemon:
-    """HOME `home`'s polling service as its systemd user unit starts it (src/services/poll/service.json's
-    command, POLL-01), with `env` over this process's environment, its environment file and service
-    key written as install.sh writes them; its job command `job` (a test's stand-in), else the driver
-    interface's of the checkout `root`. `.start()` and `.stop()` (SIGTERM, as systemd stops it)."""
-
-    def __init__(self, home, env: dict | None = None, job: list | None = None, root: Path | None = None):
-        from support.harness import REPO
-        self.home, self.job, self.root = Path(home), list(job or []), Path(root or REPO)
-        self.env = {**os.environ, **(env or {}), "HOME": str(home)}
-        self.folder = daemon.state_dir(self.env)
-        self.proc = None
-        fd, log = tempfile.mkstemp(prefix="poll-", suffix=".log")
-        os.close(fd)
-        self.log = Path(log)
-
-    def start(self) -> "Daemon":
-        from acceptance.services import prepare
-        prepare(self.home, self.env)
-        with open(self.log, "w") as out:
-            from interfaces.driver.host import installer
-            # As its unit runs it (SVC-03): its command and the driver interface's job command, which the
-            # installer gives it (service.json's `jobs`); a test's stand-in job command in its place.
-            command = ([str(self.root / "src/services/poll/host/daemon.py"), *self.job] if self.job
-                       else installer.unit_command(self.root, "poll"))
-            self.proc = subprocess.Popen([sys.executable, *command],
-                                         env=self.env, cwd="/", stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                         start_new_session=True)
-        c = poll_client.Client(self.folder)
-        c.wait = 20
-        try:
-            c.call("ping")
-        except (poll_client.Failed, poll_client.Refused, ValueError) as e:
-            self.stop()
-            raise AssertionError(f"the polling service did not start: {e}\n{self.log.read_text(errors='replace')}") from None
-        return self
-
-    def stop(self) -> None:
-        if self.proc is not None and self.proc.poll() is None:
-            try:
-                os.killpg(self.proc.pid, signal.SIGTERM)
-                self.proc.wait(15)
-            except (ProcessLookupError, subprocess.TimeoutExpired):
-                try:
-                    os.killpg(self.proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                self.proc.wait(10)
-        self.proc = None
-
-
 class Served:
-    """A world in `tmp` and a polling service of its own process over it (Daemon: as its unit starts
-    it, with the world's job), in a HOME of the test's own, or `env`'s HOME (a driver's, whose
-    views.connect() reaches it): `client()` a client of it, as a driver's views.connect() is one;
+    """A world in `tmp` and a polling service of its own process over it, as its unit starts it, beside it an executor that runs
+    its jobs with the world's job command (acceptance/polling.py's Stand) and who keeps its projects (World.kept), in a HOME of the test's own, or `env`'s HOME (a
+    driver's, whose views.connect() reaches it, and whose own sandbox service keeps the projects): `client()` a client of it, as a driver's views.connect() is one;
     `stop()` and `start()` it."""
 
-    def __init__(self, tmp, monkeypatch, folder=None, env=None):
-        from interfaces.driver.host import views
-        self.world = World.made(tmp, monkeypatch)
-        if env is not None:
-            from interfaces.driver.host import config as host_config
-            self.world.projects, self.world.keep_files = host_config.projects_dir(env), True
-            self.world.data["paths"] = views.identity(env)
-            self.world.save()
-        home = Path(env["HOME"]) if env is not None else Path(tempfile.mkdtemp(prefix="ph-", dir=tmp))
-        self.daemon = Daemon(home, {k: v for k, v in (env or {}).items() if k != "PATH"}, job=self.world.job)
-        self.folder = self.daemon.folder
-        self.clients = []
+    def __init__(self, tmp, monkeypatch, env=None):
+        from acceptance.services import POLL, Daemon, prepare
+        self.world = World.made(Path(tmp), monkeypatch)
+        self.home = Path(env["HOME"]) if env is not None else Path(tempfile.mkdtemp(prefix="ph-", dir="/tmp"))
+        self.env = {**os.environ, "HOME": str(self.home), **(env or {})}
+        prepare(self.home, self.env)
+        self.daemon, self.stand = Daemon(self.home, self.env, name=POLL[1], folder=POLL[0]), None
+        self.kept = None if env is not None else self.world.kept(self.home).__enter__()
         self.start()
 
     def start(self):
+        from acceptance.polling import Stand
         self.daemon.start()
-
-    def client(self):
-        c = poll_client.Client(self.folder, hello=self.world.data["paths"])
-        self.clients.append(c)
-        return c
+        self.stand = Stand(self.home, self.world.job, {**os.environ, **self.env})
 
     def stop(self):
-        """The service leaves (as one stopped, or killed, would); none answers until start()."""
+        """The service leaves; none answers until start()."""
+        if self.stand is not None:
+            self.stand.close()
+            self.stand = None
         self.daemon.stop()
+
+    @property
+    def proc(self):
+        return self.daemon.proc
+
+    def client(self):
+        from interfaces.driver.host import views
+        return views.connect(env=self.env)
 
 
 def leave(env):
     """What a test did before part 4 to have a polling service a server under test started leave:
     now no client starts one (POLL-01), so there is none of a client's to stop; a test's own
-    (Daemon, Served, acceptance.services' service_daemon) is stopped by the test."""
+    (Served, acceptance.services' service_daemon) is stopped by the test."""

@@ -9,7 +9,7 @@ stands them up (its `world` fixture), with two differences:
   record (~/.local/state/claude-sandbox/runs/<RUN_ID>.json) is what the sandbox itself keeps of it
   (SET-82, SET-83: its project, the branch it works on, its role, its parent); the run stops there
   (no credentials service answers) and tests/stubs/chat_run.py goes on as the session's agent;
-- HOME's polling service is one of the test's own (support.poll.Served), whose view of project app
+- HOME's polling service is one of the test's own (acceptance/polling.py's Served), whose view of project app
   lists an open pull request (status `pending`, not `done`) on branch fix/x, the branch the coder's
   session is started on: deleting that session's last session keeps its run (SVC-54).
 """
@@ -21,6 +21,9 @@ import time
 import pytest
 from support.harness import REPO, load
 
+from acceptance.polling import Served
+from interfaces.driver.host.config import default_agent
+
 delegation_tests = load("drivers/orchestrator/tests/acceptance/test_delegation_service.py")
 world = delegation_tests.world  # the fixture, by name
 
@@ -30,22 +33,26 @@ BRANCH = "fix/x"  # the branch the child run works on, with an open pull request
 ORCHESTRATOR, OTHER = "abc123", "def456"
 
 # A session's run: the driver interface's real run (which keeps the run's record), then the stand-in
-# agent (the stub) on the same arguments.
+# agent (the stub) on the same arguments. The run's plan (USR-02) is the real run's, which finds it in its container's secret
+# (SBX-32), until part 4.3b2 is built on the descriptor SANDBOX_PLAN_FD names: the stub is told of none.
 WRAPPER = """
 import os, subprocess, sys
 args = [a for a in sys.argv[1:] if a != "--chat"]
+plan = [int(os.environ[n]) for n in ("SANDBOX_PLAN_FD",) if n in os.environ]
 with open(os.path.join(os.environ["STUB_DIR"], "real-runs.log"), "a") as log:
     log.write("$ " + " ".join(args) + "\\n"); log.flush()
     try:
         subprocess.run([sys.executable, %(real)r, *args], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                       timeout=90, check=False)
+                       pass_fds=plan, timeout=90, check=False)
     except subprocess.TimeoutExpired:
         log.write("(timed out)\\n")
+os.environ.pop("SANDBOX_PLAN_FD", None)
 os.execv(sys.executable, [sys.executable, %(stub)r, *sys.argv[1:]])
 """
 
-SYSTEM = {"groups": ["work", "home"], "agents": {"claude": {
-    "homeMount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}
+AGENT = default_agent()
+[(TYPE, KIND), *_] = json.loads((REPO / "agents" / AGENT / "agent.json").read_text())["authTypes"].items()  # a type of authentication it has
+SYSTEM = {"groups": ["work", "home"], "agents": {AGENT: {"profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}
 
 
 @pytest.fixture
@@ -60,22 +67,21 @@ def early(tmp_path, monkeypatch):
 def kept(early, world, short_tmp, monkeypatch):
     """`world` (test_delegation_service.py's) with real runs keeping their records, and a polling
     service of the test's own listing an open pull request on fix/x in project app's view."""
-    from support.poll import Served
-    from interfaces.driver.host import sessions
     tmp = world.tmp
     (tmp / "settings.json").write_text(json.dumps(SYSTEM))
     for g in ("work", "home"):
         (tmp / f"groups/{g}.json").write_text(json.dumps({"agentProfile": "p"}))
-    (tmp / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    (tmp / "auth.json").write_text(json.dumps({"tok": {"type": TYPE, **{field: "t" for field in KIND["required"]}}}))
     (tmp / "auth.json").chmod(0o600)
+    world.enter()
     wrapper = tmp / "session-run.py"
     wrapper.write_text(WRAPPER % {"real": str(REAL), "stub": str(STUB)})
-    monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(wrapper)])
+    world.service.orchestrator.command([sys.executable, str(wrapper)])
     if world.polling is not None:
         world.polling.stop()  # the test's own in its place
-    served = Served(short_tmp, monkeypatch, env=world.env)
-    served.world.project("app", sources=(("github", "pulls", 3600),))
-    served.world.answer("app", "github", "pulls", {"lists": [{"title": "Pull requests", "items": [
+    served = Served(short_tmp, monkeypatch, world.env)
+    served.world.project("app", sources=(("a-plugin", "pulls", 3600),))
+    served.world.answer("app", "a-plugin", "pulls", {"lists": [{"title": "Pull requests", "items": [
         {"url": "https://github.com/o/app/pull/7", "title": "Fix", "branch": BRANCH, "status": "pending"}]}]})
     client = served.client()
     client.refresh("app")

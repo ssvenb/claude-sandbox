@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { Chip, StatusMark } from '@ui/components/common/Chip';
-import { item } from './fixtures';
+import { item } from '@testing/fixtures';
 
 describe('Chip', () => {
   it('links to its item by its ref, with its status mark spelled out and its tooltip', () => {
@@ -27,6 +27,16 @@ describe('Chip', () => {
     expect([container.firstElementChild!.className, screen.getByLabelText('starting').className]).toEqual(['chip live', 'lamp live']);
     rerender(<Chip item={item({ title: 'Preview', port: 3000, up: true })} />);
     expect(screen.getByLabelText('up').className).toBe('lamp live up');
+  });
+
+  it('leads nowhere and says why where it cannot be opened (WEB-331)', () => {
+    const onClick = vi.fn();
+    render(<Chip item={item({ ref: 'demo', title: 'Its demo', port: 5173, url: '', unavailable: 'no port' })} onClick={onClick} />);
+    const chip = screen.getByRole('link');
+    expect([chip.textContent, chip.title, chip.hasAttribute('href'), chip.getAttribute('aria-disabled')])
+      .toEqual(['demo unavailable', 'demo Its demo\nUnavailable: no port', false, 'true']);
+    fireEvent.click(chip);
+    expect(onClick).not.toHaveBeenCalled();
   });
 });
 

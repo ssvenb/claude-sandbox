@@ -13,7 +13,7 @@ It fails where:
   - an ASM ID is the ID of more than one row;
   - two directories directly under lab/ have the same number (`<NNN>-<slug>`, or `<NNN>` with a one-letter
     suffix, ORC-248), unless both have a suffix and the two differ (025a-x and 025b-y);
-  - a requirement in spec/REQUIREMENTS.md or spec/SECURITY.md cites `(PoC: lab/<NNN>-<slug>)` (ORC-266)
+  - a requirement in a REQUIREMENTS.md or SECURITY.md of a spec/ folder, the root's or a component's (CMP-02), cites `(PoC: lab/<NNN>-<slug>)` (ORC-266)
     for an experiment that does not exist or whose verdict is not `confirmed`.
 It passes where none of these holds, as on a repository with no research/ and no lab/. It reads lab/'s
 experiments' README.md alone and runs nothing (CI-22). The standard library alone.
@@ -30,6 +30,7 @@ NUMBER = re.compile(r"(\d{3})([a-z]?)-")
 ASM = re.compile(r"\bASM-\d+\b")
 CITE = re.compile(r"\(PoC:([^)]*)\)")
 CODE = re.compile(r"(`+).*?\1")
+COMPONENTS = ("", "*/", "*/*/", "*/*/*/")  # where a spec/ folder may lie: the root's, web's, a plugin's or a layer's, a service's
 
 
 def front_matter(readme: Path) -> dict:
@@ -119,9 +120,9 @@ def check(root: Path) -> list:
                 broken.append((*where, f"{asm} is `{status}` but lab/{name}'s verdict is "
                                        f"{verdict and '`' + verdict + '`' or 'missing'}"
                                        f"{' (→ `' + STATUS[verdict] + '`)' if verdict in STATUS else ''}"))
-    for doc in ("spec/REQUIREMENTS.md", "spec/SECURITY.md"):
-        path = root / doc
-        if not path.is_file():
+    for path in (p for place in COMPONENTS for name in ("REQUIREMENTS.md", "SECURITY.md") for p in sorted(root.glob(f"{place}spec/{name}"))):
+        doc = path.relative_to(root).as_posix()
+        if doc.startswith(("lab/", "research/")):
             continue
         for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
             for cite in CITE.findall(CODE.sub("", line)):  # a citation in a code span is an example

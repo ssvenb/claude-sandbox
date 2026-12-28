@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthFileInfo, JsonObject } from '@ui/api/types';
 import { AuthFilesContext, type AuthFiles } from '@ui/components/settings/AuthFiles';
 import { Field } from '@ui/components/settings/Field';
-import { inForm } from './controls';
-import { serve } from './fixtures';
-import { answering } from './notices';
+import { inForm } from '@testing/controls';
+import { serve } from '@testing/fixtures';
+import { answering } from '@testing/notices';
 
 const KEY = { kind: 'OpenSSH private key', size: 2048, modified: Date.now() / 1000 };
 let server: ReturnType<typeof serve>;
@@ -38,7 +38,7 @@ describe('FileControl', () => {
 
   it('uploads a file at once, then shows what it is', async () => {
     control({ name: 'work' });
-    expect(screen.getByRole('button', { name: 'Upload the private key (PEM or OpenSSH key · up to 1 MiB): drop it here or browse' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Upload the private key (PEM or OpenSSH key · up to 640 KiB): drop it here or browse' })).toBeTruthy();
     const file = new File(['-----BEGIN'], 'id_ed25519');
     await upload(file);
     expect(server.calls).toEqual([['PUT /api/auth/work/files/privateKeyFile', file]]);

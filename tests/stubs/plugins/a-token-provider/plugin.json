@@ -1,0 +1,22 @@
+{
+  "name": "a-token-provider",
+  "title": "A Token Provider",
+  "description": "A stand-in for the tests: a plugin that provides tokens of the type a-token, for a run by its role and for the project's view by its group.",
+  "scope": "project",
+  "priority": 10,
+  "enabledBy": "settings",
+  "requiredEnv": [],
+  "authTypes": {"a-token": {"required": ["key"], "optional": ["host"], "secrets": ["key"]}},
+  "settings": [
+    {"key": "tokens", "scope": "role", "type": "list", "label": "Tokens",
+     "kinds": {"a-token": {"env": "A_TOKEN_AUTH", "fills": {"host": "A_TOKEN_HOST"}}},
+     "items": {"type": "object", "title": "kind", "fields": [
+       {"key": "kind", "type": "enum", "choices": ["a-token"], "label": "Kind", "required": true},
+       {"key": "auth", "type": "auth", "auth": ["a-token"], "label": "Authentication", "required": true}]}},
+    {"key": "groupTokens", "scope": "group", "type": "list", "label": "Tokens without a role", "withoutRole": true,
+     "kinds": {"a-token": {"env": "A_TOKEN_AUTH", "fills": {"host": "A_TOKEN_HOST"}}},
+     "items": {"type": "object", "title": "kind", "fields": [
+       {"key": "kind", "type": "enum", "choices": ["a-token"], "label": "Kind", "required": true},
+       {"key": "auth", "type": "auth", "auth": ["a-token"], "label": "Authentication", "required": true}]}}
+  ]
+}

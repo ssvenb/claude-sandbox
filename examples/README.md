@@ -1,7 +1,7 @@
 # Examples
 
 - `roles/`: example roles, one `*.json` per role (see `roles/README.md` for how to write a briefing).
-- `groups/`, `projects/`, `settings.json`: example project groups, projects and settings.
+- `groups/`, `projects/`, `settings.json`: example project groups, projects and settings. Paste one into the JSON view of its sheet in the web UI, or put them together into a file for `run.sh --import` ([its form](../src/interfaces/driver/README.md#the-settings)).
 
 ## The workflow of the example roles
 
@@ -33,7 +33,7 @@ and exactly one final pull request goes from it into the default branch. The rol
 | quality-engineer |   names; only **/acceptance/** and .github/**
 +------------------+
    |
-   |  pushes; CI runs the changed acceptance folders: each test must fail, on an assertion
+   |  runs them locally, then pushes: each test must fail, on an assertion
    |  hands on its head commit, its CI run and the failing tests
    v
  3. CODE  (same branch)

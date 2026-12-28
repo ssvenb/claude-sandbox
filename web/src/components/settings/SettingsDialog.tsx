@@ -1,16 +1,17 @@
-import { useEffect, useRef } from 'react';
-import { saveAuth, saveConfig, saveGroup, saveMachine, saveRole } from '../../api/sessions';
-import type { AuthConfig, Group, JsonObject, ProjectConfig, RoleInfo } from '../../api/types';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { registerWithGoogle, saveAuth, saveConfig, saveGroup, saveMachine, saveRole } from '../../api/sessions';
+import type { AuthConfig, GoogleState, Group, JsonObject, ProjectConfig, RoleInfo } from '../../api/types';
 import { projectName } from '../../lib/session';
 import { Notices } from '../common/Notices';
-import { SyncRow } from '../common/SyncButton';
 import { AGENTS } from '../../plugins';
 import { AUTH_TITLE, AuthCards } from './AuthCards';
-import { Card } from './Card';
+import { GoogleContext } from './google';
+import { GOOGLE_TITLE, GoogleCard } from './GoogleCard';
 import { SheetHead, type Crumb } from './SheetHead';
 import { Loading } from '../common/Spinner';
 import { ProjectGroups } from './ProjectGroups';
 import { RolesList } from './RolesList';
+import { ServerCard } from './ServerCard';
 import { actionRow, SettingsCards } from './SettingsCards';
 import { fileOf, SettingsForm } from './SettingsForm';
 import { isObject } from './slots';
@@ -24,7 +25,7 @@ export type OpenSettings = {
   /** Goes up with every opening: the form starts anew from the file. */
   opening: number;
 } & ({ loading: Crumb[] } | { project: string; declared: ProjectConfig; groups: string[] } | { group: string; declared: ProjectConfig }
-  | { projects: Group[] } | { agents: ProjectConfig } | { auth: AuthConfig; machine: ProjectConfig; roles?: ProjectConfig }
+  | { projects: Group[] } | { agents: ProjectConfig } | { auth: AuthConfig; google: GoogleState; machine: ProjectConfig; roles?: ProjectConfig }
   | { roles: ProjectConfig; role?: string; groups?: string[]; groupAgents?: Record<string, string> });
 
 interface Props {
@@ -61,6 +62,12 @@ export function rolesOf(roles?: ProjectConfig, info: RoleInfo[] = []): { roles: 
 
 /** The section this machine's Agents sheet shows; its General sheet shows the others. */
 const AGENTS_CARD = 'agents';
+
+/** What the General sheet knows of the sandbox's own identity at Google, changed as its section changes it. */
+function WithGoogle({ google, children }: { google: GoogleState; children: ReactNode }) {
+  const [state, set] = useState(google);
+  return <GoogleContext value={useMemo(() => ({ state, set }), [state])}>{children}</GoogleContext>;
+}
 
 function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProject, onOpenProjects, onOpenRoles, roleInfo }: Props & { settings: OpenSettings }) {
   const projects: Crumb = { label: 'Projects', go: onOpenProjects };
@@ -105,17 +112,19 @@ function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProje
     );
   }
   if ('auth' in settings) {
-    // Two files in one form: the draft (and the JSON view) holds each under its own key.
-    const { auth, machine } = settings;
+    // Three things in one form: the draft (and the JSON view) holds each under its own key.
+    const { auth, google, machine } = settings, registered = google.provider ?? '';
     const part = (draft: JsonObject, key: string) => (isObject(draft[key]) ? draft[key] : (draft[key] = {})) as JsonObject;
     const save = async (c: JsonObject) => {
       if (!isObject(c.auth) || !isObject(c.machine)) throw new Error('The JSON must hold "auth" and "machine", each an object');
       await saveMachine(fileOf(c.machine));
       await saveAuth(c.auth);
+      const provider = isObject(c.google) ? String(c.google.provider ?? '').trim() : registered;
+      if (provider !== registered) await registerWithGoogle(provider);
     };
     return (
-      <SettingsForm key={settings.opening} path={[{ label: 'General' }]}
-        config={{ auth: auth.config, machine: machine.config }} save={save} {...rolesOf(settings.roles, roleInfo)}
+      <WithGoogle key={settings.opening} google={google}><SettingsForm path={[{ label: 'General' }]}
+        config={{ auth: auth.config, machine: machine.config, google: registered ? { provider: registered } : {} }} save={save} {...rolesOf(settings.roles, roleInfo)}
         cards={(draft, query) => {
           const names = Object.keys(part(draft, 'auth'));
           return (
@@ -123,13 +132,13 @@ function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProje
               extras={[
                 { entry: { key: 'auth', title: AUTH_TITLE, search: names.join(' ').toLowerCase() },
                   node: <AuthCards auth={auth} draft={part(draft, 'auth')} query={query} /> },
-                { entry: { key: 'server', title: 'Server', search: 'update restart' }, last: true,
-                  node: <Card query={query} card={{ key: 'server', title: 'Server', more: ' update restart',
-                    description: 'The web UI itself, on this machine.', fields: [actionRow('server.sync', 'Update and restart', <SyncRow />)] }} /> },
+                { entry: { key: 'google', title: GOOGLE_TITLE, search: 'issuer provider signing key gcloud service account' },
+                  node: <GoogleCard draft={part(draft, 'google')} query={query} /> },
+                { entry: { key: 'server', title: 'Server', search: 'version update' }, last: true, node: <ServerCard query={query} /> },
               ]} />
           );
         }}
-        onClose={onClose} onSaved={() => onSaved()} />
+        onClose={onClose} onSaved={() => onSaved()} /></WithGoogle>
     );
   }
   const { roles, role, groups = [], groupAgents = {} } = settings;

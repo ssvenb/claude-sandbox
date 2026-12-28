@@ -6,11 +6,10 @@ from fastapi.routing import APIRoute
 
 
 class Conf:
-    """What one server is: the names it answers to, whether it relays demo subdomains, where its
-    projects are, where it listens. Several can run in one process."""
+    """What one server is: the names it answers to, whether it is behind the sign-in, and whether it hands out the pages itself (WEB-343). Several can run in one process."""
 
-    def __init__(self, hosts, subdomains, projects_file, bind):
-        self.hosts, self.subdomains, self.projects_file, self.bind = hosts, subdomains, projects_file, bind
+    def __init__(self, hosts, subdomains, pages=True):
+        self.hosts, self.subdomains, self.pages = hosts, subdomains, pages
 
 
 def conf(request: Request) -> Conf:
@@ -25,8 +24,8 @@ class Route(APIRoute):
         super().__init__(*args, **{**kwargs, "response_model_exclude_unset": True})
 
 
-def known(c, name):
-    if name not in projects.projects(c.projects_file):
+def known(name):
+    if name not in projects.projects():
         raise errors.NotFound(f"no project {name!r}")
     return name
 

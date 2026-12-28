@@ -5,12 +5,11 @@ of yours enters the container. host/routes.py names it in Copilot's routes:
     {"provider": ".../agents/copilot/host/credentials.py", "options": {"source": …}}
 
 source "token"   a copilot-token authentication, by name (`credential`): a fine-grained PAT with
-                 "Copilot Requests", or a Copilot/gh OAuth token; read from your authentications on
-                 every request.
-source "login"   the login `copilot login` keeps in its config.json (`config`, ~/.copilot/config.json):
-                 the token of the last account logged in, which Copilot CLI writes there when it
-                 stores tokens as plain text (no system keychain, or `storeTokenPlaintext`). Read on
-                 every request, so a new `copilot login` takes effect at once.
+                 "Copilot Requests", or a Copilot/gh OAuth token; as your authentications have it at
+                 each request (the proxy hands it over).
+source "login"   the login of the dashboard's sign-in, which the agent service keeps (AGS-08): the config.json
+                 that `copilot login` left, with the token of the last account logged in in plain text
+                 (agent.json's signIn has Copilot CLI store it so). Asked for again once another is kept.
 
 Either is sent as Copilot CLI sends it, `Authorization: Bearer <token>`, to GitHub's
 /copilot_internal API and to the Copilot API alike.
@@ -23,15 +22,12 @@ import re
 # Where Copilot CLI keeps plain-text tokens, by "<host>:<login>": the current spelling and the older.
 TOKEN_KEYS = ("copilotTokens", "copilot_tokens")
 USER_KEYS = ("lastLoggedInUser", "last_logged_in_user")
+KEPT = "login:copilot"  # what the credential proxy follows it by (CPX-03)
 
 
-def read_config(path: str) -> dict:
+def parsed(text: str | None) -> dict:
     """config.json as Copilot CLI reads it: JSON, maybe with // comment lines. {} without one."""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
-    except OSError:
-        return {}
+    text = text or ""
     for attempt in (text, re.sub(r"(?m)^\s*//.*$", "", text)):
         try:
             data = json.loads(attempt)
@@ -74,36 +70,30 @@ class Token:
         return {"Authorization": f"Bearer {self.token()}"}
 
     def reuse(self) -> dict:
-        """The credential proxy reuses it (CPX-03) until your authentications file changes."""
-        return {"seconds": 300, "files": [self.core.AUTH_FILE] if self.core.AUTH_FILE else []}
+        """The credential proxy reuses it (CPX-03) while it finds the authentication as it was."""
+        return {"seconds": 300}
 
 
 class Login:
-    """The login of your Copilot CLI, from its config.json."""
+    """The login of the dashboard's sign-in."""
 
     def __init__(self, options: dict, core):
-        self.core = core
-        self.path = options.get("config")
-        if not isinstance(self.path, str) or not self.path:
-            raise ValueError("source login names your Copilot CLI config.json (config)")
-        if login_token(read_config(self.path)) is None:
-            raise ValueError(f"there is no Copilot login stored as plain text in {self.path}: sign in with "
-                             "`copilot login` on this machine (with \"storeTokenPlaintext\": true in that file "
-                             "where a system keychain would take it), or pick a copilot-token authentication "
-                             "as the copilot agent's GitHub token")
+        found = core.kept() if core.kept else {"login": None, "version": None}
+        self.held, self.version = login_token(parsed(found["login"])), found["version"]
+        if self.held is None:
+            raise ValueError("there is no Copilot login to run on" + ("" if found["login"] is None else ": the one that is kept holds no token in plain text")
+                             + ": sign in to Copilot on the dashboard, or pick a copilot-token authentication (a fine-grained PAT with the 'Copilot Requests' permission) as the GitHub token of "
+                             "the copilot agent's profile")
 
     def token(self) -> str:
-        token = login_token(read_config(self.path))
-        if token is None:
-            raise RuntimeError(f"the Copilot login in {self.path} is gone")
-        return token
+        return self.held
 
     def headers(self) -> dict:
         return {"Authorization": f"Bearer {self.token()}"}
 
     def reuse(self) -> dict:
-        """The credential proxy reuses it (CPX-03) until the config file changes (a new login)."""
-        return {"seconds": 300, "files": [self.path]}
+        """The credential proxy reuses it (CPX-03) until another login is kept."""
+        return {"seconds": 300, "files": {KEPT: self.version}}
 
 
 SOURCES = {"token": Token, "login": Login}

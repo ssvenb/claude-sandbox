@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectConfig } from '@ui/api/types';
 import { useSettingsWindow } from '@ui/hooks/useSettingsWindow';
-import { answering } from './notices';
+import { answering } from '@testing/notices';
 
 const agents = { file: '', exists: true, config: {}, kernel: { sections: [], settings: [] }, agents: [], plugins: [] } as ProjectConfig;
 /** A read that answers when told. */

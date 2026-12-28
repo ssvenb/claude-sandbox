@@ -1,24 +1,16 @@
 """What a project's plugins do for the web UI: the items they list, the sessions they start, what
 they are told and run, the servers they serve. All of it is the project's view, which the polling
-service composes (the driver interface's `views`): this server wants every project of its projects
-directory from it and subscribes to each (WEB-232), and runs no source of a plugin itself (WEB-233).
+service composes (the driver interface's `views`): this server wants every project there is
+from it and subscribes to each (WEB-232), and runs no source of a plugin itself (WEB-233).
 """
-import glob
-import json
 import os
-import shutil
-import signal
 import socket
-import subprocess
-import tempfile
 import threading
 import time
-from pathlib import Path
 
 from api import models as m
-from domain import projects, state
-from infra import paths
-from interfaces.driver.host import failed_command, get_logger, views
+from domain import projects, recorded, state
+from interfaces.driver.host import Die, get_logger, kept, pages, views
 from pydantic import TypeAdapter, ValidationError
 
 log = get_logger("web UI server")
@@ -26,7 +18,7 @@ log = get_logger("web UI server")
 
 OFFERS = ("model", "effort", "commands")  # what an agent offers on `ready`; see agent_offers()
 NOT_DESCRIBED = "Not described yet: the polling service has not told this server its view."
-WATCH_EVERY = 2  # seconds between looks at the projects directory, and between tries to reach the service
+WATCH_EVERY = 2  # seconds between looks at which projects there are, and between tries to reach the service
 
 _client, _client_lock = None, threading.Lock()
 
@@ -50,8 +42,8 @@ def viewed(project, view):
             state.described[project] = drawable(view)
 
 
-def watch(projects_file, stop=None):
-    """While the server runs: every project of its projects directory wanted from the polling
+def watch(stop=None):
+    """While the server runs: every project there is wanted from the polling
     service, naming no interval, and subscribed to (WEB-232), its views kept as they are pushed.
     A project added is wanted within WATCH_EVERY seconds; a service lost is reached again, every
     project wanted anew, its views as they last came meanwhile."""
@@ -60,7 +52,7 @@ def watch(projects_file, stop=None):
     try:
         while True:
             try:
-                w.want(projects.projects(projects_file))
+                w.want(projects.projects())
             except Exception as e:  # noqa: BLE001 - whatever it was, it is tried again
                 w.error = str(e) or type(e).__name__
             if stop.wait(WATCH_EVERY):
@@ -128,43 +120,30 @@ def drawable(found):
             "session_items": keep(found.get("session_items"), "the session items"), "notes": notes}
 
 
-def status_commands(project):
-    """The status commands (api.on_status) for a session of `project`: its view's. A role assigns
-    only authentication methods, so every role's are the project's."""
-    commands = state.described.get(project, {}).get("on_status")
-    return commands if isinstance(commands, dict) else {}
-
-
 def on_status(last):
-    """Runs the status commands of each session's plugins, as its project has them, for every session whose status, as the page shows it, changed since `last` (id → status,
-    updated here); not for one first seen."""
+    """Tells the polling service of every session whose status, as the page shows it, changed since `last` (id →
+    status, updated here; not of one first seen), where the view of its project has a status command (api.on_status),
+    which it then has run (POLL-44)."""
     changes = []
     with state.lock:
         for s in state.sessions.values():
             status, before = s.shown(), last.get(s.id, "unseen")
             last[s.id] = status
-            if before in ("unseen", status):
+            if before in ("unseen", status) or not state.described.get(s.project, {}).get("on_status"):
                 continue
             page = f"{state.page_origin}/chat#{s.id}" if state.page_origin else ""
-            changes.append((s.project, json.dumps({"project": s.project, "run_id": s.run_id, "session": s.id,
-                                                           "url": page, "status": status, "before": before})))
+            changes.append((s.project, s.run_id, s.id, page, status, before))
         for gone in last.keys() - state.sessions.keys():
             del last[gone]
-    runs = []
-    for project, event in changes:
-        commands = status_commands(project)
-        runs += [(plugin, command, event) for plugin, command in commands.items() if isinstance(command, list)]
-    for run in runs:
-        threading.Thread(target=run_on_status, args=run, daemon=True).start()
+    for change in changes:
+        threading.Thread(target=tell_status, args=change, daemon=True).start()
 
 
-def run_on_status(plugin, command, event):
+def tell_status(project, *change):
     try:
-        done = subprocess.run(command, input=event, capture_output=True, text=True, timeout=60, cwd=Path.home())
-        if done.returncode:
-            log.warning(f"plugin {plugin}: its status command {failed_command(command, done.returncode, done.stderr)}")
-    except (OSError, subprocess.TimeoutExpired) as e:
-        log.warning(f"plugin {plugin}: its status command failed: {e}")
+        client().status(project, *change)
+    except (views.Failed, views.Refused, ValueError) as e:
+        log.warning(f"project {project}: its plugins could not be told of a session's change of status: {e}")
 
 
 def status_watcher():
@@ -175,29 +154,21 @@ def status_watcher():
 
 
 def agent_offers(offer=None, project=None):
-    """What each project's agent last offered on `ready` (its model, effort, commands), kept in a file
-    so a new chat shows it while its sandbox still starts, after a restart too. With `offer`, this
+    """What each project's agent last offered on `ready` (its model, effort, commands), kept through the
+    driver interface so a new chat shows it while its sandbox still starts, after a restart too. With `offer`, this
     is now the project's. shortcut: per project, so a run whose settings pick another agent shows
     the project's usual agent's offer until its own `ready`."""
-    file = paths.STATE.parent / "offers.json"
     try:
-        known = json.loads(file.read_text())
-        known = known if isinstance(known, dict) else {}
-    except (OSError, ValueError):
-        known = {}
-    if offer is not None and known.get(project) != offer:
-        known[project] = offer
-        try:
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(json.dumps(known))
-        except OSError:
-            pass  # not kept: the next chat waits for its agent's `ready`
-    return known
+        return kept.offers(os.environ) if offer is None else kept.offer(os.environ, project, offer)
+    except Die as e:
+        log.warning(f"what the agents offered cannot be {'read' if offer is None else 'kept'}: {e}; "
+                    "the next chat shows it once its agent is ready")
+        return {}
 
 
 def run_items(said, run_id, branch):
     """What the project's plugins list of a run: the run items and section items on `branch`, the
-    branch the run works on as its record keeps it (GH-16, SET-82), and the session items they name
+    branch the run works on as its record keeps it (SET-82), and the session items they name
     the run in. No plugin ties an item to a run (PLG-67). Each once."""
     own = [i for i in said.get("session_items", []) if isinstance(i, dict) and run_id and i.get("run_id") == run_id]
     on = [i for i in [*said.get("run_items", []), *(i for lst in said.get("lists", []) for i in lst.get("items", []))]
@@ -216,7 +187,7 @@ def offers(s, said=None):
     if any(o is not s and (o.project, o.run_id) == (s.project, s.run_id) for o in state.sessions.values()):
         return []
     said = state.described.get(s.project, {}) if said is None else said
-    return [i for i in run_items(said, s.run_id, s.worked_on()) if isinstance(i.get("on_delete"), dict)]
+    return [i for i in run_items(said, s.run_id, s.worked_on(recorded.record(s.run_id))) if isinstance(i.get("on_delete"), dict)]
 
 
 def tidy(s, urls, offered):
@@ -250,8 +221,7 @@ _up, _up_lock = {}, threading.Lock()  # (host, port) → (when it was asked, it 
 
 
 def _ask(where):
-    """Whether a server answers HTTP at all, its status whatever: Docker publishes the port (and
-    takes the connection) before the demo in the container listens, which then closes it unanswered."""
+    """Whether a server answers HTTP at all, its status whatever."""
     try:
         with socket.create_connection(where, timeout=1) as c:
             c.settimeout(2)
@@ -263,12 +233,11 @@ def _ask(where):
         _up[where] = (time.monotonic(), up)
 
 
-def answering(item):
-    """A live item with the upstream it is relayed to (dev-server's demo), told whether that answers
+def answering(item, where):
+    """A live item whose container is asked at `where` (a run's demo; None: it has none), told whether that answers
     yet (`up`): as last asked, and asked again in the background once that is old."""
-    if not isinstance(item.get("upstream"), list) or len(item["upstream"]) != 2:
+    if where is None:
         return item
-    where = tuple(item["upstream"])
     with _up_lock:
         when, up = _up.get(where, (None, False))
         if when is None or (when != -1 and time.monotonic() - when > UP_EVERY):
@@ -277,51 +246,20 @@ def answering(item):
     return {**item, "up": up}
 
 
-def published(run_id, port):
-    """Where a run's port is published on this machine (a live item's `upstream`: dev-server's demo)."""
-    for project in list(state.described):
-        for item in live_items(project, run_id):
-            if item.get("port") == port and isinstance(item.get("upstream"), list):
-                host, host_port = item["upstream"]
-                return host, host_port
-    raise ValueError(f"port {port} of {run_id} is not published")
-
-
-def checkout(project, run_id):
-    """A run's /workspace on this machine, where a plugin of the project says it keeps one."""
-    pattern = state.described.get(project, {}).get("checkout")
-    if not pattern or not run_id:
-        return None
-    return next(iter(sorted(glob.glob(pattern.replace("{run_id}", run_id)))), None)
-
-
 def plugin_command(project, run_id, plugin, name, arg=None):
-    """What a plugin's page code asks of a run (api.command): the plugin's command run in the run's
-    checkout, the run named in WEB_RUN_ID, the page's `arg` in place of its last argument where that
-    is `{arg}`, and the JSON it prints. None when the project's plugin has no such command, the run
-    has no checkout here, the command failed, or it takes an arg it was not given or was given one
-    it does not take. The checkout is the agent's:
-    a command must not run git (or anything that reads its files as config) in it on this machine."""
+    """What a plugin's page code asks of a run (api.command): the JSON the plugin's command prints, which the
+    sandbox service has the run's executor run (SBX-22), the page's `arg` in place of its last
+    argument where that is `{arg}`. None when the project's plugin has no such command, the command failed, it takes an arg it
+    was not given or was given one it does not take, or the run has no mirror, which the service says (MIR-09, MIR-12, MIR-13)."""
     command = state.described.get(project, {}).get("commands", {}).get(plugin, {}).get(name)
-    root = checkout(project, run_id)
     takes = command[-1:] == ["{arg}"] if command else False
-    if not command or not root or takes != (arg is not None):
+    if not command or takes != (arg is not None):
         return None
     try:
-        return json.loads(subprocess.run(command[:-1] + [arg] if takes else command, cwd=root, env={**os.environ, "WEB_RUN_ID": run_id},
-                                         capture_output=True, text=True, timeout=20).stdout)
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return pages.command(run_id, plugin, name, arg)
+    except pages.Failed as e:
+        log.debug(f"run {run_id}: plugin {plugin}'s page command {name}: {e}")
         return None
-
-
-servers_lock = threading.Lock()
-servers = {}  # (plugin, run_id) → (process, path of the unix socket it listens on): its server (api.server), running
-
-
-def server_command(project, plugin):
-    """How the project's plugin says to start its server (api.server), or None."""
-    said = state.described.get(project, {}).get("servers")
-    return said.get(plugin) if isinstance(said, dict) else None
 
 
 SERVER_WAIT = 20  # seconds a request waits for a plugin's server to be declared in its project's view
@@ -332,18 +270,17 @@ class NotReady(Exception):
 
 
 def declared_server(project, plugin, wait=None):
-    """How the project's plugin says to start its server (api.server). While the plugin is one of
+    """Whether the project's plugin declares a server (api.server). While the plugin is one of
     the project's but its part of the view has not come yet (its source has not answered since the
     server or the polling service started), waited for, `wait` seconds at most (SERVER_WAIT), then
     NotReady; ValueError for a plugin of the project with no server, or not of it."""
     end = None
     while True:
-        command = server_command(project, plugin)
-        if command:
-            return command
-        end = end or time.monotonic() + (SERVER_WAIT if wait is None else wait)
         with state.lock:
             said = state.described.get(project)
+        if isinstance(said, dict) and isinstance(said.get("servers"), dict) and said["servers"].get(plugin):
+            return
+        end = end or time.monotonic() + (SERVER_WAIT if wait is None else wait)
         known = isinstance(said, dict) and said.get("described") is not False and isinstance(said.get("plugins"), list)
         if known and plugin not in said["plugins"]:
             raise ValueError(f"the plugin {plugin} is not enabled for project {project}")
@@ -352,78 +289,42 @@ def declared_server(project, plugin, wait=None):
         time.sleep(0.2)
 
 
+servers_lock = threading.Lock()
+servers = {}  # (plugin, run_id) → (where the plugin's server for the run is reached, when that was asked)
+ASKED = 5  # seconds an answer is taken for: a page asks for hundreds of files, and the service knows at once of a server that ended
+
+
 def plugin_server(plugin, run_id):
-    """The socket of a plugin's own HTTP server for a run (api.server), started on first use: one
-    for each run, as the project of the run's session says to start it, with the run in WEB_RUN_ID
-    and its paths under /plugins/<plugin>/<run_id>. One running is the run's, whatever the view
-    says meanwhile; one to start waits for the view to declare it (declared_server)."""
+    """Where a plugin's own HTTP server for a run is reached, {"host", "port", "secret"} (api.server), which the sandbox service has the run's executor
+    start on first use (SBX-23): one for each run, its paths under /plugins/<plugin>/<run_id>, which outlives this server. One
+    that is there is the run's, whatever the view says meanwhile; one to start waits for the view to
+    declare it (declared_server). ValueError for a run none of whose sessions runs: what a server starts
+    goes with the session (SBX-14). The only way in for a browser is front.py's relay, behind the same guard as the chats, which
+    alone has the secret each request there is to carry (SEC-114)."""
     with state.lock:
-        project = next((s.project for s in state.sessions.values() if s.run_id == run_id), None)
+        of_run = [s for s in state.sessions.values() if s.run_id == run_id]
+        project = next((s.project for s in of_run if s.exit is None), None)
     if not project:
-        raise ValueError(f"no session of run {run_id} here has a server of the plugin {plugin}")
+        raise ValueError(f"the session of run {run_id} has ended" if of_run
+                         else f"no session of run {run_id} here has a server of the plugin {plugin}")
     with servers_lock:
-        proc, _ = servers.get((plugin, run_id), (None, None))
-        running = proc is not None and proc.poll() is None
-    command = None if running else declared_server(project, plugin)
+        where, asked = servers.get((plugin, run_id), (None, 0))
+    if where is None:
+        declared_server(project, plugin)
+    elif time.monotonic() - asked < ASKED:
+        return where
+    try:
+        where = pages.server(run_id, plugin)
+    except pages.Failed as e:
+        raise ValueError(str(e)) from None
     with servers_lock:
-        proc, path = servers.get((plugin, run_id), (None, None))
-        if proc is None or proc.poll() is not None:
-            if proc:  # it died: its socket and log go with it
-                shutil.rmtree(os.path.dirname(os.path.dirname(path)), ignore_errors=True)
-            command = command or server_command(project, plugin)  # (it died since it was looked at)
-            if not command:
-                raise NotReady(f"{plugin}'s part of project {project}'s view has not come yet: try again in a moment")
-            # What a plugin serves may be a shell on your account (VS Code is). A socket in a 0700
-            # directory keeps other local users out, and the only way in for a browser is
-            # front.py's relay, behind the same guard as the chats: it needs no login of its own.
-            run_dir = tempfile.mkdtemp(prefix=f"sandbox-{plugin}-{run_id}-")
-            # The socket in a directory of its own, which the server may hand a container (VS Code's
-            # is one): what it plants there must not reach the log, nor be followed (connect()).
-            os.mkdir(run_dir + "/socket")
-            path = run_dir + "/socket/socket"
-            with open(run_dir + "/log", "wb") as log:
-                proc = subprocess.Popen(
-                    command, env={**os.environ, "WEB_SOCKET": path, "WEB_BASE": f"/plugins/{plugin}/{run_id}",
-                                  "WEB_RUN_ID": run_id},
-                    stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                    start_new_session=True)  # a group of its own, to stop its children with it
-            servers[(plugin, run_id)] = (proc, path)
-        for _ in range(1800):  # the first request would otherwise come before it listens; a first
-            # start may build an image first (VS Code's), hence the minutes
-            if proc.poll() is not None:
-                said = Path(os.path.dirname(os.path.dirname(path)), "log").read_text(errors="replace").strip()
-                raise ValueError(f"{plugin}'s server exited with {proc.returncode}"
-                                 + (f": {said.splitlines()[-1]}" if said else ""))
-            if os.path.exists(path):
-                return path
-            time.sleep(0.1)
-        raise ValueError(f"{plugin}'s server did not start listening")
+        servers[(plugin, run_id)] = where, time.monotonic()
+    return where
 
 
-def end_servers(project, run_id):
-    """A run whose last session was deleted: its plugins' servers stopped (their process groups),
-    and each server's command run once more with WEB_DELETE=1, to remove what it kept for the run
-    (VS Code's container and data directory), started this time or not. Returns what failed."""
+def end_servers(run_id):
+    """A run whose last session was deleted: its plugins' servers ended with the run (SBX-24), and are asked for no more. What
+    they kept for it goes with the run (its plugins' volumes: SBX-37)."""
     with servers_lock:
-        running = [(key, servers.pop(key)) for key in [k for k in servers if k[1] == run_id]]
-    for (plugin, _), (proc, path) in running:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
-        except ProcessLookupError:
-            pass
-        shutil.rmtree(os.path.dirname(os.path.dirname(path)), ignore_errors=True)
-    failed = []
-    said = state.described.get(project, {}).get("servers")
-    for plugin, command in (said.items() if isinstance(said, dict) else ()):
-        try:
-            done = subprocess.run(command, env={**os.environ, "WEB_RUN_ID": run_id, "WEB_DELETE": "1"},
-                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
-            if done.returncode:
-                failed.append(f"{plugin}: " + (done.stderr.strip().splitlines() or ["could not remove its server"])[-1])
-        except (OSError, subprocess.TimeoutExpired) as e:
-            failed.append(f"{plugin}: {e}")
-    return failed
+        for key in [k for k in servers if k[1] == run_id]:
+            del servers[key]

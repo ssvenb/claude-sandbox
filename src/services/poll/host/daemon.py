@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Layer 3, the polling service, host side: one daemon per user, its systemd user unit's (POLL-01),
+"""Layer 3, the polling service, host side: one daemon per user, in a container of its own (POLL-01),
 on the service interface (src/services/interface), which runs the sources of the enabled plugins of
 every project its clients ask about, and keeps each project's view, in its memory alone (POLL-20).
-It knows no plugin and runs nothing of one itself (SEC-30, SEC-81): every catalog, source call and
-action is the driver interface's job command (views.py job …, on its unit's command line), run by the service
-interface's job runner (POLL-31, SVC-41) with this daemon's environment, which the job takes the
-sandbox's settings out of (POLL-21), and a source's or an action's as its plugin (`plugin:<name>`,
-POLL-32):
+It knows no plugin and runs nothing of one itself (SEC-30, SEC-81): every catalog, source call,
+action, status command and suggestion is a job it names by its kind, which the stack's job executor runs
+(POLL-31, SVC-41) with its own environment less the sandbox's settings (POLL-21), and a plugin's as that
+plugin (`plugin:<name>`, POLL-32):
 
-    paths                      {projects_dir, settings_dir}: this service's, resolved, asked once as it
-                               starts; a client's settings directory must be its (POLL-22)
-    catalog P                  a job of its own (POLL-10): {agent, repo, checkout, notes, plugins: [{name,
+    catalog P                  a job of its own (POLL-10): {agent, repo, notes, plugins: [{name,
                                declarations, filters, notes, actions}], sources: [{plugin, name, seconds,
-                               timeout}], files: {path: signature}}
+                               timeout}], files: {name: version}}: what it was read from (`system`, `project:P`, …), which the stack's
+                               executor then watches for this service (USR-05, USR-09); null for one that
+                               is not there: the project's own is gone (POLL-27)
     worker P PLUGIN SOURCE     the source's job worker (POLL-10, POLL-33): one long-lived process that
                                loaded the plugin once and runs its calls one at a time, each a line on
                                its input answered by a line (jobs.Worker); killed with what it started
@@ -21,15 +20,11 @@ POLL-32):
                                runs no call (POLL-37), once its project's file is gone or this daemon
                                ends (POLL-38)
     action P PLUGIN NAME ARG   a job of its own (POLL-10)
-
-    daemon.py JOB…             as its unit runs it: JOB the driver interface's job command, which the
-                               installer (layer 5) gives it (service.json's `jobs`; a test's stand-in)
+    status P PLUGIN            the plugin's status command, a session's change of status on its input (POLL-44)
+    suggest PLUGIN GROUP       the plugin's `suggest`, a setting's value on its input (POLL-45)
 
 Its ops, each the driver's alone (POLL-01; the service interface's wire, hello first):
 
-    hello {settings_dir?, projects_dir?}  the service's hello; a client of another settings directory
-                                        than this service's is refused, both paths named, and its
-                                        connection ended (POLL-22)
     get {project}                       the view as last composed, without waiting (POLL-14)
     subscribe {project}                 (a stream) the view; then an event {project, view} each time it
                                         changes (POLL-16), {project, gone: true} once its file is gone,
@@ -45,6 +40,10 @@ Its ops, each the driver's alone (POLL-01; the service interface's wire, hello f
                                         where it was done; then that plugin's sources are called
                                         (POLL-18); refused for a plugin not enabled, or an action it
                                         did not register (POLL-19)
+    status {project, run_id, session, url, status?, before?}
+                                        {}; a session's status changed: each status command of the project's
+                                        view run once with it (POLL-44)
+    suggest {plugin, group, value}      the JSON object the plugin's `suggest` prints (POLL-45); `value` JSON text
 
 A project is polled from its first ask until its file is gone or the service leaves (POLL-03). A view
 is what compose.py makes of the sources' last results, in the catalog's order, with the catalog's
@@ -54,7 +53,7 @@ and `sources`: how each source's last call went (POLL-39), [{plugin, source, las
 """
 from __future__ import annotations
 
-import os
+import json
 import queue
 import re
 import sys
@@ -62,31 +61,28 @@ import threading
 import time
 from pathlib import Path
 
-if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
+if __name__ == "__main__":  # as its container runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import Repeated, failed_command, get_logger  # noqa: E402
-from services.interface import wire  # noqa: E402
-from services.interface.server import CALLERS, Ending, Error, Refused, Service, jobs  # noqa: E402
+from services.interface.server import Error, Service  # noqa: E402
+from services.interface.server.jobs import STACKS, UNHEARD, Watching, Worker  # noqa: E402
 from services.poll.host import compose  # noqa: E402
+from services.poll.host import contract  # noqa: E402
+from services.poll.host.contract import STILL_COMPOSING  # noqa: E402
 
 SECONDS = (2, 3600)  # a want's interval, clamped to these (POLL-08)
 TIMEOUT = 30         # seconds an action, and a catalog, may take (POLL-11)
+SIXTY = 60           # seconds a status command and a suggestion may take (POLL-44, POLL-45)
 READY = 30           # seconds a source's job worker may take to load its plugin
 RETRY = 60           # seconds before a catalog that failed is run again (sooner where its files change)
-TICK = 1.0           # seconds between looks at the projects' files when nothing is due sooner
+TICK = 1.0           # seconds between looks at the projects when nothing is due sooner
 ARG = 1 << 16        # the longest action argument taken
 LOG = get_logger("polling service")  # its diagnostics (LOG-08): the service's own
 BACKLOG = 1000       # pushes a subscriber may be behind: past it, its stream ends
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a plugin's, a source's, an action's
 NOT_DESCRIBED = "Not described yet: no source of the project has answered."
-STILL_COMPOSING = "Still being composed: this is the view as it was."
 REBUILD = 15         # seconds a refresh waits for the view to have its calls' results
-
-
-def state_dir(env=None) -> Path:
-    """Where its socket is: $HOME/.local/state/claude-sandbox/poll, whatever XDG_STATE_HOME says (POLL-23)."""
-    return wire.directory("poll", env)
 
 
 def clamp(seconds) -> float:
@@ -94,20 +90,6 @@ def clamp(seconds) -> float:
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds != seconds:
         raise ValueError(f"an interval is a number of seconds, not {seconds!r}")
     return float(min(max(seconds, SECONDS[0]), SECONDS[1]))
-
-
-def signature(path: str):
-    """What tells a file changed: its inode, size and time of change; None where it is missing."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    return [st.st_ino, st.st_size, st.st_mtime_ns]
-
-
-def stale(p) -> bool:
-    """Whether a file the project's catalog was read from changed since (POLL-05)."""
-    return any(signature(f) != sig for f, sig in p.files.items())
 
 
 def shapeless(events) -> str | None:
@@ -142,7 +124,7 @@ class Source:
         self.again = False               # a refresh or an action asked for a call
         self.last: float | None = None   # when its last call started
         self.ended: float | None = None  # when the last call that ended started
-        self.worker: jobs.Worker | None = None
+        self.worker: Worker | None = None
         self.generation = -1             # of the catalog its worker was made from
         self.failing: Repeated | None = None  # its poll, a repeated operation (LOG-34..LOG-37)
         self.events: list | None = None  # the event names its manifest declares, where it has an events function (POLL-42)
@@ -173,7 +155,8 @@ class Project:
         self.generation = 0                # how many catalogs it took: a worker of an older one is ended (POLL-34)
         self.error: str | None = None      # why its last catalog failed
         self.failing = Repeated(LOG, f"project {name}: its catalog")  # a repeated operation (POLL-26, LOG-34..LOG-36)
-        self.files: dict = {}              # path: signature, as the catalog read them
+        self.files: list = []              # the paths of what the catalog was read from
+        self.mark = 0                      # Watching.mark() before it was
         self.cataloging = False
         self.retry = 0.0                   # when a failed catalog runs again
         self.sources: dict[tuple, Source] = {}
@@ -201,47 +184,46 @@ def bad(fn):
 # --- the service ----------------------------------------------------------------------------------
 
 class Poll(Service):
-    """The polling service: its ops on the service interface, its projects, and the jobs and job
-    workers of `job` (the driver interface's job command)."""
+    """The polling service: its ops on the service interface, its projects, and their jobs and job workers."""
 
-    def __init__(self, job: list[str] | None = None):
-        super().__init__("poll", log=LOG)
-        self.job = list(job or [])  # handed by its unit's command line, which the installer (layer 5) writes
-        self.projects_dir = self.settings_dir = ""
+    def __init__(self):
+        super().__init__("poll", log=LOG, has_jobs=True)
         self.runner = compose.Runner()  # its composers' jq
+        self.files = Watching(self.jobs, self._told)
         self.plock = threading.RLock()
         self.changed = threading.Condition(self.plock)  # a project's state changed: whoever waits looks again
         self.projects: dict[str, Project] = {}
         self.workers: set = set()  # every job worker it started that runs
         self.closing = threading.Event()
-        optional = ("string", False)
-        self.op("hello", args={"settings_dir": optional, "projects_dir": optional}, callers=CALLERS)(self._hello)
-        self.op("get", args={"project": "string"})(bad(self.get))
-        self.op("subscribe", args={"project": "string"}, stream=True)(self.subscribe)
-        self.op("want", args={"project": "string", "plugin": optional, "source": optional,
-                              "seconds": ("number", False)})(bad(self.want))
-        self.op("refresh", args={"project": "string", "plugin": optional, "source": optional})(bad(self.refresh))
-        self.op("action", args={"project": "string", "plugin": "string", "name": "string", "arg": optional})(bad(self.action))
+        self.op("get", args=contract.declared("get"))(bad(self.get))
+        self.op("subscribe", args=contract.declared("subscribe"), stream=True)(self.subscribe)
+        self.op("want", args=contract.declared("want"))(bad(self.want))
+        self.op("refresh", args=contract.declared("refresh"))(bad(self.refresh))
+        self.op("action", args=contract.declared("action"))(bad(self.action))
+        self.op("status", args=contract.declared("status"))(bad(self.status))
+        self.op("suggest", args=contract.declared("suggest"))(bad(self.suggest))
 
     # --- starting and stopping ---------------------------------------------------------------------
-
-    def start(self, environ=None) -> None:
-        """The service interface's checks and socket (POLL-23), then its paths, asked of the driver
-        interface's job (POLL-22)."""
-        if not self.job:
-            raise Refused("no job command to run the plugins' code with: start it as its unit does "
-                          "(./install.sh registers it with the driver interface's job command)")
-        super().start(environ)
-        try:
-            paths = self._job(["paths"], None)
-            self.projects_dir, self.settings_dir = str(paths["projects_dir"]), str(paths["settings_dir"])
-        except (Error, KeyError, TypeError) as e:
-            self.stop()
-            raise Refused(f"its paths job failed: {getattr(e, 'message', e)}") from None
 
     def serve(self) -> None:
         threading.Thread(target=self._schedule, daemon=True, name="schedule").start()
         super().serve()
+
+    def connected(self, identity: str) -> None:
+        if identity == STACKS:
+            self.files.connected()
+
+    def _told(self, name: str, version) -> None:
+        """One of what the catalogs were read from changed (POLL-05), or is there no more: a project's own is the project's end (POLL-27)."""
+        with self.plock:
+            for p in list(self.projects.values()):
+                if version is None and name == f"project:{p.name}":
+                    self._drop(p)
+            self.changed.notify_all()
+
+    def stale(self, p: "Project") -> bool:
+        """Whether a file the project's catalog was read from changed since (POLL-05)."""
+        return not self.files.fresh(p.files, p.mark)
 
     def stop(self, why: str = "asked to") -> None:
         """No more requests; every job worker ended with what it started (POLL-38), every stream
@@ -255,27 +237,25 @@ class Poll(Service):
                     q.put(None)
             self.changed.notify_all()
         for w in workers:
-            w.kill()
+            w.stop()
         self.runner.stop()  # the composers' jq, killed and reaped: before the socket goes, which ends the process
         super().stop(why)
 
     # --- jobs ------------------------------------------------------------------------------------
 
-    def token(self, plugin: str) -> str:
-        """The token of plugin `plugin`'s polling jobs (POLL-32, SVC-45)."""
-        return wire.sign(f"plugin:{plugin}", self.key)
-
-    def _job(self, args: list[str], plugin: str | None):
-        """A job of its own (a catalog, an action, the paths), held to TIMEOUT: what it answered;
-        Error where it failed."""
-        said = jobs.run([*self.job, *args], dict(os.environ), self.token(plugin) if plugin else None, TIMEOUT)
+    def _job(self, kind: str, args: list[str], plugin: str | None):
+        """A job of its own (a catalog, an action), held to TIMEOUT and run as the plugin `plugin`
+        (POLL-32, SVC-45): what it answered; Error where it failed."""
+        said = self.jobs.run(kind, args, caller=plugin and f"plugin:{plugin}", timeout=TIMEOUT)
         if not isinstance(said, dict) or not ("ok" in said or "error" in said):
             raise Error("failed", "the job answered no verdict")
         if "error" in said:
-            raise Error("failed", str(said["error"]))
+            e = Error("failed", str(said["error"]))
+            e.files = said.get("files")  # a catalog's: what it was read from all the same
+            raise e
         return said["ok"]
 
-    def _worker(self, p: Project, s: Source) -> jobs.Worker:
+    def _worker(self, p: Project, s: Source) -> Worker:
         """The source's job worker: the one there, made from the project's catalog as it is now, or
         one started now (POLL-33). Error where none could be started."""
         with self.plock:
@@ -285,37 +265,33 @@ class Poll(Service):
             s.worker = None
         if w is not None:
             self._retire(w)
-        w = jobs.Worker([*self.job, "worker", p.name, s.plugin, s.name], dict(os.environ), self.token(s.plugin), READY)
+        w = Worker(self.jobs, "worker", [p.name, s.plugin, s.name], f"plugin:{s.plugin}", READY)
         with self.plock:
             if self.closing.is_set():
-                w.kill()
+                w.stop()
                 raise Error("failed", "the polling service is leaving")
             self.workers.add(w)
             s.worker, s.generation = w, generation
         return w
 
-    def _retire(self, w: jobs.Worker) -> None:
-        """A job worker ended, with every process it started (POLL-34, POLL-37, POLL-38), from a
-        thread of its own."""
+    def _retire(self, w: Worker) -> None:
+        """A job worker ended, with every process it started (POLL-34, POLL-37, POLL-38)."""
         with self.plock:
             self.workers.discard(w)
-        threading.Thread(target=w.stop, daemon=True).start()
+        w.stop()
 
     # --- the ops -----------------------------------------------------------------------------------
 
-    def _hello(self, call, settings_dir=None, projects_dir=None):
-        if settings_dir is not None and settings_dir != self.settings_dir:
-            raise Ending("refused", f"Refused: this client's settings directory is {settings_dir}, the polling "
-                                    f"service's {self.settings_dir} (SANDBOX_SETTINGS_DIR)")
-        return self.hello()
-
     def ask(self, name) -> Project:
-        """Project `name` of the projects directory, polled from now on (POLL-03). ValueError for
-        a name that is none of its files (POLL-25)."""
+        """Project `name`, polled from now on (POLL-03). ValueError for a name that is no project's
+        (POLL-25): the stack's executor says whether it is there, of one not polled yet (POLL-48)."""
         if not isinstance(name, str) or not name or "/" in name or "\0" in name or name.startswith(".") or len(name) > 200:
             raise ValueError(f"not a project's name: {name!r}")
-        if not (Path(self.projects_dir) / f"{name}.json").is_file():
-            raise ValueError(f"no project '{name}' in {self.projects_dir}")
+        with self.plock:
+            if name in self.projects:
+                return self.projects[name]
+        if self.files.look(f"project:{name}") is None:
+            raise ValueError(f"there is no project '{name}'")
         with self.plock:
             p = self.projects.get(name)
             if p is None:
@@ -395,7 +371,7 @@ class Poll(Service):
         if name not in (entry.get("actions") or []):
             raise ValueError(f"Plugin '{plugin}' registered no action '{name}'.")
         try:
-            said, ok = self._job(["action", p.name, plugin, name, arg], plugin), True
+            said, ok = self._job("action", [p.name, plugin, name, arg], plugin), True
         except Error as e:
             said, ok = e.message, False
         with self.plock:  # then that plugin's sources, at once (POLL-18)
@@ -404,6 +380,38 @@ class Poll(Service):
                     s.again = True
             self.changed.notify_all()
         return {"done": ok, "message": "" if ok else str(said), "result": said if ok else None}
+
+    def status(self, call, project, run_id, session, url, status=None, before=None):
+        """POLL-44: each status command of the project's view run once, side by side, with the change on its input; one
+        that fails logged."""
+        p = self.ask(project)
+        self._catalog(p)
+        change = json.dumps({"project": project, "run_id": run_id, "session": session, "url": url, "status": status, "before": before})
+        with self.plock:
+            told = [e["name"] for e in p.catalog["plugins"] if (e.get("declarations") or {}).get("on_status")
+                    or any(s.plugin == e["name"] and (s.result or {}).get("on_status") for s in p.sources.values())]
+
+        def tell(plugin):
+            try:
+                self.jobs.run("status", [p.name, plugin], caller=f"plugin:{plugin}", timeout=SIXTY, input=change, answers=False)
+            except Error as e:
+                LOG.warning(f"project {p.name}: plugin {plugin}: its status command failed: {e.message}")
+        telling = [threading.Thread(target=tell, args=(plugin,), daemon=True) for plugin in told]
+        for t in telling:
+            t.start()
+        for t in telling:
+            t.join()
+        return {}
+
+    def suggest(self, call, plugin, group, value):
+        """POLL-45."""
+        for what, name in (("plugin", plugin), ("project group", group)):
+            if not NAME.fullmatch(name):
+                raise ValueError(f"not a {what}'s name: {name!r}")
+        said = self.jobs.run("suggest", [plugin, group], caller=f"plugin:{plugin}", timeout=SIXTY, input=value)
+        if not isinstance(said, dict):
+            raise Error("failed", f"plugin '{plugin}' suggested what is no object: {json.dumps(said)[:200]}")
+        return said
 
     @staticmethod
     def _names(plugin, source) -> tuple:
@@ -417,7 +425,7 @@ class Poll(Service):
         they changed (POLL-05): ValueError where none can be had."""
         deadline = time.monotonic() + TIMEOUT + 10
         with self.plock:
-            while (p.catalog is None and not p.error or p.cataloging or stale(p)) \
+            while (p.catalog is None and not p.error or p.cataloging or self.stale(p)) \
                     and not p.gone and not self.closing.is_set() and time.monotonic() < deadline:
                 self.changed.wait(1.0)
             if p.catalog is None:
@@ -463,7 +471,7 @@ class Poll(Service):
     # --- scheduling --------------------------------------------------------------------------------
 
     def _schedule(self):
-        """Looks at the projects asked about: drops one whose file is gone (POLL-03), runs its
+        """Looks at the projects asked about: runs each one's
         catalog first, and again once the files it was read from changed (POLL-05), then each
         source due (POLL-06), one call of each at a time (POLL-09); ends each job worker that runs no
         call and that no want names (POLL-37), or that an older catalog made (POLL-34)."""
@@ -471,10 +479,7 @@ class Poll(Service):
             with self.plock:
                 now = time.monotonic()
                 wake = now + TICK
-                for p in list(self.projects.values()):
-                    if not (Path(self.projects_dir) / f"{p.name}.json").is_file():
-                        self._drop(p)
-                        continue
+                for p in list(self.projects.values()):  # none before its directories are known (ask)
                     for s in p.sources.values():
                         if s.worker is not None and not s.running and (
                                 s.generation != p.generation or not s.worker.alive
@@ -483,7 +488,7 @@ class Poll(Service):
                             s.worker = None
                     if p.cataloging:
                         continue
-                    if (p.catalog is None and p.error is None) or (p.error and now >= p.retry) or stale(p):
+                    if (p.catalog is None and p.error is None) or (p.error and now >= p.retry) or self.stale(p):
                         p.cataloging = True
                         self._start(self._run_catalog, p)
                         continue
@@ -503,7 +508,7 @@ class Poll(Service):
         threading.Thread(target=fn, args=args, daemon=True).start()
 
     def _drop(self, p: Project):
-        """The project's file is gone: its view dropped, its subscribers told (POLL-27), its sources'
+        """The project's file is gone, as the stack's executor says: its view dropped, its subscribers told (POLL-27), its sources'
         job workers ended (POLL-38)."""
         p.gone = True
         del self.projects[p.name]
@@ -516,27 +521,37 @@ class Poll(Service):
         self.changed.notify_all()
 
     def _run_catalog(self, p: Project):
+        mark, files = self.files.mark(), None
         try:
-            said, ok = self._job(["catalog", p.name], None), True
+            said, ok = self._job("catalog", [p.name], None), True
+            files = said.get("files") if isinstance(said, dict) else None
         except Error as e:
-            said, ok = e.message, False
+            said, ok, files = e.message, False, getattr(e, "files", None)
         except Exception as e:  # noqa: BLE001 - the catalog failed, whatever it was: tried again
             said, ok = f"{type(e).__name__}: {e}", False
+        # What it was read from is watched from here on, as of when it was (USR-09); of one that did not say, what the one before was.
+        if isinstance(files, dict):
+            files = {str(f): version for f, version in files.items()}
+        else:
+            files = {f: UNHEARD for f in p.files or [f"project:{p.name}"]}
+        self.files.watch(files)
         with self.plock:
             p.cataloging = False
+            p.files, p.mark = list(files), mark
+            if files.get(f"project:{p.name}", UNHEARD) is None and self.projects.get(p.name) is p:
+                self._drop(p)
             if ok:
                 try:
                     self._take_catalog(p, said)
                     p.failing.succeeded("read")  # LOG-36
                 except (ValueError, TypeError, KeyError, AttributeError) as e:
                     ok, said = False, f"its catalog is none: {e}"
-            if not ok:  # tried again in a while, or once its files change again
+            if not ok and not p.gone:  # tried again in a while, or once its files change again
                 error = f"Project '{p.name}': {said}"
                 # POLL-26, LOG-34, LOG-35: warned once a reason, a retry that fails the same way at debug
                 p.failing.failed(said, f"tried again in {RETRY} s or once its files change")
                 p.error = error
                 p.retry = time.monotonic() + RETRY
-                p.files = {f: signature(f) for f in p.files or [str(Path(self.projects_dir) / f"{p.name}.json")]}
             if not p.gone:
                 self._compose(p)
             self.changed.notify_all()
@@ -558,12 +573,11 @@ class Poll(Service):
         for entry in catalog["plugins"]:
             if not isinstance(entry.get("name"), str):
                 raise ValueError("a plugin without a name")
-        files = {str(f): sig for f, sig in dict(catalog.get("files") or {}).items()}
         for key, s in p.sources.items():
             if key not in sources and s.worker is not None and not s.running:
                 self._retire(s.worker)
                 s.worker = None
-        p.catalog, p.error, p.files, p.sources = catalog, None, files, sources
+        p.catalog, p.error, p.sources = catalog, None, sources
         p.generation += 1
 
     def _call(self, p: Project, s: Source):
@@ -588,7 +602,7 @@ class Poll(Service):
             sent, why = self._events(p, s, worker, previous, raw, events)
         if worker is not None and worker.exited:  # LOG-25: a job worker that ended on its own, failing
             LOG.info(f"project {p.name}: plugin {s.plugin}'s source {s.name}: "
-                     + failed_command(["its job worker"], worker.exited, bytes(worker.err).decode("utf-8", "replace")))
+                     + failed_command(["its job worker"], worker.exited, worker.err.decode("utf-8", "replace")))
         with self.plock:
             s.running, s.ended = False, s.last
             w = s.worker
@@ -729,15 +743,14 @@ class Poll(Service):
             view["notes"] = [error] if error else [NOT_DESCRIBED]
             return {**view, "described": False}
         parts = []
-        # (plugin, result, note, name, why, called, events_note)
-        sources = [(*s, *(None,) * (7 - len(s))) for s in sources]
+        # a source: (plugin, result, note, name, why, called, events_note)
         for entry in catalog["plugins"]:
             mine = [(result, note, events) for plugin, result, note, _, _, _, events in sources if plugin == entry["name"]]
             views = [entry.get("declarations") or {}, *(result for result, _, _ in mine if result is not None),
                      {"notes": [*(entry.get("notes") or []), *(note for _, note, _ in mine if note),
                                 *(events for _, _, events in mine if events)]}]
             parts.append({"owner": entry["name"], "view": compose.merge(views), "filters": list(entry.get("filters") or [])})
-        view = compose.compose(parts, base={"checkout": catalog.get("checkout", "")}, runner=runner, failed=failed)
+        view = compose.compose(parts, runner=runner, failed=failed)
         view["notes"] = [*(catalog.get("notes") or []), *view["notes"]]
         described = not sources or any(result is not None for _, result, *_ in sources)
         if error:
@@ -758,4 +771,4 @@ class Poll(Service):
 
 
 if __name__ == "__main__":
-    sys.exit(Poll(sys.argv[1:] or None).main())
+    sys.exit(Poll().main())

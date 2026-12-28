@@ -1,13 +1,13 @@
 """upstream-proxy: the request's body the host proxy relays, or refuses as cut short or framed wrong,
 and the host's own HTTP(S) proxy it relays through (REQUIREMENTS.md › Plugins › upstream-proxy:
-UPX-39, UPX-40, UPX-41). Through the socket the sandbox is handed and the hosts the proxy then
+UPX-39, UPX-40, UPX-41). Over a tunnel of the sandbox's and the hosts the proxy then
 reaches (conftest.py's stand-in network)."""
-import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
 import pytest
+
+from acceptance.services import reachable
 
 OCTETS = {"Content-Type": "application/octet-stream"}
 
@@ -41,7 +41,7 @@ def test_upx_39_a_chunked_body_of_many_chunks_with_extensions_and_trailers_is_re
     got = {}
 
     def during(stage):
-        got["answer"] = send_raw(upx.mounted(stage) / "api.sock",
+        got["answer"] = send_raw(upx.door(stage),
                                  b"POST /v1/x HTTP/1.1\r\nHost: 127.0.0.1:18080\r\nContent-Type: application/octet-stream\r\n"
                                  b"Transfer-Encoding: chunked\r\n\r\n" + raw)
     upx.serve(proxy_sb, upx.route(), during=during)
@@ -52,31 +52,21 @@ def test_upx_39_a_chunked_body_of_many_chunks_with_extensions_and_trailers_is_re
 
 # --- a body cut short or framed wrong (UPX-40) ------------------------------------------------------
 
-def send_raw(sock, data: bytes, timeout: float = 10) -> bytes:
-    """`data` sent over the route's socket as it is, the socket's sending side shut after it (the
-    client has nothing more to send); what comes back until the proxy closes or `timeout`."""
-    import tempfile
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(timeout)
-        # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and the
-        # credential proxy's run directories lie deep in HOME (CPX-01).
-        link = Path(tempfile.mkdtemp(prefix="ux-", dir="/tmp")) / "d"
-        link.symlink_to(Path(sock).parent)
+def send_raw(door, data: bytes, timeout: float = 10) -> bytes:
+    """`data` sent over a tunnel to the route as it is, the client's sending ended after it (it
+    has nothing more to send, SVC-87); what comes back until the proxy closes or `timeout`."""
+    with door.tunnel(60) as tunnel:
         try:
-            s.connect(str(link / Path(sock).name))
-        finally:
-            link.unlink()
-            link.parent.rmdir()
-        try:
-            s.sendall(data)
-            s.shutdown(socket.SHUT_WR)
+            tunnel.sendall(data)
+            tunnel.end()
         except (BrokenPipeError, ConnectionResetError):
             pass  # answered (and closed) before it was all sent: the answer is still there to read
+        tunnel.settimeout(timeout)
         out = b""
         try:
-            while chunk := s.recv(65536):
+            while chunk := tunnel.recv(65536):
                 out += chunk
-        except (socket.timeout, ConnectionResetError):
+        except (TimeoutError, ConnectionResetError):
             pass
         return out
 
@@ -103,7 +93,6 @@ CUT = {
     "chunked-data-longer-than-size": HEAD + b"Transfer-Encoding: chunked\r\n\r\n3\r\nhello\r\n0\r\n\r\n",
     "chunked-no-crlf-after-data": HEAD + b"Transfer-Encoding: chunked\r\n\r\n5\r\nhelloXX0\r\n\r\n",
 }
-CHUNKED = [k for k in CUT if k.startswith("chunked")]
 
 
 @pytest.mark.parametrize("case", list(CUT))
@@ -115,7 +104,7 @@ def test_upx_40_a_body_cut_short_or_framed_wrong_is_a_400_and_nothing_is_relayed
     got = {}
 
     def during(stage):
-        got["answer"] = send_raw(upx.mounted(stage) / "api.sock", CUT[case])
+        got["answer"] = send_raw(upx.door(stage), CUT[case])
     upx.serve(proxy_sb, upx.route(maxBodyBytes=1000), during=during)
     assert status_of(got["answer"]) == 400, got["answer"][:300]
     assert net.seen == [], f"relayed: {[(s.method, s.target, s.body[:40]) for s in net.seen]}"
@@ -126,7 +115,7 @@ def test_upx_40_a_body_sent_whole_with_its_length_is_relayed(proxy_sb, upx, net)
     got = {}
 
     def during(stage):
-        got["answer"] = send_raw(upx.mounted(stage) / "api.sock", HEAD + b"Content-Length: 100\r\n\r\n" + b"x" * 100)
+        got["answer"] = send_raw(upx.door(stage), HEAD + b"Content-Length: 100\r\n\r\n" + b"x" * 100)
     upx.serve(proxy_sb, upx.route(maxBodyBytes=1000), during=during)
     assert status_of(got["answer"]) == 200, got["answer"][:300]
     [seen] = net.to("upstream.test")
@@ -159,7 +148,7 @@ def direct():
             self.end_headers()
             self.wfile.write(body)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = ThreadingHTTPServer((reachable(), 0), Handler)  # not loopback's, which the proxy refuses (CPX-10)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     server.seen = seen
     yield server
@@ -195,23 +184,23 @@ def test_upx_41_an_https_upstream_is_reached_through_HTTPS_PROXY(proxy_sb, upx, 
 
 
 @pytest.mark.parametrize("name", ["NO_PROXY", "no_proxy"])
-@pytest.mark.parametrize("value", ["127.0.0.1", "localhost,127.0.0.1,.example.org"])
+@pytest.mark.parametrize("value", ["{host}", "localhost,{host},.example.org"])
 def test_upx_41_an_upstream_NO_PROXY_names_is_reached_directly(proxy_sb, upx, net, direct, name, value):
     """UPX-41: NO_PROXY (or no_proxy) names the upstream's host: the request goes to the upstream
     directly, not through HTTP_PROXY."""
-    upstream = f"http://127.0.0.1:{direct.server_address[1]}"
+    upstream = "http://%s:%s" % direct.server_address[:2]
     _, [answer] = upx.serve(proxy_sb, upx.route(upstream=upstream), asks=[{"target": "/v1/x"}],
-                            **only(net, HTTP_PROXY=True, http_proxy=True, **{name: value}))
+                            **only(net, HTTP_PROXY=True, http_proxy=True, **{name: value.format(host=direct.server_address[0])}))
     assert answer.status == 200, answer.body[:300]
     assert direct.seen == [("GET", "/v1/x")]
     assert net.seen == [], "went through the proxy NO_PROXY excludes it from"
 
 
 def test_upx_41_an_upstream_NO_PROXY_does_not_name_goes_through_the_proxy(proxy_sb, upx, net, direct):
-    """UPX-41: NO_PROXY naming other hosts only: the request to 127.0.0.1's upstream still goes through
+    """UPX-41: NO_PROXY naming other hosts only: the request to this upstream still goes through
     HTTP_PROXY."""
-    upstream = f"http://127.0.0.1:{direct.server_address[1]}"
+    upstream = "http://%s:%s" % direct.server_address[:2]
     upx.serve(proxy_sb, upx.route(upstream=upstream), asks=[{"target": "/v1/x"}],
               **only(net, HTTP_PROXY=True, NO_PROXY="example.org,10.0.0.1"))
-    assert [(s.host, s.target) for s in net.seen] == [("127.0.0.1", "/v1/x")]
+    assert [(s.host, s.target) for s in net.seen] == [(direct.server_address[0], "/v1/x")]
     assert direct.seen == []

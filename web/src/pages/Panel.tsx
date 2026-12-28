@@ -7,7 +7,7 @@ import { SideChats } from '../components/chat/SideChats';
 import { TabFrame } from '../components/chat/TabFrame';
 import { useChatSession } from '../hooks/useChatSession';
 import { useTabIdentity } from '../hooks/useTabIdentity';
-import { titled } from '../lib/session';
+import { asEnded, titled } from '../lib/session';
 import { panelOf } from '../lib/tabs';
 import { PLUGINS } from '../plugins';
 
@@ -28,9 +28,10 @@ export default function Panel() {
 
   // The plugins' hooks, as on the chat's page: every one on every draw, in the same order.
   const tools = useMemo(() => t.toolCalls(), [t, version]);  // (it changes in place: its version says when)
+  const current = useMemo(() => asEnded(session, over), [session, over]);
   const parts = PLUGINS.map(p => {
     const enabled = session && !gone && session.run_plugins?.includes(p.name);
-    return { name: p.name, aside: p.useChat?.(enabled ? session : null, tools).aside };
+    return { name: p.name, aside: p.useChat?.(enabled ? current : null, tools).aside };
   });
 
   // What the side chats' entries can do to the session, as in the chat (no field here to edit a message in).

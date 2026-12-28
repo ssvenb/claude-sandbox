@@ -78,26 +78,27 @@ def test_the_configured_file_keeps_what_else_it_says(tmp_path, gc, configured):
 SCRIPT = REPO / "src/orchestration/host/configure-build-cache.sh"
 
 
-def _configure(tmp_path, content, systemd=True, running="", service=True):
-    """The script over a daemon.json in tmp_path, with Docker (`running`: what `docker ps -q` says)
-    and its restart stood in for (`service`: whether there is one)."""
+def _configure(tmp_path, content, systemd=True, running="", service=True, stubs=True):
+    """The script over a daemon.json in tmp_path, with Docker (`running`: the id of a container that runs, none of the services')
+    and its restart stood in for (`service`: whether there is one); `stubs` off: by the stand-ins that are there."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     log = tmp_path / "restarts"
-    (bin_dir / "systemctl").write_text(f'#!/bin/sh\n[ "$1" = cat ] && exit {0 if systemd else 1}\necho "systemctl $*" >>"{log}"\n')
-    (bin_dir / "service").write_text(f'#!/bin/sh\necho "service $*" >>"{log}"\n')
-    (bin_dir / "docker").write_text(f'#!/bin/sh\n[ "$1 $2" = "ps -q" ] && printf "%s" "{running}"\nexit 0\n')
-    for stub in ("systemctl", "service", "docker"):
-        (bin_dir / stub).chmod(0o755)
-    if not service:
-        (bin_dir / "service").unlink()
+    if stubs:
+        (bin_dir / "systemctl").write_text(f'#!/bin/sh\n[ "$1" = cat ] && exit {0 if systemd else 1}\necho "systemctl $*" >>"{log}"\n')
+        (bin_dir / "service").write_text(f'#!/bin/sh\necho "service $*" >>"{log}"\n')
+        (bin_dir / "docker").write_text(f'#!/bin/sh\ncase "$1" in ps) printf "%s" "{running}" ;; inspect) echo \'[{{"Id": "{running}", "Name": "/x", "Config": {{"Labels": {{}}}}}}]\' ;; esac\n')
+        for stub in ("systemctl", "service", "docker"):
+            (bin_dir / stub).chmod(0o755)
+        if not service:
+            (bin_dir / "service").unlink()
     path = tmp_path / "etc/docker/daemon.json"
     if content is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
     env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
     done = subprocess.run([SCRIPT, sys.executable, path], env=env, capture_output=True, text=True)
-    done.path, done.restarts = path, log.read_text().splitlines() if log.exists() else []
+    done.path, done.restarts = path, [c for c in log.read_text().splitlines() if "restart" in c] if log.exists() else []
     return done
 
 
@@ -130,6 +131,51 @@ def test_a_daemon_json_it_cannot_read_is_left_alone_with_a_status_of_its_own(tmp
     assert not (done.path.parent / "daemon.json.bak").exists()
 
 
+def _systemd(tmp_path, *, starts=True):
+    """A systemd whose docker.service was started too often: it refuses to start it, leaving it failed, until
+    `reset-failed`; with `starts` off it never starts."""
+    state = tmp_path / "docker.state"
+    stub = tmp_path / "bin/systemctl"
+    stub.write_text(f"""#!/bin/sh
+echo "systemctl $*" >>"{tmp_path}/restarts"
+case "$1" in
+  reset-failed) echo reset >"{state}" ;;
+  show) sed s/reset/inactive/ "{state}" ;;
+  restart) if [ {int(starts)} = 1 ] && grep -q reset "{state}"; then echo active >"{state}"
+           else echo failed >"{state}"; echo "start of the service was attempted too often" >&2; exit 1; fi ;;
+esac
+""")
+    return state
+
+
+def test_docker_is_restarted_though_systemd_has_seen_it_start_too_often(tmp_path):
+    """INST-49 regression: Sysbox's package had just restarted Docker, systemd refused one more start, and Docker stayed down."""
+    _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "40GB"}}}')  # makes the stand-ins
+    state = _systemd(tmp_path)
+    state.write_text("active\n")
+    done = _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}', stubs=False)
+    assert done.returncode == 0, done.stderr
+    assert state.read_text() == "active\n" and "and Docker restarted" in done.stdout
+
+
+def test_a_docker_that_does_not_start_again_is_said_and_the_next_run_starts_it(tmp_path):
+    """INST-49 regression: the failed restart was said as a build cache that is not set, and the next run, finding it set,
+    left Docker down."""
+    _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "40GB"}}}')
+    state = _systemd(tmp_path, starts=False)
+    state.write_text("active\n")
+    done = _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}', stubs=False)
+    assert done.returncode == 3 and "Docker did not start and is down" in done.stderr
+    assert json.loads(done.path.read_text())["builder"]["gc"]["defaultKeepStorage"] == "40GB"
+    still = _configure(tmp_path, None, stubs=False)
+    assert still.returncode == 3 and "Docker did not start and is down" in still.stderr
+    _systemd(tmp_path)
+    again = _configure(tmp_path, None, stubs=False)
+    assert again.returncode == 0, again.stderr
+    assert state.read_text() == "active\n" and "keeps 40GB or more" in again.stdout
+    assert _configure(tmp_path, None, stubs=False).restarts == again.restarts  # a running one is left alone
+
+
 def test_with_no_way_to_restart_docker_the_file_is_set_with_a_status_of_its_own(tmp_path):
     """INST-49 regression: status 3, set but not restarted, which install-host.sh says as such."""
     done = _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}', systemd=False, service=False)
@@ -159,14 +205,14 @@ def _hash(text):
 
 
 def test_a_sessions_tag_is_its_agent_its_project_or_group_and_their_hash():
-    """INST-33: claude-agent:<agent>-<project>-<hash>, claude-agent:<agent>-group-<group>-<hash>."""
-    assert image.tag("claude", "project", "my-app") == f"claude-agent:claude-my-app-{_hash('claude:project:my-app')}"
-    assert image.tag("claude", "group", "team") == f"claude-agent:claude-group-team-{_hash('claude:group:team')}"
+    """INST-33: REPOSITORY:<agent>-<project>-<hash>, REPOSITORY:<agent>-group-<group>-<hash>."""
+    assert image.tag("mine", "project", "my-app") == f"{image.REPOSITORY}:mine-my-app-{_hash('mine:project:my-app')}"
+    assert image.tag("mine", "group", "team") == f"{image.REPOSITORY}:mine-group-team-{_hash('mine:group:team')}"
     # What a tag may not hold is a -; the part before the hash cut to fit 128 characters.
-    assert image.tag("claude", "project", "Mein Projekt/ü") == \
-        f"claude-agent:claude-Mein-Projekt---{_hash('claude:project:Mein Projekt/ü')}"
-    long = image.tag("claude", "project", "x" * 200)
-    assert len(long) == len("claude-agent:") + 128 and long.endswith("x-" + _hash("claude:project:" + "x" * 200))
+    assert image.tag("mine", "project", "Mein Projekt/ü") == \
+        f"{image.REPOSITORY}:mine-Mein-Projekt---{_hash('mine:project:Mein Projekt/ü')}"
+    long = image.tag("mine", "project", "x" * 200)
+    assert len(long) == len(f"{image.REPOSITORY}:") + 128 and long.endswith("x-" + _hash("mine:project:" + "x" * 200))
 
 
 @pytest.mark.parametrize("first, second", [(("project", "a b"), ("project", "a-b")),
@@ -175,36 +221,7 @@ def test_a_sessions_tag_is_its_agent_its_project_or_group_and_their_hash():
                                            (("project", "test"), ("group", "test"))])
 def test_two_projects_or_groups_never_share_a_tag(first, second):
     """INST-132: whatever their names."""
-    assert image.tag("claude", *first) != image.tag("claude", *second)
-
-
-def test_the_build_lock_lives_in_the_state_dir(tmp_path):
-    assert image.lock_file({"HOME": str(tmp_path)}) == tmp_path / ".local/state/claude-sandbox/build.lock"
-    assert image.lock_file({"HOME": "/x", "XDG_STATE_HOME": str(tmp_path)}) == tmp_path / "claude-sandbox/build.lock"
-
-
-def test_the_build_lock_untried_is_not_waited_for(tmp_path):
-    """INST-137: a container that ends removes old images only where no other session holds the lock."""
-    path = tmp_path / "state/build.lock"
-    with image.build_lock(path, say=print) as first:
-        with image.build_lock(path, wait=False) as second:
-            assert first is True and second is False
-    with image.build_lock(path, wait=False) as free:
-        assert free is True
-
-
-def test_the_build_lock_waits_for_the_build_holding_it(tmp_path):
-    import threading
-    path, said, order = tmp_path / "state/build.lock", [], []
-    with image.build_lock(path, say=said.append):
-        assert said == []  # free: taken at once, nothing said
-        second = threading.Thread(target=lambda: (image.build_lock(path, say=said.append).__enter__(), order.append("second")))
-        second.start()
-        second.join(0.5)
-        assert second.is_alive() and said == ["⏳ Waiting for another session's image build to finish"]
-        order.append("first")
-    second.join(5)
-    assert order == ["first", "second"]
+    assert image.tag("mine", *first) != image.tag("mine", *second)
 
 
 def _final_stage_runs():
@@ -225,15 +242,13 @@ def test_the_heavy_recipes_layer_is_keyed_on_its_own_build_args_alone():
     """Regression (#146): every plugin installed in one RUN with every project's build args in
     scope, so another Node or one extra pip package rebuilt Chromium and Playwright too."""
     runs = _final_stage_runs()
-    [(tools, before)] = [r for r in runs if "project-setup/install.sh tools" in r[0]]
-    assert before == ["EXTRA_CA_CERTS", "BUILD_TOOLS"]
-    assert "source=/i/plugins/project-setup," in tools  # its install.sh alone, not every plugin's
-    order = [i for i, (run, _) in enumerate(runs)
-             if "install.sh tools" in run or "/tmp/plugins/*/install.sh" in run or "install.sh extras" in run]
-    assert len(order) == 3 and order == sorted(order)
-    plugins_args = next(a for run, a in runs if "/tmp/plugins/*/install.sh" in run)
-    assert not {"BUILD_NODE", "BUILD_TOOLS_APT", "BUILD_TOOLS_NPM", "BUILD_TOOLS_PIP"} & set(plugins_args)
-    assert "[ \"$name\" != project-setup ] || continue" in next(run for run, _ in runs if "/tmp/plugins/*/install.sh" in run)
+    [(first, before)] = [r for r in runs if "/install-first.sh" in r[0] and "source=/i/first," in r[0]]  # the scripts of what installs first alone, not every plugin's
+    assert "/i/plugins" not in first and before == ["EXTRA_CA_CERTS", "BUILD_TOOLS"]
+    [every] = [r for r in runs if "/tmp/plugins/*/install.sh" in r[0]]
+    [last] = [r for r in runs if "source=/i/last," in r[0]]
+    assert runs.index((first, before)) < runs.index(every) < runs.index(last)
+    assert not {"BUILD_NODE", "BUILD_TOOLS_APT", "BUILD_TOOLS_NPM", "BUILD_TOOLS_PIP"} & set(every[1])
+    assert "-first.sh" in every[0] and "-last.sh" in every[0], "a plugin that installs before or after the others does so twice"
 
 
 def _sandbox(tmp_path):

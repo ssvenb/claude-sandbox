@@ -2,7 +2,11 @@
 """The copilot agent's routes through the core credential proxy: run by agent.py on the HOST, it
 prints the JSON array credential_proxy_serve takes.
 
-    routes.py --port N (--token NAME | --login CONFIG)
+    routes.py --port N [--token NAME] [--provided] [--token-fd FD]
+
+Copilot runs on the copilot-token NAME, else on the login of the dashboard's sign-in, where the agent
+service keeps one (AGS-08), else on what a plugin brings (--provided): no route then. With none of
+these it is refused (SET-10).
 
 github        GitHub's API, its /copilot_internal endpoints alone (the account, its Copilot plan and
               endpoints, managed settings), at port N: COPILOT_DEBUG_GITHUB_API_URL in the container.
@@ -11,7 +15,7 @@ copilot-api   the Copilot API (models, chat, its GitHub MCP server), at port N+1
               endpoints.api), asked here with the token; https://api.githubcopilot.com when it
               cannot be.
 
-Both add the token (host/credentials.py) on this machine; the container's COPILOT_GITHUB_TOKEN is
+Both add the token (host/credentials.py) outside the container; the container's COPILOT_GITHUB_TOKEN is
 the placeholder. Copilot CLI sends every request of either to those two URLs (checked with 1.0.120).
 """
 from __future__ import annotations
@@ -19,7 +23,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import os
 import sys
 import urllib.parse
 import urllib.request
@@ -29,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 # The checkout's src/: common.host, and the credential proxy's core this loads (a script of its own).
 sys.path.insert(0, str(HERE.parents[2] / "src"))
 from common.host import Die, refuse, warn  # noqa: E402
+from interfaces.service.host.client import Error  # noqa: E402
 
 PROVIDER = str(HERE / "credentials.py")
 GITHUB_API = "https://api.github.com"
@@ -43,9 +47,9 @@ def load_module(path: Path, name: str):
     return module
 
 
-def load_core():
-    core = load_module(HERE.parents[2] / "src/services/credproxy/host/proxy.py", "credential_proxy_core")
-    core.AUTH_FILE = core.auth_file_in(os.environ)
+def load_core(token_fd: int | None = None):
+    from interfaces.service.host import provider as core  # noqa: PLC0415 - what a credential proxy's provider is given
+    core.for_a_hook(token_fd)
     return core
 
 
@@ -76,7 +80,7 @@ def route(name: str, port: int, upstream: str, auth: dict, **extra) -> dict:
 def plan(port: int, auth: dict, token: str) -> list[dict]:
     local = "http://127.0.0.1:{}"
     return [
-        route("github", port, GITHUB_API, auth, allowPaths=["/copilot_internal/"], allowMethods=["GET", "POST"],
+        route("github-api", port, GITHUB_API, auth, allowPaths=["/copilot_internal/"], allowMethods=["GET", "POST"],
               containerEnv={"COPILOT_DEBUG_GITHUB_API_URL": local.format(port)},
               credentialEnv=["COPILOT_GITHUB_TOKEN"]),
         route("copilot-api", port + 1, copilot_api(token), auth,
@@ -87,15 +91,21 @@ def plan(port: int, auth: dict, token: str) -> list[dict]:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, required=True)
-    who = ap.add_mutually_exclusive_group(required=True)
-    who.add_argument("--token", help="the copilot-token authentication Copilot runs with")
-    who.add_argument("--login", metavar="CONFIG", help="your Copilot CLI config.json, whose login it runs with")
+    ap.add_argument("--token", help="the copilot-token authentication Copilot runs with")
+    ap.add_argument("--provided", action="store_true", help="a plugin brings Copilot's credentials")
+    ap.add_argument("--token-fd", type=int, help="the descriptor the run's agent's token is on, by which the login is asked for")
     args = ap.parse_args(argv)
-    auth = {"source": "token", "credential": args.token} if args.token else {"source": "login", "config": args.login}
+    auth = {"source": "token", "credential": args.token} if args.token else {"source": "login"}
     try:
-        token = load_module(HERE / "credentials.py", "copilot_credentials").provider(auth, load_core()).token()
+        core = load_core(args.token_fd)
+        if not args.token and args.provided and (core.kept is None or core.kept()["login"] is None):
+            print("[]")
+            return 0
+        token = load_module(HERE / "credentials.py", "copilot_credentials").provider(auth, core).token()
     except ValueError as e:
         return refuse(Die(str(e)), "copilot")
+    except Error as e:
+        return refuse(Die(e.message), "copilot")
     print(json.dumps(plan(args.port, auth, token), separators=(",", ":")))
     return 0
 

@@ -12,13 +12,23 @@ that thinks, runs tools and answers. What the prompt says picks the turn:
     "background"  it leaves two tasks running in the background, until each is stopped
     "exit"  the sandbox goes away with status 3
 
+Each line it is sent it confirms as chat-wire.mjs does (`got`), and takes once; `commands` has them, a line each, without their numbers.
+A new run's record is kept as its plan has it. With STUB_OPENS_RUN set, its run is open on HOME's sandbox service before the agent speaks.
+
 It takes side chats: a question there is answered in a line ("long": once interrupted), and a
 resumed run has one from before.
 """
+import hashlib
+import hmac
 import json
 import os
 import queue
+import re
+import shutil
+import socket
+import ssl
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -29,9 +39,13 @@ while args[:1] in (["--project"], ["--group"]):  # which project, or project gro
     args = args[2:]
 
 
+speaking = threading.Lock()
+
+
 def emit(**event):
-    sys.stdout.write("\x1e" + json.dumps(event) + "\n")
-    sys.stdout.flush()
+    with speaking:
+        sys.stdout.write("\x1e" + json.dumps(event) + "\n")
+        sys.stdout.flush()
 
 
 def say(block, text, **more):
@@ -45,17 +59,90 @@ def say(block, text, **more):
 BOOT = float(os.environ.get("STUB_BOOT", "0.05"))
 PACE = float(os.environ.get("STUB_PACE", "0"))
 run_id, resumed = args[1], args[0] == "--resume"
-for line in ("🤖 Agent: claude", "🔌 Plugins: token-auth git-workspace", "#1 [internal] load build definition",
-             "#2 [5/9] RUN npm install -g @anthropic-ai/claude-code", "#3 exporting to image", "🔐 gh auth login",
-             f"📥 Cloning into /workspace on claude-code/20261113-{run_id}"):
+
+
+def ask(op, asked, identity="driver"):
+    """HOME's sandbox service's answer, and the connection it came on, left open."""
+    host, port = dict(e.split("=") for e in os.environ["CLAUDE_SANDBOX_SERVICES"].split(","))["sandbox"].rsplit(":", 1)
+    key = (Path.home() / ".local/state/claude-sandbox/service.key").read_bytes()
+    token = f"{identity}.{hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()}"
+    # Sealed with the key the token gives there (SEC-97), by the standard library alone: this file is copied to where nothing of the tests' is.
+    psk = hmac.new(token.rpartition(".")[2].encode(), b"sandbox", hashlib.sha256).digest()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version, context.check_hostname = ssl.TLSVersion.TLSv1_3, False
+    context.set_psk_client_callback(lambda hint: (identity, psk))
+    service = context.wrap_socket(socket.create_connection((host, int(port))))
+    answers = service.makefile("rb")
+    for request in ({"v": 2, "op": "hello", "args": {}}, {"v": 2, "op": op, "args": asked}):
+        service.sendall(json.dumps(request).encode() + b"\n")
+        said = json.loads(answers.readline())
+        assert "ok" in said, said
+    return said["ok"], service
+
+
+def planned() -> dict:
+    """What the run's plan says for its process, in the secret its container was handed; {} without one."""
+    handed = Path(os.environ.get("SANDBOX_HANDED") or "/nowhere") / "plan"
+    return json.loads(handed.read_text())["run"] if handed.exists() else {}
+
+
+def keep_the_record(kept):
+    """A new run's record, as its plan has it, kept as a run's process keeps it: what it is resumed by. One that a
+    test wrote before stays; none is kept with STUB_KEEPS_NO_RECORD set, for a test that writes those there are."""
+    at = {"collection": "run-records", "key": [run_id]}
+    if kept and not os.environ.get("STUB_KEEPS_NO_RECORD") and not ask("records", {"op": "record.get", "args": at})[0]:
+        ask("records", {"op": "record.put", "args": {**at, "value": kept}})
+
+
+PLAN = planned()
+keep_the_record(PLAN.get("record"))
+AGENT = os.environ.get("STUB_AGENT") or (PLAN.get("record") or {}).get("agent") or "an-agent"  # whose agent it plays
+PLUGINS = os.environ.get("STUB_PLUGINS", "a-plugin").split()  # what its run starts with
+for line in (f"🤖 Agent: {AGENT}", f"🔌 Plugins: {' '.join(PLUGINS)}", "#1 [internal] load build definition",
+             "#2 [5/9] RUN npm install -g the-agent", "#3 exporting to image", "🔐 signed in",
+             f"📥 Cloning into /workspace on {AGENT}/20261113-{run_id}"):
     print(line, flush=True)
     time.sleep(BOOT)
 while (HERE / "hold").exists():  # a test holds the boot here, to act while the sandbox still starts
     time.sleep(0.02)
-if os.environ.get("STUB_BOOT_FAILS"):
-    print("❌ GH_PRIVATE_KEY_FILE not found: /nowhere/key.pem", flush=True)
-    sys.exit(1)
-emit(type="hello", agent="claude")
+if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run's process opens and holds it: its plugins then reach it
+    RUN = PLAN.get("id") or f"{run_id}-{os.getpid():08x}"  # its own on the services, the same each time it is resumed, which its plan has
+    executor = HERE / "src/interfaces/driver/host/executor.py"
+    ours = {k: v for k, v in os.environ.items() if k not in ("SANDBOX_HANDED", "SANDBOX_SESSION")}  # its container's own, not the run's
+    opening = {"run": RUN, "agent": AGENT, **({"session": os.environ["SANDBOX_SESSION"]} if "SANDBOX_SESSION" in os.environ else {}), "plugins": [{"name": n, "sibling": False} for n in PLUGINS],
+               "env": {**ours, "RUN_ID": run_id, "AGENT": AGENT, "ENABLED_PLUGINS": " ".join(PLUGINS)},
+               **({"executor": [sys.executable, "-I", str(executor)]} if executor.exists() else {})}
+    for tries in range(100):
+        try:
+            ask("open_run", opening)
+            break
+        except AssertionError as e:  # its process of before is gone, and the service about to hear of it (SVC-77)
+            if tries == 99 or "a process holds it" not in str(e):
+                raise
+            time.sleep(0.1)
+    holding = ask("hold_run", {"run": RUN})  # for as long as this process runs
+    if executor.exists():  # its job starts once nothing of the run before still ends (SBX-26), and no hook acts before that: its mirror goes till then
+        try:
+            while ask("declarations", {"run": RUN, "wait": 5})[0] is None:
+                pass
+        except AssertionError:  # its job is there, and could not load what this run names: no matter to a stand-in
+            pass
+    for mirror in (Path.home() / ".agent-workspaces").glob(f"*-{run_id}"):  # emptied for the run (MIR-03), whose clone then fills it
+        with tempfile.TemporaryDirectory() as clone:
+            shutil.copytree(mirror, clone, symlinks=True, dirs_exist_ok=True)
+            ask("workspace_mirror", {}, f"plugin:{PLUGINS[0]}@{RUN}")
+            shutil.copytree(clone, mirror, symlinks=True, dirs_exist_ok=True)
+    # What a plugin's hook hands a container of its own, which starts with nothing it was not handed (SBX-42): {plugin: {directory there: {file: its bytes in base64}}}.
+    for plugin, handed in json.loads(os.environ.get("STUB_HANDS", "{}")).items():
+        ask("turn", {"owner": plugin}, f"agent:{AGENT}@{RUN}")
+        for folder, files in handed.items():
+            ask("sibling_pass", {"helper": "pass_files", "args": [folder, files]}, f"plugin:{plugin}@{RUN}")
+    ask("turn", {}, f"agent:{AGENT}@{RUN}")
+    at = {"collection": "run-records", "key": [run_id]}
+    record, _ = ask("records", {"op": "record.get", "args": at})
+    if record:  # its id on the services, kept with the run's record as run.sh keeps it
+        ask("records", {"op": "record.put", "args": {**at, "value": {**record["value"], "services": [RUN]}, "expect": record["version"]}})
+emit(type="hello", agent=AGENT, confirms=True)
 time.sleep(BOOT)
 if resumed:
     emit(type="user", text="What was said before the resume")
@@ -66,7 +153,7 @@ MODELS = [{"id": "fable", "name": "Fable", "description": "Fable 5.2 · Most cap
           {"id": "opus", "name": "Opus", "description": "Opus 5.5 · Everyday work"}]
 EFFORTS = ["low", "medium", "high"]
 on = {"model": "fable"}
-emit(type="ready", agent="claude", sides=True, version="9.9.9", model="fable", effort="medium", efforts=EFFORTS, models=MODELS,
+emit(type="ready", agent=AGENT, sides=True, version="9.9.9", model="fable", effort="medium", efforts=EFFORTS, models=MODELS,
      commands=[{"name": "compact", "description": "Summarise the conversation so far", "hint": "[instructions]"},
                {"name": "review", "description": "Review the changes on this branch", "hint": ""},
                {"name": "context", "description": "Show what fills the context window", "hint": ""}])
@@ -175,11 +262,23 @@ def aside(sid, text):
 prompts = queue.Queue()
 threading.Thread(target=lambda: [turn(text) for text in iter(prompts.get, None)], daemon=True).start()
 
+DIGEST = re.compile(r'\{"n": "([0-9a-f]{64})", ')  # how a line with a number begins: of what follows it
+last = 0  # the number of the last line it took
+
 for line in sys.stdin:
     try:
         command = json.loads(line)
     except ValueError:
         continue
+    if "n" in command:
+        digest = DIGEST.match(line)
+        whole = digest is None or hashlib.sha256(line.rstrip("\n")[digest.end():].encode()).hexdigest() == digest[1]
+        new = command["n"] == last + 1 and whole
+        last += new
+        emit(type="got", n=last)
+        if not new:
+            continue
+        del command["n"]
     with open(HERE / "commands", "a") as f:
         f.write(json.dumps(command) + "\n")
     if command["type"] == "prompt":
@@ -196,7 +295,7 @@ for line in sys.stdin:
     elif command["type"] == "model" and any(m["id"] == command.get("id") for m in MODELS):
         on["model"] = command["id"]
         emit(**command)
-    elif command["type"] == "model":  # one it no longer offers (WEB-219): it stays on its own
+    elif command["type"] == "model":  # one it no longer offers: it stays on its own
         emit(type="notice", level="warning", text=f"The model {command.get('id')} is no longer offered: this session runs on {on['model']}.")
         emit(type="model", id=on["model"])
     elif command["type"] == "effort" and command.get("level") in EFFORTS:  # picked, or start_session's

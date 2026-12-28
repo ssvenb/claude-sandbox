@@ -1,9 +1,9 @@
 """token-auth's host side: every short-lived token the sandbox holds, minted on this machine from what
-never enters the container (a GitHub App's private key, your Google login).
+never enters the container (a GitHub App's private key, the credential of a service account).
 
 A run's tokens are its role's (`tokens`, per project group: TOK-04), the project's view's its
 group's (`hostTokens`: TOK-54), never the one for the other (TOK-55): run.sh fills each kind's
-variables (GH_AUTH → GH_APP_ID, GH_PRIVATE_KEY_FILE, GH_HOST; GCP_AUTH → GCP_SERVICE_ACCOUNT, …)
+variables (GH_AUTH → GH_APP_ID, GH_PRIVATE_KEY_FILE, GH_APP_HOST; GCP_AUTH → GCP_SERVICE_ACCOUNT, …)
 from the list of the configuration a hook or a request is made in, and the entry's `access`,
 `permissions`, `allowedPaths` and `deniedPaths` are read from that same list.
 
@@ -13,7 +13,7 @@ from the list of the configuration a hook or a request is made in, and the entry
     gcp-token           a timed credential (CRED-06): the run's service account's token, minted by
                         the credentials service, where the run has one
     provide_token       github-app (the run's repo's token, every repo's, what the first is granted:
-                        for whoever asks, the github plugin among them, TOK-21, TOK-33, TOK-60) and
+                        for whoever asks, TOK-21, TOK-33, TOK-60) and
                         gcp-service-account: the token alone, never the key (TOK-59)
 
 A view's github-app token is answered with a reuse time of 40 minutes (TOK-73): the credentials
@@ -76,8 +76,6 @@ def github_app_start(run):
     key, name = run.env.get("GH_PRIVATE_KEY_FILE") or "", run.env.get("GH_AUTH") or ""
     if not os.path.isfile(key):
         run.die(f"github-app authentication '{name}' has no private key yet: upload it in the sandbox settings.")
-    if not os.access(key, os.R_OK):  # read by your own user (run.sh, the refresher), not by root
-        run.die(f"the private key of authentication '{name}' is not readable by {_user()}: upload it in the sandbox settings again.")
     try:
         access, permissions = named_entry_permissions(run.config, without_role=False)
     except ValueError as e:
@@ -103,21 +101,12 @@ def gcp_start(run):
         project = m[1]
     if not project:
         run.die(f"cannot tell the project from '{account}'; give authentication '{name}' a project.")
-    # Workload identity federation: the host's own credential (e.g. an X.509 cert) instead of a login.
     credential = run.env.get("GCP_CREDENTIAL_FILE") or ""
     if credential and not os.access(credential, os.R_OK):
         run.die(f"the credentialFile of authentication '{name}' is not readable: upload it in the sandbox settings again.")
     run.pass_value("GCP_SERVICE_ACCOUNT", account)
     run.pass_value("GCP_PROJECT", project)
-    say(f"☁️  token-auth: {account} (project {project})" + (f" via {credential}" if credential else ""))
-
-
-def _user() -> str:
-    try:
-        import pwd
-        return pwd.getpwuid(os.getuid()).pw_name
-    except (ImportError, KeyError):
-        return f"uid {os.getuid()}"
+    say(f"☁️  token-auth: {account} (project {project})")
 
 
 # --- the github-app kind --------------------------------------------------------------------------
@@ -175,16 +164,16 @@ def github_app(request):
     if not env.get("GH_AUTH"):
         return None
     if request.which == "host":  # where its tokens are for: the authentication's host, minting nothing
-        return env.get("GH_HOST") or "github.com"
+        return env.get("GH_APP_HOST") or "github.com"
     if not env.get("GH_APP_ID") or not env.get("GH_PRIVATE_KEY_FILE"):
         raise RuntimeError(f"token-auth: github-app authentication '{env['GH_AUTH']}' is not complete (its appId, its private key).")
     access, permissions = named_entry_permissions(request.config, request.without_role)
     mint_env = {**_host_env(env), "GH_APP_ID": env["GH_APP_ID"], "GH_PRIVATE_KEY_FILE": env["GH_PRIVATE_KEY_FILE"],
-                "GH_HOST": env.get("GH_HOST") or "github.com", "GH_ACCESS": access,
+                "GH_APP_HOST": env.get("GH_APP_HOST") or "github.com", "GH_ACCESS": access,
                 "GH_PERMISSIONS": json.dumps(permissions) if permissions is not None else "", "REPO_URL": request.repo}
-    # A project group's run (its role orchestrates the group: a project's run of such a role is refused,
-    # ORC-157) gets its repo token as every repo's, from the installation owning its repo where it has one
-    # (TOK-69, ORC-54): it works on every project of its group.
+    # A project group's run (its role orchestrates the group: a project's run of such a role is refused)
+    # gets its repo token as every repo's, from the installation owning its repo where it has one
+    # (TOK-69): it works on every project of its group.
     group_run = not request.without_role and env.get("ORCHESTRATES") == "1"
     which = "all" if group_run and request.which == "repo" else request.which
     argv = [str(GITHUB / "mint.py"), *FLAGS[which], *(["--all"] if group_run and which == "granted" else [])]
@@ -220,7 +209,7 @@ def mint_gcp(env) -> str:
 def _host_env(env) -> dict:
     """What a minter runs with of the configuration's environment: this machine's own (PATH, HOME,
     a proxy, GITHUB_API_URL), none of the kinds' variables but those it is handed."""
-    skip = {"GH_AUTH", "GH_APP_ID", "GH_PRIVATE_KEY_FILE", "GH_HOST", "GH_ACCESS", "GH_PERMISSIONS",
+    skip = {"GH_AUTH", "GH_APP_ID", "GH_PRIVATE_KEY_FILE", "GH_APP_HOST", "GH_ACCESS", "GH_PERMISSIONS",
             "GCP_AUTH", "GCP_SERVICE_ACCOUNT", "GCP_PROJECT", "GCP_CREDENTIAL_FILE", "PROJECT_CONFIG_JSON"}
     return {k: v for k, v in env.items() if k not in skip}
 

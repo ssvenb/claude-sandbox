@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { BackgroundTasks } from '@ui/components/chat/BackgroundTasks';
 import { inChat } from './chat';
-import { answering } from './notices';
+import { answering } from '@testing/notices';
 
 describe('BackgroundTasks', () => {
   it('is hidden while nothing runs in the background', () => {

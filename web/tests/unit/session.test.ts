@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@ui/api/types';
-import { byOrchestrator, isGroupRun, label, monogram, parentOf, placeName, projectName, resumeOf, ROLE_FILLS, roleFill, roleName, roleOf, sessionIdFromLocation, sessionPage, startedBy, titled, wholeTitle } from '@ui/lib/session';
+import { asEnded, byOrchestrator, isGroupRun, monogram, parentOf, placeName, projectName, resumeOf, ROLE_FILLS, roleFill, roleName, roleOf, sessionIdFromLocation, sessionPage, startedBy, titled, wholeTitle } from '@ui/lib/session';
 
 const session = (over: Partial<Session>) => ({ id: 'ab12', run_id: '0a1b2c', kind: 'run', title: '', ...over }) as Session;
 
@@ -10,9 +10,12 @@ describe('session', () => {
     expect(projectName('/home/me/projects/demo//')).toBe('demo');
   });
 
-  it('labels a session by its run, and says when it was resumed', () => {
-    expect(label(session({}))).toBe('0a1b2c');
-    expect(label(session({ kind: 'resume' }))).toBe('0a1b2c (resumed)');
+  it('gives an open chat\'s session the exit the conversation told of since', () => {
+    const s = session({ exit: null });
+    expect(asEnded(null, 0)).toBeNull();
+    expect(asEnded(s, null)).toBe(s);
+    expect(asEnded(s, 0)).toEqual({ ...s, exit: 0 });
+    expect(asEnded(session({ exit: 3 }), 0)?.exit).toBe(3);  // as the server had it
   });
 
   it('titles a session by what it was first asked, else by its run', () => {
@@ -48,7 +51,7 @@ describe('session', () => {
     expect(resumeOf(session({ project: 'demo', exit: 0 }))).toEqual({ project: 'demo', kind: 'resume', run_id: '0a1b2c' });
     expect(resumeOf(session({ project: '', group: 'work', exit: 0 }))).toEqual({ group: 'work', kind: 'resume', run_id: '0a1b2c' });
     expect(resumeOf(session({ project: 'demo', group: 'work', exit: 0 }))).toEqual({ group: 'work', project: 'demo', kind: 'resume', run_id: '0a1b2c' });
-    expect(isGroupRun({ project: 'demo', group: 'work' })).toBe(true);  // started on a project (ORC-231)
+    expect(isGroupRun({ project: 'demo', group: 'work' })).toBe(true);  // started on a project
   });
 
   it('says which orchestrator started a session, by its title where it is listed, the live one first', () => {

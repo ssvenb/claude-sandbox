@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ui from '../../web/index';
-import { serve } from '../../../../web/tests/unit/fixtures';
+import { serve } from '@testing/fixtures';
 
 describe('claude', () => {
   let server: ReturnType<typeof serve>;
@@ -10,9 +10,6 @@ describe('claude', () => {
                      'POST /api/agents/claude/sign-in/start': { url: 'https://claude.com/x' } });
     vi.stubGlobal('fetch', server.fetch);
     vi.spyOn(window, 'open').mockReturnValue(null);
-    // jsdom's dialogs neither open nor close.
-    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
-    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
   });
   afterEach(() => {
     vi.unstubAllGlobals();

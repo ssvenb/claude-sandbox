@@ -1,7 +1,7 @@
 # shellcheck shell=sh
 # Agent stage: start the project's server, and give the agent its tools for it (bin/mcp-server:
 # status, restart, log, …), which say what the server is, so the briefing need not.
-# Priority 28: after project-setup (25) installed what the server needs.
+# Priority 28: after the plugins (25) that install what the server needs.
 
 [ -n "${DEV_SERVER_COMMAND:-}" ] || return 0
 

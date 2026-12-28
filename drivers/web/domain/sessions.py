@@ -10,7 +10,7 @@ import secrets
 import threading
 import time
 
-from domain import errors, messages, plugins, projects, recorded, state
+from domain import demos, errors, messages, plugins, projects, recorded, state
 
 from interfaces.driver.host import BRANCH, Die, Repeated, config, get_logger, records, runs
 from interfaces.driver.host import sessions as held
@@ -52,7 +52,7 @@ class Session:
         self.ui = summary.get("ui", "chat")  # "terminal": a run someone started in a terminal (run.sh), listed here too
         self.project, self.kind = meta.get("project", ""), meta.get("kind", "run")
         self.role, self.branch = meta.get("role", ""), meta.get("branch", "")
-        self.base = meta.get("base", "")  # the branch its own was cut from, where it was given one (GW-40)
+        self.base = meta.get("base", "")  # the branch its own was cut from, where it was given one
         # A project group's run (an orchestrator) has a group instead of a project; a run another
         # run's agent started names that run (its parent).
         self.group, self.parent = meta.get("group", ""), meta.get("parent", "")
@@ -62,12 +62,17 @@ class Session:
         self.activity = messages.tool_label(tool["name"], tool.get("input")) if tool else ""
         self.cost, self.context, self.waiting, self.todos = summary["cost"], summary["context"], summary["waiting"], summary["todos"]
         self.lost = bool(summary.get("lost"))
+        self.mirror = summary.get("mirror")  # its run's, by the volume's name, while it runs
         # What its agent offers (its model, its commands; its models and efforts, for the composer to
         # pick from), its model and its effort kept for the project's next session: those its run
         # picked aside, which are its alone (WEB-217), the project's kept ones staying.
         offered, self.info = self.info, summary.get("info") or {}
         if self.ready and self.project and self.info != offered:
-            picked = self.picked | set(config.read_picked(dict(os.environ), self.run_id) if self.run_id else ())
+            try:
+                picked = self.picked | set(config.read_picked(dict(os.environ), self.run_id) if self.run_id else ())
+            except Die as e:  # which of it is its run's alone is not known: none of it is the project's
+                log.warning(f"session {self.id}: what its agent offers is not kept for the project's next chat: {e}")
+                return self
             kept = plugins.agent_offers().get(self.project, {})
             of = lambda k: kept if k in picked else self.info  # noqa: E731
             plugins.agent_offers({k: of(k)[k] for k in plugins.OFFERS if k in of(k)}, self.project)
@@ -94,30 +99,31 @@ class Session:
             return self.run_plugins
         return state.described.get(self.project, {}).get("plugins", []) if self.project else []
 
-    def worked_on(self):
-        """The branch it works on: the one its run's record keeps (SET-82) where this machine keeps
+    def worked_on(self, rec):
+        """The branch it works on: the one its run's record (`rec`) keeps (SET-82) where this machine keeps
         it, of the session's project; else the one it was started on; else, for a project group's run
-        started on a project (ORC-231), the run's own as the sandbox kept it (SET-78), for the
+        started on a project, the run's own as the sandbox kept it (SET-78), for the
         orchestrators band to show (WEB-308); "" while none is known. A project group's run on no
         project works on no project's branch."""
         if not self.project:
             return self.branch
-        found = recorded.works_on(self.run_id, self.project)
-        if found or self.branch or not (self.group and self.run_id):
-            return found or self.branch
-        if not getattr(self, "kept", ""):
-            self.kept = config.kept_branch(dict(os.environ), self.run_id)
-        return self.kept
+        return recorded.works_on(rec, self.project) or self.branch or (recorded.own_branch(rec) if self.group else "")
 
-    def json(self):
-        """As the page shows it. A project group's has no project: no checkout, no plugins, no items."""
+    def records(self):
+        """What json() takes of the records, asked before `lock` is held: a service that is down answers late."""
+        return {self.run_id: recorded.record(self.run_id)}
+
+    def json(self, recs):
+        """As the page shows it, its run's record that of `recs` (recorded.every(), or records()). A project
+        group's has no project: no checkout, no plugins, no items."""
+        rec = recs.get(self.run_id)
         project, live = self.project, self.project and self.exit is None
         return {**{k: getattr(self, k) for k in ("id", "project", "group", "parent", "kind", "run_id", "role", "started", "exit")},
-                "branch": self.worked_on(), "resumable": recorded.own_branch(self.run_id),
-                "status": self.shown(), "workspace": plugins.checkout(project, self.run_id) if project else None,
+                "branch": self.worked_on(rec), "resumable": bool(recorded.own_branch(rec)),
+                "status": self.shown(), "workspace": self.mirror if project else None,
                 "plugins": state.described.get(project, {}).get("plugins", []) if project else [],
                 "run_plugins": self.enabled(),
-                "items": [plugins.answering(i) for i in plugins.live_items(project, self.run_id) if plugins.fits(i)] if live else [],
+                "items": [plugins.answering(i, demos.where(i)) for i in map(demos.linked, plugins.live_items(project, self.run_id)) if plugins.fits(i)] if live else [],
                 "title": self.title, "activity": self.activity, "said": self.said,
                 "agent": self.info.get("agent"), "model": self.info.get("model"), "cost": self.cost,
                 "context": self.context, "waiting": self.waiting, "todos": self.todos}
@@ -133,8 +139,9 @@ class Session:
     def pick(self, kind, value):
         """A model or an effort picked in the composer (WEB-216): its agent runs on it from its next
         turn, and a resumed run again (SET-75), kept with the run alone, never in roles.json, nor
-        any other session's (WEB-217). One its agent did not list is refused, a ValueError (WEB-218);
-        any on an ended session, a Conflict."""
+        any other session's (WEB-217). One its agent does not list, as the daemon has the session now and not only
+        as this server last heard of it, is refused, a ValueError (WEB-218); any on an ended session, a Conflict."""
+        self.taken(daemon.ask("get", self.id))
         with state.lock:
             ended, offered = self.exit is not None, offers(self.info, kind)
         if ended:  # its agent would never run on it, nor would a resumed run have run on it (SET-75)
@@ -175,8 +182,9 @@ class Session:
             first = {"type": "snapshot", "events": [{"type": "notice", "level": "info", "text": TERMINAL.format(self.id)}],
                      "info": {}, "todos": [], "tasks": [], "sides": [], "ready": False, "status": self.shown()}
             messages_ = (message for message in messages_ if "o" not in message)
+        recs = self.records()
         with state.lock:
-            first["session"] = self.json()
+            first["session"] = self.json(recs)
         return first, messages_, stream
 
 
@@ -227,10 +235,24 @@ log = get_logger("web UI server")
 following = threading.Event()  # set: follow() ends (a server that goes just goes; its tests say so)
 
 
+LOST_WITHIN = 45  # seconds from this server's start on in which a chat it found running may turn out to have been lost before:
+# the daemon, started with it, waits 30 s for the session's holder (SBX-28)
+
+
 def follow(pause=0.5):
     """Keeps state.sessions current for as long as this server runs: every change the daemon
-    says, and all of it again whenever the daemon was away (an update of its own, a restart)."""
+    says, and all of it again whenever the daemon was away (an update of its own, a restart). A chat that runs as
+    this server starts, and that the daemon then says went with the machine, is resumed (revive(), WEB-37)."""
     watching = Repeated(log, "following the session daemon")  # LOG-34..LOG-36
+    found = until = None  # the ids of the chats that ran as the daemon first said, and until when they may prove lost
+
+    def lost_with_the_machine():
+        """Those the daemon says now are lost. Caller holds `lock`."""
+        if not found or time.monotonic() > until:
+            return []
+        lost = [s for i in found if (s := state.sessions.get(i)) is not None and s.lost]
+        found.difference_update(s.id for s in lost)
+        return lost
     while not following.is_set():
         try:
             for message in daemon.ask("watch"):
@@ -243,14 +265,19 @@ def follow(pause=0.5):
                             went.append(state.sessions.pop(gone))
                         for summary in message["ok"]:
                             take(summary)
+                        if found is None:
+                            found, until = {i for i, s in state.sessions.items() if s.exit is None and s.ui == "chat"}, time.monotonic() + LOST_WITHIN
                     elif "session" in message:
                         take(message["session"])
                     elif "gone" in message:
                         dropped.discard(message["gone"])
                         went.append(state.sessions.pop(message["gone"], None))
-                    ended = last_of_runs(went)
+                    ended, lost = last_of_runs(went), lost_with_the_machine()
                 if ended:
-                    threading.Thread(target=end_servers, args=(ended,), daemon=True).start()
+                    for _, run_id in ended:
+                        plugins.end_servers(run_id)
+                if lost:
+                    threading.Thread(target=revive, args=(lost,), daemon=True).start()
         except (held.Failed, OSError) as e:
             if not following.is_set():
                 watching.failed(f"the session daemon does not answer: {e}", f"asked again in {pause} s")
@@ -264,14 +291,6 @@ def last_of_runs(went):
     left = {o.run_id for o in state.sessions.values()}
     return sorted({(s.project, s.run_id) for s in went
                    if s is not None and getattr(s, "project", "") and getattr(s, "run_id", "") and s.run_id not in left})
-
-
-def end_servers(runs_):
-    """Those runs' plugin servers ended, as Delete ends them for a run's last session (VS Code's
-    container and data directory): what failed, said."""
-    for project, run_id in runs_:
-        for failed in plugins.end_servers(project, run_id):
-            log.warning(f"run {run_id}: ending its servers failed: {failed}; they are left as they are")
 
 
 def restore():
@@ -331,21 +350,15 @@ def drop(s):
         pass
 
 
-def remove(s):
-    """Stops a session and forgets it: a deleted one, with nothing of its run tidied up."""
-    with state.lock:
-        drop(s)
-
-
 def start(project, kind, run_id, task=None, images=None, role=None, branch=None, group=None, base=None):
     """A new session, or the live one it would double. A new run takes `role`, any (the first
     without one: named here, so resuming it takes the same); a resumed one the role it ran as.
     A new run on `branch` (a pull request's) works on that existing branch instead of one of its
-    own; one given `base` on a branch of its own cut from that one (GW-40), as is a resumed one again.
+    own; one given `base` on a branch of its own cut from that one, as is a resumed one again.
     A resumed one goes back to the branch it ran on, and stays the session of the run that started
     it (its parent, an orchestrator's), if one did. With `group`, a project group's run: an
     orchestrator, which starts sessions on the group's projects; started on `project` where one is
-    given (ORC-231), on `branch` of it where given, else on no project's repo and with no branch."""
+    given, on `branch` of it where given, else on no project's repo and with no branch."""
     images = held.pictures(images)  # checked before a run is started for them
     project, group = project or "", group or ""
     if not (project or group):
@@ -381,13 +394,15 @@ def start(project, kind, run_id, task=None, images=None, role=None, branch=None,
             base = ended.base if ended else ""
         # One an orchestrator started stays its own, however it is resumed here (issue #444).
         parent = ended.parent if ended else ""
-        role = projects.session_role(role, resumed=kind == "resume")
-        # The daemon forgets the ended ones of this run as it starts the new one, which takes over
-        # from them: its name, what was typed and picked but never reached its agent.
-        started = daemon.ask("run", project, kind, run_id, role=role, branch=branch,
-                             info=plugins.agent_offers().get(project, {}) if project else {}, task=task, images=images,
-                             **({"group": group} if group else {}), **({"base": base} if base else {}),
-                             **({"parent": parent} if parent else {}))
+    role = projects.session_role(role, resumed=kind == "resume")
+    # Without the lock: the run is worked out first, which may take a while (USR-02), and of two starts of one run the
+    # daemon hands both the same session. It forgets the ended ones of this run as it starts the new one, which takes over
+    # from them: its name, what was typed and picked but never reached its agent.
+    started = daemon.ask("run", project, kind, run_id, role=role, branch=branch,
+                         info=plugins.agent_offers().get(project, {}) if project else {}, task=task, images=images,
+                         **({"group": group} if group else {}), **({"base": base} if base else {}),
+                         **({"parent": parent} if parent else {}))
+    with state.lock:
         for s in list(state.sessions.values()):
             if (s.project, s.group, s.run_id) == (project, group, run_id) and s.id != started["session"]["id"]:
                 del state.sessions[s.id]

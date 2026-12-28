@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ItemSection } from '@ui/components/dashboard/ItemSection';
 import { onBoard, onBoardWith } from './board';
-import { item } from './fixtures';
+import { item } from '@testing/fixtures';
 
 describe('ItemSection', () => {
   it('lists its items under its title, with how many, each a link with its mark, ref and note', () => {
@@ -48,7 +48,7 @@ describe('ItemSection', () => {
   });
 
   it("offers no Start from this branch on a per-run branch (WEB-274)", () => {
-    onBoard(<ItemSection project="/p" list={{ title: 'x', items: [item({ branch: 'claude-code/20261112-abc123' })] }} />);
+    onBoard(<ItemSection project="/p" list={{ title: 'x', items: [item({ branch: 'bot/20261112-abc123' })] }} />);
     expect(screen.queryByRole('button', { name: 'Start from this branch' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Continue on this branch' })).toBeTruthy();
   });

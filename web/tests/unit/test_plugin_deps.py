@@ -41,14 +41,14 @@ def run(tmp_path):
     return go
 
 
-LOCKED = {"package.json": {"dependencies": {"mermaid": "1.0.0"}}, "package-lock.json": {}}
+LOCKED = {"package.json": {"dependencies": {"a-library": "1.0.0"}}, "package-lock.json": {}}
 
 
 def test_each_web_part_with_a_package_json_is_installed_as_its_lock_pins_it_in_order(run):
     code, said, ran = run({"zeta": LOCKED, "alpha": LOCKED, "plain": {"index.tsx": ""}, "empty": {"package.json": {}}})
     assert code == 0, said
     assert ran == ["alpha/web ci --no-audit --no-fund --ignore-scripts", "zeta/web ci --no-audit --no-fund --ignore-scripts"]
-    assert "plugin alpha: mermaid" in said
+    assert "plugin alpha: a-library" in said
 
 
 def test_a_package_json_without_a_lock_file_stops_naming_the_plugin_and_its_packages(run):

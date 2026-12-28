@@ -20,7 +20,7 @@ plugin (PLG-14):
         api.credential("github-token", 2400, minted)   # a timed credential: minted by the credentials service
 
     def start(run):                      # the run's context (Run): the host stage's helpers (PLG-21)
-        run.pass_value("GH_HOST", run.config(".host", "github.com"))
+        run.pass_value("FORGE_HOST", run.config(".host", "example.com"))
         run.put_credential("vm-key", key)   # a file of /run/credentials, until removed (remove_credential)
         run.data.put("run", "items", text)  # an entry of the plugin's in the plugin data service (PLG-53)
 
@@ -39,18 +39,17 @@ plugin (PLG-14):
         ...
 
 A plugin.py is loaded (load) when a run starts, from the checkout's plugins alone (SEC-28); its
-hooks run in the run's host stage, in the run's own process, beside every other plugin.py of the
+hooks run in the run's host stage, in the run's job, beside every other plugin.py of the
 run and its agent.py (SEC-29): the driver interface has plugins_host_stage() run each in its
 plugin's turn. What a hook raises, or a `run.die`, stops the run, the plugin named (PLG-16, PLG-22).
 
-A source or an action is called only in the polling service's jobs (the driver interface's
-views.py: SEC-30), each in a process of its own (in_process), killed past its timeout, with the
-view's context (view_env); what a source returns is made its plugin's part of the view (part), for
+A source or an action is called only in the polling service's jobs, which the stack's executor runs (SEC-30:
+an action in a process of its own, in_process, killed past its timeout), with the view's context (view_env); what a source returns is made its plugin's part of the view (part), for
 the polling service's composer (PLG-23).
 
 A plugin's credentials and tokens are the credentials service's (layer 3): `run.put_credential`
-and `run.remove_credential` ask it, as the plugin of the run (`plugin:<name>@<run>`, its token under
-the user's service key); a timed credential (`api.credential`) it mints itself, a job of the driver
+and `run.remove_credential` ask it, as the plugin of the run (`plugin:<name>@<run>`, with the
+token its job was handed); a timed credential (`api.credential`) it mints itself, a job of the driver
 interface's for each run (JobRun); and its token providers (provide_token) answer `run.token` and
 `view.token` there, each mint a job too, in the configuration they are asked in: the run's, or the
 project's without a role, only the enabled plugins' of it (PLG-33, PLG-34, CRED-11).
@@ -74,15 +73,14 @@ from functools import cache, partial
 from pathlib import Path
 
 from common.host import Die, get_logger
-from services.agent.host import service as agent_service
-from services.credentials.host.client import DEFAULT_TIMEOUT, Credentials, Error as ServiceError, own_token, sign, wrong_declaration
-from services.credentials.host.tokens import WHICH, TokenError
-from services.credproxy.host import serve as credproxy
-from services.delegation.host import serve as delegation
-from services.plugin_data.host.client import PluginData
-from services.sandbox.host.spec import Helpers, Refused, tell
+from interfaces.service.host import agent as agent_service
+from interfaces.service.host import credproxy, delegation
+from interfaces.service.host.client import Error as ServiceError, own_token, token_of
+from interfaces.service.host.credentials import DEFAULT_TIMEOUT, WHICH, Credentials, TokenError, wrong_declaration
+from interfaces.service.host.helpers import Helpers, Refused, tell
+from interfaces.service.host.plugin_data import PluginData
+from interfaces.service.host.sandbox import held
 
-from . import mirror
 from .plugins import PLUGIN_PY, Plugin
 
 
@@ -97,7 +95,7 @@ DATA_OPEN = "plugin-data.open"  # in a run's spec's state: what opens the run on
 
 
 class Data:
-    """A plugin's entries in the plugin data service (PLG-53, DATA-02..DATA-04), as the caller `open()`
+    """A plugin's entries in the plugin data service (PLG-53, DATA-02, DATA-03), as the caller `open()`
     reaches it as (a PluginData): those of a run (scope "run") or the plugin's own ("plugin"). `run`
     names the run, the run's id on the services: a run's hooks leave it out (their own run), a
     source or an action (the plugin's polling job) names it for an entry of a run, but for `list` of
@@ -127,10 +125,9 @@ class Data:
         """`line` added at the entry's end, the entry made where there is none (a log, DATA-03)."""
         self._open().append(scope, key, line, run)
 
-    def path(self, scope: str, key: str, run: str | None = None) -> str | None:
-        """The file the entry is kept in, for a host program that reads one (DATA-04), which the
-        plugin only reads; None where there is no entry."""
-        return self._open().path(scope, key, run)
+    def runs(self) -> dict:
+        """{run: whether it is open} of each run the plugin has an entry of (DATA-13)."""
+        return self._open().runs()
 
 
 class Api:
@@ -189,7 +186,7 @@ class Api:
     def action(self, name: str, fn):
         """`fn(view, arg)` when the page's user agrees to an item's `on_delete` naming it (PLG-27):
         `arg` is the item's, data to check. It succeeds by returning (what it returns, JSON, is the
-        action's result: the delegation service's actions answer with it, GH-26); what it raises is
+        action's result: a driver that asks for an operation answers with it); what it raises is
         the message the page shows with the item (PLG-28)."""
         self._name("action", name, self.actions)
         self.actions[name] = _function(self.name, f"action '{name}'", fn)
@@ -226,26 +223,27 @@ class Api:
         self.filters.append(["map", _filter(self.name, "map", filter)])
 
     def command(self, name: str, argv):
-        """A command the web server runs in a run's checkout (its mirror) when the plugin's page
-        code asks (PLG-32), the run's id in WEB_RUN_ID; the JSON it prints is the answer. `argv`'s
+        """A command run for a run, a job of its executor's (SBX-22), in an empty directory, when the plugin's
+        page code asks, the run's id in WEB_RUN_ID; the JSON it prints is the answer. `argv`'s
         first, a path relative to the plugin's directory where it has a slash in it; a last `{arg}`
         stands for the page's argument, which a command without one is refused."""
         self._name("command", name, self.commands)
         self.commands[name] = self._argv(f"command '{name}'", argv)
 
     def server(self, argv):
-        """The plugin's HTTP server for a run (PLG-32), which the web server starts on the first
-        request under /plugins/<plugin>/<run id>/ and passes every such request to, behind its own
-        guard: run with the run's id in WEB_RUN_ID, it listens on the unix socket WEB_SOCKET names,
-        its paths under WEB_BASE. Once the run's last session is deleted it is stopped, and run once
-        more with WEB_DELETE=1, to remove whatever it kept for the run."""
+        """The plugin's HTTP server for a run, a job of its executor's (SBX-23), which the web server asks for
+        on the first request under /plugins/<plugin>/<run id>/ and passes every such request to, behind its own
+        guard: run with the run's id in WEB_RUN_ID, its paths under WEB_BASE. On its standard input it finds {"port", "secret"}: it
+        listens on that port, prints a line {"host", "port"}, where it is reached, once it accepts connections there, and answers each request
+        without the secret in the header X-Claude-Sandbox-Page with 403, for every local user reaches it (SEC-113, SEC-114). Once the run is over it is stopped; what it is to keep for a resumed one it
+        keeps in volumes of the plugin's (plugin_volume, SBX-37), which go as the run is deleted for good."""
         if self.server_argv is not None:
             raise Die(f"Plugin '{self.name}': declares a server twice.")
         self.server_argv = self._argv("server", argv)
 
     def on_status(self, argv):
-        """What the web server runs, on this machine, each time a session of the project changes
-        status as the page shows it (PLG-32), with {project, run_id, session, url, status, before}
+        """What is run, on this machine, a job of the stack's executor (POLL-44), each time a session of the project changes
+        status as the page shows it, with {project, run_id, session, url, status, before}
         as JSON on stdin: `status` and `before` are starting, working, idle, question, or null once
         it ended."""
         if self.on_status_argv is not None:
@@ -256,12 +254,12 @@ class Api:
 
     def provide_token(self, kind: str, mint, gives=None, answers=("repo",)):
         """Tokens of the authentication type `kind` for other plugins (PLG-33): `mint(request)`
-        returns the token alone (a str), never what it is minted from (TOK-59), or {"token": it,
+        returns the token alone (a str), never what it is minted from, or {"token": it,
         "reuse": seconds} where the credentials service may answer later requests of the same
         configuration with it that long (CRED-12), or None where it gives none of that type in the
         request's configuration; what it raises is a failed mint (PLG-36). Each mint is a job of the
         credentials service's (CRED-11). `gives(request)`, optional, says without minting whether it would answer. The
-        request (services.credentials.host.tokens.Request): `type`, `which` ("repo", "all",
+        request (interfaces.service.host.credentials.Request): `type`, `which` ("repo", "all",
         "granted", "host"), `repo`, `env`, `config(filter, default)` (the plugin's own section) and
         `without_role` (the project's view, not a run). `answers`: which of those it answers, "repo"
         alone unless it says more; it is asked nothing else, and its "host" must be a host name."""
@@ -412,8 +410,8 @@ class Run(Helpers):
     """The run's context, handed to a plugin.py's on_start, after_host_stages and on_exit hooks:
     the host stage's helpers (PLG-21). `env` is the stage's environment
     (what the core hands every stage, the plugin's own settings, this machine's), `name` and `dir`
-    the plugin's. The pass_ helpers, sibling_pass, sandbox_docker, after_host_stages (`fn()`),
-    on_exit (`fn()`) and die are the sandbox service's (spec.py); a later hook sees `env` as it is
+    the plugin's. The pass_ helpers, sibling_pass, runtime, register_container, after_host_stages (`fn()`),
+    on_exit (`fn()`) and die are the service client's (helpers.py); a later hook sees `env` as it is
     then. `put_credential`, `remove_credential`, `token` and `has_token` ask the credentials service,
     as the plugin of the run (`kind`: or the agent); `data` is its entries in the plugin data service."""
 
@@ -423,7 +421,6 @@ class Run(Helpers):
         self.dir = Path(directory)
         self.kind = kind
         self.plugins = list(plugins)  # the run's enabled plugins, in priority order
-        self.env["WORKSPACE_MIRROR"] = mirror.current(self)
 
     # --- the credentials service, as the plugin (or the agent) of the run --------------------------
 
@@ -441,7 +438,7 @@ class Run(Helpers):
         if opener is not None:
             opener()
         try:
-            return Credentials(sign(self._identity(), self.env), self.env)
+            return Credentials(token_of(self._identity(), self.env), self.env)
         except ServiceError as e:
             self.die(e.message)
 
@@ -465,7 +462,7 @@ class Run(Helpers):
         if opener is not None:
             opener()
         try:
-            return PluginData(sign(self._identity(), self.env), self.env)
+            return PluginData(token_of(self._identity(), self.env), self.env)
         except ServiceError as e:
             self.die(e.message)
 
@@ -490,11 +487,11 @@ class Run(Helpers):
         return self._ask("token", lambda c: c.token(kind, which))
 
     def has_token(self, kind: str) -> bool:
-        """Whether a plugin enabled in the run gives tokens of type `kind`, minting nothing (GH-11)."""
+        """Whether a plugin enabled in the run gives tokens of type `kind`, minting nothing."""
         return self._ask("has_token", lambda c: c.has_token(kind))
 
     def token_fd(self) -> int:
-        """The plugin's token for a process it starts (the gcp-vm broker), on a descriptor that
+        """The plugin's token for a process it starts (a broker beside the sandbox), on a descriptor that
         process inherits (SVC-32: never on its command line): the read end of a pipe holding it,
         which the caller hands the process (pass_fds) and closes."""
         token = self._credentials().client.token
@@ -518,21 +515,19 @@ class Run(Helpers):
 
     plugin_config = config
 
-    # --- later in the run: what changed since the plugin's turn --------------------------------
+    # --- beside the sandbox ---------------------------------------------------------------------
 
-    def after_host_stages(self, fn) -> None:
-        super().after_host_stages(self._current(fn))
-
-    def on_exit(self, fn) -> None:
-        super().on_exit(self._current(fn))
-
-    def _current(self, fn):
-        """`fn`, with what of `env` a later stage may have changed (WORKSPACE_MIRROR: the mirror a
-        later plugin asked for) as it is when `fn` runs, not as it was in the plugin's turn."""
-        def current():
-            self.env["WORKSPACE_MIRROR"] = mirror.current(self)
-            fn()
-        return current
+    def start_process(self, name: str, command, files=(), serves: int | None = None) -> str:
+        """A program that outlives the hook, in a container of its own, where it finds the environment of the run's job, its token as every program of a
+        plugin's does, and a way out: `command`, a list, its first word a path in the plugin's own directory. `files` names variables of the
+        environment: what the run's plan has at the path each holds, a file or a directory, the process finds there too, with what that names, and as it is renewed
+        (USR-13); one that names nothing of the plan adds nothing. `serves`: the port at which it serves the agent, which reaches it at the plugin's name and has the
+        secret `plugin-<the plugin's>` at /run/claude-sandbox, the process the same as `secret` there (SBX-39): it is to carry nothing out for who does not bring it
+        (SEC-115). Its container's name, for runtime()'s workload.inspect and workload.log. Once the session ends it gets a SIGTERM, and has 30 s (SBX-38)."""
+        argv = _command(command, self.dir)
+        if argv is None:
+            raise Refused(f"{self.who}: start_process takes a command as a list of strings, not {command!r}.")
+        return self._service("start_process").start_process(name, argv, held([self.env.get(var) for var in files]), serves)
 
     def plugin_siblings(self) -> list[str]:
         """The enabled plugins that declare "sibling": true and whose host stage ran already."""
@@ -556,24 +551,16 @@ class Run(Helpers):
     def agent_home_spec(self) -> list[str]:
         """What the agent's home stage handed the sandbox (the agent service's: its home, never its
         login), for a container of the run's beside it to take too, as plugin_spec gives a sibling
-        plugin's (dev-server's demo with agentHome, DEV-66)."""
+        plugin's (a demo that takes the agent's home)."""
         return agent_service.agent_home_spec(self)
 
-    def workspace_mirror(self) -> str:
-        """The run's mirror of /workspace on this machine, made (and mounted) by the first that asks:
-        its path, in env["WORKSPACE_MIRROR"] too."""
-        self.env["WORKSPACE_MIRROR"] = mirror.workspace_mirror(self)
-        if self.spec.remote(self) is not None:  # the run's, as the sandbox service keeps it (SBX-08)
-            self._tell("workspace_mirror", path=self.env["WORKSPACE_MIRROR"])
-        return self.env["WORKSPACE_MIRROR"]
+    def credential_proxy_serve(self, instance: str, routes) -> None:
+        """The core credential proxy for these routes (a list, or its JSON)."""
+        credproxy.credential_proxy_serve(self, instance, routes)
 
-    def credential_proxy_serve(self, instance: str, routes) -> str:
-        """The core credential proxy for these routes (a list, or its JSON): its directory."""
-        return credproxy.credential_proxy_serve(self, instance, routes)
-
-    def delegation_serve(self, max_sessions=None, roles=None, how_to_start=None) -> None:
+    def delegation_serve(self, max_sessions=None, roles=None) -> None:
         """The delegation contract for the run's agent (the delegation service's)."""
-        delegation.delegation_serve(self, max_sessions, roles, how_to_start)
+        delegation.delegation_serve(self, max_sessions, roles)
 
     def agent_auth_provide(self) -> None:
         """Says the plugin brings the agent's credentials: the agent's own host stage asks for none."""
@@ -606,16 +593,15 @@ class View:
     without a role. `env` is as a run's hooks have it, without a run (no RUN_ID); `repo` the core's
     REPO_URL; `name` and `dir` the plugin's; `note(text)` one line shown with the project;
     `token(type)` a token of the project's configuration without a role, which the credentials
-    service answers for the polling job of the plugin (`plugin:<name>`) of project `project`, running
-    the driver interface's jobs (`job`) for it; `data` the plugin's entries in the plugin data service."""
+    service answers for the polling job of the plugin (`plugin:<name>`) of project `project`; `data` the plugin's entries in the plugin data service."""
 
-    def __init__(self, name: str, directory: Path, env: dict, project: str = "", job: list | None = None):
+    def __init__(self, name: str, directory: Path, env: dict, project: str = ""):
         self.name = name
         self.dir = Path(directory)
         self.env = {k: v for k, v in env.items() if k not in RUN_ONLY} | {"PLUGIN_NAME": name, "PLUGIN_DIR": str(directory)}
         self.repo = self.env.get("REPO_URL") or ""
         self.notes: list[str] = []
-        self.project, self.job = project, list(job or [])
+        self.project = project
 
     @property
     def data(self) -> Data:
@@ -624,8 +610,8 @@ class View:
         return Data(lambda: PluginData(self._token(), self.env))
 
     def _token(self) -> str:
-        """Its polling job's token: the one the job runner handed it (SVC-45), else signed anew."""
-        return own_token(self.env) or sign(f"plugin:{self.name}", self.env)
+        """Its polling job's token (SVC-45)."""
+        return token_of(f"plugin:{self.name}")
 
     def token(self, kind: str, which: str = "repo", note: bool = True) -> str | None:
         """A token of the authentication type `kind` for the project's configuration without a role,
@@ -635,7 +621,7 @@ class View:
         if which not in WHICH:
             raise ValueError(f"a token is one of {', '.join(WHICH)}, not {which!r}")
         try:
-            said = Credentials(self._token(), self.env).answer(kind, which, self.project, self.job)
+            said = Credentials(self._token(), self.env).answer(kind, which, self.project)
             token, why = said["token"], said.get("why") or ""
         except ServiceError as e:
             token, why = None, TokenError(self.name, e.message).reason
@@ -657,8 +643,8 @@ class View:
         self.notes.append(str(text))
 
 
-def view_env(api: Api, env: dict, project: str = "", job: list | None = None) -> View:
-    return View(api.name, api.dir if api.dir is not None else Path(), env, project, job)
+def view_env(api: Api, env: dict, project: str = "") -> View:
+    return View(api.name, api.dir if api.dir is not None else Path(), env, project)
 
 
 class JobRun:
@@ -672,7 +658,10 @@ class JobRun:
         self.who = f"{kind.capitalize()} '{name}'"
 
     def _credentials(self) -> Credentials:
-        return Credentials(own_token(self.env) or sign(f"{self.kind}:{self.name}@{self.env.get('RUN_ID', '')}", self.env), self.env)
+        own = own_token()  # the job's, of the plugin (or the agent) of this run (SVC-45)
+        if own is None:  # else the driver's would be taken
+            raise TokenError(self.name, "this process was handed no token")
+        return Credentials(own, self.env)
 
     def token(self, kind: str, which: str = "repo") -> str | None:
         """As Run.token: the token, None where no provider answers; TokenError where it failed."""
@@ -851,21 +840,23 @@ def _supervise(fn, timeout: float, verdict: int, prctl) -> bytes:  # pragma: no 
         os.setpgid(pid, pid)  # here too: a kill before the worker got to it still reaches its group
     except OSError:
         pass
-    data = b""
+    chunks: list[bytes] = []
     try:
-        # Its answer ends with a newline, not with the pipe's end: what it started may hold the pipe.
-        while b"\n" not in data:
+        # Its answer ends with a newline, not with the pipe's end: what it started may hold the pipe. Looked for in what
+        # came last alone: an answer may be tens of MiB.
+        while not chunks or b"\n" not in chunks[-1]:
             ready, _, _ = select.select([r], [], [], max(began + timeout - time.monotonic(), 0))
             if not ready:
                 return json.dumps({"error": f"timed out after {timeout:g} s"}).encode()
             chunk = os.read(r, 1 << 16)
             if not chunk:
                 break
-            data += chunk
+            chunks.append(chunk)
     finally:
         os.close(r)
         _kill(pid)
         _kill_children()
+    data = b"".join(chunks)
     answer = data.split(b"\n", 1)[0]
     return answer if b"\n" in data else json.dumps({"error": "ended without an answer"}).encode()
 

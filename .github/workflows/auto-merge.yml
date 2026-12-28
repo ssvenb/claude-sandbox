@@ -1,6 +1,6 @@
 name: auto-merge
 
-# Merges an approved pull request with green CI that changes only files under plugins/ (REQUIREMENTS.md,
+# Merges an approved pull request with green CI that changes only files under plugins/ and web/ (REQUIREMENTS.md,
 # "Tests in CI": CI-24 to CI-27; SECURITY.md: CI-28 to CI-30). The rule is .github/auto_merge.py; its log
 # names each condition a pull request does not meet.
 #

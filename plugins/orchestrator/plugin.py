@@ -1,17 +1,11 @@
-"""orchestrator's host side: this run's socket, which the delegation service's delegation_serve asks
-the user's delegation service for (it runs on its own: claude-sandbox-orchestrator.service),
-read-only at /run/delegation in the container (ORC-56). The limits are the role's for the run's
-project group. Only a run whose role orchestrates its group (the core's ORCHESTRATES=1, ORC-222)
-gets one (ORC-223)."""
+"""orchestrator's host side: has the user's delegation service (it runs on its own, in the services' stack)
+take the requests of this run's container (ORC-56, ORC-61). The limits are the role's for the run's
+project group. Only of a run whose role orchestrates its group (the core's ORCHESTRATES=1, ORC-222)
+(ORC-223)."""
 import json
 import re
 
 from common.host import say
-
-# What serves it is the orchestrator driver's unit (drivers/orchestrator/driver.json): how to start
-# it, where it does not answer (ORC-63).
-HOW_TO_START = ("start its systemd user unit claude-sandbox-orchestrator.service, which ./install.sh registers "
-                "(systemctl --user start claude-sandbox-orchestrator.service)")
 
 
 def register(api):
@@ -29,7 +23,7 @@ def start(run):
     if not isinstance(roles, list):
         run.die("roles is a list of role names.")
     roles = ",".join(r for r in roles if isinstance(r, str))
-    run.delegation_serve(max_sessions=most, roles=roles, how_to_start=HOW_TO_START)
+    run.delegation_serve(max_sessions=most, roles=roles)
     say(f"🎼 orchestrator: up to {most} sessions at once in the project group {run.env.get('SANDBOX_GROUP', '')}, "
           f"as {roles or 'any role but its own'}")
 

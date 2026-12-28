@@ -9,6 +9,7 @@ build/
 # Nothing of the web UI goes into the image, and node_modules would bloat the build context.
 web/
 plugins/*/web/node_modules/
-# Each plugin and agent keeps its tests beside it; they stay out of the image.
-plugins/*/tests/
-agents/*/tests/
+# What is written about the code and what tests it is in no image and changes none (CMP-13).
+**/tests/
+**/spec/
+**/README.md

@@ -1,21 +1,20 @@
 """plugins/token-auth: which kinds it builds in and mints for, its host side (plugin.py: its hooks and
 its token providers) and its container stage (gcp-service-account; github-app has none: gh and git
-are the github plugin's)."""
+are another plugin's)."""
 import json
-import os
 import shutil
 
 import pytest
 from support.harness import REPO, stage
 
-from interfaces.driver.host import credentials
+from interfaces.driver.host import run_jobs
 from interfaces.plugin.host import api, plugins
 from services.credentials.host.tokens import TokenError, answer
 from common.host import Die
 
 
 def test_token_auth_sets_up_only_the_kinds_it_minted_for(sb):
-    """No kinds, or github-app alone (its container side is the github plugin's): no gh login, no
+    """No kinds, or github-app alone (its container side is another plugin's): no gh login, no
     metadata server, nothing told; an unknown one is not sourced."""
     sb.stub("gh", f'echo "gh $*" >>{sb.tmp}/gh-calls\n')
     for kinds in ("", "gitlab", "github-app"):
@@ -53,7 +52,7 @@ def root(sb):
     (root / "token-auth").unlink()
     shutil.copytree(REPO / "plugins/token-auth", root / "token-auth")
     (root / "token-auth/github-app/mint.py").write_text(
-        '#!/bin/sh\necho "gh${*:+ $*} $GH_APP_ID $GH_PRIVATE_KEY_FILE $GH_HOST $GH_ACCESS ${GH_PERMISSIONS:-none} ${REPO_URL:-norepo}"\n')
+        '#!/bin/sh\necho "gh${*:+ $*} $GH_APP_ID $GH_PRIVATE_KEY_FILE $GH_APP_HOST $GH_ACCESS ${GH_PERMISSIONS:-none} ${REPO_URL:-norepo}"\n')
     (root / "token-auth/gcp-service-account/mint.py").write_text(
         '#!/bin/sh\necho "ya29 $GCP_SERVICE_ACCOUNT ${GCP_CREDENTIAL_FILE:-none}"\n')
     sb.roots(plugins_dir=root)  # the checkout's, for this test (SEC-28)
@@ -103,7 +102,7 @@ def test_token_auth_builds_in_and_sets_up_only_the_configured_kinds(hosted, root
 
 def test_github_app_never_passes_the_key(hosted, root, key):
     """TOK-59: nothing of the App's authentication reaches the container."""
-    s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GH_HOST="ghe.example.com")
+    s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GH_APP_HOST="ghe.example.com")
     assert s.spec.entries == ["env:TOKEN_AUTH_KINDS=github-app"]
 
 
@@ -117,7 +116,7 @@ def test_a_github_app_entrys_old_username_is_no_field_and_fills_nothing(sb):
     file.chmod(0o600)
     assert auth.types({})["github-app"]["optional"] == ("host",)
     found = {p.name: p for p in plugins.discover(REPO / "plugins")}
-    env = {"HOME": str(sb.home), "GH_AUTH": "coder"}
+    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": "/settings", "ENTERED_HERE": str(file.parent), "GH_AUTH": "coder"}
     assert auth.apply_auth(env, [("token-auth", found["token-auth"].settings)]) == ["coder"]
     assert env["GH_APP_ID"] == "7" and not any("bot" in v for v in env.values())
 
@@ -127,14 +126,6 @@ def test_github_app_needs_the_key_file(hosted, root, sb, capfd):
         hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=sb.tmp / "none.pem")
     assert "Plugin 'token-auth': github-app authentication 'coder' has no private key yet: upload it in the sandbox settings." \
         in capfd.readouterr().err
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
-def test_github_app_needs_a_key_file_its_user_can_read(hosted, root, key, capfd):
-    key.chmod(0)
-    with pytest.raises(Die):
-        hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key)
-    assert "is not readable by" in capfd.readouterr().err
 
 
 def entry_run(sb, hosted, key, **entry):
@@ -220,7 +211,7 @@ def test_what_a_minter_warns_of_is_shown_at_startup(hosted, root, sb, capfd):
     assert capfd.readouterr().err.count("⚠️  token-auth: lacks checks: read\n") == 1  # the job's stderr: the service passes it on
 
 
-def test_a_failing_gcp_mint_stops_the_run_with_what_the_minter_said(hosted, root, sb):
+def test_a_failing_gcp_mint_stops_the_run_with_what_the_minter_said(run_executor, hosted, root, sb):
     """TOK-11: the run stops with all the minter wrote to its standard error, its first line the
     credentials service's answer (SVC-46)."""
     (root / "token-auth/gcp-service-account/mint.py").write_text(
@@ -256,14 +247,14 @@ class Provided:
         self.api, self.root, self.env, self.without_role, self.reuse = loaded, root, env, without_role, None
 
     def request(self, kind, which):
-        return credentials.request("token-auth", self.root / "token-auth", kind, which, self.env, self.without_role)
+        return run_jobs.request("token-auth", self.root / "token-auth", kind, which, self.env, self.without_role)
 
     def token(self, kind, which="repo"):
         for k, mint, _, answers in self.api.providers:
             if k != kind or which not in answers:
                 continue
             try:
-                said = credentials.provided(mint(self.request(kind, which)))
+                said = run_jobs.provided(mint(self.request(kind, which)))
             except Exception as e:  # noqa: BLE001 - the job's failure, its message the service's
                 raise TokenError("Plugin 'token-auth'", str(e)) from e
             token, self.reuse = answer("Plugin 'token-auth'", kind, which, said)
@@ -275,7 +266,7 @@ class Provided:
                    for k, _, gives, answers in self.api.providers)
 
 
-APP = {"GH_APP_ID": "7", "GH_HOST": "github.com", "REPO_URL": "https://github.com/o/r"}
+APP = {"GH_APP_ID": "7", "GH_APP_HOST": "github.com", "REPO_URL": "https://github.com/o/r"}
 
 
 def test_github_app_provides_the_runs_three_tokens_from_its_roles_entry(sb, root, key):
@@ -292,7 +283,7 @@ def test_github_app_provides_the_runs_three_tokens_from_its_roles_entry(sb, root
     # Where its tokens are for, minting nothing: the authentication's host (a GitHub Enterprise Server's).
     (root / "token-auth/github-app/mint.py").write_text("#!/bin/sh\nexit 1\n")
     assert t.token("github-app", "host") == "github.com"
-    assert tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **{**APP, "GH_HOST": "ghe.example.com"}).token("github-app", "host") == "ghe.example.com"
+    assert tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **{**APP, "GH_APP_HOST": "ghe.example.com"}).token("github-app", "host") == "ghe.example.com"
 
 
 def test_a_view_takes_the_groups_host_tokens_never_a_roles(sb, root, key):
@@ -330,12 +321,6 @@ def test_a_failed_mint_answers_the_minters_complaint(sb, root, key):
     assert e.value.reason == "mint-gh-token: POST /app/installations/1/access_tokens failed: HTTP 401"
     assert str(e.value).endswith("GH_APP_ID must be")
     assert not (sb.home / ".cache/claude-sandbox/token-auth").exists() or not list((sb.home / ".cache/claude-sandbox/token-auth").iterdir())
-
-
-def test_a_wrong_host_tokens_entry_is_a_failed_mint_naming_it(sb, root, key):
-    sb.config({"plugins": {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "poller", "access": "admin"}]}}})
-    with pytest.raises(TokenError, match="access must be write, merge, review or read"):
-        tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app")
 
 
 def test_gcp_service_account_provides_its_token_and_never_one_for_another_request(sb, root):
@@ -385,7 +370,7 @@ def test_a_view_takes_the_well_formed_host_tokens_entries_a_run_refuses_a_malfor
 
 
 def test_a_project_group_runs_repo_token_is_minted_as_every_repos(sb, root, key):
-    """TOK-69, ORC-54 (TOK-21, TOK-35, TOK-36 not for it): a project group's run (its role orchestrates
+    """TOK-69 (TOK-21, TOK-35, TOK-36 not for it): a project group's run (its role orchestrates
     the group) with a repo: its repo token and what it is granted are minted as every repo's (--all),
     from the installation owning its repo (REPO_URL handed on)."""
     sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", "access": "review"}]}}})

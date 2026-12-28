@@ -20,13 +20,8 @@ const view = (name: 'Form' | 'JSON') => fireEvent.click(screen.getByRole('button
 const error = () => screen.getByRole('alert').textContent;
 
 describe('SettingsForm', () => {
-  it('shows no file path under its title', () => {
-    form({});
-    expect(document.querySelector('header p')).toBeNull();
-  });
-
   it("saves what the form made of the file, leaving out empty entries and owners' sections, then closes", async () => {
-    const { save, onClose, onSaved } = form({ keep: ['', 'x'], plugins: { kvm: {}, git: { on: true } }, agents: { claude: {} } });
+    const { save, onClose, onSaved } = form({ keep: ['', 'x'], plugins: { kvm: {}, git: { on: true } }, agents: { 'an-agent': {} } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Repo' }), { target: { value: '~/code' } });
     await saving();
     expect(save).toHaveBeenCalledWith({ keep: ['x'], plugins: { git: { on: true } }, repo: '~/code' });
@@ -78,8 +73,8 @@ describe('SettingsForm', () => {
 
   it('hands the cards the filter in lower case', () => {
     form({});
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter' }), { target: { value: '  GitHub ' } });
-    expect(screen.getByTestId('query').textContent).toBe('github');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter' }), { target: { value: '  Forge ' } });
+    expect(screen.getByTestId('query').textContent).toBe('forge');
   });
 
   it('closes on Cancel without saving', () => {

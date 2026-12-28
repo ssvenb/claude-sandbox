@@ -4,7 +4,7 @@ import type { NewSession, RoleInfo, Session, SessionStatus } from '../api/types'
 /** A project's name: the last part of its path. */
 export const projectName = (path: string): string => path.replace(/\/+$/, '').split('/').pop() ?? '';
 
-/** A project group's run (an orchestrator): it has a group, and a project only where it was started on one (ORC-231). */
+/** A project group's run (an orchestrator): it has a group, and a project only where it was started on one. */
 export const isGroupRun = (s: Pick<Session, 'project' | 'group'>): boolean => !!s.group;
 
 /** Where a session runs, by name: its project's, else its project group's. */
@@ -14,6 +14,11 @@ export const placeName = (s: Pick<Session, 'project' | 'group'>): string => isGr
 export const resumeOf = (s: Session): NewSession =>
   isGroupRun(s) ? { group: s.group!, ...(s.project ? { project: s.project } : {}), kind: 'resume', run_id: s.run_id }
     : { project: s.project, kind: 'resume', run_id: s.run_id };
+
+/** The session of an open chat as it is now: the page has it as the conversation's first snapshot said,
+ *  and `over`, its exit code, as the conversation says since. */
+export const asEnded = (s: Session | null, over: number | null): Session | null =>
+  s && over !== null && s.exit === null ? { ...s, exit: over } : s;
 
 /** The session of the orchestrator that started `s` (its parent run), the live one first, if it is listed. */
 export function parentOf(s: Pick<Session, 'parent'>, sessions: Session[]): Session | undefined {
@@ -30,9 +35,6 @@ export function startedBy(s: Pick<Session, 'parent'>, sessions: Session[]): stri
   const by = parentOf(s, sessions);
   return byOrchestrator(s) + (by?.title ? ` (${cut(by.title)})` : '');
 }
-
-/** A session's short name: its run. */
-export const label = (s: Session): string => s.run_id + (s.kind === 'resume' ? ' (resumed)' : '');
 
 /** The characters of a title shown where it is named (a tab, a chat's header): the server lists it
  *  whole, for the dashboard's windows (their line cut with an ellipsis, WEB-318) and their extended view (WEB-322). */

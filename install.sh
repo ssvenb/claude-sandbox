@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 # Sets this checkout up to run sandboxes, for you and without root: checks what the host needs,
 # creates the Python environment (uv), and installs every driver under drivers/ (but those skipped)
-# as its driver.json declares: its install hook (setup.sh), its commands in ~/.local/bin, its systemd
-# units. What the host needs machine-wide (packages, Docker, Sysbox, Docker's build cache) is
-# install-host.sh's, run as root: this names what is missing and the command, and never runs it
-# nor calls sudo.
+# as its driver.json declares: its install hook (setup.sh), its commands in ~/.local/bin, its flags;
+# has the images fetched that belong to this archive (a clone of the repository builds them itself), brings
+# its containers up (install-host.sh set them up), handing them the certificates you added to this machine
+# (/usr/local/share/ca-certificates), and waits until each is ready. What the host needs machine-wide
+# (packages, Docker, Sysbox, Docker's build cache) is install-host.sh's, run as root: this names what
+# is missing and the command, and never runs it nor calls sudo.
 #
-#   ./install.sh [--yes] [--dev] [--skip DRIVER]... [--no-launchers] [--group NAME [--project DIR]...] [DRIVER FLAGS]
+#   ./install.sh [--yes] [--dev] [--skip DRIVER]... [--no-launchers] [--env NAME]... [DRIVER FLAGS]
 #
-#   --yes           install what is missing without asking: uv (and what a driver's hook installs,
-#                   such as Node) into your home
+#   --yes           install what is missing without asking: uv, into your home
 #   --dev           also what the tests need: pytest, Playwright and its Chromium
-#   --skip DRIVER   install nothing of the driver drivers/DRIVER (repeatable); what an earlier run
-#                   installed of it stays as it is
+#   --skip DRIVER   install nothing of the driver drivers/DRIVER (repeatable): no container of its;
+#                   a command that an earlier run linked stays as it is
 #   --no-launchers  link no command into ~/.local/bin
-#   --group NAME    the project group the --project ones are of, added to this machine's groups if new
-#   --project DIR   configure DIR's git repo (its origin) as a project of that group
-#                   (~/.config/claude-sandbox/projects/<its name>.json); repeatable, needs --group
+#   --env NAME      hand the sandbox the variable NAME as this environment has it (a proxy, what a route or a
+#                   credential names); repeatable. Runs you start in a terminal take that terminal's environment
+#
+# None is remembered: give them again with each ./install.sh, which names those the last one had.
 #
 # Safe to run again: it only adds what is missing, and runs the drivers' hooks again.
 set -euo pipefail
@@ -50,12 +52,13 @@ case $status in
   *) exit 1 ;;
 esac
 [ "$HELP" = 0 ] || usage
-# A project is of a group (CFG-19): said before anything changes.
-if [ ${#PROJECTS[@]} -gt 0 ] && [ -z "$GROUP" ]; then
-  echo "❌ install.sh: --project needs --group NAME: the project group the projects are of." >&2; exit 1
+# An installation of the version before the services' stack is moved over by the migration script alone (MIG-03).
+old_unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/claude-sandbox-sandbox.service"
+if [ -e "$old_unit" ] || [ -L "$old_unit" ]; then
+  printf '❌ install.sh: %s is there: an earlier version is installed, which is to be moved over first. Run: sudo %s/migrate-to-stack.py --user %s, then sudo %s/install-host.sh --user %s, then this again.\n' \
+    "$old_unit" "$here" "$(id -un)" "$here" "$(id -un)" >&2
+  exit 1
 fi
-[ -z "$GROUP" ] || [[ "$GROUP" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] ||
-  { echo "❌ install.sh: --group $GROUP: a group's name is letters, digits, '_', '-' and '.'." >&2; exit 1; }
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n▸ %s\n' "$*"; }
@@ -78,8 +81,8 @@ confirm() {
 host_hint="sudo $here/install-host.sh --user $(id -un)"
 daemon_json=${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}
 # Docker as the sandboxes reach it: through install-host.sh's broker where it is set up (#156).
-host_info() { python3 "$here/src/orchestration/host/sandbox_docker.py" host.info 2>/dev/null; }
-sysbox_registered() { host_info | grep -q '"sysbox-runc"'; }
+host_info() { PYTHONPATH="$here/src" python3 -m orchestration.host.runtime 2>/dev/null; }  # the runtime port's runtime.info
+sysbox_registered() { host_info | grep -q '"nested_containers": true'; }
 
 # check_host: MISSING, what this cannot do without (INST-21); LACKING, what it can, worse, only said (INST-43).
 check_host() {
@@ -95,12 +98,12 @@ check_host() {
 }
 why() {
   case "$1" in
-    git) echo "git-workspace reads the repo you launch from" ;;
+    git) echo "a run started in a repo is one of that repo" ;;
     jq) echo "the plugins' host stages read their settings with it" ;;
-    curl) echo "downloading uv (and what a driver's install hook downloads) when missing" ;;
+    curl) echo "downloading uv when missing" ;;
     docker) echo "sandboxes are containers" ;;
     python3) echo "install.sh and the host services run on it" ;;
-    sysbox-runc) echo "the virtualization plugin's docker option runs sandboxes under it" ;;
+    sysbox-runc) echo "a sandbox with a Docker daemon of its own runs under it" ;;
     *) echo "below 40GB (in $daemon_json), nearly every session start rebuilds the image from scratch" ;;
   esac
 }
@@ -112,7 +115,7 @@ for cmd in $TOOLS; do have "$cmd" && ok "$cmd"; done
 for gap in ${MISSING[@]+"${MISSING[@]}"}; do warn "$gap is missing: $(why "$gap")."; done
 for gap in ${LACKING[@]+"${LACKING[@]}"}; do warn "$gap is not set up: $(why "$gap")."; done
 if have sysbox-runc && have docker && ! sysbox_registered; then
-  warn "sysbox-runc is installed but this Docker daemon does not list it as a runtime: the virtualization plugin's docker option will refuse to start. Docker Desktop's daemon cannot use it; use Docker Engine on this host, or switch the virtualization plugin's docker option off in your projects."
+  warn "sysbox-runc is installed but this Docker daemon does not list it as a runtime: a sandbox with a Docker daemon of its own will refuse to start. Docker Desktop's daemon cannot use it; use Docker Engine on this host, or give no project's sandboxes one."
 fi
 if have docker && have python3 && ! host_info >/dev/null; then
   warn "docker is installed but its daemon does not answer: start it, and run $host_hint (it sets up claude-sandbox's Docker broker for you)."
@@ -145,54 +148,10 @@ else
 fi
 ok "environment: $here/.venv"
 
-if [ -n "$GROUP" ]; then
-  step "Projects"
-  config="${SANDBOX_SETTINGS_DIR:-$HOME/.config/claude-sandbox}"  # the settings directory (SET-31)
-  listing="$config/projects"
-  mkdir -p "$listing"
-  # The group, among this machine's (its settings' "groups"), once.
-  settings="$config/settings.json"
-  [ -s "$settings" ] || echo '{}' >"$settings"
-  jq --arg g "$GROUP" 'if (.groups // []) | index($g) then . else .groups = ((.groups // []) + [$g]) end' "$settings" >"$settings.tmp" &&
-    mv -f "$settings.tmp" "$settings"
-  for project in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
-    [ -d "$project" ] || die "--project $project: no such directory."
-    project=$(cd "$project" && pwd)
-    file="$listing/$(basename "$project").json"
-    [ -e "$file" ] && continue
-    # A project's repo is a git URL, cloned in the container alone: the checkout's origin.
-    url=$(git -C "$project" remote get-url origin 2>/dev/null) || die "--project $project: no git checkout with an 'origin' remote."
-    jq -n --arg group "$GROUP" --arg repo "$url" '{group: $group, repo: $repo}' >"$file"
-  done
-  ok "group $GROUP; $listing ($(find "$listing" -maxdepth 1 -name '[!.]*.json' | wc -l) configured)"
-fi
-
-# The host services' environment (INST-88, INST-89, INST-93): written anew from this one on every
-# run, readable by you alone, before any driver's service starts and reads it. Renamed into place:
-# whatever was there (a link among them) is replaced, never written through.
-step "The host services' environment"
-# A line break in a value would add a line of its own to the file, PATH among them (INST-140).
-for name in PATH SANDBOX_SETTINGS_DIR; do
-  case "${!name-}" in *$'\n'*|*$'\r'*) die "$name contains a line break: the host services' environment cannot hold it." ;; esac
-done
-envdir="$HOME/.config/claude-sandbox"
-mkdir -p "$envdir"
-envtmp=$(mktemp "$envdir/.environment.XXXXXX")
-chmod 600 "$envtmp"
-{
-  printf 'PATH=%s\n' "$PATH"
-  if [ -n "${SANDBOX_SETTINGS_DIR+x}" ]; then printf 'SANDBOX_SETTINGS_DIR=%s\n' "$SANDBOX_SETTINGS_DIR"; fi
-  # Debug lines in the host services' diagnostics (LOG-12): `debug` alone turns them on.
-  if [ "${CLAUDE_SANDBOX_LOG-}" = debug ]; then printf 'CLAUDE_SANDBOX_LOG=debug\n'; fi
-} >"$envtmp"
-mv -f "$envtmp" "$envdir/environment"
-ok "$envdir/environment"
-
-# Every driver but those skipped, as its manifest declares: its install hook, its commands, its
-# systemd units, in one place for all of them.
+# Every driver but those skipped, as its manifest declares: its install hook, its commands, in one place for all of
+# them; then the stack, with what their flags say of it.
 python3 -I "$installer" install "$here" "$@" || exit 1
 
 step "Done"
-say "  A project is a file in ~/.config/claude-sandbox/projects, its name the file's, of a project group of ~/.config/claude-sandbox/settings.json:"
-say "    echo '{\"group\": \"work\", \"repo\": \"https://github.com/owner/repo\", \"plugins\": {\"git-workspace\": {\"enabled\": true}}}' > ~/.config/claude-sandbox/projects/my-app.json"
-say "    # its \"repo\": a git URL, which git-workspace (switched on) clones; then start a run of it with --project my-app (the commands above)"
+say "  What a run is to go by is entered in the web UI: the authentications, a project group and a project of it, with a git URL as its repo;"
+say "    then start a run of it with --project and that name (the commands above). ./run.sh --export and --import carry all of it to another machine."

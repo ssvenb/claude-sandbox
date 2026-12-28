@@ -15,9 +15,8 @@ the container's stages alike), speaking to tests/fake_anyconnect.py over TLS:
                    (in the background with -b), its output going to its log, until SIGINT or SIGTERM (which
                    log the session off on the server, then reason=disconnect) or SIGHUP (no logoff).
 
-Everything it is asked is kept in FAKE_OPENCONNECT_DIR: calls.jsonl (each call's argv, pid, the
-names of its environment), stdin.jsonl (each line it read),
-events.jsonl (connected, disconnected, ...), pids (the processes still up)."""
+Everything it is asked is kept in FAKE_OPENCONNECT_DIR: calls.jsonl (each call's argv and pid),
+stdin.jsonl (each line it read), events.jsonl (connected, disconnected, ...), pids (the processes still up)."""
 from __future__ import annotations
 
 import json
@@ -281,21 +280,26 @@ def connect(opts, positional, stdin_lines):
     run_script(script, env, "connect")
     record("events.jsonl", {"event": "connected", "cookie": cookie, "tundev": tundev, "pid": os.getpid()})
     print(f"Connected as {env['INTERNAL_IP4_ADDRESS']}, using SSL, with DTLS disabled", file=sys.stderr, flush=True)
+    pidfile = get(opts, "--pid-file")
+
+    def noted(pid: int) -> None:
+        if pidfile:
+            with open(pidfile, "w") as f:
+                f.write(f"{pid}\n")
+        with open(os.path.join(DIR, "pids"), "a") as f:
+            f.write(f"{pid}\n")
     if "-b" in opts or "--background" in opts:
-        if os.fork():
+        if child := os.fork():
+            noted(child)  # by the one that ends, as openconnect's: there once it has, for whoever started it
             os._exit(0)
         os.setsid()
-    pidfile = get(opts, "--pid-file")
-    if pidfile:
-        with open(pidfile, "w") as f:
-            f.write(f"{os.getpid()}\n")
+    else:
+        noted(os.getpid())
     log = os.open(os.path.join(DIR, "openconnect.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND)
     null = os.open(os.devnull, os.O_RDONLY)
     os.dup2(null, 0)
     os.dup2(log, 1)
     os.dup2(log, 2)
-    with open(os.path.join(DIR, "pids"), "a") as f:
-        f.write(f"{os.getpid()}\n")
 
     def stop(signum, frame):
         logoff = signum in (signal.SIGINT, signal.SIGTERM)
@@ -344,8 +348,7 @@ def main(argv):
     if "--help" in opts or "-h" in opts:
         print("Usage:  openconnect [options] <server>")
         return
-    record("calls.jsonl", {"argv": argv, "pid": os.getpid(), "cwd": os.getcwd(),
-                           "env": sorted(os.environ)})
+    record("calls.jsonl", {"argv": argv, "pid": os.getpid()})
     if "--authenticate" in opts:
         authenticate(opts, positional, Stdin("--non-inter" not in opts or "--passwd-on-stdin" in opts))
     else:

@@ -1,28 +1,22 @@
 #!/usr/bin/env python3
-"""The core credential proxy: credential-injecting reverse proxies, one per route, each on its own
-unix socket. Any agent or plugin declares routes for it (src/services/credproxy/host/serve.py's
-credential_proxy_serve): upstream-proxy the project's, the claude agent Anthropic's.
+"""The core credential proxy: credential-injecting reverse proxies, one per route, each an HTTP handler (_handler_for) for the connections a
+container of a run has to the route (the daemon's tunnels, daemon.py). Any agent or plugin declares routes for it (the service client's
+credential_proxy_serve, src/interfaces/service/host/credproxy.py): a plugin the project's, an agent its model's API.
 
-Runs on the HOST, where the long-lived secrets live. The container gets only the sockets, so the
+Runs on the HOST, where the long-lived secrets live. The container gets only its tunnels to the routes, so the
 agent can *use* an upstream API without ever holding the key that authenticates to it.
 
-Usage: proxy.py [--auth-file FILE] <routes.json> <socket-dir>
-       proxy.py [--auth-file FILE] --check <routes.json>   (the routes taken as a start would, then exit)
+Usage: proxy.py [--auth-file FILE] --check <routes.json>   (the routes taken as a start would, then exit)
 
-One proxy serves every sandbox of a project at once: run.sh starts it for the first and stops it
-after the last, and it outlives the terminal of the run that started it.
-
---auth-file is your authentications (~/.config/claude-sandbox/auth.json), where a route's
+--auth-file is the authentications of a run's plan (AUTH-24), where a route's
 `auth.credential` is looked up. It is read by THIS process alone, so a key never enters run.sh's
 environment, where a later plugin's pass_env could forward it into the container; again on every
 request (a new key takes effect at once); and refused unless only its owner can read it.
 
 Each route in routes.json:
-  name           socket basename (<socket-dir>/<container>/<name>.sock)
+  name           what a container asks for it by
   containers     which containers reach it: sandbox (the agent's), siblings (the run's other
-                 containers beside it, dev-server's demo) or both (default). Each gets a socket in
-                 <socket-dir>/sandbox or <socket-dir>/siblings, and only its own directory is
-                 mounted into each kind of container.
+                 containers beside it that take routes) or both (default)
   upstream       scheme://host[:port] every request is forwarded to
   allowMethods   HTTP methods the proxy will relay (default: every method)
   allowPaths     path prefixes the proxy will relay, matched on whole segments; a path with a
@@ -37,10 +31,6 @@ Each route in routes.json:
                  false): server-sent events, an API's streamed answers; never rewritten
   brief          whether the agent's briefing lists the route (default true)
 
-Each <socket-dir>/<container>/ holds, beside the sockets, a `routes` file: a line "<port> <name>
-<brief 1|0>" per route of a port, which the container's forwarder
-(src/services/credproxy/container/credential-proxy.sh) reads — it is mounted read-only.
-
 The rewrite keeps the real endpoint, not just the credential, on the host: the container knows only
 the dummy localUrl, which is swapped for the upstream on the way out and swapped back on the way
 in. Anything outside the method/path allowlists is refused with 403 without touching the upstream,
@@ -50,15 +40,15 @@ so the proxy is a capability boundary as well as a secrecy one.
 from __future__ import annotations
 
 import argparse
-import contextlib
+import base64
 import datetime
 import hashlib
 import importlib.util
 import json
 import os
 import re
-import socketserver
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -69,7 +59,7 @@ from http.server import BaseHTTPRequestHandler
 DEFAULT_MAX_BODY = 8 * 1024 * 1024
 TIMEOUT = 120
 STREAM_TIMEOUT = 600  # a streamed answer may idle between events far longer than a plain one takes
-NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")  # its socket's name, bound through its directory's descriptor
+NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 # Where a provider may be: an agent's or a plugin's own code, in this checkout. A provider is code run
 # in this process; a route's file names one, and only the stages, never a project's file, write it.
 SANDBOX = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))))
@@ -97,7 +87,7 @@ STRIP_RESPONSE_HEADERS = {
 
 if os.path.join(SANDBOX, "src") not in sys.path:  # run as a script (--check): the core's packages, from this checkout
     sys.path.insert(0, os.path.join(SANDBOX, "src"))
-from common.host import Repeated, bare_url, get_logger  # noqa: E402
+from common.host import Repeated, bare_url, get_logger, google_account, on_loopback  # noqa: E402, F401
 
 LOG = get_logger("credential proxy")  # its diagnostics (LOG-08): the daemon's, or a --check's
 log = LOG.info  # what a provider (`core`) logs with: a line of its own, at info
@@ -110,11 +100,6 @@ def _rewritable(content_type: str) -> bool:
 
 
 AUTH_FILE = None  # --auth-file
-
-
-def auth_file_in(env) -> str | None:
-    """The authentication file of the settings directory a host stage is handed (AUTH-01, AUTH-24)."""
-    return os.path.join(env["SANDBOX_SETTINGS_DIR"], "auth.json") if env.get("SANDBOX_SETTINGS_DIR") else None
 
 
 USABLE = ("api-key", "oauth2-client", "gcp-service-account")
@@ -133,12 +118,16 @@ def credential(name: str, usable: tuple = USABLE, required: dict | None = None, 
             entries = json.load(fh)
     except (OSError, ValueError) as e:
         raise ValueError(f"auth.credential '{name}': {e}") from None
-    entry = entries.get(name) if isinstance(entries, dict) else None
+    return usable_entry(name, entries.get(name) if isinstance(entries, dict) else None, usable, required, auth_file)
+
+
+def usable_entry(name: str, entry, usable: tuple = USABLE, required: dict | None = None, auth_file: str = "the authentication file") -> dict:
+    """The entry `name` as it was found in `auth_file`, held to the types and the fields asked for."""
     if not isinstance(entry, dict):
         raise ValueError(f"auth.credential '{name}': {auth_file} has no authentication of that name")
     if entry.get("type") not in usable:
         raise ValueError(f"auth.credential '{name}' is a {entry.get('type')}; a route takes an {', '.join(usable)}")
-    needed = {"api-key": ["key"], "oauth2-client": ["tokenUrl", "clientId", "clientSecret"]} if required is None else required
+    needed = {"api-key": ["key"], "oauth2-client": ["tokenUrl", "clientId", "clientSecret"], "gcp-service-account": ["serviceAccount"]} if required is None else required
     for key in needed.get(entry["type"], []):
         if not entry.get(key):
             raise ValueError(f"auth.credential '{name}' lacks {key}")
@@ -155,24 +144,6 @@ class Said(Exception):
     """A route's provider failing with a message for the user: the 502's error (CPX-06)."""
 
 
-def provide(path: str, options: dict) -> dict:
-    """A route's provider (an agent's or a plugin's code) run in this process, a job of the credential
-    proxy's (CPX-03: the driver interface's, views.py job credential-provider), with the run's
-    environment and the caller's token: {headers, reuse?, files?},
-    `reuse` and `files` where the provider says how long its headers hold (its `reuse()`: {seconds,
-    files}) until a file it names changes (a new login, AGT-13)."""
-    global AUTH_FILE
-    AUTH_FILE = auth_file_in(os.environ)
-    given = load_provider(path, options)
-    answer = {"headers": {str(k): str(v) for k, v in dict(given.headers()).items()}}
-    reuse = getattr(given, "reuse", None)
-    said = reuse() if callable(reuse) else None
-    if isinstance(said, dict):
-        answer["reuse"] = said.get("seconds")
-        answer["files"] = [str(f) for f in said.get("files") or [] if f]
-    return answer
-
-
 _VARIABLE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([^}]*)\})")
 
 
@@ -187,7 +158,7 @@ def expand_vars(value: str, env) -> str:
 
 def proxy_for(url: str, env) -> str | None:
     """The proxy `env` names for `url` (its scheme's `<scheme>_proxy`, lower-case first, as urllib
-    takes them), None where it names none or its no_proxy names the url's host (UPX-41)."""
+    takes them), None where it names none or its no_proxy names the url's host."""
     parts = urllib.parse.urlsplit(url)
     scheme = parts.scheme.lower()
     proxy = env.get(f"{scheme}_proxy") or env.get(f"{scheme.upper()}_PROXY")
@@ -216,7 +187,6 @@ class _Proxied(urllib.request.BaseHandler):
     def _through(self, req):
         kind, user, password, hostport = urllib.request._parse_proxy(self.proxy)
         if user and password:
-            import base64  # noqa: PLC0415
             creds = f"{urllib.parse.unquote(user)}:{urllib.parse.unquote(password)}"
             req.add_header("Proxy-authorization", "Basic " + base64.b64encode(creds.encode()).decode("ascii"))
         original = req.type
@@ -226,30 +196,23 @@ class _Proxied(urllib.request.BaseHandler):
 
 def opener_for(upstream: str, env=None):
     """How a route's requests go out (its credential to its upstream alone): no redirect followed,
-    through the proxy `env` names for the upstream (UPX-41), else straight; TLS trusting what env's
-    SSL_CERT_FILE or SSL_CERT_DIR name where it names either. `env` None: this process's own."""
+    through the proxy `env` names for the upstream, else straight; TLS trusting what this process does (in its container, the host's own
+    store and Debian's), whatever a run's environment names (STK-16). `env` None: this process's own."""
     if env is None:
         return lambda *args, **kwargs: _open(*args, **kwargs)  # this module's, as it is when asked
     handlers = [_NoRedirect, urllib.request.ProxyHandler({})]
     proxy = proxy_for(upstream, env)
     if proxy:
         handlers.append(_Proxied(proxy))
-    if env.get("SSL_CERT_FILE") or env.get("SSL_CERT_DIR"):
-        import ssl  # noqa: PLC0415
-        context = ssl.create_default_context()
-        try:
-            context.load_verify_locations(cafile=env.get("SSL_CERT_FILE") or None, capath=env.get("SSL_CERT_DIR") or None)
-        except (OSError, ssl.SSLError):
-            pass
-        handlers.append(urllib.request.HTTPSHandler(context=context))
     return urllib.request.build_opener(*handlers).open
 
 
-def load_provider(path: str, options: dict):
+def load_provider(path: str, options: dict, core=None):
     """A provider: the Python file at `path`, an agent's or a plugin's, whose
     `provider(options, core)` returns what has a `headers()` (the headers that authenticate a
     request; it is asked again for every request, and caches, refreshes and locks as it needs).
-    `core` is this module: its credential(), log() and TIMEOUT. Raises ValueError for a bad
+    `core` is what it is given: the service client's (src/interfaces/service/host/provider.py) in a run's
+    process and in a job, this module where it serves by itself. Raises ValueError for a bad
     configuration, at startup."""
     real = os.path.realpath(path) if isinstance(path, str) else ""
     if not (real.endswith(".py") and real.startswith(PROVIDER_ROOTS) and os.path.isfile(real)):
@@ -263,21 +226,24 @@ def load_provider(path: str, options: dict):
         raise ValueError(f"auth.provider {path!r} has no provider(options, core)")
     if not isinstance(options, dict):
         raise ValueError("auth.options must be an object")
-    return module.provider(options, sys.modules[__name__])
+    return module.provider(options, core or sys.modules[__name__])
 
 
 class _Injector:
     """Turns a route's `auth` block into the headers that authenticate to the upstream: the type of
     the credential it names says how — an api-key as it is (in `header`, else as a bearer token),
     an oauth2-client's or a gcp-service-account's minted token as a bearer token. Or, instead of a
-    credential, a `provider` (with its `options`): an agent's or a plugin's code that says itself."""
+    credential, a `provider` (with its `options`): an agent's or a plugin's code that says itself.
+    `given(name)`: the entry as it is now, {entry, files: {field: base64}, google?: {provider, token}} (the daemon's: the stack's
+    executor's to say), in place of a file of this process's."""
 
-    def __init__(self, spec: dict, auth_file: str | None = None, provider=None, opener=None, env=None):
+    def __init__(self, spec: dict, provider=None, opener=None, env=None, given=None):
+        self.given = given
+        self._of = None  # what the token kept was minted from: another entry's is no use to this one (USR-05)
         self.spec = spec
         self.name = spec.get("credential")
-        self.auth_file = auth_file  # None: AUTH_FILE
         self.open = opener  # how the tokens it mints are asked for (None: urlopen, this process's own way)
-        self.env = env  # where a GCP login is looked for (None: this process's own)
+        self.env = env  # through whose proxies a GCP token is asked for (None: this process's own)
         self._lock = threading.Lock()
         self._token = None
         self._expires = 0.0
@@ -291,23 +257,36 @@ class _Injector:
             # (the credential proxy's daemon names one that runs it as a job: CPX-03, CPX-05).
             self.provider = (provider or load_provider)(spec["provider"], spec.get("options") or {})
 
+    def names(self) -> list[str]:
+        """The authentications of the user's it is to use (CPX-09): its own, and its provider's options'."""
+        options = self.spec.get("options") if self.spec.get("provider") is not None else None
+        return [n for n in (self.name, (options or {}).get("credential")) if isinstance(n, str) and n]
+
     def kind(self) -> str:
         if self.provider is not None:
             return "provider"
-        return credential(self.name, auth_file=self.auth_file)["type"] if self.name else "none"
+        return credential(self.name)["type"] if self.name else "none"
 
     def headers(self) -> dict:
         if self.provider is not None:
             return dict(self.provider.headers())
         if not self.name:
             return {}
-        entry = credential(self.name, auth_file=self.auth_file)
+        found = {}
+        if self.given is None:
+            entry = credential(self.name)
+        else:
+            found = self.given(self.name)
+            entry = usable_entry(self.name, found["entry"])
+        with self._lock:
+            if self._of != (entry, found):
+                self._of, self._token = (entry, found), None
         if entry["type"] == "api-key":
             header = self.spec.get("header")
             return {header: str(entry["key"])} if header else {"Authorization": f"Bearer {entry['key']}"}
         if entry["type"] == "oauth2-client":
             return {"Authorization": f"Bearer {self._oauth_token(entry)}"}
-        return {"Authorization": f"Bearer {self._gcp_token(entry)}"}
+        return {"Authorization": f"Bearer {self._gcp_token(entry, found)}"}
 
     def _oauth_token(self, entry: dict) -> str:
         with self._lock:
@@ -335,44 +314,28 @@ class _Injector:
             return self._token
 
 
-    def _gcp_token(self, entry: dict) -> str:
-        """A Google access token for the entry's `serviceAccount` (none: the host's own account),
-        minted with the entry's credentialFile where it is in place, else the host's application default
-        credentials (`gcloud auth application-default login`).
+    def _gcp_token(self, entry: dict, found: dict | None = None) -> str:
+        """A Google access token for the entry's `serviceAccount`, minted by having the entry's credential act as it: its uploaded `credentialFile`, or on the
+        sandbox's own identity the credential of USR-12. `found`: what came with the entry, the two among it; without it (a check of the run's) the plan's file.
 
-        The host identity needs roles/iam.serviceAccountTokenCreator on the service account, which
-        in turn holds only the roles the sandbox should have (e.g. storage.objectViewer on one
-        bucket). An optional `accessBoundary` (a Credential Access Boundary, Cloud Storage only)
+        An optional `accessBoundary` (a Credential Access Boundary, Cloud Storage only)
         downscopes the token further via Google's STS, so even a broadly-granted account yields a
-        token good for just the listed buckets/prefixes. Nothing here ever leaves the host.
+        token good for just the listed buckets/prefixes. The credential reaches no container that runs the agent.
         """
         with self._lock:
             if self._token and time.time() < self._expires:
                 return self._token
             # Imported here: only GCP routes need it (tests/e2e runs this file on the image's own python).
-            import google.auth
             import google.auth.exceptions
             import google.auth.transport.requests
-            from google.auth import impersonated_credentials
-            account = entry.get("serviceAccount", "")
-            scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-            file = credential_file(self.name, self.auth_file)
-            env = self.env
-            adc = env.get("GOOGLE_APPLICATION_CREDENTIALS") if env is not None else None
-            try:
-                if os.path.isfile(file):  # the entry's credentialFile, in place: instead of your login
-                    creds, _ = google.auth.load_credentials_from_file(file, scopes=scopes)
-                elif adc:  # the route set's environment's application default credentials
-                    creds, _ = google.auth.load_credentials_from_file(adc, scopes=scopes)
-                else:
-                    creds, _ = google.auth.default(scopes=scopes)
-                if account:
-                    creds = impersonated_credentials.Credentials(source_credentials=creds, target_principal=account,
-                                                                 target_scopes=scopes)
-                creds.refresh(google.auth.transport.requests.Request(session=_session(env)))
-            except google.auth.exceptions.GoogleAuthError as e:
-                raise RuntimeError(f"no Google token{' for ' + account if account else ''} "
-                                   f"(gcloud auth application-default login?): {e}") from e
+            account = entry["serviceAccount"]
+            with tempfile.TemporaryDirectory(prefix="credproxy-", ignore_cleanup_errors=True) as folder:  # of the length of this mint (USR-12)
+                try:
+                    request = google.auth.transport.requests.Request(session=_session(self.env))
+                    creds = google_account.acting_as(account, _held(found, folder) if found else credential_file(self.name), request)
+                    creds.refresh(request)
+                except google.auth.exceptions.GoogleAuthError as e:
+                    raise RuntimeError(f"no Google token for {account} (the check in the web UI's menu General says at which step it ends): {e}") from e
             token = creds.token
             lifetime = int(creds.expiry.replace(tzinfo=datetime.timezone.utc).timestamp() - time.time()) if creds.expiry else 3600
             boundary = self.spec.get("accessBoundary")
@@ -393,16 +356,33 @@ class _Injector:
                 token = body["access_token"]
                 lifetime = int(body.get("expires_in", lifetime))
             self._token = token
-            # Renewed 10 minutes before it expires (UPX-13); one of less is minted for each request.
+            # Renewed 10 minutes before it expires; one of less is minted for each request.
             self._expires = time.time() + lifetime - 600
-            who = account or "the host's Google account"
-            log(f"minted GCP token for {who}{' (downscoped)' if boundary else ''}")
+            log(f"minted GCP token for {account}{' (downscoped)' if boundary else ''}")
             return self._token
+
+
+def _held(found: dict, folder: str) -> str:
+    """Google's library takes paths alone: the credential that came with an entry, put into `folder`, a directory for one mint; on the sandbox's own identity (USR-12) with its signed token."""
+    file, token, google = f"{folder}/credential", f"{folder}/token", found.get("google") or {}
+    data = base64.b64decode((found.get("files") or {}).get("credential") or "")
+    if not data and google.get("token"):
+        data = google_account.federated(google["provider"], token)
+        _write(token, google["token"].encode())
+    if not data:
+        raise RuntimeError("no Google token: the authentication has no credential")
+    _write(file, data)
+    return file
+
+
+def _write(file: str, data: bytes) -> None:
+    with open(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+        f.write(data)
 
 
 def _session(env):
     """The requests session a GCP token is minted with: this process's own (env None), else one
-    through the proxies and trusting the CA that `env` names, and nothing of this process's."""
+    through the proxies that `env` names, and none of this process's; the authorities it trusts are this process's (STK-16)."""
     if env is None:
         return None
     import requests  # noqa: PLC0415 - only GCP routes need it
@@ -410,7 +390,7 @@ def _session(env):
     session = requests.Session()
     session.trust_env = False
     session.proxies = {s: p for s in ("http", "https") if (p := proxy_for(f"{s}://oauth2.googleapis.com", env))}
-    ca = env.get("REQUESTS_CA_BUNDLE") or env.get("SSL_CERT_FILE")
+    ca = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("SSL_CERT_FILE")
     if ca:
         session.verify = ca
     return session
@@ -445,12 +425,12 @@ def _has_dot_segment(path: str) -> bool:
 class _Route:
     """A route, of the routes file this process was started with (`env` None: its own environment,
     AUTH_FILE), or of a route set the credential proxy's daemon serves: its `${VAR}`s and proxy
-    variables from the serving run's environment `env` (CPX-02), its credentials from `auth_file`,
+    variables from the serving run's environment `env` (CPX-02), its credentials asked of `given(name)`,
     its provider run by `provider(path, options)` (CPX-03)."""
 
-    def __init__(self, cfg: dict, env=None, auth_file: str | None = None, provider=None):
+    def __init__(self, cfg: dict, env=None, provider=None, given=None):
         self.name = cfg["name"]
-        # It names a socket file, and a line of the container's routes file.
+        # A word of the container's routes file.
         if not isinstance(self.name, str) or not NAME.fullmatch(self.name):
             raise ValueError(f"route {self.name!r}: a name takes 1 to 64 letters, digits, '_', '-' and '.'")
         containers = cfg.get("containers", "both")
@@ -488,7 +468,7 @@ class _Route:
             raise ValueError(f"route '{self.name}': auth.{', auth.'.join(unknown)} is not a key auth reads; "
                              "name an authentication in auth.credential")
         self.open = opener_for(self.upstream, env)
-        self.injector = _Injector(auth, auth_file, provider, None if env is None else self.open, env)
+        self.injector = _Injector(auth, provider, None if env is None else self.open, env, given)
         # Fail at startup, not on the agent's first request: a bad login or a missing
         # tokenCreator grant should stop run.sh while the user is still watching (the daemon's
         # route sets were checked so by the run that served them: serve.py).
@@ -519,9 +499,8 @@ class _Route:
             ]
             self._in_pairs = [(b, a) for a, b in self._out_pairs]
 
-    @property
-    def rewrites(self) -> bool:
-        return bool(self._out_pairs)
+    def auth_names(self) -> list[str]:
+        return self.injector.names()
 
     def permits(self, method: str, path: str) -> bool:
         if self.methods is not None and method.upper() not in self.methods:
@@ -556,6 +535,7 @@ class _Unframed(ValueError):
 
 
 def _handler_for(route: _Route):
+    """What answers the requests on a connection to the route: _handler_for(route)(connection, address, None), until its client ends."""
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "credential-proxy"
@@ -623,7 +603,7 @@ def _handler_for(route: _Route):
             route.credential.succeeded()
 
             url = route.upstream + self.path
-            if urllib.parse.urlsplit(url).netloc != route.netloc:  # never another host (UPX-20)
+            if urllib.parse.urlsplit(url).netloc != route.netloc:  # never another host
                 self._refuse(400, "the sandbox proxy takes a request target that begins with /")
                 return
             req = urllib.request.Request(url, data=body, headers=headers, method=self.command)
@@ -645,8 +625,8 @@ def _handler_for(route: _Route):
 
         def _body(self):
             """The request's body (None: none), framed by Content-Length or chunked; False where it
-            is larger than the route's maxBodyBytes (UPX-33). Raises _Unframed for a body cut short
-            or a chunked one framed wrong: nothing of it is relayed (UPX-40)."""
+            is larger than the route's maxBodyBytes. Raises _Unframed for a body cut short
+            or a chunked one framed wrong: nothing of it is relayed."""
             if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
                 body = b""
                 while True:
@@ -726,111 +706,33 @@ def _handler_for(route: _Route):
     return Handler
 
 
-class _UnixServer(socketserver.ThreadingUnixStreamServer):
-    daemon_threads = True
-    # BaseHTTPRequestHandler expects a (host, port) client address; AF_UNIX gives it "".
-    def get_request(self):
-        request, _ = super().get_request()
-        return request, ("local", 0)
-
-
-def bind(directory: str, name: str, handler) -> _UnixServer:
-    """`handler`'s server, listening on `name` in `directory` (one there before replaced), bound
-    through the directory's descriptor: an AF_UNIX address holds at most 108 bytes, a directory deep
-    in HOME more. The container's forwarder connects as the agent, whose uid need not be yours."""
-    folder = os.open(directory, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        path = f"/proc/self/fd/{folder}/{name}"
-        try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
-        server = _UnixServer(path, handler)
-        os.chmod(path, 0o666)
-    finally:
-        os.close(folder)
-    return server
-
-
-def _routes(routes_file: str) -> list[_Route] | None:
-    """The routes in `routes_file`; None, once what is wrong with one is logged."""
+def _routes(routes_file: str, provider=None) -> list[_Route] | None:
+    """The routes in `routes_file` (a provider's as _Route takes it); None, once what is wrong with one is logged."""
     with open(routes_file, encoding="utf-8") as fh:
         raw = json.load(fh)
     routes = []
     for cfg in raw:
         try:
-            routes.append(_Route(cfg))
+            routes.append(_Route(cfg, provider=provider))
         except (ValueError, RuntimeError) as e:  # a misconfigured route or no host login: what is wrong, not a traceback
             LOG.error(f"route '{cfg.get('name') if isinstance(cfg, dict) else cfg}': {e}")
             return None
     return routes
 
 
-def main() -> int:
+def main(provider=None) -> int:
+    """`provider(path, options)`: what loads a route's auth.provider (load_provider by default)."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--auth-file", metavar="FILE",
                         help="your authentications, where a route's auth.credential is looked up")
-    parser.add_argument("--check", action="store_true",
-                        help="only take the routes as a start would (their credentials read, a GCP token "
-                             "minted), and exit: what a run sharing a running proxy checks (UPX-08, UPX-23)")
+    parser.add_argument("--check", action="store_true", required=True,
+                        help="take the routes as a start would (their credentials read, a GCP token "
+                             "minted), and exit")
     parser.add_argument("routes_file")
-    parser.add_argument("sock_dir", nargs="?")
     args = parser.parse_args()
-    routes_file, sock_dir = args.routes_file, args.sock_dir
-    if not args.check and not sock_dir:
-        parser.error("the socket directory is needed, but with --check")
     global AUTH_FILE
     AUTH_FILE = args.auth_file
-
-    if args.check:
-        return 0 if _routes(routes_file) is not None else 1
-
-    # Every sandbox of the project uses this one process, so it must not die with the terminal of
-    # the run that happened to start it (a SIGHUP to that run's process group).
-    with contextlib.suppress(OSError):
-        os.setsid()
-
-    routes = _routes(routes_file)
-    if routes is None:
-        return 1
-
-    # Each container's routes file, before any socket: the stage waits for the sockets, and the
-    # container's forwarder reads the file.
-    for containers in ("sandbox", "siblings"):
-        mine = [r for r in routes if containers in r.containers]
-        if not mine:
-            continue
-        directory = os.path.join(sock_dir, containers)
-        os.makedirs(directory, exist_ok=True)
-        os.chmod(directory, 0o755)  # whatever the umask: the agent's uid need not be yours
-        listing = "".join(f"{r.port} {r.name} {int(r.brief)}\n" for r in mine if r.port)
-        tmp = os.path.join(directory, ".routes.tmp")
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(listing)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, os.path.join(directory, "routes"))
-
-    servers = []
-    for route in routes:
-        handler = _handler_for(route)
-        for containers in route.containers:
-            servers.append(bind(os.path.join(sock_dir, containers), f"{route.name}.sock", handler))
-        rewrite = f", rewriting {route.local_url} ↔ upstream" if route.rewrites else ""
-        log(f"{route.name} ({'/'.join(route.containers)}) → {route.upstream} "
-            f"({'/'.join(sorted(route.methods)) if route.methods else 'any method'} "
-            f"{' '.join(route.paths)}{rewrite})")
-
-    for server in servers:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-
-    # The last run.sh of the project to exit kills us; until then just park.
-    try:
-        threading.Event().wait()
-    except KeyboardInterrupt:
-        pass
-    for server in servers:
-        server.shutdown()
-    return 0
+    return 0 if _routes(args.routes_file, provider) is not None else 1
 
 
 if __name__ == "__main__":

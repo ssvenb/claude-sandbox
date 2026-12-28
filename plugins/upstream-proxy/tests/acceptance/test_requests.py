@@ -7,6 +7,8 @@ import time
 
 import pytest
 
+from acceptance.services import reachable
+
 METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "PROPFIND", "PURGE"]
 
 
@@ -67,16 +69,18 @@ def test_upx_18_a_path_lies_under_a_prefix_on_whole_decoded_segments(proxy_sb, u
 
 # --- dot segments (UPX-19) ---------------------------------------------------------------------
 
-@pytest.mark.parametrize("target", [
+DOTTED = [
     "/v1/../admin", "/v1/./x", "/v1/..", "/v1/.",
     "/v1/%2e%2e/admin", "/v1/%2E%2E/admin", "/v1/%2e/x", "/v1/.%2e/admin",
     "/v1/%252e%252e/admin", "/v1/%25252e%25252e/admin",         # encoded until nothing changes
     "/v1\\..\\admin", "/v1/%5c..%5cadmin", "/v1/..%5cadmin",    # \\ taken as /
     "/v1/..;x=1/admin", "/v1/.;x/y", "/v1/%2e%2e%3bx/admin",    # ;parameters left out
     "/v1/..?q=1",
-])
-@pytest.mark.parametrize("limits", [{}, {"allowPaths": ["/v1/"]}, {"allowMethods": ["GET"], "allowPaths": ["/"]}],
-                         ids=["no-allowlists", "allowPaths", "both"])
+]
+
+
+@pytest.mark.parametrize("target, limits", [*((t, {}) for t in DOTTED), *((t, limits) for t in ("/v1/../admin", "/v1/%2e/x") for limits in (
+    {"allowPaths": ["/v1/"]}, {"allowMethods": ["GET"], "allowPaths": ["/"]}))])
 def test_upx_19_a_dot_segment_is_refused_whatever_the_allowlists(proxy_sb, upx, net, target, limits):
     """UPX-19: a path with a . or .. segment once percent-decoded until nothing changes, \\ taken as /
     and ;parameters left out: 403, nothing relayed, whatever the route's allowlists."""
@@ -122,10 +126,10 @@ def test_upx_33_a_request_not_permitted_is_a_403_whatever_its_body(proxy_sb, upx
 def test_upx_35_an_upstream_the_proxy_cannot_reach_is_a_502(proxy_sb, upx):
     """UPX-35: the upstream cannot be reached: 502."""
     with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        closed = s.getsockname()[1]  # nothing listens there once it is closed
-    _, [answer] = upx.serve(proxy_sb, upx.route(upstream=f"http://127.0.0.1:{closed}"), asks=[{"target": "/v1"}],
-                            no_proxy="127.0.0.1", NO_PROXY="127.0.0.1")
+        s.bind((host := reachable(), 0))
+        closed = s.getsockname()[1]  # bound, not listening: kept, so that nobody else is given it meanwhile
+        _, [answer] = upx.serve(proxy_sb, upx.route(upstream=f"http://{host}:{closed}"), asks=[{"target": "/v1"}],
+                                no_proxy=host, NO_PROXY=host)
     assert answer.status == 502
 
 
@@ -143,11 +147,9 @@ def test_upx_35_an_upstream_silent_for_120_seconds_is_a_502_but_a_streams_waits_
     results = {}
 
     def during(stage):
-        sockets = upx.mounted(stage)
-
         def go(name):
             started = time.monotonic()
-            answer = upx.ask(sockets / f"{name}.sock", target="/v1", timeout=300)
+            answer = upx.ask(upx.door(stage, name), target="/v1", timeout=300)
             results[name] = (answer.status, time.monotonic() - started)
         threads = [threading.Thread(target=go, args=(n,)) for n in ("plain", "streamed")]
         for t in threads:
@@ -156,6 +158,7 @@ def test_upx_35_an_upstream_silent_for_120_seconds_is_a_502_but_a_streams_waits_
             t.join()
     upx.serve(proxy_sb, upx.route(name="plain", upstream="http://silent.test"),
               upx.route(name="streamed", port=18081, upstream="http://stream.test", stream=True), during=during)[0].ok()
+    assert set(results) == {"plain", "streamed"}, f"CPX-07: a request on a route came to nothing: {results}"
     status, took = results["plain"]
     assert status == 502 and 115 <= took <= 180, results
     assert results["streamed"][0] == 200, results

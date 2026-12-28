@@ -1,24 +1,25 @@
-"""The dashboard's one-call view, and the server's own update."""
+"""The dashboard's one-call view, and what the server says of itself."""
 from domain import projects, recorded, roles, state, system
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 
 from api import models as m
-from api.common import Conf, Route, conf
+from api.common import Route
 
 router = APIRouter(route_class=Route)
 
 
 @router.get("/api/state", response_model=m.AppState)
-def get_state(c: Conf = Depends(conf)):
+def get_state():
     """Everything the dashboard draws, in one call."""
+    recs = recorded.every()
     with state.lock:
-        live = [s.json() for s in state.sessions.values()]
-    names = projects.projects(c.projects_file)
-    return {"projects": names, "groups": projects.groups(), "project_groups": {n: projects.group_of(n) for n in names},
-            "roles": roles.about(), "default_role": roles.default_role(), "projects_file": str(c.projects_file),
-            "sessions": live, "runs": recorded.listed()}
+        live = [s.json(recs) for s in state.sessions.values()]
+    of, there = projects.grouped(), projects.all_roles()
+    return {"projects": list(of), "groups": list(projects.groups()), "project_groups": of,
+            "roles": roles.about(there), "default_role": roles.default_role(there),
+            "sessions": live, "runs": recorded.listed(recs, of, there)}
 
 
-@router.post("/api/server/sync", response_model=m.Synced)
-def post_sync(c: Conf = Depends(conf)):
-    return system.sync(c.bind)
+@router.get("/api/server", response_model=m.ServerInfo)
+def get_server():
+    return {"commit": system.RUNS, "update": system.UPDATE}

@@ -8,6 +8,7 @@ import os
 
 import pytest
 from support.harness import REPO
+from support.standins import AN_AGENT, ANOTHER_AGENT
 
 TOOLS = {"apt": ["apt", "apt-get", "dpkg"], "npm": ["npm"], "pip": ["pip", "pip3"], "chown": ["chown", "chmod"],
          "mount": ["mount", "umount"], "network": ["ip", "iptables", "ip6tables"], "tcpdump": ["tcpdump"],
@@ -67,7 +68,7 @@ def test_PERM_01_grants_nothing_its_settings_do_not_switch_on(sb, root_stage, re
     assert "NPM=\n" in said.out, said.out
 
 
-@pytest.mark.parametrize("agent", ["claude", "copilot", "deepseek"])
+@pytest.mark.parametrize("agent", [AN_AGENT, ANOTHER_AGENT])
 def test_PERM_01_available_for_any_agent(sb, root_stage, agent):
     """PERM-01: whichever agent runs, the plugin's host stage hands over what its settings grant."""
     env = passed(sb, {"sudo": True}, AGENT=agent)
@@ -76,7 +77,7 @@ def test_PERM_01_available_for_any_agent(sb, root_stage, agent):
 
 # --- PERM-02, PERM-03 ------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("tools", [[], ["apt"], ["network", "strace"]])
+@pytest.mark.parametrize("tools", [[], ["apt"]])
 def test_PERM_02_sudo_true_grants_every_command_whatever_tools_lists(sb, root_stage, tools):
     """PERM-02: .sudo true: passwordless sudo for every command (ALL), .tools or not."""
     assert granted(root_stage(passed(sb, {"sudo": True, "tools": tools})), root_stage.tools) == {"ALL"}

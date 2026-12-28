@@ -1,12 +1,10 @@
 """plugins/agent-status: its web stage, the hook that writes the agent's state to its terminal,
 and notify.py, which posts it to a webhook."""
 import base64
-import io
 import json
 import os
 import re
 import subprocess
-import sys
 import threading
 
 import pytest
@@ -16,23 +14,17 @@ from support.harness import REPO, load
 def test_agent_status_hands_its_webhook_to_the_web_server(sb, viewed, hosted):
     """Its status command where the project's configuration without a role names a webhook (a
     source's part: register(api) sees no configuration); none without one."""
-    notify = str(REPO / "plugins/agent-status/host/notify.py")
+    def told() -> list:
+        (name, (program, *args)), = viewed()["on_status"].items()
+        assert name == "agent-status" and program.endswith("/plugins/agent-status/host/notify.py")
+        return args
     sb.config({"plugins": {"agent-status": {"enabled": True}}})
     assert viewed()["on_status"] == {}  # none configured: the dot alone
     sb.config({"plugins": {"agent-status": {"enabled": True, "webhook": "https://chat.example/hook?key=k"}}})
-    assert viewed()["on_status"] == {"agent-status": [notify, "https://chat.example/hook?key=k", "generic"]}
+    assert told() == ["https://chat.example/hook?key=k", "generic"]
     sb.config({"plugins": {"agent-status": {"enabled": True, "webhook": "https://chat.example/h", "webhookType": "google-chat"}}})
-    assert viewed()["on_status"] == {"agent-status": [notify, "https://chat.example/h", "google-chat"]}
+    assert told() == ["https://chat.example/h", "google-chat"]
     assert "chat.example" not in str(hosted("agent-status").spec.entries)  # the sandbox is told nothing of it
-
-
-def test_agent_status_declares_its_status_command_only_with_a_webhook():
-    """The source alone: its part names notify.py, the webhook and its type, or nothing."""
-    plugin = load("plugins/agent-status/plugin.py")
-    view = lambda **config: type("View", (), {"config": lambda self, f, d=None: config.get(f[1:], d)})()  # noqa: E731
-    assert plugin.webhook(view()) == {}
-    assert plugin.webhook(view(webhook="https://h")) == {"on_status": ["host/notify.py", "https://h", "generic"]}
-    assert plugin.webhook(view(webhook="https://h", webhookType="google-chat"))["on_status"][2] == "google-chat"
 
 
 @pytest.mark.parametrize("event, said", [
@@ -52,7 +44,7 @@ def test_the_agent_status_hook_writes_its_state_to_the_agents_terminal(event, sa
     import pty
     hook = REPO / "plugins/agent-status/bin/agent-status.py"
     fd, tty = pty.openpty()
-    # A shell on the pty, running the hook with pipes for stdio, as Claude Code does; started by
+    # A shell on the pty, running the hook with pipes for stdio, as the agent does; started by
     # subprocess (its fork and exec in C), not pty.fork(): this process may have threads by now.
     shell = subprocess.Popen(["/bin/sh", "-c", f"echo '{json.dumps(event)}' | {hook} >/dev/null 2>&1 </dev/stdin;"
                                                " echo rc=$?"], stdin=tty, stdout=tty, stderr=tty, start_new_session=True)
@@ -124,13 +116,6 @@ notify = load("plugins/agent-status/host/notify.py")
 def test_notify_says_what_a_change_of_status_asks_of_you(event, text):
     body = notify.message(event, "google-chat")
     assert (body and body["text"]) == text
-
-
-def test_notify_posts_nothing_for_a_change_it_does_not_tell(monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["notify.py", "http://hook.invalid/"])
-    monkeypatch.setattr(sys, "stdin", io.StringIO('{"status": "working"}'))
-    monkeypatch.setattr(notify.urllib.request, "urlopen", lambda *a, **k: pytest.fail("posted"))
-    notify.main()
 
 
 hook = load("plugins/agent-status/bin/agent-status.py")

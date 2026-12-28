@@ -47,7 +47,7 @@ export interface PluginUI {
    *  it instead of by its type's. Given what every control is (the settings form's ControlProps). */
   controls?: Record<string, ComponentType<ControlProps>>;
   /** A hook, called on every draw of a session's chat page (and of its panels' tabs): with the
-   *  session while its project enables the plugin, null while it does not, the page has no session
+   *  session (its `exit` set once it has ended) while its project enables the plugin, null while it does not, the page has no session
    *  yet, or it is gone; and the session's tool calls (WEB-282), in the conversation's order. */
   useChat?: (session: Session | null, tools: ToolCall[]) => ChatParts;
   /** Its pages, by name: each shown for a session in a browser tab of its own,

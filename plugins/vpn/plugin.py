@@ -46,7 +46,7 @@ def start(run):
     # WireGuard and openconnect need a tun device and the capability to configure interfaces and
     # routes (VPN-05). Bridge networking is deliberately kept (never --network host), so the tunnels
     # live in the container's own netns and cannot see the host's.
-    if not os.path.exists(TUN):
+    if run.runtime("runtime.info")["tun"] is not True:  # the host's, as its runtime answers (RTM-05)
         run.die(f"the vpn plugin needs {TUN} on the host (load the 'tun' kernel module).")
     try:
         file, entries = read_auth(run.env)

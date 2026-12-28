@@ -1,0 +1,104 @@
+"""Layer 4, the delegation service's typed wrappers on the service interface's client half (SVC-48: Delegation,
+a function per op of its daemon), and what a host stage's hook gives its run's agent the delegation
+contract (the service's contract.py) with. What serves it is one daemon of this user's (in its container of
+the stack, ORC-58), never started by a run. The driver interface opened the run on it (open_run, where it
+answers); this asks it, as the plugin of the run (plugin:<name>@<run>, ORC-216), to take the requests of the run's
+container (`delegation_serve`), which reaches it over its own network with its own token: those the sandbox service
+gives it (NET-02, SBX-36). Everything asked is checked.
+
+    delegation_serve(helpers, max_sessions=3, roles=("coder",))
+
+`roles`: those its agent may start ([]: any but its own). Where the service does not answer, the run stops with the client half's message
+(ORC-63, SVC-08). The sessions its agent starts run with the
+run's starter's environment, which the driver handed the service with open_run. They are taken
+no longer once the run is over (an exit hook, ORC-62), or closed (SVC-35).
+"""
+from __future__ import annotations
+
+import json
+
+from services.delegation.host import contract
+from services.delegation.host.contract import BRANCH, TOOLS, Refused, check  # noqa: F401  the contract's names
+from .client import Client, Error, Stream, look, token_of
+
+SERVICE = "delegation"  # its name (SVC-71)
+PART = 100_000  # characters of an answer sent at once: a request's line is at most 1 MiB (SVC-22), escapes included
+STATE = "delegation"  # the plugin that asked for it, in the run's spec's state
+
+
+class Delegation:
+    """The delegation service, as caller `token` (None: the driver), in `env`'s HOME; `wait`: how long
+    it has to answer at its address (SVC-08)."""
+
+    def __init__(self, token: str | None = None, env=None, wait: float | None = None):
+        self.client = Client(SERVICE, token, env, wait=wait)
+
+    # --- the driver's --------------------------------------------------------------------------
+
+    def open_run(self, run: str, env: dict, starter: dict | None = None) -> dict:
+        """Opens the run (SVC-34): {"dir": its directory}."""
+        return self.client.call("open_run", run=run, env=env, starter=starter)
+
+    def close_run(self, run: str) -> None:
+        self.client.call("close_run", run=run)
+
+    def forget_run(self, run: str) -> None:
+        self.client.call("forget_run", run=run)
+
+    # --- the driver's that does what is asked (ORC-295, ORC-302) ------------------------------------------------
+
+    def requests(self) -> Stream:
+        """What the orchestrator runs' containers ask, as the one driver that answers it: a stream, {"ok":
+        {"runs": [the runs whose requests are taken]}} first, then {"event"}: {"open": run}, {"close": id},
+        {"request": {id, run, op, args}}, {"gone": id}. Error, conflict where another driver is connected."""
+        return self.client.stream("requests")
+
+    def answer(self, request: str, answer: dict) -> None:
+        """A request answered: {"ok": value} or {"error": {kind, message}}. Error, not_found where nobody waits any more."""
+        text = json.dumps(answer, ensure_ascii=False)
+        for at in range(0, len(text), PART):
+            self.client.call("answer", request=request, part=text[at:at + PART], last=at + PART >= len(text))
+
+    # --- the driver's and a run's plugin's (ORC-61, ORC-62, ORC-216) -----------------------------
+
+    def delegation_serve(self, run: str | None = None, max_sessions: int | None = None, roles: list | None = None,
+                         close: bool | None = None) -> None:
+        """The requests of the run's container taken from now on, with these limits; with `close`, no longer."""
+        self.client.call("delegation_serve", run=run, max_sessions=max_sessions, roles=roles, close=close)
+
+
+def delegation_serve(helpers, max_sessions=None, roles=None) -> None:
+    """Has the service take the requests of the run's container, with the caller's limits."""
+    env = helpers.env
+    if not env.get("SANDBOX_GROUP"):
+        helpers.die("the run has no project group to delegate in.")
+    if helpers.spec.state.get(STATE):
+        helpers.die("the delegation service takes the run's requests already.")
+    if isinstance(roles, str):
+        roles = roles.split(",")
+    try:
+        most = 3 if max_sessions is None else int(max_sessions)
+    except (TypeError, ValueError):
+        most = 0
+    if most < 1:
+        helpers.die(f"delegation: max_sessions: a number from 1 on, not {max_sessions!r}")
+    roles = [r for r in roles or [] if r]
+    for r in roles:
+        if not isinstance(r, str) or not contract.NAME.fullmatch(r):
+            helpers.die(f"delegation: roles: a list of role names, not {r!r}")
+    try:
+        service = Delegation(token_of(helpers.identity(), env), env)
+        service.delegation_serve(max_sessions=most, roles=roles)
+    except Error as e:
+        if e.kind == "refused" and "is not open on the" in e.message:  # the service came up after the run opened
+            helpers.die(f"delegation: the delegation service did not answer when the run started: see {look(SERVICE)}")
+        helpers.die(f"delegation: {e.message}")
+    helpers.spec.state[STATE] = helpers.identity()
+
+    def close():
+        # The run is over (ORC-62). The sessions it started run on.
+        try:
+            service.delegation_serve(close=True)
+        except Error:
+            pass
+    helpers.on_exit(close)

@@ -25,8 +25,8 @@ An agent.py:
 The run's hooks are handed `run`, the one a plugin.py's are, plus `agent_auth_provided()` (AGT-77):
 whoever composes the run makes it (the driver interface). They use the sandbox service's stage
 helpers and the services (layer 3): the credential proxy for the model's API, the agent service for
-what plugins say to it. An agent never calls a plugin. after_sign_in and forget_run run in a process
-of their own (hooks.py beside this file), with the driver's environment as os.environ.
+what plugins say to it. An agent never calls a plugin. after_sign_in and forget_run run in a job
+of the agent service's, under the stack's executor (AGS-11, AGS-12), its environment os.environ.
 """
 from __future__ import annotations
 
@@ -39,9 +39,9 @@ from functools import partial
 from pathlib import Path
 
 from common.host import SANDBOX, Die, get_logger, say, warn
-from services.agent.host import service as agent_service
-from services.credentials.host.client import DEFAULT_TIMEOUT, wrong_declaration
-from services.sandbox.host.spec import Refused
+from interfaces.service.host import agent as agent_service
+from interfaces.service.host.credentials import DEFAULT_TIMEOUT, wrong_declaration
+from interfaces.service.host.helpers import Refused
 
 log = get_logger("agents")
 AGENT_PY = "agent.py"  # its host side
@@ -63,7 +63,7 @@ def agent_root() -> Path:
 
 
 def resolve_agent(env: dict) -> Agent:
-    name = env.get("AGENT") or "claude"
+    name = env.get("AGENT", "")  # set for every run: the group's, else the one the sandbox takes by itself (SET-48)
     root = agent_root()
     # Refused naming the agents shipped, whatever the name is (SET-69).
     available = " ".join(sorted(p.parent.name for p in root.glob("*/agent.json")))

@@ -2,14 +2,16 @@ import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { AuthConfig, JsonObject } from '@ui/api/types';
 import { AuthCards } from '@ui/components/settings/AuthCards';
-import { inForm } from './controls';
+import { GOOGLE_TYPE, GoogleContext } from '@ui/components/settings/google';
+import { inForm } from '@testing/controls';
 
 const auth: AuthConfig = {
-  file: '', exists: true, config: {}, files: {},
-  types: { ssh: { required: ['privateKeyFile'], optional: ['user'] }, token: { required: ['token'], optional: ['user'] } },
+  config: { cloud: { type: GOOGLE_TYPE, serviceAccount: 'a@p.iam.gserviceaccount.com' } }, files: {},
+  types: { [GOOGLE_TYPE]: { required: ['serviceAccount'], optional: [] }, ssh: { required: ['privateKeyFile'], optional: ['user'] }, token: { required: ['token'], optional: ['user'] } },
 };
 const cards = (draft: JsonObject) =>
-  inForm(() => <AuthCards auth={auth} draft={draft} query="" />);
+  inForm(() => (
+    <GoogleContext value={{ state: { issuer: 'https://0.invalid', provider: null, key_sets: [], subjects: {} }, set: () => {} }}><AuthCards auth={auth} draft={draft} query="" /></GoogleContext>));
 
 describe('AuthCards', () => {
   it('edits the entries as a list, each written under its name', () => {
@@ -30,5 +32,11 @@ describe('AuthCards', () => {
     const { bad } = cards({ a: { type: 'token' }, b: { type: 'token' } });
     fireEvent.change(screen.getByDisplayValue('b'), { target: { value: 'a' } });
     expect(bad.size).toBe(1);
+  });
+
+  it("draws under a Google service account's entry alone what Google is to be told of it (AUTH-42)", () => {
+    cards({ cloud: { type: GOOGLE_TYPE, serviceAccount: 'a@p.iam.gserviceaccount.com' }, work: { type: 'token', token: 'x' }, new: { type: GOOGLE_TYPE } });
+    const under = [...document.querySelectorAll('.item')].map(i => [i.querySelector('b')!.textContent, !!i.querySelector('.update.google'), i.textContent!.includes('Save it to see')]);
+    expect(under).toEqual([['cloud', true, false], ['new', false, true], ['work', false, false]]);
   });
 });

@@ -26,7 +26,7 @@ export function branchChoices(project: string, info: ProjectInfo | undefined, se
   const listed = [...(info?.branches ?? [])];
   for (const p of pulls) if (!listed.some(b => b.branch === p.branch)) listed.push({ branch: p.branch! });
   const mine = sessions.filter(s => s.project === project).sort((a, b) => (b.started ?? 0) - (a.started ?? 0));
-  // Never the repo's default branch, which no session works on (WEB-30, GH-33, GW-42).
+  // Never the repo's default branch, which no session works on (WEB-30).
   return listed.filter(b => !(info?.branches ?? []).some(d => d.default && d.branch === b.branch)).map(b => {
     const pull = pulls.find(p => p.branch === b.branch)?.ref ?? undefined;
     const s = mine.find(s => branchOf(s) === b.branch);

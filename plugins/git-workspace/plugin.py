@@ -4,7 +4,7 @@ and a run's pull requests and changes on the page.
     on_start      REPO_URL, BASE_BRANCH, the commit identity and BRANCH_GUARD for the container (the
                   run's branch, RUN_BRANCH, and BRANCH_PREFIX are the core's); nothing is cloned here
     changes       the files a run changed on its branch, which web/ lists beside its chat: what
-                  host/changes.py says, run by the web server in the run's checkout (its mirror: MIR-07)
+                  host/changes.py says, run by the web server in the run's checkout (its mirror)
     diff          one of them's diff, the page's path in place of {arg} (refused unless changed)
 
 Both commands compare with the branch the run left, a fact of the run's, not of the view's
@@ -39,7 +39,7 @@ def start(run):
     {branch} (integration/{branch}) is the run's own, made later: no run is cut from it, nor does
     origin have it yet. The agent stage expands it."""
     target = run.env.get("TARGET_BRANCH") or ""
-    base = run.env.get("BASE_BRANCH") or ("" if "{branch}" in target else target)
+    base = run.env.get("RUN_BASE") or run.env.get("BASE_BRANCH") or ("" if "{branch}" in target else target)
     repo = run.env.get("REPO_URL") or ""
     if repo:
         run.pass_value("REPO_URL", repo)

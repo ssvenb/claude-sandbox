@@ -1,0 +1,6 @@
+{
+  "parts": [
+    {"part": "a VM's lifetime", "take": ["acceptance/test_lifetime.py"]},
+    {"part": "the broker", "take": ["acceptance/test_broker.py", "acceptance/test_run.py", "acceptance/test_ssh.py", "acceptance/test_tools.py", "acceptance/test_zones.py"], "dist": "load"}
+  ]
+}

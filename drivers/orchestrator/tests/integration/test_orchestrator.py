@@ -1,8 +1,9 @@
-"""The orchestrator as a whole on this machine: the service (drivers/orchestrator) on its socket, asked
-for a run's own as a run's host stage asks it, a session daemon of the test's own holding real
+"""The orchestrator as a whole on this machine: the delegation service and the driver
+(drivers/orchestrator) that does what it is asked, told to
+take a run's requests as a run's host stage tells it, a session daemon of the test's own holding real
 processes (tests/stubs/chat_run.py stands in for a run), and the agent's side as the container has it:
-the plugin's MCP server (plugins/orchestrator/bin/orchestrator-mcp) asking through the delegation
-service's client, on the run's socket."""
+the plugin's MCP server (plugins/orchestrator/bin/orchestrator-mcp) asking through the service
+client's container side, with the run's container's token."""
 import json
 import os
 import subprocess
@@ -11,11 +12,18 @@ import threading
 import time
 
 import pytest
-from acceptance.services import SANDBOX, service_daemon
-from support.harness import REPO, host_environment, load
+from acceptance import entered
+from acceptance.delegation_service import DELEGATION, Container
+from acceptance.planning import runs_as
+from acceptance.services import AGENT, SANDBOX, host_environment, service_daemon
+from support import plans
+from support.harness import REPO, checkout, load
 from support.poll import Served
+from support.demos import demo_plugin
+from support.standins import AGENTS, AN_AGENT
 
 from interfaces.driver.host import delegation, sessions
+from interfaces.driver.host.holds import Hold
 
 main = load("drivers/orchestrator/main.py")
 STUB = REPO / "tests/stubs/chat_run.py"
@@ -24,42 +32,49 @@ STUB = REPO / "tests/stubs/chat_run.py"
 @pytest.fixture
 def world(tmp_path, short_tmp, monkeypatch):
     """Projects app (group work) and blog (group home), roles lead, coder; a daemon; the service in
-    short_tmp, and the socket it opened for orchestrator run abc123 (role lead, group work, 1 session
+    short_tmp, which takes the requests of orchestrator run abc123 (role lead, group work, 1 session
     at once), with the environment its starter had."""
     (tmp_path / "projects").mkdir()
     for name, group in (("app", "work"), ("blog", "home")):
         (tmp_path / f"projects/{name}.json").write_text(json.dumps({"group": group}))
+    (tmp_path / "groups").mkdir()
+    for group in ("work", "home"):
+        (tmp_path / f"groups/{group}.json").write_text(json.dumps({"agent": AN_AGENT}))
+    # The checkout the sandbox service runs from, and so what works a run out: its agents the stand-ins, and no plugin but a test's.
+    (tmp_path / "plugins").mkdir()
+    made = checkout(tmp_path / "checkout", tmp_path / "plugins", AGENTS)
     (tmp_path / "roles.json").write_text(json.dumps({"lead": {}, "coder": {}}))
     (tmp_path / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
-    docker = tmp_path / "bin/docker"
-    docker.parent.mkdir()
-    docker.write_text("#!/bin/sh\n")
-    docker.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
-    monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
-    monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
-    home = short_tmp / "h"  # short: the run's socket is under it
+    standing = plans.docker()  # whose containers the sessions' processes are in (SBX-32)
+    docker = standing.__enter__()
+    for name, value in docker.named.items():
+        monkeypatch.setenv(name, value)
+    home = short_tmp / "h"
     monkeypatch.setenv("HOME", str(home))  # the session daemon's and the delegation service's, with its environment file
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     host_environment(home, os.environ)
-    monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])  # a run: the stand-in
+    entered.lay(home, tmp_path)  # what is entered, which the services keep: projects/, roles.json, settings.json, groups/
     # HOME's session daemon: the sandbox service's, as its unit has it answer (INST-142).
-    daemon = service_daemon(home, SANDBOX, dict(os.environ))
+    # What the stand-in run goes by is in the containers' own environment: a run's own is its plan's.
+    daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}, root=made.root)
+    runs_as([sys.executable, STUB], made.root)  # a run: the stand-in
+    credentials = service_daemon(home, ("credentials", "credentials"), dict(os.environ), root=made.root)  # which keeps the authentications
+    agents = service_daemon(home, AGENT, dict(os.environ))  # which a session deleted for good is forgotten by (AGS-12)
     held = sessions.connect()
-    env = {**os.environ, "SANDBOX_SETTINGS_DIR": str(tmp_path),  # projects/, roles.json, settings.json, groups/ (SET-31)
-           "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
-    # HOME's delegation service, in this process (the stand-in run's command holds in it), the run
-    # opened on it by the driver and its socket served (ORC-61, ORC-216).
-    service = main.service(held)
-    service.start(dict(os.environ))
-    serving = threading.Thread(target=service.serve, daemon=True)
+    env = dict(os.environ)
+    # HOME's delegation service, a process of its own, and the driver on it in this one (the stand-in
+    # run's command holds in it); the run opened and its requests taken (ORC-61, ORC-216, ORC-295).
+    service = service_daemon(home, DELEGATION, dict(os.environ))
+    connection = main.Connection(held)
+    serving = threading.Thread(target=connection.serve, daemon=True)
     serving.start()
     driver = delegation.Delegation(None, dict(os.environ))
-    driver.open_run("abc123", os.getpid(), {**env, "SANDBOX_GROUP": "work", "SANDBOX_ROLE": "lead"}, starter=env)
-    opened = driver.delegation_serve(run="abc123", max_sessions=1, roles=[])
+    driver.open_run("abc123", {**env, "SANDBOX_GROUP": "work", "SANDBOX_ROLE": "lead"}, starter=env)
+    hold = Hold(driver.client, "abc123")  # as the run's process holds it (SVC-76)
+    driver.delegation_serve(run="abc123", max_sessions=1, roles=[])
+    container = Container(home, "abc123")  # what its programs find there: its token, and where the service is (SBX-36)
     mcp = subprocess.Popen([sys.executable, str(REPO / "plugins/orchestrator/bin/orchestrator-mcp")], stdin=subprocess.PIPE,
-                           stdout=subprocess.PIPE, text=True, env={**os.environ, "SANDBOX_LIB": str(REPO / "src"),
-                                                                    "DELEGATION_DIR": opened["dir"]})
+                           stdout=subprocess.PIPE, text=True, env=container.env())
     calls = iter(range(1, 10**6))
 
     def rpc(method, **params):
@@ -84,24 +99,24 @@ def world(tmp_path, short_tmp, monkeypatch):
             time.sleep(0.05)
         raise AssertionError(f"still: {read}")
     world = type("World", (), {})()
-    world.held, world.rpc, world.tool, world.until, world.tmp, world.dir = held, rpc, tool, until, tmp_path, opened["dir"]
-    world.env, world.mcp = env, mcp
+    world.enter = lambda: entered.enter(home, tmp_path)  # what a test has changed since
+    world.held, world.rpc, world.tool, world.until, world.tmp, world.container, world.checkout = held, rpc, tool, until, tmp_path, container, made
+    world.env, world.mcp, world.executor = env, mcp, agents.beside
     yield world
     mcp.stdin.close()
     mcp.wait(10)
     driver.close_run("abc123")
-    service.stop()
+    hold.finish()
+    connection.stop()
     serving.join(10)
+    service.stop()
     try:
-        for s in held.list():
+        for s in held.list():  # what of them still runs then goes with the test's block of ports (acceptance/services.py)
             held.remove(s["id"])
-        for _ in range(250):
-            if not any(held.dir.glob("*/pid")):
-                break
-            time.sleep(0.02)
     finally:
-        if daemon is not None:
-            daemon.stop()
+        for d in (agents, credentials, daemon):
+            d.stop()
+        standing.__exit__(None, None, None)
 
 
 def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stops_and_resumes_it(world):
@@ -146,13 +161,15 @@ def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stop
     assert again["meta"]["parent"] == "abc123" and again["meta"]["kind"] == "resume"
 
 
-def test_a_start_or_resume_on_a_branch_whose_demo_another_session_holds_is_refused_naming_it(world):
-    """DEV-87: the tool call is answered with the error (DEV-84), and nothing is started."""
+def test_DEV_87_a_start_or_resume_on_a_branch_whose_demo_another_session_holds_is_refused_naming_it(world, monkeypatch):
+    """The tool call is answered with the error, and nothing is started."""
+    demo_plugin(world.checkout.plugins, monkeypatch)
     (world.tmp / "projects/app.json").write_text(json.dumps({"group": "work", "plugins": {
-        "dev-server": {"enabled": True, "command": "npm run dev", "port": 3000}}}))
+        "with-demo": {"enabled": True, "command": "npm run dev", "port": 3000}}}))
     (world.tmp / "roles.json").write_text(json.dumps({"lead": {}, "coder": {"demo": True}}))
+    world.enter()
     started, failed = world.tool("start_session", project="app", role="coder", task="build it", branch="fix/x")
-    assert not failed
+    assert not failed, started
     world.until(started["id"], lambda r: r["session"]["status"] == "idle")
     world.tool("stop_session", id=started["id"])
     world.until(started["id"], lambda r: r["session"]["status"] == "ended")
@@ -199,11 +216,15 @@ def test_an_orchestrator_waits_on_its_session_counts_no_ci_and_deletes_it(world,
     the test's stand-in: the plugins are tested on their own), is no change and no part of an answer."""
     monkeypatch.setattr(main, "LOOK", 0.05)
     monkeypatch.setattr(main, "AGAIN", -1)  # each wait here read the previous answer (ORC-112: its own test)
+    # The polling service's executor is the test's own, there first: the user's, which the agent service has here, tries every
+    # service twice a second, and one of the two alone gets to it (JOB-10).
+    world.executor.stop()
     served = Served(short_tmp, monkeypatch, env=world.env)
-    served.world.project("app", sources=(("github", "pulls", 3600),))
+    world.executor.start()
+    served.world.project("app", sources=(("a-plugin", "pulls", 3600),))
 
     def pull(status):
-        served.world.answer("app", "github", "pulls", {"lists": [{"title": "Pull requests", "items": [
+        served.world.answer("app", "a-plugin", "pulls", {"lists": [{"title": "Pull requests", "items": [
             {"url": "https://github.com/o/app/pull/7", "title": "Fix", "branch": "fix/x", "status": status}]}]})
     pull("pending")
     served.client().get("app")  # the service started, with the test's job: the orchestrator's client finds it
@@ -237,7 +258,9 @@ def test_an_orchestrator_waits_on_its_session_counts_no_ci_and_deletes_it(world,
     assert failed and "a whole number of seconds from 0 to 600" in refusal
     deleted, _ = world.tool("delete_session", id=sid)
     assert deleted["id"] == sid
-    assert world.tool("list_sessions")[0] == [] and world.held.list() == []
+    assert world.held.list() == []
+    [kept] = world.tool("list_sessions")[0]  # its run is: there is an open pull request on its branch (SVC-54, ORC-267)
+    assert (kept["run_id"], kept["status"], kept["deleted"]) == (started["run_id"], "ended", True)
     assert served.world.calls("action") == []  # its pull request and branch left alone: no action asked
 
 
@@ -272,8 +295,7 @@ def test_for_an_agent_that_gives_a_tool_call_little_time_a_wait_is_answered_with
     """ORC-102: an agent that calls a tool for at most 16 s (--agent-limit, its $AGENT_MCP_TOOL_TIMEOUT)
     has even a wait of 600 s answered by the service well before that."""
     mcp = subprocess.Popen([sys.executable, str(REPO / "plugins/orchestrator/bin/orchestrator-mcp"), "--agent-limit", "16"],
-                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                           env={**os.environ, "SANDBOX_LIB": str(REPO / "src"), "DELEGATION_DIR": world.dir})
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=world.container.env())
     began = time.monotonic()
     mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                 "params": {"name": "wait_sessions", "arguments": {"timeout": 600}}}) + "\n")
@@ -349,7 +371,7 @@ def test_a_wait_the_agent_cancelled_leaves_the_question_asked_meanwhile_to_its_n
     assert time.monotonic() - began < 5  # not held up by the cancelled wait (ORC-109)
 
 
-# --- the service's start: the host services' environment file (INST-90, INST-91, INST-94) -------
+# --- its start: the host services' environment file (ORC-301: INST-91, INST-94) ---------------------
 
 def serve(home, **env):
     return subprocess.Popen([sys.executable, str(REPO / "drivers/orchestrator/main.py")], stdout=subprocess.PIPE,
@@ -357,24 +379,8 @@ def serve(home, **env):
                             env={**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / "state"), **env})
 
 
-def test_the_service_serves_in_homes_directory_whatever_the_environment_file_or_its_own_says(short_tmp):
-    """ORC-59: SANDBOX_DELEGATION_DIR, in the file or inherited, names nothing of it."""
-    home = short_tmp / "h"
-    host_environment(home, {"PATH": os.environ["PATH"], "SANDBOX_DELEGATION_DIR": str(short_tmp / "theirs")})
-    proc = serve(home, SANDBOX_DELEGATION_DIR=str(short_tmp / "inherited"))
-    try:
-        socket_ = home / ".local/state/claude-sandbox/delegation/daemon.sock"
-        assert proc.stdout.readline().endswith(f"serving the delegation contract at {socket_}\n")
-        assert not (short_tmp / "inherited").exists() and not (short_tmp / "theirs").exists()
-    finally:
-        proc.terminate()
-        proc.wait(10)
-        proc.stdout.close()
-        proc.stderr.close()
-
-
 @pytest.mark.parametrize("unsafe", ["missing", "link", "writable"])
-def test_the_service_refuses_to_start_without_a_safe_environment_file_naming_it(tmp_path, unsafe):
+def test_the_driver_refuses_to_start_without_a_safe_environment_file_naming_it(tmp_path, unsafe):
     file = tmp_path / ".config/claude-sandbox/environment"
     if unsafe != "missing":
         real = host_environment(tmp_path / "elsewhere", {"PATH": os.environ["PATH"]})
@@ -387,8 +393,7 @@ def test_the_service_refuses_to_start_without_a_safe_environment_file_naming_it(
     proc = serve(tmp_path)
     out, err = proc.communicate(timeout=30)
     assert proc.returncode == 1 and out == ""
-    assert f" ERROR delegation service: cannot start: {file}" in err and "./install.sh" in err  # LOG-17
-    assert not (tmp_path / ".local/state/claude-sandbox/delegation/daemon.sock").exists()
+    assert f" ERROR orchestrator driver: cannot start: {file}" in err and "./install.sh" in err  # LOG-17
 
 
 def test_a_read_says_the_status_its_events_were_in_though_the_session_asks_its_question_during_it(world, monkeypatch):

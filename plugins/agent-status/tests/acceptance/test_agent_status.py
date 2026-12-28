@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › agent-status (AST-02, AST-03, AST-04, AST-06): its
-hook (bin/agent-status.py, which settings.json gives Claude Code for its events) run as Claude Code
+hook (bin/agent-status.py, which settings.json gives the agent for its events) run as the agent
 runs it, with pipes for stdio under a shell that holds a terminal (a pty of the test's), and what it
 writes to that terminal; its status command, as the project's view (the polling service's jobs)
 declares it and the web server runs it on each change of a session's status, posting to a webhook
@@ -21,7 +21,7 @@ MARK = re.compile(rb"\x1b\]1337;SetUserVar=agent_status=([A-Za-z0-9+/=]*)\x07")
 
 
 def on_terminal(event) -> tuple[list[bytes], bytes]:
-    """The hook run with `event` by a shell on a terminal (the pty), its stdio pipes as Claude Code
+    """The hook run with `event` by a shell on a terminal (the pty), its stdio pipes as the agent
     has them: the statuses the terminal got, and all it got."""
     fd, tty = pty.openpty()
     # Started by subprocess (its fork and exec in C), not pty.fork(): this process may have threads
@@ -44,7 +44,7 @@ def on_terminal(event) -> tuple[list[bytes], bytes]:
 
 
 def test_AST_02_the_hook_is_claude_codes_for_each_event_it_tells():
-    """AST-02: Claude Code runs the hook on a prompt, before and after each tool, on a notification
+    """AST-02: the agent runs the hook on a prompt, before and after each tool, on a notification
     and when the agent stops (the plugin's settings.json)."""
     hooks = json.loads((REPO / "plugins/agent-status/settings.json").read_text())["hooks"]
     for event in ("UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop"):

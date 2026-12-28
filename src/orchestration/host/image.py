@@ -1,5 +1,4 @@
-"""The sandbox's image, on the host side: its tag, whether it needs building at all, one build
-at a time, and how much build cache Docker keeps for it.
+"""The sandbox's image, on the host side: its tag, whether it needs building at all, and how much build cache Docker keeps for it.
 
 Standard library only, and no imports from the package: configure-build-cache.sh (install-host.sh's)
 runs this file as a script (`python image.py configure-cache`) to give Docker a build cache big
@@ -7,11 +6,8 @@ enough for the image, and install.sh to check it does.
 """
 from __future__ import annotations
 
-import contextlib
-import fcntl
 import hashlib
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -20,8 +16,8 @@ REPOSITORY = "claude-agent"
 
 
 def tag(agent: str, kind: str, name: str) -> str:
-    """A session's image's tag (INST-33): `claude-agent:<agent>-<name>-<hash>` for a project's
-    (`kind` "project"), `claude-agent:<agent>-group-<name>-<hash>` for a project group's ("group"),
+    """A session's image's tag (INST-33): `REPOSITORY:<agent>-<name>-<hash>` for a project's
+    (`kind` "project"), `REPOSITORY:<agent>-group-<name>-<hash>` for a project group's ("group"),
     whatever its other build args. `<hash>` (the first 12 hex digits of the SHA-256 of
     `<agent>:<kind>:<name>`) keeps apart what the readable part, with what a tag may not hold
     replaced and cut to fit 128 characters, would not (`a b` and `a-b`, INST-132). A rebuild moves
@@ -31,10 +27,22 @@ def tag(agent: str, kind: str, name: str) -> str:
     return f"{REPOSITORY}:{part[:128 - len(digest) - 1]}-{digest}"
 
 
+def sign_in_tag(agent: str) -> str:
+    """The tag of an image built for a sign-in of the agent, which has none of a session's yet (SBX-58)."""
+    digest = hashlib.sha256(f"{agent}:sign-in".encode()).hexdigest()[:12]
+    return f"{REPOSITORY}:{re.sub(r'[^A-Za-z0-9_.-]', '-', agent)[:100]}-sign-in-{digest}"
+
+
 LABEL = "claude-sandbox.inputs"
-# Whose a session's image is (INST-136, INST-138): its agent, "project" or "group", and the name.
+OWNER = "claude-sandbox.owner"  # whose it is, by uid: the backend's own, set as it builds one
+# Whose a session's image is (INST-136, INST-138): its agent, "project" or "group", and the name. One built for a sign-in (SBX-58) has its agent's alone, and
+# "sign-in" for a kind.
 AGENT_LABEL, KIND_LABEL, NAME_LABEL = "claude-sandbox.agent", "claude-sandbox.kind", "claude-sandbox.name"
 FILE_LABEL = "claude-sandbox.file"  # a project's: its file's absolute path, wherever it is
+# The sandbox's own, one for each trust boundary (STK-38): what is in each says image-contents.json.
+OF_THE_SANDBOX = SERVICES, RUNS, DRIVERS = "claude-sandbox-services", "claude-sandbox-runs", "claude-sandbox-drivers"
+WEB_SERVER_REPOSITORY = "claude-sandbox-web-server"  # a driver's own, which its manifest has a recipe of (CMP-14)
+HOST_LABEL = "claude-sandbox.host-image"  # on each image of the stack's that is built for it, its name: so an earlier one is known once it has lost that (STK-13)
 
 
 def copied(dockerfile: Path) -> list[str]:
@@ -53,7 +61,7 @@ def inputs(sandbox: Path, build_args: list[str]) -> str:
     the build args (the CLI's version too), less what .dockerignore leaves out of the build context
     (INST-134). The same digest means the same image, so its build can be skipped (base images
     aside: they are only looked up again by the next build that runs)."""
-    from sandbox_docker import ignore_rules, ignored  # beside this file: how the context is packed
+    from .docker import ignore_rules, ignored  # how the context is packed
     dockerignore = sandbox / ".dockerignore"
     rules = ignore_rules(dockerignore.read_text()) if dockerignore.is_file() else []
     h = hashlib.sha256()
@@ -71,34 +79,6 @@ def inputs(sandbox: Path, build_args: list[str]) -> str:
         h.update(b"file\0" + rel.encode() + b"\0" + oct(path.stat().st_mode & 0o777).encode() + b"\0")
         h.update(hashlib.sha256(path.read_bytes()).digest())
     return h.hexdigest()
-
-
-def lock_file(env: dict) -> Path:
-    state = env.get("XDG_STATE_HOME") or str(Path(env.get("HOME") or Path.home()) / ".local/state")
-    return Path(state) / "claude-sandbox/build.lock"
-
-
-@contextlib.contextmanager
-def build_lock(path: Path, say=print, wait: bool = True):
-    """One image build (and removal of old images) at a time on this host: two cold builds at once
-    starve each other and every running sandbox, and the second could mostly have reused the first
-    one's layers. Held for as long as the block runs, which it is handed whether it holds it: with
-    `wait` False, it is not waited for (False when another session holds it). The kernel lets go of
-    it however this process ends."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            if not wait:
-                yield False
-                return
-            say("⏳ Waiting for another session's image build to finish")
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        yield True
-    finally:
-        os.close(fd)
 
 
 DAEMON_JSON = Path("/etc/docker/daemon.json")

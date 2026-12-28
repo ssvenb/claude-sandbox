@@ -1,15 +1,15 @@
 """REQUIREMENTS.md › Plugins › orchestrator › Orchestrator runs and › token-auth: the github-app token of
-a project group's run started on one of the group's projects (ORC-231: `run.sh --group <group> --role
+a project group's run started on one of the group's projects (`run.sh --group <group> --role
 <role> --project <project>`), minted through token-auth (conftest.py's stand-in GitHub App, and its
-probe plugin that asks the token interface): ORC-54, TOK-69, and TOK-21, TOK-35, TOK-36, which no longer
+probe plugin that asks the token interface): TOK-69, and TOK-21, TOK-35, TOK-36, which no longer
 hold for a project group's run.
 
 The project "project" (group "test", its repo acme/widgets, owned by installation 7) is the group's;
-role "test" orchestrates the group (ORC-222); the App's first installation is 9 (other/thing's)."""
+role "test" orchestrates the group; the App's first installation is 9 (other/thing's)."""
 import json
-import os
 
 import pytest
+from acceptance.services import settings_of
 
 GH = {"kind": "github-app", "auth": "coder"}
 READ_ALL = {"contents": "read", "pull_requests": "read", "issues": "read", "actions": "read", "checks": "read",
@@ -23,13 +23,9 @@ def on_the_project(run, entry):
     sb = run.sb
 
     def project_file():
-        projects = sb.tmp / "projects"
-        projects.mkdir(exist_ok=True)
-        (projects / "project.json").unlink(missing_ok=True)
-        os.symlink(sb.tmp / "project.json", projects / "project.json")
-        roles = json.loads((sb.tmp / "roles.json").read_text() or "{}")
+        roles = json.loads((settings_of(sb) / "roles.json").read_text() or "{}")
         roles.setdefault("test", {}).setdefault("groupSettings", {}).setdefault("test", {})["orchestrates"] = True
-        (sb.tmp / "roles.json").write_text(json.dumps(roles))
+        (settings_of(sb) / "roles.json").write_text(json.dumps(roles))
 
     return run("--group", "test", "--role", "test", "--project", "project", config=config, edit=project_file,
                PROBE_ASK="github-app:repo")
@@ -38,7 +34,7 @@ def on_the_project(run, entry):
 @pytest.mark.parametrize("access", ["read", "write"])
 def test_ORC_54_TOK_69_a_group_run_on_a_project_mints_from_the_installation_owning_its_repo_over_every_repo(
         run, github_api, access):
-    """ORC-54, TOK-69 (ORC-231): the group's run started on project acme/widgets, the App's first
+    """TOK-69: the group's run started on project acme/widgets, the App's first
     installation 9 (another's): github-token comes from installation 7, the one that owns the run's
     repo (TOK-10), minted as github-token-all is (TOK-33): no repositories named (every repo of that
     installation), every repository permission read, issues written where the token writes."""

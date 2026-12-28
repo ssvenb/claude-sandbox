@@ -19,7 +19,7 @@
 #   the agent says (the agent interface)    a plugin reads
 #   agent_identity_set FIELD VALUE          agent_identity FIELD: name, gitName, gitEmail, branchPrefix
 #
-# The host's half (../host/agent-service.sh) carries the agent's home and whether a plugin brings
+# The host's half (../host/daemon.py) carries the agent's home and whether a plugin brings
 # its credentials. chat-bridge.mjs, beside this file, is how an agent's chat bridge finds its SDK and
 # its CLI (the wire a bridge speaks is the sandbox service's chat-wire.mjs).
 
@@ -134,7 +134,7 @@ agent_settings_write() {
 # --- who the agent is ------------------------------------------------------------------------
 
 # agent_identity_set FIELD VALUE / agent_identity FIELD: what the agent's manifest says of it, for
-# a plugin that works in its name (git-workspace's commits and branch): name, gitName, gitEmail,
+# a plugin that works in its name (its commits, its branch): name, gitName, gitEmail,
 # branchPrefix. A field the agent leaves out is empty.
 agent_identity_set() {
   case $1 in ''|*[!A-Za-z0-9]*) die "agent service: agent_identity_set: '$1' is not a field's name" ;; esac

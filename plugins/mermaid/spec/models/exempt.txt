@@ -1,0 +1,6 @@
+; What of this component's no model needs to name (SPEC-48, SPEC-49).
+
+(exempt "REQUIREMENTS.md: Plugins › mermaid"
+  "new plugin; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the plugin's implementation")
+(exempt "SECURITY.md: Plugins › mermaid"
+  "new plugin; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the plugin's implementation")

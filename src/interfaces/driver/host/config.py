@@ -1,5 +1,5 @@
-"""Per-project configuration: a project's file, ~/.config/claude-sandbox/projects/<name>.json
-(`run.sh --project <name>`), the one place a project and its plugins are configured.
+"""Per-project configuration: a project's file, projects/<name>.json (`run.sh --project <name>`), which the
+sandbox service keeps (entered.py): the one place a project and its plugins are configured.
 
 The file names its project group (required) and the repo the agent works on (its "repo", the
 sandbox's own setting, which every stage gets as REPO_URL: a git URL, never cloned on the host) and how it wants
@@ -8,13 +8,12 @@ exports nor any .env file. Each setting sits with its owner,
 under the key it declares: the sandbox's own at the top, an agent's under "agents", a plugin's
 (and whether it is enabled) under "plugins".
 
-    ~/.config/claude-sandbox/projects/my-app.json
+    projects/my-app.json
     {
       "group": "work",
       "repo": "https://github.com/me/my-app.git",
       "plugins": {
-        "upstream-proxy": { "routes": [ ... ] },
-        "git-workspace": { "enabled": true, "baseBranch": "trunk" }
+        "<plugin>": { "enabled": true, "<setting>": "..." }
       }
     }
 
@@ -26,9 +25,9 @@ role's, per project group ("model", "effort" at the top of its part), for an age
 (its manifest's "takes").
 
 A setting the stages read as a variable also declares that variable's name ("env"): run.sh hands
-the stages its value under that name, so the plugins' scripts read $BASE_BRANCH, while nothing
+the stages its value under that name, so the plugins' scripts read it there, while nothing
 of the kind is taken from your environment. A list of {kind, auth} entries
-declares "kinds" instead (token-auth's tokens): one variable per kind, holding the name of the
+declares "kinds" instead: one variable per kind, holding the name of the
 authentication its entry names, whose fields fill that kind's variables (auth.py), as an "auth"
 setting of its own would. `run.sh --set NAME=VALUE`, by those
 names, sets one for a single run.
@@ -40,14 +39,14 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from interfaces.agent.host.agents import agent_root
 from interfaces.plugin.host.plugins import plugin_root
 from common.host import Die
 
-from . import scopes
+from . import entered, kept, scopes
 
 KERNEL = Path(__file__).resolve().parent / "kernel.json"  # the sandbox's own settings
 
@@ -80,15 +79,15 @@ class Project:
     group: str = ""                        # its project group ("": none)
     role: str = ""                         # the role it runs as ("": none)
     briefing: str = ""                     # that role's briefing
-    demo: bool = False                     # whether that role's runs get a demo (its `demo`, DEV-74; off by default)
-    agent: str = "claude"                  # the agent it runs (its group's)
+    demo: bool = False                     # whether that role's runs get a demo (its `demo`; off by default)
+    agent: str = field(default_factory=lambda: default_agent())  # the agent it runs (its group's)
     profile: str = ""                      # the agent's profile it runs with ("": none, the settings' defaults)
     without_role: bool = False             # the project's configuration without a role (its view's, POLL-04), not a run's
 
     def takes(self, spec: dict) -> bool:
         """Whether a list setting declaring kinds counts in this configuration (AUTH-18): one marked
-        `withoutRole` (token-auth's hostTokens) only without a role, any other only in a run (with
-        its role's), so a run never takes the first and a view never the second (TOK-55)."""
+        `withoutRole` only without a role, any other only in a run (with
+        its role's), so a run never takes the first and a view never the second."""
         return bool(spec.get("withoutRole")) == self.without_role
 
     def plugin_setting(self, plugin: str, key: str) -> str:
@@ -116,7 +115,7 @@ def _refuse_misplaced(config: dict, scope: str, where: str, owners) -> None:
 
 def load_project(env: dict, role: str | None = None, group: str | None = None, pinned: dict | None = None,
                  chat: bool = True, without_role: bool = False) -> Project:
-    """The run's configuration: the project's file (PROJECT_CONFIG_FILE, which `--project` sets),
+    """The run's configuration: the project's file (the core's PROJECT_CONFIG_FILE names it, as `--project` said),
     if any, with the role it runs as (`role`, else $SANDBOX_ROLE, else the first role) and the
     sandbox's own settings laid beside it (scopes.py). A project's file names its group, one of the
     system's; that group's settings (which agent runs, with which profile; who works on the repo)
@@ -134,44 +133,39 @@ def load_project(env: dict, role: str | None = None, group: str | None = None, p
     the group's and the project's settings alone, no role taken, whatever `role` says."""
     project = Project("" if group else env.get("PROJECT_CONFIG_FILE") or "", without_role=without_role)
     owners = declared(env)
-    path = Path(project.config_file)
     own = None
     system = scopes.load_system(env)
-    where = f"Settings '{scopes.system_file(env)}'"
+    where = f"Settings '{scopes.SYSTEM}'"
     _check_shape(system, where)
     _refuse_misplaced(system, "system", where, owners)
     groups = scopes.groups(system, where)
     check_profiles(system, where)
-    if project.config_file and path.is_file():
+    if project.config_file and (own := entered.of(env).project(project_name(project.config_file))) is not None:
         where = f"Project config '{project.config_file}'"
-        try:
-            own = json.loads(path.read_text())
-        except (ValueError, UnicodeDecodeError):
-            own = None
         if not isinstance(own, dict):
             raise Die(f"{where} must be a JSON object.")
         _check_shape(own, where)
         _refuse_misplaced(own, "project", where, owners)
         if own.get("group") not in groups:
-            raise Die(f"{where}: .group must name one of the project groups in {scopes.system_file(env)}"
+            raise Die(f"{where}: .group must name one of the project groups in {scopes.SYSTEM}"
                       f" (there: {', '.join(groups) or 'none'}).")
         project.own = True
         project.group = own["group"]
     elif group:
         if group not in groups:
-            raise Die(f"No project group '{group}' in {scopes.system_file(env)} (there: {', '.join(groups) or 'none'}).")
+            raise Die(f"No project group '{group}' in {scopes.SYSTEM} (there: {', '.join(groups) or 'none'}).")
         project.group = group
     roles = {} if without_role else scopes.load_roles(env)  # without a role, the roles' file is no matter (POLL-04)
     project.role = "" if without_role else scopes.pick_role(env, roles, role or env.get("SANDBOX_ROLE") or "")
     parts = {"project": own or {}, "group": {}, "role": {}, "system": system}
     if project.group:
         parts["group"] = scopes.load_group(env, project.group)
-        at = f"Group '{project.group}' settings '{scopes.group_file(env, project.group)}'"
+        at = f"Group '{project.group}' settings '{scopes.group_file(project.group)}'"
         _check_shape(parts["group"], at)
         _refuse_misplaced(parts["group"], "group", at, owners)
     if project.role:
         found = roles[project.role]
-        where = f"Role '{project.role}' in {scopes.roles_file(env)}"
+        where = f"Role '{project.role}' in {scopes.ROLES}"
         if project.group:
             parts["role"] = scopes.role_part(found, project.group, where)
             at = f'{where}, .groupSettings["{project.group}"]'
@@ -196,26 +190,31 @@ def load_group_agent(env: dict, group: str) -> Project:
     agent's models (agents.models)."""
     owners = declared(env)
     system = scopes.load_system(env)
-    where = f"Settings '{scopes.system_file(env)}'"
+    where = f"Settings '{scopes.SYSTEM}'"
     _check_shape(system, where)
     if group not in scopes.groups(system, where):
-        raise Die(f"No project group '{group}' in {scopes.system_file(env)}.")
+        raise Die(f"No project group '{group}' in {scopes.SYSTEM}.")
     check_profiles(system, where)
     part = scopes.load_group(env, group)
-    _check_shape(part, f"Group '{group}' settings '{scopes.group_file(env, group)}'")
+    _check_shape(part, f"Group '{group}' settings '{scopes.group_file(group)}'")
     project = Project("", group=group)
     project.config = scopes.merge({"system": system, "group": part}, owners)
     lay_profile(env, project, system, owners)
     return project
 
 
+def default_agent() -> str:
+    """The agent of a group that names none: the default that the sandbox's own manifest gives its agent setting (SET-48)."""
+    return next(s["default"] for s in _read(KERNEL)["settings"] if s.get("key") == "agent")
+
+
 def group_agent(env: dict, group: str) -> str:
-    """The agent a project group's runs take: its settings' "agent", else claude (lay_profile's default)."""
+    """The agent a project group's runs take: its settings' "agent", else the sandbox's default (lay_profile's)."""
     try:
         agent = scopes.load_group(env, group).get("agent")
     except Die:
         agent = None
-    return agent if isinstance(agent, str) and agent else "claude"
+    return agent if isinstance(agent, str) and agent else default_agent()
 
 
 def agent_takes(env: dict, agent: str) -> list[str]:
@@ -234,12 +233,12 @@ def taken_settings(owners) -> list[dict]:
 def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: bool = True) -> None:
     """A resumed run's model and effort as it last ran with them (SET-75): those it started with
     (none: the agent's default), over what the role sets by now (one the orchestrator started at an
-    effort gets that effort again from sessions.py, ORC-86). What was picked in its composer since wins.
+    effort gets that effort again from plan_job.py). What was picked in its composer since wins.
 
     Behind the chat bridge the model it last ran with (picked, else started on: last_model) reaches
-    the agent as a command (sessions.py), which warns of a model no longer offered and leaves the
+    the agent as a command (plan_job.py), which warns of a model no longer offered and leaves the
     agent on the one it started on — so a chat starts on the role's current model here, else the
-    agent's default (WEB-219). On a terminal (not `chat`) there is no such command: a pick the agent
+    agent's default. On a terminal (not `chat`) there is no such command: a pick the agent
     `takes` is laid here, one that is no value of the setting left out."""
     if not pinned:
         return
@@ -261,7 +260,7 @@ def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: b
 
 
 def last_model(pinned: dict | None) -> str | None:
-    """The model a resumed run last ran with, to tell its chat bridge (SET-75, WEB-219): the one last
+    """The model a resumed run last ran with, to tell its chat bridge (SET-75): the one last
     picked in its composer, else the one it started on; None for the agent's default (or none kept)."""
     picked = (pinned or {}).get("picked")
     for model in ((picked or {}).get("model") if isinstance(picked, dict) else None, (pinned or {}).get("model")):
@@ -283,7 +282,7 @@ def check_agent_takes(env: dict, project: Project, owners) -> None:
     setting's kind (an effort not one of the levels), naming the setting and what it may be."""
     config = project.config or {}
     takes = agent_takes(env, project.agent)
-    where = f"Role '{project.role}' in {scopes.roles_file(env)}, .groupSettings[\"{project.group}\"]"
+    where = f"Role '{project.role}' in {scopes.ROLES}, .groupSettings[\"{project.group}\"]"
     for spec in taken_settings(owners):
         key = spec["key"]
         if key not in config:
@@ -299,26 +298,41 @@ def check_agent_takes(env: dict, project: Project, owners) -> None:
             raise Die(f"{where}: .{key} is not a {key} name (got: {tostring(value)}).")
 
 
-def pinned_file(env: dict, run_id: str) -> Path:
-    """Where a run keeps the agent, the profile, the model and the effort it started with ({"agent",
-    "profile", "model", "effort"}, "" for none), the day it was created ("created", yyyymmdd), its
-    own branch's name ("branch", SET-78), and the model and effort last picked in its composer
-    ("picked": {"model"?, "effort"?}), for its resumption to take them again: until the run is gone
-    for good (agents.forget_run)."""
-    return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/runs" / f"{run_id}.json"
+# A run's record (kept.run) keeps the agent, the profile, the model and the effort it started with ({"agent",
+# "profile", "model", "effort"}, "" for none), the day it was created ("created", yyyymmdd), its own branch's
+# name ("branch", SET-78), and the model and effort last picked in its composer ("picked": {"model"?, "effort"?}),
+# for its resumption to take them again: until the run is gone for good (agents.forget_run). DELETING marks that
+# of a run being deleted for good: no resume takes it (SVC-70).
+DELETING = "deleting"
 
 
-def read_pinned(env: dict, run_id: str) -> dict | None:
-    """The agent, profile, model and effort a run started with, and what was picked since; None for
+def resumable(run_id: str, rec: dict | None) -> dict:
+    """The record `rec` of a run as its resume takes it, {} for none; refused where the run is being deleted for good."""
+    not_deleting(run_id, rec or {})
+    return rec or {}
+
+
+def not_deleting(run_id: str, rec: dict) -> None:
+    """SVC-70: a run whose deletion for good has begun is not resumed: some service may have removed its part already."""
+    if rec.get(DELETING):
+        raise Die(f"Run {run_id} is being deleted for good and cannot be resumed: start a new run instead.")
+
+
+def pinned_of(rec: dict) -> dict | None:
+    """The agent, profile, model and effort a run started with, and what was picked since, as its record has them; None for
     one that kept none."""
-    found = _read(pinned_file(env, run_id))
-    return found if found and isinstance(found.get("agent"), str) and isinstance(found.get("profile"), str) else None
+    return rec if isinstance(rec.get("agent"), str) and isinstance(rec.get("profile"), str) else None
 
 
 def read_picked(env: dict, run_id: str) -> dict:
+    """picked_of() a run's record."""
+    return picked_of(resumable(run_id, kept.run(env, run_id)))
+
+
+def picked_of(rec: dict) -> dict:
     """The model and the effort last picked in a run's composer ({"model"?, "effort"?}): {} for none;
     one that is no name (the file edited by hand) left out."""
-    found = (_read(pinned_file(env, run_id)) or {}).get("picked")
+    found = rec.get("picked")
     return {k: v for k, v in found.items() if _fair(k, v)} if isinstance(found, dict) else {}
 
 
@@ -330,28 +344,26 @@ def _fair(key, value) -> bool:
     return True
 
 
-PICKS = ("model", "effort")  # what a composer picks for its session alone (WEB-216, WEB-217)
+PICKS = ("model", "effort")  # what a composer picks for its session alone
 
 
 def check_pick(key: str, value) -> None:
     """Refuses (ValueError) what is no model's id or effort's name as the session daemon takes them
     when the run is resumed."""
-    from services.sandbox.host.sessions import EFFORT, MODEL
+    from interfaces.service.host.sandbox import EFFORT, MODEL
     if key not in PICKS or not isinstance(value, str) or not (MODEL if key == "model" else EFFORT).fullmatch(value):
         raise ValueError(f"a pick is a model's id or an effort's name (got: {key} {value!r})")
 
 
 def pick(env: dict, run_id: str, key: str, value: str) -> None:
     """Keeps a model or an effort picked in the run's composer, for its resumption (SET-75): beside
-    what it started with, never in roles.json (WEB-217)."""
+    what it started with, never in roles.json."""
     check_pick(key, value)
-    path = pinned_file(env, run_id)
-    found = _read(path) or {}
-    found["picked"] = {**(found["picked"] if isinstance(found.get("picked"), dict) else {}), key: value}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(found))
-    tmp.replace(path)
+
+    def change(rec):
+        rec = rec or {}
+        return {**rec, "picked": {**(rec["picked"] if isinstance(rec.get("picked"), dict) else {}), key: value}}
+    kept.change_run(env, run_id, change)
 
 
 def own_branch(env: dict, run_id: str, agent) -> str:
@@ -363,52 +375,55 @@ def own_branch(env: dict, run_id: str, agent) -> str:
 
 
 def kept_branch(env: dict, run_id: str) -> str:
+    """branch_of() a run's record."""
+    return branch_of(resumable(run_id, kept.run(env, run_id)))
+
+
+def branch_of(rec: dict) -> str:
     """The own branch name a run kept when it was created (SET-79): "" for one that kept none."""
-    found = (_read(pinned_file(env, run_id)) or {}).get("branch")
-    return found if isinstance(found, str) else ""
+    return rec["branch"] if isinstance(rec.get("branch"), str) else ""
 
 
-def pin(env: dict, run_id: str, project: Project, branch: str = "", on: dict | None = None,
-        record: dict | None = None) -> None:
-    """Keeps the agent, the profile, the model and the effort a new run starts with (pinned_file),
+def new_record(env: dict, project: Project, branch: str = "", on: dict | None = None, record: dict | None = None) -> dict:
+    """What a new run's record keeps (pin): the agent, the profile, the model and the effort it starts with,
     the day it is created (its RUN_DATE), its own branch's name (`branch`, SET-78), the project and
-    the branch a project group's run was started on (`on`, ORC-235), what its composer picked
-    meanwhile, if anything, and `record`: the run's project, the branch it works on, its role, its
+    the branch a project group's run was started on (`on`), and `record`: the run's project, the branch it works on, its role, its
     parent run (SET-82, SET-83) and when it was started (SET-87)."""
-    path = pinned_file(env, run_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
     config = project.config or {}
     taken = {s["key"]: tostring(config[s["key"]]) if s["key"] in config else "" for s in taken_settings(declared(env))}
-    picked = read_picked(env, run_id)
-    services = service_runs(env, run_id)
-    path.write_text(json.dumps({"agent": project.agent, "profile": project.profile, **taken,
-                                **({"created": env["RUN_DATE"]} if env.get("RUN_DATE") else {}),
-                                **({"branch": branch} if branch else {}), **({"on": on} if on else {}),
-                                **({"picked": picked} if picked else {}),
-                                **({"services": services} if services else {}), **(record or {})}))
+    return {"agent": project.agent, "profile": project.profile, **taken,
+            **({"created": env["RUN_DATE"]} if env.get("RUN_DATE") else {}),
+            **({"branch": branch} if branch else {}), **({"on": on} if on else {}), **(record or {})}
+
+
+def pin(env: dict, run_id: str, kept_: dict) -> None:
+    """A new run's record: what new_record() said, with what its composer picked meanwhile and the ids it has on the services, if any."""
+    def change(rec):
+        found, services = picked_of(rec or {}), _services(rec or {})
+        return {**({"picked": found} if found else {}), **({"services": services} if services else {}), **kept_}
+    kept.change_run(env, run_id, change)
 
 
 def service_runs(env: dict, run_id: str) -> list[str]:
     """The ids on the services (its RUN_ID and its key's digest: credentials.service_run) a run of
     this RUN_ID was opened with there (keep_service_run): [] for none."""
-    found = (_read(pinned_file(env, run_id)) or {}).get("services")
+    return _services(kept.run(env, run_id) or {})
+
+
+def _services(rec: dict) -> list[str]:
+    found = rec.get("services")
     return [s for s in found if isinstance(s, str)] if isinstance(found, list) else []
 
 
 def keep_service_run(env: dict, run_id: str, service_run: str) -> None:
-    """Keeps the run's id on the services beside what it started with (pinned_file), once it opened
+    """Keeps the run's id on the services beside what it started with (its record), once it opened
     there, for the drivers' delete path to tell each service the run is deleted for good with that
-    very id (forget_run, SVC-36): two runs of one RUN_ID from two directories are two runs there."""
-    ids = service_runs(env, run_id)
-    if service_run in ids:
-        return
-    path = pinned_file(env, run_id)
-    found = _read(path) or {}
-    found["services"] = [*ids, service_run]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(found))
-    tmp.replace(path)
+    very id (forget_run, SVC-36): two runs of one RUN_ID from two directories are two runs there.
+    The one opened last is the last of them."""
+    def change(rec):
+        ids = _services(rec or {})
+        return None if ids[-1:] == [service_run] else {**(rec or {}), "services": [*(i for i in ids if i != service_run), service_run]}
+    kept.change_run(env, run_id, change)
 
 
 PROFILE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -443,16 +458,16 @@ def check_profiles(system: dict, where: str) -> None:
 
 
 def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict | None = None) -> None:
-    """Picks the run's agent (the group's "agent", default claude) and its profile (the group's
+    """Picks the run's agent (the group's "agent", else the default) and its profile (the group's
     "agentProfile"; none where it names none), or the `pinned` ones, and lays the
     profile's settings into the run's configuration where each is declared: the sandbox's own
     (agentVersion) at the top, the agent's in its section. A model or an effort a profile still
     holds (profiles once set them) is ignored, without a word."""
     config = project.config or {}
     if pinned:
-        agent, wanted = pinned.get("agent") or "claude", pinned.get("profile") or ""
+        agent, wanted = pinned.get("agent") or default_agent(), pinned.get("profile") or ""
     else:
-        agent, wanted = config.get("agent") or "claude", config.get("agentProfile") or ""
+        agent, wanted = config.get("agent") or default_agent(), config.get("agentProfile") or ""
     if not isinstance(agent, str) or not isinstance(wanted, str):
         raise Die(f"Group '{project.group}': .agent and .agentProfile must be names.")
     profiles = profiles_of(system, agent)
@@ -460,7 +475,7 @@ def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict 
     if wanted and wanted not in names:
         whose = "The run was started with" if pinned else f"Group '{project.group}' names"
         raise Die(f"{whose} the profile '{wanted}' of the {agent} agent, which has none of that name"
-                  f" in {scopes.system_file(env)} (its profiles: {', '.join(names) or 'none'}).")
+                  f" in {scopes.SYSTEM} (its profiles: {', '.join(names) or 'none'}).")
     profile = next((p for p in profiles if p["name"] == wanted), {})
     project.agent, project.profile = agent, profile.get("name", "")
     if not profile and not pinned:
@@ -479,37 +494,34 @@ def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict 
                 section[key] = value
                 break
         else:
-            raise Die(f'{scopes.system_file(env)}: the {agent} agent\'s profile \'{profile["name"]}\' holds {key},'
+            raise Die(f'{scopes.SYSTEM}: the {agent} agent\'s profile \'{profile["name"]}\' holds {key},'
                       " which is no setting of a profile (they are: its token, its version).")
 
 
-def projects_dir(env: dict) -> Path:
-    """Where the projects' files are: a <name>.json each, projects/ in the settings directory (CFG-01)."""
-    return scopes.settings_dir(env) / "projects"
+def project_file(name: str) -> str:
+    """A project's file, as a message calls it and the stages find it named (PROJECT_CONFIG_FILE)."""
+    return f"projects/{name}.json"
 
 
-def project_names(directory) -> list[str]:
-    """The configured projects: every <name>.json in the directory."""
-    return sorted(p.stem for p in Path(directory).glob("*.json") if not p.name.startswith(".") and p.is_file())
+def project_name(file: str) -> str:
+    return Path(file).name.removesuffix(".json")
 
 
-def project_file(env: dict, name: str) -> Path:
-    path = projects_dir(env) / f"{name}.json"
-    if not name or "/" in name or name.startswith("."):  # CFG-21: never a file of another directory, nor a hidden one
-        raise Die(f"No project '{name}': there is no {path} (a project's name is that of a file in {projects_dir(env)},"
-                  " without .json, neither empty nor holding '/' nor starting with '.')")
-    if not path.is_file():
-        raise Die(f"No project '{name}': there is no {path}")
-    return path
+def project_there(env: dict, name: str) -> str:
+    """The file of the project `name`; CFG-21: Die where there is none."""
+    if not proper_project(name) or entered.of(env).project(name) is None:
+        raise Die(f"No project '{name}': there is no {project_file(name)} (its name is one that the web UI lists).")
+    return project_file(name)
+
+
+def proper_project(name) -> bool:
+    """Whether a project can have this name (CFG-21)."""
+    return isinstance(name, str) and bool(name) and not name.startswith(".") and not {"/", "\0"} & set(name)
 
 
 def project_group(env: dict, name: str) -> str:
-    """The project group a project's file names: "" for one that names none, or cannot be read."""
-    try:
-        own = json.loads((projects_dir(env) / f"{name}.json").read_text())
-    except (OSError, ValueError, UnicodeDecodeError):
-        return ""
-    group = own.get("group") if isinstance(own, dict) else None
+    """The project group a project's file names: "" for one that names none."""
+    group = (entered.of(env).project(name) or {}).get("group")
     return group if isinstance(group, str) else ""
 
 
@@ -569,7 +581,7 @@ def kind_entries(spec: dict, value, where: str) -> dict:
 
 
 def lenient_kind_entries(spec: dict, value, where: str) -> dict:
-    """kind_entries of the entries that are well formed, skipping the others (TOK-63)."""
+    """kind_entries of the entries that are well formed, skipping the others."""
     found = {}
     for i, item in enumerate(value if isinstance(value, list) else []):
         try:
@@ -629,7 +641,7 @@ def with_profiles(manifest: dict, sandbox: dict) -> dict:
     profiles = {"key": "profiles", "scope": "system", "type": "list", "label": "Profiles",
                 "description": "What the agent runs with, a profile each: the token, the version."
                                " A project group picks one by name; one that names none runs without a profile, on the"
-                               " defaults and this machine's login.",
+                               " defaults and the agent's login.",
                 "items": {"type": "object", "title": "name", "fields": [name, *fields]}}
     return {**manifest, "settings": [*(manifest.get("settings") or []), profiles]}
 
@@ -677,7 +689,7 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
     """Lays the project's settings over `env`, in place, as the variables the stages read them
     from, then this run's --set ones, before the agent and the plugins are resolved. A list of
     {kind, auth} entries fills its kinds' variables only in the configuration it is for
-    (Project.takes: a role's tokens in a run, a group's hostTokens in the view). Where each came
+    (Project.takes: a role's in a run, one `withoutRole` in the view). Where each came
     from, sorted."""
     owners = declared(env)
     config = project.config or {}
@@ -693,17 +705,18 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
                 try:
                     entries = kind_entries(spec, section[spec["key"]], "." + where)
                 except ValueError as e:
-                    if project.without_role:  # TOK-63: the view takes the well-formed entries; the plugin notes the rest
+                    if project.without_role:  # the view takes the well-formed entries; the plugin notes the rest
                         entries = lenient_kind_entries(spec, section[spec["key"]], "." + where)
                     else:
                         raise Die(f"Project config '{project.config_file}': {e}") from None
                 for kind, name in entries.items():
                     env[kinds_of(spec)[kind]["env"]] = name
                 applied.append(where)
+    env["AGENT"] = env.get("AGENT") or project.agent  # the default where the group names none (SET-48)
     # A project of the group with no such flow keeps its repo's default branch (roleTargetBranch off).
     if env.get("ROLE_TARGET_BRANCH") == "0":
         env.pop("TARGET_BRANCH", None)
-    # Handed only where set: the group's branch prefix (SET-23), and whether the role orchestrates (ORC-222).
+    # Handed only where set: the group's branch prefix (SET-23), and whether the role orchestrates.
     if not env.get("BRANCH_PREFIX", "").strip():
         env.pop("BRANCH_PREFIX", None)
     if env.get("ORCHESTRATES") != "1":

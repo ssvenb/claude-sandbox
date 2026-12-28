@@ -12,9 +12,10 @@ import os
 import subprocess
 
 import pytest
+from support.standins import default_agent
 
 BASE = os.environ.get("SANDBOX_E2E_IMAGE")
-AGENT = os.environ.get("SANDBOX_E2E_AGENT", "claude")
+AGENT = os.environ.get("SANDBOX_E2E_AGENT") or default_agent()
 pytestmark = pytest.mark.skipif(not BASE, reason="SANDBOX_E2E_IMAGE is not set (CI's image job sets it)")
 LIB = "/usr/local/lib/sandbox"
 SETUP = f"{LIB}/orchestration/container/agent-setup.sh"

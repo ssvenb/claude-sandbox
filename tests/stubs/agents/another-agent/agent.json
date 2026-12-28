@@ -1,0 +1,12 @@
+{
+  "name": "another-agent",
+  "title": "Another Agent",
+  "description": "A stand-in for the tests: a second agent, in a terminal alone, with no model to pick and no sign-in.",
+  "scope": "project",
+  "section": "agents",
+  "git": {"branchPrefix": "another-agent", "name": "Another Agent"},
+  "authTypes": {"another-agent-token": {"required": ["token"], "optional": [], "secrets": ["token"]}},
+  "settings": [
+    {"key": "auth", "scope": "profile", "env": "ANOTHER_AGENT_AUTH", "type": "auth", "auth": "another-agent-token", "label": "Token"}
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "parts": [
+    {"part": "its tests", "dist": "load"}
+  ]
+}

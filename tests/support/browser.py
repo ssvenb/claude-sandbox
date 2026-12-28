@@ -1,4 +1,4 @@
-"""What the pages' tests in a real browser share besides their fixtures (web/tests/e2e/conftest.py):
+"""What the pages' tests in a real browser share besides their fixtures (support/board.py):
 the run the dashboard's fixture (`board`) belongs to, its stand-in docker, and the steps the tests take
 on it (a tab a click opens, a new session, deleting one, a start box's picks, …)."""
 import json
@@ -6,14 +6,22 @@ import urllib.request
 
 RUN = "abc123"  # the run the fixture's first pull request and checkout belong to
 
-# `docker exec … python3 - ARG…` (git-workspace's changes, run in the run's container) runs here, in
-# the checkout the server runs it in, without the server's environment as in a container; asked
-# first for the agent's uid:gid (`docker exec -u 0 …`), it answers with ours.
-# VS Code's container (its inspect and attached start; its create, through Docker's API, is
-# vscode_engine's) and `info` are FAKE_DOCKER's; every other docker call does nothing.
-DOCKER = ('#!/bin/sh\ncase $1 in inspect|start|info) exec fake-docker "$@" ;; esac\n[ "$1" = exec ] || exit 0\n'
-          '[ "$3" = 0 ] && { echo "$(id -u):$(id -g)"; exit 0; }\n'
-          'while [ "$1" != python3 ]; do shift; done\nexec env -u WEB_RUN_ID "$@"\n')
+# A run's container (sandbox-<run>) is there and runs. What runs in it with python3 (a plugin's
+# program, fed on its input) runs here, in the run's mirror under HOME; asked for the agent's uid:gid
+# (`docker exec --user 0 …`), it answers with ours. The rest (a page server's container and image) is
+# fake-docker's (support.web's FAKE_DOCKER).
+DOCKER = """#!/bin/sh
+for a in "$@"; do case $a in sandbox-*) run=${a#sandbox-} ;; esac; done
+case $1 in
+  inspect) [ -z "$run" ] || { echo '[{"Id": "sandbox-'"$run"'", "Name": "/sandbox-'"$run"'", "Image": "i", "Config": {"Tty": false, "Labels":' \
+             '{"claude-sandbox.owner": "'"$(id -u)"'"}}, "State": {"Status": "running", "Running": true}}]'; exit 0; } ;;
+  exec) [ "$3" != 0 ] || { echo "$(id -u):$(id -g)"; exit 0; }
+        cd "$HOME"/.agent-workspaces/*-"$run" || exit 1
+        while [ "$1" != python3 ]; do shift; done
+        exec "$@" ;;
+esac
+[ -n "$run" ] || exec fake-docker "$@"
+"""
 
 
 def tool(path, body):
@@ -33,7 +41,7 @@ def opens_tab(page, click):
 
 
 def new_session(board):
-    """A session on the project, from its + (which opens the start box on it, WEB-34) and the start box's button."""
+    """A session on the project, from its + (which opens the start box on it) and the start box's button."""
     board.click(".project button[aria-label='New session']")
     board.click(".starter button[type=submit]")
 
@@ -68,6 +76,20 @@ def icon(tab):
 ROW = ".window"  # a running session, under its project on the left
 HEADING = ".running .branch h4"  # the heading of a branch sessions run on, in running now
 NOBODY = ".board:not(:has(.running)):not(:has(ul.ended))"  # no session left, running or ended
+
+
+def drawn(board, change):
+    """The dashboard drawn from what the JavaScript function `change` makes of its data (window.dashboard), and told nothing by the server from here on:
+    it asks anew every few seconds, and an answer would sweep that away."""
+    unanswered = set()
+    board.route("**/api/**", lambda route: unanswered.add(route.request))
+    before = set(board.asking)
+    for _ in range(600):
+        if not (before - unanswered) & board.asking:
+            break
+        board.wait_for_timeout(50)
+    board.wait_for_timeout(100)  # what was answered last is drawn too
+    board.evaluate(change)
 
 
 def choices(board, name, part=".name"):

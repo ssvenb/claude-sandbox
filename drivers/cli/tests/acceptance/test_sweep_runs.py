@@ -1,7 +1,8 @@
-"""Acceptance tests of the sweep of kept runs (REQUIREMENTS.md › Services: SVC-57..SVC-62, SVC-65),
+"""Acceptance tests of the sweep of kept runs (REQUIREMENTS.md › Services: SVC-57..SVC-63, SVC-65, SVC-69, SVC-70; SBX-55),
 through its one interface, `run.sh --sweep-runs` (SVC-61): its output, its exit status, and which
 runs' records on this machine (~/.local/state/claude-sandbox/runs/<RUN_ID>.json, SET-82) are there
-after it.
+after it. The sweep runs in the sweep's container (`machine.sweeper`, a process of the test's: acceptance/sweeping.py), which
+run.sh asks through the sandbox service; what goes over the wire for it: src/services/sandbox/tests/acceptance/test_sweep_requests.py.
 
 The runs are real ones: started by the driver interface of a checkout of the test's own (against
 the stand-in docker), which keeps each run's record (its project, the branch it works on, its parent:
@@ -14,14 +15,23 @@ A run is made a kept run (its last session deleted while an open item was listed
 SVC-54) by marking its record deleted (`mark_kept`): no command line deletes a session, and the web
 UI's and the orchestrator's deletes need their whole drivers. The mark is the record's
 `"deleted": true`, as the user fixed it (KEPT_MARK)."""
+import contextlib
 import json
+import os
+import signal
+import socket
 import subprocess
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
-from acceptance.checkout import checkout
+from acceptance.checkout import TOK, stood_in
+from acceptance import sealed
+from acceptance.sweeping import LINES, Sweeper
+from acceptance.services import (ENVIRONMENT, Address, Wire, drop_block, needs_services, new_block, shown, token, where_to_look)
+from support.harness import FakeDocker
 
 KEPT_MARK = "deleted"  # the record's deleted mark (SVC-54): `"deleted": true`, as the user fixed it
 
@@ -71,10 +81,10 @@ class Machine:
         settings = sb.home / ".config/claude-sandbox"
         (settings / "groups").mkdir(parents=True, exist_ok=True)
         (settings / "projects").mkdir(exist_ok=True)
-        (settings / "settings.json").write_text(json.dumps({"groups": ["g"], "agents": {"claude": {
-            "homeMount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
+        (settings / "settings.json").write_text(json.dumps({"groups": ["g"], "agents": {"an-agent": {
+            "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
         (settings / "roles.json").write_text(json.dumps({"c": {}, "lead": {"groupSettings": {"g": {"orchestrates": True}}}}))
-        (settings / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+        (settings / "auth.json").write_text(json.dumps(TOK))
         (settings / "auth.json").chmod(0o600)
         (settings / "groups/g.json").write_text(json.dumps({"agentProfile": "p"}))
         for project in ("p", "q"):
@@ -83,6 +93,12 @@ class Machine:
         copy.plugin("lister", {"priority": 50, "scope": "project"},
                     LISTER.format(world=str(self.world), go=str(self.go), called=str(self.called)))
         self.say({})
+        self.sweeper: Sweeper | None = None
+
+    def swept_by(self, **extra) -> Sweeper:
+        """The sweep's container (STK-30), started; `extra` in its environment."""
+        self.sweeper = Sweeper(self.sb.home, self.sb._env(extra), root=self.copy.root).start()
+        return self.sweeper
 
     def say(self, world: dict) -> None:
         """What lister's source answers, per project: {"p": {"run_items": […]}, "q": "fail", …}."""
@@ -131,11 +147,15 @@ class Machine:
         return [str(self.copy.root / "run.sh"), "--sweep-runs"]
 
     def sweep(self, timeout=180) -> subprocess.CompletedProcess:
-        """`run.sh --sweep-runs` without a terminal (as the timer runs it), done."""
+        """`run.sh --sweep-runs` without a terminal, done; the sweep's container started where it is not."""
+        if self.sweeper is None:
+            self.swept_by()
         return subprocess.run(self.sweep_argv, cwd=self.sb.cwd, env=self.sb._env({}), stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=timeout, check=False)
 
     def sweep_started(self) -> subprocess.Popen:
+        if self.sweeper is None:
+            self.swept_by()
         return subprocess.Popen(self.sweep_argv, cwd=self.sb.cwd, env=self.sb._env({}), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
@@ -154,10 +174,14 @@ class Machine:
 
 @pytest.fixture
 def machine(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by name
-    copy = checkout(sb.tmp / "checkout")
+    needs_services()
+    copy = stood_in(sb.tmp / "checkout")
     if credentials_service is not None:  # the services' jobs (the polling service's sources) are that checkout's
         credentials_service.root = copy.root
-    return Machine(sb, short_tmp, copy)
+    made = Machine(sb, short_tmp, copy)
+    yield made
+    if made.sweeper is not None:
+        made.sweeper.stop()
 
 
 def said(done) -> str:
@@ -242,6 +266,24 @@ def test_SVC_61_SVC_58_the_polling_service_not_answering_deletes_nothing_and_exi
     assert machine.there(run) == {run: True}, f"SVC-58: {said(done)}"
 
 
+# --- SVC-69: the runs' records cannot be read ----------------------------------------------------------------
+
+def test_SVC_69_the_sweep_deletes_nothing_and_fails_while_the_sandbox_service_does_not_answer(machine, credentials_service):
+    """SVC-69 (SVC-08, SBX-17): the sandbox service, which keeps the runs' records, does not answer: run.sh
+    --sweep-runs fails, exit status 1, naming the service and where to look; the kept run with nothing on its branch
+    has its record, still marked deleted, and is not said deleted."""
+    machine.say({"p": {}})
+    run = machine.kept("e2e2e2", "--project", "p", "--role", "c", "--branch", "feature/e")
+    credentials_service.sandbox.stop()
+    done = machine.sweep()
+    assert machine.there(run) == {run: True}, f"SVC-69: deleted for good on a record that could not be read:\n{said(done)}"
+    assert machine.record(run).get(KEPT_MARK) is True, machine.record(run)
+    assert done.returncode == 1, f"SVC-69: exit {done.returncode}, not 1\n{said(done)}"
+    assert "sandbox service" in said(done) and all(command in said(done) for command in where_to_look("sandbox")), \
+        f"SVC-69: the message does not name the service and where to look:\n{said(done)}"
+    assert run not in said(done), f"SVC-69: the run is said deleted:\n{said(done)}"
+
+
 # --- SVC-59: an orchestrator run kept while a run it started is ------------------------------------------
 
 def test_SVC_59_an_orchestrator_run_is_kept_while_its_kept_child_is_and_goes_with_it_in_one_sweep(machine):
@@ -281,7 +323,7 @@ def test_SVC_59_a_kept_run_of_no_project_with_no_child_is_deleted_for_good(machi
     assert lead in said(done), f"SVC-61: the run deleted for good not printed:\n{said(done)}"
 
 
-# --- SVC-60, SVC-62: a resume during a sweep, two sweeps at once ------------------------------------------
+# --- SVC-60, SVC-70, SVC-62: a resume during a sweep, of a run it is deleting, two sweeps at once -----------
 
 def test_SVC_60_a_kept_run_resumed_while_the_sweep_runs_is_not_deleted(machine):
     """SVC-60 (SVC-66): a kept run of p, nothing on its branch; the sweep is refreshing p (lister's
@@ -303,6 +345,94 @@ def test_SVC_60_a_kept_run_resumed_while_the_sweep_runs_is_not_deleted(machine):
             sweep.kill()
     assert sweep.returncode == 0, f"SVC-61: exit {sweep.returncode}\n{out}"
     assert machine.there(run) == {run: True}, f"SVC-60: the run resumed during the sweep was deleted:\n{out}"
+
+
+@contextlib.contextmanager
+def held_at_forget_run(service):
+    """While it lasts, a relay of the test's own listens at the address of `service` (a Daemon) and passes every request
+    on to it, moved to another port, but forget_run: that one it never answers. Yields the event set once a forget_run has
+    come."""
+    told, over = threading.Event(), threading.Event()
+    home, where = service.home, service.address
+    own, spare = (home / ENVIRONMENT).read_text(), new_block()
+    real = Address(("127.0.0.1", spare.ports[service.service]), service.service)
+
+    def serve(plain):
+        named = []
+
+        def key(identity):  # it has the user's service key, as no attacker has: each end's handshake is with the relay (SEC-97)
+            named.append(token(home, identity))
+            return sealed.key(named[-1], service.service)
+        with contextlib.suppress(OSError), plain, sealed.server(plain, key) as conn, Wire(real, named[-1], timeout=None) as onward:
+            for line in conn.makefile("rb"):
+                if json.loads(line)["op"] == "forget_run":
+                    told.set()
+                    over.wait()
+                    return
+                onward.send(line)
+                if json.loads(line)["op"] == "hold_run":  # a stream: whatever comes, until either end goes
+                    while (said := onward.recv_raw()):
+                        conn.sendall(said)
+                    return
+                conn.sendall(onward.recv_raw())
+
+    def accept():
+        with contextlib.suppress(OSError):  # the listener closed
+            while True:
+                threading.Thread(target=serve, args=(listener.accept()[0],), daemon=True).start()
+
+    service.stop()
+    (home / ENVIRONMENT).write_text(own.replace(f"{service.service}={shown(where)}", f"{service.service}={shown(real)}"))
+    service.start()  # its environment file's address, which it alone reads now (INST-90)
+    listener = socket.create_server(where)
+    try:
+        threading.Thread(target=accept, daemon=True).start()
+        yield told
+    finally:
+        over.set()
+        with contextlib.suppress(OSError):
+            listener.shutdown(socket.SHUT_RDWR)
+        listener.close()
+        service.stop()
+        (home / ENVIRONMENT).write_text(own)
+        service.start()
+        drop_block(spare)
+
+
+def test_SVC_70_a_run_the_sweep_is_deleting_for_good_is_not_resumed(machine, credentials_service):
+    """SVC-70 (SVC-57): the sweep's container, deleting a kept run of p for good, is killed as it tells the plugin data service so,
+    which leaves the run's record marked by it, whatever the mark is; `--resume` of the run then says that the run is
+    being deleted for good and cannot be resumed, exit status 1, creates and starts no container, and leaves the
+    record as it was."""
+    machine.say({"p": {}})
+    run = machine.kept("a7a7a7", "--project", "p", "--role", "c", "--branch", "feature/z")
+    machine.swept_by()
+    with held_at_forget_run(credentials_service.data) as told:
+        sweep = subprocess.Popen(machine.sweep_argv, cwd=machine.sb.cwd, env=machine.sb._env({}), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        try:
+            end = time.monotonic() + 120
+            while not told.wait(0.2) and sweep.poll() is None and time.monotonic() < end:
+                pass
+        finally:
+            machine.sweeper.kill()
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(sweep.pid, signal.SIGKILL)
+            out, _ = sweep.communicate(timeout=30)
+        assert told.is_set(), f"SVC-57: the sweep told the plugin data service of no run deleted for good:\n{out}"
+    assert machine.there(run) == {run: True}, f"SVC-70: the record is gone before every service was told:\n{out}"
+    before = machine.record_file(run).read_bytes()
+    docker = FakeDocker(machine.sb.tmp / "fake-docker")
+
+    def containers() -> list:
+        return [c for c in docker.calls() if c[0] in ("create", "start", "run")]
+    had = containers()
+    done = subprocess.run([*machine.copy.command, "--resume", run], cwd=machine.sb.cwd, env=machine.sb._env({}),
+                          capture_output=True, text=True, timeout=120, check=False)
+    assert done.returncode == 1, f"SVC-70: resumed, exit {done.returncode}, though the sweep is deleting it:\n{said(done)}"
+    assert "being deleted for good" in said(done) and "cannot be resumed" in said(done), f"SVC-70: {said(done)}"
+    assert containers() == had, f"SVC-70: a container was made or started: {containers()[len(had):]}"
+    assert machine.record_file(run).read_bytes() == before, f"SVC-70: the record was changed: {before!r}, now {machine.record(run)}"
 
 
 def test_SVC_62_a_second_sweep_while_one_runs_says_so_deletes_nothing_and_exits_0(machine):
@@ -327,6 +457,59 @@ def test_SVC_62_a_second_sweep_while_one_runs_says_so_deletes_nothing_and_exits_
     text = said(second).lower()
     assert "sweep" in text and any(w in text for w in ("already", "another", "running", "runs")), \
         f"SVC-62: the second sweep does not say that another sweep runs:\n{said(second)}"
+
+
+# --- SVC-61, SBX-55, SVC-63: the sweep's container ------------------------------------------------------------------------
+
+def test_SVC_61_SBX_55_SVC_65_without_the_sweeps_container_nothing_is_swept_and_run_sh_says_where_to_look(machine):
+    """SVC-61, SBX-55, SVC-65: no sweep's container is connected: run.sh, which sweeps nothing itself, ends with status 1 after the 10 s one may take to connect, naming the command that shows its lines; the kept run with nothing on its branch is there still. With the
+    container there, the next one deletes it."""
+    machine.say({"p": {}})
+    run = machine.kept("ab0001", "--project", "p", "--role", "c", "--branch", "feature/a")
+    began = time.monotonic()
+    done = subprocess.run(machine.sweep_argv, cwd=machine.sb.cwd, env=machine.sb._env({}), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, check=False)
+    took = time.monotonic() - began
+    assert machine.there(run) == {run: True}, f"SVC-65: run.sh swept by itself:\n{said(done)}"
+    assert done.returncode == 1 and LINES in said(done), f"SVC-61, SBX-55: exit {done.returncode}\n{said(done)}"
+    assert took >= 9, f"SBX-55: given up after {took:.1f} s, though a container that was just made anew may take 10 s to connect"
+    done = machine.sweep()
+    assert done.returncode == 0 and machine.there(run) == {run: False}, f"SVC-61: exit {done.returncode}\n{said(done)}"
+
+
+def test_SVC_61_AGT_81_a_deletion_that_reported_a_failure_is_exit_status_1(machine):
+    """SVC-61 (AGT-81): the agent's forget-run hook raises as the kept run is deleted for good: what failed is printed, and the exit status is 1; the run is gone."""
+    file = machine.copy.root / "agents/an-agent/agent.py"
+    file.write_text(file.read_text() + "\n_as_shipped = register\n\n\ndef register(api):\n    _as_shipped(api)\n    api.forget_run(_fails)\n\n\ndef _fails(run_id):\n    raise RuntimeError('its shelf is locked')\n")
+    machine.say({"p": {}})
+    run = machine.kept("ab0002", "--project", "p", "--role", "c", "--branch", "feature/b")
+    done = machine.sweep()
+    assert "its shelf is locked" in said(done) and machine.there(run) == {run: False}, f"AGT-81: {said(done)}"
+    assert done.returncode == 1, f"SVC-61: exit {done.returncode}\n{said(done)}"
+
+
+FAKETIME = next((p for p in (os.environ.get("FAKETIME_LIB"), "/usr/lib/x86_64-linux-gnu/faketime/libfaketimeMT.so.1", "/usr/lib/aarch64-linux-gnu/faketime/libfaketimeMT.so.1") if p and os.path.exists(p)), None)
+
+
+def test_SVC_63_the_sweeps_container_sweeps_by_itself_within_an_hour_of_its_start_and_once_every_hour(machine):
+    """SVC-63: nobody asks for a sweep; the container's clock goes 60 times as fast (libfaketime), so that its hour is a minute: a kept run with nothing on its branch is deleted for good, and one that is kept after that too, at the next hour's; and it sweeps no more often than that: between two
+    sweeps lies more than half of its hour."""
+    if FAKETIME is None:
+        assert not os.environ.get("CI"), "libfaketime is missing: CI installs it (apt-get install faketime)"
+        pytest.skip("no libfaketime: apt-get install faketime, or name it in FAKETIME_LIB")
+    machine.say({"p": {}})
+    first = machine.kept("ab0003", "--project", "p", "--role", "c", "--branch", "feature/c")
+    machine.swept_by(LD_PRELOAD=FAKETIME, FAKETIME="+0 x60")
+    gone = []
+    for run in (first, "ab0004"):
+        if run != first:
+            machine.kept(run, "--project", "p", "--role", "c", "--branch", "feature/d")
+        end = time.monotonic() + 300  # five of its hours: a request that its fast clock gives up on is made again in the next
+        while machine.there(run)[run] and time.monotonic() < end:
+            assert machine.sweeper.answers(), f"SVC-63: the sweep's container ended:\n{machine.sweeper.said()}"
+            time.sleep(0.5)
+        assert machine.there(run) == {run: False}, f"SVC-63: not swept within five of its hours:\n{machine.sweeper.said()[-2500:]}"
+        gone.append(time.monotonic())
+    assert gone[1] - gone[0] > 25, f"SVC-63: two sweeps within {gone[1] - gone[0]:.0f} s of its hour of 60"
 
 
 # --- SVC-65: only the sweep deletes a kept run for good -----------------------------------------------------

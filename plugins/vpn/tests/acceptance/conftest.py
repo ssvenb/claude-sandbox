@@ -4,7 +4,7 @@ SECURITY.md's Plugins › vpn).
 Stand-ins: a NetBird management server (fake_netbird.py: its REST API under /api, every request kept),
 an AnyConnect server (fake_anyconnect.py: TLS on localhost, its certificates signed by a CA of the tests'
 own) and `openconnect` (fake_openconnect.py, on PATH: on the host it logs in, in the container it
-connects on the cookie and runs its script). The settings directory is the test's own (sb.tmp): its
+connects on the cookie and runs its script). The settings directory is the test's own (settings_of()): its
 auth.json holds the authentications the fixtures add.
 
     api        the NetBird server: .url, .requests, .calls(), .groups, .peers, .keys, .fail
@@ -43,6 +43,12 @@ from pathlib import Path
 import pytest
 from support.harness import REPO, FakeDocker, load
 
+from acceptance import on_its_own
+from acceptance.checkout import BASE, IGNORE, TOK
+from acceptance.broker_stub import broker  # noqa: F401
+from acceptance.entered import of_the_project
+from acceptance.services import agents_creates, run_credentials, settings_of
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import fake_anyconnect  # noqa: E402  the tests' own stand-in, beside this file
@@ -50,18 +56,23 @@ import fake_anyconnect  # noqa: E402  the tests' own stand-in, beside this file
 fake_nb = load("plugins/vpn/tests/acceptance/fake_netbird.py")
 PAT = fake_nb.PAT
 FAKE_OPENCONNECT = HERE / "fake_openconnect.py"
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
-TOK = {"tok": {"type": "claude-token", "token": "t"}}
 
 
 @pytest.fixture(autouse=True)
 def settings_dir(sb):
-    """The settings directory is the test's own: auth.json and the files sb.config writes."""
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
+    """What the user is to have entered lies in a directory of the test's own: auth.json and the files sb.config writes."""
+    settings_of(sb)
+
+
+@pytest.fixture(autouse=True)
+def runtime(sb, credentials_service):  # noqa: F811  the services' fixture first, which has their Docker follow sb.docker()
+    """The Docker of the services' own environment, which the runtime port asks whether there is a /dev/net/tun (VPN-06, RTM-02): the
+    stand-in. A test that says itself what the host has uses `broker`, which goes first."""
+    sb.docker()
 
 
 def add_auth(sb, entries: dict) -> None:
-    path = sb.tmp / "auth.json"
+    path = settings_of(sb) / "auth.json"
     have = json.loads(path.read_text()) if path.exists() else {}
     path.write_text(json.dumps({**have, **entries}))
     path.chmod(0o600)
@@ -188,11 +199,17 @@ esac
 exit 0
 """
 
+# The container's own networks, as NET-02 and NET-04 have it on two: {network: its device}. The stand-in `ip` shows them and the default route as the real one does: asked for the
+# routes the kernel made (`proto kernel scope link`), the networks alone, without the words it was asked by.
+OWN_NETWORKS = {"172.17.0.0/16": "eth0", "10.213.0.0/28": "eth1"}
 IP_STUB = r"""#!/bin/sh
 printf '%s\n' "$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@")" >>"@LOG@"
 case "$*" in
   *"route get"*) echo "$4 via 172.17.0.1 dev eth0 src 172.17.0.2 uid 0" ;;
-  *"route show"*|*"route list"*|"route"|"-4 route"|"-6 route") echo "default via 172.17.0.1 dev eth0"; echo "172.17.0.0/16 dev eth0 proto kernel scope link src 172.17.0.2" ;;
+  "-6 route"*) ;;
+  *"route show proto kernel scope link"|*"route list proto kernel scope link") echo "10.213.0.0/28 dev eth1 src 10.213.0.2 "; echo "172.17.0.0/16 dev eth0 src 172.17.0.2 " ;;
+  *"route show"|*"route list"|"route"|"-4 route") echo "default via 172.17.0.1 dev eth0 "; echo "10.213.0.0/28 dev eth1 proto kernel scope link src 10.213.0.2 "; echo "172.17.0.0/16 dev eth0 proto kernel scope link src 172.17.0.2 " ;;
+  *"route show"*|*"route list"*) echo "the stand-in ip does not know: $*" >&2; exit 2 ;;
 esac
 exit 0
 """
@@ -283,11 +300,8 @@ def booted(sb, short_tmp):
         stock.chmod(0o755)
         entries = list(stage.spec.entries)
         handed = dict(e[4:].split("=", 1) for e in entries if e.startswith("env:") and "=" in e)
-        for e in entries:
-            if e.startswith("mount:ro:/run/credentials:") or e.startswith("mount:rw:/run/credentials:"):
-                source = Path(e.split(":", 3)[3])
-                for f in source.iterdir() if source.is_dir() else []:
-                    shutil.copy(f, root / "run/credentials" / f.name)
+        for f in run_credentials(stage).iterdir():
+            shutil.copy(f, root / "run/credentials" / f.name)
         # NetBird's client: its daemon is up once its socket is there; `up` records its arguments.
         sock = socket.socket(socket.AF_UNIX)
         sock.bind(str(root / "var/run/netbird.sock"))
@@ -307,7 +321,7 @@ exit 0
         # The plugin's files as the image has them (/opt/plugins/vpn), their container paths moved too.
         plugin = root / "opt/plugins/vpn"
         source = REPO / "plugins/vpn"
-        for f in sorted(source.rglob("*")) if source.is_dir() else []:
+        for f in sorted(source.rglob("*")):
             rel = f.relative_to(source)
             if rel.parts[0] == "tests" or "__pycache__" in rel.parts or not f.is_file():
                 continue
@@ -317,13 +331,8 @@ exit 0
             except UnicodeDecodeError:
                 shutil.copy(f, plugin / rel)
             (plugin / rel).chmod(f.stat().st_mode & 0o777)
-        copies = []
-        for name in ("root-init.sh", "agent-init.sh"):
-            if not (plugin / name).exists():
-                pytest.fail(f"plugins/vpn/{name}: the vpn plugin has no such container stage")
-            copies.append(plugin / name)
         try:
-            done = sb.sh(f". {copies[0]}\n. {copies[1]}\necho BOOT-GOES-ON",
+            done = sb.sh(f". {plugin}/root-init.sh\n. {plugin}/agent-init.sh\necho BOOT-GOES-ON",
                          **{**handed, "PLUGIN_DIR": plugin, "SSL_CERT_FILE": fake_anyconnect.CA, **env})
         finally:
             sock.close()
@@ -355,44 +364,35 @@ def _alive(pid: int) -> bool:
 # --- a run end to end --------------------------------------------------------------------------------
 
 @pytest.fixture
-def driven(sb, short_tmp):
+def driven(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by name
     """driven(config, **env): the driver interface's run of the project with `config` (BASE's agent
     added), as a session starts it, against the stand-in docker."""
     from interfaces.driver.host import runs
+    on_its_own.a_checkout(sb, "plugins/vpn", credentials_service)
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     add_auth(sb, TOK)
 
     def run(config, **env):
         sb.config({**BASE, **config})
-        done = subprocess.run(runs.command(), cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
+        done = subprocess.run([*runs.command(), *of_the_project([])], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
                               timeout=180, check=False)
-        creates = [c[2] for c in FakeDocker(sb.tmp / "fake-docker").calls() if c[0] == "create"]
+        creates = [c[2] for c in agents_creates(FakeDocker(sb.tmp / "fake-docker").calls())]
         created = dict(e.split("=", 1) for e in creates[-1]["Env"]) if creates else None
         return types.SimpleNamespace(returncode=done.returncode, said=done.stdout + done.stderr, created=created,
                                      plugins=(created or {}).get("ENABLED_PLUGINS", "").split())
     return run
 
 
-@pytest.fixture
-def hosted(hosted):
-    """support.plugins' `hosted`, failing the test (not erroring it) where there is no vpn plugin."""
-    def run(names, **env):
-        if "vpn" in names.split() and not (REPO / "plugins/vpn/plugin.json").exists():
-            pytest.fail("no vpn plugin (plugins/vpn/plugin.json)")
-        return hosted(names, **env)
-    return run
-
-
-@pytest.fixture(autouse=True)
-def vpn_plugin_or_fail(sb, monkeypatch):
-    """sb.plugin("vpn") where there is no vpn plugin: the test fails saying so (not a KeyError)."""
-    plugin = sb.plugin
-
-    def checked(name, *args, **kwargs):
-        if name == "vpn" and not (REPO / "plugins/vpn/plugin.json").exists():
-            pytest.fail("no vpn plugin (plugins/vpn/plugin.json)")
-        return plugin(name, *args, **kwargs)
-    monkeypatch.setattr(sb, "plugin", checked)
-
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+
+from acceptance.authed import authed as _authed  # noqa: E402,F401  the fixture
+
+standins = on_its_own.standins("plugins/vpn")
+
+
+@pytest.fixture
+def authed(_authed):  # noqa: F811
+    """acceptance/authed.py's, with this plugin in its checkout."""
+    shutil.copytree(REPO / "plugins/vpn", _authed.checkout / "plugins/vpn", ignore=IGNORE)
+    return _authed

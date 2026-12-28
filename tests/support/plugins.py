@@ -1,15 +1,11 @@
-"""What the plugins' tests share: a fake GitHub API with a GitHub App, a run's host stage over real
-plugins, and the project's view (the polling service's jobs, composed as it composes them)."""
-import http.server
+"""What the plugins' tests share: a run's host stage over plugins, and the project's view (the polling service's jobs, composed as it composes them)."""
 import json
 import os
-import re
 import selectors
-import shutil
 import signal
 import subprocess
 import sys
-import threading
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -17,104 +13,28 @@ from pathlib import Path
 import pytest
 from services.poll.host import compose
 from common.host import Die
-from services.sandbox.host.stage import Stage
+from interfaces.driver.host.stage import Stage
+from acceptance.services import settings_of
 from support.harness import REPO, host_config
 
 from interfaces.agent.host import agents
 from interfaces.driver.host import runs, stages as driver_stages, views
 from interfaces.plugin.host import api, plugins as plugin_interface
+from interfaces.service.host import helpers
+from interfaces.service.host.helpers import RemoteSpec
 from services.poll.host import daemon
 from support import stages as support_stages
 
 
-@pytest.fixture
-def github(sb, request):
-    """A fake GitHub API for the github plugin's github.py (GITHUB_API_URL), and a GitHub App whose minter
-    (.mint, token-auth's github-app/mint.py in a copy of the plugins, sb.tmp/plugins, the test's
-    checkout's: Sandbox.own_checkout) says token "tok":
-    the authentication "coder" (auth.json, its key in place), which a role's `tokens` or a group's
-    `hostTokens` may name. Set .open/.merged/.issues/.branches (entries as `gh … --json` gives them;
-    .branch_pages to page them), .runs (the repo's workflow runs, as GitHub's REST list gives them), .fail (a status to answer with); read .requests: (method, path,
-    token, body)."""
-    class Api(http.server.BaseHTTPRequestHandler):
-        def do_POST(self):
-            n = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(n)) if n else None
-            api.requests.append((self.command, self.path, self.headers["Authorization"].split()[-1], body))
-            query = (body or {}).get("query") or ""
-            if api.fail:
-                out, status = {"message": "Bad credentials"}, api.fail
-            elif self.path == "/graphql" and "pullRequests" in query:
-                pr = lambda p: {**{k: v for k, v in p.items() if k != "statusCheckRollup"}, "commits": {"nodes": [  # noqa: E731
-                    {"commit": {"statusCheckRollup": {"contexts": {"nodes": p["statusCheckRollup"]}} if p["statusCheckRollup"] else None}}]}}
-                out, status = {"data": {"repository": {"open": {"nodes": [pr(p) for p in api.open]},
-                                                       "merged": {"nodes": api.merged}}}}, 200
-            elif self.path == "/graphql" and "issues(" in query:
-                out, status = {"data": {"repository": {"issues": {"nodes": api.issues}}}}, 200
-            elif self.path == "/graphql":
-                pages = api.branch_pages or [api.branches]
-                after = body["variables"].get("after")
-                k = int(after) if after else 0
-                info = {"hasNextPage": k + 1 < len(pages), "endCursor": str(k + 1)}
-                out, status = {"data": {"repository": {"branches": {"nodes": pages[k], "pageInfo": info}}}}, 200
-            else:
-                out, status = {}, 200
-            data = json.dumps(out).encode()
-            self.send_response(status)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-        do_PATCH = do_POST
+def as_plugin(env: dict, plugin: str) -> dict:
+    """`env` with the token a job of the plugin's is handed (SVC-45), where its HOME has a service key."""
+    try:
+        return {**env, "SANDBOX_SERVICE_TOKEN": support_stages.signed(f"plugin:{plugin}", env)}
+    except OSError:
+        return env
 
-        def do_GET(self):
-            api.requests.append((self.command, self.path, self.headers["Authorization"].split()[-1], None))
-            if api.fail:
-                out, status = {"message": "Bad credentials"}, api.fail
-            elif self.path.split("?")[0].endswith("/actions/runs"):  # the repo's workflow runs (GH-41)
-                out, status = {"total_count": len(api.runs), "workflow_runs": api.runs}, 200
-            elif re.fullmatch(r"/repos/[^/]+/[^/]+/pulls", self.path.split("?")[0]):  # whether they changed (GH-42)
-                out, status = [], 200
-            else:
-                out, status = {"message": "Not Found"}, 404
-            data = json.dumps(out).encode()
-            self.send_response(status)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
 
-        def log_message(self, *a):
-            pass
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
-    api = types.SimpleNamespace(open=[], merged=[], issues=[], branches=[], branch_pages=None, runs=[], fail=None, requests=[])
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    sb.env["GITHUB_API_URL"] = f"http://127.0.0.1:{server.server_port}"
-    plugins = sb.tmp / "plugins"
-    plugins.mkdir()
-    for p in (REPO / "plugins").iterdir():
-        (plugins / p.name).symlink_to(p)
-    (plugins / "token-auth").unlink()
-    shutil.copytree(REPO / "plugins/token-auth", plugins / "token-auth")
-    api.mint = plugins / "token-auth/github-app/mint.py"
-    api.mint.write_text("#!/bin/sh\necho tok\n")
-    (plugins / "token-auth/gcp-service-account/mint.py").write_text("#!/bin/sh\necho ya29\n")
-    file = sb.tmp / "auth.json"
-    entries = json.loads(file.read_text()) if file.exists() else {}
-    file.write_text(json.dumps({**entries, "coder": {"type": "github-app", "appId": "7"}}))
-    file.chmod(0o600)
-    key = sb.tmp / "auth-files/coder/privateKey"
-    key.parent.mkdir(parents=True, exist_ok=True)
-    key.write_text("-----BEGIN RSA PRIVATE KEY-----\nsecret\n")
-    api.key = key
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
-    api.checkout = sb.own_checkout(plugins_dir=plugins)
-    # HOME's services (the polling service's jobs among them) run from the test's checkout, whose
-    # token-auth mints the stand-in's token (SEC-28: a job runs plugin code from its daemon's checkout).
-    pending = request.getfixturevalue("credentials_service") if "credentials_service" in request.fixturenames else None
-    if pending is not None:
-        pending.root = api.checkout.root
-    yield api
-    server.shutdown()
+JOB = views.JOB  # the checkout's own, which a test with a checkout of its own has another in place of
 
 
 def job(env: dict, *argv: str) -> dict:
@@ -123,7 +43,8 @@ def job(env: dict, *argv: str) -> dict:
     that source's job worker (POLL-10: worker_call)."""
     if argv[:1] == ("source",) and len(argv) == 5:
         return worker_call(env, *argv[1:4], float(argv[4]))
-    done = subprocess.run([*views.JOB, *argv], env=env, capture_output=True, text=True, timeout=180)
+    with tempfile.TemporaryDirectory(prefix="sandbox-job-", dir="/tmp") as own:  # an empty directory of its own, as the executor gives it one (AUTH-24)
+        done = subprocess.run([*views.JOB, *argv], env=as_plugin(env, argv[2]) if argv[0] == "action" else env, cwd=own, capture_output=True, text=True, timeout=180)
     assert done.returncode == 0, done.stderr
     [line] = done.stdout.splitlines()
     return json.loads(line)
@@ -134,7 +55,8 @@ def worker_call(env: dict, project: str, plugin: str, source: str, timeout: floa
     service sends it: its answer, {"ok": its part of the view} or {"error": why}; the worker's own
     error where it could not load the plugin or its source; {"error": "timed out after N s"} where
     the call took longer than `timeout`, the worker and what it started killed then (POLL-11)."""
-    proc = subprocess.Popen([*views.JOB, "worker", project, plugin, source], env=env, stdin=subprocess.PIPE,
+    own = tempfile.TemporaryDirectory(prefix="sandbox-job-", dir="/tmp")  # as job()'s
+    proc = subprocess.Popen([*views.JOB, "worker", project, plugin, source], env=as_plugin(env, plugin), cwd=own.name, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     lines = selectors.DefaultSelector()
     lines.register(proc.stdout, selectors.EVENT_READ)
@@ -171,6 +93,7 @@ def worker_call(env: dict, project: str, plugin: str, source: str, timeout: floa
         proc.wait(30)
         proc.stdin.close()
         proc.stdout.close()
+        own.cleanup()
 
 
 def view_of(env: dict, project: str = "project") -> dict:
@@ -188,31 +111,33 @@ def view_of(env: dict, project: str = "project") -> dict:
             note = None if "ok" in answer else answer["error"]
         except ValueError as e:
             part, note = None, str(e)
-        sources.append((s["plugin"], part, note and f"Plugin '{s['plugin']}': source '{s['name']}': {note}"))
+        sources.append((s["plugin"], part, note and f"Plugin '{s['plugin']}': source '{s['name']}': {note}", s["name"], None, True, None))
     return {**daemon.Poll.compose_from(catalog, sources, None), "catalog": catalog}
 
 
 def view_env(sb, env: dict) -> dict:
     """sb's environment as the polling service's jobs have it for sb's project ("project" of the
-    settings directory's projects/: the project file sb.config wrote), with `env`."""
+    settings directory's projects/, which sb.config wrote), with `env`."""
     merged = sb._env(env)
-    projects = host_config.projects_dir(merged)
-    if "PROJECT_CONFIG_FILE" in merged and not (projects / "project.json").exists():
-        projects.mkdir(parents=True, exist_ok=True)
-        (projects / "project.json").symlink_to(merged["PROJECT_CONFIG_FILE"])
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         merged.pop(name, None)
     return merged
 
 
 @pytest.fixture
-def viewed(sb):
+def viewed(sb, standins):
     """`viewed(**env)`: the project's view as the polling service composes it from the driver
     interface's jobs (its configuration without a role, every enabled plugin's sources: view_of);
     `viewed.act(plugin, action, arg)`: its action job, {"ok": {}} or {"error": what failed}."""
+
+    def ready(env) -> dict:
+        if standins and views.JOB[-2:] == JOB[-2:]:  # a job is a process of its own: it finds the test's plugins and agents in a checkout of the test's own
+            sb.own_checkout(plugin_interface.ROOT, agents.ROOT)
+        return view_env(sb, env)
+
     def view(**env):
-        return view_of(view_env(sb, env))
-    view.act = lambda plugin, action, arg, **env: job(view_env(sb, env), "action", "project", plugin, action, arg)  # noqa: E731
+        return view_of(ready(env))
+    view.act = lambda plugin, action, arg, **env: job(ready(env), "action", "project", plugin, action, arg)  # noqa: E731
     return view
 
 
@@ -248,17 +173,23 @@ def hosted(sb):
         stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=agent,
                                  enabled=[p.name for p in enabled], resume="0")
         loaded = {p.name: api.load(p, root) for p in enabled if p.python}
-        s = Hosted(stage_env)
+        # A demo mounts what the plugins before it handed over, which it is to have been answered by the service (SBX-42): the spec
+        # is the service's too then, as a run's is; the others' stages open the run there only where a hook needs it.
+        demo = stage_env.get("SANDBOX_DEMO") == "1"
+        s = Hosted(stage_env, RemoteSpec(lambda identity: s.spec.state[helpers.SANDBOX](
+            identity or f"agent:{stage_env['AGENT']}@{credentials.run}"))) if demo else Hosted(stage_env)
         real = agents.resolve_agent(env) if agent_home else None
         agent_api = agents.load(real) if agent_home else None
         credentials = s.credentials = support_stages.on_the_service(s, agent_api, loaded)
+        if demo:
+            credentials.sandbox.plugins = [{"name": p.name, "sibling": p.sibling} for p in enabled]
         stages.append((s, credentials))
         try:
             if agent_home:
                 agents.home_stage(agent_api, s.spec, driver_stages.AgentRun(s.spec, real, dict(s.env), enabled))
             api.plugins_host_stage(s.spec, enabled, loaded, root, s.env)
             s.after_host_stages()
-            if credentials.opened is not None:  # the first mints, as runs.py has them (TOK-09)
+            if credentials.opened is not None:  # the first mints, as runs.py has them
                 credentials.mint()
             support_stages.minted(s, credentials)
         except Die as e:
@@ -277,13 +208,14 @@ def hosted(sb):
 
 def credentials_of(stage) -> dict:
     """The run's credentials (/run/credentials) as its stage minted them: {name: content}."""
-    mounts = [e.rsplit(":", 1)[1] for e in stage.spec.entries if e.startswith("mount:ro:/run/credentials:")]
-    return {f.name: f.read_text() for m in mounts for f in Path(m).iterdir()}
+    runs = [e.rpartition("/")[2] for e in stage.spec.entries if e.startswith("secret:/run/credentials:credentials/")]
+    folders = [Path(stage.env["HOME"]) / ".local/state/claude-sandbox/credentials/runs" / run / "credentials" for run in runs]
+    return {f.name: f.read_text() for folder in folders if folder.is_dir() for f in folder.iterdir()}
 
 
 @pytest.fixture
 def relocated(sb):
-    """A plugin's container stage (its agent-init.sh, or a part's: "token-auth/gcp-service-account") as stage() sources it, but with the container's
+    """A plugin's container stage (its agent-init.sh, or a part's: "a-plugin/its-part") as stage() sources it, but with the container's
     own paths in it (/workspace, /run/credentials, …) swapped for the ones given: {path: instead}."""
     def run(plugin, paths, **env):
         script = (REPO / f"plugins/{plugin}/agent-init.sh").read_text()
@@ -300,7 +232,7 @@ POLLED = {
 import json, os
 def pulls(view):
     close = {"action": "close", "arg": "7", "ask": "Close #7?"}
-    return {"run_items": [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c", "on_delete": close}],
+    return {"run_items": [{"title": "pr", "url": "u7", "branch": "an-agent/20261112-09fc4c", "on_delete": close}],
             "notes": [view.config(".greeting", "hi"), "env: " + ",".join(sorted(k for k in ("CLIENT_ONLY", "RUN_ID", "TARGET_BRANCH") if k in view.env))]}
 def close(view, arg):
     if arg != "7":
@@ -328,7 +260,7 @@ def register(api):
 
 @pytest.fixture
 def polled(sb, request):
-    """A project, "project" of the settings directory's projects/ (sb.tmp/projects), with plugins in priority order: lister
+    """A project, "project" of the settings directory's projects/, with plugins in priority order: lister
     (a source "pulls", an action "close", a command), tier (a map that leaves the items be, a source "listed" every
     120 s listing a section, an action "sweep"), broken (register raises). What the polling service's jobs and service are run with: sb.env, as updated here.
     `.write(name, file, text)` rewrites a plugin's file."""
@@ -337,11 +269,9 @@ def polled(sb, request):
         (root / name).mkdir(parents=True)
         (root / name / "plugin.json").write_text(json.dumps({"priority": priority}))
         (root / name / file).write_text(text)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # where sb.config writes the sandbox's files (SET-31)
+    settings = settings_of(sb)  # where sb.config writes the sandbox's files (SET-31)
     sb.config({"plugins": {name: {"enabled": True} for name in POLLED} | {"lister": {"enabled": True, "greeting": "hello"}}})
     sb.env.update(LOG=str(sb.tmp / "log"))
-    (sb.tmp / "projects").mkdir(exist_ok=True)
-    (sb.tmp / "projects/project.json").symlink_to(sb.tmp / "project.json")  # the project "project"
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     made = sb.own_checkout(plugins_dir=root)
@@ -352,4 +282,4 @@ def polled(sb, request):
 
     def write(name, file, text):
         (root / name / file).write_text(text)
-    return types.SimpleNamespace(root=root, write=write, file=sb.tmp / "projects/project.json", log=sb.tmp / "log")
+    return types.SimpleNamespace(root=root, write=write, file=settings / "projects/project.json", log=sb.tmp / "log")

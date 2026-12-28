@@ -1,7 +1,7 @@
 {
   "name": "token-auth",
   "title": "Authentication methods",
-  "description": "Owns every short-lived token the sandbox holds: minted on the host from what never enters the container (a GitHub App's private key, your Google login) and handed to the plugins that ask for one through the token interface (the github plugin's gh and git, the project's pull requests). github-app: installation tokens for the run's repo and every repo of the App; gcp-service-account: a service account as the container's ambient Google identity. A run takes its role's tokens for its project's group; the project's view (its pull requests, issues and branches) its group's tokens without a role. No tokens: installs and mints nothing.",
+  "description": "Owns every short-lived token the sandbox holds: minted on the host from what never enters the container (a GitHub App's private key, the credential of a service account) and handed to the plugins that ask for one through the token interface (gh and git in the container, the project's pull requests). github-app: installation tokens for the run's repo and every repo of the App; gcp-service-account: a service account as the container's ambient Google identity. A run takes its role's tokens for its project's group; the project's view (its pull requests, issues and branches) its group's tokens without a role. No tokens: installs and mints nothing.",
   "scope": "project",
   "priority": 10,
   "enabledBy": "settings",
@@ -19,9 +19,10 @@
       "secrets": []
     },
     "gcp-service-account": {
-      "required": [],
+      "required": [
+        "serviceAccount"
+      ],
       "optional": [
-        "serviceAccount",
         "project",
         "credentialFile"
       ],
@@ -34,7 +35,7 @@
       "scope": "role",
       "type": "list",
       "label": "Tokens",
-      "description": "One entry per kind of token, each naming the authentication it is minted from. github-app: installation tokens for the run (github-token, scoped to the run's repo; github-token-all, every repo of the App read-only plus issues), which the github plugin logs gh and git in with. gcp-service-account: 1-hour access tokens for the service account (gcp-token), which your application default credentials (or its credentialFile) needs roles/iam.serviceAccountTokenCreator on.",
+      "description": "One entry per kind of token, each naming the authentication it is minted from. github-app: installation tokens for the run (github-token, scoped to the run's repo; github-token-all, every repo of the App read-only plus issues), which gh and git are logged in with. gcp-service-account: 1-hour access tokens for the service account (gcp-token), on which the sandbox's own identity at Google needs roles/iam.workloadIdentityUser, or a credential file uploaded for the authentication roles/iam.serviceAccountTokenCreator.",
       "items": {
         "type": "object",
         "title": "kind",
@@ -57,7 +58,7 @@
               "gcp-service-account"
             ],
             "label": "Authentication",
-            "description": "One of your authentications of that kind. What it holds (a private key, a login) never enters the container.",
+            "description": "One of your authentications of that kind. What it holds (a private key, a credential) never enters the container.",
             "required": true
           },
           {
@@ -87,7 +88,7 @@
             ],
             "control": "github-permissions",
             "keysFrom": ["github-app/permissions.json", "names"],
-            "label": "Permissions",
+            "label": "Repository permissions",
             "description": "The token's permissions for the run's repository, one by one (a repository permission: read or write); set, they win over its access. metadata: read always. Capped at what the App's installation has accepted, which the form lists for the group's repos.",
             "when": {
               "kind": [
@@ -137,7 +138,7 @@
           "fills": {
             "appId": "GH_APP_ID",
             "privateKeyFile": "GH_PRIVATE_KEY_FILE",
-            "host": "GH_HOST"
+            "host": "GH_APP_HOST"
           }
         },
         "gcp-service-account": {
@@ -178,7 +179,7 @@
               "gcp-service-account"
             ],
             "label": "Authentication",
-            "description": "One of your authentications of that kind. What it holds (a private key, a login) never enters the container.",
+            "description": "One of your authentications of that kind. What it holds (a private key, a credential) never enters the container.",
             "required": true
           },
           {
@@ -208,7 +209,7 @@
             ],
             "control": "github-permissions",
             "keysFrom": ["github-app/permissions.json", "names"],
-            "label": "Permissions",
+            "label": "Repository permissions",
             "description": "The token's permissions for the run's repository, one by one (a repository permission: read or write); set, they win over its access. metadata: read always. Capped at what the App's installation has accepted, which the form lists for the group's repos.",
             "when": {
               "kind": [
@@ -258,7 +259,7 @@
           "fills": {
             "appId": "GH_APP_ID",
             "privateKeyFile": "GH_PRIVATE_KEY_FILE",
-            "host": "GH_HOST"
+            "host": "GH_APP_HOST"
           }
         },
         "gcp-service-account": {

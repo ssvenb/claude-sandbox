@@ -9,6 +9,7 @@ import os
 import subprocess
 
 import pytest
+from support.standins import default_agent
 
 BASE = os.environ.get("SANDBOX_E2E_IMAGE")
 pytestmark = pytest.mark.skipif(not BASE, reason="SANDBOX_E2E_IMAGE is not set (CI's image job sets it)")
@@ -31,7 +32,7 @@ chmod 755 {SETUP}
 exec {ENTRYPOINT}
 """
     env = {"HOST_UID": host_uid, "ENABLED_PLUGINS": "", "RUN_ID": "abc123", "RUN_DATE": "20260102", "RESUME": "0",
-           "AGENT": os.environ.get("SANDBOX_E2E_AGENT", "claude")}
+           "AGENT": os.environ.get("SANDBOX_E2E_AGENT") or default_agent()}
     done = subprocess.run(["docker", "run", "--rm", *(a for k, v in env.items() for a in ("-e", f"{k}={v}")),
                            "--entrypoint", "sh", BASE, "-c", script], capture_output=True, text=True, timeout=600)
     lines = {line.split()[0]: line.split()[1:] for line in done.stdout.splitlines() if line.startswith(("IMAGE ", "REPORT "))}

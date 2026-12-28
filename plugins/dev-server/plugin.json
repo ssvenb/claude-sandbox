@@ -1,7 +1,7 @@
 {
   "name": "dev-server",
   "title": "Dev server",
-  "description": "Starts the project's server in /workspace at every boot of the sandbox, for the agent's own checks (a helper restarts it), and, with a port, a second time in a container of its own next to the sandbox: from the agent's checkout, restarted when a file changes that neither git nor its ignore setting ignores, published as a button in the run's chat and a demo tag on its branch in the dashboard's running now; only for a role with demo on, and for one running session per branch. The sandbox itself publishes nothing; the agent's code never runs on the host, and the demo container gets what the sibling plugins hand it (as a rule what they hand the sandbox; upstream-proxy's routes for siblings alone; data-mounts' /data always read-only), and the agent's home (for Claude the run's copy of your ~/.claude, never your login) only when asked to, and nothing else of yours. Nothing configured → does nothing.",
+  "description": "Starts the project's server in /workspace at every boot of the sandbox, for the agent's own checks (a helper restarts it), and, with a port, a second time in a container of its own next to the sandbox: from the agent's checkout, restarted when a file changes that neither git nor its ignore setting ignores, reached through the web UI: a button in the run's chat and a demo tag on its branch in the dashboard's running now; only for a role with demo on, and for one running session per branch. The sandbox itself publishes nothing; the agent's code never runs on the host, and the demo container gets what the sibling plugins hand it (as a rule what they hand the sandbox; of proxied routes those for siblings alone; the project's /data always read-only), and the agent's home (the run's copy of your agent's config directory, never your login) only when asked to, and nothing else of yours. Nothing configured → does nothing.",
   "scope": "project",
   "priority": 28,
   "requiredEnv": [],
@@ -20,7 +20,7 @@
       "type": "string",
       "label": "Command",
       "description": "Run in /workspace at every boot of the sandbox, and in the demo container when a port is set (there it must listen on 0.0.0.0). Empty: nothing is started.",
-      "placeholder": "pnpm dev --host 0.0.0.0 --port 3000",
+      "placeholder": "HOST=0.0.0.0 PORT=3000 pnpm dev",
       "monospace": true
     },
     {
@@ -29,7 +29,7 @@
       "min": 1,
       "max": 65535,
       "label": "Demo port",
-      "description": "The port the command listens on: set, the command also runs in a demo container next to the sandbox, restarted when a file changes (but for what git or the ignore setting ignores), published on this machine where the web UI listens (behind serve-oauth.py's sign-in: a subdomain of the web UI) and shown as a button in the run's chat and a demo tag on its branch in the dashboard's running now. Only for a session whose role has demo on, one running session per branch. Empty: no demo container."
+      "description": "The port the command listens on: set, the command also runs in a demo container next to the sandbox, restarted when a file changes (but for what git or the ignore setting ignores), reached through the web UI alone (at a name of its own, or, where the web UI listens off loopback without a login, at a port of its own) and shown as a button in the run's chat and a demo tag on its branch in the dashboard's running now. Only for a session whose role has demo on, one running session per branch. Empty: no demo container."
     },
     {
       "key": "demoSetup",
@@ -59,7 +59,7 @@
       "scope": "project",
       "type": "boolean",
       "label": "Agent home in the demo",
-      "description": "The demo container mounts the agent's home too, as the sandbox has it (Claude: the run's copy of your ~/.claude, its settings and conversations, never your login). Off: the demo gets none of it.",
+      "description": "The demo container mounts the agent's home too, as the sandbox has it (the run's home copy: its settings and conversations, never your login). Off: the demo gets none of it.",
       "default": false
     }
   ]

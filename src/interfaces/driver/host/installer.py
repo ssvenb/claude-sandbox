@@ -2,8 +2,8 @@
 """What install.sh and install-host.sh install of the drivers under drivers/, in one place for all
 of them: each driver's manifest (driver.json) read and checked, install.sh's arguments taken apart
 against the flags the drivers declare, and what a manifest declares put in place (its install hook
-run, its launchers linked, its systemd units written). It names no driver: what it does for one it
-takes from that driver's manifest (ARCHITECTURE.md, "Anatomy of a driver").
+run, its launchers linked, its flags handed over as options of the stack, in which a driver that keeps running has its
+container). It names no driver: what it does for one it takes from that driver's manifest (ARCHITECTURE.md, "The driver interface").
 
 The standard library alone, run with the system's `python3 -I`: install.sh runs it before the uv
 environment exists, and install-host.sh as root from its own copy, which needs nothing of a checkout
@@ -11,8 +11,8 @@ environment exists, and install-host.sh as root from its own copy, which needs n
 
     installer.py args ROOT [ARG]...            install.sh's arguments: shell assignments, or why not
     installer.py help ROOT                     the drivers' flags, for install.sh --help
-    installer.py install ROOT [ARG]...         install.sh's part for the drivers (hooks, launchers, user units)
-                                               and the services (their key and user units, SVC-03..SVC-06), and the sweep of kept runs' timer (SVC-63)
+    installer.py install ROOT [ARG]...         install.sh's part for the drivers (hooks, launchers)
+                                               and the stack (what root's program is told of it, its images and containers)
     installer.py check ROOT                    install-host.sh: the manifests checked (INST-59)
 """
 from __future__ import annotations
@@ -21,40 +21,41 @@ import json
 import os
 import posixpath
 import re
-import shlex
-import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import textwrap
-import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 if __name__ == "__main__":  # run as a script, with the system's python3 -I: src, for common.host
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from common import host  # noqa: E402
 from common.host import Die, ok, say, step  # noqa: E402
+from interfaces.driver.host.proxies import check_proxies  # noqa: E402
 
 # install.sh's own flags: a driver may not declare one (INST-60).
-OWN_FLAGS = {"-y", "--yes", "--dev", "--no-launchers", "--group", "--project", "--skip", "-h", "--help"}
+OWN_FLAGS = {"-y", "--yes", "--dev", "--no-launchers", "--skip", "--env", "-h", "--help"}
 MANIFEST = "driver.json"
 HOOK = "setup.sh"
 
 FLAG = re.compile(r"--[a-z0-9][a-z0-9-]*")
 LAUNCHER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
-UNIT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.service")
-AFTER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@:-]*")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+OPTION = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z][a-z_]*)+")  # its first word the name of the driver it is of
 
-TOP_KEYS = {"name", "description", "flags", "launchers", "units"}
+# `pages`: it hands out the web UI's pages (CI-53); `ordinaryWord`: its name is a word of the language too (CMP-09); `containers`, `networks`, `published`: root's stack.py checks them as it makes the compose file (CMP-14).
+TOP_KEYS = {"name", "description", "flags", "launchers", "containers", "networks", "published", "pages", "ordinaryWord"}
 LAUNCHER_KEYS = {"name", "command"}
-UNIT_KEYS = {"name", "description", "command", "after"}
-FLAG_KEYS = {"name", "value", "help", "unitArgs"}
+FLAG_KEYS = {"name", "value", "help", "option", "excludes", "repeat"}
 
 
 class Refused(Exception):
     """Why the install stops before it changes anything."""
+
+
+class Stopped(Exception):
+    """A program of the install's own failed, and has said why: its exit status."""
 
 
 class Usage(Refused):
@@ -73,9 +74,6 @@ class Driver:
 
     def get(self, key):
         return (self.manifest or {}).get(key, [])
-
-    def unit(self, name: str) -> dict:
-        return next(u for u in self.get("units") if u["name"] == name)
 
 
 def driver_dirs(root: Path) -> list[Path]:
@@ -116,13 +114,11 @@ def _list(path, where, value):
     return value
 
 
-def _command(path, where, value, inside=True):
-    """A path relative to the driver's directory: inside it for a unit; a launcher's may name what is
-    the driver's at the checkout's root."""
+def _command(path, where, value):
+    """A path relative to the driver's directory: it may name what is the driver's at the checkout's root."""
     _text(path, where, value)
-    parts = value.split("/")
-    if not value or value.startswith("/") or "" in parts or (inside and ".." in parts):
-        raise Refused(f"{path}: {where} is not a path {'inside' if inside else 'relative to'} the driver's directory (got {json.dumps(value)})")
+    if not value or value.startswith("/") or "" in value.split("/"):
+        raise Refused(f"{path}: {where} is not a path relative to the driver's directory (got {json.dumps(value)})")
     return value
 
 
@@ -132,45 +128,35 @@ def check(path: str, data) -> dict:
     for key in ("name", "description"):
         if key in data:
             _text(path, key, data[key], multiline=True)
-    launchers, units, flags = [], [], []
+    for key, kind, what in (("containers", dict, "an object"), ("networks", dict, "an object"), ("published", dict, "an object"), ("pages", bool, "true or false"), ("ordinaryWord", bool, "true or false")):
+        if not isinstance(data.get(key, kind()), kind):
+            raise Refused(f"{path}: {key} is not {what}")
+    launchers, flags = [], []
     for i, la in enumerate(_list(path, "launchers", data.get("launchers", []))):
         where = f"launchers[{i}]"
         _keys(path, where, la, LAUNCHER_KEYS, ("name", "command"))
         launchers.append({"name": _match(path, f"{where}.name", la["name"], LAUNCHER, "a command's name"),
-                          "command": _command(path, f"{where}.command", la["command"], inside=False)})
-    for i, u in enumerate(_list(path, "units", data.get("units", []))):
-        where = f"units[{i}]"
-        _keys(path, where, u, UNIT_KEYS, ("name", "command"))
-        name = _match(path, f"{where}.name", u["name"], UNIT, "a unit's name (NAME.service)")
-        after = [_match(path, f"{where}.after", a, AFTER, "a unit's name")
-                 for a in _list(path, f"{where}.after", u.get("after", []))]
-        units.append({"name": name, "description": _text(path, f"{where}.description", u.get("description", name)),
-                      "command": _command(path, f"{where}.command", u["command"]), "after": after})
-    unit_names = [u["name"] for u in units]
+                          "command": _command(path, f"{where}.command", la["command"])})
     for i, f in enumerate(_list(path, "flags", data.get("flags", []))):
         where = f"flags[{i}]"
         _keys(path, where, f, FLAG_KEYS, ("name",))
         flag = {"name": _match(path, f"{where}.name", f["name"], FLAG, "a flag (--name)"),
                 "value": _text(path, f"{where}.value", f["value"]) if "value" in f else None,
-                "help": _text(path, f"{where}.help", f.get("help", "")), "unitArgs": None}
+                "help": _text(path, f"{where}.help", f.get("help", "")),
+                # The option of the stack's that its value becomes (stack.py), and the flags it is not given beside (INST-61).
+                "option": _match(path, f"{where}.option", f["option"], OPTION, "an option of the stack's (option.field)") if "option" in f else None,
+                "excludes": [_match(path, f"{where}.excludes", e, FLAG, "a flag (--name)") for e in _list(path, f"{where}.excludes", f.get("excludes", []))],
+                "repeat": f.get("repeat", False)}
+        if not isinstance(flag["repeat"], bool):
+            raise Refused(f"{path}: {where}.repeat is not true or false")
         if flag["value"] == "":
             raise Refused(f"{path}: {where}.value is empty (leave it out for a switch)")
-        if "unitArgs" in f:
-            ua = _keys(path, f"{where}.unitArgs", f["unitArgs"], {"unit", "args"}, ("unit", "args"))
-            if ua["unit"] not in unit_names:
-                raise Refused(f"{path}: {where}.unitArgs.unit is none of this driver's units (got {json.dumps(ua['unit'])})")
-            args = [_text(path, f"{where}.unitArgs.args", a) for a in _list(path, f"{where}.unitArgs.args", ua["args"])]
-            # One drop-in per flag, each setting the unit's whole command: two would undo each other.
-            if any(o["unitArgs"] and o["unitArgs"]["unit"] == ua["unit"] for o in flags):
-                raise Refused(f"{path}: {where}.unitArgs: another flag's unitArgs are for {ua['unit']} already")
-            flag["unitArgs"] = {"unit": ua["unit"], "args": args}
         flags.append(flag)
-    for what, names in (("launcher", [it["name"] for it in launchers]), ("unit", unit_names),
-                        ("flag", [f["name"] for f in flags])):
+    for what, names in (("launcher", [it["name"] for it in launchers]), ("flag", [f["name"] for f in flags])):
         twice = sorted({n for n in names if names.count(n) > 1})
         if twice:
             raise Refused(f"{path}: the {what} {twice[0]} is declared twice")
-    return {"name": data.get("name", ""), "description": data.get("description", ""), "launchers": launchers, "units": units, "flags": flags}
+    return {"name": data.get("name", ""), "description": data.get("description", ""), "launchers": launchers, "flags": flags}
 
 
 def load(root: Path) -> list[Driver]:
@@ -190,7 +176,7 @@ def load(root: Path) -> list[Driver]:
         drivers.append(Driver(d.name, d, manifest))
     seen: dict[tuple[str, str], Driver] = {}
     for d in drivers:
-        declared = [("launcher", it["name"]) for it in d.get("launchers")] + [("unit", u["name"]) for u in d.get("units")]
+        declared = [("launcher", it["name"]) for it in d.get("launchers")]
         declared += [("flag", f["name"]) for f in d.get("flags")]
         for what, name in declared:
             if what == "flag" and name in OWN_FLAGS:
@@ -207,10 +193,10 @@ class Args:
     def __init__(self):
         self.yes = self.dev = self.help = False
         self.launchers = True
-        self.group = ""
-        self.projects: list[str] = []
         self.skip: list[str] = []
-        self.flags: dict[str, dict[str, str]] = {}  # driver → flag → its value ("1" for a switch)
+        self.env: list[str] = []  # the variables of install.sh's own environment that the environment file is to have (INST-88)
+        self.flags: dict[str, dict[str, list[str]]] = {}  # driver → flag → its values, the last alone where it may not be repeated ("1" for a switch)
+        self.holds: list[list[str]] = []  # [flag, value], as given, of those that hold for as long as they are given (INST-161): the drivers' with an option, --skip, --env
         self.ignored: list[str] = []  # what a skipped driver's flags said (INST-55)
 
 
@@ -222,6 +208,9 @@ def parse(drivers: list[Driver], argv: list[str]) -> Args:
         for f in d.get("flags"):
             by_flag[f["name"]] = (d, f)
     given: list[tuple[Driver, dict, str]] = []
+    # `--env=NAME` is `--env NAME`, for each flag that takes a value.
+    valued = {"--skip", "--env", *(name for name, (_, f) in by_flag.items() if f["value"] is not None)}
+    argv = [word for arg in argv for word in (arg.split("=", 1) if "=" in arg and arg.split("=", 1)[0] in valued else [arg])]
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -238,14 +227,13 @@ def parse(drivers: list[Driver], argv: list[str]) -> Args:
             a.launchers = False
         elif arg in ("-h", "--help"):
             a.help = True
-        elif arg == "--group":
-            a.group = value("a project group's name")
-            i += 1
-        elif arg == "--project":
-            a.projects.append(value("a directory"))
-            i += 1
         elif arg == "--skip":
             a.skip.append(value("a driver's name"))
+            a.holds.append([arg, a.skip[-1]])
+            i += 1
+        elif arg == "--env":
+            a.env.append(value("a variable's name"))
+            a.holds.append([arg, a.env[-1]])
             i += 1
         elif arg in by_flag:
             d, f = by_flag[arg]
@@ -264,17 +252,52 @@ def parse(drivers: list[Driver], argv: list[str]) -> Args:
     for d, f, v in given:
         if d.name in a.skip:
             a.ignored.append(f"{f['name']} is the {d.name} driver's, which is skipped: ignored.")
-        else:
-            a.flags.setdefault(d.name, {})[f["name"]] = v
+            continue
+        values = a.flags.setdefault(d.name, {}).setdefault(f["name"], [])
+        if not f["repeat"]:
+            values.clear()
+            a.holds = [h for h in a.holds if h[0] != f["name"]]
+        values.append(v)
+        if f["option"]:
+            a.holds.append([f["name"], v])
+    named = {f["name"] for d, f, _ in given if d.name not in a.skip}
+    for _, f, _ in given:
+        if not a.help and f["name"] in named and (other := next((e for e in f["excludes"] if e in named), None)):
+            raise Refused(f"{f['name']} and {other} exclude each other: give one of them.")
     return a
+
+
+def left_out(before: list, now: list, repeated: set[str]) -> list[list[str]]:
+    """INST-161: of the flags [flag, value] that the last run had those that this one has not: a repeated one by its value."""
+    given = {flag for flag, _ in now}
+    return [one for one in before if (one not in now if one[0] in repeated else one[0] not in given)]
+
+
+def environment_text(names: list[str], environ) -> str:
+    """INST-88: the environment file: the host's name, the log level as install.sh's environment has them, and each variable that
+    `--env` names. Refused for one that is not set (INST-61), one with a line break (INST-140) and a proxy that no container reaches (USR-25)."""
+    values = {"SANDBOX_HOST_NAME": socket.gethostname()}
+    if environ.get("CLAUDE_SANDBOX_LOG") == "debug":  # LOG-12: `debug` alone turns them on
+        values["CLAUDE_SANDBOX_LOG"] = "debug"
+    for name in names:
+        if not VARIABLE.fullmatch(name):
+            raise Refused(f"--env {name}: a variable's name is letters, digits and '_'")
+        if name not in environ:
+            raise Refused(f"--env {name}: install.sh's own environment does not set it")
+        values[name] = environ[name]
+    for name, value in values.items():
+        if "\n" in value or "\r" in value:
+            raise Refused(f"{name} contains a line break: the environment file cannot hold it, a line for each variable")
+    try:
+        check_proxies({name: values[name] for name in names})
+    except Die as e:
+        raise Refused(str(e)) from None
+    return "".join(f"{name}={value}\n" for name, value in values.items())
 
 
 def assignments(a: Args) -> str:
     """What install.sh takes of its arguments, as shell assignments it evaluates."""
-    q = shlex.quote
-    lines = [f"YES={int(a.yes)} DEV={int(a.dev)} LAUNCHERS={int(a.launchers)} HELP={int(a.help)} GROUP={q(a.group)}",
-             "PROJECTS=(" + " ".join(q(p) for p in a.projects) + ")"]
-    return "\n".join(lines) + "\n"
+    return f"YES={int(a.yes)} DEV={int(a.dev)} LAUNCHERS={int(a.launchers)} HELP={int(a.help)}\n"
 
 
 def flags_help(drivers: list[Driver]) -> str:
@@ -294,151 +317,8 @@ def flags_help(drivers: list[Driver]) -> str:
 
 # --- install.sh: what it installs of the drivers -------------------------------------------------------
 
+VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 COMPONENT = "install.sh"  # what its warnings and refusals name (LOG-39): install-host.sh's check names that
-
-
-def systemd_string(word: str, variables: bool = True) -> str:
-    """One word of a unit's line, quoted, as systemd reads it: its specifiers (%) and, in a line
-    where systemd expands them (ExecStart=, not Environment=: INST-69), its variables ($)
-    taken literally."""
-    word = word.replace("%", "%%")
-    if variables:
-        word = word.replace("$", "$$")
-    return '"' + word.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-def environment(name: str, value: str) -> str:
-    """An Environment= line, its value character for character: systemd expands no $ in it."""
-    return f"Environment={systemd_string(f'{name}={value}', variables=False)}"
-
-
-def systemd_quote(word: str) -> str:
-    """One word of a unit's command line: quoted only where it must be (a unit written before keeps
-    its plain ExecStart)."""
-    if word and not re.search(r'[\s"\'\\;%$]', word):
-        return word
-    return systemd_string(word)
-
-
-def exec_start(command: str, args=()) -> str:
-    return "ExecStart=" + " ".join(systemd_quote(w) for w in [command, *args])
-
-
-def job_command(root: Path) -> list[str]:
-    """The driver interface's job command in the checkout `root` (views.py job, as views.JOB names it in
-    a process of that checkout), run by the checkout's Python environment where it has one (the plugins'
-    packages), else by this Python: what a service runs its jobs with (SVC-41)."""
-    python = Path(root) / ".venv/bin/python"
-    return [str(python) if os.access(python, os.X_OK) else sys.executable, "-I",
-            str(Path(root) / "src/interfaces/driver/host/views.py"), "job"]
-
-
-def service_command(root: Path, name: str, data: dict) -> list[str]:
-    """The command the unit of service `name` (its folder in src/services/, its service.json `data`) runs in
-    the checkout `root` (SVC-03): its command, and where it runs jobs with no run to hand it their command
-    (`jobs`), the driver interface's job command after it (POLL-31: layer 5 names it, rule 35)."""
-    command = posixpath.normpath(f"{root}/src/services/{name}/{data['command']}")
-    return [command, *(job_command(root) if data.get("jobs") else [])]
-
-
-def unit_command(root: Path, name: str) -> list[str]:
-    """The command the unit of service `name` (its folder in src/services/) runs in the checkout `root`,
-    as install.sh registers it (SVC-03): what starts the service as its unit does."""
-    file = Path(root) / "src/services" / name / "service.json"
-    try:
-        data = json.loads(file.read_text())
-    except (OSError, ValueError) as e:
-        raise Refused(f"{file}: {e}") from None
-    return service_command(root, name, data)
-
-
-def user_unit(unit: dict, command: str, path: str, args=()) -> str:
-    """A user unit: the unit's command in this checkout (and its `args`), with install.sh's PATH (INST-69)."""
-    after = f"After={' '.join(unit['after'])}\n" if unit["after"] else ""
-    return (f"[Unit]\nDescription={unit['description'].replace('%', '%%')}\n{after}\n"
-            f"[Service]\n{exec_start(command, args)}\n{environment('PATH', path)}\n"
-            "Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
-
-
-def user_bus(environ=None) -> dict:
-    """The environment with the way to the user's systemd manager: XDG_RUNTIME_DIR, the runtime
-    directory /run/user/<uid> where it names none and that is there. A system service run as the
-    user (a web UI's, which runs install.sh) has none, though lingering keeps the manager running."""
-    environ = dict(os.environ if environ is None else environ)
-    runtime = f"/run/user/{os.getuid()}"
-    if not environ.get("XDG_RUNTIME_DIR") and os.path.isdir(runtime):
-        environ["XDG_RUNTIME_DIR"] = runtime
-    return environ
-
-
-def systemctl(*args) -> bool:
-    try:
-        return subprocess.run(["systemctl", *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, env=user_bus()).returncode == 0
-    except OSError:
-        return False
-
-
-def own_unit() -> tuple[str, list[str]] | None:
-    """The service this process runs in, from its cgroup, and its scope (["--user"] or []): None
-    outside one. Asks no systemctl, so it cannot hang; OSError where the cgroup cannot be read.
-    CLAUDE_SANDBOX_CGROUP stands in for /proc/self/cgroup (tests)."""
-    text = Path(os.environ.get("CLAUDE_SANDBOX_CGROUP") or "/proc/self/cgroup").read_text()
-    # cgroup v2's one line "0::/path", or v1's systemd hierarchy "N:name=systemd:/path"
-    path = next((line.split(":", 2)[2] for line in text.splitlines()
-                 if line.startswith("0::") or ":name=systemd:" in line), "")
-    parts = path.strip().split("/")
-    services = [i for i, p in enumerate(parts) if p.endswith(".service")]
-    if not services:
-        return None
-    unit = parts[services[-1]]
-    return unit, ["--user"] if any(p.startswith("user@") for p in parts[:services[-1]]) else []
-
-
-def inside(unit: str) -> bool:
-    """Whether install.sh runs in that unit (the web UI's Update and restart, which restarts it
-    itself, INST-71): where its cgroup cannot be read, it does not."""
-    try:
-        own = own_unit()
-    except OSError:
-        return False
-    return own is not None and own[0] == unit
-
-
-def restart(unit: str):
-    """A unit whose command changed runs it, unless this runs in it, where its caller restarts it."""
-    if inside(unit):
-        ok(f"{unit}: restarted by what runs this install, in it")
-    else:
-        systemctl("--user", "restart", unit)
-
-
-def unit_started(unit: str) -> float | None:
-    """When a running user unit's daemon started (its ActiveEnterTimestamp), None where it does not
-    run or systemctl does not say."""
-    try:
-        done = subprocess.run(["systemctl", "--user", "show", unit, "--property=ActiveState,ActiveEnterTimestamp",
-                               "--timestamp=unix"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
-                              env=user_bus())
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    said = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
-    if done.returncode or said.get("ActiveState") != "active":
-        return None
-    stamp = said.get("ActiveEnterTimestamp", "").strip()
-    if stamp.startswith("@"):
-        try:
-            return float(stamp[1:])
-        except ValueError:
-            return None
-    words = stamp.split()
-    try:  # "Wed 2026-12-16 10:00:00 UTC": the zone UTC, or this machine's
-        when = datetime.strptime(" ".join(words[1:3]), "%Y-%m-%d %H:%M:%S")
-    except (ValueError, IndexError):
-        return None
-    if len(words) > 3 and words[3] in ("UTC", "GMT"):
-        return when.replace(tzinfo=timezone.utc).timestamp()
-    return time.mktime(when.timetuple())
 
 
 def link(target: str, at: Path):
@@ -452,19 +332,7 @@ def link(target: str, at: Path):
     os.replace(tmp, at)
 
 
-def write(path: Path, text: str) -> bool:
-    """path holds text; whether it did not already."""
-    if path.is_file() and path.read_text() == text:
-        return False
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}")
-    tmp.write_text(text)
-    os.replace(tmp, path)
-    return True
-
-
-SWEEP_TIMER = "claude-sandbox-sweep-runs.timer"      # SVC-63
-SWEEP_SERVICE = "claude-sandbox-sweep-runs.service"
+STACK = "src/orchestration/host/stack.py"  # the runtime's part of the stack: its images, its options, and root's broker asked
 
 
 def flag_env(flag: str) -> str:
@@ -473,146 +341,56 @@ def flag_env(flag: str) -> str:
 
 class Install:
     def __init__(self, root: Path, drivers: list[Driver], a: Args):
-        self.root, self.args = root, a
+        self.root, self.args, self.repeated = root, a, {"--skip", "--env", *(f["name"] for d in drivers for f in d.get("flags") if f["repeat"])}
         self.drivers = [d for d in drivers if d.manifest and d.name not in a.skip]
-        home = Path(os.environ["HOME"])
-        self.bin = home / ".local/bin"
-        self.units = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "systemd/user"
+        self.bin = Path(os.environ["HOME"]) / ".local/bin"
         self.has_systemctl = shutil.which("systemctl") is not None
         self.systemd_runs = Path(os.environ.get("SYSTEMD_RUNTIME_DIR") or "/run/systemd/system").is_dir()
-        self.user = subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip()
 
     def command(self, d: Driver, command: str) -> str:
         return posixpath.normpath(f"{self.root}/drivers/{d.name}/{command}")
 
     def run(self):
-        self.service_key()
+        environment = environment_text(self.args.env, os.environ)
         systemd = self.systemd()
         if systemd:
-            self.lingering()
+            self.program(STACK, "check")  # before anything is changed that needs root's part (STK-09, STK-15)
+            told = json.loads(self.program(STACK, "options", input=json.dumps({"without": self.args.skip, "given": self.given(), "flags": self.args.holds}), answers=True))
+            options = {**told["options"], "environment": environment}
         self.hooks()
         if self.args.launchers:
             self.launchers()
-        self.services()
-        self.service_units(systemd)
-        self.sweep_timer(systemd)
+        if systemd:
+            step("The sandbox's containers")
+            if not options["images"]:  # a clone (STK-39): the archive says which there are in the registry, and root's program fetches those (STK-05)
+                self.program(STACK, "build", input=json.dumps({"without": self.args.skip}))
+            self.program(STACK, "up", input=json.dumps(options))
+            self.program(STACK, "ready")
+            for flag, value in left_out(told["flags"], self.args.holds, self.repeated):
+                say(f"  {flag} {value}: the last ./install.sh had it and this one had not, so it holds no longer; to have it, give it again.")
+        else:  # SVC-05
+            host.warn(COMPONENT, "no systemd here: the sandbox's services need systemd, and no run will start without them.")
 
-    # --- the sandbox's services (src/services/<name>/service.json) ---------------------------------
+    def given(self) -> dict:
+        """What the drivers' flags say about the stack: {option: {"flag", "values"}}."""
+        return {f["option"]: {"flag": f["name"], "values": values} for d in self.drivers for f in d.get("flags")
+                if f["option"] and (values := self.args.flags.get(d.name, {}).get(f["name"]))}
+
+    # --- the stack ---------------------------------------------------------------------------------
 
     def systemd(self) -> bool:
-        """Whether systemd runs here, for this user (SVC-05: a container, WSL without it, does not)."""
-        return self.has_systemctl and (self.systemd_runs or systemctl("--user", "show-environment"))
+        """Whether systemd runs here (SVC-05: a container, WSL without it, does not)."""
+        return self.has_systemctl and self.systemd_runs
 
-    def service_key(self):
-        """SVC-29: the user's service key, 32 random bytes for the user alone, where it is missing;
-        one that is there kept as it is."""
-        state = Path(os.environ["HOME"]) / ".local/state/claude-sandbox"
-        key = state / "service.key"
-        if key.exists() or key.is_symlink():
-            return
-        state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(secrets.token_bytes(32))
-        step("The services' key")
-        ok(str(key))
-
-    def lingering(self):
-        """SVC-04: lingering on for this user, or the services' daemons would stop at its logout."""
-        try:
-            said = subprocess.run(["loginctl", "show-user", self.user, "--property=Linger"], stdin=subprocess.DEVNULL,
-                                  capture_output=True, text=True, timeout=30).stdout
-        except (OSError, subprocess.TimeoutExpired):
-            said = ""
-        if not any(line.strip() in ("Linger=yes", "yes") for line in said.splitlines()):
-            raise Refused(f"lingering is not on for {self.user}: the sandbox's services would stop when you log out. "
-                          f"Run: sudo loginctl enable-linger {self.user}, then ./install.sh again")
-
-    def service_manifests(self) -> list[tuple[str, dict]]:
-        """Each service's unit (SVC-02): (its folder's name, its service.json)."""
-        found = []
-        for file in sorted((self.root / "src/services").glob("*/service.json")):
-            try:
-                data = json.loads(file.read_text())
-            except (OSError, ValueError) as e:
-                raise Refused(f"{file}: not JSON ({e})") from None
-            path = str(file.relative_to(self.root))
-            # `jobs`: whether the service runs jobs without a run to hand it their command (the polling
-            # service's, POLL-31): its unit's command is then given the driver interface's (service_command).
-            _keys(path, "the manifest", data, {"name", "description", "command", "jobs"}, ("name", "description", "command"))
-            if "jobs" in data and not isinstance(data["jobs"], bool):
-                raise Refused(f"{path}: jobs is true or false, not {json.dumps(data['jobs'])}")
-            _match(path, "name", data["name"], UNIT, "a unit's name (NAME.service)")
-            _text(path, "description", data["description"])
-            _command(path, "command", data["command"])
-            found.append((file.parent.name, data))
-        return found
-
-    def service_units(self, systemd: bool):
-        """SVC-03: each service's unit, a user unit of this checkout, enabled and started, after the
-        drivers'; SVC-05: none without systemd; SVC-06: a running one whose files changed, restarted."""
-        services = self.service_manifests()
-        if not services:
-            return
-        step("The sandbox's services (systemd)")
-        if not systemd:
-            host.warn(COMPONENT, "no systemd here: the sandbox's services need systemd (a user manager for you), and no run will start "
-                 f"without them: {', '.join(d['name'] for _, d in services)} not registered.")
-            return
-        for name, data in services:
-            unit = {"name": data["name"], "description": data["description"], "after": []}
-            command, *args = service_command(self.root, name, data)
-            file = self.units / unit["name"]
-            was = file.is_file() and systemctl("--user", "is-active", "--quiet", unit["name"])
-            changed = write(file, user_unit(unit, command, os.environ.get("PATH", ""), args))
-            if changed:
-                systemctl("--user", "daemon-reload")
-            if changed or not was:
-                if not systemctl("--user", "enable", "--now", unit["name"]):
-                    raise Refused(f"{unit['name']} did not start: see journalctl --user -u {unit['name']}")
-            if changed and was:  # another command than the one it runs (another checkout's, INST-70)
-                restart(unit["name"])
-            elif not changed and self.updated(name, unit["name"]):
-                restart(unit["name"])
-                ok(f"{unit['name']} (restarted: its files changed since it started)")
-                continue
-            ok(f"{unit['name']} (user service)")
-
-    def sweep_timer(self, systemd: bool):
-        """SVC-63: the hourly timer of the sweep of kept runs (this checkout's run.sh --sweep-runs) and its
-        service, the timer enabled and started; SVC-64: none without systemd, saying how to sweep by hand."""
-        step("The sweep of kept runs (systemd timer)")
-        if not systemd:
-            host.warn(COMPONENT, f"no systemd here: {SWEEP_TIMER} not registered; runs kept after their last session was"
-                                 f" deleted are deleted for good only by {self.root}/run.sh --sweep-runs, run by hand.")
-            return
-        service = (f"[Unit]\nDescription=claude-sandbox: delete for good the kept runs nothing keeps any more\n\n"
-                   f"[Service]\nType=oneshot\n{exec_start(str(self.root / 'run.sh'), ['--sweep-runs'])}\n"
-                   f"{environment('PATH', os.environ.get('PATH', ''))}\n")
-        timer = (f"[Unit]\nDescription=claude-sandbox: the sweep of kept runs, hourly\n\n"
-                 f"[Timer]\nOnCalendar=hourly\nPersistent=true\nUnit={SWEEP_SERVICE}\n\n"
-                 "[Install]\nWantedBy=timers.target\n")
-        changed = write(self.units / SWEEP_SERVICE, service)
-        changed = write(self.units / SWEEP_TIMER, timer) or changed
-        if changed:
-            systemctl("--user", "daemon-reload")
-        if changed or not systemctl("--user", "is-active", "--quiet", SWEEP_TIMER):
-            if not systemctl("--user", "enable", "--now", SWEEP_TIMER):
-                raise Refused(f"{SWEEP_TIMER} did not start: see journalctl --user -u {SWEEP_TIMER}")
-        ok(f"{SWEEP_TIMER} (hourly: {self.root}/run.sh --sweep-runs)")
-
-    def updated(self, service: str, unit: str) -> bool:
-        """SVC-06: whether the unit's daemon runs and a file it was started from (its service's, the
-        service interface's) changed since it started."""
-        started = unit_started(unit)
-        if started is None:
-            return False
-        newest = 0.0
-        for folder in (self.root / "src/services" / service, self.root / "src/services/interface"):
-            for f in folder.rglob("*"):
-                if f.is_file() and "__pycache__" not in f.parts and "tests" not in f.parts:
-                    newest = max(newest, f.stat().st_mtime)
-        return newest > started
+    def program(self, path: str, *args, input: str | None = None, answers: bool = False) -> str:
+        """A program of this checkout run to its end, `input` on its input: what it printed, where it `answers`, else on this process's own output; one that fails has said why, and
+        ends this."""
+        sys.stdout.flush()
+        done = subprocess.run([sys.executable, "-I", str(self.root / path), *args, str(self.root)], encoding="utf-8", errors="surrogateescape",
+                              stdout=subprocess.PIPE if answers else None, **({"stdin": subprocess.DEVNULL} if input is None else {"input": input}))
+        if done.returncode:
+            raise Stopped(done.returncode)
+        return done.stdout or ""
 
     def hooks(self):
         """Each driver's install hook, as you, with its own flags alone (INST-65..67)."""
@@ -623,8 +401,8 @@ class Install:
             step(f"The {d.name} driver ({d.path.rsplit('/', 1)[0]}/{HOOK})")
             env = {k: v for k, v in os.environ.items() if not k.startswith("DRIVER_FLAG_")}
             env.update(SANDBOX=str(self.root), INSTALL_YES=str(int(self.args.yes)), INSTALL_DEV=str(int(self.args.dev)))
-            for flag, value in self.args.flags.get(d.name, {}).items():
-                env[flag_env(flag)] = value
+            for flag, values in self.args.flags.get(d.name, {}).items():
+                env[flag_env(flag)] = "\n".join(values)
             try:
                 status = subprocess.run([str(hook)], cwd=self.root, env=env).returncode
             except OSError as e:  # not executable, say
@@ -646,87 +424,6 @@ class Install:
         if str(self.bin) not in os.environ.get("PATH", "").split(":"):
             host.warn(COMPONENT, f'{self.bin} is not on your PATH: add it (export PATH="$HOME/.local/bin:$PATH") to use them.')
 
-    def services(self):
-        units = [(d, u) for d in self.drivers for u in d.get("units")]
-        if not units:
-            return
-        step("Services (systemd)")
-        for d, u in units:
-            self.register(d, u)
-        for d in self.drivers:
-            given = self.args.flags.get(d.name, {})
-            for f in d.get("flags"):
-                if f["unitArgs"] and f["name"] in given:
-                    self.unit_args(d, f, given[f["name"]])
-                elif f["unitArgs"]:
-                    self.no_unit_args(f)
-
-    def register(self, d: Driver, u: dict):
-        """One unit, as a user unit of this checkout (INST-68..75)."""
-        name, command = u["name"], self.command(d, u["command"])
-        file = self.units / name
-        start = exec_start(command)
-        if not self.has_systemctl:
-            host.warn(COMPONENT, f"no systemd here: {name} not registered; start {command} yourself.")
-        elif file.is_file() and start not in file.read_text().splitlines():
-            self.repoint(name, file, start)
-            systemctl("--user", "daemon-reload")
-            restart(name)
-            ok(f"{name} (now runs {command})")
-        elif systemctl("--user", "cat", name):
-            ok(f"{name} (already registered)")
-        elif systemctl("--user", "show-environment"):
-            write(file, user_unit(u, command, os.environ.get("PATH", "")))
-            systemctl("--user", "daemon-reload")
-            if not systemctl("--user", "enable", "--now", name):
-                raise Refused(f"{name} did not start: see journalctl --user -u {name}")
-            ok(f"{name} (user service; loginctl enable-linger keeps it running while you are logged out)")
-        elif not self.systemd_runs:
-            host.warn(COMPONENT, f"no systemd running: {name} not registered; start {command} yourself.")
-        else:
-            host.warn(COMPONENT, f"no systemd user session: {name} not registered; start {command} yourself.")
-
-    def repoint(self, name: str, file: Path, start: str):
-        """A unit of another checkout pointed at this one, and the drop-ins of its flags with it (INST-70)."""
-        lines = file.read_text().splitlines()
-        old = next((it for it in lines if it.startswith("ExecStart=")), None)
-        write(file, "\n".join(start if it.startswith("ExecStart=") else it for it in lines) + "\n")
-        dropins = file.parent / f"{name}.d"
-        if old is None or not dropins.is_dir():
-            return
-        for dropin in dropins.glob("*.conf"):
-            text = dropin.read_text().splitlines()
-            write(dropin, "\n".join(start + it[len(old):] if it.startswith(old + " ") or it == old else it for it in text) + "\n")
-
-    def dropin(self, f: dict) -> Path:
-        return self.units / f"{f['unitArgs']['unit']}.d" / f"{f['name'][2:]}.conf"
-
-    def unit_args(self, d: Driver, f: dict, value: str):
-        """A flag's arguments to its unit's command, in a drop-in of this run's (INST-29): a user unit's alone."""
-        u = d.unit(f["unitArgs"]["unit"])
-        name, file = u["name"], self.units / u["name"]
-        if not file.is_file():
-            host.warn(COMPONENT, f"{f['name']} not applied: {name} is no user unit here.")
-            return
-        args = [a.replace("{value}", value) for a in f["unitArgs"]["args"]]
-        dropin = self.dropin(f)
-        if write(dropin, f"[Service]\nExecStart=\n{exec_start(self.command(d, u['command']), args)}\n"):
-            systemctl("--user", "daemon-reload")
-            restart(name)
-        ok(f"{name}: {f['name']}{' ' + value if f['value'] else ''} ({dropin})")
-
-    def no_unit_args(self, f: dict):
-        """A flag not given this run: the drop-in an earlier run wrote for it removed, and its unit
-        restarted on its own command (INST-102, INST-109)."""
-        name, dropin = f["unitArgs"]["unit"], self.dropin(f)
-        if not (dropin.is_symlink() or dropin.exists()):
-            return
-        dropin.unlink()
-        if (self.units / name).is_file():
-            systemctl("--user", "daemon-reload")
-            restart(name)
-        ok(f"{name}: without {f['name']} (its drop-in {dropin} removed)")
-
 
 def main(argv: list[str]) -> int:
     global COMPONENT
@@ -739,6 +436,8 @@ def main(argv: list[str]) -> int:
         drivers = load(root)
         if op == "args":
             a = parse(drivers, argv[2:])
+            if not a.help:
+                environment_text(a.env, os.environ)  # what stops it, before anything is changed (INST-61, INST-140, USR-25)
             for line in a.ignored:
                 host.warn(COMPONENT, line)
             sys.stdout.write(assignments(a))
@@ -756,6 +455,8 @@ def main(argv: list[str]) -> int:
         return 2
     except Refused as e:
         return host.refuse(Die(str(e)), COMPONENT)
+    except Stopped:
+        return 1
     return 0
 
 

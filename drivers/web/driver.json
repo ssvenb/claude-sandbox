@@ -1,12 +1,45 @@
 {
   "name": "web",
-  "description": "The web UI's server.",
+  "ordinaryWord": true,
+  "pages": true,
+  "description": "The web UI: its driver, behind the web server that hands out the pages, and the Google sign-in in front of both.",
+  "networks": {"web": {"isolated": true}, "signed": {"isolated": true}, "front": {}},
+  "containers": {
+    "web": {"command": ["main.py", "--behind", "@WEB@"], "networks": ["services", "web"], "relay": true},
+    "web-server": {
+      "image": "claude-sandbox-web-server",
+      "recipe": "server/Dockerfile", "takes": ["web", "plugins/*/web", "agents/*/web"],
+      "networks": ["web"],
+      "asked": ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+    },
+    "sign-in": {
+      "image": "quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048",
+      "command": ["--config=/run/sign-in/settings.cfg"],
+      "networks": ["front", "signed"],
+      "after": ["web-server"],
+      "environment": {"SSL_CERT_FILE": "/run/sign-in/authorities.crt", "SSL_CERT_DIR": "/run/sign-in/none"},
+      "handed": {"settings": "/run/sign-in/settings.cfg", "authorities": "/run/sign-in/authorities.crt", "certificate": "/run/sign-in/tls.crt", "key": "/run/sign-in/tls.key"}
+    }
+  },
+  "published": {
+    "asks": "web",
+    "container": "web-server", "port": 8080, "network": "front",
+    "signIn": {"container": "sign-in", "port": 4180, "network": "signed"},
+    "arguments": {"address": "--bind", "port": "--port", "demo_ports": "--insecure-no-login", "names": "--allow-host"}
+  },
   "flags": [
-    {"name": "--bind", "value": "HOST",
-     "help": "the service listens on HOST (a name or address, e.g. a VPN's) instead of loopback, without a login (bind only a private network, or use drivers/web/serve-oauth.py); a run without it puts the service back on loopback, with its login",
-     "unitArgs": {"unit": "claude-sandbox-web.service", "args": ["--bind", "{value}", "--insecure-no-login"]}}
-  ],
-  "launchers": [{"name": "claude-sandbox-web", "command": "serve.sh"}],
-  "units": [{"name": "claude-sandbox-web.service", "description": "claude-sandbox web UI",
-             "command": "serve.sh", "after": ["network-online.target"]}]
+    {"name": "--bind", "value": "HOST", "option": "web.address", "excludes": ["--sign-in"],
+     "help": "the web UI is reached at HOST, a name or an address of this machine's (a VPN's, say), in place of loopback, by whoever reaches it and without a login: name a private network's alone, or use --sign-in"},
+    {"name": "--port", "value": "N", "option": "web.port", "help": "the port it is reached at (8787)"},
+    {"name": "--allow-host", "value": "NAME", "option": "web.names", "repeat": true,
+     "help": "another name it may be opened by, such as a VPN's DNS name; .DOMAIN for any under it (repeatable)"},
+    {"name": "--sign-in", "value": "HOST", "option": "web.sign_in.host", "excludes": ["--bind"],
+     "help": "the web UI is reached behind a Google sign-in alone, at https://HOST, and each demo at a subdomain of HOST; takes the OAuth client from OAUTH2_PROXY_CLIENT_ID, OAUTH2_PROXY_CLIENT_SECRET and OAUTH2_PROXY_COOKIE_SECRET"},
+    {"name": "--sign-in-port", "value": "N", "option": "web.sign_in.port", "help": "the port of the sign-in, on every address of this machine (4180)"},
+    {"name": "--sign-in-domain", "value": "DOMAIN", "option": "web.sign_in.domain", "help": "the one email domain whose accounts it lets in (levatioai.com)"},
+    {"name": "--sign-in-flag", "value": "FLAG", "option": "web.sign_in.flags", "repeat": true,
+     "help": "a flag of oauth2-proxy's, such as --sign-in-flag=--cookie-expire=12h (repeatable): cookie-expire, cookie-refresh, prompt, banner, footer, reverse-proxy and its logging switches"},
+    {"name": "--tls-cert", "value": "FILE", "option": "web.sign_in.tls_cert", "help": "the sign-in serves HTTPS with this certificate, as FILE holds it now; without it a TLS proxy of yours stands in front"},
+    {"name": "--tls-key", "value": "FILE", "option": "web.sign_in.tls_key", "help": "the key of --tls-cert"}
+  ]
 }

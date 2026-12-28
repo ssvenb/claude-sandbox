@@ -1,5 +1,8 @@
 """src/common/host: what layers 3, 4 and 5 share that is no layer's own."""
 import io
+import os
+
+import pytest
 
 from support.harness import REPO
 
@@ -7,7 +10,7 @@ from common import host as common
 
 
 def test_the_checkout_is_where_run_sh_is():
-    assert common.SANDBOX == REPO and (common.SANDBOX / "run.sh").exists()
+    assert common.SANDBOX == REPO and os.path.lexists(common.SANDBOX / "run.sh")
 
 
 def test_a_refusal_is_an_exception_with_its_message():
@@ -45,9 +48,9 @@ def test_step_and_ok_are_lines_said_at_once(capsys):
 
 def test_a_warning_is_its_component_and_message_on_stderr(capsys):
     """LOG-02."""
-    common.warn("ca-certs", "2 of 4 certificates skipped")
+    common.warn("certificates", "2 of 4 certificates skipped")
     out, err = capsys.readouterr()
-    assert (out, err) == ("", "⚠️  ca-certs: 2 of 4 certificates skipped\n")
+    assert (out, err) == ("", "⚠️  certificates: 2 of 4 certificates skipped\n")
 
 
 def test_a_refusal_names_its_own_component_else_the_processs_and_ends_with_1(capsys):
@@ -63,7 +66,7 @@ def test_a_refusal_names_its_own_component_else_the_processs_and_ends_with_1(cap
 def test_a_refusal_naming_its_plugin_or_agent_first_is_that_ones():
     """LOG-03: the component that refuses, a plugin's or an agent's, named as it is."""
     assert common.refusal(common.Die("Plugin 'demo': no routes"), "sandbox") == "❌ demo: no routes"
-    assert common.refusal(common.Die("Agent 'claude': no CLI"), "sandbox") == "❌ claude: no CLI"
+    assert common.refusal(common.Die("Agent 'an-agent': no CLI"), "sandbox") == "❌ an-agent: no CLI"
     assert common.refusal(common.Die("Plugin 'old' has a host-stage.sh"), "sandbox") == "❌ old: Plugin 'old' has a host-stage.sh"
     assert common.refusal(common.Die("No project file x"), "sandbox") == "❌ sandbox: No project file x"
     assert common.refusal(common.Die("Plugin 'a': b", component="c"), "sandbox") == "❌ c: Plugin 'a': b"
@@ -78,11 +81,11 @@ def test_debug_is_on_for_debug_alone():
 def test_a_log_files_lines_are_stamped_each_line_of_a_message(monkeypatch):
     """LOG-10, LOG-11, LOG-15."""
     import re
-    text = common.stamped("warning", "gcp-vm", "one\ntwo", when=0)
+    text = common.stamped("warning", "a-plugin", "one\ntwo", when=0)
     lines = text.splitlines()
     assert text.endswith("\n") and len(lines) == 2
     for line, said in zip(lines, ("one", "two")):
-        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d WARNING gcp-vm: " + said, line), line
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d WARNING a-plugin: " + said, line), line
 
 
 def test_a_logger_writes_on_the_journal_stream_with_its_priority(monkeypatch, tmp_path):
@@ -165,3 +168,17 @@ def test_a_job_writes_no_info_or_debug_line(monkeypatch, capsys):
     log.warning("w")
     err = capsys.readouterr().err
     assert "job test: w" in err and "job test: i" not in err and "job test: d" not in err
+
+
+# --- this machine's own loopback (CPX-10, USR-14, USR-15) ----------------------------------------------
+
+@pytest.mark.parametrize("url", ["http://localhost", "http://LOCALHOST:8080/x", "http://localhost./", "https://a.b.localhost:1", "http://127.0.0.1", "http://127.255.0.9:80/x?y",
+                                 "http://127.1", "http://2130706433/", "http://0x7f.1/", "http://[::1]:8080/", "http://[::ffff:127.0.0.1]/", "http://[::1%25lo]/", "socks5://u:p@localhost:1080"])
+def test_a_url_leads_to_this_machines_loopback_in_whichever_form_a_resolver_takes_its_host(url):
+    assert common.on_loopback(url) is True
+
+
+@pytest.mark.parametrize("url", ["", "localhost", "/localhost", "http://", "http://localhost.example/", "http://mylocalhost", "http://localhost@proxy.example/", "http://128.0.0.1",
+                                 "http://127.0.0.1.example", "http://127.0.0.1.2", "http://[::2]/", "http://[::ffff:10.0.0.1]/", "http://[bad", "http://host.docker.internal", "http://\u2603.example"])
+def test_any_other_does_not_nor_does_what_is_no_url(url):
+    assert common.on_loopback(url) is False

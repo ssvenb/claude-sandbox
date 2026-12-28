@@ -8,8 +8,8 @@ it before the image is built, so a typo fails here rather than half-way through 
       "setup": ["uv sync", "npm ci --prefix web"]
   } } }
 
-Tools and packages are build args (install.sh runs them during `docker build`; changing a list
-rebuilds the plugin layer). Setup commands run at boot as the unprivileged agent user in the
+Tools and packages are build args (install.sh installs them during `docker build`, the tools before every other
+plugin's install and the rest after them: install-first.sh, install-last.sh; changing a list rebuilds from its layer on). Setup commands run at boot as the unprivileged agent user in the
 provisioned /workspace (agent-init.sh): project-supplied shell never runs as root.
 """
 import json

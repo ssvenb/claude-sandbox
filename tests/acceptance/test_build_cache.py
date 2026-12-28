@@ -105,6 +105,82 @@ def test_inst_42_a_build_cache_of_40gb_or_more_or_gc_off_is_left_unchanged(host,
     assert calls(done, "systemctl restart docker", "service docker") == []
 
 
+# --- INST-149, INST-150 ----------------------------------------------------------------------------
+
+def systemd(host, state: str, starts: bool = True):
+    """Root's systemctl on a host whose docker.service is in `state` (its ActiveState), and comes up when it is started or restarted, or, without `starts`, does not, as where another run's restart has just had it."""
+    file = host.tmp / "docker-state"
+    file.write_text(state)
+    after = f'echo active >"{file}"; exit 0' if starts else f'echo failed >"{file}"; echo "Job for docker.service failed." >&2; exit 1'
+    host.stub("systemctl", f'case "$*" in\n'
+                           f'  "restart docker"*|"start docker"*) {after} ;;\n'
+                           f'  *--user*) exit 1 ;;\n'
+                           f'  is-active*docker*) [ "$(cat "{file}")" = active ] && echo active || {{ cat "{file}"; exit 3; }} ;;\n'
+                           f'  is-failed*docker*) cat "{file}"; [ "$(cat "{file}")" = failed ] ;;\n'
+                           f'  show*docker*) case "$*" in *--value*) cat "{file}" ;; *) echo "ActiveState=$(cat "{file}")" ;; esac ;;\n'
+                           f'  is-active*) [ -e "{host.tmp}/active-$3" ] ;;\n'
+                           f'  enable*) touch "{host.tmp}/active-$3" ;;\n'
+                           'esac\n')
+    return lambda: file.read_text().strip()
+
+
+STARTS = ("systemctl restart docker", "systemctl start docker", "service docker")
+
+
+def test_INST_149_a_docker_that_does_not_start_again_is_said_to_be_down_and_the_run_goes_on(host):
+    """INST-149, INST-49: the build cache is set, and Docker does not come up at the restart: install-host.sh warns, on standard error, that Docker is down, and does not say that the cache is not set, which it is; it goes on to what follows (the broker's units,
+    root's unit) and ends with exit status 0."""
+    host.root()
+    host.cache("2GB")
+    now = systemd(host, "active", starts=False)
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert host.keep() == "40GB" and now() == "failed", f"the check itself: {host.keep()}, {now()}"
+    warned = [line for line in done.stderr.splitlines() if "down" in line.lower() and "docker" in line.lower()]
+    assert warned, f"INST-149: not said that Docker is down:\n{done.stderr[-2000:]}"
+    said = done.stdout + done.stderr
+    assert "unchanged" not in said and "cache" in said, f"INST-149: not said that the cache is set, or that it is not:\n{said[-2000:]}"
+    assert (host.units / "claude-sandbox-broker.socket").exists(), "INST-149: it did not go on"
+
+
+@pytest.mark.parametrize("gc", [GC, {"enabled": False}], ids=["40GB", "gc off"])
+@pytest.mark.parametrize("starts", [True, False], ids=["it starts", "it does not"])
+def test_INST_150_a_run_that_finds_a_docker_that_has_failed_starts_it(host, gc, starts):
+    """INST-150, INST-18: the build cache is set already, or the collector off, and systemd says that Docker's unit has failed, as a run before may have left it: install-host.sh starts it once, leaves the file as it is and ends with exit status 0, saying that Docker is
+    down where it did not come up; run once more with Docker up, it starts nothing."""
+    host.root()
+    host.daemon.write_text(text := json.dumps({"builder": {"gc": gc}}))
+    now = systemd(host, "failed", starts)
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(calls(done, *STARTS)) == 1, f"INST-150: {done.log}"
+    assert now() == ("active" if starts else "failed") and host.daemon.read_text() == text and not bak(host).exists()
+    assert starts or [line for line in done.stderr.splitlines() if "down" in line.lower()], f"INST-149: {done.stderr[-1500:]}"
+    if starts:
+        again = host.install_host()
+        assert again.returncode == 0 and calls(again, *STARTS) == [], f"INST-18: {again.log}"
+
+
+@pytest.mark.parametrize("state", ["inactive", "active"])
+def test_INST_150_a_docker_that_somebody_stopped_is_left_as_it_is(host, state):
+    """INST-150: the cache is set, and Docker's unit is `inactive`, which is how systemd has one that somebody stopped, or runs: it is not started, nor restarted."""
+    host.root()
+    now = systemd(host, state)
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert calls(done, *STARTS) == [] and now() == state, f"INST-150: {done.log}"
+
+
+def test_INST_149_INST_150_the_next_run_starts_the_docker_that_the_run_before_left_down(host):
+    """INST-149, INST-150: the two together: a run whose restart fails, then one that finds the cache set and Docker failed: Docker is up after it."""
+    host.root()
+    host.cache("2GB")
+    systemd(host, "active", starts=False)
+    assert host.install_host().returncode == 0
+    now = systemd(host, "failed")
+    assert host.install_host().returncode == 0 and now() == "active", f"INST-150: Docker is {now()}"
+
+
 # --- INST-43 ---------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("before", ['{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}', None], ids=["2GB", "no file"])

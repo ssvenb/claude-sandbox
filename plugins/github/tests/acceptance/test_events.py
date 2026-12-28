@@ -9,7 +9,7 @@ The manifest (plugin.json) as the sandbox reads it, in the shape the user agreed
 (types JSON's names; each field's type as PLG-55 gave it, else as the github plugin's code takes it:
 `number` an integer). What `register(api)` registers is read by handing it an api that records each
 call (PLG-14). The events, the whole way: project app (group work, repo o/app, the github plugin enabled
-for the group, its hostTokens minting the view's token: conftest's `forge`) on HOME's polling service, a
+for the group, its groupTokens minting the view's token: conftest's `forge`) on HOME's polling service, a
 subscriber of the project (the driver interface's client, `subscribe`) getting what the github plugin's
 events functions emit, and GitHub a stand-in (conftest's RestGitHub) that answers, besides its REST calls,
 GitHub's GraphQL for the project's pull requests (`open` and `merged`, as the plugin's query names them:
@@ -127,13 +127,13 @@ def test_GH_36_GH_37_GH_38_GH_39_GH_40_pull_requests_new_since_the_last_result_g
     subscriber gets, each on the pull request's head branch: ci-passed #3, ci-failed #4 (their
     `status` the CI's status text), pushed #3 #4 #5, ready #3 #5, draft #4, approved #3 (reviewer rita),
     commented #4 (reviewer carl), merged #9; nothing of #6, and no CI event of #5."""
+    stream = hub.stream()  # before they appear: a poll between the two would tell nobody of them
     baseline(hub)  # no pull request yet
     hub.pr(3, H1, reviews=[(98765, "rita", "APPROVED")])
     hub.pr(4, H4, draft=True, ci=FAILURE, reviews=[(98766, "carl", "COMMENTED")])
     hub.pr(5, H5, ci=RUNNING)
     hub.pr(6, H6, fork=True, reviews=[(98767, "fred", "APPROVED")])
     hub.pr(9, H9, merged=True)
-    stream = hub.stream()
     hub.refresh()
     got = stream.take(11)
     assert keys(got) == sorted([
@@ -213,6 +213,7 @@ def test_GH_41_branch_ci_gives_each_branchs_finished_ci_on_its_latest_commit(hub
     has a pull request (none here), with `branch`, `head` and `url` (a failed run's where one failed,
     else the latest run's); r/run none."""
     a1, a0, b1 = "a1" * 20, "a0" * 20, "b1" * 20
+    stream = hub.stream()  # before they appear: a poll between the two would tell nobody of them
     baseline(hub)  # no workflow run yet
     hub.runs = [
         hub.run(20, "a/ok", a1), hub.run(19, "a/ok", a1),
@@ -225,7 +226,6 @@ def test_GH_41_branch_ci_gives_each_branchs_finished_ci_on_its_latest_commit(hub
         hub.run(11, "r/run", "cd" * 20, status="in_progress"),
         hub.run(10, "a/ok", a0, conclusion="failure"),
     ]
-    stream = hub.stream()
     hub.refresh()
     got = [e for e in stream.take(7) if e["name"].startswith("github.branch.")]
     by = {e["branch"]: e for e in got}

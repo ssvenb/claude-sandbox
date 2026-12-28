@@ -5,8 +5,8 @@ import type { JsonObject, SettingSpec } from '@ui/api/types';
 import { Field } from '@ui/components/settings/Field';
 import { slot } from '@ui/components/settings/slots';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { inForm } from '../../../../web/tests/unit/controls';
-import { serve } from '../../../../web/tests/unit/fixtures';
+import { inForm } from '@testing/controls';
+import { serve } from '@testing/fixtures';
 import manifest from '../../plugin.json';
 import { groupOf, isHostTokens, missing, tick } from '../../web/Permissions';
 

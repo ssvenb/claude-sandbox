@@ -1,6 +1,6 @@
 import { useId, type MouseEvent, type ReactNode } from 'react';
 import type { Item, RoleInfo, Session } from '../../api/types';
-import { tip } from '../../lib/items';
+import { keyOf, tip } from '../../lib/items';
 import { byOrchestrator, isGroupRun, monogram, projectName, resumeOf, roleFill, roleName, SAYS, titled, wholeTitle } from '../../lib/session';
 import { useToggletip } from '../../hooks/useToggletip';
 import { BusyButton } from '../common/BusyButton';
@@ -11,7 +11,7 @@ import { useDashboardActions } from './DashboardContext';
 /** An item on a session's row: opens in its own tab, which closes with the session. */
 export function SessionChips({ session, items }: { session: Session; items: Item[] }) {
   const { openItem } = useDashboardActions();
-  return <>{items.map((i, k) => <Chip key={k} item={i} onClick={e => openItem(e, i, session)} />)}</>;
+  return <>{items.map(i => <Chip key={keyOf(i)} item={i} onClick={e => openItem(e, i, session)} />)}</>;
 }
 
 /** What a running session is at right now: the messages waiting for its sandbox, the tool it
@@ -48,7 +48,7 @@ const named = (i: Item) => tip(i).split('\n').join(', ');
 export const isPull = (i: Item) => /^#\d+$/.test(i.ref ?? '');
 
 /** A window's badges: its role, the orchestrator that started it, its pull requests (one badge, with
- *  their count, opening the open one), its servers' lamps and the rest of its items (its VM, VM-72) by their icons. */
+ *  their count, opening the open one), its servers' lamps and the rest of its items (its VM) by their icons. */
 export function badgesOf(items: Item[], role?: RoleInfo | null, by?: string): Badge[] {
   const out: Badge[] = [];
   if (role) out.push({ kind: 'role', label: `Role: ${roleName(role)}`, monogram: monogram(roleName(role)), fill: roleFill(role.name) });
@@ -99,7 +99,7 @@ export function SessionWindow({ session: s, items, role, startedBy }: Props) {
   const { show, stop, remove, start, openItem } = useDashboardActions();
   const tip = useToggletip<HTMLElement, HTMLButtonElement, HTMLDivElement>();
   const cardId = useId();
-  // A project group's run started on a project (ORC-231): that project, and the branch it works on (WEB-308).
+  // A project group's run started on a project: that project, and the branch it works on (WEB-308).
   const on = isGroupRun(s) && s.project ? [projectName(s.project), s.branch].filter(Boolean).join(' · ') : '';
   const ended = s.exit !== null;
   const says = ended ? 'ended' : s.status ? SAYS[s.status] : '';
@@ -122,13 +122,13 @@ export function SessionWindow({ session: s, items, role, startedBy }: Props) {
         <div className={now.tool ? 'doing tool' : 'doing'}>{now.text.slice(0, LINE)}</div>
         {on && <div className="branch mono">{on}</div>}
         <div className="badges">
-          {badges.map((b, k) => {
+          {badges.map(b => {
             const cls = ['badge', b.kind, b.tone].filter(Boolean).join(' ');
             const inner = <><Drawn b={b} />{b.count ? <b>{b.count}</b> : null}</>;
             const item = b.item;
             return item
-              ? <a key={k} className={cls} href={item.url} target="_blank" rel="noopener" aria-label={b.label} onClick={e => openItem(e, item, s)}>{inner}</a>
-              : <span key={k} className={cls} aria-label={b.label} title={b.monogram ? b.label : undefined} style={b.fill ? { background: b.fill } : undefined}>{inner}</span>;
+              ? <a key={keyOf(item)} className={cls} href={item.url} target="_blank" rel="noopener" aria-label={b.label} onClick={e => openItem(e, item, s)}>{inner}</a>
+              : <span key={b.kind} className={cls} aria-label={b.label} title={b.monogram ? b.label : undefined} style={b.fill ? { background: b.fill } : undefined}>{inner}</span>;
           })}
         </div>
       </article>

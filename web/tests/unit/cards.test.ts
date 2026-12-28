@@ -5,7 +5,7 @@ import type { FieldProps } from '@ui/components/settings/Field';
 const field = (label: string, key = label.toLowerCase(), description = ''): FieldProps =>
   ({ spec: { label, key, description }, slot: { get: () => undefined, set: () => {} }, name: key });
 const card = (over: Partial<CardSpec> = {}): CardSpec =>
-  ({ key: 'k', title: 'GitHub', description: 'Pull requests', fields: [field('Token'), field('Owner', 'owner', 'whose repos')], ...over });
+  ({ key: 'k', title: 'Forge', description: 'Pull requests', fields: [field('Token'), field('Owner', 'owner', 'whose repos')], ...over });
 
 describe('cards', () => {
   it('keeps everything without a filter', () => {
@@ -13,7 +13,7 @@ describe('cards', () => {
   });
 
   it("keeps all of a card whose title or description matches, or what it is also found by", () => {
-    expect(filtered(card(), 'github')).toEqual({ hidden: false, hit: true, hiddenFields: [false, false] });
+    expect(filtered(card(), 'forge')).toEqual({ hidden: false, hit: true, hiddenFields: [false, false] });
     expect(filtered(card(), 'pull')).toMatchObject({ hit: true });
     expect(filtered(card({ more: ' briefing' }), 'brief')).toMatchObject({ hit: true });
   });

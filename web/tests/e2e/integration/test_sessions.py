@@ -1,5 +1,5 @@
 """The web UI in a real browser (a session from its first message: its card, its window, its tab and lamp, and what waits on you), on the dashboard of
-web/tests/e2e/conftest.py (`board`)."""
+tests/support/board.py (`board`)."""
 import json
 
 from support.browser import (
@@ -46,6 +46,7 @@ def test_the_first_message_is_a_card_with_its_project_and_start_button_under_the
 
 def test_a_running_session_is_a_window_with_its_stop_button_top_right(board):
     board.resume()
+    board.wait_for_selector(".window.idle")  # its window is there before its agent has said how it is doing
     # How it is doing is the colour along its top, and nothing else: no dot, no word for it (WEB-320).
     assert board.query_selector(".window > .dot, .window > .lamp, .window .spin, .window .state") is None and "Idle" not in board.inner_text(".window")
     # A strip cut to the card's own rounded shape: a layer as large as the card, painted 4px deep.
@@ -149,4 +150,4 @@ def test_the_first_message_is_written_while_the_sandbox_starts_and_sent_when_it_
     assert sent == ["change main", "and a second one"]  # in the order they were written
     assert tab.title() == "change main · proj"
     tab.click(".boot summary")  # the boot's output is kept, folded away
-    assert "🔐 gh auth login" in tab.inner_text(".boot pre")
+    assert "🔐 signed in" in tab.inner_text(".boot pre")

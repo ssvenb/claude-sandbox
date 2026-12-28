@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from acceptance.ci_tree import PAGES
+
 ROOT = Path(__file__).resolve().parents[2]
 PLACES = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]  # in the order GitHub looks
 OWNER = r"@[\w-]+(/[\w.-]+)?|[^@\s]+@[^@\s]+"  # a user, a team, an email address
@@ -66,13 +68,17 @@ def test_the_rule_the_tests_below_judge_by_gives_what_githubs_documentation_says
     assert owners(text, path) == expected
 
 
-def test_ci_31_one_person_owns_every_file_outside_plugins():
-    """CI-31: every file there is, and those a pull request may add: at the root, beside `plugins/` with a like
-    name, in a `plugins` folder elsewhere, and a CODEOWNERS file in each place GitHub looks."""
+APPROVED = ("plugins/", "web/")  # what CI merges by itself once it is approved (CI-25)
+
+
+def test_ci_31_one_person_owns_every_file_outside_plugins_and_web():
+    """CI-31: every file there is, and those a pull request may add: at the root, beside the two folders with a like
+    name, in a folder of their name elsewhere, and a CODEOWNERS file in each place GitHub looks."""
     text = code_owners()
-    paths = [p for p in tracked() if not p.startswith("plugins/")] + PLACES + [
-        "new", ".new", "new/deeply/nested.py", ".github/workflows/new.yml", "plugins", "plugins.md", "plugins-new/a.py",
-        "Plugins/a.py", "web/plugins/a.py", "web/src/plugins/deeply/nested.ts", ".github/plugins/a.py", "docs/plugins"]
+    paths = [p for p in tracked() if not p.startswith(APPROVED)] + PLACES + [
+        "new", ".new", "new/deeply/nested.py", ".github/workflows/new.yml", "docs/plugins", "docs/web", "spec/SECURITY.md"] + [
+        f"{where}{name}{below}" for name in ("plugins", PAGES) for where, below in (("", ""), ("", ".md"), ("", "-new/a.py"), ("src/", "/a.py"), ("drivers/", "/deeply/a.py"), (".github/", "/a.py"))] + [
+        "Plugins/a.py", "Web/a.ts"]
     found = {p: owners(text, p) for p in paths}
     without = [p for p, named in found.items() if not named]
     assert not without, f"no code owner: {without[:10]}"
@@ -81,12 +87,12 @@ def test_ci_31_one_person_owns_every_file_outside_plugins():
     assert re.fullmatch(r"@[\w-]+", min(named)[0]), f"a team or an email address, not a person's account: {named}"
 
 
-def test_ci_31_no_file_under_plugins_has_a_code_owner():
-    """CI-31: every file there is, and those a pull request may add, a CODEOWNERS file and a nested `plugins`
-    folder of a plugin included."""
+def test_ci_31_no_file_under_plugins_or_web_has_a_code_owner():
+    """CI-31: every file there is, and those a pull request may add, a CODEOWNERS file, a nested folder of the same name and
+    a `spec/` folder with security requirements included."""
     text = code_owners()
-    paths = [p for p in tracked() if p.startswith("plugins/")] + [
-        "plugins/new", "plugins/.new", "plugins/new/plugin.py", "plugins/new/deeply/nested/a.ts",
-        "plugins/new/plugins/a.py", "plugins/new/.github/CODEOWNERS", "plugins/CODEOWNERS"]
+    paths = [p for p in tracked() if p.startswith(APPROVED)] + [f"{top}{below}" for top in APPROVED for below in (
+        "new", ".new", "new/x.py", "new/deeply/nested/a.ts", "new/plugins/a.py", "new/.github/CODEOWNERS", "CODEOWNERS", "spec/SECURITY.md", "new/spec/SECURITY.md",
+        "new/spec/models/new/new.smt2")]
     owned = {p: named for p in paths if (named := owners(text, p))}
-    assert not owned, f"code owners under plugins/: {dict(list(owned.items())[:10])}"
+    assert not owned, f"code owners: {dict(list(owned.items())[:10])}"

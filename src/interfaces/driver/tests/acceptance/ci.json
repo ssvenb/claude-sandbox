@@ -1,0 +1,7 @@
+{
+  "parts": [
+    {"part": "the rest"},
+    {"part": "a run's plan", "take": ["acceptance/test_run_plan.py", "acceptance/test_run_plan_job.py", "acceptance/test_job_executor.py"], "dist": "load"},
+    {"part": "the settings and what goes by them", "take": ["acceptance/test_settings.py", "acceptance/test_what_is_saved.py", "acceptance/test_own_identity_plan.py"], "dist": "load", "apt": "faketime"}
+  ]
+}

@@ -1,41 +1,45 @@
 """Fixtures and helpers of the acceptance tests of REQUIREMENTS.md › Plugins › orchestrator › Event
 triggers (ORC-269..ORC-276) and SECURITY.md (ORC-283, ORC-111), test_triggers_*.py (conftest.py
-hands them their fixtures `hub` and `lead`): the delegation service delivering the events the polling service sends it to the
+hands them their fixtures `hub` and `lead`): the orchestrator driver delivering the events the polling service sends it to the
 live sessions on the event's branch, as each session's role's `triggers` in `roles.json` say.
 
 The whole way, with no orchestrator run open at all (ORC-271): HOME's sandbox service (the session
 daemon, tests/stubs/chat_run.py standing in for each run), HOME's polling service (a stand-in job's,
-support.poll: the plugins are tested on their own) whose source `github/pulls` of project app has an
-events function answering what the test has it emit, and HOME's delegation service
-(drivers/orchestrator) in this test's process. Sessions are started as the web UI starts them
+acceptance/polling.py: the plugins are tested on their own) whose source `a-plugin/pulls` of project app has an
+events function answering what the test has it emit, and HOME's delegation service and orchestrator
+driver (drivers/orchestrator), each a process of its own. Sessions are started as the web UI starts them
 (`held.run`), each run's record (SET-82) written as run.sh writes it when the run is created. What a
 session is sent is what its conversation on the sandbox service shows: the `user` messages after its
-task; the delegation service's log, its standard error.
+task; the orchestrator driver's log, its standard error.
 """
 import json
 import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
-from support.harness import REPO, host_environment, load
+from support.harness import REPO
 
-from acceptance.delegation_service import InProcess, run_env
-from acceptance.services import SANDBOX, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
-from interfaces.driver.host import config, sessions
+from acceptance.delegation_service import Delegating, entering, reaching, run_env
+from acceptance.planning import Planner
+from acceptance.polling import Served
+from acceptance.services import host_environment, SANDBOX, STATE, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
+from interfaces.driver.host import sessions
+from interfaces.driver.host.config import default_agent
+from acceptance.services import needs_services
 
-main = load("drivers/orchestrator/main.py")
 STUB = REPO / "tests/stubs/chat_run.py"
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
 LEAD = "abc123"  # an orchestrator's run, where a test opens one
 TASK = "look around"  # every session's first message: a turn that ends idle
 DEFAULT = ":default:"  # hub.start's target: the record's mark of the repo's default branch (SET-88); no branch's name
 
-PASSED, FAILED, APPROVED, PUSHED = "github.pr.ci-passed", "github.pr.ci-failed", "github.pr.approved", "github.pr.pushed"
+PASSED, FAILED, APPROVED, PUSHED = "a-plugin.pr.ci-passed", "a-plugin.pr.ci-failed", "a-plugin.pr.approved", "a-plugin.pr.pushed"
 OPAQUE = "made.up/Évent ✓"  # a name of no plugin's meaning (ORC-276)
 # Every event name app's source may emit, declared in its catalog from the start (POLL-42: an undeclared one is never sent).
-DECLARED = [PASSED, FAILED, APPROVED, PUSHED, "github.pr", "GITHUB.PR.CI-PASSED", OPAQUE]
+DECLARED = [PASSED, FAILED, APPROVED, PUSHED, "a-plugin.pr", "A-PLUGIN.PR.CI-PASSED", OPAQUE]
 
 
 def event(name=PASSED, branch="fix/x", **fields):
@@ -48,47 +52,46 @@ def trig(name, message):
 
 
 @pytest.fixture
-def hub(tmp_path, short_tmp, monkeypatch, capfd, request):
+def hub(tmp_path, short_tmp, monkeypatch, request, docker_env):
     """`hub.roles(roles)`: roles.json; `hub.start(run_id, role, branch=…, project=…, task=…)`: a session
     of a new run (its record written first, as run.sh writes it); `hub.fire(events, until)`: app's
     source emitting `events` on each call, called again every second until `until()` holds;
     `hub.sent(sid)`: what the session was sent after its task; `hub.restart()`: the delegation
-    service started anew; `hub.err()`: its log so far; `hub.served`: the polling service."""
-    from support.poll import Served
+    service and the orchestrator driver started anew (`hub.service`, a Delegating); `hub.err()`: the
+    driver's log so far; `hub.served`: the polling service; `hub.enter()`: what the test wrote into `hub.settings` entered (entered.py)."""
+    needs_services()
     settings = tmp_path / "settings"
     (settings / "projects").mkdir(parents=True)
     (settings / "groups").mkdir()
-    for name in ("app", "blog", "web"):
+    for name in ("app", "blog", "shop"):
         (settings / f"projects/{name}.json").write_text(json.dumps({"group": "work"}))
     (settings / "groups/work.json").write_text("{}")
     (settings / "settings.json").write_text(json.dumps({"groups": ["work"]}))
     (settings / "roles.json").write_text("{}")
-    docker = tmp_path / "bin/docker"
-    docker.parent.mkdir()
-    docker.write_text("#!/bin/sh\n")
-    docker.chmod(0o755)
-    home = short_tmp / "home"  # short: the services' sockets under it
-    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
-    monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
-    monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
+    home = short_tmp / "home"
+    for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:{Path(sys.executable).parent}:/usr/bin:/bin")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(settings))
     for name in ("XDG_STATE_HOME", "SANDBOX_DELEGATION_DIR", "PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         monkeypatch.delenv(name, raising=False)
     host_environment(home, os.environ)
     prepare(home, dict(os.environ))  # the service key (SVC-29)
-    monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])
-    daemon = service_daemon(home, SANDBOX, dict(os.environ))
+    executors = [Planner(home)]  # the stack's executor for the runs' plans (USR-02) and the settings (USR-19); for the polling service `served` has another
+    request.addfinalizer(lambda: executors[-1].stop())
+    daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}, executor=False)  # what the stand-in run goes by is in its container's environment
     if daemon is not None:
         request.addfinalizer(daemon.stop)
+    enter = entering(home, settings, request)
     (tmp_path / "poll").mkdir()
-    served = Served(tmp_path / "poll", monkeypatch, env=dict(os.environ))
+    served = Served(tmp_path / "poll", monkeypatch, dict(os.environ))
     request.addfinalizer(served.stop)
     world = served.world
-    world.project("app", sources=(("github", "pulls", 3600),))
-    world.emits("app", "github", "pulls", events=[], declared=DECLARED)
-    world.project("blog", sources=(("github", "pulls", 5),))  # polled every 5 s once asked: its wants seen (ORC-111)
-    world.project("web", sources=(("github", "pulls", 5),))
+    world.project("app", sources=(("a-plugin", "pulls", 3600),))
+    world.emits("app", "a-plugin", "pulls", events=[], declared=DECLARED)
+    world.project("blog", sources=(("a-plugin", "pulls", 5),))  # polled every 5 s once asked: its wants seen (ORC-111)
+    world.project("shop", sources=(("a-plugin", "pulls", 5),))
     held = sessions.connect()
     env = {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
 
@@ -96,49 +99,47 @@ def hub(tmp_path, short_tmp, monkeypatch, capfd, request):
         pass
     h = Hub()
     h.held, h.served, h.world, h.env, h.settings, h.home = held, served, world, env, settings, home
-    h.service = InProcess(main, held, home)
+    h.service = Delegating(home, command=[sys.executable, str(STUB)])
 
     def cleanup():
-        if h.service is not None:
-            h.service.stop()
+        h.service.stop()
         try:
             for s in held.list():
                 held.remove(s["id"])
-        finally:
-            held.spawn = False
-            try:
-                held.shutdown()
-            except Exception:  # noqa: BLE001 - HOME's sandbox service, stopped by its finalizer
-                pass
+        except Exception:  # noqa: BLE001 - HOME's sandbox service, gone before
+            pass
     request.addfinalizer(cleanup)
 
-    def roles(given):
+    def roles(given, lays=False):
+        """`given` is what the user has of roles; with `lays`, though no save takes it (USR-19)."""
         (settings / "roles.json").write_text(json.dumps(given))
-    h.roles = roles
+        enter(lays)
+    h.roles, h.enter = roles, enter
 
     def record_file(run_id):
-        return config.pinned_file(env, run_id)
+        return home / STATE / "runs" / f"{run_id}.json"  # where the sandbox service keeps it (SVC-10, SBX-17)
     h.record_file = record_file
 
-    def start(run_id, role="coder", branch="fix/x", project="app", task=TASK, parent="", target=None):
+    def start(run_id, role="coder", branch="fix/x", project="app", task=TASK, parent="", target=None, group=""):
         """A session of a new run `run_id`, idle after its task: its summary. Its record, as run.sh
         keeps it when it creates the run (SET-78, SET-82), works on `branch`, else its own branch; its
         target (SET-88): `"target": <target>` for a name, `"target_default": true` for DEFAULT, none
-        for None (a record created before SET-88)."""
-        own = f"claude-code/20261221-{run_id}"
+        for None (a record created before SET-88). With `group`, that group's run on `project`, as an orchestrating
+        role's is (ORC-231; as a project's run it is refused, ORC-157)."""
+        own = f"an-agent/20261221-{run_id}"
         path = record_file(run_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         aimed = {} if target is None else {"target_default": True} if target == DEFAULT else {"target": target}
-        path.write_text(json.dumps({"agent": "claude", "profile": "", "created": "20261221", "branch": own,
-                                    "project": project, "group": "", "works_on": branch or own, "role": role,
+        path.write_text(json.dumps({"agent": default_agent(), "profile": "", "created": "20261221", "branch": own,
+                                    "project": project, "group": group, "works_on": branch or own, "role": role,
                                     "parent": parent, "started": "2026-12-21T10:00:00Z", **aimed}))
-        s = held.run(project, "run", run_id, role=role, branch=branch, task=task, env=env, parent=parent)["session"]
+        s = held.run(project, "run", run_id, role=role, branch=branch, task=task, env=env, parent=parent, group=group)["session"]
         h.until(lambda: held.get(s["id"])["status"] == "idle", 30)
         return s
     h.start = start
 
-    def resume(run_id, role="coder", branch="fix/x", project="app"):
-        s = held.run(project, "resume", run_id, role=role, branch=branch, env=env)["session"]
+    def resume(run_id, role="coder", branch="fix/x", project="app", group=""):
+        s = held.run(project, "resume", run_id, role=role, branch=branch, env=env, group=group)["session"]
         h.until(lambda: held.get(s["id"])["status"] == "idle", 30)
         return s
     h.resume = resume
@@ -168,7 +169,7 @@ def hub(tmp_path, short_tmp, monkeypatch, capfd, request):
         """App's source answering with an events function that returns `events` on each call, called
         again every second (a refresh, as a client asks it) until `until_()` holds; whether it did. With
         no `until_`, called three times, a second apart."""
-        world.emits(project, "github", "pulls", events=events, declared=DECLARED)
+        world.emits(project, "a-plugin", "pulls", events=events, declared=DECLARED)
         client = served.client()
         end_ = time.monotonic() + (within if until_ else 3)
         while time.monotonic() < end_:
@@ -183,18 +184,11 @@ def hub(tmp_path, short_tmp, monkeypatch, capfd, request):
     h.fire = fire
 
     def restart():
-        """The delegation service stopped and started again, in the same HOME."""
-        h.service.stop()
-        h.service = None
-        h.service = InProcess(main, held, home)
+        """The delegation service and the orchestrator driver stopped and started again, in the same HOME."""
+        h.service.restart()
     h.restart = restart
 
-    said = []
-
-    def err():
-        said.append(capfd.readouterr().err)
-        return "".join(said)
-    h.err = err
+    h.err = h.service.orchestrator.said
     yield h
 
 
@@ -204,7 +198,7 @@ def has(sent, marker):
 
 def worker_pids(world, project):
     lines = world.log.read_text().splitlines() if world.log.exists() else []
-    return [int(line.split()[5]) for line in lines if line.startswith(f"worker {project} github pulls ")]
+    return [int(line.split()[5]) for line in lines if line.startswith(f"worker {project} a-plugin pulls ")]
 
 
 def note_of(text):
@@ -213,12 +207,13 @@ def note_of(text):
 
 
 class Agent:
-    """An orchestrator's agent: its MCP server on its run's socket."""
+    """An orchestrator's agent: its MCP server in its run's container."""
 
-    def __init__(self, directory):
+    def __init__(self, container):
+        self.container = container  # its token's file is there as long as this is
         self.proc = subprocess.Popen([sys.executable, str(MCP)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                                     env={**os.environ, "SANDBOX_LIB": str(REPO / "src"), "DELEGATION_DIR": directory})
-        self.calls = iter(range(1, 10**6))
+                                     env=container.env())
+        self.calls, self.reached = iter(range(1, 10**6)), False
 
     def send(self, name, **arguments):
         mine = next(self.calls)
@@ -235,6 +230,9 @@ class Agent:
         return (text if result.get("isError") else json.loads(text)), bool(result.get("isError"))
 
     def tool(self, name, **arguments):
+        if not self.reached:
+            self.reached = True
+            reaching(self.tool)
         return self.receive(self.send(name, **arguments))
 
     def settle(self):
@@ -255,8 +253,7 @@ class Agent:
 def lead(hub, request):
     """An orchestrator run LEAD (role lead, orchestrating group work) opened on the delegation service,
     and its agent."""
-    directory = hub.service.driver.open(LEAD, run_env(hub.env, role="lead"))
-    agent = Agent(directory)
+    agent = Agent(hub.service.driver.open(LEAD, run_env(hub.env, role="lead")))
     request.addfinalizer(agent.close)
     return agent
 

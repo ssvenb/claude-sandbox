@@ -1,30 +1,27 @@
-"""Acceptance tests of REQUIREMENTS.md's Web UI › Installation and launch, › Demo servers behind sign-in
-and › VS Code, and SECURITY.md's Web UI › Network exposure, › Demo servers behind sign-in: where the
-web UI server listens, which Host and Origin it answers (SEC-75), the pages unbuilt, a demo's
-subdomain, and a run's VS Code under /plugins/vs-code/. Each through the server's own interface: the
-server started as a process (drivers/web/main.py), asked over HTTP with the Host and Origin a browser
-would send; VS Code's container through the stand-in docker the shared fixtures give."""
+"""Acceptance tests of REQUIREMENTS.md's Web UI › Installation and launch, and SECURITY.md's
+Web UI › Network exposure: where the web UI server listens, which Host and Origin it answers (SEC-75), the
+pages unbuilt (a session's demo: test_demos.py). Each through the server's own interface: the
+server started as a process (main.py), asked over HTTP with the Host and Origin a browser would send. A run's editor behind it is among the real plugins' tests: tests/real/acceptance/pages/."""
 import http.client
 import json
 import os
 import shutil
 import socket
-import stat
 import subprocess
 import sys
 import tempfile
-import threading
-import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from support.harness import REPO, checkout, host_environment
-from support.web import FAKE_DOCKER
+from support.harness import REPO, checkout, load
 
-from acceptance.services import POLL, SANDBOX, service_daemon
-from interfaces.driver.host import views
-from services.sandbox.host import client as session_client
+from acceptance import demos
+from acceptance.entered import served
+from acceptance.services import (BLOCKS, POLL, PORTS, SANDBOX, Block, drop_block, free,
+                                 host_environment, needs_services, new_block, service_daemon)
+
+vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
+DOCKER, Running, listed = vscode_run.DOCKER, vscode_run.Running, vscode_run.listed
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -35,43 +32,41 @@ POLLING: dict = {}  # each HOME's polling daemon (POLL-01), which a test may sta
 
 
 def polling_from(home: Path, root: Path) -> None:
-    """HOME's polling daemon started again from the checkout `root`, as its unit would run it there:
+    """HOME's polling daemon, and the user's job executor beside it, started again from the checkout `root`, as their units
+    would run them there:
     its jobs run that checkout's plugins (SEC-28); none where the checkout has no unit for it."""
-    from acceptance.services import Daemon, manifest
     old = POLLING.pop(home, None)
     if old is not None:
         old.stop()
-    if manifest(POLL[0], root) is not None:
-        POLLING[home] = Daemon(home, {**os.environ, "HOME": str(home)}, name=POLL[1], root=root, folder=POLL[0]).start()
+    POLLING[home] = service_daemon(home, POLL, {**os.environ, "HOME": str(home)}, root=root)
 
 
 @pytest.fixture
 def home():
-    """A HOME with a short path (the services' sockets are under it): one project, "proj", in the
-    default settings directory, and the host services' environment file. The services the server
+    """A HOME with a short path (the services' sockets are under it): one project, "proj", entered (acceptance/entered.py), and the host services' environment file. The services the server
     started are stopped at the end."""
+    needs_services()
+    block = new_block()
     path = Path(tempfile.mkdtemp(prefix="sbt-", dir="/tmp"))
     settings = path / ".config/claude-sandbox"
     (settings / "projects").mkdir(parents=True)
     (settings / "settings.json").write_text(json.dumps({"groups": ["work"]}))
     (settings / "projects/proj.json").write_text(json.dumps({"group": "work"}))
-    host_environment(path, {"PATH": os.environ["PATH"]})
+    # The sandbox service goes by the Docker of its own environment, whatever a run's says (RTM-02): the stand-in a test puts in HOME's bin/ and whose engine
+    # it links as HOME's engine.sock; until then none, and never this machine's.
+    its = {"PATH": f"{path}/bin:{os.environ['PATH']}", "HOME": str(path), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": f"unix://{path}/engine.sock"}
+    host_environment(path, its)
     # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer
     # (INST-142: no process of the sandbox starts one).
-    sandbox = service_daemon(path, SANDBOX, {**os.environ, "HOME": str(path)})
+    sandbox = service_daemon(path, SANDBOX, {**os.environ, **its})
     # And its polling service's, where the checkout has its unit (POLL-01: no client starts one).
     POLLING[path] = service_daemon(path, POLL, {**os.environ, "HOME": str(path)})
+    credentials = served(path, {**os.environ, **its}, REPO)
     yield path
-    for d in (sandbox, POLLING.pop(path, None)):
+    for d in (sandbox, POLLING.pop(path, None), credentials):
         if d is not None:
             d.stop()
-    state = path / ".local/state/claude-sandbox"
-    for stop in (lambda: views.connect(state / "poll", env={"HOME": str(path)}).shutdown(),
-                 lambda: session_client.Client(state / "sessions", spawn=False).shutdown()):
-        try:
-            stop()
-        except Exception:  # noqa: BLE001 - none started, or gone already
-            pass
+    drop_block(block)
     shutil.rmtree(path, ignore_errors=True)
 
 
@@ -113,9 +108,10 @@ def server(home):
 
 
 def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port of the test's own block (services.py) that is no service's: one the kernel picked, let go again, it may give another process meanwhile."""
+    port = BLOCKS[-1].first + len(PORTS)
+    assert port < BLOCKS[-1].first + Block.SIZE and free(port), f"the check itself: {port} is taken"
+    return port
 
 
 def ask(port, path="/api/projects", host=None, origin=None, method="GET", body=None, address="127.0.0.1", **headers):
@@ -143,6 +139,12 @@ def ipv4_addresses() -> list[str]:
     except OSError:
         return []
     return [a for a in out.split() if ":" not in a and not a.startswith("127.")]
+
+
+def still_there(before: list[str]) -> list[str]:
+    """Those of `before`, taken before the server started, that the machine still has: a Docker network of another test's comes and goes, its address with it."""
+    now = ipv4_addresses()
+    return [a for a in before if a in now]
 
 
 # --- Installation and launch: where it listens -----------------------------------------------------
@@ -190,32 +192,23 @@ def test_WEB_255_WEB_14_bind_0_0_0_0_listens_on_every_IPv4_interface(server):
     assert started.port, started.said
     assert ask(started.port)[0] == 200
     for address in addresses:
-        status, said, _ = ask(started.port, host=f"{address}:{started.port}", address=address)
+        try:
+            status, said, _ = ask(started.port, host=f"{address}:{started.port}", address=address)
+        except OSError as e:
+            assert not still_there([address]), (address, e)
+            continue
         assert status == 200, (address, said)
 
 
 @pytest.mark.parametrize("bind", ["192.0.2.1", "no-such-name.invalid"])
 def test_WEB_13_bind_off_loopback_without_insecure_no_login_is_refused(server, bind):
     """WEB-13: --bind an address off loopback, or a name that resolves to no address, without
-    --insecure-no-login: the server refuses to start, naming serve-oauth.py and --insecure-no-login,
+    --insecure-no-login: the server refuses to start, naming `./install.sh --sign-in` and --insecure-no-login,
     with exit status 2."""
     started = server("--port", 0, "--bind", bind)
     assert started.port is None, started.line
     assert started.proc.returncode == 2, started.said
-    assert "serve-oauth.py" in started.said and "--insecure-no-login" in started.said, started.said
-
-
-def test_WEB_235_projects_naming_another_directory_exits_with_status_2(server, home):
-    """WEB-235: --projects naming another directory than the environment file's projects directory:
-    the server refuses to start with exit status 2, naming both directories and the environment file."""
-    other = home / "other"
-    other.mkdir()
-    started = server("--port", 0, "--projects", other)
-    assert started.port is None, started.line
-    assert started.proc.returncode == 2, started.said
-    said = started.said.replace("\n", " ")
-    assert str(other) in said and str(home / ".config/claude-sandbox/projects") in said, said
-    assert str(home / ".config/claude-sandbox/environment") in said, said
+    assert "./install.sh --sign-in" in started.said and "--insecure-no-login" in started.said, started.said
 
 
 # --- Network exposure: the Host and Origin it answers (SEC-75) -------------------------------------
@@ -271,16 +264,31 @@ def test_WEB_242_SEC_75_on_loopback_the_machines_host_name_is_not_accepted(loopb
         assert ask(loopback, host=host)[0] == 403, host
 
 
-def test_WEB_242_off_loopback_the_machines_names_and_addresses_are_accepted(server):
-    """WEB-242: --bind 0.0.0.0: the machine's host name, <host name>.local and each IPv4 address of
-    the machine are accepted, besides 127.0.0.1 and localhost."""
+def test_WEB_242_off_loopback_the_hosts_names_and_any_ipv4_address_are_accepted(server, home):
+    """WEB-242: --bind 0.0.0.0: the host's name, as the environment file has it (INST-88: in the server's container the machine says another), <host name>.local and any IPv4 address
+    written as its four numbers, whether or not the server finds it on an interface of its own, are accepted, besides 127.0.0.1 and localhost; a name that only looks like one is not."""
+    file = home / ".config/claude-sandbox/environment"
+    file.write_text("SANDBOX_HOST_NAME=the-users-host\n")
+    addresses = ipv4_addresses()
     started = server("--port", 0, "--bind", "0.0.0.0", "--insecure-no-login")
     assert started.port, started.said
-    name = socket.gethostname()
-    for host in ("127.0.0.1", "localhost", name, f"{name}.local", f"{name}:{started.port}", *ipv4_addresses()):
+    name = "the-users-host"
+    for host in ("127.0.0.1", "localhost", name, f"{name}.local", f"{name}:{started.port}", *still_there(addresses), "192.0.2.7", "192.0.2.7:8787", "10.255.0.1"):
         status, said, _ = ask(started.port, host=host)
-        assert status == 200, (host, said)
-    assert ask(started.port, host="evil.example")[0] == 403
+        assert status == 200, f"WEB-242: {host}: {said}"
+    for host in ("evil.example", "192.0.2.7.evil.example", "192.0.2", "192.0.2.256", "1.192.0.2.7", "192.0.2.7x"):
+        assert ask(started.port, host=host)[0] == 403, f"SEC-75: {host}"
+
+
+def test_WEB_242_WEB_336_a_bind_address_that_is_the_hosts_alone_is_accepted_as_a_name(server):
+    """WEB-242, WEB-336, WEB-05: --bind HOST, --port and --allow-host as install.sh was given them: HOST, with whatever port, is a name of the server's; another address of the host's is none."""
+    if (address := demos.own_address()) is None:
+        pytest.skip("this machine has no IPv4 address off loopback")
+    started = server("--port", 0, "--bind", address, "--insecure-no-login", "--allow-host", "a.test")
+    assert started.port, started.said
+    for host in (address, f"{address}:1", "a.test", "localhost"):
+        assert ask(started.port, host=host, address=address)[0] == 200, f"WEB-242: {host}"
+    assert ask(started.port, host="192.0.2.7", address=address)[0] == 403
 
 
 def test_WEB_242_bind_a_name_accepts_that_name(server):
@@ -310,22 +318,18 @@ def test_WEB_05_each_allow_host_name_is_accepted_with_or_without_a_port(loopback
 
 def test_WEB_122_allow_host_dot_domain_accepts_any_name_under_it(loopback):
     """WEB-122: --allow-host .example.com: any Host that, without its port, ends in .example.com is
-    accepted; one that merely contains it, or ends in it without the dot, is not."""
+    accepted, but one of a demo's form, which is answered as a demo's (WEB-249) and never with the web UI's
+    own; one that merely contains it, or ends in it without the dot, is not."""
     for host in ("a.example.com", "x.y.example.com:8443", "box.example.com"):
         status, said, _ = ask(loopback, host=host)
         assert status == 200, (host, said)
     for host in ("example.com.evil.example", "evilexample.com", "example.com.", "evil.example"):
         assert ask(loopback, host=host)[0] == 403, host
-
-
-def test_WEB_25_a_demo_subdomain_of_each_accepted_name_is_accepted(loopback):
-    """WEB-25: a Host <RUN_ID>-<port>.<name> is accepted for each name the server accepts (its own,
-    WEB-242; --allow-host's, WEB-05), not for another name."""
-    for host in ("0a1b2c-3000.localhost", "0a1b2c-3000.127.0.0.1", "0a1b2c-5173.a.test:8443", "abc123-80.b.test"):
-        status, said, _ = ask(loopback, host=host)
-        assert status == 200, (host, said)
-    for host in ("0a1b2c-3000.evil.example", "0a1b2c-3000.a.test.evil.example"):
-        assert ask(loopback, host=host)[0] == 403, host
+    status, said, _ = ask(loopback, host="0a1b2c-3000.box.example.com:8443")
+    assert status == 502, f"WEB-122, WEB-249: a demo's name under it is answered {status}: {said[:300]}"
+    # Under .example.com itself, which is no name the server accepts: 502 or SEC-75's 403, not said which.
+    status, said, _ = ask(loopback, host="0a1b2c-3000.example.com")
+    assert status in (403, 502), f"WEB-122: a demo's name is answered {status}: {said[:300]}"
 
 
 @pytest.mark.parametrize("host", ["evil.example", "evil.example:8787", "127.0.0.1.evil.example", ""])
@@ -334,7 +338,7 @@ def test_SEC_75_a_foreign_host_is_answered_403_and_acted_on_not(loopback, host):
     not acted on: the session it asks for is not started."""
     status, _, _ = ask(loopback, "/api/sessions", host=host, method="POST", body={"project": "proj", "kind": "run"})
     assert status == 403
-    for path in ("/", "/chat", "/api/state", "/plugins/vs-code/0a1b2c/"):
+    for path in ("/", "/chat", "/api/state", "/plugins/a-plugin/0a1b2c/"):
         assert ask(loopback, path, host=host)[0] == 403, path
     status, said, _ = ask(loopback, "/api/state")
     assert status == 200 and json.loads(said)["sessions"] == [], said
@@ -365,7 +369,7 @@ def test_SEC_75_a_websocket_from_another_origin_or_host_is_refused(loopback):
     """SEC-75: a WebSocket whose Origin or Host the server does not accept is not opened (closed with
     1008 before it is accepted: the browser sees the handshake refused, 403)."""
     for origin, host in (("http://evil.example", None), (None, "evil.example")):
-        status, said, _ = ask(loopback, "/plugins/vs-code/0a1b2c/", host=host, origin=origin, **UPGRADE)
+        status, said, _ = ask(loopback, "/plugins/a-plugin/0a1b2c/", host=host, origin=origin, **UPGRADE)
         assert status == 403, (origin, host, status, said)
 
 
@@ -377,18 +381,16 @@ UPGRADE = {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Versi
 
 def test_WEB_09_unbuilt_pages_are_answered_503_naming_how_to_build_them(server, tmp_path):
     """WEB-09: a checkout whose web pages are not built (no web/dist): a request for a page (/,
-    /chat, /panel, /page) that SEC-75 lets through is answered 503 with a text naming ./install.sh and
+    /chat, /panel, /page) that SEC-75 lets through is answered 503 with a text naming
     `npm ci && npm run build` in web; one SEC-75 refuses stays 403."""
-    made = checkout(tmp_path / "checkout")
-    shutil.copytree(REPO / "drivers/web", made.root / "drivers/web", symlinks=True,
-                    ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    made = checkout(tmp_path / "checkout").with_the_pages_driver()
     assert not (made.root / "web/dist").exists()
     started = server("--port", 0, main=made.root / "drivers/web/main.py")
     assert started.port, started.said
     for path in ("/", "/chat", "/panel", "/page"):
         status, said, _ = ask(started.port, path)
         assert status == 503, (path, status, said)
-        assert "./install.sh" in said and "npm ci && npm run build" in said and "web" in said, said
+        assert "npm ci && npm run build" in said and "web" in said, said
     assert ask(started.port, "/", host="evil.example")[0] == 403
 
 
@@ -396,9 +398,7 @@ def test_WEB_11_panel_and_page_are_answered_with_the_pages_as_chat_is(server, tm
     """WEB-11: the web UI picks its page by the address: /panel (a session's panel in a tab of its own)
     and /page (a plugin's page for a session) are answered as / and /chat are, with the built pages'
     index.html, the page picked by the browser from the rest of the address."""
-    made = checkout(tmp_path / "checkout")
-    shutil.copytree(REPO / "drivers/web", made.root / "drivers/web", symlinks=True,
-                    ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    made = checkout(tmp_path / "checkout").with_the_pages_driver()
     (made.root / "web/dist").mkdir(parents=True)
     (made.root / "web/dist/index.html").write_text("<!doctype html><title>the pages</title><div id=root></div>")
     started = server("--port", 0, main=made.root / "drivers/web/main.py")
@@ -408,307 +408,29 @@ def test_WEB_11_panel_and_page_are_answered_with_the_pages_as_chat_is(server, tm
         assert (status, said) == (200, "<!doctype html><title>the pages</title><div id=root></div>"), (path, status, said[:300])
 
 
-# --- Demo servers behind sign-in -------------------------------------------------------------------
-
-class Demo(BaseHTTPRequestHandler):
-    """A demo server: answers each request with the Cookie header it got, as JSON."""
-
-    def do_GET(self):  # noqa: N802 - http.server's name
-        body = json.dumps({"cookie": self.headers.get("Cookie"), "host": self.headers.get("Host")}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *_):
-        pass
+# What the build of the pages makes for them to load (WEB-340): by its suffix, its type.
+FILES = {"assets/index-a1b2.js": "javascript", "assets/index-a1b2.css": "css", "assets/letters-a1b2.woff2": "font", "favicon.svg": "svg"}
 
 
-@pytest.fixture
-def demo(home):
-    """A demo of run 0a1b2c's port 3000, published on this machine at 127.0.0.1:<its port>, as the
-    dev-server plugin says it is (DATA-09: its `live` item in the run's entry `items` of the plugin data
-    service, JSON text of the run's items, put as plugin:dev-server@<run> while the run is open, its
-    daemon answering in `home`): the project has dev-server on."""
-    from acceptance.services import ask as ask_service, data_daemon
-    served = ThreadingHTTPServer(("127.0.0.1", 0), Demo)
-    threading.Thread(target=served.serve_forever, daemon=True).start()
-    (home / ".config/claude-sandbox/projects/proj.json").write_text(
-        json.dumps({"group": "work", "plugins": {"dev-server": {"enabled": True}}}))
-    data = data_daemon(home, {**os.environ, "HOME": str(home), "PATH": os.environ["PATH"]})
-    port = served.server_address[1]
-    run = "0a1b2c-00000000"
-    try:
-        opened = ask_service(home, "open_run", {"run": run, "pid": os.getpid(), "env": {"HOME": str(home), "PATH": os.environ["PATH"]}})
-        assert "ok" in opened, f"open_run: {opened}"
-        put = ask_service(home, "put", {"scope": "run", "key": "items", "data": json.dumps([{
-            "run_id": "0a1b2c", "ref": "demo", "demo": True, "url": "//0a1b2c-3000.{hostport}/", "port": 3000,
-            "upstream": ["127.0.0.1", port], "title": "The run's checkout"}])}, f"plugin:dev-server@{run}")
-        assert "ok" in put, f"DATA-09: dev-server's item not kept: {put}"
-        yield port
-    finally:
-        served.shutdown()
-        if data is not None:
-            data.stop()
-
-
-@pytest.fixture
-def behind_sign_in(server):
-    """The server as serve-oauth.py starts it: on 127.0.0.1, its public name allowed, relaying demos."""
-    started = server("--port", 0, "--bind", "127.0.0.1", "--allow-host", "box.example.com",
-                     env={"SANDBOX_WEB_SUBDOMAINS": "1"})
-    assert started.port, started.said
-    return started.port
-
-
-def relayed(port, within=30, **kw):
-    """The demo's answer through the server, once the project's view has the demo (it comes with the
-    polling service's first look)."""
-    for _ in range(within * 5):
-        status, said, headers = ask(port, "/", host="0a1b2c-3000.box.example.com", **kw)
-        if status != 502:
-            return status, said
-        time.sleep(0.2)
-    raise AssertionError(f"never relayed: {status} {said}")
-
-
-def test_WEB_22_SEC_75_a_demo_gets_its_request_without_the_sign_ins_cookies(demo, behind_sign_in):
-    """WEB-22: behind serve-oauth.py, a request for a demo's subdomain is relayed to that demo after
-    removing every cookie whose name begins with _oauth2_proxy (the sign-in's, its split parts, its
-    CSRF cookie); the others reach it. SEC-75: the guard does not stand in its way (the demo's page
-    is on an origin of its own)."""
-    cookies = "_oauth2_proxy=signed; theirs=1; _oauth2_proxy_1=part; _oauth2_proxy_csrf=c; _oauth2_proxy_0=p; other=2"
-    status, said = relayed(behind_sign_in, Cookie=cookies, origin="https://0a1b2c-3000.box.example.com")
-    assert status == 200, said
-    got = json.loads(said)
-    assert got["host"] == "0a1b2c-3000.box.example.com"  # WEB-24: the Host as it came
-    kept = [c.strip() for c in (got["cookie"] or "").split(";") if c.strip()]
-    assert sorted(kept) == ["other=2", "theirs=1"], got
-    # Only the sign-in's cookies: no cookie at all reaches the demo as none.
-    status, said = relayed(behind_sign_in, Cookie="_oauth2_proxy=signed")
-    assert status == 200 and not json.loads(said)["cookie"], said
-
-
-def test_WEB_249_a_demo_subdomain_no_session_publishes_is_answered_502(home, behind_sign_in):
-    """WEB-249: behind serve-oauth.py, a request for a demo's subdomain naming a run and port that no
-    live session publishes is answered 502, saying so."""
-    status, said, _ = ask(behind_sign_in, "/", host="0a1b2c-3000.box.example.com")
-    assert status == 502, said
-    assert "0a1b2c" in said and "3000" in said and "not published" in said, said
-
-
-def test_WEB_23_behind_sign_in_a_demo_is_published_on_loopback_alone(sb, hosted):
-    """WEB-23 (with DEV-59): behind serve-oauth.py (SANDBOX_WEB_SUBDOMAINS, the web UI server on
-    127.0.0.1), a run's demo is published on 127.0.0.1 only, whatever address the web UI's runs were
-    given, and linked as its subdomain: the dev-server plugin's host stage, as a run of the web UI's
-    starts it, asked of the Docker it creates the demo container with."""
-    sb.env["SANDBOX_DEMO"] = "1"
-    docker = sb.docker(ports={"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]})
-    docker.running("sandbox-abc123", image="sha256:" + "a" * 64)
-    sb.config({"plugins": {"dev-server": {"command": "npm run dev -- --host 0.0.0.0 --port 5173", "port": 5173}}})
-    from acceptance.services import data_daemon, run_entries
-
-    def items():  # DATA-09: the runs' entries `items` of dev-server in the plugin data service
-        return [i for (_, key), text in run_entries(sb.home, "dev-server").items() if key == "items"
-                for i in json.loads(text)]
-    data = data_daemon(sb.home, sb._env({}))
-    try:
-        for bind in ("127.0.0.1", "0.0.0.0"):
-            s = hosted("dev-server", SANDBOX_WEB_BIND=bind, SANDBOX_WEB_SUBDOMAINS="1")
-            for _ in range(200):
-                if [i for i in items() if i.get("run_id") == "abc123"]:
-                    break
-                time.sleep(0.1)
-            [item] = items()
-            s.finish()
-            assert item["url"] == "//abc123-5173.{hostport}/" and item["upstream"][0] == "127.0.0.1"
-    finally:
-        if data is not None:
-            data.stop()
-    for create in docker.created():
-        assert create["HostConfig"]["PortBindings"] == {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": ""}]}
-    assert len(docker.created()) == 2
-
-
-# --- VS Code ---------------------------------------------------------------------------------------
-
-LOGGING_DOCKER = FAKE_DOCKER.replace(
-    "args = sys.argv[1:]\n",
-    "args = sys.argv[1:]\nopen(os.path.realpath(__file__) + '.log', 'a').write(json.dumps(args) + '\\n')\n", 1)
-
-
-def a_run(ui, run_id="0a1b2c", project="proj"):
-    """A session of run `run_id` of `project`, its mirror there (run.sh itself fails here, but the
-    session keeps its run id, as an ended run does): (session, mirror)."""
-    mirror = ui.tmp / f".agent-workspaces/{project}-20261112-{run_id}"
-    mirror.mkdir(parents=True)
-    s = json.load(ui("/api/sessions", json.dumps({"project": project, "kind": "resume", "run_id": run_id}).encode()))
-    assert s["run_id"] == run_id, s
-    return s, mirror
-
-
-def stand_in_docker(ui, script=LOGGING_DOCKER):
-    assert LOGGING_DOCKER != FAKE_DOCKER, "the shared stand-in docker changed: its calls are no longer logged"
-    docker = ui.tmp / "bin/docker"
-    docker.parent.mkdir(exist_ok=True)
-    docker.write_text(script)
-    docker.chmod(0o755)
-    return docker
-
-
-@pytest.mark.parametrize("deleted_by", ["the web UI", "the session daemon"])
-def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by):
-    """WEB-110: the run's VS Code server, started on the first request for it: its image
-    claude-sandbox-vscode built, and the container started. WEB-142: the container sees only the
-    run's mirror, its data directory, its socket's directory and, read-only, /opt/vscode. WEB-116: its
-    socket in a directory only the user may enter (0700). WEB-112: the run's last session deleted, by
-    the web UI or another way (the session daemon's remove, as another driver or an orchestrator's
-    delete_session does it), the server stops and its container and data directory go."""
-    ui.viewed()
-    docker = stand_in_docker(ui)
-    s, mirror = a_run(ui)
-    assert s["workspace"] == str(mirror), s
-    (ui.tmp / ".agent-workspaces/proj-20261112-ffffff").mkdir()  # another run's
-    got = ui("/plugins/vs-code/0a1b2c/")
-    assert got.status == 200 and got.read().startswith(b"GET /plugins/vs-code/0a1b2c/ ")
-    calls = [json.loads(line) for line in Path(f"{docker}.log").read_text().splitlines()]
-    assert any(c[0] == "build" or "build" in c[:3] for c in calls) and any("claude-sandbox-vscode" in " ".join(c) for c in calls), calls
-    created = json.loads(Path(f"{docker}.create").read_text())
-    assert created["name"] == f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"
-    assert created["Image"] == "claude-sandbox-vscode"
-    store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
-    sock = dict(e.split("=", 1) for e in created["Env"])["WEB_SOCKET"]
-    sockets = os.path.dirname(sock)
-    opt = REPO / "plugins/vs-code/host"
-    sources = {b.split(":")[0]: b for b in created["HostConfig"]["Binds"]}
-    assert set(sources) - {str(mirror), sockets, str(opt)} <= {
-        str(store / p) for p in ("data", "data/data", "data/data/User", "settings.json")}, sources
-    assert sources[str(mirror)] == f"{mirror}:{mirror}:rw"
-    assert sources[sockets].startswith(f"{sockets}:{sockets}")
-    assert sources[str(opt)] == f"{opt}:/opt/vscode:ro"
-    assert f"{store}/settings.json:/data/data/User/settings.json:ro" in sources.values()
-    # WEB-142, SBX-09: the project has no data-mounts, so no project data directory at /project-data.
-    assert not [b for b in sources.values() if b.split(":")[1:2] == ["/project-data"]], sources
-    # WEB-116: on the socket's way, a directory of the user's that only the user may enter.
-    guarded = [p for p in Path(sock).parents if p.stat().st_uid == os.getuid() and stat.S_IMODE(p.stat().st_mode) == 0o700]
-    assert guarded and all(p != Path("/tmp") for p in guarded), [(str(p), oct(p.stat().st_mode)) for p in Path(sock).parents]
-    assert stat.S_ISSOCK(os.stat(sock).st_mode)
-
-    if deleted_by == "the web UI":
-        assert json.load(ui(f"/api/sessions/{s['id']}", method="DELETE")) == {"failed": []}
-    else:
-        session_client.Client(ui.tmp / ".local/state/claude-sandbox/sessions", spawn=False).remove(s["id"])
-    for _ in range(300):
-        rm = Path(f"{docker}.rm")
-        if not store.exists() and rm.exists() and f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in rm.read_text():
-            break
-        time.sleep(0.1)
-    assert not store.exists(), "its data directory is left"
-    assert f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
-    assert not os.path.exists(sock), "its server's socket is left: the server was not stopped"
-    assert ui("/plugins/vs-code/0a1b2c/").status == 502  # not started again for a run that is gone
-
-
-def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_no_project_data_directory(ui):
-    """WEB-142, SBX-09, SEC-18: even for a run of a project with data-mounts switched on and a project
-    data directory (~/.local/share/claude-sandbox/data/<project>, there from an earlier run, another
-    project's beside it), the run's VS Code container gets no bind at /project-data and no bind of
-    anything under data/ (its /data stays its own data directory)."""
-    listing = ui.tmp / ".config/claude-sandbox/projects/proj.json"
-    config = json.loads(listing.read_text())
-    config.setdefault("plugins", {})["data-mounts"] = {"enabled": True}
-    listing.write_text(json.dumps(config))
-    data = ui.tmp / ".local/share/claude-sandbox/data"
-    for name in ("proj", "other"):
-        (data / name).mkdir(parents=True)
-        (data / name / "kept").write_text(name)
-    data.chmod(0o700)
-    ui.viewed()
-    docker = stand_in_docker(ui)
-    a_run(ui)
-    got = ui("/plugins/vs-code/0a1b2c/")
-    assert got.status == 200, got.read()
-    created = json.loads(Path(f"{docker}.create").read_text())
-    binds = created["HostConfig"]["Binds"]
-    at_project_data = [b for b in binds if b.split(":")[1:2] == ["/project-data"]]
-    assert not at_project_data, f"WEB-142, SBX-09: the VS Code container has a /project-data bind: {binds}"
-    under = [b for b in binds if os.path.realpath(b.split(":")[0]).startswith(os.path.realpath(data))]
-    assert not under, f"WEB-142, SBX-09, SEC-18: the VS Code container gets a bind of the project data directory: {binds}"
-    store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
-    at_data = [b for b in binds if b.split(":")[1:2] == ["/data"]]
-    assert [b.split(":")[0] for b in at_data] == [f"{store}/data"], f"WEB-142: /data is not the container's own data directory: {binds}"
-
-
-def test_WEB_252_vs_code_for_no_run_or_a_run_of_no_session_is_answered_502_with_the_reason(ui):
-    """WEB-252: /plugins/vs-code/ naming no run, or a run no session of the server has, is answered
-    502 with the reason; a WebSocket is not opened."""
-    from websockets.exceptions import InvalidStatus
-    from websockets.sync.client import connect as ws
-    ui.viewed()
-    stand_in_docker(ui)
-    for path in ("/plugins/vs-code/", "/plugins/vs-code", "/plugins/vs-code/ffffff/"):
-        got = ui(path)
-        assert got.status == 502, path
-        assert json.load(got)["error"], path
-    base = ui("/api/state").geturl().rsplit("/api/", 1)[0]
-    port = base.rsplit(":", 1)[1]
-    with pytest.raises(InvalidStatus):
-        ws(f"ws://127.0.0.1:{port}/plugins/vs-code/ffffff/", origin=f"http://127.0.0.1:{port}", open_timeout=20).close()
-
-
-def test_WEB_252_vs_code_for_a_project_without_the_plugin_is_answered_502_naming_it(ui):
-    """WEB-252: a run of a project the vs-code plugin is not enabled for: 502, the reason naming it."""
-    (ui.tmp / ".config/claude-sandbox/projects/plain.json").write_text(
-        json.dumps({"group": "work", "repo": "https://github.com/o/plain.git"}))
-    stand_in_docker(ui)
-    a_run(ui, "0b0b0b", "plain")
-    got = ui("/plugins/vs-code/0b0b0b/")
-    assert got.status == 502
-    said = json.load(got)["error"]
-    assert "vs-code" in said and "not enabled" in said and "plain" in said, said
-
-
-def test_WEB_252_a_vs_code_server_that_exits_before_it_listens_is_answered_502_with_why(ui):
-    """WEB-252: the run's VS Code server exits before it listens (its image does not build): 502,
-    with what it said."""
-    ui.viewed()
-    stand_in_docker(ui, "#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
-    a_run(ui)
-    got = ui("/plugins/vs-code/0a1b2c/")
-    assert got.status == 502
-    said = json.load(got)["error"]
-    assert "exited" in said and "build" in said, said
-
-
-SLOW = """import time
-time.sleep(90)  # its part of the view: long in coming
-
-
-def register(api):
-    pass
-"""
-
-
-def test_WEB_253_vs_code_while_its_part_of_the_view_has_not_come_is_held_then_503(server, home, tmp_path):
-    """WEB-253: while the vs-code plugin's part of the run's project's view has not come (the
-    project's view still being made: another plugin of it slow to load), a request for the run's VS
-    Code is held up to 20 s, then answered 503 with Retry-After: 5; a WebSocket is not opened."""
-    made = checkout(tmp_path / "checkout")
-    shutil.copytree(REPO / "drivers/web", made.root / "drivers/web", symlinks=True,
-                    ignore=shutil.ignore_patterns("__pycache__", "tests"))
-    made.plugin("slow-view", {"description": "slow", "scope": "project", "priority": 50, "requiredEnv": []}, SLOW)
-    (home / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps(
-        {"group": "work", "plugins": {"vs-code": {"enabled": True}, "slow-view": {"enabled": True}}}))
-    (home / ".agent-workspaces/proj-20261112-0a1b2c").mkdir(parents=True)
-    polling_from(home, made.root)  # the view's plugins, slow-view among them, the test's checkout's
+def test_WEB_343_SEC_75_a_server_of_a_checkout_hands_out_the_pages_beside_it(server, tmp_path):
+    """WEB-343, WEB-340: started from a checkout, the server answers a GET and a HEAD for a page (/, /chat, /panel, /page), a query behind it or not, and for each file of web/dist that the pages load, itself; to a request that SEC-75 lets through alone:
+    another Host, or another site's Origin, is answered 403 and gets nothing of them. A POST to a page is answered with no page."""
+    made = checkout(tmp_path / "checkout").with_the_pages_driver()
+    built = made.root / "web/dist"
+    (built / "assets").mkdir(parents=True)
+    page = "<!doctype html><title>the pages</title>"
+    (built / "index.html").write_text(page)
+    for file in FILES:
+        (built / file).write_text(f"this is {file}")
     started = server("--port", 0, main=made.root / "drivers/web/main.py")
     assert started.port, started.said
-    status, said, _ = ask(started.port, "/api/sessions", method="POST", body={"project": "proj", "kind": "resume", "run_id": "0a1b2c"})
-    assert status == 201, said
-    began = time.monotonic()
-    status, said, headers = ask(started.port, "/plugins/vs-code/0a1b2c/")
-    took = time.monotonic() - began
-    assert status == 503, (status, said)
-    assert headers["Retry-After"] == "5"
-    assert 18 <= took <= 35, took
+    wanted = {**{path: (page, "text/html") for path in ("/", "/chat", "/panel", "/page", "/chat?x=1")}, **{f"/{file}": (f"this is {file}", kind) for file, kind in FILES.items()}}
+    for path, (text, kind) in wanted.items():
+        for method in ("GET", "HEAD"):
+            status, said, headers = ask(started.port, path, method=method)
+            assert (status, said) == (200, text if method == "GET" else "") and kind in headers["Content-Type"], f"WEB-343: {method} {path}: {status} {headers['Content-Type']} {said[:200]}"
+        for refused in ({"host": "evil.example"}, {"origin": "https://evil.example"}):
+            status, said, _ = ask(started.port, path, **refused)
+            assert status == 403 and text not in said, f"SEC-75: {path} with {refused}: {status} {said[:200]}"
+    status, said, _ = ask(started.port, "/", method="POST", body={})
+    assert status in (404, 405) and page not in said, f"WEB-340: a POST is answered with a page: {status}"

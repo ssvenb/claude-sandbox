@@ -19,7 +19,7 @@ def fold(text):
 def description(name):
     done = subprocess.run([sys.executable, str(MCP)], input='{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n',
                           capture_output=True, text=True, timeout=20,
-                          env={**os.environ, "SANDBOX_LIB": str(REPO / "src"), "DELEGATION_DIR": "/nonexistent"})
+                          env={**os.environ, "SANDBOX_LIB": str(REPO / "src")})
     tools = json.loads(done.stdout.splitlines()[0])["result"]["tools"]
     return fold(next(t["description"] for t in tools if t["name"] == name))
 

@@ -15,7 +15,6 @@ import datetime
 import http.server
 import ipaddress
 import json
-import os
 import re
 import ssl
 import subprocess
@@ -31,19 +30,20 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from support.harness import FakeDocker
+from acceptance import on_its_own
+from acceptance.entered import of_the_project
+from acceptance.moved_clock import faketime  # noqa: F401  the fixture, by name
+from acceptance.services import agents_creates
 
-from acceptance.checkout import checkout
-from acceptance.services import credentials_service, pytest_runtest_call  # noqa: F401  the credentials service's daemon
-from interfaces.driver.host import views
+from acceptance.checkout import BASE, TOK
+from acceptance.services import credentials_service, pytest_runtest_call, settings_of  # noqa: F401  the credentials service's daemon
 
 # The agent runs on a token of auth.json; plugins off unless a test switches them on.
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
 # A consumer of the token interface that names no provider: what it is answered for each request,
 # one JSON line each, in $PROBE_LOG (PLG-33). Its kinds and requests: $PROBE_ASK ("kind:which …").
 PROBE = '''
 import json, os, time
-from services.credentials.host.tokens import TokenError
 
 def register(api):
     api.on_start(start)
@@ -55,7 +55,9 @@ def ask(asking, asked):
         kind, which = pair.split(":")
         try:
             answer = {"token": asking(kind, which)}
-        except TokenError as e:
+        except Exception as e:
+            if type(e).__name__ != "TokenError":
+                raise
             answer = {"failed": e.reason, "message": str(e)}
         answers.append({"kind": kind, "which": which, **answer})
     return answers
@@ -72,6 +74,18 @@ def source(view):
     return {"notes": [json.dumps(a) for a in asked]}
 
 ASK = "github-app:repo github-app:all github-app:granted github-app:host"
+'''
+
+# A plugin that has the run's github-app tokens kept as its credentials: a file of the sandbox's each, minted once every host stage is done and every 40 minutes after (CRED-06).
+KEEPS = '''
+from functools import partial
+
+def register(api):
+    for name, which in (("github-token", "repo"), ("github-token-all", "all"), ("github-permissions", "granted")):
+        api.credential(name, 2400, partial(kept, which))
+
+def kept(which, run):
+    return run.token("github-app", which)
 '''
 
 
@@ -192,19 +206,19 @@ def github_api(sb):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     api.host = f"localhost:{server.server_port}"
 
-    auth = sb.tmp / "auth.json"
+    auth = settings_of(sb) / "auth.json"
     entries = json.loads(auth.read_text()) if auth.exists() else {}
     for name, app_id in (("coder", "7"), ("reviewer", "8")):
         private = _key()
         apps[app_id] = private.public_key()
-        file = sb.tmp / f"auth-files/{name}/privateKey"
+        file = settings_of(sb) / f"auth-files/{name}/privateKey"
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(_pem(private))
         file.chmod(0o600)
         entries[name] = {"type": "github-app", "appId": app_id, "host": api.host}
     auth.write_text(json.dumps(entries))
     auth.chmod(0o600)
-    api.key = lambda name: sb.tmp / f"auth-files/{name}/privateKey"
+    api.key = lambda name: settings_of(sb) / f"auth-files/{name}/privateKey"
     api.minted = lambda: [r for r in api.requests if r["method"] == "POST" and r["path"].endswith("/access_tokens")]
     sb.env["SSL_CERT_FILE"] = str(ca)
     yield api
@@ -212,15 +226,13 @@ def github_api(sb):
 
 
 @pytest.fixture
-def own_checkout(sb, monkeypatch, credentials_service):  # noqa: F811  the fixture, by name
-    """A checkout of the test's own (acceptance/checkout.py: the repo's plugins, unchanged) with the
-    probe beside them: runs, the view's jobs and the credentials service's daemon start from it, since
+def own_checkout(sb, credentials_service):  # noqa: F811  the fixture, by name
+    """A checkout of the test's own (acceptance/on_its_own.py: this plugin, unchanged, and the stand-ins) with the
+    probe and what has its tokens kept beside them: runs, the view's jobs and the credentials service's daemon start from it, since
     the sandbox runs plugin code only from the checkout it runs from (SEC-28)."""
-    copy = checkout(sb.tmp / "checkout")
+    copy = on_its_own.a_checkout(sb, "plugins/token-auth", credentials_service)
+    copy.plugin("keeps-tokens", {"priority": 12, "scope": "group"}, KEEPS)
     copy.plugin("probe", {"priority": 90, "scope": "group"}, PROBE)
-    monkeypatch.setattr(views, "JOB", copy.job)
-    if credentials_service is not None:
-        credentials_service.root = copy.root
     return copy
 
 
@@ -245,42 +257,49 @@ json.dump(seen, open(os.environ["SEEN"], "w"))
 
 
 @pytest.fixture
-def run(sb, short_tmp, own_checkout, github_api):
+def run(sb, short_tmp, own_checkout, github_api, credentials_service):  # noqa: F811  the fixture, by name
     """run(*args, config=…, **env): a run of the project ("project", group "test", role "test") with
     `config` (written where each key belongs: sb.config) and auth.json's "tok" for the agent."""
     (sb.tmp / "seen.py").write_text(SEEN)
     sb.docker(on_start=f'"{sys.executable}" -I "{sb.tmp / "seen.py"}"\n', on_build=f'date +%s.%N >"{sb.tmp / "built"}"\n')
     sb.env.update(SEEN=str(sb.tmp / "seen.json"), TMPDIR=str(short_tmp))
-    auth = sb.tmp / "auth.json"
-    auth.write_text(json.dumps({**json.loads(auth.read_text()), "tok": {"type": "claude-token", "token": "t"}}))
+    auth = settings_of(sb) / "auth.json"
+    auth.write_text(json.dumps({**json.loads(auth.read_text()), **TOK}))
     auth.chmod(0o600)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
+    settings_of(sb)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
     sb.env["PROBE_LOG"] = str(sb.tmp / "probe.jsonl")
 
-    def go(*args, config=None, timeout=120, popen=False, edit=None, **env):
-        probe_to_group(sb, sb.config(merge(BASE, config or {})))
+    def entered(config, edit=None):
+        path = sb.write_config(merge(BASE, config or {}))
+        probe_to_group(sb, path)
+        credentials_service.project(path)
         if edit:
-            edit()  # the files as sb.config wrote them, changed
+            edit()  # the files as they were written, changed
+        sb.enter()
+
+    def go(*args, config=None, timeout=120, popen=False, edit=None, **env):
+        entered(config, edit)
         for name in ("probe.jsonl", "seen.json", "built"):
             (sb.tmp / name).unlink(missing_ok=True)
-        argv = [*own_checkout.command, *args]
+        argv = [*own_checkout.command, *of_the_project(args)]
         if popen:
             return subprocess.Popen(argv, cwd=sb.cwd, env=sb._env(env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         done = subprocess.run(argv, cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True, timeout=timeout, check=False)
         return finished(sb, done)
-    def view(config=None, **env):
+    def view(config=None, write=True, **env):
         """The project's view, as the polling service composes it (its configuration without a role),
-        and the probe's answers there: (view, [answer…])."""
+        and the probe's answers there: (view, [answer…]); without `write` on the files as they are, untouched."""
         from support.plugins import view_env, view_of
-        probe_to_group(sb, sb.config(merge(BASE, config or {})))
+        if write:
+            entered(config)
         said = view_of(view_env(sb, env))
         answers = [json.loads(n[n.index("{"):]) for n in said["notes"] if n.endswith("}") and "\"which\"" in n]
         return said, answers
 
     go.view = view
-    go.tokens, go.answer, go.ok, go.merge = with_tokens, answer, ok, merge
+    go.tokens, go.answer, go.ok = with_tokens, answer, ok
     go.copy_plugin = lambda name: own_checkout.plugins / name  # the checkout's own copy, to change a file of it
-    go.root, go.sb, go.api = own_checkout.plugins, sb, github_api
+    go.sb = sb
     return go
 
 
@@ -292,7 +311,7 @@ def probe_to_group(sb, project_file) -> None:
     if probe is None:
         return
     project_file.write_text(json.dumps(project))
-    group = sb.tmp / "groups" / f"{project['group']}.json"
+    group = settings_of(sb) / "groups" / f"{project['group']}.json"
     settings = json.loads(group.read_text()) if group.exists() else {}
     settings.setdefault("plugins", {})["probe"] = probe
     group.write_text(json.dumps(settings))
@@ -309,7 +328,7 @@ def finished(sb, done):
     done.seen = json.loads(seen.read_text()) if seen.exists() else None
     done.built = float(built.read_text()) if built.exists() else None
     builds = [c for c in done.calls if c[0] == "build"]
-    creates = [c[2] for c in done.calls if c[0] == "create"]
+    creates = [c[2] for c in agents_creates(done.calls)]
     done.build = builds[0] if builds else None
     done.create = creates[0] if creates else None
     done.build_args = dict(done.build[i + 1].split("=", 1) for i, a in enumerate(done.build) if a == "--build-arg") \
@@ -333,14 +352,14 @@ def merge(a: dict, b: dict) -> dict:
     return out
 
 
-def with_tokens(*entries, github=False, probe=True, repo="https://github.com/acme/widgets.git", **plugins):
-    """A configuration whose role's tokens for the group are `entries`: the probe on, github on or off,
+def with_tokens(*entries, kept=False, probe=True, repo="https://github.com/acme/widgets.git", **plugins):
+    """A configuration whose role's tokens for the group are `entries`: the probe on, keeps-tokens on or off,
     the project's repo `repo` (the project file's own `repo`, CFG-04; none: "")."""
     found = {"token-auth": {"tokens": list(entries)}} if entries else {}
     if probe:
         found["probe"] = {"enabled": True}
-    if github:
-        found["github"] = {"enabled": True}
+    if kept:
+        found["keeps-tokens"] = {"enabled": True}
     return {**({"repo": repo} if repo else {}), "plugins": {**found, **plugins}}
 
 
@@ -349,21 +368,4 @@ def ok(done):
     return done
 
 
-@pytest.fixture
-def faketime(sb):
-    """The environment that has a process run under libfaketime (multi-threaded: FAKETIME_LIB, else
-    where Debian and Ubuntu put it), its clock offset by what `faketime.set("+41m")` last wrote, read
-    again at most once a second (not on every clock call: a multi-threaded run's minters would contend
-    for libfaketime's lock on the file). CI
-    installs it, and there it is a failure to lack it; elsewhere the test is skipped."""
-    lib = next((p for p in (os.environ.get("FAKETIME_LIB"), "/usr/lib/x86_64-linux-gnu/faketime/libfaketimeMT.so.1",
-                            "/usr/lib/aarch64-linux-gnu/faketime/libfaketimeMT.so.1") if p and os.path.exists(p)), None)
-    if lib is None:
-        if os.environ.get("CI"):
-            pytest.fail("libfaketime is missing: CI installs it (apt-get install faketime)")
-        pytest.skip("no libfaketime: apt-get install faketime, or name it in FAKETIME_LIB")
-    file = sb.tmp / "faketime"
-    file.write_text("+0\n")
-    env = types.SimpleNamespace(env={"LD_PRELOAD": lib, "FAKETIME_TIMESTAMP_FILE": str(file), "FAKETIME_CACHE_DURATION": "1"})
-    env.set = lambda offset: file.write_text(offset + "\n")
-    return env
+standins = on_its_own.standins("plugins/token-auth")

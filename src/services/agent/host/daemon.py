@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Layer 3, the agent service's daemon (REQUIREMENTS.md › Services › The agent service): one per user,
-its systemd user unit's command (service.json), on the service interface (services/interface). What
+its container's command (service.json), on the service interface (services/interface). What
 a plugin has for the agent and the agent for a plugin, per open run (AGS-01), and the files an agent
 keeps on the host: each run's home copy (AGS-02..AGS-06, AGS-10).
 
@@ -11,49 +11,72 @@ that run alone (SVC-31):
     agent_auth_provided()            whether one of the run said so                 (the agent's, a plugin's)
     agent_home_handed(entries)       the agent's home as handed the sandbox         (the agent's)
     agent_home_spec()                that, for a container beside the sandbox       (a plugin's)
-    agent_home()                     the run's home copy, homes/<agent>/<RUN_ID> (0700), made where
-                                     there is none: its path, which the agent mounts (the agent's)
-    agent_home_copy(source, target, exclude?)   a path of the user's copied into it as `cp -a`
-                                     does, the names `exclude` lists left out, replacing `target`
+    agent_home()                     the run's home copy, the volume home/<agent>/<RUN_ID> of the runtime port, made
+                                     where there is none: its name, which the agent mounts (the agent's)
     agent_home_put(path, data), agent_home_remove(path), agent_home_prune(keep)
-    agent_login_put(path, key, value, entry?)   the user's login file `path` (the claude agent's
-                                     .credentials.json) with `value` as its `key` (or `key`'s `entry`),
-                                     its other keys kept, under a lock on its directory, replaced in
-                                     one step (AGS-08): what the agent's provider refreshed (a job of
-                                     the credential proxy's, AGT-12, AGT-29)              (the agent's)
+
+an agent's own code's, of a run or without one, about the login that is kept of that agent (AGS-08), a file that the service looks into no more than any other:
+
+    agent_login()                    {"login": its text, null for none, "version"}
+    login_lock()                     a stream: the same once the login's lock is the caller's, which goes with the stream, however it ends (AGS-13)
+    agent_login_put(login)           this one kept in place of the one before, in one step: {"version"}; refused from a caller that does not hold the lock.
+                                     What a sign-in left (USR-23), or the agent's provider refreshed (a job of the credential proxy's)
+    login_changes(names)             a stream: the version of `login:<agent>`, by which the stack's executor hears of another (USR-05)
+
+and the driver's, each a job of the stack's executor as `agent:<name>` (AGS-11), which knows the agents' manifests
+and hooks (the driver interface's jobs):
+
+    signed_in(agent)                 whether the agent's program takes the login that is kept; it and the sign-in's run in a container of the agent's image (AGS-16)
+    sign_in(agent)                   a stream: {"building": text} as that image is built first, where there is none, then {"link": what its sign-in prints}, the last: it
+                                     then waits for its code; or, of one that shows a code itself (AGT-92), {"link", "code"} and, once it is through, last {"signed_in": what
+                                     failed of the after-sign-in hooks}. One of the agent's under way before is ended
+    sign_in_code(agent, code)        the code that page ended on: signed in, what failed of the agent's
+                                     after-sign-in hooks ("": nothing); conflict where none is under way
+    suggest(agent), models(agent, group)   what the agent's commands of that name answer
+    forget_run(run)                  besides the home copy, every agent's forget-run hooks run (AGS-12): what
+                                     failed, "<agent>: why" each
 
 A path in the copy is relative, holds no `..` and leads through no link in it (bad_request, nothing
 written); what it names is replaced, never written through (AGS-10). A run's home copy is kept when the
 run closes and across the daemon's restarts (AGS-06), until the driver's forget_run (AGS-05): which
-copy is the run's is in runs/<run>/home.json, kept with it. No agent writes a file on the host itself (SVC-50).
+copy is the run's is the record `homes` of its namespace, kept with it. No agent writes a file on the host itself (SVC-50).
 
 The standard library alone.
 """
 from __future__ import annotations
 
-import fcntl
-import json
+import contextlib
+import hashlib
 import os
 import re
 import secrets
 import shutil
 import stat
 import sys
-import time
+import threading
 from pathlib import Path
 
-if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
+if __name__ == "__main__":  # as its container runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import get_logger  # noqa: E402
-from services.interface.server import Error, Service  # noqa: E402
+from orchestration.host.runtime import PortError, Runtime  # noqa: E402
+from orchestration.host.storage import Storage  # noqa: E402
+from services.interface.server import RUNS, Error, Service, hung_up  # noqa: E402
+from services.interface.server.changes import Changes  # noqa: E402
+from services.interface.server.jobs import Talking  # noqa: E402
+from services.agent.host import contract  # noqa: E402
 
 SERVICE = "agent"  # its name, and its directory's (SVC-10)
-HOMES = "homes"  # in its directory: homes/<agent>/<RUN_ID>, each run's home copy (AGS-02)
-RECORD = "home.json"  # in a run's directory: whose home copy is the run's, kept until forget_run
 RUN_ID = re.compile(r"[0-9a-f]{6}")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
-LOCK_WAIT = 60  # seconds the login file's directory may stay locked by another before a write gives up
+HOOK = 60  # seconds an agent's command or hook may take
+BUILD = 1800  # seconds an image's build for a sign-in may be silent
+TYPED = 1200  # seconds the user has to type in the code that a sign-in shows
+LOGIN_MOST = 16 << 20  # bytes of a login
+LOGINS = {"logins": ("blob", 1)}
+LOOK = 0.2  # seconds between two looks at whether who holds a lock is still there
+SIGNED = 2 * HOOK + 10  # seconds a sign-in's code may take: its command, then its after-sign-in hooks
 
 
 def run_id_of(run) -> str:
@@ -107,32 +130,57 @@ def drop(fd: int, name: str) -> None:
     except FileNotFoundError:
         return
     if stat.S_ISDIR(st.st_mode):
-        shutil.rmtree(name, dir_fd=fd)
+        try:
+            shutil.rmtree(name, dir_fd=fd)
+        except PermissionError:  # a directory of the user's that is not to be written, copied as it is
+            for _, folders, _, at in os.fwalk(name, dir_fd=fd):
+                for one in (".", *folders):
+                    if not stat.S_ISLNK(os.lstat(one, dir_fd=at).st_mode):
+                        os.chmod(one, 0o700, dir_fd=at)
+            shutil.rmtree(name, dir_fd=fd)
     else:
         os.unlink(name, dir_fd=fd)
+
+
+class Turn:
+    """Who has an agent's login's lock, or waits for it."""
+
+    def __init__(self, who: str):
+        self.who = who
 
 
 class Agent(Service):
     """The agent service."""
 
     def __init__(self):
-        super().__init__(SERVICE, log=get_logger("agent service"))
-        both, plugin, agent = ("plugin", "agent"), ("plugin",), ("agent",)
+        super().__init__(SERVICE, log=get_logger("agent service"), has_jobs=True)
+        self.signing: dict[str, Talking] = {}  # agent: its sign-in under way, waiting for its code
+        self.signing_lock = threading.Lock()
+        self.turn = threading.Condition()  # over whose turn it is with an agent's login
+        self.locks: dict[str, list[Turn]] = {}  # by agent: who has its login's lock, and who waits for it, in their order (AGS-13)
+        self.changes = Changes(self, self._version)
+        both, plugin, agent, own = ("plugin", "agent"), ("plugin",), ("agent",), ("agent", "poll")
         self.op("agent_auth_provide", callers=plugin)(self.auth_provide)
         self.op("agent_auth_provided", callers=both)(lambda call: bool(self._run(call).state.get("auth")))
-        self.op("agent_home_handed", args={"entries": "array"}, callers=agent)(self.home_handed)
+        self.op("agent_home_handed", args=contract.declared("agent_home_handed"), callers=agent)(self.home_handed)
         self.op("agent_home_spec", callers=plugin)(lambda call: list(self._run(call).state.get("home") or []))
-        self.op("agent_home", callers=agent)(lambda call: str(self.copy_of(call)))
-        self.op("agent_home_copy", args={"source": "string", "target": "string", "exclude": ("array", False)},
-                callers=agent)(self.home_copy)
-        self.op("agent_home_put", args={"path": "string", "data": "string"}, callers=agent)(self.home_put)
-        self.op("agent_home_remove", args={"path": "string"}, callers=agent)(self.home_remove)
-        self.op("agent_home_prune", args={"keep": "array"}, callers=agent)(self.home_prune)
-        self.op("agent_login_put", args={"path": "string", "key": "string", "value": "object", "entry": ("string", False)},
-                callers=agent)(self.login_put)
+        self.op("agent_home", callers=agent)(lambda call: self.volume_of(call))
+        self.op("agent_home_put", args=contract.declared("agent_home_put"), callers=agent)(self.home_put)
+        self.op("agent_home_remove", args=contract.declared("agent_home_remove"), callers=agent)(self.home_remove)
+        self.op("agent_home_prune", args=contract.declared("agent_home_prune"), callers=agent)(self.home_prune)
+        self.op("agent_login", args=contract.declared("agent_login"), callers=own)(lambda call: self.login_of(self._own(call)))
+        self.op("login_lock", args=contract.declared("login_lock"), callers=own, stream=True)(self.login_lock)
+        self.op("agent_login_put", args=contract.declared("agent_login_put"), callers=own)(self.login_put)
+        self.op("login_changes", args=contract.declared("login_changes"), callers=("poll",), stream=True)(self.login_changes)
+        self.op("signed_in", args=contract.declared("signed_in"))(lambda call, agent: self.command("agent-signed-in", agent))
+        self.op("sign_in", args=contract.declared("sign_in"), stream=True)(self.sign_in)
+        self.op("sign_in_code", args=contract.declared("sign_in_code"))(self.sign_in_code)
+        self.op("suggest", args=contract.declared("suggest"))(lambda call, agent: self.command("agent-suggest", agent))
+        self.op("models", args=contract.declared("models"))(lambda call, agent, group: self.command("agent-models", agent, group))
 
-    def keep(self) -> tuple:
-        return (RECORD,)
+    def namespace(self, env):
+        """Its open runs; `homes`, by run: whose home copy is the run's ({agent, run_id}), kept until forget_run; and `logins`, by agent."""
+        return Storage("agent", {**RUNS, **LOGINS, "homes": ("record", 1)}, env)
 
     def _run(self, call):
         if call.run is None:
@@ -159,69 +207,35 @@ class Agent(Service):
 
     # --- the run's home copy (AGS-02..AGS-06, AGS-10) -----------------------------------------------
 
-    def copy_of(self, call) -> Path:
-        """The run's home copy, made where there is none (AGS-02); which it is
-        recorded with the run (AGS-05)."""
+    def ask(self, op: str, **fields):
+        """The runtime port's answer, in this service's HOME, or its error as the wire's."""
+        try:
+            return Runtime({**os.environ, "HOME": str(self.home)}).ask(op, fields)
+        except PortError as e:
+            raise Error(e.kind, e.message) from None
+
+    def volume_of(self, call) -> str:
+        """The run's home copy, a volume, made where there is none (AGS-02): its name; which it is recorded with the run
+        (AGS-05)."""
         run = self._run(call)
         agent, run_id = call.caller.name, run_id_of(run)
         if not NAME.fullmatch(agent):
             raise Error("bad_request", f"'{agent}' is no agent's name to keep a home copy under")
         with run.lock:
-            homes = self.dir / HOMES / agent
-            homes.mkdir(mode=0o700, parents=True, exist_ok=True)
-            copy = homes / run_id
-            if not copy.is_dir() or copy.is_symlink():
-                if copy.is_symlink() or copy.exists():
-                    fd = os.open(homes, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                    try:
-                        drop(fd, run_id)
-                    finally:
-                        os.close(fd)
-                copy.mkdir(mode=0o700)
-            os.chmod(copy, 0o700)
-            record = run.dir / RECORD
-            if not record.exists():
-                tmp = run.dir / f".{RECORD}.{secrets.token_hex(4)}"
-                tmp.write_text(json.dumps({"agent": agent, "run_id": run_id}))
-                os.replace(tmp, record)
-        return copy
+            self.ask("volume.create", name=f"home/{agent}/{run_id}")
+            if self.kept("record.get", collection="homes", key=[run.id]) is None:
+                self.kept("record.put", collection="homes", key=[run.id], value={"agent": agent, "run_id": run_id})
+        return f"home/{agent}/{run_id}"
+
+    def copy_of(self, call) -> Path:
+        """Where this service writes in it."""
+        return Path(self.ask("volume.path", name=self.volume_of(call)))
 
     def _in_home(self, call, path, make: bool):
         """The home copy's directory holding `path`'s last name (a descriptor, None where missing and
         not `make`), and that name."""
         names = parts(path)
         return walk(self.copy_of(call), names, make), names[-1]
-
-    def home_copy(self, call, source, target, exclude=None):
-        """AGS-03: `source` copied as `cp -a` does to `target`, replacing it; `exclude`'s names left out."""
-        exclude = list(exclude or [])
-        if not all(isinstance(e, str) for e in exclude):
-            raise Error("bad_request", "agent_home_copy: exclude is names")
-        src = Path(source)
-        if not src.is_absolute() or not os.path.lexists(src):
-            raise Error("bad_request", f"agent_home_copy: there is no {source} to copy")
-        fd, name = self._in_home(call, target, make=True)
-        try:
-            tmp = f".copy-{secrets.token_hex(6)}"
-            dest = f"/proc/self/fd/{fd}/{tmp}"
-            try:
-                if src.is_symlink():
-                    os.symlink(os.readlink(src), tmp, dir_fd=fd)
-                elif src.is_dir():
-                    shutil.copytree(src, dest, symlinks=True, ignore=shutil.ignore_patterns(*exclude) if exclude else None)
-                else:
-                    shutil.copy2(src, dest, follow_symlinks=False)
-                drop(fd, name)
-                os.rename(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
-            except (OSError, shutil.Error) as e:
-                try:
-                    drop(fd, tmp)
-                except OSError:
-                    pass
-                raise Error("failed", f"agent_home_copy: could not copy {source} to {target}: {e}") from None
-        finally:
-            os.close(fd)
-        return None
 
     def home_put(self, call, path, data):
         """AGS-04: a file of `data` at `path` (0600), replacing what was there."""
@@ -262,108 +276,193 @@ class Agent(Service):
             os.close(fd)
         return None
 
-    # --- the user's agent login file (AGS-08) ----------------------------------------------------------
+    # --- the agents' commands on this machine (AGS-11, AGS-12) --------------------------------------------
 
-    def login_put(self, call, path, key, value, entry=None):
-        """The agent's refreshed login written into the user's login file `path` (`.credentials.json`
-        in the claude agent's config directory): `value` as its `key` (or as `key`'s `entry`), its
-        other keys kept, under a lock on its directory (that held by the descriptor handed with the
-        request, where one came: the provider's own), replacing the file in one step (mode 0600)."""
-        self._run(call)
-        name = os.path.basename(path)
-        if not os.path.isabs(path) or ".." in path.split("/") or not name or name in (".", "..") or not key:
-            raise Error("bad_request", f"agent_login_put: '{path}' is no login file's absolute path")
+    @staticmethod
+    def _named(agent: str) -> str:
+        """The identity the agent's code runs as; what is no agent's name is no agent."""
+        if not NAME.fullmatch(agent):
+            raise Error("not_found", f"there is no agent {agent!r}")
+        return f"agent:{agent}"
+
+    def command(self, kind: str, agent: str, *args: str):
+        return self.jobs.run(kind, [agent, *args], caller=self._named(agent), timeout=HOOK)
+
+    def sign_in(self, call, agent):
+        caller = self._named(agent)
+        with self.signing_lock:
+            before = self.signing.pop(agent, None)
+        if before is not None:
+            before.stop()
+        signing = Talking(self.jobs, "agent-sign-in", [agent], caller)
+        signing.shows = False  # whether it shows a code itself, and so takes none
+        kept = False
         try:
-            folder = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY)
-        except OSError as e:
-            raise Error("not_found", f"agent_login_put: {os.path.dirname(path)}: {e.strerror}") from None
-        lock = folder
-        try:
-            handed = call.fds[0] if call.fds else None
-            if handed is not None:
-                mine, theirs = os.fstat(folder), os.fstat(handed)
-                if (mine.st_dev, mine.st_ino) != (theirs.st_dev, theirs.st_ino):
-                    raise Error("bad_request", f"agent_login_put: the descriptor handed is not {os.path.dirname(path)}'s")
-                lock = handed  # its lock, the provider's own: taken already
-            if os.fstat(folder).st_uid != os.geteuid():
-                raise Error("refused", f"agent_login_put: {os.path.dirname(path)} is not yours")
-            deadline = time.monotonic() + LOCK_WAIT
+            yield {}
+            until = HOOK
             while True:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                said = signing.line(until, "print the link to sign in at", gone=lambda: call.closed.is_set() or self.stopping.is_set())
+                if not isinstance(said, dict) or not (set(said) == {"building"} or "link" in said and set(said) <= {"link", "code"}):
+                    raise Error("failed", f"agent {agent}'s sign-in gave no link")
+                if "link" in said:
                     break
-                except BlockingIOError:
-                    if time.monotonic() >= deadline:
-                        raise Error("timeout", f"agent_login_put: {os.path.dirname(path)} stayed locked {LOCK_WAIT} s") from None
-                    time.sleep(0.1)
-            data = _read_login(folder, name)
-            if entry is None:
-                data[key] = value
-            else:
-                kept = data.get(key) if isinstance(data.get(key), dict) else {}
-                data[key] = {**kept, entry: value}
-            _replace(folder, name, json.dumps(data, indent=2).encode())
+                yield said
+                until = BUILD if said["building"] else HOOK  # its time for the link begins once the image is there, which an empty text says
+            signing.shows, kept = "code" in said, "code" not in said
+            with self.signing_lock:
+                another, self.signing[agent] = self.signing.pop(agent, None), signing
+            if another is not None:  # asked for at once with this one
+                another.stop()
+            yield said
+            if not kept:  # it shows a code itself: the user types that in at the page, and it goes on by itself
+                failed = signing.line(TYPED + SIGNED, "sign in", gone=lambda: call.closed.is_set() or self.stopping.is_set())
+                yield {"signed_in": str(failed)}
         finally:
-            os.close(folder)  # its lock with it, where it took one of its own
-        return None
+            if not kept:
+                with self.signing_lock:
+                    if self.signing.get(agent) is signing:
+                        del self.signing[agent]
+                signing.stop()
+
+    def sign_in_code(self, call, agent, code):
+        self._named(agent)
+        if not code.strip():
+            raise Error("failed", "no code")
+        with self.signing_lock:
+            signing = self.signing.pop(agent, None)
+        if signing is None or not signing.alive or signing.shows:
+            raise Error("conflict", "no sign-in under way: start it again")
+        try:
+            signing.say(code.strip())
+            return str(signing.line(SIGNED, "sign in"))
+        finally:
+            signing.stop()
+
+    def forget_hooks(self, run_id: str) -> list[str]:
+        """AGS-12, AGT-81: what failed of the agents' forget-run hooks for the run."""
+        failed: dict = {}
+
+        def forget(agent):
+            try:
+                self.command("agent-forget", agent, run_id)
+            except Error as e:
+                failed[agent] = f"{agent}: {e.message}"
+        try:
+            agents = [a for a in self.jobs.run("agents", [], timeout=HOOK) if NAME.fullmatch(str(a))]
+        except Error as e:
+            return [f"the agents' forget-run hooks: {e.message}"]
+        side_by_side = [threading.Thread(target=forget, args=(a,), daemon=True) for a in agents]
+        for t in side_by_side:
+            t.start()
+        for t in side_by_side:
+            t.join()
+        return [failed[a] for a in agents if a in failed]
+
+    # --- an agent's login (AGS-08, AGS-13) ---------------------------------------------------------------------------
+
+    @staticmethod
+    def _own(call) -> str:
+        """The agent whose code the caller is, of a run or without one: no plugin's."""
+        if not call.caller.identity.startswith("agent:"):
+            raise Error("refused", f"{call.caller.identity} may not call {call.op}: it is an agent's")
+        return call.caller.name
+
+    def _login(self, agent: str) -> bytes | None:
+        return self.kept("blob.get", collection="logins", key=[agent])
+
+    def _version(self, name: str):
+        """Of `login:<agent>`."""
+        data = self._login(name.removeprefix("login:"))
+        return None if data is None else hashlib.sha256(data).hexdigest()
+
+    def login_of(self, agent: str) -> dict:
+        version = self.changes.version(f"login:{agent}")  # before it is read (USR-09)
+        data = self._login(agent)
+        return {"login": None if data is None else data.decode("utf-8", "surrogateescape"), "version": version}
+
+    def login_changes(self, call, names):
+        if names != [f"login:{(agent := self._own(call))}"]:
+            raise Error("refused", f"{call.caller.identity} may not call login_changes about another's than login:{agent}")
+        yield from self.changes.stream(call, names)
+
+    def login_lock(self, call):
+        """AGS-13."""
+        agent, me = self._own(call), Turn(call.caller.identity)
+
+        def over() -> bool:
+            return self.stopping.is_set() or call.run is not None and call.run.closed.is_set()
+        with self.turn:
+            waiting = self.locks.setdefault(agent, [])
+            waiting.append(me)
+        try:
+            with self.turn:
+                while waiting[0] is not me:
+                    self.turn.wait(LOOK)
+                    if over() or hung_up(call.conn):
+                        raise Error("failed", "login_lock: nobody waits for it any more")
+            yield self.login_of(agent)
+            while not (call.closed.wait(LOOK) or over()):
+                pass
+        finally:
+            with self.turn:
+                waiting.remove(me)
+                self.turn.notify_all()
+
+    def login_put(self, call, login):
+        agent, data = self._own(call), login.encode("utf-8", "surrogateescape")
+        if not data or len(data) > LOGIN_MOST:
+            raise Error("bad_request", f"agent_login_put: a login is 1 byte to {LOGIN_MOST >> 20} MiB")
+        with self.turn:
+            waiting = self.locks.get(agent)
+            if not waiting or waiting[0].who != call.caller.identity:
+                raise Error("refused", f"{call.caller.identity} may not call agent_login_put: it does not hold the login's lock (login_lock)")
+            self.kept("blob.put", collection="logins", key=[agent], data=data)
+        self.changes.saved(f"login:{agent}")
+        return {"version": self.changes.version(f"login:{agent}")}
 
     # --- the run deleted for good (AGS-05) -----------------------------------------------------------
 
-    def forgetting(self, run_id: str) -> None:
-        record = self.run_dir(run_id) / RECORD
-        try:
-            said = json.loads(record.read_text())
-            agent, rid = said["agent"], said["run_id"]
-        except (OSError, ValueError, KeyError, TypeError):
+    def forgetting(self, run_id: str) -> list[str]:
+        """Its home copy gone, then the agents' own hooks run (AGS-12): what failed of them."""
+        self.forget_home(run_id)
+        plain = run_id.split("-", 1)[0]
+        return self.forget_hooks(plain) if RUN_ID.fullmatch(plain) else []
+
+    def _remove_own(self, volume: str) -> None:
+        """AGS-05: the home copy gone, but for what another user of a container wrote there: removing that takes a container of the runtime's, which this
+        service has no way to in its own, so it is left to the sandbox service, which the driver tells next (SBX-47)."""
+        if volume not in [v["name"] for v in self.ask("volume.list")]:
             return
+        path = self.ask("volume.path", name=volume)
+        _open_to_its_owner(path)
+        for name in os.listdir(path):
+            at = os.path.join(path, name)
+            if stat.S_ISDIR(os.lstat(at).st_mode):
+                shutil.rmtree(at, onexc=lambda *_: None)
+            else:
+                with contextlib.suppress(OSError):
+                    os.unlink(at)
+        if not os.listdir(path):
+            self.ask("volume.remove", name=volume)
+
+    def forget_home(self, run_id: str) -> None:
+        found = self.kept("record.get", collection="homes", key=[run_id])
+        if found is None:
+            return
+        said = found["value"] if isinstance(found["value"], dict) else {}
+        agent, rid = said.get("agent"), said.get("run_id")
         if NAME.fullmatch(str(agent)) and RUN_ID.fullmatch(str(rid)):
-            homes = self.dir / HOMES / agent
-            if homes.is_dir() and not homes.is_symlink():
-                fd = os.open(homes, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                try:
-                    drop(fd, rid)
-                finally:
-                    os.close(fd)
+            self._remove_own(f"home/{agent}/{rid}")
+        self.kept("record.remove", collection="homes", key=[run_id])  # last: it says where the copy is
 
 
-def _read_login(folder: int, name: str) -> dict:
-    """The login file `name` in `folder`: its JSON object ({} where there is none); refused where it
-    is a link, not a regular file or not the user's own."""
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
-    except FileNotFoundError:
-        return {}
-    except OSError as e:
-        raise Error("refused", f"agent_login_put: {name}: {e.strerror}") from None
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid():
-            raise Error("refused", f"agent_login_put: {name} is no file of yours")
-        try:
-            data = json.loads(f.read().decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            raise Error("conflict", f"agent_login_put: {name} holds no JSON object: left as it is") from None
-    if not isinstance(data, dict):
-        raise Error("conflict", f"agent_login_put: {name} holds no JSON object: left as it is")
-    return data
-
-
-def _replace(folder: int, name: str, data: bytes) -> None:
-    """`name` in `folder` replaced by a file holding `data` (mode 0600), in one step."""
-    tmp = f".{name}.{secrets.token_hex(6)}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, name, src_dir_fd=folder, dst_dir_fd=folder)
-    except BaseException:
-        try:
-            os.unlink(tmp, dir_fd=folder)
-        except OSError:
-            pass
-        raise
+def _open_to_its_owner(root: str) -> None:
+    """Each directory below `root` that is the user's to be emptied by them, whatever mode it was copied with."""
+    for _, folders, _, at in os.fwalk(root):
+        for name in folders:
+            with contextlib.suppress(OSError):
+                if not stat.S_ISLNK(os.lstat(name, dir_fd=at).st_mode):
+                    os.chmod(name, 0o700, dir_fd=at)
 
 
 def _is_dir(fd: int, name: str) -> bool:

@@ -27,16 +27,13 @@ export interface AppState {
   roles: RoleInfo[];
   /** The role a project's + preselects: defaultRole where it names a role, else none (the first) */
   default_role?: string | null;
-  projects_file: string;
   sessions: Session[];
   /** The runs whose records this machine keeps (SET-82, SET-83, SET-87): where a pull request's Resume goes (WEB-44, WEB-312) */
   runs?: RunRecord[];
 }
 
-/** Your authentications' file, every secret masked, and what each type of entry holds. */
+/** Your authentications, every secret masked, and what each type of entry holds. */
 export interface AuthConfig {
-  file: string;
-  exists: boolean;
   /** The entries, every secret masked */
   config: JsonObject;
   /** Entry name → field → what is there */
@@ -68,7 +65,7 @@ export interface Branch {
   branch: string;
   /** When its last commit was made (ISO 8601) */
   date?: string | null;
-  /** Whether it is the repo's default branch, which no session works on (GH-33, GW-42) */
+  /** Whether it is the repo's default branch, which no session works on */
   default?: boolean | null;
 }
 
@@ -95,6 +92,34 @@ export interface Failed {
   failed: string[];
 }
 
+/** What Google said to the credential that a run naming the entry would have. */
+export interface GoogleChecked {
+  ok: boolean;
+  step?: "exchange" | "credential" | "service account" | null;
+  status?: number | null;
+  said?: string | null;
+}
+
+export interface GoogleEntry {
+  /** An authentication of the type gcp-service-account */
+  entry: string;
+}
+
+export interface GoogleProvider {
+  /** The provider's name, as Google calls it */
+  provider: string;
+}
+
+/** The sandbox as its own identity at Google: what is to be registered there, public halves alone. */
+export interface GoogleState {
+  issuer: string;
+  provider: string | null;
+  /** One JSON Web Key Set; while there is a second key that with both, then that with the new one alone */
+  key_sets: JsonObject[];
+  /** Of each authentication on the sandbox's own identity its subject, null where its name can be none */
+  subjects: Record<string, string | null>;
+}
+
 /** A project group with its projects; "" holds the projects in none there is. */
 export interface Group {
   name: string;
@@ -119,16 +144,18 @@ export interface HTTPValidationError {
   detail?: ValidationError[];
 }
 
-/** Something a plugin lists for a project or a run: a pull request, an issue, a published port. */
+/** Something a plugin lists for a project or a run: a pull request, an issue, a server it runs. */
 export interface Item {
   url: string;
   title: string;
   ref?: string | null;
-  /** The port a running session serves it on: a live server (dev-server's demo) */
+  /** The port a running session serves it on: a live server (the run's demo, say) */
   port?: number | null;
-  /** It answers yet: a demo is published before its server listens */
+  /** It answers yet: a demo is listed before its server listens */
   up?: boolean | null;
-  /** It is the run's demo (dev-server's, DEV-74): the dashboard shows it on its branch's heading (WEB-229) */
+  /** Why it cannot be opened, in place of its url (WEB-331) */
+  unavailable?: string | null;
+  /** It is the run's demo: the dashboard shows it on its branch's heading (WEB-229) */
   demo?: boolean | null;
   /** An icon of the page's drawn before its ref ("vm"); one it lacks, none */
   icon?: string | null;
@@ -181,7 +208,7 @@ export interface NewProject {
 
 /** A session to start: a project's, or a project group's (an orchestrator), on one of the group's projects or none. */
 export interface NewSession {
-  /** The project it runs on; with group, the project the group's run is started on (ORC-231) */
+  /** The project it runs on; with group, the project the group's run is started on */
   project?: string | null;
   /** The project group it runs for instead: an orchestrator, which starts sessions on the group's projects */
   group?: string | null;
@@ -193,7 +220,7 @@ export interface NewSession {
   role?: string | null;
   /** An existing branch its run works on (a pull request's) instead of one of its own */
   branch?: string | null;
-  /** The branch its run's own new branch is cut from (run.sh --base, GW-40) */
+  /** The branch its run's own new branch is cut from (run.sh --base) */
   base?: string | null;
   /** Every session is a chat */
   ui?: "chat";
@@ -247,8 +274,6 @@ export interface PluginManifest {
   enabledBy?: "switch" | "settings";
   requiredAgent?: string | null;
   requiredEnv?: string[];
-  /** Its section of .claude-sandbox.example.json */
-  example?: unknown;
   /** Whether it has a `suggest` command, which POST /api/plugins/<name>/suggestions runs for its controls */
   suggest?: boolean;
   /** The event names it declares (PLG-68), by source: what a role's triggers are offered */
@@ -263,11 +288,10 @@ export interface PluginResult {
 /** What a plugin's `suggest` printed: a JSON object of its own, for its own control. */
 export type PluginSuggestions = Record<string, unknown>;
 
-/** A file of settings, a project's, the roles' or this machine's, with what the sandbox declares. */
+/** Settings, a project's, the roles' or this machine's, with what the sandbox declares. */
 export interface ProjectConfig {
-  file: string;
   exists: boolean;
-  /** What the file holds */
+  /** What is entered */
   config: JsonObject;
   kernel: Kernel;
   agents: SettingsPart[];
@@ -331,6 +355,13 @@ export interface Section {
   description?: string;
 }
 
+export interface ServerInfo {
+  /** The commit the server runs; "unknown" where nothing says */
+  commit: string;
+  /** The commands that update it, run in the checkout in this order */
+  update: string[];
+}
+
 export interface Session {
   id: string;
   /** Its project; "" for a project group's */
@@ -352,7 +383,7 @@ export interface Session {
   exit: number | null;
   /** Null once it has ended */
   status: "starting" | "working" | "idle" | "question" | null;
-  /** Where its checkout is mirrored on this machine, if anywhere */
+  /** The mirror of its run's checkout, if it has one */
   workspace: string | null;
   /** Its project's enabled plugins */
   plugins: string[];
@@ -437,12 +468,33 @@ export interface SideId {
   id: string;
 }
 
-export interface SignInLink {
-  url: string;
+/** An agent that has a sign-in. */
+export interface SignInOf {
+  name: string;
+  /** Whether its page ends on a code, asked for here, or the sign-in shows one to type in there */
+  code: "asked" | "shown";
+  /** Whether a project group runs it with no `auth` in its profile */
+  used: boolean;
 }
 
 export interface SignInStatus {
   signedIn: boolean;
+}
+
+/**
+ * A line of a sign-in's start: what the build of the agent's image prints, where it is built first (WEB-339); last the page to sign in at, or why there is none;
+ * where the sign-in shows the code to type in there itself (WEB-344), that with it, and last what failed of the agent's follow-up, once it is through.
+ */
+export interface SignInStep {
+  building?: string | null;
+  url?: string | null;
+  code?: string | null;
+  warning?: string | null;
+  error?: string | null;
+}
+
+export interface SignIns {
+  agents: SignInOf[];
 }
 
 /** Signed in; what failed of the agent's follow-up to it ("" where nothing did: WEB-277). */
@@ -480,13 +532,6 @@ export interface SuggestionsAsked {
   value?: Json;
 }
 
-export interface Synced {
-  /** Under systemd: the server restarts itself */
-  restarting: boolean;
-  /** The drivers' units whose restart was refused or failed, or that were not restarted: the update is not applied in full */
-  failed: UnitRestartFailed[];
-}
-
 export interface Text {
   text: string;
 }
@@ -494,13 +539,6 @@ export interface Text {
 export interface Tidy {
   /** The urls of the run's items to tidy up too (cleanup-offers) */
   tidy?: string[];
-}
-
-export interface UnitRestartFailed {
-  /** A unit a driver declares, other than the server's own */
-  unit: string;
-  /** What systemd said when it refused or failed to restart it */
-  message: string;
 }
 
 /** A file attached to a message that is not a picture: saved in the sandbox for the agent to read. */

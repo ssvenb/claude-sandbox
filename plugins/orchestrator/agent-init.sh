@@ -1,14 +1,19 @@
 # shellcheck shell=sh
 # Agent stage: the orchestrator's tools, an MCP server the agent starts itself (bin/orchestrator-mcp,
-# which asks the host's delegation server through the delegation service), and its briefing on them.
+# which asks the user's delegation service), and its briefing on them.
 
 # Only a run whose role orchestrates its project group (the core's ORCHESTRATES=1, ORC-222) gets them (ORC-223).
 [ "${ORCHESTRATES:-}" = 1 ] || return 0
-[ -S "${DELEGATION_DIR:-/run/delegation}/sessions.sock" ] || { warn "orchestrator: no delegation socket; no orchestrator tools"; return 0; }
+# The container was handed the service's address (SBX-36): the tools are there (ORC-02).
+case ",${CLAUDE_SANDBOX_SERVICES:-}" in
+  *,delegation=*) ;;
+  *) warn "orchestrator: no address of the delegation service; no orchestrator tools"; return 0 ;;
+esac
 # wait_sessions is a long poll of up to 600 s: the agent waits for it longer than that (ORC-102); an
 # agent that cannot be told to (agent_mcp_tool_limit) gets waits short enough for it instead.
 limit=$(agent_mcp_tool_limit)
-agent_mcp_server --timeout 900 orchestrator python3 "$PLUGIN_DIR/bin/orchestrator-mcp" ${limit:+--agent-limit "$limit"}
+# The address goes with the command: not every agent hands its MCP servers its whole environment.
+agent_mcp_server --timeout 900 orchestrator env "CLAUDE_SANDBOX_SERVICES=$CLAUDE_SANDBOX_SERVICES" python3 "$PLUGIN_DIR/bin/orchestrator-mcp" ${limit:+--agent-limit "$limit"}
 unset limit
 echo "🎼 orchestrator: the tools are the MCP server 'orchestrator'"
 

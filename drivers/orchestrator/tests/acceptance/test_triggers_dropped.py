@@ -17,7 +17,7 @@ trig = T.trig
 
 def test_ORC_274_an_ended_sessions_event_is_dropped_and_logged_without_its_message(hub):
     """ORC-274: an ended session on the event's branch with a trigger for it is sent nothing, not
-    resumed, its run's record not changed by it; the delegation service's log names the session's
+    resumed, its run's record not changed by it; the orchestrator driver's log names the session's
     id, the event's name and its branch, not the message's text. A live session on that branch gets
     the event meanwhile."""
     hub.roles({"coder": {"triggers": [trig(PASSED, "Zebrafinch {number}")]},
@@ -51,7 +51,7 @@ def test_ORC_275_malformed_entries_are_skipped_with_a_warning_naming_the_role_an
         {"event": PASSED, "message": "Gannet bad", "extra": True},   # 4: not exactly the two
         {"event": PASSED, "message": 5},                             # 5: a message that is no string
         trig(PASSED, "Gannet last"),                                 # 6: taken
-    ]}})
+    ]}}, lays=True)
     s = hub.start("c4c4c4")
     assert hub.fire([event()], lambda: len(has(hub.sent(s["id"]), "Gannet")) >= 2), hub.sent(s["id"])
     hub.fire([event(head="4444dd")], lambda: len(has(hub.sent(s["id"]), "Gannet")) >= 4, within=20)
@@ -67,7 +67,7 @@ def test_ORC_275_malformed_entries_are_skipped_with_a_warning_naming_the_role_an
 def test_ORC_275_triggers_that_are_not_a_list_give_none_and_a_warning(hub):
     """ORC-275: a role's `triggers` that is not a list gives no trigger, and the log warns that the
     role's `triggers` is not a list."""
-    hub.roles({"coder": {"triggers": [trig(PASSED, "Grebe")]}, "reviewer": {"triggers": trig(PASSED, "Puffin")}})
+    hub.roles({"coder": {"triggers": [trig(PASSED, "Grebe")]}, "reviewer": {"triggers": trig(PASSED, "Puffin")}}, lays=True)
     s = hub.start("c5c5c5")
     r = hub.start("c6c6c6", role="reviewer")
     assert hub.fire([event()], lambda: has(hub.sent(s["id"]), "Grebe")), hub.sent(s["id"])
@@ -98,10 +98,10 @@ def test_ORC_97_a_triggered_message_to_a_session_mid_turn_is_no_change_for_wait_
 
 
 def test_ORC_111_a_wait_sessions_call_wants_nothing_from_the_polling_service(hub, lead):
-    """ORC-111: the delegation service wants nothing for `wait_sessions`: a wait on a session of web
+    """ORC-111: the orchestrator driver wants nothing for `wait_sessions`: a wait on a session of web
     (its role without triggers) leaves web unasked at the polling service."""
     hub.roles({"lead": ORCHESTRATING, "plain": {}})
-    hub.start("e3e3e3", role="plain", project="web", parent=LEAD)
+    hub.start("e3e3e3", role="plain", project="shop", parent=LEAD)
     lead.settle()
     lead.tool("wait_sessions", timeout=6)
     lead.tool("list_sessions")

@@ -31,17 +31,12 @@ class Plugin:
     enabled_by: str = "switch"            # "switch": its `enabled`; "settings": any of its settings set
     required_env: list = field(default_factory=list)
     settings: list = field(default_factory=list)  # as declared: its "auth" ones name authentications (auth.py)
-    demo: list = field(default_factory=list)      # the settings that, all on, give a run whose role has `demo` on its demo (DEV-74)
+    demo: list = field(default_factory=list)      # the settings that, all on, give a run whose role has `demo` on its demo
     python: bool = False                          # it has a host side: a plugin.py
     sibling: bool = False                         # what it hands the sandbox fits a container beside it too (plugin_siblings)
     operations: dict = field(default_factory=dict)  # the operations it provides: {name: {takes, answers}} (PLG-68)
     events: dict = field(default_factory=dict)      # each events source's event names: {source: [name, …]} (PLG-68)
-
-
-def workspace_mirrors(env: dict) -> str:
-    """Where every run's mirror of /workspace is on this machine (no setting): the stages have it as
-    WORKSPACE_MIRRORS (mirror.py's workspace_mirror makes a run's there), the view as its checkout."""
-    return str(Path(env.get("HOME") or Path.home()) / ".agent-workspaces")
+    host_certificates: bool = False                 # its hooks read the certificates that ./install.sh handed over (USR-03)
 
 
 ROOT = SANDBOX / "plugins"  # SEC-28: the checkout's own plugins, and no variable names another place
@@ -74,7 +69,7 @@ def discover(root: Path) -> list[Plugin]:
                                 list(m.get("requiredEnv") or []),
                                 [s for s in m.get("settings") or [] if isinstance(s, dict)], demo,
                                 (path.parent / PLUGIN_PY).is_file(), m.get("sibling") is True,
-                                operations(m.get("operations")), events(m.get("events"))))
+                                operations(m.get("operations")), events(m.get("events")), m.get("hostCertificates") is True))
         except (TypeError, ValueError):
             raise Die(f"Malformed manifest: {path}") from None
     return sorted(found, key=lambda p: (p.priority, p.name))
@@ -114,10 +109,10 @@ def events(value) -> dict:
     return {k: list(v) for k, v in value.items()}
 
 
-def resolve(plugins: list[Plugin], env: dict, project, agent: str) -> list[Plugin]:
+def resolve(plugins: list[Plugin], env: dict, project, agent: str, features=()) -> list[Plugin]:
     """The plugins that will run, in priority order: those the run's configuration switches on (its
     section's "enabled"), and those enabled by their settings ("enabledBy": "settings") that it sets
-    any of. A plugin is off until then."""
+    any of. A plugin is off until then. `features`: those that the agent's manifest has."""
     enabled = []
     for p in plugins:
         value = project.plugin_setting(p.name, "enabled")
@@ -130,8 +125,8 @@ def resolve(plugins: list[Plugin], env: dict, project, agent: str) -> list[Plugi
             continue
         if value not in ON:
             raise Die(f"{source} must be 0 or 1 (got: {value})")
-        # A plugin tied to one agent is silently dropped when another agent runs, rather than failing.
-        if p.required_agent and p.required_agent != agent:
+        # A plugin tied to an agent, by its name or by a feature of its manifest's, is silently dropped when another agent runs, rather than failing.
+        if p.required_agent and p.required_agent not in (agent, *features):
             continue
         refuse_bash(p, plugin_root())
         enabled.append(p)
@@ -148,8 +143,8 @@ def refuse_bash(p: Plugin, root: Path) -> None:
 
 
 def gives_demo(enabled: list[Plugin], project) -> bool:
-    """Whether one of the run's plugins gives it a demo, its role willing (DEV-74): a plugin whose
-    manifest names the settings a demo needs (`demo`, dev-server's run, command and port), each of
+    """Whether one of the run's plugins gives it a demo, its role willing: a plugin whose
+    manifest names the settings a demo needs (`demo`), each of
     them on in the run's configuration (set, its default where it is not, and not false)."""
     for p in enabled:
         if not p.demo:
@@ -170,10 +165,10 @@ def configured(p: Plugin, project) -> bool:
     """Whether the run's configuration (the project's file, its group's, its role's) sets any of the
     plugin's settings to anything but nothing (`empty`). A form leaves a switch at its default
     unset, so a plugin of switches runs once one of them is switched on. One of this machine's
-    (scope "system", github's resolveRole) is every project's, and runs it for none (PLG-04). A
+    (scope "system") is every project's, and runs it for none (PLG-04). A
     list of {kind, auth} entries counts only in the configuration it is for (AUTH-18): one marked
-    `withoutRole` (token-auth's hostTokens) only in the project's without a role, any other only in
-    a run (PLG-05, TOK-55)."""
+    `withoutRole` only in the project's without a role, any other only in
+    a run (PLG-05)."""
     section = ((project.config or {}).get("plugins") or {}).get(p.name)
     if not isinstance(section, dict):
         return False

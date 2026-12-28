@@ -5,8 +5,8 @@ the driver interface, with the project group's settings as their variables, it p
     {"models": [{"id": "claude-opus-…", "name": "Claude Opus …"}, ...]}
 
 or, where they cannot be listed, {"error": "why"}. They are asked with the credential the group's
-runs use: the claude-token CLAUDE_AUTH names (the group's profile's), else your Claude login in
-CLAUDE_HOME_DIR (~/.claude) while CLAUDE_HOME_MOUNT is on. Only Anthropic's /v1/models sees it;
+runs use: the claude-token CLAUDE_AUTH names (the group's profile's), else the login of
+the dashboard's sign-in, which the agent service keeps. Only Anthropic's /v1/models sees it;
 nothing of it is printed.
 """
 from __future__ import annotations
@@ -24,33 +24,27 @@ import routes  # noqa: E402
 # What Claude Code sends with an OAuth token (a login's, a claude-token's), which the API asks for.
 OAUTH_BETA = "oauth-2025-04-20"
 PAGES = 20
-ON, OFF = ("1", "true", "yes", "on"), ("0", "false", "no", "off")  # agent.py's
 
 
-def token(env: dict, core=None) -> str:
+def token(env: dict) -> str:
     """The credential the group's runs use. ValueError says why there is none."""
-    if core is None:
-        core = routes.load_core()
-        core.AUTH_FILE = core.auth_file_in(env)
+    core = routes.load_core()
+    core.AUTH_FILE = core.auth_file_in(env)
     credentials = routes.load_credentials()
     if env.get("CLAUDE_AUTH"):
         return credentials.Token({"credential": env["CLAUDE_AUTH"]}, core).token()
-    mount = env.get("CLAUDE_HOME_MOUNT") or "1"  # read as agent.py's _home_mount reads it (WEB-188)
-    if mount not in ON + OFF:
-        raise ValueError(f"CLAUDE_HOME_MOUNT must be 0 or 1 (got: {mount})")
-    if mount in ON:
-        claude_dir = Path(env.get("CLAUDE_HOME_DIR") or Path(env.get("HOME") or Path.home()) / ".claude").expanduser()
-        return credentials.Login({"credentials": str(claude_dir / ".credentials.json")}, core).token()
-    raise ValueError("no credential to list them with: pick a claude-token as the OAuth token of the group's"
-                     " profile, or switch Mount ~/.claude on and sign in to Claude on this machine")
+    try:
+        return credentials.Login({}, core).token()
+    except ValueError:
+        raise ValueError("no credential to list them with: sign in to Claude on the dashboard, or pick a claude-token as the OAuth token of the group's profile") from None
 
 
 def fetch(url: str, bearer: str) -> dict:
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {bearer}", "anthropic-version": "2023-06-01",
                                                "anthropic-beta": OAUTH_BETA, "Accept": "application/json",
                                                "User-Agent": routes.load_credentials().USER_AGENT})
-    # The credential proxy's opener: a 3xx comes back as an HTTPError, its Location never asked (WEB-188).
-    with routes.load_core()._open(req, timeout=routes.TIMEOUT) as resp:
+    # The credential proxy's opener: a 3xx comes back as an HTTPError, its Location never asked.
+    with routes.load_core().open(req, timeout=routes.TIMEOUT) as resp:
         body = json.load(resp)
     if not isinstance(body, dict):
         raise ValueError(f"{url} answered no object")

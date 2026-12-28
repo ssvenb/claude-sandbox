@@ -3,22 +3,28 @@ WEB-310, WEB-311), and › Settings menu › General, `defaultRole` (WEB-309); i
 dashboard of web/tests/e2e/conftest.py (`board`: project proj of group work)."""
 import json
 
+from support.browser import choose
+
+from acceptance.entered import Kept
+
 ROLES = {"coder": {"label": "Coder"}, "reviewer": {"label": "Reviewer"}, "tester": {"label": "Tester"}}
 
 
 def home(board):
-    return board.project.parent / ".config/claude-sandbox"
+    return Kept(board.project.parent)
 
 
 def machine(board, **settings):
     """settings.json: the board's groups, with `settings` at its top level."""
     path = home(board) / "settings.json"
+    roles = home(board) / "roles.json"
+    roles.write_text(json.dumps({**json.loads(roles.read_text()), **ROLES}))  # there before a setting names one (USR-19)
     path.write_text(json.dumps({**json.loads(path.read_text()), **settings}))
     return path
 
 
 def ready(board, roles=ROLES):
-    (home(board) / "roles.json").write_text(json.dumps(roles))
+    (home(board) / "roles.json").lay(roles)  # past the save, which leaves no setting that names a role there is not (USR-19)
     board.reload()
     board.wait_for_selector(".starter .pick[aria-label='Role']")
 
@@ -26,11 +32,6 @@ def ready(board, roles=ROLES):
 def pick(board, name):
     p = board.query_selector(f".starter .pick[aria-label='{name}']")
     return " ".join(p.inner_text().split()) if p else None
-
-
-def choose(board, name, text):
-    board.click(f".starter .pick[aria-label='{name}']")
-    board.click(f".starter .choices [role=option]:has(.name:text-is('{text}'))")
 
 
 def plus(board, name="proj"):

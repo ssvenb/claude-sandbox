@@ -4,7 +4,7 @@ install-host.sh and install.sh run as they are, so that nothing here changes the
 Every command the installers would change the machine with (a package manager, systemctl, docker,
 usermod, …) is a stub that logs its call; every other command is the system's. install-host.sh
 "runs as root" where `id -u` says 0 (`host.root()`); the service user is `svc` (or the name given).
-The directories it writes (systemd's units, the broker's copy, daemon.json) are
+The directories it writes (systemd's units, the broker's copy, the compose file's, daemon.json) are
 pointed into the test's own directory by the variables the scripts read for them.
 """
 import json
@@ -14,11 +14,90 @@ from pathlib import Path
 
 from support.harness import REPO
 
+from acceptance.ci_tree import PAGES
+from acceptance.services import BLOCKS
+from acceptance.stack_stub import Stack
+
 # What the tests stand in for or take away; every other command is the system's.
 CONTROLLED = {"sudo", "git", "jq", "curl", "docker", "sysbox-runc", "uv", "apt-get", "dnf", "pacman", "zypper",
               "brew", "dpkg", "dpkg-query", "systemctl", "usermod", "gpasswd", "service", "id", "getent",
               "node", "npm", "loginctl"}
 ME = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
+
+
+# `docker` as install-host.sh asks it, however it does (INST-15, INST-41 and INST-108 say what counts as running, not how it is found out): the containers there are, from a
+# file, for `ps`, `inspect`, `rm` and `stop` with the options that say which and how they are written; of a real Docker's services' stack, test_stack_docker_restart.py.
+DOCKER = r"""
+import json, re, sys
+file, version, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+with open(file) as f:
+    there = json.load(f)
+if args[:1] == ["container"]:
+    args = [{"ls": "ps", "list": "ps"}.get(args[1], args[1]), *args[2:]]
+def take(*names):
+    found = []
+    for i in range(len(args) - 1, 0, -1):
+        for n in names:
+            if args[i] == n and i + 1 < len(args):
+                found.insert(0, args[i + 1])
+                del args[i:i + 2]
+                break
+            if args[i].startswith(n + "="):
+                found.insert(0, args.pop(i).split("=", 1)[1])
+                break
+    return found
+def filled(template, c):
+    def value(m):
+        what = m[1].strip()
+        if (label := re.fullmatch(r'\.Label "([^"]+)"|index \.Config\.Labels "([^"]+)"', what)):
+            return c["labels"].get(label[1] or label[2], "")
+        known = {".ID": c["id"][:12] if args[:1] == ["ps"] and "--no-trunc" not in args else c["id"], ".Id": c["id"], ".Names": c["name"], ".Name": c["name"] if args[:1] == ["ps"] else "/" + c["name"],
+                 ".State": "running" if c["running"] else "exited", ".Status": "Up 2 minutes" if c["running"] else "Exited (0) 2 minutes ago", ".State.Running": str(c["running"]).lower(),
+                 ".Labels": ",".join(f"{k}={v}" for k, v in c["labels"].items()), ".Image": c["image"], ".Config.Image": c["image"],
+                 "json .": json.dumps(document(c)), "json .Config.Labels": json.dumps(c["labels"])}
+        if what not in known:
+            sys.exit(f"the tests' stand-in docker does not know the format {what!r}")
+        return known[what]
+    return re.sub(r"\{\{(.*?)\}\}", value, template).replace("\\t", "\t").replace("\\n", "\n")
+def document(c):
+    return {"Id": c["id"], "Name": "/" + c["name"], "Image": c["image"], "State": {"Running": c["running"], "Status": "running" if c["running"] else "exited"}, "Config": {"Labels": c["labels"], "Image": c["image"]}}
+def named(ref):
+    return next((c for c in there if ref == c["name"] or c["id"].startswith(ref)), None)
+verb = args[0] if args else ""
+if verb == "version":
+    print(version)
+elif verb == "info":
+    given = " ".join(args)
+    if "json ." in given:
+        print(json.dumps({"ServerVersion": version, "Runtimes": {"runc": {}, "sysbox-runc": {}}}))
+    elif "--format" in given:
+        print("runc sysbox-runc")
+elif verb == "ps":
+    filters, formats = [f.split("=", 1) for f in take("--filter", "-f")], take("--format")
+    short = "".join(a[1:] for a in args[1:] if re.fullmatch("-[a-z]+", a))
+    everything, quiet = "a" in short or "--all" in args or any(k == "status" for k, _ in filters), "q" in short or "--quiet" in args
+    for c in there:
+        if not (c["running"] or everything):
+            continue
+        fits = {"label": lambda v: v.split("=", 1)[0] in c["labels"] and ("=" not in v or c["labels"][v.split("=", 1)[0]] == v.split("=", 1)[1]),
+                "name": lambda v: re.search(v, c["name"]), "status": lambda v: v == ("running" if c["running"] else "exited"), "id": lambda v: c["id"].startswith(v)}
+        if all(fits[k](v) for k, v in filters):
+            print(filled(formats[0], c) if formats else c["id"] if "--no-trunc" in args else c["id"][:12]) if quiet or formats else print(c["id"][:12], c["name"])
+elif verb == "inspect":
+    formats = take("--format", "-f")
+    take("--type")
+    found = [(ref, named(ref)) for ref in args[1:] if not ref.startswith("-")]
+    if missing := [ref for ref, c in found if c is None]:
+        sys.exit(f"Error response from daemon: No such container: {missing[0]}")
+    print("\n".join(filled(formats[0], c) for _, c in found) if formats else json.dumps([document(c) for _, c in found]))
+elif verb in ("rm", "stop", "kill"):
+    take("--time", "-t", "--signal", "-s")
+    for ref in args[1:]:
+        if not ref.startswith("-") and (c := named(ref)):
+            there.remove(c) if verb == "rm" else c.update(running=False)
+    with open(file, "w") as f:
+        json.dump(there, f)
+"""
 
 
 class Host:
@@ -57,6 +136,7 @@ class Host:
         self.units = tmp_path / "units"
         self.units.mkdir()
         self.broker = tmp_path / "broker"
+        self.compose = tmp_path / "etc-claude-sandbox"  # the compose file's directory: SANDBOX_COMPOSE_DIR, by default /etc/claude-sandbox (STK-01)
         self.docker()
         # Root's systemctl: a socket is active once enabled; docker.service is there.
         self.stub("systemctl", f'case "$1" in is-active) [ -e "{tmp_path}/active-$3" ] ;; '
@@ -66,35 +146,53 @@ class Host:
         # sudo refusing as it does for a user without it, without a terminal.
         self.stub("sudo", 'echo "sudo: a password is required" >&2\nexit 1\n')
         self.cache("40GB")
+        self.stack: Stack | None = None  # session()
+
+    def close(self):
+        if self.stack is not None:
+            self.stack.close()
 
     def stub(self, name, body=""):
         (self.stubs / name).write_text(f'#!/bin/sh\necho "{name} $*" >>"{self.logfile}"\n{body}')
         (self.stubs / name).chmod(0o755)
 
-    def docker(self, running=""):
-        """docker, with `running` the ids `docker ps -q` gives (none: no container runs)."""
-        self.stub("docker", 'case "$1 $2 $3" in "info --format {{json .}}") '
-                            'echo \'{"Runtimes": {"runc": {}, "sysbox-runc": {}}}\' ;; "info --format"*) echo "runc sysbox-runc" ;;'
-                            f' "ps -q "*) printf "%s" "{running}" ;; esac\n')
+    def docker(self, running="", version="28.0.4", networks="", stopped="", labels=None):
+        """docker, of Engine `version` (`docker version --format '{{.Server.Version}}'`: how install-host.sh asks, INST-146), with `running`
+        the id of a container that runs (none: no container does), `stopped` that of one that does not, both with `labels`, and no networks of its own; `networks`: a docker that is asked
+        for them instead (`docker network …`: a real one, whose routes this machine has)."""
+        there = [{"id": (cid + "0" * 64)[:64], "name": f"somebodys-{cid}", "image": "sha256:" + "0" * 64, "labels": labels or {}, "running": runs}
+                 for cid, runs in ((running, True), (stopped, False)) if cid]
+        (self.tmp / "containers.json").write_text(json.dumps(there))
+        (self.tmp / "docker-stand-in.py").write_text(DOCKER)
+        self.stub("docker", 'case "$1" in network) ' + (f'exec "{networks}" "$@"' if networks else "exit 0") + ' ;; compose|image|rmi|system) exit 0 ;; esac\n'
+                            f'exec /usr/bin/python3 -I -B "{self.tmp}/docker-stand-in.py" "{self.tmp}/containers.json" "{version}" "$@"\n')
 
     def root(self, user="svc"):
         """`id` as root sees itself, with a service user `user`."""
         quoted = user.replace("'", "'\\''")
-        self.stub("id", f'case "$1" in -u) echo 0 ;; -un) echo root ;; -nG) cat "{self.groups}" ;;'
-                        f" '{quoted}') echo \"uid=1001\" ;; *) exit 1 ;; esac\n")
+        self.stub("id", f'case "$*" in -u|"-u root"|"-u toor"|"-g root"|"-g toor") echo 0 ;; -un) echo root ;; -nG*) cat "{self.groups}" ;;'
+                        f" '-u {quoted}'|'-g {quoted}'|'-u -- {quoted}'|'-g -- {quoted}') echo 1001 ;; '{quoted}') echo \"uid=1001\" ;; root|toor) echo \"uid=0\" ;; *) exit 1 ;; esac\n")
 
     def session(self):
         """A systemd user session (systemctl --user answers), without any unit registered yet,
-        and no system unit of any name (`systemctl cat` finds none)."""
+        and no system unit of any name (`systemctl cat` finds none); and, as install.sh then has the services in containers (STK-06), a
+        Docker broker with their stack and a service that answers at each address (stack_stub.py: `.stack`)."""
+        if self.stack is None:
+            self.stack = Stack(self.home, BLOCKS[-1].value)
         self.stub("systemctl", 'case "$1 $2" in "--user cat") [ -e "$HOME/.config/systemd/user/$3" ] ;; cat*) exit 1 ;; esac\n')
 
+    def no_systemd(self):
+        """A host where systemd does not run (SVC-05: a container, WSL without it)."""
+        self.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')
+        self.systemd.rmdir()
+
     def linger(self, on: str):
-        """loginctl, saying of every user that lingering is `on` (yes or no: SVC-04)."""
+        """loginctl, saying of every user that lingering is `on` (yes or no: what INST-158 says is no matter)."""
         self.stub("loginctl", f'case "$*" in *show-user*--value*|*--value*show-user*) echo "{on}" ;; '
                               f'*show-user*) echo "Linger={on}" ;; esac\n')
 
     def node(self):
-        """Node and npm that build nothing (the web driver's install hook)."""
+        """Node and npm that build nothing (a driver's install hook)."""
         self.stub("node", 'case "$1" in -p) echo 1 ;; *) echo v22.0.0 ;; esac\n')
         self.stub("npm", '[ "$1" = --version ] && echo 10.0.0; exit 0\n')
 
@@ -103,9 +201,10 @@ class Host:
 
     def env(self, extra=None):
         return {**(extra or {}), "HOME": str(self.home), "PATH": f"{self.stubs}:{self.system}",
-                "DOCKER_DAEMON_JSON": str(self.daemon), "LANG": "C.UTF-8", "CLAUDE_SANDBOX_BROKER": "",
+                "DOCKER_DAEMON_JSON": str(self.daemon), "LANG": "C.UTF-8", "CLAUDE_SANDBOX_BROKER": "", "CLAUDE_SANDBOX_STACK": "",
                 "SYSTEMD_RUNTIME_DIR": str(self.systemd), "SYSTEMD_UNIT_DIR": str(self.units),
-                "SANDBOX_BROKER_DIR": str(self.broker)}
+                "SANDBOX_BROKER_DIR": str(self.broker), "SANDBOX_COMPOSE_DIR": str(self.compose),
+                **(self.stack.env if self.stack is not None else {}), **{k: v for k, v in (extra or {}).items() if self.stack is not None and k in self.stack.env}}
 
     def run(self, *args, env=None, cwd=None):
         self.logfile.write_text("")
@@ -132,10 +231,11 @@ class Host:
 
     def checkout(self, name="checkout", **drivers):
         """A checkout of this repo's installers and core with drivers of its own: name → (its
-        manifest: a dict, a string as the file's text, or None for none; {file: script body})."""
+        manifest: a dict, a string as the file's text, or None for none; {file: script body}); and what the host image is made of (STK-05), and the Python
+        environment `uv sync`, a stand-in here, would have made."""
         root = self.tmp / name
         root.mkdir()
-        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock"):
+        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock", "agents", "plugins", "Dockerfile", ".dockerignore", ".venv", PAGES):
             (root / link).symlink_to(REPO / link)
         (root / "drivers").mkdir()
         for driver, (manifest, files) in drivers.items():
@@ -163,19 +263,18 @@ class Host:
 
 
 def service_units(root=REPO) -> set:
-    """The services' user units (SVC-02, SVC-03): the names src/services/*/service.json give."""
-    return {json.loads(f.read_text()).get("name") for f in Path(root).glob("src/services/*/service.json")}
+    """The user units install.sh registers of its own: none (STK-01, STK-30)."""
+    return set()
 
 
-# The sweep of kept runs' timer and its service, which install.sh registers beside the services' units
-# (SVC-63): no driver's.
+# What an earlier step of the restructuring registered beside the drivers' units, and install.sh does no more (STK-30): the user's job executor's, and the timer of the sweep of kept runs with its service.
+EXECUTOR_UNIT = "claude-sandbox-jobs.service"
 SWEEP_UNITS = {"claude-sandbox-sweep-runs.timer", "claude-sandbox-sweep-runs.service"}
 
 
 def drivers_units(folder: Path, root=REPO) -> list:
-    """The names in a folder of units (and their drop-in folders) but the services' (SVC-03) and the
-    sweep's (SVC-63): the drivers' alone, sorted."""
-    services = service_units(root) | SWEEP_UNITS
+    """The names in a folder of units (and their drop-in folders) but install.sh's own (service_units()): sorted."""
+    services = service_units(root)
     found = folder.iterdir() if folder.exists() else []
     return sorted(p.name for p in found if p.name not in services and p.name.removesuffix(".d") not in services)
 
@@ -214,24 +313,21 @@ def tree(root: Path) -> dict:
 def file_hosts(host, *extra) -> dict:
     """What install-host.sh writes on the host stood in for."""
     snap = {}
-    for root in (host.units, host.broker, host.daemon.parent, *extra):
+    for root in (host.units, host.broker, host.compose, host.daemon.parent, *extra):
         snap.update(tree(root))
     return snap
 
 
 A = {"name": "a",
-     "flags": [{"name": "--a-opt", "value": "V", "help": "a's option",
-                "unitArgs": {"unit": "a.service", "args": ["--opt", "{value}"]}}],
-     "launchers": [{"name": "a-cmd", "command": "run.sh"}],
-     "units": [{"name": "a.service", "description": "a's service", "command": "serve.sh"}]}
+     "flags": [{"name": "--a-opt", "value": "V", "help": "a's option"}],
+     "launchers": [{"name": "a-cmd", "command": "run.sh"}]}
 B = {"flags": [{"name": "--b-switch", "help": "b's switch"}],
-     "launchers": [{"name": "b-cmd", "command": "b.sh"}],
-     "units": [{"name": "b.service", "description": "b's service", "command": "b.sh"}]}
+     "launchers": [{"name": "b-cmd", "command": "b.sh"}]}
 
 
 def drivers(host, a=A, b=B, a_hook=None, name="checkout"):
-    """A checkout with drivers `a` (a hook, a flag to its unit, a launcher, a user unit), `b` (a
-    switch, a launcher, a user unit) and `c` (no manifest). Each hook says
+    """A checkout with drivers `a` (a hook, a flag, a launcher), `b` (a switch, a launcher) and `c`
+    (no manifest). Each hook says
     in the log what it was run with: its driver, SANDBOX*, INSTALL_*, DRIVER_FLAG_*, and `linked`
     where a's launcher is linked already."""
     said = (f'echo "hook $(basename "$(dirname "$0")") $(id -un) $(env | grep -E "^(SANDBOX|INSTALL_|DRIVER_FLAG_)" | sort | tr "\\n" " ")'

@@ -3,7 +3,7 @@ rather than describe in its briefing. A plugin's server script imports this (wit
 sys.path) and hands it its tools; agent_mcp_server (agent-service.sh) gives the agent the script.
 
     from services.agent.container.mcp_tools import Tool, serve
-    serve("dev-server", [Tool("status", "What the server is doing.", {}, lambda args: ("Running.", False))])
+    serve("a-server", [Tool("status", "What the server is doing.", {}, lambda args: ("Running.", False))])
 
 A tool's handler takes the call's arguments and answers (text, is_error). Only what MCP's tools
 need is spoken: initialize, ping, tools/list and tools/call, one JSON-RPC message per line, and

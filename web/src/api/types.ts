@@ -5,7 +5,6 @@ import type * as Api from './schema';
 export type { Json, JsonObject } from './schema';
 
 export type Session = Api.Session;
-export type SessionKind = Session['kind'];
 export type SessionStatus = NonNullable<Session['status']>;
 export type AppState = Api.AppState;
 /** A run whose record this machine keeps (SET-82, SET-83, SET-87). */
@@ -20,9 +19,8 @@ export type ItemList = Api.ItemList;
 export type ProjectInfo = Api.ProjectInfo;
 /** What deleting a session offers to tidy up with it, a yes/no each. */
 export type Offer = Api.Offer;
-/** What Update and restart did: whether the server restarts, and the drivers' units that did not. */
-export type Synced = Api.Synced;
-export type UnitRestartFailed = Api.UnitRestartFailed;
+/** The commit the server runs, and the commands that update it (WEB-335). */
+export type ServerInfo = Api.ServerInfo;
 
 /** A picture pasted into a message: its media type and its bytes in base64. Held in the tray, it may
  *  be any file attached by hand, then with its name: what is not a picture goes as a file. */
@@ -34,6 +32,10 @@ export type Upload = Api.Upload;
 export type SettingSpec = Api.SettingSpec;
 /** What an agent suggests for its settings' entries, by key: the names, or why there are none. */
 export type Suggestions = Api.Suggestions;
+export type SignInStep = Api.SignInStep;
+export type SignInOf = Api.SignInOf;
+export type GoogleState = Api.GoogleState;
+export type GoogleChecked = Api.GoogleChecked;
 export type SettingType = NonNullable<SettingSpec['type']>;
 export type SettingsPart = Api.SettingsPart;
 export type PluginManifest = Api.PluginManifest;

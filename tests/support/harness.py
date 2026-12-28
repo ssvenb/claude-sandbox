@@ -9,10 +9,13 @@ at this checkout instead of the image's paths.
 """
 from __future__ import annotations
 
+import fcntl
 import importlib.util
+import itertools
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -24,9 +27,11 @@ sys.path.insert(0, str(REPO / "src"))
 from interfaces.driver import host as driver  # noqa: E402  the driver interface: Die, and what resolves a run
 sys.path.insert(0, str(REPO / "tests/stubs"))
 import fake_engine  # noqa: E402
+import host_engine  # noqa: E402
 from interfaces.driver.host import config as host_config, scopes  # noqa: E402
 from interfaces.plugin.host import plugins  # noqa: E402
 from interfaces.agent.host import agents as agent_interface  # noqa: E402
+from support.standins import default_agent  # noqa: E402
 
 
 
@@ -44,9 +49,10 @@ class Run:
     code: int
     out: str
     err: str
-    spec: list[str] = field(default_factory=list)        # SANDBOX_SPEC: env:…, mount:…, feature:…, port:…
+    spec: list[str] = field(default_factory=list)        # SANDBOX_SPEC: env:…, mount:…, volume:…, secret:…, feature:…, port:…
     build_args: list[str] = field(default_factory=list)  # BUILD_ARGS
     prompt: str = ""                                     # AGENT_PROMPT_FILE, container stages
+    files: dict = field(default_factory=dict)            # what pass_files handed: {container directory: {name: bytes}}
 
     def _of(self, kind: str) -> list[str]:
         return [e.split(":", 1)[1] for e in self.spec if e.startswith(kind + ":")]
@@ -63,6 +69,15 @@ class Run:
         for m in self._of("mount"):
             mode, target, source = m.split(":", 2)
             out.append(f"{source}:{target}" + (":ro" if mode == "ro" else ""))
+        return out
+
+    @property
+    def volumes(self) -> list[str]:
+        """The volume entries, as VOLUME:TARGET (and :ro when read-only)."""
+        out = []
+        for v in self._of("volume"):
+            mode, target, volume = v.split(":", 2)
+            out.append(f"{volume}:{target}" + (":ro" if mode == "ro" else ""))
         return out
 
     @property
@@ -90,10 +105,9 @@ def host_environment(home, env) -> Path:
     reads before anything else, and refuses to start without."""
     file = Path(home) / ".config/claude-sandbox/environment"
     file.parent.mkdir(parents=True, exist_ok=True)
-    names = ("PATH", "SANDBOX_SETTINGS_DIR", "SANDBOX_DELEGATION_DIR")
-    file.write_text("".join(f"{n}={env[n]}\n" for n in names if n in env))
+    file.write_text(f"SANDBOX_HOST_NAME={socket.gethostname()}\n" + "".join(f"{n}={env[n]}\n" for n in ("SANDBOX_SETTINGS_DIR",) if n in env))
     file.chmod(0o600)
-    # And the service key beside it (SVC-29), which install.sh writes too: every service daemon reads it.
+    # And the service key (SVC-29), where a service's container has it from root's program (SEC-124): every service daemon reads it.
     key = Path(home) / ".local/state/claude-sandbox/service.key"
     if not key.exists() and not key.is_symlink():
         import secrets
@@ -108,15 +122,33 @@ def checkout(dest: Path, plugins_dir=None, agents_dir=None):
     """A checkout of the test's own (acceptance/checkout.py's): the sandbox runs plugin and agent code
     only from the checkout it runs from (SEC-28), so a run, a job or a service started from it
     (`.command`, `.job`) is how a process of its own finds a test's plugins and agents. With
-    `plugins_dir`/`agents_dir`, its plugins/ or agents/ is that directory (a link to it) in place of
-    the shipped ones."""
+    `plugins_dir`/`agents_dir`, its plugins/ is that directory (a link to it: a test may change them) or its agents/ a copy of it, in place of
+    the shipped ones: an agent's provider is taken from the checkout alone, links followed."""
     from acceptance.checkout import checkout as copy
     made = copy(Path(dest))
     for part, instead in (("plugins", plugins_dir), ("agents", agents_dir)):
         if instead is not None:
             shutil.rmtree(made.root / part)
-            (made.root / part).symlink_to(Path(instead).resolve())
+            if part == "agents":
+                shutil.copytree(instead, made.root / part, ignore=shutil.ignore_patterns("tests", "node_modules", "__pycache__"))
+            else:
+                (made.root / part).symlink_to(Path(instead).resolve())
     return made
+
+
+def standing_in(job: list) -> list:
+    """The job command `job`, which is a process of its own, with a directory in the place of the services that keep what the user has entered (support/entered.py)."""
+    return [sys.executable, "-I", str(REPO / "tests/stubs/entered_job.py"), job[-2], job[-1]]
+
+
+def settings_folder(env) -> Path:
+    from support.entered import folder  # which has this module's paths to find the driver interface
+    return folder(env)
+
+
+def planned_settings(env, into: Path) -> Path:
+    from support.entered import planned
+    return planned(env, into)
 
 
 class Sandbox:
@@ -125,6 +157,7 @@ class Sandbox:
     def __init__(self, tmp: Path, monkeypatch=None):
         self.tmp = tmp
         self._monkeypatch = monkeypatch
+        self.stands_in, self.real = False, ""  # whether docker() was asked for; where this machine's own answers instead (_env)
         self.cwd = tmp / "project"
         self.home = tmp / "home"
         self.bin = tmp / "bin"
@@ -138,8 +171,7 @@ class Sandbox:
             "RUN_ID": "abc123",
             "RUN_DATE": "20260102",
             "RESUME": "0",
-            "AGENT": "claude",
-            "WORKSPACE_MIRRORS": plugins.workspace_mirrors({"HOME": str(self.home)}),  # the driver interface's
+            "AGENT": default_agent(),
         }
 
     def config(self, data: dict, role: str = "test") -> Path:
@@ -147,11 +179,11 @@ class Sandbox:
         (interfaces/driver/host/scopes.py): the project's file (in its group, "test" unless it names one),
         that group's settings, the sandbox's own settings (which define that group) and the role `role` (the only one,
         when there is anything of it: its briefing, label and description, and its settings of
-        scope "role" (token-auth's tokens) for the project's group). What belongs in an agent's
+        scope "role" (a token provider's tokens) for the project's group). What belongs in an agent's
         profile (its token, the agent's version) is its one profile, "test", the group's."""
         parts = scopes.split(data, host_config.declared(self.env))
         if profile := parts.pop("profile"):
-            run = data.get("agent") or self.env.get("AGENT") or "claude"
+            run = data.get("agent") or self.env["AGENT"]
             agents = profile.pop("agents", {})
             if profile:  # the sandbox's own (agentVersion): the run's agent's profile
                 agents[run] = {**profile, **agents.get(run, {})}
@@ -161,9 +193,14 @@ class Sandbox:
                 parts["system"].setdefault("agents", {}).setdefault(agent, {})["profiles"] = [{"name": "test", **fields}]
                 if agent == run:  # a group naming no profile runs with none (SET-50)
                     parts["group"].setdefault("agentProfile", "test")
-        path = self.tmp / "project.json"
-        settings = scopes.settings_dir(self.env)
-        settings.mkdir(parents=True, exist_ok=True)
+        if (agent := self.env.get("AGENT")) and agent != default_agent():  # of a run that says no other: its group's
+            parts["group"].setdefault("agent", agent)
+        settings = settings_folder(self.env)
+        path, there = self.tmp / "project.json", settings / "projects/project.json"  # a test reads and changes the first; there is one project, the second
+        there.parent.mkdir(parents=True, exist_ok=True)
+        if not there.is_symlink():
+            there.unlink(missing_ok=True)
+            there.symlink_to(path)
         roles, system = settings / "roles.json", settings / "settings.json"
         group = parts["project"].setdefault("group", "test")
         parts["system"]["groups"] = sorted({*parts["system"].get("groups", []), group})
@@ -193,9 +230,11 @@ class Sandbox:
         process's interfaces (roots()), the polling service's jobs (views.JOB) and a run as a process
         of its own (runs.command()) run from."""
         from interfaces.driver.host import runs, views
-        made = checkout(self.tmp / "test-checkout", plugins_dir, agents_dir)
+        its = next(folder for n in itertools.count(1) if not (folder := self.tmp / f"test-checkout{f'-{n}' if n > 1 else ''}").exists())
+        made = checkout(its, *(given if given is not None else interface.ROOT if interface.ROOT != REPO / name else None  # what the test has so far
+                                                      for given, interface, name in ((plugins_dir, plugins, "plugins"), (agents_dir, agent_interface, "agents"))))
         self.roots(made.plugins, made.agents)
-        self._monkeypatch.setattr(views, "JOB", made.job)
+        self._monkeypatch.setattr(views, "JOB", standing_in(made.job))
         self._monkeypatch.setattr(runs, "command", lambda: list(made.command))
         return made
 
@@ -206,41 +245,48 @@ class Sandbox:
 
     def stub(self, name: str, body: str) -> Path:
         """An executable on PATH ahead of the real one; body is a sh script."""
-        path = self.bin / name
-        path.write_text("#!/bin/sh\n" + body)
-        path.chmod(0o755)
+        path, new = self.bin / name, self.bin / f".{name}.new"
+        new.write_text("#!/bin/sh\n" + body)
+        new.chmod(0o755)
+        new.replace(path)  # whole, and also while a service still runs the one before, which nobody may write to then
         return path
 
-    def docker(self, on_start: str = "", on_exec: str = "", on_build: str = "", images=(), runtimes: str = "runc",
-               info_fails: bool = False, ports=None) -> "FakeDocker":
+    def docker(self, on_start: str = "", on_exec: str = "", on_build: str = "", on_detached: str = "", images=(), runtimes: str = "runc",
+               info_fails: bool = False) -> "FakeDocker":
         """`docker` on PATH: tests/stubs/fake_docker.py, with tests/stubs/fake_engine.py as Docker's
-        API at DOCKER_HOST, which keep the containers they are asked to create, knows `images`, and runs the sh snippets given for an attached start, an exec, a build."""
+        API at DOCKER_HOST, which keep the containers they are asked to create, knows `images`, and runs the sh snippets given for the start of a run's agent container, an exec, a build, another's start."""
         fake = FakeDocker(self.tmp / "fake-docker")
         shutil.rmtree(fake.dir, ignore_errors=True)  # a fresh Docker each time it is asked for
         fake.dir.mkdir()
-        for name, body in (("on-start", on_start), ("on-exec", on_exec), ("on-build", on_build)):
+        for name, body in (("on-start", on_start), ("on-exec", on_exec), ("on-build", on_build), ("on-detached", on_detached)):
             if body:
                 (fake.dir / name).write_text(body)
         (fake.dir / "images.json").write_text(json.dumps(list(images)))
         (fake.dir / "runtimes").write_text(runtimes)
         if info_fails:
             (fake.dir / "info-fails").write_text("")
-        if ports is not None:
-            (fake.dir / "ports.json").write_text(json.dumps(ports))
         self.env["FAKE_DOCKER"] = str(fake.dir)
         # A create goes to Docker's API, not the CLI: the engine keeps it where fake_docker.py finds it.
         fake_engine.stop(self.env.get("DOCKER_HOST", ""))  # the one asked for before, if any: a fresh Docker
-        self.env["DOCKER_HOST"] = fake_engine.serve(lambda name, body: fake_engine.fake_docker_create(fake.dir, name, body))
+        self.env["DOCKER_HOST"] = fake_engine.serve(lambda name, body: fake_engine.fake_docker_create(fake.dir, name, body), fake.dir)
+        # Its networks are none; the addresses it gives them are no real one's, which this machine would be found to have (RTM-08).
+        self.env.setdefault("CLAUDE_SANDBOX_NETWORK_RANGE", "198.18.0.0/16")
         self.stub("docker", f'exec "{sys.executable}" "{REPO}/tests/stubs/fake_docker.py" "$@"\n')
+        self.stands_in = True
         return fake
 
     def close(self) -> None:
         """What the sandbox's stand-ins hold in this process let go of (the Docker engine's socket)."""
         fake_engine.stop(self.env.get("DOCKER_HOST", ""))
+        host_engine.stop(self.real)
 
     def _env(self, env: dict) -> dict:
-        merged = {**self.env, **env}
-        return {k: str(v) for k, v in merged.items() if v is not None}
+        where = {k: v for k, v in os.environ.items() if k in ("CLAUDE_SANDBOX_SERVICES", "CLAUDE_SANDBOX_PLAN_PLACE")}  # the test's ports (acceptance/services.py), and conftest.py's
+        if self.stands_in and "DOCKER_HOST" not in self.env:  # a test that took the stand-in's away: this machine's Docker, but for the runs' own containers
+            self.real = self.real or host_engine.serve(lambda: {**where, **self.env})
+            where["DOCKER_HOST"] = self.real
+        merged = {k: str(v) for k, v in {**where, **self.env, **env}.items() if v is not None}
+        return {**merged, "ENTERED_HERE": str(settings_folder(merged))}  # support/entered.py
 
     def stage(self, during=None, *, plugins="", home=False, host=False, **env) -> Run:
         """A run's host stage, in this process, with the sandbox's environment and `env`: the agent's
@@ -260,7 +306,7 @@ class Sandbox:
         try:
             project = host_config.load_project(merged, group=group)
             host_config.apply_settings(merged, project)
-            merged["SANDBOX_SETTINGS_DIR"] = str(scopes.settings_dir(merged))  # as run.sh hands every stage (AUTH-24)
+            merged["SANDBOX_SETTINGS_DIR"] = str(planned_settings(merged, self.tmp / "planned-settings"))  # as run.sh hands every stage (AUTH-24)
         except driver.Die as e:
             return Run(1, "", f"❌ {e}\n")
         config = json.dumps(project.config) if project.config is not None else ""
@@ -281,7 +327,7 @@ class Sandbox:
         they bring), as the boot's agent stage does. Its briefing is open: AGENT_PROMPT_FILE."""
         prompt = self.tmp / "prompt"
         prompt.write_text("")
-        lib = container_lib(self.tmp, env.pop("PLUGIN_ROOT", REPO / "plugins"), env.pop("AGENT_ROOT", REPO / "agents"))
+        lib = container_lib(self.tmp, env.pop("PLUGIN_ROOT", plugins.ROOT), env.pop("AGENT_ROOT", agent_interface.ROOT))
         script = f"""set -e
 . "{lib}/interfaces/plugin/container/plugins.sh"
 . "{lib}/interfaces/agent/container/agents.sh"
@@ -314,7 +360,8 @@ class FakeDocker:
 
     def calls(self, verb: str = None) -> list[list[str]]:
         log = self.dir / "calls.jsonl"
-        found = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        whole = log.read_text().rpartition("\n")[0] if log.exists() else ""  # a last line that is being written is none yet
+        found = [json.loads(line) for line in whole.splitlines()]
         return [c for c in found if verb is None or c[0] == verb]
 
     def created(self) -> list[dict]:
@@ -324,11 +371,15 @@ class FakeDocker:
     def running(self, name: str, image: str = "sha256:" + "1" * 64) -> None:
         """A container that is there already (the run's sandbox, say), this user's."""
         path = self.dir / "containers.json"
-        containers = json.loads(path.read_text()) if path.exists() else []
-        containers.append({"Id": f"{len(containers) + 1:064x}", "Name": "/" + name, "Image": image, "create": [],
-                           "Config": {"Tty": False, "Labels": {"claude-sandbox.owner": str(os.getuid())}},
-                           "State": {"Status": "running", "Running": True}, "NetworkSettings": {"Ports": {}}})
-        path.write_text(json.dumps(containers))
+        with open(self.dir / "containers.lock", "w") as lock:  # as the stand-in itself changes it, which may run meanwhile
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            containers = json.loads(path.read_text()) if path.exists() else []
+            containers.append({"Id": f"{len(containers) + 1:064x}", "Name": "/" + name, "Image": image, "create": [],
+                               "Config": {"Tty": False, "Labels": {"claude-sandbox.owner": str(os.getuid())}},
+                               "State": {"Status": "running", "Running": True}, "NetworkSettings": {"Ports": {}}})
+            new = path.with_name(f"containers.json.{os.getpid()}.tmp")
+            new.write_text(json.dumps(containers))  # whole, or not at all: a docker may read it now
+            new.replace(path)
 
 
 def stub_agent(sb: Sandbox):

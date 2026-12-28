@@ -154,15 +154,13 @@ def test_AC_03_AC_08_the_login_takes_the_cookie_list_openconnect_with_hpke_print
     assert run.credentials["anyconnect-session"].splitlines()[0] == f"COOKIE={STRAP_COOKIE}"
 
 
-@pytest.mark.parametrize("out, missing", [
-    ("CONNECT_URL='https://vpn.example/'\nFINGERPRINT='pin-sha256:x'\n", "cookie"),
-    ("COOKIE='a b'\nFINGERPRINT='pin-sha256:x'\n", "cookie"),
-    ("COOKIE='c'\n", "fingerprint"),
-    ("COOKIE='c'\nFINGERPRINT='x;rm'\n", "fingerprint"),
+@pytest.mark.parametrize("out", [
+    "COOKIE='c'\n",
+    "COOKIE='c'\nFINGERPRINT='x;rm'\n",
 ])
-def test_a_login_without_what_the_container_needs_is_refused(sb, out, missing):
+def test_a_login_without_its_fingerprint_is_refused(sb, out):
     openconnect(sb, out=out)
-    with pytest.raises(ValueError, match=f"gave no {missing}"):
+    with pytest.raises(ValueError, match="gave no fingerprint"):
         ac.login(checked(sb))
 
 

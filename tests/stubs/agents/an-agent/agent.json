@@ -1,0 +1,22 @@
+{
+  "name": "an-agent",
+  "title": "An Agent",
+  "description": "A stand-in for the tests: an agent with models, a sign-in and a chat bridge.",
+  "scope": "project",
+  "section": "agents",
+  "features": ["settings-hooks"],
+  "managedSettings": "/etc/an-agent/managed-settings.json",
+  "npmPackage": "@example/an-agent",
+  "signIn": ["an-agent", "sign-in"],
+  "signedIn": ["an-agent", "signed-in"],
+  "git": {"branchPrefix": "an-agent", "name": "An Agent"},
+  "authTypes": {"an-agent-token": {"required": ["token"], "optional": [], "secrets": ["token"]}},
+  "takes": ["model", "effort"],
+  "models": ["python3", "host/models.py"],
+  "login": ".an-agent/login.json",
+  "settings": [
+    {"key": "env", "scope": "profile", "env": "AN_AGENT_ENV", "type": "map", "label": "Environment variables"},
+    {"key": "greeting", "scope": "system", "env": "AN_AGENT_GREETING", "type": "string", "label": "Greeting"},
+    {"key": "auth", "scope": "profile", "env": "AN_AGENT_AUTH", "type": "auth", "auth": "an-agent-token", "label": "Token"}
+  ]
+}

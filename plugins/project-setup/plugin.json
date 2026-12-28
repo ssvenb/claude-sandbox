@@ -51,7 +51,7 @@
       "type": "list",
       "items": { "type": "string", "placeholder": "make bootstrap", "monospace": true },
       "label": "Setup commands",
-      "description": "Shell commands run in /workspace as the agent user, in order, at every boot: installing the project's dependencies, building it. Starting its server is dev-server's job."
+      "description": "Shell commands run in /workspace as the agent user, in order, at every boot: installing the project's dependencies, building it. Starting its server is not this plugin's job."
     }
   ]
 }

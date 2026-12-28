@@ -1,6 +1,6 @@
 """upstream-proxy's host side: the project's routes, served by the core credential proxy
-(credential_proxy_serve, src/services/credproxy/host/serve.py): one credential-injecting
-reverse proxy on YOUR machine, the container handed nothing but the unix sockets it listens on — the
+(credential_proxy_serve, src/interfaces/service/host/credproxy.py): one credential-injecting
+reverse proxy on YOUR machine, the container handed nothing but which port is which route — the
 API keys stay with the proxy and never reach the container (UPX-07, UPX-30).
 
 Routes are the project's, from its file: what its code calls, on which port, with which credential
@@ -9,17 +9,14 @@ and which methods and paths:
   { "plugins": { "upstream-proxy": { "routes": [ {"name": "llm", "port": 8082, "upstream": …,
                                                   "auth": {…}, "allowMethods": […]} ] } } }
 
-A route's .containers says who reaches it: the sandbox, its siblings (dev-server's demo) or both,
+A route's .containers says who reaches it: the sandbox, its siblings (a run's demo) or both,
 the default. A sibling takes the code the agent writes, so what it reaches the agent reaches too,
 one restart later: give it different access, not more.
 
 No routes → the plugin does nothing, which is why it can stay on by default.
 """
-import subprocess
-
 from common.host import say
 
-NAME = "upstream-proxy"
 AUTH_KEYS = {"credential", "header", "accessBoundary"}
 
 
@@ -44,18 +41,7 @@ def start(run):
     # this machine, an agent's or a plugin's to declare, not a project file's.
     if not all(only_a_credential(route) for route in routes):
         run.die(f"a route's auth in '{file}' holds only credential, header and accessBoundary.")
-    run.credential_proxy_serve("upstream-proxy", routes_text(run.env))
-
-
-def routes_text(env) -> str:
-    """The routes as jq -c writes them from the configuration: the
-    proxy is keyed on their text, which a project's runs share it by, so jq writes it, not Python."""
-    done = subprocess.run(["jq", "-c", "--arg", "p", NAME, "(.plugins[$p] // {}) | (.routes)"],
-                          input=env.get("PROJECT_CONFIG_JSON") or "", capture_output=True, text=True,
-                          encoding="utf-8", check=False)
-    if done.returncode:
-        raise RuntimeError(f"jq: {done.stderr.strip()}")
-    return done.stdout.removesuffix("\n")
+    run.credential_proxy_serve("upstream-proxy", routes)
 
 
 def only_a_credential(route) -> bool:

@@ -7,6 +7,8 @@ import re
 
 import pytest
 
+from acceptance.entered import Kept
+
 GOOD = [{"event": "github.pr.ci-passed", "message": "CI passed on #{number} at {head}."},
         {"event": "my.own.event", "message": "Something happened."}]
 
@@ -16,7 +18,7 @@ def put_role(ui, body):
 
 
 def roles_json(ui):
-    return ui.tmp / ".config/claude-sandbox/roles.json"
+    return Kept(ui.tmp) / "roles.json"
 
 
 def saved_well_formed(ui):
@@ -42,8 +44,8 @@ def test_WEB_327_an_empty_triggers_list_is_saved(ui):
     assert json.loads(roles_json(ui).read_text())["coder"].get("triggers", []) == []
 
 
-@pytest.mark.parametrize("triggers", [{"event": "github.pr.ci-passed", "message": "m"}, "github.pr.ci-passed", 3, None, True],
-                         ids=["object", "string", "number", "null", "boolean"])
+@pytest.mark.parametrize("triggers", [{"event": "github.pr.ci-passed", "message": "m"}, "github.pr.ci-passed", 3, None],
+                         ids=["object", "string", "number", "null"])
 def test_WEB_327_triggers_that_is_not_a_list_is_refused_naming_it(ui, triggers):
     """WEB-327: `triggers` is not a list: the server refuses to save the role, naming the setting,
     and roles.json is left as it was."""

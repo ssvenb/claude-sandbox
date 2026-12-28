@@ -1,36 +1,35 @@
 #!/usr/bin/env python3
 """Layer 3, the credentials service's daemon (REQUIREMENTS.md › Services › The credentials service):
-one per user, its systemd user unit's command (service.json). It hands each run's container its
-short-lived credentials as files of the run's own directory (credentials/runs/<RUN_ID>/credentials),
-which the driver interface mounts read-only at /run/credentials (CRED-01), and answers the token
-interface (PLG-33).
+one per user, its container's command (service.json). It hands each run's container its
+short-lived credentials as a secret of the runtime port, `credentials/<run>`, each a value of it, which the driver
+interface has mounted read-only at /run/credentials (CRED-01), and answers the token interface (PLG-33).
 
 Its ops, on the service interface (services/interface):
 
     open_run, close_run, forget_run   the driver's (SVC-34..SVC-36): open_run takes besides the run's
-                                      id, process, environment and the driver interface's job command
-                                      the timed credentials its plugins and agent declare
+                                      id and environment the timed credentials its plugins and agent declare
                                       (`credentials`: [{owner, name, interval, timeout}]) and its token
                                       providers (`providers`: [{plugin, type, answers, gives}]) (CRED-13);
-                                      it answers the run's credentials directory
+                                      it answers the directory the run's credentials are in
     mint(run)                         the driver's, once every host stage is done: each timed credential
-                                      minted for the first time (TOK-09; one failing fails it, TOK-11),
-                                      then again every `interval` (TOK-14..TOK-19), each mint a job
+                                      minted for the first time (one failing fails it),
+                                      then again every `interval`, each mint a job
     put(name, data), remove(name)     a run's plugin's or agent's: a credential in place, or gone
                                       (CRED-02..CRED-05)
-    token(type, which, project, job)  a token of a provider enabled in the caller's configuration: a
+    token(type, which, project)       a token of a provider enabled in the caller's configuration: a
                                       run's, or for a polling job the project's without a role
-                                      (`project`, whose providers its catalog job names, `job` the
-                                      driver interface's job command); each mint a job (CRED-11),
+                                      (`project`, whose providers its catalog job names); each mint a job (CRED-11),
                                       an answer reused for the time it gives, in memory alone (CRED-12)
     has_token(type)                   whether a provider enabled in the run would answer, minting nothing
+    settings, google                  the driver's: the authentications that the user has entered, and the sandbox's own identity at Google
+    entered, authentication, changes  the stack's executor's: the same as whoever goes by them has them (authentications.py)
 
 It names no plugin, reads no manifest and imports no plugin's code: every mint, provider and catalog
-is a job of the driver interface's command (SVC-41). The standard library alone.
+is a job of a job executor's (SVC-41): a run's of the run's own, a polling job's of the stack's. The
+standard library alone.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -39,26 +38,29 @@ import threading
 import time
 from pathlib import Path
 
-if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
+if __name__ == "__main__":  # as its container runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import Repeated, get_logger, now_stamp  # noqa: E402
+from orchestration.host.runtime import PortError, Runtime  # noqa: E402
+from orchestration.host.storage import Storage  # noqa: E402
 from services.credentials.host import tokens  # noqa: E402
-from services.credentials.host.client import DATA_MAX, INTERVAL, TIMEOUT, name_ok, whole  # noqa: E402
-from services.interface import wire  # noqa: E402
-from services.interface.server import Error, Run, Service  # noqa: E402
-from services.interface.server import jobs  # noqa: E402
+from services.credentials.host.limits import DATA_MAX, INTERVAL, TIMEOUT, name_ok, whole  # noqa: E402
+from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
+from services.interface.server.jobs import STACKS, Watching  # noqa: E402
+from services.credentials.host import contract  # noqa: E402
+from services.credentials.host.authentications import COLLECTIONS, Authentications  # noqa: E402
 
-TICK = 60  # seconds between two looks at a run's deadlines (TOK-15)
+TICK = 60  # seconds between two looks at a run's deadlines
 PROVIDER_TIMEOUT = 30  # seconds a provider's mint has (CRED-11)
 CATALOG_TIMEOUT = 60  # seconds a project's catalog job has
 PROJECT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 OWNER = re.compile(r"(plugin|agent):[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
-CREDENTIALS = "credentials"
+CREDENTIALS = "credentials"  # in a run's directory: where its secret lies (ARCHITECTURE.md › Volumes and secrets on Docker)
 
 
 def label(owner: str) -> str:
-    """How a refusal names a credential's owner: Plugin 'netbird', Agent 'claude'."""
+    """How a refusal names a credential's owner: Plugin 'NAME', Agent 'NAME'."""
     kind, _, name = owner.partition(":")
     return f"{kind.capitalize()} '{name}'"
 
@@ -89,33 +91,47 @@ def with_stderr(e: Error, stderr: str) -> Error:
     return Error(e.kind, stderr if first == e.message.strip() else f"{e.message}\n{stderr}")
 
 
-def contents(files) -> dict:
-    """Each of a configuration's files (its catalog's `files`) and a digest of what it holds now, None
-    where it cannot be read: what tells the configuration changed, however its files were written."""
-    digests = {}
-    for path in sorted(files):
-        try:
-            digests[path] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-        except OSError:
-            digests[path] = None
-    return digests
-
-
 class Credentials(Service):
     def __init__(self):
         super().__init__("credentials", run_args={"credentials": ("array", False), "providers": ("array", False)},
-                         log=get_logger("credentials"))
-        self.reused: dict = {}  # (configuration, type, which): (token, until): in memory alone (CRED-12, TOK-58)
+                         log=get_logger("credentials"), has_jobs=True)
+        self.files = Watching(self.jobs)  # what a project's configuration is read from (USR-04, USR-05)
+        self.authentications = Authentications(self)
+        self.reused: dict = {}  # (configuration, type, which): (token, until, those files, files.mark() before): in memory alone (CRED-12)
         self.reuse_lock = threading.Lock()
+        self.catalogs: dict = {}  # project: (its configuration's providers, {file: version} it was read from, files.mark() before), as last answered
         self.refreshers: dict = {}  # run id: the Event that stops its refresher
-        self.failing: dict = {}  # (run id, credential): its refresh, a repeated operation (TOK-74, LOG-34..LOG-37)
+        self.failing: dict = {}  # (run id, credential): its refresh, a repeated operation (LOG-34..LOG-37)
         self.failing_lock = threading.Lock()  # each run's refresher and closing() use `failing`
-        self.op("mint", args={"run": "string"}, callers=("driver",))(self.first_mint)
-        self.op("put", args={"name": "string", "data": "string"}, callers=("plugin", "agent"))(self.put)
-        self.op("remove", args={"name": "string"}, callers=("plugin", "agent"))(self.remove)
-        self.op("token", args={"type": "string", "which": ("string", False), "project": ("string", False),
-                               "job": ("array", False)}, callers=("plugin", "agent", "poll"))(self.token)
-        self.op("has_token", args={"type": "string"}, callers=("plugin", "agent"))(self.has_token)
+        self.op("mint", args=contract.declared("mint"), callers=("driver",))(self.first_mint)
+        self.op("put", args=contract.declared("put"), callers=("plugin", "agent"))(self.put)
+        self.op("remove", args=contract.declared("remove"), callers=("plugin", "agent"))(self.remove)
+        self.op("token", args=contract.declared("token"),
+                callers=("plugin", "agent", "poll"))(self.token)
+        self.op("has_token", args=contract.declared("has_token"), callers=("plugin", "agent"))(self.has_token)
+
+    def namespace(self, env):
+        return Storage("credentials", {**RUNS, **COLLECTIONS}, env)
+
+    def serve(self) -> None:
+        self.authentications.start()
+        super().serve()
+
+    def ask(self, op: str, **fields):
+        """The runtime port's answer, in this service's HOME, or its error as the wire's."""
+        try:
+            return Runtime({**os.environ, "HOME": str(self.home)}).ask(op, fields)
+        except PortError as e:
+            raise Error(e.kind, e.message) from None
+
+    @staticmethod
+    def secret(run_id: str) -> str:
+        """The name of a run's credentials."""
+        return f"credentials/{run_id}"
+
+    def connected(self, identity: str) -> None:
+        if identity == STACKS:
+            self.files.connected()
 
     # --- a run ----------------------------------------------------------------------------------
 
@@ -125,15 +141,12 @@ class Credentials(Service):
         if not restored:
             self.check_declared(declared)
             self.check_providers(providers)
-            if not run.args.get("job") and (declared or providers):
-                raise Error("bad_request", "open_run: a run with timed credentials or token providers needs the job command (job)")
             run.state = {"owners": {d["name"]: d["owner"] for d in declared}, "minted": False, "due": {}}
-        directory = run.dir / CREDENTIALS
-        directory.mkdir(mode=0o700, exist_ok=True)
-        directory.chmod(0o700)
+            self.ask("secret.put", name=self.secret(run.id), key="none", data=b"")  # made, empty (CRED-01): the agent's container has it mounted, and
+            self.ask("secret.remove", name=self.secret(run.id), key="none")  # who asks for that neither sees nor makes it
         if restored and run.state.get("minted"):
             self.start_refresher(run)
-        return {"credentials": str(directory)}
+        return {"credentials": str(run.dir / CREDENTIALS)}
 
     @staticmethod
     def check_declared(declared: list) -> None:
@@ -166,8 +179,10 @@ class Credentials(Service):
         with self.failing_lock:
             for key in [k for k in self.failing if k[0] == run.id]:
                 del self.failing[key]
+        self.ask("secret.remove", name=self.secret(run.id))  # CRED-10
 
     def forgetting(self, run_id: str) -> None:
+        self.ask("secret.remove", name=self.secret(run_id))  # of a run that is not open too: one that could not be taken back
         with self.reuse_lock:
             for key in [k for k in self.reused if k[0] == ("run", run_id)]:
                 del self.reused[key]
@@ -178,19 +193,9 @@ class Credentials(Service):
         return f"{call.caller.kind}:{call.caller.name}"
 
     def place(self, run: Run, name: str, raw: bytes) -> None:
-        """`raw` as the credential `name`, replacing one of that name in one step (CRED-02): written
-        beside the run's credentials directory, then renamed into it, mode 0600: readable in the
-        container by the agent's user, which takes the host user's uid (an SSH key as ssh wants it)."""
-        tmp = run.dir / f".put-{name}-{threading.get_ident()}"
-        try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, "wb") as f:
-                f.write(raw)
-            tmp.chmod(0o600)
-            tmp.replace(run.dir / CREDENTIALS / name)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+        """`raw` as the credential `name`, replacing one of that name in one step (CRED-02): readable in the container by the
+        agent's user, which takes the host user's uid, alone (an SSH key as ssh wants it)."""
+        self.ask("secret.put", name=self.secret(run.id), key=name, data=raw)
 
     def put(self, call, name, data):
         check_name(name)
@@ -214,7 +219,7 @@ class Credentials(Service):
             owner = run.state["owners"].get(name)
             if owner is not None and owner != me:
                 raise Error("conflict", f"the credential '{name}' is {label(owner)}'s, not {label(me)}'s")
-            (run.dir / CREDENTIALS / name).unlink(missing_ok=True)
+            self.ask("secret.remove", name=self.secret(run.id), key=name)
             if owner is not None and name not in {d["name"] for d in run.args.get("credentials") or []}:
                 del run.state["owners"][name]
                 self.save(run)
@@ -226,10 +231,10 @@ class Credentials(Service):
         """One mint of a timed credential, as a job of its owner's for the run: whether it gave one
         (None gives none). Error where it failed. What the job wrote to its stderr goes to `told`."""
         kind, _, name = declared["owner"].partition(":")
-        said = jobs.run([*run.args["job"], "mint", kind, name, declared["name"]], run.args["env"],
-                        wire.sign(f"{kind}:{name}@{run.id}", self.key), declared["timeout"], said=told)
+        said = self.jobs.run("mint", [kind, name, declared["name"]], caller=f"{kind}:{name}@{run.id}", run=run,
+                             timeout=declared["timeout"], said=told)
         if said is None:
-            (run.dir / CREDENTIALS / declared["name"]).unlink(missing_ok=True)
+            self.ask("secret.remove", name=self.secret(run.id), key=declared["name"])
             return False
         if not isinstance(said, str) or not said:
             raise Error("failed", "it minted no text")
@@ -241,7 +246,7 @@ class Credentials(Service):
         return True
 
     def first_mint(self, call, run):
-        """TOK-09, TOK-11: every timed credential of the run minted for the first time (each a job, side
+        """CRED-06: every timed credential of the run minted for the first time (each a job, side
         by side); one that fails fails the call, naming its owner and the credential."""
         found = self.runs.get(run)
         if found is None:
@@ -268,7 +273,7 @@ class Credentials(Service):
             if d["name"] in failures:
                 said = with_stderr(failures[d["name"]], "".join(told[d["name"]]))
                 where = f"{label(d['owner'])}: Could not mint credential '{d['name']}'"
-                # TOK-11: all the minter wrote to its standard error, its first line (SVC-46) first.
+                # All the minter wrote to its standard error, its first line (SVC-46) first.
                 raise Error(said.kind, f"{where}:\n{said.message}" if "\n" in said.message else f"{where}: {said.message}")
         now = time.time()
         with found.lock:
@@ -285,7 +290,7 @@ class Credentials(Service):
 
     @staticmethod
     def until(now: float, declared: dict) -> str:
-        """When a credential minted at `now` is minted again: its refresh deadline (LOG-22, TOK-74)."""
+        """When a credential minted at `now` is minted again: its refresh deadline (LOG-22)."""
         return f"next refresh at {now_stamp(now + declared['interval'])}"
 
     def start_refresher(self, run: Run) -> None:
@@ -295,9 +300,9 @@ class Credentials(Service):
         threading.Thread(target=self.refresh, args=(run, stop), daemon=True, name=f"refresh-{run.id}").start()
 
     def refresh(self, run: Run, stop: threading.Event) -> None:
-        """TOK-14..TOK-17, TOK-19: each timed credential minted again once its deadline (wall-clock,
+        """Each timed credential minted again once its deadline (wall-clock,
         looked at once a minute) is past; a failed one kept as it was and tried again a minute later;
-        each attempt in the service's diagnostics (TOK-74), none on the run's terminal."""
+        each attempt in the service's diagnostics (LOG-37), none on the run's terminal."""
         while not stop.wait(TICK):
             if run.closed.is_set():
                 return
@@ -319,47 +324,40 @@ class Credentials(Service):
                     self.save(run)
                 done = f"{d['name']} refreshed; {self.until(now, d)}"
                 if not repeated.succeeded(done):  # LOG-36: its recovery's line says it
-                    self.log.info(f"run {run.id}: {done}")  # TOK-74, LOG-22
+                    self.log.info(f"run {run.id}: {done}")  # LOG-22
             except Exception as e:  # noqa: BLE001 - logged, and tried again at the next look
                 why = e.message if isinstance(e, Error) else str(e) or type(e).__name__
-                # TOK-16, TOK-74, LOG-34, LOG-35: warned once a reason, the previous token kept
+                # LOG-34, LOG-35: warned once a reason, the previous token kept
                 repeated.failed(" ".join(why.split()), "the previous one is kept; it retries in a minute")
 
     # --- the token interface (CRED-11, CRED-12, CRED-15) ----------------------------------------
 
-    def configuration(self, call, project, job):
-        """Whose configuration a token request is made in, and how its providers are asked: (its key,
-        its providers, the environment and job command their jobs run with, their identity's suffix,
-        whether it is without a role)."""
+    def configuration(self, call, project):
+        """Whose configuration a token request is made in: (its key, the run whose job each provider's is, None for a
+        project's without a role, and its providers, None where its catalog job is to name them)."""
         if call.caller.kind == "poll":
-            if project is None or job is None:
-                raise Error("bad_request", "token: a polling job names its project and the job command (project, job)")
+            call.caller.plugin_only("token")
+            if project is None:
+                raise Error("bad_request", "token: a polling job names its project (project)")
             if not PROJECT.fullmatch(project):
                 raise Error("bad_request", f"token: '{project}' is no project's name")
-            if not job or not all(isinstance(w, str) for w in job):
-                raise Error("bad_request", "token: job is a command, a list of strings")
-            return ("project", project), None, dict(os.environ), list(job), "", True
-        run = call.run
-        return ("run", run.id), run.args.get("providers") or [], run.args["env"], run.args.get("job"), f"@{run.id}", False
+            return ("project", project), None, None
+        return ("run", call.run.id), call.run, call.run.args.get("providers") or []
 
-    def token(self, call, type, which="repo", project=None, job=None):
+    def token(self, call, type, which="repo", project=None):
         if which not in tokens.WHICH:
             raise Error("bad_request", f"token: which is one of {', '.join(tokens.WHICH)}, not {which!r}")
-        key, providers, env, command, at, without_role = self.configuration(call, project, job)
+        key, run, providers = self.configuration(call, project)
+        read, mark = [], self.files.mark()
         if providers is None:  # a project's: what its catalog job names (CRED-13), asked each time
-            catalog = jobs.run([*command, "catalog", project], env, None, CATALOG_TIMEOUT)
-            if not isinstance(catalog, dict) or "ok" not in catalog:
-                why = catalog.get("error") if isinstance(catalog, dict) else None
-                raise Error("failed", f"the project's catalog: {why or 'no answer'}")
-            found = catalog["ok"] or {}
-            providers = found.get("providers") or []
-            # The configuration as it is now (its files' content, its providers): a token reused
-            # for it before it changed is not its own (CRED-15); the same content written again is.
-            key = (*key, json.dumps([contents(found.get("files") or {}), providers], sort_keys=True))
+            providers, files = self.providers_of(project, mark)
+            # A token reused for the configuration before it changed is not its own (CRED-15): neither where it has other providers, nor
+            # once the stack's executor told that one of what it was read from has changed (USR-05).
+            key, read = (*key, json.dumps(providers, sort_keys=True)), list(files)
         cached = (key, type, which)
         with self.reuse_lock:
             found = self.reused.get(cached)
-            if found is not None and time.time() < found[1]:
+            if found is not None and time.time() < found[1] and self.files.fresh(found[2], found[3]):
                 return {"token": found[0], "why": None}
             self.reused.pop(cached, None)
         told: list = []
@@ -367,12 +365,14 @@ class Credentials(Service):
             if p.get("type") != type or which not in (p.get("answers") or ["repo"]):
                 continue
             who = f"Plugin '{p['plugin']}'"
-            argv = [*command, "view-provide", project, p["plugin"], type, which] if without_role else \
-                [*command, "provide", p["plugin"], type, which]
+            caller = f"plugin:{p['plugin']}"
             before = len(told)
             try:
-                said = jobs.run(argv, env, wire.sign(f"plugin:{p['plugin']}{at}", self.key), PROVIDER_TIMEOUT, said=told)
-            except Error as e:  # all it wrote to its stderr, for the mint that asked (TOK-11, PLG-36)
+                said = self.jobs.run("view-provide", [project, p["plugin"], type, which], caller=caller, timeout=PROVIDER_TIMEOUT,
+                                     said=told) if run is None else \
+                    self.jobs.run("provide", [p["plugin"], type, which], caller=f"{caller}@{run.id}", run=run,
+                                  timeout=PROVIDER_TIMEOUT, said=told)
+            except Error as e:  # all it wrote to its stderr, for the mint that asked (PLG-36)
                 raise with_stderr(e, "".join(told[before:])) from None
             try:
                 token, reuse = tokens.answer(who, type, which, said)
@@ -382,9 +382,33 @@ class Credentials(Service):
                 continue
             if reuse:
                 with self.reuse_lock:
-                    self.reused[cached] = (token, time.time() + reuse)
+                    self.reused[cached] = (token, time.time() + reuse, read, mark)
             return {"token": token, "why": None, "said": "".join(told)}
-        return {"token": None, "why": tokens.why(type, without_role), "said": "".join(told)}
+        return {"token": None, "why": tokens.why(type, run is None), "said": "".join(told)}
+
+    def providers_of(self, project: str, mark: int) -> tuple[list, dict]:
+        """The token providers the project's configuration has now, and the files that is read from, watched from here on. With no stack's executor
+        to ask, what it said last, as long as none of them is known to have changed (USR-09)."""
+        known = self.catalogs.get(project)
+
+        def goes_on() -> bool:
+            return known is not None and bool(known[1]) and STACKS not in self.jobs.executors and self.files.fresh(known[1], known[2])
+        if goes_on():  # not asked for then: it would be waited for (JOB-06)
+            return known[:2]
+        try:
+            catalog = self.jobs.run("catalog", [project], timeout=CATALOG_TIMEOUT)
+        except Error:
+            if goes_on():  # it went meanwhile
+                return known[:2]
+            raise
+        if not isinstance(catalog, dict) or "ok" not in catalog:
+            why = catalog.get("error") if isinstance(catalog, dict) else None
+            raise Error("failed", f"the project's catalog: {why or 'no answer'}")
+        found = catalog["ok"] or {}
+        providers, files = found.get("providers") or [], found.get("files") or {}
+        self.files.watch(files)
+        self.catalogs[project] = (providers, files, mark)
+        return providers, files
 
     def has_token(self, call, type):
         run = call.run
@@ -393,8 +417,8 @@ class Credentials(Service):
                 continue
             if not p.get("gives"):
                 return True
-            said = jobs.run([*run.args["job"], "gives", p["plugin"], type], run.args["env"],
-                            wire.sign(f"plugin:{p['plugin']}@{run.id}", self.key), PROVIDER_TIMEOUT)
+            said = self.jobs.run("gives", [p["plugin"], type], caller=f"plugin:{p['plugin']}@{run.id}", run=run,
+                                 timeout=PROVIDER_TIMEOUT)
             if said is True:
                 return True
         return False

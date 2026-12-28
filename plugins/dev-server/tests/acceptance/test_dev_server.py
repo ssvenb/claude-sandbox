@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › dev-server, DATA-09 and DATA-10 (DEV-02, DEV-51, DEV-52, DEV-55, DEV-57,
-DEV-61, DEV-74, DEV-75, DEV-92, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100, DEV-103). Through the
+DEV-59..DEV-61, DEV-74, DEV-75, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100, DEV-103), and of the demo's own part in how it is reached. Through the
 interfaces they name: the plugin's host stage (plugin.py, as a run's host stage runs it: what it
 hands the sandbox, the demo container it asks Docker for, the run it refuses and what it says), its
 agent stage (agent-init.sh, as the boot sources it), the agent's tools (bin/mcp-server) and the
@@ -9,24 +9,17 @@ import os
 import signal
 import subprocess
 import time
-from pathlib import Path
 
 import pytest
 from common.host import Die
-from support.harness import REPO
+from support import stages
+from support.harness import REPO, load, settings_folder
 
 PLUGIN = REPO / "plugins/dev-server"
 COMMAND = "npm run dev -- --host 0.0.0.0 --port 5173"
-PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}
 SETTING = '.plugins["dev-server"]'
-
-
-def until(done, what, seconds=20):
-    for _ in range(int(seconds * 10)):
-        if done():
-            return
-        time.sleep(0.1)
-    raise AssertionError(f"{what} never happened")
+conftest = load("plugins/dev-server/tests/acceptance/conftest.py")
+ADDRESS, published, until = conftest.ADDRESS, conftest.published, conftest.until
 
 
 def passed(stage) -> dict:
@@ -36,26 +29,17 @@ def passed(stage) -> dict:
 def items(sb):
     """The runs' demos as the web UI gets them: dev-server's source `demos`, as the polling service runs
     it (a job of the project's configuration without a role), its `live` items (DEV-60, DATA-09)."""
-    from support.harness import host_config
     from support.plugins import job, view_env
-    env = sb._env({})
-    projects = host_config.projects_dir(env)
+    projects = settings_folder(sb.env) / "projects"
     projects.mkdir(parents=True, exist_ok=True)
-    config = json.loads(Path(env["PROJECT_CONFIG_FILE"]).read_text()) if env.get("PROJECT_CONFIG_FILE") else {}
+    config = json.loads((projects / "project.json").read_text())
     config.setdefault("plugins", {}).setdefault("dev-server", {})["enabled"] = True  # its source runs where it is on
     (projects / "project.json").unlink(missing_ok=True)
     (projects / "project.json").write_text(json.dumps(config))
+    sb.enter()
     said = job(view_env(sb, {}), "source", "project", "dev-server", "demos", "30")
     assert "ok" in said, f"dev-server's source failed: {said}"
     return (said["ok"] or {}).get("live", [])
-
-
-@pytest.fixture
-def docker(sb):
-    """Docker with the run's own container (sandbox-abc123) running."""
-    fake = sb.docker(ports=PORTS)
-    fake.running("sandbox-abc123")
-    return fake
 
 
 @pytest.fixture
@@ -244,34 +228,110 @@ def test_DEV_100_no_port_gets_no_demo_container_whatever_the_role(run, docker):
     assert not demo_started(docker)
 
 
-# --- DEV-61, DEV-92: the demo goes with its run ---------------------------------------------------
+# --- DEV-59, DEV-60: how the demo is reached -----------------------------------------
+
+WEB_UI = {"a terminal": {}, "the web UI off loopback": {"SANDBOX_WEB_BIND": "0.0.0.0"},
+          "behind the sign-in": {"SANDBOX_WEB_BIND": "127.0.0.1", "SANDBOX_WEB_SUBDOMAINS": "1"}}
+
+
+@pytest.mark.parametrize("started_from", WEB_UI.values(), ids=WEB_UI)
+def test_WEB_23_DEV_59_no_port_of_the_demo_is_published_and_its_containers_name_is_listed(sb, run, docker, started_from):
+    """DEV-59: from wherever the run was started, the demo's container is made with no port published
+    on the host; the run's live item, marked as its demo (DEV-60), has the demo's `port` and the container's
+    name, by which alone the web UI server finds it, and no address: neither one that the container has, which another's may be later, nor 127.0.0.1."""
+    stage = run({"command": COMMAND, "port": 5173}, **started_from)
+    until(lambda: items(sb), "the demo's item")
+    [item] = items(sb)
+    [created] = docker.created()
+    stage.finish()
+    assert published(created) == {}, f"the demo's container publishes {published(created)}"
+    assert (item.get("run_id"), item.get("demo"), item.get("port")) == ("abc123", True, 5173), f"DEV-59, DEV-60: {item}"
+    said = json.dumps(item)
+    named = [value for value in item.values() if isinstance(value, str) and value.rstrip(".") == "sandbox-demo-abc123"]
+    assert named, f"DEV-59: the demo's container's name is no field of its item: {item}"
+    assert ADDRESS not in said, f"DEV-59: an address of the demo's container is listed: {item}"
+    assert "127.0.0.1" not in said and "0.0.0.0" not in said, f"DEV-59: an address of the host's is listed: {item}"
+
+
+def test_DEV_59_NET_03_NET_04_the_demos_container_is_on_a_network_that_leads_nowhere_and_on_one_that_leads_out(sb, run, docker):
+    """DEV-59, SBX-13: the plugin has the web UI's container reach the demo (`served`, NET-03) and gives it a way out (`outbound`, NET-04): Docker has its container on a network that leads nowhere and on an outbound one."""
+    stage = run({"command": COMMAND, "port": 5173})
+    until(lambda: items(sb), "the demo's item")  # its container runs by then
+    [mine] = [c["Id"] for c in json.loads((docker.dir / "containers.json").read_text()) if c["Name"] == "/sandbox-demo-abc123"]
+    [created] = docker.created()
+    first, on = {created["HostConfig"]["NetworkMode"], *created["NetworkingConfig"]["EndpointsConfig"]}, {}
+    for n in json.loads((docker.dir / "networks.json").read_text()).values():
+        if n["Name"] in first or mine in n["Containers"]:
+            on[n["Name"]] = n["Internal"]
+    stage.finish()
+    assert sorted(on.values()) == [False, True], f"DEV-59, NET-03, NET-04: on {on}, whether each is internal"
+
+
+def test_WEB_25_the_demos_container_is_told_whose_demo_it_is(sb, run, docker):
+    """the demo container's environment has SANDBOX_DEMO_NAME=<RUN_ID>-<port>, by which a web UI
+    server that runs there knows its own subdomain."""
+    stage = run({"command": COMMAND, "port": 5173})
+    until(docker.created, "the demo container")
+    [created] = docker.created()
+    stage.finish()
+    given = dict(e.split("=", 1) for e in created["Env"])
+    assert given.get("SANDBOX_DEMO_NAME") == "abc123-5173", f"{sorted(given)}"
+
+
+# --- DEV-61: the demo goes with its run's session ---------------------------------------------------
+
+def demo_there(docker) -> bool:
+    """Whether Docker has the run's demo container."""
+    return "/sandbox-demo-abc123" in [c["Name"] for c in json.loads((docker.dir / "containers.json").read_text())]
+
 
 def test_DEV_61_when_the_runs_container_is_gone_the_demo_and_its_link_go(sb, run, docker):
     """DEV-61: once the run's container is gone (its exit hooks run, PLG-20), the demo container is
     removed and its button and tag (the published item) taken away."""
     stage = run({"command": COMMAND, "port": 5173})
     until(lambda: items(sb), "the demo's link")
+    assert demo_there(docker), "the check itself: there is no demo container"
     stage.finish()
-    assert "sandbox-demo-abc123" in [c[-1] for c in docker.calls("rm")]
+    assert not demo_there(docker), "DEV-61: the demo container is still there"
     assert items(sb) == []
 
 
-def test_DEV_92_a_starting_demo_removes_the_demos_whose_runs_container_is_not_running(sb, run, docker):
-    """DEV-92: when a session with a demo starts, the demo containers of runs whose own container
-    is gone or stopped are removed; one whose run's container runs stays."""
-    for name in ("sandbox-demo-0a1b2c", "sandbox-111111", "sandbox-demo-111111", "sandbox-222222", "sandbox-demo-222222"):
-        docker.running(name)
-    path = docker.dir / "containers.json"
-    containers = json.loads(path.read_text())
-    for c in containers:
-        if c["Name"] == "/sandbox-222222":
-            c["State"] = {"Status": "exited", "Running": False}
-    path.write_text(json.dumps(containers))
+def test_DEV_61_SBX_14_the_demo_is_tied_to_the_session_the_sandbox_service_removes_it_with(sb, run, docker):
+    """DEV-61 (SBX-13, SBX-14): the session ends without the plugin's own exit hook (the run closed on the
+    sandbox service, as where the run's job is killed with it): the demo container is gone within 3 s
+    all the same: it is one the plugin registered as tied to the run's session."""
+    from acceptance.services import SANDBOX, ask, run_entries, until as waiting
     stage = run({"command": COMMAND, "port": 5173})
     until(lambda: items(sb), "the demo's link")
-    removed = [c[-1] for c in docker.calls("rm")]
-    stage.finish()
-    assert sorted(removed) == ["sandbox-demo-0a1b2c", "sandbox-demo-222222"]
+    before = len(docker.calls("rm"))
+    [service_run] = {r for r, _ in run_entries(sb.home, "dev-server") if r.startswith("abc123-")}
+    said = ask(sb.home, "close_run", {"run": service_run}, name=SANDBOX[1])
+    try:
+        assert waiting(lambda: not demo_there(docker), 3), \
+            f"DEV-61: the demo container is still there once the session ended (close_run: {said})"
+        assert len(docker.calls("rm")) > before
+    finally:
+        stage.finish()
+
+
+@pytest.mark.parametrize("settings, demo", [({"port": 5173}, False), ({}, True), ({"port": 5173, "run": False}, True), ({"port": 5173, "command": ""}, True)],
+                         ids=["its role has no demo now", "no port now", "not run now", "no command now"])
+def test_WEB_249_SEC_112_a_demo_an_earlier_session_left_listed_is_listed_no_more_once_the_run_starts_again(sb, run, docker, settings, demo):
+    """DEV-59: a session with a demo ends without its exit hook (a power cut), so its demo stays listed, at an
+    address that may be another container's by now; the run starts again, with no demo: none is listed for it."""
+    before = run({"command": COMMAND, "port": 5173})
+    until(lambda: items(sb), "the demo's item")
+    until(lambda: any("sandbox-demo-abc123" in text for text in kept(sb)), "the end of the demo's start")  # said once it is listed
+    stages.closed(before.credentials)  # its process gone: the services take the run as over, and no exit hook has run
+    assert items(sb), "the check itself: the demo went with its session"
+    run({"command": COMMAND, **settings}, demo=demo)
+    assert items(sb) == [], "the demo of the session before is listed still"
+
+
+def kept(sb) -> list[str]:
+    """What dev-server keeps of the run but its items: its demo's log (DATA-10)."""
+    from acceptance.services import run_entries
+    return [text for (r, key), text in run_entries(sb.home, "dev-server").items() if r.startswith("abc123-") and key != "items"]
 
 
 # --- DATA-09: the demo's item in the plugin data service ---------------------------------------------
@@ -310,7 +370,6 @@ def test_DATA_10_the_demos_log_is_a_runs_entry_of_the_plugin_data_service_no_fil
     before = {p for p in sb.home.rglob("*") if p.is_file()}
     stage = run(settings)
     until(lambda: items(sb), "the demo's link")
-    [item] = items(sb)
 
     def own_files():
         return sorted(str(p) for p in sb.home.rglob("*") if p.is_file() and p not in before
@@ -319,10 +378,12 @@ def test_DATA_10_the_demos_log_is_a_runs_entry_of_the_plugin_data_service_no_fil
     assert not (sb.home / STATE / "dev-server").exists(), \
         f"DATA-10: dev-server keeps a directory of its own: {sorted(map(str, (sb.home / STATE / 'dev-server').rglob('*')))}"
     assert own_files() == [], "DATA-10: dev-server wrote files of its own on the host"
-    logs = {key: text for (r, key), text in run_entries(sb.home, "dev-server").items()
-            if r.startswith("abc123-") and key != "items"}
-    assert any(item["url"] in text for text in logs.values()), \
-        f"DATA-10: the demo's log (its link said) is no entry of the run's in the plugin data service: {logs}"
+
+    def logs():
+        return {key: text for (r, key), text in run_entries(sb.home, "dev-server").items() if r.startswith("abc123-") and key != "items"}
+    # The demo is said in the log after it is listed
+    until(lambda: any("sandbox-demo-abc123" in text for text in logs().values()), "DATA-10: the demo in an entry of the run's (its log)")
+    assert own_files() == [], "DATA-10: dev-server wrote files of its own on the host"
     stage.finish()
     assert own_files() == [], "DATA-10: dev-server wrote files of its own on the host"
 
@@ -393,13 +454,13 @@ def test_DEV_99_a_failing_demo_setup_command_is_warned_and_the_rest_go_on(sb, de
 
 
 @pytest.mark.parametrize("ignored", [".git/x", "node_modules/x.js", "a/b/node_modules/x.js", "pkg/.venv/x",
-                                     "src/__pycache__/x.pyc", "web/dist/app.js"])
+                                     "src/__pycache__/x.pyc", "pages/dist/app.js"])
 def test_DEV_57_a_change_restarts_the_demo_server_but_not_under_tool_directories(sb, demo, ignored):
     """DEV-57: a file under /workspace changes: the demo server restarts; a file under a directory
     named .git, node_modules, .venv, __pycache__ or dist, at any depth, does not."""
     log = sb.tmp / "log"
     (demo.work / ".git").mkdir()
-    for d in ("a/b/node_modules", "node_modules", "pkg/.venv", "src/__pycache__", "web/dist", "src/deep"):
+    for d in ("a/b/node_modules", "node_modules", "pkg/.venv", "src/__pycache__", "pages/dist", "src/deep"):
         (demo.work / d).mkdir(parents=True, exist_ok=True)
     demo([], f"echo server >>{log}; exec sleep 60")
     until(lambda: "server" in lines(log), "the server's start")
@@ -413,22 +474,18 @@ def test_DEV_57_a_change_restarts_the_demo_server_but_not_under_tool_directories
 
 # --- DEV-103: the project's data in the demo container --------------------------------------------
 
-@pytest.mark.parametrize("data_settings", [{}, {"readOnly": False}, {"readOnly": True}],
-                         ids=["readOnly unset", "readOnly false", "readOnly true"])
-def test_DEV_103_the_demo_gets_the_projects_data_read_only_whatever_read_only_says(sb, hosted, docker, data_settings):
-    """DEV-103, SBX-09, SEC-18: a run with a demo (DEV-74) and data-mounts enabled: the demo container
-    gets the project's data directory (DM-01) at /data read-only, whether data-mounts' readOnly is
-    unset, false or true, and nothing else at /data. (What the run's own container gets, and the mode
-    DM-02 gives it, is src/services/tests/acceptance/test_data_dir.py's: the sandbox service mounts it.)"""
-    sb.config({"plugins": {"dev-server": {"command": COMMAND, "port": 5173}, "data-mounts": data_settings}})
-    stage = hosted("data-mounts dev-server", SANDBOX_DEMO="1")
+def test_NET_04_NET_05_the_demo_asks_for_a_network_of_its_own_and_is_on_no_shared_bridge(sb, hosted, docker):
+    """NET-04, NET-05: the demo, whose code may fetch what it needs, is registered with a way out (`outbound`), which
+    the sandbox service gives it as a network of its own: not Docker's shared bridge, where every container of every
+    run reached it, and not none. (What such a network lets through:
+    src/services/sandbox/tests/acceptance/test_run_networks.py, on a real Docker.)"""
+    sb.config({"plugins": {"dev-server": {"command": COMMAND, "port": 5173}}})
+    stage = hosted("dev-server", SANDBOX_DEMO="1")
     until(lambda: items(sb), "the demo's link")
     stage.finish()
-    data = sb.home / ".local/share/claude-sandbox/data/project"
     [created] = docker.created()
-    binds = created["HostConfig"].get("Binds") or []
-    at_data = [b for b in binds if b.split(":")[1:2] == ["/data"]]
-    assert at_data == [f"{data}:/data:ro"], binds
+    mode = created["HostConfig"].get("NetworkMode")
+    assert mode not in (None, "", "default", "bridge", "host", "none"), f"NET-04: the demo's network is {mode!r}"
 
 
 PASSES_DATA = """
@@ -439,7 +496,7 @@ def register(api):
 
 def test_DEV_103_SBX_09_the_demo_gets_the_data_directory_through_the_sandbox_services_sibling_mount(sb, hosted, docker, tmp_path):
     """DEV-103, SBX-09: the demo's data mount is the sandbox service's, not dev-server's: a plugin of the
-    run that is no sibling and not data-mounts calls run.pass_data_dir("/elsewhere", False) (read-write
+    run that is no sibling calls run.pass_data_dir("/elsewhere", False) (read-write
     for the run's container); the demo container gets the project's data directory read-only at
     /elsewhere, and nothing at /data (dev-server mounts nothing of it itself)."""
     import shutil

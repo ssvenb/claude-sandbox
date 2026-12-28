@@ -57,10 +57,10 @@ def test_a_tokens_authentication_must_be_of_its_kind(sb):
     file.write_text(json.dumps({"data": {"type": "gcp-service-account", "serviceAccount": "sa@p.iam.gserviceaccount.com"}}))
     file.chmod(0o600)
     found = {p.name: p for p in plugins.discover(REPO / "plugins")}
-    env = {"HOME": str(sb.home), "GH_AUTH": "data"}
+    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": "/settings", "ENTERED_HERE": str(file.parent), "GH_AUTH": "data"}
     with pytest.raises(driver.Die, match="token-auth: GH_AUTH=data: Authentication 'data' in .* is a gcp-service-account, not a github-app"):
         auth.apply_auth(env, [("token-auth", found["token-auth"].settings)])
-    env = {"HOME": str(sb.home), "GCP_AUTH": "data"}
+    env = {**env, "GH_AUTH": "", "GCP_AUTH": "data"}
     assert auth.apply_auth(env, [("token-auth", found["token-auth"].settings)]) == ["data"]
-    assert env["GCP_SERVICE_ACCOUNT"] == "sa@p.iam.gserviceaccount.com"
+    assert env["GCP_SERVICE_ACCOUNT"] == "sa@p.iam.gserviceaccount.com" and env["GCP_CREDENTIAL_FILE"] == "/settings/auth-files/data/credential"  # USR-12
 

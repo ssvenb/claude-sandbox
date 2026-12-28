@@ -13,6 +13,8 @@ import time
 from cryptography.hazmat.primitives import serialization
 from support.harness import load
 
+from acceptance.services import run_credentials
+
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
 NAME = "sandbox-vm-abc123"
 
@@ -102,7 +104,7 @@ def test_SEC_72_host_keys_not_learnt_within_5_minutes_delete_the_vm_and_up_exits
     gcp.start()
     gcp.gce.publish_hostkeys = False
     up = gcp.vm_bg("up")
-    gcp.until(lambda: guest_attribute_calls(gcp), 20)
+    assert gcp.until(lambda: guest_attribute_calls(gcp), 30), "the broker never asked for the host keys"
     gcp.later(301)
     out, err = up.communicate(timeout=60)
     assert up.returncode == 1, (up.returncode, err)
@@ -156,10 +158,7 @@ def test_VM_55_ssh_vm_logs_in_as_agent_with_its_key_and_agent_has_sudo(gcp, tmp_
     assert options.get("user") == "agent", options
     identity = options["identityfile"].replace("~", home, 1)
     assert identity.startswith("/run/credentials/"), identity  # VM-73
-    mounts = [e.split(":", 3)[1:] for e in stage.spec.entries if e.startswith("mount:")]
-    source = [src for mode, target, src in mounts if target == "/run/credentials" and mode == "ro"]
-    assert source, mounts
-    identity = source[0] + identity[len("/run/credentials"):]
+    identity = str(run_credentials(stage)) + identity[len("/run/credentials"):]
     assert not (gcp.agent_home / ".ssh/gcp-vm").exists(), "VM-73: the agent's key was written to ~/.ssh/gcp-vm"
     key = gcp.vm("key").stdout.decode()
     assert open(identity).read() == key and stat.S_IMODE(os.stat(identity).st_mode) == 0o600
@@ -173,7 +172,7 @@ def test_VM_55_ssh_vm_logs_in_as_agent_with_its_key_and_agent_has_sudo(gcp, tmp_
 
 
 def test_VM_76_ssh_vm_goes_through_vm_proxy_to_the_vms_port_22(gcp):
-    """VM-76: `ssh vm`'s ProxyCommand is `vm proxy`, which the broker relays over its socket to port 22."""
+    """VM-76: `ssh vm`'s ProxyCommand is `vm proxy`, which the broker relays over its port on the agent's network to port 22: byte for byte, both ways, and beside other commands' connections."""
     gcp.start()
     assert gcp.agent_init().code == 0
     options: dict = {}
@@ -183,6 +182,9 @@ def test_VM_76_ssh_vm_goes_through_vm_proxy_to_the_vms_port_22(gcp):
     assert gcp.vm("up").returncode == 0
     relayed = gcp.vm("proxy", stdin=b"SSH-2.0-OpenSSH_9.2\r\n")
     assert relayed.returncode == 0 and relayed.stdout == b"SSH-2.0-OpenSSH_9.2\r\n"
+    much = os.urandom(1 << 20)
+    whole = gcp.vm("proxy", stdin=much)
+    assert whole.returncode == 0 and whole.stdout == much, f"VM-76: of {len(much)} bytes {len(whole.stdout)} came back"
 
 
 def test_VM_125_proxy_without_a_vm_exits_1_saying_to_run_vm_up(gcp):

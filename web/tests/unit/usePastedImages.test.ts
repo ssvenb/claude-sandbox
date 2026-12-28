@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import type { ClipboardEvent } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PICTURE, usePastedImages } from '@ui/hooks/usePastedImages';
-import { answering } from './notices';
+import { answering } from '@testing/notices';
 
 const file = (name: string, type: string, size = 3) => {
   const f = new File(['abc'], name, { type });

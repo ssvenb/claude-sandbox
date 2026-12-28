@@ -1,12 +1,10 @@
 """agents/deepseek: its host stage (the API key behind the proxy, its per-run home), its container
 stages (a web chat only) and its chat bridge, chat.mjs, against the ACP SDK's stand-in."""
-import glob
 import json
-import os
 import shutil
-import signal
 
 import pytest
+from support.routes import served
 from support.harness import REPO
 
 V4_PRO = '["deepseek-official","deepseek-v4-pro"]'
@@ -19,7 +17,7 @@ def test_deepseek_approves_everything_and_sends_no_telemetry(sb):
 
 
 def test_deepseek_says_how_long_it_waits_for_an_mcp_tool_call(sb):
-    """ORC-102: dsh's MCP client gives a tool call 60 s, which no ACP server config raises: a plugin's
+    """dsh's MCP client gives a tool call 60 s, which no ACP server config raises: a plugin's
     long poll keeps within it."""
     run = sb.sh('agent_run_stage agent-init\necho "$(agent_mcp_tool_limit)"', AGENT="deepseek").ok()
     assert run.out == "60\n"
@@ -46,8 +44,7 @@ def deepseek(sb, routes=False, **env):
 
     def meanwhile(stage):
         if routes:
-            [found] = glob.glob(f"{stage.env['HOME']}/.local/state/claude-sandbox/credproxy/runs/*/*/routes.json")  # the run's route set (CPX-01)
-            seen.append(json.loads(open(found).read()))
+            seen.extend(served(stage.env["HOME"]).values())  # the run's one route set (CPX-01)
     run = sb.agent(meanwhile, AGENT="deepseek", **env)
     run.routes = seen[0] if seen else None
     return run
@@ -55,14 +52,9 @@ def deepseek(sb, routes=False, **env):
 
 @pytest.fixture
 def proxied(sb, short_tmp):
-    """The credential proxy's dirs under a TMPDIR of the test's, its processes stopped after."""
+    """The credential proxy's dirs under a TMPDIR of the test's."""
     sb.env.update(TMPDIR=str(short_tmp))
-    yield sb
-    for pid_file in glob.glob(f"{short_tmp}/credential-proxy-*/proxy.pid"):
-        try:
-            os.kill(int(open(pid_file).read()), signal.SIGKILL)
-        except (OSError, ValueError):
-            pass
+    return sb
 
 
 def auth_file(sb, entries):
@@ -73,9 +65,10 @@ def auth_file(sb, entries):
 
 
 def test_deepseek_needs_an_api_key(proxied):
+    """AGT-80: the agent named."""
     sb = proxied
-    deepseek(sb).dies("DeepSeek needs an API key")
-    assert not any(":/run/credential-proxy" in m for m in deepseek(sb, AGENT_AUTH_PROVIDED=1).ok().mounts)
+    deepseek(sb).dies("❌ Agent 'deepseek': DeepSeek needs an API key")
+    assert deepseek(sb, AGENT_AUTH_PROVIDED=1).ok().files == {}
 
 
 def test_deepseeks_key_stays_on_the_host_behind_the_proxy(proxied):
@@ -114,7 +107,7 @@ def test_deepseeks_home_is_the_runs_home_copy_in_the_agent_service(proxied):
     file = auth_file(sb, {"ds": {"type": "api-key", "key": "k"}})
     run = deepseek(sb, DEEPSEEK_AUTH="ds", SANDBOX_SETTINGS_DIR=file.parent).ok()
     copy = sb.home / ".local/state/claude-sandbox/agent/homes/deepseek/abc123"  # the agent service's (AGS-02)
-    assert f"{copy}:/home/node/.dsh" in run.mounts and copy.is_dir()
+    assert "home/deepseek/abc123:/home/node/.dsh" in run.volumes and copy.is_dir()
 
 
 def test_deepseek_registers_its_host_stage_and_no_forget_run_hook():
@@ -123,11 +116,6 @@ def test_deepseek_registers_its_host_stage_and_no_forget_run_hook():
     from interfaces.agent.host import agents
     api = agents.load(agents.Agent("deepseek", REPO / "agents/deepseek", {}))
     assert [len(api.homes), len(api.starts), len(api.forgets)] == [0, 1, 0]
-
-
-def test_deepseek_refusing_names_the_agent(proxied):
-    """AGT-80."""
-    deepseek(proxied).dies("❌ Agent 'deepseek': DeepSeek needs an API key")
 
 
 # --- its chat bridge, chat.mjs, against the SDK's stand-in -----------------------------------
@@ -143,7 +131,7 @@ def started(bridge, tmp_path, script, **env):
 
 @needs_node
 def test_deepseek_starts_on_v4_pro(tmp_path, bridge):
-    """AGT-56 without a run's model. Its models and efforts are the composer's dropdowns too (WEB-213, WEB-214)."""
+    """AGT-56 without a run's model. Its models and efforts are the composer's dropdowns too."""
     b = started(bridge, tmp_path, [])
     ready = b.events[-1]
     assert (ready["model"], ready["effort"]) == (V4_PRO, "high")
@@ -208,7 +196,7 @@ def test_deepseeks_turn_becomes_chat_events(tmp_path, bridge):
 
 @needs_node
 def test_deepseeks_commands_and_skills_are_offered_to_the_composer(tmp_path, bridge):
-    """WEB-80: what dsh lists (ACP's available_commands_update) goes to the composer, in `ready`'s commands."""
+    """What dsh lists (ACP's available_commands_update) goes to the composer, in `ready`'s commands."""
     b = started(bridge, tmp_path, [{"sessionUpdate": "available_commands_update", "availableCommands": [
         {"name": "compact", "description": "Compact it"}, {"name": "review", "description": "Review", "input": {"hint": "what"}}]}])
     assert b.events[-1]["commands"] == []  # none listed yet
@@ -235,8 +223,8 @@ def test_deepseeks_permission_is_granted_and_an_odd_stop_told(tmp_path, bridge):
 
 @needs_node
 def test_deepseek_is_interrupted_and_set_to_the_model_and_effort_picked(tmp_path, bridge):
-    """WEB-216, ORC-84: a pick in the composer, or the effort its session is started at; in the order
-    they came. One it does not offer is a warning, and nothing set (WEB-219)."""
+    """A pick in the composer, or the effort its session is started at; in the order
+    they came. One it does not offer is a warning, and nothing set."""
     b = started(bridge, tmp_path, [])
     b.say(type="interrupt")
     b.say(type="model", id=FLASH)
@@ -304,7 +292,7 @@ def test_deepseek_tells_the_page_when_its_sdk_cannot_connect(tmp_path, bridge):
 
 @needs_node
 def test_deepseek_takes_the_model_a_resumed_run_started_on_by_its_roles_name_for_it(tmp_path, bridge):
-    """SET-75, WEB-219: a role names a model as dsh lists its name (deepseek-v4-flash), not its id."""
+    """SET-75: a role names a model as dsh lists its name (deepseek-v4-flash), not its id."""
     b = started(bridge, tmp_path, [])
     b.say(type="model", id="deepseek-v4-flash")
     assert b.until(lambda e: e["type"] == "model") == {"type": "model", "id": FLASH}

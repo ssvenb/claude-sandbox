@@ -1,5 +1,5 @@
 """Acceptance: REQUIREMENTS.md › Web UI › Dashboard, a pull request's run found from the runs' records
-(WEB-44, WEB-127, WEB-150, WEB-161..WEB-163, WEB-168, GH-16), a pull request's Resume going to the top
+(WEB-44, WEB-127, WEB-150, WEB-161..WEB-163, WEB-168), a pull request's Resume going to the top
 orchestrator run (WEB-312..WEB-315) and "Continue on this branch" (WEB-316), in a real browser: the
 dashboard of web/tests/e2e/conftest.py (`board`), served with the stand-in run.sh and the stand-in
 polling job (web.json).
@@ -7,12 +7,12 @@ polling job (web.json).
 The runs' records are those run.sh itself keeps (SET-82, SET-83, SET-87): `recorded` (conftest.py)
 runs the real driver interface on a machine of its own with the board's settings and puts the record
 it kept on the board's machine, as a run started there (and since ended, or kept after its last
-session was deleted, SVC-54) leaves it. A pull request, as the github plugin lists it, names its head
+session was deleted, SVC-54) leaves it. A pull request, as a forge's plugin lists it, names its head
 branch and no run (the plugins' tie filter is gone, PLG-67)."""
 import json
 import urllib.request
 
-from support.browser import opens_tab
+from support.browser import opens_tab, state
 from support.poll import write_whole
 
 PRS = "Pull requests"
@@ -51,8 +51,9 @@ def view(board, *pulls, branches=()):
 def shown(board):
     """The page, reloaded, once the view with the latest pull requests is in."""
     board.reload()
-    board.wait_for_selector("a .num")
-    board.wait_for_timeout(1500)
+    # Every project's view, each asked for on its own once the state is in; then drawn
+    board.wait_for_function("() => { const d = window.dashboard; return d && d.state.projects.length && d.state.projects.every(p => d.plugins[p]); }")
+    board.evaluate("() => new Promise(done => requestAnimationFrame(() => setTimeout(done, 100)))")
 
 
 def item(board, title, project="proj"):
@@ -61,10 +62,6 @@ def item(board, title, project="proj"):
 
 def button(board, title, name, project="proj"):
     return item(board, title, project).get_by_role("button", name=name, exact=True)
-
-
-def state(board):
-    return json.load(urllib.request.urlopen(board.base + "/api/state"))["sessions"]
 
 
 def start(board, **body):
@@ -230,13 +227,13 @@ def test_WEB_316_a_pull_request_of_no_recorded_run_gets_continue_on_this_branch_
 def test_WEB_316_a_record_of_another_project_or_of_no_own_branch_name_gives_continue_not_resume(board, recorded):
     """WEB-316: #52 on feat/side, which only a run of project other works on (its record), and #53 on
     feat/legacy, which only run d00001 works on, created before runs kept their own branch name (its
-    record keeps the project and branch a project group's run was started on, ORC-235, SET-86, and no
+    record keeps the project and branch a project group's run was started on, SET-86, and no
     own branch name, SET-81): each gets Continue on this branch, and no Resume (WEB-44)."""
     recorded("d00002", "--project", "other", "--role", "coder", "--branch", "feat/side")
     legacy = board.project.parent / ".local/state/claude-sandbox/runs/d00001.json"
     legacy.parent.mkdir(parents=True, exist_ok=True)
     # As run.sh kept a project group's run on a project before runs kept their own branch name.
-    legacy.write_text(json.dumps({"agent": "claude", "profile": "p", "model": "", "effort": "", "created": "20261101",
+    legacy.write_text(json.dumps({"agent": "an-agent", "profile": "p", "model": "", "effort": "", "created": "20261101",
                                   "on": {"project": "proj", "branch": "feat/legacy"}}))
     view(board, pull(52, "feat/side", "Side work"), pull(53, "feat/legacy", "Legacy work"))
     shown(board)
@@ -355,14 +352,14 @@ def test_WEB_168_an_ended_orchestrator_run_gets_resume_only_where_its_record_kee
     assert board.locator(".orchestrators .window.ended button[aria-label='Resume session']").count() == 1
 
 
-# --- GH-16: the delete dialog offers to close the pull request of the run's branch -----------------------
+# --- the delete dialog offers to close the pull request of the run's branch -----------------------
 
 def test_GH_16_deleting_the_last_session_of_a_run_offers_to_close_the_open_pull_request_on_its_recorded_branch(board, recorded):
-    """GH-16: run 0a0101's record keeps feat/close in proj; the github plugin lists open #81 on
+    """run 0a0101's record keeps feat/close in proj; the plugin lists open #81 on
     feat/close (naming no run) with its offer: deleting the run's last session offers **Close session
     and PR**."""
     recorded("0a0101", "--project", "proj", "--role", "coder", "--branch", "feat/close")
-    view(board, pull(81, "feat/close", "To close", on_delete={"plugin": "github", "action": "close-pr", "arg": "81",
+    view(board, pull(81, "feat/close", "To close", on_delete={"plugin": "a-plugin", "action": "close-pr", "arg": "81",
                                                               "option": "Close session and PR"}))
     start(board, project="proj", kind="resume", run_id="0a0101")
     board.wait_for_selector(".window")
@@ -374,5 +371,5 @@ def test_GH_16_deleting_the_last_session_of_a_run_offers_to_close_the_open_pull_
     dialog = p.locator(":is([role=alertdialog], [role=dialog], dialog[open]):has(:text-is('Delete this session?'))").last
     dialog.wait_for(state="visible", timeout=10_000)
     options = [" ".join(t.split()) for t in dialog.locator("button:visible").all_inner_texts()]
-    assert "Close session and PR" in options, f"GH-16: the delete dialog offers {options}"
+    assert "Close session and PR" in options, f"the delete dialog offers {options}"
     dialog.get_by_role("button", name="Cancel", exact=True).click()

@@ -3,33 +3,44 @@ name = "claude-sandbox"
 version = "0.1.0"
 description = "A Docker sandbox for running CLI coding agents autonomously, with a web UI."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.13"
+# What run.sh and the installers have on the host (install.sh's `uv sync --no-dev`).
 dependencies = [
+    "google-auth[requests]>=2.50.0",
+    "requests>=2.32.5",
+]
+
+[dependency-groups]
+# What each of the sandbox's own images has (src/orchestration/host/images.Dockerfile), and nothing beside it: tests/unit/test_images.py holds these to what the code in it imports (STK-41).
+services = ["google-auth[requests]>=2.50.0", "pyjwt[crypto]>=2.15.1", "requests>=2.32.5"]
+runs = ["google-auth[requests]>=2.50.0", "pyjwt[crypto]>=2.15.1", "requests>=2.32.5"]
+drivers = [
     "fastapi>=0.128.8",
     "google-auth[requests]>=2.50.0",
     "httpx>=0.28.1",
-    "pyjwt[crypto]>=2.15.1",
     "requests>=2.32.5",
     "uvicorn>=0.39.0",
     "websockets>=15.0.1",
 ]
-
-[dependency-groups]
 dev = [
+    {include-group = "services"},
+    {include-group = "runs"},
+    {include-group = "drivers"},
     "pytest>=8",
     "pytest-xdist>=3.6",  # CI runs the tests with -n 4 --dist loadfile
-    "playwright>=1.45",  # web/tests/e2e/integration; then `uv run playwright install chromium`
+    "playwright>=1.45",  # the pages' tests in a browser; then `uv run playwright install chromium`
     "ruff==0.17.7",  # CI lints with it (the lint job)
+    "pyyaml>=6",  # tests/unit/test_architecture.py reads the services' compose file (STK-14)
 ]
 # The requirements' model check (spec/, FORMAL_MODEL.md): the Z3 solver, its version pinned here and its
 # checksum in uv.lock; the check runs the wheel's z3 binary on SMT-LIB text alone.
 spec = ["z3-solver==4.15.4.0"]
 
 [tool.uv]
-package = false  # an application run from its checkout (run.sh, drivers/web/main.py), not a library
+package = false  # an application run from its checkout (run.sh, the drivers' programs), not a library
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "src", "plugins", "agents", "drivers", "web/tests"]  # each component's tests/, and the shared ones
+norecursedirs = [".*", "build", "dist", "node_modules", "lab", "research", "spec"]  # everything else: each component's tests/, and the shared ones; spec/ by its own job (SPEC-10)
 pythonpath = ["tests"]  # its support package
 addopts = ["--import-mode=importlib"]  # the same file name may be a unit and an integration test
 

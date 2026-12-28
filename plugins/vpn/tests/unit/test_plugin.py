@@ -7,36 +7,8 @@ import pytest
 from support.harness import load
 
 vpn = load("plugins/vpn/plugin.py")
-
-
-def auth_file(sb, entries: dict, mode: int = 0o600) -> str:
-    path = sb.tmp / "auth.json"
-    path.write_text(json.dumps(entries))
-    path.chmod(mode)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
-    return str(path)
-
-
-class Died(Exception):
-    pass
-
-
-class Run:
-    def __init__(self, env, config):
-        self.env, self._config, self.spec = env, config, []
-
-    def config(self, filter=".", default=None):
-        value = self._config.get(filter.lstrip("."))
-        return default if value is None else value
-
-    def die(self, message):
-        raise Died(message)
-
-    def pass_feature(self, name):
-        self.spec.append(f"feature:{name}")
-
-    def pass_value(self, name, value):
-        self.spec.append(f"env:{name}={value}")
+stand_in = load("plugins/vpn/tests/stand_in.py")
+auth_file, Died, Run = stand_in.auth_file, stand_in.Died, stand_in.Run
 
 
 class Service:
@@ -58,12 +30,9 @@ class Service:
 
 
 @pytest.fixture
-def services(sb, monkeypatch, tmp_path):
+def services(sb, monkeypatch):
     """start(run) with .services `listed`, stand-in service modules (`fail`: {kind: "check"|"start"})
     and a tun device: (its Run, what the services were asked)."""
-    tun = tmp_path / "tun"
-    tun.write_text("")
-    monkeypatch.setattr(vpn, "TUN", str(tun))
     auth_file(sb, {"nb": {"type": "netbird-pat", "key": "k"}, "thm": {"type": "anyconnect-password",
                                                                      "username": "u", "password": "p"}})
 
@@ -137,10 +106,11 @@ def test_VPN_04_an_auth_of_no_entry_or_of_another_type_stops_the_run_naming_serv
     assert not log
 
 
-def test_VPN_06_no_tun_device_stops_the_run_naming_it(services, monkeypatch, tmp_path):
-    monkeypatch.setattr(vpn, "TUN", str(tmp_path / "none"))
+def test_VPN_06_no_tun_device_stops_the_run_naming_it(services, monkeypatch):
+    """The runtime's host's (RTM-05), never one looked for here."""
+    monkeypatch.setattr(Run, "tun", False)
     _, log, died = services([NB])
-    assert died == f"the vpn plugin needs {tmp_path / 'none'} on the host (load the 'tun' kernel module)."
+    assert died == "the vpn plugin needs /dev/net/tun on the host (load the 'tun' kernel module)."
     assert not log
 
 

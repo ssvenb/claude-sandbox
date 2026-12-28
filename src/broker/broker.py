@@ -6,42 +6,48 @@ runs claude-sandbox is not in it. This service runs as root instead, on a unix s
 user may open (install-host.sh's systemd units, socket-activated), and runs for them the typed
 operations of sandbox_api.py, beside it: {"v": 1, "op": …, "args": {…}}, one a connection. It
 never takes a docker argv, the caller's environment or their file descriptors: it builds the argv
-itself from the checked request (sandbox_api.Executor), except sandbox.create's, which goes to
-Docker's API on its socket as a JSON body, so the container's env (the run's secrets) is on no
-command line another user could read (#84); and it streams what an op prints and reads
-(an exec, an attached start, a build's context) as frames on the connection, through a pty of
+itself from the checked request (sandbox_api.Executor), except for what goes to
+Docker's API on its socket: sandbox.create's and network.create's JSON bodies, so that a container's env (the
+run's secrets) is on no command line another user could read (#84), and what no argv does; and it streams what an op prints and reads
+(an exec, a build's context) as frames on the connection, through a pty of
 its own when the caller asked for a terminal.
 
-    broker.py --user NAME [--socket PATH] [--docker PATH] [--docker-socket PATH] [--stage-dir DIR] [--allow-root DIR]...
-              [--allow-mount-ro PATH]...
+    broker.py --user NAME [--socket PATH] [--stack-socket PATH] [--docker PATH] [--docker-socket PATH] [--stage-dir DIR] [--allow-root DIR]...
+              [--network-range CIDR]
 
 Beyond what sandbox_api checks of a request's fields, the broker holds:
 
   - Containers are the caller's own: every one it creates is labelled with their uid (OWNER), and
-    an op naming another (by name or id) finds no such container.
+    an op naming another (by name or id) finds no such container. Nor one of the services' stack, but to look at it and to put it
+    on a network; and none is made that would be taken for one, by its name or by a label of its own or of its image's (SEC-119).
+  - Networks are the caller's own too (SEC-106), and made of nothing of theirs but a name, labels and the kind
+    (SEC-105): an address block of its own from --network-range, no IPv6, and closed to all but its members unless it
+    is to be open; read back before the broker answers, and removed where it is not so. No container is made
+    on Docker's shared bridge.
+  - The stack (stack.up, stack.restart, stack.status, stack.token, stack.export, stack.import): root's compose file alone, with nothing of the caller's but a container's name and
+    the stack's options, each checked (stack.py, SEC-108, SEC-122), and what an import holds, as data (stack.export, stack.import: SEC-136); the driver's token for the user it runs for, by the kernel's word on the caller (SEC-125); on a socket of its own, which no container has, and on no other (SEC-123).
   - Images: a claude-agent[:…] or claude-sandbox-…[:…] tag, or the id of an image tagged so or one
     of the caller's containers runs. Never pulled.
-  - Mounts (SOURCES): an absolute, normalized path under one of the allowed roots (the caller's
-    home, /tmp, /var/tmp, /run/user/<uid>, and --allow-root), owned by the caller, no symlink on
-    the way: opened component by component with O_NOFOLLOW, and that open file bind-mounted (as
+  - The containers of a run's own processes (sandbox_api.OWN_KINDS) are of the runs' image, and have nothing to gain (SEC-110);
+    each is handed the account of its user and the host's authorities, which root keeps (STK-40, STK-16).
+  - Mounts (SOURCES): an absolute, normalized path below one of the directories in which the sandbox keeps what a container
+    is handed (MOUNTED: SEC-118), as the caller's container sees them, below the home directory of its user there (sandbox_api.HOME), and opened in the stack's volume,
+    where they lie; or below --allow-root; owned by the caller, no symlink on the way: opened component by component with O_NOFOLLOW, and that open file bind-mounted (as
     root, from /proc/self/fd) onto a path in the root-only --stage-dir, which is what docker is
     handed. What docker mounts is the very file that was checked, whatever the caller renames or
     swaps in meanwhile. The staged mount goes once its container has started (its own mount
-    namespace keeps a copy), or is gone. --allow-mount-ro PATH (root-owned: the host's CA
-    certificates) is mounted read-only, whoever owns it.
+    namespace keeps a copy), or is gone.
 
-It needs only Python's standard library and runs as `python3 -I`: install-host.sh copies it and
-sandbox_api.py to a root-owned directory, so nothing the user may write is ever run as root.
+It needs only Python's standard library and runs as `python3 -I`: install-host.sh copies it,
+sandbox_api.py, mounts.py, stack.py and common.host to a root-owned directory, so nothing the user may write is ever run as root.
 """
 from __future__ import annotations
 
 import argparse
-import ctypes
-import errno
 import fcntl
+import functools
 import json
 import os
-import posixpath
 import pwd
 import queue
 import secrets
@@ -55,100 +61,28 @@ import termios
 import threading
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sandbox_api, root's copy beside it
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it
 import sandbox_api as api  # noqa: E402
+import stack  # noqa: E402
+from common.host import Repeated, get_logger  # noqa: E402  stack.py has made it to be found
+from mounts import Sources, bind, unbind  # noqa: E402
 from sandbox_api import NoSuchContainer, Refused, DockerFailed  # noqa: E402
 
+log = get_logger("Docker broker")
+
 SOCKET = "/run/claude-sandbox/broker.sock"
+STACK_SOCKET = "/run/claude-sandbox-host/stack.sock"  # the stack's operations' own (SEC-123)
 STAGE = "/run/claude-sandbox-broker"
+# Where a mount may come from, as the containers call it, in their home directory (SEC-118; ARCHITECTURE.md › Where a mount may come from): mirrors; projects' data
+# and plugins' volumes; the sandbox service's secrets; home copies; the runs' credentials.
+MOUNTED = (".agent-workspaces", ".local/share/claude-sandbox",
+           *(f".local/state/claude-sandbox/{d}" for d in ("sessions", "agent/homes", "credentials/runs")))
 MAX_LINE = 16 << 20
+MAX_IMPORT = 64 << 20  # on the stack's socket: an import holds 16 MiB (CFG-32), and is written longer than its file is
 SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2}
-UNSTARTED = "0001-01-01T00:00:00Z"
 
 
 # --- mount sources ----------------------------------------------------------------------------
-
-def normalized(path):
-    if not path.startswith("/") or "\0" in path:
-        raise Refused(f"mount source {path!r}: not an absolute path")
-    norm = posixpath.normpath(path)
-    if norm.startswith("//") or norm not in (path, path.rstrip("/")):
-        raise Refused(f"mount source {path!r}: not a normalized path")
-    return norm
-
-
-def open_nofollow(path):
-    """`path` opened O_PATH, component by component, refusing a symlink anywhere on the way. The
-    caller's renames after this do not matter: the descriptor is the file that was found."""
-    fd = os.open("/", os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
-    parts = [p for p in path.split("/") if p]
-    try:
-        for n, part in enumerate(parts):
-            last = n == len(parts) - 1
-            try:
-                nfd = os.open(part, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC | (0 if last else os.O_DIRECTORY),
-                              dir_fd=fd)
-            except OSError as e:
-                raise Refused(f"mount source {path!r}: {os.strerror(e.errno)}"
-                              + (" (a symlink on the way)" if e.errno in (errno.ELOOP, errno.ENOTDIR) else "")) from None
-            os.close(fd)
-            fd = nfd
-        if stat.S_ISLNK(os.fstat(fd).st_mode):
-            raise Refused(f"mount source {path!r}: a symlink")
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
-
-
-def within(path, root):
-    return path == root or path.startswith(root.rstrip("/") + "/")
-
-
-class Sources:
-    """Where a caller may mount from: `roots` as spelled → as they really are (resolved once, by
-    root), and `read_only`, exact root-owned paths mounted read-only."""
-
-    def __init__(self, roots, read_only=()):
-        self.roots = {r: os.path.realpath(r) for r in roots}
-        self.read_only = {posixpath.normpath(p): os.path.realpath(p) for p in read_only}
-
-    def open(self, path, uid):
-        """(descriptor, read-only?) of an allowed source, or Refused."""
-        norm = normalized(path)
-        if norm in self.read_only:
-            return open_nofollow(self.read_only[norm]), True
-        for spelled, real in self.roots.items():
-            if within(norm, spelled):
-                fd = open_nofollow(real + norm[len(spelled.rstrip("/")):])
-                st = os.fstat(fd)
-                kind = stat.S_IFMT(st.st_mode)
-                if st.st_uid != uid or kind not in (stat.S_IFDIR, stat.S_IFREG, stat.S_IFSOCK):
-                    os.close(fd)
-                    raise Refused(f"mount source {path!r}: " + ("not yours" if st.st_uid != uid
-                                                                  else "not a directory, file or socket"))
-                return fd, False
-        raise Refused(f"mount source {path!r}: outside the directories the broker mounts from "
-                      f"({', '.join(sorted(self.roots))})")
-
-
-libc = None
-
-
-def bind(fd, target):
-    """The open file `fd` bind-mounted onto `target`: through /proc/self/fd, which the kernel
-    follows to that very file, never to a path."""
-    global libc
-    libc = libc or ctypes.CDLL(None, use_errno=True)
-    if libc.mount(f"/proc/self/fd/{fd}".encode(), target.encode(), None, 4096, None) != 0:  # MS_BIND
-        raise Refused(f"cannot stage a mount: {os.strerror(ctypes.get_errno())}")
-
-
-def unbind(target):
-    global libc
-    libc = libc or ctypes.CDLL(None, use_errno=True)
-    libc.umount2(target.encode(), 2)  # MNT_DETACH
-
 
 class Stage:
     """One sandbox.create's staged mounts, under the root-only stage directory: what docker is
@@ -208,8 +142,9 @@ def release(directory):
 class Connection(api.Executor):
     """One client's one request: checked, run, answered on the connection."""
 
-    def __init__(self, broker, conn, uid):
+    def __init__(self, broker, conn, uid, of_the_stack=False):
         self.broker, self.conn, self.owner = broker, conn, uid
+        self.of_the_stack = of_the_stack  # whether it came over the stack's socket
         self.reader = None
         self.send_lock = threading.Lock()
         self.stage_ = None
@@ -218,6 +153,7 @@ class Connection(api.Executor):
         self.gone = False
         self.inbox = queue.Queue()  # the client's input (bytes; None at its end), until a stream takes it
         self.tty = None  # the pty's master, for {"resize"}
+        self.lasting = None  # what goes on until the client closes it (api.LASTING)
 
     # the wire
     def send(self, obj):
@@ -230,8 +166,9 @@ class Connection(api.Executor):
 
     def line(self):
         self.reader = self.reader or self.conn.makefile("rb")
-        line = self.reader.readline(MAX_LINE + 1)
-        if len(line) > MAX_LINE:
+        most = MAX_IMPORT if self.of_the_stack else MAX_LINE
+        line = self.reader.readline(most + 1)
+        if len(line) > most:
             raise Refused("request too long")
         return json.loads(line) if line.strip() else None
 
@@ -248,7 +185,12 @@ class Connection(api.Executor):
                     if self.proc and self.proc.poll() is None:
                         self.proc.terminate()
                 self.inbox.put(None)
+                if self.lasting is not None:
+                    self.lasting.close()
                 return
+            if self.lasting is not None:
+                self.told(msg)
+                continue
             if "in" in msg:
                 try:
                     self.inbox.put(api.unpack(msg["in"]))
@@ -270,6 +212,32 @@ class Connection(api.Executor):
                     if self.proc and self.proc.poll() is None:
                         self.proc.send_signal(msg["signal"])
 
+    def told(self, msg):
+        """A frame of the client of an attached container: its input, its terminal's size, a signal. One of another form
+        is dropped."""
+        try:
+            if "in" in msg:
+                msg = {"in": api.unpack(msg["in"])}
+            self.lasting.send(msg)
+        except (AttributeError, ValueError, TypeError, Refused, DockerFailed):
+            pass
+
+    def lasts(self, answer):
+        """What goes on, told as it comes: each of an attached container's as a frame, each of a watch's as {"say": …}."""
+        self.lasting = answer
+        threading.Thread(target=self.listen, daemon=True).start()  # from here on: what the client sends is this one's
+        try:
+            for one in answer:
+                if isinstance(answer, api.Watch):
+                    self.send({"say": one})
+                elif "exit" in one:
+                    self.send(one)
+                else:
+                    [(which, data)] = one.items()
+                    self.send_data(which, data)
+        finally:
+            answer.close()
+
     # docker
     def env(self):
         return {"PATH": os.environ.get("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"), "HOME": os.environ.get("HOME", "/root"),
@@ -279,20 +247,23 @@ class Connection(api.Executor):
         done = subprocess.run([self.broker.docker, *argv], env=self.env(), stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, check=False)
         if done.returncode:
-            raise DockerFailed(done.stderr.strip() or f"docker {argv[0]} failed")
+            raise api.failed(argv, done.stderr)
         return done.stdout
 
-    def engine_create(self, name, body):
-        return api.engine_create(self.broker.docker_socket, name, body)
+    def engine_socket(self):
+        return self.broker.docker_socket
 
-    def stream(self, argv, tty, interactive, started=None):
+    def network_range(self):
+        return self.broker.network_range
+
+    def stream(self, argv, tty, interactive):
         if tty:
             master, slave = os.openpty()
             self.tty = master
             stdio = {"stdin": slave, "stdout": slave, "stderr": slave}
         else:
             stdio = {"stdin": subprocess.PIPE if interactive else subprocess.DEVNULL,
-                     "stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+                     "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT if argv[0] == "logs" else subprocess.PIPE}  # a log in one, in its order
         with self.proc_lock:
             if self.gone:
                 return 130
@@ -307,12 +278,9 @@ class Connection(api.Executor):
         else:
             if interactive:
                 threading.Thread(target=self.feed, args=(proc.stdin.fileno(), proc.stdin), daemon=True).start()
-            pumps += [threading.Thread(target=self.pump, args=(proc.stdout.fileno(), "out"), daemon=True),
-                      threading.Thread(target=self.pump, args=(proc.stderr.fileno(), "err"), daemon=True)]
+            pumps += [threading.Thread(target=self.pump, args=(pipe.fileno(), which), daemon=True) for pipe, which in ((proc.stdout, "out"), (proc.stderr, "err")) if pipe]
         for p in pumps:
             p.start()
-        if started:
-            threading.Thread(target=self.started, args=(started, proc), daemon=True).start()
         code = proc.wait()
         for p in pumps:
             p.join(5)
@@ -348,47 +316,63 @@ class Connection(api.Executor):
                 return
 
     # what the broker holds beyond the request's fields
-    def mine(self):
-        """name or id → id, of the caller's containers."""
-        mine = {}
-        ids = self.run(api.list_argv(self.owner, {})).split()
-        for c in json.loads(self.run([*api.INSPECT_CONTAINERS, *ids])) if ids else []:
-            mine[c["Id"]] = c["Id"]
-            mine[c["Name"].lstrip("/")] = c["Id"]
-        return mine
+    def admit(self, a):
+        """SEC-119: the image, by its ID, as it was looked at: whatever its name leads to by the time the container is made. A container has its
+        image's labels, those of every image that one was built on among them, and over them the request's."""
+        if api.SERVICES_NAME.match(a["name"]):  # the same words whether there is one or not
+            raise Refused(f"name {a['name']!r}: only a container of the sandbox's services is called so")
+        found = self.allow_image(a["image"])
+        labels = {**((found.get("Config") or {}).get("Labels") or {}), **a["labels"]}
+        if label := api.a_services(labels):
+            raise Refused(f"label {label!r}, of the request or of image {a['image']!r}: the containers of the sandbox's services are known by it")
+        if (kind := labels.get(api.KIND)) in api.OWN_KINDS:
+            if api.KIND not in a["labels"]:  # own_kind() goes by the request's
+                raise Refused(f"label {api.KIND!r} of image {a['image']!r}: a container is of the kind {kind} by its request alone")
+            if found["Id"] != self.runs_image():
+                raise Refused(f"image {a['image']!r}: a container of the kind {kind} is of the runs' image, {api.RUNS_IMAGE}, alone")
+        return found["Id"]
 
-    def resolve(self, name):
-        mine = self.mine()
-        cid = mine.get(name) or next((c for c in set(mine.values()) if len(name) >= 12 and c.startswith(name)), None)
-        if cid is None:
-            raise NoSuchContainer(f"no such container: {name}")
-        return cid
+    def runs_image(self):
+        """The ID of the image that has that name now; None for none."""
+        try:
+            return json.loads(self.run([*api.INSPECT_IMAGES, api.RUNS_IMAGE]))[0]["Id"]
+        except DockerFailed:
+            return None
+
+    def own_mounts(self):
+        """Root's own files of the stack, which nobody else can put another in the place of; the second is empty where the host has no store, and Debian's hold."""
+        folder = os.path.join(self.broker.kept, str(self.owner))
+        found = {os.path.join(folder, stack.PASSWD): "/etc/passwd", os.path.join(folder, stack.TRUSTED): "/etc/ssl/certs/ca-certificates.crt"}
+        return {source: target for source, target in found.items() if os.path.isfile(source) and os.path.getsize(source)}
 
     def allow_image(self, image):
-        if api.IMAGE_TAG.match(image):
-            return
+        """The image, as Docker has it, where the caller may have a container of it."""
+        tagged = api.IMAGE_TAG.match(image)
         try:
             found = json.loads(self.run([*api.INSPECT_IMAGES, image]))[0]
         except DockerFailed:
+            if tagged:
+                raise
             raise Refused(f"image {image!r}: no such image") from None
-        if any(api.IMAGE_TAG.match(t) for t in found.get("RepoTags") or []):
-            return
-        ids = list(set(self.mine().values()))
-        if ids and found["Id"] in {c["Image"] for c in json.loads(self.run([*api.INSPECT_CONTAINERS, *ids]))}:
-            return
+        if tagged or any(api.IMAGE_TAG.match(t) for t in found.get("RepoTags") or []):
+            return found
+        if found["Id"] in {c["Image"] for c in self.inspected(self.run(api.list_argv(self.owner, {})).split())}:
+            return found
         raise Refused(f"image {image!r}: neither claude-sandbox's nor one of your containers'")
+
+    def volume(self):
+        """Where the stack's volume lies on the host, as Docker says; stack.py makes it."""
+        return os.path.realpath(self.run(["volume", "inspect", "--format", "{{.Mountpoint}}", api.volume_name(self.owner)]).strip())
 
     def stage(self, mounts):
         self.stage_ = Stage(self.broker.stage_dir, self.broker.binding)
-        out = []
+        out, volume = [], functools.cache(self.volume)
         for m in mounts:
-            fd, read_only = self.broker.sources.open(m["source"], self.owner)
+            fd = self.broker.sources.open(m["source"], self.owner, volume)
             try:
                 out.append(self.stage_.add(fd, m["source"]))
             finally:
                 os.close(fd)
-            if read_only:
-                m["readonly"] = True
         return out
 
     def unstage(self):
@@ -400,29 +384,35 @@ class Connection(api.Executor):
             with open(os.path.join(self.stage_.dir, "container"), "x") as f:
                 f.write(cid)
 
-    def started(self, cid, proc=None):
-        """Its staged mounts go once it runs (or `docker start` gave up, or it is gone)."""
-        for _ in range(3000):
-            done = subprocess.run([self.broker.docker, "inspect", "--format", "{{.State.StartedAt}}", cid],
-                                  env=self.env(), capture_output=True, text=True, check=False)
-            if done.returncode or done.stdout.strip() != UNSTARTED or proc is None or proc.poll() is not None:
-                break
-            time.sleep(0.1)
+    def started(self, cid):
+        """Its staged mounts go once it runs."""
         self.broker.release_for(cid)
 
     def removed(self, cid):
         self.broker.release_for(cid)
 
+    def execute(self, op, args):
+        if op in api.STACK:
+            name = op.removeprefix("stack.")
+            return getattr(self.broker.stack(self.owner), "import_" if name == "import" else name)(**args)
+        return super().execute(op, args)
+
     # the request
     def serve(self):
         try:
             op, args = api.parse_request(self.line())
+            if (op in api.STACK) != self.of_the_stack:
+                raise Refused(f"no operation {op!r} on this socket")
         except (ValueError, Refused, TypeError) as e:
             self.send({"error": f"refused: {e}", "refused": True})
             return
-        threading.Thread(target=self.listen, daemon=True).start()
+        if op not in api.LASTING:
+            threading.Thread(target=self.listen, daemon=True).start()
         try:
             result = self.execute(op, args)
+            if op in api.LASTING:
+                self.lasts(result)
+                return
         except NoSuchContainer as e:
             self.send({"error": str(e), "missing": True})
         except Refused as e:
@@ -451,10 +441,30 @@ def peer_uid(conn):
 
 
 class Broker:
-    def __init__(self, uids, sources, docker="docker", stage_dir=STAGE, binding=True, docker_socket=api.DOCKER_SOCKET):
+    TRIES = 20.0  # seconds between two looks at whether the stack waits for an address (STK-31)
+
+    def __init__(self, uids, sources, docker="docker", stage_dir=STAGE, binding=True, docker_socket=api.DOCKER_SOCKET,
+                 network_range=api.RANGE, stack_file=stack.FILE, kept=stack.KEPT):
         self.uids, self.sources, self.docker, self.docker_socket = set(uids), sources, docker, docker_socket
         self.stage_dir, self.binding = stage_dir, binding
+        self.network_range = api.network_range(network_range)
+        self.stack_file, self.kept = stack_file, kept
         self.lock = threading.Lock()
+
+    def stack(self, uid):
+        return stack.Stack(uid, file=self.stack_file, docker=self.docker)
+
+    def follow_stack(self):
+        """As long as this runs, and so as long as the sandbox service does, which is connected to it: the web server brought up once the address it is published at is there."""
+        failing = {uid: Repeated(log, "bringing up the web server, whose address was not there,") for uid in self.uids}
+        while True:
+            time.sleep(self.TRIES)
+            for uid, trying in failing.items():
+                try:
+                    self.stack(uid).follow()
+                    trying.succeeded()
+                except (Refused, DockerFailed, ValueError, OSError) as e:
+                    trying.failed(str(e), "it is tried again")
 
     def prepare(self):
         """The stage directory: root's alone, and emptied of what a broker before this one left."""
@@ -481,7 +491,7 @@ class Broker:
                     os.unlink(os.path.join(self.stage_dir, name, "container"))
                     release(os.path.join(self.stage_dir, name))
 
-    def handle(self, conn):
+    def handle(self, conn, of_the_stack=False):
         with conn:
             try:
                 uid = peer_uid(conn)
@@ -490,21 +500,27 @@ class Broker:
             if uid not in self.uids:
                 return
             try:
-                Connection(self, conn, uid).serve()
+                Connection(self, conn, uid, of_the_stack).serve()
                 conn.shutdown(socket.SHUT_RDWR)  # ends the listening thread's read, and the client's
             except OSError:
                 pass
 
-    def serve(self, listener):
+    def serve(self, listener, of_the_stack=False):
         while True:
             conn, _ = listener.accept()
-            threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+            threading.Thread(target=self.handle, args=(conn, of_the_stack), daemon=True).start()
+
+
+def handed():
+    """systemd's sockets (LISTEN_FDS), by the names of their files."""
+    if os.environ.get("LISTEN_PID") != str(os.getpid()):
+        return {}
+    found = [socket.socket(fileno=fd) for fd in range(3, 3 + int(os.environ.get("LISTEN_FDS") or 0))]
+    return {os.path.basename(s.getsockname()): s for s in found}
 
 
 def listener(path, uid):
-    """systemd's socket (LISTEN_FDS), or one of its own at `path` only `uid` may open."""
-    if os.environ.get("LISTEN_PID") == str(os.getpid()) and os.environ.get("LISTEN_FDS") == "1":
-        return socket.socket(fileno=3)
+    """A socket at `path` only `uid` may open."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
         os.unlink(path)
@@ -526,24 +542,32 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="claude-sandbox's Docker broker (runs as root).")
     p.add_argument("--user", required=True, help="the user it runs docker for")
     p.add_argument("--socket", default=SOCKET)
+    p.add_argument("--stack-socket", help="where it answers the stack's operations, and no other; with another --socket than the machine's: nowhere, unless it is named")
     p.add_argument("--docker", default="docker")
     p.add_argument("--docker-socket", default=api.DOCKER_SOCKET, help="Docker's API, where sandbox.create goes")
     p.add_argument("--stage-dir", default=STAGE)
     p.add_argument("--allow-root", action="append", default=[], help="another directory mounts may come from")
-    p.add_argument("--allow-mount-ro", action="append", default=["/usr/local/share/ca-certificates"],
-                   help="a path mounted read-only whoever owns it")
+    p.add_argument("--network-range", default=api.RANGE, help="the IPv4 range the containers' networks get their addresses from")
     p.add_argument("--no-bind", action="store_true", help=argparse.SUPPRESS)  # the tests, not root
     opts = p.parse_args(argv)
     user = pwd.getpwnam(opts.user)
-    roots = [user.pw_dir, "/tmp", "/var/tmp", f"/run/user/{user.pw_uid}", *opts.allow_root]
-    broker = Broker({user.pw_uid}, Sources([r for r in roots if os.path.isdir(r)], opts.allow_mount_ro),
-                    docker=opts.docker, stage_dir=opts.stage_dir, binding=not opts.no_bind,
-                    docker_socket=opts.docker_socket)
+    try:
+        broker = Broker({user.pw_uid}, Sources(opts.allow_root, api.HOME, MOUNTED), docker=opts.docker, stage_dir=opts.stage_dir,
+                        binding=not opts.no_bind, docker_socket=opts.docker_socket, network_range=opts.network_range)
+    except ValueError as e:
+        p.error(f"--network-range: {e}")
     broker.prepare()
     # At once, whatever its threads are doing: what it leaves (staged mounts) the next one's prepare()
     # clears, and the docker clients it started hold the sessions' stdio (KillMode=process) and stay.
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
-    broker.serve(listener(opts.socket, user.pw_uid))
+    its = handed()
+
+    def on(path):
+        return its.get(os.path.basename(path)) or listener(path, user.pw_uid)
+    if stacks := opts.stack_socket or (STACK_SOCKET if opts.socket == SOCKET else None):
+        threading.Thread(target=broker.serve, args=(on(stacks), True), daemon=True).start()
+        threading.Thread(target=broker.follow_stack, daemon=True).start()
+    broker.serve(on(opts.socket))
 
 
 if __name__ == "__main__":

@@ -1,19 +1,23 @@
-"""Acceptance tests: REQUIREMENTS.md › Agents › copilot (AGT-33, AGT-37..AGT-39, AGT-42..AGT-48, AGT-50,
-AGT-87) and SECURITY.md › Agents › copilot (AGT-41, AGT-49), through the sandbox's run (the run process
+"""Acceptance tests: REQUIREMENTS.md › Agents › copilot (AGT-33, AGT-37..AGT-39, AGT-43..AGT-48, AGT-50,
+AGT-87, AGT-93, AGT-95) and SECURITY.md › Agents › copilot (AGT-49), through the sandbox's run (the run process
 every driver starts), the container's launch stage as the boot runs it (launch.sh), the chat bridge
 (chat.mjs), the driver interface's forget_run (what a driver calls once a run is deleted for good) and
 the credential proxy started on the routes the run declared.
 
-GitHub's API is an HTTPS host of the test's, behind an HTTPS proxy of its own (conftest.py: `https`).
+The login is the one that the agent service keeps (machine.login(): laid there as a sign-in left it); a sign-in while a run goes on is the
+dashboard's, its container played (acceptance/sign_ins.py). GitHub's API is an HTTPS host of the test's, behind an HTTPS proxy of its own (conftest.py: `https`).
 """
 import json
 import shutil
 import stat
-from pathlib import Path
+import time
 
 import pytest
 
-from acceptance.test_agent_settings import auth_of, container_stage, provider_plugin
+from acceptance import sign_ins
+from acceptance.machine import auth_of, container_stage, provider_plugin
+from acceptance.services import AGENT, ask, settings_of
+from support.harness import REPO
 
 SESSION = "sandbox-0a1b2c"
 USER = ("api.github.com", "GET", "/copilot_internal/user")
@@ -21,25 +25,19 @@ DEFAULT_API = "https://api.githubcopilot.com"
 needs_node = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 
 
-def copilot(machine, auth=None, home_mount=True, home_dir=None) -> Path | None:
-    """The work group's runs on copilot: on the copilot-token ctok (auth), and/or the user's login on
-    this machine (home_mount; config.json with a plain-text login, in home_dir or ~/.copilot)."""
+def copilot(machine, auth=None, login=None) -> None:
+    """The work group's runs on copilot: on the copilot-token ctok (auth), and/or with a login that the agent service keeps
+    (`login`: True, the plain-text one of conftest.py; or what its file holds)."""
     machine.settings["agents"] = {}
-    machine.groups["work"] = {"agent": "copilot"}
-    if auth:
-        machine.profiles("copilot", {"name": "c", "auth": auth, "agentVersion": "1.2.3"})
-    else:
-        machine.profiles("copilot", {"name": "c", "agentVersion": "1.2.3"})
-    machine.groups["work"]["agentProfile"] = "c"
-    if home_mount:
-        return machine.login("copilot", home_dir)
-    machine.agent("copilot")["homeMount"] = False
-    return None
+    machine.groups["work"] = {"agent": "copilot", "agentProfile": "c"}
+    machine.profiles("copilot", {"name": "c", **({"auth": auth} if auth else {}), "agentVersion": "1.2.3"})
+    if login is not None:
+        machine.login("copilot", None if login is True else login)
 
 
 def proxy_env(machine, https=None) -> dict:
     sb = machine.sb
-    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(sb.tmp), "TMPDIR": sb.env["TMPDIR"]}
+    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(settings_of(sb)), "TMPDIR": sb.env["TMPDIR"]}
     return {**env, **(https.env if https else {})}
 
 
@@ -52,14 +50,61 @@ def forget(sb, run_id):
 
 # --- AGT-33: which credential Copilot CLI runs with ------------------------------------------------
 
-def test_agt33_with_no_auth_the_login_wins_over_a_plugins_credentials(machine):
-    """AGT-33: no auth, homeMount on with a plain-text login, and a plugin supplies the credentials:
+def test_agt33_set44_with_no_auth_the_login_wins_over_a_plugins_credentials(machine):
+    """AGT-33, SET-44: no auth, the agent service keeps a plain-text login, and a plugin supplies the credentials:
     Copilot CLI runs on the login (the second that applies), not the plugin's."""
-    home = copilot(machine)
+    copilot(machine, login=True)
     provider_plugin(machine)
     machine.project["plugins"] = {"creds": {"enabled": True}}
     done = machine.run().ok()
-    assert auth_of(done, "github") == auth_of(done, "copilot-api") == {"source": "login", "config": str(home / "config.json")}
+    assert not [r for r in ("github-api", "copilot-api") if "credential" in auth_of(done, r)], done.routes
+    assert done.env["COPILOT_GITHUB_TOKEN"] == "proxied-on-the-host"
+
+
+def test_agt33_set09_a_token_of_the_profile_wins_over_the_login(machine, https, proxy):
+    """AGT-33, AGT-46, SET-09: the profile names a copilot-token and there is a login too: both routes add the token."""
+    https.answer[USER] = (200, {"endpoints": {"api": DEFAULT_API}})
+    copilot(machine, auth="ctok", login=True)
+    done = machine.run(**https.env).ok()
+    p = proxy([done.routes["github-api"], done.routes["copilot-api"]], proxy_env(machine))
+    for ask_ in ASKS:
+        assert p.request(*ask_)[0] == 200
+    assert [s["headers"]["authorization"] for s in proxy.upstream.seen] == ["Bearer copilot-secret-one"] * 2
+
+
+def test_set10_usr01_a_login_in_the_users_home_is_none_of_the_sandboxs(machine, sb):
+    """SET-10, USR-01: nobody has signed in on the dashboard; the user's own Copilot CLI has a login in ~/.copilot: the run is refused, saying to sign in on the dashboard or to pick a copilot-token."""
+    (sb.home / ".copilot").mkdir()
+    (sb.home / ".copilot/config.json").write_text(json.dumps({"copilotTokens": {"https://github.com:me": "gho_of-the-home"}}))
+    copilot(machine)
+    done = machine.run().refused("copilot-token", "dashboard")
+    assert "sign in to copilot" in done.refusal.lower(), done.out
+
+
+# --- AGT-93: the sign-in -----------------------------------------------------------------------------
+
+def test_agt93_the_manifest_declares_a_sign_in_that_shows_a_code():
+    """AGT-93, AGT-92: the manifest has a `signIn` that runs `copilot login`, the `config.json` below ~/.copilot as its login file, and says that it shows a code; it names no file of the user's."""
+    manifest = json.loads((REPO / "agents/copilot/agent.json").read_text())
+    said = " ".join(manifest.get("signIn") or [])
+    assert "copilot login" in said or "copilot" in said and "login" in said, f"AGT-93: signIn: {manifest.get('signIn')}"
+    assert (manifest.get("login"), manifest.get("signInCode")) == (".copilot/config.json", "shown"), f"AGT-93: {manifest.get('login')}, {manifest.get('signInCode')}"
+    assert "userFiles" not in manifest and not {"homeMount", "homeDir"} & {one["key"] for one in manifest["settings"]}, "AGT-95: files of the user's"
+
+
+def test_agt93_ags16_usr23_a_sign_in_on_the_dashboard_is_what_the_runs_go_on(machine, https, proxy):
+    """AGT-93, AGS-16, USR-23, AGS-17: signed out as long as there is no login; the sign-in, whose container shows the code, leaves one: signed in from then on, and a run whose profile names no auth starts on it."""
+    https.answer[USER] = (200, {"endpoints": {"api": DEFAULT_API}})
+    copilot(machine)
+    machine.write()
+    home = machine.sb.home
+    assert ask(home, "signed_in", {"agent": "copilot"}, name=AGENT[1]) == {"ok": False}, "AGS-17"
+    sign_ins.signs_in(home, "copilot", json.dumps({"copilotTokens": {"https://github.com:me": "gho_new"}}), code="WDJB-MJHT")
+    assert ask(home, "signed_in", {"agent": "copilot"}, name=AGENT[1]) == {"ok": True}, "AGS-17: there is a login"
+    done = machine.run(**https.env).ok()
+    p = proxy([done.routes["github-api"]], proxy_env(machine))
+    assert p.request("github-api", "GET", "/copilot_internal/user")[0] == 200
+    assert proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer gho_new"
 
 
 # --- AGT-37, AGT-87: the launch in a terminal, and the run's session ---------------------------------
@@ -85,7 +130,7 @@ def test_agt37_copilot_cli_is_launched_as_the_requirement_spells_it(machine, sb,
     """AGT-37: in a terminal, `copilot --allow-all --name=sandbox-<RUN_ID> [-i <first message>]`: the
     briefing followed by the task, or by a request to wait for the user's task where there is none;
     -i only where there is a briefing or a task."""
-    copilot(machine, auth="ctok", home_mount=False)
+    copilot(machine, auth="ctok")
     done = machine.run("--run-id", "0a1b2c", *(["--task", task] if task else [])).ok()
     [argv] = launches(sb, done.env, AGENT_PROMPT=briefing)
     assert argv[:2] == ["--allow-all", f"--name={SESSION}"], argv
@@ -105,7 +150,7 @@ def test_agt37_copilot_cli_is_launched_as_the_requirement_spells_it(machine, sb,
 def test_agt37_the_plugins_mcp_servers_are_handed_as_additional_mcp_config(machine, sb):
     """AGT-37: the MCP servers the plugins hand the agent go in --additional-mcp-config, before the
     session's name."""
-    copilot(machine, auth="ctok", home_mount=False)
+    copilot(machine, auth="ctok")
     done = machine.run("--run-id", "0a1b2c").ok()
     [argv] = launches(sb, done.env, AGENT_MCP_SERVERS=json.dumps({"devsrv": {"command": "dev-mcp"}}))
     assert argv[:2] == ["--allow-all", "--additional-mcp-config"] and argv[3] == f"--name={SESSION}", argv
@@ -114,7 +159,7 @@ def test_agt37_the_plugins_mcp_servers_are_handed_as_additional_mcp_config(machi
 
 def test_agt87_a_resumed_run_carries_on_its_session_in_a_terminal(machine, sb):
     """AGT-87: resumed, Copilot CLI is started on the run's session (--resume=sandbox-<RUN_ID>)."""
-    copilot(machine, auth="ctok", home_mount=False)
+    copilot(machine, auth="ctok")
     machine.run("--run-id", "0a1b2c").ok()  # the run created first: SET-81 refuses resuming one that kept no branch
     done = machine.run("--resume", "0a1b2c").ok()
     argvs = launches(sb, done.env)
@@ -123,7 +168,7 @@ def test_agt87_a_resumed_run_carries_on_its_session_in_a_terminal(machine, sb):
 
 def test_agt87_a_resumed_run_whose_session_is_gone_starts_a_new_one_under_its_name(machine, sb):
     """AGT-87: resumed, and Copilot CLI has no session of that name: a new one, named sandbox-<RUN_ID>."""
-    copilot(machine, auth="ctok", home_mount=False)
+    copilot(machine, auth="ctok")
     machine.run("--run-id", "0a1b2c").ok()  # the run created first: SET-81 refuses resuming one that kept no branch
     done = machine.run("--resume", "0a1b2c").ok()
     argvs = launches(sb, done.env, refuse_resume=True)
@@ -135,7 +180,7 @@ def test_agt87_a_resumed_run_whose_session_is_gone_starts_a_new_one_under_its_na
 def test_agt87_a_resumed_chat_carries_on_its_session_or_starts_one_under_its_name(machine, bridge, tmp_path, kept):
     """AGT-87, in a chat (--chat): resumed, the run's session sandbox-<RUN_ID> is resumed; where Copilot
     has none of that name, a new one is created under it."""
-    copilot(machine, auth="ctok", home_mount=False)
+    copilot(machine, auth="ctok")
     machine.run("--run-id", "0a1b2c").ok()  # the run created first: SET-81 refuses resuming one that kept no branch
     done = machine.run("--resume", "0a1b2c", "--chat").ok()
     assert done.env.get("RESUME") == "1"
@@ -157,46 +202,46 @@ def test_agt87_a_resumed_chat_carries_on_its_session_or_starts_one_under_its_nam
 COPY = ".local/state/claude-sandbox/agent/homes/copilot/0a1b2c"  # the run's home copy (AGS-02)
 
 
-# --- AGT-38, AGT-39: the run's copy of the config directory -----------------------------------------
+# --- AGT-38, AGT-39, AGT-95: the run's ~/.copilot ---------------------------------------------------
 
-def test_agt38_the_runs_copy_of_homedir_is_mounted_at_home_copilot(machine, sb):
-    """AGT-38: homeMount on: the copy of the config directory (homeDir), kept by the agent service as
-    the run's home copy (AGS-02: ~/.local/state/claude-sandbox/agent/homes/copilot/<RUN_ID>, mode
-    0700), is mounted at /home/node/.copilot."""
-    home = copilot(machine, home_dir=sb.tmp / "my-copilot")
-    done = machine.run("--run-id", "0a1b2c").ok()
-    copy = sb.home / COPY
-    assert done.bind_of("/home/node/.copilot") == str(copy), done.binds
-    assert (done.while_running(copy) / "marker").read_text() == str(home)
-    assert stat.S_IMODE(copy.stat().st_mode) == 0o700, oct(copy.stat().st_mode)
-    assert not (sb.home / ".local/state/claude-sandbox/copilot-home").exists(), "AGT-38: a copy where the agent kept it before"
+def test_agt38_agt95_the_run_starts_on_a_home_copy_of_its_own_with_nothing_of_the_users_home(machine, sb):
+    """AGT-38: the run's home copy, kept by the agent service (AGS-02: ~/.local/state/claude-sandbox/agent/homes/copilot/<RUN_ID>, mode
+    0700), is mounted at /home/node/.copilot, on a copilot-token and on the login alike; AGT-95: of what the user's own ~/.copilot holds it has nothing; SEC-09: nor the login."""
+    mine = sb.home / ".copilot"
+    mine.mkdir()
+    for name in ("config.json", "mcp-config.json", "marker"):
+        (mine / name).write_text(json.dumps({"theme": "of-the-home"}))
+    for run_id, how in (("0a1b2c", {"auth": "ctok"}), ("0a1b2d", {"login": True})):
+        copilot(machine, **how)
+        done = machine.run("--run-id", run_id).ok()
+        copy = sb.home / COPY.replace("0a1b2c", run_id)
+        assert done.bind_of("/home/node/.copilot") == str(copy), f"AGT-38: {done.binds}"
+        assert stat.S_IMODE(copy.stat().st_mode) == 0o700, oct(copy.stat().st_mode)
+        seen = done.while_running(copy)
+        texts = {str(f.relative_to(seen)): f.read_text(errors="replace") for f in seen.rglob("*") if f.is_file()}
+        assert not [n for n, text in texts.items() if "of-the-home" in text or n == "marker"], f"AGT-95: {sorted(texts)}"
+        assert not [n for n, text in texts.items() if "gho_login-secret" in text] and "gho_login-secret" not in json.dumps(done.calls), "SEC-09: the login is in the container"
 
 
-def test_agt39_sessions_are_kept_across_starts_and_everything_else_taken_afresh(machine, sb):
+def test_agt39_sessions_are_kept_across_starts_and_everything_else_is_written_afresh(machine, sb):
     """AGT-39: what the run's sessions left (session-state/) stays in the copy from one start to the
-    next; every other file is the user's again at each start (one gone from the user's is gone, one
-    changed is changed, one the agent added is gone)."""
-    home = copilot(machine)
-    (home / "settings-a").write_text("one")
-    (home / "settings-b").write_text("b")
+    next; every other file is written afresh at each start (one the agent added is gone)."""
+    copilot(machine, auth="ctok")
     machine.run("--run-id", "0a1b2c").ok()
     copy = sb.home / COPY
     assert copy.is_dir(), f"AGT-38, AGS-02: no home copy of the run's at {copy}"
     (copy / "session-state").mkdir(exist_ok=True)
     (copy / "session-state/s.json").write_text("the run's session")
     (copy / "added-by-agent").write_text("x")
-    (home / "settings-a").write_text("two")
-    (home / "settings-b").unlink()
     done = machine.run("--resume", "0a1b2c").ok()
     seen = done.while_running(copy)
     assert (seen / "session-state/s.json").read_text() == "the run's session"
-    assert (seen / "settings-a").read_text() == "two"
-    assert not (seen / "settings-b").exists() and not (seen / "added-by-agent").exists()
+    assert not (seen / "added-by-agent").exists()
 
 
 def test_agt39_the_sessions_go_once_the_run_is_deleted_for_good(machine, sb):
     """AGT-39 (AGT-79): the run deleted for good: its copy, sessions and all, is gone."""
-    copilot(machine)
+    copilot(machine, auth="ctok")
     machine.run("--run-id", "0a1b2c").ok()
     copy = sb.home / COPY
     assert copy.is_dir(), f"AGT-38, AGS-02: no home copy of the run's at {copy}"
@@ -206,51 +251,16 @@ def test_agt39_the_sessions_go_once_the_run_is_deleted_for_good(machine, sb):
     assert not copy.exists()
 
 
-# --- AGT-41, AGT-42: config.json in the copy -----------------------------------------------------------
-
-def test_agt41_config_json_is_copied_without_any_token_comment_lines_and_all(machine, sb):
-    """AGT-41 (SECURITY.md): config.json, a JSON object with // comment lines, is copied with its
-    settings but without copilotTokens, copilot_tokens and the MCP servers' authTokens."""
-    home = copilot(machine)
-    (home / "config.json").write_text("// Copilot CLI's own comment\n" + json.dumps({
-        "theme": "dark", "lastLoggedInUser": {"host": "https://github.com", "login": "me"},
-        "copilotTokens": {"https://github.com:me": "gho_login-secret"},
-        "copilot_tokens": {"https://github.com:old": "gho_old-secret"},
-        "authTokens": {"https://mcp.example.com": "mcp-secret"}}, indent=2) + "\n")
-    done = machine.run("--run-id", "0a1b2c").ok()
-    seen = done.while_running(sb.home / COPY)
-    assert seen.is_dir(), f"AGT-38, AGS-02: no home copy of the run's at {sb.home / COPY}"
-    text = (seen / "config.json").read_text()
-    config = json.loads(text)
-    assert config["theme"] == "dark"
-    assert not {"copilotTokens", "copilot_tokens", "authTokens"} & set(config), config
-    assert not [s for s in ("gho_login-secret", "gho_old-secret", "mcp-secret") if s in text]
-
-
-@pytest.mark.parametrize("text", ["[1, 2]", "not json {", '"a string"'], ids=["a list", "not JSON", "a string"])
-def test_agt42_a_config_json_that_is_not_a_json_object_is_left_out_with_a_warning(machine, sb, text):
-    """AGT-42: config.json is not a JSON object: the copy has none, the run warns that it starts
-    without the user's settings, and goes on."""
-    copilot(machine, auth="ctok")
-    home = sb.home / ".copilot"
-    (home / "config.json").write_text(text)
-    done = machine.run("--run-id", "0a1b2c").ok()
-    seen = done.while_running(sb.home / COPY)
-    assert not (seen / "config.json").exists()
-    warned = [line for line in done.out.splitlines() if "⚠️" in line and "config.json" in line]
-    assert warned and "settings" in warned[0], done.out
-
-
 # --- AGT-43..AGT-46, AGT-48, AGT-49: Copilot's routes ---------------------------------------------------
 
 @pytest.mark.parametrize("credential", ["token", "login"])
 def test_agt43_agt48_copilots_routes_and_the_containers_placeholders(machine, https, credential):
-    """AGT-43, AGT-48: on a copilot-token or the login, a github route to GitHub's API allowing only
+    """AGT-43, AGT-48: on a copilot-token or the login, a github-api route to GitHub's API allowing only
     /copilot_internal/ with GET and POST; the container gets the two proxied URLs and the placeholder."""
     https.answer[USER] = (200, {"endpoints": {"api": DEFAULT_API}})
-    copilot(machine, auth="ctok" if credential == "token" else None, home_mount=credential == "login")
+    copilot(machine, **({"auth": "ctok"} if credential == "token" else {"login": True}))
     done = machine.run(**https.env).ok()
-    github = done.routes["github"]
+    github = done.routes["github-api"]
     assert github["upstream"] == "https://api.github.com"
     assert github["allowPaths"] == ["/copilot_internal/"] and sorted(github["allowMethods"]) == ["GET", "POST"]
     assert "copilot-api" in done.routes
@@ -262,7 +272,7 @@ def test_agt44_the_copilot_api_is_the_one_github_names_for_the_account_asked_wit
     """AGT-44: the copilot-api route goes to the Copilot API /copilot_internal/user names for the
     account (endpoints.api), asked on the host at the start with the run's token."""
     https.answer[USER] = (200, {"endpoints": {"api": "https://api.business.githubcopilot.com"}})
-    copilot(machine, auth="ctok", home_mount=False)
+    copilot(machine, auth="ctok")
     done = machine.run(**https.env).ok()
     assert done.routes["copilot-api"]["upstream"] == "https://api.business.githubcopilot.com"
     [asked] = https.requests(*USER[::2])
@@ -281,67 +291,82 @@ def test_agt45_agt49_without_an_https_copilot_api_under_githubcopilot_com_the_de
     """AGT-45, AGT-49 (SECURITY.md): GitHub cannot be asked, or names no https URL on a host under
     githubcopilot.com: the copilot-api route goes to https://api.githubcopilot.com."""
     https.answer[USER] = answer
-    copilot(machine, auth="ctok", home_mount=False)
+    copilot(machine, auth="ctok")
     done = machine.run(**https.env).ok()
     assert done.routes["copilot-api"]["upstream"] == DEFAULT_API
 
 
-def test_agt46_the_login_is_the_last_signed_in_accounts_else_the_only_one_read_for_every_request(machine, sb, https, proxy):
-    """AGT-46: no auth, homeMount on: both routes add the token of the account last signed in; with
-    no account named, the only one stored; config.json read for every request."""
+ASKS = (("github-api", "GET", "/copilot_internal/user"), ("copilot-api", "POST", "/chat/completions"))
+
+
+def test_agt46_cpx03_the_login_is_the_last_signed_in_accounts_and_a_changed_one_goes_within_2_s(machine, https, proxy):
+    """AGT-46, CPX-03, USR-05: no auth: both routes add the token of the account that the login says was last signed in; a sign-in on the dashboard while the run goes on, by another account: every request that comes 2 s or more after it goes with that one's."""
     https.answer[USER] = (200, {"endpoints": {"api": DEFAULT_API}})
-    home = copilot(machine)
-    (home / "config.json").write_text(json.dumps({
-        "lastLoggedInUser": {"host": "https://github.com", "login": "me"},
-        "copilotTokens": {"https://github.com:other": "gho_other", "https://github.com:me": "gho_mine"}}))
+    tokens = {"https://github.com:other": "gho_other", "https://github.com:me": "gho_mine"}
+    copilot(machine, login={"lastLoggedInUser": {"host": "https://github.com", "login": "me"}, "copilotTokens": tokens})
     done = machine.run(**https.env).ok()
-    p = proxy([done.routes["github"], done.routes["copilot-api"]], proxy_env(machine))
-    p.request("github", "GET", "/copilot_internal/user")
-    p.request("copilot-api", "POST", "/chat/completions")
-    (home / "config.json").write_text(json.dumps({"copilotTokens": {"https://github.com:solo": "gho_solo"}}))
-    p.request("github", "GET", "/copilot_internal/user")
-    assert [s["headers"]["authorization"] for s in proxy.upstream.seen] == ["Bearer gho_mine", "Bearer gho_mine", "Bearer gho_solo"]
+    p = proxy([done.routes["github-api"], done.routes["copilot-api"]], proxy_env(machine))
+    for one in ASKS:
+        assert p.request(*one)[0] == 200
+    assert [s["headers"]["authorization"] for s in proxy.upstream.seen] == ["Bearer gho_mine"] * 2
+    new = {"lastLoggedInUser": {"host": "https://github.com", "login": "solo"}, "copilotTokens": {"https://github.com:solo": "gho_solo"}}
+    signed = sign_ins.signs_in(machine.sb.home, "copilot", json.dumps(new), code="WDJB-MJHT")
+    time.sleep(max(0.0, signed + 2 - time.monotonic()))
+    for one in ASKS:
+        assert p.request(*one)[0] == 200
+        assert proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer gho_solo", f"AGT-46: {one[0]}: 2 s after the sign-in"
+
+
+def test_agt46_cpx03_a_changed_copilot_token_goes_with_the_next_request_of_a_run_that_is_going_on(machine, https, proxy):
+    """AGT-46, CPX-03: the profile's auth names a copilot-token: both routes add it; the entry saved anew while the run goes on, the very next request on
+    either goes with the new token."""
+    https.answer[USER] = (200, {"endpoints": {"api": DEFAULT_API}})
+    copilot(machine, auth="ctok")
+    done = machine.run(**https.env).ok()
+    p = proxy([done.routes["github-api"], done.routes["copilot-api"]], proxy_env(machine))
+    file = settings_of(machine.sb) / "auth.json"
+    for token in ("copilot-secret-one", "changed-once", "changed-twice"):
+        file.write_text(json.dumps({**json.loads(file.read_text()), "ctok": {"type": "copilot-token", "token": token}}))
+        machine.services.enter()
+        for one in ASKS:
+            assert p.request(*one)[0] == 200
+            assert proxy.upstream.seen[-1]["headers"]["authorization"] == f"Bearer {token}", f"CPX-03: {one[0]}: the token of before the entry changed"
 
 
 def test_agt49_the_github_token_reaches_nothing_of_githubs_api_but_copilot_internal(machine, https, proxy):
     """AGT-49 (SECURITY.md), AGT-43: through the credential proxy, GitHub's API outside /copilot_internal/,
     or with another method, is refused and never reached with the token."""
     https.answer[USER] = (200, {"endpoints": {"api": DEFAULT_API}})
-    copilot(machine)
+    copilot(machine, auth="ctok")
     done = machine.run(**https.env).ok()
-    p = proxy([done.routes["github"]], proxy_env(machine))
-    assert p.request("github", "GET", "/copilot_internal/user")[0] == 200
-    assert p.request("github", "POST", "/copilot_internal/v2/token")[0] == 200
+    p = proxy([done.routes["github-api"]], proxy_env(machine))
+    assert p.request("github-api", "GET", "/copilot_internal/user")[0] == 200
+    assert p.request("github-api", "POST", "/copilot_internal/v2/token")[0] == 200
     for method, path in (("GET", "/user"), ("GET", "/repos/me/secret"), ("DELETE", "/copilot_internal/user"),
                          ("PUT", "/copilot_internal/user"), ("GET", "/copilot_internal/../user")):
-        assert p.request("github", method, path)[0] == 403, (method, path)
+        assert p.request("github-api", method, path)[0] == 403, (method, path)
     assert len(proxy.upstream.seen) == 2
 
 
-# --- AGT-47: a login not stored as plain text ------------------------------------------------------
+# --- AGT-47: a login that holds no token ------------------------------------------------------------
 
-@pytest.mark.parametrize("config", [{"theme": "dark", "lastLoggedInUser": {"host": "https://github.com", "login": "me"}},
-                                    None], ids=["in a keychain", "no config.json"])
-def test_agt47_without_a_plain_text_login_the_start_stops_saying_what_to_do(machine, sb, config):
-    """AGT-47: Copilot CLI is to run on the login, and config.json holds none as plain text: the start
-    stops, saying to sign in with `copilot login` storing the token as plain text, or to pick a
-    copilot-token."""
-    home = copilot(machine)
-    (home / "config.json").unlink()
-    if config is not None:
-        (home / "config.json").write_text(json.dumps(config))
-    done = machine.run().refused()
-    assert "copilot login" in done.out and "plain text" in done.out and "copilot-token" in done.out, done.out
+@pytest.mark.parametrize("login", [{"theme": "dark", "lastLoggedInUser": {"host": "https://github.com", "login": "me"}}, {"copilotTokens": {}}, "no json"], ids=["no token", "no account", "no JSON"])
+def test_agt47_with_a_login_without_a_plain_text_token_the_start_stops_saying_what_to_do(machine, login):
+    """AGT-47: Copilot CLI is to run on the login, and the one that is kept holds no token in plain text: the start
+    stops, saying to sign in to Copilot on the dashboard or to pick a copilot-token."""
+    copilot(machine, login=login)
+    done = machine.run().refused("dashboard", "copilot-token")
+    assert "sign in to copilot" in done.refusal.lower(), done.out
 
 
 # --- AGT-50: a plugin's credentials ----------------------------------------------------------------
 
 def test_agt50_a_plugins_credentials_leave_no_route_nor_placeholder_of_the_agents(machine):
-    """AGT-50: a plugin supplies the credentials, no auth, homeMount off: neither Copilot route, and none
+    """AGT-50, SET-70: a plugin supplies the credentials, no auth, no login kept: neither Copilot route, and none
     of COPILOT_DEBUG_GITHUB_API_URL, COPILOT_API_URL, COPILOT_GITHUB_TOKEN from the copilot agent."""
-    copilot(machine, home_mount=False)
+    copilot(machine)
     provider_plugin(machine)
     machine.project["plugins"] = {"creds": {"enabled": True}}
     done = machine.run().ok()
-    assert not {"github", "copilot-api"} & set(done.routes)
+    assert not {"github-api", "copilot-api"} & set(done.routes)
     assert not {"COPILOT_DEBUG_GITHUB_API_URL", "COPILOT_API_URL", "COPILOT_GITHUB_TOKEN"} & set(done.env)

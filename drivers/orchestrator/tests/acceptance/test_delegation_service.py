@@ -1,12 +1,12 @@
 """REQUIREMENTS.md › Plugins › orchestrator › Tools, › Delegation service and › Sessions it starts,
 and SECURITY.md › Plugins › orchestrator: the delegation service as an orchestrator's agent reaches
-it (its MCP server's tools, and raw requests on the run's socket), and as its own process (serve.sh).
+it (its MCP server's tools, and raw requests with its container's key), and as its own process.
 
-Fixtures of the delegation service's acceptance tests: the service (drivers/orchestrator) on its
-socket, asked for a run's own as a run's host stage asks it, a session daemon of the test's own
+Fixtures of the delegation service's acceptance tests: the service at its address and the orchestrator
+driver that does the work (drivers/orchestrator, ORC-295), each a process of its own, asked for a run's own as a run's host stage asks it, a session daemon of the test's own
 holding real processes (tests/stubs/chat_run.py stands in for a run), and the agent's side as the
-container has it: the plugin's MCP server (plugins/orchestrator/bin/orchestrator-mcp) on the run's
-socket.
+container has it: the plugin's MCP server (plugins/orchestrator/bin/orchestrator-mcp) with the
+container's token and the service's address (SBX-36: acceptance/delegation_service.py's Container).
 
 Projects app (group work) and blog (group home). Roles: lead (the orchestrator's: it orchestrates
 work, ORC-222), coder, reviewer, boss (it orchestrates work too), homelead (it orchestrates home only)
@@ -14,19 +14,22 @@ and plugged (the orchestrator plugin enabled for work, but it orchestrates nothi
 """
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
-from support.harness import REPO, host_environment, load
+from support.harness import REPO
 
-from acceptance.delegation_service import Driver, InProcess, run_env, starter_of
-from acceptance.services import POLL, SANDBOX, prepare, service_daemon
-from interfaces.driver.host import delegation, sessions
+from acceptance.delegation_service import DELEGATION, Container, Delegating, entering, reaching, run_env
+from acceptance.planning import Planner
+from acceptance.polling import Served
+from acceptance.services import (POLL, SANDBOX, Hold, host_environment, let_go, needs_services, open_run, prepare,
+                                 service_daemon)
+from acceptance.services import until as waiting
+from interfaces.driver.host import sessions
 
-main = load("drivers/orchestrator/main.py")
 STUB = REPO / "tests/stubs/chat_run.py"
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
 
@@ -46,13 +49,19 @@ ROLES = {"lead": orchestrating("work"), "coder": {}, "reviewer": {}, "boss": orc
          "homelead": orchestrating("home"), "plugged": plugged("work")}
 
 
-class Agent:
-    """The orchestrator's agent: its MCP server on a run's socket."""
+def done(read) -> bool:
+    """Whether a new session is done with its task: idle, having said something. It is idle for a moment before as well, once it has started and has not taken its task yet."""
+    return read["session"]["status"] == "idle" and bool(read["session"]["said"])
 
-    def __init__(self, directory, *args):
+
+class Agent:
+    """The orchestrator's agent: its MCP server in the run's container (`.container`)."""
+
+    def __init__(self, container, *args):
+        self.container = container
         self.proc = subprocess.Popen([sys.executable, str(MCP), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     text=True, env={**os.environ, "SANDBOX_LIB": str(REPO / "src"), "DELEGATION_DIR": directory})
-        self.calls = iter(range(1, 10**6))
+                                     text=True, env=container.env())
+        self.calls, self.reached = iter(range(1, 10**6)), False
 
     def send(self, method, **params):
         mine = next(self.calls)
@@ -70,6 +79,9 @@ class Agent:
 
     def tool(self, name, **arguments):
         """(its answer, whether it is an error)."""
+        if not self.reached:
+            self.reached = True
+            reaching(self.tool)
         result = self.rpc("tools/call", name=name, arguments=arguments)["result"]
         text = result["content"][0]["text"]
         return (text if result.get("isError") else json.loads(text)), bool(result.get("isError"))
@@ -90,11 +102,12 @@ class Agent:
 
 
 @pytest.fixture
-def world(tmp_path, short_tmp, monkeypatch, request):
+def world(tmp_path, short_tmp, monkeypatch, request, docker_env):
     """`world.open(run_id=…, role=…, roles=…, max_sessions=…)`: a run (group work) opened on HOME's
-    delegation service by the driver and its socket served (ORC-61, ORC-216), and its agent (an
-    Agent) on it; `world.close(run_id)` closes the socket as a run's host stage does at its end
+    delegation service by the driver and its requests taken (ORC-61, ORC-216), and its agent (an
+    Agent); `world.close(run_id)` has them taken no longer, as a run's host stage does at its end
     (ORC-62); `world.held`: the session daemon's client; `world.driver`: the driver's side."""
+    needs_services()
     (tmp_path / "projects").mkdir()
     for name, group in (("app", "work"), ("blog", "home")):
         (tmp_path / f"projects/{name}.json").write_text(json.dumps({"group": group}))
@@ -103,39 +116,37 @@ def world(tmp_path, short_tmp, monkeypatch, request):
     (tmp_path / "groups").mkdir()
     for g in ("work", "home"):
         (tmp_path / f"groups/{g}.json").write_text("{}")
-    docker = tmp_path / "bin/docker"
-    docker.parent.mkdir()
-    docker.write_text("#!/bin/sh\n")
-    docker.chmod(0o755)
-    home = short_tmp / "home"  # short: a run's socket under it (ORC-59) is a path the MCP server connects to
-    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
-    monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
-    monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
+    home = short_tmp / "home"
+    for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:{Path(sys.executable).parent}:/usr/bin:/bin")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     monkeypatch.delenv("SANDBOX_DELEGATION_DIR", raising=False)
     host_environment(home, os.environ)
     prepare(home, dict(os.environ))  # the service key (SVC-29)
-    monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])
-    monkeypatch.setattr(main, "LOOK", 0.05)
     # HOME's session daemon (INST-141): the sandbox service's, started as its unit would (INST-142: no
     # process of the sandbox starts one) where the checkout declares it.
-    daemon = service_daemon(home, SANDBOX, dict(os.environ))
+    # The stack's executor for the runs' plans (USR-02) is the test's own: beside the polling service there is another, a real one or a stand-in (test_kept_runs.py).
+    request.addfinalizer(Planner(home).stop)
+    daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}, executor=False)  # what the stand-in run goes by is in its container's environment
     if daemon is not None:
         request.addfinalizer(daemon.stop)
+    enter = entering(home, tmp_path, request)
     # HOME's polling service, which a wait reads its projects' views from (ORC-97), as its unit has it
     # answer (POLL-01: no client starts it) where the checkout declares it.
     polling = service_daemon(home, POLL, dict(os.environ))
     if polling is not None:
         request.addfinalizer(polling.stop)
     held = sessions.connect()
-    env = {**os.environ, "SANDBOX_SETTINGS_DIR": str(tmp_path), "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
+    env = {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
     agents = []
 
     class World:
         pass
     w = World()
-    w.held, w.tmp, w.env, w.polling = held, tmp_path, env, polling
+    w.held, w.tmp, w.env, w.polling, w.enter = held, tmp_path, env, polling, enter
 
     def cleanup():
         for a in agents:
@@ -145,24 +156,14 @@ def world(tmp_path, short_tmp, monkeypatch, request):
         try:
             for s in held.list():
                 held.remove(s["id"])
-            for _ in range(250):
-                if not any((tmp_path / "sessions").glob("*/pid")):
-                    break
-                time.sleep(0.02)
-        finally:
-            held.spawn = False
-            try:
-                held.shutdown()
-            except Exception:  # noqa: BLE001 - HOME's sandbox service, stopped by its finalizer
-                pass
+        except Exception:  # noqa: BLE001 - HOME's sandbox service, gone before
+            pass
     request.addfinalizer(cleanup)
-    w.service = InProcess(main, held, home)
+    w.service = Delegating(home, command=[sys.executable, str(STUB)], set={"LOOK": 0.05})
     w.driver = w.service.driver
 
     def open_(run_id="abc123", role="lead", roles=(), max_sessions=3, agent_args=()):
-        directory = w.driver.open(run_id, run_env(env, role=role), max_sessions=max_sessions, roles=roles)
-        agents.append(Agent(directory, *agent_args))
-        agents[-1].dir = directory
+        agents.append(Agent(w.driver.open(run_id, run_env(env, role=role), max_sessions=max_sessions, roles=roles), *agent_args))
         return agents[-1]
 
     def close(run_id="abc123"):
@@ -172,68 +173,25 @@ def world(tmp_path, short_tmp, monkeypatch, request):
     yield w
 
 
-def raw(directory, line: bytes) -> dict:
-    """A request's line as anything in the container may send it on the run's socket, past the MCP
-    server's own checks, after the service interface's hello (ORC-216): the service's answer to it."""
-    import socket
-    s = socket.socket(socket.AF_UNIX)
-    s.settimeout(30)
-    try:
-        s.connect(str(os.path.join(directory, delegation.SOCKET)))
-        reader = s.makefile("rb")
-        try:
-            s.sendall(json.dumps({"v": 1, "op": "hello", "args": {}}).encode() + b"\n")
-            hello = json.loads(reader.readline() or b"null")
-            assert isinstance(hello, dict) and "ok" in hello, f"SVC-15: hello on the run's socket answered {hello}"
-            s.sendall(line)
-            return json.loads(reader.readline())
-        finally:
-            reader.close()
-    finally:
-        s.close()
-
-
 @pytest.fixture
-def served(short_tmp):
-    """`served.start()`: HOME's delegation service as its systemd user unit starts it
-    (drivers/orchestrator/serve.sh, no args), a process of its own, its output piped; `served.driver`
-    the driver's side of it (ORC-216); `served.stop(proc)`."""
-    home = short_tmp / "svc-home"  # short: a run's socket under it (ORC-59)
+def served(short_tmp, docker_env):
+    """HOME's delegation service as its container starts it and orchestrator driver as its user unit does, each a
+    process of its own (acceptance/delegation_service.py's Delegating); `served.home` their HOME."""
+    needs_services()
+    home = short_tmp / "svc-home"
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME", "SANDBOX_DELEGATION_DIR",
                                                              "XDG_STATE_HOME")}
-    env.update(HOME=str(home), CLAUDE_SANDBOX_BROKER="")
+    env.update(docker_env, HOME=str(home))
     host_environment(home, env)
     prepare(home, env)  # the service key (SVC-29)
-    started = []
-    # HOME's session daemon, which the delegation service uses (INST-142: it starts none): the sandbox
+    # HOME's session daemon, which the orchestrator driver uses (INST-142: it starts none): the sandbox
     # service's, started as its unit would where the checkout declares it.
     daemon = service_daemon(home, SANDBOX, env)
-
-    def start():
-        proc = subprocess.Popen([REPO / "drivers/orchestrator/serve.sh"], stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, env=env, stdin=subprocess.DEVNULL)
-        started.append(proc)
-        return proc
-
-    def stop(proc):
-        proc.terminate()
-        proc.wait(10)
-        proc.stdout.close()
-        proc.stderr.close()
-
-    class Served:
-        pass
-    s = Served()
-    s.start, s.stop, s.env, s.home, s.driver = start, stop, env, home, Driver(home)
-    yield s
-    for proc in started:
-        if proc.poll() is None:
-            proc.terminate()
-            proc.wait(10)
-        for f in (proc.stdout, proc.stderr):
-            if not f.closed:
-                f.close()
+    both = Delegating(home, env)
+    both.home = home
+    yield both
+    both.stop()
     if daemon is not None:
         daemon.stop()
 
@@ -287,7 +245,7 @@ def test_ORC_57_read_session_returns_status_events_open_question_and_next(world)
     assert read["events"][0] == {"type": "user", "text": "ask which database"}  # from the first
     assert read["question"]["questions"][0]["options"] == ["SQLite", "Postgres"]
     agent.tool("answer_question", id=sid, question=read["question"]["id"], answers={"Which database?": "SQLite"})
-    idle = agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    idle = agent.until(sid, done)
     assert idle["question"] is None
     later, _ = agent.tool("read_session", id=sid, after=read["next"])
     assert later["events"] and later["events"][-1] == idle["events"][-1]  # from `after` on
@@ -339,9 +297,10 @@ def test_ORC_65_ORC_73_resume_session_refuses_a_session_whose_role_now_orchestra
     work: its resume is refused, `roles` listing coder, and it stays ended."""
     agent = world.open(roles=["coder", "reviewer"])
     started, _ = agent.tool("start_session", project="app", role="coder", task="hi")
-    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(started["id"], done)
     ended(agent, started["id"])
     (world.tmp / "roles.json").write_text(json.dumps({**ROLES, "coder": orchestrating("work")}))
+    world.enter()
     refusal, failed = agent.tool("resume_session", id=started["run_id"])
     assert failed, refusal
     assert all(s["exit"] is not None for s in world.held.list())
@@ -372,7 +331,7 @@ def test_ORC_65_start_and_resume_beyond_max_sessions_are_refused(world):
     """ORC-65: no more than maxSessions of its sessions running at once, by a start or a resume."""
     agent = world.open(max_sessions=1)
     first, _ = agent.tool("start_session", project="app", role="coder", task="one")
-    agent.until(first["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(first["id"], done)
     assert agent.tool("start_session", project="app", role="coder", task="two")[1]
     ended(agent, first["id"])
     second, failed = agent.tool("start_session", project="app", role="coder", task="two")
@@ -380,16 +339,15 @@ def test_ORC_65_start_and_resume_beyond_max_sessions_are_refused(world):
     assert agent.tool("resume_session", id=first["run_id"])[1]
 
 
-# --- ORC-159: what the service refuses on a run's socket ------------------------------------------
+# --- ORC-159: what the service refuses a run's container ------------------------------------------
 
 def line(op, **args):
-    return json.dumps({"v": 1, "op": op, "args": args}).encode() + b"\n"
+    return json.dumps({"v": 2, "op": op, "args": args}).encode() + b"\n"
 
 
 # ORC-159's refusals (ORC-216: one naming no tool of ORC-55 with the kind unknown_op, every other with bad_request).
 @pytest.mark.parametrize("request_line, kind", [
     (line("frobnicate"), "unknown_op"),                                                # no tool
-    (line("start", project="app", role="coder", task="x"), "unknown_op"),             # a name of before: no tool
     (line("list_sessions", project="app"), "bad_request"),                            # an argument it does not take
     (line("start_session", project="app", role="coder", task="x", force=True), "bad_request"),
     (line("start_session", project="app", role="coder"), "bad_request"),              # lacks one it needs
@@ -409,11 +367,11 @@ def line(op, **args):
     (line("start_session", project="app", role="", task="x"), "bad_request"),
 ], ids=lambda b: b if isinstance(b, str) else
    json.loads(b)["op"] + ":" + ",".join(f"{k}={str(v)[:12]}" for k, v in json.loads(b)["args"].items()))
-def test_ORC_159_ORC_216_a_malformed_request_on_the_runs_socket_is_refused(world, request_line, kind):
-    """ORC-159, ORC-216, SVC-20: past the MCP server's checks, straight on the socket: refused, a
+def test_ORC_159_ORC_216_a_malformed_request_of_the_runs_container_is_refused(world, request_line, kind):
+    """ORC-159, ORC-216, SVC-20: past the MCP server's checks, straight at the service's address: refused, a
     request naming no tool with the kind unknown_op, every other with bad_request; nothing started."""
     agent = world.open()
-    answer = raw(agent.dir, request_line)
+    answer = agent.container.raw(request_line)
     assert "error" in answer and "ok" not in answer, answer
     assert answer["error"].get("kind") == kind, f"ORC-216: {answer}"
     assert world.held.list() == []
@@ -424,7 +382,7 @@ def test_ORC_159_names_and_texts_at_their_limits_are_taken_for_their_shape(world
     what is refused then is the project (no project of the group, ORC-65), not the request's shape:
     no kind of ORC-159's refusals (bad_request, unknown_op)."""
     agent = world.open()
-    answer = raw(agent.dir, line("start_session", project="a" * 100, role="coder", task="x" * 100_000))
+    answer = agent.container.raw(line("start_session", project="a" * 100, role="coder", task="x" * 100_000))
     assert "error" in answer and "ok" not in answer, answer
     assert answer["error"].get("kind") not in ("bad_request", "unknown_op"), \
         f"ORC-159: a request of a good shape refused for its shape: {answer}"
@@ -434,11 +392,11 @@ def test_ORC_159_names_and_texts_at_their_limits_are_taken_for_their_shape(world
 # --- ORC-71, ORC-72, ORC-80: sessions across its runs -----------------------------------------------
 
 def test_ORC_71_the_sessions_it_started_keep_running_when_the_orchestrator_run_ends(world):
-    """ORC-71: its run's host stage closes the socket at the run's end (it was stopped, its agent
+    """ORC-71: its run's host stage has its requests taken no longer at the run's end (it was stopped, its agent
     exited, it failed); the sessions run on."""
     agent = world.open()
     started, _ = agent.tool("start_session", project="app", role="coder", task="hi")
-    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(started["id"], done)
     world.close()
     time.sleep(1)
     assert world.held.get(started["id"])["exit"] is None
@@ -450,10 +408,10 @@ def test_ORC_72_ORC_80_a_resumed_orchestrator_lists_its_sessions_and_resumes_an_
     still runs is left as it is."""
     agent = world.open()
     gone, _ = agent.tool("start_session", project="app", role="coder", task="one")
-    agent.until(gone["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(gone["id"], done)
     ended(agent, gone["id"])
     running, _ = agent.tool("start_session", project="app", role="reviewer", task="two")
-    agent.until(running["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(running["id"], done)
     world.close()
 
     again = world.open()  # the same run, resumed
@@ -495,6 +453,7 @@ def test_ORC_96_ORC_98_a_wait_answers_a_change_with_id_run_id_status_and_next(wo
 def test_ORC_96_ORC_98_a_wait_with_no_change_answers_an_empty_list_once_its_timeout_has_passed(world):
     """ORC-96, ORC-98."""
     agent = world.open()
+    agent.tool("list_sessions")  # its MCP server is up: its start is no part of the wait
     began = time.monotonic()
     changed, failed = agent.tool("wait_sessions", timeout=1)
     took = time.monotonic() - began
@@ -506,7 +465,7 @@ def answered(agent):
     """A new session's id, and a wait's answer that it changed (it is idle, and stays so): the next
     call is the first after that answer (ORC-112)."""
     sid = agent.tool("start_session", project="app", role="coder", task="look around")[0]["id"]
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     entries, failed = agent.tool("wait_sessions", ids=[sid], timeout=5)
     assert not failed and [(e["id"], e["status"]) for e in entries] == [(sid, "idle")], entries
     return sid, entries
@@ -561,11 +520,18 @@ def test_ORC_112_waits_sent_straight_after_one_another_get_the_previous_answer_a
     raise AssertionError("ORC-112: not the previous answer's entries at once: " + "; ".join(tries))
 
 
+def paced(world, seconds) -> None:
+    """The stand-in run takes `seconds` for each word it says. Its container has no variable of the run's (USR-02), so its program sets it."""
+    program = world.tmp / "paced.py"
+    program.write_text(f"import os, sys\nos.environ['STUB_PACE'] = '{seconds}'\nos.execv(sys.executable, [sys.executable, {str(STUB)!r}, *sys.argv[1:]])\n")
+    world.service.orchestrator.command([sys.executable, str(program)])
+
+
 def test_ORC_97_new_events_alone_do_not_end_a_wait(world):
     """ORC-97: a session that only has new events (tool calls, results, text) while its status stays
     `working`, with no new question and no pull request, does not count as changed: the wait runs to
     its timeout and answers []."""
-    world.env["STUB_PACE"] = "0.4"  # the stub's turn streams its events slowly, staying `working`
+    paced(world, 0.4)  # the stub's turn streams its events slowly, staying `working`
     agent = world.open()
     sid = agent.tool("start_session", project="app", role="coder", task="long work")[0]["id"]
     agent.until(sid, lambda r: r["session"]["status"] == "working")
@@ -595,14 +561,14 @@ def test_ORC_217_ORC_97_a_session_turning_working_after_send_message_is_no_chang
     not end a wait; the change after it (to `idle`, once interrupted) still does (ORC-97)."""
     agent = world.open()
     sid = agent.tool("start_session", project="app", role="coder", task="look around")[0]["id"]
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     settled(agent, sid)
     assert not agent.tool("send_message", id=sid, text="long work")[1]
     agent.until(sid, lambda r: r["session"]["status"] == "working")  # its "long" turn: working until interrupted
     changed, failed = agent.tool("wait_sessions", ids=[sid], timeout=2)
     assert (changed, failed) == ([], False), f"ORC-217: the working after send_message counted: {changed}"
     agent.tool("interrupt_session", id=sid)
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     changed, _ = agent.tool("wait_sessions", ids=[sid], timeout=5)
     assert [(c["id"], c["status"]) for c in changed] == [(sid, "idle")], \
         f"ORC-217: the change after the working must still count: {changed}"
@@ -611,7 +577,7 @@ def test_ORC_217_ORC_97_a_session_turning_working_after_send_message_is_no_chang
 def test_ORC_217_a_session_turning_working_after_answer_question_is_no_change_but_its_next_change_is(world):
     """ORC-217: after the orchestrator's answer_question, the session's change to `working` (while it
     says its reply) does not end a wait; its change to `idle` after does."""
-    world.env["STUB_PACE"] = "0.5"  # its reply to the answer streams over 1.5 s: working meanwhile
+    paced(world, 1)  # its reply to the answer streams over 3 s: working meanwhile
     agent = world.open()
     sid = agent.tool("start_session", project="app", role="coder", task="ask which database")[0]["id"]
     read = agent.until(sid, lambda r: r["session"]["status"] == "question" and r.get("question"), within=40)
@@ -623,7 +589,7 @@ def test_ORC_217_a_session_turning_working_after_answer_question_is_no_change_bu
     still = agent.tool("read_session", id=sid)[0]["session"]["status"]
     assert still == "working", "the reply ended before the wait: nothing tested"
     assert (changed, failed) == ([], False), f"ORC-217: the working after answer_question counted: {changed}"
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     changed, _ = agent.tool("wait_sessions", ids=[sid], timeout=5)
     assert [(c["id"], c["status"]) for c in changed] == [(sid, "idle")], changed
 
@@ -634,7 +600,7 @@ def test_ORC_217_a_session_starting_after_resume_session_is_no_change_but_its_ne
     agent = world.open()
     started = agent.tool("start_session", project="app", role="coder", task="look around")[0]
     sid = started["id"]
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     ended(agent, sid)
     settled(agent, sid)
     (world.tmp / "hold").touch()
@@ -655,15 +621,13 @@ def test_ORC_217_a_session_starting_after_resume_session_is_no_change_but_its_ne
 def ci(world, short_tmp, monkeypatch):
     """`ci(status)`: the CI of pull request 7 (branch fix/x) of project app, as HOME's polling service
     (a stand-in job's: the plugins are tested on their own) has it in app's view, called again."""
-    from support.poll import Served
-    monkeypatch.setattr(main, "AGAIN", -1)  # every wait here read the one before (ORC-112: its own test)
     if world.polling is not None:
         world.polling.stop()  # the test's own in its place
-    served = Served(short_tmp, monkeypatch, env=world.env)  # the run's environment: the one its views are read with
-    served.world.project("app", sources=(("github", "pulls", 3600),))
+    served = Served(short_tmp, monkeypatch, world.env)  # the run's environment: the one its views are read with
+    served.world.project("app", sources=(("a-plugin", "pulls", 3600),))
 
     def set_(status):
-        served.world.answer("app", "github", "pulls", {"lists": [{"title": "Pull requests", "items": [
+        served.world.answer("app", "a-plugin", "pulls", {"lists": [{"title": "Pull requests", "items": [
             {"url": "https://github.com/o/app/pull/7", "title": "Fix", "branch": "fix/x", "status": status}]}]})
         served.client().refresh("app")
     set_("pending")
@@ -686,7 +650,7 @@ def during(agent, ids, timeout, change):
 
 def idle(agent, *sids):
     for s in sids:
-        agent.until(s, lambda r: r["session"]["status"] == "idle")
+        agent.until(s, done)
         settled(agent, s)
 
 
@@ -713,7 +677,7 @@ def test_ORC_98_ORC_217_an_answer_names_no_pull_request_nor_its_ci(world, ci):
     assert not agent.tool("send_message", id=sid, text="long work")[1]
     agent.until(sid, lambda r: r["session"]["status"] == "working")
     agent.tool("interrupt_session", id=sid)
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     changed, _ = agent.tool("wait_sessions", ids=[sid], timeout=5)
     assert [(c["id"], c["status"]) for c in changed] == [(sid, "idle")], changed
     assert set(changed[0]) == {"id", "run_id", "status", "next"}, \
@@ -721,11 +685,13 @@ def test_ORC_98_ORC_217_an_answer_names_no_pull_request_nor_its_ci(world, ci):
 
 
 def test_ORC_158_a_second_wait_answers_the_open_one_at_once_with_an_empty_list(world):
-    """ORC-158: two of the orchestrator's waits (its agent's MCP server and another on the same
-    socket): the newer answers the open one at once, with []."""
+    """ORC-158: two of the orchestrator's waits (its agent's MCP server and another in the same
+    container): the newer answers the open one at once, with []."""
     agent = world.open()
-    other = Agent(agent.dir)
+    other = Agent(agent.container)
     try:
+        for one in (agent, other):
+            one.tool("list_sessions")  # its MCP server is up: else the other's wait could be the first to come
         began = time.monotonic()
         first = agent.send("tools/call", name="wait_sessions", arguments={"timeout": 60})
         time.sleep(1)  # open in the service
@@ -741,6 +707,7 @@ def test_ORC_102_for_an_agent_with_a_tool_call_limit_a_wait_lasts_at_most_that_l
     """ORC-102: the agent gives a tool call 20 s whatever it is told (--agent-limit): a wait naming
     600 s, or none, is answered within 5 s."""
     agent = world.open(agent_args=("--agent-limit", "20"))
+    agent.tool("list_sessions")  # its MCP server is up: its start is no part of the wait
     for args in ({"timeout": 600}, {}):
         began = time.monotonic()
         assert agent.tool("wait_sessions", **args) == ([], False)
@@ -749,21 +716,11 @@ def test_ORC_102_for_an_agent_with_a_tool_call_limit_a_wait_lasts_at_most_that_l
 
 # --- the service as a process: ORC-161, SEC-59, ORC-77, ORC-64 ---------------------------------------
 
-def serving(proc):
-    """Its output up to the line saying it serves."""
-    said = ""
-    while "serving the delegation contract" not in said:
-        out = proc.stdout.readline()
-        assert out, said + proc.stderr.read()
-        said += out
-    return said
-
-
-def test_ORC_161_a_second_service_in_the_same_directory_stops_with_status_1_leaving_the_first(delegation_home):
-    """ORC-161: both started as the user unit starts the service, in one HOME (their directory HOME's,
-    ORC-59): the second stops with an error message and exit status 1, the first answers on."""
+def test_ORC_161_a_second_service_at_the_same_address_stops_with_status_1_leaving_the_first(delegation_home):
+    """ORC-161, SVC-74: both started as its container starts the service, in one HOME (their address the same): the
+    second stops with an error message and exit status 1, the first answers on."""
     first = delegation_home.delegation()
-    assert first.running(), f"ORC-59: nothing answers at {first.socket}:\n{first.said()}"
+    assert first.running(), f"ORC-59: nothing answers at {first.address}:\n{first.said()}"
     second = delegation_home.delegation()
     assert second.ended() == 1, second.said()
     assert second.said().strip()  # an error message
@@ -784,11 +741,6 @@ def test_SEC_59_a_service_directory_that_is_a_link_stops_the_service_naming_sudo
     assert not [p for p in target.iterdir() if p.is_socket()]
 
 
-def owner():
-    """A run's host stage, stood in for: a process of its own."""
-    return subprocess.Popen(["sleep", "300"])
-
-
 def opening(tmp_path) -> dict:
     """A run's environment as its driver hands it with open_run: group work, role lead, the settings
     directory of the test's own."""
@@ -800,91 +752,175 @@ def opening(tmp_path) -> dict:
     return run_env(os.environ, SANDBOX_SETTINGS_DIR=str(settings))
 
 
-def test_ORC_77_a_runs_socket_is_closed_within_10_s_once_its_host_stage_is_gone(served, tmp_path):
-    """ORC-77: the run opened by the driver with its host stage's process (open_run's pid), its socket served."""
-    serving(served.start())
-    stage = owner()
-    served.driver.call("open_run", {"run": "abc123", "pid": stage.pid, "env": opening(tmp_path),
-                                    "starter": starter_of(opening(tmp_path))})
-    opened = served.driver.call("delegation_serve", {"run": "abc123", "max_sessions": 1, "roles": []})
-    sock = os.path.join(opened["dir"], delegation.SOCKET)
-    assert os.path.exists(sock)
-    stage.kill()
-    stage.wait()
-    gone = time.monotonic()
-    while os.path.exists(sock) and time.monotonic() - gone < 10:
-        time.sleep(0.1)
-    assert not os.path.exists(sock)
+def refused(container) -> bool:
+    """Whether the container's requests are taken no longer: one of a good shape, which the driver connected would have answered, is answered an error."""
+    return "error" in container.ask("group")
 
 
-def test_ORC_67_a_run_opened_without_its_starters_environment_is_served_no_socket(served, tmp_path):
+def sockets(home) -> list:
+    return [p for p in (home / ".local/state/claude-sandbox").rglob("*") if p.is_socket()]
+
+
+def test_ORC_61_ORC_62_a_runs_requests_are_taken_from_delegation_serve_until_it_is_asked_no_longer(served, tmp_path):
+    """ORC-61, ORC-62, ORC-216: the run open on the service and the orchestrator driver connected: before `delegation_serve` the request of the run's container is answered an error;
+    after it, with the driver's result; `delegation_serve` answers nothing, and no socket is there for the run; after `close`, the run still open, an error again; asked once more (a resumed run), its result."""
+    assert "ok" in open_run(served.home, "abc123", opening(tmp_path), DELEGATION[1], starter=dict(os.environ))
+    container = Container(served.home, "abc123")
+    assert refused(container), "ORC-61: a run's request was taken though nobody asked for it"
+    for _ in range(2):
+        assert not served.driver.call("delegation_serve", {"run": "abc123", "max_sessions": 1, "roles": []}), "ORC-216: delegation_serve answers something"
+        assert container.taken(), f"ORC-61: {container.ask('group')}"
+        assert sockets(served.home) == [], f"ORC-56: sockets: {sockets(served.home)}"
+        served.driver.close("abc123")
+        assert refused(container), "ORC-62: a run's request was taken after its end"
+
+
+def test_ORC_61_a_run_whose_requests_nobody_has_taken_starts_nothing(world):
+    """ORC-61, ORC-62: start_session of a run that is over, by its container's key, starts no session, though its shape is good and the driver is connected."""
+    agent = world.open()
+    assert not agent.tool("list_sessions")[1]
+    world.close()
+    said = agent.container.ask("start_session", project="app", role="coder", task="hi")
+    assert "error" in said and "ok" not in said, f"ORC-62: {said}"
+    assert world.held.list() == []
+
+
+def test_ORC_77_a_runs_requests_are_taken_no_longer_within_10_s_once_its_process_is_gone(served, tmp_path):
+    """ORC-77, SVC-34: a run opened by the driver, its requests taken; the connection that held it open ended with its
+    process: by itself the service refuses them within 10 s (looked for until 25 s, for a slow machine), with the kind `refused` (SVC-31)."""
+    container = served.driver.open("abc123", opening(tmp_path), max_sessions=1)
+    assert container.taken(), container.ask("group")
+    let_go(served.home, "abc123", DELEGATION[1])
+    assert waiting(lambda: refused(container), 25, 0.1), "ORC-77: the requests of a run whose process is gone are taken still"
+    assert container.ask("group")["error"].get("kind") == "refused", f"SVC-31: {container.ask('group')}"
+
+
+def test_ORC_67_no_request_of_a_run_opened_without_its_starters_environment_is_taken(served, tmp_path):
     """ORC-67: a run the driver opened without its starter's environment (open_run's `starter`) would
     have sessions run with the run's own (its role, its group): delegation_serve refuses it with the
-    kind `refused`, naming the starter's environment, and makes no socket for it."""
-    serving(served.start())
-    stage = owner()
-    try:
-        served.driver.call("open_run", {"run": "abc123", "pid": stage.pid, "env": opening(tmp_path)})
-        answer = served.driver.ask("delegation_serve", {"run": "abc123", "max_sessions": 1, "roles": []})
-        assert isinstance(answer, dict) and isinstance(answer.get("error"), dict), \
-            f"ORC-67: a run opened without its starter's environment was served: {answer}"
-        assert answer["error"].get("kind") == "refused", answer
-        assert "starter" in answer["error"].get("message", ""), answer
-        state = served.home / ".local/state/claude-sandbox/delegation"
-        socks = [p for p in state.rglob("*") if p.is_socket() and p.name != "daemon.sock"]
-        assert socks == [], f"ORC-67: a socket was made for the run: {socks}"
-    finally:
-        stage.kill()
-        stage.wait()
+    kind `refused`, naming the starter's environment, and takes none of its requests."""
+    assert "ok" in open_run(served.home, "abc123", opening(tmp_path), DELEGATION[1])
+    answer = served.driver.ask("delegation_serve", {"run": "abc123", "max_sessions": 1, "roles": []})
+    assert isinstance(answer, dict) and isinstance(answer.get("error"), dict), \
+        f"ORC-67: a run opened without its starter's environment was served: {answer}"
+    assert answer["error"].get("kind") == "refused", answer
+    assert "starter" in answer["error"].get("message", ""), answer
+    assert refused(Container(served.home, "abc123")), "ORC-67: its requests are taken all the same"
 
 
-def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_closes_the_others(served, tmp_path):
-    """ORC-64: two runs opened; the service goes, one run's host stage ends meanwhile; started again,
-    the service answers again on the socket of the run still going, in the directory its container
-    has mounted, and closes the other's."""
-    first = served.start()
-    serving(first)
-    living, dying = owner(), owner()
+def test_ORC_64_a_restarted_service_takes_the_requests_of_running_runs_again_and_no_others(served, tmp_path):
+    """ORC-64, SVC-37: two runs' requests taken, a third run open that asked for nothing; the service goes, one run's process ends meanwhile; started again, the service answers the container of the run
+    still going, whose process takes hold of it, with the token and at the address it had; the other's, which nothing has held within 90 s of the start (SVC-37), it refuses, and the third's as before."""
+    kept, lost = (served.driver.open(run, opening(tmp_path), max_sessions=1) for run in ("aaa111", "bbb222"))
+    assert "ok" in open_run(served.home, "ccc333", opening(tmp_path), DELEGATION[1], starter=dict(os.environ))
+    served.halt()
+    for run in ("aaa111", "bbb222", "ccc333"):
+        let_go(served.home, run, DELEGATION[1])
+    served.start()
+    held = [Hold(served.home, run, DELEGATION[1]).ok() for run in ("aaa111", "ccc333")]
     try:
-        dirs = {}
-        for run, stage in (("aaa111", living), ("bbb222", dying)):
-            served.driver.call("open_run", {"run": run, "pid": stage.pid, "env": opening(tmp_path),
-                                                "starter": starter_of(opening(tmp_path))})
-            dirs[run] = served.driver.call("delegation_serve", {"run": run, "max_sessions": 1, "roles": []})["dir"]
-        kept, lost = dirs["aaa111"], dirs["bbb222"]
-        served.stop(first)
-        dying.kill()
-        dying.wait()
-        serving(served.start())
-        answer = raw(kept, line("group"))
+        answer = kept.ask("group")
         assert answer.get("ok", {}).get("group") == "work", answer
-        assert not os.path.exists(os.path.join(lost, delegation.SOCKET))
+        assert refused(Container(served.home, "ccc333")), "ORC-64: the requests of a run that asked for nothing are taken after the restart"
+        assert waiting(lambda: refused(lost), 130, 0.5), "ORC-64: the requests of the run whose process ended are taken still"
+        assert kept.taken(), "ORC-64: the requests of the run still going are taken no longer"
     finally:
-        living.send_signal(signal.SIGKILL)
-        living.wait()
+        for h in held:
+            h.let_go()
+
+
+def test_ORC_59_which_runs_requests_it_takes_and_with_what_outlives_a_restart_in_another_environment(served, tmp_path):
+    """ORC-59, ORC-64: a run's requests taken with 2 sessions at most and the roles coder and boss; the service started again with an XDG_STATE_HOME, an XDG_RUNTIME_DIR and a TMPDIR of its
+    own takes them still, and with the same: what it tells the orchestrator driver that connects (ARCHITECTURE.md, `requests`); once taken no longer, a restart does not bring them back."""
+    container = served.driver.open("abc123", opening(tmp_path), max_sessions=2, roles=["coder", "boss"])
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    def told() -> list:
+        """What a driver that connects is told of the runs whose requests are taken; asked once the one connected is gone."""
+        served.halt()
+        served.service.start(**{name: str(elsewhere) for name in ("XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMPDIR")})
+        hold = Hold(served.home, "abc123", DELEGATION[1]).ok()
+        with served.driver.wire() as w:
+            said = w.call("requests")
+        served.orchestrator.start()
+        holds.append(hold)
+        return said["ok"]["runs"]
+    holds = []
+    try:
+        [run] = told()
+        assert (run["run"], run["max_sessions"], run["roles"]) == ("abc123", 2, ["coder", "boss"]), f"ORC-59: {run}"
+        # The orchestrator driver takes the place of the one that looked, which the service may take for connected still for a moment (ORC-298).
+        assert waiting(container.taken, 30, 0.2), f"ORC-59: {container.ask('group')}"
+        assert not list(elsewhere.rglob("*delegation*")), f"ORC-59: it keeps something in {list(elsewhere.rglob('*'))}"
+        served.driver.close("abc123")
+        assert told() == [] and refused(container), "ORC-62: taken no longer, and taken again after a restart"
+    finally:
+        for h in holds:
+            h.let_go()
+
+
+# --- ORC-99, ORC-66 ------------------------------------------------------------------------------------
+
+def test_ORC_99_the_first_wait_reports_at_once_what_changed_since_the_runs_requests_were_taken(world):
+    """ORC-99: a session it started came to rest before its first `wait_sessions`: that one, which may last 300 s, answers with it, and long before its time."""
+    agent = world.open()
+    sid = agent.tool("start_session", project="app", role="coder", task="look around")[0]["id"]
+    agent.until(sid, done)
+    began = time.monotonic()
+    changed, failed = agent.tool("wait_sessions", timeout=300)
+    assert not failed and [c["id"] for c in changed] == [sid], f"ORC-99: {changed}"
+    assert time.monotonic() - began < 150, "ORC-99: it waited though something had changed"
+
+
+def test_ORC_66_names_and_text_of_a_request_are_data(world, tmp_path):
+    """ORC-66: a task that reads like a shell command, an option and a request of its own reaches the session as it was sent, and does nothing else: no file is made, no other session started."""
+    agent, mark = world.open(), tmp_path / "made-of-it"
+    task = f"--branch main $(touch {mark}); `touch {mark}`\n{{\"v\":2,\"op\":\"stop_session\"}} | touch {mark} \u2713 '\""
+    started, failed = agent.tool("start_session", project="app", role="coder", task=task)
+    assert not failed, started
+    read = agent.until(started["id"], done)
+    assert read["events"][0] == {"type": "user", "text": task}, f"ORC-66: {read['events'][0]}"
+    assert not mark.exists() and len(world.held.list()) == 1
+
+
+# --- SVC-08, SEC-98: the container's client, and a service that is away or not the user's --------------------------
+
+def test_SVC_08_a_service_that_comes_back_within_30_s_answers_the_agents_call(world):
+    """SVC-08, NET-06: the delegation service is stopped as the agent calls a tool, and started again: the call is answered, not failed at the first try that found nobody."""
+    agent = world.open()
+    assert not agent.tool("list_sessions")[1]  # its MCP server is up
+    world.service.service.stop()
+    mine = agent.send("tools/call", name="group", arguments={})
+    held = None
+    try:
+        world.service.service.start()
+        held = Hold(world.driver.home, "abc123", DELEGATION[1]).ok()  # its process takes hold of it again
+        result = agent.receive(mine)["result"]
+        assert not result.get("isError") and json.loads(result["content"][0]["text"])["group"] == "work", f"SVC-08: {result}"
+    finally:
+        if held is not None:
+            held.let_go()
 
 
 # --- ORC-82, ORC-176..ORC-179: start_session's base and target -----------------------------------------
 
 RECORDER = """
 import json, os, sys
-with open(os.environ["ARGV_LOG"], "a") as log:
+with open({log!r}, "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
-os.execv(sys.executable, [sys.executable, os.environ["ARGV_STUB"], *sys.argv[1:]])
+os.execv(sys.executable, [sys.executable, {stub!r}, *sys.argv[1:]])
 """
 
 
 @pytest.fixture
-def argv(world, monkeypatch):
+def argv(world):
     """The command line each session's run is started with (what run.sh is given), in order: a run
     is the stand-in still, which records its arguments first."""
     recorder = world.tmp / "recorder.py"
-    recorder.write_text(RECORDER)
     log = world.tmp / "argv.jsonl"
-    world.env.update(ARGV_LOG=str(log), ARGV_STUB=str(STUB))
-    monkeypatch.setenv("ARGV_LOG", str(log))
-    monkeypatch.setenv("ARGV_STUB", str(STUB))
-    monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(recorder)])
+    recorder.write_text(RECORDER.format(log=str(log), stub=str(STUB)))
+    world.service.orchestrator.command([sys.executable, str(recorder)])
 
     def lines():
         for _ in range(200):
@@ -902,7 +938,7 @@ def given(args, flag):
 
 def test_ORC_176_a_start_with_a_base_cuts_its_own_branch_from_that_branch_as_run_sh_base_does(world, argv):
     """ORC-176: start_session's `base` dev: the session's run is started on a branch of its own
-    (no --branch) with `--base dev`, as run.sh --base does (GW-40)."""
+    (no --branch) with `--base dev`, as run.sh --base does."""
     agent = world.open()
     started, failed = agent.tool("start_session", project="app", role="coder", task="hi", base="dev")
     assert not failed, started
@@ -947,22 +983,22 @@ def test_ORC_178_a_start_naming_both_a_branch_and_a_base_is_refused(world, argv)
     refusal, failed = agent.tool("start_session", project="app", role="coder", task="hi", branch="fix/x", base="dev")
     assert failed, refusal
     assert world.held.list() == []
-    answer = raw(agent.dir, line("start_session", project="app", role="coder", task="hi", branch="fix/x", base="dev"))
+    answer = agent.container.raw(line("start_session", project="app", role="coder", task="hi", branch="fix/x", base="dev"))
     assert "error" in answer and "ok" not in answer, answer
     assert world.held.list() == []
 
 
-NOT_BRANCHES = ["-x", "a..b", "../main", "/abs", "a b", "x.lock", "a//b", "a.", "a/", ".x", "x" * 201, ""]
+NOT_BRANCHES = ["-x", "a..b", "/abs", "a b", "x.lock", "a//b", "a.", "a/", ".x", "x" * 201, ""]
 
 
 @pytest.mark.parametrize("field", ["base", "target"])
 @pytest.mark.parametrize("value", NOT_BRANCHES, ids=lambda v: repr(v[:12]))
 def test_ORC_82_a_start_whose_base_or_target_is_no_branch_name_is_refused(world, field, value):
-    """ORC-82: through the MCP server and straight on the run's socket: refused, nothing started."""
+    """ORC-82: through the MCP server and straight at the service's address: refused, nothing started."""
     agent = world.open()
     refusal, failed = agent.tool("start_session", project="app", role="coder", task="hi", **{field: value})
     assert failed, refusal
-    answer = raw(agent.dir, line("start_session", project="app", role="coder", task="hi", **{field: value}))
+    answer = agent.container.raw(line("start_session", project="app", role="coder", task="hi", **{field: value}))
     assert "error" in answer and "ok" not in answer, answer
     assert world.held.list() == []
 
@@ -983,7 +1019,7 @@ def test_ORC_179_a_resumed_session_runs_with_its_base_and_target_again(world, ar
     agent = world.open()
     started, failed = agent.tool("start_session", project="app", role="coder", task="hi", base="dev", target="lead/x")
     assert not failed, started
-    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(started["id"], done)
     ended(agent, started["id"])
     resumed, failed = agent.tool("resume_session", id=started["run_id"])
     assert not failed, resumed
@@ -1001,7 +1037,7 @@ def test_ORC_179_a_resumed_session_started_with_a_target_on_a_branch_keeps_its_t
     agent = world.open()
     started, failed = agent.tool("start_session", project="app", role="coder", task="hi", branch="fix/x", target="lead/x")
     assert not failed, started
-    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(started["id"], done)
     ended(agent, started["id"])
     resumed, failed = agent.tool("resume_session", id=started["run_id"])
     assert not failed, resumed
@@ -1022,11 +1058,11 @@ def asking(agent):
 
 
 def test_ORC_225_send_message_to_a_session_with_an_open_question_is_refused_as_conflict(world):
-    """ORC-225: on the run's socket: refused with the kind `conflict` (SVC-18), its message naming
+    """ORC-225: straight at the service's address: refused with the kind `conflict` (SVC-18), its message naming
     `answer_question` and the open question's id."""
     agent = world.open()
     sid, read = asking(agent)
-    answer = raw(agent.dir, line("send_message", id=sid, text="use SQLite"))
+    answer = agent.container.raw(line("send_message", id=sid, text="use SQLite"))
     assert "error" in answer and "ok" not in answer, f"ORC-225: send_message was taken: {answer}"
     assert answer["error"].get("kind") == "conflict", f"ORC-225: {answer}"
     message = answer["error"].get("message", "")

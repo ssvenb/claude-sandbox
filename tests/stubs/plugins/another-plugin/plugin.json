@@ -1,0 +1,8 @@
+{
+  "name": "another-plugin",
+  "title": "Another Plugin",
+  "description": "A stand-in for the tests: a second plugin, with a switch and nothing else.",
+  "scope": "project",
+  "priority": 50,
+  "requiredEnv": []
+}

@@ -1,0 +1,22 @@
+{
+  "name": "an-agent",
+  "title": "An Agent",
+  "description": "A stand-in for the tests: an agent with models, a sign-in and a chat bridge.",
+  "scope": "project",
+  "section": "agents",
+  "managedSettings": "/etc/an-agent/managed-settings.json",
+  "npmPackage": "@example/an-agent",
+  "signIn": ["an-agent", "sign-in"],
+  "signedIn": ["an-agent", "signed-in"],
+  "git": {"branchPrefix": "an-agent", "userName": "An Agent"},
+  "authTypes": {"an-agent-token": {"required": ["token"], "optional": [], "secrets": ["token"]}},
+  "takes": ["model", "effort"],
+  "models": ["python3", "host/models.py"],
+  "userFiles": [{"env": "AN_AGENT_HOME_DIR", "default": "~/.an-agent", "kind": "directory", "writes": ["login.json"]}],
+  "settings": [
+    {"key": "env", "scope": "profile", "env": "AN_AGENT_ENV", "type": "map", "label": "Environment variables"},
+    {"key": "homeMount", "scope": "system", "env": "AN_AGENT_HOME_MOUNT", "type": "boolean", "label": "Mount ~/.an-agent", "default": true},
+    {"key": "homeDir", "scope": "system", "env": "AN_AGENT_HOME_DIR", "type": "path", "label": "Its config directory", "placeholder": "~/.an-agent"},
+    {"key": "auth", "scope": "profile", "env": "AN_AGENT_AUTH", "type": "auth", "auth": "an-agent-token", "label": "Token"}
+  ]
+}

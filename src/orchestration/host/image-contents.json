@@ -1,0 +1,23 @@
+{
+  "claude-sandbox-services": {
+    "target": "services",
+    "what": "which the services run",
+    "starts": ["src/services/*/host/daemon.py", "src/services/interface/server/ready.py"],
+    "paths": ["src/broker"],
+    "builds": "Dockerfile"
+  },
+  "claude-sandbox-runs": {
+    "target": "runs",
+    "what": "which the runs' own containers and the user's executor run",
+    "starts": ["src/interfaces/driver/host/__main__.py", "src/interfaces/driver/host/executor.py", "src/interfaces/driver/host/holder.py", "src/interfaces/driver/host/process.py", "src/interfaces/driver/host/views.py", "src/interfaces/service/host/provider.py"],
+    "holds": ["plugins/**", "agents/**"],
+    "hostPackages": true
+  },
+  "claude-sandbox-drivers": {
+    "target": "drivers",
+    "what": "which the drivers and the sweep run",
+    "starts": ["src/interfaces/driver/host/sweeper.py"],
+    "drivers": true,
+    "holds": ["plugins/*/plugin.json", "agents/*/agent.json"]
+  }
+}

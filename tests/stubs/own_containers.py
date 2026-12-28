@@ -23,7 +23,7 @@ import sys
 
 NAME = re.compile(r"/?claude-sandbox-(?:run|executor)-[0-9a-f]+")
 IMAGES_PYTHON, IMAGES_CODE = "/opt/venv/bin/python", "/opt/claude-sandbox/"
-PROGRAMS = re.compile(r"(.*/)src/(?:services/sandbox/host/holder|interfaces/driver/host/executor)\.py")
+PROGRAMS = re.compile(r"(.*/)src/interfaces/driver/host/(?:holder|executor)\.py")
 ADDRESSES, HANDED, PLACE = "CLAUDE_SANDBOX_SERVICES", "SANDBOX_HANDED", "CLAUDE_SANDBOX_PLAN_PLACE"
 THE_SERVICES = ("SANDBOX_SERVICE_TOKEN", "CLAUDE_SANDBOX_LOG", "INVOCATION_ID", "JOURNAL_STREAM")
 

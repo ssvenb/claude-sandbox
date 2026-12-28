@@ -17,7 +17,7 @@ A run is worked out by the user's executor, as the sandbox service's job `plan` 
     plan_of(parse(argv), env, …)   the run's plan: all that is read of the user's files for it, and nothing of it started
     command()           the argv of the run's process, which takes the run's arguments; handed a plan (a session's: sessions.py), it does what that
                         says, and reads none of the user's files; without one (the tests') it is the driver itself, and works it out first
-    in_the_image(argv)  the same in the run's own container, whose program is the host image's, whichever checkout a driver runs from
+    in_the_image(argv)  the same in the run's own container, whose program is the runs' image's, whichever checkout a driver runs from
     carry_out(plan)     what that process does, on its terminal or pipes: the run, its exit status
 
 and, without starting anything: remove a run's container (remove), ask whether Docker answers
@@ -60,7 +60,7 @@ from .scopes import ROLE_NAME
 
 HERE = Path(__file__).resolve().parent
 COMPONENT = "sandbox"  # what a run's own refusals name (LOG-03): a plugin's or an agent's name their own
-IMAGES = ("/opt/venv/bin/python", "/opt/claude-sandbox")  # the host image's Python, and its code (ARCHITECTURE.md, The host image)
+IMAGES = ("/opt/venv/bin/python", "/opt/claude-sandbox")  # the runs' image's Python, and its code (STK-38)
 CERTIFICATES = ("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE")
 OF_THE_CONTAINER = ("PATH", "HOME", ADDRESSES, *CERTIFICATES)  # what a run's own container has from its image, whatever the run's environment says (USR-16)
 

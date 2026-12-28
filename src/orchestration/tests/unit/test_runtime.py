@@ -49,6 +49,7 @@ def test_a_whole_workload_is_taken_as_it_is():
     ("image.build", {"name": "x"}, "context or recipe"),
     ("image.build", {"name": "x", "context": "/c", "recipe": "FROM x"}, "context or recipe"),
     ("image.build", {"name": "x", "context": "c"}, "context"),
+    ("image.build", {"name": "x", "context": "/c", "target": "--push"}, "target"),
     ("image.remove", {"ids": "x"}, "ids"),
     ("runtime.info", {"x": 1}, "no field 'x'"),
 ])

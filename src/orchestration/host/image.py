@@ -39,9 +39,10 @@ OWNER = "claude-sandbox.owner"  # whose it is, by uid: the backend's own, set as
 # "sign-in" for a kind.
 AGENT_LABEL, KIND_LABEL, NAME_LABEL = "claude-sandbox.agent", "claude-sandbox.kind", "claude-sandbox.name"
 FILE_LABEL = "claude-sandbox.file"  # a project's: its file's absolute path, wherever it is
-HOST_REPOSITORY = "claude-sandbox-host"  # the host image (STK-05), which the services run
-WEB_SERVER_REPOSITORY = "claude-sandbox-web-server"  # the web server's, of the kind (KIND_LABEL) "web-server"
-HOST_LABEL = "claude-sandbox.host-image"  # on each host image, so that an earlier one is known without its name (STK-13)
+# The sandbox's own, one for each trust boundary (STK-38): what is in each says image-contents.json.
+OF_THE_SANDBOX = SERVICES, RUNS, DRIVERS = "claude-sandbox-services", "claude-sandbox-runs", "claude-sandbox-drivers"
+WEB_SERVER_REPOSITORY = "claude-sandbox-web-server"  # a driver's own, which its manifest has a recipe of (CMP-14)
+HOST_LABEL = "claude-sandbox.host-image"  # on each image of the stack's that is built for it, its name: so an earlier one is known once it has lost that (STK-13)
 
 
 def copied(dockerfile: Path) -> list[str]:

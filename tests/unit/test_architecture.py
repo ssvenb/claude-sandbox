@@ -249,11 +249,13 @@ def uses(path: str, text: str, patterns, functions) -> dict[str, str]:
 # path is excepted here, never an import; and it has them from nowhere else, as it runs before there is any service to ask. run.sh has that program run
 # too, for its token (rule 28, SEC-125): it can prove itself to no service before it has it, and the Docker adapter alone opens the broker's socket (SVC-88).
 RUN_SH = (REPO / "run.sh").resolve().relative_to(REPO)  # the driver's that has the commands at the checkout's top: a link to its launcher
-COMPARES_FILE_TIMES_OF = {"src/interfaces/driver/host/installer.py": {SERVICE_INTERFACE, "orchestration", "broker", "storage"}, f"{RUN_SH.parent}/main.py": {"orchestration"}}
+# And the sandbox service names the programs of a run's containers, the driver interface's in the runs' image, which it has the runtime start there; in its own image there is no such file (STK-38).
+MAY_NAME_A_PATH_OF = {"src/interfaces/driver/host/installer.py": {SERVICE_INTERFACE, "orchestration", "broker", "storage"}, f"{RUN_SH.parent}/main.py": {"orchestration"},
+                          "src/services/sandbox/host/contained.py": {"interfaces/driver"}}
 
 
 def excepted(path: str, used: str, how: str) -> bool:
-    return used in COMPARES_FILE_TIMES_OF.get(path, ()) and how.startswith("names the path")
+    return used in MAY_NAME_A_PATH_OF.get(path, ()) and how.startswith("names the path")
 
 
 def violations() -> list[str]:
@@ -337,7 +339,7 @@ def test_the_image_takes_only_container_sides():
 
 # --- RTM-06: no host code reaches past the runtime port ---------------------------------------------------
 
-ADAPTER = "src/orchestration/host/docker.py"  # the port's Docker adapter: the one user of the broker
+ADAPTER = ("src/orchestration/host/docker.py", "src/orchestration/host/docker_stack.py")  # the port's Docker adapter, the services' half and the installers': the one user of the broker
 
 
 def python_literals(text: str) -> list[tuple[int, str]]:
@@ -380,9 +382,9 @@ def past_the_port(path: str, text: str, names: set[str]) -> list[str]:
         used = component_of_module(module)
         if used == "orchestration" and own != "orchestration" and layer(own) != SERVICE_LAYER and module != PORT_MODULE:
             found.add((line, f"imports {module}, the runtime port"))
-        if used == "broker" and path != ADAPTER:
+        if used == "broker" and path not in ADAPTER:
             found.add((line, f"imports {module}, the broker"))
-    if path != ADAPTER:
+    if path not in ADAPTER:
         spelled = re.compile(rf"(?<![\w.-])(?:{'|'.join(map(re.escape, sorted(names)))})(?![\w-])")
         found |= {(line, f"names the broker's {m.group(0)}") for line, value in python_literals(text) for m in spelled.finditer(value)}
         found |= {(line, "starts docker") for line in docker_started(text)}
@@ -427,7 +429,7 @@ def test_RTM_06_no_host_code_reaches_past_the_runtime_port():
     ("src/services/a/host/x.py", "from orchestration.host import runtime\n", []),
     ("src/services/a/host/x.py", "import sandbox_api\n", [1]),
     ("src/orchestration/host/image.py", "from sandbox_api import OWNER\n", [1]),
-    (ADAPTER, 'import sandbox_api\nsubprocess.run(["docker", "ps"])\nX = "sandbox.create"\n', []),
+    (ADAPTER[0], 'import sandbox_api\nsubprocess.run(["docker", "ps"])\nX = "sandbox.create"\n', []),
     ("agents/a/agent.py", '"""sandbox.exec."""\n# sandbox.exec\nX = "sandbox.exec"\nY = "my-sandbox.executor image.build"\n', [3]),
     ("drivers/a/x.py", 'import subprocess as sp\nsp.Popen(["/usr/bin/docker", "ps"])\nsp.run(["sudo", "docker", "ps"])\n', [2, 3]),
     ("drivers/a/x.py", 'import os\nos.system("cd /; docker ps")\nos.execvp("docker", ["x"])\nos.system("echo docker")\n', [2, 3]),
@@ -442,10 +444,10 @@ def test_RTM_06_a_reach_past_the_port_is_reported_with_its_line(path, text, line
 # --- STK-14: the containers of the stack, as root's file has them of the template and of the drivers' manifests (CMP-14) ----------
 
 TEMPLATE = "src/broker/compose.yml"
-HOME_, STAGED = "@HOME@", "/run/claude-sandbox-stack"
+HOME_, STAGED = "/home/sandbox", "/run/claude-sandbox-stack"  # STK-40
 # What a container of the stack is, key by key (SEC-107, SEC-110, STK-02, STK-04): a key that is not here opens it, and so does another value.
 SERVICE_IS = {
-    "image": "claude-sandbox-host", "pull_policy": "never", "user": "@UID@:@GID@", "cap_drop": ["ALL"],
+    "pull_policy": "never", "user": "@UID@:@GID@", "cap_drop": ["ALL"],
     "security_opt": ["no-new-privileges:true"], "read_only": True,
     "tmpfs": ["/tmp"], "init": True, "restart": "unless-stopped", "networks": ["services"],
     "sysctls": {"net.ipv4.ip_forward": "0", "net.ipv4.conf.all.rp_filter": "1", "net.ipv4.conf.default.rp_filter": "1"},
@@ -455,18 +457,23 @@ SERVICE_IS = {
 # What the sandbox service has mounted (ARCHITECTURE.md, The stack): of the user's, by its name under STAGED; and the directory of the Docker broker's socket, by its own path (SEC-111).
 SANDBOX_HAS = {"sessions": ".local/state/claude-sandbox/sessions", "runs": ".local/state/claude-sandbox/runs", "volumes": ".local/state/claude-sandbox/volumes",
                "homes": ".local/state/claude-sandbox/agent/homes", "mirrors": ".agent-workspaces", "data": ".local/share/claude-sandbox"}
-# The containers that are no service's (STK-30): their program, and the one token each has. What the user's executor has of the home is an option, which is not in the template.
-BESIDE = {"user-executor": ("src/interfaces/driver/host/executor.py", "executor.token"), "sweep": ("src/interfaces/driver/host/sweeper.py", "driver.token")}
+# The containers that are no service's (STK-30): their image (STK-38), their program, and the one token each has, with where. What the user's executor has of the home is an option, which is not in the template.
+BESIDE = {"user-executor": ("claude-sandbox-runs", "src/interfaces/driver/host/executor.py", "executor.token", "/run/stack"),
+          "sweep": ("claude-sandbox-drivers", "src/interfaces/driver/host/sweeper.py", "driver.token", ".local/state/claude-sandbox")}
 ASKED = {"interval": "30s", "timeout": "10s", "retries": 3, "start_period": "60s", "start_interval": "1s"}  # when a container is asked whether it is ready (STK-06)
-OF_A_REGISTRY = re.compile(r"claude-sandbox-[a-z-]+|[a-z0-9./-]+:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}")  # STK-38: an image of another than the host's
+OF_A_REGISTRY = re.compile(r"claude-sandbox-[a-z-]+|[a-z0-9./-]+:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}")  # an image of a driver's own (STK-30)
 HANDED = {"settings", "authorities", "certificate", "key"}  # the files root hands a sign-in, and nothing else of the host's
 ISOLATED = {"internal": True, "driver_opts": {f"com.docker.network.bridge.gateway_mode_ipv{v}": "isolated" for v in (4, 6)}}  # RTM-08
 BROKER = {"type": "bind", "source": "/run/claude-sandbox", "target": "/run/claude-sandbox", "read_only": True, "bind": {"create_host_path": False}}
 
 
 def bound(name: str, target: str, read_only: bool) -> dict:
-    return {"type": "bind", "source": f"{STAGED}/{name}", "target": f"{HOME_}/{target}", **({"read_only": True} if read_only else {}),
+    return {"type": "bind", "source": f"{STAGED}/{name}", "target": target if target.startswith("/") else f"{HOME_}/{target}", **({"read_only": True} if read_only else {}),
             "bind": {"create_host_path": False}}
+
+
+OF_ITSELF = [bound("passwd", "/etc/passwd", True), bound("authorities.crt", "/etc/ssl/certs/ca-certificates.crt", True)]  # what each container from the sandbox's own images is handed of itself (STK-40, STK-16)
+OF_NAME = "uid=@UID@,gid=@GID@,mode=0500"  # a directory made anew with the container, NAME's and nobody's to write to
 
 
 def rendered(drivers=REPO / "drivers") -> str:
@@ -476,8 +483,8 @@ def rendered(drivers=REPO / "drivers") -> str:
 
 
 def root_stack():
-    from orchestration.host import docker
-    return docker.root_stack
+    from orchestration.host import docker_stack
+    return docker_stack.root_stack
 
 
 def wanted_of_a_driver(driver: str, name: str, its: dict) -> dict:
@@ -489,9 +496,9 @@ def wanted_of_a_driver(driver: str, name: str, its: dict) -> dict:
         from interfaces.driver.host import environment
         from services.interface import wire
         program, *more = its["command"]
-        return {**found, "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_SERVICES": wire.named()}, "labels": {**labels, "claude-sandbox.mounted": mounted},
+        return {**found, "image": "claude-sandbox-drivers", "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_SERVICES": wire.named()}, "labels": {**labels, "claude-sandbox.mounted": mounted},
                 "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/drivers/{driver}/{program}", *more], "healthcheck": {**ASKED, "test": ["CMD", "test", "-e", str(environment.READY)]},
-                "volumes": [bound("driver.token", f"{wire.STATE}/driver.token", True), bound("environment", environment.FILE, True)]}
+                "volumes": [*OF_ITSELF, bound("driver.token", f"{wire.STATE}/driver.token", True), bound("environment", environment.FILE, True)]}
     handed = its.get("handed", {})
     assert OF_A_REGISTRY.fullmatch(its["image"]) and set(handed) <= HANDED and not any(name.startswith("CLAUDE_SANDBOX") for name in its.get("environment", {})), name
     return {**found, "image": its["image"], "labels": {**labels, **({"claude-sandbox.mounted": mounted} if handed else {})}, **{k: its[k] for k in ("command", "environment") if k in its},
@@ -509,22 +516,24 @@ def opened_containers(text: str, drivers=REPO / "drivers") -> list[str]:
     of_drivers = {name: (driver, its) for driver, one in manifests.items() for name, its in one["containers"].items()}
     own = {name: ISOLATED if how.get("isolated") else {} for one in manifests.values() for name, how in one.get("networks", {}).items()}
     state, wrong = wire.STATE, []
+    above = [f"{HOME_}/{state}:{OF_NAME}"]  # the directory in which each service has its own (SVC-11, SEC-94)
     for name, has in file["services"].items():
         manifest = wire.manifest(name) if name in wire.SERVICES else {}
         keeps = [*(bound(n, at, False) for n, at in SANDBOX_HAS.items()), BROKER] if name == "sandbox" else [bound(at, f"{state}/{at}", False)] if (at := wire.DIRECTORIES.get(name)) else []
         mounted = f"${{CLAUDE_SANDBOX_MOUNTED_{name.upper().replace('-', '_')}:-}}"
         wanted = {
-            **SERVICE_IS, "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_SERVICES": wire.named()}, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.mounted": mounted},
-            "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/{BESIDE[name][0]}"], "healthcheck": {**ASKED, "test": ["CMD", "test", "-e", str(environment.READY)]},
-            "volumes": [bound(BESIDE[name][1], f"{state}/{BESIDE[name][1]}", True), {**bound("environment", environment.FILE, True), **({"target": str(environment.ELSEWHERE)} if name == "user-executor" else {})}],
+            **SERVICE_IS, "image": BESIDE[name][0], "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_SERVICES": wire.named()}, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.mounted": mounted},
+            "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/{BESIDE[name][1]}"], "healthcheck": {**ASKED, "test": ["CMD", "test", "-e", str(environment.READY)]},
+            "volumes": [*OF_ITSELF, bound(BESIDE[name][2], f"{BESIDE[name][3]}/{BESIDE[name][2]}", True), {**bound("environment", environment.FILE, True), **({"target": str(environment.ELSEWHERE)} if name == "user-executor" else {})}],
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "user-executor" else {}),  # NET-09
         } if name in BESIDE else wanted_of_a_driver(of_drivers[name][0], name, of_drivers[name][1]) if name in of_drivers else {
-            **SERVICE_IS, "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_LOG": "${CLAUDE_SANDBOX_LOG:-}"},
+            **SERVICE_IS, "image": "claude-sandbox-services", "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_LOG": "${CLAUDE_SANDBOX_LOG:-}", **({"CLAUDE_SANDBOX_BESIDE": "@BESIDE@"} if name == "sandbox" else {})},
+            "tmpfs": ["/tmp", *above, *([f"{HOME_}/{state}/agent:{OF_NAME}"] if name == "sandbox" else [])],
             "healthcheck": {**ASKED, "test": ["CMD", "/opt/venv/bin/python", "/opt/claude-sandbox/src/services/interface/server/ready.py", name]},
             "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.kind": "service", "claude-sandbox.log": "${CLAUDE_SANDBOX_LOG:-}", "claude-sandbox.service": name, "claude-sandbox.mounted": mounted},
             "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/{manifest.get('command')}"],
             **({"ports": [f"127.0.0.1:{manifest.get('port')}:{manifest.get('port')}"]} if name == "sandbox" else {}),
-            "volumes": [bound("service.key", f"{state}/{wire.KEY}", True), *keeps],
+            "volumes": [*OF_ITSELF, bound("service.key", f"{state}/{wire.KEY}", True), *keeps],
             **({"depends_on": ["sandbox"]} if name != "sandbox" else {}),  # NET-06
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "credproxy" else {}),  # NET-09
         }
@@ -2094,8 +2103,7 @@ def service_ports() -> set[int]:
 
 
 CONNECTS = "services.interface.connection"  # what opens a connection to a service
-MAY_CONNECT = {"src/interfaces/service/host/client.py": "the client half", "src/interfaces/service/host/poll.py": "its polling service's",
-               "src/services/sandbox/host/holder.py": "a session's holder, a process of the sandbox service's own (SBX-27)"}
+MAY_CONNECT = {"src/interfaces/service/host/client.py": "the client half", "src/interfaces/service/host/poll.py": "its polling service's"}
 ADDRESS_VARIABLE = "CLAUDE_SANDBOX_SERVICES"
 
 
@@ -2226,7 +2234,7 @@ def test_SEC_101_a_use_of_the_key_is_reported_with_its_line(text, lines):
 # What SVC-88 leaves out and does use such a thing: the broker (layer 1) and these. The rest that it leaves out (the installers' other Python,
 # the user's executor's own jobs, USR-04: user_jobs.py) uses none, and is held to it like all other code.
 MAY_NAME_THE_HOSTS = {
-    ADAPTER: "the Docker adapter, which hands the broker a volume's directory over the broker's socket",
+    ADAPTER[0]: "the Docker adapter, which hands the broker a volume's directory over the broker's socket",
 }
 SOCKET_SERVERS = re.compile(r"socketserver\.(?:Threading|Forking)?Unix\w+|(?:.*\.)?(?:start_unix_server|open_unix_connection|create_unix_server|create_unix_connection)")
 SYSTEMD_RUN = re.compile(r"(?<![\w.-])systemd-run(?![\w-])")
@@ -2326,7 +2334,7 @@ def test_SVC_88_nothing_of_the_hosts_crosses_a_containers_boundary():
     wrong = [w for p, text in held.items() for w in of_the_host(p, text)]
     wrong += [w for p, text in held.items() if p.startswith(("plugins/", "agents/")) for w in left_running(p, text)]
     assert not wrong, "A path or a unix socket of the host, systemd-run, or a process left running (SVC-88):\n  " + "\n  ".join(wrong)
-    assert all(of_the_host(p, texts[p]) for p in MAY_NAME_THE_HOSTS if p != ADAPTER) and "AF_UNIX" in texts[ADAPTER]  # each still needs to be named
+    assert all(of_the_host(p, texts[p]) for p in MAY_NAME_THE_HOSTS if p != ADAPTER[0]) and "AF_UNIX" in texts[ADAPTER[0]]  # each still needs to be named
 
 
 @pytest.mark.parametrize("text, lines", [

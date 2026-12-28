@@ -76,6 +76,7 @@ from services.interface.server import CALLERS, Ending, Error, Service  # noqa: E
 from services.interface.server.jobs import UNHEARD, USERS, UserFiles, Worker  # noqa: E402
 from services.poll.host import compose  # noqa: E402
 from services.poll.host import contract  # noqa: E402
+from services.poll.host.contract import STILL_COMPOSING  # noqa: E402
 
 SECONDS = (2, 3600)  # a want's interval, clamped to these (POLL-08)
 TIMEOUT = 30         # seconds an action, and a catalog, may take (POLL-11)
@@ -88,7 +89,6 @@ LOG = get_logger("polling service")  # its diagnostics (LOG-08): the service's o
 BACKLOG = 1000       # pushes a subscriber may be behind: past it, its stream ends
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a plugin's, a source's, an action's
 NOT_DESCRIBED = "Not described yet: no source of the project has answered."
-STILL_COMPOSING = "Still being composed: this is the view as it was."
 REBUILD = 15         # seconds a refresh waits for the view to have its calls' results
 
 

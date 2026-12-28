@@ -410,6 +410,24 @@ def test_WEB_335_the_command_that_updates_it_has_the_flags_it_was_installed_with
     assert beside == "# with OAUTH2_PROXY_CLIENT_ID, OAUTH2_PROXY_CLIENT_SECRET, OAUTH2_PROXY_COOKIE_SECRET, HTTPS_PROXY set as before" and command == "./install.sh --sign-in box.example.com --env HTTPS_PROXY"
 
 
+def test_WEB_335_CI_49_out_of_the_archive_the_newest_is_fetched_and_unpacked_and_installed_out_of(api, monkeypatch, tmp_path):
+    """The commands themselves, in a shell, with the archive as CI makes it (CI-36) at another address."""
+    import subprocess
+    monkeypatch.setattr(system, "UPDATE", [])
+    system.installed_with([["--port", "1"]], from_archive=True)
+    *commands, install = api.get("/api/server").json()["update"]
+    assert install == "./install.sh --port 1" and "/releases/download/archive/" in commands[0] and "git pull" not in commands
+    (made := tmp_path / "made/claude-sandbox-0123abc").mkdir(parents=True)
+    (made / "install.sh").write_text("#!/bin/sh\necho \"${PWD##*/} $*\"\n")
+    (made / "install.sh").chmod(0o755)
+    (at := tmp_path / "at").mkdir()
+    subprocess.run(["tar", "-czf", at / "claude-sandbox.tar.gz", "-C", made.parent, made.name], check=True)
+    fetched = commands[0].replace(commands[0].split()[-1], (at / "claude-sandbox.tar.gz").as_uri())
+    (into := tmp_path / "into").mkdir()
+    done = subprocess.run(["sh", "-ec", "\n".join([fetched, *commands[1:], install])], cwd=into, capture_output=True, text=True, timeout=30)
+    assert done.stdout == "claude-sandbox-0123abc --port 1\n", done.stderr
+
+
 def test_a_projects_view_is_what_the_page_draws_of_it(api, monkeypatch):
     """WEB-233: the polling service's view, as it last came; nothing is run for it."""
     item = {"url": "https://x/pr/1", "title": "PR 1"}

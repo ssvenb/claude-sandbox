@@ -30,7 +30,7 @@ from services.sandbox.host import sandbox
 LABEL = "claude-sandbox.sign-in"  # a sign-in's container's and network's: of which HOME's service
 USER = "node"  # the agent's image's own, not its entrypoint's
 PLACE = "/tmp/claude-sandbox"  # in the container
-AUTHORITIES = f"{PLACE}/authorities.pem"  # the certificate authorities of the host image (STK-16)
+AUTHORITIES = f"{PLACE}/authorities.pem"  # the certificate authorities that this service's container was handed (STK-16)
 NAMING = ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")  # the variables that name them
 PROXIES = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY")  # what it may be handed of the environment file, in their lower-case names too
 LOOK = 0.2  # seconds between two looks at whether who asked is still there

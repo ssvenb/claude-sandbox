@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Holds one session's process, so that it outlives the session daemon (sessions.py: a restart, an
-update) and whichever driver started it: the program of the run's own container (SBX-32, contained.py).
+"""Holds one session's process, so that it outlives the session daemon (a restart, an update) and whichever driver
+started it: the program of the run's own container (SBX-32), which the sandbox service starts (its contained.py).
 
     holder.py SESSION [--pty ROWSxCOLS] -- ARGV...
 
@@ -33,12 +33,12 @@ import threading
 import time
 from pathlib import Path
 
-if __name__ == "__main__":  # as the daemon starts it: the core's packages, from this checkout
+if __name__ == "__main__":  # as its container runs it: the core's packages, from the same image
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import get_logger  # noqa: E402
-from services.interface import wire  # noqa: E402
-from services.interface.connection import Unreachable, greet  # noqa: E402
+from interfaces.service.host.client import Error, Unreachable, greet, wire  # noqa: E402
+from interfaces.service.host.sandbox import handed  # noqa: E402
 
 LOG = get_logger("sandbox service")
 KEEPS = 64 << 20  # bytes of what the process printed that are kept while the service does not have them
@@ -158,7 +158,7 @@ class Holder:
                     return
             except Unreachable:
                 pass
-            except wire.Error as e:
+            except Error as e:
                 if e.kind == "refused":
                     self.give_up(e.message)
                     return
@@ -238,7 +238,7 @@ class Holder:
 
 def main():
     session, *rest = sys.argv[1:]
-    token = wire.handed("holder").decode().strip()
+    token = handed("holder").decode().strip()
     if rest[0] == "--pty":
         holder = Holder(session, rest[3:], tuple(int(n) for n in rest[1].split("x")))
     else:

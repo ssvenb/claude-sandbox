@@ -15,6 +15,7 @@ OPS = {
     "side": {"id": "string", "side": ("string", False), "text": ("string", False), "close": ("boolean", False)},
     "stop": {"id": "string"},
     "remove": {"id": "string"},
+    "log": {"id": "string"},
     "attach": {"id": "string", "most": ("integer", False), "since": ("integer", False)},
     "watch": {},
     "hold_session": {"session": "string", "end": "integer"},

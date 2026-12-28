@@ -183,7 +183,7 @@ def hung_up(conn) -> bool:
 
 
 def version() -> str:
-    """LOG-20: the commit the host image was built from, which lies beside its code (STK-05); of a daemon that runs from a
+    """LOG-20: the commit that the image was built from, which lies beside its code (STK-38); of a daemon that runs from a
     checkout itself, the checkout's (`unknown` where git cannot say)."""
     import subprocess
     try:

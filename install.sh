@@ -2,8 +2,8 @@
 # Sets this checkout up to run sandboxes, for you and without root: checks what the host needs,
 # creates the Python environment (uv), and installs every driver under drivers/ (but those skipped)
 # as its driver.json declares: its install hook (setup.sh), its commands in ~/.local/bin, its flags;
-# builds the sandbox's images from this checkout, says what of your home its containers will see, brings
-# them up (install-host.sh set them up), and waits until each is ready. What the host needs machine-wide
+# has the images fetched that belong to this archive (a clone of the repository builds them itself), says what of your home
+# its containers will see, brings them up (install-host.sh set them up), and waits until each is ready. What the host needs machine-wide
 # (packages, Docker, Sysbox, Docker's build cache) is install-host.sh's, run as root: this names what
 # is missing and the command, and never runs it nor calls sudo.
 #

@@ -155,7 +155,7 @@ def test_SBX_51_one_that_a_service_that_was_killed_in_between_left_is_started_by
     assert docker("ps", "--all", "--quiet", "--filter", f"name={plugin.name}").strip() == ""
 
 
-@pytest.mark.parametrize("tag", ["", ":v1.2_x-3", "-a.b_c:latest", f"-{REPOSITORY}:claude-sandbox-host"])
+@pytest.mark.parametrize("tag", ["", ":v1.2_x-3", "-a.b_c:latest", f"-{REPOSITORY}:claude-sandbox-runs"])
 def test_SBX_51_an_image_has_the_name_that_was_asked_for_and_no_other(plugin, tag):
     """What the service lets a plugin call an image is a name that Docker takes for nothing else."""
     assert plugin.build(f"FROM scratch\nLABEL of={plugin.name}\n", tag)["exit"] == 0

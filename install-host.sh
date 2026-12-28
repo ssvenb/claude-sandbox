@@ -17,8 +17,8 @@
 # Docker's build cache 40GB (/etc/docker/daemon.json), and sets up claude-sandbox's Docker broker
 # (src/broker/, copied to a root-owned directory, on a systemd socket only NAME may open): NAME runs sandboxes
 # through it rather than the docker group. It writes the compose file of the services' stack for NAME
-# (/etc/claude-sandbox/compose.yml) and a system unit that brings the stack up at each boot; ./install.sh builds the
-# image the stack runs. A Docker Engine older than 28.0 stops it.
+# (/etc/claude-sandbox/compose.yml) and a system unit that brings the stack up at each boot; ./install.sh says
+# which images the stack runs. A Docker Engine older than 28.0 stops it.
 # It restarts Docker only right after finding no container running but the services': these it removes for
 # that time, and brings up again whatever comes of it. With others running, Sysbox and the build cache are
 # left as they are, and said.
@@ -305,10 +305,9 @@ UNIT
   fi
 
   # The services' stack (ARCHITECTURE.md, The stack): root's compose file for NAME, written anew from this copy's template,
-  # and the unit that brings it up at each boot (STK-02, STK-03). It is not brought up here: ./install.sh builds its image.
+  # and the unit that brings it up at each boot (STK-02, STK-03). It is not brought up here: ./install.sh says which images it runs.
   CHANGED=0
-  user_home=$(getent passwd "$USER_NAME" | cut -d: -f6)
-  compose=$(python3 -I -B "$here/src/broker/stack.py" render "$here/src/broker/compose.yml" "$(id -u "$USER_NAME")" "$(id -g "$USER_NAME")" "$user_home" "$range") ||
+  compose=$(python3 -I -B "$here/src/broker/stack.py" render "$here/src/broker/compose.yml" "$(id -u "$USER_NAME")" "$(id -g "$USER_NAME")" "$range") ||
     die "the compose file of the services' stack could not be made (see above)."
   mkdir -p "$compose_dir" && chmod 755 "$compose_dir"
   write_if_changed "$compose_dir/compose.yml" <<<"$compose"

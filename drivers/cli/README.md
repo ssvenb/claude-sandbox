@@ -12,6 +12,7 @@ claude-sandbox --group work --role lead            # a project group's run, with
 claude-sandbox --list                              # what runs on this machine, whoever started it
 claude-sandbox --attach a1b2c3                     # this terminal on one of them again (by its run's or its session's id)
 claude-sandbox --stop a1b2c3                       # stop one, and forget it
+claude-sandbox --log a1b2c3                        # the end of the logs of its run's own containers, also of one that has ended
 claude-sandbox --sweep-runs                        # delete for good, at once, the kept runs that nothing keeps any more
 ```
 

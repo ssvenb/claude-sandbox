@@ -113,22 +113,20 @@ def test_a_plain_create_leaves_dockers_defaults_be():
     assert body["HostConfig"] == {"NetworkMode": "none", "Binds": [], "LogConfig": log} and "NetworkingConfig" not in body
 
 
-OWN = {"name": "claude-sandbox-run-x", "image": "claude-sandbox-host", "user": "7:8", "drop_capabilities": True, "init": True}
+OWN = {"name": "claude-sandbox-run-x", "image": api.RUNS_IMAGE, "user": "7:8", "drop_capabilities": True, "init": True}
 
 
 @pytest.mark.parametrize("kind", api.OWN_KINDS)
-@pytest.mark.parametrize("journal", [True, False])
-def test_SEC_110_SEC_107_STK_11_a_runs_own_container_is_confined_and_logs_to_the_journal_where_there_is_one(monkeypatch, tmp_path, kind, journal):
-    monkeypatch.setattr(api, "JOURNAL", str(tmp_path if journal else tmp_path / "none"))
+def test_SEC_110_SEC_107_STK_11_a_runs_own_container_is_confined_and_its_log_is_dockers_own_and_has_an_end(kind):
     host = api.create_body(api.check("sandbox.create", {**OWN, "labels": {api.KIND: kind}}), 7)["HostConfig"]
     assert host["ReadonlyRootfs"] is True and host["Tmpfs"] == {"/tmp": ""} and host["CapDrop"] == ["ALL"] and host["SecurityOpt"] == ["no-new-privileges"]
     assert host["Sysctls"] == {"net.ipv4.ip_forward": "0", "net.ipv4.conf.all.rp_filter": "1", "net.ipv4.conf.default.rp_filter": "1"}
-    assert host["LogConfig"] == ({"Type": "journald", "Config": {"tag": "claude-sandbox-run"}} if journal else api.LOG)
+    assert host["LogConfig"] == {"Type": "local", "Config": {"max-size": "10m", "max-file": "2", "compress": "false", "mode": "blocking"}}  # one full file at least: 10 MiB
 
 
 def test_the_runs_own_containers_and_the_services_have_the_same_of_the_kernel():
     import yaml
-    service = yaml.safe_load(Path(api.__file__).with_name("compose.yml").read_text())["x-service"]
+    service = yaml.safe_load(Path(api.__file__).with_name("compose.yml").read_text())["x-container"]
     assert service["sysctls"] == api.CONFINED["Sysctls"] and service["tmpfs"] == list(api.CONFINED["Tmpfs"]) and service["read_only"] is api.CONFINED["ReadonlyRootfs"]
 
 

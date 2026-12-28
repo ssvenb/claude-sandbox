@@ -34,6 +34,7 @@ PLACES = {
     ("sandbox", "conversations"): "sessions/{0}/state.json",
     ("sandbox", "output"): "sessions/{0}/out",
     ("sandbox", "exits"): "sessions/{0}/exit",
+    ("sandbox", "containers"): "sessions/{0}/{1}.log",
     ("sandbox", "tied"): "sessions/runs/{0}/tied.json",
     ("sandbox", "run-records"): "runs/{0}.json",
     ("sandbox", "offers"): "{0}.json",

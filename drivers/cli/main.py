@@ -149,7 +149,7 @@ def stop(held, s):
     return 0
 
 
-def log(held, s):
+def show_logs(held, s):
     """INST-163: each container's log under a line that names it."""
     for one in held.log(s["id"]):
         say(f"▸ {one['container']}")
@@ -172,7 +172,7 @@ def main(argv, prog="run.sh"):
             if argv[0] == "--stop":
                 return stop(held, s)
             if argv[0] == "--log":
-                return log(held, s)
+                return show_logs(held, s)
             if not in_a_terminal():
                 raise sessions.Conflict("--attach needs a terminal")
             return attached(held, s, prog, redraw=s["exit"] is None)

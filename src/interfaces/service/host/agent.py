@@ -47,8 +47,8 @@ SERVICE = "agent"  # its name (SVC-71)
 class AgentService:
     """The agent service, as caller `token` (None: the driver), in `env`'s HOME."""
 
-    def __init__(self, token: str | None = None, env=None):
-        self.client = Client(SERVICE, token, env)
+    def __init__(self, token: str | None = None, env=None, wait: float | None = None):
+        self.client = Client(SERVICE, token, env, wait)
 
     # --- the driver's --------------------------------------------------------------------------
 
@@ -117,6 +117,10 @@ class AgentService:
     def agent_login_put(self, login: str) -> dict:
         """{"version": the new one's}; refused without its lock."""
         return self.client.call("agent_login_put", login=login)
+
+    def login_changes(self, names: list) -> Stream:
+        """`.first`: {name: its version} of the agent's own login, `login:<agent>`; then {"changed", "version"} each time it is another."""
+        return self.client.stream("login_changes", names=names)
 
 
 # --- what a run's hook says to it and asks of it ---------------------------------------------------------

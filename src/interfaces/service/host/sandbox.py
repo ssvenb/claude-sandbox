@@ -162,22 +162,31 @@ class Settings:
     def __init__(self, env=None):
         self.client = interface.Client(SERVICE, None, env)
 
+    def settings(self, **what):
+        return self.client.call("settings", **what)
+
     def read(self, what: str):
-        return self.client.call("settings", read=what)
+        return self.settings(read=what)
 
     def save(self, what: str, value: dict) -> None:
-        self.client.call("settings", save=what, value=value)
+        self.settings(save=what, value=value)
 
     def remove(self, what: str) -> None:
-        self.client.call("settings", remove=what)
+        self.settings(remove=what)
 
 
 class Entering:
-    def __init__(self, token: str, env=None):
-        self.client = interface.Client(SERVICE, token, env)
+    """What the user has entered as the sandbox service keeps it, for the stack's executor (USR-04), whose `token` it is."""
+
+    def __init__(self, token: str, env=None, wait: float | None = None):
+        self.client = interface.Client(SERVICE, token, env, wait)
 
     def entered(self) -> dict:
         return self.client.call("entered")
+
+    def changes(self, names: list):
+        """`.first`: {name: its version} of these; then {"changed", "version"} each time one is another."""
+        return self.client.stream("changes", names=names)
 
 
 class Records:

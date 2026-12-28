@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 
 from common.host import Die, google_account
-from interfaces.service.host.client import Client, Error, file_token, own_token
+from interfaces.service.host.client import Error, file_token, own_token
 from interfaces.service.host.credentials import Credentials
 from interfaces.service.host.sandbox import Entering
 
@@ -88,10 +88,6 @@ def asked(call, *args, **how):
         return call(*args, **how)
     except Error as e:
         raise Die(e.message) from None
-
-
-def client(env: dict, service: str) -> Client:
-    return Client(service, executors(env), env)
 
 
 def credentials(env: dict) -> Credentials:

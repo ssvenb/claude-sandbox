@@ -15,19 +15,22 @@ A version is the service's own that keeps it, and null where there is none."""
 from __future__ import annotations
 
 import base64
+import functools
 import json
 import os
 import sys
 import threading
 
 from common.host import Die
-from interfaces.service.host.client import Client, Error
+from interfaces.service.host.agent import AgentService
+from interfaces.service.host.client import Error
+from interfaces.service.host.credentials import Credentials
+from interfaces.service.host.sandbox import Entering
 
 from . import auth, entered
 
 AGAIN = 0.5  # seconds until a service that does not answer is tried again (USR-05: a change is told within 2 s)
-KEEPS = {"auth": "credentials", "login": "agent"}  # by the sort of a name; the sandbox service any other
-OP = {"login": "login_changes"}
+KEEPS = {"auth": Credentials, "login": AgentService}  # by the sort of a name; the sandbox service any other
 _printing = threading.Lock()
 
 
@@ -38,12 +41,18 @@ def print_line(value) -> None:
             data = data[os.write(1, data):]
 
 
+def changes(env: dict, sort: str, token: str, names: list, wait: float | None = None):
+    """The stream of changes of these names, all of one sort."""
+    service = KEEPS.get(sort, Entering)(token, env, wait)
+    return (service.login_changes if sort == "login" else service.changes)(names)
+
+
 class Following:
     """The names of one service that one caller watches there: its stream of changes, opened again where it goes or with a name more; a difference is told by what the
     stream begins with, so none between two of them goes untold."""
 
     def __init__(self, env: dict, sort: str, token: str):
-        self.client, self.op = Client(KEEPS.get(sort, "sandbox"), token, env, wait=0), OP.get(sort, "changes")
+        self.changes = functools.partial(changes, env, sort, token, wait=0)
         self.lock, self.more = threading.Lock(), threading.Event()
         self.known: dict = {}  # each name: its version as it was told last
         self.stream = None
@@ -69,7 +78,7 @@ class Following:
         while True:
             self.more.clear()
             try:
-                stream = self.client.stream(self.op, names=list(self.known))
+                stream = self.changes(list(self.known))
                 with self.lock:
                     self.stream = stream
                 for name, version in stream.first.items():
@@ -98,7 +107,7 @@ def got(env: dict, asked: dict) -> dict:
 
 
 def looked(env: dict, name: str):
-    with entered.client(env, KEEPS.get(name.partition(":")[0], "sandbox")).stream("changes", names=[name]) as stream:
+    with changes(env, name.partition(":")[0], entered.executors(env), [name]) as stream:
         return stream.first[name]
 
 

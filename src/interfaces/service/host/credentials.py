@@ -8,7 +8,7 @@ raising the service's Error (.kind, .message). The standard library alone.
     service.token("github-app", "repo")             the token, or None; TokenError where its provider failed
     service.read(), save(entries), save_file(entry, field, data), remove_file(entry, field)      the authentications (USR-19), the driver's
     service.google(…)                               the sandbox's own identity (AUTH-37 to AUTH-46), the driver's
-    service.entered(), service.authentication(name, mint)   the authentications, for the stack's executor (USR-04)
+    service.entered(), service.authentication(name, mint), service.changes(names)   the authentications, for the stack's executor (USR-04)
 """
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ from .client import Client, Error, own_token  # noqa: F401  what a caller takes 
 class Credentials:
     """The credentials service, as caller `token` (None: the driver), in `env`'s HOME."""
 
-    def __init__(self, token: str | None = None, env=None):
-        self.client = Client("credentials", token, env)
+    def __init__(self, token: str | None = None, env=None, wait: float | None = None):
+        self.client = Client("credentials", token, env, wait)
 
     # --- the driver's --------------------------------------------------------------------------
 
@@ -44,18 +44,21 @@ class Credentials:
         """The run's timed credentials minted for the first time: {"credentials", "log"}."""
         return self.client.call("mint", run=run)
 
+    def settings(self, **what):
+        return self.client.call("settings", **what)
+
     def read(self) -> dict:
         """{config: {entry: its fields, a secret masked}, files: {entry: {field: {kind, size, modified}}}}."""
-        return self.client.call("settings", read="auth")
+        return self.settings(read="auth")
 
     def save(self, entries: dict) -> None:
-        self.client.call("settings", save="auth", value=entries)
+        self.settings(save="auth", value=entries)
 
     def save_file(self, entry: str, field: str, data: bytes) -> None:
-        self.client.call("settings", file=[entry, field], data=base64.b64encode(data).decode())
+        self.settings(file=[entry, field], data=base64.b64encode(data).decode())
 
     def remove_file(self, entry: str, field: str) -> None:
-        self.client.call("settings", remove=f"file:{entry}/{field}")
+        self.settings(remove=f"file:{entry}/{field}")
 
     def google(self, **what) -> dict:
         """What there is of it, once what is asked is done: {provider: name}, {new_key: true}; or what a check came to: {check: entry}, {go_over: entry}."""
@@ -71,6 +74,10 @@ class Credentials:
         """{entry, files: {field without File: base64}, version, google?: {provider, token}, or {why} where nothing is signed for one that is to be minted with
         and has no file of its own}."""
         return self.client.call("authentication", name=name, mint=mint)
+
+    def changes(self, names: list):
+        """`.first`: {name: its version} of these; then {"changed", "version"} each time one is another."""
+        return self.client.stream("changes", names=names)
 
     # --- a run's plugin's or agent's ------------------------------------------------------------
 

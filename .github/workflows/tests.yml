@@ -6,11 +6,14 @@ name: tests
 # integration stage: the unit, integration and acceptance tests of the components it changes and of those
 # built on them (CI-05, CI-53), and the tests across components and the image's where it changes the core or
 # the root (CI-54); a draft runs none of them until it is marked ready for review (CI-11). On every event:
-# the lint, the traces and the architecture's checks. What runs is .github/ci.py's to say.
+# the lint, the traces and the architecture's checks. What runs is .github/ci.py's to say. Once a week, on the default branch's head:
+# every unit test, then every image built anew for Debian's updates (CI-47).
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
+  schedule:
+    - cron: "23 4 * * 1"
 
 permissions:
   contents: read
@@ -35,7 +38,7 @@ jobs:
       actions: read  # which runs finished (CI-06)
     outputs:
       # Of a push or of a pull request that is not a draft (.github/ci.py says what each holds); a draft's are empty: it runs none of
-      # these jobs (CI-11, SPEC-10). And every unit folder on a push that an image is to be pushed for (CI-44).
+      # these jobs (CI-11, SPEC-10). And every unit folder on a push that an image is to be pushed for (CI-44), and once a week (CI-47).
       unit: ${{ steps.image.outputs.unit || steps.push.outputs.unit || steps.pull.outputs.unit }}
       vitest: ${{ steps.image.outputs.vitest || steps.push.outputs.vitest || steps.pull.outputs.vitest }}
       tests: ${{ steps.push.outputs.tests || steps.pull.outputs.tests || '[]' }}
@@ -46,6 +49,7 @@ jobs:
       spec: ${{ steps.push.outputs.spec || steps.pull.outputs.spec }}
       spec_models: ${{ steps.push.outputs.spec_models || steps.pull.outputs.spec_models }}
       spec_shards: ${{ steps.push.outputs.spec_shards || steps.pull.outputs.spec_shards || '[0]' }}
+      images: ${{ steps.image.outputs.images || '[]' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -70,14 +74,16 @@ jobs:
           changed=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)
           printf 'changed:\n%s\n' "$changed"
           printf '%s\n' "$changed" | python3 -I .github/ci.py pull | tee -a "$GITHUB_OUTPUT"
-      # CI-44: no image is pushed of code whose unit tests failed on an earlier push and were not run again on this one.
-      - name: Every unit test (a push one of whose images is another than the registry's)
+      # CI-44: no image is pushed of code whose unit tests failed on an earlier push and were not run again on this one. A schedule runs on the default branch alone (CI-47).
+      - name: The images, and every unit test (a push one of whose images is another than the registry's, or the weekly run)
         id: image
-        if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+        if: github.event_name == 'schedule' || github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          differs=$(python3 -I .github/host_image.py changed)
+          images=$(python3 -I .github/images.py names)
+          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+          differs=$(python3 -I .github/images.py changed)
           echo "one of the images is to be built: $differs"
           if [ "$differs" != false ]; then python3 -I .github/ci.py units | tee -a "$GITHUB_OUTPUT"; fi
 
@@ -392,21 +398,21 @@ jobs:
           echo "$RESULTS"
           case " $RESULTS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
 
-  # On a push to the default branch alone (CI-36), once every other job of the run has succeeded or had nothing to do (CI-34: a new
-  # job goes into `needs`): the host image and the web server's, each built and pushed to GitHub's container registry where what it is built from has changed
-  # (.github/host_image.py: CI-32 to CI-44, CI-46), by itself, so that neither waits for the other or falls with it. The only job that may write packages (CI-38).
-  host-image:
+  # On a push to the default branch and once a week alone (CI-36), once every other job of the run has succeeded or had nothing to do (CI-34: a new
+  # job goes into `needs`): the sandbox's images and the drivers' own, each built and pushed to GitHub's container registry where what it is built from has changed, and once a
+  # week where a package of it has a newer version (.github/images.py: CI-32 to CI-48), by itself, so that none waits for another or falls with it. The only job that may write packages (CI-38).
+  images:
     name: ${{ matrix.image }} to the registry
     needs: [changes, lint, trace, unit-commands, architecture, unit, tests, web, installers, image, spec, ready]
     if: >-
       !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
-      && github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+      && (github.event_name == 'schedule' || github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        image: [claude-sandbox-host, claude-sandbox-web-server]
+        image: ${{ fromJSON(needs.changes.outputs.images) }}
     permissions:
       contents: read
       packages: write
@@ -414,6 +420,25 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: python3 -I .github/host_image.py ${{ matrix.image }}
+      - run: python3 -I .github/images.py ${{ github.event_name == 'schedule' && 'weekly' || 'push' }} ${{ matrix.image }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # After them, whatever became of each: the host's part as this commit has it, with the digests that the images' tags name now, on the release `main` (its tag: `archive`), where it is another than the one
+  # there (.github/archive.py: CI-49, CI-50). Not where a test has failed: then the job above was skipped (CI-34). The only job beside the auto-merge's that may write the repository's contents (CI-51).
+  archive:
+    name: The host's part to the release
+    needs: [images]
+    if: >-
+      !cancelled() && needs.images.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -I .github/archive.py publish
         env:
           GH_TOKEN: ${{ github.token }}

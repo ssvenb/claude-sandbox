@@ -1,9 +1,10 @@
-"""What an image holds, read from its files as Docker exports them, on the machine that asks: nothing of the image runs, and it needs no program for it (CI-43). For host_image.py beside it.
+"""What an image holds, read from its files as Docker exports them, on the machine that asks: nothing of the image runs, and it needs no program for it (CI-43). For images.py beside it.
 
     contents(image, programs) -> {"programs": {name: path} of `programs`, those that are on the image's PATH,
                                   "npm": [each package under a node_modules], "python": {package: its licence, "" for none},
                                   "debian": [[package, section]], "vendors": [the packages of dpkg that are not Debian's own], "alpine": {package: its licence},
-                                  "others": [each program that no package has brought], "pages": whether built web pages lie beside the sandbox's code}
+                                  "others": [each program that no package has brought], "pages": whether built web pages lie beside the sandbox's code,
+                                  "versions": {"<deb | apk | python> <package>": its version, or versions}}
 
 The standard library alone."""
 import email.parser
@@ -78,7 +79,7 @@ def licence(metadata: str) -> str:
 
 
 def found(files: Files, path_of: str, programs) -> dict:
-    said = {"programs": {}, "npm": set(), "python": {}, "debian": [], "vendors": [], "alpine": {}, "others": [], "pages": any(within(p, "opt/claude-sandbox/web/dist") for p in [*files.modes, *files.folders])}
+    said = {"programs": {}, "npm": set(), "python": {}, "debian": [], "vendors": [], "alpine": {}, "others": [], "versions": {}, "pages": any(within(p, "opt/claude-sandbox/web/dist") for p in [*files.modes, *files.folders])}
     everything = {*files.modes, *files.links}
     for name in programs:
         said["programs"].update({name: "/" + p for folder in reversed(path_of.split(":")) if (p := files.real(f"{folder}/{name}")) in everything})
@@ -97,6 +98,7 @@ def found(files: Files, path_of: str, programs) -> dict:
             for its in stanzas(text):
                 if "Package" in its and " installed" in its.get("Status", " installed"):
                     said["debian"].append([its["Package"], its.get("Section", "")])
+                    said["versions"][f"deb {its['Package']}:{its.get('Architecture', '')}"] = its.get("Version", "")
                     if codename and re.search(rf"~{codename[1]}\b", its.get("Version", "")):  # a repository of its maker's own, which builds for each release of Debian: Debian's own are not so named
                         said["vendors"].append(its["Package"])
         elif path.startswith("var/lib/dpkg/info/"):
@@ -108,13 +110,17 @@ def found(files: Files, path_of: str, programs) -> dict:
                     name, said["alpine"][value] = value, ""
                 elif key == "L":
                     said["alpine"][name] = value
+                elif key == "V":
+                    said["versions"][f"apk {name}"] = value
                 elif key == "F":
                     folder = value
                 elif key == "R":
                     listed.add(files.real(f"{folder}/{value}"))
     for path, text in files.texts.items():
         if path.endswith(".dist-info/METADATA") and files.real(path) not in listed:
-            said["python"][email.parser.HeaderParser().parsestr(text).get("Name", path)] = licence(text)
+            of = email.parser.HeaderParser().parsestr(text)
+            said["python"][of.get("Name", path)] = licence(text)
+            said["versions"][f"python {of.get('Name', path)}"] = of.get("Version", "")
     said["others"] = sorted("/" + p for p, mode in files.modes.items() if (mode & 0o111 or p in files.binaries) and p not in listed and p not in DOCKERS and not any(within(p, top) for top in OWN))
     return said
 

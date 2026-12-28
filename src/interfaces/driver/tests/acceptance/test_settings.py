@@ -414,7 +414,7 @@ def test_USR_19_a_save_of_more_than_640_kib_is_too_large_and_one_of_less_is_save
     assert files.held("roles") == CONTENT["roles"]
 
 
-# --- the user's executor, that does it (USR-04, JOB-06) -----------------------------------------------------------------------------------------
+# --- the stack's executor, that does it (USR-04, JOB-06) -----------------------------------------------------------------------------------------
 
 def test_USR_19_JOB_06_without_the_stacks_executor_a_save_fails_saying_so_and_the_next_is_done(files):
     """USR-19, JOB-06: with the stack's executor away nobody checks what is to be saved: a save of either service is answered `failed`, naming where the executor says more, and what is kept is as it was; with another connected it is saved."""

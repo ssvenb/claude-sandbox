@@ -4,18 +4,16 @@ the program that guards its port, whole; and that nothing of it answers without 
 import hashlib
 import json
 import re
-import shlex
 
 import pytest
 
 from acceptance import stack_host  # by this import test_ci_parts.py finds the files that bring a host of their own
-from acceptance.stack_host import NAME
 from real.acceptance.stack.stack_runs import container, inside
-from real.acceptance.stack.web_stack import PORT, WEB
+from real.acceptance.stack.web_stack import PORT, WEB, websocket_client
 from real.acceptance.stack.test_stack_vscode import PAGE, WS, direct, through, vscode, with_vscode  # noqa: F401  vscode: the fixture
 
 ASSET = "out/vs/code/browser/workbench/workbench.js"
-# VS Code's own first words on its editor's WebSocket (its remote protocol: a message has 13 bytes before it, its kind, two counters and its length): it is told `auth` and answers `sign`. With whoever's python has `websockets`.
+# VS Code's own first words on its editor's WebSocket (its remote protocol: a message has 13 bytes before it, its kind, two counters and its length): it is told `auth` and answers `sign`. Run by websocket_client().
 EDITOR = r"""
 import json, struct, sys
 from websockets.exceptions import InvalidStatus
@@ -52,8 +50,7 @@ def editor(host, s, at: str, headers: dict, inside_: str | None = None) -> list:
     """[status, the server's first message] of the editor's WebSocket at `at` (host:port), asked on the host or in the container `inside_`."""
     commit = next(e.partition("=")[2] for e in container(host, s.name)["Config"]["Env"] if e.startswith("VSCODE_COMMIT="))
     url = f"ws://{at}{s.page}stable-{commit}?reconnectionToken=0a1b2c3d-0000-4000-8000-000000000001&reconnection=false&skipWebSocketFrames=false"
-    python = f"docker exec -i {inside_} /opt/venv/bin/python" if inside_ else f"{shlex.quote(host.checkout)}/.venv/bin/python"
-    return json.loads(host.sh(f"{python} - {shlex.quote(json.dumps([url, f'http://{at}', headers]))}", user="root" if inside_ else NAME, input=EDITOR))
+    return websocket_client(host, EDITOR, [url, f"http://{at}", headers], inside=inside_)
 
 
 def test_WEB_110_SBX_23_the_real_vs_code_answers_as_soon_as_it_is_said_to_be_there(host, vscode):  # noqa: F811

@@ -9,6 +9,7 @@ stack_host.py's own `.install()` skips the web driver, so that no other test bui
       .status, .headers ([[name, value]] in their order), .get(name), .body (text), .began (seconds until the answer began), .error where there is no answer
     update_command(answer), has(words, flag, value)    the words of the `./install.sh …` that `GET /api/server` answered (WEB-335), and whether a flag is among them with that value
     types(ask)               of ECHO's answers those whose Content-Type came as another than it gave (WEB-341)
+    websocket_client(host, code, given, inside=)   what a program of the test's own that speaks WebSocket prints
     opens(host, at, inside=, user=)       those of these [(address, port)] at which a connection is opened from there
     places(host, *names)     every (address, port) of these containers at which something listens
     addresses(host, name)    {network: address} of a container
@@ -30,7 +31,7 @@ from support.harness import REPO
 from acceptance import stack_host, vscode_code
 from real.acceptance.stack import stack_runs
 from acceptance.stack_host import NAME, UID
-from acceptance.stack_stub import texts
+from acceptance.stack_stub import DRIVERS_IMAGE, texts
 
 WEB, SERVER, SIGN_IN, DRIVER = (f"claude-sandbox-{n}-1" for n in ("web", "web-server", "sign-in", "orchestrator"))
 MIRROR = "https://mirror.gcr.io"
@@ -334,6 +335,12 @@ def places(host, *containers: str) -> list[tuple]:
 
 
 @contextlib.contextmanager
+def websocket_client(host, code: str, given, inside: str | None = None, timeout: int = 300):
+    """What a program that uses `websockets` prints, as JSON; `given` is its one argument, as JSON. It runs on the host's own network, by the drivers' image, whose Python has that package: the environment that install.sh makes on the host has only what runs there of the sandbox. Or `inside` a container of that image."""
+    where = ["exec", "-i", inside, "/opt/venv/bin/python"] if inside else ["run", "--rm", "-i", "--network", "host", "--entrypoint", "/opt/venv/bin/python", DRIVERS_IMAGE]
+    return json.loads(host.sh(shlex.join(["docker", *where, "-", json.dumps(given)]), input=code, timeout=timeout))
+
+
 def beside(host, *options: str, image: str = "claude-sandbox-runs"):
     """A container of root's making, with these options of `docker run`, in which a test looks from where nothing of the sandbox's runs: its name."""
     name = f"cs-test-{secrets.token_hex(4)}"

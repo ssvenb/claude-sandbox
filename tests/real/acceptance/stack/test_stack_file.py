@@ -362,3 +362,9 @@ def test_STK_09_STK_29_the_templates_version_is_past_that_of_the_programs_that_m
 def test_STK_09_JOB_03_the_templates_version_is_past_that_of_the_programs_that_mounted_the_users_own_files():
     """STK-09, JOB-03, USR-01, STK-08: root's stack.py without the option `mounts`, with the certificates and with `stack.export` and `stack.import`, and the file with the container `jobs`, come with install-host.sh alone, and what has ./install.sh ask for it is the version of the file's template: past 9, that of step 6.1."""
     assert template_version() > 9, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with root's programs of before, which mount the user's own files"
+
+
+def test_STK_09_STK_38_the_templates_version_is_past_that_of_the_programs_that_know_of_one_host_image():
+    """STK-09, STK-05, STK-16, STK-38, STK-40, STK-11: root's stack.py that takes and fetches the images by their digests and hands each container its account and the host's authorities, the broker that gives a run's containers Docker's own log, and the file with an image for each trust boundary come with install-host.sh alone, and
+    what has ./install.sh ask for it is the version of the file's template: past 10, that of step 6.2."""
+    assert template_version() > 10, f"STK-09: the template's version is {template_version()} still: ./install.sh would go on with root's programs of before, which know of one host image alone"

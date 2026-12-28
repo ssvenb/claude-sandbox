@@ -320,12 +320,12 @@ def test_POLL_10_SEC_30_each_source_has_a_worker_of_its_own_and_the_service_load
     for worker in workers.values():
         above = ancestors(worker)
         assert daemon not in above, f"SEC-30, SEC-81: the polling service started the worker {worker}: {above}"
-        assert poll.executor.proc.pid in above, f"JOB-01: the worker {worker} is not the user's executor's: {above}"
+        assert poll.executor.proc.pid in above, f"JOB-01: the worker {worker} is not the stack's executor's: {above}"
 
 
 def test_POLL_31_SVC_41_a_job_worker_is_the_driver_interfaces_job_command_in_a_session_of_its_own(poll):
     """POLL-31, SVC-41, JOB-01: the source's job worker runs the job command the driver interface (of the checkout the
-    user's executor runs from) names, in a session of its own."""
+    stack's executor runs from) names, in a session of its own."""
     poll.plugin("a")
     poll.enable("a")
     poll.start()

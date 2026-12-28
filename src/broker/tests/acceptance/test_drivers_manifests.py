@@ -102,7 +102,7 @@ WRONG = {
     # a name of another's, or of the stack's own
     **{f"another driver on the network {n}, {what}": (beside(n, **how), n) for n in (INNER, SIGNED, FRONT) for what, how in (("open", {}), ("isolated", {"isolated": True}))},
     **{f"another driver that declares the network {n} alone": (declares(n), n) for n in (INNER, SIGNED)},
-    **{f"a network of the name {n}": (declares(n), n) for n in ("services", "uid", "gid", "home")},  # the last three: what root's program puts in for the user stands in the template by these names
+    **{f"a network of the name {n}": (declares(n), n) for n in ("services", "uid", "gid", "beside")},  # the last three: what root's program puts into the template stands in it by these names (@UID@, @GID@, @BESIDE@)
     **{f"another driver's container of the name {n}": (named(n), n) for n in (A_PUBLISHED_DRIVER, "a-server", "sign-in")},
     **{f"a container of the name {n}, the stack's own": (named(n), n) for n in ("sandbox", "credentials", "jobs", "sweep")},
     # the networks that a container is on

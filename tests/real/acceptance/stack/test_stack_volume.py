@@ -161,6 +161,46 @@ def test_DM_03_MIR_01_MIR_04_what_an_agent_writes_is_in_the_volume_as_the_users_
         stack.sh(f"rm -rf {HOME_DATA} {kept(DATA)}/data/kept/of-the-agent {kept(DATA)}/data/other")
 
 
+# In the agent's container, as the user: what lies in its home that the test or the user has written, and a word of the agent's own there.
+AT_HOME = """import json, os, sys
+top, word = "/home/node/.claude", sys.argv[1]
+found = {}
+for at, _, files in os.walk("/home/node"):
+    for name in files:
+        try:
+            text = open(os.path.join(at, name), errors="replace").read()
+        except OSError:
+            continue
+        found.update({os.path.join(at, name): w for w in ("of-nina-alone", "of-the-agent") if w in text})
+if word:
+    open(top + "/of-the-agent.md", "w").write(word)
+print(json.dumps({"found": found, "uid": [os.getuid(), os.stat(top).st_uid]}))"""
+
+
+def test_AGT_96_AGS_02_AGS_06_USR_01_a_run_has_a_home_of_its_agents_in_the_volume_and_nothing_of_the_users(stack, runs):
+    """AGT-96, AGS-02, AGS-06, USR-01, STK-21, STK-40: the containers' home is /home/sandbox, the user's another, and in the user's lie files of the same agent's: a run of the agent comes up all the same; its agent's container has the run's own home copy at /home/node/.claude, a directory of the stack's volume,
+    the user's to write, and nothing of what lies in the user's home; what the agent writes there is there again as the run is resumed, and another run has none of it; the user's own files are as they were."""
+    theirs = f"{stack_host.HOME}/.claude"
+    stack.sh(f"umask 077; mkdir -p {theirs} && echo of-nina-alone | tee {theirs}/CLAUDE.md {theirs}/settings.json {stack_host.HOME}/.claude.json >/dev/null", user=NAME)
+    look = lambda: stack.sh(f"cd {stack_host.HOME} && find .claude .claude.json -type f -exec sha256sum {{}} + | sort")  # noqa: E731
+    before = look()
+
+    def home(s, word: str = "") -> dict:
+        assert mounted(stack, s.agent).get("/home/node/.claude", "").startswith(f"{stack_host.STATE}/agent/homes/claude/{s.run}"), f"AGS-02, AGT-96: {mounted(stack, s.agent)}"
+        return json.loads(stack.sh(f"docker exec -i -u {UID} {s.agent} python3 -I - '{word}'", input=AT_HOME))
+    try:
+        s = runs.start().up()
+        said = home(s, "of-the-agent")
+        assert said == {"found": {}, "uid": [UID, UID]}, f"USR-01, AGS-02: a new run's agent finds {said}"
+        s.stop(), s.over()
+        again = home(runs.start(s.run, resume=True).up())
+        assert again["found"] == {"/home/node/.claude/of-the-agent.md": "of-the-agent"}, f"AGS-06: the run resumed finds {again}"
+        assert home(runs.start().up())["found"] == {}, "AGS-02: another run has this one's home"
+        assert look() == before, "USR-01: the user's own files are others"
+    finally:
+        stack.sh(f"rm -rf {theirs} {stack_host.HOME}/.claude.json")
+
+
 # An image as the sandbox's run builds one, by its label, and the newest: the sandbox removes with it what another user wrote (ARCHITECTURE.md, Removing a volume), and it has no program to do so.
 EMPTY = "FROM scratch\nLABEL claude-sandbox.inputs=empty\nCOPY Dockerfile /Dockerfile\n"
 

@@ -16,7 +16,7 @@ from real.acceptance.stack import web_stack
 from acceptance.stack_stub import DRIVERS_IMAGE
 from acceptance.stack_host import NAME, STATE, Up, confined, images
 from real.acceptance.stack.stack_runs import container, names
-from real.acceptance.stack.web_stack import DEMO, DEMOS, DRIVER, MARK, PORT, SERVER, SIGN_IN, WEB, addresses, answered, asked, beside, bounded, demo_name, has, listening, mounts, network, opens, places, published, types, update_command, web_run
+from real.acceptance.stack.web_stack import DEMO, DEMOS, DRIVER, MARK, PORT, SERVER, SIGN_IN, WEB, addresses, answered, asked, beside, bounded, demo_name, has, listening, mounts, network, opens, places, published, types, update_command, web_run, websocket_client
 
 ENVIRONMENT, TOKEN = f"{stack_host.INSIDE}/.config/claude-sandbox/environment", f"{STATE}/driver.token"
 FILES = {"/assets/app-1a2b3c.js": "javascript", "/assets/app-1a2b3c.css": "text/css", "/assets/font-1a2b3c.woff2": "font", "/assets/picture-1a2b3c.svg": "image/svg+xml"}
@@ -338,9 +338,7 @@ with connect(url, sock=socket.create_connection(tuple(at), 60), origin=origin, a
 
 
 def socket_said(host, name: str, sizes=(), quiet: int = 0, path: str = "/ws", headers: dict | None = None, address: str = "127.0.0.1", port: int = PORT) -> list:
-    place = shlex.quote(host.checkout)
-    given = json.dumps([f"ws://{name}{path}", f"http://{name}", headers or {}, list(sizes), quiet, [address, port]])
-    return json.loads(host.sh(f"{place}/.venv/bin/python - {shlex.quote(given)}", user=NAME, input=SOCKET, timeout=600))
+    return websocket_client(host, SOCKET, [f"ws://{name}{path}", f"http://{name}", headers or {}, list(sizes), quiet, [address, port]], timeout=600)
 
 
 def test_WEB_341_WEB_330_a_demos_websocket_carries_each_message_as_it_comes(stack, run):

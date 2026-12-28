@@ -496,7 +496,7 @@ def test_SBX_47_another_runs_home_copy_stays(rooted):
 
 
 class UsersExecutorOf:
-    """The user's executor, the real one, for as long as this lasts: the agents' forget-run hooks are its jobs (AGS-12)."""
+    """The stack's executor, the real one, for as long as this lasts: the agents' forget-run hooks are its jobs (AGS-12)."""
 
     def __init__(self, home):
         self.ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)})

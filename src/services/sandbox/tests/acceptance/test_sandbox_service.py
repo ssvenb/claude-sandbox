@@ -129,7 +129,7 @@ def test_SBX_08_SVC_27_a_caller_not_of_a_run_calling_a_run_helper_is_refused(san
 # --- what a session and a run are started with (part 4.3b2) ---------------------------------------------
 
 def test_USR_02_SBX_32_SVC_15_neither_a_driver_nor_a_runs_process_hands_the_service_a_plan(sandbox):
-    """USR-02, SBX-32, SVC-15 (ARCHITECTURE.md, A run's plan, What a run's containers are handed): a driver hands `start` no plan, which is the user's executor's to work out; `open_run`, which the run's process asks from in its container, takes no
+    """USR-02, SBX-32, SVC-15 (ARCHITECTURE.md, A run's plan, What a run's containers are handed): a driver hands `start` no plan, which is the stack's executor's to work out; `open_run`, which the run's process asks from in its container, takes no
     `plan` either, and takes the `session` by which the service knows the run's containers."""
     ops = hello(sandbox)["ops"]
     start, opened = ops["start"]["args"], ops["open_run"]["args"]

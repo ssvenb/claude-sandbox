@@ -34,7 +34,7 @@ def ui(ui):  # noqa: F811  the shared one, by name
 
 @pytest.fixture
 def executing(chat):
-    """`executing()`: the user's executor started in the HOME of `chat`'s sandbox service, with this process's environment as the test has made it by then: a server in this process
+    """`executing()`: the stack's executor started in the HOME of `chat`'s sandbox service, with this process's environment as the test has made it by then: a server in this process
     asks that service for the settings, which has the executor read them (USR-19). Stopped with the test."""
     started = []
 

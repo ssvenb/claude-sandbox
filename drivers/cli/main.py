@@ -11,6 +11,8 @@ leaves it running, and the web UI lists it as it lists its own.
     run.sh --stop <id>           stops one and forgets it
     run.sh --sweep-runs          deletes for good the runs kept after their last session was deleted
                                  that nothing keeps any more (SVC-61), with or without a terminal
+    run.sh --export FILE         writes all that the user has entered into FILE; --import FILE enters what one holds (carry.py), with or
+                                 without a terminal
 
 Without a terminal (a pipe, a script) any other run is refused: every run is a session of the daemon. All this adds to
 the driver interface (src/interfaces/driver/host) is the launcher beside it, the name the usage is
@@ -25,15 +27,16 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
 
+import carry  # noqa: E402
 from interfaces.driver.host import Die, records, refuse, runs, say, sessions, terminal  # noqa: E402
 
 COLUMNS = ("SESSION", "PROJECT", "RUN", "ROLE", "PARENT", "STATUS", "STARTED", "TITLE")
 OURS = ("       {0} --list           the sessions held on this machine, whoever started them\n"
         "       {0} --attach <id>    attach this terminal to one (Ctrl-P Ctrl-Q detaches; it runs on)\n"
         "       {0} --stop <id>      stop one and forget it\n"
-        "       {0} --sweep-runs     delete for good the kept runs nothing keeps any more")
+        "       {0} --sweep-runs     delete for good the kept runs nothing keeps any more\n" + carry.HELP)
 STOPPING = 30  # seconds a stopped session is given to end
 STACK = ROOT / "src/orchestration/host/stack.py"  # the runtime's program that asks the broker, which is its to ask (install.sh starts it too)
 
@@ -42,12 +45,17 @@ class Stopped(Exception):
     """A program this started has said why run.sh cannot go on."""
 
 
-def prove(prog):
-    """SEC-125: this process the driver's, by the token that the Docker broker gives it."""
-    done = subprocess.run([sys.executable, "-I", str(STACK), "token", Path(prog).name], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+def broker(op, prog, text=b""):
+    """What the Docker broker answers, as the runtime's program prints it, `text` on its input."""
+    done = subprocess.run([sys.executable, "-I", str(STACK), op, Path(prog).name], input=text, stdout=subprocess.PIPE)
     if done.returncode:
         raise Stopped
-    sessions.go_by(done.stdout)
+    return done.stdout
+
+
+def prove(prog):
+    """SEC-125: this process the driver's, by the token that the Docker broker gives it."""
+    sessions.go_by(broker("token", prog).decode())
 
 
 def connect(prog):
@@ -151,6 +159,8 @@ def main(argv, prog="run.sh"):
         if argv == ["--sweep-runs"]:  # SVC-61
             prove(prog)
             return records.sweep_now(dict(os.environ), say)
+        if argv[:1] in (["--export"], ["--import"]):
+            return carry.run(argv, lambda op, text: broker(op, prog, text))
         if argv == ["--list"]:
             say("\n".join(listing(connect(prog).list())))
             return 0

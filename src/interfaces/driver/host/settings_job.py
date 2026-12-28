@@ -186,18 +186,18 @@ def save(env: dict, what: str, value) -> dict:
     return {what: value}
 
 
-def unused(env: dict, system: dict) -> None:
-    """This machine's settings, about to be `system`: a project group goes only once no project and no role is in it any more, an agent's
+def unused(env: dict, system: dict, old: dict | None = None) -> None:
+    """This machine's settings, about to be `system` in the place of `old`, those there are: a project group goes only once no project and no role is in it any more, an agent's
     profile once no project group names it."""
-    old = scopes.load_system(env)
-    gone = set(checks.groups(env)) - set(system.get("groups", []))
+    old = scopes.load_system(env) if old is None else old
+    gone = set(scopes.groups(old, scopes.SYSTEM)) - set(system.get("groups", []))
     using = [f"project {p}" for p in entered.of(env).projects if config.project_group(env, p) in gone]
     using += [f"role {r}" for r, role in scopes.load_roles(env).items() if isinstance(role.get("groupSettings"), dict) and gone & set(role["groupSettings"])]
     if using:
         raise Error("conflict", f"a project group to remove is still used by {', '.join(using)}: take it out there first")
     names = lambda c, agent: {p.get("name") for p in config.profiles_of(c, agent) if isinstance(p, dict)}  # noqa: E731
     named = []
-    for group in checks.groups(env):
+    for group in [g for g in checks.groups(env) if g not in gone]:
         try:
             own = scopes.load_group(env, group)
         except Die:

@@ -41,9 +41,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "broker"))  # layer 1: the API both speak
-import mounts as root_mounts  # noqa: E402  what root's program goes by
 import sandbox_api as api  # noqa: E402
-import stack as root_stack  # noqa: E402
+import stack as root_stack  # noqa: E402, F401  what root's program goes by, for stack.py
 from sandbox_api import DockerFailed, NoSuchContainer  # noqa: E402
 
 from . import Failed, NotFound, Overflow, Refused  # noqa: E402
@@ -93,24 +92,12 @@ class Docker:
 
 
 def stack(op, args=None, env=None):
-    """The broker's `stack.up`, `stack.status` or `stack.token` (ARCHITECTURE.md › The stack), on their own socket: install.sh's and run.sh's alone (stack.py)."""
+    """The broker's `stack.up`, `stack.status`, `stack.token`, `stack.export` or `stack.import` (ARCHITECTURE.md › The stack), on their own socket: install.sh's and run.sh's alone (stack.py)."""
     path = broker_socket(env, "CLAUDE_SANDBOX_STACK", STACK_SOCKET)
     if path is None:
         raise Refused("the Docker broker there is answers nothing about the sandbox's containers")
     with _errors():
         return BrokerDocker(path).op(f"stack.{op}", args or {})
-
-
-def unfit(path, source, write, home):
-    """Why root's program would not mount `source` at `path` in the user's executor's container for the caller (SEC-109, SEC-122), as far as that can be told as
-    the user, before the host image is there; None where it would."""
-    if why := root_stack.unfit(path, home) or root_stack.unfit(source, home):
-        return why
-    try:
-        os.close(root_mounts.open_users(source, os.getuid(), write))
-    except api.Refused as e:
-        return str(e)
-    return None
 
 
 # --- local: docker itself --------------------------------------------------------------------------

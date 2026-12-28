@@ -5,22 +5,24 @@ from root's compose file (src/broker/stack.py); nothing here says what is in it.
 
     stack.py check ROOT    whether root has set up a broker and a compose file of the version of the checkout ROOT's, on an
                            Engine that will do (STK-09, STK-15): changes nothing
-    stack.py fit ROOT      of what the user's executor is to have mounted, a JSON list on its input (interfaces/driver/host/mounted.py's), that which root's program will
-                           take, on its output, each with `inside`: whether another of them has it mounted; of the others a warning, or why install.sh stops (USR-20)
     stack.py options ROOT  what the drivers' flags on its input say about the stack, {without: the drivers skipped, given: {option: {flag, values}}, flags}, as root's program
-                           takes it, on its output, {options: {without, flags, and how the published driver is reached, under its name}, flags: those of the last run, published: whether that driver is there}
-                           (STK-28, INST-161); or why install.sh stops: each value is looked at here, its files and variables read, before anything is changed
+                           takes it, on its output, {options: {without, flags, certificates, and how the published driver is reached, under its name}, flags: those of the last run, published: whether that driver is there}
+                           (STK-28, INST-161); or why install.sh stops: each value is looked at here, its files and variables read, and the host's
+                           certificates (STK-37), before anything is changed
     stack.py build ROOT    the host image, `claude-sandbox-host`, unless there is one of the same inputs (STK-05)
     stack.py build-web-server ROOT    the web server's, `claude-sandbox-web-server`, by the recipe that a driver's manifest names for it (CMP-14), likewise
-    stack.py up ROOT       the stack brought up by the options on its input, {without, mounts, environment, flags} and the published driver's (STK-28); then earlier images
+    stack.py up ROOT       the stack brought up by the options on its input, {without, certificates, environment, flags} and the published driver's (STK-28); then earlier images
                            of the two that no container uses, removed (STK-06, STK-13)
     stack.py ready ROOT    once every container of the stack says that it is ready, for READY s at most (STK-06)
     stack.py token NAME    the driver's token, on its output, for run.sh, which is called NAME: as root's broker gives it to whose process this is (SEC-125)
+    stack.py export NAME   all that the user has entered, one JSON object on its output, likewise (CFG-31): it holds secrets, and is written nowhere else
+    stack.py import NAME   such an object, on its input, handed to the sandbox: what was put there, a JSON list, or why nothing was (CFG-30, CFG-32)
 
 Exit status 1, and why on standard error, where it cannot. The standard library alone.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import ipaddress
 import json
@@ -45,8 +47,6 @@ from orchestration.host.image import HOST_LABEL, HOST_REPOSITORY, KIND_LABEL, LA
 COMPONENT = "install.sh"  # who speaks (LOG-03)
 TEMPLATE = "src/broker/compose.yml"
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)
-OWNS = ("/etc", "/opt", "/opt/claude-sandbox", "/opt/venv", "/root", "/run", "/usr", "/usr/bin", "/usr/lib", "/usr/local", "/usr/sbin", "/usr/share", "/var", "/var/lib",
-        "/bin", "/lib", "/sbin")  # what each image of Debian's has, or the host image: told before it is built; what else it has root's program finds (SEC-122)
 READY = 60  # seconds the containers have to be ready
 LOOK = 1.0  # seconds between two looks at them
 ENGINE = (28, 0)  # Docker's oldest (STK-15)
@@ -54,6 +54,7 @@ RECIPE = Path(__file__).with_name("host-image.Dockerfile")
 CODE = ("Dockerfile", ".dockerignore", "src", "agents", "plugins", "drivers")  # what an agent's image is built from, and the drivers
 # Where systems keep the authorities they trust (STK-16): the first there is.
 STORES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem")
+CERTIFICATES = Path("/usr/local/share/ca-certificates")  # where root adds one by hand (STK-37)
 DRIVERS = "drivers"  # each one's manifest, driver.json, says which containers it has, and the recipe of an image of its own (CMP-14)
 NOT_PAGES = {"node_modules", "dist", "tests", "spec", "README.md", "__pycache__"}  # what an image of a driver's takes nothing of (CMP-13)
 IMPORTED = re.compile(r"""\bfrom\s+['"](\.\./[^'"]+)['"]""")  # what a web part takes from beside its folder
@@ -229,10 +230,25 @@ def options(root: Path) -> None:
         drivers = docker.root_stack.of_the_drivers(docker.root_stack.manifests(root / DRIVERS))
     except docker.root_stack.Refused as e:  # SEC-146
         raise Die(str(e)) from None
-    found, shown = {"without": [name for name in asked["without"] if name in drivers["containers"]], "flags": asked["flags"]}, (drivers["published"] or {}).get("driver")
+    found, shown = {"without": [name for name in asked["without"] if name in drivers["containers"]], "flags": asked["flags"], "certificates": added(CERTIFICATES)}, (drivers["published"] or {}).get("driver")
     if shown and shown not in found["without"]:
         found[shown] = reached(root, {option.removeprefix(f"{shown}."): its for option, its in asked["given"].items() if option.startswith(f"{shown}.")})
     json.dump({"options": found, "flags": docker.stack("status")["options"].get("flags") or [], "published": shown in found}, sys.stdout)
+
+
+def added(folder: Path) -> dict:
+    """STK-37: {path below it: base64} of each file in that directory and those in it; Die where they are more than root's program takes."""
+    found = {}
+    for file in sorted(folder.rglob("*")):
+        if file.is_file():
+            try:
+                found[file.relative_to(folder).as_posix()] = file.read_bytes()
+            except OSError as e:
+                raise Die(f"{file}: it cannot be read ({e.strerror}), and the sandbox is handed each certificate in {folder}") from None
+    held, most = sum(map(len, found.values())), docker.root_stack.MOST
+    if held > most:
+        raise Die(f"the certificates in {folder} hold {held / 1024:.1f} KiB together, and the sandbox takes {most >> 10} KiB at most: leave there those alone that it needs, and run ./install.sh again")
+    return {name: base64.b64encode(data).decode() for name, data in found.items()}
 
 
 def reached(root: Path, given: dict) -> dict:
@@ -302,53 +318,8 @@ def client(flag: str) -> dict:
 
 # --- the stack (STK-06, STK-13, STK-28) ------------------------------------------------------------------------
 
-def unfit(m: dict) -> str | None:
-    """Why root's program would not take that mount (SEC-109, SEC-122), as far as it can be told here."""
-    if m["path"] in OWNS or m["path"].startswith(("/opt/claude-sandbox/", "/opt/venv/")):
-        return "the sandbox's image has something of its own there"
-    return m.get("why") or docker.unfit(m["path"], m["source"], m["write"], os.path.normpath(os.environ["HOME"]))
-
-
-def left_out(m: dict, why: str) -> None:
-    """USR-20: a mount that cannot be: Die where `--mount` names it, else a warning."""
-    if m["named"]:
-        raise Die(f"--mount {m['path']}: {why}")
-    warn(COMPONENT, f"{m['path']}, which your settings name, is not mounted: {why}. A run that needs it is refused.")
-
-
-def inside(m: dict, mounts: list[dict]) -> bool:
-    """Whether another of the mounts has it at its place already: mounted again to read alone, it could not be written any more. What `--mount` names is mounted all the same."""
-    return not m["write"] and not m["named"] and any(m["path"].startswith(o["path"] + "/") and m["source"] == o["source"] + m["path"][len(o["path"]):] for o in mounts)
-
-
-def fit(root: Path) -> None:
-    given, taken = json.load(sys.stdin), []
-    for m in given:
-        if why := unfit(m):
-            left_out(m, why)
-        else:
-            taken.append(m)
-    json.dump([{**m, "inside": inside(m, taken)} for m in taken], sys.stdout)
-
-
 def up(root: Path) -> None:
-    handed = json.load(sys.stdin)
-    mounts, first = handed["mounts"], None
-    while True:
-        now = [m for m in mounts if not inside(m, mounts)]
-        first = first or now
-        try:
-            docker.stack("up", {**handed, "mounts": [{k: m[k] for k in ("path", "source", "write")} for m in now]})
-            break
-        except runtime.Refused as e:  # what only root's program can tell, by the image: nothing was changed
-            m = next((m for m in now if repr(m["path"]) in str(e)), None)
-            if m is None:
-                raise
-            left_out(m, str(e).removeprefix("refused: "))
-            mounts = [o for o in mounts if o is not m]
-    for m in now:
-        if m not in first:  # it was inside one that root's program left out
-            ok(f"{m['path']} (read alone)")
+    docker.stack("up", json.load(sys.stdin))
     ok("the containers (claude-sandbox-stack.service)")
     try:
         tidy()
@@ -377,6 +348,25 @@ def token(_) -> None:
     sys.stdout.write(found)
 
 
+def handed(op: str, args: dict, kind: type):
+    """What the broker answers to that operation for run.sh, one of that type."""
+    try:
+        found = docker.stack(op, args)
+    except PortError as e:
+        raise Die(str(e).removeprefix("refused: ")) from None
+    if not isinstance(found, kind):
+        raise Die(f"the Docker broker's answer is no {op}: run ./install.sh")
+    return found
+
+
+def export(_) -> None:
+    json.dump(handed("export", {}, dict), sys.stdout)
+
+
+def import_(_) -> None:
+    json.dump(handed("import", {"what": json.load(sys.stdin)}, list), sys.stdout)
+
+
 def tidy() -> None:
     """STK-13, INST-135: the user's earlier host images and web server's images removed, which no container uses: the runtime keeps one that is used."""
     port, mine, old = runtime.Runtime(), str(os.getuid()), []
@@ -389,11 +379,11 @@ def tidy() -> None:
 
 
 def main(argv: list[str]) -> int:
-    steps = {"check": check, "options": options, "fit": fit, "build": build, "build-web-server": build_web_server, "up": up, "ready": ready, "token": token}
+    steps = {"check": check, "options": options, "build": build, "build-web-server": build_web_server, "up": up, "ready": ready, "token": token, "export": export, "import": import_}
     if len(argv) != 2 or argv[0] not in steps:
         say(__doc__, file=sys.stderr)
         return 2
-    speaks = argv[1] if argv[0] == "token" else COMPONENT
+    speaks = argv[1] if argv[0] in ("token", "export", "import") else COMPONENT
     try:
         steps[argv[0]](Path(argv[1]))
     except Die as e:

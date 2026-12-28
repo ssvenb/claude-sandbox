@@ -548,7 +548,7 @@ def test_CI_44_a_push_whose_image_is_another_runs_every_unit_test(pushed):
     pushed.push(append("README.md"))
     done = units_of_a_push(pushed, pushed="tests/unit")
     units, vitest = every_unit_folder(pushed)
-    assert {"tests/unit", "src/broker/tests/unit", "src/services/tests/unit", "plugins/github/tests/unit", "drivers/web/tests/unit"} <= set(units) and vitest, f"the check itself: {units}, {vitest}"
+    assert {"tests/unit", "src/broker/tests/unit", "src/services/interface/tests/unit"} <= set(units) and all(any(u.startswith(kind) for u in units) for kind in ("plugins/", "agents/", "drivers/")) and vitest, f"the check itself: {units}, {vitest}"
     assert not done.failed and (done.unit, done.vitest) == (units, vitest), f"CI-44: the unit tests run are {done.unit}, {done.vitest}\n{done.said}"
     assert not [c["argv"] for c in done.calls if c["argv"][0] in ("build", "push", "tag", "create", "run")], "CI-44, CI-34: something is built or pushed before the tests"
 

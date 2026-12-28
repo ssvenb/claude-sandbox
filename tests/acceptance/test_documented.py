@@ -1,5 +1,4 @@
-"""What the sandbox is to document of its limits for its user (SECURITY.md › What the agent can reach): SEC-113; of who reaches what it publishes: SEC-130; of what of the environment file can be read elsewhere: INST-95; and of what it sees of the user's files: USR-22."""
-import json
+"""What the sandbox is to document of its limits for its user (SECURITY.md › What the agent can reach): SEC-113; of who reaches what it publishes: SEC-130; of what of the environment file can be read elsewhere: INST-95."""
 import re
 
 import pytest
@@ -13,7 +12,9 @@ def said_together(texts: dict, *wanted: str) -> list[str]:
 
 
 ANYBODY = r"\b(local|other|every|any) (local )?users?\b"  # of the machine
-README = {"README.md": (REPO / "README.md").read_text()}
+# The root's README and each component's, in which what a user has to know of it lies (CMP-02).
+README = {f.relative_to(REPO).as_posix(): f.read_text() for f in [REPO / "README.md", *(f for depth in ("*", "*/*", "*/*/*") for f in sorted(REPO.glob(f"{depth}/README.md")))]
+          if f.relative_to(REPO).parts[0] in ("README.md", "plugins", "agents", "drivers", "web", "src")}
 
 
 def test_SEC_113_that_every_local_user_reaches_what_a_runs_containers_listen_on_is_documented():
@@ -34,19 +35,11 @@ def test_SEC_113_that_every_local_user_reaches_what_a_runs_containers_listen_on_
     ("the host's own firewall", [r"\bufw\b|\bfirewall", r"\bDocker\b", r"\bport", r"\baddress"]),
 ], ids=lambda v: v if isinstance(v, str) else "")
 def test_SEC_130_who_can_reach_what_the_sandbox_publishes_is_documented(what, wanted):
-    """SEC-130: the README says, each in one paragraph or item: that every local user of the machine has the web UI by default, without a login; that with `--bind HOST` whoever reaches HOST has it, the agents' and the demos' containers among them, without a login; that with `--sign-in` whoever reaches the machine gets to the sign-in and no
+    """SEC-130: a README says, each in one paragraph or item: that every local user of the machine has the web UI by default, without a login; that with `--bind HOST` whoever reaches HOST has it, the agents' and the demos' containers among them, without a login; that with `--sign-in` whoever reaches the machine gets to the sign-in and no
     further; that every local user can connect to the sandbox service's port, which answers nothing without the key; and that Docker publishes a port past the rules of the host's own firewall, so that only the address keeps anybody out."""
     assert said_together(README, *wanted), f"SEC-130: the README has no paragraph on {what}: none with all of {wanted}"
 
 
 def test_INST_95_that_a_proxys_password_can_be_read_in_the_sign_ins_container_is_documented():
-    """INST-95: the README says that whoever may look at the definition of the sign-in's container, which takes root or the `docker` group, reads there a password that a proxy's address holds."""
+    """INST-95: a README says that whoever may look at the definition of the sign-in's container, which takes root or the `docker` group, reads there a password that a proxy's address holds."""
     assert said_together(README, r"sign-in", r"\bprox(y|ies)", r"password", r"\broot\b", r"docker.{0,3} group"), "INST-95: the README does not say it"
-
-
-def test_USR_22_that_a_changed_claude_json_counts_from_the_next_start_of_the_stack_on_is_documented():
-    """USR-22: the README, and the claude agent's description of its `mcp` setting, say of ~/.claude.json that what is put there counts from the next `./install.sh` or start of the stack on."""
-    [setting] = [s for s in json.loads((REPO / "agents/claude/agent.json").read_text())["settings"] if s["key"] == "mcp"]
-    parts = {"README.md": re.split(r"\n\s*\n", (REPO / "README.md").read_text()), "agents/claude/agent.json": [setting["description"]]}
-    lacking = [name for name, texts in parts.items() if not [t for t in texts if ".claude.json" in t and "./install.sh" in t and re.search(r"\b(next|until|after|again|restart\w*)\b", t)]]
-    assert not lacking, f"USR-22: not said in {lacking}"

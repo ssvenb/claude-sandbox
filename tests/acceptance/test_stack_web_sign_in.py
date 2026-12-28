@@ -8,14 +8,12 @@ import re
 import threading
 
 import pytest
-import yaml
 
-from support.harness import REPO
 
 from acceptance import stack_host, web_google, web_stack
 from acceptance.stack_host import HOME, NAME, UID, Up
 from acceptance.stack_runs import container, names
-from acceptance.stack_stub import TEMPLATE
+from acceptance.stack_stub import DRIVERS
 from acceptance.vscode_code import WS as VSCODES_WORD
 from acceptance.web_stack import DEMO, DEMOS, DRIVER, MARK, SERVER, SIGN_IN, WEB, Answer, addresses, answered, asked, beside, bounded, has, mounts, network, opens, places, published, settled, types, update_command, web_run, without_runs
 
@@ -60,7 +58,7 @@ def host():
         assert h.prepared.status == 0, h.prepared.said
         h.first = h.install_web()  # without the sign-in; then with it, while its image cannot be had (STK-35)
         h.before = h.ids()
-        image = yaml.safe_load((REPO / TEMPLATE).read_text())["services"]["sign-in"]["image"]
+        [image] = [its["containers"]["sign-in"]["image"] for its in DRIVERS.values() if "sign-in" in its.get("containers", {})]
         looked = lambda: h.python(LOOKS_UP, image, user="root")  # noqa: E731
         h.sh(BLOCK)
         assert h.until(lambda: "127.0.0.1" in looked(), 60), f"the check itself: the daemon reaches the registry still: {looked()}"

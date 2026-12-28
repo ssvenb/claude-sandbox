@@ -272,7 +272,7 @@ def test_CI_46_CI_43_on_a_real_docker_and_registry(tmp_path, template):
         # The recipe, wherever the checkout has it: the file that is the Dockerfile of what is built.
         said = subprocess.run([sys.executable, "-I", "-c", INSTALL.replace("stack.build(", "stack.build_web_server(")], cwd=registry.root, capture_output=True, text=True, check=True).stdout
         [recipe] = [json.loads(line.removeprefix("BUILT "))["files"]["Dockerfile"][1] for line in said.splitlines() if line.startswith("BUILT ")]
-        [file] = [f for f in git(registry.root, "ls-files", "src").splitlines() if (registry.root / f).is_file() and hashlib.sha256((registry.root / f).read_bytes()).hexdigest() == recipe]
+        [file] = [f for f in git(registry.root, "ls-files", "src", "drivers").splitlines() if (registry.root / f).is_file() and hashlib.sha256((registry.root / f).read_bytes()).hexdigest() == recipe]
         registry.push(append(file, PLANTED))
         done = registry.run(WEB)
         assert done.failed and "push" not in registry.asked() and registry.tags(WEB) == tags, f"CI-43: {done.said[-3000:]}"

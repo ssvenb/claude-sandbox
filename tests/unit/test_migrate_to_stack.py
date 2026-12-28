@@ -184,7 +184,7 @@ def test_a_docker_that_does_not_answer_stops_it_before_anything_changes(script, 
 
 
 @pytest.mark.parametrize("engine, enough", [("20.10.24", False), ("27.5.1", False), ("9.0", False), ("dev", False), ("28.0.0", True), ("28.0.0-rc.1", True), ("100.1", True)])
-def test_a_docker_engine_that_the_new_version_cannot_be_installed_on_stops_it_before_anything_changes(script, host, capsys, engine, enough):
+def test_MIG_20_a_docker_engine_that_the_new_version_cannot_be_installed_on_stops_it_before_anything_changes(script, host, capsys, engine, enough):
     """Regression: install-host.sh and install.sh refuse one older than 28.0 (INST-146, STK-15), and the version before was gone by then."""
     host.engine = engine
     before = sorted(host.units.iterdir()), sorted(host.broker.iterdir()), set(host.active)
@@ -194,6 +194,13 @@ def test_a_docker_engine_that_the_new_version_cannot_be_installed_on_stops_it_be
     if not enough:
         assert (sorted(host.units.iterdir()), sorted(host.broker.iterdir()), host.active) == before
         assert not said.out and not did(host, "stop", "disable", "start") and not [c for c in host.calls if c[0] == "docker" and c[1] not in ("ps", "version")]
+
+
+def test_MIG_20_a_docker_that_gives_no_version_stops_it_too_and_that_is_said(script, host, capsys):
+    host.engine = ""
+    assert script.main(["--user", ME.pw_name]) == 1
+    said = capsys.readouterr().err
+    assert "Docker Engine gives no version" in said and "28.0 or later" in said and "Engine  is" not in said and not did(host, "stop", "disable", "start")
 
 
 def test_MIG_14_where_nothing_is_to_be_moved_over_no_docker_engine_is_too_old(script, host, capsys):

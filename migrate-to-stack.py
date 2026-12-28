@@ -1113,7 +1113,7 @@ def checked(name: str) -> Migration | None:
     m.containers()  # whether Docker answers
     engine = printable(m.docker("version", "--format", "{{.Server.Version}}"))
     if not (major := re.match(r"[0-9]+", engine)) or int(major[0]) < ENGINE:  # the installers stop at it, and the version before would be gone by then
-        raise Stop(f"Docker Engine {engine} is too old: the new version needs {ENGINE}.0 or later. Nothing was changed. "
+        raise Stop(f"Docker Engine {f'{engine} is too old' if engine else 'gives no version'}: the new version needs {ENGINE}.0 or later. Nothing was changed. "
                    "Upgrade it (https://docs.docker.com/engine/install/) and run this again")
     m.old = SANDBOX in m.units  # else what it kept is copied, or was never there
     if m.old:

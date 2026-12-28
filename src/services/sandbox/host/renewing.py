@@ -66,9 +66,17 @@ class Renewing:
             del self.due[run.id]
 
     def _put(self, run) -> None:
+        """Each of them: one for which nothing is signed any more keeps no other from it, and is said once all are through."""
+        failed = None
         for one in run.state["follow"]:
-            token = base64.b64decode(self.watching.token(one["entry"]))
+            try:
+                token = base64.b64decode(self.watching.token(one["entry"]))
+            except Failed as e:
+                failed = e
+                continue
             with run.lock:
                 if run.closed.is_set():
                     return
                 self.service.renew(run, one["key"], token)
+        if failed:
+            raise failed

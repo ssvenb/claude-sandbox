@@ -113,3 +113,17 @@ def test_a_closed_runs_plan_is_put_nowhere(world):
     ex.files.changed(PATH)
     time.sleep(0.3)
     assert not world.at.exists() and RUN not in world.svc.renewing.due
+
+
+def test_USR_13_an_entry_that_is_signed_for_no_more_keeps_no_other_from_being_renewed(world, env):
+    """Regression (review of #568): the first that failed ended the round."""
+    ex, second = world.executor(), f"{planned.FURTHER}/h/token"
+    ex.files.gives = lambda name: {"get": name, "error": "it has a credential file of its own by now"} if name == "g" else {"get": name, "token": b64("second of h"), "version": "any"}
+    session = world.driver.hand_plan({"files": [{"path": p, "data": b64("first")} for p in (TOKEN, second)], "paths": {}, "user": {"entries": ["g", "h"]},
+                                      "follow": [{"entry": "g", "path": TOKEN, "version": "v1"}, {"entry": "h", "path": second, "version": "v1"}]})
+    world.driver.open_run(RUN, {**env, "RUN_ID": RUN[:6]}, plugins=[], agent="a", session=session)
+    at = world.svc.dir / "secrets" / f"{session}-executor"
+    ex.files.watching("auth:h")
+    ex.files.changed("auth:h")
+    assert until(lambda: (at / key_of(at, second)).read_text() == "second of h", 5)
+    assert (at / key_of(at, TOKEN)).read_text() == "first"

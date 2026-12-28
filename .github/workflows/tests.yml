@@ -343,7 +343,7 @@ jobs:
   # The requirements' model check (REQUIREMENTS.md, "The requirements' formal model"; FORMAL_MODEL.md), with the Z3 that the spec group
   # pins (pyproject.toml, its checksum in uv.lock), on a push and a pull request that is not a draft (SPEC-10): of the components
   # whose spec/ the event changes, with the root's models that name what it changes of them; of every one where it changes the root's; and
-  # where it changes the check itself, the check's own tests too. A failure in any shard fails the event's check (SPEC-11).
+  # where it changes the check itself, the check's own tests too, on a push but those of its acceptance/ folder (CI-10). A failure in any shard fails the event's check (SPEC-11).
   spec:
     name: Requirements' model check (Z3)
     needs: changes
@@ -366,12 +366,13 @@ jobs:
         if: needs.changes.outputs.spec_shards != '[0]'
         env:
           SHARD: ${{ matrix.shard }}
+          LEFT_OUT: ${{ github.event_name == 'push' && '--ignore=spec/tests/acceptance' || '' }}  # a push runs no acceptance test, the check's own neither (CI-10)
         run: |
-          slow=$(uv run --frozen --group spec pytest --collect-only -q spec | sed -n 's/.*::\(test_the_[a-z_]*_passes_on_the_repositorys_requirements\)$/\1/p' \
+          slow=$(uv run --frozen --group spec pytest --collect-only -q spec $LEFT_OUT | sed -n 's/.*::\(test_the_[a-z_]*_passes_on_the_repositorys_requirements\)$/\1/p' \
                  | awk -v i="$SHARD" '(NR - 1) % 4 == i' | paste -sd '|' | sed 's/|/ or /g')
           if [ "$SHARD" = 0 ]; then k="not passes_on_the_repositorys_requirements${slow:+ or $slow}"; else k=$slow; fi
           echo "this shard: ${k:-nothing}"
-          if [ -n "$k" ]; then uv run --frozen --group spec pytest -q -rs spec -vv -k "$k"; fi
+          if [ -n "$k" ]; then uv run --frozen --group spec pytest -q -rs spec $LEFT_OUT -vv -k "$k"; fi
       - if: matrix.shard == 0
         env:
           SPEC: ${{ needs.changes.outputs.spec }}

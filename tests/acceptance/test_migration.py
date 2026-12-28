@@ -1,13 +1,14 @@
-"""One whole run of the migration script (REQUIREMENTS.md › Installation and running › The migration script: MIG-04, MIG-05, MIG-08 to MIG-10, MIG-13 to MIG-15; SECURITY.md: SEC-134, SEC-135), on a host of the test's own (stack_host.py) with the version before installed by its own installers, a real Docker and a real systemd. Its sandbox service alone is played
+"""One whole run of the migration script (REQUIREMENTS.md › Installation and running › The migration script: MIG-04, MIG-05, MIG-08 to MIG-10, MIG-13 to MIG-15, MIG-20; SECURITY.md: SEC-134, SEC-135), on a host of the test's own (stack_host.py) with the version before installed by its own installers, a real Docker and a real systemd. Its sandbox service alone is played
 (migrating.SERVICE), so that what is asked of it, and what ran meanwhile, is known; with the real one, and sessions that are resumed after it: test_stack_update.py. What it does where something goes otherwise, each on a host of its own: test_migration_cases.py. What it copies: test_migration_copy.py.
 
 The script runs once for the file, as root, from a copy of root's own; each test looks at what it said, did and left."""
 import re
+from contextlib import nullcontext
 
 import pytest
 
 from acceptance import stack_host
-from acceptance.migrating import (BIND, BROKER, DIRECTORIES, ENVIRONMENT, KEY, LAUNCHER, ORCHESTRATOR, OLD_UNITS, SCRIPT, SERVICES, SESSIONS, SWEEP, TOKENS, UNITS, WEB, container, differ, events, installed, left, listing, migrate, owned,
+from acceptance.migrating import (BIND, BROKER, DIRECTORIES, ENGINES, ENVIRONMENT, KEY, LAUNCHER, ORCHESTRATOR, OLD_UNITS, SCRIPT, SERVICES, SESSIONS, SWEEP, TOKENS, UNITS, WEB, container, differ, engine, events, installed, left, listing, migrate, owned,
                                   snapshot)
 from acceptance.stack_host import BEFORE, HOME, HOME_STATE as STATE, NAME
 
@@ -20,11 +21,6 @@ LIVE = [s for s in SESSIONS if s["live"]]
 TRAPS = ("json", "socket", "subprocess", "pathlib", "argparse")
 CONTAINERS = {"sandbox-000001": ("run", "1234"), "sandbox-aaaaaa": ("create", "1234"), "claude-sandbox-demo-777777": ("run", "1234"), "sandbox-of-otto": ("run", "1777"), "somebodys": ("run", "")}
 WRONG = {"not root": ({"by": NAME}, "root"), "no user of the host": ({"user": "ghost"}, "ghost"), "root": ({"user": "root"}, "root"), "another user than the broker's": ({"user": "otto"}, NAME)}
-
-# What Docker answers where the script asks it for a version, {why: (a command that says it, what the script's message then names)}: a `docker` before the host's own on root's PATH, which hands every other command on.
-OLD = "27.5.1"
-ENGINES = {"an older one": (f"""/usr/bin/docker "$@" | sed "s/$(/usr/bin/docker version --format '{{{{.Server.Version}}}}' | sed 's/[.]/[.]/g')/{OLD}/g" """, (OLD, "28.0")), "it fails": ("echo 'no answer' >&2; exit 1", ("no answer",)), "it says nothing": ("exit 0", ("28.0",))}
-STAND_IN = "/usr/local/sbin/docker"
 
 
 @pytest.fixture(scope="module")
@@ -50,15 +46,11 @@ systemctl --user daemon-reload; systemctl --user enable --now claude-sandboxes-o
         was = snapshot(h)
         h.refused = {}
         for why, how in {**{why: how for why, (how, _) in WRONG.items()}, **dict.fromkeys(ENGINES, {})}.items():
-            if why in ENGINES:
-                h.sh(f"cat >{STAND_IN} && chmod 755 {STAND_IN}", input=f"""#!/bin/sh
-case " $* " in *" version "*|*" info "*|*" --version "*|*" -v "*) {ENGINES[why][0]} ;; *) exec /usr/bin/docker "$@" ;; esac
-""")
             try:
-                done = migrate(h, **how)
+                with engine(h, why) if why in ENGINES else nullcontext():
+                    done = migrate(h, **how)
             except AssertionError as e:  # there is no script: each test says so
                 done = e
-            h.sh(f"rm -f {STAND_IN}")
             h.refused[why] = done, differ(was, was := snapshot(h)), events(h)
         h.before = listing(h, HOME)
         try:
@@ -98,14 +90,14 @@ def test_MIG_05_a_wrong_user_or_one_whose_broker_is_anothers_stops_it_before_it_
 
 
 @pytest.mark.parametrize("why", ENGINES)
-def test_INST_146_STK_15_a_docker_engine_older_than_28_or_of_no_known_version_stops_it_before_it_changes_anything(host, why):
-    """INST-146, STK-15, at which the installers of the new version would stop when the version before is gone: Docker's Engine is 27.5.1, or says no version: exit status 1 and a message that names the version found and the one needed, 28.0, or, where the question itself fails, why; every unit runs as it did, no session was asked to stop, and every file and container is as it was."""
+def test_MIG_20_a_docker_engine_older_than_28_or_of_no_known_version_stops_it_before_it_changes_anything(host, why):
+    """MIG-20: Docker's Engine is 27.5.1, the question for its version fails, or is answered with none: exit status 1 and a message that names the version found, where there is one, and the one needed, 28.0; every unit runs as it did, no session was asked to stop, and every file and container is as it was."""
     done, changed, heard = host.refused[why]
     if isinstance(done, AssertionError):
         raise done
-    assert done.status == 1 and all(its in done.said for its in ENGINES[why][1]) and "Traceback" not in done.said, f"INST-146: {why}: exit status {done.status}: {done.said[-1500:]}"
-    assert not changed, f"INST-146: {why}: {changed}"
-    assert not [e for e in heard if e["what"] in ("stop", "stopping")], f"INST-146: {why}: {[(e['what'], e['of']) for e in heard]}"
+    assert done.status == 1 and all(its in done.said for its in ENGINES[why][1]) and "Traceback" not in done.said, f"MIG-20: {why}: exit status {done.status}: {done.said[-1500:]}"
+    assert not changed, f"MIG-20: {why}: {changed}"
+    assert not [e for e in heard if e["what"] in ("stop", "stopping")], f"MIG-20: {why}: {[(e['what'], e['of']) for e in heard]}"
 
 
 def test_MIG_04_from_a_copy_of_roots_own_with_nothing_beside_it_and_nobody_to_answer_it_moves_all_in_one_run(migrated):

@@ -5,6 +5,7 @@ It moves an installation of the version before to what the integration branch ha
 directories stay, less that key and those tokens, and it names them with the command that removes them (MIG-15); and it says that lingering, where it is on, is needed no longer.
 
     migrate(host, …)            the command that migrates, on a host of the test's own (stack_host.py), as root: what it said. Named here alone
+    engine(host, why)           meanwhile Docker Engine is another version, or does not say which (ENGINES)
     names_the_script(…)         whether a refusal names that command (MIG-02, MIG-03)
     installed(host, …)          the version before, installed on `Host(of=BEFORE)` by its own two installers, this checkout then put in the place of its own (unless `update=False`), as `git pull` does; with `stand_in` its sandbox service is SERVICE, which has the sessions the test says, and whose unit and the others' say
                                 when they are stopped: events(host)
@@ -25,6 +26,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+from contextlib import contextmanager
 
 from acceptance.stack_host import BEFORE, GID, HOME, HOME_DATA as DATA, HOME_STATE as STATE, HOME_WORKSPACES as WORKSPACES, KEPT, NAME, PARTS as OF_THE_VOLUME, UID, VOLUME, Done, Host, at_home  # noqa: F401  (BEFORE: for the files that use this one)
 
@@ -51,6 +53,23 @@ def migrate(host, *args, user: str = NAME, by: str = "root", script: str = "", s
     where = script.rpartition("/")[0] if script else "/"
     command = f"cd {shlex.quote(where)} && {shlex.quote(of)} --user {shlex.quote(user)} {shlex.join(args)}"
     return host.run(f"script -qefc {shlex.quote(command)} {shlex.quote(shown)}" if shown else command, user=by, timeout=timeout)
+
+
+# What Docker answers where the script asks it for a version (MIG-20), {why: (a command that says it, what the script's message then names)}.
+ENGINES = {"an older one": ("""/usr/bin/docker "$@" | sed "s/$(/usr/bin/docker version --format '{{.Server.Version}}' | sed 's/[.]/[.]/g')/27.5.1/g" """, ("27.5.1", "28.0")), "it fails": ("echo 'no answer' >&2; exit 1", ("28.0",)), "it says nothing": ("exit 0", ("28.0",))}
+
+
+@contextmanager
+def engine(host, why: str):
+    """Meanwhile Docker answers as ENGINES has it: a `docker` before the host's own on root's PATH, which hands every other command on."""
+    at = "/usr/local/sbin/docker"
+    host.sh(f"cat >{at} && chmod 755 {at}", input=f"""#!/bin/sh
+case " $* " in *" version "*|*" info "*|*" --version "*|*" -v "*) {ENGINES[why][0]} ;; *) exec /usr/bin/docker "$@" ;; esac
+""")
+    try:
+        yield
+    finally:
+        host.sh(f"rm {at}")
 
 
 def names_the_script(said: str, root, user: str) -> bool:

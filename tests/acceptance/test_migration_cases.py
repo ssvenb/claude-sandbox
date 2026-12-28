@@ -6,7 +6,7 @@ import shlex
 import pytest
 
 from acceptance import stack_host
-from acceptance.migrating import BROKER, ENVIRONMENT, KEY, LAUNCHER, PLACE, SANDBOX_UNIT, SERVICES, SESSIONS, UNITS, container, differ, events, installed, left, listing, migrate, snapshot
+from acceptance.migrating import BROKER, ENVIRONMENT, KEY, LAUNCHER, PLACE, SANDBOX_UNIT, SERVICES, SESSIONS, UNITS, container, differ, engine, events, installed, left, listing, migrate, snapshot
 from acceptance.stack_host import BEFORE, HOME, HOME_STATE as STATE, NAME, UID, VOLUME
 
 
@@ -144,13 +144,16 @@ def test_MIG_13_the_sandbox_services_unit_goes_last_so_that_install_sh_refuses_u
 
 # --- MIG-14, MIG-13: little or nothing of the version before ------------------------------------------------------------------------------------------------
 
-def test_MIG_14_with_nothing_of_the_version_before_it_changes_nothing_and_with_the_broker_alone_it_removes_that(host):
-    """MIG-14: a host on which nothing of the sandbox was ever installed: the script says so, changes nothing and ends with exit status 0. MIG-13: then the install-host.sh of the version before was run and its ./install.sh never: the broker, which install-host.sh stops at (MIG-02), is removed; exit status 0."""
+def test_MIG_14_MIG_20_with_nothing_of_the_version_before_it_changes_nothing_and_with_the_broker_alone_it_removes_that(host):
+    """MIG-14: a host on which nothing of the sandbox was ever installed: the script says so, changes nothing and ends with exit status 0; MIG-20: also where Docker Engine is too old, of which it says nothing. MIG-13: then the install-host.sh of the version before was run and its ./install.sh never: the broker, which install-host.sh stops at (MIG-02), is removed; exit status 0."""
     host.updated()
     before = snapshot(host)
     done = migrate(host)
     assert done.status == 0 and re.search(r"\bnothing\b", done.said, re.I) and "/workspace" not in done.said, f"MIG-14: exit status {done.status}:\n{done.said[-1500:]}"
     assert not differ(before, snapshot(host)), f"MIG-14: {differ(before, snapshot(host))}"
+    with engine(host, "an older one"):
+        done = migrate(host)
+    assert done.status == 0 and "27.5.1" not in done.said and not differ(before, snapshot(host)), f"MIG-20: with nothing to move, exit status {done.status}:\n{done.said[-1500:]}"
     host.sh("git checkout --quiet HEAD~1 && git checkout --quiet -B main", user=NAME, env={"GIT_DIR": f"{host.checkout}/.git", "GIT_WORK_TREE": host.checkout})
     assert host.install_host().status == 0 and host.run(f"test -e {BROKER}/broker.py && ! test -e {BROKER}/stack.py").status == 0, "the check itself: the broker of the version before is not there"
     host.updated()

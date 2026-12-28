@@ -299,19 +299,48 @@ def test_orc_153_the_example_reviewer_stops_at_its_third_request_for_changes():
 # --- the quality engineer (examples/roles/quality-engineer.json) -----------------------------------
 
 def test_orc_136_the_example_quality_engineer_ends_its_turn_after_its_push_until_messaged_that_ci_finished():
-    """ORC-136 (changed): CI runs its acceptance tests on its push; end its turn after that push until it
+    """ORC-136 (changed): CI runs none of its acceptance tests on its push (CI-10); end its turn after that push until it
     is messaged that CI has finished on its head commit; then its final message names its head commit,
-    that CI run and every acceptance test it wrote, with whether it failed there and why."""
+    that CI run and every acceptance test it wrote, with whether it failed in its local run and why."""
     b = _briefing("quality-engineer")
-    assert "ci runs your acceptance tests on that push" in b
+    assert "ci runs none on a push" in b
+    assert "ci runs your acceptance tests on that push" not in b and "the tests of each `acceptance/` folder the branch changes" not in b, "ORC-136, CI-10: it still says that a push runs them"
     assert "gh run watch" not in b, "ORC-136: the quality engineer still watches its CI run"
     hit = [p for p in _paragraphs("quality-engineer") if re.search(r"\bpush\b", p) and ends_turn_until_messaged(p)]
     assert hit, "ORC-136: no bullet of the quality engineer's ends its turn after its push until it is messaged"
     assert any(re.search(r"\bci\b[^.;]*\bfinish[^.;]*\bhead commit", p) for p in hit), \
         f"ORC-136: until it is messaged that CI has finished on its head commit: {hit}"
-    final = near(b, "in your final message", 300)
-    for what in ("head commit", "ci run", "acceptance test", "failed there", "why"):
-        assert what in final, (what, final)
+    final = near(b, "in your final message", 400)
+    for what in ("head commit", "ci run", "acceptance test", "failed", r"\blocal(ly)?\b", "why"):
+        assert re.search(what, final), (what, final)
+
+
+NOT_RUN = r"\b(could not|couldn't|cannot|can't) run\b"
+
+
+def runs_locally_before_each_push(name, *words) -> list:
+    """The bullets that have the role run acceptance tests locally before each push, since CI runs none then, with all of `words`."""
+    return [p for p in _paragraphs(name) if all(re.search(w, p) for w in (r"\bbefore (each|every) push\b", r"\blocally\b", r"\bacceptance tests\b", r"\bci runs none on a push\b", *words))]
+
+
+def test_orc_306_the_example_quality_engineer_runs_its_new_and_changed_acceptance_tests_locally_before_each_push():
+    """ORC-306: since CI runs none on a push; its final message names each that it could not run there, and why."""
+    assert runs_locally_before_each_push("quality-engineer", r"\bnew\b", r"\bchanged\b"), "ORC-306"
+    final = near(_briefing("quality-engineer"), "in your final message", 400)
+    assert re.search(NOT_RUN + r"[^.]*\bwhy\b", final), f"ORC-306: {final}"
+
+
+def test_orc_307_the_example_coder_runs_the_acceptance_tests_of_what_it_touches_locally_before_each_push():
+    """ORC-307: those its task names among them, since CI runs none on a push; its message names each that it could not run there, and why."""
+    hit = runs_locally_before_each_push("coder", r"\btouch", r"\btask names\b")
+    assert hit and any(re.search(r"\bmessage\b[^.]*" + NOT_RUN + r"[^.]*\bwhy\b", p) for p in hit), f"ORC-307: {hit}"
+
+
+def test_orc_142_the_example_reviewer_compares_with_the_quality_engineers_local_run():
+    """ORC-142 (changed): the failing tests of that local run, which its task names, with the pull request's CI; blocking: an acceptance test that neither failed in it nor has a reason, or does not pass once the pull request is ready."""
+    said = _paragraphs("reviewer")
+    assert any(re.search(r"\btask names\b", p) and re.search(r"\blocal(ly)?\b", p) and "acceptance test" in p for p in said), "ORC-142: not that its task names the tests that failed in the local run"
+    assert any(re.search(r"neither failed in [^.;]*\blocal run\b", p) and "reason" in p and "ready for review" in p for p in said), "ORC-142: what counts as a blocking finding"
 
 
 # --- the requirements engineer (examples/roles/requirements-engineer.json) ------------------------

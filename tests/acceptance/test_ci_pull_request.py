@@ -529,7 +529,7 @@ def test_ci_10_a_push_starts_no_job_that_runs_an_acceptance_test(tmp_path, path)
     event = Event(tmp_path, [path], "push")
     started = [j for j in event.jobs if event.runs(j)]
     assert set(BESIDE) <= set(started) <= {"changes", *BESIDE, "unit", "spec"}, started
-    assert not [j for j in started if re.search(r"tests/\S*acceptance", re.sub(r"(?m)#.*$", "", event.jobs[j]))], "CI-10: a job that every push starts names an acceptance test"
+    assert not [j for j in started if re.search(r"tests/\S*acceptance", re.sub(r"(?m)#.*$|--ignore=\S+", "", event.jobs[j]))], "CI-10: a job that every push starts names an acceptance test"
     assert not {"integration", "acceptance", "real", "image"} & {kind for kinds in event.tested().values() for kind in kinds}
 
 
@@ -626,8 +626,11 @@ def test_spec_10_a_change_of_a_spec_folder_runs_the_model_check_for_it(tmp_path,
 @pytest.mark.parametrize("event", ["push", "pull_request"], ids=["a push", "a ready pull request"])
 @pytest.mark.parametrize("path", ITSELF)
 def test_spec_10_a_change_of_the_model_check_itself_runs_its_tests_and_every_check(tmp_path, path, event):
-    """SPEC-10: its code or tests, a solver pin, or its workflow."""
-    assert checks(Event(tmp_path, [path], event)) == (WHOLE, True)
+    """SPEC-10: its code or tests, a solver pin, or its workflow. CI-10: on a push without those of its acceptance/ folder, neither run nor collected."""
+    its = Event(tmp_path, [path], event)
+    assert checks(its) == (WHOLE, True)
+    calls = [c.split() for c in its.log.read_text().splitlines() if "pytest" in c]
+    assert calls and {"--ignore=spec/tests/acceptance" in c for c in calls} == {event == "push"}, calls
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"], ids=["a push", "a ready pull request"])

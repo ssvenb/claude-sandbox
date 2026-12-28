@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from support.harness import REPO
-from support.standins import AGENTS, PLUGINS
+from support.standins import AGENTS, AN_AGENT, PLUGINS
 
 # What a run reads of its checkout; the copy's .venv is this one's.
 LAUNCHER = (REPO / "run.sh").resolve().parent.relative_to(REPO).as_posix()  # the driver that run.sh is of
@@ -68,10 +68,22 @@ def checkout(dest: Path) -> Checkout:
     return Checkout(dest)
 
 
+# A run of the stand-in agent, with a token of its own type: a project's configuration, and what auth.json has.
+BASE = {"agent": AN_AGENT, "agentVersion": "1.2.3", "agents": {AN_AGENT: {"mount": False, "auth": "tok"}}}
+TOK = {"tok": {"type": "an-agent-token", "token": "t"}}
+
+
 def stood_in(dest: Path) -> Checkout:
-    """One with the stand-in plugins and agents (tests/stubs/) in place of this checkout's, copies that a test may change and add to."""
+    """One with the stand-in plugins and agents (tests/stubs/) in place of this checkout's, copies that a test may change and add to; the agent of a
+    group that names none (SET-48) is the stand-in."""
     made = Checkout(dest)
     for part, stubs in ((made.plugins, PLUGINS), (made.agents, AGENTS)):
         shutil.rmtree(part)
         shutil.copytree(stubs, part, ignore=IGNORE)
+    own = made.root / "src/interfaces/driver/host/kernel.json"  # the sandbox's own settings
+    said = json.loads(own.read_text())
+    for setting in said["settings"]:
+        if setting["key"] == "agent":
+            setting["default"] = AN_AGENT
+    own.write_text(json.dumps(said))
     return made

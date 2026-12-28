@@ -108,7 +108,7 @@ def test_SVC_44_SVC_45_a_job_without_a_run_goes_to_the_users_executor_with_no_en
     executor is sent the project's catalog and then the provider's job, `view-provide`, as `plugin:vault`: none with an
     environment (the executor's own is the job's), and neither naming a command."""
     home = daemon.home
-    catalog = {"agent": "claude", "repo": "", "plugins": [], "sources": [], "files": {}, "notes": [],
+    catalog = {"agent": "an-agent", "repo": "", "plugins": [], "sources": [], "files": {}, "notes": [],
                "providers": [{"plugin": "vault", "type": "widget-key", "answers": ["repo"], "gives": False}]}
     with Executor(home, "credentials") as executor:
         asking = Asked(home, "token", {"type": "widget-key", "project": "p"}, "plugin:asker")
@@ -255,14 +255,14 @@ def test_SVC_35_SVC_31_a_closed_runs_callers_have_1_s_more_and_its_executor_may_
 # --- SVC-31, SBX-04, JOB-14: the run's own job, on the sandbox service ----------------------------------------------
 
 IDLE = ["/bin/sleep", "60"]  # what the sandbox service starts as the run's executor (`executor`): the test is it
-AGENT_OF_RUN = f"agent:claude@{RUN}"
+AGENT_OF_RUN = f"agent:an-agent@{RUN}"
 SAMPLE = {"string": "a", "integer": 10, "number": 1, "boolean": False, "object": {}, "array": []}
 
 
 def with_its_job(home):
     """The run open on the sandbox service, the test its executor, sent the run's job: (the executor, the job)."""
-    said = open_run(home, RUN, {**ENV, "HOME": str(home), "RUN_ID": RUN[:6], "RUN_DATE": "20261224", "AGENT": "claude", "ENABLED_PLUGINS": ""},
-                    SANDBOX[1], agent="claude", plugins=[], executor=IDLE)
+    said = open_run(home, RUN, {**ENV, "HOME": str(home), "RUN_ID": RUN[:6], "RUN_DATE": "20261224", "AGENT": "an-agent", "ENABLED_PLUGINS": ""},
+                    SANDBOX[1], agent="an-agent", plugins=[], executor=IDLE)
     assert "ok" in said, said
     executor = Executor(home, SANDBOX[1], f"executor@{RUN}").ok()
     job = executor.job()
@@ -346,8 +346,8 @@ def test_JOB_14_an_executor_with_a_job_the_service_does_not_keep_is_refused_and_
     assert "ok" in closing.answer(), closing.said
     executor.close()
     let_go(home, RUN, SANDBOX[1])
-    said = open_run(home, RUN, {**ENV, "HOME": str(home), "RUN_ID": RUN[:6], "RUN_DATE": "20261224", "AGENT": "claude", "ENABLED_PLUGINS": ""},
-                    SANDBOX[1], agent="claude", plugins=[], executor=IDLE)
+    said = open_run(home, RUN, {**ENV, "HOME": str(home), "RUN_ID": RUN[:6], "RUN_DATE": "20261224", "AGENT": "an-agent", "ENABLED_PLUGINS": ""},
+                    SANDBOX[1], agent="an-agent", plugins=[], executor=IDLE)
     assert "ok" in said, said
     new = Executor(home, SANDBOX[1], f"executor@{RUN}").ok() if connected else None
     job = new.job() if connected else None
@@ -402,7 +402,7 @@ def polled(home, tmp_path):
     viewing = p.ask("refresh", {"project": PROJECT})
     second = executor.job()
     assert (second["kind"], second["args"], second["tokens"]) == ("catalog", [PROJECT], {}), second
-    executor.answer(second, {"ok": {"agent": "claude", "repo": "", "checkout": "/m/*-{run_id}", "sources": [], "files": {}, "notes": [],
+    executor.answer(second, {"ok": {"agent": "an-agent", "repo": "", "checkout": "/m/*-{run_id}", "sources": [], "files": {}, "notes": [],
                                     "providers": [], "plugins": [plugin("bell", True), plugin("mute", False), plugin("lamp", True)]}})
     assert "ok" in viewing.answer(), viewing.said
     yield p
@@ -443,23 +443,23 @@ def test_POLL_45_a_plugins_suggestion_is_the_json_its_job_prints_or_why_there_is
     """POLL-45: the driver asks for a plugin's suggestion: a job `suggest` with the plugin's name and the project group, as
     `plugin:<name>`, killed after 60 s, the setting's value (JSON text) on its standard input as data; its JSON object is
     the answer, and what kept it from one where it failed, or printed no object, the error."""
-    value = json.dumps({"kind": "github-app", "auth": "--not-a-flag; rm -rf /"})
-    asking = polled.ask("suggest", {"plugin": "token-auth", "group": "work", "value": value})
+    value = json.dumps({"kind": "a-token", "auth": "--not-a-flag; rm -rf /"})
+    asking = polled.ask("suggest", {"plugin": "a-plugin", "group": "work", "value": value})
     job = polled.executor.job()
-    assert (job["kind"], job["args"]) == ("suggest", ["token-auth", "work"]), job
+    assert (job["kind"], job["args"]) == ("suggest", ["a-plugin", "work"]), job
     assert job["input"] == value and job["timeout"] == 60 and job.get("env") is None, job
-    assert job["tokens"] == {"plugin:token-auth": token(polled.home, "plugin:token-auth")}, list(job["tokens"])
-    polled.executor.answer(job, {"permissions": {"issues": ["read", "write"]}})
-    assert asking.answer() == {"ok": {"permissions": {"issues": ["read", "write"]}}}
-    for printed, exit_, err, words in (("", 1, "no key for the App\n", "no key for the App"), (["a", "list"], 0, "", "token-auth")):
-        asking = polled.ask("suggest", {"plugin": "token-auth", "group": "work", "value": value})
+    assert job["tokens"] == {"plugin:a-plugin": token(polled.home, "plugin:a-plugin")}, list(job["tokens"])
+    polled.executor.answer(job, {"names": {"issues": ["read", "write"]}})
+    assert asking.answer() == {"ok": {"names": {"issues": ["read", "write"]}}}
+    for printed, exit_, err, words in (("", 1, "no key for the App\n", "no key for the App"), (["a", "list"], 0, "", "a-plugin")):
+        asking = polled.ask("suggest", {"plugin": "a-plugin", "group": "work", "value": value})
         polled.executor.answer(polled.executor.job(), printed, exit=exit_, err=err)
         failed(asking.answer(), "failed", words)
 
 
 # --- POLL-46, POLL-47: before the polling service knows its directories ----------------------------------------------
 
-NO_CATALOG = {"agent": "claude", "repo": "", "checkout": "/m/*-{run_id}", "sources": [], "files": {}, "notes": [], "providers": [], "plugins": []}
+NO_CATALOG = {"agent": "an-agent", "repo": "", "checkout": "/m/*-{run_id}", "sources": [], "files": {}, "notes": [], "providers": [], "plugins": []}
 
 
 class Unasked:

@@ -254,7 +254,7 @@ def start(run):
     assert (first["ro"], second["ro"]) == (False, True)
 
 
-NOT_ITS_OWN = {"another plugin's": "f'plugin/keeper/{run_id}/data'", "another run's": "'plugin/taker/ffffff/data'", "another run's home": "'home/claude/ffffff'",
+NOT_ITS_OWN = {"another plugin's": "f'plugin/keeper/{run_id}/data'", "another run's": "'plugin/taker/ffffff/data'", "another run's home": "'home/an-agent/ffffff'",
                "another project's data": "'data/other'", "a volume not made": "f'plugin/taker/{run_id}/none'", "a path": "'/etc'", "a path out": "'plugin/../../..'"}
 
 
@@ -263,7 +263,7 @@ def test_PLG_71_a_volume_the_hook_was_not_handed_stops_it_naming_the_volume(look
     """PLG-71: pass_volume of another plugin's volume of this run, another run's, another project's data, one nobody
     made, and a path of the host: the hook stops with an error message naming it, and the run before its container."""
     home = looked.sb.home
-    for place in (f"{PLUGINS}/taker/ffffff/data", ".local/state/claude-sandbox/agent/homes/claude/ffffff", ".local/share/claude-sandbox/data/other"):
+    for place in (f"{PLUGINS}/taker/ffffff/data", ".local/state/claude-sandbox/agent/homes/an-agent/ffffff", ".local/share/claude-sandbox/data/other"):
         (home / place).mkdir(parents=True)
     looked.cred.plugin("keeper", KEEPER, priority=10)
     looked.cred.plugin("taker", COMMON + f'''
@@ -296,7 +296,8 @@ def test_RTM_13_an_installations_files_are_used_where_they_lie(looked, mine):
 def register(api):
     api.on_home(lambda run: run.pass_volume(run.agent_home(), "/home/node/.mine"))
 ''')
-    done = looked.cred.ok(looked("data-mounts", config=mine.config))
+    looked.cred.plugin("keeps", 'def register(api):\n    api.on_start(lambda run: run.pass_data_dir("/data"))\n')
+    done = looked.cred.ok(looked("keeps", config=mine.config))
     [own], [bind] = done.at("/home/node/.mine"), done.at("/data")
     assert (own["source"], bind["source"]) == (str(old), str(data)), f"RTM-13: {own}, {bind}"
     assert text(own) == text(bind) == {"from-before": b"kept"}

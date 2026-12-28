@@ -28,7 +28,7 @@ from acceptance.services import (ADDRESSES, SANDBOX, STATE, TOKENS, ask, close_r
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
 RUN, RUN_ID = "0a1b2c-1a2b3c4d", "0a1b2c"
-RECORD = {"agent": "claude", "branch": "claude-code/20261223-0a1b2c", "project": "p", "started": "2026-12-23T10:00:00+00:00"}
+RECORD = {"agent": "an-agent", "branch": "an-agent/20261223-0a1b2c", "project": "p", "started": "2026-12-23T10:00:00+00:00"}
 OFFERS = {"p": {"model": "opus", "effort": "high", "commands": [{"name": "compact"}]}}
 
 
@@ -249,7 +249,7 @@ def test_SVC_36_forget_run_removes_what_the_service_keeps_of_the_run_but_its_rec
 
 # --- WEB-305: the plugins an open run started with ------------------------------------------------------------
 
-STARTED_WITH = {"ENABLED_PLUGINS": "git-workspace mermaid", "RUN_ID": RUN_ID, "GH_TOKEN": "hunter2-very-secret"}
+STARTED_WITH = {"ENABLED_PLUGINS": "one-plugin another-plugin", "RUN_ID": RUN_ID, "GH_TOKEN": "hunter2-very-secret"}
 
 
 def opened(records, env, run=RUN) -> None:
@@ -274,14 +274,14 @@ def test_WEB_305_run_plugins_answers_the_open_runs_plugins_and_nothing_else_of_i
     environment holds a secret); one that started with no plugin, an empty list; the same after a restart of the daemon."""
     other, bare = "f00000-1a2b3c4d", "f00001-1a2b3c4d"
     opened(records, STARTED_WITH)
-    opened(records, {**STARTED_WITH, "ENABLED_PLUGINS": "orchestrator"}, other)
+    opened(records, {**STARTED_WITH, "ENABLED_PLUGINS": "a-third"}, other)
     opened(records, {**STARTED_WITH, "ENABLED_PLUGINS": ""}, bare)
     for when in ("opened", "the daemon killed and started again"):
         if when != "opened":
             records.d.kill()
             records.d.start()
         said = [run_plugins(records, run) for run in (RUN, other, bare)]
-        assert said == [{"ok": ["git-workspace", "mermaid"]}, {"ok": ["orchestrator"]}, {"ok": []}], f"WEB-305: {when}: {said}"
+        assert said == [{"ok": ["one-plugin", "another-plugin"]}, {"ok": ["a-third"]}, {"ok": []}], f"WEB-305: {when}: {said}"
 
 
 def test_WEB_305_run_plugins_answers_null_where_no_such_run_is_open(records):
@@ -315,6 +315,6 @@ def test_WEB_305_the_service_client_asks_the_service_for_a_runs_plugins(records)
     assert asked.list() == [], "the client does not reach the service at its address"
     opened(records, STARTED_WITH)
     said = asked.run_plugins(RUN)
-    assert said == ["git-workspace", "mermaid"], f"WEB-305: the client answered {said} of an open run"
+    assert said == ["one-plugin", "another-plugin"], f"WEB-305: the client answered {said} of an open run"
     assert "ok" in close_run(records.home, RUN, SANDBOX[1])
     assert asked.run_plugins(RUN) is None

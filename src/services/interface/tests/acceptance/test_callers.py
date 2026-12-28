@@ -70,7 +70,7 @@ def test_SVC_27_each_op_declares_its_callers_among_those_there_are(each):
             assert op["callers"] == ["driver"], (name, op["callers"])
 
 
-@pytest.mark.parametrize("identity", ["agent:claude", f"executor@{RUN}", "executor", "holder@0a1b2c3d"])
+@pytest.mark.parametrize("identity", ["agent:an-agent", f"executor@{RUN}", "executor", "holder@0a1b2c3d"])
 def test_SVC_25_SVC_27_every_identitys_key_is_taken_and_refused_the_drivers_ops_naming_it(daemon, identity):
     """SVC-25: a connection made with the key of an agent's code without a run, a run's and the user's job executor and a
     session's holder is that caller's (a plugin's: test_service_interface.py; a container's: SVC-26, below);

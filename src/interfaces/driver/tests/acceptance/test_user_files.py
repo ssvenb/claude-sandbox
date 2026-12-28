@@ -1,5 +1,5 @@
 """Acceptance tests of what the services do with the user's own files after a run's start (REQUIREMENTS.md › Services › A run's plan and the user's
-own files: USR-04, USR-05, USR-09, USR-11; › Polling service: POLL-05, POLL-27, POLL-48; CRED-12, CPX-03; the plugin upstream-proxy's UPX-29, UPX-34; SECURITY.md: UPX-07), for part 4.2 of stage 4: they
+own files: USR-04, USR-05, USR-09, USR-11; › Polling service: POLL-05, POLL-27, POLL-48; CRED-12, CPX-03; UPX-29, UPX-34; SECURITY.md: UPX-07), for part 4.2 of stage 4: they
 have the user's executor look at them, and look at none themselves.
 
 Seen for the polling service and the credentials service with files that are nowhere: the paths a catalog's job names are of a directory there is not, so
@@ -20,7 +20,7 @@ import pytest
 
 
 from acceptance import google_stub, services
-from acceptance.checkout import checkout
+from acceptance.checkout import stood_in
 from acceptance.credproxy import Upstream, ok, open_run, request, served
 from acceptance.services import (CREDPROXY, EXECUTORS_LINES, POLL, Daemon, Executor, Processes, RunsExecutor, UsersExecutor, address_of, greeted, holds, state_dir,
                                  token, until)
@@ -79,7 +79,7 @@ class Polled:
         job = self.job("catalog")
         self.executor.answer(job, {"ok": catalog_of(agent, self.versions() if files is None else files)})
 
-    def taken(self, agent: str = "claude") -> None:
+    def taken(self, agent: str = "an-agent") -> None:
         """The project polled, its catalog made and its files watched."""
         first = self.ask()
         self.catalog(agent)
@@ -138,8 +138,8 @@ def test_USR_04_USR_05_POLL_05_the_polling_service_has_a_catalogs_files_watched_
     files = polled.files
     assert [s["args"] for s in files.starts] == [[]] and files.starts[0]["tokens"] == {} and files.starts[0].get("env") is None, files.starts
     assert files.seen == FILES, f"USR-09: watched without the versions the catalog was read at: {files.asked}"
-    assert polled.none(1.5) and viewed(polled.ask()) == "claude" and polled.none(1.5)
-    for path, agent, how in ((PROJECT, "copilot", {}), (SETTINGS, "deepseek", {}), (SETTINGS, "claude", {"version": None})):
+    assert polled.none(1.5) and viewed(polled.ask()) == "an-agent" and polled.none(1.5)
+    for path, agent, how in ((PROJECT, "another-agent", {}), (SETTINGS, "a-third", {}), (SETTINGS, "an-agent", {"version": None})):
         files.changed(path, **how)
         time.sleep(0.5)  # it is the service's by now
         later = polled.ask()
@@ -158,9 +158,9 @@ def test_USR_05_a_change_while_a_catalog_is_made_has_it_made_again(polled):
     polled.files.changed(PROJECT)
     time.sleep(0.5)
     polled.executor.answer(job, {"ok": catalog_of("of-the-earlier-content", read)})
-    polled.catalog("copilot")
+    polled.catalog("another-agent")
     viewed(asking)
-    assert viewed(polled.ask()) == "copilot", "USR-05: answered from a catalog of the file's earlier content"
+    assert viewed(polled.ask()) == "another-agent", "USR-05: answered from a catalog of the file's earlier content"
     assert polled.none(1)
 
 
@@ -171,9 +171,9 @@ def test_USR_09_a_file_that_changes_between_the_catalog_and_its_watch_has_the_ca
     job, read = polled.job("catalog"), polled.versions()
     polled.files.becomes(PROJECT)
     polled.executor.answer(job, {"ok": catalog_of("of-the-earlier-content", read)})
-    polled.catalog("copilot")
+    polled.catalog("another-agent")
     viewed(first)
-    assert until(lambda: viewed(polled.ask("get")) == "copilot", 15, 0.2), "USR-09: answered from a catalog of the file's earlier content"
+    assert until(lambda: viewed(polled.ask("get")) == "another-agent", 15, 0.2), "USR-09: answered from a catalog of the file's earlier content"
     assert polled.none(1.5), "USR-09: more than one catalog for one change"
 
 
@@ -187,7 +187,7 @@ def test_USR_09_with_its_executor_away_the_service_goes_on_with_what_it_has_and_
     events = polled.subscribed()
     polled.executor.close()
     for op in ("get", "refresh"):
-        assert viewed(polled.ask(op)) == "claude", f"USR-09: {op} with no executor connected"
+        assert viewed(polled.ask(op)) == "an-agent", f"USR-09: {op} with no executor connected"
     if meanwhile != "nothing":
         versions[PROJECT] = "changed-meanwhile" if meanwhile == "a-change" else None
     polled.executor = back(polled.home, POLL[1], versions)
@@ -197,14 +197,14 @@ def test_USR_09_with_its_executor_away_the_service_goes_on_with_what_it_has_and_
         assert until(lambda: {"project": "proj", "gone": True} in events, 15, 0.05), f"POLL-27: the subscriber is not told: {events}"
         return
     if meanwhile == "a-change":
-        polled.catalog("copilot")
-        assert until(lambda: viewed(polled.ask("get")) == "copilot", 15, 0.2), "USR-09: answered from the catalog of before the change"
+        polled.catalog("another-agent")
+        assert until(lambda: viewed(polled.ask("get")) == "another-agent", 15, 0.2), "USR-09: answered from the catalog of before the change"
     assert polled.none(1.5)
     polled.files.changed(SETTINGS)
     time.sleep(0.5)
     later = polled.ask()
-    polled.catalog("deepseek")
-    assert viewed(later) == "deepseek"
+    polled.catalog("a-third")
+    assert viewed(later) == "a-third"
 
 
 # --- POLL-48: whether a project's file is there ---------------------------------------------------------------------------
@@ -223,7 +223,7 @@ def test_POLL_48_POLL_03_a_project_that_is_not_polled_is_looked_for_before_anyth
     assert polled.none(1) and asking.said is None, f"POLL-48: answered before it is known whether the project is there: {asking.said}"
     assert polled.files.looks == [PROJECT], f"POLL-48: looked at {polled.files.looks}"
     polled.files.go_on()
-    polled.catalog("claude")
+    polled.catalog("an-agent")
 
 
 @pytest.mark.parametrize("op", OPS)
@@ -238,8 +238,8 @@ def test_POLL_48_POLL_25_a_project_whose_file_is_not_there_is_refused_and_asked_
     assert polled.none(1)
     polled.files.becomes(PROJECT)
     asking = polled.ask()
-    polled.catalog("claude")
-    assert viewed(asking) == "claude", "POLL-03: the project is refused though its file is there now"
+    polled.catalog("an-agent")
+    assert viewed(asking) == "an-agent", "POLL-03: the project is refused though its file is there now"
 
 
 def test_POLL_48_of_a_project_that_is_polled_the_executor_is_asked_nothing(polled):
@@ -255,7 +255,7 @@ def test_POLL_48_of_a_project_that_is_polled_the_executor_is_asked_nothing(polle
     assert len(polled.files.looks) == 1, f"POLL-48: looked again for a project it polls: {polled.files.looks}"
     polled.executor.close()
     began = time.monotonic()
-    assert viewed(polled.ask("get")) == "claude"
+    assert viewed(polled.ask("get")) == "an-agent"
     assert time.monotonic() - began < 5, "POLL-14: not answered from memory"
 
 
@@ -278,8 +278,8 @@ def test_POLL_48_JOB_06_with_no_executor_a_project_that_is_not_polled_is_neither
     assert asking.took >= 8, f"JOB-06: failed after {asking.took:.1f} s"  # 10 s from when the service had something for it
     polled.executor = back(polled.home, POLL[1], FILES)
     asking = polled.ask()
-    polled.catalog("claude")
-    assert viewed(asking) == "claude" and polled.files.looks
+    polled.catalog("an-agent")
+    assert viewed(asking) == "an-agent" and polled.files.looks
 
 
 # --- POLL-27: a project's file gone ------------------------------------------------------------------------------------------
@@ -297,7 +297,7 @@ def test_POLL_27_a_project_whose_file_is_gone_is_dropped_and_its_subscribers_tol
         polled.files.becomes(PROJECT, None)
         polled.files.changed(SETTINGS)
         job, files = polled.job("catalog"), polled.versions()
-        polled.executor.answer(job, {"ok": catalog_of("claude", files)} if by == "a-catalog" else {"error": "no such project", "files": files})
+        polled.executor.answer(job, {"ok": catalog_of("an-agent", files)} if by == "a-catalog" else {"error": "no such project", "files": files})
     for events in clients:
         assert until(lambda: {"project": "proj", "gone": True} in events, 15, 0.05), f"POLL-27: a subscriber is not told that the project is gone: {events}"
     looked = len(polled.files.looks)
@@ -322,8 +322,8 @@ def test_POLL_30_POLL_27_a_catalog_that_fails_with_the_project_there_keeps_it_an
     assert polled.files.seen == FILES, polled.files.asked
     assert polled.none(1)
     polled.files.changed(SETTINGS)
-    polled.catalog("copilot")
-    assert until(lambda: viewed(polled.ask("get")) == "copilot", 15, 0.2)
+    polled.catalog("another-agent")
+    assert until(lambda: viewed(polled.ask("get")) == "another-agent", 15, 0.2)
 
 
 # --- the credentials service ----------------------------------------------------------------------------------------------
@@ -344,7 +344,7 @@ class Minted:
                 continue
             job, files = said["start"], self.executor.files
             if job["kind"] == "catalog":
-                self.executor.answer(job, {"ok": {"agent": "claude", "repo": "", "plugins": [], "sources": [], "notes": [],
+                self.executor.answer(job, {"ok": {"agent": "an-agent", "repo": "", "plugins": [], "sources": [], "notes": [],
                                                   "files": {path: files.version(path) for path in FILES},
                                                   "providers": [{"plugin": "vault", "type": "widget-key", "answers": ["repo"], "gives": False}]}})
                 self.read()
@@ -444,7 +444,7 @@ class Routed:
         auth_file(tmp / "plan", {"k": {"type": "api-key", "key": stale}})
         env = {"HOME": str(home), "PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp / "plan")}
         open_run(home, RUN, env, entries=["k"])
-        self.door = served(home, f"plugin:p@{RUN}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
+        self.door = served(home, f"plugin:p@{RUN}", "a-set", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
                                                                       "auth": {"credential": "k"}}], env)["api"]
 
     def ask(self):
@@ -523,7 +523,7 @@ def provider(options, core):
             with open(options["log"], "a") as f:
                 f.write("asked\\n")
             if options.get("credential"):
-                held = core.credential(options["credential"], ("claude-token",), {"claude-token": ["token"]})["token"]
+                held = core.credential(options["credential"], ("an-agent-token",), {"an-agent-token": ["token"]})["token"]
             else:
                 held = open(options["token"]).read()
             return {"Authorization": "Bearer " + held}
@@ -540,7 +540,7 @@ def mine(home, upstream, tmp_path):
     """`mine(**options)`: a route of an agent `mine` of a checkout of the test's own, whose provider is PROVIDER, open on a credential proxy of that checkout with the
     run's real executor beside it: `.went()` the credential a request of the container's goes with, `.asked` how often the provider was asked, `.given` the
     file it takes its credential from; `run=False`: no executor of the run's, for the test to be it."""
-    copy = checkout(tmp_path / "checkout")
+    copy = stood_in(tmp_path / "checkout")
     folder = copy.agents / "mine"
     folder.mkdir()
     (folder / "provider.py").write_text(PROVIDER)
@@ -581,7 +581,7 @@ def mine(home, upstream, tmp_path):
     d.stop()
 
 
-LOGIN = f"{NOWHERE}/.credentials.json"
+LOGIN = f"{NOWHERE}/login.json"
 
 
 @pytest.mark.parametrize("answers", ["versions", "paths"])
@@ -630,7 +630,7 @@ def test_USR_09_a_login_that_changed_before_its_watch_or_with_no_executor_there_
 
 def entry_of(tokens: dict):
     """What the user's executor answers a `get` with, by `tokens` as it is then: {entry: its token}."""
-    return lambda name: {"get": name, "entry": {"type": "claude-token", "token": tokens[name]}, "files": {}, "host_files": {}} if name in tokens \
+    return lambda name: {"get": name, "entry": {"type": "an-agent-token", "token": tokens[name]}, "files": {}, "host_files": {}} if name in tokens \
         else {"get": name, "error": f"No authentication '{name}'"}
 
 
@@ -655,7 +655,7 @@ def test_CPX_03_UPX_29_a_provider_is_handed_the_entry_its_options_name_and_asked
                     start = run.job()
                     assert start["kind"] == "credential-provider" and not holds(json.dumps(start["args"]), held), start["kind"]
                     handed = json.loads(start.get("input") or "null")
-                    assert isinstance(handed, dict) and handed.get("entry") == {"type": "claude-token", "token": held}, "CPX-03: the job is not handed the entry"
+                    assert isinstance(handed, dict) and handed.get("entry") == {"type": "an-agent-token", "token": held}, "CPX-03: the job is not handed the entry"
                     run.answer(start, {"headers": {"Authorization": f"Bearer {held}"}, "reuse": 3000, "files": {}})
                 asking.join(30)
                 assert got == [(200, held)], f"CPX-03: {[status for status, _ in got]}"
@@ -686,19 +686,19 @@ def test_CPX_03_a_provider_whose_options_name_no_authentication_is_handed_none(h
 
 
 def test_CPX_03_a_changed_token_of_a_running_run_goes_with_the_very_next_request(home, mine):
-    """CPX-03, UPX-29: the run's agent is on a `claude-token`, both executors the real ones: the entry changed in the user's authentication file, the very next request
+    """CPX-03, UPX-29: the run's agent is on a `an-agent-token`, both executors the real ones: the entry changed in the user's authentication file, the very next request
     goes with the new token, each time; unchanged, the provider is not asked again. UPX-07: the token is on no command line, in no environment and in nothing the
     proxy or the executor says."""
     settings = home / ".config/claude-sandbox"
     tokens = [f"secret-{os.urandom(12).hex()}" for _ in range(3)]
-    auth_file(settings, {"tok": {"type": "claude-token", "token": tokens[0]}})
+    auth_file(settings, {"tok": {"type": "an-agent-token", "token": tokens[0]}})
     executor = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}, root=mine.root).start()
     try:
         with Processes() as seen:
             route = mine(credential="tok")
             assert until(lambda: route.request()[0] == 200, 30, 0.5), f"CPX-03: {route.request()}"
             for n, held in enumerate(tokens):
-                auth_file(settings, {"tok": {"type": "claude-token", "token": held}, "other": {"type": "api-key", "key": f"k{n}"}})
+                auth_file(settings, {"tok": {"type": "an-agent-token", "token": held}, "other": {"type": "api-key", "key": f"k{n}"}})
                 assert route.went() == held, f"CPX-03: the request after the entry changed (the {n}. time) goes with the token of before"
                 times = route.asked
                 assert route.went() == held and route.asked == times, "CPX-03: the provider is asked again though its entry is the same"
@@ -724,7 +724,7 @@ def test_USR_04_the_proxy_asks_for_an_entry_where_the_runs_driver_had_it(home, p
         users.files.gives = lambda name: {"get": name, "entry": {"type": "api-key", "key": "the-drivers"}, "files": {}, "host_files": {}}
         for run, theirs in ((RUN, user), ("0d1e2f-5e6f7a8b", {})):
             ok(services.open_run(home, run, env, CREDPROXY[1], user={**theirs, "entries": ["k"]}), "open_run")
-            door = served(home, f"plugin:p@{run}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
+            door = served(home, f"plugin:p@{run}", "a-set", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
                                                                       "auth": {"credential": "k"}}], env)["api"]
             before = len(users.files.asked)
             assert request(door, "GET", "/v1").status == 200 and upstream.seen[-1]["headers"].get("authorization") == "Bearer the-drivers"
@@ -786,7 +786,7 @@ def test_USR_11_USR_01_a_google_routes_login_is_what_the_users_executor_gave_and
             users.files.gives = lambda name: {"get": name, "entry": entry, "files": {},
                                               "host_files": {ADC: base64.b64encode(key.encode()).decode()} if given else {}}
             open_run(home, RUN, env, entries=["g"])
-            door = served(home, f"plugin:p@{RUN}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
+            door = served(home, f"plugin:p@{RUN}", "a-set", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
                                                                       "auth": {"credential": "g"}}], env)["api"]
             if given:
                 lying.unlink()
@@ -818,7 +818,7 @@ def on_google(home, upstream, **env) -> Path:
     """A run whose route is on the entry `g`: the route, as its agent's container has it."""
     env = {"HOME": str(home), "PATH": os.environ["PATH"], **env}
     open_run(home, RUN, env, entries=["g"])
-    return served(home, f"plugin:p@{RUN}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox", "auth": {"credential": "g"}}], env)["api"]
+    return served(home, f"plugin:p@{RUN}", "a-set", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox", "auth": {"credential": "g"}}], env)["api"]
 
 
 @pytest.mark.parametrize("held", ["its-credential-file", "the-users-google-login"])

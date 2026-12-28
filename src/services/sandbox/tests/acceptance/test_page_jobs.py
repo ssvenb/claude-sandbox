@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.checkout import checkout
+from acceptance.checkout import stood_in
 from acceptance.services import (EXECUTOR, SANDBOX, STATE, Daemon, Executor, Hold, alive, ask, close_run,
                                  executor_command, has_executor, open_run, token, until)
 
@@ -107,7 +107,7 @@ else:
 class Pages:
     def __init__(self, home, tmp: Path, docker: dict):
         self.home, self.log_file = home, tmp / "pages.log"
-        self.copy = checkout(tmp / "checkout")
+        self.copy = stood_in(tmp / "checkout")
         assert has_executor(self.copy.root), f"JOB-01: no job executor ({EXECUTOR})"
         for name in ("pages", "other"):
             folder = self.copy.plugin(name, {"priority": 50, "scope": "project"}, PLUGIN)
@@ -116,13 +116,13 @@ class Pages:
         self.mirror = home / f".agent-workspaces/proj-20261224-{RUN_ID}"
         self.mirror.mkdir(parents=True)
         self.daemon = Daemon(home, {**os.environ, "HOME": str(home), **docker}, name=SANDBOX[1], folder=SANDBOX[0], root=self.copy.root).start()
-        self.env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUN_ID": RUN_ID, "RUN_DATE": "20261224", "AGENT": "claude",
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUN_ID": RUN_ID, "RUN_DATE": "20261224", "AGENT": "an-agent",
                     "ENABLED_PLUGINS": "pages", "OF_THE_RUN": "a value of the run's"}
 
     def open(self, run: str = RUN) -> None:
         """The run open with its executor, started with the plugin `pages` alone, its mirror known; its job waits for a `go`."""
         run_id = run.partition("-")[0]
-        said = open_run(self.home, run, {**self.env, "RUN_ID": run_id}, SANDBOX[1], agent="claude", plugins=[{"name": "pages", "sibling": False}],
+        said = open_run(self.home, run, {**self.env, "RUN_ID": run_id}, SANDBOX[1], agent="an-agent", plugins=[{"name": "pages", "sibling": False}],
                         executor=executor_command(self.copy.root))
         assert "ok" in said, said
         said = ask(self.home, "workspace_mirror", {}, f"plugin:pages@{run}", SANDBOX[1])
@@ -233,7 +233,7 @@ def test_MIR_07_the_job_the_service_sends_for_a_page_command_names_no_path(home,
     """MIR-07, SBX-22: what goes to the run's executor (ARCHITECTURE.md: `page-command PLUGIN NAME [ARG]`): these three words, and nothing of the mirror's place in its input, its environment or anywhere else of it."""
     p = Pages(home, tmp_path, docker_env)
     try:
-        said = open_run(home, RUN, p.env, SANDBOX[1], agent="claude", plugins=[{"name": "pages", "sibling": False}])
+        said = open_run(home, RUN, p.env, SANDBOX[1], agent="an-agent", plugins=[{"name": "pages", "sibling": False}])
         assert "ok" in said, said
         assert ask(home, "workspace_mirror", {}, f"plugin:pages@{RUN}", SANDBOX[1]) == {"ok": f"workspace/{RUN_ID}"}
         with Executor(home, SANDBOX[1], f"executor@{RUN}") as executor, ThreadPoolExecutor(1) as one:
@@ -251,7 +251,7 @@ def test_SBX_22_MIR_09_a_run_without_a_mirror_runs_no_page_command(home, tmp_pat
     """SBX-22, MIR-09: a run whose hooks asked for no mirror: `not_found`, and nothing run, though its plugin declares the command."""
     p = Pages(home, tmp_path, docker_env)
     try:
-        said = open_run(home, RUN, p.env, SANDBOX[1], agent="claude", plugins=[{"name": "pages", "sibling": False}], executor=executor_command(p.copy.root))
+        said = open_run(home, RUN, p.env, SANDBOX[1], agent="an-agent", plugins=[{"name": "pages", "sibling": False}], executor=executor_command(p.copy.root))
         assert "ok" in said, said
         p.error("page_command", "not_found", run=RUN, plugin="pages", name="who")
         assert p.log() == []
@@ -391,7 +391,7 @@ def test_SBX_23_the_job_the_service_sends_for_a_page_server_and_the_line_it_goes
     parts, as output does: the service answers once it has the whole line, with the address and the port of that line."""
     p = Pages(home, tmp_path, docker_env)
     try:
-        said = open_run(home, RUN, p.env, SANDBOX[1], agent="claude", plugins=[{"name": "pages", "sibling": False}])
+        said = open_run(home, RUN, p.env, SANDBOX[1], agent="an-agent", plugins=[{"name": "pages", "sibling": False}])
         assert "ok" in said, said
         with Executor(home, SANDBOX[1], f"executor@{RUN}") as executor, ThreadPoolExecutor(1) as one:
             asked = one.submit(p.ask, "page_server", run=RUN, plugin="pages")

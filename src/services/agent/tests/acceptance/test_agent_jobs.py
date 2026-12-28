@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.checkout import checkout
+from acceptance.checkout import stood_in
 from acceptance.services import (ADDRESSES, AGENT, ENVIRONMENT, EXECUTOR, EXECUTORS_LINES, STATE, Daemon, UsersExecutor,
                                  address_of, ask, close_run, greeted, has_executor, open_run, token, until)
 from acceptance.sign_ins import CODE, LOGIN, Alone, Container
@@ -34,7 +34,7 @@ RUN = f"{RUN_ID}-1a2b3c4d"
 LINK = "https://sign.in.example/oauth?state=x1"
 MANIFEST = {"name": "mine", "title": "Mine", "takes": ["model"], "signedIn": ["mine-cli", "status"], "signIn": ["mine-cli", "login"],
             "suggest": ["mine-cli", "suggest"], "models": ["mine-cli", "models"],
-            "settings": [{"key": "homeDir", "env": "MINE_HOME_DIR", "type": "path", "scope": "system", "label": "Config directory", "description": "where the CLI keeps its files"}],
+            "settings": [{"key": "place", "env": "MINE_HOME_DIR", "type": "path", "scope": "system", "label": "Config directory", "description": "where the CLI keeps its files"}],
             "userFiles": [{"env": "MINE_HOME_DIR", "default": "~/.mine", "kind": "directory", "writes": ["login.json"]}, {"default": "~/.mine.json", "kind": "file"}],
             "authTypes": {"mine-token": {"required": ["token"], "optional": [], "secrets": ["token"]}}}
 CLI = '''#!%(python)s
@@ -91,7 +91,7 @@ class Agents:
 
     def __init__(self, home: Path, tmp: Path, **environment):
         self.home, self.log_file = home, tmp / "agents.log"
-        self.copy = checkout(tmp / "checkout")
+        self.copy = stood_in(tmp / "checkout")
         assert has_executor(self.copy.root), f"JOB-01: no job executor ({EXECUTOR})"
         self.copy.agent("mine", MANIFEST, AGENT_PY % {"log": str(self.log_file)})
         (bin_ := home / "bin").mkdir()
@@ -263,7 +263,7 @@ def test_SBX_59_WEB_250_without_an_image_the_check_cannot_tell(agents):
 def test_USR_23_AGS_08_the_login_the_container_left_is_in_the_users_file_and_no_other_file_is_another(agents):
     """USR-23, AGS-08: the login file has what the container left, its own other keys kept, for the user alone; no other file of the user's is another; a sign-in where there was no file makes it."""
     new = json.loads(LOGIN)
-    for before in (None, {"claudeAiOauth": {"accessToken": "of-before"}, "mcpOAuth": {"of": "the user's"}}):
+    for before in (None, {"oauth": {"accessToken": "of-before"}, "mcpOAuth": {"of": "the user's"}}):
         agents.login.unlink(missing_ok=True)
         if before is not None:
             agents.signed(json.dumps(before))
@@ -311,7 +311,7 @@ def test_AGS_16_USR_17_the_login_file_is_in_the_directory_this_machines_settings
     other = agents.home / "elsewhere"
     other.mkdir(mode=0o700)
     agents.signed('{"of": "the default"}')
-    agents.configured(homeDir=str(other))
+    agents.configured(place=str(other))
     assert agents.ok("signed_in", agent="mine") is False and agents.container.asked == [], "AGS-17: the check goes by the default's file"
     agents.link()
     assert agents.ok("sign_in_code", agent="mine", code=CODE) == ""

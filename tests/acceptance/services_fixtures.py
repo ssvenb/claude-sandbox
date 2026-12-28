@@ -20,6 +20,8 @@ from pathlib import Path
 import pytest
 
 from acceptance.services import Daemon, credentials_service, docker_env, own_block, prepare, pytest_runtest_call, stand_in_docker  # noqa: F401
+from support.standins import AN_AGENT
+from acceptance.checkout import BASE, TOK, stood_in
 from acceptance.services import hand_docker, handed_to_docker, needs_services
 from acceptance.services import agents_container, settings_of
 
@@ -66,8 +68,6 @@ def args_for(ops):
 
 # --- a run end to end, with plugins of the test's own --------------------------------------------------
 
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
-
 # The sandbox's container, stood in for: what the run mounted at /run/credentials as the container
 # finds it (the bind, each file's text and mode, the directory's mode and owner), into $SEEN; then,
 # where $HOLD is set, it lasts until that file is there, having said so in $UP.
@@ -104,9 +104,9 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
     import sys
     from support.harness import FakeDocker
 
-    from acceptance.checkout import checkout
     from interfaces.driver.host import views
-    copy = checkout(sb.tmp / "checkout")
+    copy = stood_in(sb.tmp / "checkout")
+    sb.roots(copy.plugins, copy.agents)  # by whose manifests this process cuts a configuration into its files (sb.config)
     if credentials_service is not None:
         credentials_service.root = copy.root
     monkeypatch.setattr(views, "JOB", copy.job)
@@ -114,7 +114,7 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
     sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(settings_of(sb)), LOG=str(sb.tmp / "log.jsonl"),
                   SEEN=str(sb.tmp / "seen.json"), UP=str(sb.tmp / "up"))
     auth = settings_of(sb) / "auth.json"
-    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    auth.write_text(json.dumps(TOK))
     auth.chmod(0o600)
     sb.docker(on_start=handed_to_docker(sb) + f'"{sys.executable}" -I "{sb.tmp / "seen.py"}"\n',
               on_build=f'date +%s.%N >"{sb.tmp / "built"}"\n')
@@ -214,14 +214,14 @@ def agent_service(home):
 
 @pytest.fixture
 def mine(cred):
-    """`mine(agent_py)`: an agent `mine` of the run's checkout (claude's files, its own agent.py);
+    """`mine(agent_py)`: an agent `mine` of the run's checkout (the stand-in's files, its own agent.py);
     `mine.config`: the run's configuration that picks it (pass as cred(..., config=mine.config))."""
     import shutil
 
     def add(agent_py):
         target = cred.copy.agents / "mine"
         if not target.exists():
-            shutil.copytree(cred.copy.agents / "claude", target, ignore=shutil.ignore_patterns("agent.py", "tests"))
+            shutil.copytree(cred.copy.agents / AN_AGENT, target, ignore=shutil.ignore_patterns("agent.py", "tests"))
             manifest = json.loads((target / "agent.json").read_text())  # what of the user's its code may have copied: the directory a test names (USR-17, AGS-14)
             (target / "agent.json").write_text(json.dumps({**manifest, "userFiles": [{"env": "USER_SRC", "kind": "directory"}]}))
         (target / "agent.py").write_text(agent_py)

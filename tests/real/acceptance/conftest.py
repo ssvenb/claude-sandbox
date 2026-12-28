@@ -1,10 +1,14 @@
 """Fixtures of the acceptance tests of the real plugins, agents and drivers together (CI-54): the shared ones (tests/acceptance/), over this checkout's own."""
+import json
 import shutil
 
 import pytest
 
-from acceptance.checkout import AGENTS, checkout
+from support.harness import REPO
+
+from acceptance.checkout import AGENTS, IGNORE, checkout
 from acceptance.interfaces_fixtures import Configured, credentials_service, machine, pytest_runtest_call  # noqa: F401
+from acceptance.services_fixtures import cred as stood_in_cred, settings_of  # noqa: F401
 
 
 @pytest.fixture
@@ -21,3 +25,13 @@ def configured(sb, short_tmp, own_checkout):
     shutil.copytree(AGENTS, own_checkout.agents, dirs_exist_ok=True)
     sb.roots(own_checkout.plugins, own_checkout.agents)
     return Configured(sb, short_tmp, own_checkout)
+
+
+@pytest.fixture
+def cred(stood_in_cred):  # noqa: F811
+    """A run of a checkout of the test's own (services_fixtures.py), of the real plugins and agents."""
+    for part in ("plugins", "agents"):
+        shutil.rmtree(stood_in_cred.copy.root / part)
+        shutil.copytree(REPO / part, stood_in_cred.copy.root / part, ignore=IGNORE)
+    (settings_of(stood_in_cred.sb) / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    return stood_in_cred

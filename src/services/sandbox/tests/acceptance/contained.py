@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 from support.harness import load
+from acceptance.checkout import BASE
 
 from acceptance import real_docker
 from acceptance.services import EXECUTOR, needs_services, until
@@ -270,7 +271,7 @@ class Contained(networks.Runs):
     def __init__(self, cred):
         super().__init__(cred)
         self.tmp, self.project = cred.sb.tmp, f"contained-{os.urandom(4).hex()}"
-        self.config = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
+        self.config = BASE
         cred.plugin("contained", PASSES.format(secret=SECRET))
         docker = cred.sb.bin / "docker"
         docker.write_text(DOCKER.replace("{docker}", shutil.which("docker", path=os.environ["PATH"])).replace("{tmp}", str(self.tmp)))

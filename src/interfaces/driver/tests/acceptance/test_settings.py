@@ -15,6 +15,7 @@ import threading
 import pytest
 
 from acceptance.planning import texts
+from acceptance.checkout import stood_in
 from acceptance.services import SANDBOX, Daemon, Executor, UsersExecutor, ask, holds, stand_in_docker, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -26,9 +27,10 @@ KEY, TOKEN = "ak-5ecret-of-key", "sk-ant-5ecret-of-tok"
 BODY = "MIIEsecretbytes-of-the-key"
 PEM = f"-----BEGIN RSA PRIVATE KEY-----\n{BODY}\n-----END RSA PRIVATE KEY-----\n".encode()
 PUT_THERE = 1_700_000_000  # 2023-11-14: when the entry's file was
-AUTH = {"tok": {"type": "claude-token", "token": TOKEN}, "key": {"type": "api-key", "key": KEY}, "coder": {"type": "github-app", "appId": "123"}}
+TYPES = {"a-key": {"required": ["key"], "optional": [], "secrets": ["key"]}, "an-app": {"required": ["appId", "privateKeyFile"], "optional": [], "secrets": []}}
+AUTH = {"tok": {"type": "an-agent-token", "token": TOKEN}, "key": {"type": "a-key", "key": KEY}, "coder": {"type": "an-app", "appId": "123"}}
 CONTENT = {
-    "system": {"groups": ["g", "h"], "agents": {"claude": {"homeMount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}},
+    "system": {"groups": ["g", "h"], "agents": {"an-agent": {"mount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}},
     "group:g": {"agentProfile": "p", "branchPrefix": "team"},
     "project:p": {"group": "g", "repo": "https://github.com/o/p.git"},
     "project:q": {"group": "g"},
@@ -41,7 +43,7 @@ OTHER = {
     "group:g": {"agentProfile": "p", "branchPrefix": "others"},
     "project:p": {"group": "h", "repo": "https://github.com/o/other.git"},
     "roles": {**CONTENT["roles"], "coder": {"description": "Writes it."}},
-    "auth": {"tok": {"type": "claude-token", "token": MASKED}, "key": {"type": "api-key", "key": "ak-another"}, "coder": {"type": "github-app", "appId": "456"}},
+    "auth": {"tok": {"type": "an-agent-token", "token": MASKED}, "key": {"type": "a-key", "key": "ak-another"}, "coder": {"type": "an-app", "appId": "456"}},
 }
 SAVED = {**OTHER, "auth": {**OTHER["auth"], "tok": AUTH["tok"]}}
 
@@ -88,17 +90,19 @@ class Files:
 
 
 @pytest.fixture
-def sandbox_service(home):
+def sandbox_service(home, tmp_path):
+    copy = stood_in(tmp_path / "checkout")
+    copy.plugin("types", {"name": "types", "description": "Types of its own.", "scope": "project", "priority": 90, "settings": [], "authTypes": TYPES})
     laid(home / ".config/claude-sandbox")
     with stand_in_docker() as env:
-        d = Daemon(home, {**os.environ, "HOME": str(home), **env}, name=SANDBOX[1], folder=SANDBOX[0])
+        d = Daemon(home, {**os.environ, "HOME": str(home), **env}, name=SANDBOX[1], folder=SANDBOX[0], root=copy.root)
         yield d.start()
         d.stop()
 
 
 @pytest.fixture
 def files(home, sandbox_service):
-    executor = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}).start()
+    executor = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}, root=sandbox_service.root).start()
     yield Files(home, sandbox_service, executor)
     executor.stop()
 
@@ -141,7 +145,7 @@ def test_SEC_129_USR_19_the_settings_are_the_drivers_alone_to_ask_for(files):
     assert "settings" in ops, f"USR-19: the sandbox service has no op `settings`, but {sorted(ops)}"
     assert ops["settings"]["callers"] == ["driver"], f"SEC-129: it is for {ops['settings']['callers']}"
     before, run = files.all(), "0a1b2c-1a2b3c4d"
-    for who in (f"plugin:github@{run}", f"agent:claude@{run}", "plugin:github", "agent:claude", f"container@{run}", f"sibling@{run}", f"executor@{run}", "executor", "holder@0a1b2c3d"):
+    for who in (f"plugin:a-plugin@{run}", f"agent:an-agent@{run}", "plugin:a-plugin", "agent:an-agent", f"container@{run}", f"sibling@{run}", f"executor@{run}", "executor", "holder@0a1b2c3d"):
         for what in ({"read": "auth"}, {"save": "group:g", "value": OTHER["group:g"]}):
             said = ask(files.home, "settings", what, who, SANDBOX[1])
             assert said.get("error", {}).get("kind") == "refused" and who in said["error"]["message"] and "settings" in said["error"]["message"], f"SEC-129: {who} is answered {str(said)[:800]}"
@@ -201,7 +205,7 @@ def test_SEC_126_AUTH_05_AUTH_28_an_authentication_file_that_is_refused_is_named
     if how == "open-to-others":
         file.chmod(0o644)
     else:
-        file.write_text(f'{{"key": {{"type": "api-key", "key": "{KEY}"' if how == "no-json" else json.dumps([KEY, TOKEN] if how == "no-object" else {"key": KEY}))
+        file.write_text(f'{{"key": {{"type": "a-key", "key": "{KEY}"' if how == "no-json" else json.dumps([KEY, TOKEN] if how == "no-object" else {"key": KEY}))
     error = files.error(read="auth")
     no_secret(error)
     assert str(file) in error["message"], f"AUTH-05: the file is not named: {error}"
@@ -251,13 +255,13 @@ def test_AUTH_13_SEC_126_a_secret_saved_as_it_was_shown_stays_and_none_is_answer
     """AUTH-13, SEC-126, USR-19: an entry saved with `(saved, not shown)` for its secret keeps the one it has; one typed anew is saved and not shown again; a new entry with it, for which there is none saved, is refused, naming it, and the
     file stays as it is."""
     typed = "ak-typed-just-now"
-    no_secret(files.ask(save="auth", value={**AUTH, "tok": {"type": "claude-token", "token": MASKED}, "key": {"type": "api-key", "key": typed}}), typed)
-    assert files.held("auth") == {**AUTH, "key": {"type": "api-key", "key": typed}}
+    no_secret(files.ask(save="auth", value={**AUTH, "tok": {"type": "an-agent-token", "token": MASKED}, "key": {"type": "a-key", "key": typed}}), typed)
+    assert files.held("auth") == {**AUTH, "key": {"type": "a-key", "key": typed}}
     said = files.ok(read="auth")
     no_secret(said, typed)
     held = files.dir / "auth.json"
     before = held.read_bytes()
-    error = files.error(save="auth", value={**entries(said, set(AUTH)), "renamed": {"type": "api-key", "key": MASKED}})
+    error = files.error(save="auth", value={**entries(said, set(AUTH)), "renamed": {"type": "a-key", "key": MASKED}})
     no_secret(error, typed)
     assert "renamed" in error["message"] and held.read_bytes() == before, f"AUTH-13: {error}"
 
@@ -269,7 +273,7 @@ REFUSED = {  # what is saved, and what the refusal has to name
     "groups-that-are-none": ("system", {**CONTENT["system"], "groups": "g"}, "groups"),
     "a-role-with-what-is-none-of-its": ("roles", {"r": {"nonsense": 1}}, "nonsense"),
     "an-authentication-of-no-type": ("auth", {**OTHER["auth"], "odd": {"type": "no-such-type", "key": "x"}}, "odd"),
-    "an-authentication-named-that-is-none": ("system", {**CONTENT["system"], "agents": {"claude": {"profiles": [{"name": "p", "auth": "no-such-entry"}]}}}, "no-such-entry"),
+    "an-authentication-named-that-is-none": ("system", {**CONTENT["system"], "agents": {"an-agent": {"profiles": [{"name": "p", "auth": "no-such-entry"}]}}}, "no-such-entry"),
 }
 
 

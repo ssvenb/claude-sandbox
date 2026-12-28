@@ -123,7 +123,7 @@ def test_SEC_86_SEC_87_SEC_88_LOG_30_the_credential_proxy_logs_no_secret_query_o
     upstream = Upstream(b'{"answer": "RESPONSEBODYSECRET"}')
     try:
         assert "ok" in open_run(home, RUN, {"HOME": str(home), "PATH": os.environ["PATH"]}, CREDPROXY[1])
-        door = served(home, f"plugin:upstream-proxy@{RUN}", "upstream-proxy",
+        door = served(home, f"plugin:a-plugin@{RUN}", "a-set",
                       [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox"}],
                       {"HOME": str(home), "PATH": os.environ["PATH"]})["api"]
         before = len([i for i in lines(d.said()) if i[1] != "DEBUG"])
@@ -157,7 +157,7 @@ def test_LOG_14_the_forwarders_lines_are_in_LOG_10s_format_with_LOG_12s_levels(h
     started(daemon_of(home, CREDPROXY))
     assert "ok" in open_run(home, RUN, {"HOME": str(home), "PATH": os.environ["PATH"]}, CREDPROXY[1])
     port = BLOCKS[-1].first + len(PORTS)  # a port of the test's own: no service runs here
-    with Forwarding(home, RUN, {"upstream-proxy": f"{port} api 1\n"}, **({"CLAUDE_SANDBOX_LOG": "debug"} if debug else {})).ok() as there:
+    with Forwarding(home, RUN, {"a-set": f"{port} api 1\n"}, **({"CLAUDE_SANDBOX_LOG": "debug"} if debug else {})).ok() as there:
         for _ in range(2):
             with socket.create_connection(("127.0.0.1", port), timeout=60) as c:
                 try:

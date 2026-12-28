@@ -13,6 +13,7 @@ import pytest
 
 
 from acceptance.services import KEY, PORTS, SANDBOX, STATE, Hold, address_of, close_run, greeted, open_run, token, until
+from acceptance.stack_stub import DRIVERS
 
 from acceptance import runtime_port as rt
 
@@ -158,7 +159,7 @@ def test_SBX_08_a_helper_for_a_path_or_a_port_of_the_host_is_there_no_more_than_
 
 DIGEST = "sha256:" + "a" * 64
 THE_SANDBOXS = [name for base in ("claude-sandbox-host", "claude-sandbox-web-server", "claude-agent") for name in (
-    base, f"{base}:latest", f"{base}:claude-project-widget", f"docker.io/{base}", f"docker.io/library/{base}:latest", f"index.docker.io/library/{base}", f"library/{base}", f"{base}@{DIGEST}", f"{base}:x@{DIGEST}")]
+    base, f"{base}:latest", f"{base}:an-agent-project-widget", f"docker.io/{base}", f"docker.io/library/{base}:latest", f"index.docker.io/library/{base}", f"library/{base}", f"{base}@{DIGEST}", f"{base}:x@{DIGEST}")]
 # ARCHITECTURE.md, What a plugin may ask: each after `claude-sandbox.`
 LABELS = ["owner", "kind", "service", "session", "run", "home", "container", "tied", "log", "mounted", "inputs", "agent", "name", "file", "host-image", "arg.agent_version", "arg.x"]
 COMPOSE = "com.docker.compose.project"  # by which Docker Compose finds the stack's containers, where its value is the stack's project, claude-sandbox
@@ -248,7 +249,7 @@ def test_SBX_51_an_image_of_the_plugins_own_is_built_from_a_recipe_and_listed_as
 NAMES = {"its own agent's": f"sandbox-{RUN_ID}", "another run's agent's": f"sandbox-{OTHER_ID}", "the agent's of a run there is not": "sandbox-ffffff",
          "a run's own": "claude-sandbox-run-1a2b3c4d", "a run's executor's": "claude-sandbox-executor-1a2b3c4d", "a plugin's process's": "claude-sandbox-plugin-1a2b3c4d-broker",
          **{f"the {name} service's": f"claude-sandbox-{name}-1" for name in PORTS}, "a service's second": "claude-sandbox-agent-2", "a service's tenth": "claude-sandbox-credentials-10",
-         "an agent's sign-in's": "claude-sandbox-sign-in-1a2b3c4d", **{f"the stack's, {name}": f"claude-sandbox-{name}-1" for name in ("user-executor", "sweep", "web", "orchestrator")}}
+         "an agent's sign-in's": "claude-sandbox-sign-in-1a2b3c4d", **{f"the stack's, {name}": f"claude-sandbox-{name}-1" for name in ("user-executor", "sweep", *(c for its in DRIVERS.values() for c in its.get("containers", {})))}}
 SAYS = re.compile(r"not the plugin's to use")  # SBX-46: the message says so
 
 

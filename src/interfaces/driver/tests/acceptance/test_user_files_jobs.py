@@ -429,9 +429,9 @@ def test_AGS_03_USR_04_user_tree_gives_a_directory_as_cp_a_sees_it_less_the_name
     (src / "link").symlink_to("file.txt")
     (src / "nowhere").symlink_to("/no/such/place")
     (src / "to-sub").symlink_to("sub")
-    written(src / ".credentials.json", "left-out")
+    written(src / "login.json", "left-out")
     written(src / "projects/p/log", "left-out")
-    said = agents.over(agents.start("user-tree", str(src), ".credentials.json", "projects", timeout=600))
+    said = agents.over(agents.start("user-tree", str(src), "login.json", "projects", timeout=600))
     assert said.get("exit") == 0, f"AGS-03: {said.get('exit', said.get('error'))}: {said['err'][-500:]}"
     found = members(said["out"], src)
     assert sorted(found) == sorted(["file.txt", "sub", "sub/deep", "sub/deep/run.sh", "empty", "-rf ü\n'x'", "link", "nowhere", "to-sub"]), sorted(found)
@@ -532,7 +532,7 @@ def test_AGS_13_user_login_gives_the_file_once_it_has_its_directorys_lock_and_ho
     the file; the lock let go, it takes it and prints the file as it is then; it holds the lock while it lives, and the lock goes with it: ended by its service, or
     its service gone. UPX-07: what the file holds is on no command line, in no environment and in no log."""
     old, new = (f"secret-{os.urandom(12).hex()}" for _ in range(2))
-    file = written(home / ".claude/.credentials.json", json.dumps({"claudeAiOauth": {"accessToken": old}}, indent=2))
+    file = written(home / ".an-agent/login.json", json.dumps({"oauth": {"accessToken": old}}, indent=2))
     theirs = os.open(file.parent, os.O_RDONLY)
     with Processes() as seen:
         try:
@@ -542,7 +542,7 @@ def test_AGS_13_user_login_gives_the_file_once_it_has_its_directorys_lock_and_ho
             assert not agents.told.get(job, {}).get("last"), f"the job never started: {agents.told[job]}"
             time.sleep(1.5)
             assert not agents.told.get(job, {}).get("out"), "AGS-13: the file is given while another holds its directory's lock"
-            written(file, json.dumps({"claudeAiOauth": {"accessToken": new}}, indent=2))
+            written(file, json.dumps({"oauth": {"accessToken": new}}, indent=2))
         finally:
             os.close(theirs)
         assert agents.said(job, new.encode(), 20), f"AGS-13: the file is not given once the lock is free: {agents.told.get(job)}"
@@ -565,7 +565,7 @@ def test_AGS_08_AGS_13_user_login_answers_the_file_with_its_version_and_each_wri
     """AGS-08, AGS-13, USR-09: `user-login` answers `{"file": <text>, "version": …}`, the version a watch compares with, and null for both where there is no file;
     told `{"write": {key, value, entry?}}` it answers `{"ok": true, "version": …}`, the new file's; a file that is a link, or no JSON object, it leaves as
     it is, answering `{"error": why}`, which says nothing of what it holds."""
-    file, looking = written(home / ".claude/.credentials.json", '{"other": 1}'), files_worker(poll)
+    file, looking = written(home / ".an-agent/login.json", '{"other": 1}'), files_worker(poll)
     for there in (True, False):
         if not there:
             file.unlink()
@@ -616,7 +616,7 @@ def test_USR_04_a_home_that_lies_in_the_settings_directory_is_no_exception(home,
     """USR-04 (SVC-41): the settings directory named by SANDBOX_SETTINGS_DIR holds the user's HOME, and so their agents' directories: both jobs refuse those like all else that is in
     it, saying which path, and nothing of what is there."""
     secret = f"secret-{os.urandom(12).hex()}"
-    login = written(home / ".claude/.credentials.json", json.dumps({"k": secret}))
+    login = written(home / ".an-agent/login.json", json.dumps({"k": secret}))
     with open(home / ENVIRONMENT, "a") as f:  # what the executor goes by (INST-90)
         f.write(f"SANDBOX_SETTINGS_DIR={home}\n")
     with executing(home, agents):
@@ -630,7 +630,7 @@ def test_USR_04_a_home_that_lies_in_the_settings_directory_is_no_exception(home,
 
 def test_AGS_13_the_lock_goes_with_an_executor_that_is_killed(agents_executor, agents, home):
     """AGS-13, "however it ended": the executor killed (SIGKILL) while the job holds the lock: it is free within seconds, for the user's own CLI."""
-    file = written(home / ".claude/.credentials.json", '{"claudeAiOauth": {"accessToken": "a-login"}}')
+    file = written(home / ".an-agent/login.json", '{"oauth": {"accessToken": "a-login"}}')
     job = agents.start("user-login", str(file), timeout=60)
     assert agents.said(job, b"a-login", 20), f"AGS-13: the file is not given: {agents.told.get(job)}"
     assert not free(file.parent)

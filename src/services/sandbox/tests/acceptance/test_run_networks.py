@@ -234,7 +234,7 @@ class WebUi:
     def start(self) -> None:
         """A container of its own, on no network of a run's."""
         self.close()
-        real_docker.docker("run", "--detach", "--init", "--name", self.name, "--network", "bridge", *[x for k, v in self.labels.items() for x in ("--label", f"{k}={v}")], real_docker.image(), "python3", "/peer.py", "serve", "web", "8000")
+        real_docker.docker("run", "--detach", "--init", "--name", self.name, "--network", "bridge", *[x for k, v in self.labels.items() for x in ("--label", f"{k}={v}")], real_docker.image(), "python3", "/peer.py", "serve", "it", "8000")
 
     def close(self) -> None:
         real_docker.docker("rm", "--force", "--volumes", self.name, check=False)

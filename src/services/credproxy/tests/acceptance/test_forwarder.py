@@ -18,8 +18,8 @@ from acceptance.services import BLOCKS, CREDPROXY, PORTS, Daemon, address_of, re
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
 RUN = "0a1b2c-1a2b3c4d"
-SET = "upstream-proxy"
-PLUGIN = f"plugin:upstream-proxy@{RUN}"
+SET = "a-set"
+PLUGIN = f"plugin:a-plugin@{RUN}"
 
 
 @pytest.fixture

@@ -17,11 +17,10 @@ from support.harness import FakeDocker
 from support.plugins import view_env, view_of
 from support.standins import AN_AGENT
 
-from acceptance.checkout import stood_in
+from acceptance.checkout import BASE, TOK, stood_in
 from interfaces.driver.host import views
 from acceptance.services import agents_creates, needs_services, settings_of
 
-BASE = {"agent": AN_AGENT, "agentVersion": "1.2.3", "agents": {AN_AGENT: {"mount": False, "auth": "tok"}}}
 # A plugin of the tests' own beside the stand-ins, switched on by its settings (PLG-04), which it hands the sandbox and the image.
 BY_SETTINGS = "by-settings"
 BY_ITS_SETTINGS = {"priority": 45, "scope": "project", "enabledBy": "settings", "settings": [
@@ -39,7 +38,6 @@ def start(run):
     if run.env.get("BY_SETTINGS_STRICT"):
         run.pass_value("BY_SETTINGS_STRICT", run.env["BY_SETTINGS_STRICT"])
 """
-TOK = {"tok": {"type": "an-agent-token", "token": "t"}}
 
 
 @pytest.fixture

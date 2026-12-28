@@ -167,10 +167,10 @@ def test_SBX_56_a_name_in_use_and_a_second_that_serves_the_agent_are_a_conflict_
     run()
     at = run.containers
     first, second = (at.one(cred.sb.env["RUN_ID"], f"{who}-work") for who in BOTH)
-    assert "ok" in starts(cred, first, "agent:claude", "mine", serves=7003), "SBX-38: the run's agent may start one too"
-    agents = at.one(cred.sb.env["RUN_ID"], "claude-mine")
+    assert "ok" in starts(cred, first, "agent:an-agent", "mine", serves=7003), "SBX-38: the run's agent may start one too"
+    agents = at.one(cred.sb.env["RUN_ID"], "an-agent-mine")
     there, held = [c.id for c in at.started()], {c.id: c.secret() for c in (first, second, agents)}
-    for who, of, name in (("plugin:first", first, "work"), ("agent:claude", agents, "mine")):
+    for who, of, name in (("plugin:first", first, "work"), ("agent:an-agent", agents, "mine")):
         in_use = conflict(starts(cred, of, who, name))
         serving = conflict(starts(cred, of, who, "more", serves=7002))
         assert name in in_use and "serve" in serving and serving.replace("more", name) != in_use, f"SBX-56: not said which of the two it is: {in_use!r}, {serving!r}"

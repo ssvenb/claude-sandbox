@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.checkout import checkout
+from acceptance.checkout import stood_in
 from acceptance.services import (ADDRESSES, ENVIRONMENT, EXECUTOR, SANDBOX, TOKENS, Daemon, RunsExecutor, StandIn, UsersExecutor,
                                  alive, has_executor, token, until)
 
@@ -167,7 +167,7 @@ def marks(tmp_path):
 @pytest.fixture
 def tree(tmp_path, marks, home):
     """The checkout, and HOME's settings: project `project` with the plugin `worker` enabled."""
-    copy = checkout(tmp_path / "checkout")
+    copy = stood_in(tmp_path / "checkout")
     copy.plugin("worker", {"priority": 50, "scope": "project"}, PLUGIN.format(marks=str(marks)))
     settings = home / ".config/claude-sandbox"
     (settings / "projects").mkdir(parents=True)
@@ -300,8 +300,8 @@ def test_JOB_09_a_kind_there_is_not_or_arguments_it_does_not_take_start_nothing(
 OF_THE_USERS = {
     "paths": ({"poll"}, []), "catalog": ({"poll", "credentials"}, [PROJECT]), "action": ({"poll"}, [PROJECT, "worker", "act", "{}"]), "status": ({"poll"}, [PROJECT, "worker"]), "suggest": ({"poll"}, ["worker", "test"]),
     "worker": ({"poll"}, [PROJECT, "worker", "s"]), "view-provide": ({"credentials"}, [PROJECT, "worker", "t", "w"]), "user-files": ({"poll", "credentials", "credproxy", "sandbox"}, []), "plan": ({"sandbox"}, []), "settings": ({"sandbox"}, []),
-    "user-tree": ({"agent"}, ["{login}"]), "user-login": ({"agent"}, ["{login}"]), "agents": ({"agent"}, []), "agent-signed-in": ({"agent"}, ["claude"]), "agent-suggest": ({"agent"}, ["claude"]),
-    "agent-models": ({"agent"}, ["claude", "test"]), "agent-forget": ({"agent"}, ["claude", "0a1b2c"]), "agent-sign-in": ({"agent"}, ["claude"]),
+    "user-tree": ({"agent"}, ["{login}"]), "user-login": ({"agent"}, ["{login}"]), "agents": ({"agent"}, []), "agent-signed-in": ({"agent"}, ["an-agent"]), "agent-suggest": ({"agent"}, ["an-agent"]),
+    "agent-models": ({"agent"}, ["an-agent", "test"]), "agent-forget": ({"agent"}, ["an-agent", "0a1b2c"]), "agent-sign-in": ({"agent"}, ["an-agent"]),
 }
 OF_A_RUNS = {"stage": ({"sandbox"}, [RUN]), "page-command": ({"sandbox"}, ["worker", "x"]), "page-server": ({"sandbox"}, ["worker"]), "mint": ({"credentials"}, ["plugin", "worker", "x"]),
              "provide": ({"credentials"}, ["worker", "t", "w"]), "gives": ({"credentials"}, ["worker", "t"]), "credential-provider": ({"credproxy"}, ["/x", "{}"])}
@@ -322,7 +322,7 @@ def every_service(home, names):
 
 def asked_of_all(services: dict, kinds: dict, theirs: dict, home, ex) -> dict:
     """Each job of `kinds` from each service that is not to have it, all at once: what was not turned away. `theirs`: the kinds the other executor alone has, asked for by every service."""
-    login = home / ".claude/.credentials.json"
+    login = home / ".an-agent/login.json"
     login.parent.mkdir(exist_ok=True)
     login.write_text("the user's login")
     for name, service in services.items():
@@ -347,7 +347,7 @@ def test_JOB_09_the_users_executor_takes_from_each_service_the_kinds_that_are_it
                 job = services[name].start("user-files")
                 assert services[name].said(job, b'"ready"'), f"JOB-09: {name} is not given its worker: {services[name].told.get(job)}"
             for name, kind in (("poll", "paths"), ("poll", "catalog"), ("credentials", "catalog"), ("agent", "agents"), ("agent", "user-login")):
-                args = [a.format(login=home / ".claude/.credentials.json") for a in OF_THE_USERS[kind][1]]
+                args = [a.format(login=home / ".an-agent/login.json") for a in OF_THE_USERS[kind][1]]
                 job = services[name].start(kind, *args, timeout=60)
                 assert services[name].said(job, b'"', 60), f"JOB-09: {name} is not given its {kind}: {services[name].told.get(job)}"
             # The sandbox service alone has the settings read and saved, by a worker that reads on (USR-19, SEC-129), and nothing is there to be read yet but the project's.
@@ -503,9 +503,9 @@ class Runs:
 
     def stage(self) -> str:
         assert self.service.connected(), f"JOB-05: the run's executor did not connect:\n{self.executor.said()}"
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "RUN_ID": RUN[:6], "RUN_DATE": "20261224", "AGENT": "claude",
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "RUN_ID": RUN[:6], "RUN_DATE": "20261224", "AGENT": "an-agent",
                "ENABLED_PLUGINS": "hooked", ADDRESSES: os.environ[ADDRESSES]}
-        job = self.service.start("stage", RUN, env=env, tokens={i: token(self.home, i) for i in (f"agent:claude@{RUN}", f"plugin:hooked@{RUN}")})
+        job = self.service.start("stage", RUN, env=env, tokens={i: token(self.home, i) for i in (f"agent:an-agent@{RUN}", f"plugin:hooked@{RUN}")})
         files = [self.marks / name for name in ("stage", "escaped", "willing")]
         assert until(lambda: all(pids(f) for f in files), 60), f"SBX-01: the run's job never got going:\n{self.executor.said()}\n{self.service.told}"
         return job

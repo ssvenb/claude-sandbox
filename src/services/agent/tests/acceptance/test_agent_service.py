@@ -336,14 +336,14 @@ def test_AGS_01_what_a_plugin_says_for_the_agent_and_the_agents_home_are_answere
 
 # --- AGS-03, USR-04: a path of the user's, read by the user's executor --------------------------------------------
 
-MINE = f"agent:claude@{OPEN}"
+MINE = f"agent:an-agent@{OPEN}"
 
 
 @pytest.fixture
 def opened(agent_service, tmp_path):
-    """The agent service with the run OPEN open on it, handed claude's own `userFiles` and the test's directory (USR-17): its home."""
+    """The agent service with the run OPEN open on it, handed the stand-in agent's own `userFiles` and the test's directory (USR-17): its home."""
     home = up(agent_service).home
-    ok(open_run(home, OPEN, {"HOME": str(home), "RUN_ID": OPEN[:6]}, AGENT[1], **agent_files(home, "claude", (tmp_path, "directory", []))), "open_run")
+    ok(open_run(home, OPEN, {"HOME": str(home), "RUN_ID": OPEN[:6]}, AGENT[1], **agent_files(home, "an-agent", (tmp_path, "directory", []))), "open_run")
     return agent_service.home
 
 
@@ -383,7 +383,7 @@ def made_source(src: Path) -> Path:
     (src / "sub/deep.txt").write_text("deep")
     (src / "sub").chmod(0o750)
     (src / "link").symlink_to("file.txt")
-    (src / ".credentials.json").write_text("left out")
+    (src / "login.json").write_text("left out")
     return src
 
 
@@ -392,15 +392,15 @@ def test_AGS_03_USR_04_the_service_has_the_users_executor_read_the_path_and_open
     `user-tree` for it, with the path and the names to leave out, no token and no environment; the directory is made only for that job, and gone before its
     answer is told: it is in the run's home copy all the same, a link as a link, with its modes and times, in place of what the target held, which stayed
     until then."""
-    src = tmp_path / "claude home"
-    copy = opened / STATE / "agent/homes/claude" / OPEN[:6]
+    src = tmp_path / "its home"
+    copy = opened / STATE / "agent/homes/an-agent" / OPEN[:6]
     ok(ask(opened, "agent_home_put", {"path": "cfg/old.txt", "data": "old"}, MINE, AGENT[1]))
     with Executor(opened, AGENT[1]) as played:
-        asking = Asking(opened, "agent_home_copy", source=str(src), target="cfg", exclude=[".credentials.json"])
+        asking = Asking(opened, "agent_home_copy", source=str(src), target="cfg", exclude=["login.json"])
         assert until(lambda: played.events.qsize() or asking.said, 20, 0.05)
         assert asking.said is None, f"USR-04: answered without a job of the user's executor: {asking.said}"
         job = played.job()
-        assert (job["kind"], job["args"]) == ("user-tree", [str(src), ".credentials.json"]), f"AGS-03: {job['kind']} {job['args']}"
+        assert (job["kind"], job["args"]) == ("user-tree", [str(src), "login.json"]), f"AGS-03: {job['kind']} {job['args']}"
         assert job["tokens"] == {} and job.get("env") is None and job.get("timeout") == 600, job
         made_source(src)
         assert (copy / "cfg/old.txt").read_text() == "old", "AGS-03: what the target held went before the copy was there"
@@ -421,7 +421,7 @@ def test_AGS_03_a_copy_that_does_not_come_whole_leaves_the_target_as_it_was(open
     """AGS-03, SVC-43, SVC-46, JOB-07: the job ends without the whole directory (it fails half way; it is killed as too large; its executor goes): the
     agent is told so, with that kind, and the run's home copy holds what it held, and nothing of the half."""
     src = made_source(tmp_path / "src")
-    copy = opened / STATE / "agent/homes/claude" / OPEN[:6]
+    copy = opened / STATE / "agent/homes/an-agent" / OPEN[:6]
     ok(ask(opened, "agent_home_put", {"path": "cfg/old.txt", "data": "old"}, MINE, AGENT[1]))
     played = Executor(opened, AGENT[1]).ok()
     try:
@@ -453,7 +453,7 @@ def test_AGS_03_a_file_and_a_link_are_copied_as_they_are_and_nothing_without_the
     JOB-06: with none, a file the service's user could read is not copied: `failed`, naming the executor's unit."""
     src = made_source(tmp_path / "src")
     (tmp_path / "to-src").symlink_to(src)
-    copy = opened / STATE / "agent/homes/claude" / OPEN[:6]
+    copy = opened / STATE / "agent/homes/an-agent" / OPEN[:6]
     for source, target in ((src / "file.txt", "one.txt"), (tmp_path / "to-src", "a-link")):
         ok(ask(opened, "agent_home_copy", {"source": str(source), "target": target, "exclude": []}, MINE, AGENT[1]), f"AGS-03: {source.name}")
     assert (copy / "one.txt").read_text() == "the user's file" and stat.S_IMODE((copy / "one.txt").stat().st_mode) == 0o640
@@ -474,7 +474,7 @@ def test_AGS_03_a_file_and_a_link_are_copied_as_they_are_and_nothing_without_the
 
 def login_file(home, **keys) -> Path:
     """The user's login file with `keys`."""
-    file = Path(home) / ".claude/.credentials.json"
+    file = Path(home) / ".an-agent/login.json"
     file.parent.mkdir(exist_ok=True)
     file.write_text(json.dumps(keys, indent=2))
     file.chmod(0o600)
@@ -549,7 +549,7 @@ def test_AGS_13_USR_09_the_lock_and_the_write_answer_the_files_version(opened, e
     file = login_file(opened, other=1)
     first = Lock(opened, file).got()
     assert first.first["ok"]["file"] == file.read_text() and first.version is not None, first.first
-    said = ok(put(opened, file, "claudeAiOauth", {"accessToken": "x"}), "AGS-08: agent_login_put")
+    said = ok(put(opened, file, "oauth", {"accessToken": "x"}), "AGS-08: agent_login_put")
     assert isinstance(said, dict) and set(said) == {"version"} and said["version"] not in (None, first.version), f"AGS-08: a write is answered {said}"
     first.let_go()
     second = Lock(opened, file).got()
@@ -565,15 +565,15 @@ def test_AGS_13_one_provider_at_a_time_has_the_lock_and_the_next_the_file_as_it_
     """AGS-13: the first of two runs' providers is answered with the login file, its directory locked (flock) for everyone; the second, and the user's own
     CLI, wait as long as the first holds its stream; it writes the refreshed login, which leaves the lock with it, and lets go: the second is
     answered with the refreshed login, and has the lock; it lets go: nobody has."""
-    file = login_file(opened, claudeAiOauth={"accessToken": "the-lapsed-login"}, other={"a": 1})
-    ok(open_run(opened, "0d1e2f-5e6f7a8b", {"HOME": str(opened), "RUN_ID": "0d1e2f"}, AGENT[1], **agent_files(opened, "claude")))
+    file = login_file(opened, oauth={"accessToken": "the-lapsed-login"}, other={"a": 1})
+    ok(open_run(opened, "0d1e2f-5e6f7a8b", {"HOME": str(opened), "RUN_ID": "0d1e2f"}, AGENT[1], **agent_files(opened, "an-agent")))
     first = Lock(opened, file).got()
     assert "the-lapsed-login" in first.file, f"AGS-13: the file as read under the lock is not the answer: {first.first}"
     assert not free(file.parent), "AGS-13: answered without the lock on the file's directory"
-    second = Lock(opened, file, "agent:claude@0d1e2f-5e6f7a8b")
+    second = Lock(opened, file, "agent:an-agent@0d1e2f-5e6f7a8b")
     time.sleep(1.5)
     assert second.first is None, "AGS-13: two providers have the lock at once"
-    ok(put(opened, file, "claudeAiOauth", {"accessToken": "the-fresh-login"}), "AGS-08: agent_login_put")
+    ok(put(opened, file, "oauth", {"accessToken": "the-fresh-login"}), "AGS-08: agent_login_put")
     assert not free(file.parent) and second.first is None, "AGS-13: the lock went with the write, before its stream ended"
     first.let_go()
     second.got()
@@ -587,7 +587,7 @@ def test_AGS_13_the_lock_is_waited_for_while_the_users_own_cli_has_it_and_a_prov
     """AGS-13: the user's own CLI holds the lock (flock) on the directory: a provider's `login_lock` is not answered meanwhile; that provider killed (its
     connection gone) as it waits, another waits on; the lock let go, the second has it, with what the CLI wrote, and once it is done nothing holds the lock:
     the one that went took none."""
-    file = login_file(opened, claudeAiOauth={"accessToken": "the-lapsed-login"})
+    file = login_file(opened, oauth={"accessToken": "the-lapsed-login"})
     theirs = os.open(file.parent, os.O_RDONLY)
     try:
         fcntl.flock(theirs, fcntl.LOCK_EX)
@@ -595,7 +595,7 @@ def test_AGS_13_the_lock_is_waited_for_while_the_users_own_cli_has_it_and_a_prov
         time.sleep(1.5)
         assert gone.first is None and waits.first is None, f"AGS-13: answered while another holds the lock: {gone.first} {waits.first}"
         gone.let_go()
-        login_file(opened, claudeAiOauth={"accessToken": "refreshed-by-the-cli"})
+        login_file(opened, oauth={"accessToken": "refreshed-by-the-cli"})
     finally:
         os.close(theirs)
     waits.got()
@@ -609,7 +609,7 @@ def test_AGS_13_the_lock_is_waited_for_while_the_users_own_cli_has_it_and_a_prov
 @pytest.mark.parametrize("ends", ["the-run-closes", "the-service-is-killed"])
 def test_AGS_13_however_the_stream_ends_the_lock_goes(opened, executor, agent_service, ends):
     """AGS-13: the run closes, or the agent service is killed, while a provider holds the lock: it is free within seconds."""
-    file = login_file(opened, claudeAiOauth={"accessToken": "a-login"})
+    file = login_file(opened, oauth={"accessToken": "a-login"})
     Lock(opened, file).got()
     assert not free(file.parent)
     if ends == "the-run-closes":
@@ -623,17 +623,17 @@ def test_AGS_08_the_write_replaces_the_file_atomically_keeping_its_other_keys_an
     """AGS-08: under the lock its provider holds, the login is written: whoever reads the file meanwhile finds it whole, the one before or the new one (another
     inode, renamed over it), readable by the user alone, its other keys and an entry's neighbours kept, nothing left beside it. AGS-13: of a provider that
     does not hold the lock, or while another run's does, nothing is written."""
-    ok(open_run(opened, "0d1e2f-5e6f7a8b", {"HOME": str(opened), "RUN_ID": "0d1e2f"}, AGENT[1], **agent_files(opened, "claude")))
-    file = login_file(opened, claudeAiOauth={"accessToken": "old" * 2000}, other={"a": 1}, mcpOAuth={"docs|1": {"accessToken": "kept"}})
+    ok(open_run(opened, "0d1e2f-5e6f7a8b", {"HOME": str(opened), "RUN_ID": "0d1e2f"}, AGENT[1], **agent_files(opened, "an-agent")))
+    file = login_file(opened, oauth={"accessToken": "old" * 2000}, other={"a": 1}, mcpOAuth={"docs|1": {"accessToken": "kept"}})
     before = file.read_text()
     first = file.open()  # held open to the end: its inode's number is given to no later file meanwhile
-    error(put(opened, file, "claudeAiOauth", {"accessToken": "without"}), "refused")
+    error(put(opened, file, "oauth", {"accessToken": "without"}), "refused")
     lock = Lock(opened, file).got()
-    said = put(opened, file, "claudeAiOauth", {"accessToken": "theirs"}, identity="agent:claude@0d1e2f-5e6f7a8b")
+    said = put(opened, file, "oauth", {"accessToken": "theirs"}, identity="agent:an-agent@0d1e2f-5e6f7a8b")
     error(said, "refused")
-    said = put(opened, opened / ".claude/another.json", "claudeAiOauth", {"accessToken": "another file's"})
+    said = put(opened, opened / ".an-agent/another.json", "oauth", {"accessToken": "another file's"})
     error(said, "refused")
-    assert file.read_text() == before and not (opened / ".claude/another.json").exists(), "AGS-08: written by a provider that does not hold the lock of that file"
+    assert file.read_text() == before and not (opened / ".an-agent/another.json").exists(), "AGS-08: written by a provider that does not hold the lock of that file"
     torn, over = [], threading.Event()
 
     def read():
@@ -645,13 +645,13 @@ def test_AGS_08_the_write_replaces_the_file_atomically_keeping_its_other_keys_an
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
     for n in range(10):
-        ok(put(opened, file, "claudeAiOauth", {"accessToken": f"new-{n}" * 2000}), "AGS-08: agent_login_put")
+        ok(put(opened, file, "oauth", {"accessToken": f"new-{n}" * 2000}), "AGS-08: agent_login_put")
     ok(put(opened, file, "mcpOAuth", {"accessToken": "refreshed"}, entry="docs|2"), "AGS-08: agent_login_put of an entry")
     over.set()
     reader.join(10)
     lock.let_go()
     assert not torn, f"AGS-08: a reader found the file torn or gone: {torn[:3]}"
-    assert json.loads(file.read_text()) == {"claudeAiOauth": {"accessToken": "new-9" * 2000}, "other": {"a": 1}, "mcpOAuth": {
+    assert json.loads(file.read_text()) == {"oauth": {"accessToken": "new-9" * 2000}, "other": {"a": 1}, "mcpOAuth": {
         "docs|1": {"accessToken": "kept"}, "docs|2": {"accessToken": "refreshed"}}}, file.read_text()[-500:]
     with first:
         assert file.stat().st_ino != os.fstat(first.fileno()).st_ino, "AGS-08: written in place, not replaced"
@@ -661,7 +661,7 @@ def test_AGS_08_the_write_replaces_the_file_atomically_keeping_its_other_keys_an
 
 def test_AGS_08_AGS_13_providers_that_write_at_the_same_moment_do_so_one_after_the_other_and_none_is_lost(opened, executor):
     """AGS-08, AGS-13: eight providers at once, each taking the lock, writing an entry of its own and letting go: all eight are in the file."""
-    file = login_file(opened, claudeAiOauth={"accessToken": "kept"})
+    file = login_file(opened, oauth={"accessToken": "kept"})
     failed = []
 
     def provider(n):
@@ -677,7 +677,7 @@ def test_AGS_08_AGS_13_providers_that_write_at_the_same_moment_do_so_one_after_t
     for p in providers:
         p.join(90)
     assert not failed, failed
-    assert json.loads(file.read_text()) == {"claudeAiOauth": {"accessToken": "kept"},
+    assert json.loads(file.read_text()) == {"oauth": {"accessToken": "kept"},
                                             "mcpOAuth": {f"docs|{n}": {"accessToken": f"t-{n}"} for n in range(8)}}, file.read_text()
 
 
@@ -685,24 +685,24 @@ def test_AGS_08_AGS_13_the_login_is_on_no_command_line_in_no_environment_and_in_
     """AGS-08, AGS-13: a login read under the lock and one written: no process's command line or environment has either, nor what the service or the
     executor says; a file that is no JSON object, or a link, is left as it is, and the error says nothing of what it holds."""
     old, new, broken = (f"secret-{os.urandom(12).hex()}" for _ in range(3))
-    file = login_file(opened, claudeAiOauth={"accessToken": old})
+    file = login_file(opened, oauth={"accessToken": old})
     errors = []
     with Processes() as seen:
         lock = Lock(opened, file).got()
         assert old in lock.file
-        ok(put(opened, file, "claudeAiOauth", {"accessToken": new}))
+        ok(put(opened, file, "oauth", {"accessToken": new}))
         lock.let_go()
         assert until(lambda: free(file.parent), 10, 0.05)
         assert new in file.read_text()
         for how in ("no-json", "a-link"):
             elsewhere = opened / "elsewhere.json"
-            elsewhere.write_text(json.dumps({"claudeAiOauth": {"accessToken": broken}}))
+            elsewhere.write_text(json.dumps({"oauth": {"accessToken": broken}}))
             file.unlink()
             file.symlink_to(elsewhere) if how == "a-link" else file.write_text(f"no JSON {broken}")
             before = file.read_text()
             lock = Lock(opened, file)
             assert until(lambda: lock.first is not None, 30), f"AGS-13: {how}: no answer"
-            errors.append(json.dumps(put(opened, file, "claudeAiOauth", {"accessToken": new})))
+            errors.append(json.dumps(put(opened, file, "oauth", {"accessToken": new})))
             assert "error" in errors[-1] and file.read_text() == before, f"AGS-08: {how}: written all the same: {errors[-1]}"
             assert json.loads(errors[-1])["error"]["kind"] == "failed", f"AGS-08: {how}: {errors[-1]}"
             if "error" in lock.first:
@@ -717,9 +717,9 @@ def test_AGS_08_AGS_13_the_login_is_on_no_command_line_in_no_environment_and_in_
 # --- AGS-14, AGS-15: which of the user's files the agent's code may have copied, read or written -----------------------------------
 
 def hand(agent_service) -> Path:
-    """The agent service with the run OPEN open on it, handed what a driver hands it of a claude run (USR-17), whatever of it is there: `agent_files`; the user's home."""
+    """The agent service with the run OPEN open on it, handed what a driver hands it of a run of the stand-in agent (USR-17), whatever of it is there: `agent_files`; the user's home."""
     home = up(agent_service).home
-    files = [{"path": f"{home}/.claude", "kind": "directory", "writes": [".credentials.json"]}, {"path": f"{home}/.claude.json", "kind": "file", "writes": []}]
+    files = [{"path": f"{home}/.an-agent", "kind": "directory", "writes": ["login.json"]}, {"path": f"{home}/.an-agent.json", "kind": "file", "writes": []}]
     ok(open_run(home, OPEN, {"HOME": str(home), "RUN_ID": OPEN[:6]}, AGENT[1], agent_files=files), "USR-17: open_run with `agent_files`")
     return home
 
@@ -729,8 +729,8 @@ def refused(said, *named) -> None:
     assert all(str(n) in message for n in named), f"not named: {named}: {message}"
 
 
-OUTSIDE = ["/etc/passwd", "{home}/.ssh/id_ed25519", "{home}", "{home}/.claude/../.ssh/id_ed25519", "{home}/.claude/projects/../../.bashrc", "{home}/.claude-other/x", "{home}/.claude.json.bak",
-           "{home}/.claude.json/x", "{home}/.config/claude-sandbox/auth.json", "{home}/.local/state/claude-sandbox/driver.token", ".claude/settings.json"]
+OUTSIDE = ["/etc/passwd", "{home}/.ssh/id_ed25519", "{home}", "{home}/.an-agent/../.ssh/id_ed25519", "{home}/.an-agent/projects/../../.bashrc", "{home}/.an-agent-other/x", "{home}/.an-agent.json.bak",
+           "{home}/.an-agent.json/x", "{home}/.config/claude-sandbox/auth.json", "{home}/.local/state/claude-sandbox/driver.token", ".an-agent/settings.json"]
 
 
 @pytest.mark.parametrize("path", OUTSIDE)
@@ -745,10 +745,10 @@ def test_AGS_14_a_path_that_was_not_handed_is_refused_and_the_users_executor_ask
         refused(asking.answer(20), path)
         job = played.said(0.5)
         assert job is None, f"AGS-14: the user's executor was asked: {job}"
-    assert not (handed / STATE / "agent/homes/claude" / OPEN[:6] / "x").exists()
+    assert not (handed / STATE / "agent/homes/an-agent" / OPEN[:6] / "x").exists()
 
 
-@pytest.mark.parametrize("path", ["{home}/.claude", "{home}/.claude/projects/-workspace/memory", "{home}/.claude.json"])
+@pytest.mark.parametrize("path", ["{home}/.an-agent", "{home}/.an-agent/projects/-workspace/memory", "{home}/.an-agent.json"])
 def test_AGS_14_what_was_handed_and_what_lies_below_it_is_asked_of_the_users_executor(agent_service, path):
     """AGS-14's other side: a directory that was handed, a path below it and a file that was: the user's executor has the job for it, with the path as it is written."""
     handed = hand(agent_service)
@@ -762,7 +762,7 @@ def test_AGS_14_what_was_handed_and_what_lies_below_it_is_asked_of_the_users_exe
 
 
 def test_AGS_14_a_run_that_was_handed_nothing_has_nothing(agent_service, tmp_path):
-    """AGS-14: a run whose agent declares no `userFiles` (deepseek's), or whose driver handed none: any path is refused; what another run was handed is that run's alone."""
+    """AGS-14: a run whose agent declares no `userFiles`, or whose driver handed none: any path is refused; what another run was handed is that run's alone."""
     home, other = up(agent_service).home, "0d1e2f-5e6f7a8b"
     where = [{"path": str(tmp_path), "kind": "directory", "writes": []}]
     ok(open_run(home, other, {"HOME": str(home), "RUN_ID": other[:6]}, AGENT[1], agent_files=where), "open_run")
@@ -773,25 +773,25 @@ def test_AGS_14_a_run_that_was_handed_nothing_has_nothing(agent_service, tmp_pat
 
 
 def test_AGS_14_AGS_03_a_linked_config_directory_works(agent_service, executor):
-    """AGS-14, AGS-03: the user keeps ~/.claude elsewhere and has a link there (dotfiles): the path is handed as it is written, so the copy of it, and of what lies below, is made, and its login is read under the lock and written, where the link leads."""
+    """AGS-14, AGS-03: the user keeps ~/.an-agent elsewhere and has a link there (dotfiles): the path is handed as it is written, so the copy of it, and of what lies below, is made, and its login is read under the lock and written, where the link leads."""
     handed = hand(agent_service)
-    real = handed / "dotfiles/claude"
+    real = handed / "dotfiles/its"
     (real / "projects/-workspace/memory").mkdir(parents=True)
     (real / "settings.json").write_text('{"theme": "dark"}')
     (real / "projects/-workspace/memory/m.md").write_text("remember")
-    (handed / ".claude").symlink_to(real)
+    (handed / ".an-agent").symlink_to(real)
     file = login_file(handed, other=1)
-    copy = handed / STATE / "agent/homes/claude" / OPEN[:6]
-    ok(ask(handed, "agent_home_copy", {"source": f"{handed}/.claude", "target": ".", "exclude": [".credentials.json", "projects"]}, MINE, AGENT[1]), "AGS-03")
-    ok(ask(handed, "agent_home_copy", {"source": f"{handed}/.claude/projects/-workspace/memory", "target": "memory", "exclude": []}, MINE, AGENT[1]), "AGS-03")
+    copy = handed / STATE / "agent/homes/an-agent" / OPEN[:6]
+    ok(ask(handed, "agent_home_copy", {"source": f"{handed}/.an-agent", "target": ".", "exclude": ["login.json", "projects"]}, MINE, AGENT[1]), "AGS-03")
+    ok(ask(handed, "agent_home_copy", {"source": f"{handed}/.an-agent/projects/-workspace/memory", "target": "memory", "exclude": []}, MINE, AGENT[1]), "AGS-03")
     assert (copy / "settings.json").read_text() == '{"theme": "dark"}' and (copy / "memory/m.md").read_text() == "remember", sorted(copy.rglob("*"))
     lock = Lock(handed, file).got()
-    ok(put(handed, file, "claudeAiOauth", {"accessToken": "renewed"}), "AGS-08")
+    ok(put(handed, file, "oauth", {"accessToken": "renewed"}), "AGS-08")
     lock.let_go()
-    assert json.loads((real / ".credentials.json").read_text())["claudeAiOauth"] == {"accessToken": "renewed"} and (handed / ".claude").is_symlink()
+    assert json.loads((real / "login.json").read_text())["oauth"] == {"accessToken": "renewed"} and (handed / ".an-agent").is_symlink()
 
 
-@pytest.mark.parametrize("name", [".claude/settings.json", ".claude/projects/.credentials.json", ".claude/.credentials.json.bak", ".claude.json"])
+@pytest.mark.parametrize("name", [".an-agent/settings.json", ".an-agent/projects/login.json", ".an-agent/login.json.bak", ".an-agent.json"])
 def test_AGS_15_a_write_to_a_file_the_agent_does_not_declare_is_refused_and_leaves_it(agent_service, executor, name):
     """AGS-15, SVC-33: the agent's code, which may read what it was handed, holds the lock on a file of it and asks to write it, a file its `writes` do not name (its settings, whose hooks the user's own agent runs on the host): refused, naming the
     file, which is as it was; the login, which they do name, is written."""
@@ -807,7 +807,7 @@ def test_AGS_15_a_write_to_a_file_the_agent_does_not_declare_is_refused_and_leav
     assert file.read_text() == '{"hooks": "of the user"}' and file.stat().st_mtime_ns == before, "AGS-15: the file was written"
     login = login_file(handed, other=1)
     lock = Lock(handed, login).got()
-    ok(put(handed, login, "claudeAiOauth", {"accessToken": "x"}), "AGS-08")
+    ok(put(handed, login, "oauth", {"accessToken": "x"}), "AGS-08")
     lock.let_go()
 
 
@@ -818,9 +818,9 @@ def test_AGS_15_the_limit_holds_after_a_restart_of_the_service(agent_service):
     agent_service.start()
     refused(ask(handed, "agent_home_copy", {"source": "/etc/passwd", "target": "x", "exclude": []}, MINE, AGENT[1]), "/etc/passwd")
     with Executor(handed, AGENT[1]) as played:
-        asking = Asking(handed, "agent_home_copy", source=f"{handed}/.claude", target="x", exclude=[])
+        asking = Asking(handed, "agent_home_copy", source=f"{handed}/.an-agent", target="x", exclude=[])
         job = played.job(20)
-        assert job["args"] == [f"{handed}/.claude"], job
+        assert job["args"] == [f"{handed}/.an-agent"], job
         played.answer(job, "nothing there", exit=4, err="x")
         asking.answer()
 
@@ -835,7 +835,7 @@ def rooted(agent_service, sandbox_on_docker):
     ok(open_run(home, OPEN, {"HOME": str(home), "RUN_ID": OPEN[:6]}, AGENT[1]), "open_run")
     ok(ask(home, "agent_home", {}, MINE, AGENT[1]), "AGS-02")
     ok(ask(home, "agent_home_put", {"path": "mine.json", "data": "{}"}, MINE, AGENT[1]))
-    copy = home / STATE / "agent/homes/claude" / OPEN[:6]
+    copy = home / STATE / "agent/homes/an-agent" / OPEN[:6]
 
     def as_root(script):
         real_docker.docker("run", "--rm", "--user", "0", "--network", "none", "--volume", f"{copy.parent}:/v", "--entrypoint", "sh", image, "-c", script)

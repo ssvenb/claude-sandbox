@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from acceptance.checkout import BASE
 from acceptance.services import STATE, Daemon, alive, ask, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -601,7 +602,7 @@ def test_CRED_11_a_views_token_is_minted_by_the_provider_as_plugin_vault(cred, m
     from support.plugins import view_env, view_of
     cred.plugin("vault", VAULT, priority=10)
     cred.plugin("asker", ASKER, priority=20)
-    cred.sb.config({"agentVersion": "1.2.3", "plugins": {"vault": {"enabled": True}, "asker": {"enabled": True}}})
+    cred.sb.config({**BASE, "plugins": {"vault": {"enabled": True}, "asker": {"enabled": True}}})
     said = view_of(view_env(cred.sb, {}))
     assert any(n.startswith('asked "wk-1"') for n in said["notes"]), said["notes"]
     providers = [e for e in cred.log() if e.get("what") == "provider"]

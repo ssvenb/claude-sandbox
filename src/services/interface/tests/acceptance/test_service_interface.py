@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from acceptance.checkout import BASE, TOK
 
 from acceptance.services import (ADDRESSES, CALLERS, KEY, PORTS, SANDBOX, STATE, Daemon, StandIn, address_of, command,
                                  manifest, manifest_file, prepare, service_daemon, shown, until, settings_of, where_to_look)
@@ -337,7 +338,7 @@ def test_SVC_22_a_request_longer_than_1_MiB_is_refused_too_large_and_the_connect
 
 # --- SVC-24, SVC-25, SVC-27, SVC-29, SVC-31 (SVC-28: test_sealed_connections.py) ------------------------------------------------
 
-@pytest.mark.parametrize("identity", [f"plugin:probe@{RUN}", f"agent:claude@{RUN}", "plugin:probe"])
+@pytest.mark.parametrize("identity", [f"plugin:probe@{RUN}", f"agent:an-agent@{RUN}", "plugin:probe"])
 def test_SVC_25_SVC_27_a_valid_tokens_caller_is_refused_an_op_it_may_not_call_naming_caller_and_op(daemon, args_for, identity):
     """SVC-25, SVC-29: a connection made with the key of a caller's token is that caller's; SVC-27: forget_run,
     the driver's alone, refused to it, naming the caller and the op."""
@@ -389,13 +390,14 @@ def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_w
     """SVC-08: the client half fails within 10 s of its first try (here: nothing listens at its address), naming the
     service, its address and the two commands that say more, starting no daemon itself;
     SVC-09: the run stops with that, exit status 1, before its container starts."""
-    from acceptance.checkout import checkout
-    copy = checkout(sb.tmp / "checkout")
+    from acceptance.checkout import stood_in
+    copy = stood_in(sb.tmp / "checkout")
+    sb.roots(copy.plugins, copy.agents)
     sb.docker(on_start="echo container started\n")
     sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(settings_of(sb)))
-    (settings_of(sb) / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    (settings_of(sb) / "auth.json").write_text(json.dumps(TOK))
     (settings_of(sb) / "auth.json").chmod(0o600)
-    sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}})
+    sb.config(BASE)
     prepare(sb.home, sb._env({}))
     records_kept()
     import time
@@ -417,13 +419,14 @@ def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_w
 def test_SVC_49_a_service_whose_hello_lacks_an_op_or_its_args_is_called_nothing(sb, short_tmp, records_kept):
     """SVC-49: a stand-in credentials service that proves itself (SEC-97) and whose hello lists no op: the run's client half fails,
     naming the service and the op, and sends it nothing after hello."""
-    from acceptance.checkout import checkout
-    copy = checkout(sb.tmp / "checkout")
+    from acceptance.checkout import stood_in
+    copy = stood_in(sb.tmp / "checkout")
+    sb.roots(copy.plugins, copy.agents)
     sb.docker(on_start="echo container started\n")
     sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(settings_of(sb)))
-    (settings_of(sb) / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    (settings_of(sb) / "auth.json").write_text(json.dumps(TOK))
     (settings_of(sb) / "auth.json").chmod(0o600)
-    sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}})
+    sb.config(BASE)
     prepare(sb.home, sb._env({}))
     records_kept()
     with StandIn(sb.home, "credentials") as service:

@@ -101,7 +101,7 @@ def test_LOG_09_on_the_journals_stream_each_line_is_its_priority_then_component_
         "LOG-09: the lines written on the journal's stream:\n" + "\n".join(lines)
 
 
-@pytest.mark.parametrize("component", ["gcp-vm", "install.sh"])
+@pytest.mark.parametrize("component", ["a-plugin", "install.sh"])
 def test_LOG_09_the_component_is_written_as_it_is_named(tmp_path, component):
     """LOG-09: COMPONENT as the code names it (lower case, as the user knows it)."""
     code, lines, _ = emit(tmp_path, [("warning", "left out")], journal="self", component=component)

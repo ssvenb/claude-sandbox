@@ -18,8 +18,8 @@ from acceptance.services import CREDPROXY, Daemon, Wire, address_of, reachable, 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
 RUN, OTHER, CLOSED = "0a1b2c-1a2b3c4d", "0d1e2f-5e6f7a8b", "0f0f0f-00000000"
-SET = "upstream-proxy"
-PLUGIN = f"plugin:upstream-proxy@{RUN}"
+SET = "a-set"
+PLUGIN = f"plugin:a-plugin@{RUN}"
 
 
 @pytest.fixture
@@ -110,7 +110,7 @@ def test_SVC_15_SVC_26_hello_describes_the_tunnel_and_no_other_op_as_one(home, p
     assert others and all(o.get("tunnel") is False for o in others.values()), f"SVC-15: {others}"
 
 
-@pytest.mark.parametrize("who", ["driver", PLUGIN, f"agent:claude@{RUN}", "plugin:upstream-proxy", f"executor@{RUN}", "executor"])
+@pytest.mark.parametrize("who", ["driver", PLUGIN, f"agent:an-agent@{RUN}", "plugin:a-plugin", f"executor@{RUN}", "executor"])
 def test_SVC_27_nobody_but_a_container_of_a_run_opens_a_tunnel(home, proxyd, upstream, who):
     """SVC-27: the driver, the plugin that serves the route itself, the run's agent's code, code without a run, and an executor are each refused `tunnel`, naming the caller and the op."""
     served(home, PLUGIN, SET, [route(upstream)], env(home))
@@ -165,8 +165,8 @@ def test_CPX_07_a_route_the_run_does_not_serve_is_not_found_and_the_connection_g
 def test_SEC_15_SEC_103_two_runs_with_the_same_routes_each_have_their_own_by_their_key(home, proxyd, upstream, another):
     """SEC-15, SEC-103, UPX-24: two runs serve a set and a route of the same names, each to an upstream of its own; the second a set more. Whatever address a container's connection comes from, it has its own run's, by its key; the other's set is `not_found`, as one there is none of is."""
     mine = served(home, PLUGIN, SET, [route(upstream)], env(home))["api"]
-    theirs = served(home, f"plugin:upstream-proxy@{OTHER}", SET, [route(another)], env(home))["api"]
-    more = served(home, f"plugin:upstream-proxy@{OTHER}", "more", [route(another, "theirs-alone")], env(home))["theirs-alone"]
+    theirs = served(home, f"plugin:a-plugin@{OTHER}", SET, [route(another)], env(home))["api"]
+    more = served(home, f"plugin:a-plugin@{OTHER}", "more", [route(another, "theirs-alone")], env(home))["theirs-alone"]
     for n, source in enumerate(("127.0.0.1", "127.0.0.2", "127.0.0.3")):
         for door, own, others in ((mine, upstream, another), (theirs, another, upstream)):
             before = len(others.seen)
@@ -253,7 +253,7 @@ def test_SVC_35_a_run_that_closes_has_its_connections_ended_and_another_runs_go_
         free.wait(120)
     with Raw(slow) as never:
         mine = served(home, PLUGIN, SET, [route(upstream), route(never, "slow")], env(home))
-        theirs = served(home, f"plugin:upstream-proxy@{OTHER}", SET, [route(upstream)], env(home))["api"]
+        theirs = served(home, f"plugin:a-plugin@{OTHER}", SET, [route(upstream)], env(home))["api"]
         api, slow_ = mine["api"], mine["slow"]
         kept = theirs.tunnel()
         assert exchange(kept, "GET", "/theirs").status == 200
@@ -404,7 +404,7 @@ def declared_ping(home) -> dict:
 def test_SVC_12_with_routes_served_the_service_listens_at_its_port_alone_and_on_no_unix_socket(home, proxyd, upstream):
     """SVC-12: with route sets of two runs served, for each kind of container, and used: the daemon listens at its port and nowhere else, on no unix socket, and there is none in its directory."""
     for run in (RUN, OTHER):
-        doors = served(home, f"plugin:upstream-proxy@{run}", SET, [route(upstream), route(upstream, "mine", "sandbox", 18081), route(upstream, "theirs", "siblings", 18081)], env(home))
+        doors = served(home, f"plugin:a-plugin@{run}", SET, [route(upstream), route(upstream, "mine", "sandbox", 18081), route(upstream, "theirs", "siblings", 18081)], env(home))
         assert request(doors["api"]).status == 200
     tcp, unix = listening(proxyd.proc.pid)
     assert {port for _, port in tcp} == {address_of(home, NAME)[1]}, f"SVC-12: it listens at {tcp}"

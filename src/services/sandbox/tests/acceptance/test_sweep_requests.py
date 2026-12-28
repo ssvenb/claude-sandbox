@@ -1,5 +1,5 @@
 """Acceptance tests of a sweep asked for through the sandbox service (REQUIREMENTS.md › Services › The sandbox service: SBX-55; › Service daemons: SVC-61, SVC-63, SVC-27): what a driver that asks (`sweep_now`), the sweep's container (`sweep_requests`, `sweep_said`) and the service between them say to each other, the
-container's place taken by the test. What a sweep does: drivers/cli/tests/acceptance/test_sweep_runs.py. On the wire (ARCHITECTURE.md, the sandbox service's ops), each op the driver's identity's alone:
+container's place taken by the test. What a sweep does: test_sweep_runs.py, of the driver that run.sh is. On the wire (ARCHITECTURE.md, the sandbox service's ops), each op the driver's identity's alone:
 
     sweep_requests {}                         a stream, the container's, as long as it lives: {"event": {"sweep": <id>}} for each sweep somebody asks for
     sweep_said {"id", "line" | "exit"}        nothing: what the sweep prints, a line at a time, and last how it ended

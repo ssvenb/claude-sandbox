@@ -129,13 +129,13 @@ def test_AUTH_27_a_missing_authentication_file_lacks_every_entry(authed):
     authed.widget()
     done = authed.run(on("widget", auth="w1"))
     done.stopped()
-    assert ("WIDGET_AUTH" in done.said and "w1" in done.said) or ("CLAUDE_AUTH" in done.said and "tok" in done.said), \
+    assert ("WIDGET_AUTH" in done.said and "w1" in done.said) or ("AN_AGENT_AUTH" in done.said and "tok" in done.said), \
         done.said
 
 
 def test_AUTH_27_an_entry_of_another_type_stops_the_run(authed):
     authed.widget()
-    authed.auth({"w1": {"type": "claude-token", "token": "t"}})
+    authed.auth({"w1": {"type": "an-agent-token", "token": "t"}})
     authed.run(on("widget", auth="w1")).stopped("WIDGET_AUTH", "w1")
 
 
@@ -237,17 +237,17 @@ def test_AUTH_23_nothing_but_the_entry_sets_a_fills_variable(authed):
 LISTER = [
     {"key": "tokens", "type": "list", "label": "Tokens",
      "kinds": {"widget-key": {"env": "LIST_WIDGET", "fills": {"key": "LIST_KEY", "host": "LIST_HOST"}}}},
-    {"key": "hostTokens", "type": "list", "label": "Host tokens", "withoutRole": True,
+    {"key": "viewTokens", "type": "list", "label": "Host tokens", "withoutRole": True,
      "kinds": {"widget-key": {"env": "LIST_WIDGET", "fills": {"key": "LIST_KEY", "host": "LIST_HOST"}}}},
 ]
 LISTED = {"w-run": {"type": "widget-key", "key": "k-run", "host": "h-run"},
           "w-view": {"type": "widget-key", "key": "k-view"}}
-LISTS = on("lister", tokens=[{"kind": "widget-key", "auth": "w-run"}], hostTokens=[{"kind": "widget-key", "auth": "w-view"}])
+LISTS = on("lister", tokens=[{"kind": "widget-key", "auth": "w-run"}], viewTokens=[{"kind": "widget-key", "auth": "w-view"}])
 
 
 def test_AUTH_18_in_a_run_a_kinds_list_not_marked_withoutRole_sets_its_kinds_variables(authed):
     """AUTH-18: in a run, `tokens` (not marked withoutRole) sets LIST_WIDGET to the name its entry
-    gives and fills its kind's variables; `hostTokens` (withoutRole) does not."""
+    gives and fills its kind's variables; `viewTokens` (withoutRole) does not."""
     authed.plugin("lister", LISTER, {"widget-key": WIDGET_KEY})
     authed.auth(LISTED)
     env = authed.run(LISTS).ok().seen["lister"]
@@ -255,7 +255,7 @@ def test_AUTH_18_in_a_run_a_kinds_list_not_marked_withoutRole_sets_its_kinds_var
 
 
 def test_AUTH_18_in_the_configuration_without_a_role_only_the_withoutRole_list_counts(authed):
-    """AUTH-18: the project's view (its configuration without a role): `hostTokens` sets LIST_WIDGET
+    """AUTH-18: the project's view (its configuration without a role): `viewTokens` sets LIST_WIDGET
     and fills; `tokens` does not, and leaves nothing of its entry (LIST_HOST unset)."""
     authed.plugin("lister", LISTER, {"widget-key": WIDGET_KEY})
     authed.auth(LISTED)

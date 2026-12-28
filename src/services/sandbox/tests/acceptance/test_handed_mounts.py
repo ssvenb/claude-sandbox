@@ -23,7 +23,7 @@ OTHER = f"{OTHER_ID}-1a2b3c4d"
 STATE, SHARE = ".local/state/claude-sandbox", ".local/share/claude-sandbox"
 PLACES = {  # what lies there without having been handed to anybody: a volume's or a secret's place on the host (ARCHITECTURE.md)
     "another run's home": f"{STATE}/agent/homes/mine/{OTHER_ID}",
-    "another agent's home": f"{STATE}/agent/homes/claude/{RUN_ID}",
+    "another agent's home": f"{STATE}/agent/homes/an-agent/{RUN_ID}",
     "another project's data": f"{SHARE}/data/other",
     "the credentials of its own run": f"{STATE}/credentials/runs/{rt.RUN}/credentials",
     "the credentials of another run": f"{STATE}/credentials/runs/{OTHER}/credentials",
@@ -37,7 +37,7 @@ NOT_HANDED = {
     "another run's mirror": {"volume": f"workspace/{OTHER_ID}"},
     "the run's mirror, which it did not ask for": {"volume": f"workspace/{RUN_ID}"},
     "another run's home": {"volume": f"home/mine/{OTHER_ID}"},
-    "another agent's home": {"volume": f"home/claude/{RUN_ID}"},
+    "another agent's home": {"volume": f"home/an-agent/{RUN_ID}"},
     "another project's data": {"volume": "data/other"},
     "a volume never made": {"volume": f"plugin/p/{RUN_ID}/never"},
     "the credentials of its own run": {"secret": f"credentials/{rt.RUN}"},
@@ -331,7 +331,7 @@ def test_SBX_42_what_plugin_spec_answered_is_mounted_no_more_open_than_it_is_the
             proc.communicate(timeout=30)
 
 
-NOT_ITS_OWN = {"another plugin's": "plugin/giver/{run}/open", "another run's": "plugin/passer/ffffff/data", "another run's home": "home/claude/ffffff",
+NOT_ITS_OWN = {"another plugin's": "plugin/giver/{run}/open", "another run's": "plugin/passer/ffffff/data", "another run's home": "home/an-agent/ffffff",
                "another project's data": "data/other", "a volume not made": "plugin/passer/{run}/none", "the mirror nobody asked for": "workspace/{run}"}
 PASSER = COMMON + '''
 def register(api):
@@ -349,7 +349,7 @@ def test_PLG_71_sibling_pass_refuses_a_volume_the_hook_was_not_handed_which_stop
     another plugin's volume, another run's, another run's home, another project's data, one nobody made, a mirror the hook did not ask for: an error naming the volume; one
     that is not caught stops the run before its container, naming the plugin."""
     run_id, home = cred.sb.env["RUN_ID"], cred.sb.home
-    for place in (f"{SHARE}/plugins/passer/ffffff/data", f"{STATE}/agent/homes/claude/ffffff", f"{SHARE}/data/other"):
+    for place in (f"{SHARE}/plugins/passer/ffffff/data", f"{STATE}/agent/homes/an-agent/ffffff", f"{SHARE}/data/other"):
         (home / place).mkdir(parents=True)
     whose = {k: v.format(run=run_id) for k, v in NOT_ITS_OWN.items()}
     cred.plugin("giver", GIVER, priority=10)

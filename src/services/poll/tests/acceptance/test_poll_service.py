@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.checkout import checkout
+from acceptance.checkout import stood_in
 from acceptance.services import (ADDRESSES, ENVIRONMENT, EXECUTOR, POLL, Daemon, UsersExecutor, Wire, alive, greeted,
                                  has_executor, manifest, manifest_file, token, until)
 
@@ -90,7 +90,7 @@ class Poll:
 
     def __init__(self, home: Path, tmp: Path):
         self.home, self.tmp = home, tmp
-        self.copy = checkout(tmp / "co")
+        self.copy = stood_in(tmp / "co")
         self.settings, self.marks = tmp / "settings", tmp / "marks"
         self.marks.mkdir()
         (self.settings / "projects").mkdir(parents=True)

@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from support.harness import REPO, load
+from acceptance.checkout import BASE
 
 from acceptance import services_fixtures
 from acceptance import bridge, sealed
@@ -593,7 +594,7 @@ def whole(cred, tmp_path):
 
     def start() -> Chat:
         needs_services(cred.copy.root)
-        cred.sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {}})
+        cred.sb.config({**BASE, "plugins": {}})
         run_id = cred.sb.env["RUN_ID"]
         done = subprocess.run([sys.executable, "-c", STARTS, str(cred.copy.root / "src"), run_id], cwd=cred.sb.cwd, env=cred.sb._env({}), capture_output=True, text=True, timeout=60, check=False)
         assert done.returncode == 0, done.stderr

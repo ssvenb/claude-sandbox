@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md › Services › The credential proxy (CPX-01..CPX-05), the
-upstream-proxy plugin's route sets as they are the credential proxy's (UPX-24, UPX-25, UPX-41), and the
+route sets of a plugin as they are the credential proxy's (UPX-24, UPX-25, UPX-41), and the
 service-wide requirements as they hold of it (SVC-02, SVC-41; SECURITY.md's SEC-81).
 
 The credential proxy's daemon is started as its container starts it (src/services/credproxy/service.json's
@@ -72,8 +72,8 @@ def provider(options, core):
 @pytest.fixture(scope="module")
 def tree(tmp_path_factory):
     """A checkout of the test's own: a plugin `prov` and an agent `mine`, each with provider.py."""
-    from acceptance.checkout import checkout
-    copy = checkout(tmp_path_factory.mktemp("credproxy") / "checkout")
+    from acceptance.checkout import stood_in
+    copy = stood_in(tmp_path_factory.mktemp("credproxy") / "checkout")
     copy.plugin("prov", {"priority": 50, "scope": "project"}, "def register(api):\n    pass\n")
     (copy.plugins / "prov" / "provider.py").write_text(PROVIDER)
     mine = copy.agents / "mine"
@@ -147,7 +147,7 @@ def test_CPX_01_UPX_24_a_runs_route_set_is_served_until_the_run_closes(proxyd, u
     that is not open; nor is it once the run is opened anew, which has served none."""
     opened(proxyd)
     home = proxyd.home
-    door = served(home, f"plugin:prov@{RUN}", "upstream-proxy", [route(upstream=upstream.url)], run_env(home))["api"]
+    door = served(home, f"plugin:prov@{RUN}", "a-set", [route(upstream=upstream.url)], run_env(home))["api"]
     assert request(door).status == 200
     close_run(home, RUN)
     assert door.ask().get("error", {}).get("kind") == "refused", f"CPX-01: {door.ask()}"
@@ -159,7 +159,7 @@ def test_CPX_01_a_caller_of_a_run_not_open_may_not_serve(proxyd, upstream):
     """CPX-01 (SVC-31): a plugin of a run that is not open on the credential proxy is refused `serve`,
     and nothing is served."""
     home = up(proxyd).home
-    said, made = serve(home, "plugin:prov@0f0f0f-00000000", "upstream-proxy", [route(upstream=upstream.url)],
+    said, made = serve(home, "plugin:prov@0f0f0f-00000000", "a-set", [route(upstream=upstream.url)],
                        run_env(home))
     assert isinstance(said, dict) and said.get("error", {}).get("kind") == "refused", said
     assert not made, made
@@ -172,10 +172,10 @@ def test_UPX_24_two_runs_with_the_same_routes_each_get_a_route_set_of_their_own(
     opened(proxyd, RUN)
     opened(proxyd, OTHER)
     routes = [route(upstream=upstream.url)]
-    a = served(home, f"plugin:prov@{RUN}", "upstream-proxy", routes, run_env(home))["api"]
-    b = served(home, f"plugin:prov@{OTHER}", "upstream-proxy", routes, run_env(home))["api"]
+    a = served(home, f"plugin:prov@{RUN}", "a-set", routes, run_env(home))["api"]
+    b = served(home, f"plugin:prov@{OTHER}", "a-set", routes, run_env(home))["api"]
     assert request(a, "GET", "/first").status == 200
-    ok(call(home, CREDPROXY[1], "stop", {"name": "upstream-proxy"}, f"plugin:prov@{RUN}"), "stop")
+    ok(call(home, CREDPROXY[1], "stop", {"name": "a-set"}, f"plugin:prov@{RUN}"), "stop")
     assert request(b, "GET", "/still").status == 200
     assert a.ask().get("error", {}).get("kind") == "not_found", f"UPX-24: {a.ask()}"
 
@@ -193,8 +193,8 @@ def test_CPX_02_UPX_25_a_routes_VARs_expand_from_the_serving_runs_environment_ne
         opened(proxyd, RUN, UPX_UPSTREAM=upstream.url)
         opened(proxyd, OTHER, UPX_UPSTREAM=other_upstream.url)
         routes = [route(upstream="${UPX_UPSTREAM}")]
-        a = served(home, f"plugin:prov@{RUN}", "upstream-proxy", routes, run_env(home, UPX_UPSTREAM=upstream.url))["api"]
-        b = served(home, f"plugin:prov@{OTHER}", "upstream-proxy", routes,
+        a = served(home, f"plugin:prov@{RUN}", "a-set", routes, run_env(home, UPX_UPSTREAM=upstream.url))["api"]
+        b = served(home, f"plugin:prov@{OTHER}", "a-set", routes,
                    run_env(home, UPX_UPSTREAM=other_upstream.url))["api"]
         assert request(a, "GET", "/a").status == 200 and request(b, "GET", "/b").status == 200
         assert [s["path"] for s in upstream.seen] == ["/a"], "UPX-25: the first run's upstream"
@@ -212,7 +212,7 @@ def test_CPX_02_UPX_41_HTTP_PROXY_of_the_serving_run_carries_its_requests(proxyd
         home = up(proxyd).home
         env = run_env(home, HTTP_PROXY=via.url, http_proxy=via.url, NO_PROXY="", no_proxy="")
         opened(proxyd, RUN, **{k: v for k, v in env.items() if k not in ("HOME", "PATH")})
-        door = served(home, f"plugin:prov@{RUN}", "upstream-proxy", [route(upstream="http://upstream.test")], env)["api"]
+        door = served(home, f"plugin:prov@{RUN}", "a-set", [route(upstream="http://upstream.test")], env)["api"]
         assert request(door, "GET", "/through").status == 200
         assert [s["absolute_host"] for s in via.seen] == ["upstream.test"], via.seen
     finally:
@@ -227,7 +227,7 @@ def test_CPX_02_UPX_41_the_daemons_own_proxy_variables_are_never_used(home, tree
         if proxyd.proc is not None:
             proxyd.start(HTTP_PROXY=via.url, http_proxy=via.url)
         opened(proxyd, RUN)
-        door = served(home, f"plugin:prov@{RUN}", "upstream-proxy", [route(upstream=upstream.url)], run_env(home))["api"]
+        door = served(home, f"plugin:prov@{RUN}", "a-set", [route(upstream=upstream.url)], run_env(home))["api"]
         assert request(door, "GET", "/direct").status == 200
         assert [s["path"] for s in upstream.seen] == ["/direct"]
         assert via.seen == [], f"CPX-02: the daemon's own HTTP_PROXY carried it: {via.seen}"
@@ -264,11 +264,11 @@ def test_CPX_09_a_route_on_an_authentication_the_runs_configuration_does_not_nam
     auth = {"credential": "nobodys"} if by == "credential" else {"provider": str(tree.agents / "mine/provider.py"), "options": {"credential": "nobodys", "log": "/dev/null"}}
     sound = route("sound", upstream.url, auth={"credential": "mine"})
     for routes in ([sound, route("theft", upstream.url, port=18081, auth=auth)], [route("theft", upstream.url, auth=auth)]):
-        said, made = serve(home, who, "upstream-proxy", routes, env)
+        said, made = serve(home, who, "a-set", routes, env)
         refused(said, "theft", "nobodys")
         assert made == {}, f"CPX-09: served though refused: {made}"
     assert "nobodys" not in users.files.gets, f"CPX-09: the user's executor was asked for it: {users.files.gets}"
-    door = served(home, who, "upstream-proxy", [sound], env)["sound"]
+    door = served(home, who, "a-set", [sound], env)["sound"]
     assert request(door).status == 200 and upstream.seen[-1]["headers"]["authorization"] == "Bearer of-the-run"
 
 
@@ -279,9 +279,9 @@ def test_CPX_09_a_run_whose_configuration_names_none_may_use_none(home, proxyd, 
     ok(opened_as(up(proxyd).home, RUN, env, CREDPROXY[1]), "open_run")
     open_run(home, OTHER, env, entries=["mine"])
     routes = [route("api", upstream.url, auth={"credential": "mine"})]
-    refused(serve(home, f"plugin:prov@{RUN}", "upstream-proxy", routes, env)[0], "api", "mine")
+    refused(serve(home, f"plugin:prov@{RUN}", "a-set", routes, env)[0], "api", "mine")
     assert users.files.gets == []
-    assert request(served(home, f"plugin:prov@{OTHER}", "upstream-proxy", routes, env)["api"]).status == 200
+    assert request(served(home, f"plugin:prov@{OTHER}", "a-set", routes, env)["api"]).status == 200
 
 
 def test_CPX_09_the_limit_holds_after_a_restart_of_the_service(home, proxyd, users, upstream):
@@ -290,7 +290,7 @@ def test_CPX_09_the_limit_holds_after_a_restart_of_the_service(home, proxyd, use
     open_run(up(proxyd).home, RUN, env, entries=["mine"])
     proxyd.kill()
     proxyd.start()
-    refused(serve(home, f"plugin:prov@{RUN}", "upstream-proxy", [route("theft", upstream.url, auth={"credential": "nobodys"})], env)[0], "theft", "nobodys")
+    refused(serve(home, f"plugin:prov@{RUN}", "a-set", [route("theft", upstream.url, auth={"credential": "nobodys"})], env)[0], "theft", "nobodys")
 
 
 # --- CPX-10: what the proxy's container does not reach -----------------------------------------------------------------------
@@ -302,7 +302,7 @@ def test_CPX_10_an_upstream_on_the_hosts_loopback_is_refused_with_the_remedy(hom
     address of Docker's bridge too and to name it as host.docker.internal; none of the routes is served."""
     env = run_env(home, WHERE="127.0.0.1", AT="9")
     opened(proxyd, RUN, WHERE="127.0.0.1", AT="9")
-    said, made = serve(home, f"plugin:prov@{RUN}", "upstream-proxy", [route("sound", upstream.url), route("local", address, port=18081)], env)
+    said, made = serve(home, f"plugin:prov@{RUN}", "a-set", [route("sound", upstream.url), route("local", address, port=18081)], env)
     refused(said, "local", host, "host.docker.internal", "bridge")
     assert made == {}, f"CPX-10: served though refused: {made}"
 
@@ -312,7 +312,7 @@ def test_CPX_10_an_authentication_whose_tokenUrl_is_on_the_hosts_loopback_is_ref
     env = run_env(home)
     users.entries["minting"] = {"type": "oauth2-client", "tokenUrl": "http://localhost:8099/token", "clientId": "c", "clientSecret": "s3cr3t-of-the-entry"}
     open_run(up(proxyd).home, RUN, env, entries=["minting"])
-    said, made = serve(home, f"plugin:prov@{RUN}", "upstream-proxy", [route("api", upstream.url, auth={"credential": "minting"})], env)
+    said, made = serve(home, f"plugin:prov@{RUN}", "a-set", [route("api", upstream.url, auth={"credential": "minting"})], env)
     message = refused(said, "api", "localhost:8099", "host.docker.internal", "bridge")
     assert made == {} and "s3cr3t" not in message + proxyd.said()
 
@@ -321,7 +321,7 @@ def test_CPX_10_an_authentication_whose_tokenUrl_is_on_the_hosts_loopback_is_ref
 def test_CPX_10_an_upstream_elsewhere_is_served(home, proxyd, address):
     """CPX-10's other side: a service of the host's by the name NET-09 gives it, and names and addresses that only look like loopback's: served."""
     opened(proxyd, RUN)
-    door = served(home, f"plugin:prov@{RUN}", "upstream-proxy", [route("api", address)], run_env(home))["api"]
+    door = served(home, f"plugin:prov@{RUN}", "a-set", [route("api", address)], run_env(home))["api"]
     assert "ok" in door.ask(), f"CPX-10: {door.ask()}"
 
 
@@ -355,7 +355,7 @@ def test_CPX_03_CPX_05_SVC_41_SEC_81_a_provider_runs_as_a_job_of_the_run_never_i
     identity = f"plugin:prov@{RUN}" if who == "plugin" else f"agent:mine@{RUN}"
     log, _mode, auth = provided(tree, home, who, short_tmp)
     opened(proxyd)
-    door = served(home, identity, "claude" if who == "agent" else "upstream-proxy",
+    door = served(home, identity, "an-agent" if who == "agent" else "a-set",
                   [route(upstream=upstream.url, auth=auth)], run_env(home))["api"]
     assert request(door, "POST", "/v1/messages", b"{}").status == 200
     assert upstream.seen[-1]["headers"].get("authorization") == "Bearer from-provider", upstream.seen
@@ -377,7 +377,7 @@ def test_CPX_04_a_failing_provider_answers_502_without_relaying_and_runs_again_f
     log, mode, auth = provided(tree, home, "plugin", short_tmp)
     mode.write_text("fail")
     opened(proxyd)
-    door = served(home, f"plugin:prov@{RUN}", "upstream-proxy", [route(upstream=upstream.url, auth=auth)],
+    door = served(home, f"plugin:prov@{RUN}", "a-set", [route(upstream=upstream.url, auth=auth)],
                   run_env(home))["api"]
     assert request(door, "GET", "/one").status == 502
     first = len([e for e in log_of(log) if e["what"] == "headers"])
@@ -399,7 +399,7 @@ def test_CPX_06_a_provider_failing_with_a_message_answers_502_with_that_message_
     _log, mode, auth = provided(tree, home, "agent", short_tmp)
     mode.write_text("said")
     opened(proxyd)
-    door = served(home, f"agent:mine@{RUN}", "claude", [route(upstream=upstream.url, auth=auth)], run_env(home))["api"]
+    door = served(home, f"agent:mine@{RUN}", "an-agent", [route(upstream=upstream.url, auth=auth)], run_env(home))["api"]
     for path in ("/one", "/two"):
         got = request(door, "POST", path, b"{}")
         assert got.status == 502, got
@@ -417,7 +417,7 @@ def test_CPX_04_a_provider_running_past_30_s_answers_502_without_relaying(proxyd
     log, mode, auth = provided(tree, home, "plugin", short_tmp)
     mode.write_text("slow")
     opened(proxyd)
-    door = served(home, f"plugin:prov@{RUN}", "upstream-proxy", [route(upstream=upstream.url, auth=auth)],
+    door = served(home, f"plugin:prov@{RUN}", "a-set", [route(upstream=upstream.url, auth=auth)],
                   run_env(home))["api"]
     began = time.monotonic()
     answer = request(door, "GET", "/slow", timeout=100)

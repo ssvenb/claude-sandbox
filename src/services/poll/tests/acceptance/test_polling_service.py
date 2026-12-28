@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 import pytest
-from support.harness import REPO
+from support.standins import AGENTS, AN_AGENT, PLUGINS
 from acceptance.services import Wire, address_of, host_environment, needs_services, token, settings_of
 
 from interfaces.driver.host import views
@@ -78,14 +78,14 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
     first ask); `.answer(plugin, part)` what a LISTER answers next; `.calls(plugin)` the pids of its
     source's calls so far; `.log()` every line the plugins' code marked."""
     needs_services()
-    # The shipped plugins and the test's, the plugins of a checkout of the test's own: the polling
+    # The stand-in plugins and the test's, the plugins of a checkout of the test's own: the polling
     # service's jobs run plugin code only from the checkout they run from (SEC-28).
     root = sb.tmp / "plugins"
     root.mkdir()
-    for p in (REPO / "plugins").iterdir():
+    for p in PLUGINS.iterdir():
         if (p / "plugin.json").is_file():
             shutil.copytree(p, root / p.name, ignore=shutil.ignore_patterns("tests", "__pycache__", "node_modules"))
-    made = sb.own_checkout(plugins_dir=root)
+    made = sb.own_checkout(plugins_dir=root, agents_dir=AGENTS)
     if credentials_service is not None:  # HOME's services run from the test's checkout (SEC-28)
         credentials_service.root = made.root
     marks = sb.tmp / "marks"
@@ -130,7 +130,7 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
             project's file (as sb.config writes it) in the settings directory's projects/, and an
             empty auth.json beside it."""
             section = plugins if isinstance(plugins, dict) else {p: {"enabled": True} for p in plugins}
-            written = sb.config({"plugins": section, **config})
+            written = sb.config({"agent": AN_AGENT, "plugins": section, **config})
             Poll.project_file().parent.mkdir(parents=True, exist_ok=True)
             Poll.project_file().write_text(written.read_text())
             auth = Poll.settings() / "auth.json"
@@ -385,7 +385,7 @@ def register(api, _register=register):
     view = c.refresh(poll.project)
     assert titles(view) == ["z-0", "b-0", "c-0"], view
     assert [p for p in view["plugins"] if p in ("b", "c", "z")] == ["z", "b", "c"]
-    assert view["agent"] == "claude" and view["repo"] == "https://github.com/o/r"
+    assert view["agent"] == "an-agent" and view["repo"] == "https://github.com/o/r"
     assert view["commands"]["z"]["files"][0].endswith("tool.py"), view.get("commands")
 
 
@@ -1042,8 +1042,8 @@ def test_PLG_62_POLL_11_a_provider_killed_at_its_timeout_is_answered_as_failed(p
 
 # Items and branches a tie would hand to run abc123: a's section item and a's branch.
 A_PART = {"lists": [{"title": "s", "items": [{"title": "a-0", "url": "https://x/a-0",
-                                              "branch": "claude-code/20261220-abc123"}]}],
-          "branches": [{"name": "claude-code/20261220-abc123"}]}
+                                              "branch": "an-agent/20261220-abc123"}]}],
+          "branches": [{"name": "an-agent/20261220-abc123"}]}
 
 
 def run_ids(view) -> list:

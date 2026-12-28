@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from support.harness import FakeDocker
+from acceptance.checkout import BASE
 
 from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, StandIn, agents_container, alive, hand_docker, kill_each, needs_services, token, until
 
@@ -514,7 +515,7 @@ class Two:
     def __init__(self, cred):
         self.cred, self.procs = cred, []
         cred.plugin("waits", WAITS)
-        cred.sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {"waits": {"enabled": True}}})
+        cred.sb.config({**BASE, "plugins": {"waits": {"enabled": True}}})
         self.dirs = {"first": cred.sb.cwd, "second": cred.sb.tmp / "elsewhere"}
         self.dirs["second"].mkdir()
 

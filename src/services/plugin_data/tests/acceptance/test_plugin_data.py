@@ -22,6 +22,7 @@ import stat
 
 import pytest
 
+from acceptance.checkout import BASE
 from acceptance.services import (DATA, STATE, ask, close_run, data_folder, let_go, manifest_file, open_run, pairs, run_entries, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -474,7 +475,7 @@ def test_PLG_53_DATA_05_a_sources_view_data_reads_every_runs_entries_and_the_plu
     cred.plugin("keeper", KEEPING, priority=10)
     cred.plugin("prober", PROBING, priority=20)
     cred.ok(cred("keeper", "prober"))
-    cred.sb.config({"agentVersion": "1.2.3", "plugins": {"keeper": {"enabled": True}, "prober": {"enabled": True}}})
+    cred.sb.config({**BASE, "plugins": {"keeper": {"enabled": True}, "prober": {"enabled": True}}})
     notes = view_of(view_env(cred.sb, {}))["notes"]
     [kept_note] = [n for n in notes if n.startswith("kept ")] or [None]
     assert kept_note is not None, f"keeper's source said nothing of its own: {notes}"

@@ -14,22 +14,22 @@ from pathlib import Path
 
 from common.host import google_account
 
-STEP = 24.0  # seconds a step has: the two of them, and the service's way to and fro, are within 60
+HAS = 25.0  # seconds for all of it: the user is not to wait 60 for the answer (AUTH-44)
+ACTING = "iamcredentials.googleapis.com"  # who gives the service account's token to who may act as it
 
 
 class Asking:
-    """Google's library's transport, one step's: it remembers what was answered last, and gives none of the library's retries more time than the step has."""
+    """Google's library's transport: it remembers who was asked last and what was answered, and gives none of the library's retries more time than there is."""
 
     def __init__(self):
         from google.auth.transport.requests import Request
-        self.request, self.until, self.last = Request(), time.monotonic() + STEP, None
+        self.request, self.until, self.host, self.last = Request(), time.monotonic() + HAS, "", None
 
     def __call__(self, url, method="GET", body=None, headers=None, timeout=None, **more):
         from google.auth.exceptions import TransportError
-        left = self.until - time.monotonic()
+        self.host, self.last, left = url.split("/")[2], None, self.until - time.monotonic()
         if left <= 0:
-            raise TransportError(f"{url.split('/')[2]} did not answer within {STEP:g} s")
-        self.last = None
+            raise TransportError(f"{self.host} did not answer within {HAS:g} s")
         self.last = self.request(url, method=method, body=body, headers=headers, timeout=min(left, timeout or left), **more)
         return self.last
 
@@ -46,35 +46,28 @@ def words(data: bytes) -> str:
         return text.strip()[:2000]
 
 
-def tried(step: str, does) -> dict | None:
-    """What went wrong with `does(transport)`; None for nothing."""
+def checked(found: dict, folder: Path) -> dict:
+    from google.auth import identity_pool, impersonated_credentials, load_credentials_from_file
     from google.auth.exceptions import GoogleAuthError
-    asking = Asking()
+    account, google, file, asking = found["entry"].get("serviceAccount") or "", found.get("google") or {}, folder / "credential", Asking()
+    first = "exchange" if google.get("token") else "credential"
     try:
-        does(asking)
-        return None
+        if google.get("token"):
+            (folder / "token").write_text(google["token"])
+            # not by load_credentials_from_file, which asks another of Google's services first, and in vain (its project)
+            source = identity_pool.Credentials.from_info(json.loads(google_account.federated(google["provider"], str(folder / "token"))), scopes=google_account.SCOPES)
+        else:
+            file.write_bytes(base64.b64decode(found["files"]["credential"]))
+            source, _ = load_credentials_from_file(str(file), scopes=google_account.SCOPES, request=asking)
+        if getattr(source, "service_account_email", None) != account:
+            source = impersonated_credentials.Credentials(source_credentials=source, target_principal=account, target_scopes=google_account.SCOPES, lifetime=google_account.LIFETIME)
+        source.refresh(asking)
+        return {"ok": True}
     except (GoogleAuthError, ValueError, OSError) as e:
+        step = "service account" if asking.host == ACTING else first
         if asking.last is not None and asking.last.status >= 400:
             return {"ok": False, "step": step, "status": asking.last.status, "said": words(asking.last.data)}
         return {"ok": False, "step": step, "status": None, "said": str(e) or type(e).__name__}
-
-
-def checked(found: dict, folder: Path) -> dict:
-    from google.auth import identity_pool, impersonated_credentials, load_credentials_from_file
-    account, google, file = found["entry"].get("serviceAccount") or "", found.get("google") or {}, folder / "credential"
-    if google.get("token"):
-        (folder / "token").write_text(google["token"])
-        # not by load_credentials_from_file, which asks another of Google's services first, and in vain (its project)
-        step, source = "exchange", identity_pool.Credentials.from_info(json.loads(google_account.federated(google["provider"], str(folder / "token"))), scopes=google_account.SCOPES)
-    else:
-        file.write_bytes(base64.b64decode(found["files"]["credential"]))
-        step, (source, _) = "credential", load_credentials_from_file(str(file), scopes=google_account.SCOPES)
-    if wrong := tried(step, source.refresh):
-        return wrong
-    if getattr(source, "service_account_email", None) == account:
-        return {"ok": True}
-    acting = impersonated_credentials.Credentials(source_credentials=source, target_principal=account, target_scopes=google_account.SCOPES, lifetime=google_account.LIFETIME)
-    return tried("service account", acting.refresh) or {"ok": True}
 
 
 def check(entry: str) -> dict:

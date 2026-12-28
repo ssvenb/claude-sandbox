@@ -135,8 +135,8 @@ def rests_on(data: bytes) -> str:
         return ""
     if kind != "external_account":
         return f"its type is {str(kind)[:100]}, not service_account, authorized_user or external_account"
-    if not isinstance(source, dict):
-        return "it names nothing to take its token from (credential_source)"
+    if not isinstance(source, dict) or not set(source) - {"headers", "format"}:
+        return "it is an external_account that names nothing to take its token from (credential_source)"
     if source.get("file"):
         return f"it takes its token from the file {str(source['file'])[:300]}"
     if source.get("certificate") is not None:
@@ -146,7 +146,7 @@ def rests_on(data: bytes) -> str:
         command = source["executable"].get("command") if isinstance(source["executable"], dict) else None
         return f"it takes its token from the program {(str(command).split() or ['(none is named)'])[0][:300]}"
     if not isinstance(source.get("url"), str) or set(source) - {"url", "headers", "format"}:
-        return f"it takes its token from {', '.join(sorted(set(source) - {'headers', 'format'})) or 'nothing that it names'}, not from a url alone"
+        return f"it takes its token from {', '.join(sorted(set(source) - {'headers', 'format'}))}, not from a url alone"
     if on_loopback(source["url"]):
         return f"it takes its token from {bare_url(source['url'])}, an address of this machine's loopback"
     return ""

@@ -1,5 +1,5 @@
-"""src/interfaces/driver/host/settings_job.py, settings.py: the settings read and saved for a driver (USR-19), and what a driver hears of it. The worker behind
-the sandbox service, on the shipped manifests: src/services/sandbox/tests/acceptance."""
+"""src/interfaces/driver/host/settings_job.py, settings.py: what the user has entered read and saved for a driver (USR-19), and what a driver hears of it. What the services that
+keep it hand the job and keep of its answer, a directory stands in for (support/entered.py)."""
 import base64
 import json
 import os
@@ -12,6 +12,7 @@ from interfaces.agent.host import agents as agent_interface
 from interfaces.driver.host import settings, settings_job, views
 from interfaces.plugin.host import plugins as plugin_interface
 from interfaces.service.host.client import Error
+from support import entered
 
 
 @pytest.fixture
@@ -28,7 +29,7 @@ def held(tmp_path, shipped):
             return path
 
         def ask(self, **what):
-            return settings_job.answer(self.env, what)
+            return entered.asked(self.env, what)
 
         def error(self, **what):
             said = self.ask(**what)
@@ -44,18 +45,9 @@ def held(tmp_path, shipped):
 
 
 def test_the_projects_come_with_their_groups_and_the_groups_with_their_agents(held):
-    held.put("projects/broken.json", "{")
-    held.put("projects/.app.json.x1", "")  # a save in progress
-    held.put("projects/notes.txt", "")
-    assert held.ask(read="projects") == {"ok": {"app": "work", "broken": ""}}
+    held.put("projects/none.json", {})
+    assert held.ask(read="projects") == {"ok": {"app": "work", "none": ""}}
     assert list(held.ask(read="groups")["ok"].items()) == [("work", "one"), ("home", "two")]
-
-
-@pytest.mark.parametrize("text, said", [("{not json", "is not valid JSON"), ("[]", "must hold a JSON object")])
-def test_a_file_that_is_no_json_object_is_left_to_be_fixed_by_hand(held, text, said):
-    path = held.put("groups/work.json", text)
-    kind, message = held.error(read="group:work")
-    assert kind == "bad_request" and message.startswith(f"{path} {said}") and message.endswith("fix it by hand first")
 
 
 def test_SEC_126_with_a_manifest_that_cannot_be_read_every_field_is_masked_but_the_type(held, tmp_path, monkeypatch):
@@ -95,17 +87,8 @@ def test_SEC_126_a_field_is_shown_only_where_the_entrys_own_type_declares_it_as_
     ("credentialFile", b"[]", "Not JSON"),
     ("credentialFile", b"{", "Not JSON"),
 ])
-def test_AUTH_21_a_file_is_described_by_its_kind_without_a_byte_of_it(tmp_path, field, data, kind):
-    path = tmp_path / "f"
-    path.write_bytes(data)
-    os.utime(path, (0, 7))
-    assert settings_job.described(path, field) == {"kind": kind, "size": len(data), "modified": 7}
-
-
-def test_AUTH_21_only_files_in_place_under_a_proper_name_are_listed(held):
-    held.put("auth-files/bad name/privateKey", "x")
-    (held.dir / "auth-files/empty").mkdir()
-    assert held.ask(read="auth")["ok"]["files"] == {}
+def test_AUTH_21_a_file_is_described_by_its_kind_without_a_byte_of_it(field, data, kind):
+    assert settings_job.described(data, field) == kind
 
 
 def test_an_authentications_file_is_put_and_removed(held):
@@ -144,40 +127,52 @@ def test_a_group_that_nothing_is_in_goes_whatever_else_names_none_there_is(held)
     assert held.error(save="group:home", value={}) == ("not_found", "no project group 'home'")
 
 
-def test_a_project_of_an_odd_name_that_is_there_is_saved_and_no_new_one_is_made(held):
-    held.put("projects/my app.json", {"group": "work"})
-    assert held.ask(save="project:my app", value={"group": "home"}) == {"ok": True}
-    assert held.error(save="project:my other", value={"group": "home"}) == ("bad_request", settings_job.NAMED.format("project"))
+@pytest.mark.parametrize("name", ["müller", "my app", "a..b", "-x", "é" * 60])
+def test_CFG_21_a_projects_name_may_be_any_that_is_one_files(held, name):
+    assert held.ask(save=f"project:{name}", value={"group": "home"}) == {"ok": True} and held.ask(read="projects")["ok"][name] == "home"
 
 
-def test_a_file_keeps_its_mode_and_a_new_one_is_readable_by_all_but_the_authentications(held):
-    (held.dir / "projects/app.json").chmod(0o640)
-    held.ask(save="project:app", value={"group": "home"})
-    held.ask(save="project:new", value={"group": "home"})
-    (held.dir / "auth.json").unlink()
-    held.ask(save="auth", value={"k": {"type": "api-key", "key": "x"}})
-    assert [oct((held.dir / n).stat().st_mode & 0o777) for n in ("projects/app.json", "projects/new.json", "auth.json")] == ["0o640", "0o644", "0o600"]
-    assert (held.dir / "projects/new.json").read_text() == '{\n  "group": "home"\n}\n'
+@pytest.mark.parametrize("name", ["", ".x", "a/b", "../auth", "a\0b", "a\nb", "é" * 61])
+def test_CFG_21_a_name_that_is_none_is_refused(held, name):
+    for what in ({"save": f"project:{name}", "value": {"group": "home"}}, {"read": f"project:{name}"}, {"remove": f"project:{name}"}):
+        kind, message = held.error(**what)
+        assert kind == "bad_request" and "a project's name" in message
 
 
-def test_a_write_that_fails_leaves_the_file_and_nothing_else(held, monkeypatch):
-    def fails(*_):
-        raise OSError(28, "No space left on device")
-    before = sorted(held.dir.rglob("*"))
-    monkeypatch.setattr(settings_job.os, "replace", fails)
-    path = held.dir / "projects/app.json"
-    assert held.error(save="project:app", value={"group": "home"}) == ("failed", f"{path} cannot be written: No space left on device")
-    assert sorted(held.dir.rglob("*")) == before and json.loads(path.read_text()) == {"group": "work"}
+@pytest.mark.parametrize("asked", [{"read": "auth", "of": "settings"}, {"save": "system", "value": {}, "of": "authentications"}, {"file": ["app", "privateKeyFile"], "data": "eA==", "of": "settings"}, {"read": "system"}])
+def test_a_service_is_answered_about_what_it_keeps_alone(held, asked):
+    assert settings_job.answer(held.env, {"held": {}, **asked})["error"]["kind"] == "bad_request"
+
+
+URL = {"type": "external_account", "credential_source": {"url": "https://idp.example/t", "headers": {"M": "1"}, "format": {"type": "text"}}}
+
+
+@pytest.mark.parametrize("credential, said", [
+    ({"type": "service_account"}, ""), ({"type": "authorized_user"}, ""), (URL, ""),
+    ({"type": "external_account"}, "names nothing"), ({"type": "external_account", "credential_source": {"environment_id": "aws1", "url": "http://169.254.169.254"}}, "from environment_id, url,"),
+    ({"type": "external_account", "credential_source": {"executable": {"command": "/opt/print --secret hunter2"}}}, "the program /opt/print"),
+    ({"type": "external_account", "credential_source": {"executable": None, "file": "/t"}}, "the file /t"),
+    ({"type": "external_account", "credential_source": {"url": "http://user:hunter2@127.1:81/t?key=hunter2"}}, "http://127.1:81/t, an address of this machine's loopback"),
+])
+def test_AUTH_43_what_a_google_credential_rests_on(credential, said):
+    found = settings_job.rests_on(json.dumps(credential).encode())
+    assert said in found and bool(said) is bool(found) and "hunter2" not in found
+
+
+def test_AUTH_43_a_file_of_the_same_field_of_another_type_is_no_google_credential(held, tmp_path):
+    """The types of the test's manifests are not Google's: only a `gcp-service-account`, or an entry that is not there yet, is held to it."""
+    held.put("auth.json", {"c": {"type": "cloud"}}, 0o600)
+    assert held.ask(file=["c", "credentialFile"], data="eA==") == {"ok": True}
+    assert "own identity" in held.error(file=["new", "credentialFile"], data="eA==")[1]
 
 
 def test_USR_19_the_most_a_file_may_hold_is_what_the_file_would_be(held):
-    """640 KiB: of an authentication's file its own bytes, not their base64; of JSON the file as it is written."""
+    """640 KiB: of an authentication's file its own bytes, not their base64; of JSON its text."""
     whole = {"file": ["app", "privateKeyFile"]}
     assert held.ask(**whole, data=base64.b64encode(b"x" * settings.MOST).decode()) == {"ok": True}
     assert held.error(**whole, data=base64.b64encode(b"x" * (settings.MOST + 1)).decode())[0] == "too_large"
     bare = len(settings.written({"group": "work", "repo": ""}))
     assert held.ask(save="project:app", value={"group": "work", "repo": "r" * (settings.MOST - bare)}) == {"ok": True}
-    assert (held.dir / "projects/app.json").stat().st_size == settings.MOST
     assert held.error(save="project:app", value={"group": "work", "repo": "r" * (settings.MOST - bare + 1)})[0] == "too_large"
 
 
@@ -187,7 +182,8 @@ def test_what_goes_wrong_unforeseen_is_answered_without_its_words(held, monkeypa
 
 
 def test_the_worker_answers_each_line_by_its_id(held):
-    lines = [{"id": "1", "read": "project:app"}, {"id": "2", "read": "nonsense"}, {"id": "3", "read": "roles"}]
+    its = {"of": "settings", "held": {"project:app": {"group": "work"}, "roles": {"coder": {"label": "Coder"}}}}
+    lines = [{"id": "1", "read": "project:app", **its}, {"id": "2", "read": "nonsense", **its}, {"id": "3", "read": "roles", **its}]
     done = subprocess.run([*views.JOB, "settings"], input="".join(json.dumps(line) + "\n" for line in lines), env={**os.environ, **held.env},
                           capture_output=True, text=True, timeout=60)
     said = [json.loads(line) for line in done.stdout.splitlines()]
@@ -205,6 +201,10 @@ def test_a_driver_reads_and_saves_by_what_it_names(held, settings_here):
     assert settings.projects(held.env) == {"new": "home"}
     settings.save_file("app", "privateKeyFile", b"\x00key", held.env)
     assert (held.dir / "auth-files/app/privateKey").read_bytes() == b"\x00key"
+    settings.save("auth", {"n": {"type": "api-key", "key": "x"}}, held.env)
+    assert settings.read("auth", held.env)["config"] == {"n": {"type": "api-key", "key": settings_job.MASKED}}
+    settings.remove_file("app", "privateKeyFile", held.env)
+    assert settings.read("auth", held.env)["files"] == {}
     with pytest.raises(settings.NotFound):
         settings.remove("project:app", held.env)
     with pytest.raises(settings.Conflict):

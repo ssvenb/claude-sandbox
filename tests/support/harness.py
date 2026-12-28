@@ -135,6 +135,11 @@ def checkout(dest: Path, plugins_dir=None, agents_dir=None):
     return made
 
 
+def standing_in(job: list) -> list:
+    """The job command `job`, which is a process of its own, with a directory in the place of the services that keep what the user has entered (support/entered.py)."""
+    return [sys.executable, "-I", str(REPO / "tests/stubs/entered_job.py"), job[-2], job[-1]]
+
+
 def settings_folder(env) -> Path:
     from support.entered import folder  # which has this module's paths to find the driver interface
     return folder(env)
@@ -184,9 +189,12 @@ class Sandbox:
                     parts["group"].setdefault("agentProfile", "test")
         if (agent := self.env.get("AGENT")) and agent != default_agent():  # of a run that says no other: its group's
             parts["group"].setdefault("agent", agent)
-        path = self.tmp / "project.json"
         settings = settings_folder(self.env)
-        settings.mkdir(parents=True, exist_ok=True)
+        path, there = self.tmp / "project.json", settings / "projects/project.json"  # a test reads and changes the first; there is one project, the second
+        there.parent.mkdir(parents=True, exist_ok=True)
+        if not there.is_symlink():
+            there.unlink(missing_ok=True)
+            there.symlink_to(path)
         roles, system = settings / "roles.json", settings / "settings.json"
         group = parts["project"].setdefault("group", "test")
         parts["system"]["groups"] = sorted({*parts["system"].get("groups", []), group})
@@ -219,7 +227,7 @@ class Sandbox:
         made = checkout(self.tmp / "test-checkout", *(given if given is not None else interface.ROOT if interface.ROOT != REPO / name else None  # what the test has so far
                                                       for given, interface, name in ((plugins_dir, plugins, "plugins"), (agents_dir, agent_interface, "agents"))))
         self.roots(made.plugins, made.agents)
-        self._monkeypatch.setattr(views, "JOB", made.job)
+        self._monkeypatch.setattr(views, "JOB", standing_in(made.job))
         self._monkeypatch.setattr(runs, "command", lambda: list(made.command))
         return made
 
@@ -270,8 +278,8 @@ class Sandbox:
         if self.stands_in and "DOCKER_HOST" not in self.env:  # a test that took the stand-in's away: this machine's Docker, but for the runs' own containers
             self.real = self.real or host_engine.serve(lambda: {**where, **self.env})
             where["DOCKER_HOST"] = self.real
-        merged = {**where, **self.env, **env}
-        return {k: str(v) for k, v in merged.items() if v is not None}
+        merged = {k: str(v) for k, v in {**where, **self.env, **env}.items() if v is not None}
+        return {**merged, "ENTERED_HERE": str(settings_folder(merged))}  # support/entered.py
 
     def stage(self, during=None, *, plugins="", home=False, host=False, **env) -> Run:
         """A run's host stage, in this process, with the sandbox's environment and `env`: the agent's

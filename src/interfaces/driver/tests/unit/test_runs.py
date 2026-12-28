@@ -211,8 +211,8 @@ def orchestrate(sb, monkeypatch):
     class Agent(PluginData):
         """The run on the agent service, stood in for, in .agents."""
 
-        def __init__(self, stage, run_, files):
-            self.record = types.SimpleNamespace(run=run_, files=files, opened=False, closed=False)
+        def __init__(self, stage, run_):
+            self.record = types.SimpleNamespace(run=run_, opened=False, closed=False)
             run.agents.append(self.record)
 
     monkeypatch.setattr(runs, "RunAgent", Agent)
@@ -228,7 +228,9 @@ def orchestrate(sb, monkeypatch):
     monkeypatch.setattr(runs.run_job, "RunJob", Job)
     monkeypatch.setattr(runs.plugin_data, "ready", lambda env, run_: None)
 
-    def run(*argv, config=BASE, prog="run.sh", **env):
+    def run(*argv, config=BASE, prog="run.sh", unnamed=False, **env):
+        """Of the project that `sb.config` writes, where `argv` names neither a project nor a project group, unless the test has it so (`unnamed`)."""
+        argv = argv if unnamed or {"--project", "--group", "--help", "-h"} & set(argv) else ("--project", "project", *argv)
         run.stages, run.asked, run.credentials, run.data, run.made, run.agents = [], [], [], [], [], []
         run.proxies, run.known = [], None
         if config is not None:
@@ -332,7 +334,7 @@ def test_a_run_is_opened_on_the_credentials_service_minted_and_closed_and_gets_r
     assert orchestrate() == 0
     [opened] = orchestrate.credentials
     [create] = asked(orchestrate, "workload.run")
-    assert opened.run == service_run(create["env"]["RUN_ID"], str(sb.cwd))  # no --project: its directory
+    assert opened.run == service_run(create["env"]["RUN_ID"], "project")
     assert opened.opened and opened.minted and opened.closed
     assert create["mounts"][1:] == [{"source": {"secret": f"credentials/{opened.run}"}, "target": "/run/credentials", "readonly": True}]
 
@@ -345,7 +347,7 @@ def test_a_run_is_opened_and_closed_on_the_plugin_data_service_under_its_id_kept
     [opened] = orchestrate.data
     [credentials] = orchestrate.credentials
     [create] = asked(orchestrate, "workload.run")
-    assert opened.run == credentials.run == service_run(create["env"]["RUN_ID"], str(sb.cwd))
+    assert opened.run == credentials.run == service_run(create["env"]["RUN_ID"], "project")
     assert opened.opened and opened.closed
     assert config.service_runs(sb._env({}), create["env"]["RUN_ID"]) == [opened.run]
     # And on the agent service (AGS-01) and the sandbox service, whose job ran its hooks (SBX-01), under that id.
@@ -402,16 +404,16 @@ def test_a_run_the_services_do_not_answer_keeps_no_id_to_forget(sb, orchestrate,
     assert config.service_runs(sb._env({}), "0a1b2c") == []
 
 
-def test_two_runs_of_one_run_id_are_two_runs_on_the_services_by_their_directory_or_project(sb, orchestrate, tmp_path):
-    """A run is its id and its project, project group or (without either) directory: two of
+def test_two_runs_of_one_run_id_are_two_runs_on_the_services_by_their_project(sb, orchestrate, projects):
+    """A run is its id and its project or project group: two of
     one RUN_ID are opened on the services under two ids, each its RUN_ID and its key's digest."""
+    projects(None)
+    sb.config(BASE)
     ids = []
-    for where in (tmp_path / "a", tmp_path / "b"):
-        where.mkdir()
-        os.chdir(where)
-        assert orchestrate("--run-id", "0a1b2c") == 0
+    for name in ("app", "project"):
+        assert orchestrate("--run-id", "0a1b2c", "--project", name, config=None) == 0
         ids += [r.run for r in orchestrate.credentials]
-    assert ids == [service_run("0a1b2c", str(tmp_path / "a")), service_run("0a1b2c", str(tmp_path / "b"))]
+    assert ids == [service_run("0a1b2c", "app"), service_run("0a1b2c", "project")]
     assert all(i.startswith("0a1b2c-") and len(i) == 15 for i in ids) and ids[0] != ids[1]
     assert config.service_runs(sb._env({}), "0a1b2c") == ids  # each kept, for forget_run to name (SVC-36)
     assert service_run("0a1b2c", "@work") != service_run("0a1b2c", "work")  # a group is no project of its name
@@ -435,7 +437,7 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
     assert build["args"] == {"AGENT": "an-agent", "AGENT_VERSION": "1.2.3", "ENABLED_PLUGINS": "demo", "B": "1"}
     assert build["labels"] == {"claude-sandbox.inputs": sandbox.image_inputs(REPO, [x for k, v in build["args"].items() for x in ("--build-arg", f"{k}={v}")]),
                                "claude-sandbox.agent": "an-agent", "claude-sandbox.kind": "project", "claude-sandbox.name": "project",
-                               "claude-sandbox.file": str(sb.tmp / "project.json"), "claude-sandbox.arg.agent_version": "1.2.3"}
+                               "claude-sandbox.arg.agent_version": "1.2.3"}
     env = create["env"]
     run_id = env["RUN_ID"]
     assert len(run_id) == 6 and int(run_id, 16) >= 0
@@ -453,7 +455,7 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
         "tok": {"type": "an-agent-token", "token": "t"}}
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in host.env and "t" not in host.env.values()
     out = capsys.readouterr().out
-    for line in (f"📄 Project config: {sb.tmp / 'project.json'}", "⚙️  Project settings: agent agentVersion agents.an-agent.auth",
+    for line in ("📄 Project config: projects/project.json", "⚙️  Project settings: agent agentVersion agents.an-agent.auth",
                  "🔐 Authentication: tok", "🤖 Agent: an-agent", "🔌 Plugins: demo"):
         assert line in out
 
@@ -489,17 +491,11 @@ def test_INST_136_a_run_says_which_projects_and_groups_there_are(sb, orchestrate
     projects(None)  # app.json in the projects' directory
     sb.config(BASE)
 
-    def there(kind, name, file=""):
-        return sandbox.still_there(orchestrate.known, kind, name, file)
-    assert orchestrate(config=None) == 0  # PROJECT_CONFIG_FILE: sb.tmp/project.json
+    def there(kind, name):
+        return sandbox.still_there(orchestrate.known, kind, name)
+    assert orchestrate(config=None) == 0
     assert there("project", "app") and not there("project", "gone") and not there("project", "../app")
     assert there("group", "test") and not there("group", "team")
-    # A project run from a file elsewhere (a regression: its image went with the next session of another) is there as long as that is.
-    elsewhere = str(sb.tmp / "project.json")
-    assert there("project", "project", elsewhere)
-    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0 and there("project", "project", elsewhere)
-    (sb.tmp / "project.json").unlink()
-    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0 and not there("project", "project", elsewhere)
 
 
 def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):
@@ -867,10 +863,10 @@ def test_a_project_names_its_file_and_a_repo_on_this_machine_is_refused(sb, orch
     """A project's repo is a git URL alone: a path on this machine, a checkout even, is refused."""
     repo = sb.tmp / "repo"
     git("init", "-q", repo, cwd=sb.tmp)
-    path = projects(str(repo))
+    projects(str(repo))
     assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 1
     said = capsys.readouterr()
-    assert f"📄 Project config: {path}" in said.out and "Project 'app': its repo must be a git URL" in said.err + said.out
+    assert "📄 Project config: projects/app.json" in said.out and "Project 'app': its repo must be a git URL" in said.err + said.out
     assert orchestrate.stages == []
 
 
@@ -889,11 +885,10 @@ def test_without_a_project_or_a_group_no_run_starts_whatever_directory_it_is_in(
     git("init", "-q", sb.cwd, cwd=sb.tmp)
     git("remote", "add", "origin", "https://github.com/acme/here.git", cwd=sb.cwd)
     monkeypatch.chdir(sb.cwd)
-    assert orchestrate(PROJECT_CONFIG_FILE=None) == 1
-    assert "Name the project (--project NAME) or the project group (--group NAME)" in capsys.readouterr().err
-    assert orchestrate.stages == []
-    assert orchestrate(PROJECT_CONFIG_FILE=str(sb.tmp / "none.json")) == 1  # one that names no file
-    assert "No project file" in capsys.readouterr().err and orchestrate.stages == []
+    for env in ({"PROJECT_CONFIG_FILE": None}, {}):  # SET-31: nor by a file that a variable names
+        assert orchestrate(unnamed=True, **env) == 1
+        assert "Name the project (--project NAME) or the project group (--group NAME)" in capsys.readouterr().err
+        assert orchestrate.stages == []
 
 
 # --- --group, --parent ----------------------------------------------------------------------
@@ -1036,7 +1031,7 @@ def test_DEV_77_a_resumed_run_has_a_demo_by_its_projects_run_as_it_is_now(sb, or
 @pytest.mark.parametrize("value", ["yes", 1, 0, "true"])
 def test_DEV_76_a_roles_demo_that_is_not_true_or_false_refuses_the_run_naming_the_role_and_demo(sb, orchestrate, capsys, value):
     assert orchestrate(config={**BASE, "demo": value}) == 1
-    assert f"Role 'test' in {sb.tmp / 'roles.json'}: .demo must be true or false" in capsys.readouterr().err
+    assert "Role 'test' in roles.json: .demo must be true or false" in capsys.readouterr().err
     assert orchestrate.stages == []
 
 
@@ -1245,7 +1240,7 @@ def carried_out(orchestrate, sb, monkeypatch):
 def test_USR_02_a_runs_process_does_the_plan_it_was_handed_whatever_its_command_line_and_the_users_files_say_by_now(sb, orchestrate, carried_out, monkeypatch, capsys):
     """And USR-16: with the container's own places. Its command line names a run that could not be planned."""
     sb.config(BASE)
-    made = runs.plan_of(runs.parse(["--run-id", "0a1b2c", "--set", "AGENT_EFFORT=low"]), sb._env({"PATH": f"/of/the/starter:{sb._env({})['PATH']}", "OTHER": "kept"}))
+    made = runs.plan_of(runs.parse(["--project", "project", "--run-id", "0a1b2c", "--set", "AGENT_EFFORT=low"]), sb._env({"PATH": f"/of/the/starter:{sb._env({})['PATH']}", "OTHER": "kept"}))
     job = runs.run_job.RunJob
     monkeypatch.setattr(runs.run_job, "RunJob", lambda env, run_, enabled, agent, planned_: job(env, run_, enabled, agent, {**planned_, "files": made["files"]}))
     shutil.rmtree(sb.tmp / "auth-files", ignore_errors=True)

@@ -269,6 +269,21 @@ def _repos(env: dict, group: str) -> list[str]:
     return found
 
 
+def _named(env: dict, run_env: dict, group: str, owner) -> tuple[set, set]:
+    """The authentications that the plugin (`owner`) is asked about: those that the project group's settings name for it, and the value's (in `run_env`); and which to mint with."""
+    found, minted = set(), set()
+    try:
+        project = config.load_group_agent(env, group)
+        of_group = config.without_settings(env, config.declared(env))
+        config.apply_settings(of_group, project)
+    except Die:  # settings that are wrong: the program says what it makes of the value alone
+        project, of_group = config.Project("", config={}), {}
+    for its in (of_group, run_env):
+        names, mint = plan.names(its, project, [owner])
+        found, minted = found | set(names), minted | mint
+    return found, minted
+
+
 def plugin_suggest(name: str, group: str) -> dict:
     """What the plugin's `suggest` offers a control of its settings (a role's GitHub permissions, say), the value the
     control holds (unsaved, maybe) on this job's input, as JSON.
@@ -294,11 +309,11 @@ def plugin_suggest(name: str, group: str) -> dict:
             kind = config.kinds_of(spec).get(value.get("kind"))
             if kind and isinstance(value.get("auth"), str) and value["auth"]:
                 run_env[kind["env"]] = value["auth"]
-        entered.laid_out(env, *plan.names(run_env, config.Project("", config={}), [owner]))
         try:
             auth.apply_auth(run_env, [(name, owner.settings)])
         except Die as e:
             failed = str(e)
+    entered.laid_out(env, *_named(env, run_env, group, owner))
     asked = {"group": group, "repos": _repos(env, group), "value": value}
     try:
         done = subprocess.run([str(plugin_root() / name / program)], cwd=plugin_root() / name, env=run_env,

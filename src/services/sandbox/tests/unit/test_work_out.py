@@ -1,4 +1,4 @@
-"""A run a driver asks the sandbox service for (USR-02, USR-04): what src/services/sandbox/host/daemon.py has the user's executor, a test's here, work out, and what becomes of its answer. What
+"""A run a driver asks the sandbox service for (USR-02, USR-04): what src/services/sandbox/host/daemon.py has the stack's executor, a test's here, work out, and what becomes of its answer. What
 the job makes of it: src/interfaces/driver/tests/unit/test_plan_job.py; what the run's containers are handed of a plan: test_contained.py."""
 import json
 import threading
@@ -48,14 +48,14 @@ class Start(threading.Thread):
         return self.came
 
 
-def test_the_executor_is_handed_what_the_driver_said_the_runs_record_and_the_files_records_name(env, svc, executor):
-    mine, records = {"agent": "an-agent", "file": "/b.json"}, Records(env)
-    for run_id, rec in ((RID, mine), ("0d0d0d", {"file": "/a.json"}), ("0e0e0e", {"file": 7}), ("0f0f0f", {"file": "/b.json"}), ("aaaaaa", "none")):
+def test_the_executor_is_handed_what_the_driver_said_and_the_runs_record(env, svc, executor):
+    mine, records = {"agent": "an-agent"}, Records(env)
+    for run_id, rec in ((RID, mine), ("aaaaaa", "none")):
         records.put("run-records", run_id, rec)
     start = Start(env, directory="/d", effort="high")
     job = executor.job()
     assert (job["kind"], job["args"], job["tokens"], "env" in job, job["timeout"]) == ("plan", [], {}, False, 60)
-    assert json.loads(job["input"]) == {"args": ARGS, "env": {"A": "1"}, "directory": "/d", "effort": "high", "record": mine, "files": ["/a.json", "/b.json"]}
+    assert json.loads(job["input"]) == {"args": ARGS, "env": {"A": "1"}, "directory": "/d", "effort": "high", "record": mine}
     assert svc.sessions.list() == []
     executor.answer(job, ANSWER)
     session = start.said()["session"]
@@ -66,7 +66,7 @@ def test_the_executor_is_handed_what_the_driver_said_the_runs_record_and_the_fil
 def test_a_run_that_cannot_be_is_refused_with_what_the_job_said_and_is_no_session(env, svc, executor):
     start = Start(env)
     job = executor.job()
-    assert json.loads(job["input"]) == {"args": ARGS, "env": {"A": "1"}, "directory": "", "effort": "", "record": None, "files": []}
+    assert json.loads(job["input"]) == {"args": ARGS, "env": {"A": "1"}, "directory": "", "effort": "", "record": None}
     executor.answer(job, "", exit=1, err="No project 'p': there is no such file\nand more")
     said = start.said()
     assert isinstance(said, ValueError) and str(said) == "No project 'p': there is no such file" and svc.sessions.list() == []
@@ -75,7 +75,7 @@ def test_a_run_that_cannot_be_is_refused_with_what_the_job_said_and_is_no_sessio
 def test_JOB_06_without_an_executor_the_start_fails_naming_it(env, svc, monkeypatch):
     monkeypatch.setattr(jobs, "CONNECT", 0.1)
     said = Start(env).said()
-    assert isinstance(said, Failed) and "the user's job executor is not connected to the sandbox service" in str(said) and svc.sessions.list() == []
+    assert isinstance(said, Failed) and "the stack's job executor is not connected to the sandbox service" in str(said) and svc.sessions.list() == []
 
 
 def test_SVC_69_a_run_whose_record_cannot_be_read_is_not_taken_for_one_without(env, svc):

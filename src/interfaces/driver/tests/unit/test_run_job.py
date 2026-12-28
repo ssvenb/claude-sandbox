@@ -92,7 +92,7 @@ def opens(monkeypatch):
     monkeypatch.setattr(run_job, "RunSandbox", lambda token, env: Asked())
 
 
-PLAN = {"run": {"agent": "a"}, "paths": {"SANDBOX_SETTINGS_DIR": "settings", "KEY": "host/KEY"}, "user": {"settings_dir": "/u"}}
+PLAN = {"run": {"agent": "a"}, "paths": {"SANDBOX_SETTINGS_DIR": "settings", "KEY": "host/KEY"}, "user": {"entries": ["k"]}}
 FILES = {"files": [{"path": "host/KEY", "data": "aw=="}], "follow": [{"entry": "g", "path": "/t", "version": "1"}]}
 
 

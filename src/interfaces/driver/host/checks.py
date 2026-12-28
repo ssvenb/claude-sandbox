@@ -56,7 +56,7 @@ def check_config(env: dict, found, scope: str = "project", roles: dict | None = 
         raise ValueError("; ".join(wrong))
     # What the kernel, the agents and the plugins declare is checked against its declared type;
     # anything else is left to the run and the plugins.
-    owners = [((), found, offered.kernel(there)["settings"])]
+    owners = [((), found, offered.kernel(there, offered=False)["settings"])]
     owners += [(("agents", name), agents.get(name, {}), a["settings"]) for name, a in offered.agents(there)]
     owners += [(("plugins", name), plugins.get(name, {}), p["settings"]) for name, p in declared]
     for where, section, settings in owners:
@@ -91,7 +91,7 @@ def check_setting(env: dict, spec: dict, value, where: str, roles: dict | None =
     elif kind == "list":
         if not isinstance(value, list):
             raise ValueError(f"{where} must be a list")
-        for i, item in enumerate(value):
+        for i, item in enumerate(value) if "items" in spec or not spec.get("kinds") else ():
             check_setting(env, spec.get("items", {"type": "string"}), item, f"{where}[{i}]", roles)
         if spec.get("kinds"):  # {kind, auth} entries: one per kind, of its type
             kinds = {k: {} for k in spec["kinds"]}

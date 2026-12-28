@@ -136,7 +136,6 @@ def reader(sb, monkeypatch, credentials_service):
     (root / "reader/plugin.py").write_text(READER)
     projects = settings_of(sb) / "projects"
     projects.mkdir(exist_ok=True)
-    (projects / "project.json").symlink_to(sb.tmp / "project.json")  # the file sb.config writes
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     def start(provider):

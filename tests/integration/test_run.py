@@ -39,7 +39,6 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     assert build[4] == "--label" and re.fullmatch(r"claude-sandbox\.inputs=[0-9a-f]{64}", build[5])
     assert build[:4] + build[6:] == ["build", "--pull", "--tag", image, "--label", f"claude-sandbox.agent={AN_AGENT}",
                                      "--label", "claude-sandbox.kind=project", "--label", "claude-sandbox.name=project",
-                                     "--label", f"claude-sandbox.file={sb.tmp / 'project.json'}",
                                      "--label", "claude-sandbox.arg.agent_version=1.2.3",
                                      "--label", f"claude-sandbox.owner={os.getuid()}", "--build-arg", f"AGENT={AN_AGENT}",
                                      "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}", "-"]

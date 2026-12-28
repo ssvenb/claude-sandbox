@@ -1,5 +1,5 @@
-"""What of a run's plan is put anew as the user's files are renewed (USR-13): src/services/sandbox/host/renewing.py and planned.py's renew, the sandbox
-service in this process, the user's executor played by the test."""
+"""What of a run's plan is put anew as another token is signed (USR-13): src/services/sandbox/host/renewing.py, the sandbox
+service in this process, the stack's executor played by the test."""
 import base64
 import json
 import time
@@ -12,16 +12,12 @@ from services.sandbox.host import daemon as sandbox_daemon, planned, renewing
 from support.poll import until
 
 RUN, OTHER = "0a1b2c-1a2b3c4d", "0d1e2f-5e6f7a8b"
-CREDENTIAL, TOKEN = "settings/auth-files/g/credential", f"{planned.FURTHER}/g/subject-token"
-PATH = "/home/u/subject-token"
+CREDENTIAL, TOKEN = "settings/auth-files/g/credential", f"{planned.FURTHER}/g/token"
+PATH = "auth:g"
 
 
 def b64(text: str) -> str:
     return base64.b64encode(text.encode()).decode()
-
-
-def files(token: str, credential: str = "c") -> dict:
-    return {CREDENTIAL: json.dumps({"file": f"/tmp/plan/{TOKEN}", "c": credential}), TOKEN: token}
 
 
 def key_of(at, path: str) -> str:
@@ -35,7 +31,7 @@ def world(home, env, serve, monkeypatch):
 
     class World:
         def __init__(self):
-            self.driver, self.token, self.credential, self.error = RunSandbox(None, env), "first", "c", None
+            self.driver, self.token, self.error = RunSandbox(None, env), "first", None
             self.start()
 
         def start(self):
@@ -44,12 +40,12 @@ def world(home, env, serve, monkeypatch):
         def executor(self, version="v1"):
             ex = Executor(home, "sandbox", versions={PATH: version}).ok()
             ex.files.gives = lambda name: {"get": name, "error": self.error} if self.error else \
-                {"get": name, "plan_files": {p: b64(t) for p, t in files(self.token, self.credential).items()}}
+                {"get": name, "token": b64(self.token), "version": "any"}
             return ex
 
         def open(self, run=RUN, version="v1"):
-            plan = {"files": [*({"path": p, "data": b64(t)} for p, t in files("first").items()), {"path": "host/other", "data": b64("other")}], "paths": {},
-                    "follow": [{"entry": "g", "path": PATH, "version": version}], "user": {"settings_dir": "/s", "host_files": {"V": "/v"}}}
+            plan = {"files": [{"path": p, "data": b64(t)} for p, t in ((CREDENTIAL, "c"), (TOKEN, "first"))], "paths": {},
+                    "follow": [{"entry": "g", "path": TOKEN, "version": version}], "user": {"entries": ["g"]}}
             session = self.driver.hand_plan(plan)
             self.driver.open_run(run, {**env, "RUN_ID": run[:6]}, plugins=[], agent="a", session=session)
             at = self.at = self.svc.dir / "secrets" / f"{session}-executor"
@@ -57,15 +53,15 @@ def world(home, env, serve, monkeypatch):
     return World()
 
 
-def test_a_changed_file_is_put_anew_and_no_other(world):
+def test_another_token_is_put_anew_and_no_other_file(world):
     ex, held = world.executor(), world.open()
     ex.files.watching(PATH)
     assert held() == "first"
     world.token = "second"
     ex.files.changed(PATH)
     assert until(lambda: held() == "second", 5)
-    assert (world.at / key_of(world.at, "host/other")).read_text() == "other" and (world.at / key_of(world.at, TOKEN)).stat().st_mode & 0o777 == 0o600
-    assert ex.files.asked[-1] == {"get": "g", "settings_dir": "/s", "host_files": {"V": "/v"}, "plan": True}
+    assert (world.at / key_of(world.at, CREDENTIAL)).read_text() == "c" and (world.at / key_of(world.at, TOKEN)).stat().st_mode & 0o777 == 0o600
+    assert ex.files.asked[-1] == {"get": "g", "token": True}
 
 
 def test_USR_09_one_renewed_before_it_was_watched_or_while_the_service_was_away_counts_too(world):
@@ -73,7 +69,7 @@ def test_USR_09_one_renewed_before_it_was_watched_or_while_the_service_was_away_
     held = world.open(version="v1")
     assert until(lambda: held() == "second", 5)
     world.token = "of another run's plan, made before the last change was told"
-    late = world.open(OTHER, version="v1")  # its file is watched already, so nobody is told of it again
+    late = world.open(OTHER, version="v1")  # its entry is watched already, so nobody is told of it again
     assert until(lambda: late().startswith("of another"), 5)
     ex.close()
     world.svc.stop()
@@ -97,23 +93,15 @@ def test_without_an_executor_it_is_tried_until_there_is_one(world, monkeypatch):
     assert until(lambda: held() == "second", 30)
 
 
-def test_another_credential_than_at_the_start_leaves_the_plan_as_it_is(world, caplog):
+def test_a_token_that_cannot_be_had_is_warned_of_once_and_the_plan_stays(world, caplog):
     ex, held = world.executor(), world.open()
     ex.files.watching(PATH)
-    world.token, world.credential = "second", "another"
-    ex.files.changed(PATH)
-    assert until(lambda: "is another now than at the run's start" in caplog.text, 5) and held() == "first"
-
-
-def test_a_file_that_cannot_be_read_is_warned_of_once_and_the_plan_stays(world, caplog):
-    ex, held = world.executor(), world.open()
-    ex.files.watching(PATH)
-    world.error = "it cannot be read"
+    world.error = "nothing is signed for it"
     ex.files.changed(PATH)
     ex.files.changed(PATH)
-    assert until(lambda: "could not be put there: it cannot be read" in caplog.text, 5)
+    assert until(lambda: "could not be put in its plan: nothing is signed for it" in caplog.text, 5)
     time.sleep(0.4)
-    assert caplog.text.count("could not be put there") == 1 and held() == "first"
+    assert caplog.text.count("could not be put in its plan") == 1 and held() == "first"
 
 
 def test_a_closed_runs_plan_is_put_nowhere(world):

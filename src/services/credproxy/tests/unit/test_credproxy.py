@@ -19,6 +19,8 @@ import urllib.request
 
 import google.auth.exceptions
 import google.auth.impersonated_credentials
+from pathlib import Path
+
 import pytest
 from support import routes
 from support.harness import REPO, load
@@ -183,52 +185,67 @@ class FakeCreds:
 
 @pytest.fixture
 def gcloud(monkeypatch):
-    """The host's application default credentials, faked; the accounts tokens were minted for (a
-    credential file's: file:<its path>)."""
+    """Google's library, faked: what the credential files held that it read (`file:…`), and the accounts tokens were minted for. A file that holds an account's own key is
+    that account's."""
     log = []
-    monkeypatch.setattr(google.auth, "default", lambda scopes: (FakeCreds(log), None))
-    monkeypatch.setattr(google.auth, "load_credentials_from_file",
-                        lambda file, scopes: (FakeCreds(log.append(f"file:{file}") or log), None))
-    monkeypatch.setattr(google.auth.impersonated_credentials, "Credentials",
-                        lambda source_credentials, **kw: FakeCreds(log, **kw))
+
+    def of(file, scopes, request):
+        held = Path(file).read_text()
+        log.append(f"file:{held}")
+        creds = FakeCreds(log, held.partition(" of ")[2] or "the source")
+        creds.service_account_email = held.partition(" of ")[2] or None
+        return creds, None
+    monkeypatch.setattr(google.auth, "load_credentials_from_file", of)
+    monkeypatch.setattr(google.auth, "default", lambda *a, **k: pytest.fail("a credential is looked for elsewhere (USR-14)"))
+    monkeypatch.setattr(google.auth.impersonated_credentials, "Credentials", lambda source_credentials, **kw: FakeCreds(log, kw["target_principal"]))
     return log
 
 
-def test_gcp_token_impersonates_the_service_account(gcloud, auth):
-    auth({"gcs": {"type": "gcp-service-account", "serviceAccount": "reader@p.iam.gserviceaccount.com"}})
-    inj = proxy._Injector({"credential": "gcs"})
-    assert inj.headers() == {"Authorization": "Bearer host-token"}
-    assert inj.headers() == {"Authorization": "Bearer host-token"}
-    assert gcloud == ["reader@p.iam.gserviceaccount.com"]  # minted once, for the service account
+READER = {"type": "gcp-service-account", "serviceAccount": "reader@p.iam"}
 
 
-@pytest.mark.parametrize("in_place", [True, False])
-def test_gcp_token_is_minted_with_the_entrys_credential_file_where_it_is_in_place(gcloud, auth, in_place):
-    """The entry's credentialFile (auth-files/<entry>/credential), else your login."""
-    auth({"gcs": {"type": "gcp-service-account", "serviceAccount": "reader@p.iam.gserviceaccount.com"}})
+@pytest.fixture
+def filed(auth):
+    """The authentication `gcs`, its credential file in place."""
+    auth({"gcs": READER})
     file = auth.file.parent / "auth-files/gcs/credential"
-    if in_place:
-        file.parent.mkdir(parents=True)
-        file.write_text("{}")
+    file.parent.mkdir(parents=True)
+    file.write_text("another's key")
+    return file
+
+
+def test_UPX_13_a_gcp_token_is_the_accounts_by_having_the_entrys_credential_act_as_it(gcloud, filed):
+    inj = proxy._Injector({"credential": "gcs"})
+    assert inj.headers() == {"Authorization": "Bearer host-token"} == inj.headers()
+    assert gcloud == ["file:another's key", "reader@p.iam"]  # minted once, for the service account
+
+
+def test_UPX_13_a_credential_that_is_the_accounts_own_acts_as_nobody(gcloud, filed):
+    """Google lets none act as itself."""
+    filed.write_text("key of reader@p.iam")
     proxy._Injector({"credential": "gcs"}).headers()
-    assert gcloud == ([f"file:{file}"] if in_place else []) + ["reader@p.iam.gserviceaccount.com"]
+    assert gcloud == ["file:key of reader@p.iam", "reader@p.iam"]
+
+
+def test_AUTH_16_an_entry_without_a_service_account_is_refused(auth):
+    auth({"gcs": {"type": "gcp-service-account"}})
+    with pytest.raises(ValueError, match="'gcs' lacks serviceAccount"):
+        proxy._Injector({"credential": "gcs"}).headers()
 
 
 @pytest.mark.parametrize("lifetime, kept", [(3600, 3000), (602, 2), (300, -300)])
-def test_gcp_token_is_renewed_10_minutes_before_it_expires(gcloud, auth, monkeypatch, lifetime, kept):
+def test_gcp_token_is_renewed_10_minutes_before_it_expires(gcloud, filed, monkeypatch, lifetime, kept):
     """However short-lived."""
     monkeypatch.setattr(FakeCreds, "lifetime", lifetime)
-    auth({"me": {"type": "gcp-service-account"}})
-    inj = proxy._Injector({"credential": "me"})
+    inj = proxy._Injector({"credential": "gcs"})
     inj.headers()
     assert kept - 5 < inj._expires - time.time() <= kept
 
 
-def test_gcp_access_boundary_downscopes_through_sts(gcloud, auth, monkeypatch):
-    auth({"me": {"type": "gcp-service-account"}})  # no serviceAccount: the host's own account
+def test_gcp_access_boundary_downscopes_through_sts(gcloud, filed, monkeypatch):
     calls = fake_urlopen(monkeypatch, {"access_token": "downscoped", "expires_in": 1800})
     boundary = {"accessBoundaryRules": [{"availableResource": "//storage.googleapis.com/projects/_/buckets/b"}]}
-    inj = proxy._Injector({"credential": "me", "accessBoundary": boundary})
+    inj = proxy._Injector({"credential": "gcs", "accessBoundary": boundary})
     assert inj.headers() == {"Authorization": "Bearer downscoped"}
     [req] = calls
     assert req.full_url == "https://sts.googleapis.com/v1/token"
@@ -238,47 +255,41 @@ def test_gcp_access_boundary_downscopes_through_sts(gcloud, auth, monkeypatch):
     assert 1195 < inj._expires - time.time() <= 1200
 
 
-@pytest.mark.parametrize("files, host_files, held", [
-    ({"credential": "OWN"}, {"GOOGLE_APPLICATION_CREDENTIALS": "ADC"}, "OWN"), ({}, {"GOOGLE_APPLICATION_CREDENTIALS": "ADC"}, "ADC"), ({}, {}, None)])
-def test_USR_11_a_gcp_token_is_minted_of_what_comes_with_the_entry_and_no_file_is_looked_for(gcloud, monkeypatch, files, host_files, held):
-    """The credential proxy's daemon opens none of the user's: the entry's own credential, else the host file handed with it, else the machine's."""
-    import google.auth.compute_engine
-    used = []
-
-    def of(what):
-        return lambda *a, **k: used.append(what(*a)) or FakeCreds(gcloud)
-    monkeypatch.setattr(google.auth, "load_credentials_from_dict", lambda info, scopes: (of(lambda i: i["is"])(info), None))
-    monkeypatch.setattr(google.auth.compute_engine, "Credentials", lambda scopes: of(lambda: None)())
-    for looked in ("default", "load_credentials_from_file"):
-        monkeypatch.setattr(google.auth, looked, lambda *a, **k: pytest.fail("a file is looked for"))
+def test_USR_04_a_gcp_token_is_minted_of_what_comes_with_the_entry_and_goes_with_the_mint(gcloud, monkeypatch):
+    """The entry's own credential, or, on the sandbox's own identity, one that names the signed token beside it (USR-12)."""
     monkeypatch.setattr(proxy, "credential_file", lambda *a: pytest.fail("a file is looked for"))
-
-    def base(found):
-        return {k: base64.b64encode(json.dumps({"is": v}).encode()).decode() for k, v in found.items()}
-    given = {"entry": {"type": "gcp-service-account"}, "files": base(files), "host_files": base(host_files)}
+    given = {"entry": READER, "files": {"credential": base64.b64encode(b"its own").decode()}}
     injector = proxy._Injector({"credential": "sa"}, given=lambda name: given)
-    assert injector.headers() == {"Authorization": "Bearer host-token"} and used == [held]
+    assert injector.headers() == {"Authorization": "Bearer host-token"} == injector.headers() and gcloud == ["file:its own", "reader@p.iam"]
+    given = {"entry": READER, "files": {}, "google": {"provider": "projects/1/p", "token": "signed"}}
+    seen, real = [], google.auth.load_credentials_from_file
+
+    def looked(file, **how):
+        held = json.loads(Path(file).read_text())
+        seen.append((held["audience"], Path(held["credential_source"]["file"]).read_text(), Path(file).parent))
+        return real(file, **how)
+    monkeypatch.setattr(google.auth, "load_credentials_from_file", looked)
     injector.headers()
-    assert used == [held]  # reused while it is as it was
-    given = {**given, "entry": {"type": "gcp-service-account", "note": "changed"}}
-    injector.headers()
-    assert used == [held, held]
+    assert seen[0][:2] == ("//iam.googleapis.com/projects/1/p", "signed") and not seen[0][2].exists()
+
+
+def test_USR_14_without_a_credential_no_token_is_minted():
+    with pytest.raises(RuntimeError, match="the authentication has no credential"):
+        proxy._Injector({"credential": "sa"}, given=lambda name: {"entry": READER, "files": {}}).headers()
 
 
 def test_a_credentials_file_that_is_none_is_said_without_what_it_holds():
-    given = {"entry": {"type": "gcp-service-account"}, "files": {"credential": base64.b64encode(b"hunter2").decode()}, "host_files": {}}
-    with pytest.raises(RuntimeError, match="the credentials file is not JSON") as why:
+    given = {"entry": READER, "files": {"credential": base64.b64encode(b"hunter2").decode()}}
+    with pytest.raises(RuntimeError, match="no Google token for reader@p.iam.*not a valid json file") as why:
         proxy._Injector({"credential": "sa"}, given=lambda name: given).headers()
-    assert "hunter2" not in str(why.value) and why.value.__cause__ is None
+    assert "hunter2" not in str(why.value)
 
 
-def test_gcp_route_fails_at_startup_without_a_host_login(auth, monkeypatch):
-    auth({"gcs": {"type": "gcp-service-account"}})
-
-    def no_login(scopes):
-        raise google.auth.exceptions.DefaultCredentialsError("please log in")
-    monkeypatch.setattr(google.auth, "default", no_login)
-    with pytest.raises(RuntimeError, match="application-default login.*please log in"):
+def test_UPX_23_a_gcp_route_that_cannot_mint_fails_at_startup(filed, monkeypatch):
+    def refused(*a, **k):
+        raise google.auth.exceptions.RefreshError("invalid_grant")
+    monkeypatch.setattr(google.auth, "load_credentials_from_file", refused)
+    with pytest.raises(RuntimeError, match="no Google token for reader@p.iam.*invalid_grant"):
         proxy._Route({"name": "gcs", "upstream": "https://storage.googleapis.com", "auth": {"credential": "gcs"}})
 
 

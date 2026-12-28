@@ -18,7 +18,7 @@ from services.interface.wire import Error
 from services.sandbox.host import sandbox
 from services.sandbox.host.spec import Spec
 
-ENV = {"AGENT": "an-agent", "AGENT_VERSION": "1.2", "ENABLED_PLUGINS": "demo", "PROJECT_CONFIG_FILE": "/settings/projects/app.json", "RUN_ID": "0a1b2c",
+ENV = {"AGENT": "an-agent", "AGENT_VERSION": "1.2", "ENABLED_PLUGINS": "demo", "PROJECT_CONFIG_FILE": "projects/app.json", "RUN_ID": "0a1b2c",
        "RUN_DATE": "20260102", "RESUME": "0", "SECRET": "never handed on"}
 ARGS = ["--build-arg", "AGENT=an-agent", "--build-arg", "AGENT_VERSION=1.2", "--build-arg", "ENABLED_PLUGINS=demo"]
 TAG = sandbox.image_tag("an-agent", "project", "app")
@@ -51,7 +51,7 @@ class Service:
     """The daemon as a Carried has it: .calls, each operation of the port ((its name's end, fields)), `built` those of the old images. The image under the
     run's tag has the inputs .label; .old the images the sandbox's run built; .fails {operation: an exception, or a build's status}; .there the
     container, as workload.inspect has it, None for none."""
-    known = {"projects": ["app"], "groups": ["team"], "projects_dir": "/settings/projects"}
+    known = {"projects": ["app"], "groups": ["team"]}
     log = get_logger("sandbox service")
     own = NS(network=lambda run, name: f"net-of-{name}")
     contained = NS(agents=lambda sid, run, env: {
@@ -181,7 +181,7 @@ def test_the_image_is_built_and_the_container_started_from_it_detached(service):
     assert service.of("build") == {
         "name": TAG, "context": str(REPO), "newest_bases": True, "args": {"AGENT": "an-agent", "AGENT_VERSION": "1.2", "ENABLED_PLUGINS": "demo", "MORE": "1"},
         "labels": {sandbox.INPUTS_LABEL: sandbox.image_inputs(REPO, args), sandbox.AGENT_LABEL: "an-agent", sandbox.KIND_LABEL: "project",
-                   sandbox.NAME_LABEL: "app", sandbox.FILE_LABEL: "/settings/projects/app.json", sandbox.arg_label("AGENT_VERSION"): "1.2"}}
+                   sandbox.NAME_LABEL: "app", sandbox.arg_label("AGENT_VERSION"): "1.2"}}
     assert service.of("run") == {
         "name": "sandbox-0a1b2c", "image": TAG, "features": ["tun"], "networks": [{"name": "own-of-5e55"}, {"name": "net-of-sandbox-0a1b2c"}], "input": True,
         "terminal": True, "host_services": True, "reaper": True,  # AGT-89: an init process as PID 1
@@ -220,9 +220,9 @@ def test_a_kept_build_arg_left_empty_takes_the_value_the_image_was_built_with():
 
 
 @pytest.mark.parametrize("env, owner", [
-    ({}, ("an-agent", "project", "app", "/settings/projects/app.json")),
-    ({"PROJECT_CONFIG_FILE": "", "SANDBOX_GROUP": "team"}, ("an-agent", "group", "team", "")),
-    ({"SANDBOX_PROJECT": "app", "SANDBOX_GROUP": "team"}, ("an-agent", "project", "app", "/settings/projects/app.json")),  # a group's run on a project
+    ({}, ("an-agent", "project", "app")),
+    ({"PROJECT_CONFIG_FILE": "", "SANDBOX_GROUP": "team"}, ("an-agent", "group", "team")),
+    ({"SANDBOX_PROJECT": "app", "SANDBOX_GROUP": "team"}, ("an-agent", "project", "app")),  # a group's run on a project
 ])
 def test_whose_image_a_run_has_is_read_off_its_environment(env, owner):
     assert sandbox.owner_of({**ENV, **env}) == owner
@@ -246,11 +246,9 @@ def test_old_images_are_removed_and_no_other(service):
 
 @pytest.mark.parametrize("known, there", [
     ({}, True), ({"projects": ["other"]}, False), ({"projects": ["p"]}, True), ({"projects": None}, True),
-    ({"projects": ["p"], "projects_dir": "/s/projects", "files": {"/else/p.json": False}}, False),  # the one elsewhere, not that of the name
-    ({"projects": [], "projects_dir": "/s/projects", "files": {}}, True),  # nobody can say
 ])
-def test_a_project_s_file_elsewhere_is_there_as_long_as_nobody_says_it_is_not(known, there):
-    assert sandbox.still_there(known, "project", "p", "/else/p.json") is there
+def test_a_project_is_there_as_long_as_nobody_says_it_is_not(known, there):
+    assert sandbox.still_there(known, "project", "p") is there
 
 
 def test_a_group_is_there_where_the_groups_cannot_be_read():

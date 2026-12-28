@@ -14,7 +14,6 @@ from services.poll.host import compose
 from common.host import Die
 from interfaces.driver.host.stage import Stage
 from acceptance.services import settings_of
-from support.entered import folder
 from support.harness import REPO, host_config
 
 from interfaces.agent.host import agents
@@ -114,12 +113,8 @@ def view_of(env: dict, project: str = "project") -> dict:
 
 def view_env(sb, env: dict) -> dict:
     """sb's environment as the polling service's jobs have it for sb's project ("project" of the
-    settings directory's projects/: the project file sb.config wrote), with `env`."""
+    settings directory's projects/, which sb.config wrote), with `env`."""
     merged = sb._env(env)
-    projects = folder(merged) / "projects"
-    if "PROJECT_CONFIG_FILE" in merged and not (projects / "project.json").exists():
-        projects.mkdir(parents=True, exist_ok=True)
-        (projects / "project.json").symlink_to(merged["PROJECT_CONFIG_FILE"])
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         merged.pop(name, None)
     return merged
@@ -132,7 +127,7 @@ def viewed(sb, standins):
     `viewed.act(plugin, action, arg)`: its action job, {"ok": {}} or {"error": what failed}."""
 
     def ready(env) -> dict:
-        if standins and views.JOB is JOB:  # a job is a process of its own: it finds the test's plugins and agents in a checkout of the test's own
+        if standins and views.JOB[-2:] == JOB[-2:]:  # a job is a process of its own: it finds the test's plugins and agents in a checkout of the test's own
             sb.own_checkout(plugin_interface.ROOT, agents.ROOT)
         return view_env(sb, env)
 
@@ -273,8 +268,6 @@ def polled(sb, request):
     settings = settings_of(sb)  # where sb.config writes the sandbox's files (SET-31)
     sb.config({"plugins": {name: {"enabled": True} for name in POLLED} | {"lister": {"enabled": True, "greeting": "hello"}}})
     sb.env.update(LOG=str(sb.tmp / "log"))
-    (settings / "projects").mkdir(exist_ok=True)
-    (settings / "projects/project.json").symlink_to(sb.tmp / "project.json")  # the project "project"
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     made = sb.own_checkout(plugins_dir=root)

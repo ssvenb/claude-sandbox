@@ -27,21 +27,12 @@ def said(*names):
 
 @pytest.mark.parametrize("content, message", [
     ("[]", "must be a JSON object"),
-    ("not json", "must be a JSON object"),
     ('{"plugins": []}', ".plugins must be an object"),
     ('{"agents": {"one": 1}}', ".agents must be an object of objects"),
 ])
 def test_malformed_project_config_fails(sb, content, message):
     sb.config({}).write_text(content)
     sb.staged().dies(message)
-
-
-def test_project_config_file_location_can_be_overridden(sb):
-    other = sb.tmp / "elsewhere.json"
-    other.write_text(json.dumps({"group": "g", "plugins": {"demo": {"v": "here"}}}))
-    (sb.tmp / "settings.json").write_text(json.dumps({"groups": ["g"]}))
-    project = config.load_project(sb._env({"PROJECT_CONFIG_FILE": other}))  # settings.json: the settings directory's
-    assert project.plugin_setting("demo", "v") == "here"
 
 
 # --- settings: precedence -----------------------------------------------------------------
@@ -103,7 +94,7 @@ def test_an_auth_setting_names_an_entry_whose_fields_fill_its_owners_variables(s
         "broken": {"type": "app"},
         "bad/name": {"type": "app", "appId": "8"}}))
     file.chmod(0o600)
-    env = {"HOME": str(sb.home), "APP_ID": "999", "APP_HOST": "ghe.example"}
+    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(file.parent), "APP_ID": "999", "APP_HOST": "ghe.example"}
     assert auth.apply_auth(env, owners) == [] and env["APP_ID"] == "999"  # none named: nothing filled
     env.update(APP_AUTH="reviewer", CLOUD_AUTH="data", ONE_AUTH="max")
     assert auth.apply_auth(env, owners) == ["reviewer", "data", "max"]
@@ -131,23 +122,17 @@ def test_an_auth_setting_names_an_entry_whose_fields_fill_its_owners_variables(s
                           ("bad/name", "Authentication .bad/name.: a name with a file takes letters")):
         with pytest.raises(driver.Die, match=f"tokens: APP_AUTH={name}: {message}"):
             auth.apply_auth({**env, "APP_AUTH": name}, owners)
-    file.chmod(0o644)  # it holds keys and tokens
-    with pytest.raises(driver.Die, match="readable by you alone"):
-        auth.apply_auth(env, owners)
-    file.chmod(0o600)
-    file.write_text("[]")
+    file.write_text('{"coder": 1}')
     with pytest.raises(driver.Die, match="must be a JSON object"):
         auth.apply_auth(env, owners)
     assert auth.load({**env, "SANDBOX_SETTINGS_DIR": str(sb.tmp / "none")}) == {}  # no file: none configured
 
 
-def test_an_authentications_file_must_be_a_readable_file_and_a_file_field_its_own_place(sb):
+def test_a_file_field_has_its_own_place_and_no_other_field_has(sb):
     from interfaces.driver.host import auth
-    (sb.tmp / "auth.json").mkdir(mode=0o700)
-    with pytest.raises(driver.Die, match="must be a JSON object"):
-        auth.load({"SANDBOX_SETTINGS_DIR": str(sb.tmp)})
+    assert auth.file_path("settings", "coder", "privateKeyFile") == "settings/auth-files/coder/privateKey"
     with pytest.raises(driver.Die, match="appId is not a file of an authentication"):
-        auth.file_path({"HOME": str(sb.home)}, "coder", "appId")
+        auth.file_path("settings", "coder", "appId")
 
 
 def declare(root, owner, kinds, manifest="plugin.json"):
@@ -240,22 +225,17 @@ def test_a_plugins_section_must_be_an_object(sb):
     assert config.Project(".", "", None).plugin_setting("demo", "x") == ""
 
 
-def test_the_projects_are_the_json_files_of_their_directory(sb):
+def test_CFG_21_a_project_is_one_there_is_by_its_name(sb):
     listing = sb.tmp / "projects"
     listing.mkdir()
-    for name in ("b.json", "a.json", ".hidden.json", "notes.txt"):
-        (listing / name).write_text("{}")
-    (listing / "dir.json").mkdir()
-    assert config.projects_dir({"SANDBOX_SETTINGS_DIR": str(listing.parent)}) == listing.parent / "projects"
-    assert config.projects_dir({"HOME": str(sb.home), "SANDBOX_PROJECTS_DIR": "/not/this"}) == sb.home / ".config/claude-sandbox/projects"
-    assert config.project_names(listing) == ["a", "b"]
-    env = {"SANDBOX_SETTINGS_DIR": str(listing.parent)}
-    assert config.project_file(env, "a") == listing / "a.json"
-    (listing / "x").mkdir()
-    (listing / "x/y.json").write_text("{}")
-    for name in ("", ".hidden", "..", "x/y", "nope"):  # CFG-21: the message names projects/<name>.json
-        with pytest.raises(driver.Die, match=re.escape(f"No project '{name}': there is no {listing}/{name}.json")):
-            config.project_file(env, name)
+    for name in ("b", "a", "my müller"):
+        (listing / f"{name}.json").write_text("{}")
+    env = {"SANDBOX_SETTINGS_DIR": str(sb.tmp), "HOME": str(sb.home)}
+    assert [config.project_there(env, name) for name in ("a", "my müller")] == ["projects/a.json", "projects/my müller.json"]
+    assert config.project_name("projects/a.b.json") == "a.b"
+    for name in ("", ".hidden", "..", "x/y", "nope"):  # the message names projects/<name>.json
+        with pytest.raises(driver.Die, match=re.escape(f"No project '{name}': there is no projects/{name}.json")):
+            config.project_there(env, name)
 
 
 @pytest.mark.parametrize("repo, refused", [
@@ -310,8 +290,8 @@ def test_a_project_group_there_is_not_is_refused(sb):
 def test_a_configuration_without_a_role_takes_none_of_any_roles(sb):
     """POLL-04: the polling service's configuration of a project (load_project's without_role) is
     the system's, the group's and the project's alone: the role's part for the group (its
-    tokens) is not in it, whichever role $SANDBOX_ROLE names, and a roles' file that cannot be read
-    is no matter (#273 integration review)."""
+    tokens) is not in it, whichever role $SANDBOX_ROLE names, and roles that are none
+    are no matter (#273 integration review)."""
     sb.config({"plugins": {"checkout": {"repo": "https://github.com/a/x"},
                            "tokens": {"tokens": [{"kind": "app", "auth": "lead"}]}}})
     env = sb._env({"SANDBOX_ROLE": "test"})
@@ -319,7 +299,7 @@ def test_a_configuration_without_a_role_takes_none_of_any_roles(sb):
     project = config.load_project(env, without_role=True)
     assert project.role == "" and "tokens" not in project.config["plugins"]
     assert project.config["plugins"]["checkout"] == {"repo": "https://github.com/a/x"}
-    (sb.tmp / "roles.json").write_text("not json")
+    (sb.tmp / "roles.json").write_text("[1]")
     assert config.load_project(env, without_role=True).config == project.config
     with pytest.raises(driver.Die):
         config.load_project(env)  # a run's: its roles' file must be read

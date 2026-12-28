@@ -16,7 +16,7 @@ RUN = "0a1b2c-0f0f0f0f"
 def test_the_names_and_labels_the_code_gives_are_the_sandboxs():
     """Whatever a name or a label is changed to, the rule goes along."""
     assert reach.taken(sandbox.container_name("0a1b2c")) and all(reach.taken(contained.container(kind, "0a1b2c3d")) for kind in (contained.RUN, contained.EXECUTOR))
-    given = [images.LABEL, images.OWNER, images.AGENT_LABEL, images.KIND_LABEL, images.NAME_LABEL, images.FILE_LABEL, images.HOST_LABEL, contained.KIND, contained.SESSION, contained.OF, contained.HOME, contained.SERVICE, own.TIED, sandbox.arg_label("AGENT_VERSION")]
+    given = [images.LABEL, images.OWNER, images.AGENT_LABEL, images.KIND_LABEL, images.NAME_LABEL, images.HOST_LABEL, contained.KIND, contained.SESSION, contained.OF, contained.HOME, contained.SERVICE, own.TIED, sandbox.arg_label("AGENT_VERSION")]
     assert [label for label in given if reach.kept({label: "x"}) != label] == []
     assert reach.image(sandbox.image_tag("mine", "project", "app"))
     assert reach.kept({"claude-sandbox.probe": "", "claude-sandbox.runs": "", "mine": ""}) is None and reach.kept(None) is None

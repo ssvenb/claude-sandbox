@@ -7,11 +7,19 @@ import json
 import os
 from pathlib import Path
 
-from interfaces.driver.host import auth, entered, settings_job
+from interfaces.driver.host import auth, entered, plan, settings_job
+
+
+WHERE = "ENTERED_HERE"  # names that directory in an environment in which the product has set SANDBOX_SETTINGS_DIR for plugin code (AUTH-24) or has taken it out (SET-31)
+_last: dict = {}  # where it was for the environment asked with last, of a test that names it by SANDBOX_SETTINGS_DIR alone
 
 
 def folder(env) -> Path:
-    return Path(env.get("SANDBOX_SETTINGS_DIR") or Path(env["HOME"], ".config/claude-sandbox")).absolute()
+    named = env.get(WHERE) or env.get("SANDBOX_SETTINGS_DIR")
+    if not env.get(WHERE) and named in (plan.SETTINGS, str(entered.settings_dir())):
+        named = os.environ.get("SANDBOX_SETTINGS_DIR") or _last.get("folder")
+    _last["folder"] = str(Path(named or Path(env.get("HOME") or os.path.expanduser("~"), ".config/claude-sandbox")).absolute())
+    return Path(_last["folder"])
 
 
 def _json(path: Path):
@@ -19,11 +27,9 @@ def _json(path: Path):
 
 
 def held(env) -> dict:
-    """{name: what it holds}, as the sandbox service has it; the project's file that `sb.config` wrote elsewhere among them."""
+    """{name: what it holds}, as the sandbox service has it."""
     at = folder(env)
     named = {f"{sort}:{f.stem}": _json(f) for sort in ("group", "project") for f in sorted((at / f"{sort}s").glob("*.json")) if not f.name.startswith(".")}
-    if (own := env.get("PROJECT_CONFIG_FILE")) and os.path.isabs(own) and os.path.isfile(own):
-        named[f"project:{Path(own).stem}"] = _json(Path(own))
     return {name: value for name, value in {"system": _json(at / "settings.json"), "roles": _json(at / "roles.json"), **named}.items() if value is not None}
 
 

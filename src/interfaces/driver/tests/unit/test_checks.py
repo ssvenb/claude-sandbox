@@ -80,5 +80,5 @@ def test_a_field_applies_when_its_siblings_have_the_values_it_names(field, sibli
 def test_WEB_185_a_role_is_one_of_the_roles_file_where_none_is_being_saved(env, tmp_path):
     (tmp_path / "roles.json").write_text(json.dumps({"coder": {}}))
     checks.check_setting(env, {"type": "role"}, "coder", ".s")
-    with pytest.raises(ValueError, match=rf"\.s: no role 'gone' in {tmp_path}/roles.json \(there: coder\)"):
+    with pytest.raises(ValueError, match=r"\.s: no role 'gone' in roles.json \(there: coder\)"):
         checks.check_setting(env, {"type": "role"}, "gone", ".s")

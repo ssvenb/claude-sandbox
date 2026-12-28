@@ -3,7 +3,7 @@ interface's settings_job.py) knows what the manifests declare. It is handed what
 and what is to be kept from then on; the service opens no manifest and looks at neither.
 
     checking = Checking(jobs, "settings")       which of the two services asks: `settings` (the sandbox's) or `authentications` (the credentials')
-    checking.ask(what, held, keep)              the worker's answer to `what`; `held()` what there is, `keep(…)` keeps what it says, one save after the other. Error with
+    checking.ask(what, held, keep)              the worker's answer to `what`; `held()` what there is, `keep(…)` keeps what it says, whole, by what there was then. Error with
                                                 its kind and message where it refused, `failed` where no executor is there (JOB-06) or it went meanwhile (JOB-07)
 
 One worker does all that is asked, started at the first need and again once it has ended. Each request has an id of its own, by which its answer is
@@ -25,19 +25,23 @@ class Checking:
     def __init__(self, jobs: Jobs, whose: str):
         self.jobs, self.whose = jobs, whose
         self.lock = threading.Lock()  # over which worker there is, and who waits for it
-        self.saving = threading.Lock()  # what one save goes by no other changes meanwhile
+        self.saving, self.saves = threading.Lock(), 0  # over what is kept, and how many saves there were: one that went by what another has changed meanwhile is asked again
         self.worker: Talking | None = None
         self.waiting: dict[str, queue.Queue] = {}  # by id: where the answer goes
         self.ids = itertools.count(1)
 
     def ask(self, what: dict, held, keep):
-        if set(what) <= {"read"}:
-            return self._asked(what, held())["ok"]
-        with self.saving:
-            said = self._asked(what, held())
-            if said.get("keep"):
-                keep(said["keep"])
-            return said["ok"]
+        while True:
+            with self.saving:
+                seen, there = self.saves, held()
+            said = self._asked(what, there)  # without the lock: it may wait for an executor
+            if not said.get("keep"):
+                return said["ok"]
+            with self.saving:
+                if self.saves == seen:
+                    keep(said["keep"])
+                    self.saves += 1
+                    return said["ok"]
 
     def _asked(self, what: dict, held: dict) -> dict:
         answer: queue.Queue = queue.Queue()

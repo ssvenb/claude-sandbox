@@ -18,12 +18,10 @@ def test_a_groups_projects_are_those_whose_file_names_it(tmp_path):
     projects.mkdir()
     for name, own in {"app": {"group": "work"}, "api": {"group": "work"}, "blog": {"group": "home"}, "none": {}}.items():
         (projects / f"{name}.json").write_text(json.dumps(own))
-    (projects / "broken.json").write_text("{")
-    (projects / "list.json").write_text("[]")
     env = {"SANDBOX_SETTINGS_DIR": str(tmp_path)}
     assert delegation.projects(env, "work") == ["api", "app"]
     assert delegation.projects(env, "home") == ["blog"] and delegation.projects(env, "other") == []
-    assert [config.project_group(env, n) for n in ("app", "none", "broken", "list", "missing")] == ["work", "", "", "", ""]
+    assert [config.project_group(env, n) for n in ("app", "none", "missing")] == ["work", "", ""]
 
 
 def test_the_roles_are_named_and_described_and_none_without_a_readable_file(tmp_path):
@@ -37,16 +35,14 @@ def test_the_roles_are_named_and_described_and_none_without_a_readable_file(tmp_
 
 
 def test_a_projects_repo_is_its_files_own_repo(tmp_path):
-    """CFG-04, ORC-184: the project file's `repo`, the sandbox's own; "" for none, or a file that cannot be read."""
+    """CFG-04, ORC-184: the project file's `repo`, the sandbox's own; "" for none."""
     projects = tmp_path / "projects"
     projects.mkdir()
     for name, own in {"app": {"group": "work", "repo": " https://github.com/o/app "}, "none": {"group": "work"},
                       "old": {"plugins": {"checkout": {"repo": "https://github.com/o/old"}}}, "odd": {"repo": 5}}.items():
         (projects / f"{name}.json").write_text(json.dumps(own))
-    (projects / "broken.json").write_text("{")
     env = {"SANDBOX_SETTINGS_DIR": str(tmp_path)}
-    assert [delegation.repo(env, n) for n in ("app", "none", "old", "odd", "broken", "missing")] == [
-        "https://github.com/o/app", "", "", "", "", ""]
+    assert [delegation.repo(env, n) for n in ("app", "none", "old", "odd", "missing")] == ["https://github.com/o/app", "", "", "", ""]
 
 
 def test_a_role_orchestrates_the_groups_its_orchestrates_names(tmp_path):

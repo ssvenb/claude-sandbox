@@ -16,7 +16,7 @@ from services.interface.server.jobs import Failed, Talking, Worker
 
 NAME = "credentials"
 RUN, OTHER = "0a1b2c-1", "0b1b2c-1"
-LINES = "claude-sandbox-user-executor"
+LINES = "claude-sandbox-jobs"
 
 
 def base(data) -> str:
@@ -163,9 +163,9 @@ def test_JOB_06_without_its_executor_in_time_a_job_fails_naming_it_and_is_handed
     assert executor(f"executor@{RUN}").ok().said(0.1) is None
 
 
-def test_JOB_06_the_users_executor_is_named_with_where_to_look(service, monkeypatch):
+def test_JOB_06_the_stacks_executor_is_named_with_where_to_look(service, monkeypatch):
     monkeypatch.setattr(jobs, "CONNECT", 0.1)
-    with pytest.raises(Error, match=f"the user's job executor is not connected to the {NAME} service: see sudo journalctl -t {LINES}"):
+    with pytest.raises(Error, match=f"the stack's job executor is not connected to the {NAME} service: see sudo journalctl -t {LINES}"):
         service.jobs.run("x", [], timeout=5)
 
 

@@ -29,16 +29,17 @@ def service(world, home, env, serve, monkeypatch):
     """`service()`: the service in this process (the daemon its unit runs), serving world's projects, and an executor
     that runs its jobs with the world's job command (`service(executor=False)`: none); .client() a client of it."""
     monkeypatch.setattr(daemon, "TICK", 0.1)
-    stands = []
+    stands, kept = [], world.kept(home).__enter__()
 
     def start(executor=True):
         d = serve(daemon.Poll())
-        d.client = lambda **hello: poll_client.Client({**world.data["paths"], **hello}, env)
+        d.client = lambda: poll_client.Client(env)
         d.executor = lambda: stands.append(Stand(home, world.job, dict(os.environ))) or stands[-1]
         if executor:
             d.executor()
         return d
     yield start
+    kept.closed = True
     for stand in stands:
         stand.close()
 
@@ -85,62 +86,23 @@ def test_the_world_a_job_reads_is_never_half_written(world, monkeypatch, fails):
 
 # --- hello ----------------------------------------------------------------------------------------
 
-def test_a_client_of_another_settings_directory_is_refused_naming_both(service, world):
-    """POLL-22: the settings directory alone is held to; a client's projects directory is not."""
-    d = service()
-    with pytest.raises(poll_client.Refused, match=f"settings directory is /elsewhere, the polling service's {world.tmp}/settings"):
-        d.client(settings_dir="/elsewhere").get("p")
-    world.project()
-    assert isinstance(d.client(projects_dir="/elsewhere").get("p"), dict)
-
-
-def test_a_client_of_another_settings_directory_is_refused_and_its_connection_ended(service, world, home):
-    """POLL-22: the refusal (kind refused, naming both directories), then the connection's end."""
-    d = service()
-    until(lambda: d.settings_dir)
-    with Wire(address_of(home, "poll"), token(home, "driver")) as w:
-        said = w.call("hello", {"settings_dir": "/elsewhere"})["error"]
-        assert said["kind"] == "refused" and "/elsewhere" in said["message"] and str(world.tmp / "settings") in said["message"]
-        assert w.recv() is None
-
-
-def test_POLL_46_a_request_waits_for_the_services_directories_and_is_held_to_them_then(service, world, home):
-    """POLL-22 too: a hello that came before they were known is held to them with the first request that needs them."""
-    d = service(executor=False)
-    world.project()
-    said = []
-    asking = threading.Thread(target=lambda: said.append(d.client().get("p")))
-    with Wire(address_of(home, "poll"), token(home, "driver")) as w:
-        assert "ok" in w.call("hello", {"settings_dir": "/elsewhere"})
-        w.send(w.request("get", {"project": "p"}))
-        asking.start()
-        asking.join(0.3)
-        assert asking.is_alive()  # neither is answered yet
-        d.executor()
-        assert w.recv()["error"]["kind"] == "refused" and w.recv() is None
-    asking.join(10)
-    assert said[0]["described"] is False
-
-
-def test_POLL_47_without_an_executor_a_request_fails_naming_where_to_look_until_one_connects(service, world, monkeypatch):
+def test_JOB_06_without_an_executor_a_request_fails_naming_where_to_look_until_one_connects(service, world, monkeypatch):
     monkeypatch.setattr(jobs, "CONNECT", 0.3)
     d = service(executor=False)
     world.project()
-    with pytest.raises(poll_client.Failed, match="does not know its projects and settings directories: .*claude-sandbox-user-executor"):
+    with pytest.raises(poll_client.Failed, match="claude-sandbox-jobs"):
         d.client().get("p")
     monkeypatch.setattr(jobs, "CONNECT", 10.0)
     d.executor()
-    until(lambda: d.settings_dir)  # asked for as one connects, with no request of a client's
     assert d.client().get("p")["described"] is False
 
 
-def test_hello_takes_the_clients_directories_and_its_ops_are_the_drivers_alone(service):
-    """POLL-01, SVC-15: hello takes settings_dir and projects_dir, neither required; get, subscribe
+def test_its_ops_are_the_drivers_alone(service):
+    """POLL-01, SVC-15: hello takes nothing; get, subscribe
     (a stream), want, refresh, action, status and suggest are the driver's alone."""
     d = service()
     hello = d.hello()["ops"]
-    assert hello["hello"]["args"] == {name: {"type": "string", "required": False}
-                                      for name in ("settings_dir", "projects_dir")}
+    assert hello["hello"]["args"] == {}
     for op in ("get", "subscribe", "want", "refresh", "action", "status", "suggest"):
         assert hello[op]["callers"] == ["driver"] and hello[op]["stream"] is (op == "subscribe"), (op, hello[op])
 
@@ -361,7 +323,7 @@ def test_a_project_whose_file_is_gone_is_no_longer_polled(service, world):
     held.subscribe("p")
     (world.projects / "p.json").unlink()
     assert until(lambda: next(m for m in held if "gone" in m)) == {"project": "p", "gone": True}
-    with pytest.raises(ValueError, match=f"no project 'p' in {world.projects}"):
+    with pytest.raises(ValueError, match="there is no project 'p'"):
         d.client().get("p")
     held.close()
 
@@ -423,7 +385,7 @@ def test_a_service_started_anew_knows_no_view(service, world):
 
 def test_no_service_answering_fails_naming_where_to_look_and_starts_none(env, home):
     """SVC-08, POLL-01: tried for its wait, then a failure naming its address and its unit; nothing started there."""
-    c = poll_client.Client(env=env)
+    c = poll_client.Client(env)
     c.wait = 0.5
     began = time.monotonic()
     with pytest.raises(poll_client.Failed, match="sudo journalctl -t claude-sandbox-poll") as e:
@@ -435,7 +397,7 @@ def test_no_service_answering_fails_naming_where_to_look_and_starts_none(env, ho
 
 @pytest.mark.parametrize("holds", ["none", "wrong", "another"])
 def test_SEC_98_what_does_not_prove_itself_is_not_told_the_directories(env, home, holds):
-    c = poll_client.Client({"settings_dir": "/mine", "projects_dir": "/mine/projects"}, env)
+    c = poll_client.Client(env)
     c.wait = 0
     with StandIn(home, "poll", {"get": {"args": {}, "stream": False, "callers": ["driver"]}}, holds=holds) as other:
         with pytest.raises(poll_client.Failed, match="is not the user's poll service"):
@@ -515,10 +477,10 @@ def test_a_job_its_executor_killed_is_said(serve, play, env, world, kind, why):
     def answer(job):
         if job["kind"] in ("action", "worker"):
             raise daemon.Error(kind, why)
-        return {"ok": world.data["paths"]} if job["kind"] == "paths" else world.data["catalog"][job["args"][0]]
+        return world.data["catalog"][job["args"][0]]
     serve(daemon.Poll())
     executor = play("poll", answer)
-    c = poll_client.Client(world.data["paths"], env)
+    c = poll_client.Client(env)
     assert c.refresh("p")["notes"][0] == f"Plugin 'lister': source 'pulls': {why}"
     assert c.action("p", "lister", "close", "7") == {"done": False, "message": why, "result": None}
     started = {job["kind"]: job for job in executor.started}
@@ -536,10 +498,10 @@ def test_POLL_44_each_status_command_is_told_a_sessions_change_as_that_plugin(se
     def answer(job):
         if job["kind"] == "status" and job["args"][1] == "a":
             raise SystemExit("no webhook")
-        return {"ok": world.data["paths"]} if job["kind"] == "paths" else {"ok": catalog}
+        return {"ok": catalog}
     serve(daemon.Poll())
     executor = play("poll", answer)
-    c = poll_client.Client(world.data["paths"], env)
+    c = poll_client.Client(env)
     c.status("p", "0a1b2c", "s1", "http://x", "idle", None)
     told = {job["args"][1]: job for job in executor.started if job["kind"] == "status"}
     assert set(told) == {"a", "b"} and all(set(job["tokens"]) == {f"plugin:{name}"} for name, job in told.items())
@@ -551,8 +513,8 @@ def test_POLL_44_each_status_command_is_told_a_sessions_change_as_that_plugin(se
 def test_POLL_45_a_suggestion_is_a_job_of_its_plugin_answered_with_an_object(serve, play, env, world):
     said = {"value": {"options": ["x"]}}
     serve(daemon.Poll())
-    executor = play("poll", lambda job: {"ok": world.data["paths"]} if job["kind"] == "paths" else said["value"])
-    c = poll_client.Client(world.data["paths"], env)
+    executor = play("poll", lambda job: said["value"])
+    c = poll_client.Client(env)
     assert c.suggest("a", "work", {"b": 1}) == {"options": ["x"]}
     [job] = [job for job in executor.started if job["kind"] == "suggest"]
     assert (job["args"], json.loads(job["input"]), set(job["tokens"])) == (["a", "work"], {"b": 1}, {"plugin:a"})
@@ -586,7 +548,7 @@ def test_a_subscriber_that_does_not_read_keeps_no_other_client_waiting(service, 
     world.project()
     world.answer("p", "lister", "pulls", {"lists": [{"title": "big", "items": [{"title": "x" * 100, "url": "u"}] * 20000}]})
     stuck = Wire(address_of(home, "poll"), token(home, "driver"))
-    stuck.send(stuck.request("hello", world.data["paths"]))
+    stuck.send(stuck.request("hello", {}))
     stuck.send(stuck.request("subscribe", {"project": "p"}))
     c = d.client()
     for n in range(4):  # each a view of MBs pushed to the subscriber that reads none of them

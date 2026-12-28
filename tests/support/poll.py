@@ -8,7 +8,9 @@ import tempfile
 import time
 from pathlib import Path
 
-from interfaces.driver.host import versions
+from acceptance.services import StandIn
+
+CHANGES = {"changes": {"args": {"names": {"type": "array", "required": True}}, "stream": True, "tunnel": False, "callers": ["executor"]}}
 
 # The job command: what it answers is the world file's, each call logged as "kind args… start|end".
 FAKE_JOB = r'''
@@ -49,7 +51,7 @@ if kind == "worker":  # a source's job worker (POLL-10): ready, then a call a li
 world = json.load(open(os.environ["FAKE_WORLD"]))
 log.write(" ".join([kind, *args[:3], "start"]) + "\n"); log.flush()
 key = "/".join(args[:3]) if kind in ("source", "action") else (args[0] if args else "")
-said = world.get(kind, {}) if kind == "paths" else world.get(kind, {}).get(key, {"error": "nothing for " + key})
+said = world.get(kind, {}).get(key, {"error": "nothing for " + key})
 if isinstance(said, dict) and "escape" in said:  # leaves a process of a session of its own behind
     import subprocess
     open(said.pop("escape"), "w").write(str(subprocess.Popen(["sleep", "60"], start_new_session=True).pid))
@@ -61,7 +63,7 @@ if isinstance(said, dict) and said.pop("vary", False):  # an answer of its own e
 if kind == "action" and "ok" in said:
     log.write(f"arg {args[3]}\n")
 log.write(" ".join([kind, *args[:3], "end"]) + "\n"); log.flush()
-print(json.dumps(said if kind != "paths" else {"ok": said}))
+print(json.dumps(said))
 '''
 
 
@@ -88,8 +90,7 @@ class World:
         self.projects = tmp / "projects"
         self.projects.mkdir()
         self.keep_files = False  # a project's file a driver's test wrote is left as it is
-        self.data = {"paths": {"projects_dir": str(self.projects), "settings_dir": str(tmp / "settings")},
-                     "catalog": {}, "source": {}, "action": {}}
+        self.data = {"catalog": {}, "source": {}, "action": {}}
         self.save()
 
     @classmethod
@@ -115,12 +116,35 @@ class World:
         catalog = {"agent": "an-agent", "repo": "https://x/r",
                    "plugins": [{"name": n, "declarations": {}, "filters": [], "notes": [], "actions": ["close"]} for n in names],
                    "sources": [{"plugin": pl, "name": nm, "seconds": sec, "timeout": 2} for pl, nm, sec in sources],
-                   "files": {str(self.projects / f"{name}.json"): versions.version(self.projects / f"{name}.json")}, **more}
+                   "files": {f"project:{name}": self.version(f"project:{name}")}, **more}
         self.data["catalog"][name] = {"ok": catalog}
         for pl, nm, _ in sources:
             self.answer(name, pl, nm, {"lists": [{"title": nm, "items": [{"title": f"{pl}/{nm}", "url": "u"}]}]})
         self.save()
         return catalog
+
+    def version(self, name: str):
+        """Of `project:<name>`: another once its file was written again, None without one; of anything else always the same."""
+        sort, _, own = name.partition(":")
+        try:
+            return "as it was" if sort != "project" else (self.projects / f"{own}.json").stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def kept(self, home):
+        """The sandbox service of `home`, stood in for: it keeps the projects' files (USR-04, USR-05), a context (acceptance/services.py's StandIn)."""
+        def stream(names):
+            told = {n: self.version(n) for n in names}
+            yield {"ok": dict(told)}
+            while not over.closed:
+                time.sleep(0.05)
+                for n in names:
+                    if (now := self.version(n)) != told[n]:
+                        told[n] = now
+                        yield {"event": {"changed": n, "version": now}}
+        over = StandIn(home, "sandbox", CHANGES, answer=lambda request: stream(request["args"]["names"]) if request["op"] == "changes" else {"ok": None})
+        over.closed = False
+        return over
 
     def answer(self, project, plugin, source, part=None, error=None, sleep=0):
         said = {"ok": part} if error is None else {"error": error}
@@ -199,24 +223,39 @@ def pushed(held, test, within=5.0):
 
 class Served:
     """A world in `tmp` and a polling service of its own process over it, as its unit starts it, beside it an executor that runs
-    its jobs with the world's job command (acceptance/polling.py's Served), in a HOME of the test's own, or `env`'s HOME (a
-    driver's, whose views.connect() reaches it): `client()` a client of it, as a driver's views.connect() is one;
+    its jobs with the world's job command (acceptance/polling.py's Stand) and who keeps its projects (World.kept), in a HOME of the test's own, or `env`'s HOME (a
+    driver's, whose views.connect() reaches it, and whose own sandbox service keeps the projects): `client()` a client of it, as a driver's views.connect() is one;
     `stop()` and `start()` it."""
 
     def __init__(self, tmp, monkeypatch, env=None):
-        from acceptance.polling import Served as Real
+        from acceptance.services import POLL, Daemon, prepare
+        self.world = World.made(Path(tmp), monkeypatch)
         self.home = Path(env["HOME"]) if env is not None else Path(tempfile.mkdtemp(prefix="ph-", dir="/tmp"))
-        if env is None:
-            (self.home / ".config/claude-sandbox/projects").mkdir(parents=True)
-        self.served = Real(tmp, monkeypatch, {**os.environ, "HOME": str(self.home), **(env or {})})
-        self.world, self.start, self.stop = self.served.world, self.served.start, self.served.stop
+        self.env = {**os.environ, "HOME": str(self.home), **(env or {})}
+        prepare(self.home, self.env)
+        self.daemon, self.stand = Daemon(self.home, self.env, name=POLL[1], folder=POLL[0]), None
+        self.kept = None if env is not None else self.world.kept(self.home).__enter__()
+        self.start()
+
+    def start(self):
+        from acceptance.polling import Stand
+        self.daemon.start()
+        self.stand = Stand(self.home, self.world.job, {**os.environ, **self.env})
+
+    def stop(self):
+        """The service leaves; none answers until start()."""
+        if self.stand is not None:
+            self.stand.close()
+            self.stand = None
+        self.daemon.stop()
 
     @property
     def proc(self):
-        return self.served.daemon.proc
+        return self.daemon.proc
 
     def client(self):
-        return self.served.client()
+        from interfaces.driver.host import views
+        return views.connect(env=self.env)
 
 
 def leave(env):

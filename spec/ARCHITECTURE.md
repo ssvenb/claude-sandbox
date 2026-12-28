@@ -1307,21 +1307,26 @@ flowchart LR
 #### Step 6.1: each component on its own
 
 <a id="the-move"></a>
-**The move** (CMP-15, CMP-16), the first of the step's two parts. Its commits move the documents and change nothing else, by a script, `spec/models/move.py`, that goes by `spec/models/move.txt`: for each heading of the two requirements documents, the component of each of its requirements; for each heading of this one, whose it is; for each model, whether it goes whole or is divided. 1928 requirements under 165 headings: 119 headings go whole, 46 are divided; 476 requirements stay at the root, 1452 go to 38 components.
+The step is one pull request of three parts (CMP-15): the documents are [cleared](#nobody-names-another) first, where they lie; then one commit moves them; the clearing of code and tests lies around both.
 
 ```sh
-python3 -I spec/models/move.py make                       # in the working tree; then git add -A and one commit
+python3 -I spec/models/cleared.py left                    # the requirements that name another component: none, once the documents are cleared
+python3 -I spec/models/cleared.py check BEFORE AFTER      # the documents' clearing: the list a reviewer reads (CMP-18)
+python3 -I spec/models/move.py make                       # the move, in the working tree; then git add -A and one commit
 python3 -I spec/models/move.py check BEFORE AFTER         # the move, and nothing but the move (CMP-16)
-python3 -I spec/models/cleared.py left                    # what is to be cleared
-python3 -I spec/models/cleared.py check MOVED CLEARED     # the list a reviewer reads (CMP-18)
+python3 -I spec/models/cleared.py tests BEFORE AFTER      # each test of a reworded requirement is there and names it (CMP-19)
 ```
+
+`BEFORE` is each time the commit before the first of what is checked: of the commits that reword documents, of the move, of those that clear tests; `AFTER` the last of it, for the tests the last of the change. `cleared.py` reads the documents before the move and after it, so its `check` may also be run up to the change's last commit, where one was reworded after the move.
+
+**The move** (CMP-16) is one commit that changes nothing else, made by a script, `spec/models/move.py`, that goes by `spec/models/move.txt`: for each heading of the two requirements documents, the component of each of its requirements; for each heading of this one, whose it is; for each model, whether it goes whole or is divided. 1944 requirements under 165 headings: 119 headings go whole, 46 are divided; 442 requirements stay at the root, 1502 go to 38 components.
 
 Before it the model check has to read every folder (SPEC-02, SPEC-07, SPEC-48, SPEC-50, CMP-03 to CMP-05): the move writes each reference with the hash that leaves a link's target out.
 
 1. **Requirements.** For each component the script writes `spec/REQUIREMENTS.md` and `spec/SECURITY.md` with one line that says whose they are, and below it each heading that something of the component's stands under, **at the level and in the words it had, with the headings above it**, so that every heading path and every anchor stays. A bullet goes with what belongs to it (the code block, the table, the indented note right after it). What stands under a heading before its first bullet goes with the heading's `*` line. Order stays.
 2. **Nothing is reworded** but where a link leads: the target of each relative link is worked out anew from the file it stands in.
 3. **Checked** by the same script on the tree before and after: the same IDs, each once; for each the same hash by SPEC-02 as it now reads, which leaves out a link's target; the same text of all that is no requirement, but for headings that now stand in several files; `test_links.py` finds each link and anchor (CMP-06); the model check passes on every folder. Each model is the one that the script makes of it, and no other file has changed but by where its links lead. A requirement added under a divided heading after the list was made goes with the heading's `*`; one under a new heading is on no line, and the script stops and names it.
-4. **After the move**, in commits of their own: the README's parts, the tests, CI, the roles; and [the clearing](#nobody-names-another), with the check of names.
+4. **Before the move or after it**, in commits of their own: the README's parts, the tests, CI, the roles; and the clearing of code and tests, with the check of names. That check is through with the documents once they are moved: before that all of them are the root's.
 
 By which rule the list was made, for what comes later:
 
@@ -1336,7 +1341,7 @@ By which rule the list was made, for what comes later:
 <a id="the-move-table"></a>
 | Section of REQUIREMENTS.md | To | But |
 |---|---|---|
-| the document's beginning; Installation and running, its Host prerequisites, install-host.sh, install.sh, The migration script, Drivers, Systemd units, The host services' environment, Docker's build cache | root: installers and stack serve all | INST-76: `drivers/cli` |
+| the document's beginning; Installation and running, its Host prerequisites, install-host.sh, install.sh, The migration script, Drivers, Systemd units, The host services' environment, Docker's build cache | root: installers and stack serve all | INST-76: `drivers/cli`; INST-29, INST-30, INST-102, INST-109, INST-157, INST-164: `drivers/web` |
 | › Sessions | `drivers/cli` | INST-02, INST-05, INST-141, INST-142, INST-147, INST-148: sandbox service; INST-04: `web` |
 | › Image build | sandbox service | INST-38, INST-47, INST-131: `project-setup` |
 | Configuration › Project file | `src/interfaces/driver` | CFG-16: `git-workspace`; CFG-29: sandbox service; CFG-30..CFG-33: root (run.sh, the broker and two services) |
@@ -1344,18 +1349,18 @@ By which rule the list was made, for what comes later:
 | Authentications › The authentication file | credentials service | what the page shows and takes: `web`; AUTH-08, AUTH-26, AUTH-27: `src/interfaces/driver` |
 | › Authentication types, › Authentication settings | `src/interfaces/driver` | |
 | Settings, but Mounts and ownership (`src/orchestration`) | `src/interfaces/driver` | what is one agent's: that agent; SET-70: `src/interfaces/agent`; SET-16, SET-20..SET-22, SET-38, SET-39: `git-workspace`; SET-19, SET-65: `token-auth`; SET-32, SET-34, SET-40: `drivers/web`; SET-33: `src/interfaces/plugin` |
-| Web UI, all but the next two | `web` | "the web UI server shall": `drivers/web` |
-| › Google sign-in | root: the stack's | |
+| Web UI, all but the next two | `web` | "the web UI server shall", the web server (WEB-336, WEB-340..WEB-342) and WEB-21: `drivers/web`; WEB-126, now under Plugins › git-workspace: that plugin |
+| › Google sign-in | `drivers/web`, whose container it is | |
 | › VS Code | `vs-code` | |
 | Agents, › The agent interface; › claude, › copilot, › deepseek | `src/interfaces/agent`; the agent named | |
 | Workspace mirror | sandbox service | MIR-07, MIR-09, MIR-12, MIR-13: `drivers/web` |
-| Services: its beginning, the stage 6 table, The services' containers, Files belong to their service | root | STK-08, STK-18: `src/broker` |
+| Services: its beginning, the stage 6 table, The services' containers, Files belong to their service | root | STK-08, STK-18: `src/broker`; the drivers' containers, STK-32, STK-34..STK-36, STK-42, STK-44: `drivers/web`; STK-43: `drivers/orchestrator` |
 | › Service daemons, › The service interface's wire, › Callers | `src/services/interface` | |
 | › Runs | `src/services/interface` | the kept runs and what a run's process does (SVC-53..SVC-60, SVC-62, SVC-65, SVC-66, SVC-69, SVC-70, SVC-76, SVC-78): `src/interfaces/driver`; SVC-61: `drivers/cli` |
 | › Jobs | `src/interfaces/driver` | SVC-41, SVC-45, SVC-46, JOB-06, JOB-07, JOB-10: `src/services/interface`; JOB-02, JOB-12, JOB-14: sandbox service |
 | › The client half | `src/interfaces/service` | SVC-68, SVC-82..SVC-84, SVC-88: root |
 | › A run's plan and what the user has entered | `src/interfaces/driver` | USR-01, USR-25: root; USR-13: sandbox service; USR-23: agent service |
-| › The runs' networks | sandbox service | NET-05, NET-09..NET-11: root |
+| › The runs' networks | sandbox service | NET-05, NET-09: root; NET-10, NET-11: `drivers/web` |
 | › the six services with a heading of their own; Polling service | each its service | |
 | Runtime port, Storage port | `src/orchestration` | RTM-06, STO-14: root; STO-12: `src/storage` |
 | Plugins › Enabling plugins, › The plugin interface with its three | `src/interfaces/plugin` | PLG-05: root, a list; PLG-32: `drivers/web` |
@@ -1364,18 +1369,18 @@ By which rule the list was made, for what comes later:
 
 | Section of SECURITY.md | To | But |
 |---|---|---|
-| Security model; the installers' four; The authentication file (the export, what is documented); Google sign-in; Logging; Tests in CI | root | SEC-140, SEC-141 (the signing key): credentials service |
+| Security model; the installers' four; The authentication file (the export, what is documented); Logging; Tests in CI | root | SEC-140, SEC-141 (the signing key): credentials service; in the security model what is one plugin's (SEC-04; SEC-18..SEC-20): `git-workspace`, `data-mounts` |
 | Authentication types | credentials service | AUTH-13: `web` |
 | Settings › Sandbox and agent settings; Agents; Plugins | the agent or plugin named | orchestrator: ORC-111, ORC-283: `drivers/orchestrator`; ORC-190..ORC-192, ORC-302, SEC-59: delegation service |
-| Web UI › Installation and launch, › Development server; › Network exposure, › Roles, › Demo servers; › VS Code | `web`; `drivers/web`; `vs-code` | SEC-127, SEC-130, SEC-133: root |
+| Web UI › Installation and launch, › Development server; › Network exposure, › Google sign-in, › Roles, › Demo servers; › VS Code | `web`; `drivers/web`; `vs-code` | |
 | Services › Service daemons, › wire, › Callers | `src/services/interface` | SEC-96, SEC-99, SEC-101, SEC-103, SEC-104, SEC-124, SEC-125: root; SEC-98, SEC-100: `src/interfaces/service`; SEC-116, SEC-117: sandbox service |
 | › Jobs | `src/interfaces/driver` | SEC-81, SEC-126: root |
-| › The services' containers; › The runs' networks | `src/broker`; root | SEC-110, SEC-111, SEC-128: root; SEC-107: sandbox service |
+| › The services' containers; › The runs' networks | `src/broker`; root | SEC-110, SEC-111, SEC-128: root; SEC-107: sandbox service; SEC-143: `drivers/web` |
 | › each service; Polling service; Runtime port; Storage port | that service; `src/broker`; `src/storage` | SEC-82: `gcp-vm`; SEC-92, SEC-95: `src/orchestration` |
 
 | Section of ARCHITECTURE.md | To |
 |---|---|
-| Rules; Layers, Where new code goes, Host processes; The stack with its volume, options and secrets; The host image and The web server's image (one part each from 6.3 on); The runs' networks; The web UI's containers; Stage 6; Migrations; How a run boots | root: they say how the parts stand together |
+| Rules; Layers, Where new code goes, Host processes; The stack with its volume, options and secrets; The host image; The runs' networks; Stage 6; Migrations; How a run boots | root: they say how the parts stand together |
 | Whose a container is; What the sandbox service can reach; Docker's own restart; The Docker broker | `src/broker` |
 | Jobs and their executors, The worker `settings`, The driver interface, Settings with Declaring settings; from The sandbox service: A run's plan, A run without a session | `src/interfaces/driver` |
 | The sandbox service, the rest; An agent's sign-in | sandbox service |
@@ -1383,7 +1388,7 @@ By which rule the list was made, for what comes later:
 | The service interface | `src/services/interface` |
 | The agent interface; `agent.py`; `userFiles` (gone with 6.2) | `src/interfaces/agent` |
 | The plugin interface, `plugin.py`, The token interface, The provider interface, The project's view | `src/interfaces/plugin` |
-| The credential proxy; The polling service; The web driver | each its component |
+| The credential proxy; The polling service; The web driver, with The web server's image and The web UI's containers | each its component |
 | The runtime port; The storage port; What each service keeps; What stays out of the port | `src/orchestration` |
 | Feature mechanics: each row | the component it names; Image build, Docker build cache, uid: root |
 | What crossed into a container before stage 4; What stage 4 leaves to stage 5; Stage 5; and in REQUIREMENTS.md the tables of the five parts, of stage 4 and of stage 5 | nowhere: they are built, and went before the move, so that the move leaves nothing out; the history has them |
@@ -1396,13 +1401,15 @@ FORMAL_MODEL.md stays at the root whole, as the model check's description; its l
 | `web-sessions`, `web-settings` | `web` | whole; each names the few sections of `drivers/web` too, on which it is built |
 | `small-plugins` | `ca-certs`, `vpn`, `agent-status`, `data-mounts`, `virtualization` | divided |
 | `workspace` | `git-workspace`, `vs-code`, `project-setup` | divided |
-| `agents` | `src/interfaces/agent`, `agents/claude`, `agents/copilot`, `agents/deepseek` | divided; an agent's part has one constraint more, `(assert (= agent …))` |
+| `agents` | `src/interfaces/agent`, `agents/claude`, `agents/copilot`, `agents/deepseek` | divided; an agent's part knows that agent alone, and says of itself whether it has a sign-in and runs in a chat alone |
+| `web-access` | `web`; `vs-code`, as `editor` | divided; `web`'s part names what it asks of `drivers/web` too, on which it is built |
+| `orchestrator` | the orchestrator plugin | whole; it names what it asks of its driver and of the delegation service |
 | `tokens` | `token-auth`, with the token interface's clauses; `github` | divided |
 | `polling` | the mirror's part to the sandbox service and `drivers/web`; the rest stays at the root | divided |
 | `installer`, `ci`, `security-model`, `example-roles` | root | whole: their sections are the root's |
-| `sessions`, `image`, `configuration`, `agent-settings`, `authentications`, `orchestrator`, `web-access`, and `polling`'s rest | root | whole: each asks whether requirements of several components contradict each other, which no part of it could |
+| `sessions`, `image`, `configuration`, `agent-settings`, `authentications`, and `polling`'s rest | root | whole: each asks whether requirements of several components contradict each other, which no part of it could |
 
-- **Divided** means: a clause, a mark or a waiver goes where its requirement goes, unchanged; with it go the declarations it uses, those that these use, and each constraint that speaks of variables among them alone, copied where two parts need one. A constraint that would bring another component's variables in stays out, but for `github`, whose part needs one: so a part allows more situations than the whole did, and its check is the stricter. What stops a run at its start is in each part its own reasons and one free `other-stop`. Each part's README with its diagram is written by hand, in `spec/models/move/`. This was tried on the solver: every part above passes, with the same clauses in all as before. The parts of `orchestrator`, `web-access` and of the polling service apart from the plugin interface do not: outcomes of theirs are decided by clauses of both.
+- **Divided** means: a clause, a mark or a waiver goes where its requirement goes, unchanged; with it go the declarations it uses, those that these use, and each constraint that speaks of variables among them alone, copied where two parts need one. A constraint that would bring another component's variables in stays out: so a part allows more situations than the whole did, and its check is the stricter. Where a part needs something of what another decides, `move.txt` gives it a declaration of its own in the place of the whole's: what stops a run at its start is in each part its own reasons and one free `other-stop`; `github`'s part takes a token of the token interface as given or not. Each part's README with its diagram is written by hand, in `spec/models/move/`. This was tried on the solver: every part above passes, with the same clauses in all as before. The polling service apart from the plugin interface does not: outcomes of its are decided by clauses of both.
 - **Each entry of the exempt list** goes with its heading; one whose heading is divided goes with each part.
 - **How the checks find their files afterwards**: by the tree, never by a list. The model check takes every folder `spec/` that Git tracks, or one component's; the trace check (CI-23) reads the requirements documents of each; the Mermaid check the models' READMEs of each; `test_architecture.py` has the component of a file from its path and its rules where they are, which CI reads too (CI-53).
 
@@ -1420,10 +1427,9 @@ FORMAL_MODEL.md stays at the root whole, as the model check's description; its l
 **Nobody names another** (CMP-07 to CMP-10). A deterministic check in place of the two there were (PLG-63, and the one on drivers in `test_architecture.py`), which both left out comments, tests, agents, documents and CI.
 It has no list of what is still to do: when the step is merged, nothing passes but the exceptions of CMP-10.
 
-**The clearing** (CMP-15, CMP-17 to CMP-19), the second part. How much there is: some 120 files of code, most in a comment alone; some 335 of tests, nearly half of which take `claude` where a stand-in agent would do (both counted before stage 5 was through); and by `cleared.py left` some 240 requirements, more than a quarter of them the root's and nearly half of them
-only because they cite the ID of a requirement that will be another component's.
+**The clearing** (CMP-15, CMP-17 to CMP-19). Of the documents, before the move: some 240 requirements named another component, more than a quarter of them the root's and nearly half of them only because they cited the ID of a requirement that is to be another component's; 224 were reworded, 39 go to another component than was planned at first, and 16 new ones were split off. The rest of it is some 120 files of code, most in a comment alone, and some 335 of tests, nearly half of which took `claude` where a stand-in agent would do (both counted before stage 5 was through).
 
-| How a requirement names another | Today, say | Cleared |
+| How a requirement named another | Say | Cleared |
 |---|---|---|
 | it cites another's requirement | CI-26 cites GH-14 | what it needs of that is said, or the ID goes; whoever is built on the other may cite it, so the reference turns round |
 | in an example in brackets | LOG-05, LOG-15, LOG-25 | "a plugin's process", "a plugin's log": the example goes to that plugin's document, where it is one |
@@ -1433,9 +1439,9 @@ only because they cite the ID of a requirement that will be another component's.
 | the stack and its drivers | STK-30, INST-90, SEC-124: "the web UI server, the orchestrator driver, the sweep" | "each container that a driver's manifest declares" (CMP-14) |
 
 - **An ordinary word** (`github`, `permissions`) counts in quotes or backticks, but not with a component that has it as a setting's key of its own: `permissions` in token-auth's documents is a field of its tokens (CMP-09).
-- **What a reviewer reads.** Of the move nothing but that its check passed (CMP-16). Of the clearing, the list that its check prints (CMP-18): each requirement before and after, with what is gone of its names, numbers and quoted texts, so that a limit that was lost shows without a comparison by eye; and beside it the tests that hold it, which are the ones that held it before.
-- **Tests** take a stand-in plugin, agent or driver out of `tests/stubs/`, whose manifest declares what the test is about. A test that needs the real one is that component's own, or lies in `tests/real/`. Names stay, so that the check can find them.
-- **The root's models are an exception**, and one that cannot be avoided: `configuration` or `web-access` asks whether requirements of several components contradict each other, and names them by their IDs. Nothing but headings and IDs is let through there.
+- **What a reviewer reads.** Of the documents' clearing, the list that its check prints (CMP-18): each requirement before and after, with what is gone of its names, numbers and quoted texts, so that a limit that was lost shows without a comparison by eye; and beside it the tests that hold it. Of the move nothing but that its check passed (CMP-16). Of the tests, the clearing's commits, and that the tests that held a requirement before hold it still (CMP-19).
+- **Tests** take a stand-in plugin, agent or driver out of `tests/stubs/`, whose manifest declares what the test is about. A test that needs the real one is that component's own, or lies in `tests/real/`. Names stay, but for the IDs that a test of another component's may not name, so that the check can find them; one that had a component's name in it has its new one in `spec/models/split.txt`.
+- **The root's models are an exception**, and one that cannot be avoided: `configuration` or `agent-settings` asks whether requirements of several components contradict each other, and names them by their IDs. Nothing but headings and IDs is let through there.
 - **No exception** for the root's README and the list of licences: the README links to `plugins/`, `agents/` and `drivers/`, where GitHub lists the folders and each has its own README, and the list of licences names packages, no component.
 - **The web server's recipe and configuration** go to `drivers/web`, whose container it is: its manifest names the recipe, and the lower layer builds what a manifest names. A name that is an ordinary word too (`github`, `web`) says so in its manifest, so the check has no list.
 - **The compose file's drivers** come from their manifests (CMP-14): `driver.json` gets `containers`. Root renders the file from the host's part it runs from, as it reads the manifests' flags today, gives each container that passes requests on by a container's name its `ndots:0` ([why](#a-name-that-nobody-has)), and what may stand in the result is checked as ever (STK-14).

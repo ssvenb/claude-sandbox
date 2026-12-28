@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""The check of step 6.1's clearing (REQUIREMENTS.md, "How step 6.1 is made": CMP-17, CMP-18): what became of each requirement that named another component.
+"""The checks of step 6.1's clearing (REQUIREMENTS.md, "How step 6.1 is made": CMP-17 to CMP-19): what became of each requirement that named another component, and of its tests.
 
-    python3 -I spec/models/cleared.py check MOVED [CLEARED]   from the last commit of the move to the last of the clearing (left out: the working tree). Prints each
-                                                              requirement whose text or place is another, before and after, with what of its names, numbers and texts in
-                                                              backticks is gone and the tests that name it; status 1, naming the ID, where one is gone, has changed without
-                                                              a reason, is new and says not what it was split from, or where a test names it no more
+    python3 -I spec/models/cleared.py check BEFORE [AFTER]    of the documents, which are cleared before the move: from the commit before the first that rewords them to the last that does (left out:
+                                                              the working tree). Prints each requirement whose text or component is another, before and after, with what of its names, numbers and
+                                                              texts in backticks is gone and the tests that name it; status 1, naming the ID, where one is gone, has changed without a reason, or is
+                                                              new and says not what it was split from
+    python3 -I spec/models/cleared.py tests BEFORE [AFTER]    of the tests, which are cleared before the move and after it: from the commit before the first that clears them to the change's last.
+                                                              Prints for each requirement reworded between the two the tests that name it; status 1 where one that named it is gone or names it no more
     python3 -I spec/models/cleared.py left [COMMIT]           the requirements that still name a component they are not built on, but for the exceptions of CMP-10
 
-What was split off, and what took something over from another, stands in split.txt beside this, one line each: `NEW-ID from OLD-ID`.
+Each reads the documents as they lie at its commit, before the move and after it alike; before it a requirement's component is the one that move.txt has it go to.
+What was split off, what took something over from another, what was reworded for another reason than a name, and which test had to change its name (one with a component's in it)
+stands in split.txt beside this, one line each: `NEW-ID from OLD-ID`, `ID because REASON`, `test OLD_NAME now NEW_NAME`.
 
 What counts as a name is what CMP-08 and CMP-09 say, of requirements alone; tests/unit/test_mentions.py says it of every file, and decides. Goes with the step, as move.py does."""
 import argparse
@@ -130,6 +134,7 @@ def patterns(files, reqs):
 ALWAYS = {("src/services/delegation", "drivers/orchestrator"), ("src/services/delegation", "plugins/orchestrator"), ("drivers/orchestrator", "plugins/orchestrator"),
           ("plugins/orchestrator", "drivers/orchestrator"), ("drivers/web", "web"), ("web", "drivers/web")}  # CMP-10, and CI-53 where no manifest says it yet
 UNTIL = re.compile(r"Example roles|The migration script|How step 6\.1 is made")  # CMP-10: the example roles', and what goes
+STEP = "How step 6.1 is made"  # its requirements are on the change itself
 TABLE = "CMP-10"  # whose table says who may name whom
 
 
@@ -149,8 +154,8 @@ def named(text, c, names, built, owner):
 # --- tests ------------------------------------------------------------------------------------------------------------
 
 def tests(files):
-    """{ID: the names of the tests that name it, in their own name or in what they say of themselves}."""
-    found = defaultdict(set)
+    """{ID: the names of the tests that name it, in their own name or in what they say of themselves}, and {a test's name without its IDs: the files that have it}."""
+    found, where = defaultdict(set), defaultdict(set)
     for path, text in files.items():
         if not TEST.search(path):
             continue
@@ -162,9 +167,19 @@ def tests(files):
         else:
             its = [(m[2], m[2]) for m in re.finditer(r"\b(?:it|test|describe)(?:\.\w+)?\(\s*(['\"`])(.*?)\1", text)]
         for name, said in its:
+            where[without(name)].add(path)
             for m in re.finditer(r"([A-Za-z]{2,5})[-_](\d+)", said):
                 found[f"{m[1].upper()}-{m[2]}"].add(name)
-    return found
+    return found, where
+
+
+def without(name):
+    """A test's name without the IDs in it, which a test of another component's drops (CMP-08)."""
+    return " ".join(re.findall(r"[^\W_]+", re.sub(r"(?<![A-Za-z])[A-Z]{2,5}[-_]\d+(?:\.\.(?:[A-Z]+-)?\d+)?", " ", name)))
+
+
+def component(path, every):
+    return next((c for c in sorted(every, key=len, reverse=True) if path.startswith(f"{c}/")), move.ROOT)
 
 
 # --- the check ------------------------------------------------------------------------------------------------------------
@@ -176,26 +191,39 @@ def said(text):
     return spans | set(re.findall(r"(?<![\w.])\d+(?:\.\d+)*(?![\w.]*\w)", re.sub(r"`[^`]+`", " ", text)))
 
 
-def split(files):
-    found = {}
+def reasons(files):
+    """{ID: the ID it was split from or took something over from}, {ID: why else it was reworded}, {a test's name: its new one}, both without their IDs."""
+    of, why, renamed = {}, {}, {}
     for n, line in enumerate(files.get(SPLIT, "").splitlines(), 1):
         if line.strip() and not line.startswith(";"):
-            m = re.fullmatch(r"([A-Z]+-\d+) from ([A-Z]+-\d+)", line.strip())
+            m = re.fullmatch(r"([A-Z]+-\d+) (?:from ([A-Z]+-\d+)|because (\S.*))|test (\S+) now (\S+)", line.strip())
             if not m:
-                raise move.Wrong(f"{SPLIT}:{n}: a line is `NEW-ID from OLD-ID`")
-            found[m[1]] = m[2]
-    return found
+                raise move.Wrong(f"{SPLIT}:{n}: a line is `NEW-ID from OLD-ID` or `ID because REASON` or `test OLD_NAME now NEW_NAME`")
+            if m[4]:
+                renamed[without(m[4])] = without(m[5])
+            elif m[2]:
+                of[m[1]] = m[2]
+            else:
+                why[m[1]] = m[3]
+    return of, why, renamed
+
+
+def in_order(ids):
+    return sorted(ids, key=lambda r: (r.partition("-")[0], int(r.partition("-")[2])))
+
+
+def reworded(was, now):
+    return {rid for rid in was if rid in now and move.bare(was[rid][3]) != move.bare(now[rid][3])}
 
 
 def check(before, after):
     was, now, wrong = requirements(before), requirements(after), []
     names, built = patterns(before, was)
-    owner = {rid: c for rid, (c, *_) in was.items()}
     names2, built2 = patterns(after, now)
-    owner2 = {rid: c for rid, (c, *_) in now.items()}
-    of, tested, tested2 = split(after), tests(before), tests(after)
-    changed = 0
-    for rid in sorted({*was, *now}, key=lambda r: (r.partition("-")[0], int(r.partition("-")[2]))):
+    # whose an ID is, is what the clearing made of it: a requirement is reworded too where one that it cited has gone to a component
+    owner = {rid: c for rid, (c, *_) in (was | now).items()}
+    (of, why, _), (tested, _), other_text = reasons(after), tests(after), reworded(was, now)
+    for rid in in_order({*was, *now}):
         if rid not in now:
             wrong.append(f"{rid} is gone")
             continue
@@ -204,17 +232,17 @@ def check(before, after):
                 wrong.append(f"{rid} is new, and {SPLIT} does not say of which requirement it was split")
             print(f"## {rid}, new in {now[rid][0]}: split from {of.get(rid, '?')}\n\nafter: {now[rid][3]}\n")
             continue
-        if move.bare(was[rid][3]) == move.bare(now[rid][3]) and was[rid][:3] == now[rid][:3]:
+        if rid not in other_text and was[rid][:3] == now[rid][:3]:
             continue
-        changed += 1
-        other = named(was[rid][3], was[rid][0], names, built, owner)
-        still = named(now[rid][3], now[rid][0], names2, built2, owner2)
-        mentioned = {w for how in other.values() for w in how}
-        gone = {x for x in said(was[rid][3]) - said(now[rid][3]) if x.strip("`\"") not in mentioned}
-        parts = [n for n, o in of.items() if o == rid]
-        kept = "".join(now[n][3] for n in parts if n in now)
-        gone = {x for x in gone if x not in said(kept)}
         print(f"## {rid}, {was[rid][0]}" + (f" → {now[rid][0]}" if was[rid][0] != now[rid][0] else "") + (f", {was[rid][2]} → {now[rid][2]}" if was[rid][2] != now[rid][2] else ""))
+        if rid not in other_text:
+            print("\nthe text as it was\n")
+            continue
+        other = named(was[rid][3], was[rid][0], names, built, owner)
+        still = named(now[rid][3], now[rid][0], names2, built2, owner)
+        mentioned = {w for how in other.values() for w in how}
+        parts = [n for n, o in of.items() if o == rid]
+        gone = {x for x in said(was[rid][3]) - said(now[rid][3]) if x.strip("`\"") not in mentioned} - said("".join(now[n][3] for n in parts if n in now))
         print(f"\nbefore: {was[rid][3]}\n\nafter: {now[rid][3]}\n")
         print(f"names no longer: {', '.join(sorted(mentioned - {w for how in still.values() for w in how})) or 'none'}")
         if still:
@@ -222,17 +250,41 @@ def check(before, after):
         print(f"numbers and texts gone beside: {', '.join(sorted(gone)) or 'none'}")
         if parts:
             print(f"split off: {', '.join(parts)}")
-        print(f"tests: {', '.join(sorted(tested2[rid])) or 'none names it'}\n")
-        if not other and rid not in of:
-            wrong.append(f"{rid} has changed, though it named no component that it is not built on, and {SPLIT} says of nothing that it took over")
-        for name in sorted(tested[rid] - tested2[rid]):
-            wrong.append(f"{rid}: the test {name} named it, and is gone or names it no more")
+        if rid in why:
+            print(f"because: {why[rid]}")
+        print(f"tests: {', '.join(sorted(tested[rid])) or 'none names it'}\n")
+        if not other and rid not in of and rid not in why and not was[rid][2].endswith(STEP):
+            wrong.append(f"{rid} has changed, though it named no component that it is not built on, and {SPLIT} says no other reason")
     rest, rest2 = move.held(before)[2], move.held(after)[2]
     for title, lines in (("gone", rest - rest2), ("new", rest2 - rest)):
         its = [f"{doc}: {line}" for doc, rid, line in lines if not rid]
         if its:
             print(f"## Other text of the documents, {title}\n\n" + "\n".join(its) + "\n")
-    print(f"{changed} requirements changed, {len(set(now) - set(was))} new, {len(was)} before")
+    print(f"{len(other_text)} requirements reworded, {sum(was[r][0] != now[r][0] for r in was if r in now)} gone to another component, {len(set(now) - set(was))} new, {len(was)} before")
+    return wrong
+
+
+def held(before, after):
+    """The tests of each requirement that was reworded: each that named it is there, and names it or one that was split from it, but where it is a test of a component that may not."""
+    was, now, wrong = requirements(before), requirements(after), []
+    (of, _, renamed), (tested, _), (tested2, where) = reasons(after), tests(before), tests(after)
+    built, every = patterns(after, now)[1], {c for c, *_ in now.values()}
+    its = in_order(rid for rid in reworded(was, now) if not was[rid][2].endswith(STEP))
+    for rid in its:
+        same = {rid, *(n for n, o in of.items() if o == rid)}
+        there = set().union(*(tested2[n] for n in same))
+        kept, whose = {without(n) for n in there}, {now[n][0] for n in same}
+        print(f"{rid}: {', '.join(sorted(there)) or 'none names it'}")
+        for name in sorted(tested[rid]):
+            bare = renamed.get(without(name), without(name))
+            lie = {component(path, every) for path in where[bare]}
+            if not lie:
+                wrong.append(f"{rid}: the test {name} named it, and is gone or has another name")
+            elif bare not in kept and any(c == move.ROOT or c in whose or whose & built[c] for c in lie):
+                wrong.append(f"{rid}: the test {name} named it, and names it no more")
+        if tested[rid] and not there:
+            wrong.append(f"{rid}: a test named it, and none does")
+    print(f"{len(its)} requirements reworded, {sum(bool(tested[rid]) for rid in its)} of them named by a test before")
     return wrong
 
 
@@ -251,7 +303,7 @@ def left(files):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("do", choices=("check", "left"))
+    p.add_argument("do", choices=("check", "tests", "left"))
     p.add_argument("commits", nargs="*")
     p.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     a = p.parse_args(argv)
@@ -260,8 +312,8 @@ def main(argv=None):
             left(tree(a.root, a.commits[0] if a.commits else None))
             return 0
         if len(a.commits) not in (1, 2):
-            p.error("check MOVED [CLEARED]")
-        wrong = check(tree(a.root, a.commits[0]), tree(a.root, a.commits[1] if len(a.commits) == 2 else None))
+            p.error(f"{a.do} BEFORE [AFTER]")
+        wrong = (check if a.do == "check" else held)(tree(a.root, a.commits[0]), tree(a.root, a.commits[1] if len(a.commits) == 2 else None))
     except move.Wrong as e:
         wrong = [str(e)]
     for line in wrong:

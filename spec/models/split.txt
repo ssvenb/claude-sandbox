@@ -1,4 +1,5 @@
-; What the clearing of step 6.1 split off, and what a requirement took over from another (CMP-18), one line each: NEW-ID from OLD-ID. For cleared.py; goes with the step.
+; What the clearing of step 6.1 split off and what a requirement took over from another (CMP-18), one line each: NEW-ID from OLD-ID; and what it reworded for another
+; reason than a name: ID because REASON; and the tests that had to change their name, by which the check of the tests finds them: test OLD_NAME now NEW_NAME. For cleared.py; goes with the step.
 
 STK-42 from STK-30
 STK-43 from STK-30
@@ -17,3 +18,14 @@ AGT-100 from AGT-03
 AGT-101 from AGT-03
 AGT-102 from AGT-03
 PLG-08 from AST-01
+CFG-13 because the example that it links to lies in another file
+
+test test_CFG_28_a_repo_without_git_workspace_switched_on_starts_the_run_and_clones_nothing now test_CFG_28_a_repo_without_a_plugin_that_clones_it_starts_the_run_and_clones_nothing
+test test_ORC_224_a_role_orchestrating_without_the_orchestrator_plugin_runs_the_groups_run_refusing_nothing now test_ORC_224_ORC_50_a_role_orchestrating_without_the_plugin_runs_the_groups_run_refusing_nothing
+test test_STK_14_a_template_that_opens_one_of_them_fails_the_check_naming_the_container_and_the_key now test_STK_14_what_opens_a_container_fails_the_check_naming_the_container_and_the_key
+test test_STK_14_the_compose_files_template_opens_no_container now test_STK_14_the_compose_file_opens_no_container
+test test_the_groups_tokens_without_a_role_are_refused_unless_of_a_roles_tokens_shape now test_a_groups_list_of_kinds_is_refused_unless_each_entry_is_of_its_shape
+test test_WEB_275_the_role_form_has_a_switch_per_group_for_the_orchestrator_saved_to_group_settings now test_WEB_275_the_role_form_has_a_switch_per_group_for_a_plugin_saved_to_group_settings
+test test_WEB_275_the_role_form_has_a_switch_per_group_for_mermaid_saved_to_group_settings now test_WEB_275_the_role_form_has_a_switch_per_group_for_a_second_plugin_saved_to_group_settings
+test test_WEB_123_WEB_292_a_role_with_only_the_orchestrator_plugin_switched_on_starts_the_groups_projects now test_WEB_123_WEB_292_a_role_with_only_a_plugin_switched_on_starts_the_groups_projects
+test test_WEB_183_WEB_292_resolve_as_a_role_with_only_the_orchestrator_plugin_switched_on_starts_a_session_on_the_project now test_WEB_183_WEB_292_resolve_as_a_role_with_only_a_plugin_switched_on_starts_a_session_on_the_project

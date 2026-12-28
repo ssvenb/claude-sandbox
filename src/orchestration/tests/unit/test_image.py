@@ -1,7 +1,6 @@
 """src/orchestration/host/image.py: the image's build on the host; configure-build-cache.sh."""
 import json
 import os
-import re
 import subprocess
 import sys
 

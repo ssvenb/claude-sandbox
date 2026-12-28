@@ -2,6 +2,7 @@
 agent that signs in. Registered for every test by the root conftest.py."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -9,15 +10,16 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 from support import plans
-from support.harness import fake_engine
-from support.standins import pages_driver
+from support.harness import REPO, checkout, fake_engine
+from support.standins import AN_AGENT, beside, pages_driver
 
 sys.path.insert(0, str(pages_driver()))
 from domain import sessions, state
-from support.web import STUB, UI, build_ui, signed_in, vscode_engine  # noqa: F401
+from support.web import STUB, UI, build_ui, signed_in, switched_on, vscode_engine  # noqa: F401
 
 from interfaces.driver.host import runs
 from interfaces.driver.host import sessions as held
@@ -32,17 +34,37 @@ def ui_dist():
     return build_ui()
 
 
+def from_checkout(dest, standins) -> Path:
+    """The checkout that a server and its services run from: this one, or for a component's own tests a copy with the stand-in plugins and agents, and the component itself
+    (support/standins.py), the pages' driver and their build."""
+    if standins is None:
+        return REPO
+    made = checkout(dest, *beside(standins)).root
+    links = {one.name: one.resolve() for one in (made / "plugins").iterdir()}  # a directory of the test's own, which may put a plugin beside them
+    (made / "plugins").unlink()
+    (made / "plugins").mkdir()
+    for name, one in links.items():
+        (made / "plugins" / name).symlink_to(one)
+    shutil.copytree(pages_driver(), made / "drivers" / pages_driver().name, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    (made / UI.name).mkdir()
+    (made / UI.name / "dist").symlink_to(UI / "dist")
+    return made
+
+
+PORT = next(f["name"] for f in json.loads((pages_driver() / "driver.json").read_text())["flags"] if re.fullmatch(r"\w+\.port", f.get("option", "")))  # its program's flag, as its manifest calls it
+
+
 @pytest.fixture
-def ui(tmp_path, ui_dist):
+def ui(tmp_path, ui_dist, standins):
+    root = from_checkout(tmp_path / "checkout", standins)
     project = tmp_path / "proj"
     project.mkdir()
     listing = tmp_path / ".config/claude-sandbox/projects"  # the settings directory's (SET-31), HOME's default
     listing.mkdir(parents=True)
-    # A plugin is off until switched on: VS Code and git-workspace by the project (GW-01); its repo the project file's own (CFG-04).
-    (listing / "proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git",
-                                                   "plugins": {"git-workspace": {"enabled": True}, "vs-code": {"enabled": True}}}))
+    # A plugin is off until switched on; its repo is the project file's own (CFG-04).
+    (listing / "proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": switched_on(root / "plugins")}))
     (tmp_path / ".config/claude-sandbox/groups").mkdir()
-    (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({"plugins": {"git-workspace": {"branchGuard": True}}}))
+    (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({"agent": AN_AGENT} if standins else {}))
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
     env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
@@ -52,12 +74,12 @@ def ui(tmp_path, ui_dist):
     host_environment(tmp_path, env)
     signed_in(tmp_path)
     # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer (INST-142).
-    sandbox = service_daemon(tmp_path, SANDBOX, env)
+    sandbox = service_daemon(tmp_path, SANDBOX, env, root=root)
     # And its polling service, as its container has it answer (POLL-01: no client starts one).
-    polling = service_daemon(tmp_path, POLL, env)
+    polling = service_daemon(tmp_path, POLL, env, root=root)
     # And the agent service, which has the agents' commands run (AGS-11).
-    agents = service_daemon(tmp_path, AGENT, env)
-    proc = subprocess.Popen([sys.executable, pages_driver() / "main.py", "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
+    agents = service_daemon(tmp_path, AGENT, env, root=root)
+    proc = subprocess.Popen([sys.executable, root / pages_driver().relative_to(REPO) / "main.py", PORT, "0"], stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
 
     def call(path, body=None, method=None, **headers):
@@ -66,6 +88,7 @@ def ui(tmp_path, ui_dist):
             return urllib.request.urlopen(req, timeout=30)
         except urllib.error.HTTPError as e:
             return e
+    call.root = root
     call.project, call.tmp = "proj", tmp_path
 
     def viewed(test=lambda v: True, within=30):
@@ -101,7 +124,6 @@ def session_daemon(monkeypatch, request):
     `.all` are its sessions, `.of(s)` the one a server's session mirrors; `.docker` the stand-in Docker its sessions' containers are in."""
     import os
     import tempfile
-    from pathlib import Path
     block = None
     if "credentials_service" in request.fixturenames:  # an acceptance test's: its ports first
         request.getfixturevalue("credentials_service")
@@ -172,21 +194,3 @@ def chat(tmp_path, monkeypatch, session_daemon):
         real.stop()
     assert until_(lambda: all(real.exit is not None for real in live), 20)
     state.sessions.clear()
-
-
-@pytest.fixture
-def signing_agent(tmp_path, monkeypatch):
-    """An agent whose `signIn` is `cli login`: like `claude auth login`, it prints its link (in an OSC 8
-    hyperlink), then takes the code from stdin, and leaves its login in ~/.a/login.json. `cli` is put in tmp_path; the caller puts it on a PATH."""
-    agents = tmp_path / "agents"
-    (agents / "a").mkdir(parents=True)
-    (agents / "a/agent.json").write_text(json.dumps({"signIn": ["cli", "login"], "userFiles": [{"default": "~/.a", "kind": "directory", "writes": ["login.json"]}]}))
-    (agents / "b").mkdir()
-    (agents / "b/agent.json").write_text("{}")
-    from interfaces.agent.host import agents as agent_interface
-    monkeypatch.setattr(agent_interface, "ROOT", agents)  # where the driver interface's catalog finds agents (SEC-28: no AGENT_ROOT)
-    cli = tmp_path / "cli"
-    cli.write_text("#!/bin/sh\nprintf 'Opening\\nvisit: \\033]8;;https://claude.com/x?a=1\\007https://claude.com/x?a=1\\033]8;;\\007\\n'\n"
-                   "printf 'Paste code here if prompted > '\nread c\n[ \"$c\" = good ] || { echo 'Bad code'; exit 1; }\nmkdir -p ~/.a && echo '{\"token\": \"new\"}' >~/.a/login.json\n")
-    cli.chmod(0o755)
-    return cli

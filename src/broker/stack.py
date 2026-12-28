@@ -154,7 +154,14 @@ def manifests(folder):
 
 def with_drivers(text, its):
     """(the file's text with these drivers' containers and networks in it, and what of them is told in the line DRIVERS; the names of those networks, in their order)."""
-    services, networks = "".join(of_a_driver(name, one) for name, one in its.items()), {n: how for one in its.values() for n, how in one.get("networks", {}).items()}
+    services, networks, whose = "".join(of_a_driver(name, one) for name, one in its.items()), {}, {}
+    for driver, one in its.items():
+        for n, how in one.get("networks", {}).items():
+            if n == "services":
+                raise Refused(f"drivers/{driver}/driver.json: networks: services: that is the services' own")
+            if n in whose:  # one network of the file, with the containers of both on it
+                raise Refused(f"the drivers {whose[n]} and {driver} both declare the network {n}: each has its own")
+            networks[n], whose[n] = how, driver
     if wrong := [n for n, how in networks.items() if not WORD.fullmatch(n) or not isinstance(how, dict) or set(how) - {"isolated"}]:
         raise Refused(f"a driver's manifest: networks: {wrong[0]}: each is a name and {{\"isolated\": true}} or {{}}")
     end = text.index("\nnetworks:\n") + 1
@@ -194,6 +201,9 @@ def keeps_apart(driver, manifest):
         wanted = {asks: {"services", *between}, front: between, sign_in["container"]: {shown["network"], sign_in["network"]}}
         if len(between) != 1:
             raise wrong(asks, "the published driver's program is on the services' network and on one that it shares with its server alone")
+        for where, n in (("network", shown["network"]), ("signIn: network", sign_in["network"])):
+            if n in between:
+                raise Refused(f"drivers/{driver}/driver.json: published: {where}: {n}: that one is between the driver's program and its server alone")
         for name, its in on.items():
             if name in wanted and its != wanted[name]:
                 raise wrong(name, f"the published driver's {name} is on {', '.join(sorted(wanted[name]))} and on no other")

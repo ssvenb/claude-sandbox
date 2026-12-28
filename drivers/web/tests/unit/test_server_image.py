@@ -1,5 +1,7 @@
 """The recipe of the web server's image (drivers/web/server/Dockerfile), which the manifest names (CMP-14): what of its context gets into a layer, and that the pages find in it all they
 import. How it is built: src/orchestration/host/stack.py."""
+from pathlib import Path
+
 from orchestration.host import stack
 from support.harness import REPO
 
@@ -15,3 +17,6 @@ def test_STK_16_the_hosts_certificates_are_mounted_for_the_page_build_alone_and_
 def test_STK_34_the_pages_of_this_checkout_import_nothing_that_is_not_laid_out(tmp_path):
     stack.lay_out_pages(REPO, tmp_path)
     assert {"Dockerfile", "nginx.conf", "page-policy.txt"} <= {f.name for f in tmp_path.iterdir()} and (tmp_path / "checkout/web/package.json").is_file()
+    for part in (tmp_path / "checkout").glob("*/*/web/**/*.ts*"):
+        for file in stack.IMPORTED.findall(part.read_text()):
+            assert list((part.parent / file).parent.glob(f"{Path(file).name}*")), f"{part}: {file}"

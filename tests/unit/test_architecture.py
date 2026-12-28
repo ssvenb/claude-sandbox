@@ -577,6 +577,8 @@ def test_CMP_14_a_container_that_a_manifest_may_not_have_is_refused_naming_it(co
     (lambda m: m["containers"]["a-published-driver"]["networks"].append("front"), "a-published-driver: networks"), (lambda m: m["containers"]["a-published-driver"]["networks"].append("signed"), "a-published-driver: networks"),
     (lambda m: m["containers"].update(more={"command": ["main.py"], "networks": ["services", "pages"]}), "more: networks"),
     (lambda m: m["networks"].update(pages={}), "networks: pages"), (lambda m: m["networks"].update(signed={"isolated": False}), "networks: signed"),
+    (lambda m: (m["published"]["signIn"].update(network="pages"), m["containers"]["sign-in"].update(networks=["front", "pages"])), "published: signIn: network: pages"),
+    (lambda m: (m["published"].update(network="pages"), m["containers"]["sign-in"].update(networks=["pages", "signed"])), "published: network: pages"),
 ])
 def test_STK_14_NET_10_NET_11_a_published_drivers_containers_share_no_other_network_than_they_are_to(change, says):
     from support.standins import A_PUBLISHED_DRIVER, DRIVERS
@@ -585,6 +587,22 @@ def test_STK_14_NET_10_NET_11_a_published_drivers_containers_share_no_other_netw
     change(manifest)
     with pytest.raises(root_stack().Refused, match=says):
         root_stack().of_the_drivers({"x": manifest})
+
+
+@pytest.mark.parametrize("name", ["pages", "signed", "front"])
+def test_NET_10_NET_11_a_network_that_two_drivers_declare_is_refused_naming_both(name):
+    """Regression: the later manifest's took the place of the other's, isolated or not, with the containers of both on it."""
+    from support.standins import A_PUBLISHED_DRIVER, DRIVERS
+    shown = json.loads((DRIVERS / A_PUBLISHED_DRIVER / "driver.json").read_text())
+    other = {"networks": {name: {}}, "containers": {"z": {"command": ["main.py"], "networks": ["services", name]}}}
+    root_stack().with_drivers((REPO / TEMPLATE).read_text(), {A_PUBLISHED_DRIVER: shown, "z": {**other, "networks": {"its-own": {}}, "containers": {"z": {"command": ["main.py"], "networks": ["services", "its-own"]}}}})
+    with pytest.raises(root_stack().Refused, match=f"{A_PUBLISHED_DRIVER} and z both declare the network {name}"):
+        root_stack().with_drivers((REPO / TEMPLATE).read_text(), {A_PUBLISHED_DRIVER: shown, "z": other})
+
+
+def test_NET_10_a_driver_declares_no_network_of_the_services():
+    with pytest.raises(root_stack().Refused, match="drivers/z/driver.json: networks: services"):
+        root_stack().with_drivers((REPO / TEMPLATE).read_text(), {"z": {"networks": {"services": {}}, "containers": {"z": {"command": ["main.py"]}}}})
 
 
 def test_CMP_14_two_drivers_that_are_both_published_are_refused():

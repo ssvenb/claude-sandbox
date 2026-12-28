@@ -22,9 +22,9 @@ that is to find another in its place has in CLAUDE_SANDBOX_STACK, as CLAUDE_SAND
     stack.status   {}                    {"template": <the file's template version, an integer>, "docker": <the engine's version>, "options": <those it was brought up with, no secret among them>,
                                           "containers": {<name>: {"running": true | false, "ready": true | false, "since": <RFC 3339>, "image": <the image's id>}}}, and what later steps add
     stack.up       {<option>: …} | {}    null: every container of the stack is there and runs, by these options; {}: by those it has
-                                         "without": the drivers skipped, "web": where the web UI is published, or its sign-in (test_web_options.py, test_web_options_sign_in.py),
+                                         "without": the drivers skipped, and by a name of its own where the container that a driver publishes is reached, or its sign-in,
                                          "mounts": [{"path", "source", "write"}]: the executor's of the user's own files (USR-20), "environment": the environment file's text (INST-88),
-                                         "flags": those of the last ./install.sh as they were typed (INST-161, WEB-335), each its name and its value, a text; of `--env` the variable's name alone, of `--tls-key` the path
+                                         "flags": those of the last ./install.sh as they were typed (INST-161, WEB-335), each its name and its value, a text; of `--env` the variable's name alone, of a key's file the path
     stack.restart  {"container": <name>} null
     an error                             {"error": <text>}, with "refused": true where the request or the file is not to be taken (RTM-04's `refused`);
                                          without: `failed`"""
@@ -49,7 +49,11 @@ from acceptance.services import ADDRESSES, CALLERS, KEY, PORTS, StandIn
 
 IN_THE_STACK = list(PORTS)  # STK-01, SVC-01: every service of layer 3
 BESIDE = ["sweep", "user-executor"]  # STK-30: the containers of the stack that are no service's and no driver's
-OF_DRIVERS = {"web": ["web", "web-server"], "orchestrator": ["orchestrator"]}  # STK-30: each driver's, left out where it is skipped (INST-26); the web driver's `sign-in` besides, with `--sign-in` alone
+DRIVERS = {f.parent.name: json.loads(f.read_text()) for f in sorted((REPO / "drivers").glob("*/driver.json"))}
+# STK-30, CMP-14: each driver's containers, left out where it is skipped (INST-26); and apart those that are handed files of an option's, there with it alone (the sign-in's).
+OF_DRIVERS = {name: [c for c, its in d["containers"].items() if "handed" not in its] for name, d in DRIVERS.items() if d.get("containers")}
+WITH_THE_SIGN_IN = {name: [c for c, its in d["containers"].items() if "handed" in its] for name, d in DRIVERS.items() if d.get("containers")}
+[OF_THE_PAGES] = [name for name, d in DRIVERS.items() if d.get("pages")]  # the driver that hands out the pages (CI-53)
 EVERY = [*IN_THE_STACK, *BESIDE, *(n for its in OF_DRIVERS.values() for n in its)]
 TEMPLATE = "src/broker/compose.yml"  # ARCHITECTURE.md, The stack
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)  # the template's own line, which the file rendered from it keeps
@@ -187,8 +191,8 @@ class Stack:
     def _bring_up(self, options: dict) -> None:
         """The containers that these options have the stack consist of; one that is there already stays as it is."""
         wanted = [n for n in EVERY if not [d for d in options.get("without") or () if n in OF_DRIVERS.get(d, ())]]
-        if "web-server" in wanted and "sign_in" in (options.get("web") or {}):
-            wanted.append("sign-in")
+        if any("sign_in" in its for its in options.values() if isinstance(its, dict)):
+            wanted += [c for name, its in WITH_THE_SIGN_IN.items() if name not in (options.get("without") or ()) for c in its]
         self.services = {n: self.services.get(n) or {"running": True, "ready": True, "since": "2026-12-25T10:00:00Z", "image": "sha256:" + "0" * 64} for n in wanted}
 
     def _told(self, what):

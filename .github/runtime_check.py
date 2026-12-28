@@ -82,7 +82,8 @@ def broker(op, **args):
         return json.loads(s.makefile("rb").readline())
 
 
-BESIDE = {"user-executor", "sweep", "orchestrator", "web", "web-server"}  # STK-30: the containers of the stack that are no service's, without --sign-in
+# STK-30: the containers of the stack that are no service's: these two, and the drivers' by their manifests (CMP-14), but those that are handed files of an option's (the sign-in's).
+BESIDE = {"user-executor", "sweep"} | {name for f in (SERVICES.parents[1] / "drivers").glob("*/driver.json") for name, its in json.loads(f.read_text()).get("containers", {}).items() if "handed" not in its}
 
 
 def installed():

@@ -1,6 +1,7 @@
 """The orchestrator driver, the web UI and its sign-in in the compose file that install-host.sh writes, for steps 5.8 to 5.10 of stage 5 (REQUIREMENTS.md › Services › The services' containers: STK-02, STK-09, STK-10, STK-11, STK-14, STK-30, STK-35; › The runs' networks: NET-09 to NET-11; › Installation and
 running: INST-144; SECURITY.md: SEC-107, SEC-110, SEC-122, SEC-124, SEC-129), over a host of stand-ins (installers.py): the file as it is written, less what the stack's options say (STK-28), which root's program adds: where the web UI is published, whether the web server is on `front` or on `signed` and whether there is a sign-in at all. So nothing here asks for those.
-And what `tests/unit/test_architecture.py` says of a template that opens one of the new containers (STK-14). The services', the user's executor and the sweep: test_stack_file.py. What the running containers are: test_stack_web*.py."""
+And what `tests/unit/test_architecture.py` says of a driver's manifest, or the template, that opens one of the new containers (STK-14, CMP-14). The services', the user's executor and the sweep: test_stack_file.py. What the running containers are: test_stack_web*.py."""
+import contextlib
 import ipaddress
 import json
 import os
@@ -204,53 +205,55 @@ OPENS = {
 }
 
 
-def rounds() -> list[list[str]]:
-    """OPENS dealt out so that no round opens one key of one container twice: the check takes half a minute, and says everything it finds."""
-    dealt: list[list[str]] = []
-    for what, (name, key, _) in OPENS.items():
-        free = next((r for r in dealt if (name, key) not in {OPENS[w][:2] for w in r}), None)
-        dealt.append([what]) if free is None else free.append(what)
-    return dealt
+def manifest_of(root, name: str):
+    """The manifest of the driver that has the container `name` (CMP-14); None: it is a service's, in the template."""
+    return next((f for f in sorted((root / "drivers").glob("*/driver.json")) if name in json.loads(f.read_text()).get("containers", {})), None)
 
 
-@pytest.mark.parametrize("opened", [[], *rounds()], ids=lambda r: f"{len(r)} opened")
-def test_STK_14_a_template_that_opens_one_of_them_fails_the_check_naming_the_container_and_the_key(copy, opened):
-    """STK-14, NET-11, SEC-124, SEC-129: tests/unit/test_architecture.py passes on the template as it is; with a key of the new containers opened (a network, a port, a mount, a namespace, a capability, a device that is not theirs) it fails, with a line for each that names the container and the key."""
-    file = copy / TEMPLATE
-    text = kept = file.read_text()
-    for name in NEW:
-        assert re.search(rf"^  {name}:", kept, re.M), f"STK-30: the template has no container `{name}`"
-    for what in opened:
-        text = changed(text, *OPENS[what])
+@contextlib.contextmanager
+def with_text(file, text: str):
+    kept = file.read_text()
     file.write_text(text)
     try:
-        verdict = arch.run_check(copy)
+        yield
     finally:
         file.write_text(kept)
-    assert (verdict.code == 0) is (not opened), f"STK-14: the check {'passes' if opened else 'fails on the template as it is'}:\n{verdict.out[-2500:]}"
-    lines = verdict.out.splitlines()
-    unnamed = [what for what in opened if not [ln for ln in lines if re.search(rf"(?<![\w-]){re.escape(OPENS[what][0])}(?![\w-]).*\b{OPENS[what][1]}\b", ln)]]
-    assert not unnamed, f"STK-14: no line names the container and the key: {unnamed}\n{verdict.out[-2500:]}"
 
 
-def test_STK_14_NET_11_a_shared_network_that_is_not_isolated_fails_the_check(copy):
-    """STK-14, NET-11: the template's network `web` with a way out, or on which the host has an address: the check fails, naming it."""
-    file = copy / TEMPLATE
-    kept = file.read_text()
-    its = yaml.safe_load(kept)["networks"].get("web")
-    assert its, "NET-11: the template has no network `web`"
-    lines = kept.splitlines()
-    top = lines.index("networks:")
-    at = next(i for i in range(top, len(lines)) if re.match(r"  web:", lines[i]))
-    end = next((i for i in range(at + 1, len(lines)) if lines[i].strip() and not re.match(r"   |\s*#", lines[i])), len(lines))
-    wrong = {}
-    for what, now in (("with a way out", {**its, "internal": False}), ("with the host on it", {**its, "driver_opts": {}})):
-        anchor = re.match(r"  web:\s*(&\S+)?", lines[at])[1] or ""
-        file.write_text("\n".join([*lines[:at], f"  web: {anchor} {json.dumps(now)}", *lines[end:]]) + "\n")
-        try:
-            verdict = arch.run_check(copy)
-        finally:
-            file.write_text(kept)
-        if verdict.code == 0 or not [ln for ln in verdict.out.splitlines() if re.search(r"\bnetworks\b", ln) and re.search(r"\bweb\b", ln)]:
-            wrong[what] = verdict.out[-800:]
-    assert not wrong, f"STK-14: {wrong}"
+def test_STK_14_the_check_passes_on_the_template_and_the_drivers_manifests_as_they_are(copy):
+    lacking = [name for name in NEW if manifest_of(copy, name) is None]
+    assert not lacking, f"STK-30, CMP-14: no driver's manifest has the containers {lacking}"
+    verdict = arch.run_check(copy)
+    assert verdict.code == 0, f"STK-14:\n{verdict.out[-2500:]}"
+
+
+@pytest.mark.parametrize("what", OPENS)
+def test_STK_14_what_opens_a_container_fails_the_check_naming_the_container_and_the_key(copy, what):
+    """STK-14, CMP-14, NET-11, SEC-124, SEC-129: with a key of one of these containers opened (a network, a port, a mount, a namespace, a capability, a device that is not
+    its), in the driver's manifest that has it or, a service's, in the template, tests/unit/test_architecture.py fails, with a line that names the container and the key."""
+    name, key, change = OPENS[what]
+    if (file := manifest_of(copy, name)) is None:
+        file = copy / TEMPLATE
+        text = changed(file.read_text(), name, key, change)
+    else:
+        manifest = json.loads(file.read_text())
+        its = manifest["containers"][name]
+        its[key] = change(its.get(key, ["services"] if key == "networks" else None))
+        text = json.dumps(manifest)
+    with with_text(file, text):
+        verdict = arch.run_check(copy)
+    assert verdict.code != 0, "STK-14: the check passes"
+    assert [ln for ln in verdict.out.splitlines() if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-]).*\b{key}\b", ln)], f"STK-14: no line names the container {name} and {key}:\n{verdict.out[-2500:]}"
+
+
+@pytest.mark.parametrize("now", [{}, {"isolated": False}], ids=["nothing said of it", "said not to be"])
+def test_STK_14_NET_11_a_shared_network_that_is_not_isolated_fails_the_check(copy, now):
+    """STK-14, NET-11: the network that the web driver and the web server share with a way out, and with the host on it: the check fails, naming it."""
+    file = manifest_of(copy, "web")
+    assert file, "CMP-14: no driver's manifest has the container `web`"
+    manifest = json.loads(file.read_text())
+    assert manifest["networks"].get("web"), "NET-11: the manifest has no network `web`"
+    manifest["networks"]["web"] = now
+    with with_text(file, json.dumps(manifest)):
+        verdict = arch.run_check(copy)
+    assert verdict.code != 0 and [ln for ln in verdict.out.splitlines() if re.search(r"\bnetworks\b", ln) and re.search(r"\bweb\b", ln)], verdict.out[-1500:]

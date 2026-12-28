@@ -1,6 +1,6 @@
 """SVC-52: the sandbox's CI fails, naming the container or the manifest and the file, if a file that the command of a container in the compose file's
-template (src/broker/compose.yml, STK-02) names, or the command a service manifest (src/services/*/service.json, SVC-02) declares, is missing from the tree or is not executable there.
-A container of an image of its own (the web server's, the sign-in's) names none of the sandbox's.
+template (src/broker/compose.yml, STK-02) or of a driver's manifest (drivers/*/driver.json, CMP-14) names, or the command a service manifest (src/services/*/service.json, SVC-02) declares, is missing from the tree or is not executable there.
+A container of an image of its own names none of the sandbox's.
 
 "The tree" is what git holds (`git ls-files -s`): a file executable only in one's working copy is not.
 CI runs this file on every push (.github/workflows/tests.yml, the "Unit commands" job)."""
@@ -13,7 +13,9 @@ import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
-BESIDE = ("web", "orchestrator", "sweep", "user-executor")  # STK-30: the containers of the host image that are no service's
+BESIDE = ("sweep", "user-executor")  # STK-30: the containers of the host image that are no service's and no driver's
+# Of each driver's containers those of the host image, by their names: the program that each is started with, from the repository's root (CMP-14).
+DRIVERS = {name: f.parent / its["command"][0] for f in sorted(REPO.glob("drivers/*/driver.json")) for name, its in json.loads(f.read_text()).get("containers", {}).items() if "image" not in its}
 
 
 def tree() -> dict[str, str]:
@@ -33,6 +35,7 @@ def declared() -> list[tuple[str, str]]:
         for word in (*(its.get("entrypoint") or []), *(its.get("command") or [])):
             if inside := re.fullmatch(r"/opt/claude-sandbox/([\w./-]+)", word):
                 found.append((f"the container {name}", REPO / inside[1]))
+    found += [(f"the container {name}", file) for name, file in DRIVERS.items()]
     return [(name, file.relative_to(REPO).as_posix()) for name, file in found]
 
 
@@ -43,7 +46,8 @@ def test_SVC_52_the_template_and_the_manifests_name_their_programs():
     """SVC-52: the check has something to check: each service's manifest (SVC-02) and container, and the containers of the host image that are no service's (STK-30)."""
     names = {n for n, _ in DECLARED}
     services = ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "delegation", "poll")
-    wanted = {*(f"the {n} service's manifest" for n in services), *(f"the container {n}" for n in (*services, *BESIDE))}
+    wanted = {*(f"the {n} service's manifest" for n in services), *(f"the container {n}" for n in (*services, *BESIDE, *DRIVERS))}
+    assert DRIVERS, "CMP-14: no driver has a container of the host image"
     assert wanted <= names, f"SVC-52: no program is named by {sorted(wanted - names)}"
 
 

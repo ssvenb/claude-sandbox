@@ -64,7 +64,7 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
 
 | Op | Takes | Checked beyond the fields' types and the caller's uid |
 |---|---|---|
-| `sandbox.create` | name, image, env, mounts, features, networks (`[{name, aliases}]`), user, workdir, entrypoint, command, labels, … | the image's tag or id, the mounts' sources, as before. It looks at the image itself, and goes by [the labels the container would have](#whose-a-container-is), its image's included, wherever this row names a label (SEC-119). **New**: each network is the caller's (SEC-106); one of the sandbox's own containers (a label `claude-sandbox.kind` of `run`, `executor` or `plugin`) must have the host image, the caller's uid, `drop_capabilities` and no feature, and gets from the broker by itself, no field of the request asking for it, a read-only root with a `/tmp`, `ip_forward=0`, `rp_filter=1` and the journal for its log (SEC-107, SEC-110, STK-11); `kind: service` and `claude-sandbox.service` it takes from nobody (SEC-119). **Gone**: `network` with Docker's shared `bridge`, and `ports` |
+| `sandbox.create` | name, image, env, mounts, features, networks (`[{name, aliases}]`), user, workdir, entrypoint, command, labels, … | the image's tag or id, the mounts' sources, as before. It looks at the image itself, and goes by [the labels the container would have](#whose-a-container-is), its image's included, wherever this row names a label (SEC-119). **New**: each network is the caller's (SEC-106); one of the sandbox's own containers (a label `claude-sandbox.kind` of `run`, `executor` or `plugin`) must have the runs' image, the one that the name `claude-sandbox-runs` leads to then (STK-38), the caller's uid, `drop_capabilities` and no feature, and gets from the broker by itself, no field of the request asking for it, a read-only root with a `/tmp`, `ip_forward=0`, `rp_filter=1`, [a log of its own size](#the-containers-log) and, to read alone, two files that root keeps for the stack: an `/etc/passwd` in which the caller's uid is `sandbox`, and the host's certificate authorities, unless the host has none (SEC-107, SEC-110, STK-11, STK-16, STK-40); `kind: service` and `claude-sandbox.service` it takes from nobody (SEC-119). **Gone**: `network` with Docker's shared `bridge`, and `ports` |
 | `sandbox.start/stop/remove/exec/inspect/logs/list` | your own containers only | as before; of the stack's containers `inspect`, `list` and `watch` alone, and the two `network` operations (SEC-119): the sandbox service has no command to run in another service |
 | `sandbox.attach` | id, `start` | `start` as the port's, `{out, err}`; your own. Docker's log and its live attach stream, both read through Docker's API, whose frames say which output a piece is of, [joined for each output by its count](#an-attachment-on-docker). Of the client's frames `in`, `resize` and `signal` |
 | `sandbox.watch` | labels | your own alone: Docker's events, each answered from an `inspect` |
@@ -76,7 +76,7 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
 
 **Where a mount may come from** (SEC-118). The caller is a container that names a source by the path it sees itself. The broker takes only what lies in one of these directories, never the directory itself, and opens it in [the stack's volume](../../../spec/ARCHITECTURE.md#the-stacks-volume), component by component, a link on the way refused. No path of the host is a source any more:
 
-| Directory, as the caller names it | In the volume | For |
+| Directory, as the caller names it (`~` is its home, `/home/sandbox`) | In the volume | For |
 |---|---|---|
 | `~/.agent-workspaces`, `~/.local/share/claude-sandbox` | `workspaces/`, `data/` | mirrors; projects' data and plugins' volumes |
 | `~/.local/state/claude-sandbox/sessions`, `…/agent/homes`, `…/credentials/runs` | `state/…` | the sandbox service's secrets; home copies; the runs' credentials |
@@ -114,11 +114,11 @@ A restart of the broker ends the attachments over it. Their clients attach again
 the log does not have yet: the log's bytes up to the count are left out, in that output alone.
 
 <a id="the-containers-log"></a>
-**A container's log.** Each container but the sandbox's own of a run (kinds `run`, `executor` and `plugin`, whose log is the journal: [above](../../interfaces/driver/spec/ARCHITECTURE.md#what-a-runs-containers-are-handed)), to which nobody attaches, is made with Docker's `local` log driver, whatever the host's default, and
-`max-size=8000000t`, `max-file=1`, `compress=false`, `mode=blocking`; without a broker too. `json-file` cannot meet RTM-16: it keeps text, so it spoils bytes
+**A container's log.** Each container that `sandbox.create` makes has Docker's `local` log driver, whatever the host's default, with `compress=false` and `mode=blocking`; without a broker too. One of the sandbox's own of a run (kinds `run`, `executor` and `plugin`:
+[what they write](../../interfaces/driver/spec/ARCHITECTURE.md#what-a-runs-containers-are-handed)), to which nobody attaches, has `max-size=10m`, `max-file=2`, so that at least the last 10 MiB are there (STK-11); every other has `max-size=8000000t`, `max-file=1`. `json-file` cannot meet RTM-16: it keeps text, so it spoils bytes
 that are none and a character that lies across two of its 16 KiB pieces. `local` keeps every byte. (Both measured on Engine 29.10.2.)
 
-- **Size.** The options are needed: by default `local` keeps five files of 20 MB and drops the oldest, which would lose a byte an attachment
+- **Size**, of those others. The options are needed: by default `local` keeps five files of 20 MB and drops the oldest, which would lose a byte an attachment
   asks for (of 150 MB printed, 87 MB were left). It takes no "unlimited", so the size is one no disk has. The log grows with what the
   container prints and goes with the container, as `json-file` without a limit did; a limit in the host's `daemon.json` does not hold for it.
 - **By hand.** `docker logs [--follow] <name>` works as before. The file under Docker's directory

@@ -110,7 +110,7 @@ def test_a_branchs_demo_lock_is_keyed_on_the_project_and_the_branch():
     assert plan_job.demo_locks("site", "0a1b2c", "fix/x").keys() != plan_job.demo_locks("app", "0a1b2c", "fix/x").keys()
 
 
-def test_a_per_run_branch_is_its_runs_and_one_of_its_own_not_known_yet_is_held_by_its_run():
+def test_DEV_82_a_per_run_branch_is_its_runs_and_one_of_its_own_not_known_yet_is_held_by_its_run():
     """A session on a branch of its own holds its run's lock; a session started on that branch,
     once it is pushed, contends for it (the branch carries the run's id)."""
     own = plan_job.demo_locks("app", "0a1b2c")

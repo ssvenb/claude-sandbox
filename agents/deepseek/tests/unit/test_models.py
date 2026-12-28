@@ -48,7 +48,7 @@ def test_no_key_a_bad_url_or_no_answer_is_said(tmp_path):
 
 
 def test_a_redirect_is_the_lists_error_and_never_followed(tmp_path):
-    """The key goes to /models under the API URL alone, not to where a 3xx points."""
+    """SEC-145: the key goes to /models under the API URL alone, not to where a 3xx points."""
     with redirecting() as (url, asked):
         out = models.main(env_with_key(tmp_path, DEEPSEEK_API_URL=url))
     assert out == {"error": "could not list DeepSeek's models: HTTP Error 302: Found"}

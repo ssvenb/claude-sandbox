@@ -382,7 +382,7 @@ def test_a_model_or_effort_for_an_agent_that_takes_none_is_not_saved(taking, age
 
 
 def test_a_groups_models_are_its_agents_listed_or_why_not(taking, monkeypatch):
-    """WEB-187..WEB-189: what the driver interface lists with the group's credential; a group there
+    """WEB-187, WEB-188, WEB-189: what the driver interface lists with the group's credential; a group there
     is not, or an agent that takes no model, is the request's fault."""
     from interfaces.driver.host import agents
     monkeypatch.setattr(agents, "models", lambda g: {"agent": "an-agent", "models": [{"id": "large-5", "name": "Fable"}]})

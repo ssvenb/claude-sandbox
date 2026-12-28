@@ -255,7 +255,7 @@ def test_a_project_groups_session_is_deleted_with_no_plugins_to_ask(api, monkeyp
     assert api.delete("/api/sessions/g1").json() == {"failed": []} and forgotten == ["0a1b2c"] and state.sessions == {}
 
 
-def test_deleting_an_orchestrators_run_deletes_the_sessions_it_started_tidying_up_nothing_of_theirs(api, monkeypatch):
+def test_ORC_103_deleting_an_orchestrators_run_deletes_the_sessions_it_started_tidying_up_nothing_of_theirs(api, monkeypatch):
     """Each as WEB-104 does (stopped, forgotten, its run's servers and agent's copy gone),
     their branches and pull requests left as they are; another orchestrator's and a person's stay.
     SVC-56: the sessions it started are deleted before its own."""

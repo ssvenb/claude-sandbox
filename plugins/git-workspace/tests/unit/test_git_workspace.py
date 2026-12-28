@@ -66,7 +66,7 @@ def test_git_workspace_neither_cuts_from_nor_requires_a_target_of_the_runs_own_b
 
 
 def test_a_run_cut_from_its_roles_target_branch_shows_only_its_own_changes(tmp_path, sb, passed):
-    """Regression (#274 review): the view has no role, so it named origin's
+    """Regression (WEB-126, #274 review): the view has no role, so it named origin's
     default branch as the base, and a run cut from develop listed develop's own commits too."""
     origin, work = tmp_path / "origin.git", tmp_path / "work"
     git("init", "-q", "--bare", "-b", "main", origin, cwd=tmp_path)

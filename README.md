@@ -147,7 +147,7 @@ Packages (Package settings > Change visibility). Until then no archive is put on
   - **Google**: a login of gcloud's and a credential that takes its token from this machine (a file, a certificate, a program) are taken no more. Register the sandbox in *General* › *Google*, or upload a key.
   - **The agents' own configuration** (`~/.claude` with its MCP servers, `~/.copilot`) no longer reaches a run. claude.ai's connectors still do, where a role names them.
   - **A variable of your systemd user session (`environment.d`) reaches the sandbox no more**: name it with `./install.sh --env NAME`.
-  - A file for a project's `/data` can no longer be put into `~/.local/share/claude-sandbox/data` by hand: from the host, root alone gets at a project's data. The copy of a run's `/workspace` is no longer in `~/.agent-workspaces`: the web UI's
+  - **A project's data (`/data`) lies in the sandbox's Docker volume**, no longer in `~/.local/share/claude-sandbox/data`: from the host, root alone can put a file there or take one out. The copy of a run's `/workspace` is no longer in `~/.agent-workspaces`: the web UI's
     VS Code button shows it.
 - **This machine's loopback is out of the containers' reach**: a route (`upstream-proxy`) or a `tokenUrl` at `localhost` or `127.0.0.1` stops the run. Have that service listen on an address of Docker's bridge too, and name it as `host.docker.internal`.
   Servers are checked against the certificates of the host's system store as `./install.sh` last found it, whatever `SSL_CERT_FILE` says.

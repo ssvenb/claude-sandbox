@@ -16,7 +16,7 @@ starts a service: the one of its container answers (POLL-01, SVC-08).
                                      its file is gone, {project, events: [{name, branch, fields}]} as
                                      its sources' events functions return them (POLL-40)
 
-A refusal is Refused (the service will not serve this client), ValueError (a request it refused) or Failed
+A refusal is Refused (the service does not let this caller ask that), ValueError (a request it refused) or Failed
 (it could not be reached, or failed).
 """
 from __future__ import annotations
@@ -43,7 +43,7 @@ class Hung(Failed):
 
 
 class Refused(Exception):
-    """What the service will not do: serve a client of another settings directory (POLL-22)."""
+    """The service does not let this caller ask that."""
 
 
 def error(e: Error) -> Exception:

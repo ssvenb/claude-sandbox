@@ -1,156 +1,83 @@
-"""The agent service's login_lock and agent_login_put (src/services/agent/host/daemon.py, AGS-08, AGS-13), served in this process: the user's
-login file read and written for the agent's provider by the user's executor, a real one, under the lock on the file's directory."""
+"""An agent's login as the agent service keeps it (src/services/agent/host/daemon.py, AGS-08, AGS-13), served in this process: asked for, locked and replaced by the agent's own code."""
 import contextlib
-import fcntl
-import json
-import os
-import stat
 import threading
 import types
 
 import pytest
 
-from acceptance.services import token, until, user_executor
-from services.agent.host import daemon as agent_daemon
+from acceptance.services import token, until
 from interfaces.service.host.agent import AgentService, Error
+from interfaces.service.host.client import Client
+from services.agent.host import daemon as agent_daemon
 
 RUN = "0a1b2c-1a2b3c4d"
 
 
 @pytest.fixture
 def svc(home, env, serve):
+    """.agent the code of the agent `a` for a run, .alone without one, .other(identity) anybody; .service the daemon."""
     service = serve(agent_daemon.Agent())
-    AgentService(None, env).open_run(RUN, {**env, "RUN_ID": "0a1b2c"}, [
-        {"path": f"{home}/.an-agent", "kind": "directory", "writes": ["login.json", "another.json"]}])
-    login = home / ".an-agent/login.json"
-    login.parent.mkdir()
-    login.write_text(json.dumps({"claudeAiOauth": {"accessToken": "old"}, "mcpOAuth": {"a|1": {"accessToken": "a"}},
-                                 "other": [1]}))
-    login.chmod(0o600)
-    executor = user_executor(home, env)
-    yield types.SimpleNamespace(home=home, env=env, executor=executor, login=login, service=service,
-                                agent=AgentService(token(home, f"agent:an-agent@{RUN}"), env),
-                                plugin=AgentService(token(home, f"plugin:p@{RUN}"), env))
-    executor.stop()
+    AgentService(None, env).open_run(RUN, {**env, "RUN_ID": "0a1b2c"})
+    other = lambda identity: AgentService(token(home, identity), env)  # noqa: E731
+    return types.SimpleNamespace(home=home, env=env, service=service, agent=other(f"agent:a@{RUN}"), alone=other("agent:a"), other=other)
 
 
-@contextlib.contextmanager
-def locked(svc, path=None):
-    """The login's lock the agent's meanwhile: `.first`, what the file holds."""
-    stream = svc.agent.login_lock(str(path or svc.login))
-    try:
-        yield stream
-    finally:
-        stream.close()
+def put(who, text: str) -> dict:
+    with contextlib.closing(who.login_lock()):
+        return who.agent_login_put(text)
 
 
-def free(directory) -> bool:
-    """Whether nobody holds the lock on the directory."""
-    fd = os.open(directory, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return True
-    except BlockingIOError:
-        return False
-    finally:
-        os.close(fd)
+def test_AGS_08_a_login_is_kept_as_it_is_for_its_agent_alone(svc):
+    assert svc.agent.agent_login() == {"login": None, "version": None}
+    text = "any text\n\udcff{"  # what a file holds that is no UTF-8 too
+    said = put(svc.alone, text)
+    assert svc.agent.agent_login() == {"login": text, **said} and svc.other("agent:b").agent_login()["login"] is None
+    assert put(svc.agent, text)["version"] != said["version"]  # USR-05: kept again, though the same
 
 
-def test_the_login_is_written_its_other_keys_kept_replacing_the_file_0600(svc):
-    before = svc.login.stat().st_ino
-    with locked(svc) as held:
-        assert held.first["file"] == svc.login.read_text() and held.first["version"] and "fixed" not in held.first and not free(svc.login.parent)
-        said = svc.agent.agent_login_put(str(svc.login), "claudeAiOauth", {"accessToken": "new"})
-    assert said["version"] != held.first["version"]
-    saved = json.loads(svc.login.read_text())
-    assert saved == {"claudeAiOauth": {"accessToken": "new"}, "mcpOAuth": {"a|1": {"accessToken": "a"}}, "other": [1]}
-    assert svc.login.stat().st_ino != before and stat.S_IMODE(svc.login.stat().st_mode) == 0o600
-    assert os.listdir(svc.login.parent) == ["login.json"]  # nothing left beside it
-
-
-def test_an_entry_of_a_key_is_written_its_others_kept(svc):
-    with locked(svc):
-        svc.agent.agent_login_put(str(svc.login), "mcpOAuth", {"accessToken": "b"}, entry="b|2")
-    assert json.loads(svc.login.read_text())["mcpOAuth"] == {"a|1": {"accessToken": "a"}, "b|2": {"accessToken": "b"}}
-
-
-def test_AGS_13_the_lock_is_waited_for_and_let_go_as_its_stream_ends(svc):
-    """One who has it (the user's own CLI, another run's agent) is waited for; what is written meanwhile is what the next is given."""
-    got = []
+def test_AGS_13_the_lock_is_waited_for_in_turn_and_goes_with_its_stream(svc):
+    got, first = [], svc.agent.login_lock()
 
     def second():
-        with locked(svc) as held:
-            got.append(held.first["file"])
-    with locked(svc):
-        asking = threading.Thread(target=second, daemon=True)
-        asking.start()
-        svc.agent.agent_login_put(str(svc.login), "claudeAiOauth", {"accessToken": "new"})
-        asking.join(0.5)
-        assert asking.is_alive() and got == []
+        with contextlib.closing(svc.alone.login_lock()) as held:
+            got.append(held.first["login"])
+    asking = threading.Thread(target=second, daemon=True)
+    asking.start()
+    svc.agent.agent_login_put("refreshed")
+    asking.join(0.5)
+    assert asking.is_alive() and got == []
+    first.close()
     asking.join(20)
-    assert json.loads(got[0])["claudeAiOauth"] == {"accessToken": "new"}
-    assert until(lambda: free(svc.login.parent), 10)
+    assert got == ["refreshed"] and until(lambda: not svc.service.locks["a"], 10)
 
 
-def test_AGS_08_nothing_is_written_by_who_does_not_hold_the_lock(svc):
-    other = AgentService(token(svc.home, f"agent:other@{RUN}"), svc.env)
-    with locked(svc):
-        for who, path in ((other, svc.login), (svc.agent, svc.login.with_name("another.json"))):
-            with pytest.raises(Error, match="does not hold the lock") as e:
-                who.agent_login_put(str(path), "claudeAiOauth", {"accessToken": "new"})
+def test_AGS_08_nothing_is_kept_of_who_does_not_hold_the_lock_or_of_no_login(svc):
+    put(svc.agent, "kept")
+    with contextlib.closing(svc.agent.login_lock()):
+        for who in (svc.alone, svc.other("agent:b")):
+            with pytest.raises(Error, match="does not hold the login's lock") as e:
+                who.agent_login_put("theirs")
             assert e.value.kind == "refused"
-    assert until(lambda: not svc.service.locks, 10)
-    with pytest.raises(Error, match="does not hold the lock"):  # nor by who has let it go
-        svc.agent.agent_login_put(str(svc.login), "claudeAiOauth", {"accessToken": "new"})
-    assert json.loads(svc.login.read_text())["claudeAiOauth"] == {"accessToken": "old"}
+        with pytest.raises(Error, match="a login is 1 byte to 16 MiB"):
+            svc.agent.agent_login_put("")
+    assert svc.agent.agent_login()["login"] == "kept"
 
 
-def test_writes_at_once_lose_none_of_each_others_entries(svc):
-    """One write at a time: each reads what the one before it wrote."""
-    def put(n):
-        svc.agent.agent_login_put(str(svc.login), "mcpOAuth", {"n": n}, entry=f"e|{n}")
-    side_by_side = [threading.Thread(target=put, args=(n,)) for n in range(12)]
-    with locked(svc):
-        for t in side_by_side:
-            t.start()
-        for t in side_by_side:
-            t.join(30)
-    assert json.loads(svc.login.read_text())["mcpOAuth"] == {"a|1": {"accessToken": "a"}, **{f"e|{n}": {"n": n} for n in range(12)}}
+def test_AGS_08_a_plugin_is_refused_though_it_has_the_agents_name(svc):
+    for who in (svc.other(f"plugin:a@{RUN}"), svc.other("plugin:a")):
+        for ask in (who.agent_login, who.login_lock, lambda who=who: who.agent_login_put("x")):
+            with pytest.raises(Error) as e:
+                ask()
+            assert e.value.kind == "refused"
 
 
-@pytest.mark.parametrize("path", ["relative/.credentials.json", "/a/../b/.credentials.json", "/"])
-def test_a_path_that_is_no_files_absolute_path_is_refused(svc, path):
-    with pytest.raises(Error) as e:
-        svc.agent.login_lock(path)
-    assert e.value.kind == "refused"  # none that was handed (AGS-14)
-
-
-def test_a_login_file_that_is_a_link_or_no_json_object_is_left_as_it_is(svc):
-    target = svc.home / "elsewhere.json"
-    target.write_text("{}")
-    svc.login.unlink()
-    svc.login.symlink_to(target)
-    with locked(svc) as held:
-        assert held.first["file"] == "{}" and "is a link" in held.first["fixed"]
-        with pytest.raises(Error, match="is a link: it is left as it is"):
-            svc.agent.agent_login_put(str(svc.login), "claudeAiOauth", {"accessToken": "new"})
-    assert target.read_text() == "{}"
-    svc.login.unlink()
-    svc.login.write_text("[]")
-    with locked(svc), pytest.raises(Error, match="holds no JSON object: it is left as it is"):
-        svc.agent.agent_login_put(str(svc.login), "claudeAiOauth", {"accessToken": "new"})
-    assert svc.login.read_text() == "[]"
-
-
-def test_only_the_runs_agent_reads_or_writes_the_login(svc):
-    for ask in (lambda: svc.plugin.login_lock(str(svc.login)), lambda: svc.plugin.agent_login_put(str(svc.login), "claudeAiOauth", {})):
-        with pytest.raises(Error) as e:
-            ask()
-        assert e.value.kind == "refused"
-
-
-def test_without_the_users_executor_there_is_no_login_and_why_is_said(svc):
-    svc.executor.stop()
-    assert until(lambda: "executor" not in svc.service.jobs.executors, 10)
-    with pytest.raises(Error, match="the user's job executor is not connected"):
-        svc.agent.login_lock(str(svc.login))
+def test_USR_05_a_new_login_is_told_to_who_follows_it_as_that_agent_and_nothing_of_it(svc):
+    put(svc.agent, "one")
+    client = Client("agent", token(svc.home, "agent:a"), svc.env)
+    with client.stream("login_changes", names=["login:a"]) as stream:
+        assert stream.first == {"login:a": svc.agent.agent_login()["version"]}
+        said = put(svc.agent, "two")
+        assert next(one["event"] for one in stream if "event" in one) == {"changed": "login:a", **said}
+    with pytest.raises(Error, match="about another's") as e:
+        client.stream("login_changes", names=["login:b"])
+    assert e.value.kind == "refused"

@@ -20,6 +20,9 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
     auth = json.loads(run_sh.auth.read_text())
     run_sh.auth.write_text(json.dumps({**auth, "data": {"type": "gcp-service-account",
                                                                    "serviceAccount": "sa@p.iam.gserviceaccount.com"}}))
+    uploaded = run_sh.auth.parent / "auth-files/data/credential"
+    uploaded.parent.mkdir(parents=True)
+    uploaded.write_text(json.dumps({"type": "service_account", "client_email": "sa@p.iam.gserviceaccount.com"}))
     config = json.loads(json.dumps(BASE))
     config["plugins"]["token-auth"] = {"tokens": [{"kind": "gcp-service-account", "auth": "data"}]}
     run_sh.own(plugins_dir=root)

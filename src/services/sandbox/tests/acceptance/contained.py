@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 from support.harness import load
+from acceptance.services import settings_of
 from acceptance.checkout import BASE
 
 from acceptance import real_docker
@@ -178,13 +179,12 @@ class Run:
         needs_services(cred.copy.root)
         cred.sb.env["RUN_ID"] = run_id
         made = cred.sb.config({**runs.config, "plugins": {"contained": {"enabled": True}}})
-        file = made.with_name(f"{runs.project}.json")  # a project of its own: its image's tag is no other test's, which this Docker may build just now
-        shutil.copy(made, file)
-        env = {"PROJECT_CONFIG_FILE": str(file), **env}
+        shutil.copy(made, settings_of(cred.sb) / f"projects/{runs.project}.json")  # a project of its own: its image's tag is no other test's, which this Docker may build just now
+        cred.sb.enter()
         ends = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
         if terminal is not None:
             ends = dict.fromkeys(ends, terminal)
-        self.proc = subprocess.Popen([*cred.copy.command, "--run-id", run_id, *([] if terminal is not None else ["--chat"])], cwd=cred.sb.cwd, env=cred.sb._env(env), start_new_session=True,
+        self.proc = subprocess.Popen([*cred.copy.command, "--project", runs.project, "--run-id", run_id, *([] if terminal is not None else ["--chat"])], cwd=cred.sb.cwd, env=cred.sb._env(env), start_new_session=True,
                                      preexec_fn=(lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) if terminal is not None else None, **ends)
         runs.up.append(self)
         self.streams = {} if terminal is not None else {"out": Reading(self.proc.stdout.fileno()), "err": Reading(self.proc.stderr.fileno())}

@@ -56,7 +56,7 @@ DIRECTORIES = {"sandbox": "sessions", "agent": "agent", "credentials": "credenti
 TYPES = {"string": (str,), "integer": (int,), "number": (int, float), "boolean": (bool,), "object": (dict,),
          "array": (list,), "null": (type(None),)}
 # A caller's identity (SVC-25): the driver; a plugin's or an agent's code, of a run or of none; a run's
-# container; a container beside it; a run's or the user's job executor; a session's holder.
+# container; a container beside it; a run's or the stack's executor; a session's holder.
 NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
 RUN = r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}"  # a run's id: as RUN_ID has it (6 hex chars from run.sh), a name safe as a directory's
 IDENTITY = re.compile(rf"(?P<driver>driver)|(?P<code>plugin|agent):(?P<name>{NAME})(?:@(?P<of>{RUN}))?"

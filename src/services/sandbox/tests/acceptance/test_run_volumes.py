@@ -9,7 +9,6 @@ lay there while the run's container ran.
     run.plugin_volume(name)                                 → `plugin/<plugin>/<RUN_ID>/<name>`"""
 import base64
 import contextlib
-import hashlib
 import json
 import os
 import signal
@@ -19,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from acceptance import services
 from acceptance.services import ADDRESSES, RUNNING, SANDBOX, ask, open_run, strays, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -72,9 +72,8 @@ def looked(cred):
     return go
 
 
-def service_run(sb) -> str:
-    """The run's id on the services: its RUN_ID and a digest of the directory it was started in."""
-    return f"{sb.env['RUN_ID']}-{hashlib.sha256(os.path.realpath(sb.cwd).encode()).hexdigest()[:8]}"
+def service_run(sb):
+    return services.service_run(sb.env["RUN_ID"])
 
 
 def logged(done, what: str) -> dict:

@@ -1,6 +1,6 @@
 """A plugin's `suggest`, asked for by a driver: what the plugin offers a control of its settings (a role's
 GitHub permissions, say), worked out on this machine with what never leaves it, by the program its manifest declares,
-which the polling service has the user's job executor run (POLL-45)."""
+which the polling service has the stack's executor run (POLL-45)."""
 from __future__ import annotations
 
 from . import Die, views

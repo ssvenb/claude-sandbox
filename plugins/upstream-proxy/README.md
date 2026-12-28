@@ -12,7 +12,7 @@ It runs where the project's file names routes:
 
 | Field of a route | What it is |
 |---|---|
-| `auth.credential` | one of your authentications, an `api-key`, an `oauth2-client` or a `gcp-service-account`; `header` names another header for an API key |
+| `auth.credential` | one of your authentications, an `api-key`, an `oauth2-client` or a `gcp-service-account` (on the sandbox's own identity at Google, which needs `roles/iam.workloadIdentityUser` on the account, or with an uploaded credential file); `header` names another header for an API key |
 | `allowMethods`, `allowPaths` | what may be asked; none given: everything |
 | `containers` | who reaches it: the `sandbox`, its `siblings` (a run's demo) or `both` |
 | `containerEnv`, `credentialEnv` | variables that point the project's code at the proxy, and those an SDK insists on, set to a placeholder |

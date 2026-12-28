@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from interfaces.agent.host import agents
-from interfaces.driver.host import auth, config, stages
+from interfaces.driver.host import auth, stages
 from interfaces.driver.host.credentials import RunCredentials, service_run
 from interfaces.driver.host.holds import Hold
 from interfaces.driver.host.run_job import Relay
@@ -98,15 +98,11 @@ def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
     credentials.daemon = None
     data = credentials.data = RunPluginData(stage, run)
     data.daemon = None
-    # What a run's plan names for the two (USR-17, CPX-09); every authentication there is, since no configuration's names are worked out here.
-    try:
-        chosen = agents.resolve_agent(stage.env).manifest
-    except Die:
-        chosen = {}  # none there is: no stage of one runs
-    agent = credentials.agent = RunAgent(stage, run, config.user_files(stage.env, chosen))
+    agent = credentials.agent = RunAgent(stage, run)
     agent.daemon = None
     sandbox = credentials.sandbox = Opened(RunSandbox(None, stage.env), run, stage.env)
     sandbox.daemon = None
+    # Every authentication there is, as if the run's configuration named each (CPX-09), which is not worked out here.
     proxy = credentials.credproxy = RunCredentialProxy(stage, run, {"entries": list(auth.load(stage.env))})
     proxy.daemon = None
 
@@ -201,7 +197,7 @@ def ensure_daemon(env: dict, name: str = "credentials"):
         pass
     prepare(env["HOME"], env)
     daemon = Daemon(env["HOME"], {**os.environ, **env}, name=directory, folder=folder or data_folder()).start()
-    if name in ("agent", "credproxy"):  # which have the user's executor read the user's files (USR-04)
+    if name in ("agent", "credproxy"):  # which have the stack's executor read the user's files (USR-04)
         daemon.executor = user_executor(env["HOME"], {**os.environ, **env})
     return daemon
 

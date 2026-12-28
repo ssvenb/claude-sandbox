@@ -44,15 +44,15 @@ def setting(spec: dict, known: Known) -> dict:
     return spec
 
 
-def kernel(known: Known) -> dict:
+def kernel(known: Known, offered: bool = True) -> dict:
     """The sandbox's own manifest, outside any agent or plugin: a group's agent profile the
     choice of its agent's profiles (`choicesBy` that agent, which `choicesOf` names); its agent the
-    choice of those with a chat bridge, every session of the web UI being a chat."""
+    choice of those with a chat bridge, every session of the web UI being a chat; what is saved (not `offered`) may name any, for a terminal."""
     found = manifest(catalog.kernel(), known)
     by, chats = profiles(known.system), catalog.chats()
     return {**found, "settings": [{**s, "choicesBy": by, "choices": sorted({n for names in by.values() for n in names})}
                                   if s.get("choicesOf") else
-                                  {**s, "choices": [c for c in s["choices"] if c in chats]} if s.get("key") == "agent" and isinstance(s.get("choices"), list)
+                                  {**s, "choices": [c for c in s["choices"] if c in chats]} if offered and s.get("key") == "agent" and isinstance(s.get("choices"), list)
                                   else s for s in found["settings"]]}
 
 

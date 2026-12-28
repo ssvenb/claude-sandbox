@@ -10,7 +10,7 @@
     "GCP_VM_REGION"
   ],
   "authTypes": {
-    "gcp-service-account": {"required": [], "optional": ["serviceAccount", "project", "credentialFile"], "secrets": []}
+    "gcp-service-account": {"required": ["serviceAccount"], "optional": ["project", "credentialFile"], "secrets": []}
   },
   "settings": [
     {

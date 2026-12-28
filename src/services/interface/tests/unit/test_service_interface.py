@@ -20,7 +20,7 @@ from services.interface import sealed as sealed_, server, wire
 from services.interface.connection import greet
 from interfaces.service.host.client import Client
 from orchestration.host.storage import Storage
-from services.interface.server import (RUNS, Ending, Error, Op, Refused, Service, caller_of, check_args, prepare_directories,
+from services.interface.server import (RUNS, Error, Op, Refused, Service, caller_of, check_args, prepare_directories,
                                        read_key)
 
 NAME = "credentials"  # whose name, address and namespace the test's service has
@@ -43,7 +43,6 @@ class Probe(Service):
         self.op("mine_alone", args={"run": ("string", False), "session": ("string", False)}, callers=("plugin", "holder"))(
             lambda call, **named: call.caller.identity)
         self.op("watch", callers=("driver",))(self.watch_end)
-        self.op("refuse_and_end", callers=("driver",))(self.refuse_and_end)
 
     def namespace(self, env):
         return Storage(NAME, RUNS, env)
@@ -52,9 +51,6 @@ class Probe(Service):
         """Its connection's end, told once it has ended (Call.closing)."""
         call.closing.append(lambda: self.ended_connections.append(call.op))
         return "watching"
-
-    def refuse_and_end(self, call):
-        raise Ending("refused", "not you")
 
     def bent(self, call, by):
         """A tunnel to what sends each byte back with `by` added, until its client ends, and then a word more."""
@@ -140,7 +136,7 @@ def driver(service) -> Wire:
 
 @pytest.mark.parametrize("identity, kind, run", [
     ("plugin:p@0a1b2c", "plugin", "0a1b2c"), ("agent:an-agent@0a1b2c", "agent", "0a1b2c"), ("plugin:p", "poll", None),
-    ("agent:an-agent", "poll", None), ("container@0a1b2c", "container", "0a1b2c"), ("executor", "executor", None),
+    ("agent:an-agent", "poll", None), ("container@0a1b2c", "container", "0a1b2c"), ("executor", "stack-executor", None),
     ("executor@0a1b2c", "executor", "0a1b2c"), ("sibling@0a1b2c", "sibling", "0a1b2c")])
 def test_a_tokens_identity_is_its_caller(identity, kind, run):
     c = caller_of(identity)
@@ -432,13 +428,6 @@ def test_what_the_storage_port_refuses_is_the_wires_error_and_a_runs_working_fil
     assert not run.dir.exists()
 
 
-def test_an_ending_error_is_answered_then_the_connection_ends(served):
-    """Ending (POLL-22's refusal): its answer, then nothing more on that connection."""
-    with driver(served) as w:
-        assert w.call("refuse_and_end") == {"error": {"kind": "refused", "message": "not you"}}
-        assert w.recv() is None
-
-
 # A daemon of a service of its own (Service.main(), as a unit starts one) in HOME argv[2], whose thread
 # other than its main one is sent the SIGTERM: the kernel hands a process's signal to any of its threads.
 SIGNALLED = """
@@ -579,7 +568,7 @@ def over(conn) -> bool:
 def test_SVC_35_the_connections_of_a_closing_runs_callers_end_but_its_executors_and_nobody_elses(served):
     """An idle one and one in a tunnel, one that waits for its answer behind that; what is kept of them goes too."""
     free, waiting = threading.Event(), threading.Event()
-    served.op("wait", callers=("plugin",))(lambda call: waiting.set() or free.wait(30) and server.hung_up(call.conn))
+    served.op("wait", callers=("plugin",))(lambda call: waiting.set() or free.wait(30) and bool(until(lambda: server.hung_up(call.conn))))  # they are cut one after the other
     client = Client(NAME, None, served.env)
     for run in ("r1", "r2"):
         client.call("open_run", run=run, env={})

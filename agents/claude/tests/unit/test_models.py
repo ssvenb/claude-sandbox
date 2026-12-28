@@ -42,44 +42,31 @@ def test_the_groups_claude_token_lists_the_models_page_after_page(tmp_path):
     assert "secret" not in json.dumps(out)
 
 
-def test_without_a_token_your_login_lists_them(tmp_path):
-    """SET-52's machine login: ~/.claude's (CLAUDE_HOME_DIR), while it is mounted."""
-    (tmp_path / "claude").mkdir()
-    (tmp_path / "claude/.credentials.json").write_text(json.dumps({"claudeAiOauth": {
-        "accessToken": "login-token", "refreshToken": "r", "expiresAt": int((time.time() + 3600) * 1000)}}))
+@pytest.fixture
+def kept(kept_login, monkeypatch):
+    """The login that is kept, asked for by the models' own `core`."""
+    from interfaces.service.host import provider
+    monkeypatch.setattr(models.routes, "load_core", lambda token_fd=None: provider)
+    return kept_login
+
+
+def test_without_a_token_the_login_lists_them(kept):
+    """SET-52's login: the dashboard's sign-in's."""
+    kept.text = json.dumps({"claudeAiOauth": {"accessToken": "login-token", "refreshToken": "r", "expiresAt": int((time.time() + 3600) * 1000)}})
     get = answering({"data": [{"id": "claude-fable-5-2", "display_name": "Fable"}]})
-    assert models.main({"CLAUDE_HOME_DIR": str(tmp_path / "claude"), "CLAUDE_HOME_MOUNT": "1"}, get) == {
-        "models": [{"id": "claude-fable-5-2", "name": "Fable"}]}
+    assert models.main({}, get) == {"models": [{"id": "claude-fable-5-2", "name": "Fable"}]}
     assert get.asked[0][1] == "login-token"
 
 
-def test_no_credential_no_answer_or_an_error_is_said_without_the_secret(tmp_path):
+def test_no_credential_no_answer_or_an_error_is_said_without_the_secret(tmp_path, kept):
     """Why they cannot be listed."""
     get = answering()
-    out = models.main({"CLAUDE_HOME_MOUNT": "0"}, get)
-    assert "no credential to list them with" in out["error"] and get.asked == []
-    out = models.main({"CLAUDE_HOME_DIR": str(tmp_path / "none")}, get)
-    assert "there is no Claude login" in out["error"]
+    out = models.main({}, get)
+    assert "no credential to list them with: sign in to Claude on the dashboard" in out["error"] and get.asked == []
     env = {"CLAUDE_AUTH": "team", "SANDBOX_SETTINGS_DIR": auth_file(tmp_path, {"team": {"type": "claude-token", "token": "sk-secret"}})}
     out = models.main(env, answering(fail=OSError("HTTP Error 401: Unauthorized")))
     assert out == {"error": "could not list Anthropic's models: HTTP Error 401: Unauthorized"}
     assert "has no authentication of that name" in models.main({**env, "CLAUDE_AUTH": "gone"}, get)["error"]
-
-
-@pytest.mark.parametrize("off", ["0", "false", "no", "off"])
-def test_your_login_is_not_sent_while_the_mount_is_off_as_the_agent_reads_it(tmp_path, off):
-    """SEC-144: the credential the group's runs use; agent.py's off (any of its words) is off here
-    too, and a value it refuses is the list's error."""
-    (tmp_path / "claude").mkdir()
-    (tmp_path / "claude/.credentials.json").write_text(json.dumps({"claudeAiOauth": {
-        "accessToken": "login-token", "refreshToken": "r", "expiresAt": int((time.time() + 3600) * 1000)}}))
-    get = answering({"data": []})
-    out = models.main({"CLAUDE_HOME_DIR": str(tmp_path / "claude"), "CLAUDE_HOME_MOUNT": off}, get)
-    assert "no credential to list them with" in out["error"] and get.asked == []
-    out = models.main({"CLAUDE_HOME_DIR": str(tmp_path / "claude"), "CLAUDE_HOME_MOUNT": "maybe"}, get)
-    assert "CLAUDE_HOME_MOUNT must be 0 or 1 (got: maybe)" in out["error"] and get.asked == []
-    for on in ("", "true", "yes", "on"):
-        assert models.main({"CLAUDE_HOME_DIR": str(tmp_path / "claude"), "CLAUDE_HOME_MOUNT": on}, answering({"data": []})) == {"models": []}
 
 
 def test_a_redirect_is_the_lists_error_and_never_followed(tmp_path, monkeypatch):

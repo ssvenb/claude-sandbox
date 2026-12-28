@@ -55,16 +55,15 @@ class AgentRun(plugin_api.Run):
         agent then needs none of its own."""
         return agent_service.agent_auth_provided(self)
 
-    # --- the run's home copy, the agent service's (AGS-02..AGS-04) -----------------------------------
+    def agent_login(self) -> str | None:
+        """What the login file holds that the agent service keeps of this agent, None without one (AGS-08)."""
+        return agent_service.service(self).agent_login()["login"]
+
+    # --- the run's home copy, the agent service's (AGS-02, AGS-04) -----------------------------------
 
     def agent_home(self) -> str:
         """The run's home copy (made where there is none): a volume, for the agent to mount (pass_volume, AGS-02)."""
         return agent_service.service(self).agent_home()
-
-    def agent_home_copy(self, source, target: str, exclude=()) -> None:
-        """A path of the user's (`source`) copied into the copy at `target` as `cp -a` does, leaving out
-        the names `exclude` lists, replacing what `target` held."""
-        agent_service.service(self).agent_home_copy(str(source), target, list(exclude))
 
     def agent_home_put(self, path: str, data: str) -> None:
         """A file of `data` at `path` in the copy, replacing what was there."""

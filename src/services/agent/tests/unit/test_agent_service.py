@@ -3,11 +3,9 @@ container's half (the briefing, the managed policy, the launch command, who the 
 sourced by `sh`; the host's (the agent's home, credentials a plugin brings) is host/service.py."""
 import base64
 import concurrent.futures
-import io
 import json
 import os
 import subprocess
-import tarfile
 import types
 from pathlib import Path
 
@@ -184,64 +182,9 @@ def test_a_runs_home_copy_is_made_written_through_no_link_and_forgotten_with_the
     assert not os.path.exists(copy)  # AGS-05
 
 
-# --- a copy that the user's executor reads (AGS-03) ----------------------------------------------------------------------
+# --- the agents' commands on this machine, jobs of the stack's executor (AGS-11, AGS-12) --------------------------------
 
-def tarred(*members) -> io.BytesIO:
-    """A tar of (name, type, what it holds or links to) in that order."""
-    out = io.BytesIO()
-    with tarfile.open(fileobj=out, mode="w") as tar:
-        for name, kind, of in members:
-            info = tarfile.TarInfo(name)
-            info.type, info.mode, info.mtime = kind, 0o750 if kind == tarfile.DIRTYPE else 0o640, 1_600_000_000
-            if kind == tarfile.REGTYPE:
-                info.size = len(of)
-                tar.addfile(info, io.BytesIO(of))
-            else:
-                info.linkname = of
-                tar.addfile(info)
-    out.seek(0)
-    return out
-
-
-@pytest.fixture
-def folder(tmp_path):
-    """A descriptor of the directory tmp_path/in."""
-    (tmp_path / "in").mkdir()
-    fd = os.open(tmp_path / "in", os.O_RDONLY)
-    yield fd
-    os.close(fd)
-
-
-def test_a_copy_is_unpacked_as_it_was(folder, tmp_path):
-    assert daemon.unpack(tarred((".", tarfile.DIRTYPE, ""), ("./d", tarfile.DIRTYPE, ""), ("./d/f", tarfile.REGTYPE, b"x"),
-                                      ("./l", tarfile.SYMTYPE, "/etc/passwd")), folder, "copy") is True
-    made = tmp_path / "in/copy"
-    assert (made / "d/f").read_bytes() == b"x" and os.readlink(made / "l") == "/etc/passwd"
-    assert ((made / "d/f").stat().st_mode & 0o777, (made / "d/f").stat().st_mtime, made.stat().st_mode & 0o777) == (0o640, 1_600_000_000, 0o750)
-    assert daemon.unpack(tarred((".", tarfile.REGTYPE, b"one")), folder, "file") is False
-    assert (tmp_path / "in/file").read_bytes() == b"one" and (tmp_path / "in/file").stat().st_mtime == 1_600_000_000
-    assert daemon.unpack(tarred((".", tarfile.SYMTYPE, "gone")), folder, "link") is False and os.readlink(tmp_path / "in/link") == "gone"
-
-
-@pytest.mark.parametrize("member", [("../out", tarfile.REGTYPE, b"x"), ("/tmp/out", tarfile.REGTYPE, b"x"), ("./a/../../out", tarfile.REGTYPE, b"x"),
-                                    ("./to/out", tarfile.REGTYPE, b"x"), ("./hard", tarfile.LNKTYPE, "../../secret")])
-def test_nothing_of_a_copy_is_written_outside_it_nor_linked_into_it(folder, tmp_path, member):
-    """Whatever the tar holds: a name that leads out, one through a link of the copy, a second name of a file outside."""
-    (tmp_path / "secret").write_text("s")
-    with pytest.raises(tarfile.TarError):
-        daemon.unpack(tarred((".", tarfile.DIRTYPE, ""), ("./to", tarfile.SYMTYPE, str(tmp_path)), member), folder, "copy")
-    assert not (tmp_path / "out").exists() and (tmp_path / "secret").stat().st_nlink == 1
-
-
-@pytest.mark.parametrize("coming", [io.BytesIO(b""), tarred((".", tarfile.FIFOTYPE, ""))])
-def test_a_copy_of_nothing_or_of_no_file_is_none(folder, coming):
-    with pytest.raises(tarfile.TarError):
-        daemon.unpack(coming, folder, "copy")
-
-
-# --- the agents' commands on this machine, jobs of the user's executor (AGS-11, AGS-12) --------------------------------
-
-def test_AGS_11_an_agents_command_is_a_job_of_the_users_executor_as_that_agent(served, play):
+def test_AGS_11_an_agents_command_is_a_job_of_the_stacks_executor_as_that_agent(served, play):
     executor = play("agent", lambda job: {"agent-signed-in": True, "agent-suggest": {"model": ["m"]}, "agent-models": {"m": 1}}[job["kind"]])
     driver = service.AgentService(None, served.env)
     assert driver.signed_in("an-agent") is True and driver.suggest("an-agent") == {"model": ["m"]} and driver.models("an-agent", "work") == {"m": 1}
@@ -273,12 +216,12 @@ def test_without_an_executor_a_run_is_forgotten_all_the_same_and_the_hooks_that_
     served.open(RUN)
     copy = service.service(Hook(f"agent:a@{RUN}", served.env)).agent_home()
     [said] = service.AgentService(None, served.env).forget_run(RUN)
-    assert "forget-run hooks" in said and "claude-sandbox-user-executor" in said and not Path(copy).exists()
+    assert "forget-run hooks" in said and "claude-sandbox-jobs" in said and not Path(copy).exists()
 
 
 @pytest.fixture
 def signing(served):
-    """The user's executor, the test's: `.driver`, `.e` the executor, `.link(text)` the next sign-in's job, its link printed."""
+    """The stack's executor, the test's: `.driver`, `.e` the executor, `.link(text)` the next sign-in's job, its link printed."""
     e = Executor(served.home, "agent").ok()
 
     def link(text):
@@ -399,3 +342,26 @@ def test_an_agent_says_how_long_it_gives_a_tool_call_for_a_plugin_to_read(tmp_pa
 def test_an_mcp_server_without_a_name_or_a_command_is_refused(tmp_path, call, message):
     done = sh(f"cd {tmp_path}\n{call}\necho \"[${{AGENT_MCP_SERVERS:-}}]\"", tmp_path)
     assert done.returncode != 0 and message in done.stderr and not (tmp_path / "pwned").exists()
+
+
+def test_AGT_92_a_sign_in_that_shows_a_code_goes_on_by_itself_and_takes_none(signing):
+    """AGS-11: its link with its code; then what came of it as the last event; a code handed in meanwhile is for no sign-in."""
+    going = signing.later(signing.sign_in, "an-agent")
+    job = signing.e.job()
+    say = lambda value: signing.e.tell(job, out=base64.b64encode(json.dumps(value).encode() + b"\n").decode())  # noqa: E731
+    say({"link": "https://x", "code": "AB12-CD34"})
+    with pytest.raises(Error, match="no sign-in under way"):
+        signing.driver.sign_in_code("an-agent", "code")
+    say("")
+    assert going.result(20) == [{"link": "https://x", "code": "AB12-CD34"}, {"signed_in": ""}]
+    assert signing.e.said(0.3) in (None, {"end": job["id"]})
+
+
+def test_AGT_92_a_sign_in_that_shows_a_code_goes_with_who_asked_for_it(signing, served):
+    """Its dialog closed: the job, and with it the container, ends."""
+    stream = signing.driver.sign_in("an-agent")
+    job = signing.e.job()
+    signing.e.tell(job, out=base64.b64encode(json.dumps({"link": "https://x", "code": "AB12-CD34"}).encode() + b"\n").decode())
+    assert next(one["event"] for one in stream if "event" in one)["code"] == "AB12-CD34"
+    stream.close()
+    assert signing.e.said(10) == {"end": job["id"]} and served.signing == {}

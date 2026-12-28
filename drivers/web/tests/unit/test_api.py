@@ -89,7 +89,7 @@ def api(tmp_path, monkeypatch):
     (listing / "proj.json").write_text(json.dumps({"group": "home"}))
     (tmp_path / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))
-    c = Conf({"testserver"}, False, listing)
+    c = Conf({"testserver"}, False)
 
     async def app(scope, receive, send):
         scope["sandbox"] = c
@@ -357,7 +357,7 @@ def test_the_dashboards_state_is_one_call(api, monkeypatch):
     got = api.get("/api/state").json()
     assert got["groups"] == ["work", "home"]  # an orchestrator may be started for each
     assert got["project_groups"] == {"proj": "home"}  # the start box picks a group, then one of its projects
-    assert got["projects"] == ["proj"] and got["projects_file"].endswith("/projects") and [s["id"] for s in got["sessions"]] == ["c1"]
+    assert got["projects"] == ["proj"] and "projects_file" not in got and [s["id"] for s in got["sessions"]] == ["c1"]
     assert got["roles"] == [{"name": "coder", "label": "Coder"}]  # every project's
     assert got["runs"] == []  # no run's record on this machine
 
@@ -373,7 +373,7 @@ def test_the_dashboards_state_lists_the_runs_records(api, monkeypatch):
 
 def test_roles_are_read_written_and_deleted(api, monkeypatch):
     done = []
-    shown = {"file": "/roles.json", "exists": True, "config": {"coder": {}}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
+    shown = {"exists": True, "config": {"coder": {}}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
     monkeypatch.setattr(roles, "read_roles", lambda: shown)
     monkeypatch.setattr(roles, "write_role", lambda name, role: done.append(("put", name, role)))
     monkeypatch.setattr(roles, "delete_role", lambda name: done.append(("delete", name)))
@@ -386,7 +386,7 @@ def test_roles_are_read_written_and_deleted(api, monkeypatch):
 
 def test_this_machines_settings_are_read_and_written(api, monkeypatch):
     done = []
-    shown = {"file": "/settings.json", "exists": False, "config": {}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
+    shown = {"exists": False, "config": {}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
     monkeypatch.setattr(roles, "read_system", lambda: shown)
     monkeypatch.setattr(roles, "write_system", done.append)
     assert api.get("/api/settings").json() == shown
@@ -459,7 +459,7 @@ def test_projects_are_listed_added_and_deleted(api, monkeypatch):
 
 def test_a_projects_config_is_read_and_saved(api, monkeypatch):
     saved = []
-    config = {"file": "/p.json", "exists": True, "config": {"repo": "/r"}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
+    config = {"exists": True, "config": {"repo": "/r"}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
     monkeypatch.setattr(projects, "read_config", lambda name: config)
     monkeypatch.setattr(projects, "write_config", lambda name, c: saved.append((name, c)))
     assert api.get("/api/projects/proj/config").json() == config
@@ -471,7 +471,7 @@ def test_a_projects_config_is_read_and_saved(api, monkeypatch):
 
 def test_authentications_and_their_files_are_read_saved_and_deleted(api, monkeypatch):
     done = []
-    shown = {"file": "/a.json", "exists": True, "config": {}, "files": {}, "types": {}}
+    shown = {"config": {}, "files": {}, "types": {}}
     monkeypatch.setattr(authentications, "read_auth", lambda: shown)
     monkeypatch.setattr(authentications, "write_auth", lambda entries: done.append(entries))
     monkeypatch.setattr(authentications, "put_auth_file", lambda name, field, data: done.append((name, field, data)) or {"exists": data is not None, "file": None})
@@ -492,6 +492,27 @@ def test_an_agents_sign_in_is_started_by_a_post_for_its_link_then_its_code(api, 
     monkeypatch.setattr(signin, "sign_in_code", lambda agent, code: "a: the after-sign-in hook failed: x")
     assert api.post("/api/agents/a/sign-in", json={"code": "c"}).json() == {"warning": "a: the after-sign-in hook failed: x"}
     assert api.get("/api/agents/a/sign-in-status").json() == {"signedIn": True}
+
+
+def test_WEB_344_a_sign_in_that_shows_a_code_hands_it_over_with_the_link_and_says_when_it_is_through(api, monkeypatch):
+    monkeypatch.setattr(signin, "sign_in", lambda agent: iter([{"link": "https://a.com", "code": "AB-CD"}, {"signed_in": ""}]))
+    assert [json.loads(line) for line in api.post("/api/agents/a/sign-in/start").text.splitlines()] == [{"url": "https://a.com", "code": "AB-CD"}, {"warning": ""}]
+
+
+def test_WEB_47_which_agents_have_a_sign_in_and_are_run_on_their_login(api, monkeypatch):
+    its = [{"name": "a", "code": "shown", "used": True}]
+    monkeypatch.setattr(signin, "sign_ins", lambda: its)
+    assert api.get("/api/sign-ins").json() == {"agents": its}
+
+
+def test_the_sandboxs_own_identity_at_google_is_shown_registered_changed_and_checked(api, monkeypatch):
+    """AUTH-37 to AUTH-46."""
+    asked, state = [], {"issuer": "https://0.invalid", "provider": None, "key_sets": [{"keys": []}], "subjects": {"my cloud": None}}
+    checked = {"ok": False, "step": "service account", "status": 403, "said": "denied"}
+    monkeypatch.setattr(authentications, "google", lambda **what: asked.append(what) or (checked if {"check", "go_over"} & set(what) else state))
+    assert api.get("/api/google").json() == api.put("/api/google", json={"provider": "p"}).json() == api.post("/api/google/keys").json() == state
+    assert api.post("/api/google/checks", json={"entry": "c"}).json() == api.post("/api/google/change", json={"entry": "c"}).json() == checked
+    assert asked == [{}, {"provider": "p"}, {"new_key": True}, {"check": "c"}, {"go_over": "c"}]
 
 
 def test_WEB_339_a_sign_ins_start_says_what_the_build_prints_a_line_each_and_last_the_link_or_why_there_is_none(api, monkeypatch):
@@ -583,7 +604,7 @@ def test_USR_19_an_upload_of_more_than_a_file_may_hold_is_refused_without_being_
     """640 KiB: one that declares more is not read at all, one that declares nothing (chunked) not past the limit."""
     monkeypatch.setattr(authentications, "put_auth_file", lambda *_: pytest.fail("handed on"))
     scope = {"type": "http", "method": "PUT", "path": "/api/auth/app/files/privateKeyFile", "raw_path": b"", "query_string": b"", "http_version": "1.1", "scheme": "http",
-             "headers": [(b"host", b"testserver"), *([(b"content-length", b"10485760")] if declared else [])], "sandbox": Conf({"testserver"}, False, "")}
+             "headers": [(b"host", b"testserver"), *([(b"content-length", b"10485760")] if declared else [])], "sandbox": Conf({"testserver"}, False)}
     read, said = [], []
 
     async def receive():

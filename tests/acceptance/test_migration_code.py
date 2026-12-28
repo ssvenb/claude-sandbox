@@ -10,6 +10,7 @@ from acceptance.migrating import SCRIPT
 REFUSES = {"install.sh", "install-host.sh", "src/interfaces/driver/host/installer.py"}  # the two installers, and what install.sh and install-host.sh have read by Python
 # What the version before left on a host and no version of the stack has, and what the code that dealt with it said it was for.
 LEFT = {"a service's old user unit": r"claude-sandbox-(agent|credentials|credproxy|plugin-data|poll|sandbox)\.service|claude-sandbox-\{[^}]*\}\.service", "an old unit of the sweep": r"claude-sandbox-sweep-runs\b",
+        "a setting that went with step 6.2": r"\bhomeMount\b|\bhomeDir\b|\bCLAUDE_HOME_(MOUNT|DIR)\b|\bCOPILOT_HOME_(MOUNT|DIR)\b",
         "the unix socket a service listened on": r"\bdaemon\.sock\b", "the plan in a run's directory": r"\bplan\.next\b", "a session's record as the web UI's server once wrote it": r"\bOne the web UI's server wrote\b|\bdef current\(meta\b",
         "code for the version before": r"(?i)\bbefore (stage [34]|part 4|step \d of part)\b|\ban earlier version of the (sandbox|service)\b|\bunits? of an earlier version\b|\bin an earlier version\b"}
 

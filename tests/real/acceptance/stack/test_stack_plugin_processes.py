@@ -12,23 +12,27 @@ import secrets
 import shlex
 import time
 
+import jwt
 import pytest
 
-from acceptance import stack_host
+from support.harness import REPO
+
+from acceptance import google_stub, stack_host
 from acceptance.services import ADDRESSES, PORTS, addresses
-from acceptance.stack_host import GID, HOME, NAME, SOCKET, STATE, UID, Up, answering, confined, host_image, kept
-from real.acceptance.stack.stack_runs import TOKEN, Runs, container, ended, inside, lay_out, names, networks, project, secret_of, token_of
+from acceptance.stack_host import GID, HOME, NAME, SETTINGS, SOCKET, STATE, UID, Up, answering, confined, host_image, kept
+from real.acceptance.stack.stack_runs import TOKEN, Runs, asked, container, ended, inside, lay_out, names, networks, project, secret_of, token_of
 from real.acceptance.stack.test_stack_runs import GIVEN, REACHES, everywhere, members, outside  # noqa: F401  `outside`: a fixture
 
 PROJECT, PLUGIN, PORT, HEARS = "k", "keeper", 7300, 7400
 SANDBOX = "claude-sandbox-sandbox-1"
 SECRET = "/run/claude-sandbox"
-LOGIN = f"{HOME}/.config/gcloud/subject-token"  # what the credential the plugin has takes its subject token from (USR-12)
-FILE, OTHER = f"{HOME}/.config/keeper/one.txt", f"{HOME}/.config/keeper/other.txt"  # its manifest's hostFiles
-WORDS = {name: f"{name}-{secrets.token_hex(12)}" for name in ("subject", "file", "other")}  # what the three hold: looked for wherever it must not be
-MANIFEST = {"name": PLUGIN, "title": PLUGIN, "scope": "project", "priority": 60, "authTypes": {"gcp-service-account": {"required": [], "optional": ["serviceAccount", "project", "credentialFile"], "secrets": []}},
-            "settings": [{"key": "auth", "env": "KEEPER_AUTH", "type": "auth", "auth": "gcp-service-account", "label": "auth", "description": "auth", "fills": {"credentialFile": "KEEPER_CREDENTIAL"}}],
-            "hostFiles": [{"env": "KEEPER_FILE", "default": "~/.config/keeper/one.txt", "kind": "file"}, {"env": "KEEPER_OTHER", "default": "~/.config/keeper/other.txt", "kind": "file"}]}
+ACCOUNT, ENTRY = "x@p.iam.gserviceaccount.com", "g"  # the authentication that the plugin has, on the sandbox's own identity (AUTH-38, USR-12): its subject is its name
+WORDS = {name: f"{name}-{secrets.token_hex(12)}" for name in ("file", "other")}  # what the files of its two other authentications hold: looked for wherever it must not be
+FILE_OF = {"type": "auth", "auth": "keeper-key", "label": "a key", "description": "a key"}
+MANIFEST = {"name": PLUGIN, "title": PLUGIN, "scope": "project", "priority": 60,
+            "authTypes": {"gcp-service-account": json.loads((REPO / "plugins/token-auth/plugin.json").read_text())["authTypes"]["gcp-service-account"], "keeper-key": {"required": ["keyFile"], "optional": [], "secrets": []}},
+            "settings": [{"key": "auth", "env": "KEEPER_AUTH", "type": "auth", "auth": "gcp-service-account", "label": "auth", "description": "auth", "fills": {"credentialFile": "KEEPER_CREDENTIAL"}},
+                         {"key": "one", "env": "KEEPER_ONE", "fills": {"keyFile": "KEEPER_FILE"}, **FILE_OF}, {"key": "another", "env": "KEEPER_ANOTHER", "fills": {"keyFile": "KEEPER_OTHER"}, **FILE_OF}]}
 HOOKS = r'''
 import json, os, socket, time
 
@@ -145,30 +149,31 @@ sys.exit(6)
 
 
 @pytest.fixture(scope="module")
-def host():
+def host(tmp_path_factory):
     stack_host.needed()
-    h = stack_host.Host()
+    h, h_google = stack_host.Host(), google_stub.Google(tmp_path_factory.mktemp("google"))
     try:
+        h.sh("cat >/usr/local/share/ca-certificates/of-the-test.crt && update-ca-certificates >/dev/null 2>&1", input=h_google.ca.read_text())
         prepared = h.install_host()
         assert prepared.status == 0, prepared.said
         lay_out(h)
-        at, settings = f"{shlex.quote(h.checkout)}/plugins/{PLUGIN}", f"{HOME}/.config/claude-sandbox"
+        at = f"{shlex.quote(h.checkout)}/plugins/{PLUGIN}"
         h.sh(f"mkdir -p {at} && cat >{at}/plugin.py", user=NAME, input=HOOKS)
         h.sh(f"cat >{at}/plugin.json", user=NAME, input=json.dumps(MANIFEST))
         h.sh(f"cat >{at}/keep.py && chmod 755 {at}/keep.py", user=NAME, input=KEEP)
         h.committed("the plugin keeper")
-        h.sh(f"umask 077 && mkdir -p {settings}/auth-files/g ~/.config/gcloud ~/.config/keeper", user=NAME)
-        h.sh(f"umask 077 && cat >{settings}/auth.json", user=NAME, input=json.dumps({"tok": {"type": "claude-token", "token": TOKEN}, "g": {"type": "gcp-service-account", "serviceAccount": "x@p.iam.gserviceaccount.com"}}))
-        h.sh(f"umask 077 && cat >{settings}/auth-files/g/credential", user=NAME, input=json.dumps({
-            "type": "external_account", "audience": "//iam.googleapis.com/x", "token_url": "https://sts.googleapis.com/v1/token", "subject_token_type": "urn:ietf:params:oauth:token-type:jwt", "credential_source": {"file": LOGIN}}))
-        for path, word in ((LOGIN, "subject"), (FILE, "file"), (OTHER, "other")):
-            h.sh(f"umask 077 && printf %s {WORDS[word]} >{path}", user=NAME)
-        project(h, PROJECT, {PLUGIN: {"enabled": True, "auth": "g"}})
-        h.installed = h.install()
+        h.sh(f"umask 077 && mkdir -p {SETTINGS}/auth-files/one {SETTINGS}/auth-files/another && printf %s {WORDS['file']} >{SETTINGS}/auth-files/one/key && printf %s {WORDS['other']} >{SETTINGS}/auth-files/another/key", user=NAME)
+        h.sh(f"umask 077 && cat >{SETTINGS}/auth.json", user=NAME, input=json.dumps({"tok": {"type": "claude-token", "token": TOKEN}, ENTRY: {"type": "gcp-service-account", "serviceAccount": ACCOUNT},
+                                                                                   "one": {"type": "keeper-key"}, "another": {"type": "keeper-key"}}))
+        project(h, PROJECT, {PLUGIN: {"enabled": True, "auth": ENTRY, "one": "one", "another": "another"}})
+        h.installed = h.install("--env", "HTTPS_PROXY", env={"HTTPS_PROXY": h_google.url, "NO_PROXY": "*"})  # by which install.sh itself is not to go
+        h.google = h_google
+        h.registered = asked(h, "credentials", "google", provider=google_stub.PROVIDER) if h.installed.status == 0 else None
         h.runs, h.one = Runs(h), None
         yield h
     finally:
         h.close()
+        h_google.close()
 
 
 def asks(then: str, name: str = "p", **more) -> dict:
@@ -351,19 +356,26 @@ if found:
 print(json.dumps(said))"""
 
 
-def test_SBX_38_USR_12_SEC_117_it_has_the_files_of_the_plan_that_it_names_at_their_places_and_no_other(host, one):
-    """SBX-38, USR-12, SEC-117: a process has each file it names by the variable that names its path, at the path the run's job has it at, with the further file that the credential names; a file it does not name, the agent's login among them, is nowhere in its container; a process that names none has none; nor has the run's own container or the agent's any."""
+def signed(host) -> None:
+    assert "ok" in (host.registered or {}), f"AUTH-38, USR-12: the sandbox's own identity cannot be had: the name of the registered provider is not saved: {host.registered}"
+
+
+def test_SBX_38_USR_12_SEC_117_SEC_141_it_has_the_files_of_the_plan_that_it_names_at_their_places_and_no_other(host, one):
+    """SBX-38, USR-12, SEC-117, SEC-141: a process has each file it names by the variable that names its path, at the path the run's job has it at, with the signed token that the credential names; a file it does not name, the agent's login among them, is nowhere in its container; a process that names none has none; nor has the run's own container or the agent's any."""
     s = one()
+    signed(host)
     job = hook(host, s)
     its = inside(host, of(s, "quiet"), PATHS, *NAMED, "KEEPER_OTHER")
     for name in NAMED:
         assert job["files"].get(name), f"the check itself: the job has no file {name}: {job['files']}"
         assert its[name] == [job["env"][name], job["files"][name]], f"SBX-38: {name}: {its[name]}, the job's {job['env'][name]}"
-    assert its["KEEPER_FILE"][1] == WORDS["file"]
-    assert its["subject"] and its["subject"][1] == host.sh(f"cat {LOGIN}") and its["subject"][0].startswith("/tmp/plan/"), f"USR-12: the credential leads to {its['subject']}"
-    assert WORDS["other"] in job["files"].get("KEEPER_OTHER", "") and its["KEEPER_OTHER"][1] is None, f"SBX-38: a file it did not name: {its['KEEPER_OTHER']}"
-    holds = {at: [w for w in (*WORDS.values(), TOKEN) if w in everywhere(host, at)] for at in (of(s, "quiet"), of(s, "server"), s.own, s.agent)}
-    assert holds == {of(s, "quiet"): [w for w in WORDS.values() if w != WORDS["other"]], of(s, "server"): [], s.own: [], s.agent: []}, f"SEC-117: {holds}"
+    credential = json.loads(its["KEEPER_CREDENTIAL"][1])
+    assert (credential["type"], credential["audience"]) == ("external_account", f"//iam.googleapis.com/{google_stub.PROVIDER}"), f"USR-12: {credential}"
+    at, token = its["subject"] or [None, None]
+    assert token and at.startswith("/tmp/plan/") and jwt.decode(token, options={"verify_signature": False})["sub"] == ENTRY, f"USR-12: the credential leads to {at}: {token}"
+    assert its["KEEPER_FILE"][1] == WORDS["file"] and WORDS["other"] in job["files"].get("KEEPER_OTHER", "") and its["KEEPER_OTHER"][1] is None, f"SBX-38: a file it did not name: {its['KEEPER_OTHER']}"
+    holds = {at: [what for what, w in {**WORDS, "token": token.strip(), "login": TOKEN}.items() if w in everywhere(host, at)] for at in (of(s, "quiet"), of(s, "server"), s.own, s.agent)}
+    assert holds == {of(s, "quiet"): ["file", "token"], of(s, "server"): [], s.own: [], s.agent: []}, f"SEC-117, SEC-141: {holds}"
 
 
 def test_SEC_110_SEC_107_it_is_NAMEs_with_nothing_to_gain(host, one):
@@ -424,18 +436,22 @@ def test_SBX_39_NET_02_the_agent_reaches_the_one_that_serves_it_by_the_plugins_n
     assert {n.partition(":")[0] for n, v in said.items() if v is True} == {"credproxy"}, f"NET-02: from the agent's container: {said}"
 
 
-def test_USR_13_a_renewed_file_is_there_anew_and_every_other_stays(host, one):
-    """USR-13: while the run is open the user's subject token is renewed, twice, and the plugin's own file changed: in the container of the process that was handed it, at the place the credential names, is what the token's file holds then; the other file stays as it was at the run's start. (Within 12 s, says the requirement; waited for longer here.)"""
+def test_USR_13_AUTH_46_another_signed_token_is_there_and_every_other_file_stays(host, one):
+    """USR-13, SBX-38, AUTH-45, AUTH-46: while the run is open the user has the sandbox go over to another signing key, once Google (stood in for) takes it: in the container of the process that was handed it, at the place the credential names, is a token signed with the new key; the plugin's other file, whose authentication is saved anew with another content, stays as it was at the run's start. (Within 12 s, says the
+    requirement; waited for longer here.)"""
     s = one()
-    for _ in range(2):
-        new = f"renewed-{secrets.token_hex(12)}"
-        host.sh(f"umask 077 && printf %s changed-since >{FILE} && printf %s {new} >{LOGIN}.new && mv {LOGIN}.new {LOGIN}", user=NAME)
-        found = {}
-        host.until(lambda: found.update(inside(host, of(s, "quiet"), PATHS, *NAMED)) or found["subject"][1] == new, 60)  # noqa: B023
-        assert found["subject"][1] == new, f"USR-13: 60 s later it has {found['subject']}"
-        assert found["KEEPER_FILE"][1] == WORDS["file"], "USR-13: another file of the plan was put anew"
-    host.sh(f"umask 077 && printf %s {WORDS['file']} >{FILE}; printf %s {WORDS['subject']} >{LOGIN}.new && mv {LOGIN}.new {LOGIN}", user=NAME)
-    assert host.until(lambda: inside(host, of(s, "quiet"), PATHS, *NAMED)["subject"][1] == WORDS["subject"], 60), "USR-13: renewed a third time"
+    signed(host)
+    kid = lambda: jwt.get_unverified_header(inside(host, of(s, "quiet"), PATHS, *NAMED)["subject"][1])["kid"]  # noqa: E731
+    first = kid()
+    assert "ok" in (said := asked(host, "credentials", "settings", file=["one", "keyFile"], data=google_stub.b64("changed-since"))), f"AUTH-20: {said}"
+    said = asked(host, "credentials", "google", new_key=True)
+    assert "ok" in said and len(said["ok"]["key_sets"]) == 2, f"AUTH-45: {said}"
+    host.google.register(said["ok"]["issuer"], said["ok"]["key_sets"][0])
+    host.google.grant(ACCOUNT, ENTRY)
+    said = asked(host, "credentials", "google", go_over=ENTRY)
+    assert said.get("ok") == {"ok": True}, f"AUTH-46: {said}: Google was presented {[(e['claims'], e['why']) for e in host.google.exchanges]}"
+    assert host.until(lambda: kid() != first, 60), "USR-13: 60 s later it has the token of the first key"
+    assert inside(host, of(s, "quiet"), PATHS, *NAMED)["KEEPER_FILE"][1] == WORDS["file"], "USR-13: another file of the plan was put anew"
 
 
 # --- how it ends ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------

@@ -10,8 +10,8 @@ import type { ControlProps } from '../Control';
 
 /** What a field's file is called in a sentence, and what it may be. */
 const WHAT: Record<string, { noun: string; hint: string }> = {
-  privateKeyFile: { noun: 'the private key', hint: 'PEM or OpenSSH key · up to 1 MiB' },
-  credentialFile: { noun: 'the credentials JSON', hint: 'Google credentials JSON · up to 1 MiB' },
+  privateKeyFile: { noun: 'the private key', hint: 'PEM or OpenSSH key · up to 640 KiB' },
+  credentialFile: { noun: 'the credentials JSON', hint: 'Google credentials JSON · up to 640 KiB' },
 };
 
 const size = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KiB`);
@@ -37,7 +37,7 @@ export function FileControl({ spec, name, id, parent }: ControlProps) {
   const entry = String(parent?.().name ?? '');
   const field = spec.key!;
   const label = spec.label || field;
-  const what = WHAT[field] ?? { noun: 'the file', hint: 'Up to 1 MiB' };
+  const what = WHAT[field] ?? { noun: 'the file', hint: 'Up to 640 KiB' };
   const named = fileName(entry);
   const info: AuthFileInfo | null = named ? files.get(entry, field) : null;
   // No text is drawn: what it is, or what it takes, is told on hover and to a screen reader.

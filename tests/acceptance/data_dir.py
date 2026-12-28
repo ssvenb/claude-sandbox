@@ -1,7 +1,5 @@
 """A project's data directory (SBX-09) in a run end to end: a plugin that asks for it and says what it got (PROBE), and what of it the run's container was given, by the fake Docker's
 `create` ("source:target[:ro]")."""
-import os
-from pathlib import Path
 
 from support.harness import FakeDocker
 
@@ -58,18 +56,6 @@ def said(done) -> dict:
     [got] = entries(done, "data") or [None]
     assert got is not None, f"the probe's hook never ran:\n{done.said}"
     return got
-
-
-def project_file(cred, name: str) -> Path:
-    """The run's project file, under the file name `name`: a hard link of the one cred() writes
-    (sb.tmp/project.json, rewritten in place on each run), so the run's project is named after `name`."""
-    sb = cred.sb
-    original = sb.tmp / "project.json"
-    original.touch()
-    link = sb.tmp / "named" / name
-    link.parent.mkdir(exist_ok=True)
-    os.link(original, link)
-    return link
 
 
 def is_rw(bind: list[str]) -> bool:

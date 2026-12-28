@@ -140,15 +140,29 @@ class Failed(Shape):
 
 
 class SignInStep(Shape):
-    """A line of a sign-in's start: what the build of the agent's image prints, where it is built first (WEB-339); last the page to sign in at, or why there is none."""
+    """A line of a sign-in's start: what the build of the agent's image prints, where it is built first (WEB-339); last the page to sign in at, or why there is none;
+    where the sign-in shows the code to type in there itself (WEB-344), that with it, and last what failed of the agent's follow-up, once it is through."""
     building: str | None = None
     url: str | None = None
+    code: str | None = None
+    warning: str | None = None
     error: str | None = None
 
 
 class SignedIn(Shape):
     """Signed in; what failed of the agent's follow-up to it ("" where nothing did: WEB-277)."""
     warning: str
+
+
+class SignInOf(Shape):
+    """An agent that has a sign-in."""
+    name: str
+    code: Literal["asked", "shown"] = Field(description="Whether its page ends on a code, asked for here, or the sign-in shows one to type in there")
+    used: bool = Field(description="Whether a project group runs it with no `auth` in its profile")
+
+
+class SignIns(Shape):
+    agents: List[SignInOf]
 
 
 class SignInStatus(Shape):
@@ -303,7 +317,6 @@ class AppState(Shape):
     project_groups: Dict[str, str] = Field(description='The project group of each project; "" for none')
     roles: List[RoleInfo] = Field(description="The roles, in their order: every project's sessions take one")
     default_role: Optional[str] = Field(None, description="The role a project's + preselects: defaultRole where it names a role, else none (the first)")
-    projects_file: str
     sessions: List[Session]
     runs: List[RunRecord] = Field(default_factory=list, description="The runs whose records this machine keeps (SET-82, SET-83, SET-87): where a pull request's Resume goes (WEB-44, WEB-312)")
 
@@ -399,10 +412,9 @@ class Kernel(Shape):
 
 
 class ProjectConfig(Shape):
-    """A file of settings, a project's, the roles' or this machine's, with what the sandbox declares."""
-    file: str
+    """Settings, a project's, the roles' or this machine's, with what the sandbox declares."""
     exists: bool
-    config: Dict[str, Any] = Field(json_schema_extra={"tsType": "JsonObject"}, description="What the file holds")
+    config: Dict[str, Any] = Field(json_schema_extra={"tsType": "JsonObject"}, description="What is entered")
     kernel: Kernel
     agents: List[SettingsPart]
     plugins: List[PluginManifest]
@@ -420,15 +432,37 @@ class AuthFileState(Shape):
     file: Optional[AuthFileInfo]
 
 
+class GoogleProvider(Shape):
+    provider: str = Field(description="The provider's name, as Google calls it")
+
+
+class GoogleEntry(Shape):
+    entry: str = Field(description="An authentication of the type gcp-service-account")
+
+
+class GoogleState(Shape):
+    """The sandbox as its own identity at Google: what is to be registered there, public halves alone."""
+    issuer: str
+    provider: str | None
+    key_sets: List[Dict[str, Any]] = Field(json_schema_extra={"tsType": "JsonObject[]"}, description="One JSON Web Key Set; while there is a second key that with both, then that with the new one alone")
+    subjects: Dict[str, str | None] = Field(description="Of each authentication on the sandbox's own identity its subject, null where its name can be none")
+
+
+class GoogleChecked(Shape):
+    """What Google said to the credential that a run naming the entry would have."""
+    ok: bool
+    step: Literal["exchange", "credential", "service account"] | None = None
+    status: int | None = None
+    said: str | None = None
+
+
 class AuthType(Shape):
     required: List[str]
     optional: List[str]
 
 
 class AuthConfig(Shape):
-    """Your authentications' file, every secret masked, and what each type of entry holds."""
-    file: str
-    exists: bool
+    """Your authentications, every secret masked, and what each type of entry holds."""
     config: Dict[str, Any] = Field(json_schema_extra={"tsType": "JsonObject"}, description="The entries, every secret masked")
     files: Dict[str, Dict[str, AuthFileInfo]] = Field(description='Entry name → field → what is there')
     types: Dict[str, AuthType]

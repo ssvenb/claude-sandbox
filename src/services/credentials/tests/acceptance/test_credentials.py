@@ -3,7 +3,6 @@ service interface's runs and jobs seen through it (SVC-34..SVC-46), PLG-21 and P
 SVC-32, SVC-43 and CRED-15's run side: a run end to end (as a session starts it) of a checkout of the
 test's own, whose plugins put, remove and declare credentials and provide and ask for tokens; the
 container stood in for reads /run/credentials as a container would (conftest.py's `cred`)."""
-import hashlib
 import json
 import os
 import signal
@@ -12,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from acceptance import services
 from acceptance.checkout import BASE
 from acceptance.services import STATE, Daemon, alive, ask, token, until
 
@@ -295,11 +295,7 @@ def test_PLG_52_CRED_06_a_declared_credential_is_minted_by_a_job_of_the_service_
 
 
 def service_run(sb):
-    """The run's id on the services (SVC-45's `<run>`): its RUN_ID, `-` and the first 8 hex digits of
-    the SHA-256 of what else makes it the run: here, without --project or --group, the
-    directory it was started in."""
-    key = os.path.realpath(sb.cwd)
-    return f"{sb.env['RUN_ID']}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"
+    return services.service_run(sb.env["RUN_ID"])
 
 def test_SVC_44_SVC_45_SVC_32_a_mint_job_has_the_runs_environment_and_its_callers_token_in_it(cred):
     """SVC-44: the run's environment (the starter's RUN_VAR), not the daemon's own (DAEMON_ONLY);

@@ -7,6 +7,8 @@ import types
 
 import pytest
 
+from acceptance.entered import Kept
+
 
 def put_role(ui, body):
     return ui("/api/roles/coder", json.dumps(body).encode(), "PUT")
@@ -17,7 +19,7 @@ def test_set71_a_role_model_that_is_not_a_models_name_is_not_saved(ui, model):
     """SET-71: the role's model for the group is not 1 to 128 letters, digits, '.', '_', ':', '/', '[',
     ']' or '-' starting with a letter or a digit: the server refuses to save it, naming the setting,
     and roles.json is left as it was."""
-    roles = ui.tmp / ".config/claude-sandbox/roles.json"
+    roles = Kept(ui.tmp) / "roles.json"
     before = roles.read_text()
     refused = put_role(ui, {"groupSettings": {"work": {"model": model}}})
     assert refused.status == 400, f"saved: {model!r}"
@@ -31,7 +33,7 @@ def test_set71_a_role_model_that_is_a_models_name_is_saved(ui, model):
     """SET-71 (its other side): such a name is saved as it is."""
     saved = put_role(ui, {"groupSettings": {"work": {"model": model}}})
     assert saved.status == 200, saved.read().decode()
-    roles = json.loads((ui.tmp / ".config/claude-sandbox/roles.json").read_text())
+    roles = json.loads((Kept(ui.tmp) / "roles.json").read_text())
     assert roles["coder"]["groupSettings"]["work"]["model"] == model
 
 
@@ -50,9 +52,8 @@ def agent(ui):
     listed = ui.tmp / "listed.json"
     listed.write_text(json.dumps(LISTED))
     (ui.root / "agents/an-agent/host/models.py").write_text(MODELS.format(listed=str(listed)))
-    home = ui.tmp / ".config/claude-sandbox"
+    home = Kept(ui.tmp)
     (home / "auth.json").write_text(json.dumps({"ds": {"type": "an-agent-token", "token": "sk-ds"}}))
-    (home / "auth.json").chmod(0o600)
     (home / "settings.json").write_text(json.dumps({"groups": ["work", "home"], "agents": {"an-agent": {"profiles": [{"name": "p", "auth": "ds"}]}}}))
     (home / "groups/home.json").write_text(json.dumps({"agent": "an-agent", "agentProfile": "p"}))
     return types.SimpleNamespace(down=lambda: listed.write_text("[]"), roles=home / "roles.json")

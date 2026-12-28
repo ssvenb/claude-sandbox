@@ -3,7 +3,7 @@
 // project group, project and branch, and on the right each project, by project group, with what its
 // plugins list.
 import { useCallback, useMemo, useState } from 'react';
-import { getAuth, getConfig, getGroup, getGroups, getMachine, getRoles } from '../api/sessions';
+import { getAuth, getGoogle, getConfig, getGroup, getGroups, getMachine, getRoles } from '../api/sessions';
 import { groupsOf } from '../components/settings/slots';
 import type { Session, Start } from '../api/types';
 import { Loading } from '../components/common/Spinner';
@@ -43,8 +43,8 @@ export default function Dashboard() {
     return { roles, role, groups: groupsOf(machine), groupAgents };
   }), [open]);
   const configureSandbox = useCallback(() => open([{ label: 'General' }], async () => {
-    const [auth, machine, roles] = await Promise.all([getAuth(), getMachine(), getRoles()]);
-    return { auth, machine, roles };
+    const [auth, google, machine, roles] = await Promise.all([getAuth(), getGoogle(), getMachine(), getRoles()]);
+    return { auth, google, machine, roles };
   }), [open]);
   const configureProjects = useCallback(() => open([{ label: 'Projects' }], async () => ({ projects: (await getGroups()).groups })), [open]);
   const editGroup = useCallback((group: string) => void open([{ label: 'Projects' }, { label: group }], async () => ({ group, declared: await getGroup(group) })), [open]);
@@ -140,7 +140,7 @@ export default function Dashboard() {
                   ))}
                 </aside>
               </div>
-            ) : <NoProjects file={state.projects_file} />}
+            ) : <NoProjects />}
           </>
         )}
       </main>

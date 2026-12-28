@@ -28,16 +28,12 @@ UI = paths.DIST.parent  # the pages: a React app, built into UI/dist, which the 
 
 
 def signed_in(home) -> None:
-    """A login of the default agent's in HOME `home`, where its manifest has one: without one the dashboard says "Signed out" on every page (AGS-17), and with one, on a machine
-    with no image of the agent's to check it in, it cannot tell and does not ask."""
-    its = json.loads((REPO / "agents" / default_agent() / "agent.json").read_text()) if (REPO / "agents" / default_agent()).is_dir() else {}
-    where = next((f["default"].removeprefix("~/") + "/" + f["writes"][0] for f in its.get("userFiles", []) if f.get("writes")), None)
-    if where is None:
-        return
-    file = Path(home) / where
-    file.parent.mkdir(mode=0o700, exist_ok=True)
-    file.write_text('{"claudeAiOauth": {"accessToken": "t"}}')
-    file.chmod(0o600)
+    """A login of the default agent's, kept by the agent service of HOME `home`, which does not run yet, where that agent has a sign-in: without one the dashboard says "Signed out" on
+    every page (AGS-17), and with one, on a machine with no image of the agent's to check it in, it cannot tell and does not ask."""
+    from acceptance.entered import keep_login
+    file = REPO / "agents" / default_agent() / "agent.json"
+    if file.is_file() and json.loads(file.read_text()).get("signIn"):
+        keep_login(home, default_agent(), '{"claudeAiOauth": {"accessToken": "t"}}')
 
 
 def build_ui():
@@ -131,7 +127,8 @@ def restart():
 
 def api_server(tmp_path, monkeypatch):
     """This server in-process, on its own port; `call(method, path, body)` answers (status, JSON, headers)."""
-    server = main.serve(0, configured(tmp_path, monkeypatch))
+    configured(tmp_path, monkeypatch)
+    server = main.serve(0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
 

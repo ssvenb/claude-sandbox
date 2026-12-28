@@ -256,7 +256,7 @@ class Worker:
         self.ahead = 0
         python, isolated, *job = views.JOB
         self.proc = subprocess.Popen([python, isolated, str(CLOCKED), str(self.file), *job, "worker", PROJECT, "github", source],
-                                     env=as_plugin({**os.environ, "TZ": "XYZ-9"}, "github"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     env=as_plugin({**os.environ, "TZ": "XYZ-9"}, "github"), cwd=hub.forge.tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, text=True, start_new_session=True)
         said = json.loads(self.proc.stdout.readline() or "null")
         assert said == {"ready": True}, f"the job worker of {source} did not get ready: {said}"

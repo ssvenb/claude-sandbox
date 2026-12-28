@@ -1,5 +1,5 @@
 """Acceptance tests of the job executor (REQUIREMENTS.md › Services › Jobs: JOB-01, JOB-04, JOB-05, JOB-08 to JOB-11, JOB-13 and SVC-42
-to SVC-45 as the executor has them; SECURITY.md: SVC-43, SEC-98, SEC-100): the program the user's executor's unit runs
+to SVC-45 as the executor has them; SECURITY.md: SVC-43, SEC-98, SEC-100): the program the stack's executor's unit runs
 (acceptance/services.py's executor_command), a process of its own in a checkout of the test's own with a plugin `worker`
 whose code does what each job's argument says, connected to a polling service of the test's (Service, below), which hands it
 jobs as the service interface has them (services.py's docstring) and keeps what it sends back.
@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from acceptance import entered
 from acceptance.checkout import stood_in
 from acceptance.services import (ADDRESSES, ENVIRONMENT, EXECUTOR, SANDBOX, TOKENS, Daemon, RunsExecutor, StandIn, UsersExecutor,
                                  alive, has_executor, token, until)
@@ -166,7 +167,7 @@ def marks(tmp_path):
 
 @pytest.fixture
 def tree(tmp_path, marks, home):
-    """The checkout, and HOME's settings: project `project` with the plugin `worker` enabled."""
+    """The checkout, and what HOME's sandbox and credentials services keep: project `project` with the plugin `worker` enabled. The two run where a test has them do (`kept`); a job asks them for it."""
     copy = stood_in(tmp_path / "checkout")
     copy.plugin("worker", {"priority": 50, "scope": "project"}, PLUGIN.format(marks=str(marks)))
     settings = home / ".config/claude-sandbox"
@@ -178,7 +179,17 @@ def tree(tmp_path, marks, home):
     (settings / "auth.json").write_text("{}")
     (settings / "auth.json").chmod(0o600)
     assert has_executor(copy.root), f"JOB-01, JOB-03: there is no job executor ({EXECUTOR})"
+    entered.lay(home, settings)
     return copy
+
+
+@pytest.fixture
+def kept(home, tree, docker_env):
+    """The two services that a job of the stack's executor asks for the settings and the authentications (USR-04), of the checkout `tree`."""
+    started = [Daemon(home, {**os.environ, "HOME": str(home), **docker_env}, name=name, folder=folder, root=tree.root).start() for folder, name in (SANDBOX, ("credentials", "credentials"))]
+    yield started
+    for one in started:
+        one.stop()
 
 
 @pytest.fixture
@@ -188,8 +199,8 @@ def poll(home):
 
 
 @pytest.fixture
-def executor(home, tree, poll, marks):
-    """The user's executor, connected to the polling service."""
+def executor(home, tree, poll, marks, kept):
+    """The stack's executor, connected to the polling service."""
     ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home), "INHERITED": "the executor's own"}, root=tree.root)
     ex.start()
     assert poll.connected(), f"JOB-05: the executor did not connect:\n{ex.said()}"
@@ -285,22 +296,23 @@ def test_JOB_10_refused_as_a_second_executor_it_takes_no_job_and_tries_again(hom
 
 # --- JOB-09 ----------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("kind, args", [("no-such-kind", []), ("../../bin/sh", ["-c", "true"]), ("catalog", []), ("action", ["p"]), ("paths", ["--help"])],
-                         ids=["unknown", "a-path", "too-few", "too-few-of-an-action", "too-many"])
+@pytest.mark.parametrize("kind, args", [("no-such-kind", []), ("../../bin/sh", ["-c", "true"]), ("catalog", []), ("action", ["p"]), ("plan", ["--help"]), ("user-tree", ["/etc/passwd"]), ("user-login", ["/etc/passwd"]), ("paths", [])],
+                         ids=["unknown", "a-path", "too-few", "too-few-of-an-action", "too-many", "a-directory-of-the-home", "a-login-of-the-home", "the-settings-directory"])
 def test_JOB_09_a_kind_there_is_not_or_arguments_it_does_not_take_start_nothing(executor, poll, kind, args):
-    """JOB-09: answered `bad_request`, naming the kind; no exit status, for nothing was started; the next job is run."""
+    """JOB-09: answered `bad_request`, naming the kind; no exit status, for nothing was started; the next job is run. USR-01: nor is there one any more that reads a path of the user's home."""
     said = poll.over(poll.start(kind, *args, timeout=30))
     assert (said.get("error") or {}).get("kind") == "bad_request" and kind in said["error"].get("message", ""), f"JOB-09: {said}"
     assert "exit" not in said and not said["out"], f"JOB-09: something was started: {said}"
-    after = poll.over(poll.start("paths", timeout=30))
-    assert after.get("exit") == 0 and "ok" in json.loads(after["out"]), after
+    after = poll.over(act(poll))
+    assert after.get("exit") == 0, after
 
 
-# Which service has which kinds (ARCHITECTURE.md, Jobs and their executors), of the user's executor and of a run's, each with arguments its kind takes. (`agents`, which the agent service has asked for since stage 3, that table leaves out.)
-OF_THE_USERS = {
-    "paths": ({"poll"}, []), "catalog": ({"poll", "credentials"}, [PROJECT]), "action": ({"poll"}, [PROJECT, "worker", "act", "{}"]), "status": ({"poll"}, [PROJECT, "worker"]), "suggest": ({"poll"}, ["worker", "test"]),
-    "worker": ({"poll"}, [PROJECT, "worker", "s"]), "view-provide": ({"credentials"}, [PROJECT, "worker", "t", "w"]), "user-files": ({"poll", "credentials", "credproxy", "sandbox"}, []), "plan": ({"sandbox"}, []), "settings": ({"sandbox"}, []),
-    "user-tree": ({"agent"}, ["{login}"]), "user-login": ({"agent"}, ["{login}"]), "agents": ({"agent"}, []), "agent-signed-in": ({"agent"}, ["an-agent"]), "agent-suggest": ({"agent"}, ["an-agent"]),
+# Which service has which kinds (ARCHITECTURE.md, Jobs and their executors), of the stack's executor and of a run's, each with arguments its kind takes. (`agents`, which the agent service has asked for since stage 3, that table leaves out.)
+OF_THE_STACKS = {
+    "catalog": ({"poll", "credentials"}, [PROJECT]), "action": ({"poll"}, [PROJECT, "worker", "act", "{}"]), "status": ({"poll"}, [PROJECT, "worker"]), "suggest": ({"poll"}, ["worker", "test"]),
+    "worker": ({"poll"}, [PROJECT, "worker", "s"]), "view-provide": ({"credentials"}, [PROJECT, "worker", "t", "w"]), "watch": ({"poll", "credentials", "credproxy", "sandbox"}, []), "plan": ({"sandbox"}, []),
+    "settings": ({"sandbox", "credentials"}, []), "google-check": ({"credentials"}, ["e"]),
+    "agents": ({"agent"}, []), "agent-signed-in": ({"agent"}, ["an-agent"]), "agent-suggest": ({"agent"}, ["an-agent"]),
     "agent-models": ({"agent"}, ["an-agent", "test"]), "agent-forget": ({"agent"}, ["an-agent", "0a1b2c"]), "agent-sign-in": ({"agent"}, ["an-agent"]),
 }
 OF_A_RUNS = {"stage": ({"sandbox"}, [RUN]), "page-command": ({"sandbox"}, ["worker", "x"]), "page-server": ({"sandbox"}, ["worker"]), "mint": ({"credentials"}, ["plugin", "worker", "x"]),
@@ -320,40 +332,33 @@ def every_service(home, names):
         yield {name: stack.enter_context(Service(home, name)) for name in names}
 
 
-def asked_of_all(services: dict, kinds: dict, theirs: dict, home, ex) -> dict:
+def asked_of_all(services: dict, kinds: dict, theirs: dict, ex) -> dict:
     """Each job of `kinds` from each service that is not to have it, all at once: what was not turned away. `theirs`: the kinds the other executor alone has, asked for by every service."""
-    login = home / ".an-agent/login.json"
-    login.parent.mkdir(exist_ok=True)
-    login.write_text("the user's login")
     for name, service in services.items():
         assert service.connected(), f"JOB-05: the executor did not connect to {name}:\n{ex.said()}"
-    asked = {(name, kind): service.start(kind, *(a.format(login=login) if a.startswith("{l") else a for a in args), timeout=30)
+    asked = {(name, kind): service.start(kind, *args, timeout=30)
              for kind, (has, args) in {**kinds, **theirs}.items() for name, service in services.items() if kind in theirs or name not in has}
     until(lambda: all(services[name].told.get(job, {}).get("last") for (name, _), job in asked.items()), 30, 0.1)
     said = {(name, kind): dict(services[name].told.get(job) or {"out": b"", "err": b""}) for (name, kind), job in asked.items()}  # one that runs on was not turned away either
     return {f"{kind} from {name}": answer for (name, kind), answer in said.items() if not turned_away(answer, kind)}
 
 
-def test_JOB_09_the_users_executor_takes_from_each_service_the_kinds_that_are_its_alone(home, tree, marks):
-    """JOB-09: each service that has jobs for the user's executor sends it every kind that is another's, and those of a run's executor: `bad_request`, naming the kind, no exit status and nothing printed (of `user-tree` and `user-login`, which
-    would give the sandbox service or the credential proxy whatever file of the user's they name, no byte), and no plugin's code ran; a kind that is its own each of them still has run, the sandbox service a run's `plan` and the `settings` (SEC-129)."""
+def test_JOB_09_the_stacks_executor_takes_from_each_service_the_kinds_that_are_its_alone(home, tree, marks):
+    """JOB-09: each service that has jobs for the stack's executor sends it every kind that is another's, and those of a run's executor: `bad_request`, naming the kind, no exit status and nothing printed, and no plugin's code ran; a kind that is its own each of them still has run, the sandbox service a run's `plan`, and it and the credentials service the check of what is saved, `settings` (SEC-129)."""
     with every_service(home, ("poll", "credentials", "credproxy", "agent", "sandbox")) as services:
         ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}, root=tree.root).start()
         try:
-            wrong = asked_of_all(services, OF_THE_USERS, OF_A_RUNS, home, ex)
+            wrong = asked_of_all(services, OF_THE_STACKS, OF_A_RUNS, ex)
             assert not wrong, f"JOB-09: {len(wrong)} not turned away naming the kind: {dict(list(wrong.items())[:6])}"
             assert list(marks.iterdir()) == [], f"JOB-09: something was started: {list(marks.iterdir())}"
             for name in ("poll", "credentials", "credproxy", "sandbox"):
-                job = services[name].start("user-files")
+                job = services[name].start("watch")
                 assert services[name].said(job, b'"ready"'), f"JOB-09: {name} is not given its worker: {services[name].told.get(job)}"
-            for name, kind in (("poll", "paths"), ("poll", "catalog"), ("credentials", "catalog"), ("agent", "agents"), ("agent", "user-login")):
-                args = [a.format(login=home / ".an-agent/login.json") for a in OF_THE_USERS[kind][1]]
-                job = services[name].start(kind, *args, timeout=60)
-                assert services[name].said(job, b'"', 60), f"JOB-09: {name} is not given its {kind}: {services[name].told.get(job)}"
-            # The sandbox service alone has the settings read and saved, by a worker that reads on (USR-19, SEC-129), and nothing is there to be read yet but the project's.
-            job = services["sandbox"].start("settings")
-            services["sandbox"].send({"say": {"id": job, "line": json.dumps({"id": "1", "read": f"project:{PROJECT}"})}})
-            assert services["sandbox"].said(job, b'"group"', 60), f"JOB-09, USR-19: the sandbox service is not given its settings: {services['sandbox'].told.get(job)}"
+            job = services["agent"].start("agents", timeout=60)
+            assert services["agent"].said(job, b'"', 60), f"JOB-09: the agent service is not given its agents: {services['agent'].told.get(job)}"
+            for name in ("sandbox", "credentials"):  # each has what is to be saved checked, by a worker that reads on (USR-19, SEC-129)
+                job = services[name].start("settings")
+                assert services[name].said(job, b'"ready"', 60), f"JOB-09, USR-19: {name} is not given its worker `settings`: {services[name].told.get(job)}"
             # The sandbox service alone has a run's plan worked out (USR-02): of an input that is none the job is started, and says so itself.
             said = services["sandbox"].over(services["sandbox"].start("plan", timeout=60, input="no JSON"))
             assert said.get("exit") not in (None, 0) and not said.get("error") and said["err"].strip(), f"JOB-09, USR-02: the sandbox service is not given its plan: {said}"
@@ -362,12 +367,11 @@ def test_JOB_09_the_users_executor_takes_from_each_service_the_kinds_that_are_it
 
 
 def test_JOB_09_a_runs_executor_takes_from_each_service_the_kinds_that_are_its_alone(home, tree, marks):
-    """JOB-09: the same of a run's executor: the credentials service and the credential proxy have it start no run's job, page command or page server, the sandbox service no mint and no provider, and none of them a job of the user's executor,
-    which reads the user's own files."""
+    """JOB-09: the same of a run's executor: the credentials service and the credential proxy have it start no run's job, page command or page server, the sandbox service no mint and no provider, and none of them a job of the stack's executor."""
     with every_service(home, ("sandbox", "credentials", "credproxy")) as services:
         ex = RunsExecutor(home, RUN, {"PATH": os.environ["PATH"], "HOME": str(home)}, root=tree.root).start()
         try:
-            wrong = asked_of_all(services, OF_A_RUNS, OF_THE_USERS, home, ex)
+            wrong = asked_of_all(services, OF_A_RUNS, OF_THE_STACKS, ex)
             assert not wrong, f"JOB-09: {len(wrong)} not turned away naming the kind: {dict(list(wrong.items())[:6])}"
             assert list(marks.iterdir()) == [], f"JOB-09: something was started: {list(marks.iterdir())}"
             assert ex.answers(), f"JOB-09: the executor ended over it:\n{ex.said()}"
@@ -612,7 +616,7 @@ def test_SEC_98_an_impostor_in_a_services_place_is_asked_for_no_jobs_and_sends_n
 
 
 @pytest.mark.parametrize("how", ["missing", "a link", "open to others"])
-def test_SEC_100_the_users_executor_without_a_sound_token_says_which_file_and_connects_to_nothing(home, tree, poll, how):
+def test_SEC_100_the_stacks_executor_without_a_sound_token_says_which_file_and_connects_to_nothing(home, tree, poll, how):
     """SEC-100: executor.token missing, a link, or open to others: an error naming the file and ./install.sh, and no
     connection."""
     file = home / TOKENS["executor"]
@@ -631,24 +635,17 @@ def test_SEC_100_the_users_executor_without_a_sound_token_says_which_file_and_co
         ex.stop()
 
 
-def test_JOB_04_INST_90_the_environment_files_variables_are_the_jobs_but_for_what_the_image_sets(home, tree, poll):
-    """JOB-04, INST-90, INST-88, POLL-21: the jobs have every variable of the environment file, one that `--env` named among them, each character as it is, over those of the executor's container: the settings directory `paths` answers is the
-    file's. PATH, HOME, the services' addresses and the variables that name certificates stay the container's, though the file has lines of them; the file itself is read by the program, and names no other to start."""
-    theirs = home / "theirs"
-    theirs.mkdir()
-    for name in ("projects", "groups", "settings.json", "auth.json"):
-        (home / ".config/claude-sandbox" / name).rename(theirs / name)
+def test_JOB_04_INST_90_the_environment_files_variables_are_the_jobs_but_for_what_the_image_sets(home, tree, poll, kept):
+    """JOB-04, INST-90, INST-88, POLL-21: the jobs have every variable of the environment file, one that `--env` named among them, each character as it is, over those of the executor's container. PATH, HOME, the services' addresses and the variables that name certificates stay the container's, though the file has lines of them; the file itself is read by the program, and names no other to start."""
     odd = "a b=c $HOME 'q' \"d\" %h \\e \x0c\u2028\x85\x1c."  # the last four end a line for Python's splitlines() alone
-    ours = {"PATH": os.environ["PATH"], "HOME": str(home), "SSL_CERT_FILE": "/of/the/image.crt", "GITHUB_API_URL": "http://of.the.container", "SANDBOX_SETTINGS_DIR": str(home / "inherited")}
+    ours = {"PATH": os.environ["PATH"], "HOME": str(home), "SSL_CERT_FILE": "/of/the/image.crt", "GITHUB_API_URL": "http://of.the.container"}
     (home / ENVIRONMENT).write_text(f"PATH=/of-the-file\nHOME=/of-the-file\nSSL_CERT_FILE=/of-the-file\nREQUESTS_CA_BUNDLE=/of-the-file\n{ADDRESSES}=poll=127.0.0.1:1\n"
-                                    f"SANDBOX_SETTINGS_DIR={theirs}\nSANDBOX_HOST_NAME=box\nGITHUB_API_URL=http://of.the.file\nMY_OWN={odd}\n")
+                                    f"SANDBOX_HOST_NAME=box\nGITHUB_API_URL=http://of.the.file\nMY_OWN={odd}\n")
     ex = UsersExecutor(home, ours, root=tree.root)
     ex.env[ADDRESSES] = os.environ[ADDRESSES]
     ex.start()
     try:
         assert poll.connected(), f"INST-90: it goes by the file's addresses of the services, not its container's:\n{ex.said()}"
-        said = poll.over(poll.start("paths", timeout=30))
-        assert json.loads(said["out"])["ok"]["settings_dir"] == str(theirs.resolve()), said
         env = json.loads(poll.over(act(poll, say=True))["out"])["ok"]["env"]
         assert {k: env.get(k) for k in ("SANDBOX_HOST_NAME", "GITHUB_API_URL", "MY_OWN")} == {"SANDBOX_HOST_NAME": "box", "GITHUB_API_URL": "http://of.the.file", "MY_OWN": odd}, f"INST-90: {env}"
         of_the_file = {k: v for k, v in env.items() if "/of-the-file" in v}

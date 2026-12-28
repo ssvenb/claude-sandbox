@@ -6,6 +6,7 @@ import sys
 import time
 
 import pytest
+from acceptance.entered import of_the_project
 from acceptance.services import settings_of
 from acceptance.token_broker import TokenBroker
 from support import plans
@@ -125,9 +126,9 @@ def test_the_usage_names_what_the_command_line_adds():
     asked = subprocess.run([REPO / "run.sh", "--help"], capture_output=True, text=True, timeout=60)
     usage, *ours = asked.stderr.splitlines()
     assert asked.returncode == 0 and usage.startswith(f"Usage: {REPO / 'run.sh'} [--project NAME | --group NAME]")
-    assert [line.split()[:2] for line in ours] == [[str(REPO / "run.sh"), flag] for flag in ("--list", "--attach", "--stop", "--sweep-runs")]
+    assert [line.split()[:2] for line in ours if line.lstrip().startswith(str(REPO))] == [[str(REPO / "run.sh"), flag] for flag in ("--list", "--attach", "--stop", "--sweep-runs", "--export", "--import")]
     wrong = subprocess.run([REPO / "run.sh", "--nope"], capture_output=True, text=True, timeout=60)
-    assert wrong.returncode == 1 and wrong.stderr.splitlines()[0] == "Unknown argument: --nope" and "--sweep-runs" in wrong.stderr.splitlines()[-1]
+    assert wrong.returncode == 1 and wrong.stderr.splitlines()[0] == "Unknown argument: --nope" and "--import" in wrong.stderr.splitlines()[-1]
 
 
 # ---- in a terminal: a run is a session, with the terminal attached to it ----------------------------
@@ -207,7 +208,8 @@ def terminals(sb, checkout, state):
     opened = []
 
     def open_(*args, **size):
-        opened.append(Terminal([checkout / "run.sh", *args], sb._env({}), sb.cwd, **size))
+        its = args if "--attach" in args else of_the_project(args)
+        opened.append(Terminal([checkout / "run.sh", *its], sb._env({}), sb.cwd, **size))
         return opened[-1]
 
     def listed():
@@ -261,7 +263,7 @@ def test_closing_the_terminal_leaves_the_run_running_to_attach_to_again(terminal
     t.type(b"before\n")
     t.until("you said: before")
     t.close()  # the window goes
-    assert [row[:6] for row in terminals.listed()] == [[terminals.held.find("0a1b2c")["id"], "-", "0a1b2c", "-", "-", "working"]]
+    assert [row[:6] for row in terminals.listed()] == [[terminals.held.find("0a1b2c")["id"], "project", "0a1b2c", "-", "-", "working"]]
     back = terminals("--attach", "0a1b2c", rows=20, cols=60)  # by its run's id, from another terminal
     back.until("you said: before")  # what it printed meanwhile
     back.type(b"stty size\n")  # typed there, read here by the stand-in agent's `read`

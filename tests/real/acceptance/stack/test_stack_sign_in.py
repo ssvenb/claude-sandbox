@@ -1,6 +1,6 @@
-"""An agent's sign-in and its sign-in check on the services' stack, on a real Docker (stack_host.py), for step 5.6 of stage 5 (REQUIREMENTS.md › Services › The sandbox service: SBX-57, SBX-58; › The agent service: AGS-11, AGS-16, AGS-17; › The user's own files: USR-23; › The runs' networks: NET-09; › Image build: INST-136; SECURITY.md: SEC-132):
+"""An agent's sign-in and its sign-in check on the services' stack, on a real Docker (stack_host.py), for step 5.6 of stage 5 and step 6.2 of stage 6 (REQUIREMENTS.md › Services › The sandbox service: SBX-57, SBX-58; › The agent service: AGS-11, AGS-08, AGS-16, AGS-17, USR-23; › Agents: AGT-93; › The runs' networks: NET-09; › Image build: INST-136; SECURITY.md: SEC-132):
 asked as the web UI asks, of the agent service, and seen from the outside, as Docker has the containers, and from the inside of them. The agent is claude as its manifest declares it, its image a small one whose `claude` is a stand-in (CLI): no test signs in anywhere. That the real program does in such a container what the
-stand-in does here, up to the account, is tests/e2e/acceptance/test_sign_in_image.py's; with an account, a person's.
+stand-in does here, up to the account, is tests/e2e/acceptance/test_sign_in_image.py's; with an account, a person's. An agent whose sign-in shows a code (copilot's, `"signInCode": "shown"`) has a stand-in too (SHOWS).
 
 What the stand-in's check does the login file says, which is the test's: `hold` has it wait until /tmp/go is there."""
 import hashlib
@@ -12,10 +12,12 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import PORTS
-from acceptance.stack_host import DRIVER, HOME, KEPT, NAME, STATE, Up, as_a_driver
+from acceptance.stack_host import DRIVER, GID, HOME, KEPT, NAME, STATE, UID, Up, answering, as_a_driver
 from real.acceptance.stack.stack_runs import PROJECT, Runs, inside, lay_out, names, networks, token_of
 
-FILE = f"{HOME}/.claude/.credentials.json"  # the user's; in the container below that one's home
+LOGINS = f"{KEPT}/state/agent/logins"  # what the agent service keeps, a file each by the agent's name (src/orchestration/spec/ARCHITECTURE.md, What each service keeps)
+FILE = f"{LOGINS}/claude"
+OF_THE_USERS = f"{HOME}/.claude/.credentials.json"  # the login of NAME's own program on the host, which is nothing to the sandbox (USR-01)
 IN_THERE = "/home/node/.claude/.credentials.json"
 LINK = "https://claude.example/oauth/authorize?code=true&state=x1"
 NEW = {"claudeAiOauth": {"accessToken": "of-the-new-login", "refreshToken": "r-new", "expiresAt": 4102444800000}}
@@ -37,10 +39,29 @@ elif sys.argv[1:] == ["auth", "status"]:
         time.sleep(0.1)
     sys.exit(0 if (login.get("claudeAiOauth") or {{}}).get("accessToken", "").startswith("of-") else 1)
 '''
+PAGE, CODE = "https://github.example/login/device", "WDJB-MJHT"
+SHOWN = "/home/node/.copilot/config.json"
+SHOWS = f'''#!/usr/local/bin/python3
+import json, os, sys, time
+if sys.argv[1:2] != ["login"]:
+    sys.exit("not asked to sign in: " + repr(sys.argv[1:]))
+print("To authenticate, visit {PAGE} and enter code {CODE}.\\nWaiting for authorization...", flush=True)
+while not os.path.exists("/tmp/go"):
+    time.sleep(0.1)
+if open("/tmp/go").read().strip() == "refused":
+    sys.exit("The device code has expired")
+file = "{SHOWN}"
+its = json.load(open(file)) if os.path.exists(file) else {{}}
+os.makedirs(os.path.dirname(file), exist_ok=True)
+json.dump({{**its, "lastLoggedInUser": {{"host": "https://github.com", "login": "me"}}, "copilotTokens": {{"https://github.com:me": "gho_of-the-new-login"}}}}, open(file, "w"))
+print("Signed in successfully as me", flush=True)
+'''
 RECIPE = r"""FROM python:3.13-alpine
 RUN adduser -D -u 1000 node && echo "the build says $((40 + 2))"
+RUN apk add --no-cache nodejs && mkdir -p /opt/sandbox-node/bin && ln -s /usr/bin/node /opt/sandbox-node/bin/node
 COPY agents/claude/stand-in /usr/local/bin/claude
-RUN chmod 755 /usr/local/bin/claude
+COPY agents/copilot/stand-in /usr/local/bin/copilot
+RUN chmod 755 /usr/local/bin/claude /usr/local/bin/copilot
 ENTRYPOINT ["python3", "-u", "-c", "import signal, sys, time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); print('the agent runs'); [time.sleep(3600) for _ in iter(int, 1)]"]
 """
 # The agent service, asked as the driver by the checkout's client half: a stream's events, each a line; then {"ok": …} or {"error": …}.
@@ -76,8 +97,9 @@ def host():
         place = shlex.quote(h.checkout)
         h.sh(f"cat >{place}/Dockerfile", user=NAME, input=RECIPE)
         h.sh(f"cat >{place}/agents/claude/stand-in", user=NAME, input=CLI)
+        h.sh(f"cat >{place}/agents/copilot/stand-in", user=NAME, input=SHOWS)
         h.committed("an image with the agent's stand-in")
-        h.sh(f"umask 077; mkdir -p {HOME}/.claude; echo of-nina >{HOME}/.claude/CLAUDE.md; echo '{{\"of\": \"nina\"}}' >{HOME}/.claude.json", user=NAME)
+        h.sh(f"umask 077; mkdir -p {HOME}/.claude; echo of-nina >{HOME}/.claude/CLAUDE.md; echo '{{\"of\": \"nina\"}}' >{HOME}/.claude.json; echo '{{\"claudeAiOauth\": {{\"accessToken\": \"of-ninas-own\"}}}}' >{OF_THE_USERS}", user=NAME)
         h.installed = h.install("--env", "HTTPS_PROXY", "--env", "MY_SECRET", env={"HTTPS_PROXY": PROXY, "NO_PROXY": "*", "MY_SECRET": "of-nina-alone"})  # which install.sh itself is not to go by: nobody listens there
         yield h
     finally:
@@ -86,11 +108,11 @@ def host():
 
 @pytest.fixture
 def stack(host):
-    """The host with its stack up, no login of the user's and no sign-in under way; so again after the test."""
+    """The host with its stack up, no login kept and no sign-in under way; so again after the test. NAME's own home has a login of the agent's all the while."""
     up = Up(host)
     yield up
     if up.looked and host.installed.status == 0:
-        host.sh(f"rm -f {FILE}", user=NAME)
+        signed(host, None)
         for name in sign_ins(host):
             host.run(f"docker rm --force {name}")
         host.ask("stack.up")
@@ -108,7 +130,7 @@ def signing_in(host) -> str:
     """A sign-in under way, waiting for its code: its container's name."""
     before = set(sign_ins(host))
     said = ask(host, "sign_in")
-    assert said.get("events") and said["events"][-1] == {"link": LINK}, f"AGS-11, SBX-57: a sign-in gave {said}\n{lines_of(host, 'user-executor')}{lines_of(host, 'sandbox')}"
+    assert said.get("events") and said["events"][-1] == {"link": LINK}, f"AGS-11, SBX-57: a sign-in gave {said}\n{lines_of(host, 'jobs')}{lines_of(host, 'sandbox')}"
     [name] = set(sign_ins(host)) - before
     return name
 
@@ -126,13 +148,18 @@ def of_sign_ins(host) -> list[str]:
     return [n["Name"] for n in networks(host) if not (n["Labels"] or {}).get("claude-sandbox.session") and "com.docker.compose.project" not in (n["Labels"] or {})]
 
 
-def signed(host, **login) -> None:
-    host.sh(f"umask 077 && cat >{FILE}", user=NAME, input=json.dumps(login))
+def signed(host, login: dict | None) -> None:
+    """The login of claude that the agent service keeps from now on (None: none), laid while its container is stopped."""
+    name = "claude-sandbox-agent-1"
+    host.docker("stop", name)
+    host.sh(f"rm -f {FILE}" if login is None else f"install -d -m 700 -o {UID} -g {GID} {LOGINS} && install -m 600 -o {UID} -g {GID} /dev/stdin {FILE}", **({} if login is None else {"input": json.dumps(login)}))
+    assert "result" in (said := host.ask("stack.up")), said
+    answering(host)
 
 
 def files(host) -> str:
-    """NAME's own files but the login: each path's owner, mode and content's digest."""
-    return host.sh(f"cd {HOME} && find .claude .claude.json .config/claude-sandbox -type f ! -name .credentials.json -exec stat -c '%n %U %a' {{}} + -exec sha256sum {{}} + | sort")
+    """NAME's own files, the login of their own program among them: each path's owner, mode and content's digest."""
+    return host.sh(f"cd {HOME} && find .claude .claude.json .config/claude-sandbox -type f -exec stat -c '%n %U %a %Y' {{}} + -exec sha256sum {{}} + | sort")
 
 
 # What the process that is the agent's program finds of itself and round it.
@@ -206,10 +233,10 @@ def outside(stack):
 
 # --- SBX-57, SEC-132, USR-23 -----------------------------------------------------------------------------------------------------------------------------------------------
 
-def test_SBX_58_SBX_57_SEC_132_USR_23_a_first_sign_in_from_its_link_to_the_users_file(stack, outside):
-    """SBX-58, SBX-57, SEC-132, NET-09, USR-23, AGS-11, AGS-16, AGS-17: a machine without an image of the agent's, and no login: signed out, for which no container is made. The sign-in has the image built, whose output comes with it, and gives the link its program prints in a container of its own: as `node`, without a capability and no way to gain one, no mount,
-    no token, on a network of its own with a way out to the host's own services too, no service of the sandbox's within reach; with the proxy variable of the environment file, no other of it, and the host's own certificate authorities; nothing of the user's is in it. Given the code, the login is in the user's file, theirs alone to read, no other file of theirs is another, and the container and
-    its network are gone; then the check says signed in. The login is in no log and in no file of the sandbox's."""
+def test_SBX_58_SBX_57_SEC_132_USR_23_USR_01_a_first_sign_in_from_its_link_to_the_login_that_is_kept(stack, outside):
+    """SBX-58, SBX-57, SEC-132, NET-09, USR-23, AGS-11, AGS-16, AGS-17: a machine without an image of the agent's, and no login kept, though one of NAME's own lies in their home: signed out, for which no container is made. The sign-in has the image built, whose output comes with it, and gives the link its program prints in a container of its own: as `node`, without a capability and no way to gain one, no mount,
+    no token, on a network of its own with a way out to the host's own services too, no service of the sandbox's within reach; with the proxy variable of the environment file, no other of it, and the host's own certificate authorities; nothing of the user's is in it. Given the code, the agent service keeps the login, the user's uid's alone to read, no file of NAME's own is another, and the container and
+    its network are gone; then the check says signed in. The login is in no log and in no other file of the sandbox's."""
     stack.run("docker images --quiet claude-agent | sort -u | xargs -r docker rmi --force")
     began = stack.sh("date +%s.%N").strip()
     assert ask(stack, "signed_in").get("ok") is False, "AGS-17"
@@ -223,13 +250,14 @@ def test_SBX_58_SBX_57_SEC_132_USR_23_a_first_sign_in_from_its_link_to_the_users
     said = finds(stack, name)
     assert not said["home"] or not re.search(r"of-nina|of-the-agents-login", json.dumps(said["home"])), f"SEC-132: of the user's in the container: {said['home']}"
     assert IN_THERE not in said["home"], "SEC-132: the sign-in was handed a login"
-    assert ask(stack, "sign_in_code", code="the-code").get("ok") == "", lines_of(stack, "user-executor")
-    assert json.loads(stack.sh(f"cat {FILE}", user=NAME)) == NEW and stack.sh(f"stat -c '%U %a' {FILE}").split() == [NAME, "600"], "USR-23"
-    assert files(stack) == before, "USR-23: another file of the user's is another"
+    assert ask(stack, "sign_in_code", code="the-code").get("ok") == "", lines_of(stack, "jobs")
+    assert files(stack) == before, "USR-01, USR-23: a file of the user's own is another"
+    assert stack.run(f"test -f {FILE}").status == 0, f"USR-23, AGS-08: the agent service keeps no login: {stack.run(f'ls -laR {KEPT}/state/agent').said[-1500:]}"
+    assert json.loads(stack.sh(f"cat {FILE}")) == NEW and stack.sh(f"stat -c '%U %a' {FILE}").split() == [NAME, "600"], "USR-23, SEC-93"
     assert stack.until(lambda: not stack.there(c["Id"]) and not of_sign_ins(stack), 60), f"SBX-57: left: {sign_ins(stack)}, {of_sign_ins(stack)}"
     assert ask(stack, "signed_in").get("ok") is True, "AGS-16"
     assert stack.run(f"test -d {KEPT}/state/sessions").status == 0, "the check itself: what the sandbox keeps is elsewhere"
-    left = stack.sh(f"grep -rl --exclude-dir='mount-*' of-the-new-login {KEPT} {STATE} /var/lib/claude-sandbox /run/claude-sandbox /run/claude-sandbox-stack 2>/dev/null; true").split()  # mount-*: the user's own directories, as root's program has them mounted into the user's executor (USR-20)
+    left = [at for at in stack.sh(f"grep -rl of-the-new-login {KEPT} {STATE} /var/lib/claude-sandbox /run/claude-sandbox /run/claude-sandbox-stack 2>/dev/null; true").splitlines() if not at.endswith("/logins/claude")]
     logged = "of-the-new-login" in stack.sh("journalctl --no-pager -o cat; true")
     assert not left and not logged, f"SEC-132: the login is in {left or 'the journal'}"
 
@@ -249,19 +277,21 @@ def test_SBX_58_what_the_build_prints_comes_with_the_sign_in(stack):
 
 def test_SBX_57_SEC_132_AGS_16_a_check_has_the_login_file_and_nothing_else_of_the_users(stack, outside):
     """SBX-57, SEC-132, AGS-16: while the check of a login runs: its container is as a sign-in's, and has the login file at its default place below the container's home, `node`'s alone to read, and no other file of the user's; the login is not in what Docker keeps as the container's log, nor in its definition or on a command line. It ends: signed in, the container and its network gone, the
-    user's file as it was."""
+    login as it was; and it is the one the agent service keeps, not that of NAME's own program."""
     signing_in(stack), stack.sh(f"docker rm --force {' '.join(sign_ins(stack))}")  # so that there is an image
-    signed(stack, hold=True, claudeAiOauth={"accessToken": "of-the-checked-login"})
+    signed(stack, {"hold": True, "claudeAiOauth": {"accessToken": "of-the-checked-login"}})
     was = stack.sh(f"sha256sum {FILE}; stat -c '%i %Y' {FILE}")
     stack.sh(f"cat >/tmp/asks.py; chmod 644 /tmp/asks.py; systemd-run --quiet --unit cs-check --property StandardInput=file:/tmp/asks.py --property StandardOutput=file:/tmp/checked docker exec -i {DRIVER} /opt/venv/bin/python - /opt/claude-sandbox signed_in '{{\"agent\": \"claude\"}}'", input=ASKS)
     try:
         assert stack.until(lambda: sign_ins(stack), 60), f"SBX-57: no container for the check: {stack.run('cat /tmp/checked').said}"
         [name] = sign_ins(stack)
-        assert stack.until(lambda: stack.run(f"docker top {name} -eo pid,args").said.count("auth status"), 60), "the check itself: it does not run"
+        assert stack.until(lambda: stack.run(f"docker top {name} -eo pid,args").said.count("auth status"), 60), "AGS-16, AGS-08: the check of the login that the agent service keeps, which waits, does not run: was another login checked?"
+        has = stack.run(f"docker exec {name} cat {IN_THERE}")
+        assert "of-the-checked-login" in has.said, f"AGS-16, AGS-08: the check has another login than the one that the agent service keeps: {has.said}"
         its_own(stack, name)
         said = finds(stack, name)
         assert json.loads(said["home"][IN_THERE])["claudeAiOauth"] == {"accessToken": "of-the-checked-login"}, f"SBX-57: {said['home']}"
-        assert "of-nina" not in json.dumps(said["home"]), f"SEC-132: {said['home']}"
+        assert "of-nina" not in json.dumps(said["home"]), f"SEC-132, USR-01: {said['home']}"
         assert stack.sh(f"docker exec {name} stat -c '%U %a' {IN_THERE}").split() == ["node", "600"]
         everywhere = stack.docker("inspect", name) + stack.sh(f"docker logs {name} 2>&1; ps -eo args --no-headers")
         assert "of-the-checked-login" not in everywhere, "SEC-132: the login is in the container's log, its definition or on a command line"
@@ -270,24 +300,66 @@ def test_SBX_57_SEC_132_AGS_16_a_check_has_the_login_file_and_nothing_else_of_th
     finally:
         stack.run("systemctl stop cs-check; systemctl reset-failed cs-check; rm -f /tmp/checked /tmp/asks.py")
     assert stack.until(lambda: not sign_ins(stack) and not of_sign_ins(stack), 60), f"SBX-57: left: {sign_ins(stack)}, {of_sign_ins(stack)}"
-    assert stack.sh(f"sha256sum {FILE}; stat -c '%i %Y' {FILE}") == was, "AGS-16: the check changed the user's file"
+    assert stack.sh(f"sha256sum {FILE}; stat -c '%i %Y' {FILE}") == was, "AGS-16: the check changed the login"
 
 
 def test_AGS_16_a_lapsed_login_is_signed_out_and_a_wrong_code_leaves_the_file(stack):
-    """AGS-16, USR-23: a login that the agent's program does not take: signed out. A sign-in with a code that is refused: an error with what the program said; the user's login file is as it was, and no container is left."""
-    signed(stack, claudeAiOauth={"accessToken": "lapsed"})
+    """AGS-16, USR-23: a login that the agent's program does not take: signed out. A sign-in with a code that is refused: an error with what the program said; the login that was kept is as it was, and no container is left."""
+    signed(stack, {"claudeAiOauth": {"accessToken": "lapsed"}})
     signing_in(stack)
     assert ask(stack, "signed_in").get("ok") is False
     said = ask(stack, "sign_in_code", code="wrong")
     assert "That code is not valid" in said.get("error", ""), f"AGS-11: {said}"
-    assert json.loads(stack.sh(f"cat {FILE}", user=NAME)) == {"claudeAiOauth": {"accessToken": "lapsed"}}
+    assert json.loads(stack.sh(f"cat {FILE}")) == {"claudeAiOauth": {"accessToken": "lapsed"}}
     assert stack.until(lambda: not sign_ins(stack) and not of_sign_ins(stack), 60), f"SBX-57: left: {sign_ins(stack)}"
+
+
+# --- AGT-93: a sign-in that shows a code -------------------------------------------------------------------------------------------------------------------------------------------
+
+def shows(host, says: str):
+    """A sign-in of copilot, asked for by a program that goes on till it is over, which hears `says` once its code was shown: what the agent service answered, each event."""
+    host.sh(f"cat >/tmp/asks.py; chmod 644 /tmp/asks.py; rm -f /tmp/shown; systemd-run --quiet --unit cs-shows --property StandardInput=file:/tmp/asks.py --property StandardOutput=file:/tmp/shown docker exec -i {DRIVER} /opt/venv/bin/python - /opt/claude-sandbox sign_in '{{\"agent\": \"copilot\"}}'", input=ASKS)
+    said = lambda: [json.loads(line) for line in host.run("cat /tmp/shown").said.splitlines() if line.startswith("{")]  # noqa: E731
+    try:
+        assert host.until(lambda: any("link" in one or "error" in one for one in said()), 300), f"AGT-93: no address and no code: {said()}\n{lines_of(host, 'jobs')}"
+        shown = said()[-1]
+        assert shown.get("link") == PAGE and shown.get("code") == CODE, f"AGT-93, WEB-344: the sign-in shows {shown}"
+        [name] = sign_ins(host)
+        its_own(host, name)
+        host.sh(f"docker exec -i {name} sh -c 'cat >/tmp/go.new && mv /tmp/go.new /tmp/go'", input=says)
+        assert host.until(lambda: "ok" in said()[-1] or "error" in said()[-1], 60), f"AGT-93: it does not end: {said()}"
+        return said()
+    finally:
+        host.run("systemctl stop cs-shows; systemctl reset-failed cs-shows; rm -f /tmp/shown /tmp/asks.py")
+
+
+def test_AGT_93_AGS_16_USR_23_a_sign_in_that_shows_a_code_ends_by_itself_and_leaves_its_login(stack):
+    """AGT-93, AGS-16, AGS-17, USR-23, SBX-57, SEC-132: copilot's sign-in, `copilot login` in a container of its image: no login kept: signed out; its address and its code are answered as the program shows them; once the user has typed it in at the page, the program ends, and the agent service keeps its login file, `config.json`, with the token in it: signed in, as its manifest declares no check. Another, whose code runs out,
+    fails with what the program said, and the login of before stays."""
+    kept = f"{LOGINS}/copilot"
+    assert ask(stack, "signed_in", agent="copilot").get("ok") is False, f"AGS-17: {ask(stack, 'signed_in', agent='copilot')}"
+    try:
+        events = shows(stack, "typed in")
+        assert "signed_in" in events[-2], f"AGT-93: {events}"
+        login = json.loads(stack.sh(f"cat {kept}"))
+        assert login["copilotTokens"] == {"https://github.com:me": "gho_of-the-new-login"}, f"USR-23: {login}"
+        assert ask(stack, "signed_in", agent="copilot").get("ok") is True, "AGS-17"
+        said = shows(stack, "refused")
+        assert "The device code has expired" in said[-1].get("error", ""), f"AGS-11: {said}"
+        assert json.loads(stack.sh(f"cat {kept}")) == login, "USR-23: the login of before is another"
+        assert stack.until(lambda: not sign_ins(stack) and not of_sign_ins(stack), 60), f"SBX-57: left: {sign_ins(stack)}"
+    finally:
+        stack.sh(f"rm -f {kept}")
 
 
 # --- SBX-57: what ends it ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
-ENDS = {"another sign-in takes its place": lambda h: signing_in(h), "its job's executor goes": lambda h: h.ask("stack.restart", container="user-executor"), "the agent service goes": lambda h: h.ask("stack.restart", container="agent"),
-        "the sandbox service is made anew": lambda h: h.ask("stack.restart", container="sandbox"), "the sandbox service is killed": lambda h: h.sh(f"kill -9 {h.service('sandbox')['State']['Pid']}")}
+def anew(host, name: str) -> None:
+    assert "result" in (said := host.ask("stack.restart", container=name)), f"STK-08, STK-30: the container {name} is not made anew: {said}"
+
+
+ENDS = {"another sign-in takes its place": lambda h: signing_in(h), "its job's executor goes": lambda h: anew(h, "jobs"), "the agent service goes": lambda h: anew(h, "agent"),
+        "the sandbox service is made anew": lambda h: anew(h, "sandbox"), "the sandbox service is killed": lambda h: h.sh(f"kill -9 {h.service('sandbox')['State']['Pid']}")}
 
 
 @pytest.mark.parametrize("how", ENDS)

@@ -29,8 +29,7 @@ READY = 30  # seconds the broker has to say it serves on its port once started (
 LOOK = 0.2  # seconds between two looks at whether it runs, as somebody waits for it
 WATCH = 2.0  # and as nobody does
 ENDS = 40  # seconds the exit hook waits for the broker's end at most: more than it has (30 from the session's end on, SBX-38)
-# The files of the run's plan it goes by (VM-59): the authentication's credentialFile, or your application default credentials (USR-11).
-FILES = ("GCP_VM_CREDENTIAL_FILE", "GOOGLE_APPLICATION_CREDENTIALS")
+FILES = ("GCP_VM_CREDENTIAL_FILE",)  # of the run's plan, what it mints with (VM-59)
 LIVE = 2  # seconds between two looks at the runs' VMs: what comes and goes within seconds
 SERVICE_ACCOUNT = re.compile(r"[^@\s]+@[^@\s]+\.gserviceaccount\.com")
 REGION = re.compile(r"[a-z]+-[a-z]+[0-9]+")

@@ -38,7 +38,7 @@ describe('FileControl', () => {
 
   it('uploads a file at once, then shows what it is', async () => {
     control({ name: 'work' });
-    expect(screen.getByRole('button', { name: 'Upload the private key (PEM or OpenSSH key · up to 1 MiB): drop it here or browse' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Upload the private key (PEM or OpenSSH key · up to 640 KiB): drop it here or browse' })).toBeTruthy();
     const file = new File(['-----BEGIN'], 'id_ed25519');
     await upload(file);
     expect(server.calls).toEqual([['PUT /api/auth/work/files/privateKeyFile', file]]);

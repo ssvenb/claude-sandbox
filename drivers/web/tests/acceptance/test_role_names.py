@@ -9,6 +9,8 @@ import json
 
 import pytest
 
+from acceptance.entered import Kept
+
 
 PICKY = {"name": "picky", "title": "Picky", "description": "Has settings of roles.", "scope": "role", "priority": 50, "settings": [
     {"key": "roles", "scope": "role", "type": "list", "items": {"type": "role"}, "label": "Roles it may start"}, {"key": "runsAs", "scope": "system", "type": "role", "label": "Runs as"}]}
@@ -24,7 +26,7 @@ def ui(ui):  # noqa: F811
 
 
 def roles_file(ui):
-    return ui.tmp / ".config/claude-sandbox/roles.json"
+    return Kept(ui.tmp) / "roles.json"
 
 
 def lead(*names):
@@ -60,7 +62,7 @@ def test_WEB_185_a_list_of_roles_roles_json_holds_is_saved(ui):
 def test_WEB_185_a_role_setting_naming_a_role_roles_json_does_not_hold_is_refused_naming_it(ui):
     """WEB-185: this machine's settings name `ghost` as the role something runs as (picky's
     runsAs, of type role): saving them is refused, naming ghost, settings.json left as it was."""
-    machine = ui.tmp / ".config/claude-sandbox/settings.json"
+    machine = Kept(ui.tmp) / "settings.json"
     before = machine.read_text()
     got = ui("/api/settings", json.dumps({**json.loads(before), "plugins": {"picky": {"runsAs": "ghost"}}}).encode(), "PUT")
     said = got.read().decode()

@@ -11,7 +11,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.migrating import (BROKER, COPY, ENVIRONMENT, KEY, LAUNCHER, OLD_UNITS, SANDBOX_UNIT, SESSIONS, SWEEP, TOKENS, UNITS, about, active, at_home, differ, differs, events, held, hold, in_volume, installed, left, let, listing, migrate, plant,
-                                  small_disk, snapshot, there)
+                                  sizes, small_disk, snapshot, there)
 from acceptance.stack_host import BEFORE, DATA, HOME, KEPT, STATE, UID, VOLUME
 
 
@@ -154,7 +154,8 @@ def test_MIG_06_a_volume_that_holds_something_stops_it_and_the_command_it_names_
 
 
 def test_MIG_07_too_little_room_stops_it_naming_both_sizes_before_anything_ends(host):
-    """MIG-07, MIG-11: Docker's volumes lie on a file system of 64 MB, and what is to be copied is 100 MB: exit status 1 and a message naming both sizes, before anything is another: no session was asked to end, every unit and container is as it was, and no volume holds anything. What stays in the home counts for nothing: 100 MB in ~/.agent-workspaces and little to copy, and it goes through."""
+    """MIG-07, MIG-11, MIG-17: Docker's volumes lie on a file system of 64 MB, and what is to be copied is 100 MB: exit status 1 and a message naming both sizes, before anything is another: no session was asked to end, every unit and container is as it was, and no volume holds anything. What of the settings directory is to be put there counts too: 150 files of authentications,
+    600 KiB each, and little else. What stays in the home counts for nothing: 100 MB in ~/.agent-workspaces and little to copy, and it goes through."""
     top = small_disk(host)
     installed(host, SESSIONS)
     plant(host, 100)
@@ -168,7 +169,28 @@ def test_MIG_07_too_little_room_stops_it_naming_both_sizes_before_anything_ends(
     assert not [e for e in events(host)[heard:] if e["what"] in ("stop", "stopping")], "MIG-07: it ended a session or a unit first"
     assert not host.run(f"ls -A {top} 2>/dev/null").said.strip(), "MIG-07: something was copied"
     host.sh(f"mv {COPY}/bulk {HOME}/.agent-workspaces/bulk")
+    host.python(MANY, f"{HOME}/.config/claude-sandbox", 150, 600 << 10)
+    before, heard = snapshot(host), len(events(host))
+    done = migrate(host)
+    said = done.said.partition("❌ migrate-to-stack.py: ")[2]
+    assert done.status == 1 and about(free, said) and [n for n in sizes(said) if n >= 150 * (600 << 10) * 0.9], f"MIG-07, MIG-17: exit status {done.status}; {free} bytes are free, and the authentications' files alone take {150 * (600 << 10)}:\n{done.said[-2000:]}"
+    assert not differ(before, snapshot(host)) and not [e for e in events(host)[heard:] if e["what"] in ("stop", "stopping")], f"MIG-07: {differ(before, snapshot(host))[:10]}, or it ended a session or a unit first"
+    host.sh(f"rm -r {HOME}/.config/claude-sandbox/auth.json {HOME}/.config/claude-sandbox/auth-files")
     good(host, migrate(host), "with 100 MB that stay in the home", top)
+
+
+# Authentications with a file each, as the version before had them in its settings directory argv[1]: argv[2] of them, of argv[3] bytes.
+MANY = """import json, os, sys
+top, many, size = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+os.umask(0o077)
+os.makedirs(top, exist_ok=True)
+with open(top + "/auth.json", "w") as f:
+    json.dump({f"app-{n}": {"type": "github-app", "appId": str(n)} for n in range(many)}, f)
+for n in range(many):
+    os.makedirs(f"{top}/auth-files/app-{n}")
+    with open(f"{top}/auth-files/app-{n}/privateKey", "wb") as f:
+        f.write(os.urandom(size))
+"""
 
 
 def test_SEC_134_no_link_that_a_process_of_NAMEs_puts_there_while_it_copies_has_it_read_another_file(host):

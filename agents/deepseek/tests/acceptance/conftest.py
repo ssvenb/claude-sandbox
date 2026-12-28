@@ -12,5 +12,5 @@ ENTRIES = {"dkey": {"type": "api-key", "key": "deepseek-secret-one"}}
 
 
 @pytest.fixture
-def machine(sb, short_tmp):
-    return Machine(sb, short_tmp, "deepseek", ENTRIES)
+def machine(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by name
+    return Machine(sb, short_tmp, "deepseek", ENTRIES, services=credentials_service)

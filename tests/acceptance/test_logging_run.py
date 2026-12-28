@@ -16,13 +16,10 @@ def machine(sb, short_tmp, credentials_service):
     return Machine(sb, short_tmp, services=credentials_service)
 
 
-def test_LOG_03_a_refused_run_says_its_component_first_and_exits_with_status_1(machine, sb):
-    """LOG-03 (SET-68): the agent's directory setting names no directory: the run is refused with `❌ COMPONENT: MESSAGE`,
-    the message naming what to change (the directory), and exit status 1."""
-    missing = sb.tmp / "no-such-dir"
-    machine.settings["agents"] = {"an-agent": {"mount": True, "dir": str(missing)}}
-    machine.groups["work"] = {"agent": "an-agent"}
-    done = machine.run().refused(str(missing))
+def test_LOG_03_a_refused_run_says_its_component_first_and_exits_with_status_1(machine):
+    """LOG-03: a run as a role there is not is refused with `❌ COMPONENT: MESSAGE`,
+    the message naming what to change (the role), and exit status 1."""
+    done = machine.run("--role", "nosuch").refused("nosuch")
     assert done.code == 1, f"LOG-03: exit {done.code}"
     refusals = done.refusal.splitlines()
     bad = [line for line in refusals if not re.match(rf"^❌ {COMPONENT}: \S", line)]

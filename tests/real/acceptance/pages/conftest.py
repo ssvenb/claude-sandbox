@@ -4,3 +4,4 @@ from support.harness import load
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: F401
 
 own_services = load("drivers/web/tests/conftest.py").own_services
+ui = load("drivers/web/tests/acceptance/conftest.py").ui

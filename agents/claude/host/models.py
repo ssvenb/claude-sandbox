@@ -5,8 +5,8 @@ the driver interface, with the project group's settings as their variables, it p
     {"models": [{"id": "claude-opus-…", "name": "Claude Opus …"}, ...]}
 
 or, where they cannot be listed, {"error": "why"}. They are asked with the credential the group's
-runs use: the claude-token CLAUDE_AUTH names (the group's profile's), else your Claude login in
-CLAUDE_HOME_DIR (~/.claude) while CLAUDE_HOME_MOUNT is on. Only Anthropic's /v1/models sees it;
+runs use: the claude-token CLAUDE_AUTH names (the group's profile's), else the login of
+the dashboard's sign-in, which the agent service keeps. Only Anthropic's /v1/models sees it;
 nothing of it is printed.
 """
 from __future__ import annotations
@@ -24,7 +24,6 @@ import routes  # noqa: E402
 # What Claude Code sends with an OAuth token (a login's, a claude-token's), which the API asks for.
 OAUTH_BETA = "oauth-2025-04-20"
 PAGES = 20
-ON, OFF = ("1", "true", "yes", "on"), ("0", "false", "no", "off")  # agent.py's
 
 
 def token(env: dict) -> str:
@@ -34,14 +33,10 @@ def token(env: dict) -> str:
     credentials = routes.load_credentials()
     if env.get("CLAUDE_AUTH"):
         return credentials.Token({"credential": env["CLAUDE_AUTH"]}, core).token()
-    mount = env.get("CLAUDE_HOME_MOUNT") or "1"  # read as agent.py's _home_mount reads it
-    if mount not in ON + OFF:
-        raise ValueError(f"CLAUDE_HOME_MOUNT must be 0 or 1 (got: {mount})")
-    if mount in ON:
-        claude_dir = Path(env.get("CLAUDE_HOME_DIR") or Path(env.get("HOME") or Path.home()) / ".claude").expanduser()
-        return credentials.Login({"credentials": str(claude_dir / ".credentials.json")}, core).token()
-    raise ValueError("no credential to list them with: pick a claude-token as the OAuth token of the group's"
-                     " profile, or switch Mount ~/.claude on and sign in to Claude on this machine")
+    try:
+        return credentials.Login({}, core).token()
+    except ValueError:
+        raise ValueError("no credential to list them with: sign in to Claude on the dashboard, or pick a claude-token as the OAuth token of the group's profile") from None
 
 
 def fetch(url: str, bearer: str) -> dict:

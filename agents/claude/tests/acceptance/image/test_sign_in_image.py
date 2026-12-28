@@ -1,7 +1,7 @@
 """What the sign-in of an agent rests on (REQUIREMENTS.md › Services: AGS-16, SBX-57; ARCHITECTURE.md, To be shown first in stage 5), in the image CI has built for the claude agent (SANDBOX_E2E_IMAGE), with the real `claude` in it: in a container as a sign-in's is, `node`'s, without a capability and none to be had, without a
 terminal and with an empty home, `claude auth login` prints its link and waits for the code on its input; and `claude auth status`, with the login file in the home and nothing else, tells signed in from signed out.
 
-No account is signed in to: no code is given, and the login that is checked is made up. That a code of the page's makes a login which the user's own Claude Code takes needs a person with an account."""
+No account is signed in to: no code is given, and the login that is checked is made up. That a code of the page's makes a login which Claude Code takes needs a person with an account."""
 import json
 import os
 import re
@@ -17,7 +17,7 @@ from support.standins import default_agent
 
 BASE = os.environ.get("SANDBOX_E2E_IMAGE")
 AGENT = os.environ.get("SANDBOX_E2E_AGENT") or default_agent()
-pytestmark = [pytest.mark.skipif(not BASE, reason="SANDBOX_E2E_IMAGE is not set (CI's image job sets it)"), pytest.mark.skipif(AGENT != "claude", reason="the claude agent alone has a sign-in")]
+pytestmark = [pytest.mark.skipif(not BASE, reason="SANDBOX_E2E_IMAGE is not set (CI's image job sets it)"), pytest.mark.skipif(AGENT != "claude", reason="claude's sign-in, in its own image")]
 MANIFEST = json.loads((REPO / "agents/claude/agent.json").read_text())
 LOGIN = {"claudeAiOauth": {"accessToken": "sk-ant-oat01-made-up", "refreshToken": "sk-ant-ort01-made-up", "expiresAt": 4102444800000, "scopes": ["user:inference", "user:profile"], "subscriptionType": "max"}}
 
@@ -56,7 +56,8 @@ def test_AGS_16_SBX_57_claude_auth_login_prints_its_link_and_waits_for_the_code(
 
 def test_AGS_16_claude_auth_status_goes_by_the_login_file_alone(container):
     """AGS-16: the check that the manifest names ends with another status than 0 in an empty home, and with 0 once the login file, `{"claudeAiOauth": …}`, is there, and nothing else."""
-    [place] = [f"/home/node/{entry['default'].removeprefix('~/')}/{entry['writes'][0]}" for entry in MANIFEST["userFiles"] if entry.get("writes")]
+    assert MANIFEST.get("login") == ".claude/.credentials.json" and MANIFEST.get("signInCode", "asked") == "asked", f"AGT-92: the login file's place below the container's home: {MANIFEST.get('login')}"
+    place = f"/home/node/{MANIFEST['login']}"
     out = docker("exec", container, *MANIFEST["signedIn"])
     assert out.returncode != 0, f"AGS-16: signed in, in an empty home: {out.stdout}"
     put = docker("exec", "-i", container, "sh", "-c", f'rm -rf /home/node/.claude /home/node/.claude.json; umask 077; mkdir -p "$(dirname {place})"; cat >{place}', input=json.dumps(LOGIN))

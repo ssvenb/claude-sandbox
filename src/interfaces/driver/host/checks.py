@@ -1,5 +1,5 @@
-"""What is saved of the settings, checked before it lands in a file: what a run would refuse (SET-47, SET-61, SET-64, SET-71, CFG-18, CFG-26), each value against what the sandbox, its agents and its plugins declare (offered.py). For the job `settings` (settings_job.py):
-what a value may name it reads in the user's own files. A ValueError, or a Die, says what is wrong and where."""
+"""What is saved of the settings, checked before it is kept: what a run would refuse (SET-47, SET-61, SET-64, SET-71, CFG-18, CFG-26), each value against what the sandbox, its agents and its plugins declare (offered.py). For the job `settings` (settings_job.py):
+what a value may name it looks for in what is entered (entered.py). A ValueError, or a Die, says what is wrong and where."""
 from __future__ import annotations
 
 import json
@@ -17,12 +17,12 @@ def known(env: dict) -> offered.Known:
         entries, problem = auth.load(env), ""
     except Die as e:
         entries, problem = {}, str(e)
-    return offered.Known(str(auth.auth_file(env)), scopes.load_system(env), entries, problem)
+    return offered.Known(auth.FILE, scopes.load_system(env), entries, problem)
 
 
 def groups(env: dict) -> list[str]:
     """The project groups this machine's settings define."""
-    return scopes.groups(scopes.load_system(env), str(scopes.system_file(env)))
+    return scopes.groups(scopes.load_system(env), scopes.SYSTEM)
 
 
 def check_config(env: dict, found, scope: str = "project", roles: dict | None = None) -> None:
@@ -56,7 +56,7 @@ def check_config(env: dict, found, scope: str = "project", roles: dict | None = 
         raise ValueError("; ".join(wrong))
     # What the kernel, the agents and the plugins declare is checked against its declared type;
     # anything else is left to the run and the plugins.
-    owners = [((), found, offered.kernel(there)["settings"])]
+    owners = [((), found, offered.kernel(there, offered=False)["settings"])]
     owners += [(("agents", name), agents.get(name, {}), a["settings"]) for name, a in offered.agents(there)]
     owners += [(("plugins", name), plugins.get(name, {}), p["settings"]) for name, p in declared]
     for where, section, settings in owners:
@@ -76,7 +76,7 @@ def check_setting(env: dict, spec: dict, value, where: str, roles: dict | None =
         raise ValueError(f"{where} must not be null: leave it out instead")
     if spec.get("authTypes") and value not in spec.get("choices", []):  # an authentication (offered.py)
         raise ValueError(f"{where}: no {' or '.join(spec['authTypes'])} called '{value}' in "
-                         f"{auth.auth_file(env)} (there: {', '.join(spec['choices']) or 'none'})")
+                         f"{auth.FILE} (there: {', '.join(spec['choices']) or 'none'})")
     if kind == "boolean":
         ok = isinstance(value, bool)
     elif kind in ("string", "path"):
@@ -91,7 +91,7 @@ def check_setting(env: dict, spec: dict, value, where: str, roles: dict | None =
     elif kind == "list":
         if not isinstance(value, list):
             raise ValueError(f"{where} must be a list")
-        for i, item in enumerate(value):
+        for i, item in enumerate(value) if "items" in spec or not spec.get("kinds") else ():
             check_setting(env, spec.get("items", {"type": "string"}), item, f"{where}[{i}]", roles)
         if spec.get("kinds"):  # {kind, auth} entries: one per kind, of its type
             kinds = {k: {} for k in spec["kinds"]}
@@ -110,7 +110,7 @@ def check_setting(env: dict, spec: dict, value, where: str, roles: dict | None =
     elif kind == "role":  # a role's name: one there is, alone or in a list
         ok = isinstance(value, str) and bool(scopes.ROLE_NAME.fullmatch(value))
         if ok and value not in (there := scopes.load_roles(env) if roles is None else roles):
-            raise ValueError(f"{where}: no role '{value}' in {scopes.roles_file(env)}"
+            raise ValueError(f"{where}: no role '{value}' in {scopes.ROLES}"
                              f" (there: {', '.join(there) or 'none'})")
     elif kind == "object":
         if not isinstance(value, dict):

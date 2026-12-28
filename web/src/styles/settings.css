@@ -37,6 +37,7 @@
   /* A window still being read: its head, and a spinner in its middle. */
   dialog .loading-sheet { display: flex; flex-direction: column; height: min(420px, calc(100vh - 50px)); }
   dialog .loading-sheet .body { display: grid; place-items: center; }
+  dialog .signcode { display: block; padding: 14px; text-align: center; font: 600 26px/1.2 var(--mono); letter-spacing: .12em; border: 1px solid var(--rule); border-radius: 12px; background: var(--sunk); user-select: all; }
   dialog pre.build { margin: 0 0 14px; padding: 10px 14px 12px; height: 34vh; overflow: auto; border: 1px solid var(--rule); border-radius: 12px; background: var(--sunk);
                      color: var(--muted); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
   dialog .hint { margin: 0; padding: 12px 0; color: var(--muted); font-size: 13px; }
@@ -112,6 +113,11 @@
   .update pre { flex: 1; min-width: 0; margin: 0; padding: 8px 12px; overflow-x: auto; border: 1px solid var(--rule); border-radius: 10px;
                 background: var(--sunk); line-height: 1.55; }
   .update p { margin: 0; color: var(--muted); }
+  .update > :is(p, .code, details, .act-row) + :is(p, details, .act-row) { margin-top: 10px; }
+  .update summary { cursor: pointer; }
+  .update details > :not(summary) { margin-top: 8px; }
+  .update .act-row { display: flex; gap: 8px; }
+  .update :is(.error, .state) { overflow-wrap: anywhere; }
   /* A description: behind an ⓘ, in a view of its own beside it. */
   .info { flex: none; width: 18px; height: 18px; padding: 0; border-radius: 50%; border-color: var(--rule); color: var(--muted);
           font: italic 600 11px/1 Georgia, serif; }
@@ -194,7 +200,7 @@
   .fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .2s ease; }
   .open > .fold { grid-template-rows: 1fr; }
   .fold > div { min-height: 0; overflow: hidden; visibility: hidden; transition: visibility .2s; }
-  .open > .fold > div { visibility: visible; }
+  .open > .fold > div { visibility: visible; transition: none; }
   @media (prefers-reduced-motion: reduce) { .fold, .fold > div, .chev { transition: none; } }
   .item .fields { margin: 2px 0 14px 30px; padding: 12px 14px 14px; border-radius: 10px; background: var(--sunk);
                   display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }

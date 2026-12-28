@@ -60,10 +60,6 @@ elif kind == "page-command":
     open("left/behind", "w").close()
     if args[1]:
         time.sleep(600)
-elif kind == "user-tree":
-    left = int(args[0])
-    while left:
-        left -= os.write(1, b"x" * min(left, 65536))
 elif kind in ("suggest", "gives"):
     what, arg = args
     if what == "say":
@@ -177,7 +173,7 @@ def world(services_home, declared_ops, monkeypatch, tmp_path):
         kept = tmp_path / "marks"
 
         def __call__(self, identity="executor", name="poll", connected=True, **more):
-            monkeypatch.setattr(executor, "RUNS" if "@" in identity else "USERS", (name,))
+            monkeypatch.setattr(executor, "RUNS" if "@" in identity else "STACKS", (name,))
             service = Service(services_home.path, name, declared_ops(name))
             service.__enter__()
             it = executor.Executor(token(services_home.path, identity), {**self.env, **more})
@@ -218,7 +214,8 @@ def test_a_job_runs_with_its_input_and_token_in_a_session_of_its_own_and_what_it
     said = service.over(service.start("suggest", "say", "3", input='{"a": 1}', tokens={"plugin:p": "its token"}))
     assert (said["exit"], said["err"]) == (3, b"a warning") and "error" not in said
     out = json.loads(said["out"])
-    assert (out["args"], out["sid"], out["cwd"], out["input"]) == (["say", "3"], True, "/", '{"a": 1}')
+    assert (out["args"], out["sid"], out["cwd"], out["input"]) == (["say", "3"], True, out["cwd"], '{"a": 1}')
+    assert os.path.dirname(out["cwd"]) == "/tmp" and not os.path.exists(out["cwd"])  # a directory of its own (AUTH-24), gone with it
     assert out["env"]["SEEN"] == "the executor's" and out["env"]["SANDBOX_SERVICE_TOKEN"] == "its token"
 
 
@@ -258,7 +255,7 @@ def test_JOB_09_a_kind_there_is_not_or_arguments_it_does_not_take_start_nothing(
 
 
 @pytest.mark.parametrize("identity, name, kind, args", [
-    ("executor", "sandbox", "user-tree", ["1"]), ("executor", "credproxy", "user-login", ["/x"]), ("executor", "poll", "mint", ["a", "b", "c"]),
+    ("executor", "sandbox", "google-check", ["e"]), ("executor", "credproxy", "settings", []), ("executor", "poll", "mint", ["a", "b", "c"]),
     (f"executor@{RUN}", "credentials", "stage", [RUN]), (f"executor@{RUN}", "sandbox", "gives", ["say", "0"]), (f"executor@{RUN}", "credentials", "catalog", ["p"])])
 def test_JOB_09_a_kind_that_is_another_services_or_the_other_executors_starts_nothing(world, identity, name, kind, args):
     _, service = world(identity, name)
@@ -270,8 +267,8 @@ def test_JOB_09_a_kind_that_is_another_services_or_the_other_executors_starts_no
 def test_every_kind_there_is_a_command_for_is_some_services_and_no_other():
     """JOB-09: what the driver interface can run and what an executor takes are the same kinds."""
     from interfaces.driver.host import jobs
-    assert set(executor.KINDS) == set(jobs.JOBS) and not set(executor.OF_A_RUN) & set(executor.OF_THE_USER)
-    assert all(set(how.of) <= set(executor.RUNS) for how in executor.OF_A_RUN.values()) and all(set(how.of) <= set(executor.USERS) for how in executor.OF_THE_USER.values())
+    assert set(executor.KINDS) == set(jobs.JOBS) and not set(executor.OF_A_RUN) & set(executor.OF_THE_STACK)
+    assert all(set(how.of) <= set(executor.RUNS) for how in executor.OF_A_RUN.values()) and all(set(how.of) <= set(executor.STACKS) for how in executor.OF_THE_STACK.values())
 
 
 @pytest.mark.parametrize("timeout", [30, 0.5], ids=["that ends", "killed at its timeout"])
@@ -327,18 +324,6 @@ def test_SVC_43_what_a_job_prints_once_it_is_to_be_killed_is_nobodys(world, monk
     _, service = world()
     said = service.over(service.start("suggest", "flood-then-answer", ""))
     assert said["error"]["kind"] == "too_large" and b"the answer" not in said["out"]
-
-
-def test_SVC_43_a_copy_has_a_limit_of_its_own_and_is_passed_on_as_the_service_takes_it(world, monkeypatch):
-    """user-tree: past what any other job may print; no more of it held here than HELD while the service takes none."""
-    monkeypatch.setattr(executor, "LIMIT", 1000)
-    monkeypatch.setattr(executor, "HELD", 100_000)
-    _, service = world(name="agent")
-    said = service.over(service.start("user-tree", "3000000"))
-    assert said["exit"] == 0 and len(said["out"]) == 3_000_000
-    monkeypatch.setitem(executor.KINDS, "user-tree", executor.KINDS["user-tree"]._replace(limit=1_000_000))
-    said = service.over(service.start("user-tree", "3000000"))
-    assert said["error"]["kind"] == "too_large" and len(said["out"]) <= 1_000_000
 
 
 def test_a_worker_is_sent_lines_and_its_answers_are_counted_anew_for_each(world, monkeypatch):

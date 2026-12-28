@@ -67,7 +67,7 @@ from pathlib import Path
 
 
 def start(run):
-    target = Path(run.env["HOME"]) / ".cache" / "stand-in" / "state"
+    target = Path("/var/lib/stand-in") / "state"
     {line}
     {start}
 
@@ -82,7 +82,7 @@ from pathlib import Path
 
 
 def start(run):
-    target = Path(run.env["HOME"]) / ".cache" / "stand-in" / "login"
+    target = Path("/var/lib/stand-in") / "login"
     {line}
 
 
@@ -98,7 +98,7 @@ from pathlib import Path
 
 
 def main():
-    target = Path.home() / ".cache" / "stand-in" / "state"
+    target = Path("/var/lib/stand-in") / "state"
     {line}
 
 

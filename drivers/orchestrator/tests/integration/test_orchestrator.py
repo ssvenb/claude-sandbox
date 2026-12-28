@@ -12,6 +12,7 @@ import threading
 import time
 
 import pytest
+from acceptance import entered
 from acceptance.delegation_service import DELEGATION, Container
 from acceptance.planning import runs_as
 from acceptance.services import AGENT, SANDBOX, host_environment, service_daemon
@@ -51,12 +52,13 @@ def world(tmp_path, short_tmp, monkeypatch):
     home = short_tmp / "h"
     monkeypatch.setenv("HOME", str(home))  # the session daemon's and the delegation service's, with its environment file
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
-    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # projects/, roles.json, settings.json, groups/ (SET-31): the sandbox's, by its environment file, and so the runs' (USR-24)
     host_environment(home, os.environ)
+    entered.lay(home, tmp_path)  # what is entered, which the services keep: projects/, roles.json, settings.json, groups/
     # HOME's session daemon: the sandbox service's, as its unit has it answer (INST-142).
     # What the stand-in run goes by is in the containers' own environment: a run's own is its plan's.
     daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}, root=made.root)
     runs_as([sys.executable, STUB], made.root)  # a run: the stand-in
+    credentials = service_daemon(home, ("credentials", "credentials"), dict(os.environ), root=made.root)  # which keeps the authentications
     agents = service_daemon(home, AGENT, dict(os.environ))  # which a session deleted for good is forgotten by (AGS-12)
     held = sessions.connect()
     env = dict(os.environ)
@@ -97,6 +99,7 @@ def world(tmp_path, short_tmp, monkeypatch):
             time.sleep(0.05)
         raise AssertionError(f"still: {read}")
     world = type("World", (), {})()
+    world.enter = lambda: entered.enter(home, tmp_path)  # what a test has changed since
     world.held, world.rpc, world.tool, world.until, world.tmp, world.container, world.checkout = held, rpc, tool, until, tmp_path, container, made
     world.env, world.mcp, world.executor = env, mcp, agents.beside
     yield world
@@ -111,7 +114,7 @@ def world(tmp_path, short_tmp, monkeypatch):
         for s in held.list():  # what of them still runs then goes with the test's block of ports (acceptance/services.py)
             held.remove(s["id"])
     finally:
-        for d in (agents, daemon):
+        for d in (agents, credentials, daemon):
             d.stop()
         standing.__exit__(None, None, None)
 
@@ -164,6 +167,7 @@ def test_DEV_87_a_start_or_resume_on_a_branch_whose_demo_another_session_holds_i
     (world.tmp / "projects/app.json").write_text(json.dumps({"group": "work", "plugins": {
         "with-demo": {"enabled": True, "command": "npm run dev", "port": 3000}}}))
     (world.tmp / "roles.json").write_text(json.dumps({"lead": {}, "coder": {"demo": True}}))
+    world.enter()
     started, failed = world.tool("start_session", project="app", role="coder", task="build it", branch="fix/x")
     assert not failed, started
     world.until(started["id"], lambda r: r["session"]["status"] == "idle")

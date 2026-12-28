@@ -5,21 +5,21 @@ import json
 
 import pytest
 
+from acceptance.entered import Kept
+
 GH = {"kind": "github-app", "auth": "poller"}
 
 
 @pytest.fixture
 def saving(ui):
     """save(hostTokens): PUT /api/groups/work with the group's tokens without a role: (status, said)."""
-    auth = ui.tmp / ".config/claude-sandbox/auth.json"
-    auth.write_text(json.dumps({"poller": {"type": "github-app", "appId": "7"}, "other": {"type": "github-app", "appId": "8"},
-                                "data": {"type": "gcp-service-account", "serviceAccount": "sa@p.iam.gserviceaccount.com"}}))
-    auth.chmod(0o600)
+    (Kept(ui.tmp) / "auth.json").write_text(json.dumps({"poller": {"type": "github-app", "appId": "7"}, "other": {"type": "github-app", "appId": "8"},
+                                                    "data": {"type": "gcp-service-account", "serviceAccount": "sa@p.iam.gserviceaccount.com"}}))
 
     def save(entries):
         got = ui("/api/groups/work", json.dumps({"plugins": {"token-auth": {"hostTokens": entries}}}).encode(), "PUT")
         return got.status, got.read().decode()
-    save.file = ui.tmp / ".config/claude-sandbox/groups/work.json"
+    save.file = Kept(ui.tmp) / "groups/work.json"
     return save
 
 

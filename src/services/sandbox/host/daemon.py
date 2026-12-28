@@ -7,7 +7,7 @@ holder.py, in a container of the run's own: contained.py), and every run's host 
 Its sessions' ops, the driver's alone (SBX-07, SVC-27):
 
     start(args, env, …)    {"session": summary, "new": whether it is}: a session of the run that run.sh's arguments `args` ask for, started with the
-                           environment `env`, or the live one of that run. The user's executor works the run out (the job `plan`, USR-02): its plan, taken
+                           environment `env`, or the live one of that run. The stack's executor works the run out (the job `plan`, USR-02): its plan, taken
                            apart (planned.py) for its two containers, and what the session is known by; `refused`, with why, where it cannot be. A session that
                            is no run, a test's, is started by its `argv`
     list, get(id), snapshot(id), prompt(id, …), tell(id, command), side(id, …), stop(id), remove(id)
@@ -68,8 +68,9 @@ only then (SBX-26).
     records(op, args?)                  the driver's: an operation of the storage port on what the driver
                                         interface keeps (DRIVERS): the runs' records and what the agents
                                         last offered (SBX-17, SBX-18), whose content is nothing to this service
-    settings(read | save, value? | remove | file, data)   the driver's: the user's settings read, or one of their files saved or removed
-                                        (USR-19), by the user's executor (settings.py); neither what is asked nor what is answered is looked at here
+    settings(read | save, value? | remove)   the driver's: the settings that the user has entered, read, saved or removed (USR-19), checked by the
+                                        stack's executor (settings.py); neither what is asked nor what is answered is looked at here
+    entered, changes(names)             the stack's executor's: those settings, and a stream of what of them changes (USR-04, USR-05)
     sweep                               the driver's, a stream: the sweep of the kept runs is its caller's, one
                                         at a time (conflict for another), until its connection ends (SBX-19)
     sweep_now, sweep_requests, sweep_said(id, line? | exit?)   the driver's: a sweep asked of the sweep's container (SBX-55; sweeps.py)
@@ -109,10 +110,10 @@ from services.interface.server import RUNS, Error, Run, Service, check_args, hun
 from services.sandbox.host import planned, reach, sandbox  # noqa: E402
 from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, PROCESS, RELAY, RUN, SESSION, Contained, container, secret  # noqa: E402
 from services.sandbox.host.renewing import Renewing  # noqa: E402
-from services.sandbox.host.settings import Settings  # noqa: E402
+from services.sandbox.host.settings import COLLECTION, Settings  # noqa: E402
 from services.sandbox.host.signing import Signing  # noqa: E402
 from services.sandbox.host.sweeps import Sweeps  # noqa: E402
-from services.interface.server.jobs import USERS, Failed  # noqa: E402
+from services.interface.server.jobs import STACKS, Failed  # noqa: E402
 from services.sandbox.host import sessions as held  # noqa: E402
 from services.sandbox.host.own import KEEPS, TIED, Own, run_id_of  # noqa: E402
 from services.sandbox.host.spec import FILE, Passing, Spec, bad_project_name, data_volume, project_name, secret_entry, unpacked, volume_entry  # noqa: E402
@@ -128,7 +129,7 @@ LOGS = "page-logs"  # in a run's directory: what each page server prints
 HOLDER = Path(__file__).resolve().parent / "holder.py"
 WORD = 2.0  # seconds a container's end waits for what its process says of it over its connection
 ABANDONED = 60.0  # seconds a plan handed waits for its run to be opened
-PLAN = 60.0  # seconds the user's executor has to work a run out (USR-02)
+PLAN = 60.0  # seconds the stack's executor has to work a run out (USR-02)
 PAGE_COMMAND = 20  # seconds a page command has (SBX-22)
 PAGE_SERVER = 900  # seconds a page server has to listen: its first start may build an image
 PAGE_PORTS = range(10000, 32768)  # what a page server is given one of: below those Linux gives a connection of its own accord
@@ -297,7 +298,7 @@ class Sandbox(Service):
         self.renewing = Renewing(self)
         self.signing = Signing(self)
         self.sweeps = Sweeps(self)
-        self.settings = Settings(self.jobs)
+        self.settings = Settings(self)
         self.carried: dict[str, sandbox.Carried] = {}  # by run: the latest asking for its container
         self.known: dict = {}  # which projects and project groups there are, as a driver said last (INST-136)
         self.swept: dict[str, threading.Event] = {}  # by run: the mirrors of runs that are over are gone (MIR-11)
@@ -377,7 +378,7 @@ class Sandbox(Service):
         """Its open runs, its sessions and what outlives them (sessions.py), the driver interface's records, and `tied`, by run: the
         containers tied to its session, {name: {"by": who registered it, "id": its own}} (_start), and of a plugin's process (start_process) `session`, `secret`, `keys`: those of its
         secret's values that are put anew (USR-13), and `serves`: the name by which the agent reaches it."""
-        return Storage("sandbox", {**RUNS, **held.KEEPS, **held.OF_RUNS, **DRIVERS, "tied": ("record", 1)}, env)
+        return Storage("sandbox", {**RUNS, **held.KEEPS, **held.OF_RUNS, **DRIVERS, **COLLECTION, "tied": ("record", 1)}, env)
 
     def working(self, run_id):
         return [LOGS]
@@ -668,20 +669,13 @@ class Sandbox(Service):
             return s.summary()
 
     def work_out(self, run_id: str, **asked) -> dict:
-        """USR-02, USR-04: what the user's executor makes of the run that a driver asked for (plan_job.py says what goes into it and what comes back), from that, the
-        run's record and the projects' files that the runs' records name; `refused` with what stands in its way."""
-        record, files = None, set()
-        for found in self.kept("record.list", collection="run-records"):
-            rec, why = found.get("value"), found["error"]["message"] if "error" in found else f"the record of run {found['key'][0]} holds no JSON object"
-            if isinstance(rec, dict):
-                record = rec if found["key"] == [run_id] else record
-                files |= {rec["file"]} if isinstance(rec.get("file"), str) else set()
-            elif found["key"] == [run_id]:  # SVC-69
-                raise Error("failed", why)
-            else:
-                self.log.warning(f"run {found['key'][0]}: its record cannot be read: {why}; a project's file it may name is taken as unknown")
+        """USR-02, USR-04: what the stack's executor makes of the run that a driver asked for (plan_job.py says what goes into it and what comes back), from that and the
+        run's record; `refused` with what stands in its way."""
+        found = self.kept("record.get", collection="run-records", key=[run_id]) if run_id else None
+        if found is not None and not isinstance(found["value"], dict):  # SVC-69
+            raise Error("failed", f"the record of run {run_id} holds no JSON object")
         try:
-            return self.jobs.run("plan", [], timeout=PLAN, input=json.dumps({**asked, "record": record, "files": sorted(files)}))
+            return self.jobs.run("plan", [], timeout=PLAN, input=json.dumps({**asked, "record": found and found["value"]}))
         except Failed as e:
             raise Error("refused", e.message) from None
 
@@ -857,8 +851,8 @@ class Sandbox(Service):
             sid, kept = self._session_of(run)
             run.state.update(spec=self.specs[run.id].dump(), staged=False, error=None, job=None, pages={}, mirror=None, declared=None,
                              go=None, volumes={}, files=[], container=None, session=sid)
-            if kept and kept["follow"]:  # what of its plan is renewed with the user's files (USR-13)
-                run.state["follow"] = {"files": kept["follow"], "user": kept["user"], "held": kept["files"]}
+            if kept and kept["follow"]:  # what of its plan is put anew (USR-13)
+                run.state["follow"] = kept["follow"]
             (run.dir / LOGS).mkdir(mode=0o700, exist_ok=True)
         self.staged[run.id] = threading.Event()
         self.loaded[run.id] = threading.Event()
@@ -958,7 +952,7 @@ class Sandbox(Service):
             raise Error("failed", why) from None
         finally:
             self.starting.discard(run.id)
-        if f"{USERS}@{run.id}" not in self.jobs.executors and not job.done:
+        if f"{STACKS}@{run.id}" not in self.jobs.executors and not job.done:
             self.coming[run.id] = time.monotonic() + RESTARTED
 
     @staticmethod
@@ -1182,7 +1176,7 @@ class Sandbox(Service):
             return ""
 
     def connected(self, identity: str) -> None:
-        if identity == USERS:
+        if identity == STACKS:
             self.renewing.connected()
         else:
             self.coming.pop(identity.partition("@")[2], None)
@@ -1620,9 +1614,9 @@ class Sandbox(Service):
         sid, over = run.state["session"], Error("refused", f"{who_} may not start a process: its run's session has ended")
         of = f"{sid}-{its}-{name}"
         at, value = container(PROCESS, of), secret(PROCESS, of)
-        renewed = (run.state.get("follow") or {}).get("held") or {}
-        keys = {path: renewed[path][0] if path in renewed else f"own-{n}" for n, path in enumerate(plan)}  # as the executor's: what is put anew is put by its key
-        entry = {"by": who_, "session": sid, "secret": value, "keys": [k for path, k in keys.items() if path in renewed and path.startswith(f"{planned.FURTHER}/")], **({"serves": its} if serves else {})}
+        renewed = {f["path"]: f["key"] for f in run.state.get("follow") or []}
+        keys = {path: renewed.get(path, f"own-{n}") for n, path in enumerate(plan)}  # as the executor's: what is put anew is put by its key
+        entry = {"by": who_, "session": sid, "secret": value, "keys": [k for path, k in keys.items() if path in renewed], **({"serves": its} if serves else {})}
         with self.turn_of(f"{run.id} {PROCESS}"):  # one after the other
             tied = self._tied(run.id)
             before, why = tied.get(at), None
@@ -1831,7 +1825,7 @@ class Sandbox(Service):
             self.sweeping = False
 
     def agent_command(self, call, command, login, env=None, build=False):
-        """SBX-57: an agent's code's without a run, which only the user's executor starts; not a plugin's."""
+        """SBX-57: an agent's code's without a run, which only the stack's executor starts; not a plugin's."""
         if not call.caller.identity.startswith("agent:"):
             raise Error("refused", f"{call.caller.identity} may not call agent_command: it is an agent's")
         its = self.signing.command(call.caller.name, command, env or {}, login, build, lambda: call.closed.is_set() or self.stopping.is_set())

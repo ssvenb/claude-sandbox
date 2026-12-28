@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { message } from '../../../api/client';
 import { getSuggestions } from '../../../api/sessions';
-import type { Json, SettingSpec } from '../../../api/types';
+import type { Json, JsonObject, SettingSpec } from '../../../api/types';
 import type { ControlProps } from '../Control';
 import { useForm } from '../FormContext';
 import { isObject, type Slot, type Value } from '../slots';
@@ -45,6 +45,9 @@ function useSuggestions(items: SettingSpec): string[] | string | undefined {
   return got;
 }
 
+/** What a form draws under the fields of an object of its list (an authentication's part at Google), by what the object holds. */
+export const UnderItem = createContext<((o: JsonObject) => ReactNode) | null>(null);
+
 /** An object in a list: its name (and the choice it was given first: an auth's type) on a row to
  *  click, its fields folded under it. A new one, nameless yet, starts unfolded. */
 function Item({ items, v, i, slot, name, drop, up, grouped }: { items: SettingSpec; v: Json; i: number; slot: Slot; name: string; drop: () => void; up?: () => void; grouped: boolean }) {
@@ -54,6 +57,7 @@ function Item({ items, v, i, slot, name, drop, up, grouped }: { items: SettingSp
   const kind = !grouped && items.fields?.find(f => f.type === 'enum' && f.key && typeof o[f.key] === 'string');
   const [open, setOpen] = useState(!named);
   const body = useId();
+  const under = useContext(UnderItem);
   return (
     <div className={'item' + (open ? ' open' : '')}>
       <div className="head">
@@ -68,6 +72,7 @@ function Item({ items, v, i, slot, name, drop, up, grouped }: { items: SettingSp
       <div className="fold" id={body} inert={!open}>
         <div>
           <ObjectFields spec={items} slot={slot} name={`${name}.${i}`} set={(x: Value) => slot.set(x ?? {})} keepEmpty />
+          {under?.(o)}
         </div>
       </div>
     </div>

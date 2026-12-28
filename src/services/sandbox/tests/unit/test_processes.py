@@ -18,9 +18,9 @@ from services.interface import server, wire
 from services.sandbox.host import contained, daemon as sandbox_daemon, planned, process
 
 RUN = "0a1b2c-1a2b3c4d"
-TOKEN = f"{planned.FURTHER}/g/subject-token"
+TOKEN = f"{planned.FURTHER}/g/token"
 PLAN = {"files": [{"path": p, "data": base64.b64encode(t).decode()} for p, t in (("settings/g/credential", b"c"), (TOKEN, b"first"), ("host/OTHER", b"o"))], "paths": {}, "user": {},
-        "follow": [{"entry": "g", "path": "/home/u/token", "version": 1}]}
+        "follow": [{"entry": "g", "path": TOKEN, "version": 1}]}
 
 
 @pytest.fixture
@@ -218,13 +218,13 @@ def of_plan(sb, name: str) -> dict:
     return {f["path"]: handed[f["key"]] for f in json.loads(handed["plan"])["files"]}
 
 
-def test_USR_13_a_renewed_file_is_put_anew_in_the_processes_that_were_handed_it_and_in_no_other(sb):
+def test_USR_13_a_token_signed_anew_is_put_in_the_processes_that_were_handed_it_and_in_no_other(sb):
     files = {"settings/g/credential": b"c", TOKEN: b"first"}
     has, other = sb.p.start_process("has", ["/w"], files), sb.p.start_process("other", ["/w"], {"host/OTHER": b"o"})
     assert of_plan(sb, has) == {p: t.decode() for p, t in files.items()} and of_plan(sb, other) == {"host/OTHER": "o"}
     run = sb.svc.runs[RUN]
     with run.lock:
-        assert planned.renew({"files": run.state["follow"]["held"]}, {TOKEN: base64.b64encode(b"second").decode()}, lambda key, data: sb.svc.renew(run, key, data))
+        sb.svc.renew(run, run.state["follow"][0]["key"], b"second")
     assert of_plan(sb, has) == {"settings/g/credential": "c", TOKEN: "second"} and of_plan(sb, other) == {"host/OTHER": "o"}
     assert "second" in [f.read_text() for f in (sb.home / wire.STATE / "sessions/secrets" / f"{sb.sid}-executor").iterdir()]
 

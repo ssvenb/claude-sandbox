@@ -127,3 +127,54 @@ def auth_file(sb, entries):
     path.write_text(json.dumps(entries))
     path.chmod(0o600)
     return path
+
+
+def keep_login(home, agent, login) -> None:
+    """The agent service of that home keeps this login of the agent (AGS-08), as a sign-in left it."""
+    from orchestration.host.storage import Storage
+    data = login if isinstance(login, str) else json.dumps(login)
+    Storage("agent", {"logins": ("blob", 1)}, {"HOME": str(home)}).ask("blob.put", {"collection": "logins", "key": [agent], "data": data.encode()})
+
+
+@pytest.fixture
+def kept_login(monkeypatch):
+    """What a provider asks the agent service for its login (interfaces/service/host/provider.py: kept(), login()), stood in for: `.text` the one that is kept, `.version` its version, `.puts` those that
+    were put in its place, `.locked()` whether its lock is held now, `.waiting` how many wait for that; `.down` has it refuse to keep another."""
+    from interfaces.service.host import provider
+    lock = threading.Lock()
+
+    class Kept:
+        text, waiting, down = None, 0, False
+
+        def __init__(self):
+            self.puts, self.lock, self.locked = [], lock, lock.locked
+
+        @property
+        def version(self):
+            return None if self.text is None else f"v{hash(self.text)}"
+    its = Kept()
+
+    class Login:
+        def __init__(self):
+            its.waiting += 1
+            lock.acquire()
+            its.waiting -= 1
+            self.text, self.version = its.text, its.version
+
+        def put(self, text):
+            assert lock.locked()
+            if its.down:
+                raise RuntimeError("the agent service does not answer")
+            its.puts.append(text)
+            its.text = text
+            self.version = its.version
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            lock.release()
+    monkeypatch.setattr(provider, "login", Login)
+    monkeypatch.setattr(provider, "kept", lambda: {"login": its.text, "version": its.version})
+    monkeypatch.setattr(provider, "in_job", True)
+    return its

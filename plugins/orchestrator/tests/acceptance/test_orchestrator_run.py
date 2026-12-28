@@ -17,6 +17,7 @@ import pytest
 from support.harness import REPO, FakeDocker
 from acceptance import on_its_own
 from acceptance.checkout import BASE, TOK
+from acceptance.entered import of_the_project
 from acceptance.services import (ADDRESSES, PORTS, StandIn, addresses, agents_creates, host_environment, manifest, needs_services, prepare, settings_of,
                                  shown, where_to_look)
 
@@ -51,11 +52,10 @@ def run_sh(sb, short_tmp, credentials_service):
     auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps(TOK))
     auth.chmod(0o600)
-    settings_of(sb)
 
     def run(*args, config, **env):
         sb.config(config)
-        done = subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
+        done = subprocess.run([*runs.command(), *of_the_project(args)], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
                               timeout=90, check=False)
         done.created = agents_creates(FakeDocker(sb.tmp / "fake-docker").calls())
         return done

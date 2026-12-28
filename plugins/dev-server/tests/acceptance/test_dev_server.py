@@ -9,12 +9,11 @@ import os
 import signal
 import subprocess
 import time
-from pathlib import Path
 
 import pytest
 from common.host import Die
 from support import stages
-from support.harness import REPO, load
+from support.harness import REPO, load, settings_folder
 
 PLUGIN = REPO / "plugins/dev-server"
 COMMAND = "npm run dev -- --host 0.0.0.0 --port 5173"
@@ -30,15 +29,14 @@ def passed(stage) -> dict:
 def items(sb):
     """The runs' demos as the web UI gets them: dev-server's source `demos`, as the polling service runs
     it (a job of the project's configuration without a role), its `live` items (DEV-60, DATA-09)."""
-    from support.harness import host_config
     from support.plugins import job, view_env
-    env = sb._env({})
-    projects = host_config.projects_dir(env)
+    projects = settings_folder(sb.env) / "projects"
     projects.mkdir(parents=True, exist_ok=True)
-    config = json.loads(Path(env["PROJECT_CONFIG_FILE"]).read_text()) if env.get("PROJECT_CONFIG_FILE") else {}
+    config = json.loads((projects / "project.json").read_text())
     config.setdefault("plugins", {}).setdefault("dev-server", {})["enabled"] = True  # its source runs where it is on
     (projects / "project.json").unlink(missing_ok=True)
     (projects / "project.json").write_text(json.dumps(config))
+    sb.enter()
     said = job(view_env(sb, {}), "source", "project", "dev-server", "demos", "30")
     assert "ok" in said, f"dev-server's source failed: {said}"
     return (said["ok"] or {}).get("live", [])

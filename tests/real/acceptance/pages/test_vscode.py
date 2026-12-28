@@ -10,6 +10,7 @@ import pytest
 from support.harness import load
 
 from acceptance import real_docker, vscode_code
+from acceptance.entered import Kept
 
 access = load("tests/real/acceptance/pages/test_vscode_access.py")
 vscode_run = access.vscode_run
@@ -120,7 +121,7 @@ def test_WEB_22_behind_the_sign_in_vs_code_gets_none_of_the_sign_ins_cookies(own
     docker.parent.mkdir()
     docker.write_text(vscode_run.DOCKER)
     docker.chmod(0o755)
-    (home / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"vs-code": {"enabled": True}}}))
+    (Kept(home) / "projects/proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"vs-code": {"enabled": True}}}))
     env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_run.engine(docker)}
     (home / "engine.sock").symlink_to(env["DOCKER_HOST"].removeprefix("unix://"))
     started = server("--port", 0, "--allow-host", "box.example.com", env={**env, "SANDBOX_WEB_SUBDOMAINS": "1"})

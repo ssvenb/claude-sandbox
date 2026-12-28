@@ -8,6 +8,8 @@ let server: ReturnType<typeof serve>;
 let notices: ReturnType<typeof answering>;
 let tab: { location: { href: string }; close: () => void; opener?: unknown };
 const dialog = (name: string) => screen.getByRole('heading', { name, hidden: true }).closest('dialog')!;
+/** Whether it is asked to sign in. */
+const asked = () => { const h = screen.queryByRole('heading', { name: 'Signed out', hidden: true }); return !!h && h.closest('dialog')!.open; };
 const button = (name: string) => screen.getAllByRole('button', { name, hidden: true });
 /** What the dashboard always holds, and the agent's row in the Agents settings. */
 const drawn = async () => {
@@ -17,7 +19,7 @@ const drawn = async () => {
 
 describe('SignIn', () => {
   beforeEach(() => {
-    server = serve({ 'GET /api/agents/an-agent/sign-in-status': { signedIn: true }, 'POST /api/agents/an-agent/sign-in': { warning: '' },
+    server = serve({ 'GET /api/sign-ins': { agents: [{ name: 'an-agent', code: 'asked', used: true }] }, 'GET /api/agents/an-agent/sign-in-status': { signedIn: true }, 'POST /api/agents/an-agent/sign-in': { warning: '' },
                      'POST /api/agents/an-agent/sign-in/start': { url: 'https://example.com/x' } });
     vi.stubGlobal('fetch', server.fetch);
     notices = answering();
@@ -94,6 +96,20 @@ describe('SignIn', () => {
     expect(dialog('Sign in to An Agent').textContent).toContain('was not built');
   });
 
+  it('takes no code before the server waits for one, which would refuse it', async () => {
+    const answer = steps();
+    await drawn();
+    await act(async () => { fireEvent.click(button('Sign in to An Agent')[0]!); });
+    expect(signInButton().disabled).toBe(true);
+    await answer.say({ url: 'https://example.com/x' });
+    await answer.end();
+    expect(signInButton().disabled).toBe(false);
+    await act(async () => { fireEvent.click(button('Cancel')[0]!); });
+    steps();
+    await act(async () => { fireEvent.click(button('Sign in to An Agent')[0]!); });
+    expect(signInButton().disabled).toBe(true);  // the one before is over
+  });
+
   it('sends the code, and closes once it is taken', async () => {
     await drawn();
     fireEvent.click(button('Sign in to An Agent')[0]!);
@@ -126,16 +142,59 @@ describe('SignIn', () => {
   it('asks to sign in again when the server is signed out, and a No holds until it is signed in once more', async () => {
     server.routes['GET /api/agents/an-agent/sign-in-status'] = { signedIn: false };
     await drawn();
-    expect(dialog('Signed out').open).toBe(true);
+    expect(asked()).toBe(true);
     fireEvent.click(button('Not now')[0]!);
-    expect(dialog('Signed out').open).toBe(false);
+    expect(asked()).toBe(false);
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(dialog('Signed out').open).toBe(false);
+    expect(asked()).toBe(false);
     server.routes['GET /api/agents/an-agent/sign-in-status'] = { signedIn: true };
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     server.routes['GET /api/agents/an-agent/sign-in-status'] = { signedIn: false };
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(dialog('Signed out').open).toBe(true);
+    expect(asked()).toBe(true);
+  });
+
+  it('asks nothing, and checks nothing, of an agent that no project group runs on its login (WEB-47)', async () => {
+    server.routes['GET /api/sign-ins'] = { agents: [{ name: 'an-agent', code: 'asked', used: false }] };
+    server.routes['GET /api/agents/an-agent/sign-in-status'] = { signedIn: false };
+    render(<SignIn agent="an-agent" label="Sign in to An Agent" />);
+    await act(async () => {});
+    expect(asked()).toBe(false);
+    expect(server.calls.map(c => c[0])).toEqual(['GET /api/sign-ins']);
+  });
+
+  describe('that shows a code (WEB-344)', () => {
+    beforeEach(() => { server.routes['GET /api/sign-ins'] = { agents: [{ name: 'an-agent', code: 'shown', used: true }] }; });
+
+    it("shows the code and the page's link, asks for none, and closes once it is through", async () => {
+      const answer = steps();
+      await drawn();
+      await act(async () => { fireEvent.click(button('Sign in to An Agent')[0]!); });
+      expect(window.open).not.toHaveBeenCalled();
+      expect(screen.queryByRole('textbox', { hidden: true })).toBeNull();
+      await answer.say({ url: 'https://example.com/device', code: 'WDJB-MJHT' });
+      expect(screen.getByLabelText('Code to type in').textContent).toBe('WDJB-MJHT');
+      const link = screen.getByRole('link', { name: 'sign-in page', hidden: true });
+      expect([link.getAttribute('href'), link.getAttribute('target')]).toEqual(['https://example.com/device', '_blank']);
+      expect(screen.queryByRole('button', { name: 'Sign in', hidden: true })).toBeNull();
+      expect(dialog('Sign in to An Agent').open).toBe(true);
+      await answer.say({ warning: '' });
+      await answer.end();
+      expect(dialog('Sign in to An Agent').open).toBe(false);
+      expect(notices.info).toEqual(['Signed in on the server.']);
+    });
+
+    it('says why it failed, and stays', async () => {
+      const answer = steps();
+      await drawn();
+      await act(async () => { fireEvent.click(button('Sign in to An Agent')[0]!); });
+      await answer.say({ url: 'https://example.com/device', code: 'WDJB-MJHT' });
+      await answer.say({ error: 'the sign-in left no login' });
+      await answer.end();
+      expect(screen.getAllByRole('alert', { hidden: true }).map(a => a.textContent)).toContain('the sign-in left no login');
+      expect(dialog('Sign in to An Agent').open).toBe(true);
+      expect(screen.queryByLabelText('Code to type in')).toBeNull();
+    });
   });
 
   it("says in the agent's row whether the server is signed in, again once a code was taken", async () => {

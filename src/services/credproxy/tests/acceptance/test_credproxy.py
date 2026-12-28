@@ -22,7 +22,8 @@ from pathlib import Path
 import pytest
 
 from acceptance.credproxy import (Upstream, call, close_run, declared, missing, ok, open_run, request, serve, served)
-from acceptance.services import CREDPROXY, EXECUTOR, Daemon, Executor, RunsExecutor, has_executor, manifest
+from acceptance import entered, services
+from acceptance.services import CREDPROXY, EXECUTOR, SANDBOX, Daemon, Processes, RunsExecutor, UsersExecutor, has_executor, holds, manifest, stand_in_docker, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -64,7 +65,12 @@ def provider(options, core):
                 raise RuntimeError("Your login lapsed: sign in again on the dashboard")
             if mode == "slow":
                 time.sleep(120)
+            if options.get("credential"):
+                return {"Authorization": "Bearer " + core.credential(options["credential"], ("an-agent-token",), {"an-agent-token": ["token"]})["token"]}
             return {"Authorization": "Bearer from-provider"}
+
+        def reuse(self):
+            return {"seconds": 3000, "files": {}} if options.get("credential") else None
     return Headers()
 '''
 
@@ -74,7 +80,9 @@ def tree(tmp_path_factory):
     """A checkout of the test's own: a plugin `prov` and an agent `mine`, each with provider.py."""
     from acceptance.checkout import stood_in
     copy = stood_in(tmp_path_factory.mktemp("credproxy") / "checkout")
-    copy.plugin("prov", {"priority": 50, "scope": "project"}, "def register(api):\n    pass\n")
+    copy.plugin("prov", {"priority": 50, "scope": "project", "authTypes": {
+        "api-key": {"required": ["key"], "optional": [], "secrets": ["key"]},
+        "oauth2-client": {"required": ["tokenUrl", "clientId", "clientSecret"], "optional": ["audience"], "secrets": ["clientSecret"]}}}, "def register(api):\n    pass\n")
     (copy.plugins / "prov" / "provider.py").write_text(PROVIDER)
     mine = copy.agents / "mine"
     mine.mkdir()
@@ -245,31 +253,57 @@ def refused(said, *named) -> str:
     return message
 
 
+class Kept:
+    """The services that keep what the user has entered, and the stack's executor, which has it from them, in `home`: `.enter(entries)` the authentications there are from now on."""
+
+    def __init__(self, home, tree, docker: dict):
+        self.home, env = home, {**os.environ, "HOME": str(home)}
+        self.daemons = [Daemon(home, {**env, **docker}, name=SANDBOX[1], folder=SANDBOX[0], root=tree.root).start(), Daemon(home, env, root=tree.root).start()]
+        self.executor = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}, root=tree.root).start()
+        self.entries = {"mine": {"type": "api-key", "key": "of-the-run"}, "nobodys": {"type": "api-key", "key": "of-another-project"}}
+        self.enter()
+
+    def enter(self, **more) -> None:
+        self.entries = {name: entry for name, entry in {**self.entries, **more}.items() if entry is not None}
+        folder = self.home / ".config/claude-sandbox"
+        new = folder / "auth.json.new"
+        new.write_text(json.dumps(self.entries))
+        new.chmod(0o600)
+        new.replace(folder / "auth.json")
+        entered.enter(self.home, folder)
+
+    def close(self) -> None:
+        for one in (self.executor, *self.daemons):
+            one.stop()
+
+
 @pytest.fixture
-def users(home, proxyd):
-    """The user's executor, the test: it has the authentications `.entries`, whatever a run may use of them; `.files.gets` which it was asked for."""
-    with Executor(home, CREDPROXY[1]) as ex:
-        ex.entries = {"mine": {"type": "api-key", "key": "of-the-run"}, "nobodys": {"type": "api-key", "key": "of-another-project"}}
-        ex.files.gives = lambda name: {"get": name, "entry": ex.entries[name], "files": {}, "host_files": {}} if name in ex.entries else {"get": name, "error": "none"}
-        yield ex
+def users(home, tree, proxyd):
+    with stand_in_docker() as docker:
+        kept = Kept(home, tree, docker)
+        yield kept
+        kept.close()
 
 
 @pytest.mark.parametrize("by", ["credential", "provider"])
 @pytest.mark.parametrize("who", [f"plugin:prov@{RUN}", f"agent:mine@{RUN}"])
 def test_CPX_09_a_route_on_an_authentication_the_runs_configuration_does_not_name_is_refused(home, tree, proxyd, users, upstream, by, who):
     """CPX-09, SVC-33: the run was opened with the one authentication its configuration names (`user.entries`). Its code asks to serve a route that names another one of the user's, by `auth.credential` or in its provider's
-    options, beside a sound route: refused, naming the route and the entry; none of the routes is served, and the user's executor is asked for nothing; the sound route alone is served."""
+    options, beside a sound route: refused, naming the route and the entry; none of the routes is served, and the stack's executor is asked for nothing: it is not there, and the refusal does not wait for it (JOB-06); the sound route alone is served once it is back."""
     env = run_env(home)
     open_run(up(proxyd).home, RUN, env, entries=["mine"])
     auth = {"credential": "nobodys"} if by == "credential" else {"provider": str(tree.agents / "mine/provider.py"), "options": {"credential": "nobodys", "log": "/dev/null"}}
     sound = route("sound", upstream.url, auth={"credential": "mine"})
+    users.executor.stop()
+    began = time.monotonic()
     for routes in ([sound, route("theft", upstream.url, port=18081, auth=auth)], [route("theft", upstream.url, auth=auth)]):
         said, made = serve(home, who, "a-set", routes, env)
         refused(said, "theft", "nobodys")
         assert made == {}, f"CPX-09: served though refused: {made}"
-    assert "nobodys" not in users.files.gets, f"CPX-09: the user's executor was asked for it: {users.files.gets}"
+    assert time.monotonic() - began < 8, "CPX-09: the stack's executor was waited for"
+    users.executor.start()
     door = served(home, who, "a-set", [sound], env)["sound"]
-    assert request(door).status == 200 and upstream.seen[-1]["headers"]["authorization"] == "Bearer of-the-run"
+    assert until(lambda: request(door).status == 200, 30, 0.5) and upstream.seen[-1]["headers"]["authorization"] == "Bearer of-the-run"
 
 
 def test_CPX_09_a_run_whose_configuration_names_none_may_use_none(home, proxyd, users, upstream):
@@ -280,8 +314,8 @@ def test_CPX_09_a_run_whose_configuration_names_none_may_use_none(home, proxyd, 
     open_run(home, OTHER, env, entries=["mine"])
     routes = [route("api", upstream.url, auth={"credential": "mine"})]
     refused(serve(home, f"plugin:prov@{RUN}", "a-set", routes, env)[0], "api", "mine")
-    assert users.files.gets == []
-    assert request(served(home, f"plugin:prov@{OTHER}", "a-set", routes, env)["api"]).status == 200
+    door = served(home, f"plugin:prov@{OTHER}", "a-set", routes, env)["api"]
+    assert until(lambda: request(door).status == 200, 30, 0.5)
 
 
 def test_CPX_09_the_limit_holds_after_a_restart_of_the_service(home, proxyd, users, upstream):
@@ -310,7 +344,7 @@ def test_CPX_10_an_upstream_on_the_hosts_loopback_is_refused_with_the_remedy(hom
 def test_CPX_10_an_authentication_whose_tokenUrl_is_on_the_hosts_loopback_is_refused(home, proxyd, users, upstream):
     """CPX-10: the authentication a route names mints its token at a `tokenUrl` on the host's loopback: refused with the remedy, naming the route and the address, and nothing of the entry's secret."""
     env = run_env(home)
-    users.entries["minting"] = {"type": "oauth2-client", "tokenUrl": "http://localhost:8099/token", "clientId": "c", "clientSecret": "s3cr3t-of-the-entry"}
+    users.enter(minting={"type": "oauth2-client", "tokenUrl": "http://localhost:8099/token", "clientId": "c", "clientSecret": "s3cr3t-of-the-entry"})
     open_run(up(proxyd).home, RUN, env, entries=["minting"])
     said, made = serve(home, f"plugin:prov@{RUN}", "a-set", [route("api", upstream.url, auth={"credential": "minting"})], env)
     message = refused(said, "api", "localhost:8099", "host.docker.internal", "bridge")
@@ -427,5 +461,32 @@ def test_CPX_04_a_provider_running_past_30_s_answers_502_without_relaying(proxyd
     assert upstream.seen == []
     ran = {e["pid"] for e in log_of(log)}
     assert ran and proxyd.proc.pid not in ran, f"CPX-05: {log_of(log)}"
-    from acceptance.services import alive, until
-    assert until(lambda: not any(alive(p) for p in ran), 10), f"SVC-42: the provider's job {ran} was not killed"
+    assert until(lambda: not any(services.alive(p) for p in ran), 10), f"SVC-42: the provider's job {ran} was not killed"
+
+
+# --- CPX-03: a provider whose options name an authentication ------------------------------------------------------------
+
+def test_CPX_03_USR_05_a_changed_entry_goes_with_the_very_next_request_and_an_unchanged_one_asks_no_provider(home, tree, proxyd, users, jobs, upstream, short_tmp):
+    """CPX-03, USR-04, USR-05: a route's provider whose options name an authentication (`credential`), which says that its credential holds for 50 minutes: it is handed the entry as the credentials service keeps it, and reused for as long as that is the same;
+    saved anew, the very next request goes with the new one, each time; gone, a request is answered 502 and nothing relayed. The token is on no command line, in no environment and in nothing the proxy or the executor says."""
+    tokens = [f"secret-{os.urandom(12).hex()}" for _ in range(3)]
+    env = run_env(home)
+    log, _mode, auth = provided(tree, home, "agent", short_tmp)
+    with Processes() as seen:
+        users.enter(tok={"type": "an-agent-token", "token": tokens[0]})
+        open_run(up(proxyd).home, RUN, env, entries=["tok"])
+        ok(services.open_run(home, RUN, env, SANDBOX[1], agent="mine", plugins=[]), "open_run on the sandbox service, which else refuses the run's executor for good (JOB-13)")
+        jobs.start()  # anew: the one that the fixture started may have asked that service before the run was open there
+        door = served(home, f"agent:mine@{RUN}", "an-agent", [route(upstream=upstream.url, auth={**auth, "options": {**auth["options"], "credential": "tok"}})], env)["api"]
+        assert until(lambda: request(door).status == 200, 30, 0.5), f"CPX-03: {request(door)}"
+        for n, held in enumerate(tokens):
+            users.enter(tok={"type": "an-agent-token", "token": held}, other={"type": "api-key", "key": f"k{n}"})
+            assert request(door).status == 200 and upstream.seen[-1]["headers"]["authorization"] == f"Bearer {held}", f"CPX-03: the request after the entry changed (the {n}. time) goes with the token of before"
+            asked = len(log_of(log))
+            assert request(door).status == 200 and len(log_of(log)) == asked, "CPX-03: the provider is asked again though its entry is the same"
+        relayed = len(upstream.seen)
+        users.enter(tok=None)
+        assert request(door).status == 502 and len(upstream.seen) == relayed, "CPX-03: relayed though the entry is gone"
+    everywhere = "\n".join([*seen.lines, *seen.environs, proxyd.said(), users.executor.said(), jobs.said()])
+    for held in tokens:
+        assert not holds(everywhere, held), "SEC-91: the token is on a command line, in an environment or in a log"

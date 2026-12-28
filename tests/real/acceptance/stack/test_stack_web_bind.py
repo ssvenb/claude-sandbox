@@ -11,14 +11,13 @@ import pytest
 
 from acceptance import stack_host
 from real.acceptance.stack import web_stack
-from acceptance.stack_host import HOME, NAME, Up
+from acceptance.stack_host import Up
 from real.acceptance.stack.stack_runs import container, names
 from real.acceptance.stack.test_stack_web import socket_said
 from real.acceptance.stack.web_stack import DEMO, DEMOS, MARK, PORT, SERVER, WEB, addresses, answered, asked, has, listening, opens, published, settled, update_command, web_run, without_runs
 
 ADDRESS, HOST, OTHER = "10.98.7.6", "vpn.box", "other.box"
-EXTRA = f"{HOME}/files of $a project's"  # a name that a shell takes for something else unless it is quoted
-FLAGS = ("--bind", HOST, "--allow-host", OTHER, "--mount", EXTRA)
+FLAGS = ("--bind", HOST, "--allow-host", OTHER, "--env", "MY_SECRET")
 THERE = f"ip address replace {ADDRESS}/32 dev eth0; grep -q {HOST} /etc/hosts || echo {ADDRESS} {HOST} >>/etc/hosts"
 
 
@@ -29,10 +28,9 @@ def host():
     try:
         web_stack.with_a_run(h)
         h.sh(THERE)
-        h.sh(f"mkdir -p {shlex.quote(EXTRA)}; echo '{{}}' >{HOME}/.claude.json", user=NAME)
         h.prepared = h.install_host()
         assert h.prepared.status == 0, h.prepared.said
-        h.installed = h.install_web(*FLAGS)
+        h.installed = h.install_web(*FLAGS, env={"MY_SECRET": "of-nina-alone"})
         yield h
     finally:
         h.close()
@@ -92,10 +90,10 @@ def test_WEB_331_the_port_of_a_demo_that_is_over_is_closed(stack):
 
 
 def test_WEB_335_the_command_that_updates_it_has_the_flags(stack):
-    """WEB-335, INST-161: `./install.sh` as the web UI gives it has `--bind`, `--allow-host` and `--mount`, each value as it was typed, HOST by its name; pasted into a shell, a value with a space, a `$` and a quote is that value again."""
+    """WEB-335, INST-161: `./install.sh` as the web UI gives it has `--bind`, `--allow-host` and `--env`, each value as it was typed, HOST by its name, the variable by its name and not by what it holds."""
     words = update_command(at_host(stack, "/api/server"))
     lacking = [f for f, v in zip(FLAGS[::2], FLAGS[1::2]) if not has(words, f, v)]
-    assert not lacking, f"WEB-335: without {lacking}: {words}"
+    assert not lacking and not [w for w in words if "of-nina-alone" in w], f"WEB-335: without {lacking}: {words}"
 
 
 def test_SEC_122_STK_28_the_flags_reach_no_container_but_the_web_uis(stack):
@@ -158,8 +156,8 @@ def test_STK_17_a_port_that_is_taken_there_stops_it_naming_the_port(stack):
 
 
 def test_STK_31_at_a_boot_without_the_address_all_but_the_web_server_run_and_it_follows_the_address(stack):
-    """STK-31, STK-03, USR-22: the machine boots and HOST's address is not there: every other container of the stack runs, the web driver among them, and the web server does not. While it waits, ~/.claude.json is replaced as Claude Code replaces it. The address comes up, and within 60 s the web server is there at it, asked for by nobody, and not at another;
-    and it alone was started: every other container is the one of before, the user's executor among them, whose jobs would end with it."""
+    """STK-31, STK-03: the machine boots and HOST's address is not there: every other container of the stack runs, the web driver among them, and the web server does not. The address comes up, and within 60 s the web server is there at it, asked for by nobody, and not at another;
+    and it alone was started: every other container is the one of before, the stack's executor among them, whose jobs would end with it."""
     without_runs(stack.h)
     stack.reboot()
     assert ADDRESS not in stack.sh("hostname -I"), "the check itself: the address is there after the boot"
@@ -171,7 +169,6 @@ def test_STK_31_at_a_boot_without_the_address_all_but_the_web_server_run_and_it_
     assert opens(stack.h, [("127.0.0.1", PORT)]) == [], "STK-31: it is at another address"
     settled(stack.h)
     others = stack.h.ids()
-    stack.sh(f"echo '{{\"mcpServers\": {{}}}}' >{HOME}/.claude.json.tmp && mv {HOME}/.claude.json.tmp {HOME}/.claude.json", user=NAME)
     stack.sh(THERE)
     began = time.monotonic()
     assert stack.until(lambda: opens(stack.h, [(ADDRESS, PORT)]), 120, 1), f"STK-31: no web server {time.monotonic() - began:.0f} s after the address came up\n{stack.sh('journalctl --no-pager -b -o cat -u claude-sandbox-stack.service')[-2000:]}"
@@ -206,7 +203,7 @@ def test_INST_102_INST_161_WEB_336_the_next_run_goes_by_its_own_flags_alone(stac
     for flag, value in (("--bind", HOST), ("--allow-host", OTHER)):
         lines = [ln for ln in done.said.splitlines() if re.search(rf"(^|\W){flag}\W+{value}\b", ln)]
         assert len(lines) == 1, f"INST-161: {flag}: {lines}\n{done.said[-1500:]}"
-    assert len([ln for ln in done.said.splitlines() if re.search(r"(^|\W)--mount\W.*project", ln)]) == 1, f"INST-161: --mount: {done.said[-1500:]}"
+    assert len([ln for ln in done.said.splitlines() if re.search(r"(^|\W)--env\W+MY_SECRET\b", ln)]) == 1 and "of-nina-alone" not in done.said, f"INST-161: --env: {done.said[-1500:]}"
     assert published(stack, SERVER) == {PORT: {"127.0.0.1"}}, f"INST-102: {published(stack, SERVER)}"
     assert asked(stack, "/api/state").status == 200 and asked(stack, "/api/state", f"{HOST}:{PORT}").status == 403, "INST-102: HOST's name is taken still"
     assert "--insecure-no-login" not in json.dumps(container(stack, WEB)["Config"]["Cmd"]), "INST-102"

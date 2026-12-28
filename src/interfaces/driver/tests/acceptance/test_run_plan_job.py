@@ -1,9 +1,9 @@
-"""Acceptance tests of who works a run's plan out (REQUIREMENTS.md › Services › A run's plan and the user's own files: USR-01, USR-02, USR-04, USR-24; SECURITY.md: SEC-129), step 5.4 of stage 5: a driver
-hands the sandbox service a run's arguments and the environment it is started with; the service has the user's executor work out the plan, as the job `plan`, and starts the session with it, or refuses the start.
+"""Acceptance tests of who works a run's plan out (REQUIREMENTS.md › Services › A run's plan and the user's own files: USR-01, USR-02, USR-04,; SECURITY.md: SEC-129), step 5.4 of stage 5: a driver
+hands the sandbox service a run's arguments and the environment it is started with; the service has the stack's executor work out the plan, as the job `plan`, and starts the session with it, or refuses the start.
 
-What the plan holds and what the run then has of it: test_run_plan.py, whose checkout, user's files and driver these tests have (`planned`). The two sides are seen apart:
-- what a driver asks for, by a server of the test's in the sandbox service's place (`planned.captured()`), while the user's files are gone;
-- what the service asks of the user's executor, and makes of its answer, by a job executor of the test's in that one's place (`planned.asking()`, acceptance/planning.py), which has the job
+What the plan holds and what the run then has of it: test_run_plan.py, whose checkout, settings and driver these tests have (`planned`). The two sides are seen apart:
+- what a driver asks for, by a server of the test's in the sandbox service's place (`planned.captured()`), while what the user has entered is gone;
+- what the service asks of the stack's executor, and makes of its answer, by a job executor of the test's in that one's place (`planned.asking()`, acceptance/planning.py), which has the job
   worked out as the real one would, or answers whatever the test says.
 No document says what the parts of the driver's `start` and of the job's input are called, so what is in them is looked for wherever it is (planning.py's texts)."""
 import json
@@ -23,7 +23,7 @@ from acceptance.services import SANDBOX, ask, close_run, holds, open_run
 
 of_the_plan = load("src/interfaces/driver/tests/acceptance/test_run_plan.py")
 planned, pytestmark = of_the_plan.planned, of_the_plan.pytestmark
-RUN_ID, AGENTS, KEY, PEM, FILE, DEEP = (getattr(of_the_plan, name) for name in ("RUN_ID", "AGENTS", "KEY", "PEM", "FILE", "DEEP"))
+RUN_ID, AGENTS, KEY, PEM, DEEP = (getattr(of_the_plan, name) for name in ("RUN_ID", "AGENTS", "KEY", "PEM", "DEEP"))
 KINDS = ["run", "resume", "terminal"]
 
 
@@ -52,9 +52,9 @@ def resumable(planned) -> None:
 # --- the driver's side: USR-01, USR-02 ------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_USR_01_USR_02_a_driver_asks_for_a_run_though_none_of_the_users_files_is_there_and_hands_on_nothing_of_them(planned, kind):
-    """USR-01, USR-02: the settings directory, the host files and the authentications are away as the driver asks for a run (new, resumed, in a terminal): it asks the sandbox service all the same, with run.sh's
-    arguments and the environment it was started with, and no plan. The user's files are put back, and that very request is sent to the real service: its run has what the files say then."""
+def test_USR_02_a_driver_asks_for_a_run_though_its_settings_are_gone_and_the_run_has_what_is_entered_as_it_starts(planned, kind):
+    """USR-02: the project, the roles and the authentications are taken out as the driver asks for a run (new, resumed, in a terminal): it asks the sandbox service all the same, with run.sh's
+    arguments and the environment it was started with, and no plan. They are entered again, and that very request is sent to the real service: its run has what the files say then."""
     marker = f"of-the-driver-{secrets.token_hex(6)}"
     planned.sb.env["READER_MARKER"] = marker
     if kind == "resume":
@@ -74,7 +74,7 @@ def test_USR_01_USR_02_a_driver_asks_for_a_run_though_none_of_the_users_files_is
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_USR_01_USR_02_a_driver_opens_none_of_the_users_files_for_a_run_and_hands_on_nothing_of_them(planned, kind):
-    """USR-01, USR-02: with the user's files in place, the driver's process that asks for a run opens or lists nothing in the settings directory, and neither the host file nor the host directory, and what it hands the
+    """USR-01, USR-02: the driver's process that asks for a run opens or lists nothing of the settings' directory in the home, and what it hands the
     sandbox service holds no secret of theirs, nor what the project's file and the role say."""
     greeting, briefing = f"greeting-{secrets.token_hex(6)}", f"briefing-{secrets.token_hex(6)}"
     if kind == "resume":
@@ -83,38 +83,36 @@ def test_USR_01_USR_02_a_driver_opens_none_of_the_users_files_for_a_run_and_hand
     opened = Opened(planned.sb.tmp / "heard")
     planned.sb.env.update(opened.env)
     asked = json.dumps(planned.captured(kind))
-    found = [path for path in opened.below(planned.dir, planned.one.parent, planned.folder) if path != str(planned.dir / "environment")]
+    found = [path for path in opened.below(planned.sb.home / ".config/claude-sandbox", planned.sb.home / ".config/gcloud", planned.sb.home / ".an-agent") if not path.endswith("/environment")]
     assert not found, f"USR-01: the driver opened the user's own files: {found}"
-    for secret, what in ((KEY, "an entry's key"), (PEM, "an entry's file"), (AGENTS, "the agent's token"), (FILE, "the host file"), (DEEP, "what the host directory holds"), (greeting, "the project's file"), (briefing, "the role")):
+    for secret, what in ((KEY, "an entry's key"), (PEM, "an entry's file"), (AGENTS, "the agent's token"), (DEEP, "another entry's file"), (greeting, "the project's file"), (briefing, "the role")):
         assert not holds(asked, secret), f"USR-02: the driver's start carries {what}"
 
 
 # --- the service's side: USR-02, USR-04 --------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_USR_02_USR_04_SVC_41_the_service_has_the_users_executor_work_the_plan_out_from_what_the_driver_handed_it(planned, kind):
-    """USR-02, USR-04, SVC-41 (ARCHITECTURE.md's table of jobs): the job `plan`, without arguments, with a time limit, and as nobody: it is handed no token and no run's environment; its input is JSON that has the run's arguments, the environment the run is started with,
-    of a run that is resumed its record, and the project's file that another run's record names (INST-138). While it is worked out there is no session of the run."""
-    marker, own, elsewhere = f"of-the-driver-{secrets.token_hex(6)}", f"an-agent/20261226-{RUN_ID}-{secrets.token_hex(4)}", f"/nowhere/{secrets.token_hex(6)}.json"
-    put_beside(planned.sb.home, "0d0d0d", {"agent": AN_AGENT, "profile": "p", "created": "20261220", "branch": "an-agent/20261220-0d0d0d", "file": elsewhere})
+def test_USR_02_USR_04_SVC_41_the_service_has_the_stacks_executor_work_the_plan_out_from_what_the_driver_handed_it(planned, kind):
+    """USR-02, USR-04, SVC-41 (ARCHITECTURE.md's table of jobs): the job `plan`, without arguments, with a time limit, and with no run's environment; its input is JSON that has the run's arguments, the environment the run is started with,
+    of a run that is resumed its record. While it is worked out there is no session of the run."""
+    marker, own = f"of-the-driver-{secrets.token_hex(6)}", f"an-agent/20261226-{RUN_ID}-{secrets.token_hex(4)}"
     if kind == "resume":
         put_beside(planned.sb.home, RUN_ID, {"agent": AN_AGENT, "profile": "p", "created": "20261220", "branch": own, "project": "p", "role": "r", "works_on": own, "parent": ""})
     with planned.asking(kind, READER_MARKER=marker) as asked:
         job = asked.planning()
-        assert job["args"] == [] and not job["tokens"] and not job.get("env"), f"SVC-41, SVC-44, SVC-45: the job `plan` is handed {({k: job.get(k) for k in ('args', 'tokens', 'env')})}"
+        assert job["args"] == [] and set(job["tokens"]) <= {"executor"} and not job.get("env"), f"SVC-41, SVC-44, SVC-45: the job `plan` is handed {({k: job.get(k) for k in ('args', 'tokens', 'env')})}"
         assert isinstance(job.get("timeout"), (int, float)) and job["timeout"] > 0, f"SVC-41: the job has no time limit: {sorted(job)}"
         said = texts(json.loads(job["input"]))
         assert {"--project", "p", "--role", "r", RUN_ID} <= set(said), f"USR-02: the run's arguments are not in the job's input: {job['input'][:1500]}"
         assert marker in said, "USR-02: the environment the run is started with is not in the job's input"
         assert (own in said) == (kind == "resume"), "USR-02: the run's record is not in the job's input"
-        assert elsewhere in said, "USR-02, INST-138: the project's file that a run's record names is not in the job's input"
         assert sessions(planned) == [], "USR-02: there is a session before there is a plan"
         asked.tell(job, 1, err="that will do")
         assert asked.over()[0] != 0
 
 
-def test_USR_02_the_session_is_started_with_the_plan_that_the_users_executor_answered(planned):
-    """USR-02: what the run has is what the user's executor worked out, whatever anybody else might read: with another greeting in what the job answered than in the project's file, the run's hook finds the answered one."""
+def test_USR_02_the_session_is_started_with_the_plan_that_the_stacks_executor_answered(planned):
+    """USR-02: what the run has is what the stack's executor worked out, whatever anybody else might read: with another greeting in what the job answered than in the project's file, the run's hook finds the answered one."""
     greeting, answered = (f"greeting-{secrets.token_hex(6)}" for _ in range(2))
     planned.write(greeting=greeting)
     with planned.as_executor() as asked:
@@ -124,24 +122,28 @@ def test_USR_02_the_session_is_started_with_the_plan_that_the_users_executor_ans
         asked.tell(job, 0, printed.replace(greeting, answered))
         status, said = asked.over()
     assert status == 0, f"USR-02: the driver could not start the run:\n{said[-2000:]}"
-    assert planned.logged(json.loads(said.splitlines()[-1])["id"])["greeting"] == answered, "USR-02: the run does not go by the plan the user's executor answered"
+    assert planned.logged(json.loads(said.splitlines()[-1])["id"])["greeting"] == answered, "USR-02: the run does not go by the plan the stack's executor answered"
 
 
 def test_USR_02_the_plans_environment_is_the_runs_starters_and_nothing_of_the_executors_own(planned):
-    """USR-02, SVC-44: the plan's environment is that which the run was started with: a variable of the user's executor's own is not in it, and one that both have is the starter's."""
+    """USR-02, SVC-44: the plan's environment is that which the run was started with: a variable of the stack's executor's own is not in it, and one that both have is the starter's."""
     planned.service.restart(READER_OF_BOTH="the-executors", READER_OF_THE_EXECUTOR="the-executors")
     env = planned.run(READER_OF_BOTH="the-starters", READER_OF_THE_STARTER="the-starters")["env"]
     assert env.get("READER_OF_BOTH") == env.get("READER_OF_THE_STARTER") == "the-starters", f"USR-02: the run's hook has {env}"
-    assert "READER_OF_THE_EXECUTOR" not in env, "SVC-44: the run has a variable of the user's executor's"
+    assert "READER_OF_THE_EXECUTOR" not in env, "SVC-44: the run has a variable of the stack's executor's"
 
 
-def test_INST_138_USR_02_the_plan_says_of_a_project_whose_file_is_elsewhere_whether_it_is_there(planned):
-    """INST-138, USR-02: of the projects' files that the runs' records name, the plan says which are there (`known`), by which the service tells old images: the user's executor looks, no driver."""
-    there, gone = planned.file(planned.sb.tmp / "elsewhere/there.json", "{}"), planned.sb.tmp / "elsewhere/gone.json"
-    for run_id, file in (("0d0d0d", there), ("0e0e0e", gone)):
-        put_beside(planned.sb.home, run_id, {"agent": AN_AGENT, "profile": "p", "created": "20261220", "branch": f"an-agent/20261220-{run_id}", "file": str(file)})
+def test_INST_138_USR_02_the_plan_says_which_projects_and_project_groups_there_are(planned):
+    """INST-138, USR-02: the plan has the projects and the project groups there are (`known`), by which the service tells old images: the stack's executor asks for them, no driver."""
+    planned.configured.projects["q"] = {"group": "g"}
+    more, planned.more = planned.more, lambda: planned.configured.projects.update(q={"group": "g"})
+    planned.write()
     known = planned.plan()["run"]["known"]
-    assert known["files"] == {str(there): True, str(gone): False} and known["projects"] == ["p"] and known["groups"] == ["g"], f"INST-138: {known}"
+    assert sorted(known["projects"]) == ["p", "q"] and known["groups"] == ["g"], f"INST-138: {known}"
+    planned.more = more
+    (planned.dir / "projects/q.json").unlink()
+    planned.write()
+    assert planned.plan()["run"]["known"]["projects"] == ["p"], "INST-138: a project that was deleted is there still"
 
 
 def test_DEV_80_DEV_83_USR_02_a_run_whose_plan_has_a_demo_holds_its_branch_against_another(planned):
@@ -227,7 +229,7 @@ def test_DEV_81_DEV_83_ORC_235_a_resumed_groups_run_holds_the_branch_that_its_re
                          ids=["nothing-picked", "a-model-picked", "both-picked"])
 def test_SET_75_ORC_86_USR_02_a_resumed_run_goes_on_with_the_model_and_effort_its_record_has(planned, picked, asked, wanted):
     """SET-75, USR-02: the run's record says on which model it was started and what was picked in its composer since: its resumed session has the model last picked, else the one it was started on, and the effort last picked, else the one that
-    the resume asks for. The driver hands over none of it but that effort: the record is the service's, and goes to the user's executor with the job."""
+    the resume asks for. The driver hands over none of it but that effort: the record is the service's, and goes to the stack's executor with the job."""
     put_beside(planned.sb.home, RUN_ID, {"agent": AN_AGENT, "profile": "p", "created": "20261220", "branch": f"an-agent/20261220-{RUN_ID}", "project": "p", "role": "r", "works_on": f"an-agent/20261220-{RUN_ID}",
                                          "parent": "", "model": "of-the-start", **({"picked": picked} if picked else {})})
     script = of_the_plan.DRIVE.format(src=str(planned.copy.root / "src")).replace('held.run("p", kind, run_id, role="r")', f'held.run("p", kind, run_id, role="r", effort={asked!r})')
@@ -255,11 +257,9 @@ def test_USR_02_where_there_can_be_no_plan_the_start_is_refused_with_why_and_the
         nothing_of_it(planned)
 
 
-@pytest.mark.parametrize("wrong, named", [("no-such-role", "nobodys-role"), ("no-such-project", "nobodys-project"), ("a-project-file-that-is-no-json", "p.json")])
+@pytest.mark.parametrize("wrong, named", [("no-such-role", "nobodys-role"), ("no-such-project", "nobodys-project")])
 def test_USR_02_a_start_the_settings_stand_in_the_way_of_is_refused_naming_what(planned, wrong, named):
-    """USR-02: the real user's executor finds that the run's role or project is none, or that the project's file cannot be read: the driver says so, naming it, and there is no session."""
-    if wrong == "a-project-file-that-is-no-json":
-        (planned.dir / "projects/p.json").write_text("{")
+    """USR-02, CFG-21: the real executor finds that the run's role or project is none: the driver says so, naming it, and there is no session."""
     project, role = named if wrong == "no-such-project" else "p", named if wrong == "no-such-role" else "r"
     script = of_the_plan.DRIVE.format(src=str(planned.copy.root / "src")).replace('held.run("p", kind, run_id, role="r")', f'held.run({project!r}, kind, run_id, role={role!r})')
     done = subprocess.run([sys.executable, "-c", script, "run", RUN_ID], cwd=planned.sb.cwd, env=planned.sb._env({}), capture_output=True, text=True, timeout=90)
@@ -268,21 +268,21 @@ def test_USR_02_a_start_the_settings_stand_in_the_way_of_is_refused_naming_what(
     nothing_of_it(planned)
 
 
-def test_JOB_06_USR_02_without_the_users_executor_no_run_is_started_and_the_driver_names_it(planned):
+def test_JOB_06_USR_02_without_the_stacks_executor_no_run_is_started_and_the_driver_names_it(planned):
     """JOB-06, USR-02: no user's executor is connected to the sandbox service: the start fails with a message that names it, and there is no session."""
     planned.service.executor.stop()
     try:
         done = planned.drive()
         said = done.stdout + done.stderr
         assert done.returncode != 0, f"USR-02: a run was started that nobody worked a plan out for: {done.stdout}"
-        assert "executor" in said, f"JOB-06: the user's executor is not named:\n{said[-2000:]}"
+        assert "executor" in said, f"JOB-06: the stack's executor is not named:\n{said[-2000:]}"
         nothing_of_it(planned)
     finally:
         planned.service.executor.start()
 
 
 def test_JOB_07_USR_02_an_executor_that_goes_as_it_works_the_plan_out_leaves_no_session(planned):
-    """JOB-07, USR-02: the user's executor's connection ends before it has answered: the start fails, and there is no session; once one is connected again a run is started as ever."""
+    """JOB-07, USR-02: the stack's executor's connection ends before it has answered: the start fails, and there is no session; once one is connected again a run is started as ever."""
     with planned.asking() as asked:
         asked.planning()
         asked.executor.close()
@@ -334,9 +334,9 @@ def test_INST_116_USR_02_two_starts_of_one_run_at_once_give_one_session(planned)
 
 # --- SEC-129 -------------------------------------------------------------------------------------------------------------------------------
 
-def test_SEC_129_SVC_27_nobody_but_the_driver_has_the_users_executor_work_a_plan_out(planned):
+def test_SEC_129_SVC_27_nobody_but_the_driver_has_the_stacks_executor_work_a_plan_out(planned):
     """SEC-129, SVC-27: the driver's own `start`, sent by a plugin or the agent of a run that is open, by a polling job, that run's agent's container, an executor or a session's holder, each with a sound token: refused, naming the caller and the op, and
-    the user's executor is asked nothing for it: the first job it is sent is that of the driver's own start after them all."""
+    the stack's executor is asked nothing for it: the first job it is sent is that of the driver's own start after them all."""
     start, other = planned.captured(), "0d0d0d-aaaaaaaa"
     with planned.asking(READER_MARKER="the-drivers-own") as asked:
         opened = open_run(planned.sb.home, other, {"RUN_ID": "0d0d0d", "AGENT": AN_AGENT, "ENABLED_PLUGINS": "reader"}, SANDBOX[1])
@@ -347,6 +347,6 @@ def test_SEC_129_SVC_27_nobody_but_the_driver_has_the_users_executor_work_a_plan
             assert error.get("kind") == "refused" and identity.split("@")[0] in error.get("message", "") and "start" in error["message"], f"SVC-27: {identity}'s start is answered {said}"
         close_run(planned.sb.home, other, SANDBOX[1])
         job = asked.planning()
-        assert "the-drivers-own" in texts(json.loads(job["input"])), "SEC-129: the user's executor was asked for a plan that no driver asked for"
+        assert "the-drivers-own" in texts(json.loads(job["input"])), "SEC-129: the stack's executor was asked for a plan that no driver asked for"
         asked.tell(job, 1, err="that will do")
         asked.over()

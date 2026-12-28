@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { saveAuth, saveGroup, saveMachine } from '@ui/api/sessions';
+import { registerWithGoogle, saveAuth, saveGroup, saveMachine } from '@ui/api/sessions';
 import { rolesOf, SettingsDialog, type OpenSettings } from '@ui/components/settings/SettingsDialog';
 import type { ProjectConfig, RoleInfo } from '@ui/api/types';
 import { Notices } from '@ui/components/common/Notices';
@@ -11,19 +11,19 @@ import '@testing/notices';
 // An agent's page part with a row of its own.
 vi.mock('@ui/plugins', async real => ({ ...await real(), AGENTS: [{ name: 'an-agent', Rows: [() => <SignInRow agent="an-agent" label="Sign in to An Agent" />] }] }));
 
-const declared: ProjectConfig = { file: '/c/demo.json', exists: true, config: {}, kernel: { sections: [{ key: 'general', title: 'General' }], settings: [] }, agents: [], plugins: [] };
+const declared: ProjectConfig = { exists: true, config: {}, kernel: { sections: [{ key: 'general', title: 'General' }], settings: [] }, agents: [], plugins: [] };
 const project = (opening: number): OpenSettings => ({ opening, project: '/p/demo', declared: { ...declared, config: { group: 'work' } }, groups: ['work'] });
 const path = () => [...document.querySelectorAll('.path .crumb, .path h2')].map(e => e.textContent);
 vi.mock('@ui/api/sessions', async real => ({ ...await real(), saveAuth: vi.fn(async () => ({})), saveMachine: vi.fn(async () => ({})),
-  saveGroup: vi.fn(async () => ({})),
+  saveGroup: vi.fn(async () => ({})), registerWithGoogle: vi.fn(async () => ({})),
   getServer: vi.fn(() => new Promise(() => {})) }));  // the General sheet's section Server: ServerCard.test.tsx
 
-const machine: ProjectConfig = { ...declared, file: '/c/settings.json', config: { groups: ['work'], plugins: { 'certs': { dir: '/certs' } }, agents: { 'an-agent': { dir: '/h' } } },
+const machine: ProjectConfig = { ...declared, config: { groups: ['work'], plugins: { 'certs': { dir: '/certs' } }, agents: { 'an-agent': { dir: '/h' } } },
   kernel: { sections: [{ key: 'general', title: 'General' }, { key: 'agents', title: 'Agents' }], settings: [] },
   agents: [{ name: 'an-agent', title: 'An Agent', section: 'agents', settings: [{ key: 'dir', label: 'Config directory', scope: 'system' }] }],
   plugins: [{ name: 'certs', description: 'Certs', scope: 'system', settings: [{ key: 'dir', label: 'Certificates directory', scope: 'system' }] },
     { name: 'cloner', description: 'Git', scope: 'project', settings: [{ key: 'branchPrefix', label: 'Branch prefix', scope: 'group' }, { key: 'cutFrom', label: 'Base branch', scope: 'project' }] }] } as ProjectConfig;
-const sandbox: OpenSettings = { opening: 1, auth: { file: '/c/auth.json', exists: true, config: { gh: { type: 'pat', token: '***' } }, files: {}, types: {} }, machine };
+const sandbox: OpenSettings = { opening: 1, google: { issuer: 'https://0.invalid', provider: null, key_sets: [{ keys: [] }], subjects: {} }, auth: { config: { gh: { type: 'pat', token: '***' } }, files: {}, types: {} }, machine };
 const cards = (c: Element) => [...c.querySelectorAll('[data-card]')].map(e => e.getAttribute('data-card'));
 
 describe('SettingsDialog', () => {
@@ -50,11 +50,9 @@ describe('SettingsDialog', () => {
   it("is the sandbox's own settings without a project: your authentications and this machine's but its agents'", () => {
     const { container } = render(<SettingsDialog settings={sandbox} onClose={vi.fn()} onSaved={vi.fn()} />);
     expect(path()).toEqual(['General']);
-    expect(container.textContent).not.toContain('/c/auth.json');  // no file paths
-    expect(container.textContent).not.toContain('/c/settings.json');
     expect(container.querySelector("[data-card='auth'] .head h3")!.textContent).toBe('Authentications');
-    expect(cards(container)).toEqual(['auth', 'plugin-certs', 'server']);  // the projects and the agents are the menu's own
-    expect([...container.querySelectorAll('.nav button')].map(b => b.textContent)).toEqual(['Authentications', 'certs', 'Server']);
+    expect(cards(container)).toEqual(['auth', 'google', 'plugin-certs', 'server']);  // the projects and the agents are the menu's own
+    expect([...container.querySelectorAll('.nav button')].map(b => b.textContent)).toEqual(['Authentications', 'Google', 'certs', 'Server']);
   });
 
   it("shows the role Resolve runs as on the General sheet: a dropdown of the roles by label, 'Ask each time' while unset (WEB-184)", () => {
@@ -110,6 +108,19 @@ describe('SettingsDialog', () => {
     expect(saveMachine).toHaveBeenCalledWith(machine.config);  // its agents' kept as they are
     expect(saveAuth).toHaveBeenCalledWith({ gh: { type: 'pat', token: '***' } });
     expect(onSaved).toHaveBeenCalled();
+  });
+
+  it("saves the provider's name at Google where it is another, and says why it is refused (AUTH-38)", async () => {
+    const onSaved = vi.fn();
+    const { container } = render(<SettingsDialog settings={sandbox} onClose={vi.fn()} onSaved={onSaved} />);
+    await act(async () => fireEvent.submit(container.querySelector('form')!));
+    expect(registerWithGoogle).not.toHaveBeenCalled();
+    fireEvent.change(container.querySelector("input[name='google.provider']")!, { target: { value: ' projects/1 ' } });
+    vi.mocked(registerWithGoogle).mockRejectedValueOnce(new Error("it ends before 'locations'"));
+    await act(async () => fireEvent.submit(container.querySelector('form')!));
+    expect(registerWithGoogle).toHaveBeenCalledWith('projects/1');
+    expect(screen.getAllByRole('alert').map(a => a.textContent)).toContain("it ends before 'locations'");
+    expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
   it('writes neither file when the JSON lacks one of them', async () => {

@@ -16,11 +16,11 @@ Its control is on the service interface, its data plane HTTP in that interface's
 A route set is served from the run's `serve` until its `stop` or the run's close: no two runs share one. What a restarted daemon serves it
 from again is kept in the run's record (the storage port's).
 
-A route's `auth.credential` is asked of the user's executor for each request (the worker user-files), in the settings directory
-the run's driver had (`user`, which open_run takes: {settings_dir, host_files}); this service opens none of the user's files (USR-01). Its `auth.provider`, an agent's or a plugin's code, is
+A route's `auth.credential` is asked of the stack's executor for each request (the worker `watch`), one that the run's configuration names (`user`, which open_run takes:
+{entries}). Its `auth.provider`, an agent's or a plugin's code, is
 run as a job of the run's executor (SVC-41) as the caller that served it, with the run's environment, never
 in this process (CPX-03, CPX-05): the job answers {headers, reuse?, files?}, and its headers are added to each request for `reuse`
-seconds, but not once the user's executor has told that a file `files` names has changed (a new login), nor once the authentication its options
+seconds, but not once the stack's executor has told that one `files` names has changed (`login:<agent>`: a new login), nor once the authentication its options
 name (`credential`), asked for with each request too and handed to the job, is another. A job that fails or runs
 longer than 30 s answers the request 502, nothing relayed, and runs again for the next one (CPX-04).
 """
@@ -41,7 +41,7 @@ from services.credproxy.host import proxy  # noqa: E402
 from common.host import get_logger  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
-from services.interface.server.jobs import UNHEARD, USERS, Failed, UserFiles  # noqa: E402
+from services.interface.server.jobs import STACKS, Failed, Watching  # noqa: E402
 from services.credproxy.host import contract  # noqa: E402
 
 SERVICE = "credproxy"  # its name, and its directory's (SVC-10)
@@ -54,12 +54,12 @@ REUSE_MAX = 24 * 3600  # seconds a provider's credential is reused, at most
 class Provided:
     """A route's provider, as the daemon has it: each request's headers from a job of the run's
     (`ask(path, options, given)`), reused as its answer says (CPX-03); one job at a time. `given(name)`: the authentication its options name,
-    as it is now; `files`: what the user's executor says of the user's files."""
+    as it is now; `files`: what the stack's executor says of what the services keep."""
 
-    def __init__(self, path: str, options: dict, ask, given, files: UserFiles):
+    def __init__(self, path: str, options: dict, ask, given, files: Watching):
         self.path, self.options, self.ask, self.given, self.files = path, options, ask, given, files
         self.lock = threading.Lock()
-        self.kept = None  # (headers, until, the authentication they were made with, the paths of the files it read, files.mark() before)
+        self.kept = None  # (headers, until, the authentication they were made with, the names of what it read, files.mark() before)
 
     def headers(self) -> dict:
         with self.lock:
@@ -79,8 +79,6 @@ class Provided:
             if not isinstance(headers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in headers.items()):
                 raise Error("failed", "the provider's job answered no headers")
             reuse, files = said.get("reuse"), said.get("files") or {}
-            if isinstance(files, list):  # without their versions: asked for once more as they are watched
-                files = {path: UNHEARD for path in files}
             if isinstance(reuse, (int, float)) and not isinstance(reuse, bool) and reuse > 0 \
                     and isinstance(files, dict) and all(isinstance(f, str) for f in files):
                 self.files.watch(files)
@@ -123,7 +121,7 @@ def _unreachable(route: str, what: str, url: str) -> Error:
 class CredentialProxy(Service):
     def __init__(self):
         super().__init__(SERVICE, run_args={"user": ("object", False)}, log=get_logger("credential proxy"), has_jobs=True)
-        self.files = UserFiles(self.jobs)
+        self.files = Watching(self.jobs)
         self.sets: dict = {}  # (run id, name): RouteSet
         self.sets_lock = threading.Lock()
         self.op("serve", args=contract.declared("serve"),
@@ -135,7 +133,7 @@ class CredentialProxy(Service):
         return Storage("credproxy", RUNS, env)
 
     def connected(self, identity: str) -> None:
-        if identity == USERS:
+        if identity == STACKS:
             self.files.connected()
 
     # --- a run ------------------------------------------------------------------------------------
@@ -218,17 +216,13 @@ class CredentialProxy(Service):
             def ask(path, options, entry):
                 return self.jobs.run("credential-provider", [path, json.dumps(options)], caller=caller, run=run,
                                      timeout=PROVIDER_TIMEOUT, input=None if entry is None else json.dumps(entry))
-            return Provided(path, options, ask, self._given(run), self.files)
+            return Provided(path, options, ask, self.files.get, self.files)
         return make
 
-    def _given(self, run: Run):
-        """An authentication as it is now, where the run has its own."""
-        user = run.args.get("user") or {}
-        return lambda name: self.files.get(name, user.get("settings_dir"), user.get("host_files"))
 
     def _allowed(self, run: Run, parsed: list) -> None:
         """CPX-09, CPX-10: refused where a route names an authentication that the run's configuration does not, or leads to the host's loopback, which
-        this service's container does not reach, itself or by the `tokenUrl` of its authentication. The user's executor is asked for that alone, once every route is
+        this service's container does not reach, itself or by the `tokenUrl` of its authentication. The stack's executor is asked for that alone, once every route is
         one the run may have."""
         entries = (run.args.get("user") or {}).get("entries") or []
         for r in parsed:
@@ -238,10 +232,9 @@ class CredentialProxy(Service):
         for r in parsed:
             if proxy.on_loopback(r.upstream):
                 raise _unreachable(r.name, "its upstream", r.upstream)
-        given = self._given(run)
         for r in [r for r in parsed if r.injector.name]:  # a provider's says itself where it goes
             try:
-                url = given(r.injector.name)["entry"].get("tokenUrl")
+                url = self.files.get(r.injector.name)["entry"].get("tokenUrl")
             except Error:  # what is wrong with it a request on the route is told (CPX-06)
                 continue
             if isinstance(url, str) and proxy.on_loopback(url):
@@ -251,7 +244,7 @@ class CredentialProxy(Service):
         """The route set `name` of `run` served anew, one it had stopped: what serve answers. `again`: as the service before this one served it, which let
         the run have the routes."""
         try:
-            parsed = [proxy._Route(cfg, env=env, provider=self._provider(run, caller), given=self._given(run)) for cfg in routes]
+            parsed = [proxy._Route(cfg, env=env, provider=self._provider(run, caller), given=self.files.get) for cfg in routes]
         except (ValueError, RuntimeError, KeyError, TypeError) as e:
             raise Error("bad_request", f"serve: {e}") from None
         names = [r.name for r in parsed]

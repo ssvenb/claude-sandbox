@@ -63,7 +63,7 @@ for word do
   esac
   last=$word
 done
-printf 'FROM claude-sandbox-contract:1\nENTRYPOINT ["python3", "/peer.py", "serve", "agent", "8000"]\n' | exec "{docker}" build "$@" -
+printf 'FROM claude-sandbox-contract:1\nENTRYPOINT ["python3", "/peer.py", "serve", "agent", "8000"]\n' | exec "{docker}" build --label "claude-sandbox.test={test}" "$@" -
 '''
 
 
@@ -100,7 +100,7 @@ class Runs:
         self.cred, self.held, self.up, self.ids = cred, real_docker.Range(), [], []
         cred.plugin("beside", BESIDE)
         docker = cred.sb.bin / "docker"
-        docker.write_text(DOCKER.replace("{docker}", shutil.which("docker", path=os.environ["PATH"])))
+        docker.write_text(DOCKER.replace("{docker}", shutil.which("docker", path=os.environ["PATH"])).replace("{test}", str(cred.sb.tmp)))
         docker.chmod(0o755)
         cred.sb.env.pop("DOCKER_HOST", None)
         cred.sb.env[running.RANGE] = self.held.cidr
@@ -150,8 +150,8 @@ class Runs:
                 for c in n["Containers"].values():  # a web UI's of a test beside this one, which this one's service took for its own too
                     real_docker.docker("network", "disconnect", "--force", n["Name"], c["Name"], check=False)
                 real_docker.docker("network", "rm", n["Name"], check=False)
-            # What the runs built, the one that got no container too: by its project's file, as the tag may be a project's of the user's.
-            built = f"label=claude-sandbox.file={self.cred.sb.tmp / 'project.json'}"
+            # What the runs built, the one that got no container too: by the label that DOCKER gives them, as the tag may be a project's of the user's.
+            built = f"label=claude-sandbox.test={self.cred.sb.tmp}"
             images |= set(real_docker.docker("images", "--quiet", "--no-trunc", "--filter", built, check=False).split())
             for image in images:
                 real_docker.docker("rmi", image, check=False)

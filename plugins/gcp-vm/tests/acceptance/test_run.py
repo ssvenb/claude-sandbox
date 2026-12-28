@@ -3,15 +3,19 @@
 stops a run before its broker starts, the broker's identity, what the broker's container and the agent's
 get (SBX-38, SBX-39, SEC-82, SEC-115), and what the run keeps on the host (SEC-73, VM-106, DATA-10)."""
 import json
+import shutil
+import time
 import os
 import re
 import socket
 import threading
-import time
 
+import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from common.host import Die
 from interfaces.driver.host import auth as host_auth
+from acceptance.google_stub import IAM, PROVIDER, Google, external, principal
 from acceptance.services import run_credentials, settings_of
 from support.harness import REPO, load
 
@@ -27,6 +31,10 @@ def configured(gcp, sb, auth: dict, group: dict, project: dict) -> dict:
     path = settings_of(sb) / "auth.json"
     path.write_text(json.dumps(auth))
     path.chmod(0o600)
+    for entry in auth:  # each with an uploaded credential, which Google's library, stood in for, reads nothing of
+        place = settings_of(sb) / "auth-files" / entry / "credential"
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_text(json.dumps({"type": "authorized_user", "client_id": "c", "client_secret": "s", "refresh_token": "r"}))
     sb.config({"plugins": {"gcp-vm": {"enabled": True, **group, **project}}})
     env = {"SANDBOX_SETTINGS_DIR": str(settings_of(sb)), "GCP_VM_AUTH": group.get("auth", ""), "GCP_VM_VM_AUTH": group.get("vmAuth", "")}
     host_auth.apply_auth(env, [("gcp-vm", MANIFEST["settings"])])
@@ -109,15 +117,13 @@ def test_VM_111_to_VM_115_a_run_whose_settings_cannot_work_stops_before_its_brok
 
 # --- VM-116, VM-117: a broker that cannot start -----------------------------------------------
 
-def test_VM_116_VM_117_a_broker_without_its_google_token_stops_the_run_with_its_log(gcp, sb, capfd):
+def test_VM_116_VM_117_a_broker_without_its_google_token_stops_the_run_with_its_log(gcp, sb, tmp_path, google, capfd):
     """VM-116: no access token, the cause named; VM-117: the run stops with the broker's log."""
-    (sb.tmp / "stub/google/auth/__init__.py").write_text(
-        "class _Creds:\n    token, valid = None, False\n"
-        "    def refresh(self, request): raise RuntimeError('Reauthentication is needed: gcloud auth application-default login')\n"
-        "def default(scopes=None):\n    return _Creds(), 'p'\n")
+    file = tmp_path / "credential"
+    file.write_text(json.dumps({**google.login_file(), "refresh_token": "1//ended"}))
     with pytest.raises(Die):
-        gcp.start()
-    assert "Reauthentication is needed" in capfd.readouterr().err
+        gcp.start(GCP_VM_CREDENTIAL_FILE=str(file))
+    assert "Token has been expired or revoked." in capfd.readouterr().err
 
 
 def test_VM_116_VM_117_compute_engine_refusing_the_resume_lookup_stops_the_run(gcp, capfd):
@@ -209,28 +215,56 @@ def test_SEC_69_only_when_a_vm_would_be_created(gcp):
 
 # --- VM-59, VM-101, VM-107: the identities ------------------------------------------------------
 
-STUB_LOG = '''
-import json, os
-def note(**kw):
-    with open(os.environ["GOOGLE_STUB_LOG"], "a") as fh:
-        fh.write(json.dumps(kw) + "\\n")
-'''
+class SaysOneToken(Google):
+    """The stand-in for Google, whose service accounts' tokens are all the one that the stand-in for Compute Engine takes."""
+
+    def _given(self, account, by):
+        super()._given(account, by)
+        self.access[-1]["token"] = "fake-token"
+        self.principals["fake-token"] = account
+        return "fake-token"
 
 
-def test_VM_59_the_broker_acts_as_the_auth_authentication(gcp, sb, tmp_path):
-    """SECURITY.md VM-59: without a credentialFile its token is minted as your application default credentials
-    impersonating its serviceAccount. With one: tests/real/acceptance/stack/test_stack_gcp_vm.py, where there is a run's plan to have the file from (SBX-38)."""
-    auth = sb.tmp / "stub/google/auth"
-    (auth / "note.py").write_text(STUB_LOG)
-    (auth / "impersonated_credentials.py").write_text(
-        "from google.auth import _Creds\nfrom google.auth.note import note\n"
-        "def Credentials(**kw):\n    note(impersonated=kw.get('target_principal'))\n    return _Creds()\n")
-    log = tmp_path / "google.log"
-    sb.env["GOOGLE_STUB_LOG"] = str(log)
-    gcp.start()
+@pytest.fixture
+def google(gcp, sb, credentials_service):
+    """Google's own library in the broker, and the stand-in for Google behind it."""
+    shutil.rmtree(sb.tmp / "stub/google")
+    made = SaysOneToken(sb.tmp / "google-itself")
+    sb.env.update(made.env)
+    yield made
+    made.close()
+
+
+@pytest.mark.parametrize("kind", ["the account's own key", "another account's key", "a login", "the sandbox's own identity"])
+def test_VM_59_the_broker_acts_as_the_auth_authentication(gcp, sb, tmp_path, google, kind):
+    """SECURITY.md VM-59: the broker's token is of the service account that the authentication names, minted with the credential at its credentialFile variable, of whichever type (AUTH-43, USR-12), by having
+    it act as that account, or directly where it is the account's own."""
+    if kind == "the account's own key":
+        by, credential = SA, google.key_file(SA)
+    elif kind == "another account's key":
+        by, credential = "minter@p.iam.gserviceaccount.com", google.key_file("minter@p.iam.gserviceaccount.com")
+    elif kind == "a login":
+        by, credential = "a.user@example.com", google.login_file()
+    else:
+        by, credential = principal("vms"), external({"file": str(tmp_path / "signed-token")})
+        key, issuer = rsa.generate_private_key(public_exponent=65537, key_size=2048), f"https://{'a' * 32}.claude-sandbox.invalid"
+        google.register(issuer, {"keys": [{**json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())), "kid": "1"}]})
+        google.grant(SA, "vms")
+        now = int(time.time())
+        (tmp_path / "signed-token").write_text(jwt.encode({"iss": issuer, "sub": "vms", "aud": f"https://iam.googleapis.com/{PROVIDER}", "iat": now - 60, "exp": now + 3600}, key, "RS256", {"kid": "1"}))
+    google.creators[by] = {SA}
+    file = tmp_path / "credential"
+    file.write_text(json.dumps(credential))
+    gcp.start(GCP_VM_CREDENTIAL_FILE=str(file))
     assert gcp.vm("up").returncode == 0
-    said = [json.loads(line) for line in log.read_text().splitlines()]
-    assert {"impersonated": SA} in said, said
+    assert {(a["account"], a["by"]) for a in google.access if a["account"] == SA} == {(SA, by)}, f"VM-59: {google.access}"
+    assert kind != "the account's own key" or not google.requests(IAM), "VM-59: the account was made to act as itself"
+
+
+def test_VM_128_AUTH_16_a_google_authentication_names_its_service_account():
+    """VM-128, AUTH-16: the type gcp-service-account requires `serviceAccount`; `project` and `credentialFile` are optional."""
+    declared = MANIFEST["authTypes"]["gcp-service-account"]
+    assert declared["required"] == ["serviceAccount"] and set(declared["optional"]) == {"project", "credentialFile"} and declared["secrets"] == [], f"VM-128: {declared}"
 
 
 def test_VM_101_VM_107_the_container_gets_the_brokers_address_and_secret_alone_and_no_google_identity(gcp):

@@ -2,7 +2,11 @@
 """The copilot agent's routes through the core credential proxy: run by agent.py on the HOST, it
 prints the JSON array credential_proxy_serve takes.
 
-    routes.py --port N (--token NAME | --login CONFIG) [--token-fd FD]
+    routes.py --port N [--token NAME] [--provided] [--token-fd FD]
+
+Copilot runs on the copilot-token NAME, else on the login of the dashboard's sign-in, where the agent
+service keeps one (AGS-08), else on what a plugin brings (--provided): no route then. With none of
+these it is refused (SET-10).
 
 github        GitHub's API, its /copilot_internal endpoints alone (the account, its Copilot plan and
               endpoints, managed settings), at port N: COPILOT_DEBUG_GITHUB_API_URL in the container.
@@ -11,7 +15,7 @@ copilot-api   the Copilot API (models, chat, its GitHub MCP server), at port N+1
               endpoints.api), asked here with the token; https://api.githubcopilot.com when it
               cannot be.
 
-Both add the token (host/credentials.py) on this machine; the container's COPILOT_GITHUB_TOKEN is
+Both add the token (host/credentials.py) outside the container; the container's COPILOT_GITHUB_TOKEN is
 the placeholder. Copilot CLI sends every request of either to those two URLs (checked with 1.0.120).
 """
 from __future__ import annotations
@@ -87,14 +91,17 @@ def plan(port: int, auth: dict, token: str) -> list[dict]:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, required=True)
-    who = ap.add_mutually_exclusive_group(required=True)
-    who.add_argument("--token", help="the copilot-token authentication Copilot runs with")
-    who.add_argument("--login", metavar="CONFIG", help="your Copilot CLI config.json, whose login it runs with")
-    ap.add_argument("--token-fd", type=int, help="the descriptor the run's agent's token is on, by which your login is asked for")
+    ap.add_argument("--token", help="the copilot-token authentication Copilot runs with")
+    ap.add_argument("--provided", action="store_true", help="a plugin brings Copilot's credentials")
+    ap.add_argument("--token-fd", type=int, help="the descriptor the run's agent's token is on, by which the login is asked for")
     args = ap.parse_args(argv)
-    auth = {"source": "token", "credential": args.token} if args.token else {"source": "login", "config": args.login}
+    auth = {"source": "token", "credential": args.token} if args.token else {"source": "login"}
     try:
-        token = load_module(HERE / "credentials.py", "copilot_credentials").provider(auth, load_core(args.token_fd)).token()
+        core = load_core(args.token_fd)
+        if not args.token and args.provided and (core.kept is None or core.kept()["login"] is None):
+            print("[]")
+            return 0
+        token = load_module(HERE / "credentials.py", "copilot_credentials").provider(auth, core).token()
     except ValueError as e:
         return refuse(Die(str(e)), "copilot")
     except Error as e:

@@ -1,5 +1,4 @@
-"""src/interfaces/service/host/poll.py: the polling service's client: each connection greeted with the client's settings and
-projects directories (POLL-22), its refusals as a driver catches them, and what is held open: wants on one connection,
+"""src/interfaces/service/host/poll.py: the polling service's client: its refusals as a driver catches them, and what is held open: wants on one connection,
 subscriptions each a stream of its own (POLL-06, POLL-07, POLL-16). The service stood in for (acceptance/services.py's StandIn)."""
 import queue
 import threading
@@ -9,8 +8,6 @@ import pytest
 
 from interfaces.service.host import poll
 from services.interface.wire import Error
-
-HELLO = {"settings_dir": "/s", "projects_dir": "/s/projects"}
 
 
 @pytest.fixture
@@ -33,7 +30,7 @@ def service(services_home, stand_in):
         return standing.said.answer() if isinstance(standing.said, Error) else {"ok": standing.said}
     standing = stand_in("poll", answer)
     standing.wants, standing.streams, standing.said = {}, {}, None
-    standing.client = poll.Client(HELLO, services_home.env)
+    standing.client = poll.Client(services_home.env)
     standing.client.wait = 0
     yield standing
     for mine in standing.streams.values():
@@ -50,14 +47,6 @@ def reads(held) -> queue.Queue:
         got.put(None)
     threading.Thread(target=read, daemon=True).start()
     return got
-
-
-def test_POLL_22_a_connection_proves_the_service_first_then_says_whose_directories_it_means(service):
-    service.said = {"plugins": []}
-    assert service.client.get("p") == {"plugins": []}
-    [proving, greeting] = service.asked("hello")
-    assert proving["args"] == {} and greeting["args"] == HELLO
-    assert [r["op"] for r in service.heard] == ["hello", "hello", "get"]
 
 
 def test_what_it_is_asked_is_its_ops_with_the_args_that_are_given(service):
@@ -81,7 +70,7 @@ def test_a_refusal_is_raised_as_a_driver_catches_it(service, kind, raised):
 
 
 def test_a_service_that_is_not_there_is_failed_and_one_that_goes_before_it_answers_hung(services_home, stand_in):
-    client = poll.Client(HELLO, services_home.env)
+    client = poll.Client(services_home.env)
     client.wait = 0
     with pytest.raises(poll.Failed, match="sudo journalctl -t claude-sandbox-poll") as e:
         client.get("p")

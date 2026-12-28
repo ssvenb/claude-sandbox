@@ -20,7 +20,7 @@ from orchestration.host.image import HOST_REPOSITORY, REPOSITORY, WEB_SERVER_REP
 from services.interface import wire
 
 # The stack's containers beside the services' (STK-30): those of the drivers' manifests (CMP-14) among them.
-BESIDE = ["sweep", "user-executor", *(re.escape(name) for file in sorted((SANDBOX / "drivers").glob("*/driver.json")) for name in json.loads(file.read_text()).get("containers", {}))]
+BESIDE = ["sweep", "jobs", *(re.escape(name) for file in sorted((SANDBOX / "drivers").glob("*/driver.json")) for name in json.loads(file.read_text()).get("containers", {}))]
 NAMES = re.compile(rf"sandbox-[0-9a-f]{{6}}|claude-sandbox-(?:run|executor|plugin|sign-in)-.*|claude-sandbox-(?:{'|'.join(wire.SERVICES)}|{'|'.join(BESIDE)})-[0-9]+")
 KEPT = r"claude-sandbox\.(?:owner|kind|service|session|run|home|container|tied|log|mounted|inputs|agent|name|file|host-image|sign-in|arg\.)"
 LABEL = re.compile(rf"{KEPT}(?:(?<=arg\.).*)?", re.DOTALL)

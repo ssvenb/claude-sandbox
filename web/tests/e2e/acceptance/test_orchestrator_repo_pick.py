@@ -6,7 +6,6 @@ group home, served with the stand-in run.sh and the stand-in polling job, web.js
 
 The repo's default branch, as a forge's plugin names it in the project's view, is the branch
 of the view's `branches` marked `"default": true`."""
-import json
 
 from support.browser import choices, choose, opens_tab, state
 from support.harness import load
@@ -182,7 +181,7 @@ ON_REPO = "lead/20261219-fe0031"
 def test_WEB_308_ORC_232_a_group_run_on_a_project_is_in_the_orchestrators_band_with_its_project_and_branch(board):
     """WEB-308: a running run of group work started on proj, on branch lead/20261219-fe0031:
     a window in the orchestrators band, under work, showing proj and that branch; not in running now."""
-    (home(board) / "roles.json").write_text(json.dumps(ORCHESTRATING))
+    roles(board, ORCHESTRATING)
     listed(board, session(run_id="fe0031", group="work", project="proj", role="lead", branch=ON_REPO,
                           title="Orchestrating on proj", exit=None, status="idle"))
     board.wait_for_selector(".window:has-text('Orchestrating on proj')")

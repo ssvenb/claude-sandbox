@@ -8,11 +8,12 @@ from pathlib import Path
 import pytest
 
 from common.host import Die
-from interfaces.driver.host import plan_job, runs, scopes, views
+from interfaces.driver.host import entered, plan_job, runs, views
 from support.standins import AGENTS, AN_AGENT, PLUGINS
 
 IN_ITS_CONTAINER = ["/opt/venv/bin/python", "/opt/claude-sandbox/src/interfaces/driver/host/__main__.py"]  # a run's process there: the host image's (STK-07)
 RUN = ["--run-id", "0a1b2c"]
+ASKED = entered.of  # the product's own, before a test has a directory in the place of the services (conftest.py)
 
 
 @pytest.fixture
@@ -73,24 +74,13 @@ def test_INST_01_a_run_without_a_project_is_known_by_the_directory_it_is_started
     assert out(*RUN, directory="/nowhere")["key"] == "/nowhere/0a1b2c"  # the executor need not have it
 
 
-def test_the_plan_is_of_the_starters_environment_the_record_and_the_files_that_records_name(out):
+def test_the_plan_is_of_the_starters_environment_and_the_record(out):
     record = {"agent": "an-agent"}
-    out(*RUN, env={"HOME": "/h", "A": "1"}, record=record, files=["/x.json"])
+    out(*RUN, env={"HOME": "/h", "A": "1"}, record=record)
     [(opts, env, directory, *rest)] = out.asked
-    assert (opts["run_id"], env, directory, rest) == ("0a1b2c", {"HOME": "/h", "A": "1", "SANDBOX_SETTINGS_DIR": str(out.settings)}, "", [record, ["/x.json"]])
+    assert (opts["run_id"], env, directory, rest) == ("0a1b2c", {"HOME": "/h", "A": "1"}, "", [record])
     with pytest.raises(Die, match="Unknown argument: --bogus"):
         out("--bogus")
-
-
-def test_USR_24_the_settings_directory_is_the_sandboxs_and_a_starter_that_names_another_is_refused(out, tmp_path):
-    link = tmp_path / "link"
-    link.symlink_to(out.settings)
-    for named in ("", str(out.settings), str(link), f"{out.settings}/../settings"):
-        out(*RUN, env={"SANDBOX_SETTINGS_DIR": named})
-    assert {env["SANDBOX_SETTINGS_DIR"] for _, env, *_ in out.asked} == {str(out.settings)}
-    with pytest.raises(Die) as refused:
-        out(*RUN, env={"SANDBOX_SETTINGS_DIR": "/another"})
-    assert all(word in str(refused.value) for word in ("/another", str(out.settings), "./install.sh")) and len(out.asked) == 4
 
 
 def test_a_resumed_chat_is_told_the_model_and_effort_it_last_ran_with(out):
@@ -144,7 +134,7 @@ def test_DEV_81_ORC_235_a_resumed_groups_run_holds_the_lock_of_the_project_and_b
         (settings / name).parent.mkdir(parents=True, exist_ok=True)
         (settings / name).write_text(json.dumps(text))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(settings))
-    env, own = {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}, "an-agent/20261226-0a1b2c"
+    env, own = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "ENTERED_HERE": str(settings)}, "an-agent/20261226-0a1b2c"
     ways = [["--group", "work", "--role", "lead"], [], ["--group", "work", "--role", "lead", "--project", "other", "--branch", "y"]]
 
     def locks(branch):
@@ -160,17 +150,37 @@ def test_USR_02_the_job_answers_a_run_worked_out_from_its_input_or_why_there_can
     settings = sb.tmp / "settings"
     settings.mkdir()
     sb.env["SANDBOX_SETTINGS_DIR"] = str(settings)
-    sb.config({"agentVersion": "1.2.3", "agents": {"an-agent": {"mount": False}}, "plugins": {}})
+    sb.config({"agentVersion": "1.2.3", "agents": {"an-agent": {}}, "plugins": {}})
     sb.own_checkout(PLUGINS, AGENTS)  # what a process of its own finds (SEC-28)
-    env = sb._env({})
-    executors = {"HOME": env["HOME"], "PATH": env["PATH"], "SANDBOX_SETTINGS_DIR": str(settings)}  # whose environment is not the run's
+    env = {k: v for k, v in sb._env({}).items() if k != "ENTERED_HERE"}
+    executors = {"HOME": env["HOME"], "PATH": env["PATH"]}  # whose environment is not the run's
+    env["ENTERED_HERE"] = str(settings)  # support/entered.py
 
     def job(**asked):
-        return subprocess.run([*views.JOB, "plan"], input=json.dumps({"args": ["--run-id", "0a1b2c"], "directory": str(tmp_path), "record": None, "files": [], **asked}), env=executors,
+        return subprocess.run([*views.JOB, "plan"], input=json.dumps({"args": ["--project", "project", "--run-id", "0a1b2c"], "directory": str(tmp_path), "record": None, **asked}), env=executors,
                               capture_output=True, text=True, timeout=60)
     done = job(env={**env, "OF_THE_STARTER": "1"})
     assert done.returncode == 0, done.stderr
     said = json.loads(done.stdout)
-    assert said["plan"]["run"]["env"]["OF_THE_STARTER"] == "1" and said["key"] == f"{tmp_path}/0a1b2c" and said["argv"] == [*IN_ITS_CONTAINER, "--run-id", "0a1b2c"]
-    done = job(env={**env, "PROJECT_CONFIG_FILE": "/nope.json"})
-    assert (done.returncode, done.stdout, done.stderr) == (1, "", "No project file /nope.json (PROJECT_CONFIG_FILE): " + scopes.SEEN + ".\n")
+    assert said["plan"]["run"]["env"]["OF_THE_STARTER"] == "1" and said["key"] == "project/0a1b2c" and said["argv"] == [*IN_ITS_CONTAINER, "--project", "project", "--run-id", "0a1b2c"]
+    done = job(env=env, args=["--run-id", "0a1b2c"])
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", "Name the project (--project NAME) or the project group (--group NAME) to run.\n")
+
+
+def test_USR_02_the_services_are_asked_as_this_job_knows_them_not_as_the_environment_of_whoever_starts_the_run(out, services_home, stand_in, monkeypatch):
+    """Regression: they were asked at the addresses, and with the token in the HOME, of the terminal that run.sh was started in, which names none: no run started."""
+    monkeypatch.undo()  # the directory in their place
+    stand_in("sandbox", lambda request: {"ok": {"held": {"project:p": {"group": "g"}}, "versions": {"project:p": 1}}})
+    stand_in("credentials", lambda request: {"ok": {"entries": {"k": {"type": "t"}}, "files": {}, "versions": {}} if request["op"] == "entered" else {"entry": {"type": "t"}, "files": {}, "version": 2}})
+    monkeypatch.setattr(entered, "_now", None)
+    for name, value in services_home.env.items():
+        monkeypatch.setenv(name, value)
+    found = []
+
+    def plan_of(opts, env, *_):
+        now = ASKED(env)
+        found.append((now.projects, now.entries, now.authentication("k")["version"]))
+        return {"run": {"env": {"RUN_ID": "0a1b2c", "SANDBOX_ROLE": "", "SANDBOX_DEMO": "0", "RUN_BRANCH": "x"}}}
+    monkeypatch.setattr(runs, "plan_of", plan_of)
+    plan_job.worked_out(["--project", "p", *RUN], {"PATH": "/usr/bin", "HOME": "/home/of-the-user"}, directory="/")
+    assert found == [(["p"], {"k": {"type": "t"}}, 2)]

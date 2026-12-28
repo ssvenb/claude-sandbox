@@ -1,4 +1,4 @@
-"""What the sandbox is to document of its limits for its user (SECURITY.md › What the agent can reach): SEC-113; of who reaches what it publishes: SEC-130; of what of the environment file can be read elsewhere: INST-95."""
+"""What the sandbox is to document of its limits for its user (SECURITY.md › What the agent can reach): SEC-113; of who reaches what it publishes: SEC-130; of what of the environment file can be read elsewhere: INST-95; of who can act as the service accounts that the sandbox mints for: SEC-142."""
 import re
 
 import pytest
@@ -43,3 +43,17 @@ def test_SEC_130_who_can_reach_what_the_sandbox_publishes_is_documented(what, wa
 def test_INST_95_that_a_proxys_password_can_be_read_in_the_sign_ins_container_is_documented():
     """INST-95: a README says that whoever may look at the definition of the sign-in's container, which takes root or the `docker` group, reads there a password that a proxy's address holds."""
     assert said_together(README, r"sign-in", r"\bprox(y|ies)", r"password", r"\broot\b", r"docker.{0,3} group"), "INST-95: the README does not say it"
+
+
+@pytest.mark.parametrize("what, wanted", [
+    ("who has read the credentials service's part of the volume", [r"\bsigning key\b", r"\bvolume\b", r"\bservice accounts?\b", r"\banywhere\b|\bany (place|machine)\b|\banother machine\b", r"\bkey set\b.*\breplace|\breplace.*\bkey set\b"]),
+    ("that stopping or removing the sandbox ends nothing of it", [r"\bkey set\b", r"\bstop", r"\bremov", r"\bneither\b|\bnot\b|\bnor\b"]),
+    ("what a run's plugins and agent can do", [r"\bsigned tokens?\b", r"\bplugins?\b", r"\bagent\b", r"\brun\b", r"\bhour\b|\buntil\b|\bend\b"]),
+    ("what plugin code without a run can do", [r"\bplugins?\b", r"\bwithout a run\b", r"\b(every|all|each)\b", r"\btokens?\b"]),
+    ("whom to ask first in an organisation", [r"\borgani[sz]ation", r"\bservice account", r"\bkeys?\b", r"\bask", r"\bbefore\b"]),
+], ids=lambda v: v if isinstance(v, str) else "")
+def test_SEC_142_who_can_act_as_the_service_accounts_is_documented_in_the_README(what, wanted):
+    """SEC-142: a README says, each in one paragraph or item: that whoever has read the credentials service's part of the stack's volume has the signing key and can act from any place as each service account that has let in a subject of the pool, until the key set at Google is replaced; that neither
+    stopping nor removing the sandbox does that; what whoever has a run's signed tokens can, its plugins' and agent's code among them, and until when; that plugin code without a run has every entry's; and that who forbids keys of service accounts in an organisation is to be asked before the sandbox is registered. That the menu General
+    says it too is the page's own test."""
+    assert said_together(README, *wanted), f"SEC-142: no README has a paragraph on {what}: none with all of {wanted}"

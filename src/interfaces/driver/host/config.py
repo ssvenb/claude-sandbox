@@ -1,5 +1,5 @@
-"""Per-project configuration: a project's file, ~/.config/claude-sandbox/projects/<name>.json
-(`run.sh --project <name>`), the one place a project and its plugins are configured.
+"""Per-project configuration: a project's file, projects/<name>.json (`run.sh --project <name>`), which the
+sandbox service keeps (entered.py): the one place a project and its plugins are configured.
 
 The file names its project group (required) and the repo the agent works on (its "repo", the
 sandbox's own setting, which every stage gets as REPO_URL: a git URL, never cloned on the host) and how it wants
@@ -8,7 +8,7 @@ exports nor any .env file. Each setting sits with its owner,
 under the key it declares: the sandbox's own at the top, an agent's under "agents", a plugin's
 (and whether it is enabled) under "plugins".
 
-    ~/.config/claude-sandbox/projects/my-app.json
+    projects/my-app.json
     {
       "group": "work",
       "repo": "https://github.com/me/my-app.git",
@@ -43,10 +43,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from interfaces.agent.host.agents import agent_root
-from interfaces.plugin.host.plugins import host_files, plugin_root
+from interfaces.plugin.host.plugins import plugin_root
 from common.host import Die
 
-from . import kept, scopes
+from . import entered, kept, scopes
 
 KERNEL = Path(__file__).resolve().parent / "kernel.json"  # the sandbox's own settings
 
@@ -115,7 +115,7 @@ def _refuse_misplaced(config: dict, scope: str, where: str, owners) -> None:
 
 def load_project(env: dict, role: str | None = None, group: str | None = None, pinned: dict | None = None,
                  chat: bool = True, without_role: bool = False) -> Project:
-    """The run's configuration: the project's file (PROJECT_CONFIG_FILE, which `--project` sets),
+    """The run's configuration: the project's file (the core's PROJECT_CONFIG_FILE names it, as `--project` said),
     if any, with the role it runs as (`role`, else $SANDBOX_ROLE, else the first role) and the
     sandbox's own settings laid beside it (scopes.py). A project's file names its group, one of the
     system's; that group's settings (which agent runs, with which profile; who works on the repo)
@@ -133,44 +133,39 @@ def load_project(env: dict, role: str | None = None, group: str | None = None, p
     the group's and the project's settings alone, no role taken, whatever `role` says."""
     project = Project("" if group else env.get("PROJECT_CONFIG_FILE") or "", without_role=without_role)
     owners = declared(env)
-    path = Path(project.config_file)
     own = None
     system = scopes.load_system(env)
-    where = f"Settings '{scopes.system_file(env)}'"
+    where = f"Settings '{scopes.SYSTEM}'"
     _check_shape(system, where)
     _refuse_misplaced(system, "system", where, owners)
     groups = scopes.groups(system, where)
     check_profiles(system, where)
-    if project.config_file and path.is_file():
+    if project.config_file and (own := entered.of(env).project(project_name(project.config_file))) is not None:
         where = f"Project config '{project.config_file}'"
-        try:
-            own = json.loads(path.read_text())
-        except (ValueError, UnicodeDecodeError):
-            own = None
         if not isinstance(own, dict):
             raise Die(f"{where} must be a JSON object.")
         _check_shape(own, where)
         _refuse_misplaced(own, "project", where, owners)
         if own.get("group") not in groups:
-            raise Die(f"{where}: .group must name one of the project groups in {scopes.system_file(env)}"
+            raise Die(f"{where}: .group must name one of the project groups in {scopes.SYSTEM}"
                       f" (there: {', '.join(groups) or 'none'}).")
         project.own = True
         project.group = own["group"]
     elif group:
         if group not in groups:
-            raise Die(f"No project group '{group}' in {scopes.system_file(env)} (there: {', '.join(groups) or 'none'}).")
+            raise Die(f"No project group '{group}' in {scopes.SYSTEM} (there: {', '.join(groups) or 'none'}).")
         project.group = group
     roles = {} if without_role else scopes.load_roles(env)  # without a role, the roles' file is no matter (POLL-04)
     project.role = "" if without_role else scopes.pick_role(env, roles, role or env.get("SANDBOX_ROLE") or "")
     parts = {"project": own or {}, "group": {}, "role": {}, "system": system}
     if project.group:
         parts["group"] = scopes.load_group(env, project.group)
-        at = f"Group '{project.group}' settings '{scopes.group_file(env, project.group)}'"
+        at = f"Group '{project.group}' settings '{scopes.group_file(project.group)}'"
         _check_shape(parts["group"], at)
         _refuse_misplaced(parts["group"], "group", at, owners)
     if project.role:
         found = roles[project.role]
-        where = f"Role '{project.role}' in {scopes.roles_file(env)}"
+        where = f"Role '{project.role}' in {scopes.ROLES}"
         if project.group:
             parts["role"] = scopes.role_part(found, project.group, where)
             at = f'{where}, .groupSettings["{project.group}"]'
@@ -195,13 +190,13 @@ def load_group_agent(env: dict, group: str) -> Project:
     agent's models (agents.models)."""
     owners = declared(env)
     system = scopes.load_system(env)
-    where = f"Settings '{scopes.system_file(env)}'"
+    where = f"Settings '{scopes.SYSTEM}'"
     _check_shape(system, where)
     if group not in scopes.groups(system, where):
-        raise Die(f"No project group '{group}' in {scopes.system_file(env)}.")
+        raise Die(f"No project group '{group}' in {scopes.SYSTEM}.")
     check_profiles(system, where)
     part = scopes.load_group(env, group)
-    _check_shape(part, f"Group '{group}' settings '{scopes.group_file(env, group)}'")
+    _check_shape(part, f"Group '{group}' settings '{scopes.group_file(group)}'")
     project = Project("", group=group)
     project.config = scopes.merge({"system": system, "group": part}, owners)
     lay_profile(env, project, system, owners)
@@ -287,7 +282,7 @@ def check_agent_takes(env: dict, project: Project, owners) -> None:
     setting's kind (an effort not one of the levels), naming the setting and what it may be."""
     config = project.config or {}
     takes = agent_takes(env, project.agent)
-    where = f"Role '{project.role}' in {scopes.roles_file(env)}, .groupSettings[\"{project.group}\"]"
+    where = f"Role '{project.role}' in {scopes.ROLES}, .groupSettings[\"{project.group}\"]"
     for spec in taken_settings(owners):
         key = spec["key"]
         if key not in config:
@@ -480,7 +475,7 @@ def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict 
     if wanted and wanted not in names:
         whose = "The run was started with" if pinned else f"Group '{project.group}' names"
         raise Die(f"{whose} the profile '{wanted}' of the {agent} agent, which has none of that name"
-                  f" in {scopes.system_file(env)} (its profiles: {', '.join(names) or 'none'}).")
+                  f" in {scopes.SYSTEM} (its profiles: {', '.join(names) or 'none'}).")
     profile = next((p for p in profiles if p["name"] == wanted), {})
     project.agent, project.profile = agent, profile.get("name", "")
     if not profile and not pinned:
@@ -499,37 +494,34 @@ def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict 
                 section[key] = value
                 break
         else:
-            raise Die(f'{scopes.system_file(env)}: the {agent} agent\'s profile \'{profile["name"]}\' holds {key},'
+            raise Die(f'{scopes.SYSTEM}: the {agent} agent\'s profile \'{profile["name"]}\' holds {key},'
                       " which is no setting of a profile (they are: its token, its version).")
 
 
-def projects_dir(env: dict) -> Path:
-    """Where the projects' files are: a <name>.json each, projects/ in the settings directory (CFG-01)."""
-    return scopes.settings_dir(env) / "projects"
+def project_file(name: str) -> str:
+    """A project's file, as a message calls it and the stages find it named (PROJECT_CONFIG_FILE)."""
+    return f"projects/{name}.json"
 
 
-def project_names(directory) -> list[str]:
-    """The configured projects: every <name>.json in the directory."""
-    return sorted(p.stem for p in Path(directory).glob("*.json") if not p.name.startswith(".") and p.is_file())
+def project_name(file: str) -> str:
+    return Path(file).name.removesuffix(".json")
 
 
-def project_file(env: dict, name: str) -> Path:
-    path = projects_dir(env) / f"{name}.json"
-    if not name or "/" in name or name.startswith("."):  # CFG-21: never a file of another directory, nor a hidden one
-        raise Die(f"No project '{name}': there is no {path} (a project's name is that of a file in {projects_dir(env)},"
-                  " without .json, neither empty nor holding '/' nor starting with '.')")
-    if not path.is_file():
-        raise Die(f"No project '{name}': there is no {path}" + (f" but a link that leads to no file here: {scopes.SEEN}" if path.is_symlink() else ""))
-    return path
+def project_there(env: dict, name: str) -> str:
+    """The file of the project `name`; CFG-21: Die where there is none."""
+    if not proper_project(name) or entered.of(env).project(name) is None:
+        raise Die(f"No project '{name}': there is no {project_file(name)} (its name is one that the web UI lists).")
+    return project_file(name)
+
+
+def proper_project(name) -> bool:
+    """Whether a project can have this name (CFG-21)."""
+    return isinstance(name, str) and bool(name) and not name.startswith(".") and not {"/", "\0"} & set(name)
 
 
 def project_group(env: dict, name: str) -> str:
-    """The project group a project's file names: "" for one that names none, or cannot be read."""
-    try:
-        own = json.loads((projects_dir(env) / f"{name}.json").read_text())
-    except (OSError, ValueError, UnicodeDecodeError):
-        return ""
-    group = own.get("group") if isinstance(own, dict) else None
+    """The project group a project's file names: "" for one that names none."""
+    group = (entered.of(env).project(name) or {}).get("group")
     return group if isinstance(group, str) else ""
 
 
@@ -649,7 +641,7 @@ def with_profiles(manifest: dict, sandbox: dict) -> dict:
     profiles = {"key": "profiles", "scope": "system", "type": "list", "label": "Profiles",
                 "description": "What the agent runs with, a profile each: the token, the version."
                                " A project group picks one by name; one that names none runs without a profile, on the"
-                               " defaults and this machine's login.",
+                               " defaults and the agent's login.",
                 "items": {"type": "object", "title": "name", "fields": [name, *fields]}}
     return {**manifest, "settings": [*(manifest.get("settings") or []), profiles]}
 
@@ -661,44 +653,6 @@ def declared(env: dict) -> list[Owner]:
     return ([Owner((), sandbox)]
             + [Owner(("agents", p.parent.name), with_profiles(_read(p) or {}, sandbox)) for p in sorted(agent_root().glob("*/agent.json"))]
             + [Owner(("plugins", p.parent.name), _read(p) or {}) for p in sorted(plugin_root().glob("*/plugin.json"))])
-
-
-def host_files_of(types=None) -> list[dict]:
-    """The host files the core declares (kernel.json) for authentications of these types (USR-11; none given: of any), each {env, default, kind,
-    authType}."""
-    return [f for f in host_files((_read(KERNEL) or {}).get("hostFiles")) if types is None or f.get("authType") in types]
-
-
-def user_files(env: dict, manifest: dict) -> list[dict]:
-    """USR-17: what the manifest of a run's agent declares in `userFiles`, as this run has it: [{path, kind, writes}], each path as it is written, with no
-    link on its way followed, since the agent's code names it so too. ValueError where it is not of that shape."""
-    found = []
-    for declared in manifest.get("userFiles") or []:
-        if not isinstance(declared, dict) or declared.get("kind") not in ("file", "directory") or not isinstance(declared.get("writes", []), list):
-            raise ValueError
-        path = env.get(declared.get("env") or "") or declared.get("default")
-        if path:
-            found.append({"path": str(expanded(env, path)), "kind": declared["kind"], "writes": list(declared.get("writes", []))})
-    return found
-
-
-def host_file(env: dict, declared: dict) -> Path:
-    """Where a declared host file is (USR-03): its variable's value, else its default, a `~` that begins it HOME."""
-    return expanded(env, env.get(declared["env"]) or declared.get("default") or "")
-
-
-DIRECTORY = re.compile(r"\$\{([A-Z_]+):-([^}]*)\}")  # what a declared place may begin with: a variable's directory, else the one named
-GCLOUD = "${CLOUDSDK_CONFIG:-~/.config/gcloud}"  # gcloud's
-
-
-def gcloud_dir(env: dict) -> Path:
-    return expanded(env, GCLOUD)
-
-
-def expanded(env: dict, path: str) -> Path:
-    """A path as it is written: a directory's variable (DIRECTORY) that begins it that one's, then a `~` that does HOME."""
-    path = DIRECTORY.sub(lambda m: env.get(m[1]) or m[2], path) if DIRECTORY.match(path) else path
-    return Path(env.get("HOME") or Path.home(), path[2:]) if path.startswith("~/") else Path(path)
 
 
 def owned_names(owners: list[Owner]) -> set[str]:

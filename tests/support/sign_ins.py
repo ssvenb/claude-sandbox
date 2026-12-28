@@ -1,8 +1,11 @@
 """An agent's command in a container of its own (SBX-57), played on this machine: what the driver interface's jobs ask the sandbox service for, for tests that are not about the container.
 
     agent_command(command, env, login, build)     in the place of interfaces.service.host.sandbox's: the command run beside the test, in a home of its own that has the
-                                                  login file alone; its events, and its input, as that stream's. `$PLAYED/build`, where it is there: the image's build, a text"""
+                                                  login file alone; its events, and its input, as that stream's. `$PLAYED/build`, where it is there: the image's build, a text
+    Kept(token)                                   in the place of interfaces.service.host.agent's AgentService: the one login that it keeps is the file `kept-login` in HOME, and what
+                                                  was asked about its lock is in the file `asked` beside it"""
 import base64
+import contextlib
 import os
 import subprocess
 import tempfile
@@ -49,3 +52,26 @@ class Played:
 
 def agent_command(command, env, login, build=False, environ=None) -> Played:
     return Played(command, env, login, build)
+
+
+class Kept:
+    def __init__(self, token=None, env=None):
+        self.file, self.asked = Path(os.environ["HOME"], "kept-login"), Path(os.environ["HOME"], "asked")
+
+    def _note(self, what: str) -> None:
+        with open(self.asked, "a") as f:
+            f.write(f"{what}\n")
+
+    def agent_login(self) -> dict:
+        return {"login": self.file.read_text() if self.file.exists() else None, "version": "1"}
+
+    @contextlib.contextmanager
+    def login_lock(self):
+        self._note("lock")
+        yield self
+        self._note("unlocked")
+
+    def agent_login_put(self, login: str) -> dict:
+        self._note("put")
+        self.file.write_text(login)
+        return {"version": "2"}

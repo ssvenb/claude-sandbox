@@ -17,8 +17,9 @@ calls back. No client starts the service's daemon: it is in its container (INST-
                                  a run's job's (turn, staged, exit_wait; each helper of its hooks:
                                  helpers.py), or a plugin's own process's (runtime, register_container, start_process)
 
-    s = Settings(env)            the user's settings (USR-19), which the user's executor reads and saves: s.read(what), s.save(what, value),
-                                 s.save_file(entry, field, data), s.remove(what); what each is: driver/host/settings.py. Error where refused
+    s = Settings(env)            what the user has entered but the authentications (USR-19): s.read(what), s.save(what, value), s.remove(what); what each is:
+                                 driver/host/settings.py. Error where refused
+    Entering(token, env).entered()   the same for the stack's executor (USR-04): {held: {name: what it holds}, versions: {name: its version}}
     k = Records(env)             what the driver interface keeps (SBX-17..SBX-19): k.get(collection, key),
                                  k.list(collection), k.put(collection, key, value, *expect),
                                  k.remove(collection, key, *expect), k.sweep(). Error where refused
@@ -103,7 +104,7 @@ class Client:
 
     def start(self, *, args=None, env=None, directory=None, run_id="", info=None, prompt=None, title="", size=None, effort=None, **session):
         """The run that run.sh's arguments `args` ask for, started with the environment `env` (in `directory`, where that tells which run it is), which the service has
-        worked out by the user's executor (USR-02): ValueError with why where there can be none. `session`: the tests' alone, for a session that is
+        worked out by the stack's executor (USR-02): ValueError with why where there can be none. `session`: the tests' alone, for a session that is
         no run: its `argv`, and its ui, key, meta, model and locks."""
         try:
             return self.service.call("start", args=None if args is None else [str(a) for a in args], env=env, directory=directory, run_id=run_id,
@@ -156,13 +157,12 @@ class Client:
 
 
 class Settings:
-    """The user's settings as the sandbox service has the user's executor read and save them (USR-19), as the driver."""
+    """The settings as the sandbox service keeps them and has the stack's executor check them (USR-19), as the driver."""
 
     def __init__(self, env=None):
         self.client = interface.Client(SERVICE, None, env)
 
     def settings(self, **what):
-        """The op itself: one of the four below."""
         return self.client.call("settings", **what)
 
     def read(self, what: str):
@@ -171,11 +171,22 @@ class Settings:
     def save(self, what: str, value: dict) -> None:
         self.settings(save=what, value=value)
 
-    def save_file(self, entry: str, field: str, data: bytes) -> None:
-        self.settings(file=[entry, field], data=base64.b64encode(data).decode())
-
     def remove(self, what: str) -> None:
         self.settings(remove=what)
+
+
+class Entering:
+    """What the user has entered as the sandbox service keeps it, for the stack's executor (USR-04), whose `token` it is."""
+
+    def __init__(self, token: str, env=None, wait: float | None = None):
+        self.client = interface.Client(SERVICE, token, env, wait)
+
+    def entered(self) -> dict:
+        return self.client.call("entered")
+
+    def changes(self, names: list):
+        """`.first`: {name: its version} of these; then {"changed", "version"} each time one is another."""
+        return self.client.stream("changes", names=names)
 
 
 class Records:

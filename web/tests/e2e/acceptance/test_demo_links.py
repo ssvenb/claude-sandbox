@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 import support.browser as ui
@@ -124,7 +125,7 @@ def web(board, tmp_path):
 
     def start(*args, **env):
         its = {k: v for k, v in os.environ.items() if not k.startswith(("SANDBOX_", "XDG_"))}
-        its.update(HOME=str(tmp_path), PATH=f"{tmp_path}/bin:/usr/bin:/bin", CLAUDE_SANDBOX_BROKER="", **{**demos.names({ui.RUN: demos.ADDRESS}), **env})
+        its.update(HOME=str(tmp_path), PATH=f"{tmp_path}/bin:{Path(sys.executable).parent}:/usr/bin:/bin", CLAUDE_SANDBOX_BROKER="", **{**demos.names({ui.RUN: demos.ADDRESS}), **env})
         proc = subprocess.Popen([sys.executable, board.web_json.parent / "drivers/web/main.py", *map(str, args)], stdout=subprocess.PIPE, text=True, env=its)
         procs.append(proc)
         line = proc.stdout.readline()

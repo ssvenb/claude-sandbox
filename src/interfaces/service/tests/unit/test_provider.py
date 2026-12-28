@@ -37,12 +37,15 @@ class Service:
     def __init__(self, token, env):
         self.log.append(token)
 
-    def login_lock(self, path):
-        self.log.append(("lock", path))
-        return Stream(self, {"file": "{}", "version": "v1", "fixed": None})
+    def agent_login(self):
+        return {"login": "{}", "version": "v1"}
 
-    def agent_login_put(self, path, key, value, entry):
-        self.log.append(("put", path, key, value, entry))
+    def login_lock(self):
+        self.log.append("lock")
+        return Stream(self, {"login": "{}", "version": "v1"})
+
+    def agent_login_put(self, login):
+        self.log.append(("put", login))
         return {"version": "v2"}
 
 
@@ -51,7 +54,7 @@ def service(monkeypatch):
     monkeypatch.setattr("interfaces.service.host.agent.AgentService", Service)
     monkeypatch.setattr(Service, "log", [])
     monkeypatch.setenv(TOKEN_VARIABLE, "agent:a@r.sig")
-    for name in ("AUTH_FILE", "GIVEN", "login", "in_job"):  # provide() is one job's process
+    for name in ("AUTH_FILE", "GIVEN", "login", "kept", "in_job"):  # provide() is one job's process
         monkeypatch.setattr(provider, name, getattr(provider, name))
     return Service
 
@@ -80,16 +83,18 @@ def test_what_the_entry_it_was_given_lacks_is_refused_as_that_of_the_file(servic
 
 
 def test_AGS_13_a_login_is_the_agent_services_as_the_caller_this_job_is(service):
-    with provider.Login("/home/.an-agent/l.json") as held:
-        assert (held.text, held.version, held.fixed) == ("{}", "v1", None)
-        held.put("key", {"a": 1}, "entry")
+    with provider.Login() as held:
+        assert (held.text, held.version) == ("{}", "v1")
+        held.put('{"a": 1}')
         assert held.version == "v2"
-    assert service.log == ["agent:a@r.sig", ("lock", "/home/.an-agent/l.json"), ("put", "/home/.an-agent/l.json", "key", {"a": 1}, "entry"), "let go"]
+    assert service.log == ["agent:a@r.sig", "lock", ("put", '{"a": 1}'), "let go"]
 
 
 @pytest.mark.parametrize("token", ["agent:a@r.other", None])
 def test_a_program_that_a_hook_starts_has_its_token_on_a_descriptor(service, monkeypatch, token):
+    monkeypatch.delenv(TOKEN_VARIABLE)
     monkeypatch.setattr(provider, "login", None)
+    monkeypatch.setattr(provider, "kept", None)
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", "/plan/settings")
     fd = None
     if token:
@@ -97,9 +102,10 @@ def test_a_program_that_a_hook_starts_has_its_token_on_a_descriptor(service, mon
         os.write(w, token.encode())
         os.close(w)
     provider.for_a_hook(fd)
-    assert provider.AUTH_FILE == "/plan/settings/auth.json" and (provider.login is provider.Login) is (token is not None)
+    assert provider.AUTH_FILE == "/plan/settings/auth.json" and (provider.login is provider.Login) is (provider.kept is not None) is (token is not None)
     if token:
-        provider.login("/l")
+        assert provider.kept() == {"login": "{}", "version": "v1"}
+        provider.login()
         assert service.log[0] == token
         with pytest.raises(OSError):
             os.fstat(fd)

@@ -80,8 +80,11 @@ def public_key(kind="ed25519") -> str:
     return key.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode()
 
 
+CREDENTIAL = HERE / "conftest.py"  # the credential of the authentication "vms", in place: Google's library is stood in for, and reads nothing of it
+
+
 def settings(**extra):
-    return {"GCP_VM_AUTH": "vms", "GCP_VM_SERVICE_ACCOUNT": SA, "GCP_VM_REGION": fake.REGION, **extra}
+    return {"GCP_VM_AUTH": "vms", "GCP_VM_SERVICE_ACCOUNT": SA, "GCP_VM_REGION": fake.REGION, "GCP_VM_CREDENTIAL_FILE": str(CREDENTIAL), **extra}
 
 
 class Gce(fake.GceState):

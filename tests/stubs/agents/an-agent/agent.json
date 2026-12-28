@@ -13,11 +13,10 @@
   "authTypes": {"an-agent-token": {"required": ["token"], "optional": [], "secrets": ["token"]}},
   "takes": ["model", "effort"],
   "models": ["python3", "host/models.py"],
-  "userFiles": [{"env": "AN_AGENT_HOME_DIR", "default": "~/.an-agent", "kind": "directory", "writes": ["login.json"]}, {"default": "~/.an-agent.json", "kind": "file"}],
+  "login": ".an-agent/login.json",
   "settings": [
     {"key": "env", "scope": "profile", "env": "AN_AGENT_ENV", "type": "map", "label": "Environment variables"},
-    {"key": "mount", "scope": "system", "env": "AN_AGENT_HOME_MOUNT", "type": "boolean", "label": "Mount ~/.an-agent", "default": false},
-    {"key": "dir", "scope": "system", "env": "AN_AGENT_HOME_DIR", "type": "path", "label": "Its config directory", "placeholder": "~/.an-agent"},
+    {"key": "greeting", "scope": "system", "env": "AN_AGENT_GREETING", "type": "string", "label": "Greeting"},
     {"key": "auth", "scope": "profile", "env": "AN_AGENT_AUTH", "type": "auth", "auth": "an-agent-token", "label": "Token"}
   ]
 }

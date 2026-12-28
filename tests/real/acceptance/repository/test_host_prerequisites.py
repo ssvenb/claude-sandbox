@@ -7,11 +7,12 @@ import subprocess
 
 import pytest
 
-from support.harness import REPO, FakeDocker
+from support.harness import REPO
+from acceptance.entered import of_the_project
 from acceptance.services import STATE, settings_of
 from acceptance.token_broker import TokenBroker
 
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
+BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"auth": "tok"}}}
 # INST-08: what the host may need, the options that need more being off; docker is the stand-in.
 ALLOWED = ("git", "jq", "curl", "python3", "uv", "bash", "sh",
            "sed", "grep", "find", "tar", "getent", "gpasswd", "hostname", "systemctl")
@@ -25,7 +26,7 @@ COREUTILS = ("arch", "base64", "basename", "cat", "chgrp", "chmod", "chown", "cp
 
 @pytest.fixture(autouse=True)
 def the_sandboxs_settings(sb):
-    """The test's settings directory is the sandbox's, by its environment file, and not run.sh's alone (USR-24): named before the services start, as install.sh would have it."""
+    """The directory in which the test lays what is entered (entered.py) is named before the services start."""
     settings_of(sb)
 
 
@@ -49,28 +50,19 @@ def setup(sb, config, runtimes="runc"):
 def chat(sb, path=None):
     """run.sh --chat to its end: `.said`, what the session, whose id it printed, printed itself."""
     env = sb._env({"PATH": path} if path else {})
-    done = subprocess.run([REPO / "run.sh", "--run-id", "0a1b2c", "--chat"], env=env, cwd=sb.cwd, input="",
+    done = subprocess.run([REPO / "run.sh", *of_the_project(["--run-id", "0a1b2c", "--chat"])], env=env, cwd=sb.cwd, input="",
                           capture_output=True, text=True, timeout=120)
     assert done.stdout.split(), f"INST-111: no session's id printed: {done.stderr}"
     done.said = (sb.home / STATE / "sessions" / done.stdout.split()[0] / "out").read_text(errors="replace")
     return done
 
 
-@pytest.mark.parametrize("plugin", [None, "ca-certs"], ids=lambda p: p or "none")
-def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_ones(sb, plugin):
+def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_ones(sb):
     """INST-08: run.sh starts and runs a run with nothing on PATH but docker, git, jq, curl, python3,
     bash, sh, uv, GNU coreutils, sed, grep, find, tar, getent, gpasswd, hostname and
     systemctl (no loginctl and no Node), the credentials service's daemon answering as it does on a
-    user's machine (acceptance/services.py): no openssl, ssh or openconnect, which a plugin's hooks have from the host image (STK-05), and no systemd-run; so too with ca-certs on, whose hook reads the certificates with openssl and hands
-    them to the image's build."""
-    config = BASE
-    if plugin == "ca-certs":
-        certs = sb.tmp / "certs"
-        certs.mkdir()
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=of the host", "-days", "1", "-keyout", sb.tmp / "key", "-out", certs / "one.crt"],
-                       check=True, capture_output=True)
-        config = {**BASE, "plugins": {"ca-certs": {"enabled": True, "dir": str(certs)}}}
-    setup(sb, config)
+    user's machine (acceptance/services.py): no openssl, ssh or openconnect, which a plugin's hooks have from the host image (STK-05), and no systemd-run. (With ca-certs on, whose hook reads certificates with openssl: its own tests.)"""
+    setup(sb, BASE)
     only = sb.tmp / "only-bin"
     only.mkdir()
     for name in ALLOWED + COREUTILS:
@@ -81,8 +73,6 @@ def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_on
     done = chat(sb, path=str(only))
     assert done.returncode == 5, done.said + done.stderr  # the run went through, to its agent's own status
     assert "agent up" in done.said
-    built = [c for c in FakeDocker(sb.tmp / "fake-docker").calls("build") if any(a.startswith("EXTRA_CA_CERTS=-----BEGIN") for a in c)]
-    assert bool(built) is (plugin == "ca-certs"), "INST-08: the certificates openssl reads did not reach the image's build"
 
 
 def test_INST_09_the_virtualization_docker_option_needs_sysbox_listed_among_dockers_runtimes(sb):

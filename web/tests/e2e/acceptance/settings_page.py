@@ -16,7 +16,8 @@ from support.poll import leave
 from support.standins import pages_driver
 from support.harness import REPO
 
-from acceptance.services import POLL, SANDBOX, host_environment, needs_services, service_daemon
+from acceptance.entered import Kept, served
+from acceptance.services import AGENT, POLL, SANDBOX, host_environment, needs_services, service_daemon
 
 PAGES = Path("web/").name  # the pages' own folder
 
@@ -89,11 +90,11 @@ def answer_in_page(page, answers=None):
 
 @contextmanager
 def opened(tmp_path, browser, root, projects: dict, env: dict | None = None):
-    """The page, the server and the services of the checkout `root` serving this test's home: project group "work" with `projects` ({name: its settings}) and role "coder". `page.roles_file`,
-    `page.group_file`; `page.save()` saves the form that is open; `page.asked` the questions it asked, each answered yes. `env`: more of the services' environment."""
+    """The page, the server and the services of the checkout `root` serving this test's home: project group "work" with `projects` ({name: its settings}) and role "coder". `page.kept`
+    (acceptance/entered.py's Kept) is what the services keep; of it `page.roles_file`, `page.group_file`; `page.save()` saves the form that is open; `page.asked` the questions it asked, each answered yes. `env`: more of the services' environment."""
     needs_services()
     home = tmp_path / ".config/claude-sandbox"
-    for folder in ("groups", "projects"):  # the settings directory's (SET-31, WEB-06)
+    for folder in ("groups", "projects"):  # what is entered (served)
         (home / folder).mkdir(parents=True, exist_ok=True)
     (home / "settings.json").write_text(json.dumps({"groups": ["work"]}))
     (home / "groups/work.json").write_text("{}")
@@ -109,8 +110,10 @@ def opened(tmp_path, browser, root, projects: dict, env: dict | None = None):
     host_environment(tmp_path, env)
     # The sandbox service, as systemd has it answer: the server reads the runs' records from it (SBX-17).
     sandbox = service_daemon(tmp_path, SANDBOX, env, root=root)
-    # And the polling service with the user's job executor beside it, which run what a plugin suggests for a setting (POLL-45, JOB-01).
+    # And the polling service with the stack's job executor beside it, which run what a plugin suggests for a setting (POLL-45, JOB-01).
     polling = service_daemon(tmp_path, POLL, env, root=root)
+    agents = service_daemon(tmp_path, AGENT, env, root=root)
+    credentials = served(tmp_path, env, root)
     proc = subprocess.Popen([sys.executable, Path(root) / pages_driver().relative_to(REPO) / "main.py", "--port", "0"],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
@@ -124,12 +127,13 @@ def opened(tmp_path, browser, root, projects: dict, env: dict | None = None):
         page.click("dialog button[type=submit]")
         page.wait_for_selector("dialog[open]", state="detached")
 
-    page.save, page.roles_file, page.group_file = save, home / "roles.json", home / "groups/work.json"
+    kept = page.kept = Kept(tmp_path)
+    page.save, page.roles_file, page.group_file = save, kept / "roles.json", kept / "groups/work.json"
     yield page
     context.close()
     proc.terminate()
     proc.wait(10)
-    for daemon in (polling, sandbox):
+    for daemon in (polling, agents, credentials, sandbox):
         if daemon is not None:
             daemon.stop()
     leave(env)

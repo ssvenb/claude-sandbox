@@ -6,10 +6,10 @@ product reads them. Each is written against its interface as a real one is, and 
 
 | Stand-in | What it declares and does |
 |---|---|
-| `plugins/a-plugin` | settings of each scope (`careful`, `command`, `port`, `names` of a project; `groupNote` of a group; `roleNote` of a role; `certificates` of the system, with its variable `A_PLUGIN_DIR` and a host file); a polling source `things`, its events, an action and an operation; a timed credential; a page with a button, a command and a server; a container of its own (`start_process`) where its `port` is set; both container stages and a tool |
+| `plugins/a-plugin` | settings of each scope (`careful`, `command`, `port`, `names` of a project; `groupNote` of a group; `roleNote` of a role; `machineNote` of the system); a polling source `things`, its events, an action and an operation; a timed credential; a page with a button, a command and a server; a container of its own (`start_process`) where its `port` is set; both container stages and a tool |
 | `plugins/a-token-provider` | tokens of the type `a-token`, for a run by its role's `tokens`, for the project's view by its group's `groupTokens`; switched on by its settings |
 | `plugins/another-plugin` | a second plugin, with a switch and nothing else |
-| `agents/an-agent` | models and efforts (`takes`, `models`), a sign-in (`signIn`, `signedIn`), a chat bridge, an authentication type, a home that is copied, settings of the system and of a profile |
+| `agents/an-agent` | models and efforts (`takes`, `models`), a sign-in (`signIn`, `signedIn`), a chat bridge, an authentication type, a home copy of the run's (with `AN_AGENT_KEEPS_HOME`), settings of the system and of a profile |
 | `agents/another-agent` | a second agent: a terminal alone, no model, no sign-in |
 | `drivers/a-driver` | a flag, a launcher and a container (`containers`) |
 | `drivers/a-published-driver` | a driver that is published: three containers, of which one is the driver's, one a server of an image of its own and one the sign-in, on networks of their own, and the flags by which it is told how it is reached |

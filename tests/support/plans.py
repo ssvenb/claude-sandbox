@@ -12,7 +12,7 @@ from services.interface.server import jobs
 
 
 def stand_in(monkeypatch):
-    """The user's executor stood in for, for a sandbox service of this process: its job `plan` (plan_job.py) is worked out here, with runs.plan_of stood in for. A list of
+    """The stack's executor stood in for, for a sandbox service of this process: its job `plan` (plan_job.py) is worked out here, with runs.plan_of stood in for. A list of
     what each plan was asked of (runs.parse's options, its environment); `.demo` whether the runs have a demo, `.role` the one a run takes that names none; `.real`
     runs.plan_of itself, for a test with projects of its own."""
     class Asked(list):

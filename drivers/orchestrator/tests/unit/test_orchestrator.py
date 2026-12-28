@@ -1223,13 +1223,13 @@ def test_a_live_sessions_triggers_are_taken_at_its_start_and_kept_in_its_runs_re
 
 
 def test_ORC_270_while_nobody_can_read_the_roles_no_triggers_are_kept_and_the_next_look_takes_them(trig, orch, monkeypatch):
-    """USR-19: the user's executor is away: a session is not taken for one without triggers. A roles file that is none is one without any."""
+    """USR-19: the stack's executor is away: a session is not taken for one without triggers. A roles file that is none is one without any."""
     trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}})
     trig.keep("111111", works_on="fix/x")
     orch.held.add("s1", "111111", parent="")
 
     def away(*_):
-        raise main.Die("the user's job executor is not connected")
+        raise main.Die("the stack's executor is not connected")
     with monkeypatch.context() as m:
         m.setattr(main.settings, "read", away)
         with pytest.raises(main.Die):
@@ -1243,7 +1243,7 @@ def test_ORC_270_while_nobody_can_read_the_roles_no_triggers_are_kept_and_the_ne
 
 
 def test_USR_19_a_session_whose_role_cannot_be_read_now_keeps_no_other_from_its_events(trig, orch, monkeypatch, caplog):
-    """ORC-271, ORC-272: the user's executor is away: the first session's triggers are not taken yet; the project of the other, whose record has them, is wanted, and
+    """ORC-271, ORC-272: the stack's executor is away: the first session's triggers are not taken yet; the project of the other, whose record has them, is wanted, and
     the event on both their branch reaches it."""
     trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}})
     trig.keep("222222", works_on="fix/x")
@@ -1254,7 +1254,7 @@ def test_USR_19_a_session_whose_role_cannot_be_read_now_keeps_no_other_from_its_
     orch.held.sessions["s1"]["started"] = -1
 
     def away(*_):
-        raise main.Die("the user's job executor is not connected")
+        raise main.Die("the stack's executor is not connected")
     monkeypatch.setattr(main.settings, "read", away)
     with pytest.raises(main.Die, match="is not connected"):  # which the looking says, once
         trig.look()

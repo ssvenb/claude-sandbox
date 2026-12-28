@@ -8,24 +8,26 @@ install-host.sh wrote for the one user the broker serves, and from the stack's o
                                                      INST-151); else exit status 1, and nothing is touched
     stack.py back                                    those that make-way removed, made anew by root's unit; nothing where it removed none
 
-    Stack(uid).up(mounts, environment, without, flags, DRIVER) · .restart(container) · .status() · .token()  the same for the broker, whose caller `uid` is (STK-08)
+    Stack(uid).up(certificates, environment, without, flags, DRIVER) · .restart(container) · .status() · .token()  the same for the broker, whose caller `uid` is (STK-08)
+    Stack(uid).export() · .import_(what)             what the user has entered, given by the services that keep it and handed to them: by the programs that the file names, each in its
+                                                     container (HANDS: CFG-30, CFG-31). Neither is anything but data here, and nothing of it is kept or logged
 
 This is root's code acting for somebody who is not (SEC-108): it goes by root's file alone, which it refuses where anybody but
 root could have written it or put it there, takes nothing of its caller but the name of a container in it and the options, each checked (SEC-122), and hands Docker Compose
 no variable, file or directory of the user's. What is mounted is the user's, who could put a link in its place: it
 is opened as the broker opens a mount's source (mounts.py), and what was opened is mounted under STAGE, the only places the file
 names (SEC-109). It lies in the stack's volume (STK-21), one of Docker's, which is made here and never named to Docker Compose; what is mounted to be read
-alone is not: root's own (KEPT), and the options' mounts, which are where they say. They stay there: Docker finds them as it starts a container again that crashed. One path it names as it is, BROKER, which is
+alone is root's own (KEPT). They stay there: Docker finds them as it starts a container again that crashed. One path it names as it is, BROKER, which is
 root's: that nobody else can write on the way to it is looked at each time.
 
 What root keeps of the stack is in KEPT/<uid>, which root alone can enter (STK-29): the service key, made here, and the tokens made from it; the options in `options.json`, and by themselves the environment
-file and what the sign-in is handed. Each of these but `options.json` is mounted, a secret, into the containers that the file gives it to (SEC-124). What of the options Docker Compose is to know goes into a file beside root's, STAGE/options.yml:
+file, the certificates and what the sign-in is handed. Each of these but `options.json` is mounted, a secret, into the containers that the file gives it to (SEC-124). What of the options Docker Compose is to know goes into a file beside root's, STAGE/options.yml:
 
     without        drivers, whose containers are not there (INST-26)
     DRIVER         called after the driver that is published (`published` in its manifest): how it is reached: {address, port, names, demo_ports}, its published container at that address
                    and port, and with `demo_ports` at DEMO_PORTS too, `names` what else it is called; or {sign_in: {host, port, domain, flags, names, client_id, client_secret,
                    cookie_secret, tls_cert?, tls_key?}}, the sign-in in front of that container and alone published (STK-10)
-    mounts         [{path, source, write}]: what the user's executor has mounted (USR-20)
+    certificates   {path below the host's /usr/local/share/ca-certificates: base64}: those added to the host by hand, which the stack's executor's container has (STK-37)
     environment    the environment file's text (INST-88)
     flags          [[flag, value]]: those of install.sh's of the last run, as they were given: told again by `status` and to the driver that is published, and used for nothing else (INST-161)
 
@@ -41,6 +43,7 @@ and what has the project's label alone is removed before Compose changes anythin
 The standard library and common.host, which uses that alone: root runs its own copy of these with `python3 -I`."""
 from __future__ import annotations
 
+import base64
 import contextlib
 import errno
 import fcntl
@@ -52,6 +55,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import stat
@@ -63,7 +67,7 @@ from types import MappingProxyType
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it, common.host's too
 sys.path.append(os.path.dirname(sys.path[0]))  # in a checkout: src, for common.host
 from common.host import get_logger  # noqa: E402
-from mounts import Missing, bind, make, open_users, unbind, within  # noqa: E402
+from mounts import bind, make, unbind  # noqa: E402
 from sandbox_api import BLOCK, HOST_IMAGE, OF_PROJECT, OWNER, PROJECT, DockerFailed, Refused, in_volume, volume_name  # noqa: E402
 
 log = get_logger("stack")
@@ -78,14 +82,13 @@ DRIVERS = re.compile(r"^x-claude-sandbox-drivers: (\{.*\})$", re.M)  # what the 
 CODE = "/opt/claude-sandbox"  # the checkout in the host image
 WORD = re.compile(r"[a-z][a-z0-9-]{0,40}")  # a driver's, a container's, a network's name
 KEPT = "/var/lib/claude-sandbox"  # what root keeps of the stack, in a directory for each uid
-OPTIONS, ENVIRONMENT, KEY = "options.json", "environment", "service.key"
+OPTIONS, ENVIRONMENT, KEY, CERTIFICATES = "options.json", "environment", "service.key", "certificates"
 TOKENS = {"driver": "driver.token", "executor": "executor.token"}  # by the identity whose each is (SVC-29)
 NO_OPTIONS = "the stack's options were never handed over, so no container of it is started: run ./install.sh"  # STK-27
-EXECUTOR = "user-executor"  # the container that has the options' mounts (USR-20)
-OPTIONAL = "mount-"  # what they are called under STAGE, and a digest of their path
-# What no option has mounted, whole or in part: the place of the sandbox's state in the home, where the containers have their keys, and the directories of the broker's sockets.
-STATE = ".local/state/claude-sandbox"
-SOCKETS = (BROKER, "/run/claude-sandbox-host")
+EXECUTOR = "jobs"  # the container of the stack's executor (JOB-03)
+MOST = 640 << 10  # bytes of all the certificates together (STK-37)
+HANDS = re.compile(r"^x-claude-sandbox-(exports|imports): (\{.*\})$", re.M)  # the programs by which what the user has entered is exported and imported, {container: its program under CODE}
+HANDING = 600  # seconds one of them has
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=[^\0\r]*")  # a line of the environment file (INST-88)
 LOG = "CLAUDE_SANDBOX_LOG"
 DEMO_PORTS = range(17840, 17872)  # in the published container the same
@@ -101,17 +104,9 @@ SECRETS = ("client_id", "client_secret", "cookie_secret", "tls_cert", "tls_key")
 SWITCHES = ("reverse-proxy", "request-logging", "auth-logging", "standard-logging", "silence-ping-logging")
 MAY_SAY = ("cookie-expire", "cookie-refresh", "prompt", "banner", "footer", *SWITCHES)
 PROXIES = tuple(n for name in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY") for n in (name, name.lower()))  # what the sign-in has of the environment file
-FLAGS = ("--skip", "--env", "--mount")  # INST-161: install.sh's own that hold for as long as they are given; a driver's are in the file
+FLAGS = ("--skip", "--env")  # INST-161: install.sh's own that hold for as long as they are given; a driver's are in the file
 LONG, MANY, BIG = 4096, 200, 1 << 18  # characters of a value, values of a list, bytes of a certificate's or a key's file, at most
 FETCH = 600  # seconds the sign-in's image may take to be fetched
-# Run in the host image, as the user: of each path whether the image has something of its own there. An empty directory is none (SEC-122).
-HAS = """import json, os, sys
-def has(path):
-    try:
-        return os.path.lexists(path) and (os.path.islink(path) or not os.path.isdir(path) or bool(os.listdir(path)))
-    except OSError:
-        return True
-print(json.dumps([has(p) for p in sys.argv[1:]]))"""
 WAIT = 200  # seconds Docker Compose has, at most
 TRIES = 10  # times containers that come and go are looked at again
 
@@ -472,6 +467,7 @@ class Stack:
                         os.unlink(f"{SIGN_IN}/{name}", dir_fd=folder)
             for name, data in files.items():
                 self.write(folder, f"{SIGN_IN}/{name}", data, user)
+            self.keep_certificates(os.path.join(self.kept, str(user)), options["certificates"])
             self.write(folder, ENVIRONMENT, options["environment"].encode("utf-8", "surrogateescape"), user)
             self.write(folder, OPTIONS, json.dumps(told).encode())
         finally:
@@ -489,6 +485,30 @@ class Stack:
                 os.fchown(f.fileno(), user, -1)
                 os.fchmod(f.fileno(), 0o400)
         os.replace(new, name, src_dir_fd=folder, dst_dir_fd=folder)
+
+    @staticmethod
+    def keep_certificates(folder, given):
+        """STK-37: those from now on, a file each in a directory there, for the user to read and for nobody to write. Where nothing of them is another the directory stays, since a container
+        that runs has it; one that is not any more keeps its files until there are others again."""
+        now, new, old = (os.path.join(folder, CERTIFICATES + end) for end in ("", ".new", ".old"))
+        shutil.rmtree(new, ignore_errors=True)  # one that was cut short
+        os.mkdir(new)
+        for name, data in given.items():
+            file = os.path.join(new, name)
+            os.makedirs(os.path.dirname(file), exist_ok=True)
+            with open(file, "xb") as f:
+                f.write(base64.b64decode(data))
+        for top, _, files in os.walk(new):
+            os.chmod(top, 0o755)
+            for name in files:
+                os.chmod(os.path.join(top, name), 0o444)
+        if os.path.isdir(now) and tree(now) == tree(new):
+            shutil.rmtree(new)
+            return
+        shutil.rmtree(old, ignore_errors=True)
+        with contextlib.suppress(FileNotFoundError):
+            os.rename(now, old)
+        os.rename(new, now)
 
     # the keys (STK-29)
     def keys(self, user):
@@ -516,28 +536,18 @@ class Stack:
     def checked(self, given, config, user):
         """SEC-122: the options to go by from now on, or Refused naming the one that is not to be; nothing is changed. They come together, but for
         the published driver's, which a stack without that has none of."""
-        home = home_of(config)
         if (text := given["environment"]) is not None:
             for n, line in enumerate(text.removesuffix("\n").split("\n") if text else [], 1):
                 if not VARIABLE.fullmatch(line) or not _encodes(line):  # never repeated: a secret, maybe
                     raise Refused(f"the option environment: its line {n} is not of the form NAME=VALUE")
-        paths = []
-        for m in given["mounts"] or []:
-            if not isinstance(m, dict) or set(m) != {"path", "source", "write"} or not isinstance(m["write"], bool) or not all(isinstance(m[k], str) for k in ("path", "source")):
-                raise Refused("the option mounts: each is {path, source, write}: two paths, and whether it is written")
-            path = m["path"]
-            os.close(self.option_opened(m, user, home))
-            if path in paths:
-                raise Refused(f"the option mounts: {path!r} is there twice")
-            paths.append(path)
-        if paths and (own := self.images_own(paths, user)):
-            raise Refused(f"the option mounts: {own[0]!r}: the host image has something of its own there")
+        if (why := unfit_certificates(given["certificates"] or {})):
+            raise Refused(f"the option certificates: {why}")
         there, shown = config["drivers"]["containers"], config["drivers"]["published"] or {"driver": ""}
         for name in given["without"] or ():
             if not isinstance(name, str) or name not in there:
                 raise Refused(f"the option without: {name!r} is no driver that has a container ({', '.join(sorted(there))})")
         name = shown["driver"]
-        if other := next((n for n in given if n not in ("mounts", "environment", "without", "flags", name)), None):
+        if other := next((n for n in given if n not in ("certificates", "environment", "without", "flags", name)), None):
             raise Refused(f"there is no option {other}")
         out = not name or name in (given["without"] or ())
         if (its := given.get(name)) is not None:
@@ -547,7 +557,7 @@ class Stack:
                 raise Refused(f"the option {name}: address: {its['address']} is no address of this machine's")
         if why := unfit_flags(given["flags"] or [], (*FLAGS, *config["drivers"]["flags"])):
             raise Refused(f"the option flags: {why}")
-        if missing := next((n for n in ("mounts", "environment", "without", *(() if out else (name,)), "flags") if given.get(n) is None), None):
+        if missing := next((n for n in ("certificates", "environment", "without", *(() if out else (name,)), "flags") if given.get(n) is None), None):
             raise Refused(f"the option {missing} is missing: the stack's options are handed over together")
         return {n: value for n, value in given.items() if not (n == name and out)}
 
@@ -565,53 +575,16 @@ class Stack:
         except DockerFailed:
             return False
 
-    def images_own(self, paths, user):
-        """Those of the paths at which the host image has something of its own. The image is the user's to build: what it says keeps nobody but them from a mistake."""
-        try:
-            has = json.loads(self.run(["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--pull", "never",
-                                       "--user", f"{user}:{user}", "--entrypoint", "/usr/bin/python3", HOST_IMAGE, "-I", "-c", HAS, *paths]))
-            return [p for p, there in zip(paths, has, strict=True) if there is not False]
-        except (ValueError, TypeError):
-            raise DockerFailed(f"the host image {HOST_IMAGE} does not say what it holds: ./install.sh builds it") from None
-        except DockerFailed as e:
-            raise self.without_image(e) from None
-
     @staticmethod
     def without_image(e):
         if "No such image" not in str(e):
             return e
         return DockerFailed(f"there is no {'host image' if HOST_IMAGE in str(e) else 'image of the web server'} yet: ./install.sh builds it")
 
-    @staticmethod
-    def option_opened(m, user, home):
-        if why := unfit(m["path"], home) or unfit(m["source"], home):
-            raise Refused(f"the option mounts: {m['path']!r}: {why}")
-        try:
-            return open_users(m["source"], user, m["write"])
-        except Refused as e:
-            raise Refused(f"the option mounts: {m['path']!r}: {e}") from None
-
-    @staticmethod
-    def has_mount(m, user):
-        """False, with a warning in the journal, for a mount to read alone that is gone since it was handed over: a boot goes on without it. What else is wrong with one stops
-        it, in mount()."""
-        try:
-            os.close(open_users(m["source"], user, m["write"]))
-        except Missing as e:
-            if not m["write"]:
-                log.warning(f"{m['path']} is left out of what the {EXECUTOR} container has mounted: {e}. A run that needs it is refused. "
-                            "Put it back and restart the stack, or run ./install.sh, which works out anew what is mounted.")
-                return False
-        except Refused:
-            pass
-        return True
-
     def with_options(self, config, options, user):
         """`config` with the options in it, the containers that they leave out gone, and as a file for Docker Compose: its path."""
         services, its, shown = config["services"], reached(config, options), config["drivers"]["published"]
-        mounts = [{"type": "bind", "source": f"{STAGE}/{OPTIONAL}{hashlib.sha256(m['path'].encode()).hexdigest()[:24]}", "target": m["path"], "read_only": not m["write"],
-                   "bind": {"create_host_path": False}} for m in options["mounts"] if self.has_mount(m, user)]
-        more = {EXECUTOR: {"volumes": mounts}, **dict.fromkeys(left_out(config, options) & set(services))}
+        more = dict.fromkeys(left_out(config, options) & set(services))
         if its:
             asks, front, at = shown["asks"], shown["container"], shown["signIn"]
             more[asks] = {"command": [*services[asks]["command"], *arguments(its, shown["arguments"]), f"--installed-with={json.dumps(options.get('flags') or [])}"]}
@@ -625,9 +598,8 @@ class Stack:
             if own is None:
                 del services[name]
                 continue
-            for key in ("volumes", "ports"):
-                if key in own:
-                    services[name][key] = [*(services[name].get(key) or []), *own[key]]
+            if "ports" in own:
+                services[name]["ports"] = [*(services[name].get("ports") or []), *own["ports"]]
         file = os.path.join(self.stage_dir, "options.yml")
         with open(file, "w", encoding="utf-8") as f:  # JSON is YAML; Compose takes a `$` for a variable's, and `!reset` has a container of the file before it be none
             f.write("{\"services\": {" + ", ".join(f"{json.dumps(name)}: " + ("!reset null" if own is None else json.dumps(own, ensure_ascii=False).replace("$", "$$"))
@@ -659,13 +631,13 @@ class Stack:
         finally:
             os.close(fd)
 
-    def mount(self, config, user, services, options):
+    def mount(self, config, user, services):
         """What these containers have mounted, opened, all of it, a service's directory that is missing made, and then put under STAGE: a path that is not the
         user's, or leads elsewhere, or a BROKER that is not root's alone, stops it before anything is another. Answers what the file says of it
         by Compose's variables: the log level the environment file asks for, and of each container which secrets, directories and files it
         has mounted. A container goes on with those it was started with, and Compose makes one anew whose labels are others, whichever
         attempt mounted them."""
-        optional, home, gid = {m["path"]: m for m in options["mounts"]}, home_of(config), int(config["services"][EXECUTOR]["user"].partition(":")[2])
+        home, gid = home_of(config), int(config["services"][EXECUTOR]["user"].partition(":")[2])
         opened, are, said, volume = {}, {}, {LOG: self.log_level(user)}, self.volume(user)
         try:
             for service in services:
@@ -685,13 +657,6 @@ class Stack:
                     its.append(name)
                     if name in opened:
                         continue
-                    if name.startswith(OPTIONAL):
-                        try:
-                            opened[name] = self.option_opened(optional[m["target"]], user, home)
-                        except Refused as e:  # it was one that may be when the options were handed over
-                            raise Refused(f"{e}: put it back, or run ./install.sh, which works out anew what is mounted") from None
-                        are[name] = os.fstat(opened[name]).st_ino  # of a file too: the user's programs replace theirs (USR-22)
-                        continue
                     if m.get("read_only"):
                         opened[name] = self.kept_file(name, user)
                     elif place := in_volume(os.path.relpath(m["target"], home)):
@@ -701,7 +666,7 @@ class Stack:
                     st = os.fstat(opened[name])
                     if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
                         raise Refused(f"mount source {m['target']!r}: not a directory or file")
-                    are[name] = st.st_ino if stat.S_ISDIR(st.st_mode) else digest(opened[name])
+                    are[name] = digest(opened[name]) if stat.S_ISREG(st.st_mode) else tree(self.kept_path(name, user)) if m.get("read_only") else st.st_ino
                 said[variable(service)] = hashlib.sha256(json.dumps([(n, are[n]) for n in its if n in are]).encode()).hexdigest()
             for name, fd in opened.items():
                 self.put(name, fd)
@@ -710,8 +675,11 @@ class Stack:
                 os.close(fd)
         return said
 
+    def kept_path(self, name, user):
+        return os.path.join(self.kept, str(user), name)
+
     def kept_file(self, name, user):
-        """A file that root keeps, by its name under STAGE, opened."""
+        """A file that root keeps, or the certificates' directory, by its name under STAGE, opened."""
         if (folder := self.kept_dir(user)) is None:
             raise Refused(NO_OPTIONS)
         try:
@@ -766,10 +734,10 @@ class Stack:
             raise Refused(NO_OPTIONS)
         return options
 
-    def up(self, /, mounts=None, environment=None, without=None, flags=None, **of_drivers):
+    def up(self, /, certificates=None, environment=None, without=None, flags=None, **of_drivers):
         """STK-06, STK-08: every container of the stack there and running, one whose image, definition, log level or mounts are others made anew. With
         options, by these from now on; without, by those it has, and then fetching nothing: a sign-in without its image and a published container without its address are left out (STK-31)."""
-        given = {"mounts": mounts, "environment": environment, "without": without, "flags": flags, **of_drivers}
+        given = {"certificates": certificates, "environment": environment, "without": without, "flags": flags, **of_drivers}
         with self.alone():
             _, config, user = self.read()
             if any(v is not None for v in given.values()):
@@ -781,7 +749,7 @@ class Stack:
             file = self.with_options(config, options, user)
             missing = self.missing(config, options)
             services = [name for name in config["services"] if name not in missing]
-            said = self.mount(config, user, services, options)
+            said = self.mount(config, user, services)
             self.cleared()
             self.rid(self.stranded)
             running = {name: c for name, c in self.containers()[0].items() if c["State"]["Running"]}
@@ -793,7 +761,7 @@ class Stack:
             self.waits(config, options, bool(missing) and config["drivers"]["published"]["container"] in missing)
             wanted = {os.path.basename(v["source"]) for name in services for v in config["services"][name].get("volumes") or []}
             for name in os.listdir(self.stage_dir):
-                if name.startswith((OPTIONAL, HANDED)) and name not in wanted:
+                if name.startswith(HANDED) and name not in wanted:
                     self.drop(os.path.join(self.stage_dir, name))
 
     def missing(self, config, options):
@@ -829,7 +797,7 @@ class Stack:
                 return False
             file = self.with_options(config, options, user)
             name = config["drivers"]["published"]["container"]
-            said = self.mount(config, user, [name], options)
+            said = self.mount(config, user, [name])
             self.cleared()
             self.start(config, file, said, "--no-deps", name)
             self.waits(config, options, False)
@@ -843,7 +811,7 @@ class Stack:
             file = self.with_options(config, options, user)
             if container not in config["services"]:
                 raise Refused(f"the stack has no container {container!r} (it has: {', '.join(sorted(config['services']))})")
-            said = self.mount(config, user, [container], options)
+            said = self.mount(config, user, [container])
             self.cleared()
             self.start(config, file, said, "--no-deps", "--force-recreate", container)
 
@@ -870,6 +838,40 @@ class Stack:
                 {"running": bool(c["State"]["Running"]), "ready": bool(c["State"]["Running"]) and self.ready(name, c, config, options),
                  "since": c["State"]["StartedAt"], "image": c["Image"]}
         return {"template": version, "docker": self.run(["version", "--format", "{{.Server.Version}}"]).strip(), "options": options, "containers": containers}
+
+    # what the user has entered (CFG-30, CFG-31, SEC-136)
+    def export(self):
+        """STK-08: all of it, as the services that keep it give it, its secrets too: for the caller alone, who is NAME."""
+        return {part: its for container, program in self.hands("exports").items() for part, its in self.commanded(container, program).items()}
+
+    def import_(self, what):
+        """STK-08: `what`, an object of an export's form, put in the place of what there is, once all of it is found to be such as may be: [each thing put there]."""
+        [(container, program)] = self.hands("imports").items()
+        return self.commanded(container, program, what)
+
+    def hands(self, which):
+        self.read()  # of the caller's own stack alone
+        return next((json.loads(m[2]) for m in HANDS.finditer(self.text()) if m[1] == which), {})
+
+    def commanded(self, container, program, what=None):
+        """What that program of the sandbox's own says in the container of the stack's, `what` on its input: {"ok": …}, {"refused": why} or {"error": why}. What it says besides
+        is said nowhere: it might hold a secret."""
+        c = self.containers()[0].get(container)
+        if c is None or not c["State"]["Running"]:
+            raise DockerFailed(f"the {container} container does not run: see systemctl status {UNIT}, sudo journalctl -t {PROJECT}-{container}")
+        try:
+            done = subprocess.run([self.docker, "exec", "--interactive", c["Id"], "/opt/venv/bin/python", f"{CODE}/{program}"], env=self.env({}), cwd="/", input=json.dumps(what).encode(),
+                                  capture_output=True, timeout=HANDING, check=False)
+            said = json.loads(done.stdout) if not done.returncode else None
+        except subprocess.TimeoutExpired:
+            raise DockerFailed(f"the {container} container took more than {HANDING} s") from None
+        except (OSError, ValueError):
+            said = None
+        if not isinstance(said, dict) or not {"ok", "refused", "error"} & set(said):
+            raise DockerFailed(f"the {container} container did not do it: see sudo journalctl -t {PROJECT}-{container}")
+        if "ok" in said:
+            return said["ok"]
+        raise Refused(str(said["refused"])) if "refused" in said else DockerFailed(str(said["error"]))
 
     @staticmethod
     def ready(name, c, config, options):
@@ -953,29 +955,37 @@ def digest(fd):
         return hashlib.sha256(f.read(1 << 20)).hexdigest()
 
 
+def tree(folder):
+    """A digest of the files below that directory, their names and what they hold."""
+    its = {}
+    for top, _, files in os.walk(folder):
+        for name in files:
+            file = os.path.join(top, name)
+            with open(file, "rb") as f:
+                its[os.path.relpath(file, folder)] = hashlib.sha256(f.read()).hexdigest()
+    return hashlib.sha256(json.dumps(sorted(its.items())).encode()).hexdigest()
+
+
+def unfit_certificates(given):
+    """Why these are no certificates of the host's, each a path below its directory of them and what it holds in base64; None where they are (SEC-122, STK-37)."""
+    held, folders = 0, {"/".join(parts[:n]) for parts in (name.split("/") for name in given) for n in range(1, len(parts))}
+    for name, data in given.items():
+        if "\0" in name or not _encodes(name) or any(part in ("", ".", "..") or len(os.fsencode(part)) > 255 for part in name.split("/")) or len(os.fsencode(name)) > LONG // 2:
+            return f"{name[:300]!r} is no name of a file below the host's directory of them"
+        if name in folders:
+            return f"{name!r} is there as a file and as a directory"
+        try:
+            held += len(base64.b64decode(data, validate=True))
+        except (TypeError, ValueError):
+            return f"{name!r}: what it holds is no base64"
+    return f"they hold {held} bytes together, more than the {MOST >> 10} KiB there may be" if held > MOST else None
+
+
 def _encodes(text):
     try:
         return bool(text.encode("utf-8", "surrogateescape"))
     except UnicodeEncodeError:
         return False
-
-
-def unfit(path, home):
-    """Why nothing is mounted at that path, or from it, for an option, whatever is there; None where it may be (SEC-122). The home and the state are known by where they really
-    are too: a link may lead to them, and a mount's source has every link resolved."""
-    if not path.startswith("/") or os.path.normpath(path) != path or path.startswith("//"):
-        return f"{path!r} is not an absolute, normalized path"
-    if not path.isprintable():  # a line break, and what else YAML would read as one
-        return f"{path!r} has a character that no line of text has"
-    homes, state = {home, os.path.realpath(home)}, os.path.join(home, STATE)
-    if any(within(h, path) for h in homes):
-        return "the home directory" if path in homes else "a directory above the home directory"
-    for own, what in (*((s, "the sandbox's own state") for s in (state, os.path.realpath(state))), *((d, "the Docker broker's sockets") for d in SOCKETS)):
-        if within(path, own) or within(own, path):
-            return what
-    if any(within(path, top) for top in ("/proc", "/sys", "/dev")) or path == "/tmp":
-        return "a container has its own there"
-    return None
 
 
 # --- how the web UI is reached (STK-10, SEC-122) ------------------------------------------------------------

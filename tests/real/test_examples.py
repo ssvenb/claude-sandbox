@@ -6,7 +6,7 @@ import shutil
 import subprocess
 
 import pytest
-from support.harness import REPO
+from support.harness import REPO, settings_folder
 
 from interfaces.driver.host import catalog, checks, scopes
 
@@ -15,7 +15,7 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     """Cut into the files of its scopes, each passes as that file: the project's in the group the
     system's settings define, that group's settings (who works on the repo), the role's settings
     for it (its authentication methods) as a role, and the authentications its routes name configured; a name auth.json lacks is refused."""
-    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # auth.json and settings.json (SET-31)
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # which stands in for the services that keep them (support/entered.py)
     file = tmp_path / "auth.json"
     file.write_text(json.dumps({"cribl": {"type": "oauth2-client"}, "azure-openai": {"type": "api-key"},
                                 "gcs-reader": {"type": "gcp-service-account"}, "coder": {"type": "github-app"},
@@ -46,6 +46,11 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
 
 def test_example_project_config_is_accepted(sb):
     """.claude-sandbox.example.json is documentation, so it must at least load and validate."""
+    file = settings_folder(sb.env) / "auth.json"  # the authentications it names, complete ones: they are entered with it
+    file.parent.mkdir(parents=True, exist_ok=True)
+    google = {"type": "gcp-service-account", "serviceAccount": "a@p.iam.gserviceaccount.com"}
+    file.write_text(json.dumps({"cribl": {"type": "oauth2-client", "tokenUrl": "https://x.example/token", "clientId": "c", "clientSecret": "s"}, "azure-openai": {"type": "api-key", "key": "k"},
+                                "gcs-reader": google, "data": google, "coder": {"type": "github-app", "appId": "1"}}))
     sb.config(json.loads((REPO / "examples/.claude-sandbox.example.json").read_text()))  # each key where it belongs
     sb.staged().ok()
 
@@ -60,7 +65,7 @@ def checked(tmp_path, monkeypatch):
     auth = tmp_path / "auth.json"
     auth.write_text(json.dumps({"claude-sandbox": {"type": "github-app"}, "claude-sandbox-reviewer": {"type": "github-app"}}))
     auth.chmod(0o600)
-    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # the settings directory (SET-31): auth.json, roles.json, settings.json
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # which stands in for the services that keep them
     roles = {name: role for path in EXAMPLES.glob("roles/*.json") for name, role in json.loads(path.read_text()).items()}
     (tmp_path / "roles.json").write_text(json.dumps(roles))
     shutil.copy(EXAMPLES / "settings.json", tmp_path / "settings.json")
@@ -329,20 +334,24 @@ def test_the_example_roles_run_fable_at_medium_effort_in_the_example_group():
         assert (part["model"], part["effort"]) == ("claude-fable-5-2", "medium"), path
 
 
-def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_path, monkeypatch):
-    """The nested sandbox's files, which the demo setup writes: a group, and a project in it switching on what it needs (every plugin is off until then)."""
-    setup = json.loads((EXAMPLES / "projects/claude-sandbox.json").read_text())["plugins"]["dev-server"]["demoSetup"]
-    home = tmp_path / "home"
-    subprocess.run(["sh", "-c", setup[0]], env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, check=True)
-    config = home / ".config/claude-sandbox"
-    system, demo = json.loads((config / "settings.json").read_text()), json.loads((config / "projects/demo.json").read_text())
-    group = json.loads((config / "groups/demo.json").read_text())
-    assert system == {"groups": ["demo"]} and demo["group"] == "demo"
+def test_this_projects_demo_setup_enters_a_demo_of_its_own_layers(checked, tmp_path, monkeypatch):
+    """What the demo setup enters in the nested sandbox, by its web UI: a group, and a project in it switching on what it needs (every plugin is off until then); then a session of it."""
+    [setup] = json.loads((EXAMPLES / "projects/claude-sandbox.json").read_text())["plugins"]["dev-server"]["demoSetup"]
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin/curl").write_text(f'#!/bin/sh\nprintf "%s\\0" "$@" >>"{tmp_path}/asked"\nprintf "\\036" >>"{tmp_path}/asked"\n')
+    (tmp_path / "bin/curl").chmod(0o755)
+    subprocess.run(["sh", "-c", setup.replace("/tmp/demo-session.log", str(tmp_path / "log")).removesuffix(" &")], env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin"}, check=True, stdin=subprocess.DEVNULL)
+    first, *asked = [call.split("\0")[:-1] for call in (tmp_path / "asked").read_text().split("\036")[:-1]]
+    assert first[-1] == "localhost:8790/api/state"
+    said = [(call[2], call[3].removeprefix("localhost:8790/api/"), json.loads(call[-1])) for call in asked]
+    assert [one[:2] for one in said] == [("PUT", "settings"), ("PUT", "groups/demo"), ("POST", "projects"), ("PUT", "projects/demo/config"), ("POST", "sessions")]
+    system, group, added, demo, session = (body for *_, body in said)
+    assert system == {"groups": ["demo"]} and demo["group"] == added["group"] == "demo" and session == {"project": "demo", "kind": "run"}
     assert demo["plugins"] == {"agent-status": {"enabled": True}, "git-workspace": {"enabled": True}}  # git-workspace by its switch (GW-01)
     assert group == {"plugins": {"git-workspace": {"branchGuard": True}}}
     checked(group, "group")
     checked(system, "system")
-    shutil.copy(config / "settings.json", tmp_path / "settings.json")  # the settings directory's (checked's)
+    (tmp_path / "settings.json").write_text(json.dumps(system))  # what is entered by then (checked's)
     checked(demo, "project")
 
 

@@ -8,7 +8,7 @@ def test_each_setting_has_the_scope_its_manifest_declares():
     at = lambda *path: scopes.scope_at(path, owners)  # noqa: E731
     assert at("agents", "claude", "env") == "profile"
     assert at("agents", "claude", "auth") == at("agents", "copilot", "auth") == at("agents", "deepseek", "apiUrl") == "profile"
-    assert at("agents", "claude", "homeDir") == at("agents", "claude", "homeMount") == "system"  # a setting's own scope
+    assert at("agents", "claude", "mcp") == "role"
     assert at("agents", "claude", "profiles") == at("agents", "deepseek", "profiles") == "system"  # SET-45
     assert at("plugins", "agent-status", "webhook") == at("plugins", "agent-status", "enabled") == "project"
     assert at("plugins", "token-auth", "tokens") == "role"  # what a role assigns per group

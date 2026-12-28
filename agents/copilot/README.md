@@ -2,8 +2,8 @@
 
 GitHub Copilot CLI, started with every tool, path and URL approved beforehand, in a terminal or behind the web UI's chat.
 
-**What it runs with.** Either the login that `copilot login` stored on this machine, where it is in `~/.copilot/config.json` as plain text (`"storeTokenPlaintext": true` where a system keychain would take it), or a `copilot-token` authentication that
-a profile names: a fine-grained personal access token with the permission *Copilot Requests*, or a Copilot or `gh` OAuth token. A GitHub App's installation token does not work.
+**What it runs with.** Either your Copilot login: the dashboard's **Sign in to GitHub Copilot** runs `copilot login` in a container of its own, shows the code to type in at GitHub, and the sandbox keeps the login it leaves, for every run on this machine; once it has
+lapsed, sign in again. Or a `copilot-token` authentication that a profile names: a fine-grained personal access token with the permission *Copilot Requests*, or a Copilot or `gh` OAuth token. A GitHub App's installation token does not work. Nothing of your own `~/.copilot` is read.
 
 ```json
 {"groups": ["work"], "agents": {"copilot": {"profiles": [{"name": "team", "auth": "copilot-pat"}]}}}
@@ -11,9 +11,8 @@ a profile names: a fine-grained personal access token with the permission *Copil
 
 | Setting | Of | What it is |
 |---|---|---|
-| `homeMount`, `homeDir` | this machine | on by default: each run has a copy of your `~/.copilot` (or of `homeDir`), without its login; nothing of the copy comes back |
-| `auth` | profile | the token; not needed with your login |
+| `auth` | profile | the token; not needed once you are signed in |
 
-It takes no model and no effort from a role: they are picked in the chat. After changing `homeDir`, run `./install.sh` again.
+It takes no model and no effort from a role: they are picked in the chat.
 
-**Security.** The token stays on this machine: the credential proxy adds it to Copilot's requests.
+**Security.** The login and the token enter no container that runs Copilot: the credential proxy adds them to its requests.

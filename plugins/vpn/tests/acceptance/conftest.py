@@ -46,6 +46,7 @@ from support.harness import REPO, FakeDocker, load
 from acceptance import on_its_own
 from acceptance.checkout import BASE, IGNORE, TOK
 from acceptance.broker_stub import broker  # noqa: F401
+from acceptance.entered import of_the_project
 from acceptance.services import agents_creates, run_credentials, settings_of
 
 HERE = Path(__file__).resolve().parent
@@ -59,7 +60,7 @@ FAKE_OPENCONNECT = HERE / "fake_openconnect.py"
 
 @pytest.fixture(autouse=True)
 def settings_dir(sb):
-    """The settings directory is the test's own: auth.json and the files sb.config writes."""
+    """What the user is to have entered lies in a directory of the test's own: auth.json and the files sb.config writes."""
     settings_of(sb)
 
 
@@ -374,7 +375,7 @@ def driven(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by n
 
     def run(config, **env):
         sb.config({**BASE, **config})
-        done = subprocess.run(runs.command(), cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
+        done = subprocess.run([*runs.command(), *of_the_project([])], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
                               timeout=180, check=False)
         creates = [c[2] for c in agents_creates(FakeDocker(sb.tmp / "fake-docker").calls())]
         created = dict(e.split("=", 1) for e in creates[-1]["Env"]) if creates else None

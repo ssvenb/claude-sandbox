@@ -13,6 +13,7 @@ from support.harness import load
 from acceptance import demos
 from acceptance.checkout import stood_in
 from acceptance.demos import asked, demos_answer, echoed, listening
+from acceptance.entered import Kept
 from acceptance.services import until
 
 access = load("drivers/web/tests/acceptance/test_access.py")
@@ -98,7 +99,7 @@ def session(home, listing):  # noqa: F811  the fixture, by name
     docker.chmod(0o755)
     env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_run.engine(docker)}
     (home / "engine.sock").symlink_to(env["DOCKER_HOST"].removeprefix("unix://"))
-    (home / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps(
+    (Kept(home) / "projects/proj.json").write_text(json.dumps(
         {"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {listing.plugin: {"enabled": True}}}))
     started = []
 

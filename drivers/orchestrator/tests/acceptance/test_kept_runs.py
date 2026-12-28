@@ -73,6 +73,7 @@ def kept(early, world, short_tmp, monkeypatch):
         (tmp / f"groups/{g}.json").write_text(json.dumps({"agentProfile": "p"}))
     (tmp / "auth.json").write_text(json.dumps({"tok": {"type": TYPE, **{field: "t" for field in KIND["required"]}}}))
     (tmp / "auth.json").chmod(0o600)
+    world.enter()
     wrapper = tmp / "session-run.py"
     wrapper.write_text(WRAPPER % {"real": str(REAL), "stub": str(STUB)})
     world.service.orchestrator.command([sys.executable, str(wrapper)])

@@ -16,12 +16,14 @@ from support.standins import AN_AGENT
 
 from interfaces.driver.host import sessions
 from acceptance.checkout import BASE, TOK, stood_in
+from acceptance.entered import of_the_project
 from acceptance.services import agents_creates, needs_services, settings_of
 from acceptance.token_broker import TokenBroker
 
 # The agent in its container, stood in for: it says it is up, says back what it is told, and leaves
 # with status 5 when told "bye".
 AGENT = 'echo "agent up"; while read -r line; do echo "you said: $line"; [ "$line" != bye ] || exit 5; done'
+APART = {"--list", "--attach", "--stop", "--sweep-runs", "--export", "--import", "--help"}  # what run.sh is asked beside a run
 HOOK = "the agent's host hook ran"  # what the stand-in agent says in a run that runs its hooks
 
 
@@ -111,7 +113,8 @@ def own_checkout(sb):
 
 @pytest.fixture
 def cli(sb, state, own_checkout, credentials_service):  # noqa: F811  the fixture, by name
-    """`cli.terminal(*args)`: run.sh in a new terminal; `cli.script(*args)`: run.sh from a script;
+    """`cli.terminal(*args)`: run.sh in a new terminal; `cli.script(*args)`: run.sh from a script; a run that names neither a project nor a project group is one of the project
+    `project` (CFG-20), unless it is asked for `as_it_is`; `cli.enter()`: what the test has changed of the settings entered (entered.py);
     `cli.listed()`: the rows of `run.sh --list`; `cli.held`: the session daemon's client. run.sh is `own_checkout`'s, whose
     services are HOME's; `cli.root` its root, `cli.hook` what its agent's host hook says."""
     needs_services()
@@ -124,7 +127,7 @@ def cli(sb, state, own_checkout, credentials_service):  # noqa: F811  the fixtur
     auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps(TOK))
     auth.chmod(0o600)
-    sb.env.update(SANDBOX_SETTINGS_DIR=str(settings_of(sb)), TERM="xterm")
+    sb.env["TERM"] = "xterm"
     host_environment(sb.home, sb.env)
     sb.config(BASE)
     opened = []
@@ -140,13 +143,17 @@ def cli(sb, state, own_checkout, credentials_service):  # noqa: F811  the fixtur
         def env(**more):
             return sb._env(more)
 
+        enter = staticmethod(credentials_service.enter)
+
         @staticmethod
-        def terminal(*args, cwd=None, **env):
+        def terminal(*args, cwd=None, as_it_is=False, **env):
+            args = args if as_it_is or APART & set(args) else of_the_project(args)
             opened.append(Terminal([copy.root / "run.sh", *args], sb._env(env), cwd or sb.cwd))
             return opened[-1]
 
         @staticmethod
-        def script(*args, input="", cwd=None, timeout=90, **env):
+        def script(*args, input="", cwd=None, timeout=90, as_it_is=False, **env):
+            args = args if as_it_is or APART & set(args) else of_the_project(args)
             return subprocess.run([copy.root / "run.sh", *args], env=sb._env(env), cwd=cwd or sb.cwd, input=input,
                                   capture_output=True, text=True, timeout=timeout)
 

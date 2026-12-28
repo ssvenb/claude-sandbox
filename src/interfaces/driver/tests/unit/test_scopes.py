@@ -3,13 +3,11 @@
 key in the one its manifest says."""
 import json
 
-from pathlib import Path
 
 import pytest
 from support.records import keep
 from support.harness import driver
 
-from common.host import Die
 from interfaces.driver.host import config, kept, scopes
 
 
@@ -145,10 +143,10 @@ def test_the_groups_are_the_systems_names():
 # --- load_project: the run's configuration ---------------------------------------------------
 
 def files(sb, project=None, roles=None, system=None, groups=None):
-    """The run's files: the project's, the roles, the system's, and `groups`, {name: its settings}; the
-    last three in the settings directory (SET-31), sb.tmp."""
-    sb.env["PROJECT_CONFIG_FILE"] = str(sb.tmp / "project.json")
-    for name, data in (("project.json", project), ("roles.json", roles), ("settings.json", system)):
+    """What a run goes by: the project `project`'s, the roles, the system's, and `groups`, {name: its settings}."""
+    sb.env["PROJECT_CONFIG_FILE"] = "projects/project.json"
+    (sb.tmp / "projects").mkdir(exist_ok=True)
+    for name, data in (("projects/project.json", project), ("roles.json", roles), ("settings.json", system)):
         path = sb.tmp / name
         if data is not None:
             path.write_text(json.dumps(data))
@@ -260,11 +258,9 @@ def test_a_run_without_a_projects_file_takes_a_roles_briefing_but_no_authenticat
      {"work": git(branchPrefix="old")}),  # CFG-26: the plugin declares none
     ({"group": "work"}, {}, "", "Group 'work' settings", {"work": git(base="x")}),
     ({"group": "work"}, {}, "", "base belongs in the project's file", {"work": git(base="x")}),
-    ({"group": "work"}, {}, "", "Group 'work' settings", {"work": []}),
     ({"group": "work", "agent": "one", "briefing": "B"}, {}, "", ".briefing belongs in a role", None),
     ({"group": "work"}, {"bad name": {}}, "", "'bad name' is not a role name", None),
     ({"group": "work"}, {"coder": []}, "", ".coder must be an object", None),
-    ({"group": "work"}, [], "", "must be a JSON object", None),
 ])
 def test_what_a_run_refuses(sb, project, roles, asked, message, groups):
     files(sb, project, roles, WORK, groups)
@@ -280,25 +276,6 @@ def test_the_systems_settings_hold_only_system_keys(sb):
     with pytest.raises(driver.Die, match="must be a list of group names"):
         config.load_project(sb._env({}))
 
-
-def test_the_files_are_in_the_settings_directory_at_their_fixed_names(sb):
-    """SET-31: SANDBOX_SETTINGS_DIR, default ~/.config/claude-sandbox; XDG_CONFIG_HOME,
-    SANDBOX_ROLES_FILE, SANDBOX_SETTINGS_FILE and SANDBOX_GROUPS_DIR name nothing."""
-    env = {"HOME": "/home/u", "XDG_CONFIG_HOME": "/x", "SANDBOX_ROLES_FILE": "/r.json", "SANDBOX_SETTINGS_FILE": "/s.json",
-           "SANDBOX_GROUPS_DIR": "/g"}
-    assert (str(scopes.roles_file(env)), str(scopes.system_file(env)), str(scopes.group_file(env, "w"))) == (
-        "/home/u/.config/claude-sandbox/roles.json", "/home/u/.config/claude-sandbox/settings.json",
-        "/home/u/.config/claude-sandbox/groups/w.json")
-    env["SANDBOX_SETTINGS_DIR"] = "/d"
-    assert (str(scopes.roles_file(env)), str(scopes.system_file(env)), str(scopes.group_file(env, "w"))) == (
-        "/d/roles.json", "/d/settings.json", "/d/groups/w.json")
-
-
-def test_AUTH_24_a_relative_settings_directory_is_taken_as_an_absolute_path(tmp_path, monkeypatch):
-    """AUTH-24: the host stages are handed it so; it is taken from the working directory."""
-    monkeypatch.chdir(tmp_path)
-    assert scopes.settings_dir({"SANDBOX_SETTINGS_DIR": "conf"}) == tmp_path / "conf"
-    assert scopes.settings_dir({"HOME": "/home/u"}) == Path("/home/u/.config/claude-sandbox")
 
 
 # --- the agent's profiles (SET-45..52, SET-54) ------------------------------------------------
@@ -549,19 +526,3 @@ def test_a_groups_agent_and_profile_are_what_its_models_are_listed_with(sb):
     assert config.group_agent(sb._env({}), "nogroupfile") == "one"
     with pytest.raises(driver.Die, match="No project group 'gone'"):
         config.load_group_agent(sb._env({}), "gone")
-
-
-def test_USR_21_a_file_of_the_settings_that_is_a_link_to_what_is_not_there_is_no_absent_file(tmp_path):
-    """In the user's executor's container a link may lead out of what is mounted: the message names the file and what mounts it."""
-    from interfaces.driver.host import auth, config
-    env = {"HOME": str(tmp_path), "SANDBOX_SETTINGS_DIR": str(tmp_path)}
-    for name in ("groups", "projects"):
-        (tmp_path / name).mkdir()
-    for file, read in (("settings.json", lambda: scopes.load_system(env)), ("roles.json", lambda: scopes.load_roles(env)), ("groups/g.json", lambda: scopes.load_group(env, "g")),
-                       ("auth.json", lambda: auth.load(env)), ("projects/p.json", lambda: config.project_file(env, "p"))):
-        if not file.startswith("projects"):
-            assert read() == {}
-        (tmp_path / file).symlink_to(tmp_path / "out/of/it")
-        with pytest.raises(Die) as e:
-            read()
-        assert str(tmp_path / file) in str(e.value) and "./install.sh" in str(e.value) and "--mount DIR" in str(e.value)

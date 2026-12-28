@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives import serialization
 from support.board import _no_google_fonts, board as _board, browser  # noqa: F401
 from support.harness import REPO, load
 
+from acceptance.entered import keep_login, served
 from acceptance.services import own_block  # noqa: F401
 
 settings_page = load("web/tests/e2e/acceptance/settings_page.py")
@@ -26,10 +27,15 @@ def _ports_of_its_own(own_block):  # noqa: F811  the fixture, by name
     test leaves running with its block ends with it."""
 
 
+SIGN_INS = ("claude", "copilot")  # the agents that have one
+
+
 @pytest.fixture(autouse=True)
-def _a_login_of_claudes(tmp_path):
-    """Each test's home has a login of claude's, as a user's has who signed in: without one the dashboard, which finds claude signed out (AGS-17), asks on every page whether to sign in (WEB-48). There being no image of the agent's on
-    that machine, the check cannot tell whether it is good, and the dashboard asks nothing (SBX-59, WEB-250). A test about the sign-in plays its container (acceptance/sign_ins.py)."""
+def _a_login_of_the_agents(tmp_path):
+    """The agent service keeps a login of each agent that has a sign-in, as of a user who signed in: without one the dashboard, which finds the agent signed out (AGS-17), asks on every page whether to sign in (WEB-48). There being no
+    image of the agent's on that machine, the check cannot tell whether it is good, and the dashboard asks nothing (SBX-59, WEB-250). A test about the sign-in plays its container (acceptance/sign_ins.py)."""
+    for agent in SIGN_INS:
+        keep_login(tmp_path, agent, '{"claudeAiOauth": {"accessToken": "t"}}' if agent == "claude" else '{"copilotTokens": {"https://github.com:me": "t"}}')
     (tmp_path / ".claude").mkdir(mode=0o700, exist_ok=True)
     (tmp_path / ".claude/.credentials.json").write_text('{"claudeAiOauth": {"accessToken": "t"}}')
     (tmp_path / ".claude/.credentials.json").chmod(0o600)
@@ -37,8 +43,9 @@ def _a_login_of_claudes(tmp_path):
 
 @pytest.fixture
 def board(_board):  # noqa: F811
-    """support.board's. The page asks for /api/state every 3 s to its end: an answer a test's route is still making up as
+    """support.board's, what it wrote entered (acceptance/entered.py). The page asks for /api/state every 3 s to its end: an answer a test's route is still making up as
     the browser goes would be an error of the test's teardown."""
+    served(_board.project.parent, {}, _board.web_json.parent)
     yield _board
     _board.unroute_all(behavior="ignoreErrors")
 
@@ -139,5 +146,5 @@ def settings(tmp_path, browser, ui_dist, github):  # noqa: F811
             page.click(entry)
             page.wait_for_selector("[data-card='plugin-token-auth'] .permissions")
 
-        page.role, page.group, page.open_role, page.open_group, page.github, page.key = role, group, open_role, open_group, github, key
+        page.role, page.group, page.open_role, page.open_group, page.github, page.key = role, group, open_role, open_group, github, page.kept / "auth-files/coder/privateKey"
         yield page

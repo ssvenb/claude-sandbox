@@ -3,7 +3,10 @@
 It gives each run its `/run/credentials`: files that a plugin or the agent puts there, and timed credentials, which it has minted once the run's host stages are done and minted
 again before they end. It also passes on tokens: a plugin asks for one of a type, and whichever enabled plugin provides that type answers, neither knowing the other.
 
-Each mint is a job in the run's own executor. The service sees the token, never what it is minted from.
+It keeps the authentications that the user has entered, with their files, and shows no driver a secret of them. For those of a Google service account that have no file it is the sandbox's own identity: it keeps the key that signs, and gives
+each run that names one a token signed for it, which Google exchanges.
+
+Each mint is a job in the run's own executor. The minting code is handed what it mints from.
 
 A mint that fails as a run starts stops the run, with what the minter said. One that fails later leaves the last credential in place and is tried again each minute: the log says so once,
 and again once it succeeds.

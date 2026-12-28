@@ -24,6 +24,7 @@ from support.records import put_beside
 from support.harness import REPO, host_environment, fake_engine
 from support.poll import write_whole
 from support.standins import A_PLUGIN, AN_AGENT, beside, default_agent, pages_driver
+from acceptance.entered import lay
 from support.web import FAKE_DOCKER, STUB, UI, signed_in, switched_on, vscode_engine
 from support.web_fixtures import PORT
 
@@ -163,7 +164,7 @@ def board(tmp_path, browser, ui_dist, standins):
     project.mkdir()
     checkout = tmp_path / f".agent-workspaces/proj-20261112-{RUN}"
     checkout.mkdir(parents=True)
-    (tmp_path / ".config/claude-sandbox/projects").mkdir(parents=True)  # the settings directory, HOME's default (SET-31)
+    (tmp_path / ".config/claude-sandbox/projects").mkdir(parents=True)  # what is laid with the services that keep it (acceptance/entered.py)
     (tmp_path / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": switched_on(sandbox / "plugins")}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({
         "groups": ["work", "home"], "agents": {agent: {"profiles": [{"name": "p"}]}}}))  # the profile the records of runs made elsewhere name
@@ -174,7 +175,7 @@ def board(tmp_path, browser, ui_dist, standins):
     # pull requests #3 and #2 are on it: no plugin ties one to a run, PLG-67); #4's fix/by-hand, none's
     # (a pull request opened by hand: Continue on this branch).
     record(tmp_path, RUN, agent, branch=own, project="proj", works_on=own)
-    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
+    env = {"PATH": f"{tmp_path}/bin:{os.path.dirname(sys.executable)}:/usr/bin:/bin", "HOME": str(tmp_path),
            "SHELL": "/bin/sh", "STUB_BOOT": "0.02", "STUB_OPENS_RUN": "1", "STUB_KEEPS_NO_RECORD": "1", "STUB_DIR": str(sandbox),
            "STUB_AGENT": agent, "STUB_PLUGINS": " ".join(switched_on(sandbox / "plugins")), "STUB_HANDS": json.dumps(handed),  # what its run is
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
@@ -182,6 +183,7 @@ def board(tmp_path, browser, ui_dist, standins):
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")}
     host_environment(tmp_path, env)
     signed_in(tmp_path)
+    lay(tmp_path, tmp_path / ".config/claude-sandbox")
     # HOME's session daemon: the sandbox service's, of this checkout, as its unit has it answer (INST-142).
     daemon = service_daemon(tmp_path, SANDBOX, env, root=sandbox)
     # And the other services a run is opened on, as their units have them answer: deleting a run's last
@@ -189,7 +191,7 @@ def board(tmp_path, browser, ui_dist, standins):
     # (SVC-08). Started side by side, waited for once the page is up (issue #510).
     services = [ServiceDaemon(tmp_path, env, name=name, root=sandbox, folder=folder).start(wait=False)
                 for folder, name in (("credentials", "credentials"), (data_folder(sandbox), DATA), AGENT, CREDPROXY)]
-    # HOME's polling service, as its unit has it answer (POLL-01), and beside it the user's job executor.
+    # HOME's polling service, as its unit has it answer (POLL-01), and beside it the stack's executor.
     polling = service_daemon(tmp_path, POLL, env, root=sandbox)
     proc = subprocess.Popen([sys.executable, driver / "main.py", PORT, "0"],
                             stdout=subprocess.PIPE, text=True, env=env)
@@ -232,7 +234,8 @@ def board(tmp_path, browser, ui_dist, standins):
     # with its .yes or .no. On this page alone: the tabs it opens answer for themselves.
     page.expose_function("__answerQuestion", answer)
     page.add_init_script(f"({_ANSWER})()")
-    with page.expect_response("**/sign-in-status"):  # asked as it loads: before a test puts the agent's program there
+    # Asked as it loads: before a test puts the agent's program there. The pages have the sign-ins of the checkout's own agents alone, so whether a stand-in is signed in they do not ask.
+    with page.expect_response("**/sign-ins" if standins else "**/sign-in-status"):
         page.goto(base)
     page.wait_for_selector("a .num")
     for service in services:
@@ -267,7 +270,7 @@ def board(tmp_path, browser, ui_dist, standins):
     page.project, page.hold, page.commands = project, sandbox / "hold", sandbox / "commands"
     yield page
     context.close()
-    held = Client(env)  # not the server's list, which needs the settings, and so the user's executor, which a test may have stopped (sign_ins.signing)
+    held = Client(env)  # not the server's list, which needs the settings, and so the stack's executor, which a test may have stopped (sign_ins.signing)
     for s in held.list():  # they would outlive the server
         held.remove(s["id"])
     for _ in range(100):  # each one's folder goes once it has ended

@@ -24,8 +24,8 @@ Beyond what sandbox_api checks of a request's fields, the broker holds:
     (SEC-105): an address block of its own from --network-range, no IPv6, and closed to all but its members unless it
     is to be open; read back before the broker answers, and removed where it is not so. No container is made
     on Docker's shared bridge.
-  - The stack (stack.up, stack.restart, stack.status, stack.token): root's compose file alone, with nothing of the caller's but a container's name and
-    the stack's options, each checked (stack.py, SEC-108, SEC-122); the driver's token for the user it runs for, by the kernel's word on the caller (SEC-125); on a socket of its own, which no container has, and on no other (SEC-123).
+  - The stack (stack.up, stack.restart, stack.status, stack.token, stack.export, stack.import): root's compose file alone, with nothing of the caller's but a container's name and
+    the stack's options, each checked (stack.py, SEC-108, SEC-122), and what an import holds, as data (stack.export, stack.import: SEC-136); the driver's token for the user it runs for, by the kernel's word on the caller (SEC-125); on a socket of its own, which no container has, and on no other (SEC-123).
   - Images: a claude-agent[:…] or claude-sandbox-…[:…] tag, or the id of an image tagged so or one
     of the caller's containers runs. Never pulled.
   - The containers of a run's own processes (sandbox_api.OWN_KINDS) are of the host image, the caller's, and have nothing to
@@ -78,6 +78,7 @@ STAGE = "/run/claude-sandbox-broker"
 MOUNTED = (".agent-workspaces", ".local/share/claude-sandbox",
            *(f".local/state/claude-sandbox/{d}" for d in ("sessions", "agent/homes", "credentials/runs")))
 MAX_LINE = 16 << 20
+MAX_IMPORT = 64 << 20  # on the stack's socket: an import holds 16 MiB (CFG-32), and is written longer than its file is
 SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2}
 
 
@@ -165,8 +166,9 @@ class Connection(api.Executor):
 
     def line(self):
         self.reader = self.reader or self.conn.makefile("rb")
-        line = self.reader.readline(MAX_LINE + 1)
-        if len(line) > MAX_LINE:
+        most = MAX_IMPORT if self.of_the_stack else MAX_LINE
+        line = self.reader.readline(most + 1)
+        if len(line) > most:
             raise Refused("request too long")
         return json.loads(line) if line.strip() else None
 
@@ -391,7 +393,8 @@ class Connection(api.Executor):
 
     def execute(self, op, args):
         if op in api.STACK:
-            return getattr(self.broker.stack(self.owner), op.removeprefix("stack."))(**args)
+            name = op.removeprefix("stack.")
+            return getattr(self.broker.stack(self.owner), "import_" if name == "import" else name)(**args)
         return super().execute(op, args)
 
     # the request

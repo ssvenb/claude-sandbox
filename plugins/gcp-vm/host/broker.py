@@ -78,7 +78,7 @@ import urllib.request
 
 # The checkout's src/ (common.host, the services' clients): this runs as a script of its own.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "src"))
-from common.host import Repeated, debug_on, get_logger, stamped  # noqa: E402
+from common.host import Repeated, debug_on, get_logger, google_account, stamped  # noqa: E402
 from interfaces.service.host.client import Error, own_token  # noqa: E402
 from interfaces.service.host.credentials import Credentials  # noqa: E402
 from interfaces.service.host.plugin_data import PluginData  # noqa: E402
@@ -189,19 +189,9 @@ def _operation_error(op: dict) -> GceError | None:
 
 
 def google_token(service_account: str, credential_file: str):
-    """A function returning a cloud-platform access token for service_account, minted as the host's
-    application default credentials (or as credential_file, a workload identity federation config),; re-minted before it lapses."""
-    import google.auth
+    """A function returning a cloud-platform access token for service_account, minted with the credential of credential_file (VM-59), whichever type it is of; re-minted before it lapses."""
     import google.auth.transport.requests
-    from google.auth import identity_pool, impersonated_credentials
-    scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-    if credential_file:
-        creds = identity_pool.Credentials.from_file(credential_file, scopes=scopes)
-    else:
-        creds, _ = google.auth.default(scopes=scopes)
-        if service_account:
-            creds = impersonated_credentials.Credentials(source_credentials=creds, target_principal=service_account,
-                                                         target_scopes=scopes)
+    creds = google_account.acting_as(service_account, credential_file, google.auth.transport.requests.Request())
     lock = threading.Lock()
 
     def token() -> str:
@@ -976,8 +966,7 @@ def main(argv=None) -> int:
         token = google_token(args.service_account, args.credential_file)
         token()
     except Exception as e:  # noqa: BLE001 - google-auth's errors are many; each ends the start the same way
-        log.error(f"no Google token{' for ' + args.service_account if args.service_account else ''} "
-            f"(gcloud auth application-default login? roles/iam.serviceAccountTokenCreator?): {e}")
+        log.error(f"no Google token for {args.service_account} (the check in the web UI's menu General says at which step it ends): {e}")
         return 2
     try:
         broker = Broker(Compute(args.project, token, args.api), run_id=args.run_id, region=args.region,

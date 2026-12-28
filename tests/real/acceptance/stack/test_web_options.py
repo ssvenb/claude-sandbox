@@ -125,14 +125,12 @@ def test_INST_57_no_unit_and_no_launcher_of_a_driver_that_is_a_container(own):
 
 def left(done) -> dict:
     """{flag: the lines that say that it is to be given again}, of the flags of INST-161 (without those of the sign-in)."""
-    return {flag: lines for flag in ("--bind", "--port", "--allow-host", "--mount", "--env", "--skip") if (lines := [ln for ln in said_of(done, flag) if re.search(r"\bagain\b", ln)])}
+    return {flag: lines for flag in ("--bind", "--port", "--allow-host", "--env", "--skip") if (lines := [ln for ln in said_of(done, flag) if re.search(r"\bagain\b", ln)])}
 
 
 def test_INST_161_a_run_says_each_flag_of_the_last_one_that_it_was_not_given(own, address):
-    """INST-161: `--bind`, `--port`, two `--allow-host`, `--mount`, `--env` and `--skip`, then a run with `--port` alone: one line each for the others, with its value (of `--env` the name alone), that it holds no longer and is to be given again; none for `--port`; the run goes by its own flags alone. The run after that, with the same: none."""
-    folder = own.tmp / "files-of-a-project"
-    folder.mkdir()
-    given = {"--bind": address, "--allow-host": "one.example", "--mount": str(folder), "--env": "MINE", "--skip": "orchestrator"}
+    """INST-161: `--bind`, `--port`, two `--allow-host`, `--env` and `--skip`, then a run with `--port` alone: one line each for the others, with its value (of `--env` the name alone), that it holds no longer and is to be given again; none for `--port`; the run goes by its own flags alone. The run after that, with the same: none."""
+    given = {"--bind": address, "--allow-host": "one.example", "--env": "MINE", "--skip": "orchestrator"}
     first = ok(own.go("--port", "9123", *(word for pair in given.items() for word in pair), "--allow-host", "two.example", MINE="a-secret-of-mine"))
     assert not left(first), f"INST-161: the first run says that something is left out: {left(first)}"
     second = ok(own.go("--port", "9123"))
@@ -142,19 +140,17 @@ def test_INST_161_a_run_says_each_flag_of_the_last_one_that_it_was_not_given(own
         assert len([ln for ln in said[flag] if value in ln]) == 1, f"INST-161: not one line for {flag} {value}: {said[flag]}"
     assert "a-secret-of-mine" not in second.stdout + second.stderr, "INST-161: the variable's value is said"
     its = web(own)
-    assert (its["address"], its["port"]) == ("127.0.0.1", 9123) and not its.get("names") and str(folder) not in [m["path"] for m in handed(own)["mounts"]], f"INST-161: {its}"
+    assert (its["address"], its["port"]) == ("127.0.0.1", 9123) and not its.get("names"), f"INST-161: {its}"
     assert not left(ok(own.go("--port", "9123"))), "INST-161: said of flags that the last run was not given either"
 
 
 def test_STK_28_INST_161_the_flags_are_handed_over_as_they_were_typed(own):
     """STK-28, INST-161, WEB-335: `flags` has each flag that was given and its value as it was typed, the name that `--bind` was given and not the address it leads to, both of two `--allow-host`, the driver of `--skip`, and of `--env` the variable's name, its value nowhere; and no flag that was not given. The run after it has its own alone."""
-    folder = own.tmp / "files of a project's"
-    folder.mkdir()
-    ok(own.go("--bind", "localhost", "--port=9123", "--allow-host", "one.example", "--allow-host=.two.example", "--mount", str(folder), "--env", "MINE", "--skip", "orchestrator", MINE="a-secret-of-mine"))
-    its, given = flags(own), {"localhost", "9123", "one.example", ".two.example", str(folder), "MINE", "orchestrator"}
+    ok(own.go("--bind", "localhost", "--port=9123", "--allow-host", "one.example", "--allow-host=.two.example", "--env", "MINE", "--skip", "orchestrator", MINE="a-secret-of-mine"))
+    its, given = flags(own), {"localhost", "9123", "one.example", ".two.example", "MINE", "orchestrator"}
     assert given <= set(its), f"INST-161: {its}"
     names = {t.lstrip("-") for t in its}
-    assert {"bind", "port", "allow-host", "mount", "env", "skip"} <= names and not {"sign-in", "tls-key"} & names, f"INST-161: {its}"
+    assert {"bind", "port", "allow-host", "env", "skip"} <= names and not {"sign-in", "tls-key"} & names, f"INST-161: {its}"
     assert "127.0.0.1" not in its and not [t for t in its if "a-secret-of-mine" in t], f"SEC-122: {its}"
     ok(own.go())
     assert not given & set(flags(own)), f"INST-161: flags of the run before: {flags(own)}"

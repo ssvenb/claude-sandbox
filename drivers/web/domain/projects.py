@@ -1,6 +1,5 @@
-"""The projects: their files (~/.config/claude-sandbox/projects/<name>.json) and what the sandbox, its agents and its plugins
-declare, as the page edits it. The files are read and saved by the user's executor, which checks what is saved (USR-19: the driver
-interface's `settings`); this server opens none of them.
+"""The projects: their settings and what the sandbox, its agents and its plugins declare, as the page edits it. The sandbox service keeps them, and has what is
+saved checked (USR-19: the driver interface's `settings`).
 """
 import os
 
@@ -35,7 +34,7 @@ def known():
         entries, problem = settings.read("auth")["config"], ""
     except ValueError as e:
         entries, problem = {}, str(e)
-    return offered.Known(str(auth.auth_file(os.environ)), system, entries, problem)
+    return offered.Known(auth.FILE, system, entries, problem)
 
 
 def plugin_suggestions(plugin, group, value):
@@ -91,16 +90,15 @@ def kernel_manifest(there):
     return {"description": meta.get("description", ""), "sections": meta.get("sections", []), "settings": meta["settings"]}
 
 
-def declared(what, file):
-    """A file of settings (a project's, the roles', the machine's) as the page edits it: what it
-    holds now ({} without one), where it is, and what the sandbox, its agents and its plugins declare."""
+def declared(what):
+    """Settings (a project's, the roles', the machine's) as the page edits them: what is entered now ({} for nothing), and what the sandbox, its agents and its plugins declare."""
     config, there = settings.read(what), known()
-    return {"file": str(file), "exists": config is not None, "config": config or {}, "kernel": kernel_manifest(there),
+    return {"exists": config is not None, "config": config or {}, "kernel": kernel_manifest(there),
             "agents": agent_manifests(there), "plugins": plugin_manifests(there)}
 
 
 def read_config(project):
-    return declared(f"project:{project}", scopes.settings_dir(os.environ) / "projects" / f"{project}.json")
+    return declared(f"project:{project}")
 
 
 def session_role(role, resumed=False):

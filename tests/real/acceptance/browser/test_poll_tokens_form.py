@@ -3,15 +3,15 @@ allowed and denied files have no effect without a role (TOK-64), in a real brows
 import json
 import re
 
+from acceptance.entered import Kept
+
 NOTE = re.compile(r"no effect[^.]*without a role|without a role[^.]*no effect", re.I | re.S)
 ENTRY = "plugins.token-auth.hostTokens.0"
 
 
 def open_group_tokens(board, permissions):
-    home = board.project.parent / ".config/claude-sandbox"
+    home = Kept(board.project.parent)
     (home / "auth.json").write_text(json.dumps({"coder": {"type": "github-app", "appId": "1"}}))
-    (home / "auth.json").chmod(0o600)
-    (home / "groups").mkdir(exist_ok=True)
     (home / "groups/work.json").write_text(json.dumps({"plugins": {"token-auth": {"hostTokens": [
         {"kind": "github-app", "auth": "coder", "permissions": permissions}]}}}))
     board.click("button[aria-label='Projects']")

@@ -244,8 +244,7 @@ rm -rf {new} {new}.index""", user=NAME)
 
     def ask(self, op: str, /, who: str = NAME, at: str = "", **args) -> dict:
         """The broker's answer to one request; {"error": why, "unreached": True} where its socket is not to be had."""
-        request = json.dumps({"v": 1, "op": op, "args": args})  # in the program, not among its arguments: the host's certificate authorities, one of the stack's options, are longer than one may be
-        return json.loads(self.python(f"REQUEST = {request!r}\n{ASK}", at or (STACKS if op.startswith("stack.") else SOCKET), user=who))
+        return json.loads(self.python(asking(op, **args), at or (STACKS if op.startswith("stack.") else SOCKET), user=who))
 
     def options_with(self, **others) -> dict:
         """All of the stack's options, which are handed over together (STK-28): those it has, as `stack.status` says them, and an environment file, less what `others` says otherwise. Not for a stack with the sign-in, whose secrets nobody says."""
@@ -297,6 +296,11 @@ rm -rf {new} {new}.index""", user=NAME)
     def close(self) -> None:
         with contextlib.suppress(AssertionError, subprocess.TimeoutExpired):
             docker("rm", "--force", "--volumes", self.id, check=False, timeout=180)
+
+
+def asking(op: str, /, **args) -> str:
+    """The program that asks for that at the socket its argument names. The request is in it, not among its arguments: the host's certificate authorities, one of the stack's options, are longer than one may be."""
+    return f"REQUEST = {json.dumps({'v': 1, 'op': op, 'args': args})!r}\n{ASK}"
 
 
 ASK = r"""

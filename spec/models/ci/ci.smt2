@@ -46,6 +46,7 @@
 (declare-datatype Inputs ((i-same) (i-changed) (i-unknown)))
 (declare-const inputs Inputs)       ; what it is built from, against the image `main` names (CI-41); unknown: its label cannot be read (CI-42)
 (declare-const newer-packages Bool) ; the weekly build: a package has another version than in the image `main` names
+(declare-const lookup-fails Bool)   ; a push: which runs of its branch finished cannot be looked up, so the run takes nothing as changed (CI-06, CI-15)
 (declare-const to-trunk Bool)       ; the push is to the default branch
 (declare-const checks-ok Bool)      ; no test, lint, trace or model check of the event failed or was cut short
 (declare-const foreign Bool)        ; the image, once built, holds an agent's program or what may not be passed on (CI-43)
@@ -79,10 +80,11 @@
 
 (assert (=> draft pr))
 (assert (=> to-trunk push))
-(define-fun whole-unit () Bool (and to-trunk (not (= inputs i-same))))  ; an image would be built: every unit test first (CI-44)
+(define-fun whole-unit () Bool (and to-trunk (not (= inputs i-same)) (not lookup-fails)))  ; an image would be built: every unit test first (CI-44), but in a run that chooses no tests (CI-06)
 (define-fun image-due () Bool (and checks-ok (or (and to-trunk (not (= inputs i-same))) (and weekly newer-packages))))  ; CI comes to build it and to push it
 (assert (=> checks-ok (and (not lint-finding) (not trace-broken))))
 (assert (=> weekly (not (or c-code a-kept acc-other o-code t-code harness conftest pins tests-wf other-nocomp m-changed mermaid-wf arch-broken))))
+(assert (=> lookup-fails (and push (not checks-ok) (not (or c-code a-kept acc-other o-code t-code harness conftest pins tests-wf other-nocomp m-changed mermaid-wf)))))
 (assert (=> newer-packages weekly))
 (assert (=> dep o-code))   ; another component it changes
 (assert (=> (or shared t-code) core))
@@ -90,6 +92,8 @@
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
 
+(outcome choice (failed) lookup-fails)             ; the tests' run itself, where it cannot tell what it is to test
+(outcome m-choice (failed) lookup-fails)           ; the Mermaid check's, in the same way
 (outcome c-unit (runs none) true)                  ; c's unit tests
 (outcome cross-unit (runs none) (or pr shared (and push (or nocomp only-acceptance))))  ; the unit tests across components (tests/unit/)
 (outcome c-integration (runs none) (not weekly))
@@ -113,7 +117,8 @@
 
 (not-modelled CI-01@4be9ba24062d "the tests' layout: a standalone fact, cannot conflict")
 (not-modelled CI-02@fff9c8860fd6 "the tests' layout: a standalone fact, cannot conflict")
-(not-modelled CI-06@bcbcc1143f88 "what a push changes: the situation's change variables, no outcome")
+; What a push changes is the situation's change variables.
+(clause CI-06@83d7b73bf989 lookup-fails (choice failed) (c-unit none) (cross-unit none) (a-acceptance none))
 (not-modelled CI-07@897ca60a97dc "what a pull request changes: the situation's change variables, no outcome")
 
 ; On a push.
@@ -148,7 +153,7 @@
 (clause CI-14@e7ac560a91eb (and (not draft) m-changed) (m-parse runs))
 (clause CI-14@e7ac560a91eb draft (m-parse none))
 (clause CI-14@e7ac560a91eb (and (not draft) m-changed m-bad) (mermaid-check failed))
-(not-modelled CI-15@6e6b190a76ad "what a push changes for the Mermaid check: the situation's m-changed, no outcome")
+(clause CI-15@958da5a77848 lookup-fails (m-choice failed) (m-parse none))   ; what a push changes for the Mermaid check is m-changed
 (clause CI-16@6590c35f6293 (and (not draft) mermaid-wf m-readme) (m-parse runs))
 (clause CI-16@6590c35f6293 (and (not draft) mermaid-wf m-readme m-bad) (mermaid-check failed))
 (not-modelled CI-19@9dff16a5b402 "which of two runs goes on: the model is one run, its event's outcomes hold for the run left going")

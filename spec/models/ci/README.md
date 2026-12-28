@@ -31,6 +31,7 @@ stateDiagram-v2
     Taken --> Push : a branch pushed to, the trunk included
     Taken --> Ready : opened, reopened, pushed to or marked ready for review
     Taken --> Draft : opened, reopened or pushed to while a draft
+    Push --> Failed : which runs finished cannot be looked up, no test run and no Mermaid block parsed (CI-06, CI-15)
     Push --> Unit : a component's files outside acceptance and spec changed (CI-03), files of no component too (CI-18), no other component's unit tests (CI-08)
     Push --> Unit : the shared test harness changed, every component's unit tests (CI-17)
     Push --> NoUnit : only acceptance folders changed, or nothing (CI-09)
@@ -93,9 +94,9 @@ components (CI-18) and no component's unit tests but those of the components it 
 changes the shared test harness runs every component's unit tests (CI-17), and so does one to the default branch after which an image is due (CI-44). A push that changes nothing
 counts as changing only acceptance folders (CI-09).
 
-What a push changes (CI-06) is taken on every branch against the last commit of the branch whose run finished,
-so a later push that leaves an `acceptance/` folder alone does not run its tests again, but where the run
-before it was cancelled (CI-19) does. Where the branch has no such commit (a new one) or it is not an
+What a push changes (CI-06) is taken on every branch against the last commit of the branch whose run finished:
+it had chosen its tests, whether they then passed or failed, and was not cancelled. So a later push that leaves an `acceptance/` folder alone does not run its tests again, but where the run
+before it was cancelled (CI-19), or failed before it had chosen its tests, does. Where the branch has no such commit (a new one) or it is not an
 ancestor of the pushed commit (a force-push), it is every file changed by the push's commits: those
 reachable from the pushed commit, but neither from the head another branch had before the push nor from
 that last commit, each against its first parent (a root commit: all its files).

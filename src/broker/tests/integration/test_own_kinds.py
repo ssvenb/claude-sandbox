@@ -1,5 +1,5 @@
-"""What a real Docker makes of the container of a run's own process (sandbox_api.OWN_KINDS: SEC-107, SEC-110), without a broker, as this user's own docker: what a stand-in does not say. Through root's broker, with the host image and a
-journal: tests/real/acceptance/stack/test_stack_broker.py."""
+"""What a real Docker makes of the container of a run's own process (sandbox_api.OWN_KINDS: SEC-107, SEC-110), without a broker, as this user's own docker: what a stand-in does not say. Through root's broker, with the runs' image and their
+logs: tests/real/acceptance/stack/test_stack_broker.py."""
 import json
 import os
 import secrets

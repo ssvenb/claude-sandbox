@@ -214,7 +214,7 @@ def test_USR_08_a_users_file_that_is_none_is_named_with_its_manifest(entry, said
 
 
 def test_STK_05_host_packages_are_names_of_debian_packages():
-    """What the host image installs (src/orchestration/host/stack.py, which refuses another)."""
+    """What the runs' image installs (src/orchestration/host/stack.py, which refuses another)."""
     for owner, path in OWNERS:
         packages = json.loads(path.read_text()).get("hostPackages", [])
         assert isinstance(packages, list) and all(isinstance(p, str) and re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", p) for p in packages), f"{owner}: {packages}"

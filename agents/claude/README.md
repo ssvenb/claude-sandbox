@@ -2,7 +2,7 @@
 
 Anthropic's Claude Code CLI, started with every permission prompt off, in a terminal or behind the web UI's chat.
 
-**What it runs with.** Either your Claude login: the dashboard's **Sign in to Claude Code** runs `claude auth login` in a container of its own, and the sandbox keeps the login it leaves, for every run on this machine.
+**What it runs with.** Either your Claude login: the dashboard's **Sign in to Claude** runs `claude auth login` in a container of its own, and the sandbox keeps the login it leaves, for every run on this machine.
 Or a `claude-token` authentication (`claude setup-token`), which a profile names. Nothing of your own `~/.claude` is read:
 
 ```json

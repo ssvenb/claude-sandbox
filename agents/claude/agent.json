@@ -42,7 +42,7 @@
           "type": "list",
           "items": {"type": "string", "placeholder": "Google Drive", "suggest": "connectors"},
           "label": "claude.ai connectors",
-          "description": "By name or id, as claude.ai lists them; yours, listed with your Claude login (Sign in to Claude Code, on the dashboard), to tick."
+          "description": "By name or id, as claude.ai lists them; yours, listed with your Claude login (Sign in to Claude, on the dashboard), to tick."
         }
       ]
     },
@@ -53,7 +53,7 @@
       "type": "auth",
       "auth": "claude-token",
       "label": "OAuth token",
-      "description": "The claude-token (from `claude setup-token`) Claude Code runs with, through the credential proxy, which keeps it out of the container. Without one Claude Code runs with the login of the dashboard's Sign in to Claude Code."
+      "description": "The claude-token (from `claude setup-token`) Claude Code runs with, through the credential proxy, which keeps it out of the container. Without one Claude Code runs with the login of the dashboard's Sign in to Claude."
     }
   ]
 }

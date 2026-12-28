@@ -4,7 +4,7 @@ import type { ProjectConfig } from '@ui/api/types';
 import { RolesList } from '@ui/components/settings/RolesList';
 import { answering } from '@testing/notices';
 
-const roles = (config: ProjectConfig['config']): ProjectConfig => ({ file: '/c/roles.json', exists: true, config, kernel: { sections: [{ key: 'general', title: 'General' }], settings: [] }, agents: [], plugins: [] });
+const roles = (config: ProjectConfig['config']): ProjectConfig => ({ exists: true, config, kernel: { sections: [{ key: 'general', title: 'General' }], settings: [] }, agents: [], plugins: [] });
 
 function answer(status: number, body: unknown) {
   return vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(body), { status }));

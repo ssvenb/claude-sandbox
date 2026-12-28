@@ -217,7 +217,7 @@ def with_secrets(env: dict, entries: dict) -> dict:
             raise ValueError(f"{name}: .type must be one of {', '.join(known)}")
         kind = known[given["type"]]
         entry = found[name] = {k: v for k, v in given.items() if not auth.file_field(k)}  # a file has its own place (auth.file_path), no path
-        if any(map(auth.file_field, auth.fields(kind))) and not auth.NAME.fullmatch(name):
+        if any(map(auth.file_field, kind["required"])) and not auth.NAME.fullmatch(name):  # one whose file may be left out is refused it as it is uploaded (AUTH-40)
             raise ValueError(f"{name}: a name with a file takes letters, digits, '_', '-' and '.' only")
         for k in [k for k, v in entry.items() if v == MASKED]:  # whichever it is: with a manifest that cannot be read each is shown so
             stored = auth.load(env) if stored is None else stored

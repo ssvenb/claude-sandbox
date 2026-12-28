@@ -1,14 +1,17 @@
-// Your authentications, the file this form edits.
+// Your authentications, as this form edits them.
 import { useMemo, useRef, useState } from 'react';
 import type { AuthConfig, Json, JsonObject, SettingSpec } from '../../api/types';
 import { AuthFilesContext, type AuthFiles } from './AuthFiles';
 import { Card } from './Card';
+import { UnderItem } from './fields/ListControl';
 import { useForm } from './FormContext';
+import { GOOGLE_TYPE } from './google';
+import { GoogleEntry } from './GoogleEntry';
 import { isObject, type Slot } from './slots';
 
 interface Props {
   auth: AuthConfig;
-  /** The file as it is being edited: name → entry. */
+  /** The entries as they are being edited: name → entry. */
   draft: JsonObject;
   query: string;
 }
@@ -67,14 +70,17 @@ export function AuthCards({ auth, draft, query }: Props) {
     }),
   };
 
+  const saved = (name: unknown) => (typeof name === 'string' && isObject(auth.config[name]) ? auth.config[name] : undefined);
+  const under = (entry: JsonObject) => entry.type === GOOGLE_TYPE && <GoogleEntry entry={entry} saved={saved(entry.name)} />;
+
   return (
-    <AuthFilesContext.Provider value={files}>
+    <AuthFilesContext.Provider value={files}><UnderItem.Provider value={under}>
       <Card query={query} card={{
         key: 'auth', title: AUTH_TITLE,
-        description: 'Every identity, key and token a sandbox may use, each under a name; projects and plugins only name one. Saved readable by you alone; a saved key, token or client secret is never shown again, and kept while you leave it as it is. A file (a private key, a credentials JSON) is uploaded at once.',
+        description: 'Every identity, key and token a sandbox may use, each under a name; projects and plugins only name one. A saved key, token or client secret is never shown again, and kept while you leave it as it is. A file (a private key, a credentials JSON) is uploaded at once.',
         more: ' ' + Object.keys(draft).join(' ').toLowerCase(),
         fields: [{ spec: { type: 'list', label: 'Entries', items: entrySpec(auth.types) }, slot: entries, name: 'auth' }],
       }} />
-    </AuthFilesContext.Provider>
+    </UnderItem.Provider></AuthFilesContext.Provider>
   );
 }

@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { message } from '../../api/client';
-import { getSignInStatus, sendSignInCode, startSignIn } from '../../api/sessions';
+import { getSignIns, getSignInStatus, sendSignInCode, startSignIn } from '../../api/sessions';
 import { notify } from '../../lib/notices';
 
 interface Props {
@@ -42,9 +42,10 @@ export function SignInRow({ agent, label, icon }: Props & { icon?: ReactNode }) 
 }
 
 /** Signs an agent's CLI on the server in afresh: a tab sent on to the sign-in page its command
- *  prints (startSignIn), and a dialog here for the code that page ends on. Where the agent's image is to be built first, which takes minutes,
+ *  prints (startSignIn), and a dialog here for the code that page ends on; or, of a sign-in that shows a code itself (WEB-344), that dialog alone, with the code, the
+ *  page's link, and no field: it closes once the code was typed in there. Where the agent's image is to be built first, which takes minutes,
  *  the dialog shows what the build prints, and then the link (WEB-339). Asked for from the agent's row
- *  in the Agents settings (SignInRow); and when the server finds it signed out (its `signedIn`, on
+ *  in the Agents settings (SignInRow); and when the server finds it signed out (where a project group runs it on its login: WEB-47; on
  *  load and each time the page comes back into view), it asks to sign in again; a No holds until it
  *  is seen signed in once more. The dashboard holds it all the time. */
 export function SignIn({ agent, label }: Props) {
@@ -56,6 +57,9 @@ export function SignIn({ agent, label }: Props) {
   const [build, setBuild] = useState<string>();
   /** The sign-in's page, where no tab was sent on to it. */
   const [link, setLink] = useState('');
+  /** The code to type in at that page, of a sign-in that shows one. */
+  const [code, setCode] = useState('');
+  const [shows, setShows] = useState(false);  // whether it does, as the server said last
   const printed = useRef<HTMLPreElement>(null);
   useLayoutEffect(() => { if (printed.current) printed.current.scrollTop = printed.current.scrollHeight; }, [build]);
   const starting = useRef<AbortController>(undefined);
@@ -65,9 +69,14 @@ export function SignIn({ agent, label }: Props) {
   useEffect(() => {
     const check = () => {
       if (document.hidden || ask.current!.open || dialog.current!.open) return;
-      // No `signedIn` or no CLI on the server: nothing to ask.
-      getSignInStatus(agent).then(({ signedIn }) => {
-        if (signedIn) localStorage.removeItem(declined);
+      // No sign-in, or nobody's to use; the server cannot tell: nothing to ask.
+      getSignIns().then(all => {
+        const its = all.find(a => a.name === agent);
+        setShows(its?.code === 'shown');
+        return its?.used ? getSignInStatus(agent) : undefined;
+      }).then(status => {
+        if (!status) return;
+        if (status.signedIn) localStorage.removeItem(declined);
         else if (!localStorage.getItem(declined) && !dialog.current!.open) ask.current!.showModal();
       }, () => {});
     };
@@ -76,23 +85,41 @@ export function SignIn({ agent, label }: Props) {
     return () => document.removeEventListener('visibilitychange', check);
   }, [agent, declined]);
 
+  /** Signed in: the dialog goes, and it is said, with what failed of the agent's follow-up, which leaves it signed in all the same (WEB-277). */
+  const through = (warning: string) => {
+    dialog.current!.close();
+    window.dispatchEvent(new CustomEvent(DONE, { detail: agent }));
+    if (warning) notify(`Signed in on the server, but ${warning}`);
+    else notify('Signed in on the server.', 'info');
+  };
   const open = () => {
     ask.current!.close();
-    // Opened on the click, so no popup blocker; sent on once the server has the link.
-    let tab = window.open('', '_blank');
+    // Opened on the click, so no popup blocker; sent on once the server has the link. None where the code is shown here first.
+    let tab = shows ? null : window.open('', '_blank');
     setError('');
     setBuild(undefined);
     setLink('');
+    setCode('');
     dialog.current!.showModal();
     if (tab) tab.opener = null;  // the sign-in page gets no handle on this one
     const mine = starting.current = new AbortController();
-    startSignIn(agent, text => {
-      tab?.close();  // it would stay empty for minutes
-      tab = null;
-      if (!mine.signal.aborted) setBuild(before => (before ?? '') + text);
-    }, mine.signal).then(url => {
-      if (tab) tab.location.href = url;
-      else setLink(url);
+    let waits = false;  // for the code to be typed in at the page
+    startSignIn(agent, {
+      building: text => {
+        tab?.close();  // it would stay empty for minutes
+        tab = null;
+        if (!mine.signal.aborted) setBuild(before => (before ?? '') + text);
+      },
+      link: (url, shown) => {
+        waits = !!shown;
+        if (waits) tab?.close();
+        if (mine.signal.aborted) return;
+        setCode(shown ?? '');
+        if (tab && !waits) tab.location.href = url;
+        else setLink(url);
+      },
+    }, mine.signal).then(warning => {
+      if (waits && !mine.signal.aborted) through(warning);
     }, err => {
       tab?.close();
       if (!mine.signal.aborted) setError(message(err));
@@ -112,11 +139,7 @@ export function SignIn({ agent, label }: Props) {
     try {
       const { warning } = await sendSignInCode(agent, String(new FormData(form).get('code') ?? ''));
       form.reset();
-      dialog.current!.close();
-      window.dispatchEvent(new CustomEvent(DONE, { detail: agent }));
-      // Signed in all the same where the agent's follow-up failed: said with it (WEB-277).
-      if (warning) notify(`Signed in on the server, but ${warning}`);
-      else notify('Signed in on the server.', 'info');
+      through(warning);
     } catch (err) {
       setError(message(err));
     } finally {
@@ -131,19 +154,23 @@ export function SignIn({ agent, label }: Props) {
           <form onSubmit={submit}>
             <header>
               <h2 id={title}>{label}</h2>
-              {link ? <p>Open the <a href={link} target="_blank" rel="noopener noreferrer">sign-in page</a>, then paste the code it shows here.</p>
+              {code && error ? <p>The sign-in is over: start it again.</p>
+                : code ? <p>Type this code in on the <a href={link} target="_blank" rel="noopener noreferrer">sign-in page</a>. This closes once you are through there.</p>
+                : link ? <p>Open the <a href={link} target="_blank" rel="noopener noreferrer">sign-in page</a>, then paste the code it shows here.</p>
                 : build !== undefined && error ? <p>The agent's image was not built, so there is no sign-in yet. What the build printed last says why.</p>
                 : build !== undefined ? <p>The agent's image is being built first, which takes a few minutes. The link to sign in comes after that.</p>
+                : shows ? <p>The code to sign in with comes in a moment.</p>
                 : <p>Sign in in the new tab, then paste the code it shows here.</p>}
             </header>
             <div className="body">
               {build !== undefined && !link && <pre ref={printed} className="build" aria-label="What the build prints">{build}</pre>}
-              <input name="code" aria-label="Code" placeholder="Code" required autoFocus autoComplete="off" spellCheck={false} style={{ width: '100%' }} />
+              {code ? !error && <output className="signcode" aria-label="Code to type in">{code}</output>
+                : !shows && <input name="code" aria-label="Code" placeholder="Code" required autoFocus autoComplete="off" spellCheck={false} style={{ width: '100%' }} />}
             </div>
             <footer>
               <p className="error" role="alert">{error}</p>
               <button type="button" onClick={() => dialog.current!.close()}>Cancel</button>
-              <button type="submit" className="primary" disabled={busy || (build !== undefined && !link)}>Sign in</button>
+              {!code && !shows && <button type="submit" className="primary" disabled={busy || (build !== undefined && !link)}>Sign in</button>}
             </footer>
           </form>
         </dialog>,

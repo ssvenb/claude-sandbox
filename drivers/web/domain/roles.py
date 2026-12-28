@@ -1,11 +1,9 @@
-"""The roles (~/.config/claude-sandbox/roles.json): who an agent is (its briefing) and what it
+"""The roles: who an agent is (its briefing) and what it
 sets in each project group (the authentication methods it holds), which
 every project can be started as; and
-this machine's settings (settings.json), the project groups among them, each with settings of its
-own (groups/<name>.json). The user's executor reads and saves them, and checks what is saved (USR-19: the driver interface's `settings`).
+this machine's settings, the project groups among them, each with settings of its
+own. The sandbox service keeps them, and has what is saved checked (USR-19: the driver interface's `settings`).
 """
-import os
-
 from domain import errors, projects
 
 from interfaces.driver.host import Die, agents, scopes, settings
@@ -16,7 +14,7 @@ ABOUT = ("label", "description")  # what the page shows of a role when one is pi
 
 def read_roles():
     """Every role, by name, with what the sandbox declares: the page's roles form."""
-    return projects.declared("roles", scopes.roles_file(os.environ))
+    return projects.declared("roles")
 
 
 def about(roles):
@@ -66,7 +64,7 @@ def delete_role(name):
 
 def read_system():
     """This machine's settings, with what the sandbox declares."""
-    return projects.declared("system", scopes.system_file(os.environ))
+    return projects.declared("system")
 
 
 def read_groups():
@@ -117,7 +115,7 @@ def delete_group(name):
 def read_group(name):
     """A project group's own settings (what every project of it shares), with what the sandbox declares."""
     _there(name)
-    return projects.declared(f"group:{name}", scopes.group_file(os.environ, name))
+    return projects.declared(f"group:{name}")
 
 
 def write_group(name, config):

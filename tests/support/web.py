@@ -127,7 +127,8 @@ def restart():
 
 def api_server(tmp_path, monkeypatch):
     """This server in-process, on its own port; `call(method, path, body)` answers (status, JSON, headers)."""
-    server = main.serve(0, configured(tmp_path, monkeypatch))
+    configured(tmp_path, monkeypatch)
+    server = main.serve(0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
 

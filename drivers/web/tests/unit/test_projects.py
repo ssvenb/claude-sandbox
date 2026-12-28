@@ -12,15 +12,13 @@ from interfaces.plugin.host import plugins as plugin_interface
 from support.standins import A_PLUGIN, PLUGINS
 
 
-def test_the_projects_are_the_files_in_their_directory(tmp_path, monkeypatch):
+def test_the_projects_are_those_that_were_entered(tmp_path, monkeypatch):
     listing = tmp_path / "projects"
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))
     assert projects.projects() == []
     listing.mkdir()
     for name in ("beta", "alpha"):
         (listing / f"{name}.json").write_text("{}")
-    (listing / ".alpha.json.x1").write_text("")  # a save in progress
-    (listing / "notes.txt").write_text("")
     assert projects.projects() == ["alpha", "beta"]
 
 
@@ -46,7 +44,7 @@ def shipped(tmp_path, monkeypatch):
     monkeypatch.setattr(project_config, "KERNEL", tmp_path / "kernel.json")
     monkeypatch.setattr(agent_interface, "ROOT", tmp_path / "agents")
     monkeypatch.setattr(plugin_interface, "ROOT", tmp_path / "plugins")
-    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # auth.json, projects/, settings.json (SET-31)
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # which stands in for the services that keep them (support/entered.py)
     put(tmp_path / "settings.json", {"groups": ["work", "home"]})
     (tmp_path / "projects").mkdir()
     return tmp_path
@@ -90,8 +88,6 @@ def test_an_auth_setting_is_offered_as_the_names_of_the_authentications_of_its_t
     (shipped / "auth.json").chmod(0o600)
     gh = projects.plugin_manifests(projects.known())[0]
     assert gh["settings"] == [{"key": "auth", "type": "enum", "choices": ["a", "b"], "authTypes": ["github-app"], "description": "", "scope": "project"}]
-    (shipped / "auth.json").chmod(0o644)  # refused by run.sh: the page says why
-    assert "readable by you alone" in projects.plugin_manifests(projects.known())[0]["settings"][0]["description"]
 
 
 @pytest.mark.parametrize("config, error", [
@@ -134,17 +130,13 @@ def test_a_configuration_is_saved_with_whatever_else_it_holds(shipped):
               "plugins": {"kvm": {"enabled": True, "briefing": ["a"]}, "unknown": {"enabled": 0}}, "mine": [1]}
     projects.write_config("p", config)
     got = projects.read_config("p")
-    assert (got["file"], got["exists"], got["config"]) == (str(shipped / "projects/p.json"), True, config)
+    assert (got["exists"], got["config"]) == (True, config)
     assert [a["name"] for a in got["agents"]] == ["an-agent"] and len(got["plugins"]) == 2 and got["kernel"]["settings"]
 
 
-def test_a_project_without_its_file_holds_nothing_and_one_not_json_is_left_to_be_fixed_by_hand(shipped):
+def test_a_project_that_was_not_entered_holds_nothing(shipped):
     got = projects.read_config("none")
     assert (got["exists"], got["config"]) == (False, {})
-    for text, error in (("{not json", "not valid JSON"), ("[]", "must hold a JSON object")):
-        (shipped / "projects/p.json").write_text(text)
-        with pytest.raises(ValueError, match=error):
-            projects.read_config("p")
 
 
 def test_a_project_is_added_naming_its_group_and_its_repo_or_none(shipped):
@@ -155,13 +147,15 @@ def test_a_project_is_added_naming_its_group_and_its_repo_or_none(shipped):
         {"group": "work", "repo": "https://github.com/o/new"}, {"group": "home"}, {"group": "work"}]  # WEB-293: no plugin switched on
     with pytest.raises(errors.Conflict):
         projects.add_project("new", "https://github.com/o/r", "work")
+    projects.add_project("my project", None, "work")  # CFG-21
+    assert "my project" in projects.projects()
 
 
 U = "https://github.com/o/r"
 
 
-@pytest.mark.parametrize("name, repo, group", [("../x", U, "work"), (".x", U, "work"), ("-x", U, "work"), ("", U, "work"),
-                                               ("x y", U, "work"), ("x", 1, "work"), ("x", "/r", "work"), ("x", "~/code/x", "work"),
+@pytest.mark.parametrize("name, repo, group", [("../x", U, "work"), (".x", U, "work"), ("a/b", U, "work"), ("", U, "work"),
+                                               ("x", 1, "work"), ("x", "/r", "work"), ("x", "~/code/x", "work"),
                                                ("x", U, "play"), ("x", U, None)])
 def test_a_project_without_a_plain_name_a_repo_or_a_group_there_is_is_not_added(shipped, name, repo, group):
     with pytest.raises(ValueError):

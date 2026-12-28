@@ -1,7 +1,7 @@
 // The server's API, call by call: its resources, as drivers/web/api's routes name them.
 import { api, del, lines, post, put } from './client';
 import type { Answers } from './events';
-import type { AppState, AuthConfig, AuthFileInfo, Group, GroupModels, Json, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, ServerInfo, Session, SignInStep, Suggestions } from './types';
+import type { AppState, AuthConfig, AuthFileInfo, GoogleChecked, GoogleState, Group, GroupModels, Json, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, ServerInfo, Session, SignInOf, SignInStep, Suggestions } from './types';
 
 const session = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
 const project = (name: string) => `/api/projects/${encodeURIComponent(name)}`;
@@ -44,34 +44,42 @@ export const askPlugin = <T>(id: string, plugin: string, name: string, arg?: str
 export const pluginSuggestions = <T>(plugin: string, group: string, value: Json) =>
   post<T>(`/api/plugins/${part(plugin)}/suggestions`, { group, value });
 
-// A project's settings, its ~/.config/claude-sandbox/projects/<name>.json.
+// A project's settings.
 export const getConfig = (name: string) => api<ProjectConfig>(project(name) + '/config');
 export const saveConfig = (name: string, config: JsonObject) => put<ProjectConfig>(project(name) + '/config', config);
 
-// The roles (~/.config/claude-sandbox/roles.json), {name: its settings}: its briefing and its
+// The roles, {name: its settings}: its briefing and its
 // authentication methods per project group; a session of any project runs as one.
 export const getRoles = () => api<ProjectConfig>('/api/roles');
 export const saveRole = (name: string, role: JsonObject) => put<ProjectConfig>(`/api/roles/${part(name)}`, role);
 export const deleteRole = (name: string) => del<ProjectConfig>(`/api/roles/${part(name)}`);
 
-// This machine's settings (~/.config/claude-sandbox/settings.json): the agents' config directories and tokens, what its plugins take of it…
+// This machine's settings: the project groups, the agents' profiles, what its plugins take of it…
 export const getMachine = () => api<ProjectConfig>('/api/settings');
 export const saveMachine = (config: JsonObject) => put<ProjectConfig>('/api/settings', config);
 
-// The sandbox's own settings: your authentications (~/.config/claude-sandbox/auth.json), and the projects.
+// The sandbox's own settings: your authentications, its own identity at Google, and the projects.
 export const getAuth = () => api<AuthConfig>('/api/auth');
 export const saveAuth = (config: JsonObject) => put<AuthConfig>('/api/auth', config);
 /** Stores a file of an authentication at its place (`file` null: deletes it). */
 export const putAuthFile = (name: string, field: string, file: Blob | null) =>
   api<{ exists: boolean; file: AuthFileInfo | null }>(
     `/api/auth/${part(name)}/files/${part(field)}`, { method: file ? 'PUT' : 'DELETE', body: file ?? undefined });
+/** The sandbox as its own identity at Google (AUTH-37 to AUTH-46): what is to be registered there, and the provider that was. */
+export const getGoogle = () => api<GoogleState>('/api/google');
+export const registerWithGoogle = (provider: string) => put<GoogleState>('/api/google', { provider });
+export const newSigningKey = () => post<GoogleState>('/api/google/keys');
+/** What Google says to the credential that a run naming the entry would have. */
+export const checkAtGoogle = (entry: string) => post<GoogleChecked>('/api/google/checks', { entry });
+/** The same with the second signing key, which takes over where Google gives a token. */
+export const goOverToNewKey = (entry: string) => post<GoogleChecked>('/api/google/change', { entry });
 export const addProject = (name: string, repo: string, group: string) => post('/api/projects', { name, repo, group });
 export const deleteProject = (name: string) => del(project(name));
 // The project groups (this machine's settings' "groups"), each with its projects.
 export const getGroups = () => api<{ groups: Group[] }>('/api/groups');
 export const addGroup = (name: string) => post<{ groups: Group[] }>('/api/groups', { name });
 export const deleteGroup = (name: string) => del<{ groups: Group[] }>(`/api/groups/${part(name)}`);
-// A project group's own settings (~/.config/claude-sandbox/groups/<name>.json): what every project of it shares.
+// A project group's own settings: what every project of it shares.
 export const getGroup = (name: string) => api<ProjectConfig>(`/api/groups/${part(name)}`);
 /** The models a project group's agent's API lists, asked by the server with the group's credential; or why not. */
 export const getGroupModels = (name: string) => api<GroupModels>(`/api/groups/${part(name)}/models`);
@@ -80,18 +88,33 @@ export const saveGroup = (name: string, config: JsonObject) => put<ProjectConfig
 // The server itself, and the agents' sign-ins on it.
 export const getServer = () => api<ServerInfo>('/api/server');
 const signIn = (agent: string) => `/api/agents/${part(agent)}/sign-in`;
-/** Starts the agent's sign-in (dropping one under way): the link to its page. Where the agent's image is to be built first,
- *  `building` is handed what that prints as it prints it. A POST, never a link to follow, so no other site can start one (and cancel yours). */
-export async function startSignIn(agent: string, building: (text: string) => void, signal: AbortSignal): Promise<string> {
-  let url = '';
+/** What is heard of a sign-in as it goes on. */
+export interface SignInHeard {
+  /** What the build of the agent's image prints, as it prints it, where that is built first. */
+  building: (text: string) => void;
+  /** The page to sign in at, and the code to type in there where the sign-in shows one (WEB-344). */
+  link: (url: string, code?: string) => void;
+}
+/** Starts the agent's sign-in (dropping one under way): done once its link was heard; of a sign-in that shows a code once it is through, with
+ *  what failed of the agent's follow-up ("" for nothing). A POST, never a link to follow, so no other site can start one (and cancel yours). */
+export async function startSignIn(agent: string, heard: SignInHeard, signal: AbortSignal): Promise<string> {
+  let linked = false, waits = false, warning: string | undefined;
   await lines<SignInStep>(`${signIn(agent)}/start`, { method: 'POST', signal }, step => {
     if (step.error) throw new Error(step.error);
-    if (step.building != null) building(step.building);
-    if (step.url) url = step.url;
+    if (step.building != null) heard.building(step.building);
+    if (step.url) {
+      linked = true;
+      waits = !!step.code;
+      heard.link(step.url, step.code ?? undefined);
+    }
+    if (step.warning != null) warning = step.warning;
   });
-  if (!url) throw new Error('The server went before the sign-in gave its link: start it again.');
-  return url;
+  if (!linked) throw new Error('The server went before the sign-in gave its link: start it again.');
+  if (waits && warning === undefined) throw new Error('The server went before the sign-in was through: start it again.');
+  return warning ?? '';
 }
+/** The agents that have a sign-in, and which of them a project group runs on its login. */
+export const getSignIns = () => api<{ agents: SignInOf[] }>('/api/sign-ins').then(r => r.agents);
 /** Signs in with the code: `warning`, what failed of the agent's follow-up to it ("" for nothing). */
 export const sendSignInCode = (agent: string, code: string) => post<{ warning: string }>(signIn(agent), { code });
 export const getSignInStatus = (agent: string) => api<{ signedIn: boolean }>(`/api/agents/${part(agent)}/sign-in-status`);

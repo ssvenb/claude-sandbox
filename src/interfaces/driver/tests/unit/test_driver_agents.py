@@ -49,6 +49,38 @@ def test_WEB_339_a_sign_in_says_what_the_build_prints_as_it_comes_and_why_there_
             next(steps)
 
 
+def test_WEB_344_a_sign_in_that_shows_a_code_is_through_only_once_the_service_says_so(service):
+    link, through = {"event": {"link": "x", "code": "AB-CD"}}, {"event": {"signed_in": "its hook failed"}}
+    service.answers["sign_in"] = [{"ok": {}}, link, through, {"end": True}]
+    assert [*agents.sign_in("a", service.env)] == [link["event"], through["event"]]
+    for said, why in (([{"ok": {}}, link, {"error": {"kind": "failed", "message": "it left no login"}}], "^it left no login$"), ([{"ok": {}}, link, {"end": True}], "start it again")):
+        service.answers["sign_in"] = said
+        steps = agents.sign_in("a", service.env)
+        assert next(steps) == link["event"]
+        with pytest.raises(agents.HookFailed, match=why):
+            next(steps)
+
+
+def test_WEB_47_a_sign_in_is_used_where_a_project_group_runs_its_agent_with_no_auth_in_its_profile(monkeypatch, settings_here, shipped, tmp_path):
+    """The group names a profile, one there is not, or none; each agent's manifest says whether it has a sign-in, and which."""
+    for name, more in (("one", {"signIn": ["x"]}), ("two", {"signIn": ["x"], "signInCode": "shown"})):
+        file = shipped / f"agents/{name}/agent.json"
+        file.write_text(json.dumps({**json.loads(file.read_text()), **more}))
+    env, there = {"HOME": str(tmp_path / "home"), "ENTERED_HERE": str(tmp_path / "entered")}, tmp_path / "entered/groups"
+    there.mkdir(parents=True)
+    profiles = [{"name": "own", "auth": "k"}, {"name": "login"}]
+    (there.parent / "settings.json").write_text(json.dumps({"groups": ["g", "h"], "agents": {"one": {"profiles": profiles}, "two": {"profiles": profiles}}}))
+
+    def used(**groups):
+        for group in "gh":
+            (there / f"{group}.json").write_text(json.dumps(groups.get(group, {"agent": "three"})))
+        assert [(one["name"], one["code"]) for one in agents.sign_ins(env)] == [("one", "asked"), ("two", "shown")]
+        return {one["name"] for one in agents.sign_ins(env) if one["used"]}
+    assert used() == used(g={"agentProfile": "own"}) == set()
+    assert used(g={"agentProfile": "own"}, h={"agentProfile": "login"}) == used(g={}) == {"one"}
+    assert used(g={"agent": "two", "agentProfile": "gone"}) == {"two"}
+
+
 def test_the_services_environment_is_the_drivers_own_where_none_is_given(service, monkeypatch):
     for name, value in service.env.items():
         monkeypatch.setenv(name, value)

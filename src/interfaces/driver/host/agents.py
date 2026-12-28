@@ -3,7 +3,7 @@ page ends on, its own follow-up), whether it is signed in, what it suggests for 
 models its API lists for a project group, and what is dropped of a run that is gone.
 
 Each is something the agent declares (a command in its manifest: `signIn`, `signedIn`, `suggest`,
-`models`; a hook its agent.py registers: after_sign_in, forget_run), which the agent service has the user's job
+`models`; a hook its agent.py registers: after_sign_in, forget_run), which the agent service has the stack's
 executor run (AGS-11, AGS-12): no driver runs any of it (SVC-83). A driver names the agent and gets the result.
 
 What fails is said as a HookFailed (a Die): the agent declares no such hook, its program is not
@@ -18,7 +18,7 @@ import re
 from interfaces.service.host.agent import AgentService
 from interfaces.service.host.client import Error
 
-from . import Die, get_logger, kept, plugin_data, settings
+from . import Die, catalog, config, get_logger, kept, plugin_data, settings
 
 log = get_logger("agents")
 
@@ -38,23 +38,36 @@ def _asked(env, op: str, *args):
         raise (NoSignIn if e.kind == "conflict" else HookFailed)(e.message) from None
 
 
+def sign_ins(env=None) -> list[dict]:
+    """Each agent that has a sign-in: {name, code: whether that has a code `asked` for or `shown` (AGT-92), used: whether a project group runs it with no `auth` in its profile (WEB-47)}."""
+    env = dict(os.environ if env is None else env)
+    system, used = settings.read("system", env) or {}, set()
+    for group, agent in settings.groups(env).items():
+        named = (settings.read(f"group:{group}", env) or {}).get("agentProfile")
+        its = next((p for p in config.profiles_of(system, agent) if isinstance(p, dict) and p.get("name") == named), {})
+        if not its.get("auth"):
+            used.add(agent)
+    return [{"name": name, "code": "shown" if m.get("signInCode") == "shown" else "asked", "used": name in used} for name, m in catalog.agents(env) if m.get("signIn")]
+
+
 def signed_in(name: str, env=None) -> bool:
-    """Whether the agent's program takes the user's login: its `signedIn` command, in a container of the agent's image, exits 0. False without a login file (AGS-17)."""
+    """Whether the agent's program takes the login that the agent service keeps: its `signedIn` command, in a container of the agent's image, exits 0. False without a login (AGS-17)."""
     return _asked(env, "signed_in", name)
 
 
 def sign_in(name: str, env=None):
     """Starts the agent's sign-in (its `signIn` command, in a container of its image), dropping one of it still under way: {"building": text} each as that image is built
-    first, where there is none, last {"link": what it prints}: the page to sign in at, which ends on a code for sign_in_code."""
+    first, where there is none, last {"link": what it prints}: the page to sign in at, which ends on a code for sign_in_code. Of a sign-in that shows a code itself {"link", "code"}, and
+    last, once that was typed in there, {"signed_in": what failed of the agent's own follow-up}."""
     with _asked(env, "sign_in", name) as stream:
         for said in stream:
             if "error" in said:
                 raise HookFailed(said["error"]["message"])
             if "event" in said:
                 yield said["event"]
-                if "link" in said["event"]:
+                if "signed_in" in said["event"] or "link" in said["event"] and "code" not in said["event"]:
                     return
-    raise HookFailed("the agent service went before the sign-in gave its link: start it again")
+    raise HookFailed("the agent service went before the sign-in was through: start it again")
 
 
 def sign_in_code(name: str, code: str, env=None) -> str:

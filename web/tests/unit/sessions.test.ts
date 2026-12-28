@@ -108,23 +108,43 @@ describe('sessions', () => {
 
   it("asks the server what it runs, and signs an agent in on it", async () => {
     await server.getServer();
-    const building: string[] = [];
+    const said: unknown[] = [];
+    const heard = { building: (text: string) => void said.push(text), link: (url: string, code?: string) => void said.push([url, code]) };
     const steps = [{ building: 'Step 1\n' }, { building: 'Step 2' }, { url: 'https://x' }].map(step => JSON.stringify(step)).join('\n');
     answer = () => new Response(steps.replace('}\n', '}\n\n'));
-    expect(await server.startSignIn('an-agent', text => building.push(text), new AbortController().signal)).toBe('https://x');
-    expect(building).toEqual(['Step 1\n', 'Step 2']);
+    expect(await server.startSignIn('an-agent', heard, new AbortController().signal)).toBe('');
+    expect(said).toEqual(['Step 1\n', 'Step 2', ['https://x', undefined]]);
     answer = () => new Response(JSON.stringify({ building: 'x' }) + '\n' + JSON.stringify({ error: 'the image was not built' }) + '\n');
-    await expect(server.startSignIn('an-agent', () => {}, new AbortController().signal)).rejects.toThrow('the image was not built');
+    await expect(server.startSignIn('an-agent', heard, new AbortController().signal)).rejects.toThrow('the image was not built');
     answer = () => new Response('');
-    await expect(server.startSignIn('an-agent', () => {}, new AbortController().signal)).rejects.toThrow('start it again');
+    await expect(server.startSignIn('an-agent', heard, new AbortController().signal)).rejects.toThrow('start it again');
+    // One that shows a code is through once the server says so (WEB-344).
+    answer = () => new Response(JSON.stringify({ url: 'https://x', code: 'AB-CD' }) + '\n');
+    await expect(server.startSignIn('an-agent', heard, new AbortController().signal)).rejects.toThrow('before the sign-in was through');
+    expect(said.at(-1)).toEqual(['https://x', 'AB-CD']);
+    answer = () => new Response(JSON.stringify({ url: 'https://x', code: 'AB-CD' }) + '\n' + JSON.stringify({ warning: 'its hook failed' }) + '\n');
+    expect(await server.startSignIn('an-agent', heard, new AbortController().signal)).toBe('its hook failed');
     answer = {};
     await server.sendSignInCode('an-agent', '1234');
     await server.getSignInStatus('an-agent');
     expect(calls).toEqual([
       ['GET', '/api/server', undefined],
-      ...Array(3).fill(['POST', '/api/agents/an-agent/sign-in/start', undefined]),
+      ...Array(5).fill(['POST', '/api/agents/an-agent/sign-in/start', undefined]),
       ['POST', '/api/agents/an-agent/sign-in', { code: '1234' }],
       ['GET', '/api/agents/an-agent/sign-in-status', undefined],
+    ]);
+  });
+
+  it("asks for the sandbox's own identity at Google, registers it, and has it checked", async () => {
+    answer = {};
+    await server.getGoogle();
+    await server.registerWithGoogle('projects/1');
+    await server.newSigningKey();
+    await server.checkAtGoogle('cloud');
+    await server.goOverToNewKey('cloud');
+    expect(calls).toEqual([
+      ['GET', '/api/google', undefined], ['PUT', '/api/google', { provider: 'projects/1' }], ['POST', '/api/google/keys', undefined],
+      ['POST', '/api/google/checks', { entry: 'cloud' }], ['POST', '/api/google/change', { entry: 'cloud' }],
     ]);
   });
 });

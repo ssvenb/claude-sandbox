@@ -42,3 +42,9 @@ def proxy(sb):
     upstream.close()
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+
+
+@pytest.fixture
+def https_names():
+    """The hosts that `https` has servers for."""
+    return ("api.github.com",)

@@ -343,7 +343,7 @@ MINE = f"agent:claude@{OPEN}"
 def opened(agent_service, tmp_path):
     """The agent service with the run OPEN open on it, handed claude's own `userFiles` and the test's directory (USR-17): its home."""
     home = up(agent_service).home
-    ok(open_run(home, OPEN, {"HOME": str(home), "RUN_ID": OPEN[:6]}, AGENT[1], **agent_files(home, (tmp_path, "directory", []))), "open_run")
+    ok(open_run(home, OPEN, {"HOME": str(home), "RUN_ID": OPEN[:6]}, AGENT[1], **agent_files(home, "claude", (tmp_path, "directory", []))), "open_run")
     return agent_service.home
 
 
@@ -566,7 +566,7 @@ def test_AGS_13_one_provider_at_a_time_has_the_lock_and_the_next_the_file_as_it_
     CLI, wait as long as the first holds its stream; it writes the refreshed login, which leaves the lock with it, and lets go: the second is
     answered with the refreshed login, and has the lock; it lets go: nobody has."""
     file = login_file(opened, claudeAiOauth={"accessToken": "the-lapsed-login"}, other={"a": 1})
-    ok(open_run(opened, "0d1e2f-5e6f7a8b", {"HOME": str(opened), "RUN_ID": "0d1e2f"}, AGENT[1], **agent_files(opened)))
+    ok(open_run(opened, "0d1e2f-5e6f7a8b", {"HOME": str(opened), "RUN_ID": "0d1e2f"}, AGENT[1], **agent_files(opened, "claude")))
     first = Lock(opened, file).got()
     assert "the-lapsed-login" in first.file, f"AGS-13: the file as read under the lock is not the answer: {first.first}"
     assert not free(file.parent), "AGS-13: answered without the lock on the file's directory"
@@ -623,7 +623,7 @@ def test_AGS_08_the_write_replaces_the_file_atomically_keeping_its_other_keys_an
     """AGS-08: under the lock its provider holds, the login is written: whoever reads the file meanwhile finds it whole, the one before or the new one (another
     inode, renamed over it), readable by the user alone, its other keys and an entry's neighbours kept, nothing left beside it. AGS-13: of a provider that
     does not hold the lock, or while another run's does, nothing is written."""
-    ok(open_run(opened, "0d1e2f-5e6f7a8b", {"HOME": str(opened), "RUN_ID": "0d1e2f"}, AGENT[1], **agent_files(opened)))
+    ok(open_run(opened, "0d1e2f-5e6f7a8b", {"HOME": str(opened), "RUN_ID": "0d1e2f"}, AGENT[1], **agent_files(opened, "claude")))
     file = login_file(opened, claudeAiOauth={"accessToken": "old" * 2000}, other={"a": 1}, mcpOAuth={"docs|1": {"accessToken": "kept"}})
     before = file.read_text()
     first = file.open()  # held open to the end: its inode's number is given to no later file meanwhile

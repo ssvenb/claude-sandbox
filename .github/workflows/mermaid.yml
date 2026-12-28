@@ -73,11 +73,12 @@ jobs:
         if: steps.files.outputs.list != ''
         env:
           LIST: ${{ steps.files.outputs.list }}
+          PARSER: mermaid
         run: |
           cat > "$RUNNER_TEMP/mmd/check.mjs" <<'JS'
           import {JSDOM} from 'jsdom'; import fs from 'fs';
           const d = new JSDOM(''); global.window = d.window; global.document = d.window.document;
-          const mermaid = (await import('mermaid')).default; let bad = 0;
+          const mermaid = (await import(process.env.PARSER)).default; let bad = 0;
           const files = fs.readFileSync(process.argv[2], 'utf8').split('\0').filter(Boolean);
           for (const f of files) {
             const lines = fs.readFileSync(f, 'utf8').split('\n'); let block = 0;

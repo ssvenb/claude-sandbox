@@ -5,6 +5,7 @@ import pytest
 
 from support.harness import REPO
 
+from acceptance.ci_tree import PAGES
 from acceptance.installers import Host, drivers
 from acceptance.stack_stub import template_version
 
@@ -23,7 +24,7 @@ def user(host):
     host.root_ = drivers(host)
     for name in ("src", "agents", "plugins", "Dockerfile", ".dockerignore"):
         (host.root_ / name).unlink()
-    ignore = shutil.ignore_patterns("tests", "__pycache__", "node_modules", "web")
+    ignore = shutil.ignore_patterns("tests", "__pycache__", "node_modules", PAGES)
     for name in ("src", "agents", "plugins"):
         shutil.copytree(REPO / name, host.root_ / name, ignore=ignore)
     for name in ("Dockerfile", ".dockerignore"):

@@ -1,5 +1,5 @@
 """`https`, a fixture of the agents' acceptance tests (agents/*/tests/acceptance/conftest.py): HTTPS servers of the test's, behind an HTTPS
-proxy of its own."""
+proxy of its own, for the hosts that the agent's own fixture `https_names` lists."""
 import datetime
 import json
 import ssl
@@ -51,12 +51,9 @@ def _certificates(directory: Path, hosts) -> tuple[Path, Path, Path]:
 class Https:
     """Hosts of the test's over HTTPS, behind an HTTPS proxy (CONNECT) of the test's."""
 
-    HOSTS = ("api.anthropic.com", "platform.claude.com", "mcp-proxy.anthropic.com", "auth.example.com",
-             "mcp.example.com", "api.github.com")
-
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, hosts):
         directory.mkdir(parents=True, exist_ok=True)
-        self.ca, cert, key = _certificates(directory, self.HOSTS)
+        self.ca, cert, key = _certificates(directory, hosts)
         self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.tls.load_cert_chain(cert, key)
         self.answer = {}  # (host, method, path) → (status, JSON body); else 404
@@ -128,8 +125,8 @@ class Https:
 
 
 @pytest.fixture
-def https(tmp_path, credentials_service):
-    made = Https(tmp_path / "https")
+def https(tmp_path, credentials_service, https_names):
+    made = Https(tmp_path / "https", https_names)
     if credentials_service is not None:  # a run's own containers have their certificates from the host image, whose variables the stand-in docker takes from the services' own (USR-16, STK-16)
         credentials_service.extra["SSL_CERT_FILE"] = str(made.ca)
     yield made

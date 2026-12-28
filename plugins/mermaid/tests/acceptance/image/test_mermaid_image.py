@@ -46,5 +46,5 @@ def test_MMD_07_the_agent_is_briefed_on_show_mermaid(image):
     assert "show-mermaid" in briefing, f"the briefing does not name show-mermaid:\n{briefing}\n{log[-2000:]}"
     assert "mermaid" in briefing.lower().replace("show-mermaid", "") and "chat" in briefing.lower(), briefing
     assert "--title" in briefing, f"the briefing does not say how to call it (--title):\n{briefing}"
-    plain, _, _ = boot(image, "", "true")
+    plain = boot(image, "", "true").briefing
     assert "show-mermaid" not in plain, plain

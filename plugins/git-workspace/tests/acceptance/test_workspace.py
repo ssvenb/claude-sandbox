@@ -10,6 +10,7 @@ guard as git runs it, a push's exit status and message."""
 import json
 import os
 import re
+import shutil
 import subprocess
 
 import pytest
@@ -162,13 +163,18 @@ def identity(ws):
 
 
 @pytest.mark.parametrize("repo", [True, False])
-def test_GW_06_else_the_agents_own_name_and_email(started, repo):
+@pytest.mark.parametrize("own, email", [({}, "an-agent@sandbox.local"), ({"email": "agent@example.com"}, "agent@example.com")])
+def test_GW_06_else_the_agents_own_name_and_email(started, sb, repo, own, email):
     """GW-06, SET-22: no userName, userEmail nor BRANCH_PREFIX: the agent's own name and email (its manifest's git
-    userName; its userEmail, else an-agent@sandbox.local), with a repo or without."""
-    git_of = json.loads((REPO / "tests/stubs/agents/an-agent/agent.json").read_text())["git"]
-    stage, ws = started({}, repo=repo)
+    name; its email, else an-agent@sandbox.local), with a repo or without."""
+    agents = sb.tmp / "own-agents"
+    shutil.copytree(REPO / "tests/stubs/agents/an-agent", agents / "an-agent")
+    manifest = json.loads((agents / "an-agent/agent.json").read_text())
+    manifest["git"] = {"branchPrefix": "an-agent", "name": "Agent of the test's", **own}
+    (agents / "an-agent/agent.json").write_text(json.dumps(manifest))
+    stage, ws = started({}, repo=repo, AGENT_ROOT=agents)
     stage.ok()
-    assert identity(ws) == (git_of["name"], git_of.get("userEmail") or "an-agent@sandbox.local")
+    assert identity(ws) == ("Agent of the test's", email)
 
 
 # --- GW-07, GW-20: a resumed run -------------------------------------------------------------------

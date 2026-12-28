@@ -1,7 +1,7 @@
 # Examples
 
 - `roles/`: example roles, one `*.json` per role (see `roles/README.md` for how to write a briefing).
-- `groups/`, `projects/`, `settings.json`: example project groups, projects and settings.
+- `groups/`, `projects/`, `settings.json`: example project groups, projects and settings. Paste one into the JSON view of its sheet in the web UI, or put them together into a file for `run.sh --import` ([its form](../src/interfaces/driver/README.md#the-settings)).
 
 ## The workflow of the example roles
 

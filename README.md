@@ -21,14 +21,15 @@ sudo ./install-host.sh --user "$(id -un)"   # once, as root: Docker, Sysbox and 
                                             # (./install.sh --help: its flags, and each driver's)
 ```
 
-Then set it up, by hand as here or in the web UI:
+Then set it up in the web UI, whose address its driver's README says:
 
-1. **A project group** in `~/.config/claude-sandbox/settings.json`, and what its projects share in `groups/<group>.json` beside it: which agent, with which profile, who works on the repo.
-2. **A role** in `roles.json`: a briefing and, per project group, the model, the reasoning effort and the plugins it brings.
-3. **A project**, a file `projects/<name>.json`: its group, its repo and the plugins it switches on.
+1. **The agent's sign-in**, which the dashboard asks for, or a token of it (*General* › *Authentications*), which a profile of the agent names (*Agents*).
+2. **A project group** (*Projects*): what its projects share, which agent, with which profile, who works on the repo.
+3. **A role** (*Roles*): a briefing and, per project group, the model, the reasoning effort and the plugins it brings.
+4. **A project** (*Projects*): its group, its repo and the plugins it switches on.
 
-[examples/](examples) has one of each to copy; what a group, a role and a project may say is in [src/interfaces/driver](src/interfaces/driver/README.md), and what a plugin's or an agent's section
-holds in its own README. A run is started with a driver's command or in the web UI ([drivers/](drivers)).
+The sandbox keeps all of it itself: it reads nothing of your home. Each sheet shows its settings as JSON too, and [examples/](examples) has one of each to copy; what a group, a role and a project may say is in
+[src/interfaces/driver](src/interfaces/driver/README.md), and what a plugin's or an agent's section holds in its own README. A run is started with a driver's command or in the web UI ([drivers/](drivers)).
 
 ## What the host needs, and what is installed
 
@@ -42,30 +43,27 @@ The sandbox's services run in containers of their own, of one image that `instal
 the checkout takes effect for them with the next `./install.sh`. What they are is root's to say, in `/etc/claude-sandbox/compose.yml`,
 which `install-host.sh` writes from the template and the drivers' manifests; where an update changes that, `install.sh` says so and stops until `install-host.sh` was run again. They
 come up at boot without a login (`systemctl status claude-sandbox-stack.service`), and each one's lines are in the
-journal: `sudo journalctl -t claude-sandbox-<name>`, `<name>` the container's: a service's ([src/services](src/services)), a driver's (its README), `user-executor`, the one container that sees some of
-your home (below), and `sweep`, which once an hour deletes for good the runs that nothing keeps any more. A run's own processes, the command itself and what executes its plugins' and its agent's code, run in two containers
+journal: `sudo journalctl -t claude-sandbox-<name>`, `<name>` the container's: a service's ([src/services](src/services)), a driver's (its README), `jobs`, which executes the plugins' and the agents' code that runs
+without a run (a project's view, a sign-in), and `sweep`, which once an hour deletes for good the runs that nothing keeps any more. A run's own processes, the command itself and what executes its plugins' and its agent's code, run in two containers
 of that image too, `claude-sandbox-run-<session>` and `claude-sandbox-executor-<session>`: their lines are under `sudo journalctl -t claude-sandbox-run`. The
 journal takes a limited number of lines of all containers together (`RateLimitBurst` in `RateLimitIntervalSec` of `/etc/systemd/journald.conf`, by default
 10000 in 30 s, more on a disk with much free space) and drops what is beyond: a run that prints more at once loses lines there, never in its session.
 
 Each `./install.sh` goes by its own flags alone: a flag of the last run that it was not given again holds no longer, and it says so.
 
-**What the sandbox sees of your home.** One container, the stack's executor, and it sees only what `./install.sh` mounted: the settings directory, to read and write; of what the agents' and the plugins' manifests name
-(an agent's config directory, say, which its README names) that which your settings use; and to read alone, where they are there, gcloud's directory and the directories of the files that a federated Google credential names.
-`./install.sh` works these out from your settings, and prints each. So:
+**What you have entered**, the settings, the projects, the roles, the authentications with their files and the agents' logins, is in the volume below, and changed in the web UI alone. To carry it to another machine, or to keep a copy, run
+`./run.sh --export FILE`, and there `./run.sh --import FILE`. **FILE holds the secrets of your authentications: keep it like a key, and give it to no LLM.** No login of an agent is in it, nor the sandbox's own identity at Google, which each machine has of its own.
 
-- After changing a setting that names a path, run `./install.sh` again: until then a run that needs it is refused, and says so.
-- What no setting names it mounts, to read alone, with `--mount DIR` (repeatable): the directory of a project's file that `PROJECT_CONFIG_FILE` names, or what a link in one of the others leads to.
-- A file that lies directly in the home, which is never mounted, is mounted by itself, as it was when the container was last started:
-  a change of it is known with the next `./install.sh` or restart of the machine.
+**Google Cloud.** A service account is acted for by the sandbox's own identity, which you register once with Google; no key and no login of yours is needed. *General* › *Google* shows the commands to run there, and says who can act by it.
 
-**The sandbox's environment.** `./install.sh --env NAME` (repeatable) hands the sandbox the variable NAME as your shell has it: a proxy (`HTTPS_PROXY`), `GOOGLE_APPLICATION_CREDENTIALS`, what a
-setting names as `${VAR}`. With it goes `SANDBOX_SETTINGS_DIR` (the directory of the sandbox's settings, projects and authentications; default `~/.config/claude-sandbox`) where set. The web UI's
-runs are started with that environment; a run you start in a terminal takes that terminal's. One that names another `SANDBOX_SETTINGS_DIR` is refused, with a message that names both. A proxy that listens on this machine's
-loopback is refused: no container reaches it. Neither `--env` nor `--mount` is remembered: give them with each `./install.sh`. The variables are in no
+**Certificates.** `./install.sh` hands the sandbox what you added to `/usr/local/share/ca-certificates` on this machine, 640 KiB together at most, for the projects that switch the plugin for it on. Run it again after a change there.
+
+**The sandbox's environment.** `./install.sh --env NAME` (repeatable) hands the sandbox the variable NAME as your shell has it: a proxy (`HTTPS_PROXY`), what a setting names as `${VAR}`. The web UI's
+runs are started with that environment; a run you start in a terminal takes that terminal's. A proxy that listens on this machine's
+loopback is refused: no container reaches it. `--env` is not remembered: give it with each `./install.sh`. The variables are in no
 container's definition, for `--env` may name one that holds a secret; but for a proxy's in the definition of a sign-in that you asked for.
 
-**What the sandbox keeps** (the sessions with their conversations, the runs' records, the copies of `/workspace`, the projects' data) is in one Docker volume,
+**What the sandbox keeps** (what you have entered, the sessions with their conversations, the runs' records, the copies of `/workspace`, the projects' data) is in one Docker volume,
 `claude-sandbox-<NAME's uid>`, which outlives every update and restart; nothing of the sandbox's removes it, and a backup of the home does not have it. On the host root alone gets at it.
 As root, `docker volume inspect -f '{{.Mountpoint}}' claude-sandbox-<uid>` says where it lies.
 
@@ -110,6 +108,12 @@ missing secret, and without the write permission its `Merge` job fails.
 
 ## Release notes
 
+- **What you enter is the sandbox's now, and nothing of your home is read any more**: the settings directory, `~/.claude`, `~/.copilot`, gcloud's login. An installation of before is moved over once: after updating the checkout, run
+  `sudo ./migrate-to-stack.py --user NAME`, `sudo ./install-host.sh --user NAME` and `./install.sh`, in this order. The script imports the settings, the projects, the authentications with their files and the agents' logins, names what it leaves out and
+  why, and leaves the files in your home as they are: nothing reads them any more.
+  - **Google**: a login of gcloud's and a credential that takes its token from this machine (a file, a certificate, a program) are taken no more. Register the sandbox in *General* › *Google*, or upload a key.
+  - **The agents' own configuration** (`~/.claude` with its MCP servers, `~/.copilot`) no longer reaches a run. claude.ai's connectors still do, where a role names them.
+  - `./install.sh --mount`, `--project` and `--group` are gone, and `SANDBOX_SETTINGS_DIR` with them.
 - **Each component says itself what it is**: a plugin's, an agent's and a driver's README has what stood here about it. The stack's containers of the drivers come from the drivers' manifests now: run
   `sudo ./install-host.sh --user NAME` and `./install.sh` after updating.
 - **The keys by which the sandbox's services know their callers are root's**, no longer files in your home, and one service alone has a port on this machine, `127.0.0.1:17810`: run
@@ -137,7 +141,7 @@ missing secret, and without the write permission its `Merge` job fails.
   - The proxy checks upstreams against the certificates of the host's system store as `./install.sh` last found it, whatever `SSL_CERT_FILE` says in the shell a run is started in.
   - A run's plugins and agent reach the run's own containers alone. `install-host.sh --user root` is refused.
   - The job executor and the hourly sweep are containers too. **A variable of your systemd user session (`environment.d`) reaches the sandbox no more**: name it with
-    `./install.sh --env NAME`. Of your home the sandbox sees what `./install.sh` prints: see above for `--mount DIR`.
+    `./install.sh --env NAME`.
 - **The services answer over TCP on loopback, and plugin and agent code runs under a job executor**: run
   `./install.sh` after updating (it writes the tokens and registers `claude-sandbox-jobs.service`), and
   **stop your running sessions first** (`claude-sandbox --list`, then `--stop <id>`): the new session daemon takes

@@ -1,0 +1,19 @@
+; What the clearing of step 6.1 split off, and what a requirement took over from another (CMP-18), one line each: NEW-ID from OLD-ID. For cleared.py; goes with the step.
+
+STK-42 from STK-30
+STK-43 from STK-30
+STK-44 from STK-10
+SEC-143 from SEC-122
+SEC-144 from WEB-188
+SEC-145 from WEB-188
+TOK-75 from AUTH-16
+VM-128 from AUTH-16
+UPX-42 from AUTH-16
+VPN-08 from AUTH-16
+AGT-97 from AUTH-16
+AGT-98 from AUTH-16
+AGT-99 from AUTH-16
+AGT-100 from AGT-03
+AGT-101 from AGT-03
+AGT-102 from AGT-03
+PLG-08 from AST-01

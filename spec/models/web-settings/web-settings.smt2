@@ -104,7 +104,7 @@
 
 ; --- › General ---------------------------------------------------------------------------------------------
 
-(not-modelled WEB-62@e5c84dd2e0cd "what the General sheet holds; how the authentications are saved is the authentications' model's")
+(not-modelled WEB-62@5abb81a2cfbb "what the General sheet holds; how the authentications are saved is the authentications' model's")
 (not-modelled WEB-63@4a8c337321b0 "the General sheet's JSON view: a standalone fact, cannot conflict")
 (not-modelled WEB-309@1067edbcccbb "defaultRole, a role setting of the General sheet: its saving is WEB-185's, its effect the sessions' model's")
 (clause WEB-335@2e35a85e9da6 (= event e-general) (server-shown version-and-commands) (update-button none))
@@ -126,7 +126,7 @@
 (not-modelled WEB-71@bed53fd9b716 "the Agents sheet's sections: a standalone fact, cannot conflict")
 (not-modelled WEB-159@28f3cf8dd282 "how profiles are edited: a standalone fact, cannot conflict")
 (clause WEB-160@6edb0fb41803 (and (= event e-del-profile) profile-named) (profile-deletion refused) (refusal-lists groups))
-(not-modelled WEB-72@3272256e3add "a sign-in's steps: a standalone fact, cannot conflict")
+(not-modelled WEB-72@e1f0cb771383 "a sign-in's steps: a standalone fact, cannot conflict")
 (not-modelled WEB-73@80b5c6909bf1 "a sign-in's steps: a standalone fact, cannot conflict")
 (not-modelled WEB-339@f3af782a4c12 "what a sign-in's dialog shows while an image is built for it: a standalone fact, cannot conflict")
 (not-modelled WEB-344@1413cf56730a "what a sign-in's dialog shows where the agent's program shows a code: a standalone fact, cannot conflict")
@@ -134,17 +134,17 @@
 
 ; --- › Roles -----------------------------------------------------------------------------------------------
 
-(not-modelled WEB-74@8ccd0d9c8fd2 "the Roles sheet and a role's form: a standalone fact, cannot conflict")
+(not-modelled WEB-74@40df49be45d6 "the Roles sheet and a role's form: a standalone fact, cannot conflict")
 (not-modelled WEB-326@b401bf58b183 "how a role's triggers are edited and which event names are offered: a standalone fact, cannot conflict")
 (clause WEB-327@7ccb352f7407 (and save triggers-bad) (write refused) (names-trigger named))
-(not-modelled WEB-275@9863866aba67 "a plugin's switch and the orchestrates switch in a role's form: a standalone fact, cannot conflict")
+(not-modelled WEB-275@831a621d3bdc "a plugin's switch and the orchestrates switch in a role's form: a standalone fact, cannot conflict")
 (clause WEB-186@7c7ca8b95e1a (and form takes-effort) (effort-entry dropdown-five))
 (clause WEB-187@ad080c6d86cf (and form takes-model) (model-entry dropdown-of-listed))
 (clause WEB-189@300f03f4d79d (and form takes-model (not (= answer a-list))) (reason said) (model-change none))
 (clause WEB-190@a2131f0d97c3 unlisted (selection none-with-note))
-(clause WEB-191@d7e51d629742 (and unlisted (= event e-role-save)) (saved-model removed))
+(clause WEB-191@80585abe8a0a (and unlisted (= event e-role-save)) (saved-model removed))
 (clause WEB-281@c7b1c5fe41d7 (and save model-unlisted) (write refused) (names-model named))
 
 ; --- SECURITY.md: Web UI › Settings menu › Roles -----------------------------------------------------------
 
-(clause WEB-188@bb4ae577bf75 (and form takes-model (= answer a-redirect)) (list-answer error) (location not-asked))
+(clause WEB-188@428142a516c6 (and form takes-model (= answer a-redirect)) (list-answer error) (location not-asked))

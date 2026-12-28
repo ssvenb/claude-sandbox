@@ -203,6 +203,7 @@
 
 (not-modelled VM-50@8926919cdfd1 "the model's has-vm is that one VM: at most one by construction; nested virtualization a property of the VM created")
 (not-modelled VM-51@241f34927556 "which settings file each setting is read from, and their defaults: the situation's variables, not an outcome")
+(not-modelled VM-128@efc94ce225ca "the authentication types that are declared: a standalone fact of the manifest, no outcome of a run")
 (clause VM-52@8c090c487368 on (tools start-status))
 (clause VM-53@829bd3b582f3 (and on (= op o-tool-start) (not starting) reachable (not has-vm))
   (tool-start runs-up) (start-says starting))
@@ -267,8 +268,8 @@
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › Web UI ----------------------------------------------------------
 
-(clause VM-72@1cdd147f41ee (and on has-vm) (chip shown))
-(clause VM-72@1cdd147f41ee (and on (not has-vm)) (chip none))
+(clause VM-72@2e13d9a589d1 (and on has-vm) (chip shown))
+(clause VM-72@2e13d9a589d1 (and on (not has-vm)) (chip none))
 (clause VM-102@aca15cb0177a (and on has-vm clicked) (click opens-console))
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › SSH -------------------------------------------------------------
@@ -300,7 +301,7 @@
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › Setup and required permissions ----------------------------------
 
-(not-modelled VM-89@0fa6d187c3f1 "a precondition in Google Cloud the user sets up once, not the sandbox's behaviour")
+(not-modelled VM-89@2cfd328e5280 "a precondition in Google Cloud the user sets up once, not the sandbox's behaviour")
 (not-modelled VM-90@e71b308fa7b0 "the broker's IAM permissions: a precondition in Google Cloud, not an outcome of a run")
 (clause VM-91@8dba7f843216 (and creating (= zones z-refused)) (zone-order all-zones-by-name))
 (not-modelled VM-92@9861d5261620 "the names of the VM and its disk: a standalone fact, cannot conflict")

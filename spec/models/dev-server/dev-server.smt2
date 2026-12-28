@@ -127,7 +127,7 @@
 ; --- In the sandbox ---------------------------------------------------------------------------------------------
 
 (clause DEV-50@69a7761613d1 true (sandbox-ports none))
-(clause DEV-51@7c8333f6f244 serves (sandbox-server runs))
+(clause DEV-51@f1f5f64c80ac serves (sandbox-server runs))
 (clause DEV-52@13392d8a0241 serves (mcp-tools given))
 (not-modelled DEV-53@9df54280712c "a command in the image, a standalone fact: no outcome of a run")
 
@@ -143,16 +143,16 @@
 (clause DEV-107@edbb5e12ed79 (and (= ev e-change-git) (not git-fails)) (on-change keep))
 (clause DEV-108@2c4dcc402497 (and git-fails (or (= ev e-change) (= ev e-change-git))) (on-change restart))
 (clause DEV-58@3281b9ede041 (= ev e-dead) (when-dead retry-10s))
-(clause DEV-59@86c71055f0a3 demo (demo-published none))
-(clause DEV-60@86983a3a4a4f demo (link shown))
+(clause DEV-59@e6065d29c00e demo (demo-published none))
+(clause DEV-60@238e0b67bb31 demo (link shown))
 (clause DEV-61@25c68ce10330 (= ev e-end) (at-end removed))
 (not-modelled DEV-62@0ca228d8d4ee "where the demo's output goes, a standalone fact")
 (not-modelled DEV-63@069e4628e5fe "what the project's command must do to be reachable: a demand on the project, not the sandbox's behaviour")
 (clause DEV-64@cef0ac610c81 demo (agent-code demo-only))
-(clause DEV-65@6cb5ba28d2d4 demo (demo-gets siblings))
+(clause DEV-65@0ee43742dea5 demo (demo-gets siblings))
 (clause DEV-66@f94450f4eeab (and demo (= home-setting sw-true)) (agent-home mounted))
 (clause DEV-95@dc3d515bcf69 (and enabled (not refused) (= home-setting sw-bad)) (startup stops))
-(clause DEV-103@0e15fddd21a7 (and demo dm-on) (demo-data read-only))
+(clause DEV-103@ecca7750561d (and demo dm-on) (demo-data read-only))
 
 ; --- Which roles get a demo -------------------------------------------------------------------------------------
 
@@ -171,7 +171,7 @@
 
 (not-modelled DEV-80@2886f35b652a "the invariant DEV-81, DEV-82 and DEV-83 keep: the one session's outcomes are theirs")
 (clause DEV-81@5a8737ec1c95 (and wants-demo existing (not taken)) (session started) (lock held))
-(clause DEV-82@5d9aa23f13e2 (and wants-demo (not existing)) (session started) (lock held))
+(clause DEV-82@28ce0e898cd2 (and wants-demo (not existing)) (session started) (lock held))
 (clause DEV-83@cd8367ef00db refused (session refused) (lock none) (listed no))
 (clause DEV-84@89516b052316 refused (refusal-error names-holder))
 (clause DEV-85@a068c6f91b97 (and refused (= driver dr-web)) (refusal-shown where-asked))

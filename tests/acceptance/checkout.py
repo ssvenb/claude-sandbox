@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from support.harness import REPO
-from support.standins import AGENTS, AN_AGENT, PLUGINS
+from support.standins import A_PLUGIN, AGENTS, AN_AGENT, PLUGINS
 
 # What a run reads of its checkout; the copy's .venv is this one's.
 LAUNCHER = (REPO / "run.sh").resolve().parent.relative_to(REPO).as_posix()  # the driver that run.sh is of
@@ -86,6 +86,19 @@ BASE = {"agent": AN_AGENT, "agentVersion": "1.2.3", "agents": {AN_AGENT: {"mount
 TOK = {"tok": {"type": "an-agent-token", "token": "t"}}
 
 
+def handed_little(root: Path) -> None:
+    """The stand-in plugin's directory of the user's (its manifest's `hostFiles`), whose files a run is handed, an empty one of the checkout `root`'s: by default it is one of this machine's, which on a
+    runner of CI's holds more than a run may be handed."""
+    file, empty = root / "plugins" / A_PLUGIN / "plugin.json", root.resolve() / "of-the-users"
+    empty.mkdir(exist_ok=True)
+    said = json.loads(file.read_text())
+    for declared in said.get("hostFiles", []):
+        declared["default"] = str(empty)
+    new = file.with_name("plugin.new")
+    new.write_text(json.dumps(said))
+    new.replace(file)
+
+
 def stood_in(dest: Path) -> Checkout:
     """One with the stand-in plugins and agents (tests/stubs/) in place of this checkout's, copies that a test may change and add to; the agent of a
     group that names none (SET-48) is the stand-in."""
@@ -93,6 +106,7 @@ def stood_in(dest: Path) -> Checkout:
     for part, stubs in ((made.plugins, PLUGINS), (made.agents, AGENTS)):
         shutil.rmtree(part)
         shutil.copytree(stubs, part, ignore=IGNORE)
+    handed_little(made.root)
     own = made.root / "src/interfaces/driver/host/kernel.json"  # the sandbox's own settings
     said = json.loads(own.read_text())
     for setting in said["settings"]:

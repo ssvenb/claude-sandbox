@@ -507,7 +507,7 @@ def test_set09_a_profiles_auth_is_what_copilot_runs_with_even_with_the_login_mou
     machine.profiles("copilot", {"name": "c", "auth": "ctok", "agentVersion": "1.2.3"})
     machine.groups["work"] = {"agent": "copilot", "agentProfile": "c"}
     done = machine.run().ok()
-    assert auth_of(done, "github") == auth_of(done, "copilot-api") == {"source": "token", "credential": "ctok"}
+    assert auth_of(done, "github-api") == auth_of(done, "copilot-api") == {"source": "token", "credential": "ctok"}
     assert "gho_login-secret" not in json.dumps(done.calls) and "copilot-secret-one" not in json.dumps(done.calls)
 
 
@@ -520,7 +520,7 @@ def test_set09_a_profiles_auth_wins_over_a_plugin_that_brings_the_credentials(ma
     machine.groups["work"] = {"agent": "copilot", "agentProfile": "c"}
     machine.project["plugins"] = {"creds": {"enabled": True}}
     done = machine.run().ok()
-    assert auth_of(done, "github") == {"source": "token", "credential": "ctok"}
+    assert auth_of(done, "github-api") == {"source": "token", "credential": "ctok"}
 
 
 @pytest.mark.parametrize("profile", ["none", "without auth"])
@@ -534,7 +534,7 @@ def test_set44_with_the_login_mounted_and_no_auth_copilot_runs_on_the_login_thro
         machine.profiles("copilot", {"name": "c", "agentVersion": "1.2.3"})
         machine.groups["work"]["agentProfile"] = "c"
     done = machine.run().ok()
-    assert auth_of(done, "github") == {"source": "login", "config": str(home / "config.json")}
+    assert auth_of(done, "github-api") == {"source": "login", "config": str(home / "config.json")}
     assert "gho_login-secret" not in json.dumps(done.calls)
     assert done.env.get("COPILOT_GITHUB_TOKEN") not in (None, "gho_login-secret")
 
@@ -699,7 +699,7 @@ def test_set54_a_resumed_run_keeps_the_agent_and_profile_it_started_with(machine
     done = machine.run("--resume", "0a1b2c").ok()
     assert done.env["AGENT"] == "copilot" and done.env["RESUME"] == "1"
     assert done.build_args["AGENT_VERSION"] == "3.0.0"
-    assert auth_of(done, "github") == {"source": "token", "credential": "ctok"}
+    assert auth_of(done, "github-api") == {"source": "token", "credential": "ctok"}
 
 
 def test_set54_a_run_started_with_no_profile_is_resumed_with_none(machine):

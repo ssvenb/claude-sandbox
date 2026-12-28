@@ -32,7 +32,7 @@ MANIFESTS = {
     "plugins/candle/plugin.json": {"title": "Candle", "description": "Another.", "ordinaryWord": True},
     "plugins/wallaby/plugin.json": {"title": "Wallaby", "description": "A stand-in on a driver.", "builtOn": "drivers/numbat"},
     "agents/bilby/agent.json": {"name": "bilby", "title": "Bilby Mind", "description": "A stand-in."},
-    "drivers/numbat/driver.json": {"name": "numbat", "description": "A stand-in.", "flags": [{"name": "--numbat-port", "value": "N", "help": "its port"}],
+    "drivers/numbat/driver.json": {"name": "numbat", "description": "A stand-in.", "flags": [{"name": "--numbat-port", "value": "N", "help": "its port"}, {"name": "--burrow", "value": "N", "help": "its burrow"}],
                                    "launchers": [{"name": "numbat-dig", "command": "run.sh"}]},
 }
 SPECS = {"plugins/quokka": "QKA-01", "agents/bilby": "BLB-01", "drivers/numbat": "NMB-01", PAGES: "ZWB-01"}
@@ -97,6 +97,7 @@ ALLOWED = {
     "a plugin's own test": ("plugins/quokka/tests/unit/test_zz.py", "# quokka, QKA-01"),
     "a plugin that is built on the driver": ("plugins/wallaby/zz_on_it.py", "# numbat, drivers/numbat, --numbat-port (NMB-01)"),
     "a longer word": ("src/common/host/zz_longer.py", "# quokkas, aquokka, quokka_like"),
+    "a flag that is a plain word": ("src/common/host/zz_plain_flag.py", "# --burrow N"),
     "a setting's key that is a plain word": ("src/common/host/zz_plain_key.py", "# its depth"),
     "an ordinary word that is a setting of its own": ("plugins/quokka/zz_own_key.py", 'KEYS = ("lantern", "burrowDepth")  # `lantern`'),
     "an ordinary word that is a field of a setting of its own": ("plugins/quokka/zz_own_field.py", 'KEY = "candle"'),

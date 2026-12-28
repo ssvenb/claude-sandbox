@@ -11,7 +11,7 @@ import pytest
 from support.harness import load
 from support.standins import AGENTS, A_PLUGIN, PLUGINS
 
-from acceptance.checkout import TOK, stood_in
+from acceptance.checkout import TOK, handed_little, stood_in
 from acceptance.services import commit, needs_services, own_block  # noqa: F401
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -49,6 +49,7 @@ def _a_login_of_the_agents(tmp_path):
 def board(board):
     """web/tests/e2e/conftest.py's. The page asks for /api/state every 3 s to its end: an answer a test's route is still making up as
     the browser goes would be an error of the test's teardown."""
+    handed_little(board.web_json.parent)  # the server's checkout
     yield board
     board.unroute_all(behavior="ignoreErrors")
 

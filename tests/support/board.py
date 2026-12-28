@@ -234,7 +234,8 @@ def board(tmp_path, browser, ui_dist, standins):
     # with its .yes or .no. On this page alone: the tabs it opens answer for themselves.
     page.expose_function("__answerQuestion", answer)
     page.add_init_script(f"({_ANSWER})()")
-    with page.expect_response("**/sign-in-status"):  # asked as it loads: before a test puts the agent's program there
+    # Asked as it loads: before a test puts the agent's program there. The pages have the sign-ins of the checkout's own agents alone, so whether a stand-in is signed in they do not ask.
+    with page.expect_response("**/sign-ins" if standins else "**/sign-in-status"):
         page.goto(base)
     page.wait_for_selector("a .num")
     for service in services:

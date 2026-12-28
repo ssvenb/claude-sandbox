@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { TabFrame } from '@ui/components/chat/TabFrame';
-import { session } from './fixtures';
+import { session } from '@testing/fixtures';
 
 describe('TabFrame', () => {
   it("names the session's title and project, and what the tab shows, above it (WEB-283, WEB-287)", () => {

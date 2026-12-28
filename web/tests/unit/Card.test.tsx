@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Card } from '@ui/components/settings/Card';
 import { SectionsContext, type CardSpec } from '@ui/components/settings/cards';
-import { inForm } from './controls';
+import { inForm } from '@testing/controls';
 
 const field = (label: string) => ({ spec: { key: label.toLowerCase(), label }, slot: { get: () => undefined, set: () => {} }, name: label.toLowerCase() });
 const card = (over: Partial<CardSpec> = {}): CardSpec => ({ key: 'gh', title: 'Forge', description: 'Pull requests', fields: [field('Token'), field('Owner')], ...over });

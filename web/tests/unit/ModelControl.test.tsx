@@ -1,8 +1,8 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JsonObject } from '@ui/api/types';
-import { control } from './controls';
-import { serve } from './fixtures';
+import { control } from '@testing/controls';
+import { serve } from '@testing/fixtures';
 
 const MODELS = { agent: 'an-agent', models: [{ id: 'large-5', name: 'Fable' }, { id: 'small-5', name: 'small-5' }] };
 let server: ReturnType<typeof serve>;

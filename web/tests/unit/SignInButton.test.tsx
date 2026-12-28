@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SignIn, SignInRow } from '@ui/components/common/SignInButton';
-import { serve } from './fixtures';
-import { answering } from './notices';
+import { serve } from '@testing/fixtures';
+import { answering } from '@testing/notices';
 
 let server: ReturnType<typeof serve>;
 let notices: ReturnType<typeof answering>;

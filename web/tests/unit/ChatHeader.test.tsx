@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatHeader } from '@ui/components/chat/ChatHeader';
-import { item, session } from './fixtures';
+import { item, session } from '@testing/fixtures';
 
 function header(over: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
   const onStop = vi.fn(async () => {}), onDelete = vi.fn(async () => {});

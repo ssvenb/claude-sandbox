@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RunRecord } from '@ui/api/types';
 import { resumeOfRun, runOn, runningOf, topRun } from '@ui/lib/runs';
-import { session } from './fixtures';
+import { session } from '@testing/fixtures';
 
 const run = (over: Partial<RunRecord>): RunRecord =>
   ({ run_id: 'aaaaaa', project: 'proj', group: '', branch: 'feat/a', own: true, role: 'coder', parent: '', started: 1, deleted: false, ...over });

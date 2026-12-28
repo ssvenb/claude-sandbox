@@ -5,7 +5,7 @@ import type { JsonObject } from '@ui/api/types';
 import { Field } from '@ui/components/settings/Field';
 import { FormContext } from '@ui/components/settings/FormContext';
 import { slot } from '@ui/components/settings/slots';
-import { control } from './controls';
+import { control } from '@testing/controls';
 
 const add = () => fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 

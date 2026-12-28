@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { JsonObject, PluginManifest, ProjectConfig } from '@ui/api/types';
 import { Card } from '@ui/components/settings/Card';
 import { actionRow, SettingsCards } from '@ui/components/settings/SettingsCards';
-import { inForm } from './controls';
-import { serve } from './fixtures';
+import { inForm } from '@testing/controls';
+import { serve } from '@testing/fixtures';
 
 const plugin = (over: Partial<PluginManifest>): PluginManifest => ({ name: 'p', settings: [], ...over });
 const sections = [{ key: 'general', title: 'General' }, { key: 'agent', title: 'Agent' }, { key: 'agents', title: 'Agents' }];

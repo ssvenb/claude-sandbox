@@ -2,8 +2,8 @@ import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dashboard from '@ui/pages/Dashboard';
 import { fireEvent } from '@testing-library/react';
-import { item, project, REFUSED, refusal, serve, session, state } from './fixtures';
-import { shown } from './notices';
+import { item, project, REFUSED, refusal, serve, session, state } from '@testing/fixtures';
+import { shown } from '@testing/notices';
 
 describe('Dashboard', () => {
   beforeEach(() => {

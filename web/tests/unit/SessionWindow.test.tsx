@@ -5,7 +5,7 @@ import { badgesOf, doing, SessionChips, SessionWindow } from '@ui/components/das
 import { roleFill } from '@ui/lib/session';
 import type { Item, Session } from '@ui/api/types';
 import { onBoard } from './board';
-import { item, session } from './fixtures';
+import { item, session } from '@testing/fixtures';
 
 const at = (s: Session, items: Item[] = []) => onBoard(<SessionWindow session={s} items={items} />).container;
 const pr = item({ ref: '#3', title: 'Fix it', url: 'https://example.com/pr/3', status: 'ok' });

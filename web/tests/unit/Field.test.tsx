@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Field } from '@ui/components/settings/Field';
-import { inForm } from './controls';
+import { inForm } from '@testing/controls';
 
 const slot = { get: () => undefined, set: () => {} };
 

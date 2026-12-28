@@ -6,7 +6,7 @@ import type { ProjectConfig, RoleInfo } from '@ui/api/types';
 import { Notices } from '@ui/components/common/Notices';
 import { notify } from '@ui/lib/notices';
 import { SignInRow } from '@ui/components/common/SignInButton';
-import './notices';
+import '@testing/notices';
 
 // An agent's page part with a row of its own.
 vi.mock('@ui/plugins', async real => ({ ...await real(), AGENTS: [{ name: 'an-agent', Rows: [() => <SignInRow agent="an-agent" label="Sign in to An Agent" />] }] }));

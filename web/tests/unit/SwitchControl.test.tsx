@@ -1,6 +1,6 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { control } from './controls';
+import { control } from '@testing/controls';
 
 describe('SwitchControl', () => {
   it('is lit by its value, else by its default, and switched to its default it is unset', () => {

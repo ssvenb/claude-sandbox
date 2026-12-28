@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ItemSection } from '@ui/components/dashboard/ItemSection';
 import { onBoard, onBoardWith } from './board';
-import { item } from './fixtures';
+import { item } from '@testing/fixtures';
 
 describe('ItemSection', () => {
   it('lists its items under its title, with how many, each a link with its mark, ref and note', () => {

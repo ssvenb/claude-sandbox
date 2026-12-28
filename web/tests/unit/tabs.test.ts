@@ -3,7 +3,7 @@ import {
   announceDeleted, closeTab, isFresh, itemTab, onSessionDeleted, openPage, openPanel, openTab, pageAddress, pageOf, pageTab,
   panelAddress, panelOf, panelTab, remember, sessionTab,
 } from '@ui/lib/tabs';
-import { session } from './fixtures';
+import { session } from '@testing/fixtures';
 
 const tab = (href = 'about:blank') => ({ focus: vi.fn(), close: vi.fn(), location: { href } }) as unknown as Window;
 

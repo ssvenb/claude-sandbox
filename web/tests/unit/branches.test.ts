@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ago, branchChoices, branchesError, branchOf } from '@ui/lib/branches';
-import { item, session } from './fixtures';
+import { item, session } from '@testing/fixtures';
 
 const info = {
   lists: [], notes: [],

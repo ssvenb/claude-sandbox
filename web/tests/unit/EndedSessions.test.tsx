@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { EndedSessions } from '@ui/components/dashboard/EndedSessions';
 import { onBoard } from './board';
-import { item, session } from './fixtures';
+import { item, session } from '@testing/fixtures';
 
 describe('EndedSessions', () => {
   it('is not there without ended sessions', () => {

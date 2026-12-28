@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatEvent, Snapshot } from '@ui/api/events';
 import { Transcript, type AskRecord, type SayRecord, type ToolRecord, type ToolsRecord, type YouRecord } from '@ui/lib/transcript';
-import { session } from './fixtures';
+import { session } from '@testing/fixtures';
 
 const fed = (...events: ChatEvent[]) => {
   const t = new Transcript();

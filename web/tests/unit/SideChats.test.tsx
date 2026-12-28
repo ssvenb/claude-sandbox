@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SideChats } from '@ui/components/chat/SideChats';
 import { Transcript } from '@ui/lib/transcript';
 import { inChat } from './chat';
-import { answering } from './notices';
+import { answering } from '@testing/notices';
 
 const side = (title: string, status: Transcript['status'] = 'idle') => {
   const t = new Transcript();

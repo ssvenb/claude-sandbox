@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Orchestrators } from '@ui/components/dashboard/Orchestrators';
 import { onBoard } from './board';
-import { item, session } from './fixtures';
+import { item, session } from '@testing/fixtures';
 
 describe('Orchestrators', () => {
   it("draws a window per project group's run under its group's heading, an ended one greyed out with Resume (WEB-167, WEB-168)", () => {

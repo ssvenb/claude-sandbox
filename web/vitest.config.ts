@@ -9,7 +9,7 @@ const here = (path: string) => decodeURIComponent(new URL(path, import.meta.url)
 export default mergeConfig(vite, defineConfig({
   // The packages are found here, also for the plugins' and agents' tests, which have no node_modules.
   // What the pages' tests and theirs share is @testing/….
-  resolve: { alias: [{ find: /^@testing\/(.*)$/, replacement: here('tests/unit/$1') }, { find: /^(react|react-dom|@testing-library\/[^/]+)(\/.*)?$/, replacement: here('node_modules/$1$2') }] },
+  resolve: { alias: [{ find: /^@testing\/(.*)$/, replacement: here('../tests/support/pages/$1') }, { find: /^(react|react-dom|@testing-library\/[^/]+)(\/.*)?$/, replacement: here('node_modules/$1$2') }] },
   test: {
     root: '..',
     include: ['web/tests/unit/**/*.test.{ts,tsx}', '{plugins,agents}/*/tests/unit/**/*.test.{ts,tsx}'],

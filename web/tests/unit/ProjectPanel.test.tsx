@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ProjectPanel } from '@ui/components/dashboard/ProjectPanel';
 import { onBoard } from './board';
-import { item, project } from './fixtures';
+import { item, project } from '@testing/fixtures';
 
 describe('ProjectPanel', () => {
   it('is loading until its plugins said something', () => {

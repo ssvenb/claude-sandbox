@@ -2,8 +2,8 @@ import { act, renderHook } from '@testing-library/react';
 import type { MouseEvent } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VIEW_EVERY, useDashboard } from '@ui/hooks/useDashboard';
-import { item, project, serve, session, state } from './fixtures';
-import { answering } from './notices';
+import { item, project, serve, session, state } from '@testing/fixtures';
+import { answering } from '@testing/notices';
 
 const running = session({ id: 'ab12', run_id: 'r1', branch: 'feat/r1', items: [item({ url: 'http://port' })] });
 let server: ReturnType<typeof serve>;

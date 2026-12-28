@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Group } from '@ui/api/types';
 import { ProjectGroups } from '@ui/components/settings/ProjectGroups';
-import { serve } from './fixtures';
-import { answering } from './notices';
+import { serve } from '@testing/fixtures';
+import { answering } from '@testing/notices';
 
 let server: ReturnType<typeof serve>;
 let asked: string[];

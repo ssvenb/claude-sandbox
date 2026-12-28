@@ -2,7 +2,7 @@ import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { AuthConfig, JsonObject } from '@ui/api/types';
 import { AuthCards } from '@ui/components/settings/AuthCards';
-import { inForm } from './controls';
+import { inForm } from '@testing/controls';
 
 const auth: AuthConfig = {
   file: '', exists: true, config: {}, files: {},

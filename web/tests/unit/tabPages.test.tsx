@@ -2,7 +2,7 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Transcript } from '@ui/lib/transcript';
-import { session } from './fixtures';
+import { session } from '@testing/fixtures';
 
 const chat = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('@ui/hooks/useChatSession', () => ({ useChatSession: () => chat.current }));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { branchesIn, endedFor, endedIn, holder, isLive, listedIn, onBranch, runningFor, runGroups, rowItems, runningIn, runsFor } from '@ui/lib/board';
-import { item, project, session, state } from './fixtures';
+import { item, project, session, state } from '@testing/fixtures';
 
 describe('board', () => {
   it("finds the run's live session to hold its items, else its latest", () => {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { here, liveItems, openPulls, runItems, sections, tip } from '@ui/lib/items';
-import { item, project, session } from './fixtures';
+import { item, project, session } from '@testing/fixtures';
 
 describe('items', () => {
   afterEach(() => vi.unstubAllGlobals());

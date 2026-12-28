@@ -1,6 +1,6 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { control } from './controls';
+import { control } from '@testing/controls';
 
 const spec = { type: 'object' as const, fields: [
   { key: 'type', type: 'enum' as const, choices: ['key', 'token'], default: 'key' },

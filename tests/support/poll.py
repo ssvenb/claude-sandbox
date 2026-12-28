@@ -10,7 +10,7 @@ from pathlib import Path
 
 from acceptance.services import StandIn
 
-CHANGES = {"changes": {"args": {"names": {"type": "array", "required": True}}, "stream": True, "tunnel": False, "callers": ["executor"]}}
+CHANGES = {"changes": {"args": {"names": {"type": "array", "required": True}}, "stream": True, "tunnel": False, "callers": ["stack-executor"]}}
 
 # The job command: what it answers is the world file's, each call logged as "kind args… start|end".
 FAKE_JOB = r'''

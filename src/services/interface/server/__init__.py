@@ -50,9 +50,9 @@ from common.host import SANDBOX, get_logger
 
 from .. import sealed, wire
 from ..wire import Error
-from .jobs import Jobs
+from .jobs import STACK_EXECUTOR, Jobs
 
-CALLERS = ("driver", "plugin", "agent", "poll", "container", "sibling", "executor", "holder")  # `poll`: a plugin's or an agent's code without a run
+CALLERS = ("driver", "plugin", "agent", "poll", "container", "sibling", "executor", STACK_EXECUTOR, "holder")  # `poll`: a plugin's or an agent's code without a run; `executor`: a run's
 WATCH = 0.25  # seconds between two looks at whether each open run is still held
 UNHELD = 9.0  # seconds a run stays open that no connection holds (SVC-34: 8 to 10)
 RESTARTED = 90.0  # seconds it does after the daemon started (SVC-37): the run may reach it only once the sandbox service is back too, and has connected it
@@ -97,7 +97,7 @@ def caller_of(identity: str) -> Caller:
         return Caller(m["code"] if m["of"] else "poll", identity, m["name"], m["of"])
     if m["session"]:
         return Caller("holder", identity, session=m["session"])
-    kind = "container" if m["container"] else "sibling" if m["sibling"] else "executor"
+    kind = "container" if m["container"] else "sibling" if m["sibling"] else "executor" if m["ran"] else STACK_EXECUTOR
     return Caller(kind, identity, run=m["container"] or m["sibling"] or m["ran"])
 
 

@@ -161,7 +161,8 @@ def save(env: dict, what: str, value) -> dict:
     if what == "auth":
         value = with_secrets(env, value)
         settings.written(value)
-        return {"entries": value}
+        now = entered.of(env)
+        return {"entries": value, **({"renamed": its} if (its := renamed(now.entries, value, now.files)) else {})}
     now, (of, name) = entered.of(env), (what, "") if what in ("system", "roles") else named(what)
     if what == "system":
         checks.check_config(env, value, "system")
@@ -209,6 +210,17 @@ def unused(env: dict, system: dict, old: dict | None = None) -> None:
         raise Error("conflict", f"a profile to remove is the one {', '.join(named)} run with: pick another there first")
 
 
+def renamed(before: dict, after: dict, files: dict) -> dict:
+    """{an entry that has a file and went: the new one that is the same but for its name}, whose files go with it (AUTH-03); none where two could be it."""
+    gone, new = [n for n in before if n in files and n not in after], [n for n in after if n not in before]
+    found = {}
+    for name in gone:
+        same = [n for n in new if after[n] == before[name]]
+        if len(same) == 1 and sum(before[n] == before[name] for n in gone) == 1:
+            found[name] = same[0]
+    return found
+
+
 def with_secrets(env: dict, entries: dict) -> dict:
     """The authentications as they are to be saved, each a complete one of its type, with the secrets that are saved where MASKED stands for them."""
     known, stored, found = auth.types(env), None, {}
@@ -217,8 +229,8 @@ def with_secrets(env: dict, entries: dict) -> dict:
             raise ValueError(f"{name}: .type must be one of {', '.join(known)}")
         kind = known[given["type"]]
         entry = found[name] = {k: v for k, v in given.items() if not auth.file_field(k)}  # a file has its own place (auth.file_path), no path
-        if any(map(auth.file_field, kind["required"])) and not auth.NAME.fullmatch(name):  # one whose file may be left out is refused it as it is uploaded (AUTH-40)
-            raise ValueError(f"{name}: a name with a file takes letters, digits, '_', '-' and '.' only")
+        if any(map(auth.file_field, kind["required"])) and not auth.names_files(name):  # one whose file may be left out is refused it as it is uploaded (AUTH-40)
+            raise ValueError(f"{name}: {auth.NAMED}")
         for k in [k for k, v in entry.items() if v == MASKED]:  # whichever it is: with a manifest that cannot be read each is shown so
             stored = auth.load(env) if stored is None else stored
             saved = stored.get(name, {}).get(k)

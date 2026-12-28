@@ -4,7 +4,7 @@ import pytest
 from support.poll import until
 
 from acceptance.services import token
-from interfaces.service.host.client import Error
+from interfaces.service.host.client import Client as ServiceClient, Error
 from interfaces.service.host.sandbox import Client, Records, RunSandbox
 from services.sandbox.host import daemon as sandbox_daemon
 
@@ -76,3 +76,12 @@ def test_what_the_storage_port_refuses_of_a_session_is_said_in_words(served, mon
     message = refused(lambda: Client(env=served.asks).service.call("start", argv=["x"]), "failed")
     assert message.endswith(": No space left on device") and "Failed" not in message
     assert [p.name for p in served.dir.iterdir()] == []
+
+
+def test_SEC_141_a_runs_executor_is_not_the_stacks_and_reads_no_settings_though_its_run_is_open(served, home):
+    """Regression (review of #568): the two were one kind of caller."""
+    RunSandbox(None, served.asks).open_run(RUN, dict(served.asks), plugins=[], agent="a")
+    its = ServiceClient("sandbox", token(home, f"executor@{RUN}"), served.asks)
+    for ask in (lambda: its.call("entered"), lambda: its.stream("changes", names=["system"])):
+        assert f"executor@{RUN} may not call" in refused(ask, "refused")
+    assert ServiceClient("sandbox", token(home, "executor"), served.asks).call("entered") == {"held": {}, "versions": {}}

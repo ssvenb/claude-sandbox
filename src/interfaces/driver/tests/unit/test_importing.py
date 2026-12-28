@@ -110,3 +110,24 @@ def test_the_program_reads_one_object_and_prints_one(monkeypatch, capsys):
     assert importing.main() == 0 and json.loads(capsys.readouterr().out) == {"ok": ["é"]}
     monkeypatch.setattr(importing.environment, "load", lambda: (_ for _ in ()).throw(importing.environment.Refused("it is missing")))
     assert importing.main() == 0 and json.loads(capsys.readouterr().out) == {"error": "it is missing"}
+
+
+def test_CFG_32_a_files_name_that_no_storage_takes_is_refused_before_anything_is_put(at):
+    """Regression (review of #568): it passed the check, and the import stopped halfway."""
+    at.put(ALL)
+    before = at.now()
+    for name in ("a..b", "x" * 201):
+        said = at.put({"projects": {"new": {"group": "home"}}, "authentications": {name: {"type": "api-key", "key": "s"}}, "authentication-files": {name: {"privateKeyFile": b64(KEY)}}})
+        assert f"file {name}/privateKeyFile: " in said["refused"] and at.now() == before
+
+
+def test_CFG_31_an_export_after_an_entry_with_a_file_was_removed_or_renamed_is_imported(at):
+    """Regression (review of #568): the file stayed, and an import of that export was refused as one of no authentication."""
+    at.put(ALL)
+    settings.save("auth", {"k": ALL["authentications"]["k"], "renamed": ALL["authentications"]["app"]}, at.env)
+    assert at.now()["files"] == {"renamed": ["privateKeyFile"]}, "it follows the entry"
+    settings.save("auth", {"k": ALL["authentications"]["k"]}, at.env)
+    now = at.now()
+    assert now["files"] == {}
+    now.pop("files")
+    assert "ok" in at.put(now)

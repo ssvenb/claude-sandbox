@@ -16,7 +16,7 @@ import time
 
 from services.credentials.host import contract
 from services.credentials.host.signing import COLLECTION, Identity
-from services.interface.server import Error
+from services.interface.server import STACK_EXECUTOR, Error
 from services.interface.server.changes import Changes
 from services.interface.server.checking import Checking
 
@@ -35,22 +35,24 @@ def _of(store, at: dict) -> dict:
 
 def exported(store) -> dict:
     ask = lambda op, **fields: store.ask(op, fields)  # noqa: E731
+    entries = _of(ask, ENTRIES)
     files = {entry: {field: base64.b64encode(data).decode() for field in fields if (data := ask("blob.get", collection="authentication-files", key=[entry, field])) is not None}
-             for entry, fields in _of(ask, NOTES).items()}
-    return {"authentications": _of(ask, ENTRIES), "authentication-files": {entry: its for entry, its in files.items() if its}}
+             for entry, fields in _of(ask, NOTES).items() if entry in entries}
+    return {"authentications": entries, "authentication-files": {entry: its for entry, its in files.items() if its}}
 
 
 class Authentications:
     def __init__(self, service):
         self.service, self.identity = service, None
+        self.failed = None  # why nothing could be signed anew last: said once
         self.checking = Checking(service.jobs, "authentications")
         self.changes = Changes(service, self._version)
         self.turning = threading.Lock()  # one change of the signing key at a time
         service.op("settings", args=contract.declared("settings"))(lambda call, **what: self.checking.ask(what, self.held, self._keep))
         service.op("google", args=contract.declared("google"))(self.google)
-        service.op("entered", callers=("executor",))(self.entered)
-        service.op("changes", args=contract.declared("changes"), callers=("executor",), stream=True)(self.changes.stream)
-        service.op("authentication", args=contract.declared("authentication"), callers=("executor",))(self.authentication)
+        service.op("entered", callers=(STACK_EXECUTOR,))(self.entered)
+        service.op("changes", args=contract.declared("changes"), callers=(STACK_EXECUTOR,), stream=True)(self.changes.stream)
+        service.op("authentication", args=contract.declared("authentication"), callers=(STACK_EXECUTOR,))(self.authentication)
 
     def start(self) -> None:
         self.identity = Identity(self.service.kept)  # AUTH-37
@@ -72,12 +74,28 @@ class Authentications:
         saved = set()
         if "entries" in keep:
             saved |= {*_of(self.service.kept, ENTRIES), *keep["entries"]}
+            self._follow(keep.get("renamed") or {})
             self.service.kept("record.put", **ENTRIES, value=keep["entries"])
+            for entry, fields in _of(self.service.kept, NOTES).items():  # AUTH-03: with an entry go its files, those too that were uploaded for one that was never saved
+                for field in fields if entry not in keep["entries"] else ():
+                    self._keep_file(entry, field, None)
         for entry, fields in (keep.get("files") or {}).items():
             for field, file in fields.items():
                 self._keep_file(entry, field, file)
             saved.add(entry)
         self.changes.saved(*(f"auth:{name}" for name in saved))
+
+    def _follow(self, renamed: dict) -> None:
+        """{an entry: its new name}: its files are there under that name too, but for one that was uploaded under it."""
+        notes = _of(self.service.kept, NOTES)
+        for old, new in renamed.items():
+            for field, note in notes.get(old, {}).items():
+                data = self.service.kept("blob.get", collection="authentication-files", key=[old, field])
+                if data is not None and field not in notes.get(new, {}):
+                    self.service.kept("blob.put", collection="authentication-files", key=[new, field], data=data)
+                    notes = {**notes, new: {**notes.get(new, {}), field: note}}
+        if renamed:
+            self.service.kept("record.put", **NOTES, value=notes)
 
     def _keep_file(self, entry: str, field: str, file: dict | None) -> None:
         """AUTH-20; None: it goes."""
@@ -98,7 +116,14 @@ class Authentications:
         return {**self.held(), "versions": versions}
 
     def authentication(self, call, name, mint=False) -> dict:
-        return self._answered(name, self.identity.token if mint else None)
+        return self._answered(name, self._token if mint else None)
+
+    def _token(self, entry: str) -> dict:
+        """identity.token(), and whoever follows the entry told where that was signed for this (USR-05)."""
+        before, found = self.identity.number(entry), self.identity.token(entry)
+        if self.identity.number(entry) != before:
+            self.changes.look()
+        return found
 
     def _answered(self, name: str, signed=None) -> dict:
         """The entry with its files and, where it is on the sandbox's own identity, what `signed` gives for it."""
@@ -120,11 +145,16 @@ class Authentications:
     def _sign(self) -> None:
         """AUTH-39: another token for each entry that somebody watches and was given one, once the one there is is old enough."""
         while not self.service.stopping.wait(LOOK):
-            for name in self.changes.followed():
-                entry = name.removeprefix("auth:")
-                if self.identity.number(entry) is not None and self.identity.due(entry) and entry in self._own():
-                    self.identity.token(entry)
-                    self.changes.look()
+            try:
+                for name in self.changes.followed():
+                    entry = name.removeprefix("auth:")
+                    if self.identity.number(entry) is not None and self.identity.due(entry) and entry in self._own():
+                        self._token(entry)
+                self.failed = None
+            except Exception as e:  # noqa: BLE001 - whatever it is, the next look tries again
+                if str(e) != self.failed:
+                    self.failed = str(e)
+                    self.service.log.warning(f"no token could be signed anew: {e}; it is tried again")
 
     # --- the sandbox's own identity, for the driver ---------------------------------------------------------------------------
 
@@ -138,7 +168,7 @@ class Authentications:
         if len(asked) > 1:
             raise Error("bad_request", "google: one of provider, new_key, check and go_over at a time")
         if check is not None:
-            return self._checked(check, self.identity.token)
+            return self._checked(check, self._token)
         with self.turning:
             if go_over is not None:
                 return self._gone_over(go_over)

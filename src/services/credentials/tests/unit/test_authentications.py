@@ -1,6 +1,7 @@
 """src/services/credentials/host/authentications.py: the authentications as the credentials service keeps them, served in this process, the stack's executor played by the test."""
 import base64
 import json
+import threading
 import types
 
 import pytest
@@ -119,3 +120,76 @@ def test_AUTH_46_the_change_of_the_key_is_made_once_the_check_with_the_second_pa
 def test_one_thing_is_asked_of_the_identity_at_a_time(svc):
     with pytest.raises(Error, match="one of provider, new_key"):
         svc.driver.google(new_key=True, check="g")
+
+
+# --- the review of #568 ---------------------------------------------------------------------------------------------
+
+def test_SEC_141_a_runs_executor_is_not_the_stacks_and_reads_nothing_though_its_run_is_open(svc, home, env):
+    """Regression: the two were one kind of caller, so that plugin and agent code on a run's host side could read every authentication and have a token signed for any."""
+    run = "0a1b2c-1a2b3c4d"
+    svc.driver.open_run(run, dict(env))
+    its = Client("credentials", token(home, f"executor@{run}"), env)
+    svc.driver.google(provider=PROVIDER)
+    for ask in (lambda: its.call("entered"), lambda: its.call("authentication", name="g", mint=True), lambda: its.stream("changes", names=["auth:g"])):
+        with pytest.raises(Error, match=f"executor@{run} may not call") as e:
+            ask()
+        assert e.value.kind == "refused"
+    with its.stream("jobs") as stream:  # as what it is, it is served
+        assert stream.first is not None
+    assert svc.service.authentications.identity.number("g") is None
+
+
+def test_USR_05_a_token_signed_anew_for_who_asks_is_told_to_all_who_follow(svc, monkeypatch):
+    """Regression: only the thread that signs told of it, and found nothing due any more."""
+    monkeypatch.setattr(authentications, "LOOK", 600)
+    identity = svc.service.authentications.identity
+    svc.driver.google(provider=PROVIDER)
+    svc.executor.authentication("g", True)
+    for ask in (lambda: svc.executor.authentication("g", True), lambda: svc.driver.google(check="g")):
+        with svc.client.stream("changes", names=["auth:g"]) as stream:
+            value, when, number = identity.tokens["g"]
+            identity.tokens["g"] = (value, when - 1900, number)  # it is due
+            told = []
+            threading.Thread(target=lambda: told.append(next(one["event"] for one in stream if "event" in one)), daemon=True).start()
+            ask()
+            until(lambda: told)
+            assert told[0]["changed"] == "auth:g" and told[0]["version"] != stream.first["auth:g"]
+
+
+def test_AUTH_39_a_read_of_the_storage_that_fails_ends_no_renewal(svc, monkeypatch, caplog):
+    """Regression: the thread that signs ended with the first error, for as long as the service ran."""
+    its, fails = svc.service.authentications, [2]
+    svc.driver.google(provider=PROVIDER)
+    svc.executor.authentication("g", True)
+    own = its._own
+
+    def once():
+        if fails[0]:
+            fails[0] -= 1
+            raise OSError("the disk is away")
+        return own()
+    monkeypatch.setattr(its, "_own", once)
+    first = its.identity.number("g")
+    with svc.client.stream("changes", names=["auth:g"]):
+        value, when, number = its.identity.tokens["g"]
+        its.identity.tokens["g"] = (value, when - 1900, number)
+        until(lambda: its.identity.number("g") != first)
+    assert caplog.text.count("the disk is away") == 1
+
+
+def test_AUTH_03_the_files_of_an_entry_go_with_it_and_follow_it_to_another_name(svc):
+    """Regression: they stayed, in every export too, for whichever entry got that name next."""
+    its = svc.service.authentications
+    entries = {**ENTRIES, "app": {"type": "app", "appId": "1"}}
+    svc.keep(entries=entries, files={"app": {"pemFile": filed(b"PEM")}, "k": {"pemFile": filed(b"K")}, "never-saved": {"pemFile": filed(b"N")}})
+    assert set(authentications.exported(svc.service.store)["authentication-files"]) == {"app", "k"}, "a file that was uploaded for an entry that was never saved"
+    note = its.held()["files"]["app"]["pemFile"]
+    del entries["app"], entries["k"]
+    svc.keep(entries={**entries, "renamed": {"type": "app", "appId": "1"}}, renamed={"app": "renamed"})
+    assert its.held()["files"] == {"renamed": {"pemFile": note}}
+    assert svc.executor.authentication("renamed")["files"] == {"pem": base64.b64encode(b"PEM").decode()}
+    for name in ("app", "k", "never-saved"):
+        assert svc.service.kept("blob.get", collection="authentication-files", key=[name, "pemFile"]) is None, name
+    svc.keep(files={"another": {"pemFile": filed(b"NEW")}})
+    svc.keep(entries={**entries, "another": {"type": "app", "appId": "1"}}, renamed={"renamed": "another"})
+    assert svc.executor.authentication("another")["files"] == {"pem": base64.b64encode(b"NEW").decode()}, "one that was uploaded under the new name counts"

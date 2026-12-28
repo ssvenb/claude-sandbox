@@ -201,9 +201,9 @@ def test_a_driver_reads_and_saves_by_what_it_names(held, settings_here):
     assert settings.projects(held.env) == {"new": "home"}
     settings.save_file("app", "privateKeyFile", b"\x00key", held.env)
     assert (held.dir / "auth-files/app/privateKey").read_bytes() == b"\x00key"
+    settings.remove_file("app", "privateKeyFile", held.env)
     settings.save("auth", {"n": {"type": "api-key", "key": "x"}}, held.env)
     assert settings.read("auth", held.env)["config"] == {"n": {"type": "api-key", "key": settings_job.MASKED}}
-    settings.remove_file("app", "privateKeyFile", held.env)
     assert settings.read("auth", held.env)["files"] == {}
     with pytest.raises(settings.NotFound):
         settings.remove("project:app", held.env)
@@ -243,3 +243,11 @@ def test_a_type_that_a_plugin_declares_has_its_secret_kept_and_its_file_taken(he
     assert held.ask(save="auth", value={"v": {**entry, "token": settings_job.MASKED, "addr": "b"}}) == {"ok": True}
     assert json.loads((held.dir / "auth.json").read_text()) == {"v": {**entry, "addr": "b"}}
     assert held.ask(file=["v", "roleFile"], data="eA==") == {"ok": True} and (held.dir / "auth-files/v/role").read_bytes() == b"x"
+
+
+def test_AUTH_03_an_entry_that_is_the_one_that_went_is_that_one_renamed_and_no_other():
+    app, other = {"type": "app", "appId": "1"}, {"type": "app", "appId": "2"}
+    files = {"a": {"privateKeyFile": {}}, "b": {"privateKeyFile": {}}}
+    for before, after, wanted in (({"a": app}, {"n": app}, {"a": "n"}), ({"a": app}, {"n": other}, {}), ({"a": app}, {"a": app, "n": app}, {}), ({"a": app}, {}, {}), ({"c": app}, {"n": app}, {}),
+                                  ({"a": app, "b": other}, {"n": other, "m": app}, {"a": "m", "b": "n"}), ({"a": app, "b": app}, {"n": app}, {}), ({"a": app}, {"n": app, "m": app}, {})):
+        assert settings_job.renamed(before, after, files) == wanted, (before, after)

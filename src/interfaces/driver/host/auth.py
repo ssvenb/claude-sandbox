@@ -50,6 +50,8 @@ FILE = "auth.json"  # what a message calls the authentications
 GOOGLE = "gcp-service-account"
 CREDENTIAL, CREDENTIAL_FILE = "credential", "credentialFile"  # an uploaded Google credential: as a file, and the field it is
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+LONGEST = 200  # characters of an entry's name that has files
+NAMED = f"a name with a file takes letters, digits, '_', '-' and '.' only, no '..' and no more than {LONGEST} of them"
 TYPE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 FIELD = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 PARTS = ("required", "optional", "secrets")
@@ -102,13 +104,18 @@ def file_field(field: str) -> bool:
     return field.endswith("File")
 
 
+def names_files(name) -> bool:
+    """Whether the files of an entry of this name can be kept: it is part of their key in the storage port (STO-04)."""
+    return isinstance(name, str) and NAME.fullmatch(name) is not None and ".." not in name and len(name) <= LONGEST
+
+
 def file_path(settings: str, name: str, field: str) -> str:
     """The one place of the entry `name`'s file `field` in the settings directory `settings` that a stage is handed (AUTH-24): privateKeyFile is
     auth-files/<name>/privateKey there."""
     if not file_field(field):
         raise Die(f"{field} is not a file of an authentication")
-    if not NAME.fullmatch(name or ""):
-        raise Die(f"Authentication '{name}': a name with a file takes letters, digits, '_', '-' and '.' only.")
+    if not names_files(name):
+        raise Die(f"Authentication '{name}': {NAMED}.")
     return f"{settings}/auth-files/{name}/{field.removesuffix('File')}"
 
 

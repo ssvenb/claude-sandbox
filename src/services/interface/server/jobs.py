@@ -41,6 +41,7 @@ LOOK = 0.2  # seconds between two looks of an executor's stream at whether it is
 FIRST_LINE = 2000  # characters of a failed job's first line of standard error kept for its message
 SAID = 1 << 16  # bytes of a job's standard error kept
 STACKS = "executor"  # the stack's executor's identity
+STACK_EXECUTOR = "stack-executor"  # its kind of caller, which alone is handed what the user has entered (SEC-141, USR-03): a run's executor is of the kind `executor`
 LINES = "sudo journalctl -t claude-sandbox-jobs"  # what says more of it (JOB-06)
 
 
@@ -83,9 +84,9 @@ class Jobs:
         self.jobs: dict[str, Job] = {}
         self.executors: dict[str, Connected] = {}
         self.away: dict[str, float] = {}  # an executor with kept jobs that is not connected: when they count as ended (inf: not yet to be said)
-        service.op("jobs", args={"running": ("array", False)}, callers=("executor",), stream=True)(self._stream)
+        service.op("jobs", args={"running": ("array", False)}, callers=("executor", STACK_EXECUTOR), stream=True)(self._stream)
         service.op("job", args={"id": "string", "out": ("string", False), "err": ("string", False), "exit": ("integer", False),
-                                "error": ("object", False), "last": ("boolean", False)}, callers=("executor",))(self._told)
+                                "error": ("object", False), "last": ("boolean", False)}, callers=("executor", STACK_EXECUTOR))(self._told)
 
     # --- for the service ---------------------------------------------------------------------------------
 

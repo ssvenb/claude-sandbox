@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import re
 
+from services.interface.server import STACK_EXECUTOR
 from services.interface.server.changes import Changes
 from services.interface.server.checking import Checking
 from services.interface.wire import Error
@@ -65,8 +66,8 @@ class Settings:
         self.service = service
         self.checking = Checking(service.jobs, "settings")
         self.changes = Changes(service, self._version)
-        service.op("entered", callers=("executor",))(lambda call: self.entered())
-        service.op("changes", args=contract.declared("changes"), callers=("executor",), stream=True)(self.changes.stream)
+        service.op("entered", callers=(STACK_EXECUTOR,))(lambda call: self.entered())
+        service.op("changes", args=contract.declared("changes"), callers=(STACK_EXECUTOR,), stream=True)(self.changes.stream)
 
     def held(self) -> dict:
         return held(self.service.store)

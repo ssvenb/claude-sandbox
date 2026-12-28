@@ -104,9 +104,14 @@ def keep(env, kept: dict) -> None:
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+    for old, new in kept.pop("renamed", {}).items():
+        shutil.copytree(at / "auth-files" / old, at / "auth-files" / new, dirs_exist_ok=True)
     for name, value in kept.items():
         if name == "entries":
             write(at / "auth.json", json.dumps(value).encode())
+            for its in (at / "auth-files").glob("*/"):  # with an entry go its files
+                if its.name not in value:
+                    shutil.rmtree(its)
         elif name == "files":
             for entry, fields in value.items():
                 for field, file in fields.items():

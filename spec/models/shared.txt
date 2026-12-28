@@ -49,8 +49,6 @@
   "every shell script of the sandbox's keeps to it")
 (shared "REQUIREMENTS.md: Components"
   "what holds of each component alike")
-(shared "REQUIREMENTS.md: Components › How step 6.1 is made"
-  "on the one change that moves every document; the section goes with it")
 (shared "REQUIREMENTS.md: The requirements' formal model › A requirement's text and hash"
   "the model check reads every component's documents")
 (shared "REQUIREMENTS.md: The requirements' formal model › Models and their sections"

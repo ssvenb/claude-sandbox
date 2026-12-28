@@ -83,8 +83,7 @@ def broker(op, **args):
 
 
 # STK-30: the containers of the stack that are no service's: these two, and the drivers' by their manifests (CMP-14), but those that are handed files of an option's (the sign-in's).
-EXECUTOR = {name for name in ("user-executor", "jobs") if f"\n  {name}:\n" in (SERVICES.parents[1] / "src/broker/compose.yml").read_text()}  # the stack's executor, by the name that the template has for it (JOB-03)
-BESIDE = {"sweep"} | EXECUTOR | {name for f in (SERVICES.parents[1] / "drivers").glob("*/driver.json") for name, its in json.loads(f.read_text()).get("containers", {}).items() if "handed" not in its}
+BESIDE = {"jobs", "sweep"} | {name for f in (SERVICES.parents[1] / "drivers").glob("*/driver.json") for name, its in json.loads(f.read_text()).get("containers", {}).items() if "handed" not in its}
 
 
 def installed():

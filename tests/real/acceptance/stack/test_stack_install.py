@@ -118,6 +118,7 @@ def test_STK_39_STK_06_in_a_clone_it_builds_the_three_images_then_brings_the_sta
     assert all("Dockerfile" in built(user, image)["context"] for image in OF_THE_SANDBOX)
     assert "sha256:" not in json.dumps({k: v for k, v in asked[-1]["args"].items() if k not in ("environment", "flags")}), f"STK-39: {asked[-1]['args'].get('images')}"
     assert [t for t in texts(asked[-1]["args"]) if isinstance(t, str) and t.strip() == store().strip()], f"STK-16: no option has the host's store: {sorted(asked[-1]['args'])}"
+    assert "mounts" not in asked[-1]["args"] and {"certificates", "environment"} <= set(asked[-1]["args"]), f"STK-28: {sorted(asked[-1]['args'])}"
     there = sorted(p.name for p in (user.home / STATE).rglob("*"))
     assert not there and not (user.home / WORKSPACES).exists() and not (user.home / DATA).exists(), f"STK-21: made in the home: {there}"
 
@@ -206,8 +207,8 @@ def test_STK_33_no_recipe_names_an_agents_program(user):
         assert not (named := re.findall(r"(?m)^(?!\s*#).*\b(?:oauth2-proxy|nodejs|npm|node[:@])(?!\w*-).*$", given)), f"STK-33: the recipe of {image} has {named}"
 
 
-def test_STK_30_INST_25_an_install_registers_no_unit_of_a_service_the_users_executor_or_the_sweep(user):
-    """STK-01, STK-30, JOB-03, SVC-63: a fresh installation has no user unit of a service's, the user's executor's or the sweep's, and install.sh registers and starts none."""
+def test_STK_30_INST_25_an_install_registers_no_unit_of_a_service_the_stacks_executor_or_the_sweep(user):
+    """STK-01, STK-30, JOB-03, SVC-63: a fresh installation has no user unit of a service's, the stack's executor's or the sweep's, and install.sh registers and starts none."""
     done = ok(user.go())
     named = [c for c in calls(done, "systemctl --user enable", "systemctl --user start", "systemctl --user restart") if set(UNITS) & set(c.split())]
     assert not named and not [p for p in user.user_units().rglob("*") if p.name in UNITS], f"STK-30: {named}"
@@ -266,8 +267,8 @@ def test_STK_39_a_build_that_fails_stops_it_and_leaves_the_stack(user, image):
 
 
 def test_STK_06_SVC_08_containers_that_do_not_answer_within_60_s_are_each_named(user):
-    """STK-06: the stack is up, and two services, the user's executor, the web server and the orchestrator driver are not ready (`stack.status`): after 60 s install.sh stops with exit status 1 and a message that names the five, with the commands that say more of each, and no other container."""
-    for name in ("poll", "plugin-data", "user-executor", "web-server", "orchestrator"):
+    """STK-06: the stack is up, and two services, the stack's executor, the web server and the orchestrator driver are not ready (`stack.status`): after 60 s install.sh stops with exit status 1 and a message that names the five, with the commands that say more of each, and no other container."""
+    for name in ("poll", "plugin-data", "jobs", "web-server", "orchestrator"):
         user.stack.silent(name)
     began = time.monotonic()
     said = stops(user.go(), *where_to_look("poll"), *where_to_look("plugin-data"), EXECUTORS_LINES, "sudo journalctl -t claude-sandbox-web-server", "sudo journalctl -t claude-sandbox-orchestrator")

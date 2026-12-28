@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
-BESIDE = ("sweep", "user-executor")  # STK-30: the containers of the sandbox's own images that are no service's and no driver's
+BESIDE = ("sweep", "jobs")  # STK-30: the containers of the sandbox's own images that are no service's and no driver's
 # Of each driver's containers those that its manifest declares without an image of the driver's own, by their names: the program that each is started with, from the repository's root (CMP-14).
 DRIVERS = {name: f.parent / its["command"][0] for f in sorted(REPO.glob("drivers/*/driver.json")) for name, its in json.loads(f.read_text()).get("containers", {}).items() if "image" not in its}
 

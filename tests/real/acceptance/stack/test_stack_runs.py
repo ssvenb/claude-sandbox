@@ -116,7 +116,7 @@ def everywhere(host, name: str) -> str:
 
 
 def test_SEC_116_the_drivers_token_is_in_the_runs_container_alone(host, one):
-    """SEC-116, SBX-32: the secret of the run's container holds the driver's token (`driver`) and the holder's of this session (`holder`), the executor's its own (`token`); of the driver's, the holder's and the user's executor's tokens neither the executor's container nor the agent's has one, in
+    """SEC-116, SBX-32: the secret of the run's container holds the driver's token (`driver`) and the holder's of this session (`holder`), the executor's its own (`token`); of the driver's, the holder's and the stack's executor's tokens neither the executor's container nor the agent's has one, in
     a file or in a process's environment; the agent's has that of `container@<run>` and no other (SBX-36), which neither of the other two has; no container's definition has any, which whoever may ask Docker reads."""
     s = one()
     driver, holder = token(host, "driver"), f"holder@{s.id}"
@@ -148,6 +148,7 @@ def test_SEC_117_the_plans_files_are_in_the_executors_container_alone(host, one)
     for name in (s.own, s.agent):
         assert TOKEN not in everywhere(host, name), f"SEC-117: the login is in {name}"
     left = host.sh(f"grep -rl {TOKEN} {HOME_STATE} {kept(STATE)} 2>/dev/null; true").split()
+    left = [path for path in left if "/credentials/authentications/" not in path]  # where the credentials service keeps what the user has entered (AUTH-01)
     assert left and all(s.id in path for path in left), f"SEC-117: on the host the login lies outside the secrets of this session: {left}"
 
 

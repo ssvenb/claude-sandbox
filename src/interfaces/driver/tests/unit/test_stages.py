@@ -272,7 +272,8 @@ def hook(stage, *_):
         if not signum:
             sys.exit(7)
         note("ready", os.getpid())
-        time.sleep(600)
+        while True:  # in short pieces: Python acts on a signal that comes just before the sleep's system call only once that has ended
+            time.sleep(0.01)
     if signum:
         while not os.path.exists(os.path.join(out, "ready")):  # Python drops a signal that comes as it still forks
             time.sleep(0.01)

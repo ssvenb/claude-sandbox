@@ -7,7 +7,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 RULES = "tests/unit/test_architecture.py"
-PAGES = "web"
+PAGES = Path("web/").name  # the pages' folder
 PLUGIN, TOOLS, AGENT = "plugins/a-plugin", "plugins/tools", "agents/an-agent"
 TOOLS_DRIVER, PAGES_DRIVER, LINE_DRIVER = "drivers/tools-driver", "drivers/pages-driver", "drivers/line-driver"
 SERVICE, OTHER, BASE = "src/services/a_service", "src/services/other", "src/services/interface"

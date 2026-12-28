@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-ROLE = Path(__file__).resolve().parents[4] / "examples/roles/quality-engineer.json"
+ROLE = Path(__file__).resolve().parents[2] / "examples/roles/quality-engineer.json"
 
 
 def _briefing():

@@ -24,10 +24,12 @@ from acceptance import architecture as arch
 CHECK = "tests/unit/test_mentions.py"
 PAGES = "web"
 PLUGIN = {"title": "Quokka Finder", "description": "A stand-in.", "requiredEnv": ["QUOKKA_HOME"], "settings": [
-    {"key": "burrowDepth", "type": "integer", "label": "Depth"}, {"key": "depth", "type": "integer", "label": "Depth"}]}
+    {"key": "burrowDepth", "type": "integer", "label": "Depth"}, {"key": "depth", "type": "integer", "label": "Depth"}, {"key": "lantern", "type": "string", "label": "Its light"},
+    {"key": "tunnels", "type": "list", "items": {"type": "object", "fields": [{"key": "candle", "type": "string", "label": "A light in it"}]}, "label": "Tunnels"}]}
 MANIFESTS = {
     "plugins/quokka/plugin.json": PLUGIN,
     "plugins/lantern/plugin.json": {"title": "Lantern", "description": "A stand-in whose name is an ordinary word.", "ordinaryWord": True},
+    "plugins/candle/plugin.json": {"title": "Candle", "description": "Another.", "ordinaryWord": True},
     "plugins/wallaby/plugin.json": {"title": "Wallaby", "description": "A stand-in on a driver.", "builtOn": "drivers/numbat"},
     "agents/bilby/agent.json": {"name": "bilby", "title": "Bilby Mind", "description": "A stand-in."},
     "drivers/numbat/driver.json": {"name": "numbat", "description": "A stand-in.", "flags": [{"name": "--numbat-port", "value": "N", "help": "its port"}],
@@ -62,6 +64,9 @@ OFFENDING = {
     "an ordinary word before its kind": ("src/common/host/zz_before.py", "# the lantern plugin", "lantern"),
     "an ordinary word after its kind": ("src/common/host/zz_after.py", "# the plugin lantern", "lantern"),
     "an ordinary word's path": ("src/common/host/zz_ordinary_path.py", "# plugins/lantern", "lantern"),
+    "a setting of its own, beside its kind": ("plugins/quokka/zz_lantern.py", "# the lantern plugin", "lantern"),
+    "a setting of its own, by the path": ("plugins/quokka/zz_lantern_path.py", "# plugins/lantern", "lantern"),
+    "a setting of another's": ("plugins/wallaby/zz_lantern.py", 'KEY = "lantern"', "lantern"),
     # each kind of file, the root's and a component's (CMP-07)
     "code": ("src/interfaces/driver/host/zz_code.py", 'def look(settings): return settings["quokka"]', "quokka"),
     "a docstring": ("src/services/interface/zz_docstring.py", '"""What quokka asks for."""', "quokka"),
@@ -76,6 +81,8 @@ OFFENDING = {
     "what CI runs": (".github/zz.py", "# with quokka", "quokka"),
     "a shell script": ("src/common/container/zz.sh", "# with quokka", "quokka"),
     "a page": (f"{PAGES}/src/lib/zz.ts", "// with quokka", "quokka"),
+    "what a model of the root's says besides": ("spec/models/zz-says/zz.smt2", "; what quokka asks for", "quokka"),
+    "what its README says besides": ("spec/models/zz-says/README.md", "It is what quokka asks for.", "quokka"),
     # who names whom
     "another plugin": ("plugins/wallaby/zz.py", "# as quokka does", "quokka"),
     "an agent that names a plugin": ("agents/bilby/zz.py", "# as quokka does", "quokka"),
@@ -91,6 +98,8 @@ ALLOWED = {
     "a plugin that is built on the driver": ("plugins/wallaby/zz_on_it.py", "# numbat, drivers/numbat, --numbat-port (NMB-01)"),
     "a longer word": ("src/common/host/zz_longer.py", "# quokkas, aquokka, quokka_like"),
     "a setting's key that is a plain word": ("src/common/host/zz_plain_key.py", "# its depth"),
+    "an ordinary word that is a setting of its own": ("plugins/quokka/zz_own_key.py", 'KEYS = ("lantern", "burrowDepth")  # `lantern`'),
+    "an ordinary word that is a field of a setting of its own": ("plugins/quokka/zz_own_field.py", 'KEY = "candle"'),
     "an ordinary word in a sentence": ("src/common/host/zz_ordinary.py", "# by the light of a lantern"),
     "the project's own name": ("src/common/host/zz_project.py", "# claude-sandbox, claude-sandbox-zz, claude-sandbox:zz"),
     "the folder of the pages, and the word": ("src/common/host/zz_the_pages.py", f"# the {PAGES} UI, {PAGES}, the folder {PAGES}/"),
@@ -98,6 +107,9 @@ ALLOWED = {
     "an experiment": ("lab/zz/README.md", "quokka, bilby and numbat"),
     "a page of research": ("research/zz.md", "quokka, bilby and numbat"),
     "an example": ("examples/zz.md", "quokka, bilby and numbat (QKA-01)"),
+    "what a model of the root's holds against each other": ("spec/models/zz-holds/zz.smt2", "(clause QKA-01@0123456789ab (= a b) (x yes))"),
+    "its README, by the IDs": ("spec/models/zz-holds/README.md", "| QKA-01, BLB-01 | what digs |"),
+    "the highest IDs": ("spec/models/ids.txt", "QKA-01"),
     "a test of the example roles": ("tests/acceptance/test_example_zz.py", "# quokka, bilby and numbat (QKA-01)"),
     "a plugin that names a service": ("plugins/quokka/zz_service.py", "# src/services/sandbox, the sandbox service"),
     "a test of the real ones together": ("tests/real/zz.py", "# quokka, bilby and numbat (QKA-01)"),
@@ -120,6 +132,11 @@ def checkout(tmp_path_factory):
     readme = (root / "README.md").read_text()
     notes = readme.index("## Release notes")
     (root / "README.md").write_text(readme[:notes] + "- Switch quokka on.\n\n" + readme[notes:].rstrip("\n") + "\n- quokka was added.\n")
+    requirements = root / "spec/REQUIREMENTS.md"
+    text = requirements.read_text()
+    row = re.search(r"^\| Who names whom .*\n\|[-|]+\|\n", text, re.M)
+    assert row, "CMP-10's table of who names whom"
+    requirements.write_text(text[:row.end()] + "| `drivers/numbat`: `quokka` | a stand-in's |\n" + text[row.end():].rstrip("\n") + "\n\nIt is what quokka asks for.\n")
     return root
 
 
@@ -168,6 +185,13 @@ def test_cmp_07_of_the_readme_the_release_notes_alone_are_not_read(checkout, ver
     above, notes = (n for n, line in enumerate(lines, 1) if "quokka" in line)
     assert naming(verdict, "README.md", above), "the README names a plugin above its release notes"
     assert not naming(verdict, "README.md", notes), "the release notes are the history: they may name a plugin"
+
+
+def test_cmp_10_the_table_of_the_exceptions_may_name_whom_it_excepts(checkout, verdict):
+    lines = (checkout / "spec/REQUIREMENTS.md").read_text().splitlines()
+    table, below = (n for n, line in enumerate(lines, 1) if "quokka" in line)
+    assert naming(verdict, "spec/REQUIREMENTS.md", below), "the root's requirements name a plugin below the table"
+    assert not naming(verdict, "spec/REQUIREMENTS.md", table), "CMP-10's own table says whom it lets name whom"
 
 
 def test_cmp_08_a_new_component_is_covered_without_a_change_of_the_check(checkout):

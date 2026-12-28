@@ -16,7 +16,7 @@ across components where it changes the core or the root (CI-54).
     ci.py pull                      the same of a pull request that is not a draft
     ci.py units                     unit= and vitest= of every component and across them (CI-44)
 
-It knows no component by its name but `web` (CMP-14): which there are it reads from the tree (CMP-01), what
+It knows no component by its name but the pages' folder (CMP-14): which there are it reads from the tree (CMP-01), what
 is built on what from the rules in tests/unit/test_architecture.py and the manifests (CI-53), and how a component's
 tests are shared out from the `ci.json` in its `acceptance/` folder, where it has one:
 
@@ -39,7 +39,7 @@ from pathlib import Path
 ROOT = "."  # the root as a component: the tests across components are its
 KINDS = ("plugins", "agents", "drivers")  # a component each directory in them (CMP-01)
 GROUPS = ("src/services", "src/interfaces")  # and in these; every other directory of src/ is one itself
-PAGES = "web"
+PAGES = Path("web/").name  # the pages' folder
 RULES = "tests/unit/test_architecture.py"
 CONTRACT = "host/contract.py"  # a service's ops, with their arguments and limits (CI-55)
 CHECK = ("spec/check.py", "spec/tests/", "pyproject.toml", "uv.lock", ".github/workflows/tests.yml")  # SPEC-10: the model check's own

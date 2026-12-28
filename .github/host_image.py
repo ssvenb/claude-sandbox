@@ -140,7 +140,7 @@ def passed_on(licence: str, besides=()) -> bool:
 def of_the_pages() -> dict:
     """{package: its licence} of what the web pages are built from: what each lock file has beside what the build alone needs."""
     found = {}
-    for file in [ROOT / "web/package-lock.json", *sorted(ROOT.glob("plugins/*/web/package-lock.json")), *sorted(ROOT.glob("agents/*/web/package-lock.json"))]:
+    for file in [*sorted(ROOT.glob("*/package-lock.json")), *sorted(ROOT.glob("plugins/*/*/package-lock.json")), *sorted(ROOT.glob("agents/*/*/package-lock.json"))]:
         for path, its in json.loads(file.read_text())["packages"].items():
             if path and not its.get("dev") and not its.get("link"):
                 name = path.rpartition("node_modules/")[2]

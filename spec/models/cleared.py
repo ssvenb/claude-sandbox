@@ -129,7 +129,7 @@ TABLE = "CMP-10"  # whose table says who may name whom
 def named(text, c, names, built, owner):
     """{component: how a text of c's names it} of those that it may not."""
     found = defaultdict(set)
-    plain = re.sub(r"claude-sandbox[\w-]*", " ", text)  # the project's own name, and what is made of it; where a link leads counts too
+    plain = re.sub(r"claude-sandbox[\w-]*|(?<![\w-])claude-agent(?![\w-])(?::[\w.<>-]+)?", " ", text)  # the project's own name with what is made of it, and the session images'; where a link leads counts too
     for other, way in names.items():
         found[other] |= {m[0] for m in way.finditer(plain) if m[0].strip("`\"'") not in built.own.get(c, ()) or m[0][0] not in "`\"'"}
     for m in ID.finditer(plain):

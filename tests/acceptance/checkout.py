@@ -15,7 +15,8 @@ from pathlib import Path
 from support.harness import REPO
 
 # What a run reads of its checkout; the copy's .venv is this one's.
-PARTS = ("src", "plugins", "agents", "drivers/cli", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
+LAUNCHER = (REPO / "run.sh").resolve().parent.relative_to(REPO).as_posix()  # the driver that run.sh is of
+PARTS = ("src", "plugins", "agents", LAUNCHER, "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
 IGNORE = shutil.ignore_patterns("__pycache__", "tests", "node_modules", ".venv", "dist")
 
 
@@ -29,7 +30,7 @@ class Checkout:
             elif source.exists():
                 (root / part).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, root / part)
-        (root / "run.sh").symlink_to("drivers/cli/run.sh")
+        (root / "run.sh").symlink_to(f"{LAUNCHER}/run.sh")
         (root / ".venv").symlink_to(REPO / ".venv")
         self.plugins, self.agents = root / "plugins", root / "agents"
 

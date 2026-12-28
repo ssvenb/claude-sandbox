@@ -3,7 +3,7 @@
   "parts": [
     {"part": "the services' stack on a host of its own", "take": ["acceptance/test_stack.py"], "dist": "load"},
     {"part": "the stack's host: whose a container is, and the broker", "take": ["acceptance/test_stack_whose.py", "acceptance/test_stack_broker.py"]},
-    {"part": "the stack's host: VS Code", "take": ["acceptance/test_stack_vscode.py", "acceptance/test_stack_vscode_real.py", "acceptance/test_stack_boundaries.py"]},
+    {"part": "the stack's host: a run's editor", "take": ["acceptance/test_stack_vscode.py", "acceptance/test_stack_vscode_real.py", "acceptance/test_stack_boundaries.py"]},
     {"part": "the stack's host: Docker's restart and Sysbox", "take": ["acceptance/test_stack_docker_restart.py"], "dist": "load"},
     {"part": "the stack's host: runs in containers", "take": ["acceptance/test_stack_runs.py", "acceptance/test_stack_runs_end.py"], "dist": "load"},
     {"part": "the stack's host: the plugins' processes", "take": ["acceptance/test_stack_plugin_processes.py", "acceptance/test_stack_gcp_vm.py"]},

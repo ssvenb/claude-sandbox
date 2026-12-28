@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-ROLES = Path(__file__).resolve().parents[4] / "examples/roles"
+ROLES = Path(__file__).resolve().parents[2] / "examples/roles"
 POC = r"\bpoc[- ]engineer"
 
 

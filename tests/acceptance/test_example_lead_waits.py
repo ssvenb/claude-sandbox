@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-LEAD = Path(__file__).resolve().parents[4] / "examples/roles/lead.json"
+LEAD = Path(__file__).resolve().parents[2] / "examples/roles/lead.json"
 
 
 def _briefing():

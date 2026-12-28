@@ -169,8 +169,39 @@ def of_the_drivers(its):
     shown = [{"driver": name, **one["published"]} for name, one in its.items() if "published" in one]
     if len(shown) > 1:
         raise Refused(f"the drivers {shown[0]['driver']} and {shown[1]['driver']} are both published: one is")
+    for name, one in its.items():
+        keeps_apart(name, one)
     return {"containers": {name: list(one["containers"]) for name, one in its.items()}, "published": shown[0] if shown else None,
             "flags": [f["name"] for one in its.values() for f in one.get("flags", []) if f.get("option")]}
+
+
+def keeps_apart(driver, manifest):
+    """Refused where a driver's containers share a network that they are not to (NET-10, NET-11, SEC-127, SEC-133): what runs another image than the host's never shares one with the services;
+    a network that two of them share leads nowhere; and of the published driver nobody reaches the server but its driver's program and the sign-in, nor the program but the server."""
+    containers, networks = manifest["containers"], manifest.get("networks", {})
+    on = {name: set(c.get("networks", ["services"])) for name, c in containers.items()}
+
+    def wrong(name, why):
+        return Refused(f"drivers/{driver}/driver.json: containers: {name}: networks: {json.dumps(containers[name].get('networks'))}: {why}")
+    for name, c in containers.items():
+        if "image" in c and "services" in on[name]:
+            raise wrong(name, "one of another image than the host's is on no network of the services'")
+    shared = {n for n in networks if sum(n in its for its in on.values()) > 1}
+    if shown := manifest.get("published"):
+        asks, front, sign_in = shown["asks"], shown["container"], shown["signIn"]
+        shared |= {sign_in["network"]}  # with a sign-in the published container is on it too
+        between = on[asks] - {"services"}
+        wanted = {asks: {"services", *between}, front: between, sign_in["container"]: {shown["network"], sign_in["network"]}}
+        if len(between) != 1:
+            raise wrong(asks, "the published driver's program is on the services' network and on one that it shares with its server alone")
+        for name, its in on.items():
+            if name in wanted and its != wanted[name]:
+                raise wrong(name, f"the published driver's {name} is on {', '.join(sorted(wanted[name]))} and on no other")
+            if name not in wanted and its & (between | {shown["network"], sign_in["network"]}):
+                raise wrong(name, "that one is between the published driver's own containers alone")
+    for n in sorted(shared):
+        if not networks[n].get("isolated"):
+            raise Refused(f"drivers/{driver}/driver.json: networks: {n}: containers share it, so it is to be isolated")
 
 
 def of_a_driver(driver, manifest):

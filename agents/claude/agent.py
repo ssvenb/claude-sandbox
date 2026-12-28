@@ -104,7 +104,7 @@ def home(run):
 
 def start(run):
     env = run.env
-    args = ["--first-port", str(PROXY_PORT), "--dir", str(_config_dir(env)), "--home", env.get("HOME", ""),
+    args = ["--port", str(PROXY_PORT), "--dir", str(_config_dir(env)), "--home", env.get("HOME", ""),
             "--mcp", env.get("CLAUDE_MCP") or ""]
     if env.get("CLAUDE_AUTH"):
         args += ["--token", env["CLAUDE_AUTH"]]

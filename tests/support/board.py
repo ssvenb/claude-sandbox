@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 import pytest
@@ -244,7 +245,10 @@ def board(tmp_path, browser, ui_dist, standins):
         """A session of RUN, the way the PR's Resume button starts one."""
         req = urllib.request.Request(base + "/api/sessions", json.dumps(
             {"project": "proj", "kind": "resume", "run_id": RUN}).encode(), {"Content-Type": "application/json"})
-        s = json.load(urllib.request.urlopen(req))
+        try:
+            s = json.load(urllib.request.urlopen(req))
+        except urllib.error.HTTPError as e:
+            raise AssertionError(f"the session did not start: {e.code} {e.read().decode()}\n{daemon.said()[-1500:] if hasattr(daemon, 'said') else ''}") from None
         page.wait_for_selector(".window")
         return s
     page.resume = resume

@@ -5,7 +5,7 @@ Runs in a container of its own beside the sandbox (SBX-38), one per run: its hos
 gcp-service-account authentication, which never enters the container, so the agent cannot make
 a second VM or get past the quota check.
 
-Usage: broker.py --listen N --run-id ID --project P --region R [options, see main()]
+Usage: broker.py --port N --run-id ID --project P --region R [options, see main()]
 
 `up` tries the region's zones that are UP, in name order, and creates the VM in the first with room
 for the machine type; it answers "capacity" only when none has. The VM's zone is in `status`.
@@ -20,7 +20,7 @@ in, DATA-04); its log, broker.log (VM-106); and broker.json, which says that the
 as the plugin's own entry brokers/<RUN_ID> says to the brokers of other runs (VM-83). It writes no file on
 the host itself.
 
-It listens on --listen in its own container alone (SEC-82), which the agent's reaches at the name `gcp-vm`. Everybody on this machine may reach it there too
+It listens on --port in its own container alone (SEC-82), which the agent's reaches at the name `gcp-vm`. Everybody on this machine may reach it there too
 (SEC-113), so it takes one JSON request per connection, {"op": ..., "secret": ...}, and ends one that does not bring the secret the two containers were handed
 (SBX-39), unanswered (SEC-115). It answers one JSON line:
 
@@ -949,7 +949,7 @@ def closed(data) -> bool:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--listen", metavar="PORT", type=int, required=True, help="where it serves the agent, in its own container")
+    p.add_argument("--port", type=int, required=True, help="where it serves the agent, in its own container")
     p.add_argument("--run-id", required=True)
     p.add_argument("--project", required=True)
     p.add_argument("--region", required=True, help="the VM goes in the first of its zones with room")

@@ -122,10 +122,10 @@ def test_the_command_line_prints_the_routes_or_says_what_is_wrong(tmp_path, monk
     answering(monkeypatch, OSError("offline"))
     path = tmp_path / "config.json"
     path.write_text(json.dumps({"copilotTokens": {"a:b": "gho_x"}}))
-    assert routes.main(["--first-port", "47930", "--login", str(path)]) == 0
+    assert routes.main(["--port", "47930", "--login", str(path)]) == 0
     assert [r["name"] for r in json.loads(capsys.readouterr().out)] == ["github-api", "copilot-api"]
     path.write_text("{}")
-    assert routes.main(["--first-port", "47930", "--login", str(path)]) == 1
+    assert routes.main(["--port", "47930", "--login", str(path)]) == 1
     assert "❌ copilot: there is no Copilot login" in capsys.readouterr().err
 
 

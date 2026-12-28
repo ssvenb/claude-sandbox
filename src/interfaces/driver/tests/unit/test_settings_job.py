@@ -1,5 +1,5 @@
 """src/interfaces/driver/host/settings_job.py, settings.py: the settings read and saved for a driver (USR-19), and what a driver hears of it. The worker behind
-the sandbox service, on the shipped manifests: src/services/tests/acceptance/test_settings.py."""
+the sandbox service, on the shipped manifests: src/services/sandbox/tests/acceptance."""
 import base64
 import json
 import os

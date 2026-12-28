@@ -87,7 +87,7 @@ def option(run, flag: str) -> str | None:
 def test_VM_58_SBX_39_it_starts_the_runs_broker_as_a_process_of_its_own_that_serves_the_agent(started, capfd):
     run = started()
     [(name, command, files, serves)] = run.asked
-    assert (name, command[0], serves) == ("broker", "host/broker.py", plugin.PORT) and option(run, "--listen") == str(plugin.PORT)
+    assert (name, command[0], serves) == ("broker", "host/broker.py", plugin.PORT) and option(run, "--port") == str(plugin.PORT)
     assert (REPO / "plugins/gcp-vm" / command[0]).stat().st_mode & 0o111
     assert files == ("GCP_VM_CREDENTIAL_FILE", "GOOGLE_APPLICATION_CREDENTIALS")  # VM-59
     assert (option(run, "--run-id"), option(run, "--project"), option(run, "--region"), option(run, "--service-account")) == ("abc123", "p", fake.REGION, SA)

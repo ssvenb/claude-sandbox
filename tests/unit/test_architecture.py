@@ -571,6 +571,22 @@ def test_CMP_14_a_container_that_a_manifest_may_not_have_is_refused_naming_it(co
     assert says in str(e.value)
 
 
+@pytest.mark.parametrize("change, says", [
+    (lambda m: m["containers"]["a-server"]["networks"].append("services"), "a-server: networks"), (lambda m: m["containers"]["sign-in"]["networks"].append("services"), "sign-in: networks"),
+    (lambda m: m["containers"]["sign-in"]["networks"].append("pages"), "sign-in: networks"), (lambda m: m["containers"]["a-server"]["networks"].append("front"), "a-server: networks"),
+    (lambda m: m["containers"]["a-published-driver"]["networks"].append("front"), "a-published-driver: networks"), (lambda m: m["containers"]["a-published-driver"]["networks"].append("signed"), "a-published-driver: networks"),
+    (lambda m: m["containers"].update(more={"command": ["main.py"], "networks": ["services", "pages"]}), "more: networks"),
+    (lambda m: m["networks"].update(pages={}), "networks: pages"), (lambda m: m["networks"].update(signed={"isolated": False}), "networks: signed"),
+])
+def test_STK_14_NET_10_NET_11_a_published_drivers_containers_share_no_other_network_than_they_are_to(change, says):
+    from support.standins import A_PUBLISHED_DRIVER, DRIVERS
+    manifest = json.loads((DRIVERS / A_PUBLISHED_DRIVER / "driver.json").read_text())
+    root_stack().of_the_drivers({"x": manifest})
+    change(manifest)
+    with pytest.raises(root_stack().Refused, match=says):
+        root_stack().of_the_drivers({"x": manifest})
+
+
 def test_CMP_14_two_drivers_that_are_both_published_are_refused():
     shown = {"containers": {"a": {}}, "published": {"asks": "a"}}
     with pytest.raises(root_stack().Refused, match="the drivers a and b are both published"):

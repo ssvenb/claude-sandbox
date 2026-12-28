@@ -82,7 +82,7 @@ def started(planned, upstream):
 
 
 def plan(host, **mcp):
-    args = types.SimpleNamespace(first_port=47920, dir=str(host), home=str(host.parent), token=None, login=True,
+    args = types.SimpleNamespace(port=47920, dir=str(host), home=str(host.parent), token=None, login=True,
                                  mcp=json.dumps(mcp))
     return routes.plan(args, core=proxy)
 

@@ -357,7 +357,7 @@ def test_STK_06_it_is_waited_for_until_every_container_is_ready_and_those_that_a
     assert "sudo journalctl -t claude-sandbox-sweep" in str(e.value) and "systemctl status claude-sandbox-stack.service" in str(e.value) and "-t claude-sandbox-agent" not in str(e.value)
 
 
-# --- what the drivers' flags say about the stack (STK-28, STK-32) ----------------------------------------------
+# --- what the drivers' flags say about the stack (STK-28) ----------------------------------------------
 
 CLIENT = {"OAUTH2_PROXY_CLIENT_ID": "id", "OAUTH2_PROXY_CLIENT_SECRET": "secret", "OAUTH2_PROXY_COOKIE_SECRET": "cookie"}
 

@@ -144,7 +144,7 @@ def exceptions(root: Path) -> list[Exception_]:
         Exception_("src/interfaces/driver/host/kernel.json", line=r'^\s*"default": "[\w-]+"$'), Exception_("Dockerfile", line=r"^ARG AGENT=[\w-]+$"),
         # one thing in three layers: the plugin's tools ask, the service passes on, the driver does
         Exception_("src/services/delegation/", three_layers("")), *(Exception_(f"{d}/", three_layers("plugins/")) for d in sorted(three_layers("drivers/")(root))),
-        # it hands out the pages where it is started from a checkout, and its container's web server is built with them (STK-34)
+        # it hands out the pages where it is started from a checkout, and its container's web server is built with them
         *(Exception_(f"{d}/", lambda _: {ci.PAGES}) for d in pages_driver(root)),
         # the example projects, groups and roles are settings that switch plugins and agents on
         Exception_("examples/"), Exception_("spec/REQUIREMENTS.md", under="Example roles"), Exception_("spec/models/example-roles/"), Exception_("tests/acceptance/test_example_"),

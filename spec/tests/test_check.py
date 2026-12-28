@@ -308,31 +308,31 @@ def test_an_exempt_entry_of_no_known_form_fails(tmp_path):
 
 
 def copy_repo(tmp_path):
+    """The repository's documents, the root's and every component's, with the installer's model alone."""
+    for doc in (d for folder in check.Repository(REPO).folders for d in (f"{folder}/{name}" for name in check.DOCS) if (REPO / d).is_file()):
+        (tmp_path / doc).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REPO / doc, tmp_path / doc)
     (tmp_path / "spec/models/installer").mkdir(parents=True)
-    for doc in check.DOCS:
-        shutil.copy(SPEC / doc, tmp_path / "spec" / doc)
     shutil.copy(SPEC / "models/installer/installer.smt2", tmp_path / "spec/models/installer/installer.smt2")
     return tmp_path
 
 
 def test_restoring_an_old_contradictory_wording_fails_with_the_ids_and_a_situation(tmp_path, capsys):
-    """INST-56, removed: a run without --bind after one with it kept the service on the old HOST,
-    which INST-109 now puts back on loopback."""
+    """INST-56, removed: a run without --bind after one with it kept the web UI on the old HOST, which
+    another requirement, the first whose clause demands loopback, now puts back there."""
     root = copy_repo(tmp_path)
-    old = ("When install.sh is run without `--bind` after a run with it, the web driver shall keep its service "
-           "listening on the HOST the last `--bind` gave.")
-    text = (root / "spec/REQUIREMENTS.md").read_text()
-    anchor = text.index("- **INST-109**")
-    (root / "spec/REQUIREMENTS.md").write_text(text[:anchor] + f"- **INST-56** {old}\n" + text[anchor:])
+    old = "When install.sh is run without `--bind` after a run with it, the sandbox shall keep the web UI listening on the HOST the last `--bind` gave."
+    now = re.search(r"\(clause ([A-Z]+-\d+)@\w+ .*\(listen loopback\)\)", (root / "spec/models/installer/installer.smt2").read_text())[1]
+    file = root / check.Repository(root).reqs[now].file
+    file.write_text(file.read_text().replace(f"- **{now}**", f"- **INST-56** {old}\n- **{now}**", 1))
     with open(root / "spec/models/installer/installer.smt2", "a") as model:
         model.write(f"(clause INST-56@{check.digest(old)} (and web-applies (not bind) prev-bind) (listen host))\n")
     assert check.main(["--root", str(root), "--z3", Z3]) == 1
     err = capsys.readouterr().err
-    found = re.search(r"contradiction: (INST-56 demands listen=host and INST-109 demands listen=loopback|"
-                      r"INST-109 demands listen=loopback and INST-56 demands listen=host), both in "
+    found = re.search(rf"contradiction: (?:INST-56 demands listen=host and {now} demands listen=loopback|{now} demands listen=loopback and INST-56 demands listen=host), both in "
                       r"the situation: (.*) \(SPEC-17\)", err)
     assert found, err
-    situation = dict(kv.split("=") for kv in found.group(2).split(", "))
+    situation = dict(kv.split("=") for kv in found.group(1).split(", "))
     assert situation["script"] == "install-sh" and situation["bind"] == "false" and situation["prev-bind"] == "true"
 
 

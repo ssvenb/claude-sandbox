@@ -11,7 +11,7 @@ from root's compose file (src/broker/stack.py); nothing here says what is in it.
                            takes it, on its output, {options: {without, flags, and how the published driver is reached, under its name}, flags: those of the last run, published: whether that driver is there}
                            (STK-28, INST-161); or why install.sh stops: each value is looked at here, its files and variables read, before anything is changed
     stack.py build ROOT    the host image, `claude-sandbox-host`, unless there is one of the same inputs (STK-05)
-    stack.py build-web-server ROOT    the web server's, `claude-sandbox-web-server`, by the recipe that a driver's manifest names for it (STK-34, CMP-14), likewise
+    stack.py build-web-server ROOT    the web server's, `claude-sandbox-web-server`, by the recipe that a driver's manifest names for it (CMP-14), likewise
     stack.py up ROOT       the stack brought up by the options on its input, {without, mounts, environment, flags} and the published driver's (STK-28); then earlier images
                            of the two that no container uses, removed (STK-06, STK-13)
     stack.py ready ROOT    once every container of the stack says that it is ready, for READY s at most (STK-06)
@@ -187,7 +187,7 @@ def build(root: Path) -> None:
         built(root, HOST_REPOSITORY, "which the sandbox's containers run", Path(folder), args, {HOST_LABEL: "1"})
 
 
-# --- the web server's image (STK-34) ------------------------------------------------------------------------
+# --- the web server's image (CMP-14) ------------------------------------------------------------------------
 
 def recipe_of(root: Path, image: str) -> tuple[Path, list[str]]:
     """The recipe of an image that a driver's container runs, and what of the checkout it is built from, as the container has them in its driver's manifest."""
@@ -268,7 +268,7 @@ def reached(root: Path, given: dict) -> dict:
 
 
 def at_host(name: str, flag: str) -> tuple[str, bool]:
-    """(the address of this machine's that a name or an address leads to, whether it is off loopback); Die where it leads to none (STK-32)."""
+    """(the address of this machine's that a name or an address leads to, whether it is off loopback); Die where it leads to none."""
     try:
         found = list(dict.fromkeys(i[4][0] for i in socket.getaddrinfo(name.strip("[]"), None, type=socket.SOCK_STREAM)))
     except (OSError, UnicodeError):
@@ -288,7 +288,7 @@ def held(file: str, flag: str) -> str:
 
 
 def client(flag: str) -> dict:
-    """SEC-77: the OAuth client and the cookie's secret, of this process's environment, which sets nothing else of oauth2-proxy's."""
+    """The OAuth client and the cookie's secret, of this process's environment, which sets nothing else of oauth2-proxy's."""
     if other := next((name for name in os.environ if name.startswith("OAUTH2_PROXY_") and name not in CLIENT.values()), None):
         raise Die(f"{other} is set, and with {flag} no variable of oauth2-proxy's but {', '.join(CLIENT.values())} is let through: unset it")
     if missing := next((name for name in CLIENT.values() if not os.environ.get(name)), None):

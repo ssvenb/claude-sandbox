@@ -458,7 +458,7 @@ SANDBOX_HAS = {"sessions": ".local/state/claude-sandbox/sessions", "runs": ".loc
 # The containers that are no service's (STK-30): their program, and the one token each has. What the user's executor has of the home is an option, which is not in the template.
 BESIDE = {"user-executor": ("src/interfaces/driver/host/executor.py", "executor.token"), "sweep": ("src/interfaces/driver/host/sweeper.py", "driver.token")}
 ASKED = {"interval": "30s", "timeout": "10s", "retries": 3, "start_period": "60s", "start_interval": "1s"}  # when a container is asked whether it is ready (STK-06)
-OF_A_REGISTRY = re.compile(r"claude-sandbox-[a-z-]+|[a-z0-9./-]+:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}")  # STK-35, STK-38: an image of another than the host's
+OF_A_REGISTRY = re.compile(r"claude-sandbox-[a-z-]+|[a-z0-9./-]+:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}")  # STK-38: an image of another than the host's
 HANDED = {"settings", "authorities", "certificate", "key"}  # the files root hands a sign-in, and nothing else of the host's
 ISOLATED = {"internal": True, "driver_opts": {f"com.docker.network.bridge.gateway_mode_ipv{v}": "isolated" for v in (4, 6)}}  # RTM-08
 BROKER = {"type": "bind", "source": "/run/claude-sandbox", "target": "/run/claude-sandbox", "read_only": True, "bind": {"create_host_path": False}}

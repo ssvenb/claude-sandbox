@@ -5,7 +5,6 @@ needs any more fails the check too."""
 from __future__ import annotations
 
 import importlib.util
-import json
 import re
 import subprocess
 import tomllib

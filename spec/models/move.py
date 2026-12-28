@@ -88,11 +88,12 @@ def slug(heading):
 
 
 class Section:
-    """A heading (None: a document's beginning) and what stands directly under it: `intro`, its lines before the first requirement, and `blocks`, [ID, lines]."""
+    """A heading (None: a document's beginning), `above`: the anchors right above it, and what stands directly under it: `intro`, its lines before the first requirement, and
+    `blocks`, [ID, lines]."""
 
     def __init__(self, level, title, path):
         self.level, self.title, self.path = level, title, path
-        self.intro, self.blocks = [], []
+        self.above, self.intro, self.blocks = [], [], []
 
     @property
     def lines(self):
@@ -104,9 +105,13 @@ def sections(text, bullets=True):
     for line, code in lines_of(text.rstrip("\n")):
         heading = None if code else re.match(r"(#{1,6}) +(.*?)\s*$", line)
         if heading:
-            level = len(heading[1])
+            level, last = len(heading[1]), found[-1].blocks[-1][1] if found[-1].blocks else found[-1].intro
+            above = []
+            while last and re.fullmatch(r'(<a id="[^"]+"></a>\s*)+', last[-1]):
+                above.insert(0, last.pop())
             path = [*path[:max(level - 2, 0)], heading[2]] if level > 1 else []
             found.append(Section(level, heading[2], tuple(" › ".join(path).split(" › ")) if path else ()))  # SECURITY.md writes a whole path as one heading
+            found[-1].above = above
             continue
         bullet = None if code or not bullets else BULLET.match(line)
         if bullet:
@@ -235,8 +240,15 @@ def divided(doc, text, listed):
     return every, parts
 
 
-def written(doc, c, every, its):
-    """A component's document, and {the heading's number in the document of before: its number here}."""
+def most(every, by, n):
+    """Of a heading, the component that has the most of what stands under it."""
+    under = Counter({c: sum(len(lines) for k, its in by[c].items() if every[k].path[:len(every[n].path)] == every[n].path for lines in its) for c in by})
+    return max(sorted(under), key=lambda c: under[c])
+
+
+def written(doc, c, every, by):
+    """A component's document."""
+    its = by[c]
     keep = set(its)
     for n in its:
         level = every[n].level
@@ -253,7 +265,7 @@ def written(doc, c, every, its):
     for n in sorted(keep):
         s = every[n]
         if s.level:
-            out += [f"{'#' * s.level} {s.title}", ""]
+            out += [*(s.above if s.above and most(every, by, n) == c else ()), f"{'#' * s.level} {s.title}", ""]
         body, bulleted = [], False
         for lines in its.get(n, []):
             starts = bool(lines) and bool(BULLET.match(lines[0]))
@@ -314,9 +326,7 @@ class Links:
                 for a in by_id(text):
                     self.id[doc, a] = c, f"{file}#{a}"
             for n, anchor in own.items():
-                # of a heading that stands in several files, the one that has the most of what stands under it
-                under = Counter({c: sum(len(lines) for k, its in by[c].items() if every[k].path[:len(every[n].path)] == every[n].path for lines in its) for c in by})
-                self.star[doc, anchor] = max(sorted(under), key=lambda c: under[c])
+                self.star[doc, anchor] = most(every, by, n)
 
     @staticmethod
     def fits(every, k, text, m):
@@ -530,7 +540,7 @@ def moved(before):
                 owner[rid] = listed.whose(doc, s, rid)
                 texts[rid] = requirement(lines)
                 texts["at"].append((doc, s.path, rid))
-    new = {doc: {c: written(doc, c, every, its) for c, its in by.items()} for doc, (every, by) in parts.items()}
+    new = {doc: {c: written(doc, c, every, by) for c in by} for doc, (every, by) in parts.items()}
     links = Links(before, parts, new)
     models = Models(before, listed, owner, texts)
     out, files = {}, {}
@@ -620,7 +630,7 @@ def held(tree):
             for s in sections(text, bullets=doc != ARCH):
                 if s.level > 1:
                     heads.add((doc, s.path))
-                lines = list(s.intro)
+                lines = [*s.above, *s.intro]
                 if f and s.level == 1:
                     lines = lines[2:]  # the one line that says whose the document is
                 for rid, its in s.blocks:

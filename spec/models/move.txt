@@ -248,7 +248,7 @@ ARCHITECTURE.md: Layers › The stack | src/broker | from **Whose a container is
 ARCHITECTURE.md: Layers › The stack | src/broker | from **Docker's own restart**
 ARCHITECTURE.md: Layers › The stack | src/broker | from **What the sandbox service can reach**
 ARCHITECTURE.md: Layers › The host image | root | *
-ARCHITECTURE.md: Layers › The web server's image | root | *
+ARCHITECTURE.md: Layers › The web server's image | drivers/web | *
 ARCHITECTURE.md: Layers › Jobs and their executors | src/interfaces/driver | *
 ARCHITECTURE.md: Layers › An agent's sign-in | src/services/sandbox | *
 ARCHITECTURE.md: Layers › The sandbox service | src/services/sandbox | *
@@ -256,7 +256,7 @@ ARCHITECTURE.md: Layers › The sandbox service | src/interfaces/driver | from *
 ARCHITECTURE.md: Layers › The delegation service and the orchestrator driver | src/services/delegation | *
 ARCHITECTURE.md: The service interface | src/services/interface | *
 ARCHITECTURE.md: The service interface › The runs' networks | root | *
-ARCHITECTURE.md: The service interface › The web UI's containers | root | *
+ARCHITECTURE.md: The service interface › The web UI's containers | drivers/web | *
 ARCHITECTURE.md: The service interface › Stage 6: components on their own, the user's files in the sandbox, images from the registry | root | *
 ARCHITECTURE.md: The service interface › Stage 6: components on their own, the user's files in the sandbox, images from the registry › Step 6.1: each component on its own | root | *
 ARCHITECTURE.md: The service interface › Stage 6: components on their own, the user's files in the sandbox, images from the registry › Step 6.2: what the user has entered is the sandbox's | root | *
@@ -301,7 +301,7 @@ ARCHITECTURE.md: Feature mechanics | src/interfaces/driver | row A pull request'
 ARCHITECTURE.md: Feature mechanics | src/interfaces/driver | row Deferred forget
 ARCHITECTURE.md: Feature mechanics | plugins/gcp-vm | row gcp-vm broker
 ARCHITECTURE.md: Feature mechanics | plugins/vpn | row VPN services
-ARCHITECTURE.md: Feature mechanics | src/services/plugin_data | row dev-server's and gcp-vm's web UI items
+ARCHITECTURE.md: Feature mechanics | src/services/plugin_data | row A plugin's web UI items
 
 ; The formal models: whole, or divided by whose the requirements of their clauses are.
 

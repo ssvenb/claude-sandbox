@@ -154,7 +154,7 @@ stack (STK-30), which root's compose file names.
 
 ### The host services' environment
 
-The drivers' containers (the web UI server's, the orchestrator driver's, the sweep's) and the stack's executor all
+The drivers' containers, the sweep's and the stack's executor all
 run with one environment beside their image's: the **environment file**, which install.sh hands the Docker broker and
 root's program keeps as a secret of the stack (STK-29). It is not in the user's home. A run that the web UI or the
 orchestrator starts takes this environment. The services of layer 3 have the compose file's (SVC-07).
@@ -446,7 +446,7 @@ some = run.config(".someKey", "")
 In the stack the web UI is up to three programs, each in a container of its own ([which does what](ARCHITECTURE.md#the-web-uis-container)):
 
 - The **web server** is the browser's one address. It hands out the pages and passes everything else on.
-- The **web driver** (`drivers/web`), which these requirements call the web UI server, gets everything else from it: the API, the WebSockets, the relay of the demos and of VS Code. **The web UI's container** is this one's.
+- The **web driver** (`drivers/web`), which these requirements call the web UI server, gets everything else from it: the API, the WebSockets, the relay of the demos and of the plugins' page servers. **The web UI's container** is this one's.
 - With `--sign-in`, the **sign-in** (oauth2-proxy, WEB-15) stands in front of the web server.
 
 A web UI server that a developer or a test starts from a checkout (`serve.sh`) stands alone, and hands out the pages itself (WEB-343).
@@ -1214,7 +1214,7 @@ are the service's alone.
 ### The plugin data service
 
 The plugin data service keeps what plugins keep on the host: the web UI's items they list (what
-dev-server's and gcp-vm's `items.json` held) and their private state (known hosts, pid files, logs,
+once was in `items.json` files of theirs) and their private state (known hosts, pid files, logs,
 caches), each plugin's apart, scoped to a run or to the plugin.
 
 - **DATA-01** The plugin data service shall keep a plugin's data as entries, each a key and its data, in one of two scopes: the plugin's entries for one run (`run`), or the plugin's own across runs and projects (`plugin`).
@@ -1231,7 +1231,7 @@ caches), each plugin's apart, scoped to a run or to the plugin.
 ### The sandbox service
 
 The sandbox service is one daemon per user. It holds every session (what these requirements call
-the session daemon: INST-01..INST-142, WEB-36, ORC-68) and every run's host stage, whose hooks run
+the session daemon: INST-02, INST-05, INST-141, INST-142, INST-147, INST-148) and every run's host stage, whose hooks run
 in the run's job.
 
 - **SBX-01** When a run's process (the run, held by its session's holder) opens the run on the sandbox service, the sandbox service shall have the run's executor (JOB-02) start the run's job: one process for the run, which runs the agent's home hooks, each enabled plugin's host stage, the agent's host hooks and the functions registered with `after_host_stages`, in the order AGT-75, PLG-18, AGT-76 and PLG-19 give.
@@ -1312,7 +1312,7 @@ plugin, per run, the runs' home copies, and the agents' logins, which their sign
 ### The credential proxy
 
 The credential proxy is one daemon for every project: its data plane is HTTP, carried in the service
-interface's tunnels (SVC-87, UPX-03, AGT-10); its control (`serve`, `stop`) is on the service interface too.
+interface's tunnels (SVC-87); its control (`serve`, `stop`) is on the service interface too.
 
 - **CPX-01** When a run's plugin or agent asks the credential proxy to serve routes (`credential_proxy_serve(name, routes)`), the credential proxy shall serve them as a route set of the run's own, to the containers of the run that each route is for alone (CPX-07), until the run stops them (`stop`) or closes.
 - **CPX-02** The credential proxy shall take a route set's `${VAR}`s and its proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, and their lower-case names) from the environment of the run that serves it, handed with `serve`, never from its own.
@@ -1387,7 +1387,7 @@ One service per user runs the sources of the enabled plugins of every project it
 about, and keeps each project's **view**: what the dashboard draws beyond the sessions, with all
 the data its sources return, of which each client takes what it needs. Beside the view it sends its
 subscribers the **events** its plugins' events functions make of a source's last two results (the
-orchestrator driver delivers them to sessions, ORC-271..ORC-277). A project's **catalog** is what the service reads of
+driver that wants them delivers them to sessions). A project's **catalog** is what the service reads of
 a project before it calls any of its sources: the project's configuration without a role, its
 enabled plugins, and what each one's `plugin.py` registered. See
 [ARCHITECTURE.md](ARCHITECTURE.md#the-polling-service).
@@ -2424,8 +2424,7 @@ resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
 
 The agent shows the user a [Mermaid](https://mermaid.js.org/) diagram: `show-mermaid` prints it in a
 marked block, which the session's conversation carries like any tool call's output; the plugin's page
-part finds the newest one among the session's tool calls (WEB-282) and draws it in a tab of its own
-(WEB-283). Nothing of the diagram passes through the host but the conversation.
+part finds the newest one among the session's tool calls and draws it in a tab of its own. Nothing of the diagram passes through the host but the conversation.
 
 ```bash
 show-mermaid --title "Request flow" docs/flow.mmd
@@ -2541,7 +2540,7 @@ on names it. The root describes the framework alone. Which section of the docume
 - **CMP-05** When the model check is run as `check.py --where ID…`, it shall print for each ID the file and the line that hold its requirement, and exit with status 1 where one has none.
 - **CMP-06** If a relative link in a Markdown file outside `lab/` and `research/` leads to no file of the repository, or its anchor to no heading and no `<a id>` of that file, then `tests/unit/test_links.py` shall fail, naming the file, the line and the link.
 - **CMP-07** If a file of the root or of a component names a plugin, an agent, a driver or the pages' folder, `web/`, that is neither that component itself nor one that it is built on (CI-53), then `tests/unit/test_mentions.py` shall fail, naming the file, the line and the component named; it shall read every tracked file, comments, documents, models, tests and `.github/` among them, but `lab/`, `research/`, lock files and the README's release notes, look for the names of no other component, so that whoever is built on one of a lower layer may name it, and a plugin, an agent and a driver the services, let nothing pass but the exceptions of CMP-10, and have no list of what is still to be cleared.
-- **CMP-08** The check of CMP-07 shall take the names of a plugin, an agent or a driver from the repository alone, so that a new one is covered without a change of the check: its directory's name; from its manifest its title, launchers, variables and those of its flags and of the keys of its settings that are compound, that is, have a capital letter, `_` or `-` after their first character, a flag's two dashes left aside (`someKey` and `--some-flag` are, `image` and `--port` are not); and the IDs of the requirements in its `spec/`; and of the pages' folder the IDs of the requirements in its `spec/`.
+- **CMP-08** The check of CMP-07 shall take the names of a plugin, an agent or a driver from the repository alone, so that a new one is covered without a change of the check: its directory's name; from its manifest its title, launchers, variables and those of its flags and of the keys of its settings that are compound, that is, have a capital letter, `_` or `-` after their first character, a flag's two dashes left aside (`someKey` and `--some-flag` are, `image` and a flag that is one plain word are not); and the IDs of the requirements in its `spec/`; and of the pages' folder the IDs of the requirements in its `spec/`.
 - **CMP-09** The check of CMP-07 shall take as naming a component its path (`plugins/<name>`; of the pages' folder a path with something below it), the ID of one of its requirements, its section of the settings (`plugins.<name>`, `.plugins["<name>"]`, `.agents["<name>"]`) and each of its names as a whole word, but one that its manifest says is an ordinary word too (`"ordinaryWord": true`: a plugin's that is called as a forge, a drawing tool or a kind of network is) only in quotes or backticks or next to the word `plugin`, `agent` or `driver`, and in quotes or backticks not in the files of a component whose own manifest has that word as the key of a setting or of one of a setting's fields; the project's own name, `claude-sandbox`, and a name made of it that no manifest declares name none, nor does `claude-agent`, the name of the session images of every agent (INST-33), with whatever tag follows it.
 - **CMP-10** The check of CMP-07 shall let pass these alone, each by the file and the names in it, and shall fail for one of them that nothing needs any more:
 

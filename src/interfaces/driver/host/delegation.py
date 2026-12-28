@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from interfaces.service.host.client import Error
 from interfaces.service.host.delegation import (  # noqa: F401  the contract's names, as a driver speaks it
-    BRANCH, OPS, Delegation, Refused, check)
+    BRANCH, TOOLS, Delegation, Refused, check)
 
 from . import config, settings
 from .holds import Hold

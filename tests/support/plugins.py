@@ -263,7 +263,7 @@ def hosted(sb):
         # is the service's too then, as a run's is; the others' stages open the run there only where a hook needs it.
         demo = stage_env.get("SANDBOX_DEMO") == "1"
         s = Hosted(stage_env, RemoteSpec(lambda identity: s.spec.state[helpers.SANDBOX](
-            identity or f"agent:{stage_env.get('AGENT') or 'claude'}@{credentials.run}"))) if demo else Hosted(stage_env)
+            identity or f"agent:{stage_env['AGENT']}@{credentials.run}"))) if demo else Hosted(stage_env)
         real = agents.resolve_agent(env) if agent_home else None
         agent_api = agents.load(real) if agent_home else None
         credentials = s.credentials = support_stages.on_the_service(s, agent_api, loaded)

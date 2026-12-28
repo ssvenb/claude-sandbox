@@ -26,7 +26,7 @@ def loaded(name):
 
 def test_a_run_with_them_goes_through_its_host_stage(standins):
     standins.config({"plugins": {A_PLUGIN: {"enabled": True, "command": "make look"}, ANOTHER_PLUGIN: {"enabled": True}}})
-    r = standins.staged(plugins=f"{A_PLUGIN} {ANOTHER_PLUGIN}", home=True, host=True, AGENT_MODEL="small").ok()
+    r = standins.staged(plugins=f"{A_PLUGIN} {ANOTHER_PLUGIN}", home=True, host=True, AGENT_MODEL="small", AN_AGENT_HOME_MOUNT="1").ok()
     assert (r.env["A_PLUGIN_COMMAND"], r.env["ANOTHER_PLUGIN"], r.env["AN_AGENT_MODEL"]) == ("make look", "1", "small")
     assert [v.split(":")[1] for v in r.volumes] == ["/home/node/.an-agent"]
 

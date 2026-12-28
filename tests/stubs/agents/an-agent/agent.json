@@ -15,7 +15,7 @@
   "userFiles": [{"env": "AN_AGENT_HOME_DIR", "default": "~/.an-agent", "kind": "directory", "writes": ["login.json"]}],
   "settings": [
     {"key": "env", "scope": "profile", "env": "AN_AGENT_ENV", "type": "map", "label": "Environment variables"},
-    {"key": "homeMount", "scope": "system", "env": "AN_AGENT_HOME_MOUNT", "type": "boolean", "label": "Mount ~/.an-agent", "default": true},
+    {"key": "homeMount", "scope": "system", "env": "AN_AGENT_HOME_MOUNT", "type": "boolean", "label": "Mount ~/.an-agent", "default": false},
     {"key": "homeDir", "scope": "system", "env": "AN_AGENT_HOME_DIR", "type": "path", "label": "Its config directory", "placeholder": "~/.an-agent"},
     {"key": "auth", "scope": "profile", "env": "AN_AGENT_AUTH", "type": "auth", "auth": "an-agent-token", "label": "Token"}
   ]

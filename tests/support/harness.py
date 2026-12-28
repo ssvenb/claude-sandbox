@@ -30,6 +30,7 @@ import host_engine  # noqa: E402
 from interfaces.driver.host import config as host_config, scopes  # noqa: E402
 from interfaces.plugin.host import plugins  # noqa: E402
 from interfaces.agent.host import agents as agent_interface  # noqa: E402
+from support.standins import default_agent  # noqa: E402
 
 
 
@@ -151,7 +152,7 @@ class Sandbox:
             "RUN_ID": "abc123",
             "RUN_DATE": "20260102",
             "RESUME": "0",
-            "AGENT": "claude",
+            "AGENT": default_agent(),
         }
 
     def config(self, data: dict, role: str = "test") -> Path:
@@ -163,7 +164,7 @@ class Sandbox:
         profile (its token, the agent's version) is its one profile, "test", the group's."""
         parts = scopes.split(data, host_config.declared(self.env))
         if profile := parts.pop("profile"):
-            run = data.get("agent") or self.env.get("AGENT") or "claude"
+            run = data.get("agent") or self.env["AGENT"]
             agents = profile.pop("agents", {})
             if profile:  # the sandbox's own (agentVersion): the run's agent's profile
                 agents[run] = {**profile, **agents.get(run, {})}
@@ -300,7 +301,7 @@ class Sandbox:
         they bring), as the boot's agent stage does. Its briefing is open: AGENT_PROMPT_FILE."""
         prompt = self.tmp / "prompt"
         prompt.write_text("")
-        lib = container_lib(self.tmp, env.pop("PLUGIN_ROOT", REPO / "plugins"), env.pop("AGENT_ROOT", REPO / "agents"))
+        lib = container_lib(self.tmp, env.pop("PLUGIN_ROOT", plugins.ROOT), env.pop("AGENT_ROOT", agent_interface.ROOT))
         script = f"""set -e
 . "{lib}/interfaces/plugin/container/plugins.sh"
 . "{lib}/interfaces/agent/container/agents.sh"

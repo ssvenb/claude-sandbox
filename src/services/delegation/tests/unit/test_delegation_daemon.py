@@ -116,7 +116,7 @@ def test_hello_offers_each_op_to_its_callers_alone(daemon):
     assert ops["delegation_serve"]["callers"] == ["driver", "plugin"]
     assert ops["open_run"]["callers"] == ["driver"] and "starter" in ops["open_run"]["args"]
     assert ops["requests"]["callers"] == ops["answer"]["callers"] == ["driver"] and ops["requests"]["stream"]
-    assert all(ops[tool]["callers"] == ["container"] for tool in contract.OPS)
+    assert all(ops[tool]["callers"] == ["container"] for tool in contract.TOOLS)
     assert ops["start_session"]["args"]["task"] == {"type": "string", "required": True}
 
 

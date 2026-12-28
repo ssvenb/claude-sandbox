@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 
 from services.delegation.host import contract
-from services.delegation.host.contract import BRANCH, OPS, Refused, check  # noqa: F401  the contract's names
+from services.delegation.host.contract import BRANCH, TOOLS, Refused, check  # noqa: F401  the contract's names
 from .client import Client, Error, Stream, look, token_of
 
 SERVICE = "delegation"  # its name (SVC-71)

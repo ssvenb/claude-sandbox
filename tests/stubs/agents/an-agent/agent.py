@@ -14,7 +14,7 @@ def register(api):
 
 
 def home(run):
-    mount = run.env.get("AN_AGENT_HOME_MOUNT") or "1"
+    mount = run.env.get("AN_AGENT_HOME_MOUNT") or "0"
     if mount not in ON + OFF:
         run.die(f"AN_AGENT_HOME_MOUNT must be 0 or 1 (got: {mount})")
     if mount in OFF:

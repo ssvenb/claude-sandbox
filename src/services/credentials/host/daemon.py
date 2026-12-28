@@ -46,6 +46,7 @@ from services.credentials.host import tokens  # noqa: E402
 from services.credentials.host.limits import DATA_MAX, INTERVAL, TIMEOUT, name_ok, whole  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
 from services.interface.server.jobs import USERS, UserFiles  # noqa: E402
+from services.credentials.host import contract  # noqa: E402
 
 TICK = 60  # seconds between two looks at a run's deadlines (TOK-15)
 PROVIDER_TIMEOUT = 30  # seconds a provider's mint has (CRED-11)
@@ -98,12 +99,12 @@ class Credentials(Service):
         self.refreshers: dict = {}  # run id: the Event that stops its refresher
         self.failing: dict = {}  # (run id, credential): its refresh, a repeated operation (TOK-74, LOG-34..LOG-37)
         self.failing_lock = threading.Lock()  # each run's refresher and closing() use `failing`
-        self.op("mint", args={"run": "string"}, callers=("driver",))(self.first_mint)
-        self.op("put", args={"name": "string", "data": "string"}, callers=("plugin", "agent"))(self.put)
-        self.op("remove", args={"name": "string"}, callers=("plugin", "agent"))(self.remove)
-        self.op("token", args={"type": "string", "which": ("string", False), "project": ("string", False)},
+        self.op("mint", args=contract.declared("mint"), callers=("driver",))(self.first_mint)
+        self.op("put", args=contract.declared("put"), callers=("plugin", "agent"))(self.put)
+        self.op("remove", args=contract.declared("remove"), callers=("plugin", "agent"))(self.remove)
+        self.op("token", args=contract.declared("token"),
                 callers=("plugin", "agent", "poll"))(self.token)
-        self.op("has_token", args={"type": "string"}, callers=("plugin", "agent"))(self.has_token)
+        self.op("has_token", args=contract.declared("has_token"), callers=("plugin", "agent"))(self.has_token)
 
     def namespace(self, env):
         return Storage("credentials", RUNS, env)

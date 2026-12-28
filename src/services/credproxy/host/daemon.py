@@ -42,6 +42,7 @@ from common.host import get_logger  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
 from services.interface.server.jobs import UNHEARD, USERS, Failed, UserFiles  # noqa: E402
+from services.credproxy.host import contract  # noqa: E402
 
 SERVICE = "credproxy"  # its name, and its directory's (SVC-10)
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")  # a route set's name, and that of its directory in a container
@@ -125,10 +126,10 @@ class CredentialProxy(Service):
         self.files = UserFiles(self.jobs)
         self.sets: dict = {}  # (run id, name): RouteSet
         self.sets_lock = threading.Lock()
-        self.op("serve", args={"name": "string", "routes": "array", "env": "object"},
+        self.op("serve", args=contract.declared("serve"),
                 callers=("plugin", "agent"))(self.serve_set)
-        self.op("stop", args={"name": "string"}, callers=("plugin", "agent"))(self.stop_set)
-        self.op("tunnel", args={"name": "string", "route": "string"}, callers=tuple(KINDS), tunnel=True)(self.tunnel)
+        self.op("stop", args=contract.declared("stop"), callers=("plugin", "agent"))(self.stop_set)
+        self.op("tunnel", args=contract.declared("tunnel"), callers=tuple(KINDS), tunnel=True)(self.tunnel)
 
     def namespace(self, env):
         return Storage("credproxy", RUNS, env)

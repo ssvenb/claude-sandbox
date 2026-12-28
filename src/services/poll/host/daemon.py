@@ -75,6 +75,7 @@ from common.host import Repeated, failed_command, get_logger  # noqa: E402
 from services.interface.server import CALLERS, Ending, Error, Service  # noqa: E402
 from services.interface.server.jobs import UNHEARD, USERS, UserFiles, Worker  # noqa: E402
 from services.poll.host import compose  # noqa: E402
+from services.poll.host import contract  # noqa: E402
 
 SECONDS = (2, 3600)  # a want's interval, clamped to these (POLL-08)
 TIMEOUT = 30         # seconds an action, and a catalog, may take (POLL-11)
@@ -207,15 +208,13 @@ class Poll(Service):
         self.closing = threading.Event()
         optional = ("string", False)
         self.op("hello", args={"settings_dir": optional, "projects_dir": optional}, callers=CALLERS)(self._hello)
-        self.op("get", args={"project": "string"})(bad(self.get))
-        self.op("subscribe", args={"project": "string"}, stream=True)(self.subscribe)
-        self.op("want", args={"project": "string", "plugin": optional, "source": optional,
-                              "seconds": ("number", False)})(bad(self.want))
-        self.op("refresh", args={"project": "string", "plugin": optional, "source": optional})(bad(self.refresh))
-        self.op("action", args={"project": "string", "plugin": "string", "name": "string", "arg": optional})(bad(self.action))
-        self.op("status", args={"project": "string", "run_id": "string", "session": "string", "url": "string", "status": optional,
-                                "before": optional})(bad(self.status))
-        self.op("suggest", args={"plugin": "string", "group": "string", "value": "string"})(bad(self.suggest))
+        self.op("get", args=contract.declared("get"))(bad(self.get))
+        self.op("subscribe", args=contract.declared("subscribe"), stream=True)(self.subscribe)
+        self.op("want", args=contract.declared("want"))(bad(self.want))
+        self.op("refresh", args=contract.declared("refresh"))(bad(self.refresh))
+        self.op("action", args=contract.declared("action"))(bad(self.action))
+        self.op("status", args=contract.declared("status"))(bad(self.status))
+        self.op("suggest", args=contract.declared("suggest"))(bad(self.suggest))
 
     # --- starting and stopping ---------------------------------------------------------------------
 

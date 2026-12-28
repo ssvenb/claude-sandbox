@@ -469,7 +469,7 @@ sys.exit(s.main())
 def test_a_daemon_ends_on_a_sigterm_its_main_thread_is_not_the_one_given(home):
     """systemd stops a unit with SIGTERM: the daemon ends, whichever of its threads the kernel hands
     it to (the main one blocked in accept() is never interrupted by one another thread takes)."""
-    proc = subprocess.Popen([sys.executable, "-c", SIGNALLED, str(Path(__file__).parents[3])],
+    proc = subprocess.Popen([sys.executable, "-c", SIGNALLED, str(Path(__file__).parents[4])],
                             env={**os.environ, "HOME": str(home)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         assert proc.wait(30) == 0

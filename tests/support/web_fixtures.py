@@ -12,9 +12,10 @@ import urllib.request
 
 import pytest
 from support import plans
-from support.harness import REPO, fake_engine
+from support.harness import fake_engine
+from support.standins import pages_driver
 
-sys.path.insert(0, str(REPO / "drivers/web"))
+sys.path.insert(0, str(pages_driver()))
 from domain import sessions, state
 from support.web import STUB, UI, build_ui, signed_in, vscode_engine  # noqa: F401
 
@@ -56,7 +57,7 @@ def ui(tmp_path, ui_dist):
     polling = service_daemon(tmp_path, POLL, env)
     # And the agent service, which has the agents' commands run (AGS-11).
     agents = service_daemon(tmp_path, AGENT, env)
-    proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
+    proc = subprocess.Popen([sys.executable, pages_driver() / "main.py", "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
 
     def call(path, body=None, method=None, **headers):

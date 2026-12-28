@@ -7,7 +7,6 @@ import time
 
 import pytest
 
-from support.harness import load
 
 from acceptance import real_docker
 from acceptance.services import token
@@ -15,7 +14,7 @@ from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
 from services.sandbox.host import daemon as sandbox_daemon, reach
 
-fixtures = load("src/services/tests/unit/conftest.py")
+from support import daemons as fixtures  # noqa: E402
 home, env, serve, ports = fixtures.home, fixtures.env, fixtures.serve, fixtures.ports
 docker = real_docker.docker
 RUN = "0a1b2c-0f0f0f0f"

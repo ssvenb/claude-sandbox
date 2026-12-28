@@ -29,7 +29,7 @@ def test_a_request_is_checked_for_its_shape_and_comes_back_as_its_arguments():
     assert contract.check("read_session", {"id": "s1"}) == {"id": "s1", "after": None}
     assert contract.check("read_session", {"id": "s1", "after": 4}) == {"id": "s1", "after": 4}
     assert contract.check("answer_question", {"id": "s1", "question": "q1", "answers": {"Which?": "A"}})["answers"] == {"Which?": "A"}
-    assert set(contract.OPS) == {"group", "start_session", "list_sessions", "read_session", "send_message", "answer_question",
+    assert set(contract.TOOLS) == {"group", "start_session", "list_sessions", "read_session", "send_message", "answer_question",
                                  "interrupt_session", "stop_session", "resume_session", "delete_session", "wait_sessions",
                                  "create_branch", "merge_pull_request"}
 

@@ -16,7 +16,7 @@ from support.poll import write_whole
 
 DIALOG = ":is([role=alertdialog], [role=dialog], dialog[open])"
 DELETE_DIALOG = f"{DIALOG}:has(:text-is('Delete this session?'))"
-OPTION = "Close session and PR"  # the github plugin's option label (GH-16)
+OPTION = "Close session and PR"  # the option label of the plugin that lists it (GH-16)
 
 
 # --- helpers --------------------------------------------------------------------------------------
@@ -44,7 +44,7 @@ def pr(n, **on_delete):
     its on_delete (PLG-66: `option` and/or `ask`)."""
     return {"ref": f"#{n}", "title": f"PR {n}", "url": f"https://example.test/pr/{n}", "branch": BRANCH,
             "section": "Pull requests", "status": "ok", "status_text": "CI: passing",
-            "on_delete": {"plugin": "github", "action": "close-pr", "arg": str(n), **on_delete}}
+            "on_delete": {"plugin": "a-plugin", "action": "close-pr", "arg": str(n), **on_delete}}
 
 
 def page(board, url=None, width=1400):

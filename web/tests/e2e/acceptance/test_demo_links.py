@@ -1,4 +1,4 @@
-"""Acceptance: how the web UI links a session's demo, and that the link opens it (REQUIREMENTS.md › Web UI › Demo servers behind sign-in: WEB-330, WEB-331, WEB-332; › Plugins › dev-server: DEV-60),
+"""Acceptance: how the web UI links a session's demo, and that the link opens it (REQUIREMENTS.md › Web UI › Demo servers behind sign-in: WEB-330, WEB-331, WEB-332; › Plugins: DEV-60),
 in real browsers, on the dashboard of web/tests/e2e/conftest.py (`board`): its session's demo is listed as a plugin lists it, and a server on this machine stands in its container's
 place (acceptance/demos.py). The web UI is opened on loopback, behind a sign-in proxy's name, off loopback without a login, and behind a proxy of the user's own.
 
@@ -24,7 +24,7 @@ from acceptance import demos
 from acceptance.services import until
 
 sync_api = pytest.importorskip("playwright.sync_api")
-conftest = load("web/tests/e2e/acceptance/conftest.py")
+settings_page = load("web/tests/e2e/acceptance/settings_page.py")
 ENGINES = ["chromium", "firefox", "webkit"]
 TAG = ui.HEADING  # where the branch's demo tag is, on the dashboard
 BUTTON = "header"  # where the demo's button is, in the session's chat
@@ -76,7 +76,7 @@ class Front(threading.Thread):
     def __init__(self, port, folder):
         super().__init__(daemon=True)
         folder.mkdir()
-        _, cert, key = conftest._tls(folder)
+        _, cert, key = settings_page.certificates(folder)
         self.tls, self.to, self.server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), port, socket.create_server(("127.0.0.1", 0))
         self.tls.load_cert_chain(cert, key)
         self.port = self.server.getsockname()[1]

@@ -4,7 +4,7 @@ group's projects (ORC-231): the start box's **Repo** pick (WEB-207, WEB-307), it
 browser, on the dashboard of web/tests/e2e/conftest.py (`board`: project proj of group work beside
 group home, served with the stand-in run.sh and the stand-in polling job, web.json).
 
-The repo's default branch, as the github plugin names it in the project's view (GH-33), is the branch
+The repo's default branch, as a forge's plugin names it in the project's view (GH-33), is the branch
 of the view's `branches` marked `"default": true`."""
 import json
 

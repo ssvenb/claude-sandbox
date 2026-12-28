@@ -163,3 +163,12 @@ def test_TOK_70_a_groups_token_without_a_role_asks_github_nothing_and_lists_its_
     assert [n for n in notes(settings, card) if "listed on a role" in n]
     assert settings.github.requests == []
     assert boxes(settings, GROUP, "pull_requests") == (True, True)
+
+
+def test_WEB_74_a_roles_section_of_a_group_has_its_authentication_methods(settings):
+    """WEB-74: the role form's section of group work has token-auth's authentication methods."""
+    settings.click("button[aria-label='Roles']")
+    settings.click("button[aria-label='Edit role coder']")
+    settings.wait_for_selector("dialog[open] form h2:text-is('coder')")
+    settings.click("[data-nav='group-work']")
+    assert "Authentication methods" in settings.inner_text("[data-card='group-work']")

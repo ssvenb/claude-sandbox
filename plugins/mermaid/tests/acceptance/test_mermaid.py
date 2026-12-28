@@ -3,7 +3,7 @@
 the container (the plugin's own file, run as it is), and its web part's own pinned Mermaid (MMD-15).
 That the container has the command on the agent's PATH (MMD-02) and the briefing (MMD-07) are the
 image's to show: tests/e2e/acceptance/test_mermaid_image.py. What the web UI does with its output
-(MMD-08..MMD-14) is web/tests/e2e/acceptance/test_mermaid_diagram.py's."""
+(MMD-08..MMD-14) is tests/real/acceptance/browser/test_mermaid_diagram.py's."""
 import json
 import re
 

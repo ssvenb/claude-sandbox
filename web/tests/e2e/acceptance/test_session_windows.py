@@ -24,7 +24,7 @@ def session(**over):
     return {"id": "s-" + over["run_id"], "project": "proj", "group": "", "parent": "", "kind": "run",
             "role": "", "branch": "", "started": 1765000000.0, "exit": None, "status": "idle",
             "workspace": None, "plugins": [], "items": [], "title": "", "activity": "", "said": "",
-            "agent": "claude", "model": None, "cost": None, "context": None, "waiting": 0, "todos": None, **over}
+            "agent": "an-agent", "model": None, "cost": None, "context": None, "waiting": 0, "todos": None, **over}
 
 
 BADGED = ("Review the token rotation of every driver and its tests, then the secrets of each plugin "
@@ -415,7 +415,7 @@ def test_WEB_321_in_running_now_role_vm_and_orchestrator_are_icon_badges_and_no_
     def named(*words):
         return [x for x in labels if any(word.lower() in x["label"].lower() for word in words)]
     for what, words in {"role": ("reviewer",), "VM": ("VM",),
-                        "orchestrator": ("orchestrator",)}.items():
+                        "starting run": ("by orchestrator",)}.items():
         assert named(*words), f"the window shows no badge with an aria-label naming its {what}: {labels}"
     for x in labels:
         if "role" in x["label"].lower():

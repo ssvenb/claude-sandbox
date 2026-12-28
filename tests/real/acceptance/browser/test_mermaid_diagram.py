@@ -56,11 +56,10 @@ def mm(board):
     stub = board.web_json.parent / "src/interfaces/driver/host/__main__.py"
     code = stub.read_text()
     anchor = '    elif "ask" in text:\n'
-    assert anchor in code and 'emit(type="hello", agent="claude"' in code, "the stand-in run.sh changed: teach it again"
+    own = '\nemit(type="hello", agent=AGENT'
+    assert anchor in code and own in code, "the stand-in run.sh changed: teach it again"
     code = code.replace(anchor, TURN + anchor, 1)
-    code = code.replace('emit(type="hello", agent="claude"',
-                        'AGENT = (HERE / "agent.txt").read_text().strip() if (HERE / "agent.txt").exists() else "claude"\n'
-                        'emit(type="hello", agent=AGENT', 1).replace('emit(type="ready", agent="claude"', 'emit(type="ready", agent=AGENT', 1)
+    code = code.replace(own, '\nAGENT = (HERE / "agent.txt").read_text().strip() if (HERE / "agent.txt").exists() else AGENT' + own, 1)
     stub.write_text(code)
     said = json.loads(board.web_json.read_text())
     said["plugins"] = [*said["plugins"], "mermaid"]
@@ -387,9 +386,9 @@ def run_started_with(mm, plugins, role=""):
     assert "ok" in said, f"open_run: {said}"
     stub = mm.web_json.parent / "src/interfaces/driver/host/__main__.py"
     code = stub.read_text()
-    found = re.search(r"['\"]🔌 Plugins: [^'\"]*['\"]", code)
-    assert found, "the stand-in run.sh changed: teach it again"
-    stub.write_text(code.replace(found[0], repr("🔌 Plugins: " + " ".join(plugins)), 1))
+    code, n = re.subn(r"^PLUGINS = .*$", f"PLUGINS = {plugins!r}", code, count=1, flags=re.M)
+    assert n, "the stand-in run.sh changed: teach it again"
+    stub.write_text(code)
     if role:
         roles = home / ".config/claude-sandbox/roles.json"
         roles.write_text(json.dumps({role: {"groupSettings": {"work": {"plugins": {"mermaid": {"enabled": True}}}}}}))

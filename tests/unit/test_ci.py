@@ -76,12 +76,11 @@ def test_a_push_changing_the_shared_harness_runs_every_components_unit_tests(tmp
         assert sorted(ci.push(changed, root)["unit"]) == ["agents/c/tests/unit", "plugins/a/tests/unit", "src/broker/tests/unit", "tests/unit"]
 
 
-def test_a_push_runs_the_acceptance_folders_it_changes_and_no_unit_tests_for_them(tmp_path):
-    """CI-04, CI-09: each folder once; a deleted one runs nothing."""
-    root = tree(tmp_path, "src/broker/tests/acceptance/test_a.py", "src/broker/tests/unit/test_u.py", "tests/acceptance/test_e.py")
-    got = ci.push(["src/broker/tests/acceptance/test_a.py\n", "src/broker/tests/acceptance/test_b.py\n", "plugins/gone/tests/acceptance/test_d.py\n", "tests/acceptance/test_e.py\n"], root)
-    assert sorted(word for part in json.loads(got["tests"]) for word in part["tests"].split()) == ["src/broker/tests/acceptance", "tests/acceptance"]
-    assert got["unit"] == [] and got["vitest"] == []
+def test_a_push_runs_no_acceptance_tests_and_no_unit_tests_for_the_acceptance_folders_it_changes(tmp_path):
+    """CI-09, CI-10: a component's, the root's, the model check's and what a component shows in the image."""
+    changed = [f"{folder}/test_a.py" for folder in ("src/broker/tests/acceptance", "plugins/a/tests/acceptance/image", "tests/acceptance", "spec/tests/acceptance")]
+    got = ci.push([f"{path}\n" for path in changed], tree(tmp_path, *changed, "src/broker/tests/unit/test_u.py", "plugins/a/tests/unit/test_u.py", "tests/unit/test_e.py"))
+    assert (got["unit"], got["vitest"], got["tests"], got["pages"], got["image"]) == ([], [], "[]", "[]", [])
 
 
 @pytest.mark.parametrize("lines", [[], ["\n"]])
@@ -111,7 +110,7 @@ def test_the_script_writes_github_outputs(tmp_path):
     tree(tmp_path, "plugins/a/tests/acceptance/test_t.py", "plugins/a/tests/unit/test_x.py")
     done = subprocess.run([sys.executable, "-I", str(SCRIPT), "push"], cwd=tmp_path, capture_output=True, text=True, check=True, input="plugins/a/tests/acceptance/test_t.py\nplugins/a/plugin.py\n")
     said = dict(line.split("=", 1) for line in done.stdout.splitlines())
-    assert said["unit"] == "plugins/a/tests/unit" and said["vitest"] == "" and "plugins/a/tests/acceptance" in said["tests"]
+    assert said["unit"] == "plugins/a/tests/unit" and said["vitest"] == "" and said["tests"] == "[]"
 
 
 def test_units_prints_every_components_unit_folders(tmp_path, monkeypatch, capsys):

@@ -7,6 +7,10 @@ import json
 
 import pytest
 
+from support.standins import ANOTHER_PLUGIN, AN_AGENT, A_PLUGIN
+
+from acceptance.interfaces_fixtures import BY_SETTINGS
+
 PROJECT_LINE = "📄 Project config: "
 
 
@@ -20,18 +24,18 @@ def used_project_file(done) -> str:
 
 def tell_apart(configured):
     """Settings each file of the directory gives the run, to see which files it read: the project file's
-    permissions tool (PERMISSIONS_TOOLS), the role's target branch (TARGET_BRANCH), the group's
+    plugin setting (BY_SETTINGS_TOOLS), the role's target branch (TARGET_BRANCH), the group's
     profile, the system's group and profile, auth.json's "tok"."""
-    configured.projects["p"]["plugins"] = {"permissions": {"tools": ["apt"]}}
+    configured.projects["p"]["plugins"] = {BY_SETTINGS: {"tools": ["apt"]}}
     configured.roles["r"] = {"groupSettings": {"g": {"targetBranch": "dev"}}}
 
 
 def read_all_of(done, where):
     done.ok()
     assert used_project_file(done) == str(where / "projects/p.json")
-    assert done.env.get("PERMISSIONS_TOOLS") == "apt", done.env   # the project file's
+    assert done.env.get("BY_SETTINGS_TOOLS") == "apt", done.env   # the project file's
     assert done.env.get("TARGET_BRANCH") == "dev", done.env       # roles.json's
-    assert "👤 Agent profile: claude p" in done.stdout              # settings.json's and groups/g.json's
+    assert "👤 Agent profile: an-agent p" in done.stdout              # settings.json's and groups/g.json's
     assert "🔐 Authentication: tok" in done.stdout                  # auth.json's
 
 
@@ -42,7 +46,7 @@ def test_SET_31_CFG_01_the_sandbox_reads_every_file_from_SANDBOX_SETTINGS_DIR_at
     tell_apart(configured)
     elsewhere = configured.write(sb.tmp / "settings-dir")
     configured.write()  # the default directory: its files say otherwise
-    (configured.dir / "projects/p.json").write_text(json.dumps({"group": "g", "plugins": {"permissions": {"tools": ["npm"]}}}))
+    (configured.dir / "projects/p.json").write_text(json.dumps({"group": "g", "plugins": {BY_SETTINGS: {"tools": ["npm"]}}}))
     (configured.dir / "roles.json").write_text(json.dumps({"r": {"groupSettings": {"g": {"targetBranch": "default-dir"}}}}))
     done = configured.run("--project", "p", "--role", "r", write=False, SANDBOX_SETTINGS_DIR=str(elsewhere))
     read_all_of(done, elsewhere)
@@ -73,8 +77,8 @@ def test_SET_31_a_variable_naming_one_file_or_directory_of_the_settings_is_not_h
     theirs = sb.tmp / "theirs"
     (theirs / "groups").mkdir(parents=True)
     (theirs / "projects").mkdir()
-    (theirs / "projects/p.json").write_text(json.dumps({"group": "g", "plugins": {"permissions": {"tools": ["npm"]}}}))
-    (theirs / "auth.json").write_text(json.dumps({"other": {"type": "claude-token", "token": "o"}}))  # no "tok"
+    (theirs / "projects/p.json").write_text(json.dumps({"group": "g", "plugins": {BY_SETTINGS: {"tools": ["npm"]}}}))
+    (theirs / "auth.json").write_text(json.dumps({"other": {"type": "an-agent-token", "token": "o"}}))  # no "tok"
     (theirs / "auth.json").chmod(0o600)
     (theirs / "settings.json").write_text(json.dumps({"groups": ["theirs"]}))
     (theirs / "roles.json").write_text(json.dumps({"r": {"groupSettings": {"g": {"targetBranch": "theirs"}}}}))
@@ -88,13 +92,13 @@ def test_SET_31_a_variable_naming_one_file_or_directory_of_the_settings_is_not_h
 
 # --- CFG-02: nowhere else -------------------------------------------------------------------------
 
-LEAKED = {"PERMISSIONS_SUDO": "1", "PERMISSIONS_HOME_INSTALLS": "1", "REPO_URL": "https://example.com/env.git",
-          "BASE_BRANCH": "from-env", "TARGET_BRANCH": "from-env", "VIRTUALIZATION_DOCKER": "1"}
+LEAKED = {"BY_SETTINGS_STRICT": "1", "A_PLUGIN_COMMAND": "of-the-env", "REPO_URL": "https://example.com/env.git", "TARGET_BRANCH": "from-env", "BRANCH_PREFIX": "from-env",
+          "A_PLUGIN_ROLE_NOTE": "from-env"}
 
 
 def test_CFG_02_a_variable_of_the_environment_named_like_a_setting_sets_nothing(configured):
-    """CFG-02: the variables settings are read from (permissions' PERMISSIONS_SUDO, git-workspace's
-    REPO_URL and BASE_BRANCH, the target branch, …) set in the environment: no plugin runs for them,
+    """CFG-02: the variables settings are read from (plugins' BY_SETTINGS_STRICT and A_PLUGIN_COMMAND, the
+    sandbox's own REPO_URL, the target branch, …) set in the environment: no plugin runs for them,
     and the sandbox gets none of them."""
     done = configured.run("--project", "p", **LEAKED).ok()
     assert done.plugins == [], done.plugins
@@ -114,22 +118,22 @@ def test_CFG_02_a_dotenv_file_in_the_directory_started_from_or_in_the_checkout_s
 
 
 def test_CFG_02_a_runs_set_of_a_settings_variable_is_taken(configured):
-    """CFG-02 (with AUTH-08): `--set PERMISSIONS_SUDO=1`, a setting's variable, is that run's setting."""
-    configured.projects["p"]["plugins"] = {"permissions": {"tools": ["apt"]}}
-    done = configured.run("--project", "p", "--set", "PERMISSIONS_SUDO=1").ok()
-    assert done.env.get("PERMISSIONS_SUDO") == "1", done.env
+    """CFG-02 (with AUTH-08): `--set BY_SETTINGS_STRICT=1`, a setting's variable, is that run's setting."""
+    configured.projects["p"]["plugins"] = {BY_SETTINGS: {"tools": ["apt"]}}
+    done = configured.run("--project", "p", "--set", "BY_SETTINGS_STRICT=1").ok()
+    assert done.env.get("BY_SETTINGS_STRICT") == "1", done.env
 
 
 # --- CFG-03, CFG-21: --project ---------------------------------------------------------------------
 
 def test_CFG_03_project_uses_the_projects_file_whatever_PROJECT_CONFIG_FILE_names(configured, sb):
     """CFG-03: `--project p` with PROJECT_CONFIG_FILE naming another project file: projects/p.json."""
-    configured.projects["p"]["plugins"] = {"permissions": {"tools": ["apt"]}}
+    configured.projects["p"]["plugins"] = {BY_SETTINGS: {"tools": ["apt"]}}
     other = sb.tmp / "other.json"
-    other.write_text(json.dumps({"group": "g", "plugins": {"permissions": {"tools": ["npm"]}}}))
+    other.write_text(json.dumps({"group": "g", "plugins": {BY_SETTINGS: {"tools": ["npm"]}}}))
     done = configured.run("--project", "p", PROJECT_CONFIG_FILE=str(other)).ok()
     assert used_project_file(done) == str(configured.dir / "projects/p.json")
-    assert done.env.get("PERMISSIONS_TOOLS") == "apt"
+    assert done.env.get("BY_SETTINGS_TOOLS") == "apt"
 
 
 @pytest.mark.parametrize("name", ["nope", "a/b", ".hidden", "..", ""])
@@ -148,16 +152,16 @@ def test_CFG_21_a_project_with_no_file_stops_the_run_naming_the_file(configured,
 
 def test_CFG_22_group_starts_the_groups_own_run_with_no_project_file_whatever_PROJECT_CONFIG_FILE_names(configured):
     """CFG-22: `--group g` with PROJECT_CONFIG_FILE naming a project of the group, with a repo: the
-    group's run, no project file read, no repo (CFG-04: the project file's `repo`), and git-workspace
-    does not run."""
+    group's run, no project file read, no repo (CFG-04: the project file's `repo`), and a plugin
+    that only the project's file switches on does not run."""
     configured.projects["p"]["repo"] = "https://example.com/p.git"  # CFG-04: the project file's own
-    configured.projects["p"]["plugins"] = {"permissions": {"tools": ["apt"]}}
+    configured.projects["p"]["plugins"] = {BY_SETTINGS: {"tools": ["apt"]}}
     configured.write()
     done = configured.run("--group", "g", PROJECT_CONFIG_FILE=str(configured.dir / "projects/p.json")).ok()
     assert "🗂️  Project group: g" in done.stdout, done.stdout
     assert PROJECT_LINE not in done.stdout
-    assert not done.env.get("REPO_URL") and "PERMISSIONS_TOOLS" not in done.env, done.env
-    assert "git-workspace" not in done.plugins
+    assert not done.env.get("REPO_URL") and "BY_SETTINGS_TOOLS" not in done.env, done.env
+    assert BY_SETTINGS not in done.plugins
 
 
 def test_CFG_23_a_group_that_is_not_one_of_the_systems_stops_the_run_naming_the_groups_there(configured):
@@ -173,10 +177,10 @@ def test_CFG_11_PROJECT_CONFIG_FILE_is_the_project_file_without_project_or_group
     """CFG-11: a file outside the projects directory, named by PROJECT_CONFIG_FILE: the project file."""
     configured.write()
     mine = sb.tmp / "mine.json"
-    mine.write_text(json.dumps({"group": "g", "plugins": {"permissions": {"tools": ["pip"]}}}))
+    mine.write_text(json.dumps({"group": "g", "plugins": {BY_SETTINGS: {"tools": ["pip"]}}}))
     done = configured.run(write=False, PROJECT_CONFIG_FILE=str(mine)).ok()
     assert used_project_file(done) == str(mine)
-    assert done.env.get("PERMISSIONS_TOOLS") == "pip"
+    assert done.env.get("BY_SETTINGS_TOOLS") == "pip"
 
 
 @pytest.mark.parametrize("what", ["missing", "a directory"])
@@ -217,15 +221,15 @@ def test_CFG_08_a_git_url_or_none_is_taken(configured, repo):
 
 CASES = {
     # file: (where the key is put, the key, a word of the file it belongs in)
-    "agent in the project file": ("project", {"agent": "claude"}, "agent", "group"),
+    "agent in the project file": ("project", {"agent": AN_AGENT}, "agent", "group"),
     "agentVersion in the project file": ("project", {"agentVersion": "1.2.3"}, "agentVersion", "profile"),
     "a role's targetBranch in the group's file": ("group", {"targetBranch": "dev"}, "targetBranch", "role"),
     "a project's repo in the role's part": ("role", {"repo": "https://x/r.git"}, "repo", "project"),  # CFG-04: the sandbox's own
     "a group's branchPrefix in the project file": ("project", {"branchPrefix": "x"}, "branchPrefix", "group"),  # SET-23
     "a role's orchestrates in the group's file": ("group", {"orchestrates": True}, "orchestrates", "role"),  # ORC-222
     "a group's agentProfile in settings.json": ("system", {"agentProfile": "p"}, "agentProfile", "group"),
-    "a group's branchGuard in the project file": ("project", {"plugins": {"git-workspace": {"branchGuard": False}}}, "branchGuard", "group"),
-    "a profile's auth outside a profile in settings.json": ("system", {"agents": {"claude": {"auth": "tok"}}}, "auth", "profile"),
+    "a group's setting of a plugin in the project file": ("project", {"plugins": {A_PLUGIN: {"groupNote": "x"}}}, "groupNote", "group"),
+    "a profile's auth outside a profile in settings.json": ("system", {"agents": {AN_AGENT: {"auth": "tok"}}}, "auth", "profile"),
 }
 
 
@@ -247,15 +251,14 @@ def test_CFG_18_a_setting_in_another_file_than_its_owner_declares_refuses_the_fi
 UNDECLARED = {
     # file: (where the key is put, the setting, the undeclared key)
     "top level of the group's file": ("group", {"noSuchKey": 1}, "noSuchKey"),
-    "a plugin's section in the group's file": ("group", {"plugins": {"git-workspace": {"noSuchKey": 1}}}, "noSuchKey"),
+    "a plugin's section in the group's file": ("group", {"plugins": {A_PLUGIN: {"noSuchKey": 1}}}, "noSuchKey"),
     "top level of the role's part": ("role", {"noSuchKey": 1}, "noSuchKey"),
-    "a plugin's section in the role's part": ("role", {"plugins": {"permissions": {"noSuchKey": 1}}}, "noSuchKey"),
+    "a plugin's section in the role's part": ("role", {"plugins": {BY_SETTINGS: {"noSuchKey": 1}}}, "noSuchKey"),
     "top level of settings.json": ("system", {"noSuchKey": 1}, "noSuchKey"),
-    "an agent's section in settings.json": ("system", {"agents": {"claude": {"noSuchKey": 1}}}, "noSuchKey"),
-    "a plugin's section in settings.json": ("system", {"plugins": {"github": {"noSuchKey": 1}}}, "noSuchKey"),
-    # SET-23: the group's branchPrefix is the sandbox's own now, git-workspace declares none
-    "git-workspace's branchPrefix left in the group's file": ("group", {"plugins": {"git-workspace": {"branchPrefix": "old"}}},
-                                                              "branchPrefix"),
+    "an agent's section in settings.json": ("system", {"agents": {AN_AGENT: {"noSuchKey": 1}}}, "noSuchKey"),
+    "a plugin's section in settings.json": ("system", {"plugins": {ANOTHER_PLUGIN: {"noSuchKey": 1}}}, "noSuchKey"),
+    # SET-23: the group's branchPrefix is the sandbox's own, no plugin declares one
+    "a branchPrefix left in a plugin's section of the group's file": ("group", {"plugins": {A_PLUGIN: {"branchPrefix": "old"}}}, "branchPrefix"),
 }
 
 
@@ -283,8 +286,8 @@ def test_CFG_26_a_key_no_owner_declares_outside_the_project_file_refuses_it_nami
 
 @pytest.mark.parametrize("setting", [
     {"noSuchKey": 1},
-    {"agents": {"claude": {"noSuchKey": 1}}},
-    {"plugins": {"git-workspace": {"noSuchKey": 1}}},
+    {"agents": {AN_AGENT: {"noSuchKey": 1}}},
+    {"plugins": {A_PLUGIN: {"noSuchKey": 1}}},
     {"plugins": {"no-such-plugin": {"x": 1}}},
 ], ids=["top-level", "agent-section", "plugin-section", "unknown-plugin"])
 def test_CFG_27_a_key_no_owner_declares_in_the_project_file_does_not_refuse_it(configured, setting):

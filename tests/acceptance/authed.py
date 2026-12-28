@@ -16,7 +16,7 @@ BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth
 TOK = {"tok": {"type": "claude-token", "token": "t"}}
 
 # What a run reads of its checkout; the copy's .venv is this one's.
-PARTS = ("src", "plugins", "agents", "drivers/cli", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
+PARTS = ("src", "plugins", "agents", "drivers", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
 IGNORE = shutil.ignore_patterns("__pycache__", "tests", "node_modules", ".venv", "dist")
 
 # A plugin's host stage writing its environment to $LOG (a JSON line per stage), and its view's

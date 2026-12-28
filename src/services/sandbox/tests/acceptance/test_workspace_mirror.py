@@ -13,11 +13,12 @@ import subprocess
 import sys
 
 import pytest
+
+from acceptance.interfaces_fixtures import BASE
 from support.harness import REPO, FakeDocker
 from acceptance.services import agents_creates, host_environment
 
 
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
 # Asks for the mirror in its turn, and says what it and its later hooks saw: the volume it is answered (MIR-08), where that is on this
 # machine (`at()`: MIR-01's place, which no hook is told: the test's own knowledge), and whether its environment names that place.

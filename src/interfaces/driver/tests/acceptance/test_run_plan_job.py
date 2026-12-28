@@ -13,6 +13,8 @@ import sys
 
 import pytest
 
+from support.standins import AN_AGENT
+
 from support.harness import load
 from support.records import put_beside
 
@@ -93,10 +95,10 @@ def test_USR_01_USR_02_a_driver_opens_none_of_the_users_files_for_a_run_and_hand
 def test_USR_02_USR_04_SVC_41_the_service_has_the_users_executor_work_the_plan_out_from_what_the_driver_handed_it(planned, kind):
     """USR-02, USR-04, SVC-41 (ARCHITECTURE.md's table of jobs): the job `plan`, without arguments, with a time limit, and as nobody: it is handed no token and no run's environment; its input is JSON that has the run's arguments, the environment the run is started with,
     of a run that is resumed its record, and the project's file that another run's record names (INST-138). While it is worked out there is no session of the run."""
-    marker, own, elsewhere = f"of-the-driver-{secrets.token_hex(6)}", f"claude-code/20261226-{RUN_ID}-{secrets.token_hex(4)}", f"/nowhere/{secrets.token_hex(6)}.json"
-    put_beside(planned.sb.home, "0d0d0d", {"agent": "claude", "profile": "p", "created": "20261220", "branch": "claude-code/20261220-0d0d0d", "file": elsewhere})
+    marker, own, elsewhere = f"of-the-driver-{secrets.token_hex(6)}", f"an-agent/20261226-{RUN_ID}-{secrets.token_hex(4)}", f"/nowhere/{secrets.token_hex(6)}.json"
+    put_beside(planned.sb.home, "0d0d0d", {"agent": AN_AGENT, "profile": "p", "created": "20261220", "branch": "an-agent/20261220-0d0d0d", "file": elsewhere})
     if kind == "resume":
-        put_beside(planned.sb.home, RUN_ID, {"agent": "claude", "profile": "p", "created": "20261220", "branch": own, "project": "p", "role": "r", "works_on": own, "parent": ""})
+        put_beside(planned.sb.home, RUN_ID, {"agent": AN_AGENT, "profile": "p", "created": "20261220", "branch": own, "project": "p", "role": "r", "works_on": own, "parent": ""})
     with planned.asking(kind, READER_MARKER=marker) as asked:
         job = asked.planning()
         assert job["args"] == [] and not job["tokens"] and not job.get("env"), f"SVC-41, SVC-44, SVC-45: the job `plan` is handed {({k: job.get(k) for k in ('args', 'tokens', 'env')})}"
@@ -137,7 +139,7 @@ def test_INST_138_USR_02_the_plan_says_of_a_project_whose_file_is_elsewhere_whet
     """INST-138, USR-02: of the projects' files that the runs' records name, the plan says which are there (`known`), by which the service tells old images: the user's executor looks, no driver."""
     there, gone = planned.file(planned.sb.tmp / "elsewhere/there.json", "{}"), planned.sb.tmp / "elsewhere/gone.json"
     for run_id, file in (("0d0d0d", there), ("0e0e0e", gone)):
-        put_beside(planned.sb.home, run_id, {"agent": "claude", "profile": "p", "created": "20261220", "branch": f"claude-code/20261220-{run_id}", "file": str(file)})
+        put_beside(planned.sb.home, run_id, {"agent": AN_AGENT, "profile": "p", "created": "20261220", "branch": f"an-agent/20261220-{run_id}", "file": str(file)})
     known = planned.plan()["run"]["known"]
     assert known["files"] == {str(there): True, str(gone): False} and known["projects"] == ["p"] and known["groups"] == ["g"], f"INST-138: {known}"
 
@@ -149,9 +151,12 @@ def test_DEV_80_DEV_83_USR_02_a_run_whose_plan_has_a_demo_holds_its_branch_again
     planned.sb.env["CHANGED"] = str(planned.sb.tmp / "changed")
     more = planned.more
 
+    planned.copy.plugin("has-a-demo", {"title": "has-a-demo", "priority": 60, "scope": "project", "demo": ["command"], "settings": [{"key": "command", "type": "string", "label": "Command"}]},
+                        "def register(api):\n    pass\n")
+
     def with_a_demo():
         more()
-        planned.configured.projects["p"]["plugins"].update({"waits": {"enabled": True}, "dev-server": {"enabled": True, "command": "serve", "port": 5173}})
+        planned.configured.projects["p"]["plugins"].update({"waits": {"enabled": True}, "has-a-demo": {"enabled": True, "command": "serve"}})
         planned.configured.roles["r"]["demo"] = True
     planned.more = with_a_demo
     planned.write()
@@ -183,16 +188,19 @@ def test_DEV_81_DEV_83_ORC_235_a_resumed_groups_run_holds_the_branch_that_its_re
     planned.sb.env["CHANGED"] = str(planned.sb.tmp / "changed")
     more = planned.more
 
+    planned.copy.plugin("has-a-demo", {"title": "has-a-demo", "priority": 60, "scope": "project", "demo": ["command"], "settings": [{"key": "command", "type": "string", "label": "Command"}]},
+                        "def register(api):\n    pass\n")
+
     def with_a_demo():
         more()
         c = planned.configured
         c.projects["p"]["repo"] = "https://github.com/o/p.git"
-        c.projects["p"]["plugins"].update({"waits": {"enabled": True}, "dev-server": {"enabled": True, "command": "serve", "port": 5173}})
+        c.projects["p"]["plugins"].update({"waits": {"enabled": True}, "has-a-demo": {"enabled": True, "command": "serve"}})
         c.roles["r"]["demo"] = True
         c.roles["lead"] = {"demo": True, "groupSettings": {"g": {"orchestrates": True}}}
     planned.more = with_a_demo
     planned.write()
-    put_beside(planned.sb.home, "0d0d0d", {"agent": "claude", "profile": "p", "created": "20261220", "branch": "claude-code/20261220-0d0d0d", "project": "p", "group": "g", "role": "lead", "works_on": "fix/x", "parent": "",
+    put_beside(planned.sb.home, "0d0d0d", {"agent": AN_AGENT, "profile": "p", "created": "20261220", "branch": "an-agent/20261220-0d0d0d", "project": "p", "group": "g", "role": "lead", "works_on": "fix/x", "parent": "",
                                            "on": {"project": "p", "branch": "fix/x"}})
 
     def drive(asks: str):
@@ -220,7 +228,7 @@ def test_DEV_81_DEV_83_ORC_235_a_resumed_groups_run_holds_the_branch_that_its_re
 def test_SET_75_ORC_86_USR_02_a_resumed_run_goes_on_with_the_model_and_effort_its_record_has(planned, picked, asked, wanted):
     """SET-75, ORC-86, USR-02: the run's record says on which model it was started and what was picked in its composer since: its resumed session has the model last picked, else the one it was started on, and the effort last picked, else the one that
     the resume asks for. The driver hands over none of it but that effort: the record is the service's, and goes to the user's executor with the job."""
-    put_beside(planned.sb.home, RUN_ID, {"agent": "claude", "profile": "p", "created": "20261220", "branch": f"claude-code/20261220-{RUN_ID}", "project": "p", "role": "r", "works_on": f"claude-code/20261220-{RUN_ID}",
+    put_beside(planned.sb.home, RUN_ID, {"agent": AN_AGENT, "profile": "p", "created": "20261220", "branch": f"an-agent/20261220-{RUN_ID}", "project": "p", "role": "r", "works_on": f"an-agent/20261220-{RUN_ID}",
                                          "parent": "", "model": "of-the-start", **({"picked": picked} if picked else {})})
     script = of_the_plan.DRIVE.format(src=str(planned.copy.root / "src")).replace('held.run("p", kind, run_id, role="r")', f'held.run("p", kind, run_id, role="r", effort={asked!r})')
     done = subprocess.run([sys.executable, "-c", script, "resume", RUN_ID], cwd=planned.sb.cwd, env=planned.sb._env({}), capture_output=True, text=True, timeout=90)
@@ -331,9 +339,9 @@ def test_SEC_129_SVC_27_nobody_but_the_driver_has_the_users_executor_work_a_plan
     the user's executor is asked nothing for it: the first job it is sent is that of the driver's own start after them all."""
     start, other = planned.captured(), "0d0d0d-aaaaaaaa"
     with planned.asking(READER_MARKER="the-drivers-own") as asked:
-        opened = open_run(planned.sb.home, other, {"RUN_ID": "0d0d0d", "AGENT": "claude", "ENABLED_PLUGINS": "reader"}, SANDBOX[1])
+        opened = open_run(planned.sb.home, other, {"RUN_ID": "0d0d0d", "AGENT": AN_AGENT, "ENABLED_PLUGINS": "reader"}, SANDBOX[1])
         assert "ok" in opened, opened
-        for identity in (f"plugin:reader@{other}", f"agent:claude@{other}", "plugin:reader", "agent:claude", f"container@{other}", f"executor@{other}", "executor", "holder@0a1b2c3d"):
+        for identity in (f"plugin:reader@{other}", f"agent:{AN_AGENT}@{other}", "plugin:reader", f"agent:{AN_AGENT}", f"container@{other}", f"executor@{other}", "executor", "holder@0a1b2c3d"):
             said = ask(planned.sb.home, "start", start, identity, name=SANDBOX[1])
             error = said.get("error") or {}
             assert error.get("kind") == "refused" and identity.split("@")[0] in error.get("message", "") and "start" in error["message"], f"SVC-27: {identity}'s start is answered {said}"

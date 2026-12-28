@@ -4,7 +4,8 @@ environment variable that names another place (PLUGIN_ROOT, AGENT_ROOT): in a ru
 it, and in the project's view, as the polling service's jobs make it."""
 import subprocess
 
-from support.harness import REPO
+from support.standins import AGENTS, AN_AGENT
+from acceptance.interfaces_fixtures import BY_SETTINGS
 
 from interfaces.driver.host import views
 
@@ -19,28 +20,28 @@ def register(api):
 
 def elsewhere(sb):
     """A directory of plugins and one of agents outside the checkout, each named like a shipped one
-    (permissions, claude), and a plugin of its own (stranger): code that marks $MARK when loaded."""
+    (BY_SETTINGS, AN_AGENT), and a plugin of its own (stranger): code that marks $MARK when loaded."""
     plugins, agents = sb.tmp / "elsewhere/plugins", sb.tmp / "elsewhere/agents"
-    for name in ("permissions", "stranger"):
+    for name in (BY_SETTINGS, "stranger"):
         (plugins / name).mkdir(parents=True)
         (plugins / name / "plugin.json").write_text('{"title": "%s", "scope": "project", "enabledBy": "settings", '
-                                                    '"settings": [{"key": "sudo", "type": "boolean"}]}' % name)
+                                                    '"settings": [{"key": "strict", "type": "boolean"}]}' % name)
         (plugins / name / "plugin.py").write_text(MARKING.format(what=f"plugin {name}"))
-    (agents / "claude").mkdir(parents=True)
-    (agents / "claude/agent.json").write_text((REPO / "agents/claude/agent.json").read_text())  # its settings as declared
-    (agents / "claude/agent.py").write_text(MARKING.format(what="agent claude"))
+    (agents / AN_AGENT).mkdir(parents=True)
+    (agents / AN_AGENT / "agent.json").write_text((AGENTS / AN_AGENT / "agent.json").read_text())  # its settings as declared
+    (agents / AN_AGENT / "agent.py").write_text(MARKING.format(what=f"agent {AN_AGENT}"))
     return plugins, agents
 
 
 def test_SEC_28_a_run_runs_no_plugin_code_from_where_PLUGIN_ROOT_names(configured, sb):
-    """SEC-28: PLUGIN_ROOT names a directory whose permissions plugin.py marks its loading: the run
-    loads none of it, and runs the checkout's permissions plugin (which hands the sandbox its sudo)."""
+    """SEC-28: PLUGIN_ROOT names a directory whose by-settings plugin.py marks its loading: the run
+    loads none of it, and runs the checkout's plugin of that name (which hands the sandbox its setting)."""
     plugins, _ = elsewhere(sb)
     mark = sb.tmp / "mark"
-    configured.projects["p"]["plugins"] = {"permissions": {"sudo": True}}
+    configured.projects["p"]["plugins"] = {BY_SETTINGS: {"strict": True}}
     done = configured.run("--project", "p", PLUGIN_ROOT=str(plugins), MARK=str(mark)).ok()
     assert not mark.exists(), mark.read_text()
-    assert "permissions" in done.plugins and done.env.get("PERMISSIONS_SUDO") == "1", done.env
+    assert BY_SETTINGS in done.plugins and done.env.get("BY_SETTINGS_STRICT") == "1", done.env
 
 
 def test_SEC_28_a_plugin_only_where_PLUGIN_ROOT_names_is_never_loaded(configured, sb):
@@ -48,20 +49,20 @@ def test_SEC_28_a_plugin_only_where_PLUGIN_ROOT_names_is_never_loaded(configured
     not loaded, whether the run goes on without it or stops."""
     plugins, _ = elsewhere(sb)
     mark = sb.tmp / "mark"
-    configured.projects["p"]["plugins"] = {"stranger": {"sudo": True}}
+    configured.projects["p"]["plugins"] = {"stranger": {"strict": True}}
     done = configured.run("--project", "p", PLUGIN_ROOT=str(plugins), MARK=str(mark))
     assert not mark.exists(), mark.read_text()
     assert "stranger" not in (done.plugins or []), done.said
 
 
 def test_SEC_28_a_run_runs_no_agent_code_from_where_AGENT_ROOT_names(configured, sb):
-    """SEC-28: AGENT_ROOT names a directory whose claude agent.py marks its loading: the run loads none
-    of it and runs the checkout's claude agent."""
+    """SEC-28: AGENT_ROOT names a directory whose agent.py of the same name marks its loading: the run loads none
+    of it and runs the checkout's agent."""
     _, agents = elsewhere(sb)
     mark = sb.tmp / "mark"
     done = configured.run("--project", "p", AGENT_ROOT=str(agents), MARK=str(mark)).ok()
     assert not mark.exists(), mark.read_text()
-    assert "🤖 Agent: claude" in done.stdout and done.build_args.get("AGENT") == "claude"
+    assert f"🤖 Agent: {AN_AGENT}" in done.stdout and done.build_args.get("AGENT") == AN_AGENT
 
 
 def test_SEC_28_the_projects_view_runs_no_plugin_code_from_where_PLUGIN_ROOT_names(configured, sb):
@@ -69,7 +70,7 @@ def test_SEC_28_the_projects_view_runs_no_plugin_code_from_where_PLUGIN_ROOT_nam
     register(api)), with PLUGIN_ROOT naming that directory: none of its code is loaded."""
     plugins, _ = elsewhere(sb)
     mark = sb.tmp / "mark"
-    configured.projects["p"]["plugins"] = {"permissions": {"sudo": True}, "stranger": {"sudo": True}}
+    configured.projects["p"]["plugins"] = {BY_SETTINGS: {"strict": True}, "stranger": {"strict": True}}
     configured.write()
     env = sb._env({"PLUGIN_ROOT": str(plugins), "MARK": str(mark)})
     env.pop("PROJECT_CONFIG_FILE", None)

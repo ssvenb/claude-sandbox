@@ -25,6 +25,8 @@ from pathlib import Path
 
 import pytest
 
+from support.standins import AN_AGENT
+
 from support.harness import FakeDocker
 
 from acceptance import google_stub
@@ -128,7 +130,7 @@ class Planned:
         c.projects = {"p": {"group": "g", "plugins": {"reader": {"enabled": True, "auth": "w1", "greeting": greeting,
                                                                       "vaults": [{"name": "deep", "auth": "w3"}]}}}}
         c.roles = {"r": {"briefing": briefing}}
-        c.auth = {"tok": {"type": "claude-token", "token": AGENTS}, "w1": {"type": "widget-key", "key": key},
+        c.auth = {"tok": {"type": "an-agent-token", "token": AGENTS}, "w1": {"type": "widget-key", "key": key},
                   "w3": {"type": "widget-key", "key": "of-a-vault"}, "nobodys": {"type": "widget-key", "key": OTHER}}
         self.more()
         c.write()
@@ -341,7 +343,7 @@ def test_USR_03_the_plan_holds_only_the_entries_the_run_names_and_the_files_its_
 
 def test_USR_03_a_host_file_of_the_runs_agent_is_in_the_plan_too(planned):
     """USR-03: the manifest of the run's agent declares a host file: its hook finds it at the plan's path."""
-    file = planned.copy.agents / "claude/agent.json"
+    file = planned.copy.agents / AN_AGENT / "agent.json"
     manifest = json.loads(file.read_text())
     mine = planned.file(planned.sb.tmp / "agents-own.txt", "of-the-agent")
     file.write_text(json.dumps({**manifest, "hostFiles": [*manifest.get("hostFiles", []),
@@ -431,7 +433,7 @@ def test_SEC_91_the_plan_its_tokens_and_its_environment_are_on_no_command_line_a
         found = planned.logged(session)
     home = planned.sb.home
     [run] = {p.name for p in (home / STATE / "plugin-data/runs").glob(f"{RUN_ID}-*")} or {None}
-    identities = ["driver", "executor", f"holder@{session}", *([f"executor@{run}", f"agent:claude@{run}", f"plugin:reader@{run}"] if run else [])]
+    identities = ["driver", "executor", f"holder@{session}", *([f"executor@{run}", f"agent:{AN_AGENT}@{run}", f"plugin:reader@{run}"] if run else [])]
     in_files = {"the agent's token": AGENTS, "the entry's file": PEM, "the host file": FILE, "the host directory's file": DEEP}
     secrets = {**in_files, "the entry's key": KEY, **{f"the token of {i}": token(home, i).rpartition(".")[2] for i in identities}}
     calls = "\n".join(json.dumps(c) for c in FakeDocker(planned.sb.tmp / "fake-docker").calls() if c[0] != "create")
@@ -551,7 +553,7 @@ def test_USR_11_where_the_file_is_not_there_the_variable_stays_as_the_users_envi
 
 # --- USR-12, USR-13, USR-14: a federated Google credential ----------------------------------------------------------------------
 
-# A hook that mints by whatever Google credential the plan has, with Google's own library, as token-auth's and gcp-vm's do: once, or again and again until $UNTIL is there. It says each token, and each place it found the credential to name.
+# A hook that mints by whatever Google credential the plan has, with Google's own library: once, or again and again until $UNTIL is there. It says each token, and each place it found the credential to name.
 MINTS = '''
 import json, os, time
 
@@ -790,21 +792,21 @@ def agents_open_run(planned, kind="run", **env) -> tuple[dict, dict]:
 
 @pytest.mark.parametrize("where", ["by-default", "configured", "a-link"])
 def test_USR_17_the_agent_service_is_handed_the_paths_of_the_agents_userFiles_and_the_plan_has_nothing_of_them(planned, where):
-    """USR-17: the plan has where the files and directories of the user's own agent are that the run's agent declares in `userFiles`: at their default place under HOME, or where its setting has them, as written: a ~/.claude that is a link is named, not
+    """USR-17: the plan has where the files and directories of the user's own agent are that the run's agent declares in `userFiles`: at their default place under HOME, or where its setting has them, as written: a directory that is a link is named, not
     where it leads; with the kind and what may be written. The run's process hands them to the agent service with the run (`agent_files`); neither the start nor anything the hook finds holds what they hold."""
     home, login, config = planned.sb.home, f"secret-{os.urandom(12).hex()}", f"secret-{os.urandom(12).hex()}"
-    folder = home / ".claude"
+    folder = home / ".an-agent"
     if where == "a-link":
-        (home / "dotfiles/claude").mkdir(parents=True)
-        folder.symlink_to(home / "dotfiles/claude")
+        (home / "dotfiles/its").mkdir(parents=True)
+        folder.symlink_to(home / "dotfiles/its")
     elif where == "configured":
-        folder = planned.sb.tmp / "claude-elsewhere"
-        planned.configured.system["agents"]["claude"]["homeDir"] = str(folder)
+        folder = planned.sb.tmp / "elsewhere-its"
+        planned.configured.system["agents"][AN_AGENT]["dir"] = str(folder)
         planned.write()
-    planned.file(folder / ".credentials.json", json.dumps({"claudeAiOauth": {"accessToken": login}}))
-    planned.file(home / ".claude.json", json.dumps({"mcpServers": {"x": {"env": {"KEY": config}}}}))
+    planned.file(folder / "login.json", json.dumps({"token": login}))
+    planned.file(home / ".an-agent.json", json.dumps({"mcpServers": {"x": {"env": {"KEY": config}}}}))
     plan, opened = agents_open_run(planned)
-    wanted = [{"path": str(folder), "kind": "directory", "writes": [".credentials.json"]}, {"path": str(home / ".claude.json"), "kind": "file", "writes": []}]
+    wanted = [{"path": str(folder), "kind": "directory", "writes": ["login.json"]}, {"path": str(home / ".an-agent.json"), "kind": "file", "writes": []}]
     assert plan["user"].get("agent_files") == wanted, f"USR-17: the plan's `user` has {plan['user'].get('agent_files')}"
     assert opened.get("agent_files") == wanted, f"USR-17: the agent service is handed {opened.get('agent_files')}"
     for secret in (login, config):

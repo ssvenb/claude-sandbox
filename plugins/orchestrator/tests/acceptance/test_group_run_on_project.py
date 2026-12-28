@@ -12,6 +12,10 @@ import re
 
 import pytest
 
+from support.standins import ANOTHER_PLUGIN, AN_AGENT
+
+from acceptance.interfaces_fixtures import BY_SETTINGS
+
 from acceptance.forger import FORGER, OPERATIONS
 
 REPO_P = "https://example.com/o/p.git"
@@ -20,18 +24,17 @@ REPO_Q = "https://example.com/o/q.git"
 
 @pytest.fixture
 def lead(configured):
-    """Group g of projects p (repo REPO_P, a permissions tool and project-setup's tools of its own,
-    git-workspace on) and q (repo REPO_Q); group h of project x; role r orchestrates g (ORC-222),
+    """Group g of projects p (repo REPO_P, a plugin's tools of its own,
+    a plugin on) and q (repo REPO_Q); group h of project x; role r orchestrates g (ORC-222),
     role coder does not."""
     configured.system["groups"] = ["g", "h"]
-    configured.groups["h"] = {"agentProfile": "p"}
+    configured.groups["h"] = {"agent": AN_AGENT, "agentProfile": "p"}
     configured.roles = {"r": {"groupSettings": {"g": {"orchestrates": True}}}, "coder": {}}
     configured.projects = {
         "p": {"group": "g", "repo": REPO_P, "plugins": {
-            "git-workspace": {"enabled": True},
-            "permissions": {"tools": ["apt"]},
-            "project-setup": {"tools": ["ruff"]}}},
-        "q": {"group": "g", "repo": REPO_Q, "plugins": {"git-workspace": {"enabled": True}}},
+            ANOTHER_PLUGIN: {"enabled": True},
+            BY_SETTINGS: {"tools": ["apt"]}}},
+        "q": {"group": "g", "repo": REPO_Q, "plugins": {ANOTHER_PLUGIN: {"enabled": True}}},
         "x": {"group": "h", "repo": "https://example.com/o/x.git"},
     }
     return configured
@@ -106,43 +109,43 @@ def test_CFG_24_project_and_group_with_a_role_that_does_not_orchestrate_the_grou
 
 def test_CFG_22_ORC_52_group_without_project_is_still_the_groups_own_run_with_no_project_file(lead):
     """CFG-22, ORC-52: `--group g --role r` without --project: the group's own run, no project file, no
-    repo, none of p's settings (its permissions tool, project-setup's tools), git-workspace not run."""
+    repo, none of p's settings (its plugin's tools), its plugins not run."""
     done = lead.run("--group", "g", "--role", "r").ok()
     assert "📄 Project config: " not in done.stdout, done.stdout
-    assert not done.env.get("REPO_URL") and "PERMISSIONS_TOOLS" not in done.env, done.env
-    assert "git-workspace" not in done.plugins, done.plugins
+    assert not done.env.get("REPO_URL") and "BY_SETTINGS_TOOLS" not in done.env, done.env
+    assert ANOTHER_PLUGIN not in done.plugins, done.plugins
 
 
 # --- ORC-231, ORC-50, ORC-238: the run on the project ---------------------------------------------
 
 def test_ORC_231_ORC_50_ORC_238_the_groups_run_on_p_gets_ps_repo_its_branch_and_ps_settings(lead):
     """ORC-231, ORC-50: `--group g --role r --project p --branch feature/a`: the run has p's repo
-    (REPO_URL, git-workspace runs to clone it into /workspace), works on feature/a (RUN_BRANCH), and is
-    configured as r's run on p: p's file read (its permissions tool, project-setup's tools).
+    (REPO_URL, and the plugin that p switches on runs), works on feature/a (RUN_BRANCH), and is
+    configured as r's run on p: p's file read (its plugin's tools).
     ORC-238 (PLG-59): though no plugin enabled for p provides forge.create-branch."""
     done = lead.run(*on_p("--branch", "feature/a", "--run-id", "0c0003"))
     assert done.returncode == 0, f"the group's run on p was refused (exit {done.returncode}):\n{done.stderr}"
     assert done.env.get("REPO_URL") == REPO_P, done.env
     assert done.env.get("RUN_BRANCH") == "feature/a", done.env
-    assert "git-workspace" in done.plugins, done.plugins
-    assert done.env.get("PERMISSIONS_TOOLS") == "apt", done.env          # p's file: permissions
-    assert done.build_args.get("BUILD_TOOLS") == "ruff", done.build_args  # p's file: project-setup's tools
+    assert ANOTHER_PLUGIN in done.plugins, done.plugins
+    assert done.env.get("BY_SETTINGS_TOOLS") == "apt", done.env          # p's file: the plugin's value
+    assert done.build_args.get("BUILD_TOOLS") == "apt", done.build_args  # and its build arg
 
 
 # --- INST-33: the image's tag ---------------------------------------------------------------------
 
 def test_INST_33_the_groups_run_on_a_project_is_tagged_as_the_projects_image(lead):
     """INST-33: a project group's run started on p is no run "on no project": its image is tagged
-    claude-agent:claude-p-<hash of claude:project:p>, not the group's tag."""
+    claude-agent:an-agent-p-<hash of an-agent:project:p>, not the group's tag."""
     done = lead.run(*on_p("--run-id", "0c0005"))
     assert done.returncode == 0, f"the group's run on p was refused (exit {done.returncode}):\n{done.stderr}"
-    assert tags(done) == [expected_tag("claude", "p")], tags(done)
+    assert tags(done) == [expected_tag(AN_AGENT, "p")], tags(done)
 
 
 def test_INST_33_the_groups_run_on_no_project_keeps_the_groups_tag(lead):
-    """INST-33: `--group g --role r`, no project: claude-agent:claude-group-g-<hash>."""
+    """INST-33: `--group g --role r`, no project: claude-agent:an-agent-group-g-<hash>."""
     done = lead.run("--group", "g", "--role", "r").ok()
-    assert tags(done) == [expected_tag("claude", "g", group=True)], tags(done)
+    assert tags(done) == [expected_tag(AN_AGENT, "g", group=True)], tags(done)
 
 
 # --- ORC-233, ORC-234, ORC-239: what run.sh refuses --------------------------------------

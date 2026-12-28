@@ -15,13 +15,31 @@ from pathlib import Path
 import pytest
 from support.harness import FakeDocker
 from support.plugins import view_env, view_of
+from support.standins import AN_AGENT
 
-from acceptance.checkout import checkout
+from acceptance.checkout import stood_in
 from interfaces.driver.host import views
 from acceptance.services import agents_creates, needs_services, settings_of
 
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
-TOK = {"tok": {"type": "claude-token", "token": "t"}}
+BASE = {"agent": AN_AGENT, "agentVersion": "1.2.3", "agents": {AN_AGENT: {"mount": False, "auth": "tok"}}}
+# A plugin of the tests' own beside the stand-ins, switched on by its settings (PLG-04), which it hands the sandbox and the image.
+BY_SETTINGS = "by-settings"
+BY_ITS_SETTINGS = {"priority": 45, "scope": "project", "enabledBy": "settings", "settings": [
+    {"key": "tools", "type": "list", "label": "Tools"}, {"key": "strict", "env": "BY_SETTINGS_STRICT", "type": "boolean", "label": "Strict"},
+    {"key": "rule", "scope": "group", "type": "string", "label": "The group's rule"}]}
+HANDS_ON = """
+def register(api):
+    api.on_start(start)
+
+def start(run):
+    tools = " ".join(run.config(".tools", []) or [])
+    if tools:
+        run.pass_build_arg("BUILD_TOOLS", tools)
+        run.pass_value("BY_SETTINGS_TOOLS", tools)
+    if run.env.get("BY_SETTINGS_STRICT"):
+        run.pass_value("BY_SETTINGS_STRICT", run.env["BY_SETTINGS_STRICT"])
+"""
+TOK = {"tok": {"type": "an-agent-token", "token": "t"}}
 
 
 @pytest.fixture
@@ -30,9 +48,10 @@ def own_run(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the
     test's checkout; `.command` a run of that checkout's argv; `.run(config)` a run of that checkout, done (its docker calls in .calls);
     `.view(config)` the project's view, its jobs that checkout's."""
     needs_services()
-    copy = checkout(sb.tmp / "checkout")
+    copy = stood_in(sb.tmp / "checkout")
     if credentials_service is not None:  # its jobs (the view's catalog among them) are that checkout's
         credentials_service.root = copy.root
+    sb.roots(copy.plugins, copy.agents)
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     # The settings directory (SET-31) is where sb.config writes the sandbox's files: auth.json beside them.
@@ -94,14 +113,15 @@ class Configured:
     """This machine's settings, in the sandbox's settings directory (`dir`: ~/.config/claude-sandbox,
     the default, unless the test names another): its own (`system`), each project group's (`groups`),
     the roles (`roles`), the authentications (`auth`) and each project's file (`projects`). A run of
-    project "p" of group "g" as role "r", claude on profile "p" with auth.json's "tok", by default."""
+    project "p" of group "g" as role "r", the stand-in agent on profile "p" with auth.json's "tok", by default, from a checkout with the
+    stand-in plugins and agents (`checkout`), which a test may add to."""
 
-    def __init__(self, sb, short_tmp):
-        self.sb, self.tmp = sb, short_tmp
+    def __init__(self, sb, short_tmp, checkout):
+        self.sb, self.tmp, self.checkout = sb, short_tmp, checkout
         self.dir = sb.home / ".config/claude-sandbox"
-        self.system = {"groups": ["g"], "agents": {"claude": {
-            "homeMount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}
-        self.groups = {"g": {"agentProfile": "p"}}
+        self.system = {"groups": ["g"], "agents": {AN_AGENT: {
+            "mount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}
+        self.groups = {"g": {"agent": AN_AGENT, "agentProfile": "p"}}
         self.roles = {"r": {}}
         self.projects = {"p": {"group": "g"}}
         self.auth = dict(TOK)
@@ -125,34 +145,31 @@ class Configured:
         return where
 
     def run(self, *args, command=None, cwd=None, write=True, **env) -> Done:
-        """A run (`args`: run.sh's), as a session starts it: the driver interface's run of this checkout
+        """A run (`args`: run.sh's), as a session starts it: the driver interface's run of `checkout`
         (or `command`'s), against a Docker of no images, so that it builds."""
         if write:
             self.write()
         self.sb.docker()
         merged = self.sb._env(env)
-        proc = subprocess.run([*(command or runs_command()), *args], cwd=cwd or self.sb.cwd, env=merged,
+        proc = subprocess.run([*(command or self.checkout.command), *args], cwd=cwd or self.sb.cwd, env=merged,
                               capture_output=True, text=True, timeout=120, check=False)
         return Done(proc, FakeDocker(self.sb.tmp / "fake-docker").calls())
 
 
-def runs_command():
-    from interfaces.driver.host import runs
-    return runs.command()
-
-
 @pytest.fixture
-def configured(sb, short_tmp):
-    return Configured(sb, short_tmp)
+def configured(sb, short_tmp, own_checkout):
+    return Configured(sb, short_tmp, own_checkout)
 
 
 @pytest.fixture
 def own_checkout(sb, credentials_service):  # noqa: F811  the fixture, by name
     """A checkout of the test's own (acceptance/checkout.py), to add plugins and agents to; the
     credentials service's daemon runs in it."""
-    copy = checkout(sb.tmp / "checkout")
+    copy = stood_in(sb.tmp / "checkout")
+    copy.plugin(BY_SETTINGS, BY_ITS_SETTINGS, HANDS_ON)
     if credentials_service is not None:
         credentials_service.root = copy.root
+    sb.roots(copy.plugins, copy.agents)  # by whose manifests this process cuts a configuration into its files (sb.config)
     return copy
 
 

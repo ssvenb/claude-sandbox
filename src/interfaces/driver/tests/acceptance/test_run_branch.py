@@ -10,7 +10,8 @@ import datetime
 import json
 
 import pytest
-from support.harness import REPO
+
+from support.standins import AGENTS, AN_AGENT, A_PLUGIN
 
 SEEN = ("REPO_URL", "BRANCH_PREFIX", "RUN_BRANCH", "ORCHESTRATES", "RUN_ID")
 
@@ -21,7 +22,7 @@ def register(api):
     api.on_start(lambda run: open(run.env["PROBE_LOG"], "a").write(json.dumps({k: run.env.get(k) for k in SEEN}) + "\\n"))
 """ % (SEEN,)
 
-CLAUDE_PREFIX = json.loads((REPO / "agents/claude/agent.json").read_text())["git"]["branchPrefix"]
+PREFIX = json.loads((AGENTS / AN_AGENT / "agent.json").read_text())["git"]["branchPrefix"]
 
 
 def today() -> set:
@@ -69,22 +70,22 @@ def test_CFG_04_the_project_files_repo_is_handed_every_stage_as_REPO_URL(probed)
     assert [s["REPO_URL"] for s in probed.seen()] == ["https://example.com/p.git"], probed.seen()
 
 
-def test_CFG_04_a_repo_in_git_workspaces_section_is_no_repo(probed):
-    """CFG-04: the repo comes from the project file's `repo` alone: `.plugins["git-workspace"].repo`
-    (where the plugin kept it before) gives the run no repo."""
-    probed.configured.projects["p"]["plugins"] = {"git-workspace": {"repo": "https://example.com/old.git"}}
+def test_CFG_04_a_repo_in_a_plugins_section_is_no_repo(probed):
+    """CFG-04: the repo comes from the project file's `repo` alone: one in a plugin's section
+    (where a plugin kept it before) gives the run no repo."""
+    probed.configured.projects["p"]["plugins"] = {A_PLUGIN: {"repo": "https://example.com/old.git"}}
     done = probed.run("--project", "p")
     assert "https://example.com/old.git" not in json.dumps(done.env), done.env
     assert not [s for s in probed.seen() if s.get("REPO_URL")], probed.seen()
 
 
-def test_CFG_28_a_repo_without_git_workspace_switched_on_starts_the_run_and_clones_nothing(configured):
-    """CFG-28 (with GW-01, PLG-05): a project naming a repo, git-workspace not switched on: the run
-    starts, refused nothing, and git-workspace (which clones) does not run."""
+def test_CFG_28_a_repo_without_a_plugin_that_clones_it_starts_the_run_and_clones_nothing(configured):
+    """CFG-28 (with PLG-05): a project naming a repo, no plugin switched on: the run
+    starts, refused nothing, and none (which might clone) runs."""
     configured.projects["p"]["repo"] = "https://example.com/p.git"
     done = configured.run("--project", "p").ok()
     assert done.env.get("REPO_URL") == "https://example.com/p.git", done.env
-    assert "git-workspace" not in done.plugins, done.plugins
+    assert done.plugins == [], done.plugins
 
 
 # --- SET-23, SET-78, SET-80: the run's own branch, worked out on the host -----------------------------
@@ -103,9 +104,9 @@ def test_SET_23_SET_78_SET_80_the_groups_branchPrefix_begins_the_runs_own_branch
 
 def test_SET_23_SET_78_without_a_group_prefix_the_agent_manifests_branchPrefix_and_no_BRANCH_PREFIX(probed):
     """SET-23: the group sets no branchPrefix: the run's own branch begins with the agent manifest's
-    (claude's claude-code), and no stage gets BRANCH_PREFIX (handed only where the group sets one)."""
+    (the stand-in's), and no stage gets BRANCH_PREFIX (handed only where the group sets one)."""
     done = probed.run("--project", "p", "--run-id", "0a1b2d").ok()
-    assert done.env.get("RUN_BRANCH") in {f"{CLAUDE_PREFIX}/{d}-0a1b2d" for d in today()}, done.env
+    assert done.env.get("RUN_BRANCH") in {f"{PREFIX}/{d}-0a1b2d" for d in today()}, done.env
     assert "BRANCH_PREFIX" not in done.env, done.env
     [seen] = probed.seen()
     assert seen["RUN_BRANCH"] == done.env["RUN_BRANCH"] and seen["BRANCH_PREFIX"] is None, seen
@@ -195,7 +196,7 @@ def orchestrating_h(probed, g_settings: dict):
     """Groups g and h; role r orchestrates h, and for g has `g_settings`: the group's runs of g and of
     h as r, done (h's the control: it does get ORCHESTRATES=1)."""
     probed.configured.system["groups"] = ["g", "h"]
-    probed.configured.groups["h"] = {"agentProfile": "p", "plugins": {"probe": {"enabled": True}}}
+    probed.configured.groups["h"] = {"agent": AN_AGENT, "agentProfile": "p", "plugins": {"probe": {"enabled": True}}}
     probed.configured.roles["r"] = {"groupSettings": {"g": g_settings, "h": {"orchestrates": True}}}
     on_g = probed.run("--group", "g", "--role", "r", scope="group")
     on_h = probed.run("--group", "h", "--role", "r", scope="group")
@@ -213,20 +214,21 @@ def test_ORC_222_a_role_that_does_not_orchestrate_the_group_hands_no_ORCHESTRATE
     assert [s["ORCHESTRATES"] for s in probed.seen()] == [None, "1"], probed.seen()
 
 
-def test_ORC_222_orchestrator_plugins_switch_alone_makes_no_orchestrator(probed):
-    """ORC-222: the orchestrator plugin switched on for r and g, no `orchestrates` for g (r orchestrates
+def test_ORC_222_a_plugins_switch_alone_makes_no_orchestrator(probed):
+    """ORC-222: a plugin of a role's switched on for r and g, no `orchestrates` for g (r orchestrates
     group h): g's run gets no ORCHESTRATES (the switch is the plugin's, not whether the role
     orchestrates); h's does."""
-    on_g, on_h = orchestrating_h(probed, {"plugins": {"orchestrator": {"enabled": True}}})
+    probed.configured.checkout.plugin("of-a-role", {"scope": "role"}, "def register(api):\n    pass\n")
+    on_g, on_h = orchestrating_h(probed, {"plugins": {"of-a-role": {"enabled": True}}})
     assert "ORCHESTRATES" not in on_g.env, on_g.env
     assert on_h.ok().env.get("ORCHESTRATES") == "1", on_h.env
     assert probed.seen() and probed.seen()[0]["ORCHESTRATES"] is None, probed.seen()
 
 
-def test_ORC_224_a_role_orchestrating_without_the_orchestrator_plugin_runs_the_groups_run_refusing_nothing(configured):
-    """ORC-224 (ORC-50): role r orchestrates g, the orchestrator plugin not switched on: the group's run
-    starts (ORCHESTRATES=1, no repo), refused nothing, and the orchestrator plugin does not run."""
+def test_ORC_224_a_role_orchestrating_without_any_plugin_runs_the_groups_run_refusing_nothing(configured):
+    """ORC-224 (ORC-50): role r orchestrates g, no plugin switched on: the group's run
+    starts (ORCHESTRATES=1, no repo), refused nothing, and no plugin runs."""
     configured.roles["r"] = {"groupSettings": {"g": {"orchestrates": True}}}
     done = configured.run("--group", "g", "--role", "r").ok()
     assert done.env.get("ORCHESTRATES") == "1", done.env
-    assert "orchestrator" not in done.plugins and not done.env.get("REPO_URL"), done.env
+    assert done.plugins == [] and not done.env.get("REPO_URL"), done.env

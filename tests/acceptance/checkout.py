@@ -13,10 +13,11 @@ import sys
 from pathlib import Path
 
 from support.harness import REPO
+from support.standins import AGENTS, PLUGINS
 
 # What a run reads of its checkout; the copy's .venv is this one's.
 LAUNCHER = (REPO / "run.sh").resolve().parent.relative_to(REPO).as_posix()  # the driver that run.sh is of
-PARTS = ("src", "plugins", "agents", LAUNCHER, "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
+PARTS = ("src", "plugins", "agents", "drivers", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
 IGNORE = shutil.ignore_patterns("__pycache__", "tests", "node_modules", ".venv", "dist")
 
 
@@ -65,3 +66,12 @@ class Checkout:
 
 def checkout(dest: Path) -> Checkout:
     return Checkout(dest)
+
+
+def stood_in(dest: Path) -> Checkout:
+    """One with the stand-in plugins and agents (tests/stubs/) in place of this checkout's, copies that a test may change and add to."""
+    made = Checkout(dest)
+    for part, stubs in ((made.plugins, PLUGINS), (made.agents, AGENTS)):
+        shutil.rmtree(part)
+        shutil.copytree(stubs, part, ignore=IGNORE)
+    return made

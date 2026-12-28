@@ -7,7 +7,7 @@ The record's format of it (as the user settled it): a named target is `"target":
 `target` key; a record created before SET-88 has neither key.
 
 Through a run as a session starts it (the driver interface's run), against the stand-in docker, with
-no git-workspace plugin (SET-88: whether or not it runs): the record it leaves at
+no plugin (SET-88): the record it leaves at
 ~/.local/state/claude-sandbox/runs/<RUN_ID>.json."""
 import json
 
@@ -41,7 +41,7 @@ def marked_default(record):
 
 def test_SET_88_the_roles_target_branch_is_kept_with_branch_expanded(configured):
     """SET-88, SET-13, SET-16: the role's targetBranch `integration/{branch}`, the run on feature/tt8 with
-    no git-workspace plugin: the record keeps `"target": "integration/feature/tt8"`."""
+    no plugin: the record keeps `"target": "integration/feature/tt8"`."""
     setup(configured, target="integration/{branch}")
     configured.run("--project", PROJECT, "--run-id", "0b8802", "--branch", BRANCH).ok()
     record = record_of(configured, "0b8802")

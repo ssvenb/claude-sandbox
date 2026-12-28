@@ -421,7 +421,7 @@ def test_the_tests_in_process_stage_leaves_no_descriptor_open_per_run(sandbox_ho
     """tests/support/stages.py: a stage opened on every service (its openers) and closed, run after run,
     with the services' daemons answering (started once): no descriptor left open per run."""
     env = sandbox_home.env_of_runs
-    started = [Daemon(env["HOME"], {**os.environ, **env}, name=n, folder=f).start()
+    started = [Daemon(env["HOME"], {**os.environ, **env, "PATH": f"{os.path.dirname(sys.executable)}:{env['PATH']}"}, name=n, folder=f).start()  # by this Python, whose packages they need
                for n, f in (("credentials", "credentials"), (DATA, data_folder()), (AGENT[1], AGENT[0]))]
     try:
         def once(i):

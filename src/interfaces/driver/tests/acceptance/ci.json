@@ -1,0 +1,6 @@
+{
+  "parts": [
+    {"part": "the rest"},
+    {"part": "a run's plan", "take": ["acceptance/test_run_plan.py", "acceptance/test_run_plan_job.py", "acceptance/test_job_executor.py"], "dist": "load"}
+  ]
+}

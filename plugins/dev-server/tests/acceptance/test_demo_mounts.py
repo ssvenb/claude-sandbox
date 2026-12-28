@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from support.harness import FakeDocker, load
+from support.harness import FakeDocker
 
 from acceptance.services import ADDRESSES, addresses, manifest, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
-cred = load("src/services/tests/acceptance/conftest.py").cred  # a run of a checkout of the test's own
+from acceptance.services_fixtures import cred  # noqa: E402,F401  a run of a checkout of the test's own
 
 DEMO = {"enabled": True, "command": "npm run dev -- --host 0.0.0.0 --port 5173", "port": 5173}
 STATE, SHARE = ".local/state/claude-sandbox", ".local/share/claude-sandbox"

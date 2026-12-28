@@ -3,7 +3,7 @@ operations, fields, answers and errors of the port's vocabulary (ARCHITECTURE.md
 is whose, and where and how its file backend keeps each item (ARCHITECTURE.md › What each service keeps), asked as a
 service asks them (storing.py: `Storage(service, collections, env)`, `.ask(op, args)`). What it guarantees whichever
 the backend is test_storage_contract.py's; that the services keep nothing beside it, tests/acceptance/'s (STO-14) and
-the services' own (src/services/tests/acceptance/test_kept_state.py)."""
+the services' own (src/orchestration/tests/acceptance/test_kept_state.py)."""
 import json
 import os
 import shutil

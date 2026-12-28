@@ -3,7 +3,7 @@ interface it is written against: its plugin.py's register(api) and the start hoo
 a run that records each call of the plugin API. DM-01: it asks the sandbox service for the project's
 data directory with `run.pass_data_dir("/data", read_only)` (SBX-09), passing no host path and making no
 directory itself (SVC-50). What the sandbox service then makes and mounts, and a bad project name it
-refuses (DM-04), are src/services/tests/acceptance/test_data_dir.py's."""
+refuses (DM-04), are src/services/sandbox/tests/acceptance/test_data_dir.py's."""
 import json
 import re
 

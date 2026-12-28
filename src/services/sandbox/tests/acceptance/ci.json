@@ -1,0 +1,7 @@
+{
+  "parts": [
+    {"part": "the rest"},
+    {"part": "runs, their networks and holders", "take": ["acceptance/test_run_container.py", "acceptance/test_run_networks.py", "acceptance/test_run_jobs.py", "acceptance/test_session_holders.py"]},
+    {"part": "prompts and a plugin's reach", "take": ["acceptance/test_prompts.py", "acceptance/test_plugin_reach.py", "acceptance/test_built_images.py", "acceptance/test_tied_containers.py"], "dist": "load"}
+  ]
+}

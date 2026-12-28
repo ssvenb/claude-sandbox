@@ -24,7 +24,7 @@ FILE = ".config/claude-sandbox/environment"
 SERVICES = ["web UI server", "orchestrator driver", "job executor", "sweep"]
 # What one took from the file shows where it can be seen: the web UI server names its settings directory to the polling service (POLL-22); what the orchestrator driver
 # took (ORC-301), in the triggers it keeps (drivers/orchestrator/tests/acceptance/test_orchestrator_driver.py); what the job executor
-# took (JOB-04), in the environment it hands its jobs (src/services/tests/acceptance/test_job_executor.py).
+# took (JOB-04), in the environment it hands its jobs (src/interfaces/driver/tests/acceptance/test_job_executor.py).
 TAKES = ["web UI server"]
 
 

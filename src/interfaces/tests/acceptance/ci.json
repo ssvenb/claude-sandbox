@@ -1,5 +1,0 @@
-{
-  "parts": [
-    {"part": "a run's plan", "take": ["acceptance/test_run_plan.py", "acceptance/test_run_plan_job.py"], "dist": "load"}
-  ]
-}

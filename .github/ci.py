@@ -61,8 +61,7 @@ def component(path: str) -> str | None:
         return "/".join(parts[:2])
     if parts[0] == "src" and len(parts) > 2:
         own = "/".join(parts[:2])
-        # shortcut: the tests that a group's components still share (src/services/tests) are a component of their own, until step 6.1 has divided them
-        if own not in GROUPS or parts[2] == "tests":
+        if own not in GROUPS:
             return own
         return "/".join(parts[:3]) if len(parts) > 3 else None
     return PAGES if parts[0] == PAGES and len(parts) > 1 else None
@@ -155,8 +154,8 @@ def shared(path: str, service: str, root: Path) -> bool:
 # --- their tests --------------------------------------------------------------------------------------------
 
 def tests_of(c: str, root: Path) -> list:
-    """The folders that hold a component's tests: its own, and what its group still has for all of them."""
-    return [t for t in (["tests"] if c == ROOT else [f"{c}/tests", *(f"{g}/tests" for g in GROUPS if c.startswith(g + "/"))]) if (root / t).is_dir()]
+    """The folder that holds a component's tests, where it has any."""
+    return [t for t in ["tests" if c == ROOT else f"{c}/tests"] if (root / t).is_dir()]
 
 
 def units(components, root: Path) -> dict:
@@ -261,7 +260,7 @@ def push(paths, root: Path = Path(".")) -> dict:
     for path in paths:
         c, f = component(path), folder(path)
         if harness(path):
-            changed += [*every_component(root), *GROUPS, ROOT]
+            changed += [*every_component(root), ROOT]
         elif f:  # one that is neither a component's nor in tests/ is nobody's: the model check's job runs spec/'s
             if (c or f.startswith("tests/")) and (root / f).is_dir() and f not in acceptance:
                 acceptance.append(f)
@@ -337,7 +336,7 @@ def main(argv) -> int:
     if argv in (["push"], ["pull"]):
         found = {"push": push, "pull": pull}[argv[0]](sys.stdin, root)
     elif argv == ["units"]:
-        found = units([*every_component(root), *GROUPS, ROOT], root)
+        found = units([*every_component(root), ROOT], root)
     elif argv[:1] == ["changed"] and len(argv) == 3:
         print("\n".join(changed(*argv[1:])))
         return 0

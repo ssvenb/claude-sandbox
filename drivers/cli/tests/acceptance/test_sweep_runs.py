@@ -2,7 +2,7 @@
 through its one interface, `run.sh --sweep-runs` (SVC-61): its output, its exit status, and which
 runs' records on this machine (~/.local/state/claude-sandbox/runs/<RUN_ID>.json, SET-82) are there
 after it. The sweep runs in the sweep's container (`machine.sweeper`, a process of the test's: acceptance/sweeping.py), which
-run.sh asks through the sandbox service; what goes over the wire for it: src/services/tests/acceptance/test_sweep_requests.py.
+run.sh asks through the sandbox service; what goes over the wire for it: src/services/sandbox/tests/acceptance/test_sweep_requests.py.
 
 The runs are real ones: started by the driver interface of a checkout of the test's own (against
 the stand-in docker), which keeps each run's record (its project, the branch it works on, its parent:

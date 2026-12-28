@@ -138,7 +138,7 @@ def test_upx_24_cpx_01_a_runs_routes_are_a_route_set_of_its_own_served_until_the
 
 @pytest.mark.parametrize("differs", [None, "routes"])
 def test_upx_24_a_later_run_has_the_routes_it_serves_and_none_of_the_run_before(proxy_sb, upx, net, differs):
-    """UPX-24: a run of the project after another, with the same routes (or other ones): what is served it is what it asked for. Two that go on at once, each with its own: src/services/tests/acceptance/test_tunnels.py's SEC-15."""
+    """UPX-24: a run of the project after another, with the same routes (or other ones): what is served it is what it asked for. Two that go on at once, each with its own: src/services/interface/tests/acceptance/test_tunnels.py's SEC-15."""
     proxy_sb.auth({"k": {"type": "api-key", "key": "x"}})
     upx.serve(proxy_sb, upx.route(auth={"credential": "k"}), upx.route(name="before", port=18081))[0].ok()
     route = upx.route(auth={"credential": "k"})
@@ -157,7 +157,7 @@ def test_upx_24_a_later_run_has_the_routes_it_serves_and_none_of_the_run_before(
 
 def test_upx_25_the_upstream_is_expanded_from_the_environment_of_the_run_that_serves_it(proxy_sb, upx, net):
     """UPX-25 (CPX-02): the upstream's ${VAR}s expand from the environment of each run at its serve: a later run
-    with the variable changed reaches its own upstream. Of two at once: src/services/tests/acceptance/test_credproxy.py."""
+    with the variable changed reaches its own upstream. Of two at once: src/services/credproxy/tests/acceptance/test_credproxy.py."""
     net.hosts["other.test"] = lambda seen: (200, {}, b"other")
     route = upx.route(upstream="${UPX_UPSTREAM}")
     upx.serve(proxy_sb, route, asks=[{"target": "/first"}], UPX_UPSTREAM="http://upstream.test")[0].ok()

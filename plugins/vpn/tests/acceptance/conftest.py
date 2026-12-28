@@ -383,3 +383,5 @@ def driven(sb, short_tmp):
 
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+
+from acceptance.authed import authed  # noqa: E402,F401  the fixture

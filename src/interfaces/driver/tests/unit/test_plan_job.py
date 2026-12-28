@@ -45,6 +45,13 @@ def test_a_chats_session_is_its_runs_process_and_what_the_run_was_asked_for_with
     json.dumps(said)
 
 
+def test_USR_02_the_users_home_is_the_executors_and_not_that_of_who_starts_the_run(out, monkeypatch):
+    """Regression: a driver in a container has a home of the image's, and what a manifest declares below `~` (`hostFiles`, `userFiles`) was looked for there."""
+    monkeypatch.setenv("HOME", "/home/the-users")
+    out("--project", "app", *RUN, env={"HOME": "/home/sandbox", "X": "1"})
+    assert out.asked[0][1] == {"HOME": "/home/the-users", "X": "1", "SANDBOX_SETTINGS_DIR": str(out.settings)}
+
+
 def test_a_project_groups_run_is_its_groups_and_one_an_orchestrator_started_names_it(out):
     lead = out("--group", "work", *RUN, "--chat", "--role", "lead")
     assert lead["key"] == "@work/0a1b2c" and lead["meta"] == {"project": "", "kind": "run", "role": "lead", "branch": "", "group": "work"}
@@ -77,7 +84,7 @@ def test_the_plan_is_of_the_starters_environment_the_record_and_the_files_that_r
     record = {"agent": "an-agent"}
     out(*RUN, env={"HOME": "/h", "A": "1"}, record=record, files=["/x.json"])
     [(opts, env, directory, *rest)] = out.asked
-    assert (opts["run_id"], env, directory, rest) == ("0a1b2c", {"HOME": "/h", "A": "1", "SANDBOX_SETTINGS_DIR": str(out.settings)}, "", [record, ["/x.json"]])
+    assert (opts["run_id"], env, directory, rest) == ("0a1b2c", {"HOME": os.environ["HOME"], "A": "1", "SANDBOX_SETTINGS_DIR": str(out.settings)}, "", [record, ["/x.json"]])
     with pytest.raises(Die, match="Unknown argument: --bogus"):
         out("--bogus")
 

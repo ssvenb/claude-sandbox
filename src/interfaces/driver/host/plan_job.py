@@ -72,7 +72,8 @@ def worked_out(args: list, env: dict, directory: str = "", effort: str = "", rec
     except runs.Usage as e:
         raise Die(str(e)) from None
     # Named in what the sessions that this run's agent starts are started with, too: they go by the same.
-    plan = runs.plan_of(opts, {**env, "SANDBOX_SETTINGS_DIR": settings_dir(env)}, directory, record, files)
+    # And the user's home is this process's: its starter's may be that of a container's image, which has nothing of the user's.
+    plan = runs.plan_of(opts, {**env, "HOME": os.environ["HOME"], "SANDBOX_SETTINGS_DIR": settings_dir(env)}, directory, record, files)
     ran, run_id, chat, resumed = plan["run"]["env"], plan["run"]["env"]["RUN_ID"], opts["chat"], record if opts["resume"] and record else {}
     project, group, demo = opts["project"] or "", opts["group"] or "", ran["SANDBOX_DEMO"] == "1"
     # The demo's project and branch as the run goes by them, not as it was asked for: a resumed project group's are its record's. A run on no project has no project's file.

@@ -1202,6 +1202,22 @@ def test_STK_05_where_one_cannot_be_fetched_no_name_leads_elsewhere_and_nothing_
     assert "claude-sandbox-runs" in said and "manifest unknown" in said and kept(whole) == before and whole.calls("tag") == [] and len(whole.calls()) == 1
 
 
+def test_STK_05_SEC_122_what_the_image_has_of_its_own_is_asked_of_the_one_that_was_fetched_before_any_name_leads_to_it(whole):
+    """Regression: the runs' image was asked by its name before it was fetched, so that nothing was installed out of the archive where it was not there yet."""
+    (whole.home / "refs").mkdir()
+    mounts, ref = [{"path": str(whole.home / "refs"), "source": str(whole.home / "refs"), "write": False}], f"ghcr.io/ssvenb/claude-sandbox-runs@{DIGESTS['claude-sandbox-runs']}"
+    whole.says.update(image=(1, "", "Error: No such image: x\n"), pull=(0, "", ""), tag=(0, "", ""))
+    whole.image = [str(whole.home / "refs")]
+    before = kept(whole)
+    assert "has something of its own there" in refused(lambda: whole.stack().up(**{**OPTIONS, "images": DIGESTS, "mounts": mounts}, **{SHOWN: LOOPBACK}))
+    assert kept(whole) == before and whole.calls("tag") == [] == whole.calls()
+    whole.image = []
+    whole.stack().up(**{**OPTIONS, "images": DIGESTS, "mounts": mounts}, **{SHOWN: LOOPBACK})
+    every = [json.loads(line)[0] for line in (whole.docker.parent / "calls").read_text().splitlines()]
+    [asked] = [n for n, argv in enumerate(every) if argv[0] == "run"][1:]
+    assert ref in every[asked] and max(n for n, argv in enumerate(every) if argv[0] == "pull") < asked < min(n for n, argv in enumerate(every) if argv[0] == "tag")
+
+
 @pytest.mark.parametrize("images", [{"claude-sandbox-services": "latest"}, {"claude-sandbox-services": DIGESTS["claude-sandbox-services"] + "\n"}, {"claude-sandbox-services": 7}, {"claude-sandbox-other": DIGESTS["claude-sandbox-runs"]},
                                     {"quay.io/x": DIGESTS["claude-sandbox-runs"]}, {"claude-sandbox-runs": f"docker.io/library/x@{DIGESTS['claude-sandbox-runs']}"}], ids=str)
 def test_SEC_122_an_image_that_is_not_to_be_is_refused(whole, images):

@@ -546,8 +546,6 @@ class Stack:
             if path in paths:
                 raise Refused(f"the option mounts: {path!r} is there twice")
             paths.append(path)
-        if paths and (own := self.images_own(paths, user)):
-            raise Refused(f"the option mounts: {own[0]!r}: the image has something of its own there")
         there, shown = config["drivers"]["containers"], config["drivers"]["published"] or {"driver": ""}
         for name in given["without"] or ():
             if not isinstance(name, str) or name not in there:
@@ -575,8 +573,8 @@ class Stack:
         return {n: value for n, value in given.items() if not (n == name and out)}
 
     def fetched(self, config, options):
-        """STK-05: each image that a digest is given of, and the sign-in's, there, fetched from its registry where it is not; DockerFailed naming the first that cannot be, and none is another
-        then. Each of the first is from here on what its name leads to, by which the file, the sandbox service and the broker have it."""
+        """STK-05: each image that a digest is given of, and the sign-in's, there, fetched from its registry where it is not; DockerFailed naming the first that cannot be. The first
+        ones by what they are called there, {image: that}: no name leads to another yet."""
         by_digest = {image: f"{config['registry']}/{image}@{digest}" for image, digest in options["images"].items()}
         for ref in (*by_digest.values(), *([config["services"][sign_in_of(config)]["image"]] if "sign_in" in reached(config, options) else [])):
             if not self.has_image(ref):
@@ -584,8 +582,7 @@ class Stack:
                     self.run(["pull", "--quiet", ref], wait=FETCH)
                 except DockerFailed as e:
                     raise DockerFailed(f"the image {ref} cannot be fetched: {e}") from None
-        for image, ref in by_digest.items():
-            self.run(["tag", ref, image])
+        return by_digest
 
     def has_image(self, image):
         try:
@@ -593,11 +590,11 @@ class Stack:
         except DockerFailed:
             return False
 
-    def images_own(self, paths, user):
-        """Those of the paths at which the runs' image, which the executor runs, has something of its own. The image is the user's to build: what it says keeps nobody but them from a mistake."""
+    def images_own(self, image, paths, user):
+        """Those of the paths at which the runs' image, `image`, which the executor runs, has something of its own. The image is the user's to build: what it says keeps nobody but them from a mistake."""
         try:
             has = json.loads(self.run(["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--pull", "never",
-                                       "--user", f"{user}:{user}", "--entrypoint", "/usr/bin/python3", RUNS_IMAGE, "-I", "-c", HAS, *paths]))
+                                       "--user", f"{user}:{user}", "--entrypoint", "/usr/bin/python3", image, "-I", "-c", HAS, *paths]))
             return [p for p, there in zip(paths, has, strict=True) if there is not False]
         except (ValueError, TypeError):
             raise DockerFailed(f"the image {RUNS_IMAGE} does not say what it holds: run ./install.sh") from None
@@ -809,7 +806,11 @@ class Stack:
             _, config, user = self.read()
             if any(v is not None for v in given.values()):
                 options = self.checked(given, config, user)
-                self.fetched(config, options)
+                fetched, paths = self.fetched(config, options), [m["path"] for m in options["mounts"]]
+                if paths and (own := self.images_own(fetched.get(RUNS_IMAGE, RUNS_IMAGE), paths, user)):
+                    raise Refused(f"the option mounts: {own[0]!r}: the image has something of its own there")
+                for image, ref in fetched.items():  # from here on what its name leads to, by which the file, the sandbox service and the broker have it
+                    self.run(["tag", ref, image])
                 self.keep(config, user, options)
             options = self.its_options(user)
             self.keys(user)

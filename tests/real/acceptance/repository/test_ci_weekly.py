@@ -123,7 +123,7 @@ def test_CI_47_on_a_real_docker_an_image_has_every_package_in_debians_newest_ver
         registry.runs(RUNS, weekly=True)
         tags = registry.tags(RUNS)
         assert set(tags) == {anew(registry), "main"} and tags["main"] == tags[anew(registry)], f"CI-47: {tags}"
-        said = real_docker.docker("run", "--rm", "--user", "0", "--entrypoint", "sh", f"{registry.at}/an-owner/{RUNS}:main", "-ec", "apt-get update -qq >/dev/null; cat /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null; apt-get -s dist-upgrade", timeout=300)
+        said = real_docker.docker("run", "--rm", "--user", "0", "--entrypoint", "sh", f"{registry.at}/an-owner/{RUNS}:main", "-ec", "apt-get update -qq >/dev/null; cat /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true; apt-get -s dist-upgrade", timeout=300)
         assert "security" in said, "CI-47: Debian's security archive is not among what the image's packages come from"
         assert (old := re.findall(r"(?m)^Inst (\S+) \[", said)) == [], f"CI-47: not in their newest version: {old}"
         registry.asked()

@@ -23,6 +23,7 @@ Its Docker has a runtime `sysbox-runc` (runc by that name) and the build cache i
 the image store of an Engine that was updated to 29, where an image that has lost its name stays until it is removed (STK-13). Sysbox's own package can be installed there: what it
 depends on is there, and `docker` where a package's scripts look for it.
 
+    images(host)             {each image of STK-38: its ID} there; at_home(path) the place in NAME's home that goes by the same path as the sandbox's `path`
     kept(path)               where on the host what the sandbox calls `path`, one of STATE, WORKSPACES and DATA or below it, lies: in the stack's volume; places(host) what each directory and file there is called, by its device and inode
 
     confined(host, name)     what the process of a container finds of itself: its uid, capabilities, where it can write, whether it forwards (CONFINED)"""
@@ -47,15 +48,16 @@ from support.harness import REPO
 
 from acceptance.real_docker import docker, engine
 from acceptance.services import PORTS, signed
-from acceptance.stack_stub import OF_DRIVERS, OF_THE_PAGES, WITH_THE_SIGN_IN
+from acceptance.stack_stub import OF_DRIVERS, OF_THE_PAGES, OF_THE_SANDBOX, SERVICES_IMAGE, WITH_THE_SIGN_IN
 
 NAME, UID, GID = "nina", 1234, 1235  # an ordinary user, whose IDs are no image's own
 HOME = f"/home/{NAME}"
-STATE = f"{HOME}/.local/state/claude-sandbox"
+INSIDE = "/home/sandbox"  # the home directory of whoever a container of the stack's or of a run's own runs as (STK-40), whose places are called by it (STK-21)
+STATE = f"{INSIDE}/.local/state/claude-sandbox"
 # The stack's volume on that host (STK-21; ARCHITECTURE.md, The stack's volume): root's alone to look into. In the home itself there is nothing of it: the keys are root's (KEYS).
 VOLUME = f"claude-sandbox-{UID}"
 KEPT = f"/var/lib/docker/volumes/{VOLUME}/_data"
-WORKSPACES, DATA = f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox"
+WORKSPACES, DATA = f"{INSIDE}/.agent-workspaces", f"{INSIDE}/.local/share/claude-sandbox"
 PARTS = {STATE: "state", WORKSPACES: "workspaces", DATA: "data"}
 ROOTS = f"/var/lib/claude-sandbox/{UID}"  # what root's program keeps of the stack: the keys, the options, the environment file (STK-29)
 KEYS = {name: f"{ROOTS}/{name}" for name in ("service.key", "driver.token", "executor.token")}
@@ -254,7 +256,7 @@ rm -rf {new} {new}.index""", user=NAME)
     def build(self, tag: str, recipe: str, who: str = NAME) -> int:
         return json.loads(self.python(BUILD, SOCKET, json.dumps({"v": 1, "op": "image.build", "args": {"tag": tag}}), recipe, user=who, timeout=300))
 
-    def stray(self, name: str, run: bool = True, image: str = "claude-sandbox-host", **labels) -> str:
+    def stray(self, name: str, run: bool = True, image: str = SERVICES_IMAGE, **labels) -> str:
         """`labels`: Compose's, without `com.docker.compose.`, of which `config_hash` and `container_number` are written with a dash; `project` is the stack's unless it is given."""
         its = {f"com.docker.compose.{k.replace('_', '-')}": v for k, v in {"project": PROJECT, **labels}.items()}
         return self.docker(*(["run", "--detach"] if run else ["create"]), "--name", name, *[x for k, v in its.items() for x in ("--label", f"{k}={v}")], "--label", f"claude-sandbox.owner={UID}",
@@ -329,7 +331,16 @@ print(json.dumps(said[-1].get("exit", said[-1])))
 
 # --- the stack's volume (STK-21) ------------------------------------------------------------------------------------------------
 
+def at_home(path: str) -> str:
+    """The place in NAME's home at which the sandbox had, until its containers got a home of their own, what it calls `path`: nothing of it is there (STK-21)."""
+    return HOME + path.removeprefix(INSIDE)
+
+
+HOME_STATE, HOME_WORKSPACES, HOME_DATA = map(at_home, (STATE, WORKSPACES, DATA))  # where a version of before stage 5 kept them
+
+
 def kept(path: str) -> str:
+    path = INSIDE + path.removeprefix(HOME) if path.startswith(HOME) else path  # as an earlier version had it, in the home
     [(of, part)] = [(of, part) for of, part in PARTS.items() if path == of or path.startswith(of + "/")]
     return f"{KEPT}/{part}{path[len(of):]}"
 
@@ -397,8 +408,14 @@ def answering(host, within: float = 60) -> None:
     assert host.until(lambda: said.update(pings(host, *PORTS)) or all(v == "pong" for v in said.values()), within, 1), f"SVC-71: not every service answers: {said}"
 
 
-def host_image(host) -> str:
-    return host.docker("image", "inspect", "--format", "{{.Id}}", "claude-sandbox-host").strip()
+def images(host) -> dict:
+    """{each image of STK-38: its ID}, as the stack's containers run them: a clone's by their names."""
+    found = {}
+    for name in OF_THE_SANDBOX:
+        done = host.run(f"docker image inspect --format '{{{{.Id}}}}' {name}")
+        assert done.status == 0, f"STK-38, STK-39: there is no image {name}: {host.docker('image', 'ls', '--format', '{{.Repository}}:{{.Tag}}').split()}"
+        found[name] = done.said.strip()
+    return found
 
 
 class Up:

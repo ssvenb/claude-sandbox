@@ -20,7 +20,7 @@ RUNS, EACH, WITHIN = 20, 3, 10  # NET-06: within 10 s
 TRIES = 4
 PROXY = "claude-sandbox-credproxy-1"
 # What the same connects take Docker by itself: a container that is nobody's put on each of these networks, one after another; seconds.
-ALONE = """docker run --detach --name cs-test-pace --network none --entrypoint sleep claude-sandbox-host 600 >/dev/null && docker network disconnect none cs-test-pace
+ALONE = """docker run --detach --name cs-test-pace --network none --entrypoint sleep claude-sandbox-runs 600 >/dev/null && docker network disconnect none cs-test-pace
 began=$(date +%s%N); for n in $NETS; do docker network connect "$n" cs-test-pace || exit 1; done; echo $(( ($(date +%s%N) - began) / 1000000 )); docker rm --force cs-test-pace >/dev/null"""
 
 

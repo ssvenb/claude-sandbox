@@ -26,7 +26,7 @@ import json
 import re
 import shlex
 
-from acceptance.stack_host import BEFORE, DATA, GID, HOME, KEPT, NAME, PARTS, STATE, UID, VOLUME, WORKSPACES, Done, Host  # noqa: F401  (BEFORE: for the files that use this one)
+from acceptance.stack_host import BEFORE, GID, HOME, HOME_DATA as DATA, HOME_STATE as STATE, HOME_WORKSPACES as WORKSPACES, KEPT, NAME, PARTS as OF_THE_VOLUME, UID, VOLUME, Done, Host, at_home  # noqa: F401  (BEFORE: for the files that use this one)
 
 SCRIPT = "migrate-to-stack.py"
 SANDBOX_UNIT = "claude-sandbox-sandbox.service"
@@ -39,6 +39,7 @@ BROKER = "/usr/local/lib/claude-sandbox"  # root's copy of the Docker broker
 KEY, ENVIRONMENT = f"{STATE}/service.key", f"{HOME}/.config/claude-sandbox/environment"
 TOKENS = (f"{STATE}/driver.token", f"{STATE}/executor.token")  # what a later version laid beside the key, until root's program had them (MIG-13)
 LAUNCHER = f"{HOME}/.local/bin/claude-sandbox-web"
+PARTS = {at_home(place): part for place, part in OF_THE_VOLUME.items()}
 DIRECTORIES = (STATE, WORKSPACES, DATA)  # what the sandbox keeps in the home
 PLACE = "/opt/of-before"  # the stand-in's: SERVICE, NOTE and what they tell
 

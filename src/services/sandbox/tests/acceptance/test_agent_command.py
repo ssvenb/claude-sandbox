@@ -140,7 +140,7 @@ def test_SBX_59_a_check_without_an_image_builds_none_and_starts_nothing(service,
     """SBX-59: no image of a session of the agent's nor one for a sign-in of it (none at all; another agent's, the host image, one built by hand under the agent's name): the check is answered `failed`; nothing is built, no container and no network made."""
     if there != "no image":
         service.images(a_sessions(1, "p", agent="other"), an_image(2, sign_in_tag("other"), "other", "2026-12-01T00:00:00Z"),
-                       {"Id": f"sha256:{3:064x}", "RepoTags": ["claude-sandbox-host:latest"], "Created": "2026-12-01T00:00:00Z", "Config": {"Labels": {**BUILT, "claude-sandbox.host-image": "1"}}},
+                       {"Id": f"sha256:{3:064x}", "RepoTags": ["claude-sandbox-services:latest"], "Created": "2026-12-01T00:00:00Z", "Config": {"Labels": {**BUILT, "claude-sandbox.host-image": "1"}}},
                        {"Id": f"sha256:{4:064x}", "RepoTags": ["claude-agent:mine"], "Created": "2026-12-01T00:00:00Z", "Config": {"Labels": {}}})
     error = service.ask(word="status", build=False, data=b"{}").error()
     assert error["kind"] == "failed", f"SBX-59: {error}"

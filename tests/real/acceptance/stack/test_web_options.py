@@ -11,10 +11,11 @@ import subprocess
 import pytest
 
 from acceptance.installers import calls, tree
+from acceptance.stack_stub import DRIVERS_IMAGE, OF_THE_SANDBOX, SERVICES_IMAGE
 from real.acceptance.stack.web_installing import built, flags, handed, ok, own, refused, said_of, web  # noqa: F401,F811  own: a fixture
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
-HOST_IMAGE, WEB_SERVER_IMAGE = "claude-sandbox-host", "claude-sandbox-web-server"  # STK-05, STK-34
+WEB_SERVER_IMAGE = "claude-sandbox-web-server"  # STK-34
 
 
 @pytest.fixture
@@ -98,12 +99,12 @@ def test_INST_93_no_environment_file_is_written_into_the_home(own):
 
 @pytest.mark.parametrize("skipped", [("web",), ("orchestrator",), ("web", "orchestrator")], ids=" and ".join)
 def test_INST_26_STK_28_a_skipped_drivers_containers_are_left_out(own, skipped):
-    """INST-26, STK-28: `--skip` of the web driver, of the orchestrator driver, of both: `without` names those and no other; the web driver skipped, there is no image of the web server's built (STK-34) and nothing said of where the web UI is published; the host image is built all the same, and install.sh waits for no container of theirs."""
+    """INST-26, STK-28: `--skip` of the web driver, of the orchestrator driver, of both: `without` names those and no other; the web driver skipped, there is no image of the web server's built (STK-34) and nothing said of where the web UI is published; the sandbox's own images are built all the same, and install.sh waits for no container of theirs."""
     ok(own.go(*(word for name in skipped for word in ("--skip", name))))
     options = handed(own)
     assert sorted(options.get("without") or ()) == sorted(skipped), f"INST-26: left out: {options.get('without')}"
     assert bool(options.get("web")) is ("web" not in skipped), f"INST-26: {options.get('web')}"
-    assert len(built(own, WEB_SERVER_IMAGE)) == ("web" not in skipped) and len(built(own, HOST_IMAGE)) == 1, f"STK-34: {[b['args']['tag'] for b in own.stack.built]}"
+    assert len(built(own, WEB_SERVER_IMAGE)) == ("web" not in skipped) and all(len(built(own, image)) == 1 for image in OF_THE_SANDBOX), f"STK-39, STK-34: {[b['args']['tag'] for b in own.stack.built]}"
 
 
 def test_INST_54_a_driver_that_was_skipped_is_back_with_the_next_run_that_does_not_skip_it(own):
@@ -196,7 +197,7 @@ def test_STK_34_the_web_servers_image_is_built_through_the_port_from_the_pages_s
     own.stub("git", 'case "$*" in *rev-parse*) echo 0123456789abcdef0123456789abcdef01234567 ;; esac\n')
     ok(own.go())
     image, order = the_web_servers(own), [op for op in own.stack.ops() if op in ("image.build", "stack.up")]
-    assert order == ["image.build", "image.build", "stack.up"], f"STK-06: {order}"
+    assert order == [*["image.build"] * 4, "stack.up"], f"STK-06: {order}"
     stages, bases = set(), []
     for line in recipe(image).splitlines():
         if found := re.match(r"\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", line, re.I):
@@ -232,8 +233,8 @@ def test_STK_34_the_web_servers_image_has_nothing_of_the_user_or_the_host(own):
     assert not own.stack.built, f"STK-34: built again for an option: {[b['args']['tag'] for b in own.stack.built]}"
 
 
-def test_STK_34_STK_05_each_of_the_two_images_is_built_anew_for_its_own_inputs_alone(own):
-    """STK-34, STK-05, INST-25: nothing changed: neither is built. A page's source, or the pages' lock file changed: the web server's alone. One of a plugin's web part: the web server's too (the host image has the plugins' directories as they are). A service's or a driver's code: the host image alone. A test of the pages: neither."""
+def test_STK_34_STK_39_the_web_servers_image_is_built_anew_for_its_own_inputs_alone(own):
+    """STK-34, STK-39, INST-25: nothing changed: none is built. A page's source, or the pages' lock file changed: the web server's alone. One of a plugin's web part: the web server's too. A service's or a driver's code: the services' or the drivers' alone. A test of the pages: none."""
     ok(own.go())
     ok(own.go())
     assert not own.stack.built, f"STK-34, INST-25: built again though nothing changed: {[b['args']['tag'] for b in own.stack.built]}"
@@ -243,11 +244,11 @@ def test_STK_34_STK_05_each_of_the_two_images_is_built_anew_for_its_own_inputs_a
     tests.parent.mkdir(parents=True)
     tests.write_text("")
     for what, file, wanted in (("a page's source", page, [WEB_SERVER_IMAGE]), ("the pages' lock file", own.root_ / "web/package-lock.json", [WEB_SERVER_IMAGE]),
-                               ("a service's code", own.root_ / "src/services/poll/host/daemon.py", [HOST_IMAGE]), ("a driver's code", own.root_ / "drivers/web/main.py", [HOST_IMAGE]), ("a test of the pages", tests, [])):
+                               ("a service's code", own.root_ / "src/services/credentials/host/daemon.py", [SERVICES_IMAGE]), ("a driver's code", own.root_ / "drivers/web/main.py", [DRIVERS_IMAGE]), ("a test of the pages", tests, [])):
         with file.open("a") as f:
             f.write("\n")
         ok(own.go())
-        found = [name for name in (HOST_IMAGE, WEB_SERVER_IMAGE) if built(own, name)]
+        found = [name for name in (*OF_THE_SANDBOX, WEB_SERVER_IMAGE) if built(own, name)]
         assert found == wanted and len(own.stack.built) == len(wanted), f"STK-34, STK-05: {what} changed, and built were {[b['args']['tag'] for b in own.stack.built]}"
     with part.open("a") as f:
         f.write("\n")
@@ -263,7 +264,7 @@ def test_STK_34_a_build_that_fails_stops_it_and_leaves_the_stack(own):
 
 
 def test_STK_13_INST_135_earlier_images_of_the_web_servers_go_but_one_that_is_used(own):
-    """STK-13, INST-135: a new image of the web server's was built: the one of before is gone, and the host image is there still; one that a container of the user's uses stays."""
+    """STK-13, INST-135: a new image of the web server's was built: the one of before is gone, and the sandbox's own are there still; one that a container of the user's uses stays."""
     def now(name: str) -> str:
         return next(i["id"] for i in own.stack.images if f"{name}:latest" in i["tags"])
 
@@ -274,11 +275,11 @@ def test_STK_13_INST_135_earlier_images_of_the_web_servers_go_but_one_that_is_us
         return now(WEB_SERVER_IMAGE)
     by_hand = own.stack.image(None, **{"claude-sandbox.inputs": "hand"})
     ok(own.go())
-    first, host_image = now(WEB_SERVER_IMAGE), now(HOST_IMAGE)
+    first, others = now(WEB_SERVER_IMAGE), {now(image) for image in OF_THE_SANDBOX}
     second = another()
     there = {i["id"] for i in own.stack.images}
     assert second != first and first not in there, "STK-13: the web server's image of before is there still"
-    assert {host_image, by_hand} <= there, "INST-135: another image is gone"
+    assert {*others, by_hand} <= there, "INST-135: another image is gone"
     own.stack.containers.append({"id": "c1", "name": "x", "image": second})
     third = another()
     assert third != second and second in {i["id"] for i in own.stack.images}, "STK-13: an image that a container uses was removed"

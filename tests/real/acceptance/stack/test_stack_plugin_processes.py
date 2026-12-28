@@ -16,7 +16,8 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import ADDRESSES, PORTS, addresses
-from acceptance.stack_host import GID, HOME, NAME, SOCKET, STATE, UID, Up, answering, confined, host_image, kept
+from acceptance.stack_host import GID, HOME, NAME, SOCKET, STATE, UID, Up, answering, confined, images, kept
+from acceptance.stack_stub import RUNS_IMAGE
 from real.acceptance.stack.stack_runs import TOKEN, Runs, container, ended, inside, lay_out, names, networks, project, secret_of, token_of
 from real.acceptance.stack.test_stack_runs import GIVEN, REACHES, everywhere, members, outside  # noqa: F401  `outside`: a fixture
 
@@ -251,7 +252,7 @@ def test_SBX_38_RTM_16_a_sigterm_over_an_attachment_ends_a_plugins_container_wit
     """SBX-38, RTM-16, RTM-17: a container of the kind `plugin`, made by the broker, to which nobody has attached, gets `{"signal": 15}` on a `workload.attach`: its program, behind the init process, ends with the status of its own (7: not 143, a program's that knows nothing of the signal, nor 137, one's that
     was killed); the attachment says it, and `workload.inspect` and `workload.log` give it and its last lines, the one without a newline among them. How long it took is printed, and no matter here: the table's 1 s was looked at by hand, and a slow machine makes nothing false."""
     for _ in range(3):
-        workload = {"name": f"claude-sandbox-plugin-{secrets.token_hex(4)}", "image": "claude-sandbox-host", "labels": {"claude-sandbox.kind": "plugin", "claude-sandbox.run": "0a1b2c-1a2b3c4d"}, "command": "/opt/venv/bin/python",
+        workload = {"name": f"claude-sandbox-plugin-{secrets.token_hex(4)}", "image": "claude-sandbox-runs", "labels": {"claude-sandbox.kind": "plugin", "claude-sandbox.run": "0a1b2c-1a2b3c4d"}, "command": "/opt/venv/bin/python",
                     "args": ["-I", "-c", ENDS_WELL], "user": f"{UID}:{GID}", "unprivileged": True, "reaper": True}
         asked = {"home": HOME, "socket": SOCKET, "workload": workload}
         place = shlex.quote(host.checkout)
@@ -284,18 +285,17 @@ def one(host):
 
 
 def test_SBX_38_a_plugins_process_runs_in_a_container_of_its_own_once_start_process_answers(host, one):
-    """SBX-38, STK-07, SVC-38: `run.start_process` answers the name of a container, `claude-sandbox-plugin-<session>-<plugin>-<name>`, which runs as it answers: from the image the sandbox service's own container runs from, by its ID; labelled as a plugin's, of this run and session; none of the stack's, and none that Docker starts again by itself.
+    """SBX-38, STK-07, SVC-38: `run.start_process` answers the name of a container, `claude-sandbox-plugin-<session>-<plugin>-<name>`, which runs as it answers: from the image `claude-sandbox-runs`, by its ID; labelled as a plugin's, of this run and session; none of the stack's, and none that Docker starts again by itself.
     What runs in it is the program named, a path in the plugin's directory, with its arguments, as the user; its lines are in the journal under claude-sandbox-run (STK-11)."""
     s = one()
     found = hook(host, s)["processes"]
     assert {name: p["container"] for name, p in found.items()} == {name: of(s, name) for name in ("quiet", "server", "brief")}, f"SBX-38: {found}"
-    image = container(host, SANDBOX)["Image"]
-    assert image == host_image(host)
+    image = images(host)[RUNS_IMAGE]
     for name in ("quiet", "server"):
         assert found[name]["at once"] == {"state": "running", "exit": None}, f"SBX-38: as start_process answered: {found[name]}"
         c = container(host, of(s, name))
         labels = c["Config"]["Labels"]
-        assert c["State"]["Running"] and c["Image"] == image, f"SBX-38: {c['State']['Status']}, of {c['Image']}, the sandbox service of {image}"
+        assert c["State"]["Running"] and c["Image"] == image, f"SBX-38: {c['State']['Status']}, of {c['Image']}, not of {image}"
         assert (labels.get("claude-sandbox.kind"), labels.get("claude-sandbox.session")) == ("plugin", s.id) and str(labels.get("claude-sandbox.run", "")).startswith(s.run), f"SBX-38: {labels}"
         assert "com.docker.compose.project" not in labels and c["HostConfig"]["RestartPolicy"]["Name"] in ("", "no"), f"SVC-38: {labels}, {c['HostConfig']['RestartPolicy']}"
         [began] = host.until(lambda: told(host, s, name, "began"), 60)  # noqa: B023

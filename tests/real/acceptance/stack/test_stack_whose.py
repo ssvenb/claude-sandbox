@@ -12,6 +12,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import PORTS
+from acceptance.stack_stub import BESIDE
 from acceptance.stack_host import HOME, NAME, STATE, UID, Up, answering, pings
 
 STACK_UNIT = "claude-sandbox-stack.service"
@@ -107,7 +108,7 @@ def test_SEC_119_what_a_service_may_ask_of_a_services_container_is_answered(stac
 
 
 # What NAME has built, that a container of it would be one of the stack's to Compose: the label in the recipe, and brought by the image it is built on.
-RECIPE = "FROM claude-sandbox-host\nLABEL com.docker.compose.project=claude-sandbox com.docker.compose.service=agent com.docker.compose.oneoff=False com.docker.compose.container-number=1 com.docker.compose.config-hash=" + HASH + "\n"
+RECIPE = "FROM claude-sandbox-runs\nLABEL com.docker.compose.project=claude-sandbox com.docker.compose.service=agent com.docker.compose.oneoff=False com.docker.compose.container-number=1 com.docker.compose.config-hash=" + HASH + "\n"
 
 
 def test_SEC_119_NAME_gets_no_container_that_compose_would_take_for_a_services(stack):
@@ -119,15 +120,15 @@ def test_SEC_119_NAME_gets_no_container_that_compose_would_take_for_a_services(s
     before = stack.docker("ps", "--all", "--quiet", "--no-trunc")
     asked = [{"name": "claude-sandbox-stranger", "image": image, **more} for image in ("claude-sandbox-mine", "claude-sandbox-mine:on-top")
              for more in ({}, {"mounts": [{"source": f"{HOME}/shared", "target": "/m"}]})]
-    asked += [{"name": f"claude-sandbox-{name}-{n}", "image": "claude-sandbox-host"} for name in ("agent", "sandbox", "user-executor", "sweep", "web", "orchestrator") for n in (1, 2)]
-    asked += [{"name": "0123456789ab_claude-sandbox-agent-1", "image": "claude-sandbox-host"}]  # as Compose names a new one for a moment
+    asked += [{"name": f"claude-sandbox-{name}-{n}", "image": "claude-sandbox-runs"} for name in ("agent", "sandbox", *BESIDE, "web", "orchestrator") for n in (1, 2)]
+    asked += [{"name": "0123456789ab_claude-sandbox-agent-1", "image": "claude-sandbox-runs"}]  # as Compose names a new one for a moment
     for args in asked:
         said = stack.ask("sandbox.create", entrypoint="sleep", command=["600"], **args)
         assert said.get("refused") is True, f"SEC-119: {args}: {said}"
         assert stack.docker("ps", "--all", "--quiet", "--no-trunc") == before, f"SEC-119: refused, and a container is there: {args}"
         assert not stack.sh("find /run/claude-sandbox-broker -mindepth 1"), f"SEC-119: a mount of what was refused is staged still: {args}"
     stack.docker("rm", "--force", "claude-sandbox-agent-1")
-    said = stack.ask("sandbox.create", name="claude-sandbox-agent-1", image="claude-sandbox-host", entrypoint="sleep", command=["600"])
+    said = stack.ask("sandbox.create", name="claude-sandbox-agent-1", image="claude-sandbox-runs", entrypoint="sleep", command=["600"])
     assert said.get("refused") is True, f"SEC-119: while the agent service has no container, its name is had: {said}"
     assert "result" in stack.ask("stack.up")
     sound(stack, when="after what was refused")
@@ -273,8 +274,8 @@ def test_SEC_121_STK_17_a_stranger_does_not_hide_that_a_services_port_is_taken(s
 def test_SEC_121_no_container_without_the_stacks_label_is_touched(stack):
     """SEC-121's other side: containers of another project of Compose's, one of them named like a service's, one of a run's agent and one with no label at all run on through `stack.up`, `stack.restart` and an update of nothing."""
     theirs = [stack.stray("widget-agent-1", **{**AGENTS, "project": "widget"}), stack.stray("claude-sandbox-stranger", **{**AGENTS, "project": "claude-sandbox-2"}),
-              stack.docker("run", "--detach", "--name", "sandbox-0a1b2c", "--label", f"claude-sandbox.owner={UID}", "--entrypoint", "sleep", "claude-sandbox-host", "3600").strip(),
-              stack.docker("run", "--detach", "--name", "somebodys", "--entrypoint", "sleep", "claude-sandbox-host", "3600").strip()]
+              stack.docker("run", "--detach", "--name", "sandbox-0a1b2c", "--label", f"claude-sandbox.owner={UID}", "--entrypoint", "sleep", "claude-sandbox-runs", "3600").strip(),
+              stack.docker("run", "--detach", "--name", "somebodys", "--entrypoint", "sleep", "claude-sandbox-runs", "3600").strip()]
     for op, args in (("stack.up", {}), ("stack.restart", {"container": "agent"})):
         assert "result" in stack.ask(op, **args)
         there = stack.docker("ps", "--quiet", "--no-trunc").split()

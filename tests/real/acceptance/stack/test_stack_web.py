@@ -13,11 +13,12 @@ import pytest
 
 from acceptance import stack_host
 from real.acceptance.stack import web_stack
-from acceptance.stack_host import NAME, STATE, Up, confined, host_image
+from acceptance.stack_stub import DRIVERS_IMAGE
+from acceptance.stack_host import NAME, STATE, Up, confined, images
 from real.acceptance.stack.stack_runs import container, names
 from real.acceptance.stack.web_stack import DEMO, DEMOS, DRIVER, MARK, PORT, SERVER, SIGN_IN, WEB, addresses, answered, asked, beside, bounded, demo_name, has, listening, mounts, network, opens, places, published, types, update_command, web_run
 
-ENVIRONMENT, TOKEN = f"{stack_host.HOME}/.config/claude-sandbox/environment", f"{STATE}/driver.token"
+ENVIRONMENT, TOKEN = f"{stack_host.INSIDE}/.config/claude-sandbox/environment", f"{STATE}/driver.token"
 FILES = {"/assets/app-1a2b3c.js": "javascript", "/assets/app-1a2b3c.css": "text/css", "/assets/font-1a2b3c.woff2": "font", "/assets/picture-1a2b3c.svg": "image/svg+xml"}
 
 
@@ -64,13 +65,13 @@ def of_the_web_server(host, *more):
 # --- what there is ------------------------------------------------------------------------------------------------------------------------------------------------
 
 def test_STK_30_INST_109_the_web_ui_is_two_containers_and_the_orchestrator_one(stack):
-    """STK-30, STK-34, INST-109, WEB-337: without a flag there run `web` and `orchestrator` from the host image and `web-server` from an image of its own, and no `sign-in`; `stack.status` says that each is ready."""
+    """STK-30, STK-34, INST-109, WEB-337: without a flag there run `web` and `orchestrator` from the drivers' image and `web-server` from an image of its own, and no `sign-in`; `stack.status` says that each is ready."""
     containers = stack.ask("stack.status")["result"]["containers"]
     assert {n: (c["running"], c["ready"]) for n, c in containers.items()} == dict.fromkeys(containers, (True, True)) and {"web", "web-server", "orchestrator"} <= set(containers), f"STK-30: {containers}"
     assert SIGN_IN not in names(stack) and "sign-in" not in containers, "STK-30: a sign-in that nobody asked for"
     own = stack.docker("image", "inspect", "--format", "{{.Id}}", "claude-sandbox-web-server").strip()
-    images = {n: container(stack, n)["Image"] for n in (WEB, DRIVER, SERVER)}
-    assert images == {WEB: host_image(stack), DRIVER: host_image(stack), SERVER: own} and own != host_image(stack), f"STK-30, STK-34: {images}"
+    drivers, found = images(stack)[DRIVERS_IMAGE], {n: container(stack, n)["Image"] for n in (WEB, DRIVER, SERVER)}
+    assert found == {WEB: drivers, DRIVER: drivers, SERVER: own} and own != drivers, f"STK-30, STK-34, STK-38: {found}"
 
 
 def test_STK_10_WEB_336_NET_10_the_web_server_alone_is_published_on_loopback_at_8787(stack):

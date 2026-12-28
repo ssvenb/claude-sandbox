@@ -14,13 +14,18 @@ import pytest
 from acceptance import architecture as arch
 from acceptance.installers import calls, changes, file_hosts
 from acceptance.services import PORTS
-from acceptance.stack_stub import BESIDE, EVERY, IN_THE_STACK, TEMPLATE, template_version
+from acceptance.stack_stub import BESIDE, EVERY, IN_THE_STACK, TEMPLATE, image_of, template_version
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the stand-ins make a user that is not root look like root")
 OTHERS = [*IN_THE_STACK, *BESIDE]  # what this file is about; the drivers' containers, the web server's and the sign-in's: test_stack_file_web.py
 KEEPING = {n: (n,) for n in IN_THE_STACK if n not in ("poll", "sandbox")}  # SVC-10: each one's directory; the polling service has none
 STATE, BROKER = ".local/state/claude-sandbox", "/run/claude-sandbox"
+INSIDE = "/home/sandbox"  # the home directory of each container (STK-40)
 STAGED = "/run/claude-sandbox-stack/"  # where root's program mounts what it opened of the user's (ARCHITECTURE.md, The stack)
+
+
+# What root's program hands each container as it starts (STK-40, STK-16): the account of its uid, and the host's certificate authorities.
+OF_ITSELF, TRUSTED = ("/etc/passwd", "/etc/group"), ("/etc/ssl/", "/usr/local/share/ca-certificates")
 
 
 def written(host, *args) -> dict:
@@ -52,12 +57,12 @@ def mounts_of(name: str) -> dict:
 
 
 def test_STK_02_STK_01_STK_30_the_file_has_the_seven_services_and_the_containers_of_STK_30_and_no_other(host):
-    """STK-01, STK-02, STK-30, SVC-01: the project `claude-sandbox`; a service by each name of SVC-71, `user-executor` and `sweep`, the drivers' and the web server's, and the sign-in's, which runs with an option alone; of the first nine the image the host image, the command the daemon's or a program
+    """STK-01, STK-02, STK-30, SVC-01: the project `claude-sandbox`; a service by each name of SVC-71, `user-executor` and `sweep`, the drivers' and the web server's, and the sign-in's, which runs with an option alone; of the first nine the image that STK-38 gives each, the command the daemon's or a program
     in that image; its template's version kept. The file is root's to write alone (0644)."""
     found = written(host)
     assert found["name"] == "claude-sandbox" and set(found["services"]) - {"sign-in"} == set(EVERY), f"STK-02: {sorted(found['services'])}"
     for name, s in ((n, found["services"][n]) for n in OTHERS):
-        assert s["image"].partition(":")[0] == "claude-sandbox-host" and "build" not in s, f"STK-02: {name}: {s['image']}"
+        assert re.search(rf"(^|/){image_of(name)}(?=$|[:@])", s["image"]) and "build" not in s, f"STK-02: {name}: {s['image']}"
         words = [*(s.get("entrypoint") or []), *(s.get("command") or [])]
         assert any(f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/" in w if name in IN_THE_STACK else w.startswith("/opt/claude-sandbox/") for w in words), f"STK-02: {name} runs {words}"
         assert s["restart"] == "unless-stopped", f"STK-04: {name}: {s.get('restart')}"
@@ -68,10 +73,10 @@ def test_STK_02_STK_01_STK_30_the_file_has_the_seven_services_and_the_containers
 
 @pytest.mark.parametrize("name", OTHERS)
 def test_STK_02_SEC_110_a_container_is_NAMEs_with_nothing_to_gain(host, name):
-    """STK-02, SEC-110, SEC-107, STK-10, STK-11: NAME's uid, gid and home; no capability, none to be had, a read-only root with a /tmp, an init process, no forwarding; the sandbox service's port, its manifest's, published on
+    """STK-02, SEC-110, SEC-107, STK-10, STK-11: NAME's uid and gid, and the home of STK-40; no capability, none to be had, a read-only root with a /tmp, an init process, no forwarding; the sandbox service's port, its manifest's, published on
     127.0.0.1 alone, and no other service's (SEC-96) nor any of these others' (SEC-129); its lines in the host's journal as claude-sandbox-<name>; none of the keys that open a container."""
     s = of(written(host), name)
-    assert str(s["user"]) == "1001:1001" and s["environment"]["HOME"] == str(host.svc_home), f"STK-02: {s['user']}, {s['environment']}"
+    assert str(s["user"]) == "1001:1001" and (name == "user-executor" or s["environment"].get("HOME", INSIDE) == INSIDE), f"STK-02, STK-40: {s['user']}, {s['environment']}"
     assert s["cap_drop"] == ["ALL"] and s["read_only"] is True and s["init"] is True and any(o.startswith("no-new-privileges") for o in s["security_opt"]), f"SEC-110: {s}"
     assert any(t.split(":")[0] == "/tmp" for t in ([s["tmpfs"]] if isinstance(s.get("tmpfs"), str) else s.get("tmpfs") or [])) or \
         any(v["type"] == "tmpfs" and v["target"] == "/tmp" for v in s.get("volumes", [])), "SEC-110: no /tmp"
@@ -88,8 +93,8 @@ def test_STK_02_SEC_109_SEC_111_a_service_mounts_its_own_and_only_through_roots_
     """ARCHITECTURE.md's list, SEC-109, SEC-111, SEC-128, INST-95: mounted are the service key, read-only, and the service's own directories, each at its path on the host; the file names none of
     NAME's paths as a source, but what root's program mounted under /run/claude-sandbox-stack/, and has Docker make no missing one; no socket. The sandbox service alone has, read-only and by its own path, the directory of the Docker broker's socket, never the socket itself, which is another file after a restart."""
     s = of(written(host), name)
-    binds = {v["target"]: v for v in s["volumes"] if v["type"] != "tmpfs"}
-    wanted = {f"{host.svc_home}/{STATE}/service.key": True, **{f"{host.svc_home}/{d}": False for d in mounts_of(name)},
+    binds = {v["target"]: v for v in s["volumes"] if v["type"] != "tmpfs" and v["target"] not in OF_ITSELF and not v["target"].startswith(TRUSTED)}
+    wanted = {f"{INSIDE}/{STATE}/service.key": True, **{f"{INSIDE}/{d}": False for d in mounts_of(name)},
               **({BROKER: True} if name == "sandbox" else {})}
     assert {t: v.get("read_only", False) for t, v in binds.items()} == wanted, f"STK-14: {sorted(binds)}"
     for target, v in binds.items():
@@ -106,10 +111,30 @@ def test_STK_02_SEC_109_SEC_122_a_container_beside_the_services_mounts_its_token
     """ARCHITECTURE.md's list, STK-14, SVC-33, SEC-109, SEC-129: the file has the sweep's and the user's executor's container mount, read-only, its own token and the environment file, each from root's place, and nothing else: not the service key, not another's token, not the broker's directory, no directory of the home; what the executor has of the user's
     own files is an option of the stack's (USR-20, SEC-122), which is not in this file."""
     s = of(written(host), name)
-    binds = [v for v in s.get("volumes") or [] if v["type"] != "tmpfs"]
+    binds = [v for v in s.get("volumes") or [] if v["type"] != "tmpfs" and v["target"] not in OF_ITSELF and not v["target"].startswith(TRUSTED)]
     assert all(v["type"] == "bind" and v.get("read_only") is True and v["source"].startswith(STAGED) and v.get("bind", {}).get("create_host_path") is False for v in binds), f"SEC-109: {binds}"
     names = sorted(v["target"].rpartition("/")[2] for v in binds)
     assert names == sorted([TOKENS[name], "environment"]), f"STK-14: {name} mounts {[v['target'] for v in binds]}"
+
+
+@pytest.mark.parametrize("name", EVERY)
+def test_STK_40_STK_16_a_container_is_handed_its_account_and_the_hosts_authorities_by_root(host, name):
+    """STK-40, STK-16, SEC-109: each container of the three images has mounted, read-only and from root's place, an /etc/passwd and the certificate authorities that Python's and OpenSSL's programs go by; the web server's, of an image of its driver's own that connects to nobody, neither."""
+    its = {v["target"]: v for v in of(written(host), name).get("volumes") or [] if v["type"] != "tmpfs"}
+    handed = [v for at, v in its.items() if at in OF_ITSELF or at.startswith(TRUSTED)]
+    if name == "web-server":
+        assert not handed
+        return
+    assert "/etc/passwd" in its and [at for at in its if at.startswith(TRUSTED)], f"STK-40, STK-16: {name} has mounted {sorted(its)}"
+    assert all(v.get("read_only") is True and v["source"].startswith(STAGED) and v["bind"]["create_host_path"] is False for v in handed), f"SEC-109: {handed}"
+
+
+def test_STK_02_STK_40_nothing_in_the_file_names_the_users_home(host):
+    """STK-02, STK-40, SEC-109: neither NAME's home directory nor their name is anywhere in the file."""
+    written(host)
+    text = (host.compose / "compose.yml").read_text()
+    found = [line.strip() for line in text.splitlines() if str(host.svc_home) in line or re.search(r"\bsvc\b", line)]
+    assert not found, f"STK-40: {found[:5]}"
 
 
 def test_STK_01_NET_06_every_other_service_starts_after_the_sandbox_service(host):

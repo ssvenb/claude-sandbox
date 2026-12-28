@@ -11,7 +11,7 @@ import pytest
 from acceptance import stack_host, vscode_code
 from real.acceptance.stack import stack_runs
 from acceptance.services import PORTS
-from acceptance.stack_host import GID, HOME, NAME, STATE, UID, Up, answering, as_a_driver
+from acceptance.stack_host import DATA, GID, NAME, STATE, UID, WORKSPACES, Up, answering, as_a_driver
 from real.acceptance.stack.stack_runs import Runs, container, inside, lay_out, mounted, names
 from real.acceptance.stack.web_stack import WEB, WebHost, asked, opens
 
@@ -186,8 +186,8 @@ def test_WEB_142_WEB_114_the_container_has_its_mirror_its_data_and_two_read_only
     c = container(host, s.name)
     has = mounted(host, s.name)
     writable, fixed = ({m["Destination"]: has[m["Destination"]] for m in c["Mounts"] if m["RW"] is rw and m["Destination"] in has} for rw in (True, False))
-    own = {at: source for at, source in writable.items() if source.startswith(f"{HOME}/.local/share/claude-sandbox/plugins/vs-code/{s.run}/")}
-    assert list(set(writable) - set(own)) == ["/workspace"] and own and writable["/workspace"].startswith(f"{HOME}/.agent-workspaces/") and writable["/workspace"].endswith(f"-{s.run}"), f"WEB-142: writable are {writable}"
+    own = {at: source for at, source in writable.items() if source.startswith(f"{DATA}/plugins/vs-code/{s.run}/")}
+    assert list(set(writable) - set(own)) == ["/workspace"] and own and writable["/workspace"].startswith(f"{WORKSPACES}/") and writable["/workspace"].endswith(f"-{s.run}"), f"WEB-142: writable are {writable}"
     assert len(fixed) == 2 and all(source.startswith(f"{STATE}/sessions/secrets/") for source in fixed.values()), f"WEB-142: read-only are {fixed}"
     given = dict(e.split("=", 1) for e in c["Config"]["Env"])
     assert s.where["secret"] in given.values() and s.where["secret"] not in json.dumps([c["Path"], c["Args"], c["Config"]["Cmd"], c["Config"]["Labels"]]), f"SEC-114: {sorted(given)}"

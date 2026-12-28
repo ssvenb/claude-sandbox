@@ -14,7 +14,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import PORTS
-from acceptance.stack_host import HOME, NAME, PATH, ROOTS, SOCKET, STACKS, STATE, Up, answering, service_key, token
+from acceptance.stack_host import HOME, HOME_STATE, NAME, PATH, ROOTS, SOCKET, STACKS, Up, answering, service_key, token
 from real.acceptance.stack.stack_runs import PROJECT, lay_out
 from acceptance.stack_secrets import DRIVER, named_in, of_processes, on_the_host, secrets_of
 from real.acceptance.stack.web_stack import MIRROR
@@ -36,7 +36,7 @@ while True:
 RECIPE = f'FROM python:3.13-alpine\nENV AGENT_PROGRAM={base64.b64encode(AGENT.encode()).decode()}\nENTRYPOINT ["python3", "-u", "-c", "import base64, os; exec(base64.b64decode(os.environ[\'AGENT_PROGRAM\']))"]\n'
 DETACH = "\x10\x11"  # Ctrl-P Ctrl-Q
 # What run.sh has no business in (INST-162): the settings, the state and the secrets, wherever they are.
-NOT_ITS = (f"{HOME}/.config/claude-sandbox", STATE, f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox", f"{HOME}/.claude", ROOTS, "/run/claude-sandbox-stack", "/etc/claude-sandbox")
+NOT_ITS = (f"{HOME}/.config/claude-sandbox", HOME_STATE, f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox", f"{HOME}/.claude", ROOTS, "/run/claude-sandbox-stack", "/etc/claude-sandbox")
 TRACES = "/var/tmp/of-run-sh"
 
 # A terminal of the host's with a program in it: a line of JSON on its input types ("type") or sizes it ("size"); each piece of what it shows is a line of base64 on its output, its end `exit <status>`.
@@ -159,7 +159,7 @@ def host():
         h.sh(f"mkdir -m 777 {TRACES}")
         h.installed = h.install()
         # What an earlier version of the sandbox's left in the home, which is nobody's token any more (MIG-15).
-        h.sh(f"mkdir -p -m 700 {STATE}; umask 077; cd {STATE}; [ -e service.key ] || echo of-before >service.key; [ -e driver.token ] || printf 'driver.%064d' 0 >driver.token", user=NAME)
+        h.sh(f"mkdir -p -m 700 {HOME_STATE}; umask 077; cd {HOME_STATE}; [ -e service.key ] || echo of-before >service.key; [ -e driver.token ] || printf 'driver.%064d' 0 >driver.token", user=NAME)
         yield h
     finally:
         h.close()

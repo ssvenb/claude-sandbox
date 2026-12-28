@@ -12,7 +12,7 @@ import pytest
 from acceptance import stack_host, vscode_code
 from real.acceptance.stack import stack_runs
 from acceptance.services import ADDRESSES, PORTS, addresses
-from acceptance.stack_host import HOME, NAME, STATE, UID, Up, places, service_key
+from acceptance.stack_host import HOME, INSIDE, NAME, STATE, UID, Up, places, service_key
 from real.acceptance.stack.stack_runs import Runs, container, lay_out, names, token_of
 from acceptance.stack_stub import BESIDE, OF_DRIVERS
 from real.acceptance.stack.test_stack_runs import everywhere
@@ -130,7 +130,7 @@ def test_SVC_13_RTM_19_no_container_of_a_run_has_a_path_or_a_port_of_the_host(ho
     """SVC-13, RTM-19, SVC-40, SEC-128: of every kind of container of a run, each thing mounted lies at a volume's or a secret's place of this run's or its project's in the stack's volume, never the volume or more of it, so it is no service's directory, no directory of the run's and none of the user's or of the system's; Docker publishes no port of it. These, the services' and the two of the stack that are no service's (STK-30), are all the containers there are."""
     s = every()
     assert set(names(host)) == services() | {f"claude-sandbox-{name}-1" for name in (*BESIDE, *OF_DRIVERS["orchestrator"])} | set(s.kinds.values()), f"the check itself: a kind of container that this test does not know: {names(host)}"
-    allowed = [re.compile(p.format(home=re.escape(HOME), state=re.escape(STATE), run=s.run) + "(/.*)?") for p in PLACES]
+    allowed = [re.compile(p.format(home=re.escape(INSIDE), state=re.escape(STATE), run=s.run) + "(/.*)?") for p in PLACES]
     has = mounted(host)
     assert all(has[name] for name in s.kinds.values()), f"the check itself: a container with nothing mounted: {has}"
     wrong = {f"{kind}, {at}": its["source"] for kind, name in s.kinds.items() for at, its in has[name].items() if not any(p.fullmatch(its["source"]) for p in allowed)}

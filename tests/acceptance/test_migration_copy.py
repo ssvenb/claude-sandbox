@@ -8,7 +8,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.migrating import DIRECTORIES, HELD, KEY, SECRET, SERVICES, SESSIONS, about, at_home, differs, events, in_volume, installed, migrate, plant
-from acceptance.stack_host import BEFORE, DATA, HOME, KEPT, NAME, STATE, UID, VOLUME, answering, kept
+from acceptance.stack_host import BEFORE, HOME, HOME_DATA as DATA, HOME_STATE as STATE, KEPT, NAME, UID, VOLUME, answering, kept
 from real.acceptance.stack.stack_runs import GROUP, Runs, inside, lay_out, project
 
 BULK = 200  # MB of a run's home copy

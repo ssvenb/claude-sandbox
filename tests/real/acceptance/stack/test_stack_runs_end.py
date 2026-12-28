@@ -127,7 +127,7 @@ def test_SBX_34_WEB_37_a_container_that_ended_while_the_service_was_away_is_take
 # --- SBX-35, STK-11: one that does not come up ---------------------------------------------------------------------------------------------------------------------------------------
 
 # The programs of the two containers, and what each finds in its secret (ARCHITECTURE.md): there alone it does what the test has it do, neither on the host nor in the sandbox service's container.
-PROGRAMS = {"executor": ("src/interfaces/driver/host/executor.py", "token"), "own": ("src/services/sandbox/host/holder.py", "holder")}
+PROGRAMS = {"executor": ("src/interfaces/driver/host/executor.py", "token"), "own": ("holder.py", "holder")}  # the holder lies with the service or with the driver interface: found by its name
 BROKEN = """import os, sys, time
 if os.path.exists("/run/claude-sandbox/{key}"):
     for i in range(40):
@@ -142,8 +142,10 @@ if os.path.exists("/run/claude-sandbox/{key}"):
 @pytest.mark.parametrize("which", PROGRAMS, ids=["the run's executor", "the run's own"])
 def test_SBX_35_STK_11_a_run_one_of_whose_containers_does_not_come_up_ends_with_its_last_lines(stack, which, then):
     """SBX-35, SBX-33, STK-11: the program of the run's container, or of its executor's, prints 40 lines and one more, which has no newline where it then ends (of one that runs on, what has none yet is in no log of Docker's), and ends, or stays without ever connecting: the session ends with a message that names the container and has its last 20 lines, not the first; nothing that was started for the run is
-    left; and its lines are in the host's journal under claude-sandbox-run after that."""
+    left; and its lines are among what the sandbox service has kept of the session after that, as `run.sh --log` prints it (SBX-60, INST-163)."""
     path, key = PROGRAMS[which]
+    if "/" not in path:
+        [path] = stack.sh(f"cd {shlex.quote(stack.checkout)} && find src -name {path} -not -path '*/tests/*'", user=NAME).split()
     program, word = f"{shlex.quote(stack.checkout)}/{path}", f"the end of {which} by {then.split('(')[0]}"
     kept = stack.sh(f"cat {program}", user=NAME)
     lines = kept.splitlines(keepends=True)
@@ -157,7 +159,8 @@ def test_SBX_35_STK_11_a_run_one_of_whose_containers_does_not_come_up_ends_with_
         said = s.said()
         assert getattr(s, which) in said and word in said and "a line of its 39" in said and "a line of its 5\\" not in said, f"SBX-35: {said[-3500:]}"
         assert stack.until(lambda: not ended(stack, s), 90), f"SBX-33: {ended(stack, s)}"
-        assert stack.until(lambda: word in stack.sh("journalctl --no-pager -o cat -t claude-sandbox-run"), 30), "STK-11: the container's lines are not in the journal"
+        done = stack.run(f"cd / && {shlex.quote(stack.checkout)}/run.sh --log {s.id}", user=NAME)
+        assert done.status == 0 and word in done.said and getattr(s, which) in done.said, f"SBX-60, INST-163: exit status {done.status}: {done.said[-1500:]}"
     finally:
         stack.sh(f"cat >{program}", user=NAME, input=kept)
         stack.committed(f"{path} as before")
@@ -204,10 +207,10 @@ def test_SBX_33_NET_07_a_service_that_starts_removes_what_no_session_of_its_has(
     def alike(labels: dict) -> list[str]:
         return [x for k, v in labels.items() for x in ("--label", f"{k}={'deadbeef' if v == s.id else v}")]
     for name in (s.own, s.executor):
-        stack.docker("run", "--detach", *alike(container(stack, name)["Config"]["Labels"]), "--name", name.replace(s.id, "deadbeef"), "--network", "none", "--entrypoint", "sleep", "claude-sandbox-host", "3600")
+        stack.docker("run", "--detach", *alike(container(stack, name)["Config"]["Labels"]), "--name", name.replace(s.id, "deadbeef"), "--network", "none", "--entrypoint", "sleep", "claude-sandbox-runs", "3600")
     left = network.replace(s.id, "deadbeef") if s.id in network else "cs-of-deadbeef"
     stack.docker("network", "create", *alike(theirs), left)
-    stack.docker("run", "--detach", "--name", "somebodys", "--entrypoint", "sleep", "claude-sandbox-host", "3600")
+    stack.docker("run", "--detach", "--name", "somebodys", "--entrypoint", "sleep", "claude-sandbox-runs", "3600")
     stack.docker("network", "create", "somebodys")
     try:
         assert "result" in stack.ask("stack.up")

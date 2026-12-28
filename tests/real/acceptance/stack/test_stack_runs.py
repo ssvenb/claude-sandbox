@@ -11,9 +11,11 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import ADDRESSES, PORTS, addresses
-from acceptance.stack_host import HOME, NAME, STATE, Up, confined, host_image, kept, token
+from acceptance.stack_host import GID, HOME_STATE, INSIDE, NAME, STATE, UID, Up, confined, images, kept, token
+from acceptance.stack_stub import RUNS_IMAGE
 from real.acceptance.stack.stack_runs import TOKEN, Runs, container, inside, lay_out, names, secret_of, token_of
 
+AUTHORITY = "an authority of the runs' host"  # one that this host trusts, and nobody else (STK-16)
 CODE = "/opt/claude-sandbox"  # ARCHITECTURE.md, The host image
 SECRET = "/run/claude-sandbox"
 # What the run is started with besides the user's own environment: what the image's own is to win over (USR-16), and what the run is to have of it.
@@ -25,6 +27,7 @@ def host():
     stack_host.needed()
     h = stack_host.Host()
     try:
+        h.sh(f"openssl req -x509 -newkey rsa:2048 -nodes -keyout /root/ca.key -out /usr/local/share/ca-certificates/its.crt -days 3 -subj \"/CN={AUTHORITY}\" 2>/dev/null; update-ca-certificates >/dev/null 2>&1")
         prepared = h.install_host()
         assert prepared.status == 0, prepared.said
         lay_out(h)
@@ -57,15 +60,14 @@ def own(host, s) -> dict:
 
 # --- SBX-32: the two containers ----------------------------------------------------------------------------------------------------------------------------------------
 
-def test_SBX_32_a_run_has_a_container_of_its_own_and_one_of_its_executors_of_the_sandbox_services_image(host, one):
-    """SBX-32, JOB-02, STK-07: once a run is up there run, beside its agent's container, one named by the session for the run and one for its executor, both from the image the sandbox service's container runs from, by its ID; their labels say of what kind, whose run's and which
+def test_SBX_32_a_run_has_a_container_of_its_own_and_one_of_its_executors_of_the_runs_image(host, one):
+    """SBX-32, JOB-02, STK-07: once a run is up there run, beside its agent's container, one named by the session for the run and one for its executor, both from the image `claude-sandbox-runs`, by its ID; their labels say of what kind, whose run's and which
     session's they are; neither is one of the stack's, and Docker starts neither again by itself."""
     s = one()
-    image = container(host, "claude-sandbox-sandbox-1")["Image"]
-    assert image == host_image(host)
+    image = images(host)[RUNS_IMAGE]
     for kind, c in own(host, s).items():
         labels = c["Config"]["Labels"]
-        assert c["State"]["Running"] and c["Image"] == image, f"SBX-32: {c['Name']}: {c['State']['Status']}, of {c['Image']}, the sandbox service of {image}"
+        assert c["State"]["Running"] and c["Image"] == image, f"SBX-32: {c['Name']}: {c['State']['Status']}, of {c['Image']}, not of {image}"
         assert (labels.get("claude-sandbox.kind"), labels.get("claude-sandbox.session")) == (kind, s.id) and str(labels.get("claude-sandbox.run", "")).startswith(s.run), f"SBX-32: {labels}"
         assert "com.docker.compose.project" not in labels, f"SVC-38: {c['Name']} is the stack's"
         assert c["HostConfig"]["RestartPolicy"]["Name"] in ("", "no"), f"SBX-32: Docker starts {c['Name']} again: {c['HostConfig']['RestartPolicy']}"
@@ -87,21 +89,22 @@ def test_SBX_32_nothing_of_a_run_is_a_process_of_the_host_beside_its_containers(
 
 def test_SEC_110_SEC_107_the_runs_own_containers_are_NAMEs_with_nothing_to_gain(host, one):
     """SEC-110, SEC-107, STK-11: a run's container and its executor's run as NAME, with no capability and none to be had, a read-only root, and nothing to write to but /tmp; each forwards nothing and checks a packet's source on every
-    network it is on; the journal is the log of each, under claude-sandbox-run."""
+    network it is on; Docker's own log is that of each, not the journal."""
     s = one()
     for name in (s.own, s.executor):
         c = confined(host, name, [])
-        assert c["HostConfig"]["LogConfig"]["Type"] == "journald" and c["HostConfig"]["LogConfig"]["Config"].get("tag") == "claude-sandbox-run", f"STK-11: {c['HostConfig']['LogConfig']}"
+        assert c["HostConfig"]["LogConfig"]["Type"] in ("local", "json-file"), f"STK-11: {c['HostConfig']['LogConfig']}"
 
 
 # --- SEC-111, SEC-116, SEC-117: what each is handed --------------------------------------------------------------------------------------------------------------------------
 
 def test_SEC_111_SVC_13_what_a_runs_containers_have_mounted_is_their_secret(host, one):
-    """SEC-111, SEC-117, SVC-13 (ARCHITECTURE.md, What a run's containers are handed): of the host a run's container and its executor's have each their own secret mounted, read-only, and nothing else; no container but the sandbox service's has the broker's socket or its directory, and none Docker's."""
+    """SEC-111, SEC-117, SVC-13, STK-40, STK-16 (ARCHITECTURE.md, What a run's containers are handed): of the host a run's container and its executor's have each their own secret mounted, and what root's program hands every container, /etc/passwd and the certificate authorities, read-only, and nothing else; no container but the sandbox service's has the broker's socket or its directory, and none Docker's."""
     s = one()
     run, executor = ({m["Destination"]: m for m in own(host, s)[kind]["Mounts"] if m["Type"] != "tmpfs"} for kind in ("run", "executor"))
-    assert set(run) == {SECRET} and not run[SECRET]["RW"], f"SEC-111: the run's container has mounted {run}"
-    assert set(executor) == {SECRET} and not executor[SECRET]["RW"], f"SEC-111, SEC-117: the executor's has mounted {executor}"
+    for kind, its in (("the run's container", run), ("the executor's", executor)):
+        others = [at for at in its if at not in (SECRET, "/etc/passwd", "/etc/group") and not at.startswith(("/etc/ssl/", "/usr/local/share/ca-certificates"))]
+        assert SECRET in its and not others and not [at for at, m in its.items() if m["RW"]], f"SEC-111, SEC-117: {kind} has mounted {its}"
     holds = {name: c for name in names(host) if (c := [m["Destination"] for m in container(host, name)["Mounts"] if m["Destination"] == "/run/claude-sandbox" and "broker" in
                                                        host.run(f"docker exec {name} ls /run/claude-sandbox").said or "docker.sock" in m["Source"]])}
     assert set(holds) == {"claude-sandbox-sandbox-1"}, f"SEC-111: the broker's socket, or Docker's, is in {holds}"
@@ -144,19 +147,19 @@ def test_SEC_117_the_plans_files_are_in_the_executors_container_alone(host, one)
     assert TOKEN in everywhere(host, s.executor), "the check itself: the login is not found in the executor's container"
     for name in (s.own, s.agent):
         assert TOKEN not in everywhere(host, name), f"SEC-117: the login is in {name}"
-    left = host.sh(f"grep -rl {TOKEN} {STATE} {kept(STATE)} 2>/dev/null; true").split()
+    left = host.sh(f"grep -rl {TOKEN} {HOME_STATE} {kept(STATE)} 2>/dev/null; true").split()
     assert left and all(s.id in path for path in left), f"SEC-117: on the host the login lies outside the secrets of this session: {left}"
 
 
 # --- USR-16, USR-18, SEC-28: the environment -------------------------------------------------------------------------------------------------------------------------------------
 
 def test_USR_16_the_images_own_places_win_over_the_runs_environment_and_the_rest_is_the_runs(host, one):
-    """USR-16, STK-07, SEC-28, SVC-71: what a hook finds: PATH, HOME, AGENT_DIR, the certificates' variables and the services' addresses as the host image and the run's networks have them, whatever the environment the run was started with says; a variable of the user's own is
+    """USR-16, STK-07, SEC-28, SVC-71: what a hook finds: PATH, HOME, AGENT_DIR, the certificates' variables and the services' addresses as the runs' image and the run's networks have them, whatever the environment the run was started with says; a variable of the user's own is
     handed on; the code that runs is the image's."""
     s = one()
     seen = s.probe()["env"]
-    image = dict(e.split("=", 1) for e in json.loads(host.docker("image", "inspect", "claude-sandbox-host"))[0]["Config"]["Env"])
-    assert seen["PATH"] == image["PATH"] and seen["HOME"] == HOME and seen["OF_THE_RUN"] == GIVEN["OF_THE_RUN"], f"USR-16: {seen}"
+    image = dict(e.split("=", 1) for e in json.loads(host.docker("image", "inspect", RUNS_IMAGE))[0]["Config"]["Env"])
+    assert seen["PATH"] == image["PATH"] and seen["HOME"] == INSIDE and seen["OF_THE_RUN"] == GIVEN["OF_THE_RUN"], f"USR-16: {seen}"
     assert seen["SSL_CERT_FILE"] == image["SSL_CERT_FILE"] and seen["REQUESTS_CA_BUNDLE"] == image["REQUESTS_CA_BUNDLE"], f"USR-16, STK-16: {seen['SSL_CERT_FILE']}"
     assert seen["AGENT_DIR"] == f"{CODE}/agents/claude" and seen["PLUGIN_DIR"] == f"{CODE}/plugins/probe", f"USR-16, SEC-28: {seen['AGENT_DIR']}, {seen['PLUGIN_DIR']}"
     found = addresses(seen[ADDRESSES])
@@ -179,6 +182,17 @@ def test_USR_15_a_run_that_points_at_the_hosts_loopback_is_refused_with_what_to_
     assert name in said and address.rpartition(":")[0].strip("[]") in said and "host.docker.internal" in said and "bridge" in said, f"USR-15: {said}"
     assert "hunter2" not in said, f"USR-15: a password is said: {said}"
     assert (names(host), set(host.runs.sessions())) == before
+
+
+@pytest.mark.parametrize("which", ["own", "executor"])
+def test_STK_40_STK_16_a_runs_container_finds_itself_to_be_sandbox_and_trusts_the_hosts_store(host, one, which):
+    """STK-40, STK-16, USR-16: in the run's container and in its executor's NAME's uid is a user `sandbox` with /home/sandbox, and Python checks a server against the authorities of the host's store, this host's own among them, whatever the run's environment names."""
+    said = inside(host, getattr(one(), which), """if True:
+        import json, os, pwd, ssl
+        me = pwd.getpwuid(os.getuid())
+        print(json.dumps({"me": [me.pw_name, me.pw_uid, me.pw_gid, me.pw_dir], "trusts": [dict(p for r in c["subject"] for p in r).get("commonName", "") for c in ssl.create_default_context().get_ca_certs()]}))""")
+    assert said["me"] == ["sandbox", UID, GID, INSIDE], f"STK-40: {said['me']}"
+    assert AUTHORITY in said["trusts"] and len(said["trusts"]) > 50, f"STK-16: {len(said['trusts'])} authorities, the host's own not among them"
 
 
 # --- NET-01, NET-04, NET-09: who is on which network ----------------------------------------------------------------------------------------------------------------------------------

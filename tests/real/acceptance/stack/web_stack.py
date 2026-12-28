@@ -334,7 +334,7 @@ def places(host, *containers: str) -> list[tuple]:
 
 
 @contextlib.contextmanager
-def beside(host, *options: str, image: str = "claude-sandbox-host"):
+def beside(host, *options: str, image: str = "claude-sandbox-runs"):
     """A container of root's making, with these options of `docker run`, in which a test looks from where nothing of the sandbox's runs: its name."""
     name = f"cs-test-{secrets.token_hex(4)}"
     host.docker("run", "--detach", "--rm", "--name", name, "--entrypoint", "sleep", *options, image, "3600")

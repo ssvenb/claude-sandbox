@@ -2,14 +2,15 @@
 """The host's part of the sandbox as an archive on the repository's GitHub release `main`, whose tag is `archive`: a tag of the branch's name would stand in for the branch wherever git is
 asked for it (REQUIREMENTS.md, "Tests in CI": CI-49, CI-50; SECURITY.md: CI-51). Run by tests.yml after the job `images`, in a checkout of the default branch's commit.
 
-    archive.py publish              makes the archive of this commit with the digests that the images' tags `main` name now, and puts it on the release in place of the one there, unless that one holds the same
+    archive.py publish              makes the archive of this commit with the digests that the images' tags `main` name now, and puts it on the release in place of the one there, unless that one holds the same,
+                                    or an image is not of this commit's inputs, whose build or push failed: what the archive names is to fit its host's part
     archive.py make FILE DIGESTS    makes it alone, as FILE; DIGESTS, a JSON object, is what its images.json says: {image: "sha256:…"}
     archive.py list                 the files of the host's part, one a line
 
     GH_TOKEN     the run's own GITHUB_TOKEN, for the release; no docker is handed it, so that what docker is told is what whoever has no login is told (CI-50)
 
 `claude-sandbox.tar.gz` has one folder, `claude-sandbox-<commit>`, with the host's part at its places in the repository and images.json. The host's part is worked out from the code: what the two installers,
-run.sh and the Docker broker run, import or name by its path, and the manifests they read. It is read here and nothing of it is run. The standard library alone."""
+run.sh and the Docker broker run, import or name by its path, and the manifests they read. It is read here and nothing of it is run; what an image is built from images.py beside this says, by the core's own code. The standard library alone."""
 import ast
 import gzip
 import io
@@ -188,6 +189,9 @@ def publish() -> None:
     if (there := run("git", "-C", str(ROOT), "rev-parse", "HEAD").strip()) != commit:
         raise Failed(f"the checkout is of {there}, not of the branch's commit {commit}")
     new = make(commit, digests(owner))
+    if unpushed := json.loads(run(sys.executable, "-I", str(ROOT / ".github/images.py"), "unpushed")):
+        print(f"  the archive is left as it is: what {', '.join(unpushed)} is built from has changed, and the registry's is not of it")
+        return
     if (head := api(f"git/ref/heads/{branch}", "--jq", ".object.sha").strip()) != commit:  # that commit's own run has a newer host's part
         print(f"  the archive is left as it is: {branch} is at {head} by now")
         return

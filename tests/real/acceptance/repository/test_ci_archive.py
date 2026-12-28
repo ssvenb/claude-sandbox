@@ -11,7 +11,7 @@ import pytest
 
 from acceptance import real_docker
 from acceptance.test_ci_pull_request import mapping, steps
-from real.acceptance.repository.ci_registry import EVERY, OWN, OWNER, RUNS, SERVICES, TOKEN, Real, append, archiving_job, event, every_job, git, permissions, pushing_job, registry, starts, template
+from real.acceptance.repository.ci_registry import EVERY, LABEL, OWN, OWNER, RUNS, SERVICES, SHARED, TOKEN, Real, append, archiving_job, event, every_job, git, installs, permissions, pushing_job, registry, starts, template
 
 __all__ = ["registry", "template"]  # ci_registry.py's fixtures
 ARCHIVE, RELEASE, TAG = "claude-sandbox.tar.gz", "main", "archive"
@@ -140,12 +140,46 @@ def test_CI_49_CI_33_an_older_commit_puts_none_in_place_of_a_newer_ones(pushed):
 
 
 def test_CI_34_CI_49_it_is_made_once_the_images_are_through_and_not_where_a_test_has_failed():
-    """CI-34, CI-49, CI-46: after the job that pushes the images, which waits for every other: also where one of the images failed, since another's tag may have moved; not where that job was not run, for a test that failed or an event that pushes nothing; and not in a cancelled run."""
+    """CI-34, CI-49, CI-46: after the job that pushes the images, which waits for every other: also where one of the images failed, since another's tag may have moved (whether each then fits the host's part the job looks at itself); not where that job was not run, for a test that failed or an event that pushes nothing; and not in a cancelled run."""
     job, images = archiving_job(), pushing_job().key
     assert images in job.needs, f"CI-49: it does not wait for the images: {job.needs}"
     for result, wanted in (("success", True), ("failure", True), ("skipped", False)):
         assert starts(job=job, results={images: result}) is wanted is starts(event("schedule"), job=job, results={images: result}), f"CI-34, CI-49: where the images' job ended as {result}"
     assert not starts(job=job, cancelled=True), "CI-19"
+
+
+@pytest.mark.parametrize("fault", ["docker build .*{}:", "docker push .*{}:[0-9a-f]{{40}}$", "docker push .*{}:main$"], ids=["its build", "its push", "the move of its tag"])
+def test_CI_49_CI_46_it_is_left_where_an_image_that_has_changed_was_not_pushed(pushed, fault):
+    """CI-49, CI-46: a push changes the host's part and what three images are built from, and one of them does not get into the registry: the archive of before stays, whole, naming the images it was made with, and the job says for which image; its check passes, that image's own has failed. The next push,
+    though it changes neither, brings that image, and with it the archive of both."""
+    archived(pushed)
+    was, first = there(pushed), pushed.commit
+    pushed.push(lambda root: (append(SHARED)(root), append(HOSTS)(root)))
+    pushed.fails([fault.format(RUNS), "it went wrong"])
+    failed = [image for image in EVERY if pushed.run(image).failed]
+    assert failed == [RUNS], f"the check itself: {failed}"
+    done = archived(pushed)
+    assert there(pushed) == was and unpacked(was, first) and RUNS in done.said, f"CI-49: {done.said}"
+    pushed.fails()
+    commit = pushed.push(append("README.md"))
+    for image in EVERY:
+        pushed.runs(image)
+    archived(pushed)
+    files = unpacked(there(pushed), commit)
+    assert files[HOSTS][1].endswith(b"# a change\n") and json.loads(files["images.json"][1]) == of_main(pushed), "CI-49: the next push"
+
+
+def test_CI_49_CI_48_a_weekly_build_that_fails_for_one_brings_it_the_others(pushed):
+    """CI-49, CI-48: nothing that an image is built from has changed: the one whose weekly build fails fits as before, and the archive has its old digest beside the new ones of the others."""
+    archived(pushed)
+    before = of_main(pushed)
+    pushed.holds(versions={"libc6": "2.0-1"})
+    pushed.fails([f"docker build .*{RUNS}:", "it went wrong"])
+    assert [image for image in EVERY if pushed.run(image, weekly=True).failed] == [RUNS]
+    pushed.fails()
+    archived(pushed, weekly=True)
+    now = json.loads(unpacked(there(pushed), pushed.commit)["images.json"][1])
+    assert now == of_main(pushed) and [image for image in EVERY if now[image] == before[image]] == [RUNS], f"CI-49: {before} {now}"
 
 
 # --- what goes wrong (CI-50) ----------------------------------------------------------------------------------------------
@@ -206,6 +240,8 @@ def test_CI_51_it_runs_no_code_of_a_plugin_an_agent_or_a_test(pushed):
         for file in [*root.glob("plugins/*/*.py"), *root.glob("agents/*/*.py"), root / "conftest.py"]:
             file.write_text("raise SystemExit('it was run')\n")
     commit = pushed.push(broken)
+    for image in EVERY:
+        pushed.runs(image)
     assert "it was run" not in archived(pushed).said and unpacked(there(pushed), commit)
     text = "\n".join(line.partition(" # ")[0] for line in archiving_job().lines)
     assert not re.search(r"\buv\b|pytest|npm|install\.sh", text), "CI-51"
@@ -219,7 +255,7 @@ def test_CI_49_CI_50_a_real_registry_gives_the_digests_by_which_docker_pulls(tmp
     registry = Real(tmp_path, template, to_everybody=True)
     try:
         for image in EVERY:
-            real_docker.docker("build", "--quiet", "--provenance=false", "--tag", f"{registry.at}/an-owner/{image}:main", "-", input=f"FROM scratch\nLABEL of={image}\n")
+            real_docker.docker("build", "--quiet", "--provenance=false", "--tag", f"{registry.at}/an-owner/{image}:main", "-", input=f"FROM scratch\nLABEL of={image} {LABEL}={installs(registry.root, image)['labels'][LABEL]}\n")
             real_docker.docker("push", "--quiet", f"{registry.at}/an-owner/{image}:main")
         archived(registry)
         digests = json.loads(unpacked(there(registry), registry.commit)["images.json"][1])

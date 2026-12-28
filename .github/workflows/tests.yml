@@ -425,7 +425,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   # After them, whatever became of each: the host's part as this commit has it, with the digests that the images' tags name now, on the release `main` (its tag: `archive`), where it is another than the one
-  # there (.github/archive.py: CI-49, CI-50). Not where a test has failed: then the job above was skipped (CI-34). The only job beside the auto-merge's that may write the repository's contents (CI-51).
+  # there and each image is of this commit's inputs: not where one of them has changed and was not pushed (.github/archive.py: CI-49, CI-50). Not where a test has failed: then the job above was skipped (CI-34). The only job beside the auto-merge's that may write the repository's contents (CI-51).
   archive:
     name: The host's part to the release
     needs: [images]

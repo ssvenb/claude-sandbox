@@ -7,7 +7,9 @@ CI-33, CI-35, CI-37, CI-40 to CI-44, CI-46 to CI-48; SECURITY.md: CI-38, CI-39).
     images.py push IMAGE     builds IMAGE, looks at what is in it and pushes it, where what it is built from has changed, once the other jobs have succeeded (CI-34, CI-36)
     images.py weekly IMAGE   the same whatever has changed, without a build cache, and where a package of it is of another version than in the one that the tag `main` names (CI-47)
 
-    GH_TOKEN     the run's own GITHUB_TOKEN: signs in to the registry and asks GitHub for the branch's head; the build never has it
+    images.py unpushed       every image whose tag `main` is not of what this commit has it built from, or of which nobody without a login can say that, a JSON list: for archive.py, which makes no archive then (CI-49)
+
+    GH_TOKEN     the run's own GITHUB_TOKEN: signs in to the registry and asks GitHub for the branch's head; the build never has it; `names` and `unpushed` need none
 
 What an image is made of and its digest are install.sh's own code, for a clone (STK-39): `build(ROOT, IMAGE)` of src/orchestration/host/stack.py asks the runtime port for the image there is and, unless
 that has the same inputs, for its build. The registry stands where the port does, and there are no certificate authorities of this machine's. What an image holds: image_contents.py beside this; what it may
@@ -35,7 +37,7 @@ REGISTRY = "ghcr.io"
 OWNERS = f"{REGISTRY}/{os.environ['GITHUB_REPOSITORY_OWNER'].lower()}"  # a registry's names have no capitals
 OF_THE_SANDBOX = ("claude-sandbox-services", "claude-sandbox-runs", "claude-sandbox-drivers")  # STK-38; a driver's own are in its manifest (CMP-14)
 COMMIT, BRANCH = os.environ["GITHUB_SHA"], os.environ["GITHUB_REF_NAME"]
-TOKEN = os.environ.pop("GH_TOKEN")  # so that no program started here has it but those handed it
+TOKEN = os.environ.pop("GH_TOKEN", "")  # so that no program started here has it but those handed it
 MAY = json.loads(Path(__file__).with_name("licences.json").read_text())
 
 
@@ -57,12 +59,18 @@ def signed_in(*commands, **more) -> str:
         return [run("docker", *command, env=env, **more) for command in commands][-1]
 
 
+def without_a_login(*commands, **more) -> str:
+    """The same as whoever has no login."""
+    with tempfile.TemporaryDirectory() as config:
+        return [run("docker", *command, env={**os.environ, "DOCKER_CONFIG": config}, **more) for command in commands][-1]
+
+
 class Registry:
     """The runtime port as stack.py's build of the image `name` asks it: the image there is, is the one the tag `main` names; one it has built is `.built`, under the tag `.tag`."""
     built = False
 
-    def __init__(self, name: str, asked: bool = False, weekly: bool = False):
-        self.name, self.at, self.asked, self.weekly = name, f"{OWNERS}/{name}", asked, weekly  # asked: whether alone it is to be known if there is something to build
+    def __init__(self, name: str, asked: bool = False, weekly: bool = False, by=signed_in):
+        self.name, self.at, self.asked, self.weekly, self.by = name, f"{OWNERS}/{name}", asked, weekly, by  # asked: whether alone it is to be known if there is something to build
         self.tag = f"{self.at}:{COMMIT}" + (time.strftime("-%Y%m%d", time.gmtime()) if weekly else "")
 
     def ask(self, op, args) -> list:
@@ -70,7 +78,7 @@ class Registry:
         if self.weekly:
             return []  # built anew, whatever there is (CI-47)
         try:
-            image = json.loads(signed_in(("buildx", "imagetools", "inspect", "--format", "{{json .Image}}", f"{self.at}:main"), timeout=60))
+            image = json.loads(self.by(("buildx", "imagetools", "inspect", "--format", "{{json .Image}}", f"{self.at}:main"), timeout=60))
             return [{"names": [f"{self.name}:latest"], "labels": image["config"]["Labels"] or {}}]
         except (Die, ValueError, KeyError, TypeError) as e:  # CI-42
             say(f"  no label to read of {self.at}:main, so the image is built: {e!r}")
@@ -103,10 +111,10 @@ def asked_to_build(name: str, **how) -> Registry:
     return registry
 
 
-def changed(name: str) -> bool:
+def changed(name: str, **how) -> bool:
     """Whether there is something to build; also where that cannot be said: more tests, never fewer, and the other images wait for none of it (CI-46)."""
     try:
-        return asked_to_build(name, asked=True).built
+        return asked_to_build(name, asked=True, **how).built
     except (Die, OSError, ValueError) as e:
         say(f"  whether {name} is to be built cannot be said: {e}")
         return True
@@ -224,10 +232,14 @@ def main(argv: list[str]) -> None:
         with contextlib.redirect_stdout(sys.stderr):
             found = os.environ.get("GITHUB_EVENT_NAME") == "schedule" or any([changed(name) for name in names()])
         print(json.dumps(found))
+    elif argv == ["unpushed"]:
+        with contextlib.redirect_stdout(sys.stderr):
+            found = [name for name in names() if changed(name, by=without_a_login)]
+        print(json.dumps(found))
     elif len(argv) == 2 and argv[0] in ("push", "weekly") and argv[1] in names():
         push(argv[1], weekly=argv[0] == "weekly")
     else:
-        raise Die(f"{' '.join(argv) or 'nothing'} is not what it does: names, changed, or push or weekly with one of {', '.join(names())}")
+        raise Die(f"{' '.join(argv) or 'nothing'} is not what it does: names, changed, unpushed, or push or weekly with one of {', '.join(names())}")
 
 
 if __name__ == "__main__":

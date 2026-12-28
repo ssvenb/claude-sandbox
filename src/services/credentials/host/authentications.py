@@ -35,9 +35,9 @@ def _of(store, at: dict) -> dict:
 
 def exported(store) -> dict:
     ask = lambda op, **fields: store.ask(op, fields)  # noqa: E731
-    files = {entry: {field: base64.b64encode(ask("blob.get", collection="authentication-files", key=[entry, field]) or b"").decode() for field in fields}
-             for entry, fields in _of(ask, NOTES).items() if fields}
-    return {"authentications": _of(ask, ENTRIES), "authentication-files": files}
+    files = {entry: {field: base64.b64encode(data).decode() for field in fields if (data := ask("blob.get", collection="authentication-files", key=[entry, field])) is not None}
+             for entry, fields in _of(ask, NOTES).items()}
+    return {"authentications": _of(ask, ENTRIES), "authentication-files": {entry: its for entry, its in files.items() if its}}
 
 
 class Authentications:

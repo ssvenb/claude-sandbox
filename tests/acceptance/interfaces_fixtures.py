@@ -17,7 +17,7 @@ from support.plugins import view_env, view_of
 from support.standins import AN_AGENT
 
 from acceptance.checkout import BASE, TOK, stood_in
-from acceptance.entered import of_the_project
+from acceptance.entered import Refused, of_the_project
 from interfaces.driver.host import views
 from acceptance.services import agents_creates, needs_services, settings_of
 
@@ -141,18 +141,28 @@ class Configured:
             (where / f"projects/{name}.json").write_text(json.dumps(data))
         return where
 
-    def run(self, *args, command=None, cwd=None, write=True, **env) -> Done:
+    def run(self, *args, command=None, cwd=None, write=True, after=None, **env) -> Done:
         """A run (`args`: run.sh's), as a session starts it: the driver interface's run of `checkout`
-        (or `command`'s), against a Docker of no images, so that it builds."""
+        (or `command`'s), against a Docker of no images, so that it builds. `after()`: done once all is entered, before the run starts."""
         if write:
             self.write()
         if self.services is not None:
             self.services.enter()
+        if after is not None:
+            after()
         self.sb.docker()
         merged = self.sb._env(env)
         proc = subprocess.run([*(command or self.checkout.command), *args], cwd=cwd or self.sb.cwd, env=merged,
                               capture_output=True, text=True, timeout=120, check=False)
         return Done(proc, FakeDocker(self.sb.tmp / "fake-docker").calls())
+
+
+def refusal(configured, *args, **how) -> str:
+    """What the sandbox says as it refuses what `configured` has: the save of it (USR-19), or the run on it."""
+    try:
+        return configured.run(*args, **how).refused().stderr
+    except Refused as e:
+        return e.error["message"]
 
 
 @pytest.fixture

@@ -960,13 +960,13 @@ class StandIn:
 # --- a job executor -------------------------------------------------------------------------------------
 
 class UserFiles:
-    """The worker `user-files` of the user's executor (ARCHITECTURE.md, The worker user-files), played for the Executor `executor`: it is `ready` at
-    once. Which files there are is the test's to say: `.versions`, {path: its version, None where it is gone}, of any other path `other`; a `look` is answered by
-    it at once, as is a `watch` with `seen`: each path of it whose version is another, or that `seen` lacks, told as changed (USR-09).
-    `.starts` each `start` of one, `.watched` every path a service asked it to watch, `.seen` {path: the version it named last}, `.looks` each path it was
+    """The worker `watch` of the stack's executor (ARCHITECTURE.md, Step 6.2: what `user-files` was, with names in the place of paths), played for the Executor `executor`: it is `ready` at
+    once. A name is `system`, `roles`, `group:<name>`, `project:<name>`, `auth:<entry>` or `login:<agent>`. Which there are is the test's to say: `.versions`, {name: its version, None where it is gone}, of any other `other`; a `look` is answered by
+    it at once, as is a `watch` with `seen`: each name of it whose version is another, or that `seen` lacks, told as changed (USR-09).
+    `.starts` each `start` of one, `.watched` every name a service asked it to watch, `.seen` {name: the version it named last}, `.looks` each it was
     asked to look at, `.gets` each name it was asked for, `.asked` every line it was sent;
-    `.changed(path, version)` the file is another from now on, and the service is told so (`{"changed": path, "version": …}`; None: it is gone);
-    `.becomes(path, version)` the same untold; `.gives(name)`, where a test sets it, what a `get` is answered with: the line, a dict;
+    `.changed(name, version)` it is another from now on, and the service is told so (`{"changed": path, "version": …}`; None: it is gone);
+    `.becomes(name, version)` the same untold; `.gives(name)`, where a test sets it, what a `get` is answered with: the line, a dict;
     `.held`, set, has each `look` wait until it is cleared by `.go_on()`."""
     other = "as it was"
 
@@ -1052,7 +1052,7 @@ class UserFiles:
         self.versions[str(path)] = f"another-{self.made}" if version == "" else version
 
     def changed(self, path, version="") -> None:
-        assert self.starts, "USR-04: the service started no worker user-files"
+        assert self.starts, "USR-04: the service started no worker `watch`"
         self.becomes(path, version)
         for start in self.starts:
             if start["id"] not in self.over:
@@ -1064,7 +1064,7 @@ class Executor:
     (`executor`, or `executor@<run>`), it takes the jobs the service sends and answers them as the test says,
     starting nothing. `.first` the answer to its `jobs`; `.job(within)` the next job's `start`; `.said(within)` the next
     event whatever it is; `.answer(job, value)` the job's answer printed and its end. Its `job` requests go in their order over
-    a second connection. What comes of a `user-files` worker (USR-04, USR-05), which a service may want at any moment, is none
+    a second connection. What comes of a `watch` worker (USR-04, USR-05), which a service may want at any moment, is none
     of these: `.files` (UserFiles) is that worker, its files' versions `versions`; with `plays_files` false such a job is handed to the test as any other."""
 
     def __init__(self, home, name: str, identity: str = "executor", running: list | None = None, tok: str | None = None, versions: dict | None = None,

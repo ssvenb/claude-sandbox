@@ -23,8 +23,8 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh and the ser
 
 FILE = ".config/claude-sandbox/environment"
 SERVICES = ["web UI server", "orchestrator driver", "job executor", "sweep"]
-# What the job executor took from it (JOB-04) shows in the environment it hands its jobs: src/interfaces/driver/tests/acceptance/test_job_executor.py. Here what each does by `CLAUDE_SANDBOX_LOG` (LOG-12).
-TAKES = ["web UI server", "orchestrator driver", "sweep"]
+# What the job executor took from it (JOB-04) shows in the environment it hands its jobs: src/interfaces/driver/tests/acceptance/test_job_executor.py. Here what two of them do by `CLAUDE_SANDBOX_LOG` (LOG-12).
+TAKES = ["web UI server", "orchestrator driver"]
 
 
 def env_file(home: Path) -> Path:

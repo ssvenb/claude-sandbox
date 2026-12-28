@@ -119,7 +119,8 @@ def test_USR_01_STK_28_nothing_of_the_home_is_handed_over_made_or_spoken_of(user
 def test_INST_61_USR_01_the_flags_that_named_a_file_or_a_project_are_none_any_more(user, args):
     """INST-61, USR-01, CFG-33 (USR-20, INST-28, INST-50 are gone): `--mount`, `--project` and `--group` are no flags of install.sh's: exit status 1, naming the argument, before anything changes; `--help` names none of them."""
     before = tree(user.home) if user.home.exists() else {}
-    refused(user, args[0].partition("=")[0], args=args)
+    done = user.go(*args)
+    assert done.returncode == 1 and args[0].partition("=")[0] in done.stderr.splitlines()[0], f"INST-61: exit status {done.returncode}: {done.stdout[-800:]}{done.stderr[:800]}"
     assert (tree(user.home) if user.home.exists() else {}) == before and not [op for op in user.stack.ops() if op in CHANGES], "INST-61: it changed something first"
     helped = user.run(user.root_ / "install.sh", "--help")
     assert helped.returncode == 0 and not re.findall(r"(?<![\w-])--(?:mount|project|group)\b", helped.stdout), f"INST-61: --help: {helped.stdout}"

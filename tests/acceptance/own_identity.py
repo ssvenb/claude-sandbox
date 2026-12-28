@@ -3,7 +3,7 @@ plugin `minter` mints with Google entries, the services and the executors behind
 
     identity.google                      the stand-in
     identity.entry(name, account, …)     an authentication of the type gcp-service-account, entered with the others; `credential` its uploaded credentialFile
-    identity.registered(provider)        the provider made at Google with what the sandbox shows, and its name saved in the sandbox (AUTH-41, AUTH-38)
+    identity.registered(provider)        the provider made at Google with what the sandbox shows, and its name saved in the sandbox (AUTH-38)
     identity.state(), .check(entry), .go_over(entry), .new_key()      the credentials service's op `google` (entered.py)
     identity.run(auth=…, attached=…, filled=…, routes=…, **env)       a run whose settings name entries so; `popen=True`: it runs until `.let_go()`; `.found` what its hook logged:
                                          {"settings": {file in its settings directory: text}, "credentials": {entry: {"file": the credential, "token": what the file it names holds}}, "minted": {entry: …}}
@@ -130,8 +130,8 @@ class Identity:
         return entered.ok(entered.google(self.home, **what), whose)
 
     def state(self) -> dict:
-        state = self.ask("AUTH-37, AUTH-41")
-        assert isinstance(state, dict) and {"issuer", "provider", "key_sets", "subjects"} <= set(state), f"AUTH-41: the sandbox's own identity is answered {state}"
+        state = self.ask("AUTH-37")
+        assert isinstance(state, dict) and {"issuer", "provider", "key_sets", "subjects"} <= set(state), f"AUTH-37: the sandbox's own identity is answered {state}"
         return state
 
     def check(self, entry: str) -> dict:

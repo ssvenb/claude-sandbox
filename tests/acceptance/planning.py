@@ -1,5 +1,5 @@
-"""A run's plan worked out by the user's executor (USR-02, USR-04; ARCHITECTURE.md, A run's plan, Jobs and their executors), for the tests that start a run as a driver does: a session of the sandbox
-service, which asks the user's executor for the job `plan`.
+"""A run's plan worked out by the stack's executor (USR-02, USR-04; ARCHITECTURE.md, A run's plan, Jobs and their executors), for the tests that start a run as a driver does: a session of the sandbox
+service, which asks the stack's executor for the job `plan`.
 
     runs_as(argv, root)    from now on what a chat session runs in the place of a run: `argv`, before the run's arguments. The run's program is the host image's (STK-07), here
                            that of the checkout `root` which the test's sandbox service runs from (by default the one services.py made for it, Block.tree): its file there is
@@ -7,7 +7,7 @@ service, which asks the user's executor for the job `plan`.
     Planner(home, …)       the stack's executor for the sandbox service alone (or for the one `name` names), a thread of the test's: it starts each job as the real one does (views.py job KIND), and connects
                            again whenever the service is back (JOB-05). For a HOME in which another stand-in is the polling service's executor (polling.py's Stand): a
                            real one would connect there too, and be the second (JOB-10)
-    Asked(home, argv, …)   a driver of the test's own, a process `argv` that asks for a run, while the test itself is the user's executor of the sandbox service:
+    Asked(home, argv, …)   a driver of the test's own, a process `argv` that asks for a run, while the test itself is the stack's executor of the sandbox service:
       .planning()          the job `plan` it is sent for it: its `start`; the test fails at once where the driver ended without one
       .work(job, …)        that job worked out, as the real executor would start it: (its exit status, what it printed, its complaint)
       .tell(job, …)        what came of it, or whatever else the test says, told to the service as the job's end
@@ -31,7 +31,7 @@ from pathlib import Path
 from support.harness import REPO
 
 from acceptance import services
-from acceptance.services import SANDBOX, Carried, Executor, job_command
+from acceptance.services import SANDBOX, Carried, Executor, job_command, token
 
 PLAN = {"run", "files", "paths", "user", "follow"}  # ARCHITECTURE.md, A run's plan: its fields
 PROGRAM = "src/interfaces/driver/host/__main__.py"  # a run as a process of its own
@@ -82,7 +82,7 @@ class Planner(threading.Thread):
             return
         if "start" in said:
             job = said["start"]
-            self.jobs[job["id"]] = carried = Carried(executor, job, self.env, self.root)
+            self.jobs[job["id"]] = carried = Carried(executor, job, {**self.env, **asks_as(self.home, job)}, self.root)
             if job["kind"] not in (*services.WATCHES, "settings"):  # workers, which read on (USR-19)
                 fed(carried.proc, job.get("input"))
         elif "say" in said and said["say"]["id"] in self.jobs:
@@ -118,6 +118,11 @@ def the_only_one(home, within: float = 30) -> Executor:
         time.sleep(0.05)
 
 
+def asks_as(home, job: dict) -> dict:
+    """What a job of core code, which asks the services for what they keep (USR-04), has to ask them with: the token it was handed, else the stack's executor's own."""
+    return {"SANDBOX_SERVICE_TOKEN": next(iter(job["tokens"].values()), None) or token(home, "executor")}
+
+
 class Asked:
     def __init__(self, home, argv: list, env: dict, cwd, jobs_env: dict | None = None, root: Path = REPO):
         self.home, self.jobs_env, self.root = home, {"HOME": str(home), "PATH": os.environ["PATH"], **(jobs_env or {})}, root
@@ -130,13 +135,13 @@ class Asked:
             gone = self.driver.poll() is not None  # looked at first: a job sent before it went is there by now
             said = self.executor.said(0.2)
             if isinstance(said, dict) and "start" in said:
-                assert said["start"].get("kind") == "plan", f"USR-02, USR-04: the user's executor is asked for {said['start'].get('kind')!r}, not for the run's plan"
+                assert said["start"].get("kind") == "plan", f"USR-02, USR-04: the stack's executor is asked for {said['start'].get('kind')!r}, not for the run's plan"
                 return said["start"]
-            assert not gone, f"USR-02: the driver ended, exit status {self.driver.returncode}, and the user's executor was not asked for the run's plan:\n{self.over()[1][-1500:]}"
-        raise AssertionError(f"USR-02: the user's executor was not asked for the run's plan within {within:g} s")
+            assert not gone, f"USR-02: the driver ended, exit status {self.driver.returncode}, and the stack's executor was not asked for the run's plan:\n{self.over()[1][-1500:]}"
+        raise AssertionError(f"USR-02: the stack's executor was not asked for the run's plan within {within:g} s")
 
     def work(self, job: dict, **env) -> tuple[int, str, str]:
-        done = subprocess.run([*job_command(self.root), job["kind"], *job["args"]], input=job.get("input") or "", env={**self.jobs_env, **env}, cwd="/",
+        done = subprocess.run([*job_command(self.root), job["kind"], *job["args"]], input=job.get("input") or "", env={**self.jobs_env, **asks_as(self.home, job), **env}, cwd="/",
                               capture_output=True, text=True, timeout=120, check=False)
         return done.returncode, done.stdout, done.stderr
 
@@ -225,10 +230,3 @@ class Opened:
         assert self.heard(), "the check itself: nothing at all was heard"
         places = {os.path.abspath(p) for p in places} | {os.path.realpath(p) for p in places}
         return sorted({one for one in self.heard() if any(one == p or one.startswith(f"{p}/") for p in places)})
-
-
-def of_the_agents(home: Path) -> list[Path]:
-    """The places in HOME `home` of the user's own files that this checkout's agents declare (`userFiles` in their manifests)."""
-    found = [f["default"] for file in (REPO / "agents").glob("*/agent.json") for f in json.loads(file.read_text()).get("userFiles", [])]
-    assert found, "the check itself: no agent of this checkout declares a file of the user's"
-    return [Path(one.replace("~", str(home), 1)) for one in found]

@@ -599,7 +599,7 @@ def test_SEC_108_no_file_of_NAMEs_is_ever_compose_input(stack):
     file = f"{HOME}/.config/claude-sandbox/environment"
     there = stack.run(f"test -e {file}", user=NAME).status == 0
     kept = stack.sh(f"cat {file}", user=NAME) if there else ""
-    stack.sh(f"mkdir -p {HOME}/planted && tee {HOME}/planted/compose.yml {HOME}/compose.yml {HOME}/compose.override.yml {HOME}/docker-compose.yml /tmp/compose.yml >/dev/null", user=NAME, input=EVIL)
+    stack.sh(f"mkdir -p {HOME}/planted $(dirname {file}) && tee {HOME}/planted/compose.yml {HOME}/compose.yml {HOME}/compose.override.yml {HOME}/docker-compose.yml /tmp/compose.yml >/dev/null", user=NAME, input=EVIL)
     planted = f"COMPOSE_FILE={HOME}/planted/compose.yml\nCOMPOSE_PROJECT_NAME=mine\nDOCKER_HOST=tcp://127.0.0.1:1\nCOMPOSE_ENV_FILES={HOME}/planted/env\n"
     try:
         stack.sh(f"tee -a {HOME}/.env {HOME}/planted/env {file} >/dev/null", user=NAME, input=planted)

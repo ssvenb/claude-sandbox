@@ -10,7 +10,7 @@ import os
 import stat
 
 import pytest
-from acceptance.data_dir import DATA, KINDS, PROBE, binds_at, created, is_rw, project_file, said, the_runs_container
+from acceptance.data_dir import DATA, KINDS, PROBE, binds_at, created, is_rw, said, the_runs_container
 
 
 
@@ -82,13 +82,11 @@ def test_SBX_09_an_existing_data_directory_keeps_its_mode_and_content(cred):
     assert [m[0] for m in binds_at(the_runs_container(cred, done), "/probe-data")] == [str(data)]
 
 
-@pytest.mark.parametrize("file, project", [("my-app.json", "my-app"), ("svc.v2.json", "svc.v2"), ("plain", "plain")])
-def test_SBX_09_the_service_names_the_directory_after_the_project_file(cred, file, project):
-    """SBX-09: the sandbox service works the project's name out itself: the project file's name without
-    .json (the hook passes no name and no path)."""
+@pytest.mark.parametrize("project", ["my-app", "svc.v2", "plain"])
+def test_SBX_09_the_service_names_the_directory_after_the_project(cred, project):
+    """SBX-09: the sandbox service works the project's name out itself (the hook passes no name and no path)."""
     cred.plugin("probe", PROBE, priority=10)
-    named = project_file(cred, file)
-    done = cred("probe", PROBE_DIR="/named", PROJECT_CONFIG_FILE=str(named))
+    done = cred("probe", project=project, PROBE_DIR="/named")
     assert "kind" not in said(done), said(done)
     data = cred.sb.home / DATA / project
     assert data.is_dir(), f"SBX-09: {data} not made; there: {sorted(os.listdir(cred.sb.home / DATA)) if (cred.sb.home / DATA).is_dir() else None}"

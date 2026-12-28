@@ -25,12 +25,12 @@ def number(text: str) -> int:
 
 def test_AUTH_37_a_signing_key_and_an_issuer_are_made_once_and_stay(identity):
     """AUTH-37: with nothing done, there is one key, RSA of 2048 bits, and the issuer `https://<32 hexadecimal digits>.claude-sandbox.invalid`; both are the same after the service was started again.
-    AUTH-41: the key set is a JSON Web Key Set, each key with its number and for signing by RS256."""
+    SEC-140: the key set shown is a JSON Web Key Set, each key with its number and for signing by RS256."""
     first = identity.state()
     assert ISSUER.fullmatch(first["issuer"]), f"AUTH-37: the issuer is {first['issuer']!r}"
     assert len(first["key_sets"]) == 1 and len(first["key_sets"][0]["keys"]) == 1, f"AUTH-37: {first['key_sets']}"
     [key] = first["key_sets"][0]["keys"]
-    assert key["kty"] == "RSA" and key["kid"] and key.get("alg") == "RS256" and key.get("use") == "sig", f"AUTH-41: {key}"
+    assert key["kty"] == "RSA" and key["kid"] and key.get("alg") == "RS256" and key.get("use") == "sig", f"AUTH-37: {key}"
     assert number(key["n"]).bit_length() == 2048, f"AUTH-37: a key of {number(key['n']).bit_length()} bits"
     identity.services.restart()
     after = identity.state()
@@ -359,7 +359,7 @@ def test_SEC_140_SEC_141_the_signing_is_the_stacks_executors_alone_to_ask_for_an
     identity.registered()
     with greeted(address_of(identity.home, "credentials"), token(identity.home, "driver")) as w:
         ops = w.call("hello")["ok"]["ops"]
-    assert {"google", "settings"} <= set(ops), f"AUTH-41, USR-19: the credentials service has the ops {sorted(ops)}"
+    assert {"google", "settings"} <= set(ops), f"AUTH-37, USR-19: the credentials service has the ops {sorted(ops)}"
     assert ops["google"]["callers"] == ["driver"] and ops["settings"]["callers"] == ["driver"], f"SEC-141: {ops['google']}, {ops['settings']}"
     named = {(op, arg) for op, of in ops.items() for arg in of["args"] if re.search(r"^(sub|subject|aud|audience|iat|exp|claims?|payload|text)$", arg)}
     assert not named, f"SEC-140: what is signed is the caller's to say: {named}"

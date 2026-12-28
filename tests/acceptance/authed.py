@@ -98,6 +98,7 @@ def authed(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the 
     class Authed:
         dir = settings
         checkout = root
+        lay = credentials_service.lay_authentications
 
         @staticmethod
         def plugin(name, settings=(), auth_types=None, **manifest):
@@ -132,11 +133,13 @@ def authed(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the 
             return path
 
         @staticmethod
-        def run(config, *args, **env):
+        def run(config, *args, after=None, **env):
+            """`after()`: done once all is entered, before the run starts."""
             log.unlink(missing_ok=True)
             sb.config({**BASE, **config})
             (sb.tmp / "fake-docker/calls.jsonl").unlink(missing_ok=True)
-            credentials_service.enter()
+            if after is not None:
+                after()
             done = subprocess.run([sys.executable, str(root / "src/interfaces/driver/host/__main__.py"), *of_the_project(args)],
                                   cwd=sb.cwd, env=sb._env({"LOG": str(log), **env}), capture_output=True, text=True,
                                   timeout=120, check=False)

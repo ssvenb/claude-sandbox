@@ -37,7 +37,7 @@ def data(sb, credential=None, account=SA) -> None:
 
 
 def registered(sb, google) -> None:
-    state = entered.ok(entered.google(sb.home), "AUTH-41")
+    state = entered.ok(entered.google(sb.home), "AUTH-37")
     google.register(state["issuer"], state["key_sets"][0])
     entered.ok(entered.google(sb.home, provider=PROVIDER), "AUTH-38")
 

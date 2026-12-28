@@ -155,6 +155,15 @@ def store(home, service: str):
     return Storage(service, COLLECTIONS[service], {**os.environ, "HOME": str(home)})
 
 
+def lay(home, folder) -> None:
+    """What the staged directory `folder` holds is what the sandbox and the credentials service of `home` keep: laid before they start, by a test in which one of them is not there to save it."""
+    held = staged(folder)
+    named = {"system": held["settings"], "roles": held["roles"], **{f"{sort}/{name}": value for sort in ("group", "project") for name, value in held[f"{sort}s"].items()}}
+    for key, value in named.items():
+        store(home, "sandbox").ask("record.put", {"collection": "settings", "key": [key], "value": value})
+    store(home, "credentials").ask("record.put", {"collection": "authentications", "key": ["authentications"], "value": held["authentications"]})
+
+
 def keep_login(home, agent: str, data: bytes | str | None) -> None:
     """The login that the agent service of `home` keeps of `agent` (AGS-08), laid before that service starts; None: none."""
     port = store(home, "agent")

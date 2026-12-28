@@ -117,6 +117,7 @@ def switched_on(poll, client, name):
     data = json.loads(poll.project_file().read_text())
     data.setdefault("plugins", {})[name] = {"enabled": True}
     poll.project_file().write_text(json.dumps(data))
+    poll.sb.enter()
     until(lambda: f"{name}-0" in titles(client.get(PROJECT)), timeout=40)
 
 

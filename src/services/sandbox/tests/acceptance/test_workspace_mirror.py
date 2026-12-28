@@ -14,6 +14,7 @@ import sys
 
 import pytest
 
+from acceptance.entered import of_the_project
 from acceptance.interfaces_fixtures import BASE
 from support.harness import REPO, FakeDocker
 from acceptance.services import agents_creates, host_environment
@@ -60,7 +61,7 @@ def run(own_run, sb):
         e = sb._env(env)
         for name in ("RUN_ID", "RUN_DATE", "RESUME"):
             e.pop(name, None)  # the driver interface's to give: --run-id, --resume, the day
-        done = subprocess.run([*own_run.command, *args], cwd=sb.cwd, env=e, capture_output=True, text=True, timeout=180, check=False)
+        done = subprocess.run([*own_run.command, *of_the_project(args)], cwd=sb.cwd, env=e, capture_output=True, text=True, timeout=180, check=False)
         done.saw = {}
         for line in done.stdout.splitlines():
             if line.startswith("SAW "):

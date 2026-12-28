@@ -17,6 +17,7 @@ from support.harness import FakeDocker
 from support.standins import AN_AGENT
 
 from interfaces.driver.host import runs
+from acceptance import entered
 from acceptance.checkout import checkout, stood_in
 from acceptance.entered import PROJECT, of_the_project
 from acceptance.services import agents_creates, reachable, settings_of
@@ -176,6 +177,14 @@ class Machine:
         done = Done(proc, fake.calls(), routes)
         done.state = (self.sb.home / ".local/state/claude-sandbox", seen / "state")
         return done
+
+    def refuses(self, *words, args=()) -> str:
+        """These settings are taken by no run: their save is refused (USR-19), or, once they are saved, the run; what is said names each of `words`."""
+        try:
+            return self.run(*args).refused(*words).refusal
+        except entered.Refused as e:
+            assert not [w for w in words if w not in e.error["message"]], f"the save is refused, not naming {words}: {e.error}"
+            return e.error["message"]
 
 
 def routes_in(value) -> list:

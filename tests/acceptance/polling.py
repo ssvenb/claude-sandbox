@@ -1,7 +1,7 @@
 """A polling service over a world of the test's own (tests/support/poll.py's World: what each catalog, source and action
 answers, whose job command stands in for the driver interface's): the service's daemon as its container starts it
 (acceptance/services.py), and beside it a job executor of the test's own (JOB-01, JOB-05) that starts each job it is sent
-with the world's job command in place of the driver interface's, but for the worker `user-files` (USR-04), which is the real one: the world's files are.
+with the world's job command in place of the driver interface's, but for the worker that follows what is saved (USR-04, USR-05), which is the real one.
 
     served = Served(tmp, monkeypatch, env)    `.world`, in `env`'s HOME (a driver's, whose views.connect() reaches it);
                                               `.client()` a client of it, `.stop()`, `.start()`"""
@@ -15,7 +15,8 @@ from pathlib import Path
 
 from support.poll import World
 
-from acceptance.services import EXECUTOR, POLL, Daemon, Executor, has_executor, job_command, prepare
+from acceptance.planning import asks_as
+from acceptance.services import EXECUTOR, POLL, WATCHES, Daemon, Executor, has_executor, job_command, prepare
 
 
 class Stand(threading.Thread):
@@ -48,12 +49,12 @@ class Stand(threading.Thread):
             proc.kill()
 
     def begin(self, job: dict) -> None:
-        env = {**self.env, "SANDBOX_SERVICE_TOKEN": next(iter(job["tokens"].values()), "")}
-        command = job_command() if job["kind"] == "user-files" else self.command
+        env = {**self.env, **asks_as(self.home, job)}
+        command = job_command() if job["kind"] in WATCHES else self.command
         proc = subprocess.Popen([*command, job["kind"], *job["args"]], env=env, cwd="/", stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         self.procs[job["id"]] = proc
-        if job["kind"] not in ("worker", "user-files"):
+        if job["kind"] not in ("worker", *WATCHES):
             proc.stdin.close()
         threading.Thread(target=self.relay, args=(job["id"], proc), daemon=True).start()
 

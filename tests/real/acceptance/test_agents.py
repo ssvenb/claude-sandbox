@@ -1,7 +1,7 @@
 """Acceptance tests: REQUIREMENTS.md › Agents and › Agents › The agent interface (AGT-01, AGT-05, AGT-80,
 AGT-81), through the sandbox's run (the run process every driver starts: runs.command(), here or of a
 checkout of the test's own, with agents of its own beside the shipped ones), `docker` stood in for, and
-the driver interface's deletion of a run for good (agents.forget_run: the agent service has the user's
+the driver interface's deletion of a run for good (agents.forget_run: the agent service has the stack's
 job executor run the hooks, AGS-12), run from that checkout. AGT-81's after-sign-in hook, which only the
 agent service has run (AGS-11), is in src/services/agent/tests/acceptance/test_agent_jobs.py.
 """
@@ -20,7 +20,7 @@ AUTH = {"claude": "tok", "copilot": "ctok", "deepseek": "dkey"}
 
 def on(machine, agent):
     """The work group's runs on `agent`, its profile p on its token or key."""
-    machine.settings["agents"] = {"claude": {"homeMount": False}, "copilot": {"homeMount": False}, "deepseek": {}}
+    machine.settings["agents"] = {"claude": {}, "copilot": {}, "deepseek": {}}
     for name, auth in AUTH.items():
         machine.profiles(name, {"name": "p", "auth": auth, "agentVersion": "1.2.3"})
     machine.groups["work"] = {"agent": agent, "agentProfile": "p"}
@@ -137,9 +137,8 @@ def test_agt81_a_failing_forget_run_hook_is_reported_naming_the_agent_and_the_ru
     """AGT-81: the agent's forget-run hook raises: the driver interface reports it failed, naming the
     agent and the exception's message; the run is deleted all the same (what it kept for its
     resumption is gone)."""
-    machine.checkout = own_checkout  # HOME's services' and the user's job executor's too, which runs the hook
+    machine.checkout = own_checkout  # HOME's services' and the stack's job executor's too, which runs the hook
     machine.own().agent("odd", MANIFEST, HOOKS)
-    machine.login("claude")  # the claude run keeps a copy of ~/.claude
     machine.run("--run-id", "0a1b2c").ok()
     kept = list((machine.sb.home / ".local/state/claude-sandbox").rglob("*0a1b2c*"))
     assert kept, "the run kept nothing to delete"

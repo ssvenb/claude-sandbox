@@ -74,7 +74,7 @@ def test_DEV_66_DEV_103_SBX_42_the_demo_mounts_the_mirror_what_the_siblings_pass
     of a container beside the sandbox, read-only at /run/claude-sandbox, and the credential proxy's address alone (SBX-36); and
     the run's copy of the agent's home at ~/.claude (DEV-66), with nothing of the user's own home in it (AGT-94) and no login."""
     sb = cred.sb
-    (sb.home / ".claude").mkdir()
+    (sb.home / ".claude").mkdir(exist_ok=True)
     (sb.home / ".claude/settings.json").write_text(json.dumps({"theme": "of-the-users-home"}))
     (sb.home / ".claude/.credentials.json").write_text(json.dumps({"claudeAiOauth": {"accessToken": "the-users-login"}}))
     cred.copy.plugin("hands-on", {"scope": "project", "priority": 50, "sibling": True}, HANDS_ON)

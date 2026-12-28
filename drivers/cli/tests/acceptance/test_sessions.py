@@ -354,12 +354,15 @@ def test_CFG_20_a_session_of_neither_a_project_nor_a_project_group_is_refused_wh
     if where == "a project's checkout":
         subprocess.run(["git", "init", "-q", "-b", "main", str(there)], check=True)
     named = {"PROJECT_CONFIG_FILE": str(settings_of(sb) / f"projects/{PROJECT}.json"), "SANDBOX_SETTINGS_DIR": str(settings_of(sb))}
-    if how == "--chat":
-        done = cli.script("--run-id", "0a1b2c", "--chat", as_it_is=True, cwd=there, **named)
-        status, said = done.returncode, done.stderr
-    else:
-        t = cli.terminal("--run-id", "0a1b2c", as_it_is=True, cwd=there, **named)
-        status, said = t.ended(60), t.shown
+    try:
+        if how == "--chat":
+            done = cli.script("--run-id", "0a1b2c", "--chat", as_it_is=True, cwd=there, timeout=30, **named)
+            status, said = done.returncode, done.stderr
+        else:
+            t = cli.terminal("--run-id", "0a1b2c", as_it_is=True, cwd=there, **named)
+            status, said = t.ended(30), t.shown
+    except subprocess.TimeoutExpired:
+        raise AssertionError(f"CFG-20: a session was started, and goes on: {cli.listed()}") from None
     assert status == 1 and "--project" in said and "--group" in said, f"CFG-20: exit status {status}: {said}"
     assert cli.listed() == [] and cli.starts() == 0, "CFG-20: a session was started"
 

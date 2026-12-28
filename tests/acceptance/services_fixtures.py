@@ -21,7 +21,7 @@ import pytest
 
 from acceptance.services import Daemon, credentials_service, docker_env, own_block, prepare, pytest_runtest_call, stand_in_docker  # noqa: F401
 from support.standins import AN_AGENT
-from acceptance.entered import of_the_project
+from acceptance.entered import PROJECT
 from acceptance.checkout import BASE, TOK, stood_in
 from acceptance.services import hand_docker, handed_to_docker, needs_services
 from acceptance.services import agents_container, settings_of
@@ -119,13 +119,17 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
     sb.docker(on_start=handed_to_docker(sb) + f'"{sys.executable}" -I "{sb.tmp / "seen.py"}"\n',
               on_build=f'date +%s.%N >"{sb.tmp / "built"}"\n')
 
-    def go(*names, popen=False, config=None, **env):
+    def go(*names, popen=False, config=None, project=PROJECT, **env):
+        """A run of the project `project`, whose file is the one that is made of `config`."""
         needs_services(copy.root)
         for name in ("log.jsonl", "seen.json", "built", "up"):
             (sb.tmp / name).unlink(missing_ok=True)
-        sb.config({**BASE, "plugins": {n: {"enabled": True} for n in names}, **(config or {})})
+        written = sb.config({**BASE, "plugins": {n: {"enabled": True} for n in names}, **(config or {})})
+        if project != PROJECT:
+            (settings_of(sb) / f"projects/{project}.json").write_text(written.read_text())
+            credentials_service.enter()
         hand_docker(sb, env)
-        argv = [*copy.command, *of_the_project(["--run-id", sb.env["RUN_ID"]])]  # the run's RUN_ID, which (with its project's digest) its callers' identities name
+        argv = [*copy.command, "--project", project, "--run-id", sb.env["RUN_ID"]]  # the run's RUN_ID, which (with its project's digest) its callers' identities name
         if popen:
             return subprocess.Popen(argv, cwd=sb.cwd, env=sb._env(env), stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True, start_new_session=True)

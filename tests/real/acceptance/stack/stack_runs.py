@@ -79,7 +79,8 @@ except (ValueError, sessions.Failed, sessions.NotFound, sessions.Conflict) as e:
 '''
 
 
-def lay_out(host) -> None:
+def lay_out(host, before: bool = False) -> None:
+    """`before`: for the version before the stack (migrating.py), which copies the agent's home from NAME's unless this machine's settings say otherwise, a key that the script leaves out (MIG-17)."""
     place = shlex.quote(host.checkout)
     host.sh(f"cat >{place}/Dockerfile", user=NAME, input=RECIPE)
     host.sh(f"mkdir -p {place}/plugins/probe && cat >{place}/plugins/probe/plugin.py", user=NAME, input=PROBE)
@@ -87,7 +88,7 @@ def lay_out(host) -> None:
     host.committed("a small image of the agent's, and a plugin")
     settings = SETTINGS
     host.sh(f"mkdir -p {settings}/projects && cat >{settings}/settings.json", user=NAME, input=json.dumps({
-        "groups": [GROUP], "agents": {"claude": {"profiles": [{"name": "main", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
+        "groups": [GROUP], "agents": {"claude": {**({"homeMount": False} if before else {}), "profiles": [{"name": "main", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
     host.sh(f"mkdir -p {settings}/groups && cat >{settings}/groups/{GROUP}.json", user=NAME, input=json.dumps({"agentProfile": "main"}))
     host.sh(f"umask 077 && cat >{settings}/auth.json", user=NAME, input=json.dumps({"tok": {"type": "claude-token", "token": TOKEN}}))
     project(host, PROJECT)

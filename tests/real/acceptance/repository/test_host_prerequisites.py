@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from support.harness import REPO, FakeDocker
+from support.harness import REPO
 from acceptance.entered import of_the_project
 from acceptance.services import STATE, settings_of
 from acceptance.token_broker import TokenBroker
@@ -57,21 +57,12 @@ def chat(sb, path=None):
     return done
 
 
-@pytest.mark.parametrize("plugin", [None, "ca-certs"], ids=lambda p: p or "none")
-def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_ones(sb, plugin):
+def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_ones(sb):
     """INST-08: run.sh starts and runs a run with nothing on PATH but docker, git, jq, curl, python3,
     bash, sh, uv, GNU coreutils, sed, grep, find, tar, getent, gpasswd, hostname and
     systemctl (no loginctl and no Node), the credentials service's daemon answering as it does on a
-    user's machine (acceptance/services.py): no openssl, ssh or openconnect, which a plugin's hooks have from the host image (STK-05), and no systemd-run; so too with ca-certs on, whose hook reads the certificates with openssl and hands
-    them to the image's build."""
-    config = BASE
-    if plugin == "ca-certs":
-        certs = sb.tmp / "certs"
-        certs.mkdir()
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=of the host", "-days", "1", "-keyout", sb.tmp / "key", "-out", certs / "one.crt"],
-                       check=True, capture_output=True)
-        config = {**BASE, "plugins": {"ca-certs": {"enabled": True, "dir": str(certs)}}}
-    setup(sb, config)
+    user's machine (acceptance/services.py): no openssl, ssh or openconnect, which a plugin's hooks have from the host image (STK-05), and no systemd-run. (With ca-certs on, whose hook reads certificates with openssl: its own tests.)"""
+    setup(sb, BASE)
     only = sb.tmp / "only-bin"
     only.mkdir()
     for name in ALLOWED + COREUTILS:
@@ -82,8 +73,6 @@ def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_on
     done = chat(sb, path=str(only))
     assert done.returncode == 5, done.said + done.stderr  # the run went through, to its agent's own status
     assert "agent up" in done.said
-    built = [c for c in FakeDocker(sb.tmp / "fake-docker").calls("build") if any(a.startswith("EXTRA_CA_CERTS=-----BEGIN") for a in c)]
-    assert bool(built) is (plugin == "ca-certs"), "INST-08: the certificates openssl reads did not reach the image's build"
 
 
 def test_INST_09_the_virtualization_docker_option_needs_sysbox_listed_among_dockers_runtimes(sb):

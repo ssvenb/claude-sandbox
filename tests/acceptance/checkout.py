@@ -82,7 +82,7 @@ def checkout(dest: Path) -> Checkout:
 
 
 # A run of the stand-in agent, with a token of its own type: a project's configuration, and what auth.json has.
-BASE = {"agent": AN_AGENT, "agentVersion": "1.2.3", "agents": {AN_AGENT: {"mount": False, "auth": "tok"}}}
+BASE = {"agent": AN_AGENT, "agentVersion": "1.2.3", "agents": {AN_AGENT: {"auth": "tok"}}}
 TOK = {"tok": {"type": "an-agent-token", "token": "t"}}
 
 

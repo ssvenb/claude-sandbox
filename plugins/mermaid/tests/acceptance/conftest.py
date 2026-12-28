@@ -56,7 +56,7 @@ def run_sh(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by n
 
     def run(agent, groups):
         config = {"agentVersion": "1.2.3", "agent": agent,
-                  "agents": {AN_AGENT: {"mount": False, "auth": "tok"}, ANOTHER_AGENT: {"auth": "other"}}}
+                  "agents": {AN_AGENT: {"auth": "tok"}, ANOTHER_AGENT: {"auth": "other"}}}
         sb.config(config)
         roles_file = settings_of(sb) / "roles.json"
         roles = json.loads(roles_file.read_text()) if roles_file.exists() else {}

@@ -15,18 +15,17 @@ import os
 import pytest
 
 from acceptance.credproxy import Proxy, Upstream
-from acceptance.machine import Login, Machine
+from acceptance.machine import Machine
 from acceptance.https_hosts import https  # noqa: F401 — the fixture, as it is
 from acceptance.services import needs_services
 
-LOGIN = Login(".copilot", {"config.json": {"theme": "dark", "lastLoggedInUser": {"host": "https://github.com", "login": "me"},
-                                           "copilotTokens": {"https://github.com:me": "gho_login-secret"}}}, "homeMount", "homeDir")
+LOGIN = {"lastLoggedInUser": {"host": "https://github.com", "login": "me"}, "copilotTokens": {"https://github.com:me": "gho_login-secret"}}  # what Copilot CLI's sign-in leaves
 ENTRIES = {"ctok": {"type": "copilot-token", "token": "copilot-secret-one"}}
 
 
 @pytest.fixture
-def machine(sb, short_tmp):
-    return Machine(sb, short_tmp, "copilot", ENTRIES, {"copilot": LOGIN})
+def machine(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by name
+    return Machine(sb, short_tmp, "copilot", ENTRIES, {"copilot": LOGIN}, credentials_service)
 
 
 # --- the credential proxy on a run's routes --------------------------------------------------------

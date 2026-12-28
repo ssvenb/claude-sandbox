@@ -30,7 +30,7 @@ PUT_THERE = 1_700_000_000  # 2023-11-14: when the entry's file was
 TYPES = {"a-key": {"required": ["key"], "optional": [], "secrets": ["key"]}, "an-app": {"required": ["appId", "privateKeyFile"], "optional": [], "secrets": []}}
 AUTH = {"tok": {"type": "an-agent-token", "token": TOKEN}, "key": {"type": "a-key", "key": KEY}, "coder": {"type": "an-app", "appId": "123"}}
 CONTENT = {
-    "system": {"groups": ["g", "h"], "agents": {"an-agent": {"mount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}},
+    "system": {"groups": ["g", "h"], "agents": {"an-agent": {"profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}},
     "group:g": {"agentProfile": "p", "branchPrefix": "team"},
     "project:p": {"group": "g", "repo": "https://github.com/o/p.git"},
     "project:q": {"group": "g"},

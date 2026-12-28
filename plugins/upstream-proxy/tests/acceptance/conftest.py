@@ -423,7 +423,7 @@ def run_sh(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by n
 
     def run(agent: str, settings: dict | None):
         config = {"agentVersion": "1.2.3", "agent": agent,
-                  "agents": {AN_AGENT: {"mount": False, "auth": "tok"}, ANOTHER_AGENT: {"auth": "other"}}}
+                  "agents": {AN_AGENT: {"auth": "tok"}, ANOTHER_AGENT: {"auth": "other"}}}
         if settings is not None:
             config["plugins"] = {"upstream-proxy": settings}
         sb.config(config)

@@ -17,18 +17,17 @@ import os
 import pytest
 
 from acceptance.credproxy import Proxy, Upstream
-from acceptance.machine import Login, Machine
+from acceptance.machine import Machine
 from acceptance.https_hosts import https  # noqa: F401 — the fixture, as it is
 from acceptance.services import needs_services
 
-LOGIN = Login(".claude", {"settings.json": {"env": {"KEPT": "k", "MY_FLAG": "0"}},
-                          ".credentials.json": {"claudeAiOauth": {"accessToken": "login-secret", "refreshToken": "r", "expiresAt": 4102444800000}}}, "homeMount", "homeDir")
+LOGIN = {"claudeAiOauth": {"accessToken": "login-secret", "refreshToken": "r", "expiresAt": 4102444800000}}  # what Claude Code's sign-in leaves
 ENTRIES = {"tok": {"type": "claude-token", "token": "claude-secret-one"}, "tok2": {"type": "claude-token", "token": "claude-secret-two"}}
 
 
 @pytest.fixture
-def machine(sb, short_tmp):
-    return Machine(sb, short_tmp, "claude", ENTRIES, {"claude": LOGIN})
+def machine(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by name
+    return Machine(sb, short_tmp, "claude", ENTRIES, {"claude": LOGIN}, credentials_service)
 
 
 # --- the credential proxy on a run's routes --------------------------------------------------------

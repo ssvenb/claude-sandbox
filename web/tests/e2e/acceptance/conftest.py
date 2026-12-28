@@ -133,7 +133,7 @@ def recorded(tmp_path, short_tmp):
     (own / "groups").mkdir(parents=True)
     (own / "projects").mkdir()
     (own / "settings.json").write_text(json.dumps({"groups": ["work"], "agents": {"an-agent": {
-        "mount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
+        "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
     (own / "roles.json").write_text(json.dumps(ROLES))
     (own / "auth.json").write_text(json.dumps(TOK))
     (own / "auth.json").chmod(0o600)

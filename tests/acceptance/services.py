@@ -71,7 +71,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance import sealed
+from acceptance import entered, sealed
 from support.harness import REPO, host_environment as harness_environment
 
 STATE = ".local/state/claude-sandbox"  # SVC-10: under $HOME, whatever XDG_STATE_HOME says
@@ -89,7 +89,8 @@ AGENT = ("agent", "agent")  # the agent service (part 3): its folder, its direct
 POLL = ("poll", "poll")  # the polling service (part 4): its folder in src/services/, its name (it keeps no directory, SVC-10)
 CREDPROXY = ("credproxy", "credproxy")  # the credential proxy (part 4): its folder, its directory (CPX-01)
 EXECUTOR = "src/interfaces/driver/host/executor.py"  # the job executor (JOB-01): the user's, or the run's its token names
-EXECUTORS_LINES = "sudo journalctl -t claude-sandbox-user-executor"  # what an error message names where the user's executor is not there (JOB-06): its container's lines (STK-11, STK-30)
+EXECUTORS_LINES = "sudo journalctl -t claude-sandbox-jobs"  # what an error message names where the stack's executor is not there (JOB-06): its container's lines (STK-11, STK-30)
+WATCHES = ("watch", "user-files")  # the worker by which the stack's executor tells a service of what changed (ARCHITECTURE.md, Step 6.2): the second its name until then
 
 
 def where_to_look(name: str) -> list[str]:
@@ -738,6 +739,11 @@ def close_run(home, run: str, name: str = "credentials", **args):
     return said
 
 
+def service_run(run_id: str, project: str = entered.PROJECT) -> str:
+    """The id on the services (SVC-45's `<run>`) of the run `run_id` of `project`: its RUN_ID, `-` and the first 8 hex digits of the SHA-256 of what else makes it the run, its project (a project group's: that)."""
+    return f"{run_id}-{hashlib.sha256(project.encode()).hexdigest()[:8]}"
+
+
 def drop_holds() -> None:
     while HOLDS:
         HOLDS.popitem()[1].let_go()
@@ -976,7 +982,7 @@ class UserFiles:
         if not isinstance(event, dict):
             return False
         [(what, of)] = event.items() if len(event) == 1 else [(None, None)]
-        if what == "start" and isinstance(of, dict) and of.get("kind") == "user-files":
+        if what == "start" and isinstance(of, dict) and of.get("kind") in WATCHES:
             self.starts.append(of)
             self.print(of["id"], {"ready": True})
             return True
@@ -1265,6 +1271,41 @@ class Pending:
         self.root = REPO  # the checkout it runs in: a test may name its own (acceptance/checkout.py's)
         self.extra: dict = {}  # what its environment has besides the test's (a test may add to it)
         self.docker = ServicesDocker(sb)
+        made = sb.config
+
+        def config(*args, **how):
+            """support.harness's, and what it wrote entered (entered.py), its project's file as the project PROJECT."""
+            path = made(*args, **how)
+            self.project(path)
+            self.enter()
+            return path
+        sb.config = config
+
+    def folder(self) -> Path:
+        """The directory of the test's that has what the user is to have entered."""
+        return Path(self.sb.env.get("SANDBOX_SETTINGS_DIR") or self.sb.home / ".config/claude-sandbox")
+
+    def project(self, path) -> None:
+        """The project's file that support.harness wrote is there as the project PROJECT too, by which a run names it (CFG-20)."""
+        there = self.folder() / "projects" / f"{entered.PROJECT}.json"
+        if there.is_symlink() or there.resolve() == Path(path).resolve():
+            return
+        there.parent.mkdir(parents=True, exist_ok=True)
+        there.write_text(Path(path).read_text())
+
+    def enter(self) -> None:
+        """What the test has written until now is what the services keep, once they answer: at the test's start, and again wherever a test has changed it."""
+        if self.daemon is not None and self.sandbox is not None and self.folder().is_dir():
+            entered.enter(self.daemon.home, self.folder())
+
+    def keep_login(self, agent: str, data: bytes | str | None) -> None:
+        """The agent service keeps this login of `agent` (None: none), as a sign-in left it (AGS-08): laid while that service is stopped, which is then as it was."""
+        was = self.agent is not None and self.agent.proc is not None
+        if was:
+            self.agent.stop()
+        entered.keep_login(self.sb.home, agent, data)
+        if was:
+            self.agent.start()
 
     @property
     def daemons(self) -> list:
@@ -1368,6 +1409,7 @@ def pytest_runtest_call(item):
         # a daemon that does not start is the test's to find, not this hook's.
         for d in pending.daemons:
             until(lambda: d.proc.poll() is not None or d.unsealed() or d.answers(), 20, 0.1)
+        pending.enter()
     yield
 
 

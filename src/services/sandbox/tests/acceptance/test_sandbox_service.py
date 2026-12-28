@@ -17,6 +17,7 @@ import time
 
 import pytest
 
+from acceptance import services
 from acceptance.services import SANDBOX, alive, ask, manifest_file, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -203,11 +204,8 @@ def entries(done_or_log, what=None):
     return [e for e in found if what is None or e.get("what") == what]
 
 
-def service_run(sb, cwd=None):
-    """The run's id on the services: RUN_ID, `-`, the first 8 hex digits of the SHA-256 of its directory."""
-    import hashlib
-    key = os.path.realpath(cwd or sb.cwd)
-    return f"{sb.env['RUN_ID']}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"
+def service_run(sb):
+    return services.service_run(sb.env["RUN_ID"])
 
 
 def daemon_pids(cred) -> set:

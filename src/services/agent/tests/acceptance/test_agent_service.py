@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from acceptance import real_docker
+from acceptance import services
 from acceptance.services import (agent_files, AGENT, EXECUTORS_LINES, SANDBOX, STATE, Carried, Executor, Processes, UsersExecutor, address_of, ask, close_run, greeted, holds,
                                  manifest_file, open_run, token, until)
 
@@ -170,9 +171,7 @@ def answered(got, what):
 
 
 def service_run(sb):
-    import hashlib
-    key = os.path.realpath(sb.cwd)
-    return f"{sb.env['RUN_ID']}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"
+    return services.service_run(sb.env["RUN_ID"])
 
 
 def test_AGS_02_AGS_03_AGS_04_the_agents_home_copy_is_made_copied_into_put_removed_and_pruned(cred, mine):

@@ -21,6 +21,7 @@ import pytest
 
 from acceptance.services import Daemon, credentials_service, docker_env, own_block, prepare, pytest_runtest_call, stand_in_docker  # noqa: F401
 from support.standins import AN_AGENT
+from acceptance.entered import of_the_project
 from acceptance.checkout import BASE, TOK, stood_in
 from acceptance.services import hand_docker, handed_to_docker, needs_services
 from acceptance.services import agents_container, settings_of
@@ -99,7 +100,6 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
     popen=True, running): .log (each JSON line its plugins wrote to $LOG), .seen (the container's
     /run/credentials), .created (whether the agent's container was created: the run's own and its executor's are there before its hooks run, SBX-32), .built (when the image was built).
     The credentials daemon is the checkout's (credentials_service)."""
-    import json
     import subprocess
     import sys
     from support.harness import FakeDocker
@@ -125,7 +125,7 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
             (sb.tmp / name).unlink(missing_ok=True)
         sb.config({**BASE, "plugins": {n: {"enabled": True} for n in names}, **(config or {})})
         hand_docker(sb, env)
-        argv = [*copy.command, "--run-id", sb.env["RUN_ID"]]  # the run's RUN_ID, which (with its directory's digest) its callers' identities name
+        argv = [*copy.command, *of_the_project(["--run-id", sb.env["RUN_ID"]])]  # the run's RUN_ID, which (with its project's digest) its callers' identities name
         if popen:
             return subprocess.Popen(argv, cwd=sb.cwd, env=sb._env(env), stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True, start_new_session=True)
@@ -222,8 +222,6 @@ def mine(cred):
         target = cred.copy.agents / "mine"
         if not target.exists():
             shutil.copytree(cred.copy.agents / AN_AGENT, target, ignore=shutil.ignore_patterns("agent.py", "tests"))
-            manifest = json.loads((target / "agent.json").read_text())  # what of the user's its code may have copied: the directory a test names (USR-17, AGS-14)
-            (target / "agent.json").write_text(json.dumps({**manifest, "userFiles": [{"env": "USER_SRC", "kind": "directory"}]}))
         (target / "agent.py").write_text(agent_py)
         return target
     add.config = {"agent": "mine"}

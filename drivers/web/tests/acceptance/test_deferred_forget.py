@@ -69,7 +69,7 @@ class Machine:
         (settings / "groups").mkdir(parents=True, exist_ok=True)
         (settings / "projects").mkdir(exist_ok=True)
         (settings / "settings.json").write_text(json.dumps({"groups": ["g"], "agents": {"an-agent": {
-            "mount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
+            "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
         (settings / "roles.json").write_text(json.dumps({"r": {}, "lead": {"groupSettings": {"g": {"orchestrates": True}}}}))
         (settings / "auth.json").write_text(json.dumps(TOK))
         (settings / "auth.json").chmod(0o600)

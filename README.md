@@ -50,7 +50,7 @@ journal takes a limited number of lines of all containers together (`RateLimitBu
 
 Each `./install.sh` goes by its own flags alone: a flag of the last run that it was not given again holds no longer, and it says so.
 
-**What the sandbox sees of your home.** One container, the user's executor, and it sees only what `./install.sh` mounted: the settings directory, to read and write; of what the agents' and the plugins' manifests name
+**What the sandbox sees of your home.** One container, the stack's executor, and it sees only what `./install.sh` mounted: the settings directory, to read and write; of what the agents' and the plugins' manifests name
 (an agent's config directory, say, which its README names) that which your settings use; and to read alone, where they are there, gcloud's directory and the directories of the files that a federated Google credential names.
 `./install.sh` works these out from your settings, and prints each. So:
 

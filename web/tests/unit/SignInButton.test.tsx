@@ -8,6 +8,8 @@ let server: ReturnType<typeof serve>;
 let notices: ReturnType<typeof answering>;
 let tab: { location: { href: string }; close: () => void; opener?: unknown };
 const dialog = (name: string) => screen.getByRole('heading', { name, hidden: true }).closest('dialog')!;
+/** Whether it is asked to sign in. */
+const asked = () => { const h = screen.queryByRole('heading', { name: 'Signed out', hidden: true }); return !!h && h.closest('dialog')!.open; };
 const button = (name: string) => screen.getAllByRole('button', { name, hidden: true });
 /** What the dashboard always holds, and the agent's row in the Agents settings. */
 const drawn = async () => {
@@ -126,16 +128,16 @@ describe('SignIn', () => {
   it('asks to sign in again when the server is signed out, and a No holds until it is signed in once more', async () => {
     server.routes['GET /api/agents/an-agent/sign-in-status'] = { signedIn: false };
     await drawn();
-    expect(dialog('Signed out').open).toBe(true);
+    expect(asked()).toBe(true);
     fireEvent.click(button('Not now')[0]!);
-    expect(dialog('Signed out').open).toBe(false);
+    expect(asked()).toBe(false);
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(dialog('Signed out').open).toBe(false);
+    expect(asked()).toBe(false);
     server.routes['GET /api/agents/an-agent/sign-in-status'] = { signedIn: true };
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     server.routes['GET /api/agents/an-agent/sign-in-status'] = { signedIn: false };
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    expect(dialog('Signed out').open).toBe(true);
+    expect(asked()).toBe(true);
   });
 
   it('asks nothing, and checks nothing, of an agent that no project group runs on its login (WEB-47)', async () => {
@@ -143,7 +145,7 @@ describe('SignIn', () => {
     server.routes['GET /api/agents/an-agent/sign-in-status'] = { signedIn: false };
     render(<SignIn agent="an-agent" label="Sign in to An Agent" />);
     await act(async () => {});
-    expect(dialog('Signed out').open).toBe(false);
+    expect(asked()).toBe(false);
     expect(server.calls.map(c => c[0])).toEqual(['GET /api/sign-ins']);
   });
 

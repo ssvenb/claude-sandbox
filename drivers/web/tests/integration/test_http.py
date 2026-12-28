@@ -385,7 +385,7 @@ def test_a_chat_streams_its_events_and_takes_answers_interrupts_and_picks(chat, 
 
 
 def test_an_agents_sign_in_over_http_gives_its_link_and_takes_its_code_once(signing_agent, tmp_path, monkeypatch, request):
-    """AGS-11: the agent service of this HOME has the user's job executor run it, from a checkout whose agents are the test's."""
+    """AGS-11: the agent service of this HOME has the stack's executor run it, from a checkout whose agents are the test's."""
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     call = api_server(tmp_path, monkeypatch)
     made = checkout(tmp_path / "checkout", agents_dir=tmp_path / "agents")

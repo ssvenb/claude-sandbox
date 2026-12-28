@@ -38,7 +38,7 @@ def own_token(env=None) -> str | None:
 
 
 def file_token(identity: str, env=None) -> str:
-    """The token of the driver or of the user's executor: the one this process holds (hold), a run's process's, from its container's secret (SEC-116), or
+    """The token of the driver or of the stack's executor: the one this process holds (hold), a run's process's, from its container's secret (SEC-116), or
     from the file that its container has of it (SEC-124): Error where that is not sound (SEC-100)."""
     try:
         return _held.get(identity) or _handed(identity) or wire.secret(wire.state(env) / wire.TOKENS[identity]).decode().strip()

@@ -1,5 +1,5 @@
 """The polling service as the driver interface's client (views.connect()) reaches it: a process of its
-own, through the host services' environment file, the user's job executor beside it running the driver interface's
+own, through the host services' environment file, the stack's executor beside it running the driver interface's
 jobs on a project with plugins (POLL-01..POLL-25, SEC-30, JOB-01, INST-90, INST-91)."""
 import json
 import os

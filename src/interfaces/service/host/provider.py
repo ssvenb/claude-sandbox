@@ -31,7 +31,7 @@ from interfaces.service.host.client import TOKEN_VARIABLE, Error, own_token  # n
 
 AUTH_FILE = None  # the authentications file, once provide() or main() says which
 in_job = False
-GIVEN: dict | None = None  # the authentication a provider's job was handed: {entry, files, host_files}, for its options' `credential`
+GIVEN: dict | None = None  # the authentication a provider's job was handed: {entry, files}, for its options' `credential`
 login = kept = None  # as a process that has a token to ask the agent service with has them
 open = proxy._open  # how a provider asks the net: no redirect followed, so its credential goes nowhere else
 

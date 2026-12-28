@@ -14,7 +14,7 @@ loopback port. The route set is served until the run's exit hooks stop it, or th
 
 A route (proxy.py says all it holds): {name, port, upstream, containers, containerEnv,
 credentialEnv, allowMethods, allowPaths, auth, maxBodyBytes, localUrl, rewriteUrls, stream, brief}.
-Its auth names an authentication (auth.credential, which the proxy asks the user's executor
+Its auth names an authentication (auth.credential, which the proxy asks the stack's executor
 for with each request) or an agent's or a plugin's provider (auth.provider, a .py file of theirs, with
 auth.options): code that says what authenticates a request, e.g. a login it refreshes on this
 machine, which the proxy runs as a job of the run's (CPX-03). Before they are served the routes are
@@ -57,8 +57,7 @@ class CredentialProxy:
     # --- the driver's --------------------------------------------------------------------------
 
     def open_run(self, run: str, env: dict, user: dict | None = None) -> dict:
-        """`user`: {settings_dir, host_files}: where the user's own files are, as the run's plan names them; and `entries`, the
-        authentications its configuration names, which its routes may use (CPX-09)."""
+        """`user`: {entries}: the authentications that its configuration names, which its routes may use (CPX-09)."""
         return self.client.call("open_run", run=run, env=env, user=user)
 
     def close_run(self, run: str) -> None:
@@ -118,7 +117,7 @@ def credential_proxy_serve(helpers, instance: str, routes) -> None:
     env = helpers.env
     # The routes taken as the proxy takes them, with the run's environment and today's credentials
     #: in a process of their own, as the run's environment is not this one's. It has the caller's token (SVC-32): a
-    # provider that reads the user's login asks the agent service for it (AGS-13).
+    # provider that goes by the agent's login asks the agent service for it (AGS-08).
     auth_file = auth_file_in(env) or ""
     args = ["--auth-file", auth_file] if auth_file else []
     check = subprocess.run([sys.executable, str(CHECK), *args, "--check", "/dev/stdin"], input=text,

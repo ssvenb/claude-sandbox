@@ -129,7 +129,7 @@ LOGS = "page-logs"  # in a run's directory: what each page server prints
 HOLDER = Path(__file__).resolve().parent / "holder.py"
 WORD = 2.0  # seconds a container's end waits for what its process says of it over its connection
 ABANDONED = 60.0  # seconds a plan handed waits for its run to be opened
-PLAN = 60.0  # seconds the user's executor has to work a run out (USR-02)
+PLAN = 60.0  # seconds the stack's executor has to work a run out (USR-02)
 PAGE_COMMAND = 20  # seconds a page command has (SBX-22)
 PAGE_SERVER = 900  # seconds a page server has to listen: its first start may build an image
 PAGE_PORTS = range(10000, 32768)  # what a page server is given one of: below those Linux gives a connection of its own accord
@@ -1825,7 +1825,7 @@ class Sandbox(Service):
             self.sweeping = False
 
     def agent_command(self, call, command, login, env=None, build=False):
-        """SBX-57: an agent's code's without a run, which only the user's executor starts; not a plugin's."""
+        """SBX-57: an agent's code's without a run, which only the stack's executor starts; not a plugin's."""
         if not call.caller.identity.startswith("agent:"):
             raise Error("refused", f"{call.caller.identity} may not call agent_command: it is an agent's")
         its = self.signing.command(call.caller.name, command, env or {}, login, build, lambda: call.closed.is_set() or self.stopping.is_set())

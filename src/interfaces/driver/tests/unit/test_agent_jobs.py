@@ -348,7 +348,7 @@ def world(tmp_path, monkeypatch):
     auth.chmod(0o600)
     monkeypatch.setattr(plugin_interface, "ROOT", plugins)  # the checkout's, for this test (SEC-28)
     monkeypatch.setattr(agent_interface, "ROOT", tmp_path / "agents")
-    for name in list(os.environ):  # this process's as the user's executor's
+    for name in list(os.environ):  # this process's as the stack's executor's
         monkeypatch.delenv(name)
     for name, value in (("SANDBOX_SETTINGS_DIR", config / "claude-sandbox"), ("HOME", tmp_path), ("PATH", "/usr/bin:/bin"), ("X_ID", "the executor's")):
         monkeypatch.setenv(name, str(value))

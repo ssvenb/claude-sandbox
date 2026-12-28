@@ -42,8 +42,7 @@ def declared(manifest: dict) -> dict[str, set[str]]:
     compound, since a plain word (`command`, `--port`) is no name by itself."""
     settings = [s for s in manifest.get("settings", []) if isinstance(s, dict)]
     kinds = [k for s in settings for k in s.get("kinds", {}).values()]
-    files = [f for key in ("hostFiles", "userFiles") for f in manifest.get(key, [])]
-    variables = [*manifest.get("requiredEnv", []), *(one.get("env") for one in [*settings, *kinds, *files]), *(v for one in [*settings, *kinds] for v in one.get("fills", {}).values())]
+    variables = [*manifest.get("requiredEnv", []), *(one.get("env") for one in [*settings, *kinds]), *(v for one in [*settings, *kinds] for v in one.get("fills", {}).values())]
     keys = [s["key"] for s in settings if compound(s.get("key", ""))]
     return {"words": {manifest.get("title"), *(one["name"] for one in manifest.get("launchers", []))}, "exact": {*variables, *keys}, "flags": {f["name"] for f in manifest.get("flags", []) if compound(f["name"].removeprefix("--"))}}
 

@@ -42,7 +42,7 @@ def asked(monkeypatch):
 
 
 def test_USR_01_USR_02_a_driver_hands_over_a_runs_arguments_and_environment_and_nothing_it_read(asked, monkeypatch, tmp_path):
-    """The settings directory its environment names is none: whether the run can be is the user's executor's to say."""
+    """The settings directory its environment names is none: whether the run can be is the stack's executor's to say."""
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path / "none"))
     held = sessions.connect({"HOME": str(tmp_path)})
     assert isinstance(held, client.Client) and held.env == {"HOME": str(tmp_path)}

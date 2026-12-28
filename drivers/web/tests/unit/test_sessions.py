@@ -98,7 +98,7 @@ def test_a_run_has_one_live_session(holds):
 
 
 def test_the_server_goes_on_while_a_run_is_worked_out(holds, monkeypatch):
-    """USR-02: the user's executor may take a while over it; whatever else the pages ask meanwhile takes the sessions' lock."""
+    """USR-02: the stack's executor may take a while over it; whatever else the pages ask meanwhile takes the sessions' lock."""
     free, ask = [], sessions.daemon.ask
 
     def asked(op, *args, **kw):

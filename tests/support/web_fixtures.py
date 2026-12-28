@@ -26,6 +26,7 @@ from interfaces.driver.host import sessions as held
 from interfaces.service.host.sandbox import RunSandbox
 from services.interface import wire
 from services.sandbox.host import daemon as session_daemon_
+from acceptance.entered import lay
 from acceptance.services import ADDRESSES, AGENT, POLL, SANDBOX, drop_block, host_environment, new_block, prepare, service_daemon, until as until_
 
 
@@ -59,7 +60,7 @@ def ui(tmp_path, ui_dist, standins):
     root = from_checkout(tmp_path / "checkout", standins)
     project = tmp_path / "proj"
     project.mkdir()
-    listing = tmp_path / ".config/claude-sandbox/projects"  # the settings directory's (SET-31), HOME's default
+    listing = tmp_path / ".config/claude-sandbox/projects"  # what is laid with the services that keep it (acceptance/entered.py)
     listing.mkdir(parents=True)
     # A plugin is off until switched on; its repo is the project file's own (CFG-04).
     (listing / "proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": switched_on(root / "plugins")}))
@@ -67,18 +68,21 @@ def ui(tmp_path, ui_dist, standins):
     (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({"agent": AN_AGENT} if standins else {}))
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
-    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
+    env = {"PATH": f"{tmp_path}/bin:{os.path.dirname(sys.executable)}:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
            ADDRESSES: os.environ[ADDRESSES],  # the environment file does not say it (INST-90)
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")}
     host_environment(tmp_path, env)
     signed_in(tmp_path)
+    lay(tmp_path, tmp_path / ".config/claude-sandbox")
     # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer (INST-142).
     sandbox = service_daemon(tmp_path, SANDBOX, env, root=root)
     # And its polling service, as its container has it answer (POLL-01: no client starts one).
     polling = service_daemon(tmp_path, POLL, env, root=root)
     # And the agent service, which has the agents' commands run (AGS-11).
     agents = service_daemon(tmp_path, AGENT, env, root=root)
+    # And the credentials service, which keeps the authentications (AUTH-01).
+    credentials = service_daemon(tmp_path, ("credentials", "credentials"), env, root=root)
     proc = subprocess.Popen([sys.executable, root / pages_driver().relative_to(REPO) / "main.py", PORT, "0"], stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
 
@@ -110,7 +114,7 @@ def ui(tmp_path, ui_dist, standins):
     proc.terminate()
     proc.wait(5)
     # The session daemon and the polling service outlive the server, as they should: this test's go with the test.
-    for daemon in (sandbox, agents, polling):
+    for daemon in (sandbox, agents, credentials, polling):
         if daemon is not None:
             daemon.stop()
     proc.stdout.close()

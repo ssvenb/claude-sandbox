@@ -64,6 +64,7 @@ export function SignIn({ agent, label }: Props) {
   useLayoutEffect(() => { if (printed.current) printed.current.scrollTop = printed.current.scrollHeight; }, [build]);
   const starting = useRef<AbortController>(undefined);
   const ask = useRef<HTMLDialogElement>(null);
+  const [asking, setAsking] = useState(false);  // the question is there while it is asked alone: another agent's may be too
   const declined = `sandbox:sign-in-declined:${agent}`;
 
   useEffect(() => {
@@ -77,7 +78,10 @@ export function SignIn({ agent, label }: Props) {
       }).then(status => {
         if (!status) return;
         if (status.signedIn) localStorage.removeItem(declined);
-        else if (!localStorage.getItem(declined) && !dialog.current!.open) ask.current!.showModal();
+        else if (!localStorage.getItem(declined) && !dialog.current!.open) {
+          setAsking(true);
+          ask.current!.showModal();
+        }
       }, () => {});
     };
     check();
@@ -176,16 +180,18 @@ export function SignIn({ agent, label }: Props) {
         </dialog>,
         document.body)}
       {createPortal(
-        <dialog ref={ask} aria-labelledby={`${title}-ask`}>
-          <header>
-            <h2 id={`${title}-ask`}>Signed out</h2>
-            <p>The server is not signed in anymore. {label} again?</p>
-          </header>
-          <footer>
-            <button type="button" onClick={() => { localStorage.setItem(declined, '1'); ask.current!.close(); }}>Not now</button>
-            {/* A click, so the tab it opens gets past the popup blocker. */}
-            <button type="button" className="primary" autoFocus onClick={open}>{label}</button>
-          </footer>
+        <dialog ref={ask} aria-labelledby={`${title}-ask`} onClose={() => setAsking(false)}>
+          {asking && <>
+            <header>
+              <h2 id={`${title}-ask`}>Signed out</h2>
+              <p>The server is not signed in anymore. {label} again?</p>
+            </header>
+            <footer>
+              <button type="button" onClick={() => { localStorage.setItem(declined, '1'); ask.current!.close(); }}>Not now</button>
+              {/* A click, so the tab it opens gets past the popup blocker. */}
+              <button type="button" className="primary" autoFocus onClick={open}>{label}</button>
+            </footer>
+          </>}
         </dialog>,
         document.body)}
     </>

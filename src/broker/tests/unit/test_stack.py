@@ -85,7 +85,7 @@ class World:
         (self.kept / "certificates").mkdir()
         self.file = tmp / "etc/claude-sandbox/compose.yml"
         self.file.parent.mkdir(parents=True, mode=0o755)
-        self.file.write_text(f"x-claude-sandbox-version: 8\nx-claude-sandbox-drivers: {json.dumps(stack.of_the_drivers(stack.manifests(DRIVERS)))}\n")
+        self.file.write_text("".join(f"{m[0]}\n" for m in stack.HANDS.finditer(TEMPLATE)) + f"x-claude-sandbox-version: 8\nx-claude-sandbox-drivers: {json.dumps(stack.of_the_drivers(stack.manifests(DRIVERS)))}\n")
         self.file.chmod(0o644)
         for folder in (tmp, tmp / "etc", self.file.parent, tmp / "lib", self.kept):
             folder.chmod(0o755)
@@ -847,8 +847,14 @@ def test_the_broker_acts_for_its_caller(world):
 
 # --- what the user has entered (CFG-30, CFG-31, SEC-136) -----------------------------------------------------------------
 
-EXPORT = {"sandbox": f"{stack.CODE}/{stack.EXPORTS['sandbox']}", "credentials": f"{stack.CODE}/{stack.EXPORTS['credentials']}"}
-IMPORT = f"{stack.CODE}/{stack.IMPORTS[1]}"
+HANDS = {m[1]: json.loads(m[2]) for m in stack.HANDS.finditer(TEMPLATE)}
+EXPORT = {name: f"{stack.CODE}/{program}" for name, program in HANDS["exports"].items()}
+IMPORT = f"{stack.CODE}/{HANDS['imports']['sweep']}"
+
+
+def test_each_program_of_an_export_or_an_import_that_the_template_names_is_there():
+    assert set(EXPORT) == {"sandbox", "credentials"} and set(HANDS["imports"]) == {"sweep"}
+    assert all((Path(stack.__file__).parents[2] / program).is_file() for its in HANDS.values() for program in its.values())
 
 
 def test_CFG_31_an_export_is_what_the_two_services_programs_say_each_in_its_own_container(world):
@@ -1127,7 +1133,7 @@ def test_STK_31_a_web_server_whose_address_is_not_there_at_a_boot_is_left_out_an
 
 
 def test_STK_31_USR_22_while_the_address_is_missing_nothing_is_brought_up(whole, late):
-    """Regression: the whole stack was, every 20 s, and the user's executor made anew each time a file it has mounted was replaced."""
+    """Regression: the whole stack was, every 20 s, and the stack's executor made anew each time a file it has mounted was replaced."""
     done = len(whole.calls())
     assert whole.stack().follow() is False and len(whole.calls()) == done
 

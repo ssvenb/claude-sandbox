@@ -43,7 +43,7 @@ hooks run in the run's host stage, in the run's job, beside every other plugin.p
 run and its agent.py (SEC-29): the driver interface has plugins_host_stage() run each in its
 plugin's turn. What a hook raises, or a `run.die`, stops the run, the plugin named (PLG-16, PLG-22).
 
-A source or an action is called only in the polling service's jobs, which the user's job executor runs (SEC-30:
+A source or an action is called only in the polling service's jobs, which the stack's executor runs (SEC-30:
 an action in a process of its own, in_process, killed past its timeout), with the view's context (view_env); what a source returns is made its plugin's part of the view (part), for
 the polling service's composer (PLG-23).
 
@@ -242,7 +242,7 @@ class Api:
         self.server_argv = self._argv("server", argv)
 
     def on_status(self, argv):
-        """What is run, on this machine, a job of the user's executor (POLL-44), each time a session of the project changes
+        """What is run, on this machine, a job of the stack's executor (POLL-44), each time a session of the project changes
         status as the page shows it, with {project, run_id, session, url, status, before}
         as JSON on stdin: `status` and `before` are starting, working, idle, question, or null once
         it ended."""

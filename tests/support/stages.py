@@ -197,7 +197,7 @@ def ensure_daemon(env: dict, name: str = "credentials"):
         pass
     prepare(env["HOME"], env)
     daemon = Daemon(env["HOME"], {**os.environ, **env}, name=directory, folder=folder or data_folder()).start()
-    if name in ("agent", "credproxy"):  # which have the user's executor read the user's files (USR-04)
+    if name in ("agent", "credproxy"):  # which have the stack's executor read the user's files (USR-04)
         daemon.executor = user_executor(env["HOME"], {**os.environ, **env})
     return daemon
 

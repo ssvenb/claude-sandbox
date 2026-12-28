@@ -226,7 +226,7 @@ def test_where_nobody_answers_a_driver_hears_a_refusal_that_is_no_fault_of_what_
             pass
 
         def read(self, what):
-            raise Error(kind, "the user's job executor is not connected")
+            raise Error(kind, "the stack's executor is not connected")
     monkeypatch.setattr(settings, "Settings", Away)
     with pytest.raises(Die, match="is not connected"):
         settings.read("roles")

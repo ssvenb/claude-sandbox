@@ -1,7 +1,7 @@
 # The polling service
 
 It keeps the view of each project that somebody looks at: what the enabled plugins' sources say of it (open pull requests, issues, branches, what runs), put together in the plugins' order. It runs no plugin itself. Each
-source has a worker of its own, a process of the user's executor that the service calls again and again, and that is ended when it takes too long.
+source has a worker of its own, a process of the stack's executor that the service calls again and again, and that is ended when it takes too long.
 
 - **Nothing is polled that nobody asked about**, and only as often as somebody wants it.
 - **A source that fails** keeps its last result; the view then has a note saying why, and the log has the failure once, and once more when it is over.

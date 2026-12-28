@@ -309,7 +309,7 @@ def test_the_catalog_is_run_again_before_the_next_call_once_the_projects_file_ch
     c.refresh("p")
     assert len(world.calls("catalog")) == 1
     world.project(sources=(("other", "branches", 3600),))  # its file rewritten, its catalog another
-    until(lambda: d.stale(d.projects["p"]) or len(world.calls("catalog")) > 1)  # the user's executor has told it so (USR-05)
+    until(lambda: d.stale(d.projects["p"]) or len(world.calls("catalog")) > 1)  # the stack's executor has told it so (USR-05)
     c.refresh("p")
     assert len(world.calls("catalog")) == 2
     assert [s["title"] for s in c.get("p")["lists"]] == ["branches"] and c.get("p")["plugins"] == ["other"]

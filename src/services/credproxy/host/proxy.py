@@ -315,7 +315,7 @@ class _Injector:
 
 
     def _gcp_token(self, entry: dict, found: dict | None = None) -> str:
-        """A Google access token for the entry's `serviceAccount`, minted by having the entry's credential act as it (UPX-13): its uploaded `credentialFile`, or on the
+        """A Google access token for the entry's `serviceAccount`, minted by having the entry's credential act as it: its uploaded `credentialFile`, or on the
         sandbox's own identity the credential of USR-12. `found`: what came with the entry, the two among it; without it (a check of the run's) the plan's file.
 
         An optional `accessBoundary` (a Credential Access Boundary, Cloud Storage only)

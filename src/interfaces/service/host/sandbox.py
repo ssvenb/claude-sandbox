@@ -104,7 +104,7 @@ class Client:
 
     def start(self, *, args=None, env=None, directory=None, run_id="", info=None, prompt=None, title="", size=None, effort=None, **session):
         """The run that run.sh's arguments `args` ask for, started with the environment `env` (in `directory`, where that tells which run it is), which the service has
-        worked out by the user's executor (USR-02): ValueError with why where there can be none. `session`: the tests' alone, for a session that is
+        worked out by the stack's executor (USR-02): ValueError with why where there can be none. `session`: the tests' alone, for a session that is
         no run: its `argv`, and its ui, key, meta, model and locks."""
         try:
             return self.service.call("start", args=None if args is None else [str(a) for a in args], env=env, directory=directory, run_id=run_id,

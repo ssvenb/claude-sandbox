@@ -1,5 +1,5 @@
 """The credential proxy for the e2e fixture: the service's own daemon in the sandbox's container, beside whom it serves, with a run open on it whose
-route `api` leads to echo.py; the key it adds, which a user's executor would read of the user's authentications, is said here. Once it serves,
+route `api` leads to echo.py; the key it adds, which the stack's executor would read of the user's authentications, is said here. Once it serves,
 what the sandbox service hands the agent's container is in place (SBX-36, UPX-03): the token and which port is which route."""
 import os
 import pwd

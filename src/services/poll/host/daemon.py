@@ -508,7 +508,7 @@ class Poll(Service):
         threading.Thread(target=fn, args=args, daemon=True).start()
 
     def _drop(self, p: Project):
-        """The project's file is gone, as the user's executor says: its view dropped, its subscribers told (POLL-27), its sources'
+        """The project's file is gone, as the stack's executor says: its view dropped, its subscribers told (POLL-27), its sources'
         job workers ended (POLL-38)."""
         p.gone = True
         del self.projects[p.name]

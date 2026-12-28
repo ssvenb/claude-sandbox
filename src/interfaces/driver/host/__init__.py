@@ -8,7 +8,7 @@ command line, a web UI's server) uses, and where a run is put together.
     runs.py     a run: its arguments, the run itself, and what a driver may ask without starting one
     delegation.py the delegation service, for the driver that does what an orchestrator run's agent asks,
                 and the group's projects and roles
-    settings.py the settings as a driver shows and saves them: asked of the sandbox service, which has the user's executor read and save them
+    settings.py the settings as a driver shows and saves them: asked of the sandbox service, which has the stack's executor read and save them
     offered.py  the settings that the sandbox, its agents and its plugins declare, as a settings form offers them
     installer.py the drivers' manifests (drivers/*/driver.json) as install.sh and install-host.sh take
                 them, and what they install of each (run on its own, with the system's python3 -I)
@@ -18,7 +18,7 @@ command line, a web UI's server) uses, and where a run is put together.
                 the sweep of the kept runs (sweep_deleted_runs, which sweeper.py runs; sweep_now: run.sh --sweep-runs)
     sweeper.py  the program of the sweep's container, hourly and as it is asked
     environment.py  the environment file, which each container and driver that has it reads itself
-    mounted.py  what of the user's files the user's executor is to have mounted, for install.sh (run on its own)
+    mounted.py  what of the user's files the stack's executor is to have mounted, for install.sh (run on its own)
     sessions.py the runs held on this machine, whoever started them: a run as a session of the session daemon
     terminal.py a terminal attached to a session that runs in one
     views.py    the projects' views, as the polling service keeps them

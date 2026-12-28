@@ -39,7 +39,7 @@ def _asked(env, op: str, *args):
 
 
 def sign_ins(env=None) -> list[dict]:
-    """Each agent that has a sign-in: {name, code: whether that has a code `asked` for or `shown` (AGT-92), used: whether a project group runs it with no `auth` in its profile (WEB-47)}."""
+    """Each agent that has a sign-in: {name, code: whether that has a code `asked` for or `shown` (AGT-92), used: whether a project group runs it with no `auth` in its profile}."""
     env = dict(os.environ if env is None else env)
     system, used = settings.read("system", env) or {}, set()
     for group, agent in settings.groups(env).items():

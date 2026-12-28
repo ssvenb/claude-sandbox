@@ -9,8 +9,8 @@ install-host.sh wrote for the one user the broker serves, and from the stack's o
     stack.py back                                    those that make-way removed, made anew by root's unit; nothing where it removed none
 
     Stack(uid).up(certificates, environment, without, flags, DRIVER) · .restart(container) · .status() · .token()  the same for the broker, whose caller `uid` is (STK-08)
-    Stack(uid).export() · .import_(what)             what the user has entered, given by the services that keep it and handed to them: by a command of their own in the containers
-                                                     of EXPORTS, and of the driver's in IMPORTS (CFG-30, CFG-31). Neither is anything but data here, and nothing of it is kept or logged
+    Stack(uid).export() · .import_(what)             what the user has entered, given by the services that keep it and handed to them: by the programs that the file names, each in its
+                                                     container (HANDS: CFG-30, CFG-31). Neither is anything but data here, and nothing of it is kept or logged
 
 This is root's code acting for somebody who is not (SEC-108): it goes by root's file alone, which it refuses where anybody but
 root could have written it or put it there, takes nothing of its caller but the name of a container in it and the options, each checked (SEC-122), and hands Docker Compose
@@ -87,9 +87,7 @@ TOKENS = {"driver": "driver.token", "executor": "executor.token"}  # by the iden
 NO_OPTIONS = "the stack's options were never handed over, so no container of it is started: run ./install.sh"  # STK-27
 EXECUTOR = "jobs"  # the container of the stack's executor (JOB-03)
 MOST = 640 << 10  # bytes of all the certificates together (STK-37)
-# The commands by which what the user has entered is exported and imported (CFG-30, CFG-31): {container: its program under CODE}.
-EXPORTS = {"sandbox": "src/services/sandbox/host/export.py", "credentials": "src/services/credentials/host/export.py"}
-IMPORTS = ("sweep", "src/interfaces/driver/host/importing.py")
+HANDS = re.compile(r"^x-claude-sandbox-(exports|imports): (\{.*\})$", re.M)  # the programs by which what the user has entered is exported and imported, {container: its program under CODE}
 HANDING = 600  # seconds one of them has
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=[^\0\r]*")  # a line of the environment file (INST-88)
 LOG = "CLAUDE_SANDBOX_LOG"
@@ -844,13 +842,16 @@ class Stack:
     # what the user has entered (CFG-30, CFG-31, SEC-136)
     def export(self):
         """STK-08: all of it, as the services that keep it give it, its secrets too: for the caller alone, who is NAME."""
-        self.read()
-        return {part: its for container, program in EXPORTS.items() for part, its in self.commanded(container, program).items()}
+        return {part: its for container, program in self.hands("exports").items() for part, its in self.commanded(container, program).items()}
 
     def import_(self, what):
         """STK-08: `what`, an object of an export's form, put in the place of what there is, once all of it is found to be such as may be: [each thing put there]."""
-        self.read()
-        return self.commanded(*IMPORTS, what)
+        [(container, program)] = self.hands("imports").items()
+        return self.commanded(container, program, what)
+
+    def hands(self, which):
+        self.read()  # of the caller's own stack alone
+        return next((json.loads(m[2]) for m in HANDS.finditer(self.text()) if m[1] == which), {})
 
     def commanded(self, container, program, what=None):
         """What that program of the sandbox's own says in the container of the stack's, `what` on its input: {"ok": …}, {"refused": why} or {"error": why}. What it says besides

@@ -1,5 +1,5 @@
 """The credential proxy running: a client's request at a route's port in a container (forward.py, started by credential-proxy.sh), over
-a tunnel to the service's daemon, which adds what the user's executor reads of the user's authentications, to a fake
+a tunnel to the service's daemon, which adds what the stack's executor reads of the user's authentications, to a fake
 upstream. What each does to a request is in ../unit/test_credproxy.py."""
 import http.client
 import json

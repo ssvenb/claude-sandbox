@@ -3,7 +3,7 @@
 of its start, and each time the sandbox service hands it a request for one (SBX-55), of `run.sh --sweep-runs`. It is the driver's own code, with the driver's token, and
 no other program sweeps (SVC-65). Two sweeps at once keep out of each other's way by themselves (SVC-62).
 
-Its environment is the environment file's over its image's (INST-90). It listens nowhere; it says that it is ready (STK-06) as the user's executor does."""
+Its environment is the environment file's over its image's (INST-90). It listens nowhere; it says that it is ready (STK-06) as the stack's executor does."""
 from __future__ import annotations
 
 import os

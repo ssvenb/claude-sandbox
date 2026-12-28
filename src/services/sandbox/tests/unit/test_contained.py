@@ -56,7 +56,7 @@ def sb(home, env, serve, monkeypatch):
 
     def session(ui="chat", argv=ARGV, up=True, plan=None, **more):
         what = {"argv": argv, "ui": ui, "key": KEY}
-        if plan is not None:  # a run's: what the user's executor answers of it, which test_work_out.py asks for (USR-02)
+        if plan is not None:  # a run's: what the stack's executor answers of it, which test_work_out.py asks for (USR-02)
             answer = {**what, "plan": plan, "meta": {}, "locks": {}, "model": None, "effort": None}
             monkeypatch.setattr(s.svc.jobs, "run", lambda kind, args, **_: answer)
             what = {"args": ["--run-id", RID], "env": {}}

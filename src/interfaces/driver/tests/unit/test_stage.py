@@ -117,7 +117,8 @@ def mark(name):
 def block():
     mark("ready")
     if how == "sleep":
-        time.sleep(600)
+        while True:  # in short pieces: Python acts on a signal that comes just before the sleep's system call only once that has ended
+            time.sleep(0.01)
     elif how == "subprocess":
         subprocess.run(["sleep", "600"])
     elif how == "select":

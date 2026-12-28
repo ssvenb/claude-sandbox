@@ -265,7 +265,7 @@ A plugin's setting may take the keys it allows from a file of the plugin's: `key
 |---|---|---|
 | `driver.json` | — | read by the installers: `launchers`, and `flags`, each with the option of [the stack's](../../../../spec/ARCHITECTURE.md#the-stacks-options) it becomes and the flags it excludes |
 | `setup.sh` | you | `install.sh`'s install hook, for what a manifest cannot declare; no driver has one any more |
-| `main.py` | you | the program: the cli's on the host, the others' in their containers, whose command, networks and mounts the compose file's template has (STK-30) |
+| `main.py` | you | the program: the cli's on the host, the others' in their containers, whose command and networks their manifest has (`containers`, CMP-14) and whose mounts root's program adds (STK-30) |
 
 ## Feature mechanics
 

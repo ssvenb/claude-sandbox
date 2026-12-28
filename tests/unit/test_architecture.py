@@ -1776,7 +1776,7 @@ HOME_STATE = 'os.path.expanduser("~/.local/state/claude-sandbox/{}")'
                               '        list((run.dir / "sockets").glob("*"))\n', [4, 5]),
     ("src/services/interface/server/x.py", 'class S:\n    def f(self, run, n):\n        (run.dir / n).unlink()\n        (run.dir / "run.json").read_text()\n', [4]),
     # everyone else's names of them
-    ("plugins/a/host/x.py", 'import os\nX = os.path.join(os.path.expanduser("~"), ".local/state", "claude-sandbox", "offers.json")\n', [2]),
+    ("plugins/a/host/x.py", 'import os\nX = os.path.join(os.path.expanduser("~"), ".local/state", "claude-sandbox", "sessions", "offers.json")\n', [2]),
     ("agents/a/agent.py", 'X = f"{home}/.local/state/claude-sandbox/driver.token"\nY = f"{home}/.local/state/claude-sandbox/agent"\n', [1, 2]),
     ("drivers/a/x.py", '"""~/.local/state/claude-sandbox/runs"""\n# ~/.local/state/claude-sandbox/runs\nX = "~/.local/share/claude-sandbox/data"\n', []),
     ("src/interfaces/service/host/x.py", 'from services.interface import wire\nclass C:\n    def __init__(self, folder):\n        self.dir = folder or wire.directory("sandbox")\n'

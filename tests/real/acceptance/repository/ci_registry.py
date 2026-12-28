@@ -103,6 +103,9 @@ if tool == "gh":
             end(0, json.dumps([{k: v for k, v in r.items() if k != "assets"} for r in releases]))
         if (m := re.fullmatch(r"releases/(\d+)/assets\?.*", path)):
             end(0, json.dumps(next(r for r in releases if r["id"] == int(m[1]))["assets"]))
+        if (m := re.fullmatch(r"releases/(\d+)", path)) and method == "DELETE":
+            write("releases.json", [r for r in releases if r["id"] != int(m[1])])
+            end()
         if (m := re.fullmatch(r"releases/assets/(\d+)", path)):
             if method == "GET":
                 sys.stdout.buffer.write((HERE / "assets" / m[1]).read_bytes())
@@ -124,7 +127,7 @@ if tool == "gh":
         if (release is None) != (argv[1] == "create"):
             end(1, f"gh: release {tag}: {'not found' if release is None else 'already exists'}")
         if release is None:
-            release = {"id": 7, "tag_name": tag, "name": given["--title"][0], "assets": []}
+            release = {"id": 7, "tag_name": tag, "name": given["--title"][0], "draft": False, "assets": []}
             releases.append(release)
         for file in files:
             put(release, file)
@@ -330,6 +333,10 @@ class Registry:
     @property
     def releases(self) -> list:
         return json.loads((self.here / "releases.json").read_text())
+
+    @releases.setter
+    def releases(self, what) -> None:
+        (self.here / "releases.json").write_text(json.dumps(what))
 
     def public(self, *images) -> None:
         """These images' packages are shown to everybody, and no other's (CI-50)."""

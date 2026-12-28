@@ -133,8 +133,8 @@ def test_WEB_335_a_pull_without_a_restart_leaves_the_commit_the_server_runs(its)
 
 
 def test_WEB_335_STK_05_code_with_its_commit_beside_it_as_the_image_has_it_says_that_one(its):
-    """WEB-335, STK-05: the code as the host image has it: no git repository, the commit it was built from beside it in
-    `<code>.commit` (ARCHITECTURE.md, The host image): that is the one the server says."""
+    """WEB-335, STK-05: the code as the drivers' image has it: no git repository, the commit it was built from beside it in
+    `<code>.commit` (ARCHITECTURE.md, The sandbox's images): that is the one the server says."""
     built = "0123456789abcdef0123456789abcdef01234567"
     Path(f"{its.root}.commit").write_text(built + "\n")
     said = about(its.serve())

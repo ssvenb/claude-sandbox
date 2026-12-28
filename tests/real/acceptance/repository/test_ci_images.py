@@ -421,13 +421,14 @@ RUN printf '#!/bin/sh\n' >/usr/local/bin/claude && cp /usr/bin/true /usr/local/b
 """
 
 
-def test_CI_43_STK_33_on_a_real_image_each_thing_that_is_planted_is_found_and_nothing_else(tmp_path, template):
-    """CI-43, STK-33: the runs' image, which has the most, by this checkout's recipe with one layer more, which plants an agent's program, an agent's npm package, a Debian package of non-free, a Python package under a licence that is not in the list and a program that nobody has listed: the job names the five and nothing else, so that all the image holds without them may be passed on; the registry has no image."""
+@pytest.mark.parametrize("image", [RUNS, DRIVERS])
+def test_CI_43_STK_33_on_a_real_image_each_thing_that_is_planted_is_found_and_nothing_else(tmp_path, template, image):
+    """CI-43, STK-33: the runs' image, which has the most of Debian's packages, and the drivers', which has Python packages that no other has (the services' passes the look in the test below), each by this checkout's recipe with one layer more, which plants an agent's program, an agent's npm package, a Debian package of non-free, a Python package under a licence that is not in the list and a program that nobody has listed: the job names the five and nothing else, so that all the image holds without them may be passed on; the registry has no image."""
     real_docker.needed()
     registry = Real(tmp_path, template)
     try:
-        registry.push(lambda root: planted(root, RUNS, PLANTED))
-        done = registry.run(RUNS)
+        registry.push(lambda root: planted(root, image, PLANTED))
+        done = registry.run(image)
         assert done.failed and "push" not in registry.asked(), f"CI-43: {done.said[-3000:]}"
         found = done.said[done.said.index("CI-43"):].splitlines()[1:]
         named = [next((name for name in ("claude", "@github/copilot", "planted", "closed", "/usr/local/bin/stranger") if re.search(rf"(?<![\w/]){re.escape(name)}(?![\w/-])", line)), line) for line in found if line.startswith("   ")]

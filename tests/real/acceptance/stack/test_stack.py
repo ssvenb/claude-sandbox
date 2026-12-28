@@ -377,6 +377,12 @@ def test_STK_38_STK_40_the_programs_the_manifests_need_start_in_a_container_of_t
     assert inside(stack, EXECUTOR, *command) is not None
 
 
+def test_STK_38_POLL_13_a_plugins_map_filter_has_its_jq_in_the_polling_services_container(stack):
+    """STK-38, POLL-13: the polling service puts a view together with the plugins' map filters, which are jq's: in its container, of the services' image, jq starts as NAME and applies one."""
+    said = inside(stack, "poll", "jq", "-nc", '[{"id": 1}] | map(.id += 1)')
+    assert json.loads(said) == [{"id": 2}], f"STK-38: {said}"
+
+
 def test_STK_38_the_plugins_packages_are_in_the_runs_image_alone(stack):
     """STK-38: openconnect, which a plugin's `hostPackages` name and nothing else of the sandbox's uses, is neither in the services' image nor in the drivers'."""
     images(stack)

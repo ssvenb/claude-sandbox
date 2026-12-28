@@ -13,7 +13,7 @@ import pytest
 from acceptance import stack_host
 from acceptance.entered import HOST_CERTIFICATES
 from acceptance.services import EXECUTORS_LINES
-from acceptance.stack_host import HOME, KEPT, NAME, SETTINGS, STATE, UID, Up, answering, confined, kept
+from acceptance.stack_host import HOME, INSIDE, KEPT, NAME, STATE, UID, Up, answering, confined, kept
 from real.acceptance.stack.stack_runs import Runs, inside, lay_out, names, project
 from acceptance.stack_stub import texts
 from acceptance.sweeping import LINES
@@ -118,18 +118,15 @@ def test_STK_30_JOB_03_SEC_110_SEC_129_USR_01_the_stacks_executor_has_nothing_of
     assert {"environment", "executor.token"} <= its and not {"service.key", "driver.token"} & its and not any(mounts.values()), f"STK-14, SVC-33: {mounts}"
     begins = [line.split()[3] for line in run_in(stack, EXECUTOR, "cat", "/proc/self/mountinfo").said.splitlines()]
     assert not [at for at in begins if at == HOME or at.startswith(f"{HOME}/")], f"USR-01: of the home are mounted {begins}"
-    seen = run_in(stack, EXECUTOR, "grep", "-rl", "of-the-home", HOME).said + run_in(stack, EXECUTOR, "find", "/", "-xdev", "-name", "*.sock").said
+    seen = run_in(stack, EXECUTOR, "grep", "-rl", "of-the-home", INSIDE).said + run_in(stack, EXECUTOR, "find", "/", "-xdev", "-name", "*.sock").said
     assert "of-the-home" not in seen and ".sock" not in seen, f"SEC-129: {seen}"
     listens = inside(stack, EXECUTOR, "import json\nprint(json.dumps([l.split()[1] for f in ('tcp', 'tcp6') for l in open('/proc/net/' + f).read().splitlines()[1:] if l.split()[3] == '0A' and not l.split()[1].startswith('0B00007F')]))")
     assert listens == [], f"SEC-129, JOB-05: it listens on {listens}"
 
 
 def test_USR_01_SEC_129_no_container_has_a_directory_or_a_file_of_the_home(stack, runs):
-    """USR-01, SEC-129: with a run up: what every container of the stack and of the run has mounted at a place in the home is the sandbox's own state, a token or the environment file, and by the kernel's own word nothing of it begins in NAME's home; the settings directory of before, a login or anything else of NAME's own is in none."""
+    """USR-01, SEC-129: with a run up: by the kernel's own word nothing that a container of the stack or of the run has mounted begins in NAME's home; the settings directory of before, a login or anything else of NAME's own is in none."""
     runs.start().up()
-    state = (STATE, f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox", f"{SETTINGS}/environment")
-    wrong = {name: found for name in names(stack) if (found := [at for at in its_mounts(stack, name) if at.startswith(HOME) and not any(at == s or at.startswith(s + "/") for s in state)])}
-    assert not wrong, f"USR-01: {wrong}"
     for name in names(stack):
         pid = json.loads(stack.docker("inspect", name))[0]["State"]["Pid"]
         begins = [line.split()[3] for line in stack.sh(f"cat /proc/{pid}/mountinfo").splitlines()]

@@ -1,11 +1,13 @@
 """Acceptance tests of the archive of the host's part, which CI puts on the repository's GitHub release (REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56, and by them CI-34 and CI-36; › Installation and running: what the host's part is; SECURITY.md: CI-51): the job of tests.yml that may write the repository's
 contents, run as GitHub runs it after the images' (ci_registry.py), with stand-ins of docker, gh and the registry. The release is called `main` and its tag `archive`: a tag of the branch's name would stand in for the branch in `git fetch origin main`. The archive has one folder, `claude-sandbox-<commit>`, and in
 it images.json, `{<image>: "sha256:…"}`. The last test asks a real registry for the digests; what the installers and run.sh do out of an archive: test_stack_archive.py."""
+import gzip
 import io
 import json
 import re
 import subprocess
 import tarfile
+import zlib
 
 import pytest
 
@@ -35,7 +37,7 @@ def archived(registry, **how):
 
 def there(registry) -> bytes:
     """What whoever downloads the archive gets."""
-    assert [(r["name"], r["tag_name"]) for r in registry.releases] == [(RELEASE, TAG)], f"CI-49: the releases are {registry.releases}"
+    assert [(r["name"], r["tag_name"], r["draft"]) for r in registry.releases] == [(RELEASE, TAG, False)], f"CI-49: the releases are {registry.releases}"
     [release] = registry.releases
     assert [a["name"] for a in release["assets"]] == [ARCHIVE], f"CI-49: on the release are {release['assets']}"
     return (registry.here / "assets" / str(release["assets"][0]["id"])).read_bytes()
@@ -232,6 +234,42 @@ def test_CI_50_what_fails_fails_the_check_and_leaves_the_archive_that_is_there(p
     pushed.fails()
     archived(pushed)
     assert unpacked(there(pushed), commit)[HOSTS][1].endswith(b"# a change\n"), "CI-49: the next run"
+
+
+@pytest.mark.parametrize("cut", ["before its file was up", "with its file whole"])
+def test_CI_49_a_draft_that_a_cancelled_first_run_left_is_no_release_that_anybody_can_download(pushed, cut):
+    """CI-49, CI-50: `gh release create` makes a draft, uploads its file and publishes it last; the first run was cancelled in between. Though nothing has changed since, the next run leaves one release, published, with the archive."""
+    archived(pushed)
+    [release] = pushed.releases
+    pushed.releases = [{**release, "draft": True, "assets": release["assets"] if cut == "with its file whole" else []}]
+    archived(pushed)
+    assert json.loads(unpacked(there(pushed), pushed.commit)["images.json"][1]) == of_main(pushed), "CI-49"
+
+
+def test_CI_49_CI_50_a_draft_beside_the_release_leaves_the_release_as_it_is(pushed):
+    """CI-49, CI-50: GitHub lists a draft with the same tag first: the archive that whoever downloads it gets is replaced all the same, and the draft is gone."""
+    archived(pushed)
+    pushed.releases = [{**pushed.releases[0], "id": 8, "draft": True, "assets": []}, *pushed.releases]
+    commit = pushed.push(append(HOSTS))
+    archived(pushed)
+    assert unpacked(there(pushed), commit)[HOSTS][1].endswith(b"# a change\n") and pushed.releases[0]["id"] == 7, "CI-49"
+
+
+def test_CI_49_CI_50_a_damaged_archive_on_the_release_is_replaced(pushed):
+    """CI-49, CI-50: from the middle of its largest file on, the archive's compressed bytes are none that can be unpacked: the next run puts a whole one in its place, though nothing has changed."""
+    archived(pushed)
+    whole = there(pushed)
+    tar = gzip.decompress(whole)
+    with tarfile.open(fileobj=io.BytesIO(tar)) as its:
+        largest = max(its, key=lambda m: m.size)
+    pack = zlib.compressobj(wbits=31)  # gzip's
+    damaged = pack.compress(tar[:largest.offset_data + largest.size // 2]) + pack.flush(zlib.Z_FULL_FLUSH) + b"\xff" * 64  # no block of deflate's begins so
+    with pytest.raises(zlib.error):
+        gzip.decompress(damaged)
+    [asset] = pushed.releases[0]["assets"]
+    (pushed.here / "assets" / str(asset["id"])).write_bytes(damaged)
+    archived(pushed)
+    assert there(pushed) == whole, "CI-49"
 
 
 # --- what the job may (CI-51) ---------------------------------------------------------------------------------------------

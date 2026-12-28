@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -133,7 +134,7 @@ def held(archive: bytes) -> dict | None:
     try:
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
             return {m.name.partition("/")[2]: (m.type, m.mode, m.linkname if m.issym() else tar.extractfile(m).read() if m.isfile() else b"") for m in tar}
-    except (tarfile.TarError, OSError, EOFError, ValueError):
+    except (tarfile.TarError, OSError, EOFError, ValueError, zlib.error):
         return None
 
 
@@ -195,7 +196,10 @@ def publish() -> None:
     if (head := api(f"git/ref/heads/{branch}", "--jq", ".object.sha").strip()) != commit:  # CI-56: that commit's own run has a newer host's part
         print(f"  the archive is left as it is: {branch} is at {head} by now")
         return
-    release = next((r for r in json.loads(api("releases?per_page=100")) if r["tag_name"] == TAG), None)
+    releases = [r for r in json.loads(api("releases?per_page=100")) if r["tag_name"] == TAG]
+    for draft in (r for r in releases if r["draft"]):  # a run was cut short as it made the release: nobody can download from it
+        api(f"releases/{draft['id']}", "--method", "DELETE")
+    release = next((r for r in releases if not r["draft"]), None)
     with tempfile.TemporaryDirectory() as folder:
         if release is None:
             file = Path(folder) / NAME

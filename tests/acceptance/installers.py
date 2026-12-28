@@ -186,7 +186,7 @@ class Host:
         self.systemd.rmdir()
 
     def linger(self, on: str):
-        """loginctl, saying of every user that lingering is `on` (yes or no: SVC-04)."""
+        """loginctl, saying of every user that lingering is `on` (yes or no: what INST-158 says is no matter)."""
         self.stub("loginctl", f'case "$*" in *show-user*--value*|*--value*show-user*) echo "{on}" ;; '
                               f'*show-user*) echo "Linger={on}" ;; esac\n')
 

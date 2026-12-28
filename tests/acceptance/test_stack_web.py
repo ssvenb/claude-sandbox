@@ -123,7 +123,7 @@ print(*(a["local"] for i in json.loads(sys.argv[2]) for a in i["addr_info"] if a
 
 def test_SEC_110_SEC_107_SEC_124_each_has_nothing_to_gain_and_what_is_its_own(stack):
     """SEC-110, SEC-107, SEC-124, STK-14, SEC-129: `web` and `orchestrator` have the driver's token and the environment file, read-only, and write to /tmp alone; the web server has nothing mounted and none of the two in its environment; all three are NAME's with no capability; no token is in a definition."""
-    token = stack.sh(f"cat {TOKEN}", user=NAME).strip().rpartition(".")[2]
+    token = stack_host.token(stack, "driver").rpartition(".")[2]
     for name in (WEB, DRIVER):
         confined(stack, name, [])
         assert mounts(stack, name) == {TOKEN: False, ENVIRONMENT: False}, f"SEC-124: {name} has mounted {mounts(stack, name)}"

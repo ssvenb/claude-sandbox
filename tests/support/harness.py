@@ -105,7 +105,7 @@ def host_environment(home, env) -> Path:
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(f"SANDBOX_HOST_NAME={socket.gethostname()}\n" + "".join(f"{n}={env[n]}\n" for n in ("SANDBOX_SETTINGS_DIR",) if n in env))
     file.chmod(0o600)
-    # And the service key beside it (SVC-29), which install.sh writes too: every service daemon reads it.
+    # And the service key (SVC-29), where a service's container has it from root's program (SEC-124): every service daemon reads it.
     key = Path(home) / ".local/state/claude-sandbox/service.key"
     if not key.exists() and not key.is_symlink():
         import secrets

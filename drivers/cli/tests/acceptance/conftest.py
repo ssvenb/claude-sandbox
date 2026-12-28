@@ -16,6 +16,7 @@ from support.harness import REPO
 
 from interfaces.driver.host import sessions
 from acceptance.services import agents_creates, needs_services, settings_of
+from acceptance.token_broker import TokenBroker
 
 # The agent in its container, stood in for: it says it is up, says back what it is told, and leaves
 # with status 5 when told "bye".
@@ -70,6 +71,19 @@ class Terminal:
         os.close(self.ours)
         self.ours = None
         return self.proc.wait(30)
+
+
+@pytest.fixture(autouse=True)
+def token_broker(request):
+    """What gives run.sh its token (SEC-125), in the environment of each test that has an `sb`."""
+    if "sb" not in request.fixturenames:
+        yield None
+        return
+    sb = request.getfixturevalue("sb")
+    broker = TokenBroker(sb.home)
+    sb.env.update(broker.env)
+    yield broker
+    broker.close()
 
 
 @pytest.fixture

@@ -33,7 +33,7 @@ def test_a_whole_workload_is_taken_as_it_is():
     ("workload.run", {**GOOD, "mounts": [{"source": {"volume": "data/x", "secret": "sandbox/x"}, "target": "/m"}]}, "mounts: source: a source is one of"),
     ("workload.run", {**GOOD, "mounts": [{"source": {"secret": "sandbox/x", "path": "k"}, "target": "/m"}]}, "mounts: source: there is no field 'path'"),
     ("workload.attach", {"name": "x", "eof": True}, "no field 'eof'"),
-    ("network.create", {"name": "n", "outbound": True, "host_access": True}, "one of the two"),
+    ("network.create", {"name": "n", "outbound": True, "host_access": False}, "no field 'host_access'"),
     ("network.create", {"name": "n", "subnet": "10.0.0.0/8"}, "no field 'subnet'"),
     ("volume.create", {"name": "/etc"}, "name"),
     ("secret.remove", {"name": "sandbox/x", "key": "../y"}, "key"),

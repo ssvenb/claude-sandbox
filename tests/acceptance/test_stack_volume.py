@@ -9,7 +9,7 @@ import shlex
 import pytest
 
 from acceptance import stack_host
-from acceptance.stack_host import DATA, GID, KEPT, KEYS, NAME, PARTS, STATE, UID, VOLUME, WORKSPACES, Up, answering, kept
+from acceptance.stack_host import DATA, GID, KEPT, NAME, PARTS, STATE, UID, VOLUME, WORKSPACES, Up, answering, kept
 from acceptance.stack_runs import Runs, inside, lay_out, mounted, project
 from acceptance.test_stack_docker_restart import MARKS, holds
 
@@ -55,7 +55,7 @@ def at_home(host) -> set:
 # --- STK-21 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 def test_STK_21_a_first_installation_starts_with_an_empty_volume_and_keeps_nothing_in_the_home(stack):
-    """STK-21: after both installers on a machine that had no sandbox: there is one Docker volume of the sandbox's, `claude-sandbox-<uid>`, with the three directories, NAME's alone; no mirror and no project's data is in it, and neither the service key nor a token; in the home there are, until step 5.11, these three and nothing else of what the
+    """STK-21: after both installers on a machine that had no sandbox: there is one Docker volume of the sandbox's, `claude-sandbox-<uid>`, with the three directories, NAME's alone; no mirror and no project's data is in it, and neither the service key nor a token; in the home there is nothing of what the
     sandbox keeps."""
     assert stack.ids()
     assert [v for v in stack.docker("volume", "ls", "--quiet").split() if "claude" in v] == [VOLUME], "STK-21: not one volume of that name"
@@ -63,7 +63,7 @@ def test_STK_21_a_first_installation_starts_with_an_empty_volume_and_keeps_nothi
     assert stack.sh(f"stat -c '%u %a' {' '.join(f'{KEPT}/{part}' for part in PARTS.values())}").splitlines() == [f"{UID} 700"] * 3, "STK-21: the three directories in the volume are not NAME's alone"
     wrong = [path for path in stack.first if not path.startswith(f"{KEPT}/state/") or path.endswith((".key", ".token"))]
     assert stack.first and not wrong, f"STK-21: in the volume of a first installation there is {wrong or 'nothing at all'}"
-    assert at_home(stack) == set(KEYS), f"STK-21: in the home there is {sorted(at_home(stack))}"
+    assert not at_home(stack), f"STK-21: in the home there is {sorted(at_home(stack))}"
 
 
 def test_STK_21_SEC_109_what_lies_in_the_home_at_these_paths_is_nothing_to_the_stack(stack):

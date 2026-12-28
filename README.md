@@ -76,7 +76,7 @@ The web UI's settings show, under General, the commands that update the sandbox,
 - With `--bind HOST`, a name or an address of this machine's such as a VPN's, it is there and not on loopback, without a login: whoever reaches HOST can start sandboxes as you, the agents' and the demos' containers on this machine among them.
   It takes the ports 17840 to 17871 of that address too, one for each demo while it is live. Where the address comes up only after a boot, the web UI follows it within a minute.
 - With `--sign-in HOST` it is behind a Google sign-in, for the accounts of one email domain: whoever reaches this machine gets as far as the sign-in, at its port (4180) of every address, and no further: nothing else of the web UI is published, not to this machine's own processes either.
-- The sandbox service's port, `127.0.0.1:17810`, which `claude-sandbox` itself uses, every local user can connect to; without the key it answers nothing. So it is with the other services' ports up to 17816.
+- The sandbox service's port, `127.0.0.1:17810`, which `claude-sandbox` itself uses, every local user can connect to; without the key it answers nothing. `claude-sandbox` asks root's part for that key each time it runs, which gives it to your processes alone. No other service has a port on this machine.
 - Docker publishes a port past the rules of this machine's own firewall (`ufw`, say): only the address a port is published at keeps anybody out. No firewall rule of the sandbox's keeps a local user out, and none of its keys or tokens rests on one.
 
 **Behind a Google sign-in.** It needs an OAuth client of the type *Web application* (Google Cloud Console, Google Auth Platform → Clients) with the redirect URI `https://HOST/oauth2/callback`; with a consent screen of the type *Internal* Google
@@ -151,6 +151,8 @@ missing secret, and without the write permission its `Merge` job fails.
 
 ## Release notes
 
+- **The keys by which the sandbox's services know their callers are root's**, no longer files in your home, and one service alone has a port on this machine, `127.0.0.1:17810`: run
+  `sudo ./install-host.sh --user NAME` and `./install.sh` after updating. The sandbox needs no lingering any more: `sudo loginctl disable-linger NAME` switches it off, where nothing else of yours needs it.
 - **The web UI, its Google sign-in and the orchestrator driver run in containers**: run `sudo ./install-host.sh --user NAME` and `./install.sh` after updating. There is no `claude-sandbox-web` command, no systemd user unit and no Node on this
   machine any more. `serve-oauth.py` is gone: `./install.sh --sign-in HOST` has its place (its `--host`; `--port`, `--domain` and what came after `--` are `--sign-in-port`, `--sign-in-domain` and `--sign-in-flag`).
   With `--bind HOST` a demo has one of the ports 17840 to 17871, no longer any free one.
@@ -164,10 +166,10 @@ missing secret, and without the write permission its `Merge` job fails.
   `sudo ./migrate-to-stack.py --user NAME`, `sudo ./install-host.sh --user NAME` and `./install.sh`, in this order. The two installers stop, and name the script, until it was run.
   - **The script ends the running sessions**, says how many and which, and stops them in order, their exit hooks included. Each can be resumed; what is only in its
     `/workspace` is lost: **push your work first**. It then copies the sessions, the runs' records, the agents' home copies and the plugins' and projects' data into the
-    Docker volume (it checks first that there is room), removes the systemd user units, the command `claude-sandbox-web` and the Docker broker of
+    Docker volume (it checks first that there is room), removes the systemd user units, the command `claude-sandbox-web`, the services' key and tokens and the Docker broker of
     before, and says with which `--bind HOST` to run `./install.sh` where the web UI had one. Where the copy fails, the version before runs on.
-  - **What was in the home stays there** (`~/.local/state/claude-sandbox`, `~/.agent-workspaces`, `~/.local/share/claude-sandbox`), and nothing reads it any more but the services' key and
-    tokens: the script names the command that removes the rest. It follows no link in there: a directory of these, or one project's data in there, that you moved elsewhere and linked has to be in its place again first.
+  - **What was in the home stays there** (`~/.local/state/claude-sandbox`, `~/.agent-workspaces`, `~/.local/share/claude-sandbox`), and nothing reads it any more:
+    the script names the command that removes it. It follows no link in there: a directory of these, or one project's data in there, that you moved elsewhere and linked has to be in its place again first.
     Where `XDG_DATA_HOME` was set, move `claude-sandbox/data` from there to `~/.local/share` first.
   - The credential proxy's container does not reach the host's loopback: a route (`upstream-proxy`) or a `tokenUrl` at `localhost` or `127.0.0.1`
     stops the run. Have that service listen on an address of Docker's bridge too, and name it as `host.docker.internal`.

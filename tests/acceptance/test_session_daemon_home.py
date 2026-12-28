@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO, Sandbox
 
+from acceptance.token_broker import TokenBroker
 from acceptance.services import (ADDRESSES, SANDBOX, Daemon, addresses, drop_block, manifest, new_block, prepare, shown, strays, until, where_to_look)
 
 FOLDER = ".local/state/claude-sandbox/sessions"
@@ -59,6 +60,8 @@ def user(short_tmp):
     stand_in.docker()
     base.update(HOME=str(home), LANG="C.UTF-8", **{n: stand_in.env[n] for n in ("PATH", "FAKE_DOCKER", "DOCKER_HOST", "CLAUDE_SANDBOX_BROKER", "CLAUDE_SANDBOX_NETWORK_RANGE")})
     prepare(home, base)
+    gives = TokenBroker(home)  # run.sh its token (SEC-125)
+    base.update(gives.env)
 
     class User:
         pass
@@ -95,6 +98,7 @@ def user(short_tmp):
         d.stop()
     drop_block(block)  # and what the test left running: its sessions' holders
     stand_in.close()
+    gives.close()
 
 
 def elsewhere(user, name):

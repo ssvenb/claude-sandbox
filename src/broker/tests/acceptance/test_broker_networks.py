@@ -3,7 +3,7 @@ ARCHITECTURE.md › The Docker broker), asked on its socket as the runtime port'
 which is then asked what is there. What such networks let through is the runtime port's contract (src/orchestration's
 test_runtime_contract.py).
 
-The broker's operations as they are pinned here: `network.create` {name, labels, outbound, host_access}, `network.connect` {network, id,
+The broker's operations as they are pinned here: `network.create` {name, labels, outbound}, `network.connect` {network, id,
 aliases}, `network.disconnect` {network, id}, `network.remove` {network}, `network.list` {labels}; `sandbox.create`'s `networks`
 [{name, aliases}] in place of `network`; `--network-range CIDR` of broker.py."""
 import ipaddress
@@ -17,7 +17,7 @@ from acceptance import real_docker
 between = load("src/broker/tests/acceptance/between.py")
 ME, OWNER = between.ME, "claude-sandbox.owner"
 MODE = "com.docker.network.bridge.gateway_mode_ipv"
-KINDS = {"isolated": {}, "outbound": {"outbound": True}, "host_access": {"host_access": True}}
+KINDS = {"isolated": {}, "outbound": {"outbound": True}}  # RTM-08's two
 
 
 def on(found: dict) -> list:
@@ -31,7 +31,7 @@ def on(found: dict) -> list:
 @pytest.mark.parametrize("kind", KINDS)
 def test_SEC_105_a_network_is_made_by_the_brokers_own_rules(broker, kind):
     """SEC-105: Docker's own word on a network of each kind: the caller's by its owner's label, a /28 of the broker's range, no IPv6;
-    isolated: `internal` and the gateway modes `isolated`, no address of this machine on it; with host access: `internal`."""
+    isolated: `internal` and the gateway modes `isolated`, no address of this machine on it."""
     broker.network("net", **KINDS[kind])
     found = real_docker.network(broker.docker_name("net"))
     assert found["Labels"].get(OWNER) == str(ME) and found["Labels"].items() >= broker.labels.items(), f"SEC-105: {found['Labels']}"
@@ -47,11 +47,11 @@ def test_SEC_105_a_network_is_made_by_the_brokers_own_rules(broker, kind):
 
 
 @pytest.mark.parametrize("more", [{"subnet": "10.0.0.0/28"}, {"driver": "host"}, {"internal": False}, {"ipv6": True}, {"options": {f"{MODE}4": "nat"}},
-                                  {"labels": {OWNER: "0"}}, {"labels": {"com.docker.compose.project": "x"}}, {"outbound": True, "host_access": True},
+                                  {"labels": {OWNER: "0"}}, {"labels": {"com.docker.compose.project": "x"}}, {"host_access": True}, {"outbound": True, "host_access": False},
                                   {"outbound": "yes"}, {"name": "../x"}, {"name": ""}],
-                         ids=["subnet", "driver", "internal", "ipv6", "options", "owner", "another-label", "two-kinds", "a-text", "a-path", "no-name"])
+                         ids=["subnet", "driver", "internal", "ipv6", "options", "owner", "another-label", "a-third-kind", "a-third-kind-beside", "a-text", "a-path", "no-name"])
 def test_SEC_105_nothing_but_a_name_labels_and_the_kind_is_the_callers_to_say(broker, more):
-    """SEC-105: anything else in a request, the owner's label, a label that is not the sandbox's, two kinds: refused, nothing made."""
+    """SEC-105: anything else in a request, the owner's label, a label that is not the sandbox's, `host_access`, the kind there once was: refused, nothing made."""
     said = broker.ask("network.create", **{"name": broker.name("net"), "labels": broker.labels, **more})
     assert said.get("refused") is True, f"SEC-105: {more}: {said}"
     assert broker.docker_name("net") not in real_docker.networks()
@@ -72,10 +72,10 @@ def other_block(body):
 
 
 # What an engine does otherwise than it was asked, by the kinds of network it matters for.
-OTHERWISE = {"not internal": (("isolated", "host_access"), drop("Internal")),
+OTHERWISE = {"not internal": (("isolated",), drop("Internal")),
              "no gateway mode for IPv4": (("isolated",), drop("Options", f"{MODE}4")),
              "no gateway mode for IPv6": (("isolated",), drop("Options", f"{MODE}6")),
-             "IPv6 on": (("isolated", "outbound", "host_access"), lambda body: body.update(EnableIPv6=True)),
+             "IPv6 on": (("isolated", "outbound"), lambda body: body.update(EnableIPv6=True)),
              "no owner": (("isolated", "outbound"), drop("Labels", OWNER)),
              "another block": (("isolated", "outbound"), other_block)}
 

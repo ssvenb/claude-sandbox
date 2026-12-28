@@ -8,18 +8,18 @@ install-host.sh wrote for the one user the broker serves, and from the stack's o
                                                      INST-151); else exit status 1, and nothing is touched
     stack.py back                                    those that make-way removed, made anew by root's unit; nothing where it removed none
 
-    Stack(uid).up(mounts, environment, without, web, flags) · .restart(container) · .status()  the same for the broker, whose caller `uid` is (STK-08)
+    Stack(uid).up(mounts, environment, without, web, flags) · .restart(container) · .status() · .token()  the same for the broker, whose caller `uid` is (STK-08)
 
 This is root's code acting for somebody who is not (SEC-108): it goes by root's file alone, which it refuses where anybody but
 root could have written it or put it there, takes nothing of its caller but the name of a container in it and the options, each checked (SEC-122), and hands Docker Compose
 no variable, file or directory of the user's. What is mounted is the user's, who could put a link in its place: it
 is opened as the broker opens a mount's source (mounts.py), and what was opened is mounted under STAGE, the only places the file
 names (SEC-109). It lies in the stack's volume (STK-21), one of Docker's, which is made here and never named to Docker Compose; what is mounted to be read
-alone is not: the service key and the tokens are the home's still, the environment file root's own (KEPT), and the options' mounts are where they say. They stay there: Docker finds them as it starts a container again that crashed. One path it names as it is, BROKER, which is
+alone is not: root's own (KEPT), and the options' mounts, which are where they say. They stay there: Docker finds them as it starts a container again that crashed. One path it names as it is, BROKER, which is
 root's: that nobody else can write on the way to it is looked at each time.
 
-The options are kept in KEPT/<uid>, which root alone can enter: `options.json`, and by themselves the environment file and what the web UI's sign-in is handed, which are mounted and
-hold secrets. What of them Docker Compose is to know goes into a file beside root's, STAGE/options.yml:
+What root keeps of the stack is in KEPT/<uid>, which root alone can enter (STK-29): the service key, made here, and the tokens made from it; the options in `options.json`, and by themselves the environment
+file and what the web UI's sign-in is handed. Each of these but `options.json` is mounted, a secret, into the containers that the file gives it to (SEC-124). What of the options Docker Compose is to know goes into a file beside root's, STAGE/options.yml:
 
     without        drivers (drivers_in), whose containers are not there (INST-26)
     web            how the web UI is reached: {address, port, names, demo_ports}, the web server published at that address and port, and with `demo_ports` at DEMO_PORTS too,
@@ -42,11 +42,13 @@ import contextlib
 import errno
 import fcntl
 import hashlib
+import hmac
 import http.client
 import ipaddress
 import json
 import os
 import re
+import secrets
 import socket
 import ssl
 import stat
@@ -58,7 +60,7 @@ from types import MappingProxyType
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it, common.host's too
 sys.path.append(os.path.dirname(sys.path[0]))  # in a checkout: src, for common.host
 from common.host import get_logger  # noqa: E402
-from mounts import Missing, Sources, bind, make, open_users, unbind, within  # noqa: E402
+from mounts import Missing, bind, make, open_users, unbind, within  # noqa: E402
 from sandbox_api import BLOCK, HOST_IMAGE, OF_PROJECT, OWNER, PROJECT, DockerFailed, Refused, in_volume, volume_name  # noqa: E402
 
 log = get_logger("stack")
@@ -70,12 +72,13 @@ UNIT = "claude-sandbox-stack.service"  # root's, which brings the stack up (STK-
 DOWN = "containers.down"  # under STAGE, and so for as long as the machine runs: make_way() removed them, and back() has not brought them back
 NETWORKS = ("SERVICES", "WEB", "SIGNED", "FRONT")  # the template's words for their blocks
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)
-KEPT = "/var/lib/claude-sandbox"  # what root keeps of the stack, in a directory for each uid: OPTIONS and ENVIRONMENT
-OPTIONS, ENVIRONMENT = "options.json", "environment"
+KEPT = "/var/lib/claude-sandbox"  # what root keeps of the stack, in a directory for each uid
+OPTIONS, ENVIRONMENT, KEY = "options.json", "environment", "service.key"
+TOKENS = {"driver": "driver.token", "executor": "executor.token"}  # by the identity whose each is (SVC-29)
 NO_OPTIONS = "the stack's options were never handed over, so no container of it is started: run ./install.sh"  # STK-27
 EXECUTOR = "user-executor"  # the container that has the options' mounts (USR-20)
 OPTIONAL = "mount-"  # what they are called under STAGE, and a digest of their path
-# What no option has mounted, whole or in part: the sandbox's state in the home, with its keys, and the directories of the broker's sockets.
+# What no option has mounted, whole or in part: the place of the sandbox's state in the home, where the containers have their keys, and the directories of the broker's sockets.
 STATE = ".local/state/claude-sandbox"
 SOCKETS = (BROKER, "/run/claude-sandbox-host")
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=[^\0\r]*")  # a line of the environment file (INST-88)
@@ -305,19 +308,48 @@ class Stack:
                 for name in GIVEN:
                     with contextlib.suppress(FileNotFoundError):
                         os.unlink(f"{SIGN_IN}/{name}", dir_fd=folder)
-            for name, data, mode, whose in (*((f"{SIGN_IN}/{name}", data, 0o400, user) for name, data in files.items()),
-                                            (ENVIRONMENT, options["environment"].encode("utf-8", "surrogateescape"), 0o400, user),
-                                            (OPTIONS, json.dumps(told).encode(), 0o600, -1)):
-                new = f"{name}.new"
-                with contextlib.suppress(FileNotFoundError):  # one that was cut short
-                    os.unlink(new, dir_fd=folder)
-                with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600, dir_fd=folder), "wb") as f:
-                    f.write(data)
-                    os.fchown(f.fileno(), whose, -1)
-                    os.fchmod(f.fileno(), mode)
-                os.replace(new, name, src_dir_fd=folder, dst_dir_fd=folder)
+            for name, data in files.items():
+                self.write(folder, f"{SIGN_IN}/{name}", data, user)
+            self.write(folder, ENVIRONMENT, options["environment"].encode("utf-8", "surrogateescape"), user)
+            self.write(folder, OPTIONS, json.dumps(told).encode())
         finally:
             os.close(folder)
+
+    @staticmethod
+    def write(folder, name, data, user=None):
+        """The file `name` in the directory open as `folder`, in place of the one there: a secret of that user's to read alone, or root's own."""
+        new = f"{name}.new"
+        with contextlib.suppress(FileNotFoundError):  # one that was cut short
+            os.unlink(new, dir_fd=folder)
+        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600, dir_fd=folder), "wb") as f:
+            f.write(data)
+            if user is not None:
+                os.fchown(f.fileno(), user, -1)
+                os.fchmod(f.fileno(), 0o400)
+        os.replace(new, name, src_dir_fd=folder, dst_dir_fd=folder)
+
+    # the keys (STK-29)
+    def keys(self, user):
+        """SVC-29, SEC-99: the service key, made where there is none, and of each of TOKENS the token made from it, unless it is there."""
+        def there(name):
+            with contextlib.suppress(FileNotFoundError), open(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder), "rb") as f:
+                return f.read()
+        folder = self.kept_dir(user)
+        try:
+            if not (key := there(KEY)):
+                key = secrets.token_bytes(32)
+                self.write(folder, KEY, key, user)
+            for identity, name in TOKENS.items():
+                token = f"{identity}.{hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()}".encode()
+                if there(name) != token:
+                    self.write(folder, name, token, user)
+        finally:
+            os.close(folder)
+
+    def token(self):
+        """SEC-125: the driver's token, for the broker's caller, who is NAME by the kernel's word."""
+        with open(self.kept_file(TOKENS["driver"], self.uid), encoding="ascii") as f:
+            return f.read()
 
     def checked(self, given, config, user):
         """SEC-122: the options to go by from now on, or Refused naming the one that is not to be; nothing is changed. They come together, but for `web`, which
@@ -456,7 +488,7 @@ class Stack:
             st = os.fstat(fd)
             if st.st_uid != self.owner or st.st_mode & 0o022:
                 raise Refused(f"{self.stage_dir} is not root's own")
-            os.fchmod(fd, 0o700)  # the user's key is among what is mounted there
+            os.fchmod(fd, 0o700)  # the service key is among what is mounted there
             fcntl.flock(fd, fcntl.LOCK_EX)
             yield
         finally:
@@ -473,7 +505,6 @@ class Stack:
         try:
             for service in services:
                 its = []
-                sources = Sources([home])
                 for m in config["services"][service].get("volumes") or []:
                     if m["type"] != "bind":
                         continue
@@ -496,10 +527,8 @@ class Stack:
                             raise Refused(f"{e}: put it back, or run ./install.sh, which works out anew what is mounted") from None
                         are[name] = os.fstat(opened[name]).st_ino  # of a file too: the user's programs replace theirs (USR-22)
                         continue
-                    if name == ENVIRONMENT or name.startswith(HANDED):
+                    if m.get("read_only"):
                         opened[name] = self.kept_file(name, user)
-                    elif m.get("read_only"):
-                        opened[name] = sources.open(m["target"], user)
                     elif place := in_volume(os.path.relpath(m["target"], home)):
                         opened[name] = make(volume, place, user, gid)
                     else:
@@ -583,6 +612,7 @@ class Stack:
                 self.fetched(config, options)
                 self.keep(user, options)
             options = self.its_options(user)
+            self.keys(user)
             file = self.with_options(config, options, user)
             missing = self.missing(config, options)
             services = [name for name in config["services"] if name not in missing]
@@ -774,7 +804,7 @@ def unfit(path, home):
     homes, state = {home, os.path.realpath(home)}, os.path.join(home, STATE)
     if any(within(h, path) for h in homes):
         return "the home directory" if path in homes else "a directory above the home directory"
-    for own, what in (*((s, "the sandbox's own state, with its keys") for s in (state, os.path.realpath(state))), *((d, "the Docker broker's sockets") for d in SOCKETS)):
+    for own, what in (*((s, "the sandbox's own state") for s in (state, os.path.realpath(state))), *((d, "the Docker broker's sockets") for d in SOCKETS)):
         if within(path, own) or within(own, path):
             return what
     if any(within(path, top) for top in ("/proc", "/sys", "/dev")) or path == "/tmp":
@@ -899,7 +929,7 @@ def handed(sign_in):
 
 
 def own_ports(text):
-    """Those that a compose file's text publishes, or its template's: the services'."""
+    """Those that a compose file's text publishes, or its template's: the sandbox service's."""
     return {int(port) for port in re.findall(r'"127\.0\.0\.1:(\d+):\d+"', text)}
 
 

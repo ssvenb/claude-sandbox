@@ -10,7 +10,7 @@ import pytest
 
 from acceptance import stack_host, stack_runs, vscode_code
 from acceptance.services import PORTS
-from acceptance.stack_host import GID, HOME, NAME, STATE, UID, Up, answering
+from acceptance.stack_host import GID, HOME, NAME, STATE, UID, Up, answering, as_a_driver
 from acceptance.stack_runs import Runs, container, inside, lay_out, mounted, names
 from acceptance.web_stack import WEB, WebHost, asked, opens
 
@@ -109,8 +109,7 @@ def through(host, path: str, ws: bool = False) -> list:
 
 def where(host, s) -> dict:
     run = container(host, s.own)["Config"]["Labels"]["claude-sandbox.run"]
-    place = shlex.quote(host.checkout)
-    return json.loads(host.sh(f"{place}/.venv/bin/python - {place} {shlex.quote(run)}", user=NAME, input=WHERE))
+    return json.loads(as_a_driver(host, WHERE, run).said.splitlines()[-1])
 
 
 def direct(host, s, path: str, headers: dict) -> list:

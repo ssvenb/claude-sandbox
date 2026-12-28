@@ -12,7 +12,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import PORTS
-from acceptance.stack_host import HOME, KEPT, NAME, STATE, Up
+from acceptance.stack_host import DRIVER, HOME, KEPT, NAME, STATE, Up, as_a_driver
 from acceptance.stack_runs import PROJECT, Runs, inside, lay_out, names, networks, token_of
 
 FILE = f"{HOME}/.claude/.credentials.json"  # the user's; in the container below that one's home
@@ -98,7 +98,9 @@ def stack(host):
 
 def ask(host, op: str, **args) -> dict:
     """The last thing the agent service answered; a sign-in's events in "events"."""
-    lines = [json.loads(line) for line in host.sh(f"{shlex.quote(host.checkout)}/.venv/bin/python - {shlex.quote(host.checkout)} {op} {shlex.quote(json.dumps({'agent': 'claude', **args}))}", user=NAME, input=ASKS, timeout=600).splitlines()]
+    done = as_a_driver(host, ASKS, op, json.dumps({"agent": "claude", **args}), timeout=600)
+    assert done.status == 0, f"a driver's process ended with status {done.status}: {done.said[-3000:]}"
+    lines = [json.loads(line) for line in done.said.splitlines()]
     return {**lines[-1], "events": lines[:-1]}
 
 
@@ -251,7 +253,7 @@ def test_SBX_57_SEC_132_AGS_16_a_check_has_the_login_file_and_nothing_else_of_th
     signing_in(stack), stack.sh(f"docker rm --force {' '.join(sign_ins(stack))}")  # so that there is an image
     signed(stack, hold=True, claudeAiOauth={"accessToken": "of-the-checked-login"})
     was = stack.sh(f"sha256sum {FILE}; stat -c '%i %Y' {FILE}")
-    stack.sh(f"cat >/tmp/asks.py; chmod 644 /tmp/asks.py; systemd-run --quiet --unit cs-check --uid {NAME} --setenv HOME={HOME} --property StandardOutput=file:/tmp/checked {shlex.quote(stack.checkout)}/.venv/bin/python /tmp/asks.py {shlex.quote(stack.checkout)} signed_in '{{\"agent\": \"claude\"}}'", input=ASKS)
+    stack.sh(f"cat >/tmp/asks.py; chmod 644 /tmp/asks.py; systemd-run --quiet --unit cs-check --property StandardInput=file:/tmp/asks.py --property StandardOutput=file:/tmp/checked docker exec -i {DRIVER} /opt/venv/bin/python - /opt/claude-sandbox signed_in '{{\"agent\": \"claude\"}}'", input=ASKS)
     try:
         assert stack.until(lambda: sign_ins(stack), 60), f"SBX-57: no container for the check: {stack.run('cat /tmp/checked').said}"
         [name] = sign_ins(stack)

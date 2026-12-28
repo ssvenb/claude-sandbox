@@ -147,9 +147,9 @@ class Fake:
     def workload_watch(self, labels=None):
         return Watch(self)
 
-    def network_create(self, name, labels=None, outbound=False, host_access=False):
+    def network_create(self, name, labels=None, outbound=False):
         with self.lock:
-            self.networks.setdefault(name, {"name": name, "labels": dict(labels or {}), "outbound": outbound, "host_access": host_access})
+            self.networks.setdefault(name, {"name": name, "labels": dict(labels or {}), "outbound": outbound})
 
     def network_list(self, labels=None):
         with self.lock:

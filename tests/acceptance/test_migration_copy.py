@@ -1,12 +1,14 @@
 """What the migration script copies into the stack's volume (REQUIREMENTS.md › Installation and running › The migration script: MIG-10, MIG-11, MIG-13 to MIG-15; › The services' containers: STK-21; › Storage: STO-12; › Plugins › data-mounts: DM-03; SECURITY.md: SEC-134, SEC-135; ARCHITECTURE.md › The migration to the stack), in one whole run of it on a host of the test's own
 (stack_host.py) with the version before installed and what such a version leaves in the home (migrating.plant), and then the two installers. A copy that fails, is cut short, takes long or finds no room: test_migration_copy_cases.py; sessions of the real service of before, resumed after it: test_stack_update.py. It goes with the script (MIG-16)."""
 import json
+import re
+import shlex
 
 import pytest
 
 from acceptance import stack_host
 from acceptance.migrating import DIRECTORIES, HELD, KEY, SECRET, SERVICES, SESSIONS, about, at_home, differs, events, in_volume, installed, migrate, plant
-from acceptance.stack_host import BEFORE, DATA, HOME, KEPT, KEYS, NAME, STATE, UID, VOLUME, WORKSPACES, answering, kept
+from acceptance.stack_host import BEFORE, DATA, HOME, KEPT, NAME, STATE, UID, VOLUME, answering, kept
 from acceptance.stack_runs import GROUP, Runs, inside, lay_out, project
 
 BULK = 200  # MB of a run's home copy
@@ -174,19 +176,19 @@ def test_MIG_11_DM_03_a_projects_next_run_has_at_data_what_it_held(stack):
         runs.end()
 
 
-def test_MIG_15_the_three_directories_are_named_with_their_size_and_a_command_that_spares_what_is_live(stack):
-    """MIG-15, MIG-13: the script named the three directories, their size (over 200 MB) and the command that removes them. Run as root as it was printed, with the stack up: nothing is left of the three but the service key and the two tokens, which the processes of the host go by until step 5.11; every service still answers, and NAME's settings are there."""
+def test_MIG_15_the_three_directories_are_named_with_their_size_and_a_command_that_removes_them(stack):
+    """MIG-15, MIG-13, STK-29: the script named the three directories, their size (over 200 MB) and the command that removes them, `sudo rm -rf` with each path. Run as root as it was printed, with the stack up: nothing is left of the three; every service still answers, run.sh works, and NAME's settings are there."""
     said = stack.done.said
     assert all(at in said for at in DIRECTORIES), f"MIG-15: not each of the three is named:\n{said[-2500:]}"
     assert about(stack.took, "\n".join(line for line in said.splitlines() if not line.startswith("▸"))), f"MIG-15: they hold {stack.took} bytes, which it does not name:\n{said[-2500:]}"
     commands = [line[line.index("sudo "):].strip(" `") for line in said.splitlines() if "sudo " in line and any(at in line.partition("sudo ")[2] for at in DIRECTORIES)]
     assert commands, f"MIG-15: no command that removes them:\n{said[-2500:]}"
-    live = {key: stack.sh(f"sha256sum {key}") for key in KEYS}
+    assert all(re.search(rf"sudo rm -rf\b.*{re.escape(at)}(?=['\" ]|$)", "\n".join(commands), re.M) for at in DIRECTORIES), f"MIG-15: no `sudo rm -rf` of each of the three: {commands}"
     for command in commands:
         stack.sh('sudo() { "$@"; }\n' + command)
-    left = set(stack.sh(f"find {' '.join(DIRECTORIES)} ! -type d 2>/dev/null; true").splitlines())
-    assert left == set(KEYS) and {key: stack.sh(f"sha256sum {key}") for key in KEYS} == live, f"MIG-15: after `{commands}` there is of the three {sorted(left)}"
-    assert not [at for at in (WORKSPACES, DATA) if stack.run(f"test -e {at}").status == 0], f"MIG-15: `{commands}` leaves a directory"
+    assert not (there := [at for at in DIRECTORIES if stack.run(f"test -e {at}").status == 0]), f"MIG-15: `{commands}` leaves {there}"
     assert stack.run(f"test -e {HOME}/.config/claude-sandbox/groups/{GROUP}.json").status == 0, "MIG-15: it removes NAME's settings"
     answering(stack)
+    listed = stack.run(f"cd / && {shlex.quote(stack.checkout)}/run.sh --list", user=NAME)
+    assert listed.status == 0, f"MIG-15, SEC-125: run.sh goes by what was in the home: {listed.said[-1500:]}"
     assert not differs({path: its for path, its in stack.home.items() if path.startswith(f"{DATA}/")}, {path: its for path, its in in_volume(stack).items() if path.startswith(f"{DATA}/")}), "MIG-15: it removes something of the volume"

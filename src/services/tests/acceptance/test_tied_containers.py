@@ -105,7 +105,7 @@ def test_SBX_13_NET_03_NET_04_a_container_may_be_served_and_have_a_way_out(port)
     assert sorted(isolated(n) for n in ways.values()) == [False, True] and [n["Internal"] for n in ways.values() if not isolated(n)] == [False], f"NET-03, NET-04: {ways}"
 
 
-@pytest.mark.parametrize("wrong", [{"served": "yes"}, {"served": 1}, {"host_access": True}], ids=lambda w: " ".join(f"{k}={v}" for k, v in w.items()))
+@pytest.mark.parametrize("wrong", [{"served": "yes"}, {"served": 1}, {"host_access": True}, {"host_access": False}, {"host_access": True, "outbound": True}], ids=lambda w: " ".join(f"{k}={v}" for k, v in w.items()))
 def test_SBX_13_served_is_true_or_false_and_no_container_is_the_hosts_to_reach_any_more(port, wrong):
     """SBX-13, RTM-03: `served` that is no true or false, and `host_access`, by which the host's processes reached a container: refused, naming the field, nothing started and no network made. Beside it, `served: true` is taken."""
     port.open()

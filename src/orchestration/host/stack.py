@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""install.sh's part of the stack, through the runtime port (ARCHITECTURE.md › The stack, The host image): a program,
+"""install.sh's and run.sh's part of the stack, through the runtime port (ARCHITECTURE.md › The stack, The host image): a program,
 run as the user with the system's `python3 -I`, since the runtime is layer 2's to ask. The stack itself root's broker brings up,
 from root's compose file (src/broker/stack.py); nothing here says what is in it.
 
@@ -15,6 +15,7 @@ from root's compose file (src/broker/stack.py); nothing here says what is in it.
     stack.py up ROOT       the stack brought up by the options on its input, {without, web?, mounts, environment, flags} (STK-28); then earlier images
                            of the two that no container uses, removed (STK-06, STK-13)
     stack.py ready ROOT    once every container of the stack says that it is ready, for READY s at most (STK-06)
+    stack.py token NAME    the driver's token, on its output, for run.sh, which is called NAME: as root's broker gives it to whose process this is (SEC-125)
 
 Exit status 1, and why on standard error, where it cannot. The standard library alone.
 """
@@ -64,6 +65,7 @@ LOOPBACK = {"address": "127.0.0.1", "port": 8787, "names": [], "demo_ports": Fal
 SIGN_IN = {"port": 4180, "domain": "levatioai.com", "flags": [], "names": []}
 CLIENT = {"client_id": "OAUTH2_PROXY_CLIENT_ID", "client_secret": "OAUTH2_PROXY_CLIENT_SECRET", "cookie_secret": "OAUTH2_PROXY_COOKIE_SECRET"}
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
+TOKEN = re.compile(r"driver\.[0-9a-f]{64}")
 
 
 # --- what root set up (STK-09, STK-15) ------------------------------------------------------------------
@@ -354,6 +356,17 @@ def ready(root: Path) -> None:
     ok("every container is ready")
 
 
+def token(_) -> None:
+    """SEC-125: nothing else is said of an answer that is no token."""
+    try:
+        found = docker.stack("token")
+    except (PortError, ValueError, TypeError) as e:  # an answer that is not the broker's
+        raise Die(f"the Docker broker gives no token, by which the sandbox's services know you ({str(e).removeprefix('refused: ')}): run ./install.sh") from None
+    if not isinstance(found, str) or not TOKEN.fullmatch(found):
+        raise Die("the Docker broker's answer is no token, by which the sandbox's services know you: run ./install.sh")
+    sys.stdout.write(found)
+
+
 def tidy() -> None:
     """STK-13, INST-135: the user's earlier host images and web server's images removed, which no container uses: the runtime keeps one that is used."""
     port, mine, old = runtime.Runtime(), str(os.getuid()), []
@@ -366,16 +379,17 @@ def tidy() -> None:
 
 
 def main(argv: list[str]) -> int:
-    steps = {"check": check, "options": options, "fit": fit, "build": build, "build-web-server": build_web_server, "up": up, "ready": ready}
+    steps = {"check": check, "options": options, "fit": fit, "build": build, "build-web-server": build_web_server, "up": up, "ready": ready, "token": token}
     if len(argv) != 2 or argv[0] not in steps:
         say(__doc__, file=sys.stderr)
         return 2
+    speaks = argv[1] if argv[0] == "token" else COMPONENT
     try:
         steps[argv[0]](Path(argv[1]))
     except Die as e:
-        return refuse(e, COMPONENT)
+        return refuse(e, speaks)
     except (PortError, OSError) as e:
-        return refuse(Die(str(e)), COMPONENT)
+        return refuse(Die(str(e)), speaks)
     return 0
 
 

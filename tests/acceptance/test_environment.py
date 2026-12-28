@@ -98,7 +98,7 @@ def start(service: str, home: Path, inherited: dict, named=None) -> dict:
 
 
 def service_key(home: Path) -> None:
-    """The service key and the tokens install.sh writes (SVC-29, SEC-99), whatever the environment file is."""
+    """The service key and the tokens, where a container has them (SVC-29, SEC-99, SEC-124), whatever the environment file is."""
     key = home / KEY
     if not key.exists():
         key.parent.mkdir(parents=True, exist_ok=True)

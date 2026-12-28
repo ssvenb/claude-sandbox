@@ -257,15 +257,15 @@ def test_SEC_121_only_a_number_from_1_up_is_a_services(stack, number):
 
 
 def test_SEC_121_STK_17_a_stranger_does_not_hide_that_a_services_port_is_taken(stack):
-    """SEC-121, STK-17: the agent service's own container is gone, another program has its port, and a container with the service's labels runs: `stack.up` fails naming the port and the service, as without the stranger, not as if the service ran."""
-    port = PORTS["agent"]
-    stack.docker("rm", "--force", "claude-sandbox-agent-1")
-    stack.stray("claude-sandbox-stranger", service="agent")
+    """SEC-121, STK-17: the sandbox service's own container is gone, another program has its port, and a container with the service's labels runs: `stack.up` fails naming the port and the service, as without the stranger, not as if the service ran."""
+    port = PORTS["sandbox"]
+    stack.docker("rm", "--force", "claude-sandbox-sandbox-1")
+    stack.stray("claude-sandbox-stranger", service="sandbox")
     stack.sh(f"systemd-run --quiet --unit cs-test-taken python3 -c \"import socket, time; s = socket.create_server(('127.0.0.1', {port})); time.sleep(3600)\"")
     try:
         assert stack.until(lambda: stack.run(f"timeout 2 bash -c '</dev/tcp/127.0.0.1/{port}'").status == 0, 20)
         said = stack.ask("stack.up")
-        assert "error" in said and "refused" not in said and re.search(rf"\b{port}\b", said["error"]) and "agent" in said["error"], f"STK-17: {said}"
+        assert "error" in said and "refused" not in said and re.search(rf"\b{port}\b", said["error"]) and "sandbox" in said["error"], f"STK-17: {said}"
     finally:
         stack.run("systemctl stop cs-test-taken; systemctl reset-failed cs-test-taken")
 

@@ -6,7 +6,7 @@ fails on, naming the file and the line, and `tests/unit/test_manifests.py`, nami
     SVC-84   a service's port, CLAUDE_SANDBOX_SERVICES or a daemon.sock named outside the service interface
     SVC-88   a path of the host as a mount's source, a unix socket with a path or a name, `systemd-run`, and a process that outlives
              the call of a plugin's or an agent's that started it
-    SEC-101  the service key's file named, or a token made, by anyone but the services and install.sh
+    SEC-101  the service key's file named, or a token made, by anyone but the services and root's program
     SVC-73   a service's manifest without a port of its own from 1024 to 32767
 
 Read through the check itself, as test_storage_layers.py reads STO-14: a copy of this checkout (architecture.py)
@@ -108,6 +108,8 @@ STAND_INS = {
     # SEC-101: the service key
     "SEC-101-the-keys-file-in-the-driver-interface": ("src/interfaces/driver/host/stand_in_e.py", 'print("service.key")',
                                                       'print("driver.token")'),
+    "SEC-101-the-keys-file-in-what-install.sh-runs": ("+src/interfaces/driver/host/installer.py", 'print("service.key")', 'print("other.key")'),
+    "SEC-101-the-keys-file-in-run.sh": ("+drivers/cli/main.py", 'print("service.key")', 'print("other.key")'),
     "SEC-101-the-keys-file-in-the-service-client": ("src/interfaces/service/host/stand_in_a.py", 'print("service.key")', 'print("other.key")'),
     "SEC-101-the-keys-file-in-a-plugin": ("plugin", 'print("service.key")', 'print("other.key")'),
     "SEC-101-a-token-made-in-the-service-client": ("src/interfaces/service/host/stand_in_b.py",
@@ -224,7 +226,7 @@ def test_SVC_82_SVC_83_SVC_84_SEC_101_the_check_fails_naming_the_file_and_the_li
     or a program or a declared command of theirs started, by a driver, by a module of the driver interface a driver
     imports (directly or through another) or by a service. SVC-84: a service's port, CLAUDE_SANDBOX_SERVICES, a connection
     to a service, a daemon.sock, outside the service interface. SEC-101: the service key's file, or a token made, but
-    by a service. Each fails the check, which names the file and the line."""
+    by a service: in what install.sh runs and in run.sh too, since root's program alone makes them (STK-29). Each fails the check, which names the file and the line."""
     placed, verdict = breaking
     where, line = placed[key], STAND_INS[key][1]
     assert verdict.code != 0, f"{key}: the check passes, though {where.path}:{where.line} has `{line}`"

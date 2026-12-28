@@ -11,7 +11,7 @@ import pytest
 
 from acceptance import stack_host, stack_runs, vscode_code
 from acceptance.services import ADDRESSES, PORTS, addresses
-from acceptance.stack_host import HOME, NAME, STATE, UID, Up, places
+from acceptance.stack_host import HOME, NAME, STATE, UID, Up, places, service_key
 from acceptance.stack_runs import Runs, container, lay_out, names, token_of
 from acceptance.stack_stub import BESIDE, OF_DRIVERS
 from acceptance.test_stack_runs import everywhere
@@ -37,7 +37,7 @@ while True:
 # As root of the host, of each container {name: [its first process's ID, where something is mounted]}: {name: {place in it: {"is": device:inode, "sockets": [...], "key": [the files that hold the service key]}}}.
 LOOKS = r"""
 import base64, json, os, stat, sys
-key = open(sys.argv[2], "rb").read()
+key = bytes.fromhex(sys.argv[2])
 forms = {key, key.strip(), key.hex().encode(), base64.b64encode(key), base64.urlsafe_b64encode(key).rstrip(b"=")}
 def look(root, at):
     top = root + at
@@ -111,7 +111,7 @@ def mounted(host) -> dict:
     """What every container there is has mounted: LOOKS, each place with `source`, what the sandbox calls it in the stack's volume (STK-21), or Docker's own word of what is none of that."""
     all_ = {name: container(host, name) for name in names(host)}
     asked = {name: [c["State"]["Pid"], [m["Destination"] for m in c["Mounts"] if m["Type"] != "tmpfs"]] for name, c in all_.items()}
-    found = json.loads(host.python(LOOKS, json.dumps(asked), f"{STATE}/service.key", user="root"))
+    found = json.loads(host.python(LOOKS, json.dumps(asked), service_key(host).hex(), user="root"))
     known = places(host)
     for name, its in found.items():
         for m in all_[name]["Mounts"]:
@@ -153,8 +153,7 @@ def test_SVC_13_the_service_key_is_in_the_services_containers_alone(host, every)
     s = every()
     has = {name: [path for one in its.values() for path in one["key"]] for name, its in mounted(host).items()}
     assert {name for name, found in has.items() if found} == services(), f"SVC-13: the service key is in {has}"
-    key = host.sh(f"od -An -v -tx1 {STATE}/service.key | tr -d ' \\n'").strip()
-    assert len(key) >= 64, "the check itself: the key"
+    key = service_key(host).hex()
     assert not [kind for kind, name in s.kinds.items() if key in (everywhere(host, name) + json.dumps(container(host, name))).lower()], "SVC-13: the service key is in a container of the run"
 
 

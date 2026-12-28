@@ -1,4 +1,4 @@
-"""src/orchestration/host/stack.py: install.sh's part of the services' stack over the runtime port, the broker stood in for: what the host image is made
+"""src/orchestration/host/stack.py: install.sh's and run.sh's part of the services' stack over the runtime port, the broker stood in for: what the host image is made
 of (STK-05, STK-16), when it is built and which images go (STK-13), and what stops it (STK-09, STK-15)."""
 import io
 import json
@@ -170,7 +170,7 @@ def test_STK_13_INST_135_the_users_earlier_host_images_go_and_no_other(port):
 
 @pytest.fixture
 def broker(monkeypatch):
-    """The broker: `.said` what `stack.status` answers, or raises (of a list, the next); `.ops` what it was asked, `.options` what each `stack.up` was handed; `.refuses` {a mount's path: why}."""
+    """The broker: `.said` what `stack.status` or `stack.token` answers, or raises (of a list, the next); `.ops` what it was asked, `.options` what each `stack.up` was handed; `.refuses` {a mount's path: why}."""
     b = types.SimpleNamespace(said=None, ops=[], there="/run/x.sock", options=[], refuses={})
 
     def ask(op, args=None, env=None):
@@ -183,7 +183,7 @@ def broker(monkeypatch):
         said = b.said.pop(0) if isinstance(b.said, list) else b.said
         if isinstance(said, Exception):
             raise said
-        return said if op == "status" else None
+        return said if op in ("status", "token") else None
     monkeypatch.setattr(stack.docker, "stack", ask)
     monkeypatch.setattr(stack.docker, "broker_socket", lambda env=None: b.there)
     return b
@@ -243,7 +243,25 @@ def test_the_adapter_asks_the_broker_and_without_one_says_there_is_no_stack(monk
     from orchestration.host import docker
     with pytest.raises(Refused, match="Docker broker"):
         docker.stack("up", env={"CLAUDE_SANDBOX_STACK": "", "PATH": ""})
-    assert json.dumps(sorted(docker.api.OPS)).count('"stack.') == 3
+    assert json.dumps(sorted(docker.api.OPS)).count('"stack.') == 4
+
+
+# --- run.sh's token (SEC-125) ------------------------------------------------------------------------------------------
+
+def test_SEC_125_the_token_is_printed_as_the_broker_gives_it_and_nothing_else(broker, capsys):
+    broker.said = "driver." + "0a" * 32
+    assert stack.main(["token", "run.sh"]) == 0 and broker.ops == ["token"]
+    said = capsys.readouterr()
+    assert (said.out, said.err) == (broker.said, "")
+
+
+@pytest.mark.parametrize("said, why", [(Refused("refused: not for you"), "(not for you)"), (Failed("the broker does not answer"), "(the broker does not answer)"), (ValueError("no JSON"), "no JSON"), (None, "is no token"), ("", "is no token"),
+                                       ("driver.0a", "is no token"), ("executor." + "0a" * 32, "is no token"), ("driver." + "0a" * 32 + "\n", "is no token"), ({"token": "x"}, "is no token")])
+def test_SEC_125_an_answer_that_is_no_token_is_refused_naming_install_sh_by_the_name_run_sh_has(broker, capsys, said, why):
+    broker.said = said
+    assert stack.main(["token", "claude-sandbox"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and err.startswith("❌ claude-sandbox: ") and why in err and "run ./install.sh" in err and "0a0a" not in err
 
 
 # --- what the user's executor has mounted (USR-20), and whether all are ready (STK-06) ---------------------------------

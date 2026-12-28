@@ -1,5 +1,5 @@
 """What install.sh does of the services' stack, and in which order (REQUIREMENTS.md › Services › The services' containers: STK-05, STK-06, STK-09, STK-13, STK-15, STK-17, STK-21, STK-30; ›
-Service daemons: SVC-04, SVC-05; › Image build: INST-135; › Jobs: JOB-03), for stage 4 and steps 5.3, 5.6 and 5.7 of stage 5, over a host of stand-ins (installers.py) whose Docker broker and services are
+Service daemons: SVC-05; › Image build: INST-135; › Jobs: JOB-03), for stage 4 and steps 5.3, 5.6 and 5.7 of stage 5, over a host of stand-ins (installers.py) whose Docker broker and services are
 stack_stub.py's: every request the broker had is known there, so what is done before it stops is too. What it hands over with the stack: test_stack_options.py. The same on a real Docker: test_stack.py. What moves an installation of the version before over is the migration script's (test_migration.py)."""
 import json
 import os
@@ -47,7 +47,7 @@ def stops(done, *named) -> str:
 
 def test_STK_06_STK_05_install_sh_builds_the_host_image_then_brings_the_stack_up(user):
     """STK-05, STK-06: with no host image yet: the broker is asked for one build, of `claude-sandbox-host`, from a context whose recipe is its Dockerfile, and then for `stack.up`, on the stack's own socket (SEC-123), with nothing but the stack's
-    options in it (SEC-108, STK-28; test_stack_options.py); what the services keep is in the stack's volume, so in the home install.sh makes the service key and the two tokens and nothing else of it (STK-21). No image of the agent's is built or removed."""
+    options in it (SEC-108, STK-28; test_stack_options.py); what the services keep is in the stack's volume, so in the home install.sh makes nothing of it, and no key and no token either (STK-21, STK-29). No image of the agent's is built or removed."""
     ok(user.go())
     asked = [a for a in user.stack.asked if a["op"] in CHANGES]
     assert [a["op"] for a in asked if a["args"].get("tag", "").partition(":")[0] != "claude-sandbox-web-server"] == ["image.build", "stack.up"] and asked[-1]["op"] == "stack.up", f"STK-06: {[a['op'] for a in asked]}"
@@ -56,7 +56,7 @@ def test_STK_06_STK_05_install_sh_builds_the_host_image_then_brings_the_stack_up
     context = built(user)["context"]
     assert "Dockerfile" in context, context[:20]
     there = sorted(p.name for p in (user.home / STATE).rglob("*"))
-    assert there == ["driver.token", "executor.token", "service.key"] and not (user.home / WORKSPACES).exists() and not (user.home / DATA).exists(), f"STK-21: made in the home: {there}"
+    assert not there and not (user.home / WORKSPACES).exists() and not (user.home / DATA).exists(), f"STK-21: made in the home: {there}"
 
 
 def test_STK_05_the_image_is_built_from_the_checkout_less_what_no_image_is_to_have(user):
@@ -169,7 +169,7 @@ def test_STK_13_INST_135_earlier_host_images_go_but_one_that_is_used_and_no_othe
     assert second in {i["id"] for i in user.stack.images}, "STK-13: an image a container uses was removed"
 
 
-# --- what stops it: STK-09, STK-15, STK-17, STK-06, SVC-04, SVC-05 -------------------------------------------------------------------------------------------
+# --- what stops it: STK-09, STK-15, STK-17, STK-06, SVC-05 -------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("how", ["no-broker", "no-compose-file", "an-older-template", "a-newer-template"])
 def test_STK_09_without_a_broker_or_a_compose_file_of_this_checkouts_it_stops_with_the_command_to_run(user, how):
@@ -205,14 +205,6 @@ def test_STK_06_SVC_08_containers_that_do_not_answer_within_60_s_are_each_named(
     took = time.monotonic() - began
     assert "claude-sandbox-agent" not in said and "claude-sandbox-credentials" not in said and "claude-sandbox-sweep" not in said and not re.search(r"claude-sandbox-web(?!-)", said), f"STK-06: {said}"
     assert 55 <= took < 150, f"STK-06: it waited {took:.0f} s"
-
-
-def test_SVC_04_without_lingering_it_stops_before_any_unit_and_the_stack(user):
-    """SVC-04: lingering is not on for the user: exit status 1, naming the command; no unit registered, nothing built, the stack as it was."""
-    user.linger("no")
-    done = user.go()
-    stops(done, "sudo loginctl enable-linger")
-    assert not [op for op in user.stack.ops() if op in CHANGES] and not calls(done, "systemctl --user enable"), f"SVC-04: {user.stack.ops()} {done.log}"
 
 
 def test_SVC_05_without_systemd_nothing_of_the_stack_is_touched_and_it_goes_on(user):

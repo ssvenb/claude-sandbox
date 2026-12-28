@@ -21,7 +21,7 @@ from acceptance.real_docker import Outside, Range, own_addresses, reach
 
 running = load("src/orchestration/tests/acceptance/running.py")
 until, ME = running.until, running.ME
-KINDS = {"isolated": {}, "outbound": {"outbound": True}, "host_access": {"host_access": True}}  # RTM-08's three
+KINDS = {"isolated": {}, "outbound": {"outbound": True}}  # RTM-08's two
 INTERNET = [("1.1.1.1", 443), ("8.8.8.8", 443)]
 
 
@@ -93,9 +93,8 @@ def test_RTM_07_a_workload_is_reached_once_it_is_connected_and_no_more_once_it_i
     port.ok("network.connect", network=net, name=two, aliases=["late"])
     assert port.connects(one, "late") == two and port.connects(two, one) == one, "RTM-07: not reached once connected"
     [listed] = port.ok("network.list", labels=port.labels)
-    assert {k: listed[k] for k in ("name", "labels", "outbound", "host_access")} == {
-        "name": net, "labels": port.labels, "outbound": False, "host_access": False}, listed
-    assert set(listed) == {"name", "labels", "outbound", "host_access", "members"} and sorted(listed["members"]) == sorted([one, two]), listed
+    assert {k: listed[k] for k in ("name", "labels", "outbound")} == {"name": net, "labels": port.labels, "outbound": False}, listed
+    assert set(listed) == {"name", "labels", "outbound", "members"} and sorted(listed["members"]) == sorted([one, two]), listed
     port.ok("network.disconnect", network=net, name=two)
     assert port.connects(one, "late") is None and port.connects(one, two) is None, "RTM-07: reached once disconnected"
     assert port.ok("workload.inspect", name=two)["networks"] == {}
@@ -123,10 +122,10 @@ def test_RTM_07_two_workloads_that_share_no_network_cannot_connect_whatever_addr
         assert port.connects(attacker, address) is None, f"RTM-07: reached over {way}"
 
 
-# --- RTM-08: the three kinds --------------------------------------------------------------------------------------
+# --- RTM-08: the two kinds --------------------------------------------------------------------------------------
 
 def test_RTM_08_a_network_leads_nowhere_outside_its_members_unless_asked(port):
-    """RTM-08: a network that is neither outbound nor with host access: a member reaches no address of this machine (its other
+    """RTM-08: a network that is not outbound: a member reaches no address of this machine (its other
     networks' among them) nor the internet, has no way out over IPv4, and no IPv6 address but of its own link."""
     port.network("other", outbound=True)  # so that this machine has an address on a network of the sandbox's too
     member = port.serve("member", port.network("net"))
@@ -152,21 +151,9 @@ def test_RTM_08_the_members_of_an_outbound_network_reach_the_internet_and_this_m
     assert reach(port.address(member, net), 8000) == member, "RTM-08: a member of an outbound network is not reached from here"
 
 
-def test_RTM_08_with_host_access_this_machine_reaches_the_members_and_they_do_not_reach_the_internet(port):
-    """RTM-08: `host_access`: a process here connects to the member at the address workload.inspect gives; the member has no way
-    to the internet."""
-    net = port.network("net", host_access=True)
-    member = port.serve("member", net)
-    assert reach(port.address(member, net), 8000) == member, "RTM-08: with host access a member is not reached from here"
-    for host, at in INTERNET:
-        assert port.connects(member, host, at) is None, f"RTM-08: the internet is reached at {host}"
-    [listed] = port.ok("network.list", labels=port.labels)
-    assert (listed["outbound"], listed["host_access"]) == (False, True), listed
-
-
 def test_RTM_08_this_machine_has_no_address_on_an_isolated_network(port):
     """RTM-08 (SEC-105): what keeps this machine's processes out: none of its addresses is in the network's block, though it has one on
-    each of the other two kinds."""
+    an outbound one."""
     for kind, how in KINDS.items():
         net = port.network(kind, **how)
         address = port.address(port.serve(f"on-{kind}", net), net)
@@ -185,10 +172,11 @@ def test_RTM_08_whether_a_process_of_this_machine_reaches_an_isolated_network_is
         pytest.skip(f"ASM-25 does not hold on this machine: a process of it was told {told!r} by a member of an isolated network")
 
 
-def test_RTM_08_a_network_of_two_kinds_is_none(port):
-    """RTM-08, RTM-03: `outbound` and `host_access` both: refused, nothing made (there are three kinds)."""
-    err = port.error("network.create", name=port.named("both"), labels=port.labels, outbound=True, host_access=True)
-    assert err["kind"] == "refused", err
+def test_RTM_08_there_is_no_third_kind_of_network(port):
+    """RTM-08, RTM-03: `host_access`, by which the host's processes once reached the members of a network that leads nowhere, is no field any more: refused, naming it, with `outbound` and without, true or false; nothing is made."""
+    for how in ({"host_access": True}, {"host_access": False}, {"outbound": True, "host_access": True}):
+        err = port.error("network.create", name=port.named("third"), labels=port.labels, **how)
+        assert err["kind"] == "refused" and "host_access" in err["message"], f"RTM-08: {how}: {err}"
     assert port.ok("network.list", labels=port.labels) == []
 
 
@@ -215,8 +203,7 @@ def test_RTM_09_a_name_that_is_there_already_is_kept_where_it_is_of_that_kind_an
     member = port.serve("member", net)
     port.ok("network.create", name=net, labels=port.labels, outbound=True)
     assert port.ok("network.list", labels=port.labels)[0]["members"] == [member], "RTM-01: the network was not kept"
-    for other in ({}, {"host_access": True}):
-        port.error("network.create", name=net, labels=port.labels, **other)
+    port.error("network.create", name=net, labels=port.labels)
     [listed] = port.ok("network.list", labels=port.labels)
     assert listed["outbound"] is True and listed["members"] == [member], listed
 

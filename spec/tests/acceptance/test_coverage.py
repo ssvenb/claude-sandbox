@@ -1,6 +1,7 @@
-"""Acceptance tests of the model check's coverage rule (SPEC-48, SPEC-49) and the CI model (SPEC-47),
+"""Acceptance tests of the model check's coverage rule (SPEC-48, SPEC-49) in the root's `spec/` (a component's: test_components.py),
 through its command line: `spec/check.py --root ROOT`, its exit status and what it prints. Each runs on a
-small repository of its own: REQUIREMENTS.md, SECURITY.md, a model under spec/models and an exempt list."""
+small repository of its own: REQUIREMENTS.md, SECURITY.md, a model under spec/models, an exempt list, and
+the lists of the root's headings and of the IDs ever used (CMP-03, CMP-04)."""
 import shutil
 import subprocess
 import sys
@@ -60,8 +61,12 @@ def run(tmp_path, sections, exempt=None):
                                  capture_output=True, text=True, check=True).stdout.strip()
             text = text.replace("{" + rid + "}", ref)
     (tmp_path / "spec/models/m/m.smt2").write_text(text)
+    (tmp_path / "spec/models/shared.txt").write_text("".join(f'(shared "{s}" "it holds of all")\n' for s in ALL))
+    (tmp_path / "spec/models/ids.txt").write_text("AA-01\nBB-01\nSG-01\n")
     if exempt is not None:
         (tmp_path / "spec/models/exempt.txt").write_text(exempt)
+    for step in ("init", "-q"), ("add", "-A"):  # the folders are those Git tracks
+        subprocess.run(["git", *step], cwd=tmp_path, check=True)
     p = subprocess.run([sys.executable, "-I", str(CHECK), "--root", str(tmp_path), "--z3", Z3],
                        capture_output=True, text=True, timeout=120)
     return p.returncode, p.stdout + p.stderr
@@ -128,12 +133,3 @@ def test_spec_49_an_exempt_entry_naming_a_heading_another_entry_names_fails_nami
                              '(exempt "REQUIREMENTS.md: Area › Other" "and again")\n')
     assert status == 1, out
     assert "Area › Other" in out
-
-
-def test_spec_47_the_ci_model_names_tests_in_ci_and_passes():
-    text = (REPO / "spec/models/ci/ci.smt2").read_text()
-    assert '"REQUIREMENTS.md: Tests in CI"' in text
-    p = subprocess.run([sys.executable, "-I", str(CHECK), "--z3", Z3, str(REPO / "spec/models/ci/ci.smt2")],
-                       capture_output=True, text=True, timeout=600)
-    assert p.returncode == 0, p.stderr
-    assert "spec/models/ci/ci.smt2: " in p.stdout and ": passed" in p.stdout

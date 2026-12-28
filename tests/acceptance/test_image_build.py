@@ -427,10 +427,11 @@ def test_inst134_a_build_arg_is_a_build_input(session):
 
 
 @pytest.mark.parametrize("rel", ["plugins/dev-server/tests/unit/test_new.py", "agents/claude/tests/notes.txt",
-                                 "plugins/dev-server/__pycache__/x.pyc", "agents/claude/.env.local"])
+                                 "plugins/dev-server/__pycache__/x.pyc", "agents/claude/.env.local", "plugins/dev-server/README.md",
+                                 "plugins/dev-server/spec/REQUIREMENTS.md", "agents/claude/README.md", "agents/claude/spec/models/its/its.smt2"])
 def test_inst134_what_dockerignore_leaves_out_is_no_build_input(session, checkout, rel):
     """INST-134: a file .dockerignore leaves out of the build context (a plugin's or an agent's tests,
-    say) is no build input: changing it builds nothing."""
+    say) is no build input: changing it builds nothing. CMP-13: nor a component's README or its spec/."""
     path = checkout / rel
 
     def change():

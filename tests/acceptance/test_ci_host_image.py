@@ -300,6 +300,20 @@ def append(file, text="\n# a change\n"):
     return lambda root: (root / file).write_text((root / file).read_text() + text)
 
 
+def anew(file):
+    """A change of a file, or a file more."""
+    def change(root):
+        (root / file).parent.mkdir(parents=True, exist_ok=True)
+        with (root / file).open("a") as out:
+            out.write("\nIt is said here.\n")
+    return change
+
+
+# CMP-13: what lies with a component and is no part of what runs, of each kind that an image has code of.
+OF_ITS_COMPONENTS = [anew(f"{c}/{file}") for c in ("src/orchestration", "src/services/sandbox", "src/interfaces/driver", *(min(d.parent for d in (ROOT / kind).glob(f"*/{kind[:-1]}.json")).relative_to(ROOT).as_posix()
+                     for kind in ("plugins", "agents", "drivers"))) for file in ("spec/REQUIREMENTS.md", "spec/models/its/its.smt2", "README.md", "tests/unit/test_its.py")]
+
+
 def digest(registry, ref) -> str:
     return registry.images[f"{IMAGE}:{ref}"]["config"]["Labels"][LABEL]
 
@@ -364,11 +378,11 @@ def test_CI_33_the_tag_main_stays_where_the_branch_has_moved_on(registry):
 # --- only where what it is built from has changed -------------------------------------------------------------------------
 
 def test_CI_40_CI_41_nothing_is_built_or_pushed_for_a_commit_that_changes_nothing_the_image_is_built_from(registry):
-    """CI-40: the digest is the same for two commits that differ in the commit alone, in a file at the root or in a test; CI-41: then nothing is built, pushed or moved."""
+    """CI-40: the digest is the same for two commits that differ in the commit alone, in a file at the root, in a test, or in a component's requirements or README (CMP-13); CI-41: then nothing is built, pushed or moved."""
     registry.runs()
     before = registry.images
     assert re.fullmatch(r"[0-9a-f]{64}", digest(registry, "main")), "CI-40"
-    for change in (lambda root: None, append("README.md"), append("src/orchestration/tests/unit/test_stack.py")):
+    for change in (lambda root: None, append("README.md"), append("src/orchestration/tests/unit/test_stack.py"), *OF_ITS_COMPONENTS):
         registry.push(change)
         done = registry.runs()
         assert not done.builds and not done.pushed and registry.images == before, f"CI-41: {done.said}"

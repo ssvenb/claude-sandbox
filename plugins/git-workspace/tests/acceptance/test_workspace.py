@@ -9,6 +9,7 @@ run's branch RUN_BRANCH, SET-80, which the core works out: OWN here unless a tes
 guard as git runs it, a push's exit status and message."""
 import json
 import os
+import re
 import subprocess
 
 import pytest
@@ -351,6 +352,44 @@ def work_clone(tmp_path, base="main"):
     g("fetch", "-q", "origin", cwd=work, env=BASE)
     g("remote", "set-head", "origin", "main", cwd=work, env=BASE)
     return work
+
+
+DOCUMENTS = ["**/spec/REQUIREMENTS.md", "**/spec/SECURITY.md", "**/spec/models/**"]  # ORC-165's
+
+
+@pytest.mark.parametrize("changed, refused", [
+    (["spec/SECURITY.md"], []),
+    (["plugins/a/spec/SECURITY.md", "src/services/a/spec/REQUIREMENTS.md"], []),
+    (["spec/models/a/a.smt2", "plugins/a/spec/models/exempt.txt"], []),
+    (["spec/SECURITY.md", "spec/check.py"], ["spec/check.py"]),
+    (["plugins/a/SECURITY.md", "plugins/a/aspec/SECURITY.md", "spec/deeper/SECURITY.md"], ["plugins/a/SECURITY.md", "plugins/a/aspec/SECURITY.md", "spec/deeper/SECURITY.md"]),
+], ids=["the root's", "each component's", "below a folder of models", "another file beside it", "names that are like it"])
+def test_GW_12_GW_15_two_stars_at_the_front_match_the_roots_and_every_components(tmp_path, changed, refused):
+    """GW-12: `**` matches any number of directories, none among them, so `**/spec/SECURITY.md` is the root's and every component's; GW-15: a refused push names each path outside."""
+    work = work_clone(tmp_path)
+    g("switch", "-q", "-c", BRANCH, "origin/main", cwd=work, env=BASE)
+    for file in changed:
+        (work / file).parent.mkdir(parents=True, exist_ok=True)
+        (work / file).write_text("x")
+    g("add", ".", cwd=work, env=BASE)
+    g("commit", "-qm", "documents", cwd=work, env=BASE)
+    done = g("push", "origin", BRANCH, cwd=work, env={**GUARDED, "PUSH_PATHS": json.dumps(DOCUMENTS)}, check=False)
+    assert (done.returncode != 0) is bool(refused), done.stderr
+    named = {word.strip(",.") for word in done.stderr.splitlines()[0].partition("Outside them:")[2].split()} if refused else set()
+    assert named == set(refused), done.stderr
+
+
+def test_GW_16_GW_17_two_stars_at_the_front_deny_the_roots_too(tmp_path):
+    """GW-16: denied push paths are globs as GW-12's."""
+    work = work_clone(tmp_path)
+    g("switch", "-q", "-c", BRANCH, "origin/main", cwd=work, env=BASE)
+    for file in ("spec/SECURITY.md", "plugins/a/spec/SECURITY.md"):
+        (work / file).parent.mkdir(parents=True, exist_ok=True)
+        (work / file).write_text("x")
+    g("add", ".", cwd=work, env=BASE)
+    g("commit", "-qm", "documents", cwd=work, env=BASE)
+    done = g("push", "origin", BRANCH, cwd=work, env={**GUARDED, "PUSH_DENIED_PATHS": json.dumps(["**/spec/SECURITY.md"])}, check=False)
+    assert done.returncode and "plugins/a/spec/SECURITY.md" in done.stderr and re.search(r"(?<!/)spec/SECURITY\.md", done.stderr), done.stderr
 
 
 def test_GW_14_a_new_branch_is_taken_against_its_merge_base_with_the_branch_it_was_cut_from(tmp_path):

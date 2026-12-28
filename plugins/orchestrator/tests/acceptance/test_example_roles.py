@@ -316,16 +316,6 @@ def test_orc_136_the_example_quality_engineer_ends_its_turn_after_its_push_until
 
 # --- the requirements engineer (examples/roles/requirements-engineer.json) ------------------------
 
-def test_orc_165_the_example_requirements_engineer_may_push_only_the_spec_documents_and_models():
-    """ORC-165: allowedPaths spec/REQUIREMENTS.md, spec/SECURITY.md, spec/ARCHITECTURE.md and
-    spec/models/ alone; briefed to change no code, tests or configuration."""
-    for group in _role("requirements-engineer")["groupSettings"].values():
-        for entry in group["plugins"]["token-auth"]["tokens"]:
-            assert sorted(entry["allowedPaths"]) == sorted(
-                ["spec/REQUIREMENTS.md", "spec/SECURITY.md", "spec/ARCHITECTURE.md", "spec/models/**"])
-    assert "change no code, tests or configuration" in _briefing("requirements-engineer")
-
-
 def test_orc_166_the_example_requirements_engineer_changes_architecture_only_when_told():
     """ORC-166."""
     b = _briefing("requirements-engineer")

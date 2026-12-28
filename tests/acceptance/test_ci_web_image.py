@@ -13,7 +13,7 @@ import pytest
 
 from acceptance import real_docker, test_ci_host_image as of_the_host
 from acceptance.test_ci_auto_merge import section
-from acceptance.test_ci_host_image import ACTOR, IMAGE, INSTALL, LABEL, SOURCE, TOKEN, Real, append, git, pushing_job
+from acceptance.test_ci_host_image import ACTOR, IMAGE, INSTALL, LABEL, SOURCE, TOKEN, Real, anew, append, git, pushing_job
 from acceptance.test_ci_pull_request import mapping, scalar
 
 registry, template = of_the_host.registry, of_the_host.template  # its fixtures
@@ -88,7 +88,7 @@ def a_plugins_page(root):
 
 # {what changes: (the change, whether the host image goes, whether the web server's does)}; None: either, as the images' recipes have it
 CHANGES = {"the host's code": (append(SOURCE), True, False), "a page": (append(PAGE), False, True), "the pages' packages": (append("web/package-lock.json", "\n"), False, True), "a plugin's part of a page": (a_plugins_page, None, True),
-           "a document": (append("README.md"), False, False), "a test": (append("tests/README.md", ""), False, False), "nothing": (lambda root: None, False, False), "both": (lambda root: (append(SOURCE)(root), append(PAGE)(root)), True, True)}
+           "a document": (append("README.md"), False, False), "a test": (append("tests/README.md", ""), False, False), "what the pages are to do": (anew("web/spec/REQUIREMENTS.md"), False, False), "the pages' README": (anew("web/README.md"), False, False), "nothing": (lambda root: None, False, False), "both": (lambda root: (append(SOURCE)(root), append(PAGE)(root)), True, True)}
 
 
 @pytest.mark.parametrize("what", CHANGES)

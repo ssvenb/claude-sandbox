@@ -1,5 +1,5 @@
 ; The CI model (SPEC-47): one CI run of the repository, a push's or a pull request event's, and which
-; tests and checks it runs, and whether it pushes the host image, as clauses "condition over situation variables → outcome values".
+; tests and checks it runs, and whether it pushes an image, as clauses "condition over situation variables → outcome values".
 ; FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is one event (a push to a branch, the default branch included, or a pull request being

@@ -20,8 +20,8 @@ REPO = Path(__file__).resolve().parents[2]
 TESTS = REPO / ".github/workflows/tests.yml"
 LAB_FILES = ["lab/README.md", "lab/001-orm/README.md", "lab/001-orm/run.sh", "lab/001-orm/test_orm.py",
              "lab/001-orm/tests/unit/test_unit.py", "lab/001-orm/tests/integration/test_integ.py",
-             "lab/001-orm/tests/acceptance/test_acc.py", "lab/002a-cache/src/web/tests/unit/x.test.ts"]
-INTEGRATION_JOBS = ("core", "plugins-agents", "cross", "web", "image")
+             "lab/001-orm/tests/acceptance/test_acc.py", "lab/002a-cache/src/page/tests/unit/x.test.ts"]
+INTEGRATION_JOBS = ("unit", "tests", "web", "installers", "image")
 
 
 def under_lab(folders) -> list:
@@ -83,9 +83,9 @@ def test_ci_22_a_push_changing_lab_runs_no_test_kept_there(tmp_path):
     assert not found, f"a push changing lab/ runs tests kept there: {found}"
 
 
-def test_ci_22_a_ready_pull_request_runs_no_unit_folder_under_lab(tmp_path):
-    """CI-22: the unit tests a pull request that is not a draft runs (`.github/ci.py units`, every
-    component's, CI-05) hold no folder under `lab/`, in a repository that keeps test folders there."""
+def test_ci_22_every_unit_test_is_none_under_lab(tmp_path):
+    """CI-22: the unit tests of every component and across them (`.github/ci.py units`, CI-44) hold no folder under
+    `lab/`, in a repository that keeps test folders there."""
     root = tmp_path / "repo"
     for f in ["src/broker/x.py", "src/broker/tests/unit/test_a.py", "tests/unit/test_t.py", *LAB_FILES]:
         (root / f).parent.mkdir(parents=True, exist_ok=True)
@@ -96,7 +96,7 @@ def test_ci_22_a_ready_pull_request_runs_no_unit_folder_under_lab(tmp_path):
                           text=True, check=True)
     folders = [w for line in done.stdout.splitlines() for w in line.split("=", 1)[-1].split()]
     assert "src/broker/tests/unit" in folders, done.stdout
-    assert not under_lab(folders), f"a ready pull request runs unit folders under lab/: {done.stdout}"
+    assert not under_lab(folders), f"every unit folder holds some under lab/: {done.stdout}"
 
 
 @pytest.mark.parametrize("draft", [False, True], ids=["ready", "a draft"])

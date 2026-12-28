@@ -1,232 +1,307 @@
 #!/usr/bin/env python3
 """What CI runs of the tests (REQUIREMENTS.md, "Tests in CI"): on a push, the unit tests of each
 component it changes (CI-03) and the acceptance folders it changes (CI-04); on a pull request that is not
-a draft, every unit test and the integration and acceptance folders of the components a job covers (CI-05).
+a draft, every test of the components it changes and of those built on them (CI-05, CI-53), and the tests
+across components where it changes the core or the root (CI-54).
 
-    ci.py changed BRANCH BEFORE                       the files a push to BRANCH changes (CI-06), one a
-                                                      line; BEFORE the branch's head before the push
-    ci.py changed ... | ci.py push                    a GitHub output line per name: unit= (pytest's
-                                                      folders), vitest= (the page's test runner's),
-                                                      <job>_acceptance= for each job, space-separated,
-                                                      spec=true where it runs the model check (SPEC-10)
-    ci.py units                                       unit= and vitest= of every component (CI-05)
-    ci.py folders KIND... -- ROOT...                  each ROOT/tests/KIND there is (ROOT . the
-                                                      repository's tests/KIND), space-separated
-    ci.py matrix JOB [FOLDER...]                      the parts of JOB (core, plugins, cross, pages) with tests
-                                                      to run, as a JSON matrix: of the push's acceptance
-                                                      FOLDERs, else of the pull request's folders
-    ci.py share JOB PART [FOLDER...]                  that part's share of them, space-separated
+    ci.py changed BRANCH BEFORE     the files a push to BRANCH changes (CI-06), one a line; BEFORE the
+                                    branch's head before the push
+    ci.py push                      of the changed files on stdin, what a push runs, a GitHub output line
+                                    each: unit= (pytest's folders), vitest= (the page test runner's),
+                                    tests= and pages= (the integration and acceptance tests, the second
+                                    those that need the installed sandbox and its pages: each a JSON matrix
+                                    of parts side by side), image= and agents= (the image's tests, the agents it is built
+                                    for), installers= (the installers for real), spec=, spec_models= and
+                                    spec_shards= (the model check: SPEC-10)
+    ci.py pull                      the same of a pull request that is not a draft
+    ci.py units                     unit= and vitest= of every component and across them (CI-44)
 
-A component (CI-01) is src/<layer>, plugins/<name>, agents/<name>, drivers/<name>, web, or tests (the
-tests across components, which count every component's change as theirs). The standard library alone.
-"""
+It knows no component by its name but `web` (CMP-14): which there are it reads from the tree (CMP-01), what
+is built on what from the rules in tests/unit/test_architecture.py and the manifests (CI-53), and how a component's
+tests are shared out from the `ci.json` in its `acceptance/` folder, where it has one:
+
+    {"parts": [{"part": NAME, "take": [FILE...]}, ...],   parts of their own, FILE from the folder above on (acceptance/test_x.py);
+                                                          one without `take`: all that no other takes. What no part takes runs with
+                                                          the rest of the components beside it
+     "needs": "pages",                                    they run where the sandbox is installed and its pages are built
+     "apt": "PACKAGE...", "browsers": "NAME...",          what is installed for them: Debian's packages, Playwright's browsers
+     "token": true}                                       they have GitHub's read-only token (the API's rate limit)
+
+`apt` and `browsers` may stand in a part too, for it alone, and `dist`: how pytest-xdist deals the part's tests out ("load": test
+by test, where they share no state within a file; else file by file). The standard library alone."""
+import ast
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
-# The job that runs an acceptance folder: the first prefix it starts with (tests.yml), else the tests
-# across components.
-JOBS = (
-    ("web/tests/e2e/", "browser"),
-    ("tests/e2e/", "image"),
-    ("drivers/web/", "server"),
-    ("drivers/orchestrator/", "core"),
-    ("src/", "core"),
-    ("plugins/", "plugins"),
-    ("agents/", "plugins"),
-)
-# The jobs split into parts side by side (tests.yml), each part's tests none twice and none left out.
-# core: a part's `components`, shell patterns, and, where its tests share no state within a file, `dist`: how pytest-xdist deals
-# them out ("load": test by test, else file by file); of parts with the same components, each has a `take` too. plugins: a part's `take`, folders or files, each run
-# where the job's folders hold it; the part whose take is empty runs the rest, less what others take. cross, the tests across components, and pages, the web job's
-# pages in a browser: as plugins; a part with `dist` "load" has files whose every test brings a host or a server of its own, so that a file of many tests is not one worker's to run.
-PARTS = {
-    "core": [
-        {"part": "the orchestrator driver", "components": "drivers/orchestrator"},
-        # The services', which wait out limits of 10 and 30 s, in three parts of about the same length: the runs end to end and their containers
-        # (a real Docker's among them), the holders and the user's executor's copies; the prompts on their way and what a run's code may ask, minutes in
-        # each file, every test with services, ports and a stand-in docker of its own; and the rest.
-        {"part": "services", "components": "src/services", "take": ""},
-        {"part": "services' runs and jobs", "components": "src/services", "take": " ".join(f"src/services/tests/acceptance/test_{name}.py" for name in (
-            "run_container", "run_networks", "run_jobs", "session_holders", "user_files_jobs"))},
-        {"part": "services' prompts and a plugin's reach", "components": "src/services", "dist": "load", "take": " ".join(f"src/services/tests/acceptance/test_{name}.py" for name in (
-            "prompts", "plugin_reach", "built_images", "tied_containers", "job_executor"))},
-        # The runtime port's contract test and the broker's networks, on the runner's own Docker: containers waited for, minutes in
-        # one file, each test with names and an address range of its own.
-        {"part": "the ports and their backends", "components": "src/broker src/orchestration src/storage", "dist": "load"},
-        {"part": "the other layers", "components": "src/common src/interfaces", "take": ""},
-        # A run's plan: runs end to end, minutes in each file, every test with a HOME, services and a stand-in docker of its own.
-        {"part": "a run's plan", "components": "src/common src/interfaces", "dist": "load", "take": " ".join(f"src/interfaces/tests/acceptance/test_{name}.py" for name in ("run_plan", "run_plan_job"))},
-    ],
-    "plugins": [
-        {"part": "token-auth's refresh", "take": "plugins/token-auth/tests/acceptance/test_refresh.py"},
-        {"part": "upstream-proxy", "take": "plugins/upstream-proxy"},
-        {"part": "gcp-vm's VM lifetime", "take": "plugins/gcp-vm/tests/acceptance/test_lifetime.py"},
-        # A run's stage and its broker, a process of its own, for each test, which shares nothing with another's.
-        {"part": "gcp-vm's broker", "dist": "load", "take": " ".join(f"plugins/gcp-vm/tests/acceptance/test_{name}.py" for name in ("broker", "run", "ssh", "tools", "zones"))},
-        {"part": "the agents", "take": "agents"},
-        {"part": "github and dev-server", "take": "plugins/github plugins/dev-server"},
-        {"part": "the rest", "take": ""},
-    ],
-    "cross": [
-        # The services' stack on a host of the test's own (tests/acceptance/stack_host.py: systemd, a Docker Engine, the services' stack). Each test leaves it as it found it, and together they
-        # take a quarter of an hour: each worker brings a host, and takes the next test.
-        {"part": "the services' stack on a host of its own", "dist": "load", "take": "tests/acceptance/test_stack.py"},
-        # Each file with such a host, which its tests share: one file, one worker.
-        {"part": "the stack's host: whose a container is, and the broker", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in ("stack_whose", "stack_broker"))},
-        # A run's VS Code; and a run with every kind of container there is, VS Code's among them, for what none of them may have of the host.
-        {"part": "the stack's host: VS Code", "take": "tests/acceptance/test_stack_vscode.py tests/acceptance/test_stack_vscode_real.py tests/acceptance/test_stack_boundaries.py"},
-        # The same, but tests of half a minute and more, any of which may run on any host: each worker brings one, and takes the next test.
-        {"part": "the stack's host: Docker's restart and Sysbox", "dist": "load", "take": "tests/acceptance/test_stack_docker_restart.py"},
-        {"part": "the stack's host: runs in containers", "dist": "load", "take": "tests/acceptance/test_stack_runs.py tests/acceptance/test_stack_runs_end.py"},
-        {"part": "the stack's host: the plugins' processes", "take": "tests/acceptance/test_stack_plugin_processes.py tests/acceptance/test_stack_gcp_vm.py"},
-        # The containers of the stack that are no service's, on a host of theirs; an agent's sign-in, which builds images of its own, on another.
-        {"part": "the stack's host: the user's executor and the sweep", "take": "tests/acceptance/test_stack_beside.py"},
-        {"part": "the stack's host: an agent's sign-in", "take": "tests/acceptance/test_stack_sign_in.py"},
-        # The sweep of kept runs: runs end to end, each test with a HOME, services and a stand-in docker of its own, and one that waits for two of the sweep's hours, a minute each (libfaketime: tests.yml).
-        {"part": "the sweep of kept runs", "dist": "load", "take": "drivers/cli/tests/acceptance/test_sweep_runs.py"},
-        # A host each, side by side: the runs' agents on theirs; and an agent's image built there, with the vpn and the virtualization plugin's programs, two VPNs' servers and Sysbox's package.
-        {"part": "the stack's host: the agents' networks, beside a VPN and Sysbox", "take": "tests/acceptance/test_stack_agents.py tests/acceptance/test_stack_two_networks.py"},
-        # Tunnels, and the containers beside the agents', and the one whole run of the migration script; and 20 runs at once on a runner of their own, on which a time is taken (NET-06).
-        {"part": "the stack's host: tunnels to the credential proxy, and a migration", "take": "tests/acceptance/test_stack_tunnels.py tests/acceptance/test_migration.py"},
-        {"part": "the stack's host: the networks of 20 runs", "take": "tests/acceptance/test_stack_many_networks.py"},
-        # What the stack's volume outlives, and runs that write in it; and what the migration script copies into it: a host each.
-        {"part": "the stack's host: the stack's volume, and what a migration copies into it", "take": "tests/acceptance/test_stack_volume.py tests/acceptance/test_migration_copy.py"},
-        # The migration script (REQUIREMENTS.md, The migration script), until it goes (MIG-16): each update and each case on a host of its own; its one whole run beside the tunnels.
-        {"part": "the stack's host: the migration from the version before", "dist": "load", "take": "tests/acceptance/test_stack_update.py tests/acceptance/test_migration_cases.py"},
-        {"part": "the stack's host: a migration's copy that does not go through at once", "dist": "load", "take": "tests/acceptance/test_migration_copy_cases.py"},
-        {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
-            "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "migration_install", "migration_install_host", "services_install", "stack_install", "stack_options", "units"))])},
-        # The host image for the container registry (host_image.py): one test builds it on the runner's own Docker, for minutes.
-        {"part": "the host image for the registry", "dist": "load", "take": "tests/acceptance/test_ci_host_image.py"},
-        # The stack's keys, and run.sh as its thin client: a host each, side by side.
-        {"part": "the stack's host: the keys, and run.sh", "take": "tests/acceptance/test_stack_secrets.py tests/acceptance/test_stack_run_sh.py"},
-        # What the compose file's template may not open: the architecture check over a copy of the repository for each case, 20 s each; a worker has a copy of its own.
-        {"part": "the compose file's template", "dist": "load", "take": "tests/acceptance/test_stack_file.py"},
-        # What the code and the workflows are to keep to: each check over a copy of the repository, some tens of seconds a file.
-        {"part": "the repository's own checks", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
-            "ci_auto_merge", "ci_lab", "ci_mermaid", "ci_parts", "ci_pull_request", "ci_push", "ci_trace", "code_owners", "core_names_no_plugin", "layers", "logging_code", "logging_container_code", "migration_code",
-            "documented", "plugin_web_dependencies", "service_contracts", "service_files", "storage_layers", "unit_commands", "user_files_code"))},
-        # The web server's image for it, by the same program.
-        {"part": "the web server's image for the registry", "dist": "load", "take": "tests/acceptance/test_ci_web_image.py"},
-        # The web UI's containers, whose web server's image is built on the test's host, and the orchestrator driver's: a host for each file, two side by side.
-        {"part": "the stack's host: the web UI", "take": "tests/acceptance/test_stack_web.py tests/acceptance/test_stack_orchestrator.py"},
-        {"part": "the stack's host: the web UI off loopback and behind the sign-in", "take": "tests/acceptance/test_stack_web_bind.py tests/acceptance/test_stack_web_sign_in.py"},
-        # 20 runs with a demo and VS Code each, on a runner of their own: a time is taken (NET-06).
-        {"part": "the stack's host: the web UI on the networks of 20 runs", "take": "tests/acceptance/test_stack_web_networks.py"},
-        {"part": "the stack's host: the web UI where a name server answers every name", "take": "tests/acceptance/test_stack_web_names.py"},
-        # What install.sh hands over of the web UI, over stand-ins, and the compose file as Docker reads it.
-        {"part": "the web UI's options", "dist": "load", "take": "tests/acceptance/test_web_options.py tests/acceptance/test_web_options_sign_in.py tests/acceptance/test_stack_file_web.py"},
-        {"part": "run.sh, the launch, the chat bridges and the rest", "take": ""},
-    ],
-    "pages": [
-        {"part": "the pages' integration tests", "take": "web/tests/e2e/integration"},
-        # test_demo_links.py runs in Firefox and WebKit too, which tests.yml installs where it is among a part's.
-        {"part": "the pages' session windows and demos", "take": "web/tests/e2e/acceptance/test_session_windows.py web/tests/e2e/acceptance/test_demo_links.py", "dist": "load"},
-        {"part": "the pages' sessions and settings", "dist": "load", "take": " ".join(f"web/tests/e2e/acceptance/test_{name}.py" for name in (
-            "web_sessions", "web_settings", "delete_dialog", "delete_prompt", "pr_resume"))},
-        {"part": "the pages' other tests", "take": ""},
-    ],
-}
-PAGES = ("web/tests/e2e",)  # integration/ and acceptance/ in it
-ROOTS = {"core": ("drivers/orchestrator", "src/*"), "plugins": ("plugins/*", "agents/*"), "cross": ("tests", "drivers/cli")}
-NAMES = ("core", "plugins", "cross", "server", "browser", "image")
-NESTED = ("src", "plugins", "agents", "drivers")
+ROOT = "."  # the root as a component: the tests across components are its
+KINDS = ("plugins", "agents", "drivers")  # a component each directory in them (CMP-01)
+GROUPS = ("src/services", "src/interfaces")  # and in these; every other directory of src/ is one itself
+PAGES = "web"
+RULES = "tests/unit/test_architecture.py"
+CONTRACT = "host/contract.py"  # a service's ops, with their arguments and limits (CI-55)
+CHECK = ("spec/check.py", "spec/tests/", "pyproject.toml", "uv.lock", ".github/workflows/tests.yml")  # SPEC-10: the model check's own
+EVERYTHING = ("pyproject.toml", "uv.lock", ".github/workflows/tests.yml")  # CI-12, with the harness
+DOCUMENTS = ("REQUIREMENTS.md", "SECURITY.md")
 
 
-# What the model check depends on (SPEC-10): spec/, the solver's pins, the model check's workflow; the
-# pull request's path filter `spec` in tests.yml names the same.
-SPEC = ("spec/", "pyproject.toml", "uv.lock", ".github/workflows/tests.yml")
-
+# --- the components ----------------------------------------------------------------------------------------
 
 def harness(path: str) -> bool:
     """Whether a path is in the shared test harness (CI-17): conftest.py, tests/support/, tests/stubs/."""
     return path == "conftest.py" or path.startswith(("tests/support/", "tests/stubs/"))
 
 
+def component(path: str) -> str | None:
+    """The component a path belongs to (CMP-01), or None: it is the root's (tests/, run.sh, spec/, …)."""
+    parts = path.split("/")
+    if parts[0] in KINDS and len(parts) > 2:
+        return "/".join(parts[:2])
+    if parts[0] == "src" and len(parts) > 2:
+        own = "/".join(parts[:2])
+        # shortcut: the tests that a group's components still share (src/services/tests) are a component of their own, until step 6.1 has divided them
+        if own not in GROUPS or parts[2] == "tests":
+            return own
+        return "/".join(parts[:3]) if len(parts) > 3 else None
+    return PAGES if parts[0] == PAGES and len(parts) > 1 else None
+
+
 def every_component(root: Path) -> list:
-    """Every component there is (CI-01), the tests across components last."""
-    found = [f"{top}/{d.name}" for top in NESTED if (root / top).is_dir()
-             for d in sorted((root / top).iterdir()) if d.is_dir()]
-    return found + [c for c in ("web", "tests") if (root / c).is_dir()]
+    """Every component there is, in order."""
+    found = [d for top in (*KINDS, *GROUPS, "src") if (root / top).is_dir() for d in sorted((root / top).iterdir())]
+    found = [d.relative_to(root).as_posix() for d in found if d.is_dir() and d.name != "tests" and not d.name.startswith(("_", "."))]
+    return [c for c in found if c not in GROUPS] + [PAGES] * (root / PAGES).is_dir()
+
+
+def rules(root: Path):
+    """tests/unit/test_architecture.py's `allowed(user, used)`, with what of that file it uses: read, not
+    imported, since the file needs the tests' environment."""
+    named = {}
+    for node in ast.parse((root / RULES).read_text()).body:
+        for name in [node.name] if isinstance(node, ast.FunctionDef) else \
+                [t.id for t in node.targets if isinstance(t, ast.Name)] if isinstance(node, ast.Assign) else []:
+            named[name] = node
+    if "allowed" not in named:
+        sys.exit(f"{RULES} has no function allowed(user, used), from which CI reads what is built on what (CI-53)")
+    wanted, used = ["allowed"], []
+    while wanted:
+        node = named.get(wanted.pop())
+        if node and node not in used:
+            used.append(node)
+            wanted += [n.id for n in ast.walk(node) if isinstance(n, ast.Name)]
+    scope = {}
+    exec(compile(ast.Module(sorted(used, key=lambda n: n.lineno), []), RULES, "exec"), scope)
+    return scope["allowed"]
+
+
+def manifests(root: Path, kind: str) -> dict:
+    """{component: its manifest} of the plugins, the agents or the drivers."""
+    return {f"{kind}/{f.parent.name}": json.loads(f.read_text()) for f in sorted((root / kind).glob(f"*/{kind[:-1]}.json"))}
+
+
+def built_on(root: Path) -> dict:
+    """{component: those built on it, directly or through others} (CI-53)."""
+    every, allowed = every_component(root), rules(root)
+    direct = {c: {u for u in every if u != c and allowed(u.removeprefix("src/"), c.removeprefix("src/"))} for c in every}
+    base = "src/services/interface"
+    for c, on in direct.items():  # what the services are built on, their base counts as built on too, though the rules have it use less (CI-53)
+        if c != base and base in every and any(u.startswith("src/services/") for u in on):
+            on.add(base)
+    for plugin, its in manifests(root, "plugins").items():
+        if its.get("builtOn"):
+            direct.setdefault(its["builtOn"], set()).add(plugin)
+    for driver, its in manifests(root, "drivers").items():
+        if its.get("pages") and PAGES in every:
+            direct[driver].add(PAGES)
+    found = {}
+    for c in direct:
+        reached, wanted = set(), [c]
+        while wanted:
+            new = direct.get(wanted.pop(), set()) - reached
+            reached |= new
+            wanted += new
+        found[c] = reached - {c}
+    return found
+
+
+def imported(file: Path) -> set:
+    """The names of the modules a Python file imports, each `from a import b` as a.b too."""
+    found = set()
+    for node in ast.walk(ast.parse(file.read_text())):
+        if isinstance(node, ast.Import):
+            found |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            found |= {node.module, *(f"{node.module}.{a.name}" for a in node.names)}
+    return found
+
+
+def shared(path: str, service: str, root: Path) -> bool:
+    """Whether a file of a service is of its shared part (CI-55), for which what is built on it is tested: its
+    contract, the modules of it that the service client imports, directly or through one another, and its
+    container side, which is the client's there. Of a service without a contract every file is, but its tests."""
+    if path.startswith(f"{service}/tests/"):
+        return False
+    if not (root / service / CONTRACT).is_file() or path == f"{service}/{CONTRACT}" or path.startswith(f"{service}/container/"):
+        return True
+    wanted, found = [f for f in (root / "src/interfaces/service").rglob("*.py") if "tests" not in f.parts], set()
+    while wanted:
+        for name in imported(wanted.pop()):
+            module = root / "src" / name.replace(".", "/")
+            for file in (module.with_suffix(".py"), module / "__init__.py"):
+                if file.is_file() and file.is_relative_to(root / service) and file not in found:
+                    found.add(file)
+                    wanted.append(file)
+    return root / path in found
+
+
+# --- their tests --------------------------------------------------------------------------------------------
+
+def tests_of(c: str, root: Path) -> list:
+    """The folders that hold a component's tests: its own, and what its group still has for all of them."""
+    return [t for t in (["tests"] if c == ROOT else [f"{c}/tests", *(f"{g}/tests" for g in GROUPS if c.startswith(g + "/"))]) if (root / t).is_dir()]
+
+
+def units(components, root: Path) -> dict:
+    """The unit folders of these components that there are: pytest's (`unit`, with .py tests) and the page
+    test runner's (`vitest`, with .test.ts or .test.tsx)."""
+    found = {"unit": [], "vitest": []}
+    for folder_ in dict.fromkeys(f"{t}/unit" for c in components for t in tests_of(c, root)):
+        there = root / folder_
+        if any(there.rglob("test_*.py")):
+            found["unit"].append(folder_)
+        if any(there.rglob("*.test.ts")) or any(there.rglob("*.test.tsx")):
+            found["vitest"].append(folder_)
+    return found
 
 
 def folder(path: str) -> str | None:
     """The `acceptance/` folder a path lies in (its first), or None."""
     parts = path.split("/")
-    if "acceptance" not in parts[:-1]:
-        return None
-    return "/".join(parts[:parts.index("acceptance") + 1])
+    return "/".join(parts[:parts.index("acceptance") + 1]) if "acceptance" in parts[:-1] else None
 
 
-def job(folder_: str) -> str:
-    return next((name for prefix, name in JOBS if folder_.startswith(prefix)), "cross")
+def stage(components, root: Path) -> list:
+    """These components' integration and acceptance folders (CI-05), the pages' in a browser among them (CI-02); of the root's also the
+    tests of the real plugins, agents and drivers together and the image's (CI-54)."""
+    return [f"{t}/{kind}" for t in dict.fromkeys(t for c in components for t in tests_of(c, root))
+            for kind in ("integration", "acceptance", *(("real", "e2e") if t == "tests" else ("e2e/integration", "e2e/acceptance"))) if (root / t / kind).is_dir()]
 
 
-def component(path: str) -> str | None:
-    """The component a path belongs to (CI-01), or None (pyproject.toml, run.sh, spec/, …)."""
-    parts = path.split("/")
-    if parts[0] in NESTED and len(parts) > 2:
-        return "/".join(parts[:2])
-    if parts[0] in ("web", "tests") and len(parts) > 1:
-        return parts[0]
-    return None
+def base_of(folder_: str) -> str:
+    """The folder that a folder of tests is shared out from, whose acceptance/ has the ci.json: a component's tests/, or its tests/e2e/."""
+    return folder_[:re.match(r"(.*?/)?tests(/e2e)?(?=/|$)", folder_).end()]
 
 
-def tests_of(c: str) -> str:
-    """A component's tests folder: the tests across components are the repository's own tests/."""
-    return "tests" if c == "tests" else f"{c}/tests"
+def within(a: str, b: str) -> bool:
+    """Whether path a is b, or lies in it."""
+    return a == b or a.startswith(b.rstrip("/") + "/")
 
 
-def unit_folders(components, root: Path) -> tuple[list, list]:
-    """The unit folders of these components that there are: pytest's (with .py tests) and the page's
-    test runner's (with .test.ts/.test.tsx)."""
-    pytest, vitest = [], []
-    for c in components:
-        unit = f"{tests_of(c)}/unit"
-        if not (root / unit).is_dir():
-            continue
-        if any((root / unit).rglob("test_*.py")):
-            pytest.append(unit)
-        if any((root / unit).rglob("*.test.ts")) or any((root / unit).rglob("*.test.tsx")):
-            vitest.append(unit)
-    return pytest, vitest
+def share(take, taken, found, root: Path) -> list:
+    """What a part's `take` holds of these folders; of a part without one (None), each folder with tests that no `taken`
+    has, less (--ignore=) those within it."""
+    if take is not None:
+        return list(dict.fromkeys([t for f in found for t in take if within(t, f) and (root / t).exists()] + [f for f in found for t in take if within(f, t)]))
+    out = []
+    for f in found:
+        inside = [t for t in taken if within(t, f)]
+        if any(not any(within(p.relative_to(root).as_posix(), t) for t in taken) for p in (root / f).rglob("test_*.py")):
+            out += [f, *("--ignore=" + t for t in inside)]
+    return out
 
+
+def parts(found, root: Path) -> dict:
+    """These folders' tests as parts to run side by side, none twice and none left out: {"tests": [...], "pages": [...]},
+    each part with its name, pytest's arguments and what is installed for it."""
+    made, rest = {"tests": [], "pages": []}, {}
+
+    def entry(name, args, *settings):
+        def every(key):
+            return " ".join(dict.fromkeys(word for s in settings for word in s.get(key, "").split()))
+        return {"part": name, "tests": " ".join(args), "dist": every("dist") or "loadfile", "apt": every("apt"), "browsers": every("browsers"),
+                "token": any(s.get("token") for s in settings)}
+    for base in dict.fromkeys(map(base_of, found)):
+        own = [f for f in found if base_of(f) == base]
+        file = root / base / "acceptance/ci.json"
+        its = json.loads(file.read_text()) if file.is_file() else {}
+        job, whose = made["pages" if its.get("needs") == "pages" else "tests"], "across components" if base == "tests" else base.partition("/tests")[0]
+        takes = {p["part"]: [f"{base}/{t}" for t in p["take"]] if "take" in p else None for p in its.get("parts", [])}
+        taken = [t for take in takes.values() for t in take or ()]
+        for p in its.get("parts", []):
+            if args := share(takes[p["part"]], taken, own, root):
+                job.append(entry(f"{whose}: {p['part']}", args, p, its))
+        if None not in takes.values() and (args := share(None, taken, own, root)):
+            if its.get("needs") == "pages":
+                job.append(entry(whose, args, its))
+            else:
+                rest.setdefault(base.split("/")[0], []).append((args, its))
+    made["tests"] += [entry(f"{top}: the rest", [a for args, _ in those for a in args], *(its for _, its in those)) for top, those in rest.items()]
+    return made
+
+
+# --- the model check (SPEC-10) --------------------------------------------------------------------------------
+
+def model_check(paths, root: Path) -> dict:
+    """What the model check is given: `all`, or the components whose spec/ changed with the root's models that name a changed
+    document of theirs; and the shards of its own tests, where they run, else its check alone."""
+    own = [p for p in paths if p.startswith("spec/") or p in EVERYTHING]
+    theirs = {c: [p for p in paths if p.startswith(f"{c}/spec/")] for c in dict.fromkeys(filter(None, map(component, paths)))}
+    theirs = {c: files for c, files in theirs.items() if files}
+    if own or any(not (root / c / "spec").is_dir() for c in theirs):
+        return {"spec": ["all"], "spec_models": [], "spec_shards": "[0, 1, 2, 3]" if any(p.startswith(CHECK) for p in own) else "[0]"}
+    named = [f'"{p}: ' for files in theirs.values() for p in files if p.endswith(DOCUMENTS)]
+    models = [m.relative_to(root).as_posix() for m in sorted((root / "spec/models").glob("*/*.smt2")) if any(n in m.read_text() for n in named)] if named else []
+    return {"spec": list(theirs), "spec_models": models, "spec_shards": "[0]"}
+
+
+# --- what an event runs -----------------------------------------------------------------------------------------
 
 def push(paths, root: Path = Path(".")) -> dict:
-    """What a push that changes `paths` runs: each name's folders, in the order first named."""
-    acceptance, changed, spec = {name: [] for name in NAMES}, [], []
-    for path in filter(None, (p.strip() for p in paths)):
-        if path.startswith(SPEC) and not spec:
-            spec.append("true")
+    """What a push that changes `paths` runs: the unit tests of the components it changes (CI-03), those across
+    components for a file of the root's (CI-18), all of them for the harness (CI-17), and the acceptance folders it changes (CI-04)."""
+    paths, changed, acceptance = [p.strip() for p in paths if p.strip()], [], []
+    for path in paths:
+        c, f = component(path), folder(path)
         if harness(path):
-            changed.extend(c for c in every_component(root) if c not in changed)
-            continue
-        f = folder(path)
-        if f:  # one of no component (spec/) is the model check's job's, no push's (CI-01, CI-04)
-            if component(f) and (root / f).is_dir() and f not in acceptance[job(f)]:
-                acceptance[job(f)].append(f)
-            continue
-        c = component(path) or "tests"  # a file of no component runs the tests across components (CI-18)
-        if c not in changed:
-            changed.append(c)
-    if changed and "tests" not in changed:
-        changed.append("tests")  # the tests across components: every component's are theirs
-    pytest, vitest = unit_folders(changed, root)
-    return {"unit": pytest, "vitest": vitest, **{f"{name}_acceptance": acceptance[name] for name in NAMES},
-            "spec": spec}
+            changed += [*every_component(root), *GROUPS, ROOT]
+        elif f:  # one that is neither a component's nor in tests/ is nobody's: the model check's job runs spec/'s
+            if (c or f.startswith("tests/")) and (root / f).is_dir() and f not in acceptance:
+                acceptance.append(f)
+        elif not (c and path.startswith(f"{c}/spec/")):
+            changed.append(c or ROOT)
+    return outputs(changed, acceptance, paths, root)
 
 
-def folders(kinds, roots, root: Path = Path(".")) -> list:
-    """Each `<root>/tests/<kind>` that is there, roots in order, kinds in order within each."""
-    found = []
-    for r in roots:
-        for kind in kinds:
-            f = f"{tests_of('tests' if r in ('.', '') else r.rstrip('/'))}/{kind}"
-            if (root / f).is_dir():
-                found.append(f)
-    return found
+def pull(paths, root: Path = Path(".")) -> dict:
+    """What a pull request that changes `paths` and is no draft runs: every test of the components it changes and of those built
+    on them (CI-05, CI-55), of all where it changes what they all share (CI-12), and those across components for the core and the root (CI-54)."""
+    paths = [p.strip() for p in paths if p.strip()]
+    chosen, across = [], any(harness(p) or p in EVERYTHING for p in paths)
+    if across:
+        chosen = every_component(root)
+    else:
+        on = built_on(root) if any(map(component, paths)) else {}
+        for path in paths:
+            c = component(path)
+            if c is None:  # lab/ is read by the trace check alone (CI-22)
+                across = across or not path.endswith(".md") and not path.startswith(("spec/", "lab/"))
+            elif not path.startswith(f"{c}/spec/"):
+                apart = c.startswith("src/services/") and c != "src/services/interface" and not shared(path, c, root)
+                higher = [] if apart else sorted(on.get(c, ()))
+                chosen += [c, *higher]
+                across = across or c.startswith("src/") and bool(higher)
+    chosen += [ROOT] * across
+    return {**outputs(chosen, stage(chosen, root), paths, root), "installers": ["true"] * across}
+
+
+def outputs(unit_of, found, paths, root: Path) -> dict:
+    """Each output's name and value: a list (written space-separated) or a JSON text."""
+    image = [f for f in found if within(f, "tests/e2e")]
+    made = parts([f for f in found if f not in image], root)
+    return {**units(unit_of, root), **{name: json.dumps(its) for name, its in made.items()}, "image": image,
+            "agents": json.dumps([m.partition("/")[2] for m in manifests(root, "agents")]) if image else "[]", "installers": [], **model_check(paths, root)}
 
 
 def git(*args) -> str:
@@ -261,67 +336,21 @@ def changed(branch: str, before: str) -> list:
     return list(dict.fromkeys(f for f in found if f.strip()))
 
 
-def within(a: str, b: str) -> bool:
-    """Whether path a is b, or lies in it."""
-    return a == b or a.startswith(b.rstrip("/") + "/")
-
-
-def take_share(take: str, taken: str, found, root: Path = Path(".")) -> list:
-    """A part's share of the folders: what its `take` holds of them; an empty take, each folder no
-    take of `taken` covers, less (--ignore=) the takes within it."""
-    take, taken, out = take.split(), taken.split(), []
-    if take:
-        out = [t for f in found for t in take if within(t, f) and (root / t).exists()]
-        out += [f for f in found for t in take if within(f, t)]
-    else:
-        for f in found:
-            if not any(within(f, t) for t in taken):
-                out += [f] + ["--ignore=" + t for t in taken if within(t, f) and t != f]
-    return list(dict.fromkeys(out))
-
-
-def expand(patterns, root: Path) -> list:
-    return [str(p.relative_to(root)) for pat in patterns for p in sorted(root.glob(pat)) if p.is_dir()]
-
-
-def share(job_: str, part: dict, acceptance, root: Path = Path(".")) -> list:
-    """A part's share of its job's tests: of the push's acceptance folders, else (none given) of the
-    integration and acceptance folders of the job's components."""
-    if job_ == "core":
-        comps = expand(part["components"].split(), root)
-        found = [f for f in acceptance if any(within(f, c) for c in comps)] if acceptance else folders(["integration", "acceptance"], comps, root)
-        if "take" not in part:
-            return found
-        return take_share(part["take"], " ".join(p["take"] for p in PARTS["core"] if p["components"] == part["components"]), found, root)
-    found = list(acceptance) or (list(PAGES) if job_ == "pages" else folders(["integration", "acceptance"], expand(ROOTS[job_], root), root))
-    return take_share(part["take"], " ".join(p["take"] for p in PARTS[job_]), found, root)
-
-
 def main(argv) -> int:
-    if argv[:1] == ["matrix"] and len(argv) > 1 and argv[1] in PARTS:
-        print(json.dumps([p for p in PARTS[argv[1]] if share(argv[1], p, argv[2:])]))
-        return 0
-    if argv[:1] == ["share"] and len(argv) > 2 and argv[1] in PARTS:
-        part = next(p for p in PARTS[argv[1]] if p["part"] == argv[2])
-        print(" ".join(share(argv[1], part, argv[3:])))
-        return 0
-    if argv[:1] == ["push"]:
-        for name, found in push(sys.stdin).items():
-            print(f"{name}={' '.join(found)}")
-        return 0
-    if argv[:1] == ["folders"] and "--" in argv:
-        split = argv.index("--")
-        print(" ".join(folders(argv[1:split], argv[split + 1:])))
-        return 0
-    if argv[:1] == ["changed"] and len(argv) == 3:
+    root = Path(".")
+    if argv in (["push"], ["pull"]):
+        found = {"push": push, "pull": pull}[argv[0]](sys.stdin, root)
+    elif argv == ["units"]:
+        found = units([*every_component(root), *GROUPS, ROOT], root)
+    elif argv[:1] == ["changed"] and len(argv) == 3:
         print("\n".join(changed(*argv[1:])))
         return 0
-    if argv[:1] == ["units"]:
-        pytest, vitest = unit_folders(every_component(Path(".")), Path("."))
-        print(f"unit={' '.join(pytest)}\nvitest={' '.join(vitest)}")
-        return 0
-    print(__doc__, file=sys.stderr)
-    return 2
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    for name, value in found.items():
+        print(f"{name}={value if isinstance(value, str) else ' '.join(value)}")
+    return 0
 
 
 if __name__ == "__main__":

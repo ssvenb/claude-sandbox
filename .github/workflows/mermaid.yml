@@ -51,7 +51,7 @@ jobs:
             grep '\.md$' "$changed" | grep -v '^lab/' | tr '\n' '\0' || true
             # A change to this check re-checks every model README too (CI-16).
             if grep -qx .github/workflows/mermaid.yml "$changed"; then
-              printf '%s\0' spec/models/*/README.md
+              git ls-files -z -- ':(glob)**/spec/models/*/README.md' ':(exclude)lab'
             fi
           } | sort -zu | while IFS= read -r -d '' f; do
             # A fence may be indented (in a list, say).

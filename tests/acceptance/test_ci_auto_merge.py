@@ -4,16 +4,19 @@ job's `if:` and steps, the scripts run for real against a stand-in for GitHub's 
 the auto-merge does being the merges that API is asked for and the log of the run. The live events, the
 environment and the reviewer app's token for the merge are GitHub's: here the secrets are the test's, given
 only to a job in the environment `auto-merge`, and actions/create-github-app-token answers a token the stand-in takes."""
+import functools
 import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from acceptance.ci_tree import PAGES, PLUGIN
 from acceptance.github_stub import MERGE, READ, REPO, REVIEWER, GitHub
-from acceptance.test_ci_pull_request import (block, condition, env_of, interpolate, jobs, mapping, run_script,
+from acceptance.test_ci_pull_request import (Event, block, condition, env_of, interpolate, jobs, mapping, run_script,
                                              scalar, steps)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -116,11 +119,22 @@ def github():
     stub.close()
 
 
+@functools.cache
+def jobs_run(draft: bool) -> dict:
+    """The jobs of tests.yml by name, and how each ends in a green run of a pull request that changes a plugin's requirements alone, which leaves
+    the jobs of the tests nothing to do (CI-05): `success` or `skipped`."""
+    with tempfile.TemporaryDirectory() as folder:
+        event = Event(Path(folder), [f"{PLUGIN}/spec/REQUIREMENTS.md"], draft=draft)
+        names = {key: re.search(r"^    name: (.*)$", job, re.M)[1] for key, job in event.jobs.items()}
+        return {name: "success" if event.runs(key) else "skipped" for key, name in names.items()}
+
+
 def ci(github, number=1, **more):
-    """The tests' run on the pull request's head (a draft's: its unit tests skipped, CI-11), whose title is
+    """The tests' run on the pull request's head (a draft's: its tests skipped, CI-11), whose title is
     the pull request's, as its author writes it."""
     pull = github.pulls[number]
-    more.setdefault("jobs", {"What changed": "success", "Unit tests": "skipped"} if pull["draft"] else ("Unit tests",))
+    ended = more.get("conclusion", "success")
+    more["jobs"] = {**{name: ended if how == "success" else how for name, how in jobs_run(pull["draft"]).items()}, **more.get("jobs", {})}
     github.run(pull["head"]["sha"], pull["title"], branch=pull["head"]["ref"],
                repo=(pull["head"]["repo"] or {"full_name": None})["full_name"], **more)
 
@@ -158,7 +172,7 @@ def test_ci_24_merges_a_pull_request_that_meets_every_condition_with_a_merge_com
 @pytest.mark.parametrize("event", ["workflow_run", "status", "push"])
 def test_ci_24_merges_on_each_event_that_may_bring_the_last_condition(github, tmp_path, event):
     """CI-24: a finished workflow run, a commit status, and a push to the default branch (after which a pull
-    request may change only plugins/, or merge again) each have the pull request looked at."""
+    request may change only plugins/ and web/, or merge again) each have the pull request looked at."""
     assert event in triggers(workflow()), f"the auto-merge does not run on {event}"
     ready(github)
     done = run_auto_merge(github, tmp_path, event=event, sha="d" * 40 if event == "push" else HEAD)
@@ -252,23 +266,35 @@ def test_ci_24_a_request_for_changes_that_is_withdrawn_holds_nothing_off(github,
     assert [n for n, _ in github.merged] == [1], done.log
 
 
-# --- CI-25: only files under plugins/ ---------------------------------------------------------------------
+# --- CI-25: only files under plugins/ and web/ ---------------------------------------------------------------
 
-@pytest.mark.parametrize("path", ["README.md", "agents/claude/agent.json", "plugins", "pluginsx/a", "src/plugins/a",
-                                  ".github/workflows/tests.yml", "Plugins/a"])
+@pytest.mark.parametrize("files", [
+    ["plugins/x/plugin.py", "plugins/y/tests/unit/test_y.py"], [f"{PAGES}/src/App.tsx", f"{PAGES}/package-lock.json"], ["plugins/x/web/X.tsx", f"{PAGES}/src/App.tsx"],
+    ["plugins/x/spec/SECURITY.md", "plugins/x/spec/models/x/x.smt2"], [f"{PAGES}/spec/SECURITY.md", f"{PAGES}/spec/REQUIREMENTS.md"],
+    ["plugins/x/tests/acceptance/ci.json"],
+], ids=["plugins/", "web/", "both", "a plugin's security requirements", "the pages' security requirements", "how a plugin's tests are shared out"])
+def test_ci_25_merges_a_pull_request_of_plugins_and_web_their_spec_folders_included(github, tmp_path, files):
+    ready(github, files=files)
+    done = run_auto_merge(github, tmp_path)
+    assert [n for n, _ in github.merged] == [1], done.log
+
+
+@pytest.mark.parametrize("path", ["README.md", "agents/an-agent/agent.json", "plugins", "web", "pluginsx/a", "webx/a", "web.md", "src/plugins/a", "drivers/web/a",
+                                  "spec/REQUIREMENTS.md", "src/services/a/spec/SECURITY.md", ".github/workflows/tests.yml", "Plugins/a", "Web/a"])
 def test_ci_25_leaves_a_pull_request_that_changes_a_file_elsewhere(github, tmp_path, path):
-    ready(github, files=["plugins/github/plugin.py", path])
+    ready(github, files=["plugins/x/plugin.py", f"{PAGES}/src/App.tsx", path])
     left(github, tmp_path, re.escape(path))
 
 
-@pytest.mark.parametrize("old, new", [("src/a.py", "plugins/x/a.py"), ("plugins/x/a.py", "src/a.py")])
+@pytest.mark.parametrize("old, new", [("src/a.py", "plugins/x/a.py"), ("plugins/x/a.py", "src/a.py"), ("src/a.py", f"{PAGES}/a.py")])
 def test_ci_25_a_renamed_file_counts_with_both_its_paths(github, tmp_path, old, new):
     ready(github, files=[{"filename": new, "previous_filename": old, "status": "renamed"}])
     left(github, tmp_path, "src/a.py")
 
 
-def test_ci_25_a_file_renamed_within_plugins_is_merged(github, tmp_path):
-    ready(github, files=[{"filename": "plugins/x/b", "previous_filename": "plugins/y/b", "status": "renamed"}])
+@pytest.mark.parametrize("old", ["plugins/y/b", f"{PAGES}/b"])
+def test_ci_25_a_file_renamed_within_the_two_is_merged(github, tmp_path, old):
+    ready(github, files=[{"filename": "plugins/x/b", "previous_filename": old, "status": "renamed"}])
     done = run_auto_merge(github, tmp_path)
     assert [n for n, _ in github.merged] == [1], done.log
 
@@ -299,7 +325,7 @@ def test_ci_25_leaves_a_pull_request_whose_list_of_files_is_not_complete(github,
 # --- CI-26: its CI is green --------------------------------------------------------------------------------
 
 def test_ci_26_leaves_a_pull_request_whose_tests_have_not_run(github, tmp_path):
-    """CI-26: a push's green run is not the tests CI-05 and CI-21 name."""
+    """CI-26: a push's green run is not the tests CI-05 names."""
     github.pull(1, HEAD)
     github.run(HEAD, "a commit", event="push")
     github.review(1)
@@ -319,7 +345,8 @@ def test_ci_26_a_check_another_workflow_makes_up_is_not_the_tests(github, tmp_pa
     """CI-26: any workflow of the repository may write a check on the commit, into any run's suite."""
     github.pull(1, HEAD, draft=True)
     ci(github)
-    github.check(HEAD, "Unit tests", "success", suite=github.runs[-1]["check_suite_id"])
+    for name in (n for n, how in jobs_run(False).items() if how != jobs_run(True)[n]):
+        github.check(HEAD, name, "success", suite=github.runs[-1]["check_suite_id"])
     github.pull(1, HEAD)
     github.review(1)
     left(github, tmp_path, "tests")
@@ -331,7 +358,7 @@ FORGED = "#1 into main: x"  # a title that claims to be another run's
 @pytest.mark.parametrize("event", ["base_ref_changed", "automatic_base_change_succeeded"])
 @pytest.mark.parametrize("started", ["before", "after"])
 def test_ci_26_a_run_into_another_base_is_not_the_tests_once_the_base_is_changed(github, tmp_path, event, started):
-    """CI-26: the tests ran into another branch (CI-20: fewer, by whatever tests.yml it holds), then the base
+    """CI-26: the tests ran into another branch (what they change against it, by whatever tests.yml it holds), then the base
     was changed to main, whatever the pull request's title says; a run GitHub starts only after the change may
     still be an earlier event's."""
     github.pull(1, HEAD, base="integration", title=FORGED)
@@ -480,7 +507,7 @@ def test_ci_26_leaves_a_pull_request_with_a_commit_status_that_is_not_success(gi
 def test_ci_26_each_check_counts_by_its_latest_run_and_a_skipped_one_passes(github, tmp_path):
     github.pull(1, HEAD)
     ci(github, conclusion="cancelled")
-    ci(github, jobs={"Unit tests": "success", "Core": "skipped", "Lint": "neutral"})
+    ci(github, jobs={"Unit tests": "success", "Core": "skipped", "Another": "neutral"})
     github.check(HEAD, "an app's check", "failure", app="other")
     github.check(HEAD, "an app's check", "success", app="other")
     github.statuses.append({"sha": HEAD, "context": "deploy/preview", "state": "success"})

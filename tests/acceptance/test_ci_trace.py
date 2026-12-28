@@ -6,7 +6,7 @@ step's: none) in a small repository of their own, the job's result whether every
 The traced repository: `research/assumptions.md` (`| ID | Page | Assumption | Status | Experiment |`, its
 statuses `untested`, `doable`, `not doable`, `inconclusive`), experiments `lab/<NNN>-<slug>/README.md` that
 begin with front matter (`tests: [ASM-nn, …]`, `verdict: confirmed | refuted | inconclusive`), and
-requirements in `spec/REQUIREMENTS.md` and `spec/SECURITY.md` that cite `(PoC: lab/<NNN>-<slug>)`."""
+requirements in the `REQUIREMENTS.md` and `SECURITY.md` of the root's `spec/` and of a component's (CMP-02) that cite `(PoC: lab/<NNN>-<slug>)`."""
 import os
 import shutil
 import subprocess
@@ -21,6 +21,9 @@ WORKFLOWS = REPO / ".github/workflows"
 JOB = "trace"
 
 HEADER = "| ID | Page | Assumption | Status | Experiment |\n|----|------|------------|--------|------------|\n"
+
+
+COMPONENTS = ["plugins/a-plugin", "web", "src/common", "src/services/a_service"]  # one of each depth that a component lies at (CMP-01)
 
 
 def the_job() -> tuple[Path, str]:
@@ -63,6 +66,8 @@ def consistent() -> dict:
         "spec/REQUIREMENTS.md": "# Requirements\n\n- **ORM-01** The store shall keep rows. (PoC: lab/001-orm)\n"
                                 "- **ORM-02** The store shall keep tables.\n",
         "spec/SECURITY.md": "# Security\n\n- **SEC-01** The task runner shall run alone. (PoC: lab/004-task)\n",
+        **{f"{c}/spec/REQUIREMENTS.md": f"# Requirements\n\n- **ITS-0{n}** It shall keep rows. (PoC: lab/001-orm)\n" for n, c in enumerate(COMPONENTS)},
+        **{f"{c}/spec/SECURITY.md": "# Security\n" for c in COMPONENTS},
     }
 
 
@@ -187,9 +192,9 @@ def test_ci_23_an_example_citation_in_a_code_span_cites_nothing(tmp_path):
 def test_ci_23_passes_on_this_repository(tmp_path):
     """CI-23: the repository's own `research/`, `lab/` and requirements, as they are."""
     files = {}
-    for top in ("research", "lab", "spec"):
-        for p in (REPO / top).rglob("*.md") if (REPO / top).is_dir() else ():
-            files[str(p.relative_to(REPO))] = p.read_text()
+    listed = subprocess.run(["git", "ls-files", "research/*.md", "lab/*.md", "spec/*.md", "*/spec/*.md"], cwd=REPO, capture_output=True, text=True, check=True).stdout
+    for p in filter(None, listed.splitlines()):
+        files[p] = (REPO / p).read_text()
     ok, said = check(tmp_path, files)
     assert ok is True, f"the trace check fails on this repository:\n{said}"
 
@@ -279,6 +284,17 @@ BROKEN = [
     "two rows have the same ASM ID",
     *SAME_NUMBER,
 ]
+
+
+@pytest.mark.parametrize("cited", ["lab/009-gone", "lab/002-cache"], ids=["one that does not exist", "a refuted one"])
+@pytest.mark.parametrize("doc", ["REQUIREMENTS.md", "SECURITY.md"])
+@pytest.mark.parametrize("component", COMPONENTS)
+def test_ci_23_fails_where_a_component_s_requirement_cites_an_experiment_that_does_not_confirm_it(tmp_path, component, doc, cited):
+    """CI-23, CMP-02: as the root's do, naming the file."""
+    files = consistent()
+    files[f"{component}/spec/{doc}"] += f"- **ITS-09** It shall cache. (PoC: {cited})\n"
+    ok, said = check(tmp_path, files)
+    assert ok is False and f"{component}/spec/{doc}" in said and cited in said, f"the trace check says of {component}/spec/{doc}:\n{said}"
 
 
 @pytest.mark.parametrize("name", BROKEN)

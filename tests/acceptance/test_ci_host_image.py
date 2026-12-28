@@ -580,9 +580,9 @@ def test_CI_34_nothing_is_pushed_unless_every_other_job_of_the_run_has_succeeded
     """CI-34: the tests, the lint, trace and model checks are the other jobs of the run the push starts: the pushing job waits for each, and runs for no one's failure or cancellation (a job past its time is cancelled)."""
     job = pushing_job()
     others = set(jobs(job.text)) - {job.key}
-    assert {"unit", "core", "plugins-agents", "cross", "web", "image", "lint", "trace", "spec", "changes"} <= others, f"CI-34: the tests and checks run in no job beside it: {others}"
+    assert {"unit", "tests", "web", "installers", "image", "lint", "trace", "architecture", "spec", "changes"} <= others, f"CI-34: the tests and checks run in no job beside it: {others}"
     assert set(job.needs) == others, f"CI-34: it does not wait for {others - set(job.needs)}"
-    assert starts() and starts(results={key: "skipped" for key in ("unit", "core", "plugins-agents", "cross", "web", "image", "spec")}), "CI-34: a job with nothing to test keeps the image back"
+    assert starts() and starts(results={key: "skipped" for key in ("unit", "tests", "web", "installers", "image", "spec")}), "CI-34: a job with nothing to test keeps the image back"
     for key in others:
         for result in ("failure", "cancelled"):
             assert not starts(results={key: result}), f"CI-34: the image is pushed though {key} ended as {result}"

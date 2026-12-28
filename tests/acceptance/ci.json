@@ -1,0 +1,31 @@
+{
+  "token": true,
+  "parts": [
+    {"part": "the services' stack on a host of its own", "take": ["acceptance/test_stack.py"], "dist": "load"},
+    {"part": "the stack's host: whose a container is, and the broker", "take": ["acceptance/test_stack_whose.py", "acceptance/test_stack_broker.py"]},
+    {"part": "the stack's host: VS Code", "take": ["acceptance/test_stack_vscode.py", "acceptance/test_stack_vscode_real.py", "acceptance/test_stack_boundaries.py"]},
+    {"part": "the stack's host: Docker's restart and Sysbox", "take": ["acceptance/test_stack_docker_restart.py"], "dist": "load"},
+    {"part": "the stack's host: runs in containers", "take": ["acceptance/test_stack_runs.py", "acceptance/test_stack_runs_end.py"], "dist": "load"},
+    {"part": "the stack's host: the plugins' processes", "take": ["acceptance/test_stack_plugin_processes.py", "acceptance/test_stack_gcp_vm.py"]},
+    {"part": "the stack's host: the user's executor and the sweep", "take": ["acceptance/test_stack_beside.py"]},
+    {"part": "the stack's host: an agent's sign-in", "take": ["acceptance/test_stack_sign_in.py"]},
+    {"part": "the stack's host: the agents' networks, beside a VPN and Sysbox", "take": ["acceptance/test_stack_agents.py", "acceptance/test_stack_two_networks.py"]},
+    {"part": "the stack's host: tunnels to the credential proxy, and a migration", "take": ["acceptance/test_stack_tunnels.py", "acceptance/test_migration.py"]},
+    {"part": "the stack's host: the networks of 20 runs", "take": ["acceptance/test_stack_many_networks.py"]},
+    {"part": "the stack's host: the stack's volume, and what a migration copies into it", "take": ["acceptance/test_stack_volume.py", "acceptance/test_migration_copy.py"]},
+    {"part": "the stack's host: the migration from the version before", "take": ["acceptance/test_stack_update.py", "acceptance/test_migration_cases.py"], "dist": "load"},
+    {"part": "the stack's host: a migration's copy that does not go through at once", "take": ["acceptance/test_migration_copy_cases.py"], "dist": "load"},
+    {"part": "the installers", "take": ["integration/test_install.py", "acceptance/test_build_cache.py", "acceptance/test_host_prerequisites.py", "acceptance/test_install_host.py", "acceptance/test_install_sh.py", "acceptance/test_logging_installers.py", "acceptance/test_migration_install.py", "acceptance/test_migration_install_host.py", "acceptance/test_services_install.py", "acceptance/test_stack_install.py", "acceptance/test_stack_options.py", "acceptance/test_units.py"], "dist": "load"},
+    {"part": "the host image for the registry", "take": ["acceptance/test_ci_host_image.py"], "dist": "load"},
+    {"part": "the stack's host: the keys, and run.sh", "take": ["acceptance/test_stack_secrets.py", "acceptance/test_stack_run_sh.py"]},
+    {"part": "the compose file's template", "take": ["acceptance/test_stack_file.py"], "dist": "load"},
+    {"part": "the repository's own checks", "take": ["acceptance/test_ci_auto_merge.py", "acceptance/test_ci_lab.py", "acceptance/test_ci_mermaid.py", "acceptance/test_ci_parts.py", "acceptance/test_ci_pull_request.py", "acceptance/test_ci_push.py", "acceptance/test_ci_trace.py", "acceptance/test_code_owners.py", "acceptance/test_core_names_no_plugin.py", "acceptance/test_layers.py", "acceptance/test_logging_code.py", "acceptance/test_logging_container_code.py", "acceptance/test_migration_code.py", "acceptance/test_documented.py", "acceptance/test_plugin_web_dependencies.py", "acceptance/test_service_contracts.py", "acceptance/test_service_files.py", "acceptance/test_storage_layers.py", "acceptance/test_unit_commands.py", "acceptance/test_user_files_code.py"]},
+    {"part": "the web server's image for the registry", "take": ["acceptance/test_ci_web_image.py"], "dist": "load"},
+    {"part": "the stack's host: the web UI", "take": ["acceptance/test_stack_web.py", "acceptance/test_stack_orchestrator.py"]},
+    {"part": "the stack's host: the web UI off loopback and behind the sign-in", "take": ["acceptance/test_stack_web_bind.py", "acceptance/test_stack_web_sign_in.py"]},
+    {"part": "the stack's host: the web UI on the networks of 20 runs", "take": ["acceptance/test_stack_web_networks.py"]},
+    {"part": "the stack's host: the web UI where a name server answers every name", "take": ["acceptance/test_stack_web_names.py"]},
+    {"part": "the web UI's options", "take": ["acceptance/test_web_options.py", "acceptance/test_web_options_sign_in.py", "acceptance/test_stack_file_web.py"], "dist": "load"},
+    {"part": "the rest"}
+  ]
+}

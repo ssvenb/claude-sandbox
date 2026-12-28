@@ -24,7 +24,8 @@ REVIEWER = "agent-sandbox-reviewer-app[bot]"  # as GitHub names the App's review
 TESTS = ".github/workflows/tests.yml"
 OWN = ".github/workflows/auto-merge"  # this workflow, and the one a review starts
 FILES_CAP = 3000  # GitHub lists no more of a pull request's files
-UNIT = "Unit tests"  # tests.yml's job that runs for every pull request that is no draft, and for no draft
+BY_ITSELF = ("plugins/", "web/")  # what a pull request may change to be merged without a person (CI-25), each its spec/ folders included
+READY = "Ready for review, every test run"  # tests.yml's job that runs for every pull request that is no draft, and for no draft, once its other jobs have
 BASE_CHANGED = ("base_ref_changed", "automatic_base_change_succeeded")  # by a person; by GitHub, its base deleted
 PASSED = ("success", "skipped", "neutral")
 
@@ -66,7 +67,7 @@ def listed(path, key=None) -> list:
 
 
 def files_unmet(pull) -> list:
-    """CI-25: the complete list of its files, each of its paths under plugins/."""
+    """CI-25: the complete list of its files, each of its paths under one of BY_ITSELF."""
     files = listed(f"/pulls/{pull['number']}/files")
     unmet = []
     if not files:
@@ -74,9 +75,9 @@ def files_unmet(pull) -> list:
     if len(files) != pull["changed_files"] or len(files) >= FILES_CAP:
         unmet.append(f"the list of its files is not complete ({len(files)} of {pull['changed_files']})")
     paths = [p for f in files for p in (f["filename"], f.get("previous_filename")) if p]
-    outside = [p for p in paths if not p.startswith("plugins/")]
+    outside = [p for p in paths if not p.startswith(BY_ITSELF)]
     if outside:
-        unmet.append(f"it changes {len(outside)} path(s) outside plugins/: {json.dumps(outside[:5])}")
+        unmet.append(f"it changes {len(outside)} path(s) outside {' and '.join(BY_ITSELF)}: {json.dumps(outside[:5])}")
     return unmet
 
 
@@ -147,7 +148,7 @@ def ci_unmet(pull, changed) -> list:
     except Incomplete as e:
         return [str(e)]
     if not tests or tests[-1]["conclusion"] != "success" \
-            or not any(j["name"] == UNIT and j["conclusion"] == "success" for j in jobs):
+            or not any(j["name"] == READY and j["conclusion"] == "success" for j in jobs):
         unmet.append(f"the tests of a pull request that is no draft have not passed in its latest run on {sha}")
     # A run counts beside its checks: between two of its jobs every check there is may have finished, and
     # one that fails to start has none. Another branch's or repository's run is another check, so it hides

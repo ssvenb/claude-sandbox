@@ -18,8 +18,9 @@ WORKFLOW = REPO / ".github/workflows/mermaid.yml"
 ZERO = "0" * 40
 DIAGRAM = "# doc\n\n```mermaid\nflowchart LR\n  a --> b\n```\n"
 DOCS = ["README.md", "docs/a.md", "docs/b.md", "docs/x.md", "docs/i.md", "spec/models/ci/README.md",
-        "spec/models/tokens/README.md"]
-MODELS = {"spec/models/ci/README.md", "spec/models/tokens/README.md"}
+        "spec/models/other/README.md", "plugins/x/spec/models/its/README.md", "src/services/x/spec/models/its/README.md",
+        "lab/001-x/spec/models/its/README.md"]
+MODELS = {"spec/models/ci/README.md", "spec/models/other/README.md", "plugins/x/spec/models/its/README.md", "src/services/x/spec/models/its/README.md"}
 
 
 def git(root, *args) -> str:
@@ -36,7 +37,7 @@ def history(tmp_path) -> Path:
     for f in DOCS:
         (root / f).parent.mkdir(parents=True, exist_ok=True)
         (root / f).write_text(DIAGRAM)
-    (root / "src").mkdir()
+    (root / "src").mkdir(exist_ok=True)
     (root / "src/x.py").write_text("# x\n")
     (root / ".github/workflows").mkdir(parents=True)
     shutil.copy(REPO / ".github/ci.py", root / ".github/ci.py")
@@ -210,7 +211,7 @@ def test_ci_15_a_force_push_parses_only_the_commits_its_old_head_does_not_reach(
 # --- CI-16: a change to the check's workflow re-parses every model's README -------------------------------
 
 def test_ci_16_a_push_changing_the_mermaid_workflow_parses_every_models_readme(tmp_path):
-    """CI-16: a later push changing .github/workflows/mermaid.yml (and docs/a.md)."""
+    """CI-16: the root's and each component's (CMP-02), on a later push changing .github/workflows/mermaid.yml (and docs/a.md)."""
     root = history(tmp_path)
     on(root, "feature", "main")
     before = change(root, "src/x.py")

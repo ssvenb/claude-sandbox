@@ -1,69 +1,34 @@
-"""Acceptance tests of what CI runs on a push (REQUIREMENTS.md, "Tests in CI": CI-01, CI-04, CI-06, CI-08,
-CI-17, CI-18), through the "What changed" job's push step of .github/workflows/tests.yml as CI runs it: its
-script, and the .github/ci.py it calls, in a small repository of its own whose branch (or default
-branch) makes the push's changes; what the step writes to GITHUB_OUTPUT is what the push's jobs run. A
-stand-in `gh` on PATH answers any question to GitHub's API about the open pull requests (none, unless a test
-names them); what a push changes (CI-06) depends on none of them. CI-06's tests push to a bare repository
-of their own, as GitHub holds it, and run the step in a clone of it, as CI's checkout makes it."""
+"""Acceptance tests of what CI runs on a push (REQUIREMENTS.md, "Tests in CI": CI-03, CI-04, CI-06, CI-08 to CI-10, CI-17, CI-18), through
+the "What changed" job's push step of .github/workflows/tests.yml as CI runs it: its script, and the .github/ci.py it calls, in a small
+repository of stand-in components (ci_tree.py) whose branch (or default branch) makes the push's changes; what the step writes to
+GITHUB_OUTPUT is what the push's jobs run (test_ci_pull_request.py runs the jobs). A stand-in `gh` on PATH answers any question to GitHub's API
+about the open pull requests (none, unless a test names them); what a push changes (CI-06) depends on none of them. CI-06's tests push to a bare
+repository of their own, as GitHub holds it, and run the step in a clone of it, as CI's checkout makes it."""
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from acceptance import ci_tree as tree
+from acceptance.ci_tree import AGENT, BROKER, BUILT_ON, CODE, COMMON, EVERY, PAGES, PLUGIN
+from acceptance.test_ci_pull_request import env_of, mapping, run_script, scalar, steps
+from acceptance.test_ci_pull_request import jobs as jobs_of
+
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github/workflows/tests.yml"
-STEP = "- name: The tests this push runs"
-
-# The small repository: a few components of each kind (CI-01), with unit tests pytest's and the page
-# test runner's, acceptance folders, the shared test harness, and files of no component.
-TREE = [
-    "src/broker/x.py", "src/broker/tests/conftest.py", "src/broker/tests/unit/test_a.py",
-    "src/broker/tests/acceptance/test_acc.py",
-    "src/common/y.py", "src/common/tests/unit/test_b.py",
-    "plugins/github/plugin.py", "plugins/github/tests/unit/test_c.py", "plugins/github/tests/unit/w.test.tsx",
-    "plugins/github/tests/acceptance/test_p.py",
-    "agents/claude/agent.py", "agents/claude/tests/unit/test_d.py",
-    "drivers/web/server.py", "drivers/web/tests/unit/test_e.py",
-    "web/src/App.tsx", "web/tests/unit/app.test.ts",
-    "tests/unit/test_architecture.py", "tests/acceptance/test_t.py",
-    "conftest.py", "tests/support/harness.py", "tests/stubs/fake_docker.py",
-    "spec/REQUIREMENTS.md", "spec/check.py", "spec/tests/test_check.py", "spec/tests/acceptance/test_coverage.py",
-    "examples/roles/r.json", "pyproject.toml",
-]
-# Every component's unit tests there (CI-17), and the tests across components'.
-ALL_PYTEST = {"src/broker/tests/unit", "src/common/tests/unit", "plugins/github/tests/unit",
-              "agents/claude/tests/unit", "drivers/web/tests/unit", "tests/unit"}
-ALL_VITEST = {"plugins/github/tests/unit", "web/tests/unit"}
-ACCEPTANCE = ("core", "plugins", "cross", "server", "browser", "image")
+# Every component's unit tests there (CI-17), pytest's and the page test runner's, and the tests across components'.
+ALL_PYTEST = {f"{c}/tests/unit" for c in EVERY - {PAGES}} | {"tests/unit"}
+ALL_VITEST = {f"{PLUGIN}/tests/unit", f"{PAGES}/tests/unit"}
 
 
 def push_step() -> tuple[str, dict]:
     """The push step's script and its env, as the workflow names them."""
-    text = WORKFLOW.read_text()
-    lines = text[text.index(STEP):].splitlines()
-    indent = len(lines[1]) - len(lines[1].lstrip())  # the step's keys
-    env, script, i = {}, [], 1
-    while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) >= indent):
-        line = lines[i]
-        if line.strip() == "env:":
-            i += 1
-            while len(lines[i]) - len(lines[i].lstrip()) > indent:
-                key, value = lines[i].strip().split(":", 1)
-                env[key] = value.strip()
-                i += 1
-            continue
-        if line.strip() == "run: |":
-            i += 1
-            while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > indent):
-                script.append(lines[i][indent + 2:])
-                i += 1
-            continue
-        i += 1
-    assert script, "the push step has no script"
-    return "\n".join(script) + "\n", env
+    [step] = [s for s in steps(jobs_of(WORKFLOW.read_text())["changes"]) if (keys := mapping(s)) and "id" in keys and scalar(s, keys["id"]) == "push"]
+    keys = mapping(step)
+    assert scalar(step, keys["if"]) == "github.event_name == 'push'"
+    return run_script(step), env_of(step, {"github": {"event": {"before": "BEFORE"}}})
 
 
 def git(root, *args):
@@ -78,27 +43,20 @@ def _env(**extra):
     return env
 
 
-def push(tmp_path, changed=(), added=(), default_branch=False) -> dict:
-    """What a push runs whose branch (or the default branch itself) changes these files and adds those:
+def push(tmp_path, changed=(), added=(), removed=(), default_branch=False) -> dict:
+    """What a push runs whose branch (or the default branch itself) changes these files, adds and removes those:
     each output's folders, as the push step writes them to GITHUB_OUTPUT."""
-    root = tmp_path / "repo"
-    for f in [*TREE, ".github/ci.py"]:
-        (root / f).parent.mkdir(parents=True, exist_ok=True)
-        (root / f).write_text("# base\n")
-    shutil.copy(REPO / ".github/ci.py", root / ".github/ci.py")
-    git(root, "init", "-q", "-b", "main")
-    git(root, "add", "-A")
-    git(root, "commit", "-q", "-m", "base")
+    root = history(tmp_path)
     base = git(root, "rev-parse", "HEAD")
     git(root, "update-ref", "refs/remotes/origin/main", base)
     if not default_branch:
         git(root, "checkout", "-q", "-b", "feature")
-    for f in changed:
+    for f in [*changed, *added]:
+        (root / f).parent.mkdir(parents=True, exist_ok=True)
         with open(root / f, "a") as out:
             out.write("# changed\n")
-    for f in added:
-        (root / f).parent.mkdir(parents=True, exist_ok=True)
-        (root / f).write_text("# added\n")
+    for f in removed:
+        (root / f).unlink()
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "the push")
     return run_step(tmp_path, root, "main" if default_branch else "feature", base)
@@ -128,9 +86,10 @@ esac
 def run_step(tmp_path, root, branch, before, pulls=()) -> dict:
     """What the push step writes for a push to `branch` of `root` (checked out at the pushed commit, the
     branches as remote-tracking refs, as CI's checkout has them), its head before the push `before`, while
-    these pull requests (head, base) are open."""
+    these pull requests (head, base) are open: `unit`, `vitest`, `spec`, `image`: lists; and as one, `acceptance`, what the parts of the
+    jobs `tests` and `pages` and the image's are given."""
     script, env = push_step()
-    assert env.get("BEFORE") == "${{ github.event.before }}", env
+    assert env == {"BEFORE": "BEFORE"}, env
     output = tmp_path / "github_output"
     output.write_text("")
     path = f"{fake_gh(tmp_path, pulls)}:{os.environ.get('PATH', '/usr/bin:/bin')}"
@@ -138,131 +97,109 @@ def run_step(tmp_path, root, branch, before, pulls=()) -> dict:
                           env=_env(DEFAULT="main", BEFORE=before, GITHUB_OUTPUT=str(output), GITHUB_REF_NAME=branch,
                                    GITHUB_REPOSITORY="o/r", GH_TOKEN="t", PATH=path))
     assert done.returncode == 0, done.stdout + done.stderr
-    got = {}
-    for line in output.read_text().splitlines():
-        if "=" in line:
-            key, value = line.split("=", 1)
-            got[key] = value.split()
-    return got
+    said = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
+    got = {name: said[name].split() for name in ("unit", "vitest", "spec", "image")}
+    assert said["installers"] == "", "a push runs the installers"
+    given = [w for name in ("tests", "pages") for part in json.loads(said[name]) for w in part["tests"].split() if not w.startswith("--ignore=")]
+    return {**got, "acceptance": given + got["image"]}
 
 
 def acceptance_folders(got) -> list:
-    return [f for name in ACCEPTANCE for f in got.get(f"{name}_acceptance", [])]
+    return got["acceptance"]
+
+
+# --- CI-03, CI-08: the unit tests of what a push changes, and of nothing else ---------------------------------------------
+
+@pytest.mark.parametrize("c", sorted(EVERY))
+def test_ci_03_ci_08_a_push_runs_the_unit_tests_of_the_component_it_changes_alone(tmp_path, c):
+    """CI-03: not those of a component built on it, nor those across components (CI-08); CI-10: no integration or acceptance tests."""
+    got = push(tmp_path, changed=[CODE[c]])
+    assert got["unit"] == [f"{c}/tests/unit"] * (c != PAGES), f"{sorted(BUILT_ON[c])} are built on it: {got}"
+    assert got["vitest"] == [f"{c}/tests/unit"] * (c in (PAGES, PLUGIN)), got
+    assert got["acceptance"] == []
+
+
+@pytest.mark.parametrize("changed", [
+    [CODE[BROKER], f"{PLUGIN}/tests/acceptance/test_acceptance.py"],
+    [f"{BROKER}/tests/integration/test_integration.py"], [f"{BROKER}/README.md"],
+], ids=["a component and another's acceptance folder", "its integration tests", "its README"])
+def test_ci_03_each_file_of_a_component_s_outside_acceptance_and_spec_counts(tmp_path, changed):
+    got = push(tmp_path, changed=changed)
+    assert (got["unit"], got["vitest"]) == ([f"{BROKER}/tests/unit"], []), got
+
+
+def test_ci_08_a_component_s_own_conftest_is_no_shared_harness(tmp_path):
+    got = push(tmp_path, changed=[f"{PLUGIN}/tests/conftest.py"])
+    assert (got["unit"], got["vitest"]) == ([f"{PLUGIN}/tests/unit"], [f"{PLUGIN}/tests/unit"]), got
+
+
+@pytest.mark.parametrize("path", [f"{PLUGIN}/spec/REQUIREMENTS.md", f"{BROKER}/spec/SECURITY.md", f"{PAGES}/spec/models/its/its.smt2"])
+def test_ci_03_a_push_changing_a_component_s_spec_alone_runs_no_tests(tmp_path, path):
+    """CI-03, CI-18: it is a component's file, so none across components either; the model check looks at it (SPEC-10)."""
+    got = push(tmp_path, changed=[path])
+    assert (got["unit"], got["vitest"], got["acceptance"]) == ([], [], []) and got["spec"], got
 
 
 # --- CI-17: a push changing the shared test harness runs every component's unit tests -----------------
 
 @pytest.mark.parametrize("default_branch", [False, True], ids=["a branch", "the default branch"])
-@pytest.mark.parametrize("harness", ["conftest.py", "tests/support/harness.py", "tests/stubs/fake_docker.py"])
-def test_ci_17_a_push_changing_the_shared_harness_runs_the_unit_tests_of_every_component(tmp_path, harness,
-                                                                                       default_branch):
+@pytest.mark.parametrize("harness", ["conftest.py", "tests/support/harness.py", "tests/stubs/fake.py"])
+def test_ci_17_a_push_changing_the_shared_harness_runs_the_unit_tests_of_every_component(tmp_path, harness, default_branch):
     """CI-17: pytest's unit folders and the page test runner's, of every component and across them."""
-    got = push(tmp_path, changed=[harness], default_branch=default_branch)
-    assert set(got["unit"]) == ALL_PYTEST, f"a push changing {harness} runs these unit tests: {got['unit']}"
+    got = push(tmp_path, changed=[harness, CODE[BROKER]], default_branch=default_branch)
+    assert set(got["unit"]) == ALL_PYTEST and len(got["unit"]) == len(ALL_PYTEST), f"a push changing {harness} runs these unit tests: {got['unit']}"
     assert set(got["vitest"]) == ALL_VITEST, f"a push changing {harness} runs these page unit tests: {got['vitest']}"
-
-
-def test_ci_17_a_push_changing_the_harness_and_one_component_runs_every_components_unit_tests(tmp_path):
-    """CI-17 over CI-08: the harness in the push, CI-08 does not hold back the other components'."""
-    got = push(tmp_path, changed=["tests/support/harness.py", "src/broker/x.py"])
-    assert set(got["unit"]) == ALL_PYTEST, got["unit"]
-    assert set(got["vitest"]) == ALL_VITEST, got["vitest"]
-
-
-# --- CI-08: no harness in the push, no unit tests of a component it leaves unchanged ------------------
-
-@pytest.mark.parametrize("changed", [
-    ["src/broker/x.py"],
-    ["src/broker/x.py", "plugins/github/tests/acceptance/test_p.py"],
-    ["src/broker/tests/conftest.py"],  # a component's own conftest.py is no shared harness
-], ids=["a component", "a component and another's acceptance folder", "a component's own conftest.py"])
-def test_ci_08_a_push_changing_only_components_runs_no_unit_tests_of_the_others(tmp_path, changed):
-    """CI-08: the broker's unit tests and the tests across components', nobody else's."""
-    got = push(tmp_path, changed=changed)
-    assert set(got["unit"]) == {"src/broker/tests/unit", "tests/unit"}, got["unit"]
-    assert got["vitest"] == [], got["vitest"]
-
-
-@pytest.mark.parametrize("changed, added", [
-    (["examples/roles/r.json", "src/broker/x.py"], []),
-    (["spec/REQUIREMENTS.md", "src/broker/x.py"], []),
-    (["src/broker/x.py"], ["run.sh"]),
-], ids=["examples/", "spec/", "run.sh"])
-def test_ci_08_a_push_changing_a_component_and_a_file_of_no_component_runs_no_unit_tests_of_the_others(
-        tmp_path, changed, added):
-    """CI-08 (changed): a file of no component outside the harness does not open the other components'."""
-    got = push(tmp_path, changed=changed, added=added)
-    assert set(got["unit"]) == {"src/broker/tests/unit", "tests/unit"}, got["unit"]
-    assert got["vitest"] == [], got["vitest"]
 
 
 # --- CI-18: a push changing a file of no component runs the unit tests across components --------------
 
-@pytest.mark.parametrize("changed, added", [
-    (["examples/roles/r.json"], []),
-    (["spec/REQUIREMENTS.md"], []),
-    (["spec/check.py"], []),
-    (["pyproject.toml"], []),
-    ([".github/ci.py"], []),
-    ([], [".github/workflows/x.yml"]),
-    ([], ["run.sh"]),
-    ([], ["install.sh"]),
-    ([], ["README.md"]),
-], ids=["examples/", "spec/REQUIREMENTS.md", "spec/check.py", "pyproject.toml", ".github/ci.py",
-        ".github/workflows/", "run.sh", "install.sh", "README.md"])
-def test_ci_18_a_push_changing_a_file_of_no_component_runs_the_unit_tests_across_components(
-        tmp_path, changed, added):
+@pytest.mark.parametrize("path", ["examples/roles/r.json", "spec/REQUIREMENTS.md", "spec/check.py", "pyproject.toml", ".github/ci.py", ".github/workflows/new.yml",
+                                  "run.sh", "install.sh", "README.md", "tests/unit/test_links.py", "tests/integration/test_i.py"])
+def test_ci_18_a_push_changing_a_file_of_no_component_runs_the_unit_tests_across_components(tmp_path, path):
     """CI-18: tests/unit, and (CI-08) no component's unit tests."""
-    got = push(tmp_path, changed=changed, added=added)
-    assert got["unit"] == ["tests/unit"], f"a push changing {changed + added} runs these unit tests: {got['unit']}"
-    assert got["vitest"] == [], got["vitest"]
+    got = push(tmp_path, changed=[path])
+    assert (got["unit"], got["vitest"], got["acceptance"]) == (["tests/unit"], [], []), got
 
 
-# --- CI-01: spec/ is no component; its tests run on no push --------------------------------------------
+def test_ci_18_with_a_component_s_file_it_runs_that_component_s_too_and_no_other_s(tmp_path):
+    got = push(tmp_path, changed=["examples/roles/r.json", CODE[BROKER]])
+    assert (set(got["unit"]), got["vitest"]) == ({f"{BROKER}/tests/unit", "tests/unit"}, []), got
+
+
+# --- CI-01: the model check's tests run on no push but in its own job ------------------------------------------
 
 @pytest.mark.parametrize("changed", [
     ["spec/tests/acceptance/test_coverage.py"],
-    ["spec/tests/test_check.py"],
     ["spec/tests/test_check.py", "spec/tests/acceptance/test_coverage.py", "spec/check.py", "spec/REQUIREMENTS.md"],
-], ids=["its acceptance folder", "its tests", "the check and all its tests"])
+], ids=["its acceptance folder", "the check and all its tests"])
 def test_ci_01_a_push_changing_spec_runs_none_of_its_tests(tmp_path, changed):
-    """CI-01 (SPEC-10): the model check's tests in spec/tests/ run in no unit or acceptance job of a push (the
-    model check's own job runs them, SPEC-10)."""
+    """CI-01: the model check's tests in spec/tests/ run in no unit or acceptance job of a push (its own job runs them, SPEC-10)."""
     got = push(tmp_path, changed=changed)
-    named = {key: folders for key, folders in got.items() if any(f.startswith("spec") for f in folders)}
-    assert not named, f"a push changing {changed} runs the model check's tests: {named}"
-    assert set(got["unit"]) <= {"tests/unit"} and got["vitest"] == [], got  # CI-18 runs tests/unit
+    assert not [f for key in ("unit", "vitest", "acceptance") for f in got[key] if f.startswith("spec")], got
+    assert set(got["unit"]) <= {"tests/unit"} and got["spec"] == ["all"], got  # CI-18 runs tests/unit
 
 
-def test_ci_01_a_push_changing_spec_and_a_component_runs_only_the_components_tests(tmp_path):
-    """CI-01: spec/ adds nothing to what the component's change runs (CI-03)."""
-    got = push(tmp_path, changed=["spec/tests/acceptance/test_coverage.py", "src/broker/x.py"])
-    assert set(got["unit"]) == {"src/broker/tests/unit", "tests/unit"}, got["unit"]
-    assert acceptance_folders(got) == [], acceptance_folders(got)
+# --- CI-04, CI-09, CI-10: an acceptance/ folder runs on a push that changes it -------------------------------------
 
-
-# --- CI-04: only a component's acceptance/ folder runs on a push -------------------------------------
-
-@pytest.mark.parametrize("path, job, folder", [
-    ("src/broker/tests/acceptance/test_acc.py", "core", "src/broker/tests/acceptance"),
-    ("plugins/github/tests/acceptance/test_p.py", "plugins", "plugins/github/tests/acceptance"),
-    ("tests/acceptance/test_t.py", "cross", "tests/acceptance"),
+@pytest.mark.parametrize("path, folder", [
+    *((f"{c}/tests/acceptance/test_acceptance.py", f"{c}/tests/acceptance") for c in sorted(EVERY - {PAGES})),
+    (f"{PAGES}/tests/e2e/acceptance/test_acceptance.py", f"{PAGES}/tests/e2e/acceptance"),
+    ("tests/acceptance/test_t.py", "tests/acceptance"), ("tests/real/acceptance/test_r.py", "tests/real/acceptance"),
+    ("tests/e2e/acceptance/test_e.py", "tests/e2e/acceptance"),
 ])
-def test_ci_04_a_push_changing_a_components_acceptance_folder_runs_it(tmp_path, path, job, folder):
-    """CI-04: the folder, in the job of its component, and no other."""
+def test_ci_04_a_push_changing_an_acceptance_folder_runs_it_and_nothing_else(tmp_path, path, folder):
+    """CI-04: the folder and no other; CI-09: no unit tests."""
     got = push(tmp_path, changed=[path])
-    assert got[f"{job}_acceptance"] == [folder], got
-    assert acceptance_folders(got) == [folder], got
+    assert (got["acceptance"], got["unit"], got["vitest"]) == ([folder], [], []), got
 
 
-@pytest.mark.parametrize("changed, added", [
-    ([], ["examples/tests/acceptance/test_x.py"]),
-    ([], ["docs/acceptance/test_y.py"]),
-], ids=["under examples/", "under a folder of no component"])
-def test_ci_04_a_push_changing_an_acceptance_folder_of_no_component_runs_none(tmp_path, changed, added):
-    """CI-04: an acceptance/ folder outside every component (CI-01) is no component's: no job runs it."""
-    got = push(tmp_path, changed=changed, added=added)
-    assert acceptance_folders(got) == [], f"a push changing {changed + added} runs: {acceptance_folders(got)}"
+@pytest.mark.parametrize("changes", [
+    {"added": ["examples/tests/acceptance/test_x.py"]},
+    {"added": ["docs/acceptance/test_y.py"]},
+    {"removed": [f"{BROKER}/tests/acceptance/test_acceptance.py"]},
+], ids=["under examples/", "under a folder of no component", "a folder that is gone after it"])
+def test_ci_04_an_acceptance_folder_of_no_component_or_no_longer_there_runs_none(tmp_path, changes):
+    assert push(tmp_path, **changes)["acceptance"] == []
 
 
 # --- CI-06: what a push changes, against the branch's head before the push ------------------------------
@@ -274,18 +211,15 @@ def test_ci_04_a_push_changing_an_acceptance_folder_of_no_component_runs_none(tm
 
 INTEG = "integ"
 ZERO = "0" * 40  # github.event.before of a new branch
-BROKER, COMMON, AGENT = "src/broker/x.py", "src/common/y.py", "agents/claude/agent.py"
-BROKER_ACC = "src/broker/tests/acceptance/test_acc.py"
-UNIT = {BROKER: "src/broker/tests/unit", COMMON: "src/common/tests/unit", AGENT: "agents/claude/tests/unit"}
+BROKERS, COMMONS, AGENTS = CODE[BROKER], CODE[COMMON], CODE[AGENT]
+BROKER_ACC = f"{BROKER}/tests/acceptance/test_acceptance.py"
+UNIT = {CODE[c]: f"{c}/tests/unit" for c in (BROKER, COMMON, AGENT)}
 
 
 def history(tmp_path) -> Path:
     """The small repository on `main`, its one commit the base every branch starts from."""
     root = tmp_path / "repo"
-    for f in [*TREE, ".github/ci.py"]:
-        (root / f).parent.mkdir(parents=True, exist_ok=True)
-        (root / f).write_text("# base\n")
-    shutil.copy(REPO / ".github/ci.py", root / ".github/ci.py")
+    tree.write(root)
     git(root, "init", "-q", "-b", "main")
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "base")
@@ -347,11 +281,11 @@ def test_ci_06_a_later_push_to_a_branch_takes_what_it_changes_against_the_branch
     not."""
     root = history(tmp_path)
     on(root, "feature", "main")
-    before = change(root, BROKER, BROKER_ACC)
+    before = change(root, BROKERS, BROKER_ACC)
     publish(tmp_path, root)
-    change(root, COMMON)
+    change(root, COMMONS)
     got = ci_push(tmp_path, root, "feature", before, pulls)
-    assert units(got) == {UNIT[COMMON]}, f"a later push changing {COMMON} alone runs the unit tests of {units(got)}"
+    assert units(got) == {UNIT[COMMONS]}, f"a later push changing {COMMONS} alone runs the unit tests of {units(got)}"
     assert acceptance_folders(got) == [], f"a later push leaving {BROKER_ACC} alone runs {acceptance_folders(got)}"
 
 
@@ -360,29 +294,29 @@ def test_ci_06_a_push_to_another_branch_than_the_default_takes_what_it_changes_a
     request's base and its merge base with main is main's head."""
     root = history(tmp_path)
     on(root, INTEG, "main")
-    before = change(root, COMMON)
+    before = change(root, COMMONS)
     publish(tmp_path, root)
-    change(root, BROKER)
+    change(root, BROKERS)
     got = ci_push(tmp_path, root, INTEG, before)
-    assert units(got) == {UNIT[BROKER]}, f"a push to {INTEG} changing {BROKER} runs the unit tests of {units(got)}"
+    assert units(got) == {UNIT[BROKERS]}, f"a push to {INTEG} changing {BROKERS} runs the unit tests of {units(got)}"
 
 
 @pytest.mark.parametrize("commits", [2, 25], ids=["two commits", "25 commits, more than the push event lists"])
 def test_ci_06_a_new_branchs_push_takes_every_file_its_commits_change(tmp_path, commits):
     """CI-06: a new branch (the event's head before it all zeros), cut from `integ` (which changed
     src/common, already pushed): its commits are those no branch head reaches, the first changing
-    src/broker, the others agents/claude; integ's commit is none of them, whatever number the push brings."""
+    src/broker, the others the agent; integ's commit is none of them, whatever number the push brings."""
     root = history(tmp_path)
     on(root, INTEG, "main")
-    change(root, COMMON)
+    change(root, COMMONS)
     publish(tmp_path, root)
     on(root, "feature", INTEG)
-    change(root, BROKER)
+    change(root, BROKERS)
     for _ in range(commits - 1):
-        change(root, AGENT)
+        change(root, AGENTS)
     got = ci_push(tmp_path, root, "feature", ZERO)
-    assert units(got) == {UNIT[BROKER], UNIT[AGENT]}, \
-        f"a new branch off {INTEG} whose commits change {BROKER} and {AGENT} runs the unit tests of {units(got)}"
+    assert units(got) == {UNIT[BROKERS], UNIT[AGENTS]}, \
+        f"a new branch off {INTEG} whose commits change {BROKERS} and {AGENTS} runs the unit tests of {units(got)}"
 
 
 def test_ci_06_a_new_branch_with_no_commit_of_its_own_changes_nothing(tmp_path):
@@ -390,7 +324,7 @@ def test_ci_06_a_new_branch_with_no_commit_of_its_own_changes_nothing(tmp_path):
     nothing, and runs no unit tests and no acceptance folder."""
     root = history(tmp_path)
     on(root, INTEG, "main")
-    change(root, COMMON, BROKER_ACC)
+    change(root, COMMONS, BROKER_ACC)
     publish(tmp_path, root)
     on(root, "feature", INTEG)
     got = ci_push(tmp_path, root, "feature", ZERO)
@@ -400,36 +334,36 @@ def test_ci_06_a_new_branch_with_no_commit_of_its_own_changes_nothing(tmp_path):
 
 def test_ci_06_a_new_branchs_merge_commit_counts_what_it_changes_against_its_first_parent(tmp_path):
     """CI-06: `feature`, new, off `integ` (src/common), changes src/broker, then merges main, which changed
-    agents/claude after it: the merge changes agents/claude against its first parent; main's and integ's
+    the agent after it: the merge changes the agent against its first parent; main's and integ's
     own commits are no commit of the push."""
     root = history(tmp_path)
     on(root, INTEG, "main")
-    change(root, COMMON)
+    change(root, COMMONS)
     on(root, "main")
-    change(root, AGENT)
+    change(root, AGENTS)
     publish(tmp_path, root)
     on(root, "feature", INTEG)
-    change(root, BROKER)
+    change(root, BROKERS)
     git(root, "merge", "-q", "--no-ff", "-m", "merge main", "main")
     got = ci_push(tmp_path, root, "feature", ZERO)
-    assert units(got) == {UNIT[BROKER], UNIT[AGENT]}, \
+    assert units(got) == {UNIT[BROKERS], UNIT[AGENTS]}, \
         f"a new branch with a merge of main (first parent: its own commit) runs the unit tests of {units(got)}"
 
 
 def test_ci_06_a_force_push_takes_the_commits_its_old_head_does_not_reach(tmp_path):
-    """CI-06: `feature` was pushed with two commits (src/broker, then agents/claude); the force-push
+    """CI-06: `feature` was pushed with two commits (src/broker, then the agent); the force-push
     replaces the second with one changing src/common. The old head, reachable from no branch any more and
     absent from CI's clone, still counts as a head before the push: src/broker's commit is no commit of
     this push."""
     root = history(tmp_path)
     on(root, "feature", "main")
-    change(root, BROKER)
-    before = change(root, AGENT)
+    change(root, BROKERS)
+    before = change(root, AGENTS)
     publish(tmp_path, root)
     git(root, "reset", "-q", "--hard", "HEAD~1")
-    change(root, COMMON)
+    change(root, COMMONS)
     got = ci_push(tmp_path, root, "feature", before)
-    assert units(got) == {UNIT[COMMON]}, f"a force-push replacing one commit with one changing {COMMON} runs {units(got)}"
+    assert units(got) == {UNIT[COMMONS]}, f"a force-push replacing one commit with one changing {COMMONS} runs {units(got)}"
 
 
 def test_ci_06_a_force_push_after_a_rebase_takes_the_rebased_commits_alone(tmp_path):
@@ -438,13 +372,13 @@ def test_ci_06_a_force_push_after_a_rebase_takes_the_rebased_commits_alone(tmp_p
     changes src/broker alone."""
     root = history(tmp_path)
     on(root, INTEG, "main")
-    change(root, COMMON)
+    change(root, COMMONS)
     on(root, "feature", "main")
-    before = change(root, BROKER)
+    before = change(root, BROKERS)
     publish(tmp_path, root)
     git(root, "rebase", "-q", INTEG)
     got = ci_push(tmp_path, root, "feature", before)
-    assert units(got) == {UNIT[BROKER]}, f"a force-push of feature rebased onto {INTEG} runs the unit tests of {units(got)}"
+    assert units(got) == {UNIT[BROKERS]}, f"a force-push of feature rebased onto {INTEG} runs the unit tests of {units(got)}"
 
 
 def test_ci_06_a_new_branchs_root_commit_counts_every_file_of_it(tmp_path):
@@ -454,8 +388,8 @@ def test_ci_06_a_new_branchs_root_commit_counts_every_file_of_it(tmp_path):
     publish(tmp_path, root)
     git(root, "checkout", "-q", "--orphan", "pages")
     git(root, "rm", "-q", "-r", "--cached", ".")
-    git(root, "add", "src/broker/x.py", "src/broker/tests/unit/test_a.py", ".github/ci.py")
+    git(root, "add", BROKERS, f"{BROKER}/tests/unit/test_unit.py", ".github/ci.py")
     git(root, "commit", "-q", "-m", "root")
     git(root, "clean", "-q", "-fdx")
     got = ci_push(tmp_path, root, "pages", ZERO)
-    assert units(got) == {UNIT[BROKER]}, f"a new branch whose root commit holds {BROKER} runs the unit tests of {units(got)}"
+    assert units(got) == {UNIT[BROKERS]}, f"a new branch whose root commit holds {BROKERS} runs the unit tests of {units(got)}"

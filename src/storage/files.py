@@ -37,7 +37,7 @@ PLACES = {
     ("sandbox", "containers"): "sessions/{0}/{1}.log",
     ("sandbox", "tied"): "sessions/runs/{0}/tied.json",
     ("sandbox", "run-records"): "runs/{0}.json",
-    ("sandbox", "offers"): "{0}.json",
+    ("sandbox", "offers"): "sessions/{0}.json",
     ("agent", "homes"): "agent/runs/{0}/home.json",
     ("plugin-data", "run-entries"): "plugin-data/runs/{1}/entries/{0}/{2}",
     ("plugin-data", "entries"): "plugin-data/plugins/{0}/{1}",

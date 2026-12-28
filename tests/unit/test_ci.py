@@ -147,26 +147,35 @@ def repo(tmp_path, monkeypatch):
     return git, commit
 
 
-def test_changed_takes_the_push_against_the_head_before_it(repo):
+@pytest.fixture
+def since(monkeypatch):
+    """since(branch, last): what a push to `branch` changes where `last` is its last commit whose run finished, None for none."""
+    def ask(branch, last):
+        monkeypatch.setattr(ci, "last_finished", lambda branch_, chooses: last)
+        return ci.changed(branch, "What changed")
+    return ask
+
+
+def test_changed_takes_the_push_against_the_last_commit_whose_run_finished(repo, since):
     git, commit = repo
     commit("a.txt")
     git("update-ref", "refs/remotes/origin/main", "HEAD")
     before = commit("b.txt")
     commit("c.txt")
-    assert ci.changed("main", before) == ["c.txt"]
+    assert since("main", before) == ["c.txt"]
 
 
-def test_changed_on_a_new_branch_takes_the_commits_no_other_head_reaches(repo):
+def test_changed_on_a_new_branch_takes_the_commits_no_other_head_reaches(repo, since):
     git, commit = repo
     commit("a.txt")
     git("update-ref", "refs/remotes/origin/main", "HEAD")
     git("checkout", "-q", "-b", "feature")
     commit("b.txt")
     commit("c.txt")
-    assert sorted(ci.changed("feature", "0" * 40)) == ["b.txt", "c.txt"]
+    assert sorted(since("feature", None)) == ["b.txt", "c.txt"]
 
 
-def test_changed_after_a_force_push_takes_the_commits_the_old_head_does_not_reach(repo):
+def test_changed_after_a_force_push_takes_the_commits_the_old_head_does_not_reach(repo, since):
     git, commit = repo
     commit("a.txt")
     git("update-ref", "refs/remotes/origin/main", "HEAD")
@@ -174,32 +183,43 @@ def test_changed_after_a_force_push_takes_the_commits_the_old_head_does_not_reac
     old = commit("old.txt")
     git("reset", "-q", "--hard", "main")
     commit("new.txt")
-    assert ci.changed("feature", old) == ["new.txt"]
+    assert since("feature", old) == ["new.txt"]
 
 
-def test_changed_keeps_a_non_ascii_file_name_unquoted(repo):
+def test_changed_keeps_a_non_ascii_file_name_unquoted(repo, since):
     git, commit = repo
     commit("a.txt")
     git("update-ref", "refs/remotes/origin/main", "HEAD")
     before = git("rev-parse", "HEAD")
     commit("spec/Übersicht.md")
-    assert ci.changed("main", before) == ["spec/Übersicht.md"]
+    assert since("main", before) == ["spec/Übersicht.md"]
     git("checkout", "-q", "-b", "feature")
-    assert ci.changed("feature", "") == ["spec/Übersicht.md"]
+    assert since("feature", None) == ["spec/Übersicht.md"]
 
 
-def test_changed_with_no_other_head_takes_every_commit_a_root_one_with_all_its_files(repo):
+def test_changed_with_no_other_head_takes_every_commit_a_root_one_with_all_its_files(repo, since):
     git, commit = repo
     commit("a.txt", "d/b.txt")
     commit("c.txt")
-    assert sorted(ci.changed("main", "")) == ["a.txt", "c.txt", "d/b.txt"]
+    assert sorted(since("main", None)) == ["a.txt", "c.txt", "d/b.txt"]
 
 
-def test_changed_with_an_unreachable_old_head_warns_and_takes_more_not_fewer(repo, capsys):
+def test_changed_with_an_unreachable_last_commit_warns_and_takes_more_not_fewer(repo, since, capsys):
     git, commit = repo
     commit("a.txt")
     git("update-ref", "refs/remotes/origin/main", "HEAD")
     git("checkout", "-q", "-b", "feature")
     commit("b.txt")
-    assert ci.changed("feature", "1" * 40) == ["b.txt"]
+    assert since("feature", "1" * 40) == ["b.txt"]
     assert "::warning::" in capsys.readouterr().err
+
+
+def test_the_last_commit_whose_run_finished_is_none_that_was_cancelled_or_failed_before_it_chose(monkeypatch):
+    """CI-06: what a cancelled run left untested the next one tests."""
+    def run(sha, conclusion, status="completed"):
+        return {"id": sha, "head_sha": sha, "status": status, "conclusion": conclusion}
+    runs = [run("e", None, "in_progress"), run("d", "cancelled"), run("c", "failure"), run("b", "failure"), run("a", "success")]
+    jobs = {"c": "failure", "b": "success"}  # how the job that chooses the tests ended
+    monkeypatch.setenv("GITHUB_WORKFLOW_REF", "o/r/.github/workflows/tests.yml@refs/heads/x")
+    monkeypatch.setattr(ci, "github", lambda path, **asked: {"workflow_runs": runs} if path.endswith("/runs") else {"jobs": [{"name": "What changed", "conclusion": jobs[path.split("/")[-2]], "steps": []}]})
+    assert ci.last_finished("x", "What changed") == "b"

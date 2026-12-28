@@ -470,9 +470,10 @@ def test_ci_54_a_ready_pr_changing_a_file_of_the_root_s_runs_the_tests_across_co
     assert ready(tmp_path, path) == ACROSS
 
 
-@pytest.mark.parametrize("path", ["README.md", "examples/README.md", "spec/REQUIREMENTS.md", "spec/check.py", "spec/models/root/root.smt2"])
+@pytest.mark.parametrize("path", ["README.md", "examples/README.md", "spec/REQUIREMENTS.md", "spec/check.py", "spec/models/root/root.smt2",
+                                  "research/page.md", "research/measured.py", "lab/001-x/run.sh"])
 def test_ci_54_a_document_of_the_root_s_runs_no_tests(tmp_path, path):
-    """CI-54: a Markdown file of no component, and what lies in the root's spec/."""
+    """CI-54: a Markdown file of no component, and what lies in the root's spec/, in lab/ or in research/."""
     assert ready(tmp_path, path, meanwhile=()) == {}
 
 
@@ -595,7 +596,7 @@ def asked(*args) -> list:
 ])
 def test_spec_10_a_change_of_a_spec_folder_runs_the_model_check_for_it(tmp_path, path, wanted, event):
     """SPEC-10: of a component's, the check of that component, with each model of the root's that names a section of the changed file; of the
-    root's, the root's (with every component's: SPEC-50 has no way to ask for the root's alone). Not the check's own tests."""
+    root's, that of every `spec/` folder. Not the check's own tests."""
     assert checks(Event(tmp_path, [path], event)) == (wanted, False)
 
 

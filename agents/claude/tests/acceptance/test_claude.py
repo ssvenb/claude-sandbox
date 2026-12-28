@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.test_agent_settings import auth_of, container_stage, provider_plugin
+from acceptance.machine import auth_of, container_stage, provider_plugin
 from acceptance.services import settings_of
 
 SESSION = "5a4db0c0-0000-4000-8000-0000000a1b2c"  # what the run 0a1b2c's conversation is called

@@ -16,7 +16,7 @@ import pytest
 from support.harness import REPO, git
 
 RUN_ID, RUN_DATE = "0a1b2c", "20261214"
-OWN = f"claude-code/{RUN_DATE}-{RUN_ID}"  # the run's own branch as the core names it (SET-78), handed as RUN_BRANCH
+OWN = f"an-agent/{RUN_DATE}-{RUN_ID}"  # the run's own branch as the core names it (SET-78), handed as RUN_BRANCH
 KEPT = f"kept/20261130-{RUN_ID}"  # a run's branch the core hands that git-workspace's own naming would never give
 HOOKS = REPO / "plugins/git-workspace/bin/hooks"
 
@@ -78,7 +78,7 @@ def started(sb, relocated, origin):
         if not repo and not ws.exists():
             git("init", "-q", ws, cwd=sb.tmp)
         stage = relocated("git-workspace", {"/workspace": ws}, RUN_ID=RUN_ID, RUN_DATE=RUN_DATE,
-                          **{"AGENT": "claude", "RESUME": "0", **core, **host.env, **({"TARGET_BRANCH": target} if target else {}), **env},
+                          **{"AGENT": "an-agent", "RESUME": "0", **core, **host.env, **({"TARGET_BRANCH": target} if target else {}), **env},
                           after=after)
         return stage, ws
     return run
@@ -127,7 +127,7 @@ def test_GW_03_a_resumed_runs_repo_with_commits_stays_on_its_branch(started, sb)
 def test_GW_04_a_new_runs_branch_is_RUN_BRANCH_not_a_name_of_its_own(started, origin):
     """GW-04, GW-20: RUN_BRANCH kept/20261130-<RUN_ID> (not what <prefix>/<RUN_DATE>-<RUN_ID> would
     give), the group's BRANCH_PREFIX team: the run's branch is kept/20261130-<RUN_ID>, cut from main;
-    no team/… nor claude-code/… branch is made."""
+    no team/… nor an-agent/… branch is made."""
     stage, ws = started({}, BRANCH_PREFIX="team", RUN_BRANCH=KEPT)
     stage.ok()
     assert head(ws) == (origin["main"], KEPT)
@@ -163,12 +163,12 @@ def identity(ws):
 
 @pytest.mark.parametrize("repo", [True, False])
 def test_GW_06_else_the_agents_own_name_and_email(started, repo):
-    """GW-06, SET-22: no userName, userEmail nor BRANCH_PREFIX: the agent's own name and email (claude's git
-    userName; its userEmail, else claude@sandbox.local), with a repo or without."""
-    git_of = json.loads((REPO / "agents/claude/agent.json").read_text())["git"]
+    """GW-06, SET-22: no userName, userEmail nor BRANCH_PREFIX: the agent's own name and email (its manifest's git
+    userName; its userEmail, else an-agent@sandbox.local), with a repo or without."""
+    git_of = json.loads((REPO / "tests/stubs/agents/an-agent/agent.json").read_text())["git"]
     stage, ws = started({}, repo=repo)
     stage.ok()
-    assert identity(ws) == (git_of["userName"], git_of.get("userEmail") or "claude@sandbox.local")
+    assert identity(ws) == (git_of["name"], git_of.get("userEmail") or "an-agent@sandbox.local")
 
 
 # --- GW-07, GW-20: a resumed run -------------------------------------------------------------------
@@ -185,10 +185,10 @@ def briefing(stage, ws):
 
 
 def test_GW_07_a_resumed_run_checks_out_RUN_BRANCH_and_is_briefed_it_resumes(started, origin, sb):
-    """GW-07: resumed, origin has the run's branch RUN_BRANCH claude-code/20261201-<RUN_ID> (the name
+    """GW-07: resumed, origin has the run's branch RUN_BRANCH an-agent/20261201-<RUN_ID> (the name
     the core kept, of the day the run was created): checked out as it was, and the agent briefed
     that it resumes the run on it, naming its open pull request."""
-    earlier = f"claude-code/20261201-{RUN_ID}"
+    earlier = f"an-agent/20261201-{RUN_ID}"
     pushed = pushed_branch(origin, earlier)
     gh_with_pull_request(sb, earlier)
     stage, ws = started({"plugins": {"git-workspace": {"baseBranch": "trunk"}}}, RESUME="1", RUN_BRANCH=earlier)
@@ -222,7 +222,7 @@ def test_GW_07_without_a_pull_request_none_is_named(started, origin, sb):
 def test_GW_20_a_resumed_run_that_never_pushed_cuts_its_branch_afresh(started, origin):
     """GW-20: resumed, origin has no branch of RUN_BRANCH's name (it never pushed): RUN_BRANCH cut
     afresh from the base branch, as for a new run."""
-    pushed_branch(origin, "claude-code/20261201-ffffff")  # another run's
+    pushed_branch(origin, "an-agent/20261201-ffffff")  # another run's
     stage, ws = started({"plugins": {"git-workspace": {"baseBranch": "trunk"}}}, RESUME="1")
     stage.ok()
     assert head(ws) == (origin["trunk"], OWN)
@@ -323,7 +323,7 @@ def test_GW_11_its_denied_push_paths_still_apply(started, sb):
 
 # --- GW-14, GW-23: the branch guard's hooks, as git runs them --------------------------------------
 
-BRANCH = "claude-code/20260102-abc123"
+BRANCH = "an-agent/20260102-abc123"
 BASE = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 GUARDED = {**BASE, "AGENT_BRANCH": BRANCH,  # what agent-init.sh exports when the branch guard is on

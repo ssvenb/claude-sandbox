@@ -31,6 +31,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from support.harness import FakeDocker
+from acceptance import on_its_own
 from acceptance.services import agents_creates
 
 from acceptance.checkout import checkout
@@ -373,3 +374,5 @@ def faketime(sb):
                                      "NO_FAKE_STAT": "1"})
     env.set = lambda offset: file.write_text(offset + "\n")
     return env
+
+standins = on_its_own.standins("plugins/token-auth")

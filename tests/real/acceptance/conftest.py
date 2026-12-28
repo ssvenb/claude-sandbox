@@ -4,10 +4,11 @@ import shutil
 
 import pytest
 
-from support.harness import REPO
+from support.harness import REPO, load
 
 from acceptance.checkout import AGENTS, IGNORE, checkout
-from acceptance.interfaces_fixtures import Configured, credentials_service, machine, pytest_runtest_call  # noqa: F401
+from acceptance.interfaces_fixtures import Configured, credentials_service, pytest_runtest_call  # noqa: F401
+from acceptance.machine import Machine, registry  # noqa: F401
 from acceptance.services_fixtures import cred as stood_in_cred, settings_of  # noqa: F401
 
 
@@ -35,3 +36,12 @@ def cred(stood_in_cred):  # noqa: F811
         shutil.copytree(REPO / part, stood_in_cred.copy.root / part, ignore=IGNORE)
     (settings_of(stood_in_cred.sb) / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     return stood_in_cred
+
+
+@pytest.fixture
+def machine(sb, short_tmp):
+    """This machine (tests/acceptance/machine.py) with an authentication and, where it has one, a login of each shipped agent's; its runs are claude's unless the test says otherwise."""
+    its = {name: load(f"agents/{name}/tests/acceptance/conftest.py") for name in ("claude", "copilot", "deepseek")}
+    made = Machine(sb, short_tmp, "claude", {k: v for one in its.values() for k, v in one.ENTRIES.items()}, {name: one.LOGIN for name, one in its.items() if hasattr(one, "LOGIN")})
+    made.groups["work"] = {"agentProfile": "main"}  # the group names no agent
+    return made

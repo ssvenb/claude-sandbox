@@ -8,7 +8,7 @@ import shutil
 
 import pytest
 
-from acceptance.test_agent_settings import provider_plugin
+from acceptance.machine import provider_plugin
 
 needs_node = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 V4_PRO, FLASH = "deepseek-v4-pro", "deepseek-v4-flash"  # of what the SDK's stand-in offers

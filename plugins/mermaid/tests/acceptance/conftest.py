@@ -8,7 +8,10 @@ import subprocess
 import types
 
 import pytest
+from support.standins import AN_AGENT, ANOTHER_AGENT
 from support.harness import REPO, FakeDocker
+from acceptance import on_its_own
+from acceptance.checkout import TOK
 from acceptance.services import settings_of
 
 PLUGIN = REPO / "plugins/mermaid"
@@ -37,24 +40,23 @@ def show(tmp_path):
 
 
 @pytest.fixture
-def run_sh(sb, short_tmp):
+def run_sh(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by name
     """run(agent, groups): run.sh as the session daemon starts it, of project group "test", as role
     "r", whose roles.json entry has `groups` as its groupSettings (None: none at all), agent `agent`:
     the finished run (.returncode, .said) and the plugins it ran (.plugins: the container's
     ENABLED_PLUGINS)."""
     from interfaces.driver.host import runs
+    on_its_own.a_checkout(sb, "plugins/mermaid", credentials_service)
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     auth = settings_of(sb) / "auth.json"
-    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}, "ds": {"type": "api-key", "key": "k"},
-                                "cp": {"type": "copilot-token", "token": "c"}}))
+    auth.write_text(json.dumps({**TOK, "other": {"type": "another-agent-token", "token": "c"}}))
     auth.chmod(0o600)
     settings_of(sb)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
 
     def run(agent, groups):
         config = {"agentVersion": "1.2.3", "agent": agent,
-                  "agents": {"claude": {"homeMount": False, "auth": "tok"}, "copilot": {"homeMount": False, "auth": "cp"},
-                             "deepseek": {"auth": "ds"}}}
+                  "agents": {AN_AGENT: {"mount": False, "auth": "tok"}, ANOTHER_AGENT: {"auth": "other"}}}
         sb.config(config)
         roles_file = settings_of(sb) / "roles.json"
         roles = json.loads(roles_file.read_text()) if roles_file.exists() else {}
@@ -75,3 +77,5 @@ def run_sh(sb, short_tmp):
 
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+
+standins = on_its_own.standins("plugins/mermaid")

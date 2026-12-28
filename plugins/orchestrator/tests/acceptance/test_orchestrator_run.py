@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 from support.harness import REPO, FakeDocker
+from acceptance import on_its_own
+from acceptance.checkout import BASE, TOK
 from acceptance.services import (ADDRESSES, PORTS, StandIn, addresses, agents_creates, host_environment, manifest, needs_services, prepare, settings_of,
                                  shown, where_to_look)
 
@@ -22,7 +24,6 @@ from acceptance.delegation_service import DRIVER_UNIT, Container, Delegating, ne
 
 from interfaces.driver.host import runs
 
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
 
 def orchestrator(**settings):
@@ -42,12 +43,13 @@ def orchestrates_only():
 
 
 @pytest.fixture
-def run_sh(sb, short_tmp):
+def run_sh(sb, short_tmp, credentials_service):
     needs_services()
+    on_its_own.a_checkout(sb, "plugins/orchestrator", credentials_service)
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     auth = settings_of(sb) / "auth.json"
-    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    auth.write_text(json.dumps(TOK))
     auth.chmod(0o600)
     settings_of(sb)
 

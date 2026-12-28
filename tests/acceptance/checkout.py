@@ -99,6 +99,17 @@ def handed_little(root: Path) -> None:
     new.replace(file)
 
 
+def by_default(root: Path) -> Path:
+    """The agent of a group that names none (SET-48) is the stand-in in the checkout `root`: the sandbox's own settings there."""
+    own = root / "src/interfaces/driver/host/kernel.json"
+    said = json.loads(own.read_text())
+    for setting in said["settings"]:
+        if setting["key"] == "agent":
+            setting["default"] = AN_AGENT
+    own.write_text(json.dumps(said))
+    return own
+
+
 def stood_in(dest: Path) -> Checkout:
     """One with the stand-in plugins and agents (tests/stubs/) in place of this checkout's, copies that a test may change and add to; the agent of a
     group that names none (SET-48) is the stand-in."""
@@ -107,10 +118,5 @@ def stood_in(dest: Path) -> Checkout:
         shutil.rmtree(part)
         shutil.copytree(stubs, part, ignore=IGNORE)
     handed_little(made.root)
-    own = made.root / "src/interfaces/driver/host/kernel.json"  # the sandbox's own settings
-    said = json.loads(own.read_text())
-    for setting in said["settings"]:
-        if setting["key"] == "agent":
-            setting["default"] = AN_AGENT
-    own.write_text(json.dumps(said))
+    by_default(made.root)
     return made

@@ -10,7 +10,7 @@ from acceptance.services import BLOCKS, PORTS
 
 
 def sibling_takes(stage) -> list:
-    """What a sibling of the run (dev-server's demo) is handed of upstream-proxy's: spec lines."""
+    """What a sibling of the run (a demo's container) is handed of upstream-proxy's: spec lines."""
     return list(stage.spec.spec_of("upstream-proxy"))
 
 

@@ -24,6 +24,9 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
+from support.standins import AN_AGENT, ANOTHER_AGENT
+from acceptance import on_its_own
+from acceptance.checkout import TOK
 from acceptance.credproxy import Door
 from acceptance.services import STATE, agents_creates, settings_of
 
@@ -401,7 +404,7 @@ def upx():
 
 
 @pytest.fixture
-def run_sh(sb, short_tmp):
+def run_sh(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by name
     """run.sh as the session daemon starts it (runs.command()), its docker a stand-in, and an agent
     run(agent, plugin_settings): the finished run (its stdout, stderr, status) and the sandbox's
     create body (None where it made none)."""
@@ -410,18 +413,17 @@ def run_sh(sb, short_tmp):
     from support.harness import FakeDocker
 
     from interfaces.driver.host import runs
+    on_its_own.a_checkout(sb, "plugins/upstream-proxy", credentials_service)
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     auth = settings_of(sb) / "auth.json"
-    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}, "ds": {"type": "api-key", "key": "k"},
-                                "cp": {"type": "copilot-token", "token": "c"}}))
+    auth.write_text(json.dumps({**TOK, "other": {"type": "another-agent-token", "token": "c"}}))
     auth.chmod(0o600)
     settings_of(sb)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
 
     def run(agent: str, settings: dict | None):
         config = {"agentVersion": "1.2.3", "agent": agent,
-                  "agents": {"claude": {"homeMount": False, "auth": "tok"}, "copilot": {"homeMount": False, "auth": "cp"},
-                             "deepseek": {"auth": "ds"}}}
+                  "agents": {AN_AGENT: {"mount": False, "auth": "tok"}, ANOTHER_AGENT: {"auth": "other"}}}
         if settings is not None:
             config["plugins"] = {"upstream-proxy": settings}
         sb.config(config)
@@ -432,3 +434,5 @@ def run_sh(sb, short_tmp):
     return run
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+
+standins = on_its_own.standins("plugins/upstream-proxy")

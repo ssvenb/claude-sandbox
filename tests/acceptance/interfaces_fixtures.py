@@ -172,4 +172,3 @@ def own_checkout(sb, credentials_service):  # noqa: F811  the fixture, by name
 
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
-from acceptance.test_agent_settings import machine  # noqa: E402,F401  the fixture, as it is

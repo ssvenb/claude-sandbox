@@ -2,8 +2,7 @@
 Agents › copilot).
 
     machine     this machine's settings and a run on them, as a driver starts it (the sandbox's run:
-                runs.command()), `docker` stood in for: tests/acceptance/test_agent_settings.py's,
-                as it is
+                runs.command()), `docker` stood in for: tests/acceptance/machine.py's
     https       HTTPS servers of the test's (`.answer[(host, method, path)] = (status, body)`), reached
                 through an HTTPS proxy of the test's (`.env`: HTTPS_PROXY and the CA to trust), which
                 records each request (`.seen`): GitHub's API
@@ -16,9 +15,18 @@ import os
 import pytest
 
 from acceptance.credproxy import Proxy, Upstream
+from acceptance.machine import Login, Machine
 from acceptance.https_hosts import https  # noqa: F401 — the fixture, as it is
 from acceptance.services import needs_services
-from acceptance.test_agent_settings import machine  # noqa: F401 — the fixture, as it is
+
+LOGIN = Login(".copilot", {"config.json": {"theme": "dark", "lastLoggedInUser": {"host": "https://github.com", "login": "me"},
+                                           "copilotTokens": {"https://github.com:me": "gho_login-secret"}}}, "homeMount", "homeDir")
+ENTRIES = {"ctok": {"type": "copilot-token", "token": "copilot-secret-one"}}
+
+
+@pytest.fixture
+def machine(sb, short_tmp):
+    return Machine(sb, short_tmp, "copilot", ENTRIES, {"copilot": LOGIN})
 
 
 # --- the credential proxy on a run's routes --------------------------------------------------------

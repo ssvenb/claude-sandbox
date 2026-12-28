@@ -6,7 +6,7 @@ import socket
 import pytest
 from support.harness import git
 
-TOKENS = {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}
+TOKENS = {"a-github-provider": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}
 REPO_URL = "https://github.com/o/r.git"
 
 
@@ -52,10 +52,10 @@ def test_GH_03_TOK_69_a_project_groups_run_gets_its_github_tokens_mounted_too(ru
 
 @pytest.mark.parametrize("plugins", [
     {},  # no provider of github-app tokens enabled
-    {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}},  # the view's, never a run's
+    {"a-github-provider": {"groupTokens": [{"kind": "github-app", "auth": "coder"}]}},  # the view's, never a run's
 ], ids=["no-provider", "host-tokens-only"])
 def test_GH_11_without_a_github_app_token_for_the_run_no_github_token_is_mounted(run, plugins):
-    """GH-11; GH-22: a group's `hostTokens` (the configuration without a role's) never reach a run's container."""
+    """GH-11; GH-22: a group's `groupTokens` (the configuration without a role's) never reach a run's container."""
     done = run(config(**plugins))
     assert done.returncode == 0, done.stderr
     assert not {"github-token", "github-token-all", "github-permissions"} & set(done.seen or {})
@@ -157,7 +157,7 @@ def test_GH_11_without_github_token_gh_and_git_get_nothing_and_the_agent_is_told
 
 # --- the project's view ---------------------------------------------------------------------------------
 
-POLL = {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}
+POLL = {"a-github-provider": {"groupTokens": [{"kind": "github-app", "auth": "coder"}]}}
 OPEN = [{"number": 3, "title": "t", "url": "u3", "headRefName": "feature/x", "headRefOid": "c3", "isDraft": False,
          "statusCheckRollup": [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE"}]}]
 
@@ -174,7 +174,7 @@ def test_GH_12_the_projects_view_lists_its_open_pull_requests_with_their_ci_and_
     assert {r[2] for r in github.requests} == {"tok"}  # with the view's token
 
 
-@pytest.mark.parametrize("plugins", [{}, {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}],
+@pytest.mark.parametrize("plugins", [{}, {"a-github-provider": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}],
                          ids=["no-provider", "role-tokens-only"])
 def test_GH_21_PLG_35_without_a_token_for_the_view_each_sources_call_fails_saying_so_and_why(sb, github, viewed, plugins):
     """GH-21, PLG-35, POLL-12: no github-app token is configured for the project: each source's first
@@ -206,7 +206,7 @@ def test_GH_24_a_project_without_a_repo_lists_nothing_and_adds_no_note(sb, githu
 
 def unlisted(said):
     """Nothing is listed, and the start box says that the branches could not be: it does where the view
-    says why (`branches_error`) and where it has no `branches` (web/src/pages/Dashboard.tsx)."""
+    says why (`branches_error`) and where it has no `branches` (the dashboard's)."""
     assert said["run_items"] == [] and said["lists"] == [], said
     assert said.get("branches_error") or "branches" not in said, said
 

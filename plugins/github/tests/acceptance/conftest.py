@@ -1,6 +1,6 @@
 """Fixtures of the github plugin's acceptance tests: a run end to end (the driver interface's run, as a
 session starts it: runs.command()) against the stand-in docker, with support.plugins' `github` (a
-stand-in GitHub API, and token-auth's github-app minter stood in for: its token "tok", the
+stand-in GitHub API, and a provider of github-app tokens: its token "tok", the
 authentication "coder"), and gh and git in the container (support.plugins' `relocated`)."""
 import json
 import os
@@ -13,9 +13,10 @@ from support.harness import FakeDocker, load
 from support.poll import write_whole
 
 from interfaces.driver.host import runs
+from acceptance import on_its_own
+from acceptance.checkout import BASE, TOK, by_default
 from acceptance.services import agents_creates, needs_services, settings_of
 
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
 # The sandbox's container, stood in for: what the run mounted at /run/credentials (each file's text),
 # copied to $SEEN before the "container" ends.
@@ -34,6 +35,7 @@ json.dump(seen, open(os.environ["SEEN"], "w"))
 @pytest.fixture
 def github(github, sb):  # noqa: F811  support.plugins', by name
     """support.plugins' `github`, its settings directory one beside HOME (settings_of())."""
+    by_default(github.checkout.root)
     github.key = settings_of(sb) / "auth-files/coder/privateKey"
     return github
 
@@ -45,7 +47,7 @@ def run(sb, short_tmp, github):
     (sb.tmp / "seen.py").write_text(SEEN)
     sb.docker(on_start=f'"{sys.executable}" -I "{sb.tmp / "seen.py"}"\n')
     auth = settings_of(sb) / "auth.json"
-    auth.write_text(json.dumps({**json.loads(auth.read_text()), "tok": {"type": "claude-token", "token": "t"}}))
+    auth.write_text(json.dumps({**json.loads(auth.read_text()), **TOK}))
     auth.chmod(0o600)
     sb.env.update(TMPDIR=str(short_tmp), SEEN=str(sb.tmp / "seen.json"))
 
@@ -132,7 +134,7 @@ def wrapper(sb, creds):
 # The github plugin's providers of `forge.create-branch` and `forge.merge` (PLG-55), as a driver asks for
 # them: the driver interface's `views.provided(project, name, arg)` (PLG-56, PLG-58), which has the
 # polling service of HOME (started as its container starts it, from the test's checkout) run the one enabled
-# provider as an action; token-auth's github-app minter answering HOST_TOKEN for the group's hostTokens
+# provider as an action; the stand-in provider's minter answering HOST_TOKEN for the group's groupTokens
 # entry (TOK-56); and GitHub, a stand-in (RestGitHub) at GITHUB_API_URL, which answers GitHub's REST API,
 # these calls and no others (any other: 404 Not Found):
 #
@@ -154,7 +156,7 @@ import socket  # noqa: E402
 import threading  # noqa: E402
 import types  # noqa: E402
 
-HOST_TOKEN = "ghs_hostTokensSecret0123456789"
+HOST_TOKEN = "ghs_groupTokensSecret0123456789"
 OWNER, NAME = "o", "app"
 MAIN_HEAD = "a" * 40
 INTEGRATION = "lead/20261210-abc123"  # the base the forge operations are asked about here
@@ -366,7 +368,7 @@ def forge(sb, github, short_tmp, monkeypatch, request):
 
     w = types.SimpleNamespace(tmp=sb.tmp, github=gh, host_token=HOST_TOKEN, main_head=MAIN_HEAD, integration=INTEGRATION)
     w.group = {"plugins": {"github": {"enabled": True},
-                           "token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}}
+                           "a-github-provider": {"groupTokens": [{"kind": "github-app", "auth": "coder"}]}}}
     w.project = {"group": "work", "repo": f"https://github.com/{OWNER}/{NAME}"}
 
     def write():
@@ -404,3 +406,5 @@ from acceptance.services import credentials_service, pytest_runtest_call  # noqa
 
 hub = load("plugins/github/tests/acceptance/hub.py").hub  # the stand-in world of the plugin's sources
 worker = load("plugins/github/tests/acceptance/hub.py").worker  # a source's job worker, its clock the test's
+
+standins = on_its_own.standins("plugins/github")

@@ -3,271 +3,27 @@ and reasoning effort, › Mounts and ownership, and SECURITY.md › Settings ›
 (SET-02..04, 07..12, 35, 36, 43, 44, 48..52, 54, 55, 59, 60, 66..75), through the sandbox's run: the
 run process every driver starts (runs.command(): what run.sh, the web UI and the orchestrator run),
 with this machine's settings written where they belong (settings.json, groups/<name>.json, roles.json,
-the project's file) and `docker` stood in for (tests/stubs/fake_docker.py; image_docker.py beside this
-file where images must stay between runs). What the container then does with what it was handed is
+the project's file) and `docker` stood in for (tests/stubs/fake_docker.py; tests/acceptance/image_docker.py where images must stay between runs). What the container then does with what it was handed is
 the agent's container stage (launch.sh, agent-init.sh) and chat bridge (chat.mjs), run as the boot runs
 them. What only the image shows (the agent's uid, SET-36, SET-74) is tests/e2e/acceptance's.
-
-The npm registry is never reached unless a test says so: HTTPS_PROXY points at a port nobody listens
-on, or at a proxy of the test's that records what was asked of it.
 """
 import json
 import os
 import shutil
-import socket
-import subprocess
 import sys
-import threading
 import time
 import urllib.request
 from pathlib import Path
 
 import pytest
-from support.harness import REPO, FakeDocker
+from support.harness import REPO
 
-from interfaces.driver.host import runs
-from acceptance.checkout import checkout
-from acceptance.services import agents_creates, reachable, settings_of
+from acceptance.machine import auth_of, container_stage, provider_plugin
 
 HERE = Path(__file__).resolve().parent
 SHIPPED = sorted(p.parent.name for p in (REPO / "agents").glob("*/agent.json"))
-NOWHERE = f"http://{reachable()}:9"  # a proxy nobody listens on, and not on loopback, at which no run is started (USR-15): the registry, GitHub's API, unreachable
 PLACEHOLDERS = ("ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "COPILOT_GITHUB_TOKEN", "COPILOT_API_URL",
                 "COPILOT_DEBUG_GITHUB_API_URL")
-
-
-class Done:
-    """What a run did: its exit status, what it said, and what it asked of Docker."""
-
-    def __init__(self, proc, calls, routes):
-        self.code, self.out = proc.returncode, proc.stdout + proc.stderr
-        self.calls = calls
-        self.routes = routes  # the credential proxy's routes while the container ran: {instance: [route]}
-
-    @property
-    def creates(self):
-        return [c[2] for c in agents_creates(self.calls)]
-
-    @property
-    def builds(self):
-        return [c for c in self.calls if c[0] == "build"]
-
-    @property
-    def env(self) -> dict:
-        """The container's environment (the last create)."""
-        assert self.creates, f"no container was created (exit {self.code}):\n{self.out}"
-        return dict(e.split("=", 1) for e in self.creates[-1]["Env"])
-
-    @property
-    def binds(self) -> list:
-        assert self.creates, f"no container was created (exit {self.code}):\n{self.out}"
-        return self.creates[-1]["HostConfig"].get("Binds") or []
-
-    def bind_of(self, target: str):
-        """The host path mounted at `target`, or None."""
-        found = [b.split(":")[0] for b in self.binds if b.split(":")[1] == target]
-        return found[0] if found else None
-
-    @property
-    def build_args(self) -> dict:
-        """The last build's --build-arg values."""
-        assert self.builds, f"nothing was built (exit {self.code}):\n{self.out}"
-        build = self.builds[-1]
-        return dict(build[i + 1].split("=", 1) for i, a in enumerate(build) if a == "--build-arg")
-
-    def while_running(self, path) -> Path:
-        """`path`, a per-run copy on this machine, as it was while the container ran."""
-        root, seen = self.state
-        return seen / Path(path).relative_to(root)
-
-    def ok(self):
-        assert self.code == 0, f"exit {self.code}\n{self.out}"
-        return self
-
-    @property
-    def refusal(self) -> str:
-        """What the run said it refused (its ❌ lines)."""
-        return "\n".join(line for line in self.out.splitlines() if "❌" in line)
-
-    def refused(self, *words):
-        assert self.code != 0, f"expected a refusal, got exit 0\n{self.out}"
-        assert not self.creates, f"refused, yet a container was created:\n{self.out}"
-        for word in words:
-            assert word in self.refusal, f"{word!r} not said in the refusal:\n{self.out}"
-        return self
-
-
-class Machine:
-    """This machine's settings for the sandbox, written where each belongs before every run: the
-    sandbox's (settings.json: its project groups, each agent's login and profiles), each project
-    group's (groups/<name>.json), the roles' (roles.json), the project's file; and its auth.json."""
-
-    def __init__(self, sb, short_tmp):
-        self.sb = sb
-        sb.docker()
-        sb.env.update(TMPDIR=str(short_tmp), HTTPS_PROXY=NOWHERE, https_proxy=NOWHERE, NO_PROXY="", no_proxy="")
-        auth = settings_of(sb) / "auth.json"
-        auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "claude-secret-one"},
-                                    "tok2": {"type": "claude-token", "token": "claude-secret-two"},
-                                    "ctok": {"type": "copilot-token", "token": "copilot-secret-one"},
-                                    "dkey": {"type": "api-key", "key": "deepseek-secret-one"}}))
-        auth.chmod(0o600)
-        self.checkout = None  # a checkout of the test's own, once it adds a plugin or an agent (own())
-        self.settings = {"groups": ["work"], "agents": {
-            "claude": {"homeMount": False, "profiles": [{"name": "main", "auth": "tok", "agentVersion": "1.2.3"}]}}}
-        self.groups = {"work": {"agentProfile": "main"}}
-        self.roles = {}
-        self.project = {"group": "work"}
-        self.fresh_docker = True
-
-    # --- what the settings say -------------------------------------------------------------------
-
-    def agent(self, name: str) -> dict:
-        """This machine's settings of agent `name` (.agents["<name>"]), made where there are none."""
-        return self.settings["agents"].setdefault(name, {})
-
-    def profiles(self, agent: str, *profiles) -> None:
-        self.agent(agent)["profiles"] = list(profiles)
-
-    def login(self, agent: str = "claude", directory: Path = None) -> Path:
-        """Agent's login on this machine: homeMount on, and its config directory (`directory`, else
-        the default ~/.claude or ~/.copilot) holding a login and some settings."""
-        home = directory or self.sb.home / (".claude" if agent == "claude" else ".copilot")
-        home.mkdir(parents=True, exist_ok=True)
-        if agent == "claude":
-            (home / "settings.json").write_text(json.dumps({"env": {"KEPT": "k", "MY_FLAG": "0"}}))
-            (home / ".credentials.json").write_text(json.dumps(
-                {"claudeAiOauth": {"accessToken": "login-secret", "refreshToken": "r", "expiresAt": 4102444800000}}))
-        else:
-            (home / "config.json").write_text(json.dumps({
-                "theme": "dark", "lastLoggedInUser": {"host": "https://github.com", "login": "me"},
-                "copilotTokens": {"https://github.com:me": "gho_login-secret"}}))
-        (home / "marker").write_text(str(home))
-        self.agent(agent)["homeMount"] = True
-        if directory:
-            self.agent(agent)["homeDir"] = str(directory)
-        return home
-
-    def write(self) -> None:
-        sb = self.sb
-        groups = settings_of(sb) / "groups"
-        groups.mkdir(exist_ok=True)
-        for old in groups.glob("*.json"):
-            old.unlink()
-        for name, data in self.groups.items():
-            (groups / f"{name}.json").write_text(json.dumps(data))
-        for name, data in {"settings": self.settings, "roles": self.roles}.items():
-            (settings_of(sb) / f"{name}.json").write_text(json.dumps(data))
-        (sb.tmp / "project.json").write_text(json.dumps(self.project))
-        sb.env.update(PROJECT_CONFIG_FILE=str(sb.tmp / "project.json"))
-
-    def own(self):
-        """The checkout runs start from, made the test's own (acceptance/checkout.py): the sandbox runs
-        plugin and agent code only from its checkout (SEC-28)."""
-        if self.checkout is None:
-            self.checkout = checkout(self.sb.tmp / "checkout")
-        return self.checkout
-
-    # --- a run -----------------------------------------------------------------------------------
-
-    def run(self, *args, timeout=90, **env) -> Done:
-        """The sandbox's run, as a driver starts it, with these settings."""
-        self.write()
-        if self.fresh_docker:  # a Docker of no images: every run builds, its build args to see
-            self.sb.docker()
-        fake = FakeDocker(self.sb.tmp / "fake-docker")
-        (fake.dir / "calls.jsonl").unlink(missing_ok=True)
-        seen = self.sb.tmp / "routes-seen"
-        shutil.rmtree(seen, ignore_errors=True)
-        seen.mkdir()
-        # While the container runs: what the services keep, the credential proxy's routes among it, and the per-run copies of the agents' config directories, as the container has them.
-        (fake.dir / "on-start").write_text(
-            f'cp -a "{self.sb.home}/.local/state/claude-sandbox" "{seen}/state" 2>/dev/null\ntrue\n')
-        command = self.checkout.command if self.checkout else runs.command()
-        proc = subprocess.run([*command, *args], cwd=self.sb.cwd, env=self.sb._env(env),
-                              capture_output=True, text=True, timeout=timeout, check=False)
-        routes = {}
-        # What the credential proxy kept of the open run as the container ran (ARCHITECTURE.md, the services' collections: `runs`): its route sets, wherever in the record they are.
-        for f in sorted((seen / "state/credproxy/runs").glob("*/run.json")):
-            for route in routes_in(json.loads(f.read_text())):
-                routes.setdefault(route["name"], route)
-        done = Done(proc, fake.calls(), routes)
-        done.state = (self.sb.home / ".local/state/claude-sandbox", seen / "state")
-        return done
-
-
-def routes_in(value) -> list:
-    """The routes in a record: each object with a route's name and upstream."""
-    if isinstance(value, dict) and {"name", "upstream"} <= set(value):
-        return [value]
-    return [r for v in (value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()) for r in routes_in(v)]
-
-
-@pytest.fixture
-def machine(sb, short_tmp):
-    return Machine(sb, short_tmp)
-
-
-def auth_of(done: Done, route: str) -> dict:
-    """The credentials the credential proxy adds on `route`: {"source": "token", "credential": NAME}
-    or {"source": "login", …}."""
-    assert route in done.routes, f"no route {route!r} was served: {sorted(done.routes)}\n{done.out}"
-    return done.routes[route]["auth"]["options"]
-
-
-class Registry:
-    """An HTTPS proxy of the test's: records each CONNECT it is asked (host:port), then either
-    hangs up (`hang` False: the registry unreachable) or never answers (`hang` True)."""
-
-    def __init__(self, hang=False):
-        self.asked, self.hang = [], hang
-        self.server = socket.socket()
-        self.server.bind((reachable(), 0))
-        self.server.listen(16)
-        self.url = f"http://{reachable()}:{self.server.getsockname()[1]}"
-        self.held = []
-        threading.Thread(target=self._serve, daemon=True).start()
-
-    def _serve(self):
-        while True:
-            try:
-                conn, _ = self.server.accept()
-            except OSError:
-                return
-            data = b""
-            conn.settimeout(5)
-            try:
-                while b"\r\n\r\n" not in data:
-                    chunk = conn.recv(4096)
-                    if not chunk:
-                        break
-                    data += chunk
-            except OSError:
-                pass
-            line = data.split(b"\r\n", 1)[0].decode(errors="replace").split()
-            if len(line) >= 2:
-                self.asked.append((line[0], line[1]))
-            if self.hang:
-                self.held.append(conn)
-            else:
-                conn.close()
-
-    def close(self):
-        self.server.close()
-        for conn in self.held:
-            conn.close()
-
-
-@pytest.fixture
-def registry():
-    made = []
-
-    def make(hang=False):
-        made.append(Registry(hang))
-        return made[-1]
-    yield make
-    for r in made:
-        r.close()
 
 
 # --- SET-02, SET-72: the agent CLI's version ----------------------------------------------------
@@ -330,7 +86,7 @@ def test_set72_an_unreachable_registry_leaves_the_version_the_sessions_image_has
     9.9.9 then); now the profile pins none and the registry is unreachable: the run leaves the CLI at
     9.9.9: it does not rebuild the image with another version (none: npm's latest) of it."""
     machine.fresh_docker = False  # image_docker.py: the images stay from one run to the next
-    sb.stub("docker", f'exec "{sys.executable}" "{HERE / "image_docker.py"}" "$@"\n')
+    sb.stub("docker", f'exec "{sys.executable}" "{REPO / "tests/acceptance/image_docker.py"}" "$@"\n')
     machine.profiles("claude", {"name": "main", "auth": "tok", "agentVersion": "9.9.9"})
     first = machine.run().ok()
     assert first.build_args["AGENT_VERSION"] == "9.9.9"
@@ -357,13 +113,6 @@ def test_set03_a_profiles_auth_is_what_claude_code_runs_with_even_with_the_login
     assert auth_of(done, "anthropic") == {"source": "token", "credential": "tok"}
     assert done.env["CLAUDE_CODE_OAUTH_TOKEN"] == "proxied-on-the-host"
     assert "claude-secret-one" not in json.dumps(done.calls) and "login-secret" not in json.dumps(done.calls)
-
-
-def provider_plugin(machine) -> None:
-    """`creds` added to the run's checkout beside the shipped plugins: it brings the agent's credentials
-    (agent_auth_provide) and mounts nothing."""
-    machine.own().plugin("creds", {"name": "creds", "description": "Brings the agent's credentials."},
-                         "def register(api):\n    api.on_start(lambda run: run.agent_auth_provide())\n")
 
 
 def test_set03_a_profiles_auth_wins_over_a_plugin_that_brings_the_credentials(machine, sb):
@@ -540,13 +289,6 @@ def test_set44_with_the_login_mounted_and_no_auth_copilot_runs_on_the_login_thro
 
 
 # --- SET-55: the profile's environment variables ------------------------------------------------
-
-def container_stage(sb, env: dict, snippet: str):
-    """The agent's container stage `snippet`, sourced as the boot's agent stage does, with the
-    container's environment `env` (what the run handed Docker)."""
-    handed = {k: v for k, v in env.items() if k not in ("HOME", "PATH")}
-    return sb.sh(snippet, **handed)
-
 
 def test_set55_the_profiles_env_is_what_claude_code_runs_with_over_the_copied_settings(machine, sb):
     """SET-55: the profile's env reaches Claude Code's settings (~/.claude/settings.json's env), over

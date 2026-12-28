@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.services import until, settings_of
-from acceptance.test_agent_settings import auth_of, container_stage, provider_plugin
+from acceptance.machine import auth_of, container_stage, provider_plugin
 
 SESSION = "sandbox-0a1b2c"
 USER = ("api.github.com", "GET", "/copilot_internal/user")

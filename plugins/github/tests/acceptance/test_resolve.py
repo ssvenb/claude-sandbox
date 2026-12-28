@@ -3,7 +3,7 @@ first message an issue's Resolve starts a session with, as the project's view (t
 issues, composed by the polling service) hands it to the page."""
 import re
 
-POLL = {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}
+POLL = {"a-github-provider": {"groupTokens": [{"kind": "github-app", "auth": "coder"}]}}
 
 
 def test_WEB_45_resolve_tells_the_agent_to_read_the_issue_with_its_comments_ask_then_fix_and_close_it(sb, github, viewed):
@@ -14,7 +14,7 @@ def test_WEB_45_resolve_tells_the_agent_to_read_the_issue_with_its_comments_ask_
     sb.config({"repo": "https://github.com/o/r", "plugins": {"github": {"enabled": True}, **POLL}})
     github.issues = [{"number": 7, "title": "A bug", "url": "https://github.com/o/r/issues/7"}]
     said = viewed()
-    assert said["lists"], f"no issues listed (the view's token is the group's hostTokens', TOK-56): {said['notes']}"
+    assert said["lists"], f"no issues listed (the view's token is the group's groupTokens', TOK-56): {said['notes']}"
     assert len(said["lists"][0]["items"]) == 1, said
     [issue] = said["lists"][0]["items"]
     start = issue["start"]

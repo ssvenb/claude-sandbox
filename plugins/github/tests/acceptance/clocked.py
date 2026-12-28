@@ -2,7 +2,7 @@
 seconds its clock is ahead of the machine's, read at each look at the clock, so a test moves a job worker's clock
 (hub.py's Worker) while it runs. Both of Python's clocks move, the wall's (`time.time`, `datetime.now`) and the
 monotonic one, as they do for a process whose machine lets that time pass: a test holds the code to neither.
-A script of this folder's, not libfaketime, which CI installs for token-auth's tests alone."""
+A script of this folder's, not libfaketime, which CI installs for another's tests alone."""
 import datetime
 import runpy
 import sys

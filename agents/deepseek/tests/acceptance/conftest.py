@@ -1,9 +1,16 @@
 """Fixtures of the deepseek agent's acceptance tests (REQUIREMENTS.md › Agents › deepseek).
 
     machine     this machine's settings and a run on them, as a driver starts it (the sandbox's run:
-                runs.command()), `docker` stood in for: tests/acceptance/test_agent_settings.py's,
-                as it is
+                runs.command()), `docker` stood in for: tests/acceptance/machine.py's
 """
-from acceptance.test_agent_settings import machine  # noqa: F401 — the fixture, as it is
+import pytest
 
-from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+from acceptance.machine import Machine
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: F401  the credentials service's daemon in a test's HOME
+
+ENTRIES = {"dkey": {"type": "api-key", "key": "deepseek-secret-one"}}
+
+
+@pytest.fixture
+def machine(sb, short_tmp):
+    return Machine(sb, short_tmp, "deepseek", ENTRIES)

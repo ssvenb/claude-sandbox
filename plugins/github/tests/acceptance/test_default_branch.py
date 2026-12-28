@@ -16,7 +16,7 @@ import urllib.request
 
 import pytest
 
-POLL = {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}
+POLL = {"a-github-provider": {"groupTokens": [{"kind": "github-app", "auth": "coder"}]}}
 DEFAULT = "trunk-of-r"  # the repo's default branch: a name no other part of the view would give
 BRANCHES = [{"name": n, "target": {"committedDate": d}} for n, d in (  # as GitHub's GraphQL lists them
     ("feature/x", "2026-12-18T10:00:00Z"), (DEFAULT, "2026-12-17T10:00:00Z"), ("release/1", "2026-12-16T10:00:00Z"))]

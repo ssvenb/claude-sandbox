@@ -1,0 +1,28 @@
+{
+  "name": "a-published-driver",
+  "description": "A stand-in for the tests: a driver that is published, by a server of its own or a sign-in in front of that.",
+  "networks": {"pages": {"isolated": true}, "signed": {"isolated": true}, "front": {}},
+  "containers": {
+    "a-published-driver": {"command": ["main.py", "--behind", "@PAGES@"], "networks": ["services", "pages"], "relay": true},
+    "a-server": {
+      "image": "claude-sandbox-web-server", "recipe": "server/Dockerfile", "takes": ["pages", "plugins/*/web"],
+      "networks": ["pages"], "asked": ["true"]
+    },
+    "sign-in": {
+      "image": "registry.example.com/sign-in:v1@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "command": ["--config=/run/sign-in/settings.cfg"], "networks": ["front", "signed"], "after": ["a-server"],
+      "environment": {"SSL_CERT_DIR": "/run/sign-in/none"},
+      "handed": {"settings": "/run/sign-in/settings.cfg", "authorities": "/run/sign-in/authorities.crt", "certificate": "/run/sign-in/tls.crt", "key": "/run/sign-in/tls.key"}
+    }
+  },
+  "published": {
+    "asks": "a-published-driver", "container": "a-server", "port": 8080, "network": "front",
+    "signIn": {"container": "sign-in", "port": 4180, "network": "signed"},
+    "arguments": {"address": "--at", "port": "--at-port", "demo_ports": "--open", "names": "--named"}
+  },
+  "flags": [
+    {"name": "--shown-at", "value": "HOST", "option": "a-published-driver.address", "excludes": ["--shown-behind"], "help": "where it is reached"},
+    {"name": "--shown-port", "value": "N", "option": "a-published-driver.port", "help": "at which port"},
+    {"name": "--shown-behind", "value": "HOST", "option": "a-published-driver.sign_in.host", "excludes": ["--shown-at"], "help": "behind a sign-in"}
+  ]
+}

@@ -140,7 +140,7 @@ def box(short_tmp):
 
 def test_a_sandbox_is_created_owned_started_and_streams_its_stdio(box):
     (box.tmp / "w").mkdir()
-    cid = box.op("sandbox.create", {"name": "sandbox-abc123", "image": "claude-agent:claude", "interactive": True, "env": {"A": "1"},
+    cid = box.op("sandbox.create", {"name": "sandbox-abc123", "image": "claude-agent:an-agent", "interactive": True, "env": {"A": "1"},
                                     "mounts": [{"source": f"{box.tmp}/w", "target": "/workspace"}]})["id"]
     [(name, body)] = box.created()
     assert name == "sandbox-abc123" and body["Labels"] == {"claude-sandbox.owner": str(os.getuid())}
@@ -154,7 +154,7 @@ def test_a_sandbox_is_created_owned_started_and_streams_its_stdio(box):
 
 
 def test_a_terminal_asked_for_is_a_pty_of_the_brokers(box):
-    cid = box.op("sandbox.create", {"name": "sandbox-abc123", "image": "claude-agent:claude", "tty": True})["id"]
+    cid = box.op("sandbox.create", {"name": "sandbox-abc123", "image": "claude-agent:an-agent", "tty": True})["id"]
     out = box.tmp / "out"
     with open(out, "wb") as f:
         assert box.op("sandbox.exec", {"id": cid, "command": ["sh"], "tty": True}, stdout=f.fileno()) == 7
@@ -183,7 +183,7 @@ def test_a_workloads_env_is_on_no_command_line_through_the_broker_or_local_docke
     broker's docker, or your own), which every user on the host may read."""
     secrets = {"NB_SETUP_KEY": "s3cret-key", "SSH_PRIVATE_KEY": "-----BEGIN KEY-----\nabc\n-----END KEY-----\n"}
     for runtime, name in ((box.runtime, "sandbox-abc123"), (local(box), "sandbox-def456")):
-        assert runtime.ask("workload.run", {"name": name, "image": "claude-agent:claude", "env": secrets}) == name
+        assert runtime.ask("workload.run", {"name": name, "image": "claude-agent:an-agent", "env": secrets}) == name
     assert [body["Env"] for _, body in box.created()] == [[f"{k}={v}" for k, v in secrets.items()]] * 2
     assert box.calls() and not any("s3cret" in a or "BEGIN" in a for argv in box.calls() for a in argv)
 
@@ -196,8 +196,8 @@ def local(box):
 def test_another_users_container_is_not_there(box):
     theirs = docker.LocalDocker({**box.env, "PATH": f"{box.bin}:{os.environ['PATH']}"})
     theirs.owner = 0  # as if another user made it
-    theirs.op("sandbox.create", {"name": "sandbox-def456", "image": "claude-agent:claude"})
-    mine = box.op("sandbox.create", {"name": "sandbox-abc123", "image": "claude-agent:claude"})["id"]
+    theirs.op("sandbox.create", {"name": "sandbox-def456", "image": "claude-agent:an-agent"})
+    mine = box.op("sandbox.create", {"name": "sandbox-abc123", "image": "claude-agent:an-agent"})["id"]
     assert box.runtime.ask("workload.remove", {"name": "sandbox-def456"}) is False
     with pytest.raises(NotFound):
         box.runtime.ask("workload.exec", {"name": "sandbox-def456", "command": ["sh"]})
@@ -217,7 +217,7 @@ sys.exit(Runtime().attached("image.build", json.loads(sys.argv[2])))
 def test_a_signal_to_who_builds_an_image_reaches_the_docker_that_builds_it(box):
     (box.tmp / "sleep").write_text("")
     p = subprocess.Popen([sys.executable, "-c", BUILDS, str(ROOT / "src"),
-                          json.dumps({"name": "claude-agent:claude-x", "recipe": "FROM scratch\n"})],
+                          json.dumps({"name": "claude-agent:an-agent-x", "recipe": "FROM scratch\n"})],
                          env=box.env, stdout=subprocess.PIPE, text=True)
     assert p.stdout.readline() == "built\n"
     p.send_signal(signal.SIGTERM)
@@ -227,18 +227,18 @@ def test_a_signal_to_who_builds_an_image_reaches_the_docker_that_builds_it(box):
 
 def test_a_build_context_is_packed_by_the_client_as_dockerignore_says(box):
     ctx = box.tmp / "ctx"
-    (ctx / "web/node_modules").mkdir(parents=True)
+    (ctx / "pages/node_modules").mkdir(parents=True)
     (ctx / "src").mkdir()
     (ctx / "Dockerfile").write_text("FROM scratch\n")
-    (ctx / ".dockerignore").write_text("web/\n**/*.pem\n")
+    (ctx / ".dockerignore").write_text("pages/\n**/*.pem\n")
     (ctx / "src/app.py").write_text("print(1)\n")
     (ctx / "src/key.pem").write_text("secret\n")
     (ctx / "src/etc").symlink_to("/etc")
-    assert box.runtime.ask("image.build", {"name": "claude-agent:claude-x", "context": str(ctx), "args": {"AGENT": "claude"}})["exit"] == 0
+    assert box.runtime.ask("image.build", {"name": "claude-agent:an-agent-x", "context": str(ctx), "args": {"AGENT": "an-agent"}})["exit"] == 0
     # The broker labels the image its caller's (claude-sandbox.owner), as a container it creates.
     [build] = box.ran("build")
-    assert build[:4] == ["build", "--tag", "claude-agent:claude-x", "--label"]
-    assert build[4].startswith("claude-sandbox.owner=") and build[5:] == ["--build-arg", "AGENT=claude", "-"]
+    assert build[:4] == ["build", "--tag", "claude-agent:an-agent-x", "--label"]
+    assert build[4].startswith("claude-sandbox.owner=") and build[5:] == ["--build-arg", "AGENT=an-agent", "-"]
     with tarfile.open(fileobj=io.BytesIO((box.tmp / "context.tar").read_bytes())) as tar:
         members = {m.name: m for m in tar.getmembers()}
     assert set(members) == {".dockerignore", "Dockerfile", "src", "src/app.py", "src/etc"}
@@ -255,12 +255,12 @@ def test_the_port_answers_over_the_broker_and_says_its_refusals(box):
 
 def test_the_broker_and_local_docker_send_docker_the_same(box):
     """The same workload, through the broker and as this user's own docker: one create, but that the broker names the image it looked at by its ID (SEC-119)."""
-    workload = {"name": "sandbox-abc123", "image": "claude-agent:claude", "features": ["tun", "kvm"],
+    workload = {"name": "sandbox-abc123", "image": "claude-agent:an-agent", "features": ["tun", "kvm"],
                 "env": {"A": "1"}, "cleanup": True, "host_services": True}
     for runtime in (box.runtime, local(box)):
         runtime.ask("workload.run", workload)
     via_broker, via_local = box.created()
-    assert (via_broker[1].pop("Image"), via_local[1].pop("Image")) == ("sha256:" + "2" * 64, "claude-agent:claude")
+    assert (via_broker[1].pop("Image"), via_local[1].pop("Image")) == ("sha256:" + "2" * 64, "claude-agent:an-agent")
     assert via_broker == via_local and via_broker[1]["Env"] == ["A=1"]
 
 

@@ -8,11 +8,11 @@ from root's compose file (src/broker/stack.py); nothing here says what is in it.
     stack.py fit ROOT      of what the user's executor is to have mounted, a JSON list on its input (interfaces/driver/host/mounted.py's), that which root's program will
                            take, on its output, each with `inside`: whether another of them has it mounted; of the others a warning, or why install.sh stops (USR-20)
     stack.py options ROOT  what the drivers' flags on its input say about the stack, {without: the drivers skipped, given: {option: {flag, values}}, flags}, as root's program
-                           takes it, on its output, {options: {without, web?, flags}, flags: those of the last run} (STK-28, INST-161); or why install.sh stops: each value is looked at here,
-                           its files and variables read (WEB-338), before anything is changed
+                           takes it, on its output, {options: {without, flags, and how the published driver is reached, under its name}, flags: those of the last run, published: whether that driver is there}
+                           (STK-28, INST-161); or why install.sh stops: each value is looked at here, its files and variables read, before anything is changed
     stack.py build ROOT    the host image, `claude-sandbox-host`, unless there is one of the same inputs (STK-05)
-    stack.py build-web-server ROOT    the web server's, `claude-sandbox-web-server`, likewise (STK-34)
-    stack.py up ROOT       the stack brought up by the options on its input, {without, web?, mounts, environment, flags} (STK-28); then earlier images
+    stack.py build-web-server ROOT    the web server's, `claude-sandbox-web-server`, by the recipe that a driver's manifest names for it (STK-34, CMP-14), likewise
+    stack.py up ROOT       the stack brought up by the options on its input, {without, mounts, environment, flags} and the published driver's (STK-28); then earlier images
                            of the two that no container uses, removed (STK-06, STK-13)
     stack.py ready ROOT    once every container of the stack says that it is ready, for READY s at most (STK-06)
     stack.py token NAME    the driver's token, on its output, for run.sh, which is called NAME: as root's broker gives it to whose process this is (SEC-125)
@@ -52,15 +52,12 @@ LOOK = 1.0  # seconds between two looks at them
 ENGINE = (28, 0)  # Docker's oldest (STK-15)
 RECIPE = Path(__file__).with_name("host-image.Dockerfile")
 CODE = ("Dockerfile", ".dockerignore", "src", "agents", "plugins", "drivers")  # what an agent's image is built from, and the drivers
-TESTS = "\nsrc/**/tests/\ndrivers/*/tests/\n"  # beside what .dockerignore leaves out
 # Where systems keep the authorities they trust (STK-16): the first there is.
 STORES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem")
-WEB_SERVER_RECIPE = Path(__file__).with_name("web-server.Dockerfile")
-PAGES = ("web", "plugins/*/web", "agents/*/web")  # what the pages are built from (WEB-10), and what of it is not
-SERVED_BY = "drivers/*/server/*"  # nginx's configuration, and the policy of the pages that plugins draw
-NOT_PAGES = {"node_modules", "dist", "tests", "__pycache__"}
+DRIVERS = "drivers"  # each one's manifest, driver.json, says which containers it has, and the recipe of an image of its own (CMP-14)
+NOT_PAGES = {"node_modules", "dist", "tests", "spec", "README.md", "__pycache__"}  # what an image of a driver's takes nothing of (CMP-13)
 IMPORTED = re.compile(r"""\bfrom\s+['"](\.\./[^'"]+)['"]""")  # what a web part takes from beside its folder
-# The option `web` of root's program where no flag says otherwise (WEB-02, WEB-144, WEB-16), and the variables that the sign-in's secrets are in.
+# How the driver that is published is reached where no flag says otherwise (stack.py of root's), and the variables that the sign-in's secrets are in.
 LOOPBACK = {"address": "127.0.0.1", "port": 8787, "names": [], "demo_ports": False}
 SIGN_IN = {"port": 4180, "domain": "levatioai.com", "flags": [], "names": []}
 CLIENT = {"client_id": "OAUTH2_PROXY_CLIENT_ID", "client_secret": "OAUTH2_PROXY_CLIENT_SECRET", "cookie_secret": "OAUTH2_PROXY_COOKIE_SECRET"}
@@ -113,10 +110,10 @@ def packages(root: Path) -> list[str]:
 
 
 def lay_out(root: Path, into: Path) -> None:
-    """The image's context in `into`: the recipe, the checkout's code less what .dockerignore leaves out and the tests, the Python
+    """The image's context in `into`: the recipe, the checkout's code less what .dockerignore leaves out (its tests and documents too, CMP-13), the Python
     environment's lock and the host's certificate authorities."""
     shutil.copyfile(RECIPE, into / "Dockerfile")
-    rules = docker.ignore_rules((root / ".dockerignore").read_text() + TESTS)
+    rules = docker.ignore_rules((root / ".dockerignore").read_text())
     code = into / "checkout"
     code.mkdir()
     for name in CODE:
@@ -192,21 +189,30 @@ def build(root: Path) -> None:
 
 # --- the web server's image (STK-34) ------------------------------------------------------------------------
 
+def recipe_of(root: Path, image: str) -> tuple[Path, list[str]]:
+    """The recipe of an image that a driver's container runs, and what of the checkout it is built from, as the container has them in its driver's manifest."""
+    for driver, manifest in docker.root_stack.manifests(root / DRIVERS).items():
+        for c in manifest["containers"].values():
+            if c.get("image") == image and "recipe" in c:
+                return root / DRIVERS / driver / c["recipe"], c.get("takes", [])
+    raise Die(f"no driver's manifest has a container of the image {image} with a recipe")
+
+
 def lay_out_pages(root: Path, into: Path) -> None:
-    """Its context in `into`: the recipe, what the pages are built from, where the checkout has it, and beside the recipe the two files that say how they are handed out."""
-    shutil.copyfile(WEB_SERVER_RECIPE, into / "Dockerfile")
-    for pattern in PAGES:
+    """Its context in `into`: the recipe, what the pages are built from, where the checkout has it, and what lies beside the recipe, which says how they are handed out."""
+    recipe, takes = recipe_of(root, WEB_SERVER_REPOSITORY)
+    for file in recipe.parent.iterdir():
+        shutil.copyfile(file, into / file.name)
+    for pattern in takes:
         for source in sorted(root.glob(pattern)):
             shutil.copytree(source, into / "checkout" / source.relative_to(root), ignore=lambda at, names: NOT_PAGES & {*names})
     code = into / "checkout"
-    for part in [p for p in sorted(code.glob("*/*/web/**/*")) if p.suffix in (".ts", ".tsx")]:
+    for part in [p for p in sorted(code.glob("*/*/*/**/*")) if p.suffix in (".ts", ".tsx")]:
         for named_ in IMPORTED.findall(part.read_text()):
             wanted = Path(os.path.normpath(part.parent / named_))
             if not wanted.exists() and wanted.is_relative_to(code) and (beside := root / wanted.relative_to(code)).is_file():
                 wanted.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(beside, wanted)
-    for file in root.glob(SERVED_BY):
-        shutil.copyfile(file, into / file.name)
 
 
 def build_web_server(root: Path) -> None:
@@ -218,19 +224,19 @@ def build_web_server(root: Path) -> None:
 # --- what install.sh was asked for of the stack (STK-28) --------------------------------------------------------
 
 def options(root: Path) -> None:
-    asked = json.load(sys.stdin)
-    found = {"without": [name for name in asked["without"] if name in docker.root_stack.drivers_in(template(root))], "flags": asked["flags"]}
-    if "web" not in found["without"]:
-        found["web"] = web(root, {option.removeprefix("web."): its for option, its in asked["given"].items() if option.startswith("web.")})
-    json.dump({"options": found, "flags": docker.stack("status")["options"].get("flags") or []}, sys.stdout)
+    asked, drivers = json.load(sys.stdin), docker.root_stack.of_the_drivers(docker.root_stack.manifests(root / DRIVERS))
+    found, shown = {"without": [name for name in asked["without"] if name in drivers["containers"]], "flags": asked["flags"]}, (drivers["published"] or {}).get("driver")
+    if shown and shown not in found["without"]:
+        found[shown] = reached(root, {option.removeprefix(f"{shown}."): its for option, its in asked["given"].items() if option.startswith(f"{shown}.")})
+    json.dump({"options": found, "flags": docker.stack("status")["options"].get("flags") or [], "published": shown in found}, sys.stdout)
 
 
-def web(root: Path, given: dict) -> dict:
-    """Where and how the web UI is reached: what was given of the option `web`, over what it is without; Die naming the flag whose value is not to be."""
+def reached(root: Path, given: dict) -> dict:
+    """Where and how the web UI is reached: what was given of the published driver's option, over what it is without; Die naming the flag whose value is not to be."""
     given = {field.removeprefix("sign_in.") if field.startswith("sign_in.") else f"/{field}": its for field, its in given.items()}
     behind = "host" in given
     if not behind and (alone := next((its["flag"] for field, its in given.items() if not field.startswith("/")), None)):
-        raise Die(f"{alone} is the sign-in's, which is not asked for")  # WEB-247
+        raise Die(f"{alone} is the sign-in's, which is not asked for")
     if ("tls_cert" in given) != ("tls_key" in given):
         raise Die(f"{given['tls_cert' if 'tls_cert' in given else 'tls_key']['flag']} is given alone: a certificate and its key go together")
     if behind and "/port" in given:
@@ -247,7 +253,7 @@ def web(root: Path, given: dict) -> dict:
         elif field == "address":
             found[field], found["demo_ports"] = at_host(value, its["flag"])
             if found[field] != value:
-                found["names"] = [value, *found["names"]]  # its links and what it accepts keep the name (WEB-242)
+                found["names"] = [value, *found["names"]]  # its links and what it accepts keep the name
         elif field in ("tls_cert", "tls_key"):
             found[field] = held(value, its["flag"])
         else:
@@ -255,7 +261,7 @@ def web(root: Path, given: dict) -> dict:
     if behind:
         found.update(client(given["host"]["flag"]))
         found = {"sign_in": found}
-    if why := docker.root_stack.unfit_web(found, docker.root_stack.own_ports(template(root))):
+    if why := docker.root_stack.unfit_reached(found, docker.root_stack.own_ports(template(root))):
         its = given.get(why[0].removeprefix("sign_in.")) or given.get(f"/{why[0]}")
         raise Die(f"{its['flag'] if its else why[0]}: {why[1]}")
     return found
@@ -274,7 +280,7 @@ def at_host(name: str, flag: str) -> tuple[str, bool]:
 
 
 def held(file: str, flag: str) -> str:
-    """WEB-338: what the file holds now."""
+    """What the file holds now."""
     try:
         return Path(file).read_text()
     except (OSError, ValueError) as e:
@@ -282,7 +288,7 @@ def held(file: str, flag: str) -> str:
 
 
 def client(flag: str) -> dict:
-    """WEB-338, SEC-77: the OAuth client and the cookie's secret, of this process's environment, which sets nothing else of oauth2-proxy's."""
+    """SEC-77: the OAuth client and the cookie's secret, of this process's environment, which sets nothing else of oauth2-proxy's."""
     if other := next((name for name in os.environ if name.startswith("OAUTH2_PROXY_") and name not in CLIENT.values()), None):
         raise Die(f"{other} is set, and with {flag} no variable of oauth2-proxy's but {', '.join(CLIENT.values())} is let through: unset it")
     if missing := next((name for name in CLIENT.values() if not os.environ.get(name)), None):

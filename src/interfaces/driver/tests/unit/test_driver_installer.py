@@ -12,7 +12,7 @@ from interfaces.driver.host import installer
 
 WEB_LIKE = {
     "name": "w", "description": "a server",
-    "flags": [{"name": "--bind", "value": "HOST", "help": "listen on HOST", "option": "web.address", "excludes": ["--behind"]},
+    "flags": [{"name": "--listen", "value": "HOST", "help": "listen on HOST", "option": "web.address", "excludes": ["--behind"]},
               {"name": "--fast", "help": "a switch"},
               {"name": "--behind", "value": "HOST", "option": "web.sign_in.host"}, {"name": "--name", "value": "NAME", "option": "web.names", "repeat": True}],
     "launchers": [{"name": "w", "command": "serve.sh"}],
@@ -46,7 +46,7 @@ def test_a_manifest_is_taken_with_its_defaults():
     ({"units": []}, "the manifest has no key units"),
     ({"flags": [{"name": "bind"}]}, "flags[0].name is not a flag"),
     ({"flags": [{"name": "--b", "value": ""}]}, "flags[0].value is empty"),
-    ({"flags": [{"name": "--b", "option": "web"}]}, "flags[0].option is not an option of the stack's"),
+    ({"flags": [{"name": "--b", "option": "address"}]}, "flags[0].option is not an option of the stack's"),
     ({"flags": [{"name": "--b", "excludes": ["x"]}]}, "flags[0].excludes is not a flag"),
     ({"flags": [{"name": "--b", "repeat": "yes"}]}, "flags[0].repeat is not true or false"),
     ({"launchers": [{"name": "x", "command": "a"}, {"name": "x", "command": "b"}]}, "the launcher x is declared twice"),
@@ -97,10 +97,10 @@ def two(tmp_path):
 
 
 def test_install_sh_s_own_arguments_and_the_drivers_flags(two):
-    a = installer.parse(two, ["--yes", "--group", "g", "--project", "p1", "--project", "p2", "--bind", "h",
+    a = installer.parse(two, ["--yes", "--group", "g", "--project", "p1", "--project", "p2", "--listen", "h",
                               "--fast", "--other", "o", "--no-launchers", "--dev"])
     assert (a.yes, a.dev, a.launchers, a.group, a.projects, a.skip) == (True, True, False, "g", ["p1", "p2"], [])
-    assert a.flags == {"w": {"--bind": ["h"], "--fast": ["1"]}, "o": {"--other": ["o"]}}
+    assert a.flags == {"w": {"--listen": ["h"], "--fast": ["1"]}, "o": {"--other": ["o"]}}
     plan = installer.assignments(a)
     assert "YES=1 DEV=1 LAUNCHERS=0 HELP=0 GROUP=g" in plan and "PROJECTS=(p1 p2)" in plan
 
@@ -118,14 +118,14 @@ def test_skip_with_a_driver_that_is_not_there_is_refused_naming_those_there(two)
 
 def test_a_skipped_drivers_flag_is_ignored_and_said(two):
     """INST-55."""
-    a = installer.parse(two, ["--bind", "h", "--skip", "w", "--other", "o"])
+    a = installer.parse(two, ["--listen", "h", "--skip", "w", "--other", "o"])
     assert a.flags == {"o": {"--other": ["o"]}}
-    assert a.ignored == ["--bind is the w driver's, which is skipped: ignored."]
+    assert a.ignored == ["--listen is the w driver's, which is skipped: ignored."]
 
 
 @pytest.mark.parametrize("argv, says", [
     (["--nope"], "Unknown argument: --nope"),
-    (["--bind"], "--bind needs HOST."),
+    (["--listen"], "--listen needs HOST."),
     (["--skip"], "--skip needs a driver's name."),
     (["--group"], "--group needs a project group's name."),
 ])
@@ -135,30 +135,30 @@ def test_an_argument_that_is_nobodys_is_a_usage_error(two, argv, says):
         installer.parse(two, argv)
 
 
-@pytest.mark.parametrize("argv", [["--bind", "h", "--behind", "x"], ["--behind=x", "--bind=h"]])
+@pytest.mark.parametrize("argv", [["--listen", "h", "--behind", "x"], ["--behind=x", "--listen=h"]])
 def test_INST_61_flags_that_exclude_each_other_are_refused_naming_both(two, argv):
-    with pytest.raises(installer.Refused, match="--bind and --behind|--behind and --bind"):
+    with pytest.raises(installer.Refused, match="--listen and --behind|--behind and --listen"):
         installer.parse(two, argv)
     installer.parse(two, [*argv, "--skip", "w"])  # INST-55: ignored, both of them
     assert installer.parse(two, [*argv, "--help"]).help
 
 
 def test_INST_161_the_flags_that_hold_are_kept_as_they_were_given(two):
-    a = installer.parse(two, ["--bind", "old", "--name=a", "--yes", "--env", "MINE", "--mount=/a b", "--fast", "--name", "b", "--skip", "o", "--other", "x", "--bind", "h"])
-    assert sorted(a.holds) == [["--bind", "h"], ["--env", "MINE"], ["--mount", "/a b"], ["--name", "a"], ["--name", "b"], ["--skip", "o"]]
+    a = installer.parse(two, ["--listen", "old", "--name=a", "--yes", "--env", "MINE", "--mount=/a b", "--fast", "--name", "b", "--skip", "o", "--other", "x", "--listen", "h"])
+    assert sorted(a.holds) == [["--env", "MINE"], ["--listen", "h"], ["--mount", "/a b"], ["--name", "a"], ["--name", "b"], ["--skip", "o"]]
 
 
 def test_INST_161_what_the_last_run_had_and_this_one_has_not_is_told():
-    before = [["--bind", "h"], ["--port", "1"], ["--name", "a"], ["--name", "b"], ["--env", "A"]]
+    before = [["--listen", "h"], ["--level", "1"], ["--name", "a"], ["--name", "b"], ["--env", "A"]]
     repeated = {"--name", "--env"}
-    assert installer.left_out(before, [["--port", "2"], ["--name", "b"]], repeated) == [["--bind", "h"], ["--name", "a"], ["--env", "A"]]
+    assert installer.left_out(before, [["--level", "2"], ["--name", "b"]], repeated) == [["--listen", "h"], ["--name", "a"], ["--env", "A"]]
     assert installer.left_out(before, before, repeated) == [] == installer.left_out([], before, repeated)
 
 
 def test_help_lists_every_drivers_flag_with_its_driver_and_help(two):
     """INST-62."""
     text = installer.flags_help(two)
-    assert "--bind HOST" in text and "[w] listen on HOST" in text and "[w] a switch" in text
+    assert "--listen HOST" in text and "[w] listen on HOST" in text and "[w] a switch" in text
     assert "--other X" in text and "[o]" in text
 
 
@@ -181,8 +181,8 @@ def test_main_names_install_host_sh_in_a_refusal_of_its_check_and_install_sh_aga
 # --- a driver's hook (INST-66) ----------------------------------------------
 
 def test_a_flag_reaches_the_hook_as_its_variable():
-    assert installer.flag_env("--bind") == "DRIVER_FLAG_BIND"
-    assert installer.flag_env("--allow-host") == "DRIVER_FLAG_ALLOW_HOST"
+    assert installer.flag_env("--listen") == "DRIVER_FLAG_LISTEN"
+    assert installer.flag_env("--also-named") == "DRIVER_FLAG_ALSO_NAMED"
 
 
 class Completed:
@@ -216,8 +216,8 @@ def test_what_no_environment_file_may_have_stops_the_install_naming_it(names, en
 
 
 def test_INST_61_a_flag_takes_its_value_after_an_equals_sign_too(two):
-    a = installer.parse(two, ["--env=A", "--env", "B", "--mount=/x=y", "--bind=h"])
-    assert (a.env, a.mounts, a.flags) == (["A", "B"], ["/x=y"], {"w": {"--bind": ["h"]}})
+    a = installer.parse(two, ["--env=A", "--env", "B", "--mount=/x=y", "--listen=h"])
+    assert (a.env, a.mounts, a.flags) == (["A", "B"], ["/x=y"], {"w": {"--listen": ["h"]}})
     with pytest.raises(installer.Usage, match="Unknown argument: --yes=1"):
         installer.parse(two, ["--yes=1"])
 
@@ -233,7 +233,7 @@ def stack(monkeypatch, tmp_path):
     """An install with its own programs stood in for, each a call of `.calls`: the last part of its path, its arguments and its input; `.fails` those that fail."""
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     i = install_of(tmp_path, monkeypatch, "--mount", "/r")
-    i.calls, i.fails, i.runs, i.told, i.last, i.options = [], set(), True, {}, [], {"without": [], "web": {"port": 1}, "flags": [["--mount", "/r"]]}
+    i.calls, i.fails, i.runs, i.told, i.last, i.options = [], set(), True, {}, [], {"without": [], "a-driver": {"port": 1}, "flags": [["--mount", "/r"]]}
 
     def run(argv, **how):
         name, args = Path(argv[2]).name, argv[3:]
@@ -242,7 +242,7 @@ def stack(monkeypatch, tmp_path):
             assert args.pop() == str(i.root)
         i.calls.append(("program", name, *args))
         i.told[(name, *args)] = how
-        return Completed("candidates" if name == "mounted.py" else json.dumps(MOUNTS) if args == ["fit"] else json.dumps({"options": i.options, "flags": i.last}) if args == ["options"] else "", 1 if i.calls[-1][1:] in i.fails else 0)
+        return Completed("candidates" if name == "mounted.py" else json.dumps(MOUNTS) if args == ["fit"] else json.dumps({"options": i.options, "flags": i.last, "published": "a-driver" in i.options}) if args == ["options"] else "", 1 if i.calls[-1][1:] in i.fails else 0)
     monkeypatch.setattr(installer.subprocess, "run", run)
     monkeypatch.setattr(installer.Install, "systemd", lambda self: i.runs)
     return i
@@ -282,20 +282,20 @@ def test_STK_09_a_step_that_fails_ends_the_install(stack, failing):
     assert stack.calls[-1] == ("program", *failing)
 
 
-def test_INST_26_without_the_option_web_no_image_of_the_web_servers_is_built(stack):
-    del stack.options["web"]
+def test_INST_26_without_the_driver_that_is_published_no_image_of_its_server_is_built(stack):
+    del stack.options["a-driver"]
     stack.run()
-    assert ("program", "stack.py", "build-web-server") not in stack.calls and "web" not in json.loads(stack.told[UP]["input"])
+    assert ("program", "stack.py", "build-web-server") not in stack.calls and "a-driver" not in json.loads(stack.told[UP]["input"])
 
 
 def test_the_drivers_flags_are_handed_over_by_the_option_each_becomes(stack, two):
-    stack.args = installer.parse(two, ["--bind", "h", "--name", "a", "--name", "b", "--fast", "--skip", "o"])
+    stack.args = installer.parse(two, ["--listen", "h", "--name", "a", "--name", "b", "--fast", "--skip", "o"])
     stack.drivers = [d for d in two if d.name == "w"]
-    assert stack.given() == {"web.address": {"flag": "--bind", "values": ["h"]}, "web.names": {"flag": "--name", "values": ["a", "b"]}}
+    assert stack.given() == {"web.address": {"flag": "--listen", "values": ["h"]}, "web.names": {"flag": "--name", "values": ["a", "b"]}}
 
 
 def test_INST_161_a_line_for_each_flag_left_out_once_the_stack_is_up(stack, capsys):
-    stack.last = [["--mount", "/r"], ["--mount", "/gone"], ["--bind", "h"]]
+    stack.last = [["--mount", "/r"], ["--mount", "/gone"], ["--listen", "h"]]
     stack.fails = {UP}
     with pytest.raises(installer.Stopped):
         stack.run()
@@ -303,7 +303,7 @@ def test_INST_161_a_line_for_each_flag_left_out_once_the_stack_is_up(stack, caps
     stack.fails = set()
     stack.run()
     said = [ln for ln in capsys.readouterr().out.splitlines() if "again" in ln]
-    assert len(said) == 2 and "--mount /gone" in said[0] and "--bind h" in said[1]
+    assert len(said) == 2 and "--mount /gone" in said[0] and "--listen h" in said[1]
 
 
 def test_SVC_05_without_systemd_none_of_the_installs_programs_for_the_stack_runs(stack, capsys):

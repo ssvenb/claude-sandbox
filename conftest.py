@@ -1,5 +1,5 @@
 """Fixtures every component's tests may use, wherever they are (tests/, src/*/tests, plugins/*/tests,
-agents/*/tests, web/tests). The harness behind them is tests/support; the fixtures of a part of it
+agents/*/tests, the pages' own). The harness behind them is tests/support; the fixtures of a part of it
 (plugins, agents, the web) are in its module there, registered here."""
 import atexit
 import json
@@ -23,7 +23,7 @@ from support.standins import AN_AGENT, beside, component_of, pages_driver  # noq
 # one that builds an environment from nothing says so itself (support.harness, the web fixtures).
 os.environ["CLAUDE_SANDBOX_BROKER"] = ""
 
-pytest_plugins = ["support.plugins", "support.agents", "support.records", *(["support.web_fixtures"] if pages_driver() else [])]  # the last with the driver that they start alone (CMP-12)
+pytest_plugins = ["support.plugins", "support.agents", "support.records", "support.signing", *(["support.web_fixtures"] if pages_driver() else [])]  # the last with the driver that they start alone (CMP-12)
 
 
 @pytest.fixture(autouse=True)

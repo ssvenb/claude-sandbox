@@ -5,6 +5,7 @@ needs any more fails the check too."""
 from __future__ import annotations
 
 import importlib.util
+import posixpath
 import re
 import subprocess
 import tomllib
@@ -22,7 +23,8 @@ _spec.loader.exec_module(ci)
 UNREAD = ("lab/", "research/")
 LOCKS = ("uv.lock", "package-lock.json")
 PROJECT = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["name"]
-OWN_NAME = re.compile(rf"(?<!\w){re.escape(PROJECT)}[\w-]*")
+IMAGE = re.search(r'^REPOSITORY = "([\w-]+)"', (REPO / "src/orchestration/host/image.py").read_text(), re.M)[1]  # what the sessions' images are called
+OWN_NAME = re.compile(rf"(?<!\w)(?:{re.escape(PROJECT)}[\w-]*|{re.escape(IMAGE)}(?![\w-]))")  # names none (CMP-09)
 ID = re.compile(r"(?<![\w-])[A-Z]+-\d+(?!\d)")
 REQUIREMENT = re.compile(r"^- \*\*([A-Z]+-\d+)\*\*", re.M)
 HEADING = re.compile(r"(#{1,6}) +(.*?)\s*$")
@@ -48,11 +50,12 @@ class Names:
     ids: dict[str, str]
     forms: list[tuple[re.Pattern, str, tuple]]  # each with the texts of which a line that has it has one
     declared: frozenset  # the names made of the project's own that a manifest declares
+    keys: dict[str, set[str]]  # of each component the keys of its settings and of their fields: there such a word in quotes is its own (CMP-09)
 
     def within(self, text: str) -> "Names":
         """Of these names those that a text has at all: few, so each of its lines is looked at for few."""
         has = {w: its for w, its in self.words.items() if w in text}
-        return Names(has, self.ids, [form for form in self.forms if any(m in text for m in form[2])], self.declared)
+        return Names(has, self.ids, [form for form in self.forms if any(m in text for m in form[2])], self.declared, self.keys)
 
     @cached_property
     def any(self) -> re.Pattern:
@@ -62,7 +65,7 @@ class Names:
     def of(self, line: str) -> dict[str, set[str]]:
         """{what is written there: the components it names, one of which it is}."""
         found = {}
-        text = OWN_NAME.sub(lambda m: m[0] if m[0] in self.declared else " " * len(m[0]), line) if PROJECT in line else line
+        text = OWN_NAME.sub(lambda m: m[0] if m[0] in self.declared else " " * len(m[0]), line) if PROJECT in line or IMAGE in line else line
         for m in self.any.finditer(text):
             found.setdefault(m[0], set()).update(self.words[m[0]])
         for m in ID.finditer(text):
@@ -74,11 +77,18 @@ class Names:
         return found
 
 
+def keys(settings) -> set[str]:
+    """The keys of these settings and of their fields, however deep."""
+    inner = [one for s in settings for one in (s.get("fields", []), [s["items"]] if isinstance(s.get("items"), dict) else [])]
+    return {s["key"] for s in settings if "key" in s} | {k for one in inner if one for k in keys(one)}
+
+
 def names(root: Path) -> Names:
-    words, ids, forms = {}, {}, []
+    words, ids, forms, own = {}, {}, [], {}
     every = {c: its for kind in ci.KINDS for c, its in ci.manifests(root, kind).items()}
     for c, manifest in every.items():
         kind, name = c.split("/")
+        own[c] = keys([s for s in manifest.get("settings", []) if isinstance(s, dict)])
         its = declared(manifest)
         plain = {name, *its["words"]} - {None, PROJECT}
         written = its["exact"] | its["flags"]
@@ -97,7 +107,7 @@ def names(root: Path) -> Names:
         for document in ci.DOCUMENTS:
             if (file := root / c / "spec" / document).is_file():
                 ids.update(dict.fromkeys(REQUIREMENT.findall(file.read_text()), c))
-    return Names(words, ids, forms, frozenset(w for w in words if w.startswith(PROJECT)))
+    return Names(words, ids, forms, frozenset(w for w in words if w.startswith(PROJECT)), own)
 
 
 # --- who may name whom all the same (CMP-10) ----------------------------------------------------------------------------------
@@ -135,8 +145,10 @@ def exceptions(root: Path) -> list[Exception_]:
         Exception_("examples/"), Exception_("spec/REQUIREMENTS.md", under="Example roles"), Exception_("spec/models/example-roles/"), Exception_("tests/acceptance/test_example_"),
         # the real ones together (CI-54)
         Exception_("tests/real/"),
-        # a model of the root's holds requirements of several components against each other: their headings and IDs, and nothing else
-        Exception_("spec/models/", line=r'^\s*(\(sections )?"[^"]*\.md: [^"]*"\)?|[A-Z]+-\d+@[0-9a-f]{12}'),
+        # a model of the root's, with its README, holds requirements of several components against each other: their headings and IDs, and nothing else; and the list of the highest IDs
+        Exception_("spec/models/", line=r'"[^"]*\.md: [^"]*"|[A-Z]+-\d+(@[0-9a-f]{12})?'),
+        # the table of these exceptions
+        Exception_("spec/REQUIREMENTS.md", under="Components", line=r"^\|.*$"),
         # until they go: the script that knows the version before, and what is moved from where
         *(Exception_(f) for f in ("migrate-to-stack.py", "tests/unit/test_migrate_to_stack.py", "tests/acceptance/migrating.py", "tests/acceptance/test_migration")),
         Exception_("spec/REQUIREMENTS.md", under="The migration script"), Exception_("spec/ARCHITECTURE.md", under="Migrations"),
@@ -166,6 +178,13 @@ def lines(path: str, text: str) -> list[tuple[int, str, list[str]]]:
     return found
 
 
+def its_own_pages(root: Path, path: str, own: str | None, written: str) -> bool:
+    """Whether a path into a folder of the pages' name is into the component's own of that name (its web part), and not into the pages'."""
+    if not own or own == ci.PAGES or not (root / own / ci.PAGES).is_dir() or f"{ci.PAGES}/" not in written:
+        return False
+    return written.startswith(f"{ci.PAGES}/") or written.startswith(".") and posixpath.normpath(posixpath.join(posixpath.dirname(path), written)).startswith(f"{own}/{ci.PAGES}")
+
+
 def mentions(root: Path) -> list[str]:
     """What is wrong: each mention as FILE:LINE, and each exception that nothing needs."""
     known, above, excepted = names(root), ci.built_on(root), exceptions(root)
@@ -177,7 +196,8 @@ def mentions(root: Path) -> list[str]:
         there = known.within(text)
         for n, line, headings in lines(path, text):
             for written, components in there.of(line).items():
-                if any(c == own or own in above.get(c, ()) for c in components):
+                if any(c == own or own in above.get(c, ()) for c in components) or written not in known.words and written in known.keys.get(own, ()) or \
+                        components == {ci.PAGES} and its_own_pages(root, path, own, written):
                     continue
                 for e in excepted:
                     if path.startswith(e.where) and (whom[e] is None or components & whom[e]) and (not e.under or any(h.startswith(e.under) for h in headings)) and \

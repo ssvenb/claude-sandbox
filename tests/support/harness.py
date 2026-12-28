@@ -121,14 +121,17 @@ def checkout(dest: Path, plugins_dir=None, agents_dir=None):
     """A checkout of the test's own (acceptance/checkout.py's): the sandbox runs plugin and agent code
     only from the checkout it runs from (SEC-28), so a run, a job or a service started from it
     (`.command`, `.job`) is how a process of its own finds a test's plugins and agents. With
-    `plugins_dir`/`agents_dir`, its plugins/ or agents/ is that directory (a link to it) in place of
-    the shipped ones."""
+    `plugins_dir`/`agents_dir`, its plugins/ is that directory (a link to it: a test may change them) or its agents/ a copy of it, in place of
+    the shipped ones: an agent's provider is taken from the checkout alone, links followed."""
     from acceptance.checkout import checkout as copy
     made = copy(Path(dest))
     for part, instead in (("plugins", plugins_dir), ("agents", agents_dir)):
         if instead is not None:
             shutil.rmtree(made.root / part)
-            (made.root / part).symlink_to(Path(instead).resolve())
+            if part == "agents":
+                shutil.copytree(instead, made.root / part, ignore=shutil.ignore_patterns("tests", "node_modules", "__pycache__"))
+            else:
+                (made.root / part).symlink_to(Path(instead).resolve())
     return made
 
 
@@ -174,6 +177,8 @@ class Sandbox:
                 parts["system"].setdefault("agents", {}).setdefault(agent, {})["profiles"] = [{"name": "test", **fields}]
                 if agent == run:  # a group naming no profile runs with none (SET-50)
                     parts["group"].setdefault("agentProfile", "test")
+        if (agent := self.env.get("AGENT")) and agent != default_agent():  # of a run that says no other: its group's
+            parts["group"].setdefault("agent", agent)
         path = self.tmp / "project.json"
         settings = scopes.settings_dir(self.env)
         settings.mkdir(parents=True, exist_ok=True)
@@ -206,7 +211,8 @@ class Sandbox:
         process's interfaces (roots()), the polling service's jobs (views.JOB) and a run as a process
         of its own (runs.command()) run from."""
         from interfaces.driver.host import runs, views
-        made = checkout(self.tmp / "test-checkout", plugins_dir, agents_dir)
+        made = checkout(self.tmp / "test-checkout", *(given if given is not None else interface.ROOT if interface.ROOT != REPO / name else None  # what the test has so far
+                                                      for given, interface, name in ((plugins_dir, plugins, "plugins"), (agents_dir, agent_interface, "agents"))))
         self.roots(made.plugins, made.agents)
         self._monkeypatch.setattr(views, "JOB", made.job)
         self._monkeypatch.setattr(runs, "command", lambda: list(made.command))

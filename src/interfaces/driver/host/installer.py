@@ -43,10 +43,10 @@ HOOK = "setup.sh"
 FLAG = re.compile(r"--[a-z0-9][a-z0-9-]*")
 LAUNCHER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-OPTION = re.compile(r"[a-z][a-z_]*(?:\.[a-z][a-z_]*)+")
+OPTION = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z][a-z_]*)+")  # its first word the name of the driver it is of
 
-# `pages`: it hands out the web UI's pages (CI-53); `ordinaryWord`: its name is a word of the language too (CMP-09); `containers`: root's stack.py checks them as it makes them (CMP-14).
-TOP_KEYS = {"name", "description", "flags", "launchers", "containers", "pages", "ordinaryWord"}
+# `pages`: it hands out the web UI's pages (CI-53); `ordinaryWord`: its name is a word of the language too (CMP-09); `containers`, `networks`, `published`: root's stack.py checks them as it makes the compose file (CMP-14).
+TOP_KEYS = {"name", "description", "flags", "launchers", "containers", "networks", "published", "pages", "ordinaryWord"}
 LAUNCHER_KEYS = {"name", "command"}
 FLAG_KEYS = {"name", "value", "help", "option", "excludes", "repeat"}
 
@@ -129,7 +129,7 @@ def check(path: str, data) -> dict:
     for key in ("name", "description"):
         if key in data:
             _text(path, key, data[key], multiline=True)
-    for key, kind, what in (("containers", dict, "an object"), ("pages", bool, "true or false"), ("ordinaryWord", bool, "true or false")):
+    for key, kind, what in (("containers", dict, "an object"), ("networks", dict, "an object"), ("published", dict, "an object"), ("pages", bool, "true or false"), ("ordinaryWord", bool, "true or false")):
         if not isinstance(data.get(key, kind()), kind):
             raise Refused(f"{path}: {key} is not {what}")
     launchers, flags = [], []
@@ -384,7 +384,7 @@ class Install:
         if systemd:
             step("The sandbox's containers")
             self.program(STACK, "build")
-            if "web" in options:
+            if told["published"]:
                 self.program(STACK, "build-web-server")
             self.program(STACK, "up", input=json.dumps(options))
             self.program(STACK, "ready")

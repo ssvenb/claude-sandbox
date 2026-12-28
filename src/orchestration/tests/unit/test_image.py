@@ -1,6 +1,7 @@
 """src/orchestration/host/image.py: the image's build on the host; configure-build-cache.sh."""
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -205,14 +206,14 @@ def _hash(text):
 
 
 def test_a_sessions_tag_is_its_agent_its_project_or_group_and_their_hash():
-    """INST-33: claude-agent:<agent>-<project>-<hash>, claude-agent:<agent>-group-<group>-<hash>."""
-    assert image.tag("claude", "project", "my-app") == f"claude-agent:claude-my-app-{_hash('claude:project:my-app')}"
-    assert image.tag("claude", "group", "team") == f"claude-agent:claude-group-team-{_hash('claude:group:team')}"
+    """INST-33: REPOSITORY:<agent>-<project>-<hash>, REPOSITORY:<agent>-group-<group>-<hash>."""
+    assert image.tag("mine", "project", "my-app") == f"{image.REPOSITORY}:mine-my-app-{_hash('mine:project:my-app')}"
+    assert image.tag("mine", "group", "team") == f"{image.REPOSITORY}:mine-group-team-{_hash('mine:group:team')}"
     # What a tag may not hold is a -; the part before the hash cut to fit 128 characters.
-    assert image.tag("claude", "project", "Mein Projekt/ü") == \
-        f"claude-agent:claude-Mein-Projekt---{_hash('claude:project:Mein Projekt/ü')}"
-    long = image.tag("claude", "project", "x" * 200)
-    assert len(long) == len("claude-agent:") + 128 and long.endswith("x-" + _hash("claude:project:" + "x" * 200))
+    assert image.tag("mine", "project", "Mein Projekt/ü") == \
+        f"{image.REPOSITORY}:mine-Mein-Projekt---{_hash('mine:project:Mein Projekt/ü')}"
+    long = image.tag("mine", "project", "x" * 200)
+    assert len(long) == len(f"{image.REPOSITORY}:") + 128 and long.endswith("x-" + _hash("mine:project:" + "x" * 200))
 
 
 @pytest.mark.parametrize("first, second", [(("project", "a b"), ("project", "a-b")),
@@ -221,7 +222,7 @@ def test_a_sessions_tag_is_its_agent_its_project_or_group_and_their_hash():
                                            (("project", "test"), ("group", "test"))])
 def test_two_projects_or_groups_never_share_a_tag(first, second):
     """INST-132: whatever their names."""
-    assert image.tag("claude", *first) != image.tag("claude", *second)
+    assert image.tag("mine", *first) != image.tag("mine", *second)
 
 
 def _final_stage_runs():
@@ -242,15 +243,13 @@ def test_the_heavy_recipes_layer_is_keyed_on_its_own_build_args_alone():
     """Regression (#146): every plugin installed in one RUN with every project's build args in
     scope, so another Node or one extra pip package rebuilt Chromium and Playwright too."""
     runs = _final_stage_runs()
-    [(tools, before)] = [r for r in runs if "project-setup/install.sh tools" in r[0]]
-    assert before == ["EXTRA_CA_CERTS", "BUILD_TOOLS"]
-    assert "source=/i/plugins/project-setup," in tools  # its install.sh alone, not every plugin's
-    order = [i for i, (run, _) in enumerate(runs)
-             if "install.sh tools" in run or "/tmp/plugins/*/install.sh" in run or "install.sh extras" in run]
-    assert len(order) == 3 and order == sorted(order)
-    plugins_args = next(a for run, a in runs if "/tmp/plugins/*/install.sh" in run)
-    assert not {"BUILD_NODE", "BUILD_TOOLS_APT", "BUILD_TOOLS_NPM", "BUILD_TOOLS_PIP"} & set(plugins_args)
-    assert "[ \"$name\" != project-setup ] || continue" in next(run for run, _ in runs if "/tmp/plugins/*/install.sh" in run)
+    [(first, before)] = [r for r in runs if "/install-first.sh" in r[0] and "source=/i/first," in r[0]]  # the scripts of what installs first alone, not every plugin's
+    assert "/i/plugins" not in first and before == ["EXTRA_CA_CERTS", "BUILD_TOOLS"]
+    [every] = [r for r in runs if "/tmp/plugins/*/install.sh" in r[0]]
+    [last] = [r for r in runs if "source=/i/last," in r[0]]
+    assert runs.index((first, before)) < runs.index(every) < runs.index(last)
+    assert not {"BUILD_NODE", "BUILD_TOOLS_APT", "BUILD_TOOLS_NPM", "BUILD_TOOLS_PIP"} & set(every[1])
+    assert "-first.sh" in every[0] and "-last.sh" in every[0], "a plugin that installs before or after the others does so twice"
 
 
 def _sandbox(tmp_path):

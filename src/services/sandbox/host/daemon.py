@@ -75,7 +75,7 @@ only then (SBX-26).
     sweep_now, sweep_requests, sweep_said(id, line? | exit?)   the driver's: a sweep asked of the sweep's container (SBX-55; sweeps.py)
     agent_command(command, env?, login, build?)   an agent's code's without a run, a stream both ways: its sign-in, or its sign-in check, in a container of its own
                                         from the agent's image (SBX-57; signing.py)
-    run_plugins(run)                    the driver's: the names of the plugins an open run started with (WEB-305),
+    run_plugins(run)                    the driver's: the names of the plugins an open run started with,
                                         None where it is not open; nothing else of its environment
 
 What it keeps of a run (its spec, where its job is) is in the run's record `runs`, taken back with the
@@ -107,7 +107,7 @@ from orchestration.host.storage import Storage  # noqa: E402
 from services.interface import wire  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service, check_args, hung_up  # noqa: E402
 from services.sandbox.host import planned, reach, sandbox  # noqa: E402
-from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, PROCESS, RUN, SESSION, Contained, container, secret  # noqa: E402
+from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, PROCESS, RELAY, RUN, SESSION, Contained, container, secret  # noqa: E402
 from services.sandbox.host.renewing import Renewing  # noqa: E402
 from services.sandbox.host.settings import Settings  # noqa: E402
 from services.sandbox.host.signing import Signing  # noqa: E402
@@ -255,7 +255,7 @@ def _ended(c: dict | None) -> str:
 
 
 def routed(spec: dict) -> bool:
-    """Whether a container beside the agent's takes routes: it has the file of a route set mounted (UPX-10)."""
+    """Whether a container beside the agent's takes routes: it has the file of a route set mounted (SBX-36)."""
     return any(os.path.normpath(mount["target"]).startswith(f"{wire.ROUTES}/") for mount in spec.get("mounts") or [])
 
 
@@ -1503,7 +1503,7 @@ class Sandbox(Service):
         if IMAGE_ID.fullmatch(image):  # what an ID leads to never changes
             found = [i for i in self._images() if i["id"].removeprefix("sha256:").startswith(image.removeprefix("sha256:"))]
             if not found or any(reach.given(i["labels"], str(os.getuid()), (reach.INPUTS,)) and not any(map(reach.image, i["names"])) for i in found):
-                try:  # dev-server's demo is of its run's agent's image, whose name another may have by now
+                try:  # a container beside the agent may be of the agent's image (a demo is), whose name another may have by now
                     agents = self._ask("workload.inspect", {"name": sandbox.container_name(self._plain(run))})["image"]
                 except Error:
                     agents = ""
@@ -1595,7 +1595,7 @@ class Sandbox(Service):
             if ways["served"] or routed(spec):
                 made.append(f"{sid}-{kind}")  # before it is: one that the credential proxy or the web UI cannot be put on is there
             if not routed(spec) and ways["served"]:
-                self.contained.network(sid, run.id, kind, services=("web",))
+                self.contained.network(sid, run.id, kind, services=(RELAY,))
             elif routed(spec):
                 own = self.contained.siblings(sid, run.id, kind, ways["served"])
                 spec = {**spec, "env": {**(spec.get("env") or {}), **own["env"]}, "mounts": [*spec["mounts"], own["mount"]]}

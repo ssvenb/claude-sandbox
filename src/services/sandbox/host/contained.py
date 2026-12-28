@@ -38,7 +38,7 @@ AGENT = "agent"  # and what of a session's is the agent's container's: its secre
 SIBLING = "sibling"  # the secret of those beside it that take routes
 KIND, SESSION, OF, HOME = "claude-sandbox.kind", "claude-sandbox.session", "claude-sandbox.run", "claude-sandbox.home"  # labels: what it is, whose
 SERVICE, SERVICES = "claude-sandbox.service", {KIND: "service"}  # a service's container's, which the compose file gives it: which service's it is, and that it is one's
-WEB, WEBS = "web", {KIND: "web"}  # and the web UI's, which is no service's: on the networks of what is `served` (NET-03) it is as one is
+RELAY, RELAYS = "relay", {KIND: "relay"}  # and that of a driver's container that passes requests on, which is no service's: on the networks of what is `served` (NET-03) it is as one is
 ON = "claude-sandbox.services"  # a network's label: the services that are on it, by their names, a comma between two
 AT = wire.AT  # where its secret is mounted
 IMAGE = "claude-sandbox-host"  # the host image, where this service is itself in no container of it (a test's)
@@ -145,7 +145,7 @@ class Contained:
     def siblings(self, sid: str, run: str, kind: str, served: bool) -> dict:
         """What a container beside the agent's that takes routes is started with: a network of its own, of that kind, with the credential proxy on
         it (NET-03), and where it is `served` the web UI, the proxy's address there and the token of such a container, which the agent's never has (SBX-36, SEC-16)."""
-        return self._caller(sid, run, SIBLING, "sibling", kind, ("credproxy",), beside=(WEB,) if served else ())
+        return self._caller(sid, run, SIBLING, "sibling", kind, ("credproxy",), beside=(RELAY,) if served else ())
 
     def _caller(self, sid: str, run: str, handed: str, who: str, kind: str, services: tuple, beside: tuple = ()) -> dict:
         """A container of the run that calls these services as `who`@<run>: its token in the session's secret `handed`."""
@@ -201,7 +201,7 @@ class Contained:
 
     def services(self) -> list[dict]:
         """The services' containers that run, and the web UI's."""
-        return [c for labels in (SERVICES, WEBS) for c in self.ask("workload.list", {"labels": labels}) if c["state"] == "running" and c["labels"].get(SERVICE)]
+        return [c for labels in (SERVICES, RELAYS) for c in self.ask("workload.list", {"labels": labels}) if c["state"] == "running" and c["labels"].get(SERVICE)]
 
     def connect(self, networks: dict, services: list[dict]) -> None:
         """Each of the services' containers on each of the networks ({name: the services that belong on it}) that it belongs on, side by side; Error
@@ -238,7 +238,7 @@ class Contained:
         """Until the service stops."""
         threading.Thread(target=self._watched, args=("the services' containers", SERVICES, self._services_there, self._service_told), daemon=True,
                          name="services").start()
-        threading.Thread(target=self._watched, args=("the web UI's container", WEBS, self._webs_there, self._service_told), daemon=True, name="web").start()
+        threading.Thread(target=self._watched, args=("the relaying driver's container", RELAYS, self._relays_there, self._service_told), daemon=True, name=RELAY).start()
         self.reached.wait()  # NET-06: only once this service is on the runs' networks is anything missed for want of a connection
         self._watched("the runs' containers", {HOME: self.home()}, self._runs_there, self._run_told)
 
@@ -268,7 +268,7 @@ class Contained:
             if c["labels"][SERVICE] != self.service.name:
                 self._start_connecting(c)
 
-    def _webs_there(self, containers: list[dict]) -> None:
+    def _relays_there(self, containers: list[dict]) -> None:
         for c in containers:
             if c["state"] == "running" and c["labels"].get(SERVICE):
                 self._start_connecting(c)

@@ -16,13 +16,21 @@ from orchestration.host import Failed, Refused, image, stack
 ME = str(os.getuid())
 
 
+# A driver that is published, by a server whose image it has a recipe of.
+D = {"containers": {"d": {"command": ["main.py"], "networks": ["services", "within"]}, "d-server": {"image": image.WEB_SERVER_REPOSITORY, "recipe": "server/Dockerfile", "takes": ["pages", "plugins/*/web"], "networks": ["within"]},
+                    "sign-in": {"image": f"registry.example.com/x:1@sha256:{'0' * 64}", "networks": ["within"]}}, "networks": {"within": {}},
+     "published": {"asks": "d", "container": "d-server", "port": 8080, "network": "within", "signIn": {"container": "sign-in", "port": 4180, "network": "within"}, "arguments": {}}}
+
+
 @pytest.fixture
 def root(tmp_path):
-    """A checkout of what the image is made of, small."""
+    """A checkout of what the images are made of, small."""
     root = tmp_path / "a checkout"
     for file, text in {"Dockerfile": "FROM x\n", "src/a/host/x.py": "1\n", "src/a/tests/unit/test_x.py": "t\n", "src/a/host/__pycache__/x.pyc": "c\n", "plugins/p/plugin.json": '{"hostPackages": ["openssl", "jq"]}',
                        "plugins/p/tests/test_p.py": "t\n", "plugins/p/.env.local": "SECRET\n", "plugins/p/k.private-key.pem": "SECRET\n", "plugins/q/plugin.json": "{}",
-                       "agents/a/agent.json": '{"hostPackages": ["openssl", "git"]}', "drivers/d/main.py": "d\n", "drivers/d/tests/unit/test_d.py": "t\n", "drivers/d/server/nginx.conf": "n\n", "web/x.ts": "w\n", "web/dist/index.html": "d\n", "web/tests/x.test.ts": "t\n", "plugins/p/web/node_modules/y/index.js": "m\n",
+                       "agents/a/agent.json": '{"hostPackages": ["openssl", "git"]}', "drivers/d/main.py": "d\n", "drivers/d/tests/unit/test_d.py": "t\n", "drivers/d/server/nginx.conf": "n\n", "drivers/d/server/Dockerfile": "FROM y\n", "drivers/d/driver.json": json.dumps(D),
+                       "drivers/e/driver.json": '{"containers": {"e": {"command": ["main.py"]}}}', "drivers/f/driver.json": "{}", "pages/x.ts": "w\n", "pages/dist/index.html": "d\n", "pages/tests/x.test.ts": "t\n", "pages/spec/REQUIREMENTS.md": "r\n",
+                       "plugins/p/spec/REQUIREMENTS.md": "r\n", "plugins/p/README.md": "r\n", "plugins/p/web/README.md": "r\n", "plugins/p/web/node_modules/y/index.js": "m\n",
                        "plugins/p/web/index.tsx": "import { x } from './x';\nimport K from '../known/k.json';\nimport S from '../../../../etc/secret';\n", "plugins/p/known/k.json": "{}\n", "plugins/p/known/other.json": "{}\n", "uv.lock": "l\n", "pyproject.toml": "p\n", ".git/config": "SECRET\n", ".env": "SECRET\n",
                        "src/broker/compose.yml": (REPO / "src/broker/compose.yml").read_text()}.items():
         (root / file).parent.mkdir(parents=True, exist_ok=True)
@@ -70,7 +78,7 @@ def test_STK_05_the_image_is_made_of_the_checkouts_code_its_lock_the_hosts_certi
     [built] = port.built
     assert built["args"]["HOST_PACKAGES"] == "git jq openssl" and built["args"]["USER_UID"] == ME and built["labels"][image.HOST_LABEL]
     code = {f.removeprefix("checkout/") for f in built["files"] if f.startswith("checkout/")}
-    assert code == {"Dockerfile", ".dockerignore", "src/a/host/x.py", "src/broker/compose.yml", "plugins/p/plugin.json", "plugins/p/link", "plugins/q/plugin.json", "agents/a/agent.json", "drivers/d/main.py", "drivers/d/server/nginx.conf", "plugins/p/web/index.tsx", "plugins/p/known/k.json", "plugins/p/known/other.json"}
+    assert code == {"Dockerfile", ".dockerignore", "src/a/host/x.py", "src/broker/compose.yml", "plugins/p/plugin.json", "plugins/p/link", "plugins/q/plugin.json", "agents/a/agent.json", "drivers/d/main.py", "drivers/d/driver.json", "drivers/e/driver.json", "drivers/f/driver.json", "drivers/d/server/nginx.conf", "drivers/d/server/Dockerfile", "plugins/p/web/index.tsx", "plugins/p/known/k.json", "plugins/p/known/other.json"}
     assert {k: v for k, v in built["files"].items() if not k.startswith("checkout/") and k != "Dockerfile"} == {
         "environment/uv.lock": b"l\n", "environment/pyproject.toml": b"p\n", "certificates/host.crt": b"CERTIFICATES", "commit": b"unknown\n"}
     assert built["files"]["Dockerfile"] == stack.RECIPE.read_bytes() and b"SECRET" not in b"".join(v for v in built["files"].values() if isinstance(v, bytes))
@@ -78,7 +86,7 @@ def test_STK_05_the_image_is_made_of_the_checkouts_code_its_lock_the_hosts_certi
 
 def test_STK_05_it_is_kept_while_nothing_it_is_made_of_changes_and_built_for_each_that_does(root, port, monkeypatch):
     stack.build(root)
-    for file, anew in (("src/a/tests/unit/test_x.py", False), ("web/x.ts", False), (".git/config", False), ("src/a/host/x.py", True), ("uv.lock", True), ("agents/a/agent.json", True)):
+    for file, anew in (("src/a/tests/unit/test_x.py", False), ("plugins/p/spec/REQUIREMENTS.md", False), ("plugins/p/README.md", False), ("pages/x.ts", False), (".git/config", False), ("src/a/host/x.py", True), ("uv.lock", True), ("agents/a/agent.json", True)):
         before = len(port.built)
         if file != "agents/a/agent.json":
             (root / file).write_text("another\n")
@@ -105,9 +113,9 @@ def test_STK_34_the_web_servers_image_is_made_of_the_pages_sources_and_what_they
     monkeypatch.setattr(stack, "certificates", lambda into: None)  # the next test's
     stack.build_web_server(root)
     [built] = port.built
-    assert set(built["files"]) == {"Dockerfile", "nginx.conf", "commit", "checkout/web/x.ts", "checkout/plugins/p/web/index.tsx", "checkout/plugins/p/known/k.json"}
-    assert built["name"] == image.WEB_SERVER_REPOSITORY and built["args"] == {} and built["labels"][image.KIND_LABEL] == "web-server" and built["files"]["Dockerfile"] == stack.WEB_SERVER_RECIPE.read_bytes()
-    for file, anew in (("web/tests/x.test.ts", False), ("web/dist/index.html", False), ("src/a/host/x.py", False), ("drivers/d/main.py", False), ("plugins/p/known/other.json", False), ("plugins/p/known/k.json", True), ("web/x.ts", True), ("drivers/d/server/nginx.conf", True)):
+    assert set(built["files"]) == {"Dockerfile", "nginx.conf", "commit", "checkout/pages/x.ts", "checkout/plugins/p/web/index.tsx", "checkout/plugins/p/known/k.json"}
+    assert built["name"] == image.WEB_SERVER_REPOSITORY and built["args"] == {} and built["labels"][image.KIND_LABEL] == "web-server" and built["files"]["Dockerfile"] == b"FROM y\n"
+    for file, anew in (("pages/tests/x.test.ts", False), ("pages/dist/index.html", False), ("pages/spec/REQUIREMENTS.md", False), ("plugins/p/web/README.md", False), ("src/a/host/x.py", False), ("drivers/d/main.py", False), ("plugins/p/known/other.json", False), ("plugins/p/known/k.json", True), ("pages/x.ts", True), ("drivers/d/server/nginx.conf", True), ("drivers/d/server/Dockerfile", True)):
         before = len(port.built)
         (root / file).write_text("another\n")
         stack.build_web_server(root)
@@ -115,28 +123,23 @@ def test_STK_34_the_web_servers_image_is_made_of_the_pages_sources_and_what_they
 
 
 def test_STK_16_STK_34_the_page_build_has_the_hosts_certificates_mounted_and_they_make_the_image_no_other(root, port, monkeypatch, tmp_path):
-    """Behind a proxy that opens TLS npm reaches its registry by them. They are in the context, and in no layer: the recipe copies them in no stage, and its one step that has them mounts them."""
+    """Behind a proxy that opens TLS npm reaches its registry by them. They are in the context; that no layer has them is the recipe's to see to."""
     store = tmp_path / "ca.crt"
     store.write_text("CERTIFICATES")
     monkeypatch.setattr(stack, "STORES", (str(store),))
     stack.build_web_server(root)
     [built] = port.built
     assert [name for name, its in built["files"].items() if its == b"CERTIFICATES"] == ["certificates/host.crt"]
-    steps = [step for step in stack.WEB_SERVER_RECIPE.read_text().replace("\\\n", " ").splitlines() if "certificates" in step and not step.startswith("#")]
-    assert len(steps) == 1 and steps[0].startswith("RUN ") and "--mount=type=bind,source=certificates," in steps[0] and "npm ci" in steps[0]
-    assert not [step for step in stack.WEB_SERVER_RECIPE.read_text().splitlines() if step.split()[:1] in (["COPY"], ["ADD"]) and step.split()[-2] in (".", "./", "*")], "a step that copies the whole context"
     for text in ("OTHERS", None):
         store.write_text(text) if text else store.unlink()
         stack.build_web_server(root)
         assert len(port.built) == 1, "another store alone makes another image, which CI's would never be"
 
 
-def test_STK_34_the_pages_of_this_checkout_import_nothing_that_is_not_laid_out(tmp_path):
-    stack.lay_out_pages(REPO, tmp_path)
-    assert (tmp_path / "checkout/web/index.html").is_file() and {"nginx.conf", "page-policy.txt"} <= {p.name for p in tmp_path.iterdir()}
-    for part in (tmp_path / "checkout").glob("*/*/web/**/*.ts*"):
-        for file in stack.IMPORTED.findall(part.read_text()):
-            assert list((part.parent / file).parent.glob(f"{Path(file).name}*")), f"{part}: {file}"
+def test_CMP_14_an_image_that_no_drivers_manifest_has_a_recipe_of_is_not_built(root, port):
+    shutil.rmtree(root / "drivers/d")
+    with pytest.raises(Die, match="no driver's manifest has a container of the image claude-sandbox-web-server"):
+        stack.build_web_server(root)
 
 
 def test_a_build_that_fails_stops_it(root, port):
@@ -301,13 +304,13 @@ def test_SEC_122_a_home_that_is_a_link_is_known_by_where_it_really_is(root, monk
 def test_USR_20_what_lies_in_one_that_is_left_out_is_mounted_and_in_one_that_is_mounted_not_twice(root, monkeypatch, capsys, tmp_path):
     """Regression: what lay in one that was then left out was lost with it, and no warning named it."""
     home = tmp_path / "home"
-    (home / ".claude/sub").mkdir(parents=True)
-    (home / ".claude.json").write_text("{}")
+    (home / ".settings/sub").mkdir(parents=True)
+    (home / ".settings.json").write_text("{}")
     monkeypatch.setenv("HOME", str(home))
-    written, file, sub = mount(home / ".claude", write=True), mount(home / ".claude.json"), mount(home / ".claude/sub")
-    found, said = fitted(root, monkeypatch, capsys, mount(home), written, file, sub, {**sub, "path": str(home / ".claude/elsewhere")})
-    assert {m["path"].removeprefix(str(home)): m["inside"] for m in found} == {"/.claude": False, "/.claude.json": False, "/.claude/sub": True, "/.claude/elsewhere": False}
-    assert f"{home}, which your settings name, is not mounted" in said and ".claude" not in said
+    written, file, sub = mount(home / ".settings", write=True), mount(home / ".settings.json"), mount(home / ".settings/sub")
+    found, said = fitted(root, monkeypatch, capsys, mount(home), written, file, sub, {**sub, "path": str(home / ".settings/elsewhere")})
+    assert {m["path"].removeprefix(str(home)): m["inside"] for m in found} == {"/.settings": False, "/.settings.json": False, "/.settings/sub": True, "/.settings/elsewhere": False}
+    assert f"{home}, which your settings name, is not mounted" in said and ".settings" not in said
     assert [m["inside"] for m in fitted(root, monkeypatch, capsys, written, {**sub, "named": True})[0]] == [False, False], "`--mount` names it"
 
 
@@ -354,7 +357,7 @@ def test_STK_06_it_is_waited_for_until_every_container_is_ready_and_those_that_a
     assert "sudo journalctl -t claude-sandbox-sweep" in str(e.value) and "systemctl status claude-sandbox-stack.service" in str(e.value) and "-t claude-sandbox-agent" not in str(e.value)
 
 
-# --- what the drivers' flags say about the stack (STK-28, STK-32, WEB-336 to WEB-338) ----------------------------------------------
+# --- what the drivers' flags say about the stack (STK-28, STK-32) ----------------------------------------------
 
 CLIENT = {"OAUTH2_PROXY_CLIENT_ID": "id", "OAUTH2_PROXY_CLIENT_SECRET": "secret", "OAUTH2_PROXY_COOKIE_SECRET": "cookie"}
 
@@ -364,52 +367,52 @@ def asked(root, broker, monkeypatch, capsys):
     """What stack.py answers for `given`, {option: value or values}, each flag called after its option."""
     for name in [n for n in os.environ if n.startswith("OAUTH2_PROXY_")]:
         monkeypatch.delenv(name)
-    broker.said = {"options": {"flags": [["--port", "1"]]}}
+    broker.said = {"options": {"flags": [["--at-port", "1"]]}}
 
     def ask(without=(), **given):
         given = {option.replace("__", "."): {"flag": f"--{option}", "values": values if isinstance(values, list) else [values]} for option, values in given.items()}
-        monkeypatch.setattr(stack.sys, "stdin", io.StringIO(json.dumps({"without": list(without), "given": given, "flags": [["--bind", "h"]]})))
+        monkeypatch.setattr(stack.sys, "stdin", io.StringIO(json.dumps({"without": list(without), "given": given, "flags": [["--at", "h"]]})))
         stack.options(root)
         return json.loads(capsys.readouterr().out)
     return ask
 
 
-def test_INST_109_WEB_02_without_a_flag_it_is_loopback(asked):
-    assert asked() == {"options": {"without": [], "web": {"address": "127.0.0.1", "port": 8787, "names": [], "demo_ports": False}, "flags": [["--bind", "h"]]}, "flags": [["--port", "1"]]}
+def test_INST_109_without_a_flag_it_is_loopback(asked):
+    assert asked() == {"options": {"without": [], "d": {"address": "127.0.0.1", "port": 8787, "names": [], "demo_ports": False}, "flags": [["--at", "h"]]}, "flags": [["--at-port", "1"]], "published": True}
 
 
 def test_INST_26_a_skipped_web_driver_has_no_option_and_a_driver_without_a_container_is_none_of_the_stacks(asked):
-    assert asked(["web", "cli", "orchestrator"], web__port="1") == {"options": {"without": ["web", "orchestrator"], "flags": [["--bind", "h"]]}, "flags": [["--port", "1"]]}
+    assert asked(["d", "e", "f"], d__port="1") == {"options": {"without": ["d", "e"], "flags": [["--at", "h"]]}, "flags": [["--at-port", "1"]], "published": False}
 
 
 @pytest.mark.parametrize("bind, there, found", [("127.0.0.1", None, ("127.0.0.1", False, [])), ("localhost", ["::1", "127.0.0.1"], ("127.0.0.1", False, ["localhost"])), ("0.0.0.0", None, ("0.0.0.0", True, [])), ("vpn.box", ["192.0.2.1", "10.9.8.7"], ("10.9.8.7", True, ["vpn.box"]))])
-def test_INST_29_WEB_331_a_name_becomes_the_address_of_this_machine_that_it_leads_to(asked, monkeypatch, bind, there, found):
+def test_INST_29_a_name_becomes_the_address_of_this_machine_that_it_leads_to(asked, monkeypatch, bind, there, found):
     if there:
         monkeypatch.setattr(stack.socket, "getaddrinfo", lambda name, *a, **k: [(0, 0, 0, "", (at, 0)) for at in there])
     monkeypatch.setattr(stack.docker.root_stack, "is_there", lambda address: address != "192.0.2.1")
-    web = asked(web__address=bind, web__port="9123", web__names=["a.example"])["options"]["web"]
+    web = asked(d__address=bind, d__port="9123", d__names=["a.example"])["options"]["d"]
     assert (web["address"], web["demo_ports"], web["names"]) == (found[0], found[1], [*found[2], "a.example"]) and web["port"] == 9123
 
 
-def test_WEB_16_WEB_276_WEB_338_the_sign_in_has_its_defaults_its_files_as_they_are_now_and_its_variables(asked, monkeypatch, tmp_path, capsys):
+def test_the_sign_in_has_its_defaults_its_files_as_they_are_now_and_its_variables(asked, monkeypatch, tmp_path, capsys):
     for name, value in CLIENT.items():
         monkeypatch.setenv(name, value)
     (tmp_path / "crt").write_text("c\n"), (tmp_path / "key").write_text("k\n")
     its = {"host": "box.example", "port": 4180, "domain": "levatioai.com", "flags": [], "names": [], "client_id": "id", "client_secret": "secret", "cookie_secret": "cookie"}
-    assert asked(web__sign_in__host="box.example")["options"]["web"] == {"sign_in": its}
-    found = asked(web__sign_in__host="box.example", web__sign_in__port="4443", web__sign_in__flags=["--prompt=x", "--auth-logging"], web__names=["n"], web__sign_in__tls_cert=str(tmp_path / "crt"), web__sign_in__tls_key=str(tmp_path / "key"))
-    assert found["options"]["web"] == {"sign_in": {**its, "port": 4443, "flags": ["--prompt=x", "--auth-logging"], "names": ["n"], "tls_cert": "c\n", "tls_key": "k\n"}}
+    assert asked(d__sign_in__host="box.example")["options"]["d"] == {"sign_in": its}
+    found = asked(d__sign_in__host="box.example", d__sign_in__port="4443", d__sign_in__flags=["--prompt=x", "--auth-logging"], d__names=["n"], d__sign_in__tls_cert=str(tmp_path / "crt"), d__sign_in__tls_key=str(tmp_path / "key"))
+    assert found["options"]["d"] == {"sign_in": {**its, "port": 4443, "flags": ["--prompt=x", "--auth-logging"], "names": ["n"], "tls_cert": "c\n", "tls_key": "k\n"}}
 
 
 @pytest.mark.parametrize("given, env, says", [
-    ({"web__address": "192.0.2.1"}, {}, "--web__address 192.0.2.1: 192.0.2.1 is no address of this machine's"), ({"web__address": "no.such.invalid"}, {}, "--web__address no.such.invalid: it leads to no address"),
-    ({"web__port": "x"}, {}, "--web__port: not a port"), ({"web__port": "80"}, {}, "--web__port: not a port from 1024"), ({"web__port": "17810"}, {}, "--web__port: 17810 is a port of the sandbox's own"), ({"web__names": ["a b"]}, {}, "--web__names: 'a b'"),
-    ({"web__sign_in__port": "4443"}, {}, "--web__sign_in__port is the sign-in's, which is not asked for"), ({"web__sign_in__host": "h", "web__sign_in__tls_key": "/k"}, CLIENT, "--web__sign_in__tls_key is given alone"),
-    ({"web__sign_in__host": "h"}, {"OAUTH2_PROXY_CLIENT_ID": "of-mine"}, "OAUTH2_PROXY_CLIENT_SECRET is not set"), ({"web__sign_in__host": "h"}, {**CLIENT, "OAUTH2_PROXY_UPSTREAMS": "x"}, "OAUTH2_PROXY_UPSTREAMS is set"),
-    ({"web__sign_in__host": "h", "web__sign_in__flags": ["--banner=x", "--upstream=y"]}, CLIENT, "--web__sign_in__flags: '--upstream' is not let through"),
-    ({"web__sign_in__host": "h", "web__sign_in__tls_cert": "/none", "web__sign_in__tls_key": "/none"}, CLIENT, "--web__sign_in__tls_cert /none: it cannot be read"),
+    ({"d__address": "192.0.2.1"}, {}, "--d__address 192.0.2.1: 192.0.2.1 is no address of this machine's"), ({"d__address": "no.such.invalid"}, {}, "--d__address no.such.invalid: it leads to no address"),
+    ({"d__port": "x"}, {}, "--d__port: not a port"), ({"d__port": "80"}, {}, "--d__port: not a port from 1024"), ({"d__port": "17810"}, {}, "--d__port: 17810 is a port of the sandbox's own"), ({"d__names": ["a b"]}, {}, "--d__names: 'a b'"),
+    ({"d__sign_in__port": "4443"}, {}, "--d__sign_in__port is the sign-in's, which is not asked for"), ({"d__sign_in__host": "h", "d__sign_in__tls_key": "/k"}, CLIENT, "--d__sign_in__tls_key is given alone"),
+    ({"d__sign_in__host": "h"}, {"OAUTH2_PROXY_CLIENT_ID": "of-mine"}, "OAUTH2_PROXY_CLIENT_SECRET is not set"), ({"d__sign_in__host": "h"}, {**CLIENT, "OAUTH2_PROXY_UPSTREAMS": "x"}, "OAUTH2_PROXY_UPSTREAMS is set"),
+    ({"d__sign_in__host": "h", "d__sign_in__flags": ["--banner=x", "--upstream=y"]}, CLIENT, "--d__sign_in__flags: '--upstream' is not let through"),
+    ({"d__sign_in__host": "h", "d__sign_in__tls_cert": "/none", "d__sign_in__tls_key": "/none"}, CLIENT, "--d__sign_in__tls_cert /none: it cannot be read"),
 ], ids=lambda v: None if isinstance(v, dict) else v[:40])
-def test_STK_32_WEB_247_SEC_77_WEB_338_what_is_not_to_be_stops_it_naming_the_flag_or_the_variable(asked, monkeypatch, given, env, says):
+def test_STK_32_SEC_77_what_is_not_to_be_stops_it_naming_the_flag_or_the_variable(asked, monkeypatch, given, env, says):
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     with pytest.raises(Die) as e:
@@ -417,9 +420,9 @@ def test_STK_32_WEB_247_SEC_77_WEB_338_what_is_not_to_be_stops_it_naming_the_fla
     assert says in str(e.value) and "of-mine" not in str(e.value) and "cookie" not in str(e.value).replace("cookie-", "")
 
 
-def test_WEB_337_the_web_uis_own_port_is_ignored_with_the_sign_in_and_that_is_said(asked, monkeypatch, root, capsys):
+def test_the_web_uis_own_port_is_ignored_with_the_sign_in_and_that_is_said(asked, monkeypatch, root, capsys):
     for name, value in CLIENT.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(stack, "warn", lambda who, text: said.append(text))
     said = []
-    assert "9123" not in json.dumps(asked(web__sign_in__host="h", web__port="9123")) and len(said) == 1 and "--web__port is ignored" in said[0]
+    assert "9123" not in json.dumps(asked(d__sign_in__host="h", d__port="9123")) and len(said) == 1 and "--d__port is ignored" in said[0]

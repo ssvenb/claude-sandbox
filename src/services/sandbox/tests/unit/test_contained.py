@@ -15,6 +15,7 @@ from acceptance.services import Executor, Hold, address_of, greeted, token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import Client, RunSandbox
 from services.interface import wire
+from orchestration.host.image import REPOSITORY
 from services.sandbox.host import contained, daemon as sandbox_daemon
 
 RID, KEY = "0a1b2c", "p/0a1b2c"
@@ -192,7 +193,7 @@ ROUTES = [{"source": {"secret": "sandbox/of-the-plugins"}, "target": "/run/crede
 def registers(sb, monkeypatch, name="demo", mounts=(), **spec) -> str:
     """A container of the plugin p's, registered with these mounts, whoever handed it those."""
     monkeypatch.setattr(sb.svc.own, "mounts", lambda *args: True)
-    return RunSandbox(token(sb.home, f"plugin:p@{RUN}"), sb.env).register_container({"name": name, "image": "claude-agent:x", "mounts": list(mounts), **spec})
+    return RunSandbox(token(sb.home, f"plugin:p@{RUN}"), sb.env).register_container({"name": name, "image": f"{REPOSITORY}:x", "mounts": list(mounts), **spec})
 
 
 def test_NET_03_SBX_36_one_beside_the_agents_that_takes_routes_has_a_network_with_the_credential_proxy_alone_and_a_token(sb, monkeypatch):
@@ -221,14 +222,14 @@ def test_NET_03_SBX_36_one_beside_the_agents_that_takes_routes_has_a_network_wit
     assert not folder.exists() and not {out, own, others} & set(sb.fake.networks)
 
 
-def web_ui(sb):
+def relaying(sb):
     """The web UI's container, which is no service's."""
-    return sb.fake.add("claude-sandbox-web-1", labels={**contained.WEBS, contained.SERVICE: contained.WEB})
+    return sb.fake.add("claude-sandbox-a-driver-1", labels={**contained.RELAYS, contained.SERVICE: contained.RELAY})
 
 
-@pytest.mark.parametrize("routes, on", [(True, {"credproxy", "web"}), (False, {"web"})])
+@pytest.mark.parametrize("routes, on", [(True, {"credproxy", "relay"}), (False, {"relay"})])
 def test_NET_03_one_that_is_served_has_one_network_that_leads_nowhere_with_the_web_ui_and_where_it_takes_routes_the_credential_proxy(sb, monkeypatch, routes, on):
-    there = {"credproxy": service(sb, "credproxy"), "poll": service(sb, "poll"), "web": web_ui(sb)}
+    there = {"credproxy": service(sb, "credproxy"), "poll": service(sb, "poll"), "relay": relaying(sb)}
     sid = sb.session()
     sb.open(sid)
     registers(sb, monkeypatch, served=True, outbound=True, **({"mounts": ROUTES} if routes else {}))
@@ -244,8 +245,8 @@ def test_NET_06_NET_10_the_web_ui_made_anew_is_on_the_networks_of_what_it_serves
     sb.open(sid)
     registers(sb, monkeypatch, served=True)
     [own] = [n["name"] for n in sb.fake.workloads["demo"]["asked"]["networks"]]
-    now = web_ui(sb)  # started since
-    sb.svc.contained._webs_there([{**now, "labels": now["labels"], "state": "running"}])
+    now = relaying(sb)  # started since
+    sb.svc.contained._relays_there([{**now, "labels": now["labels"], "state": "running"}])
     until(lambda: own in now["networks"])
     assert set(now["networks"]) & set(sb.fake.networks) == {own}
 

@@ -12,6 +12,7 @@ product reads them. Each is written against its interface as a real one is, and 
 | `agents/an-agent` | models and efforts (`takes`, `models`), a sign-in (`signIn`, `signedIn`), a chat bridge, an authentication type, a home that is copied, settings of the system and of a profile |
 | `agents/another-agent` | a second agent: a terminal alone, no model, no sign-in |
 | `drivers/a-driver` | a flag, a launcher and a container (`containers`) |
+| `drivers/a-published-driver` | a driver that is published: three containers, of which one is the driver's, one a server of an image of its own and one the sign-in, on networks of their own, and the flags by which it is told how it is reached |
 
 A test has them with `sb.roots(STUBS / "plugins", STUBS / "agents")` in its own process and `sb.own_checkout(...)` for processes of their own; `STUBS`, `A_PLUGIN`,
 `A_PROVIDER`, `ANOTHER_PLUGIN`, `AN_AGENT`, `ANOTHER_AGENT` and `A_DRIVER` are in `support/standins.py`.

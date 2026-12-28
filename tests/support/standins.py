@@ -10,7 +10,7 @@ REPO = Path(__file__).resolve().parents[2]
 STUBS = REPO / "tests/stubs"
 PLUGINS, AGENTS, DRIVERS = STUBS / "plugins", STUBS / "agents", STUBS / "drivers"
 A_PLUGIN, A_PROVIDER, ANOTHER_PLUGIN = "a-plugin", "a-token-provider", "another-plugin"
-AN_AGENT, ANOTHER_AGENT, A_DRIVER = "an-agent", "another-agent", "a-driver"
+AN_AGENT, ANOTHER_AGENT, A_DRIVER, A_PUBLISHED_DRIVER = "an-agent", "another-agent", "a-driver", "a-published-driver"
 
 
 @cache

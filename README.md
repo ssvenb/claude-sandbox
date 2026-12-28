@@ -125,47 +125,36 @@ Packages (Package settings > Change visibility). Until then no archive is put on
 
 ## Release notes
 
-- **What you enter is the sandbox's now, and nothing of your home is read any more**: the settings directory, `~/.claude`, `~/.copilot`, gcloud's login. An installation of before is moved over once: after updating the checkout, run
-  `sudo ./migrate-to-stack.py --user NAME`, `sudo ./install-host.sh --user NAME` and `./install.sh`, in this order. The script imports the settings, the roles, the project groups, the projects and the authentications with their files, names what it leaves out and
-  why, and leaves the files in your home as they are: nothing reads them any more. It imports no agent's login: **sign in to Claude and to Copilot again** on the dashboard.
+- **The sandbox runs in containers now, and keeps all it has in one Docker volume**: its services, the web UI with its Google sign-in, the orchestrator driver and each run's own processes. An installation of before is moved over once.
+  It needs **Docker Engine 28.0 or later**. In the updated clone, run in this order:
+
+  ```bash
+  sudo ./migrate-to-stack.py --user NAME
+  sudo ./install-host.sh --user NAME
+  ./install.sh
+  ```
+
+  - **The script ends the running sessions**, says how many and which, and stops them in order, their exit hooks included. Each can be resumed with its conversation; what is only in its
+    `/workspace` is lost: **push your work first**. It copies the sessions, the runs' records, the plugins' and the projects' data, the settings, the roles, the project groups, the projects and the authentications with their files
+    into the volume, then removes the systemd user units, the command `claude-sandbox-web` and the Docker broker of before. Where the copy fails, the version before runs on.
+  - **It imports no agent's login: sign in to Claude and to Copilot again** on the dashboard. What else it left out, and why, it says at the end.
+  - **What was in the home stays there** and nothing reads it any more: the script names the commands that remove it. It follows no link in there: a directory, a file or one project's data that you moved elsewhere and linked has to be
+    in its place again first. Where `XDG_DATA_HOME` was set, move `claude-sandbox/data` from there to `~/.local/share` first.
+  - **Give `./install.sh` the flags you want each time**: it remembers none. The script says which `--bind HOST` the web UI had. `serve-oauth.py` is gone: `./install.sh --sign-in HOST` has its place (its `--host`; `--port`, `--domain` and what
+    came after `--` are `--sign-in-port`, `--sign-in-domain` and `--sign-in-flag`).
+  - The sandbox needs no lingering any more: `sudo loginctl disable-linger NAME` switches it off, where nothing else of yours needs it.
+- **Nothing of your home is read any more**: what you enter in the web UI is all there is. `--project` and `--group` of `./install.sh` are gone, and `SANDBOX_SETTINGS_DIR` with them; `run.sh --export FILE` and `--import FILE` carry the settings to another machine.
   - **Google**: a login of gcloud's and a credential that takes its token from this machine (a file, a certificate, a program) are taken no more. Register the sandbox in *General* › *Google*, or upload a key.
   - **The agents' own configuration** (`~/.claude` with its MCP servers, `~/.copilot`) no longer reaches a run. claude.ai's connectors still do, where a role names them.
-  - `./install.sh --mount`, `--project` and `--group` are gone, and `SANDBOX_SETTINGS_DIR` with them.
-- **The images come from a registry, and the host's part as an archive**: no clone is needed any more to install or update (see [Quick start](#quick-start)). Run `sudo ./install-host.sh --user NAME` and
-  `./install.sh` out of the new archive, or in your clone as before. There are three images in place of `claude-sandbox-host`, which nothing removes: `docker image rm claude-sandbox-host`. The runs' own containers log with
-  Docker, no longer in the journal: `run.sh --log <id>`.
-- **Each component says itself what it is**: a plugin's, an agent's and a driver's README has what stood here about it. The stack's containers of the drivers come from the drivers' manifests now: run
-  `sudo ./install-host.sh --user NAME` and `./install.sh` after updating.
-- **The keys by which the sandbox's services know their callers are root's**, no longer files in your home, and one service alone has a port on this machine, `127.0.0.1:17810`: run
-  `sudo ./install-host.sh --user NAME` and `./install.sh` after updating. The sandbox needs no lingering any more: `sudo loginctl disable-linger NAME` switches it off, where nothing else of yours needs it.
-- **The web UI, its Google sign-in and the orchestrator driver run in containers**: run `sudo ./install-host.sh --user NAME` and `./install.sh` after updating. There is no `claude-sandbox-web` command, no systemd user unit and no Node on this
-  machine any more. `serve-oauth.py` is gone: `./install.sh --sign-in HOST` has its place (its `--host`; `--port`, `--domain` and what came after `--` are `--sign-in-port`, `--sign-in-domain` and `--sign-in-flag`).
-  With `--bind HOST` a demo has one of the ports 17840 to 17871, no longer any free one.
-- **What the sandbox keeps is in one Docker volume**, no longer in your home. A file for a project's `/data` can no longer be put into `~/.local/share/claude-sandbox/data` by hand:
-  from the host, root alone gets at a project's data. The copy of a run's `/workspace` is no longer in `~/.agent-workspaces` either: the web UI's VS Code button shows it.
-- **Demos are reached through the web UI alone**: run `./install.sh` after updating. No port of a demo's container is published on this machine
-  any more. Opened at `localhost`, the web UI links a demo at `http://<RUN_ID>-<port>.localhost:<the web UI's port>/`; behind the sign-in
-  as before. Behind a proxy of your own, a demo is `<RUN_ID>-<port>.` before the web UI's name, which the proxy has to pass on.
-- **The sandbox's services, and the runs' own processes, run in containers**. An installation of before is moved over once, by a script at the
-  repository's root, and then set up like a fresh one: after updating the checkout, run
-  `sudo ./migrate-to-stack.py --user NAME`, `sudo ./install-host.sh --user NAME` and `./install.sh`, in this order. The two installers stop, and name the script, until it was run.
-  - **The script ends the running sessions**, says how many and which, and stops them in order, their exit hooks included. Each can be resumed; what is only in its
-    `/workspace` is lost: **push your work first**. It then copies the sessions, the runs' records, the agents' home copies and the plugins' and projects' data into the
-    Docker volume (it checks first that there is room), removes the systemd user units, the command `claude-sandbox-web`, the services' key and tokens and the Docker broker of
-    before, and says with which `--bind HOST` to run `./install.sh` where the web UI had one. Where the copy fails, the version before runs on.
-  - **What was in the home stays there** (`~/.local/state/claude-sandbox`, `~/.agent-workspaces`, `~/.local/share/claude-sandbox`), and nothing reads it any more:
-    the script names the command that removes it. It follows no link in there: a directory of these, or one project's data in there, that you moved elsewhere and linked has to be in its place again first.
-    Where `XDG_DATA_HOME` was set, move `claude-sandbox/data` from there to `~/.local/share` first.
-  - The credential proxy's container does not reach the host's loopback: a route (`upstream-proxy`) or a `tokenUrl` at `localhost` or `127.0.0.1`
-    stops the run. Have that service listen on an address of Docker's bridge too, and name it as `host.docker.internal`.
-  - The proxy checks upstreams against the certificates of the host's system store as `./install.sh` last found it, whatever `SSL_CERT_FILE` says in the shell a run is started in.
-  - A run's plugins and agent reach the run's own containers alone. `install-host.sh --user root` is refused.
-  - The job executor and the hourly sweep are containers too. **A variable of your systemd user session (`environment.d`) reaches the sandbox no more**: name it with
-    `./install.sh --env NAME`.
-- **The services answer over TCP on loopback, and plugin and agent code runs under a job executor**: run
-  `./install.sh` after updating (it writes the tokens and registers `claude-sandbox-jobs.service`), and
-  **stop your running sessions first** (`claude-sandbox --list`, then `--stop <id>`): the new session daemon takes
-  back none started before the update. The services take the ports 17810 to 17816 of `127.0.0.1`.
+  - **A variable of your systemd user session (`environment.d`) reaches the sandbox no more**: name it with `./install.sh --env NAME`.
+  - A file for a project's `/data` can no longer be put into `~/.local/share/claude-sandbox/data` by hand: from the host, root alone gets at a project's data. The copy of a run's `/workspace` is no longer in `~/.agent-workspaces`: the web UI's
+    VS Code button shows it.
+- **This machine's loopback is out of the containers' reach**: a route (`upstream-proxy`) or a `tokenUrl` at `localhost` or `127.0.0.1` stops the run. Have that service listen on an address of Docker's bridge too, and name it as `host.docker.internal`.
+  Servers are checked against the certificates of the host's system store as `./install.sh` last found it, whatever `SSL_CERT_FILE` says.
+- **Demos are reached through the web UI alone**: no port of a demo's container is published on this machine any more. Opened at `localhost`, the web UI links a demo at `http://<RUN_ID>-<port>.localhost:<the web UI's port>/`; behind the
+  sign-in as before; with `--bind HOST` at one of the ports 17840 to 17871. Behind a proxy of your own, a demo is `<RUN_ID>-<port>.` before the web UI's name, which the proxy has to pass on.
+- **An update is made in a terminal**, no longer by a button of the web UI, and needs no clone: the host's part comes as an archive, the images from a registry (see [Quick start](#quick-start)). In a clone, `./install.sh` builds them itself.
+- **Where the logs are**: the containers' in the journal, `sudo journalctl -t claude-sandbox-<name>`; those of a run's own containers with the session, `run.sh --log <id>`.
 - **The repo, the branch prefix and who orchestrates are the sandbox's own settings now** (#438), and
   nothing reads or migrates the old keys: **edit your files by hand**. In each project's file, move
   `.plugins["git-workspace"].repo` to a top-level `"repo"` and switch git-workspace on there

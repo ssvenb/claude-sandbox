@@ -273,6 +273,7 @@ runs = [
 ]
 services = [
     { name = "google-auth", extra = ["requests"] },
+    { name = "pyjwt", extra = ["crypto"] },
     { name = "requests" },
 ]
 spec = [
@@ -315,6 +316,7 @@ runs = [
 ]
 services = [
     { name = "google-auth", extras = ["requests"], specifier = ">=2.50.0" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
     { name = "requests", specifier = ">=2.32.5" },
 ]
 spec = [{ name = "z3-solver", specifier = "==4.15.4.0" }]

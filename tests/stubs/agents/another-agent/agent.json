@@ -6,9 +6,7 @@
   "section": "agents",
   "git": {"branchPrefix": "another-agent", "name": "Another Agent"},
   "authTypes": {"another-agent-token": {"required": ["token"], "optional": [], "secrets": ["token"]}},
-  "userFiles": [{"env": "ANOTHER_AGENT_HOME_DIR", "default": "~/.another-agent", "kind": "directory"}],
   "settings": [
-    {"key": "dir", "scope": "system", "env": "ANOTHER_AGENT_HOME_DIR", "type": "path", "label": "Its config directory", "placeholder": "~/.another-agent"},
     {"key": "auth", "scope": "profile", "env": "ANOTHER_AGENT_AUTH", "type": "auth", "auth": "another-agent-token", "label": "Token"}
   ]
 }

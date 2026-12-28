@@ -7,11 +7,14 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from acceptance.checkout import BASE, TOK
 
+from acceptance import entered
+from acceptance.entered import of_the_project
 from acceptance.services import (ADDRESSES, CALLERS, KEY, PORTS, SANDBOX, STATE, Daemon, StandIn, address_of, command,
                                  manifest, manifest_file, prepare, service_daemon, shown, until, settings_of, where_to_look)
 
@@ -191,10 +194,10 @@ def test_INST_99_the_daemon_runs_without_bash_on_the_host(home):
     """INST-99: a service daemon needs no bash: with no bash on its PATH it starts and answers."""
     only = home / "only-bin"
     only.mkdir()
-    for name in ("python3", "sh", "env"):
-        found = shutil.which(name)
-        if found:
-            os.symlink(found, only / name)
+    for name in ("sh", "env"):
+        os.symlink(shutil.which(name), only / name)
+    (only / "python3").write_text(f'#!{shutil.which("sh")}\nexec "{sys.executable}" "$@"\n')  # no link: Python would not find through one the packages of the environment it is of
+    (only / "python3").chmod(0o755)
     d = Daemon(home, {**os.environ, "HOME": str(home), "PATH": str(only)})
     try:
         d.start()
@@ -373,6 +376,14 @@ def credentials_service(own_block, request):
     return None
 
 
+def laid(sb) -> None:
+    """The settings and the authentications of a run, kept by the two services though the credentials service is not there to be asked to."""
+    made = sb.config(BASE)
+    (settings_of(sb) / "projects").mkdir(exist_ok=True)
+    (settings_of(sb) / f"projects/{entered.PROJECT}.json").write_text(made.read_text())
+    entered.lay(sb.home, settings_of(sb))
+
+
 @pytest.fixture
 def records_kept(sb):
     """The sandbox service in the test's HOME, called once the test has made its environment: it keeps the
@@ -397,12 +408,12 @@ def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_w
     sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(settings_of(sb)))
     (settings_of(sb) / "auth.json").write_text(json.dumps(TOK))
     (settings_of(sb) / "auth.json").chmod(0o600)
-    sb.config(BASE)
+    laid(sb)
     prepare(sb.home, sb._env({}))
     records_kept()
     import time
     began = time.monotonic()
-    done = subprocess.run(copy.command, cwd=sb.cwd, env=sb._env({}), capture_output=True, text=True, timeout=120)
+    done = subprocess.run([*copy.command, *of_the_project([])], cwd=sb.cwd, env=sb._env({}), capture_output=True, text=True, timeout=120)
     took = time.monotonic() - began
     said = done.stdout + done.stderr
     assert done.returncode == 1, f"SVC-09: exit {done.returncode}\n{said}"
@@ -426,14 +437,14 @@ def test_SVC_49_a_service_whose_hello_lacks_an_op_or_its_args_is_called_nothing(
     sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(settings_of(sb)))
     (settings_of(sb) / "auth.json").write_text(json.dumps(TOK))
     (settings_of(sb) / "auth.json").chmod(0o600)
-    sb.config(BASE)
+    laid(sb)
     prepare(sb.home, sb._env({}))
     records_kept()
     with StandIn(sb.home, "credentials") as service:
-        done = subprocess.run(copy.command, cwd=sb.cwd, env=sb._env({}), capture_output=True, text=True, timeout=120)
+        done = subprocess.run([*copy.command, *of_the_project([])], cwd=sb.cwd, env=sb._env({}), capture_output=True, text=True, timeout=120)
         heard = service.heard
     said = done.stdout + done.stderr
     assert done.returncode != 0 and "container started" not in said, said
     assert heard, "the run never reached the credentials service"
     assert [r.get("op") for r in heard] == ["hello"] * len(heard), f"SVC-49: sent besides hello: {heard}"
-    assert "credentials" in said and any(op in said for op in ("open_run", "put", "token")), said
+    assert "credentials" in said and any(op in said for op in ("entered", "open_run", "put", "token")), said

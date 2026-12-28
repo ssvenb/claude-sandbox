@@ -148,7 +148,7 @@ def test_SEC_133_no_process_of_the_host_and_no_other_container_reaches_the_web_s
         assert found and {a for a, _ in found} == {addresses(stack, SERVER)[signed]}, f"SEC-127, the check itself: the sign-in reaches {found}"
     for user in (NAME, "otto", "root"):
         assert opens(stack, at_all, user=user) == [], f"SEC-133: a process of {user}'s reaches {opens(stack, at_all, user=user)}"
-    for name in ("claude-sandbox-agent-1", "claude-sandbox-user-executor-1", DRIVER, run.demo, run.vscode, run.agent):
+    for name in ("claude-sandbox-agent-1", "claude-sandbox-jobs-1", DRIVER, run.demo, run.vscode, run.agent):
         found = opens(stack, at_all, inside=name)
         assert found == [], f"SEC-133: {name} reaches {found}"
 

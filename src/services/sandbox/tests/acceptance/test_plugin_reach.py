@@ -249,7 +249,7 @@ def test_SBX_51_an_image_of_the_plugins_own_is_built_from_a_recipe_and_listed_as
 NAMES = {"its own agent's": f"sandbox-{RUN_ID}", "another run's agent's": f"sandbox-{OTHER_ID}", "the agent's of a run there is not": "sandbox-ffffff",
          "a run's own": "claude-sandbox-run-1a2b3c4d", "a run's executor's": "claude-sandbox-executor-1a2b3c4d", "a plugin's process's": "claude-sandbox-plugin-1a2b3c4d-broker",
          **{f"the {name} service's": f"claude-sandbox-{name}-1" for name in PORTS}, "a service's second": "claude-sandbox-agent-2", "a service's tenth": "claude-sandbox-credentials-10",
-         "an agent's sign-in's": "claude-sandbox-sign-in-1a2b3c4d", **{f"the stack's, {name}": f"claude-sandbox-{name}-1" for name in ("user-executor", "sweep", *(c for its in DRIVERS.values() for c in its.get("containers", {})))}}
+         "an agent's sign-in's": "claude-sandbox-sign-in-1a2b3c4d", **{f"the stack's, {name}": f"claude-sandbox-{name}-1" for name in ("jobs", "sweep", *(c for its in DRIVERS.values() for c in its.get("containers", {})))}}
 SAYS = re.compile(r"not the plugin's to use")  # SBX-46: the message says so
 
 

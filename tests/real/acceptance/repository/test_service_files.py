@@ -5,7 +5,7 @@ fails on host code that writes in a place another owns, naming the file and the 
 Read through the check itself: a copy of this checkout (architecture.py) with stand-in host code that
 writes, and `tests/unit/test_architecture.py` run on it. Two copies, made once for the module:
 - WRITING: every stand-in below with its write;
-- BENIGN: the same stand-ins with each write's line reading instead (same files, same line numbers).
+- BENIGN: the same stand-ins with each write's line naming the place instead (same files, same line numbers).
 The check passes on BENIGN, so what it fails on in WRITING is the writes; and it names each write's
 file and line, as "path:line"."""
 from __future__ import annotations
@@ -88,11 +88,11 @@ COMMANDS = {
     "execv-chmod": 'os.execv("/bin/chmod", ["chmod", "600", str(target)])',
     "execlp-touch": 'os.execlp("touch", "touch", str(target))',
 }
-# What stands in for a write in BENIGN: a read of the same place.
-READ = "target.exists()"
+# What stands in for a write in BENIGN: the same place named. A look at it would be one at the home (USR-01).
+READ = "str(target)"
 
-# A service writing in another service's directory (SVC-10), or in the user's agent login file (the
-# agent service's, SVC-50); and, beside each, the same service writing one of its own working files, which it
+# A service writing in another service's directory (SVC-10), or in an agent's login file in the user's home (which nobody
+# writes any more: the agent service keeps the login through the storage port, SVC-50); and, beside each, the same service writing one of its own working files, which it
 # may (its state it keeps through the storage port: STO-14, test_storage_layers.py).
 ELSEWHERE = '{op}(os.path.expanduser("~/.local/state/claude-sandbox/{place}"){args})'
 SERVICES = {
@@ -137,17 +137,17 @@ def build(root, writing: bool) -> dict[str, arch.Placed]:
                                                ELSEWHERE.format(op="open", place=other if writing else own, args=', "w"'))
     placed["service:credentials-in-login-file"] = arch.append(
         root, "src/services/credentials/host/tokens.py",
-        LOGIN_FILE if writing else 'os.path.exists(os.path.expanduser("~/.claude/.credentials.json"))')
+        LOGIN_FILE if writing else 'print(os.path.expanduser("~/.claude/.credentials.json"))')
     # vs-code: in its plugin.py, in another's place, and where its per-run data directory was, as it wrote there
     placed["vs-code:its-old-directory"] = arch.append(
         root, VSCODE, 'store = Path.home() / ".local/share/claude-sandbox/vscode/0a1b2c"; ' +
-        ('(store / "settings.json").write_text("{}")' if writing else '(store / "settings.json").exists()'))
+        ('(store / "settings.json").write_text("{}")' if writing else 'str(store / "settings.json")'))
     placed["vs-code:plugin.py"] = arch.append(root, "plugins/vs-code/plugin.py",
                                               'Path.home().joinpath(".cache", "vs-code-stand-in").mkdir()'
-                                              if writing else 'Path.home().joinpath(".cache", "vs-code-stand-in").exists()')
+                                              if writing else 'str(Path.home().joinpath(".cache", "vs-code-stand-in"))')
     placed["vs-code:host-in-agent"] = arch.append(
         root, VSCODE, ELSEWHERE.format(op="open", place="agent/stand-in", args=', "w"') if writing
-        else 'Path.home().joinpath(".cache", "vs-code-stand-in").exists()')
+        else 'str(Path.home().joinpath(".cache", "vs-code-stand-in"))')
     return placed
 
 
@@ -199,7 +199,7 @@ def test_SVC_51_a_file_writing_command_host_code_starts_fails_the_check_naming_f
 @pytest.mark.parametrize("key", ["agent:agent.py", "agent:host-module"])
 def test_SVC_51_an_agent_writing_a_file_on_the_host_fails_the_check_naming_file_and_line(key, benign, writing):
     """SVC-50, SVC-51 (AGS-09): an agent's agent.py and host/ modules write no file on the host (its home
-    copies and the user's login file go through the agent service)."""
+    copies and its login go through the agent service)."""
     _passes(benign)
     _named(writing, key)
 
@@ -214,8 +214,8 @@ def test_SVC_51_a_plugins_host_module_or_program_writing_a_file_fails_the_check(
 
 @pytest.mark.parametrize("key", [*(f"service:{s}" for s in SERVICES), "service:credentials-in-login-file"])
 def test_SVC_51_a_service_writing_in_another_owners_place_fails_the_check(key, benign, writing):
-    """SVC-50, SVC-51: each service alone writes its directory (SVC-10), and the agent service the user's
-    agent login file; a service's module writing in another's fails the check, naming the file and the
+    """SVC-50, SVC-51: each service alone writes its directory (SVC-10), and nobody the login file
+    of an agent's in the user's home; a service's module writing in another's fails the check, naming the file and the
     line. The same write of a working file of its own (BENIGN), where it has any, passes it."""
     _passes(benign)
     _named(writing, key)

@@ -29,7 +29,7 @@ from support.harness import REPO
 
 from acceptance import stack_host, vscode_code
 from real.acceptance.stack import stack_runs
-from acceptance.stack_host import HOME, NAME, UID
+from acceptance.stack_host import NAME, UID
 from acceptance.stack_stub import texts
 
 WEB, SERVER, SIGN_IN, DRIVER = (f"claude-sandbox-{n}-1" for n in ("web", "web-server", "sign-in", "orchestrator"))
@@ -71,7 +71,7 @@ class WebHost(stack_host.Host):
             raise
 
     def install_web(self, *args, env: dict | None = None) -> stack_host.Done:
-        return self.run(f"{shlex.quote(self.checkout)}/install.sh --yes --no-launchers {shlex.join(args)}", user=NAME, env=env, timeout=1200)
+        return self.up_first(self.run(f"{shlex.quote(self.checkout)}/install.sh --yes --no-launchers {shlex.join(args)}", user=NAME, env=env, timeout=1200))
 
     @property
     def web(self) -> list[str]:
@@ -281,7 +281,7 @@ def with_a_run(h) -> None:
     h.sh(f"cat >{place}/Dockerfile", user=NAME, input=stack_runs.RECIPE.replace("ENTRYPOINT", f"RUN mkdir -p {program.rpartition('/')[0]} && echo {serves} | base64 -d >{program} && chmod 755 {program}\nENTRYPOINT"))
     h.sh(f"cat >{place}/plugins/vs-code/vscode.Dockerfile", user=NAME, input=vscode_code.RECIPE)
     h.committed("small images, and a demo's server")
-    h.sh(f"cat >{HOME}/.config/claude-sandbox/roles.json", user=NAME, input=json.dumps({ROLE: {"demo": True}}))
+    h.sh(f"cat >{stack_host.SETTINGS}/roles.json", user=NAME, input=json.dumps({ROLE: {"demo": True}}))
     stack_runs.project(h, stack_runs.PROJECT, {"dev-server": {"enabled": True, "command": "serve", "port": DEMO}, "vs-code": {"enabled": True}})
     h.runs, h.one = stack_runs.Runs(h), None
 

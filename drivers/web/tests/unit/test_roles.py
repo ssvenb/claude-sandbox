@@ -56,7 +56,7 @@ def test_roles_are_written_read_and_deleted(home):
     assert roles.read_roles()["config"]["hotfix"] == {"groupSettings": {"work": {"targetBranch": "release"}}}
     roles.delete_role("hotfix")
     got = roles.read_roles()
-    assert got["exists"] and got["file"].endswith("roles.json")
+    assert got["exists"] and "file" not in got
     assert got["config"] == {"coder": coder, "reader": {"groupSettings": {"work": tokens(["read"])}}}
     assert [p["scope"] for p in got["plugins"]] == ["system", "project", "group", "project", "role"]  # each says which file it is switched in
     roles.delete_role("reader")
@@ -262,7 +262,7 @@ def test_a_groups_settings_are_read_written_and_go_with_it(home):
     assert roles.read_group("work")["config"] == {} and not roles.read_group("work")["exists"]
     roles.write_group("work", {"plugins": {"cloner": {"branchPrefix": "bot"}}})
     got = roles.read_group("work")
-    assert got["exists"] and got["file"].endswith("groups/work.json")
+    assert got["exists"]
     assert got["config"] == {"plugins": {"cloner": {"branchPrefix": "bot"}}}
     assert roles.read_group("home")["config"] == {}  # each group its own
     roles.delete_group("work")

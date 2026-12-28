@@ -121,9 +121,9 @@ def test_SET_23_without_any_prefix_the_agents_directory_name(machine_odd):
 
 
 @pytest.fixture
-def machine_odd(sb, short_tmp):
+def machine_odd(sb, short_tmp, credentials_service):
     from acceptance.machine import Machine
-    machine = Machine(sb, short_tmp)
+    machine = Machine(sb, short_tmp, services=credentials_service)
     machine.own().agent("odd", {"name": "odd", "title": "Odd", "scope": "project", "section": "agents"},
                         "def register(api):\n    pass\n")
     machine.settings["agents"] = {}

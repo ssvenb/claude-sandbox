@@ -11,16 +11,11 @@ from interfaces.driver.host import views
 from support.harness import REPO
 
 
-def test_connect_is_homes_service_greeted_with_the_settings_directory(sb, services_home, stand_in):
-    """POLL-01, POLL-22, SVC-08: the polling service at its address in the environment given, as the driver, greeted with
-    that environment's settings and projects directories."""
+def test_connect_is_homes_service(sb, services_home, stand_in):
+    """POLL-01, SVC-08: the polling service at its address in the environment given, as the driver."""
     service = stand_in("poll", lambda request: {"ok": {"plugins": []}})
-    env = {**sb._env({}), **services_home.env, "SANDBOX_SETTINGS_DIR": str(sb.tmp / "settings")}
-    assert views.connect(env=env).get("p") == {"plugins": []}
-    [proving, greeting] = service.asked("hello")
-    assert service.callers == ["driver"] and proving["args"] == {} and greeting["args"] == views.identity(env) == {
-        "settings_dir": str(sb.tmp / "settings"), "projects_dir": str(sb.tmp / "settings/projects")}
-    assert service.asked("get")[0]["args"] == {"project": "p"}
+    assert views.connect(env={**sb._env({}), **services_home.env}).get("p") == {"plugins": []}
+    assert service.callers == ["driver"] and service.asked("get")[0]["args"] == {"project": "p"}
 
 
 def test_SVC_83_a_driver_that_loads_the_views_or_a_run_loads_nothing_that_runs_plugin_or_agent_code():

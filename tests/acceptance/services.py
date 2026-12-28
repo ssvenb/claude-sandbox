@@ -71,7 +71,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance import sealed
+from acceptance import entered, sealed
 from support.harness import REPO, host_environment as harness_environment
 
 STATE = ".local/state/claude-sandbox"  # SVC-10: under $HOME, whatever XDG_STATE_HOME says
@@ -81,7 +81,7 @@ TOKENS = {"driver": f"{STATE}/driver.token", "executor": f"{STATE}/executor.toke
 ADDRESSES = "CLAUDE_SANDBOX_SERVICES"  # SVC-71
 PORTS = {"sandbox": 17810, "agent": 17811, "credentials": 17812, "plugin-data": 17813, "credproxy": 17814,
          "delegation": 17815, "poll": 17816}  # each service's name and its manifest's port (ARCHITECTURE.md)
-CALLERS = {"driver", "plugin", "agent", "poll", "container", "sibling", "executor", "holder"}  # SVC-25, SVC-27; `poll`: code without a run
+CALLERS = {"driver", "plugin", "agent", "poll", "container", "sibling", "executor", "stack-executor", "holder"}  # SVC-25, SVC-27; `poll`: code without a run; `executor`: a run's
 DATA = "plugin-data"  # the plugin data service's directory (SVC-10)
 DATA_FOLDERS = ("plugin_data", "plugin-data")  # its folder in src/services/ (SVC-02): the first is expected
 SANDBOX = ("sandbox", "sessions")  # the sandbox service (part 3): its folder in src/services/, its directory (SVC-10)
@@ -89,7 +89,8 @@ AGENT = ("agent", "agent")  # the agent service (part 3): its folder, its direct
 POLL = ("poll", "poll")  # the polling service (part 4): its folder in src/services/, its name (it keeps no directory, SVC-10)
 CREDPROXY = ("credproxy", "credproxy")  # the credential proxy (part 4): its folder, its directory (CPX-01)
 EXECUTOR = "src/interfaces/driver/host/executor.py"  # the job executor (JOB-01): the user's, or the run's its token names
-EXECUTORS_LINES = "sudo journalctl -t claude-sandbox-user-executor"  # what an error message names where the user's executor is not there (JOB-06): its container's lines (STK-11, STK-30)
+EXECUTORS_LINES = "sudo journalctl -t claude-sandbox-jobs"  # what an error message names where the stack's executor is not there (JOB-06): its container's lines (STK-11, STK-30)
+WATCHES = ("watch", "user-files")  # the worker by which the stack's executor tells a service of what changed (ARCHITECTURE.md, Step 6.2): the second its name until then
 
 
 def where_to_look(name: str) -> list[str]:
@@ -713,16 +714,6 @@ def agents_container(run_id: str) -> str:
     return f"sandbox-{run_id}"
 
 
-def agent_files(home, agent: str, *more: tuple) -> dict:
-    """What a driver hands the agent service with a run of this agent's (`agent_files` of its open_run: USR-17), as the `userFiles` of its manifest, a stand-in's too, come to in
-    `home`, and `more` (path, kind, writes): {} where the service takes none (before stage 4's part 4.3a)."""
-    if not takes(home, AGENT[1], "open_run", "agent_files"):
-        return {}
-    its = next(json.loads(f.read_text()) for f in (REPO / "agents" / agent / "agent.json", REPO / "tests/stubs/agents" / agent / "agent.json") if f.is_file())
-    found = [*((f["default"].replace("~", str(home), 1), f["kind"], f.get("writes", [])) for f in its.get("userFiles", [])), *more]
-    return {"agent_files": [{"path": str(path), "kind": kind, "writes": list(writes)} for path, kind, writes in found]}
-
-
 def let_go(home, run: str, name: str = "credentials") -> None:
     """The run's process gone: the connection that held `run` open on the service ended."""
     found = HOLDS.pop((str(home), name, run), None)
@@ -736,6 +727,11 @@ def close_run(home, run: str, name: str = "credentials", **args):
         said = w.call("close_run", {"run": run, **args})
     let_go(home, run, name)
     return said
+
+
+def service_run(run_id: str, project: str = entered.PROJECT) -> str:
+    """The id on the services (SVC-45's `<run>`) of the run `run_id` of `project`: its RUN_ID, `-` and the first 8 hex digits of the SHA-256 of what else makes it the run, its project (a project group's: that)."""
+    return f"{run_id}-{hashlib.sha256(project.encode()).hexdigest()[:8]}"
 
 
 def drop_holds() -> None:
@@ -954,13 +950,13 @@ class StandIn:
 # --- a job executor -------------------------------------------------------------------------------------
 
 class UserFiles:
-    """The worker `user-files` of the user's executor (ARCHITECTURE.md, The worker user-files), played for the Executor `executor`: it is `ready` at
-    once. Which files there are is the test's to say: `.versions`, {path: its version, None where it is gone}, of any other path `other`; a `look` is answered by
-    it at once, as is a `watch` with `seen`: each path of it whose version is another, or that `seen` lacks, told as changed (USR-09).
-    `.starts` each `start` of one, `.watched` every path a service asked it to watch, `.seen` {path: the version it named last}, `.looks` each path it was
+    """The worker `watch` of the stack's executor (ARCHITECTURE.md, Step 6.2: what `user-files` was, with names in the place of paths), played for the Executor `executor`: it is `ready` at
+    once. A name is `system`, `roles`, `group:<name>`, `project:<name>`, `auth:<entry>` or `login:<agent>`. Which there are is the test's to say: `.versions`, {name: its version, None where it is gone}, of any other `other`; a `look` is answered by
+    it at once, as is a `watch` with `seen`: each name of it whose version is another, or that `seen` lacks, told as changed (USR-09).
+    `.starts` each `start` of one, `.watched` every name a service asked it to watch, `.seen` {name: the version it named last}, `.looks` each it was
     asked to look at, `.gets` each name it was asked for, `.asked` every line it was sent;
-    `.changed(path, version)` the file is another from now on, and the service is told so (`{"changed": path, "version": …}`; None: it is gone);
-    `.becomes(path, version)` the same untold; `.gives(name)`, where a test sets it, what a `get` is answered with: the line, a dict;
+    `.changed(name, version)` it is another from now on, and the service is told so (`{"changed": path, "version": …}`; None: it is gone);
+    `.becomes(name, version)` the same untold; `.gives(name)`, where a test sets it, what a `get` is answered with: the line, a dict;
     `.held`, set, has each `look` wait until it is cleared by `.go_on()`."""
     other = "as it was"
 
@@ -976,7 +972,7 @@ class UserFiles:
         if not isinstance(event, dict):
             return False
         [(what, of)] = event.items() if len(event) == 1 else [(None, None)]
-        if what == "start" and isinstance(of, dict) and of.get("kind") == "user-files":
+        if what == "start" and isinstance(of, dict) and of.get("kind") in WATCHES:
             self.starts.append(of)
             self.print(of["id"], {"ready": True})
             return True
@@ -1046,7 +1042,7 @@ class UserFiles:
         self.versions[str(path)] = f"another-{self.made}" if version == "" else version
 
     def changed(self, path, version="") -> None:
-        assert self.starts, "USR-04: the service started no worker user-files"
+        assert self.starts, "USR-04: the service started no worker `watch`"
         self.becomes(path, version)
         for start in self.starts:
             if start["id"] not in self.over:
@@ -1058,7 +1054,7 @@ class Executor:
     (`executor`, or `executor@<run>`), it takes the jobs the service sends and answers them as the test says,
     starting nothing. `.first` the answer to its `jobs`; `.job(within)` the next job's `start`; `.said(within)` the next
     event whatever it is; `.answer(job, value)` the job's answer printed and its end. Its `job` requests go in their order over
-    a second connection. What comes of a `user-files` worker (USR-04, USR-05), which a service may want at any moment, is none
+    a second connection. What comes of a `watch` worker (USR-04, USR-05), which a service may want at any moment, is none
     of these: `.files` (UserFiles) is that worker, its files' versions `versions`; with `plays_files` false such a job is handed to the test as any other."""
 
     def __init__(self, home, name: str, identity: str = "executor", running: list | None = None, tok: str | None = None, versions: dict | None = None,
@@ -1265,6 +1261,50 @@ class Pending:
         self.root = REPO  # the checkout it runs in: a test may name its own (acceptance/checkout.py's)
         self.extra: dict = {}  # what its environment has besides the test's (a test may add to it)
         self.docker = ServicesDocker(sb)
+        made = sb.config
+
+        def config(*args, **how):
+            """support.harness's, and what it wrote entered (entered.py), its project's file as the project PROJECT."""
+            path = made(*args, **how)
+            self.project(path)
+            self.enter()
+            return path
+        sb.config, sb.write_config, sb.enter = config, made, self.enter  # the second: written alone, for a test that changes it before it is entered
+
+    def folder(self) -> Path:
+        """The directory of the test's that has what the user is to have entered."""
+        return Path(self.sb.env.get("SANDBOX_SETTINGS_DIR") or self.sb.home / ".config/claude-sandbox")
+
+    def project(self, path) -> None:
+        """The project's file that support.harness wrote is there as the project PROJECT too, by which a run names it (CFG-20)."""
+        there = self.folder() / "projects" / f"{entered.PROJECT}.json"
+        if there.is_symlink() or there.resolve() == Path(path).resolve():
+            return
+        there.parent.mkdir(parents=True, exist_ok=True)
+        there.write_text(Path(path).read_text())
+
+    def enter(self) -> None:
+        """What the test has written until now is what the services keep, once they answer: at the test's start, and again wherever a test has changed it. What no save takes is laid beside them."""
+        if self.daemon is not None and self.sandbox is not None and self.folder().is_dir():
+            entered.enter(self.daemon.home, self.folder(), lays=True)
+
+    def keep_login(self, agent: str, data: bytes | str | None) -> None:
+        """The agent service keeps this login of `agent` (None: none), as a sign-in left it (AGS-08): laid while that service is stopped, which is then as it was."""
+        was = self.agent is not None and self.agent.proc is not None
+        if was:
+            self.agent.stop()
+        entered.keep_login(self.sb.home, agent, data)
+        if was:
+            self.agent.start()
+
+    def lay_authentications(self, entries: dict) -> None:
+        """The authentication file holds this, which no save would take (an entry that lacks a field, say, as the migration may leave one, MIG-19): laid while the credentials service is stopped."""
+        (self.folder() / "auth.json").write_text(json.dumps(entries))
+        if self.daemon is None or not entered.keeps(self.daemon.home):
+            return
+        self.daemon.stop()
+        entered.store(self.daemon.home, "credentials").ask("record.put", {"collection": "authentications", "key": ["authentications"], "value": entries})
+        self.daemon.start()
 
     @property
     def daemons(self) -> list:
@@ -1324,6 +1364,14 @@ class Pending:
         self.start(wait=True)
 
 
+def in_this_process(monkeypatch) -> None:
+    """A stage that a test runs in its own process (support.harness, support.plugins' `hosted`) has what the user has entered as the test wrote it (support/entered.py), as such a stage has it of its run's plan: it asks no service."""
+    from interfaces.driver.host import entered as the_drivers
+    from support.entered import authentications, standing_in
+    monkeypatch.setattr(the_drivers, "of", standing_in)
+    monkeypatch.setattr(the_drivers, "credentials", lambda env: type("Credentials", (), {"entered": staticmethod(lambda: authentications(env))}))
+
+
 @pytest.fixture(autouse=True)
 def credentials_service(request):
     """The credentials service's daemon in the HOME of a test that uses `sb` (see the module's
@@ -1337,6 +1385,7 @@ def credentials_service(request):
             return
         sb = request.getfixturevalue("sb")
         sb.env[ADDRESSES] = block.value
+        in_this_process(request.getfixturevalue("monkeypatch"))
         pending = Pending(sb)
         request.node.stash[PENDING] = pending
         yield pending
@@ -1368,6 +1417,7 @@ def pytest_runtest_call(item):
         # a daemon that does not start is the test's to find, not this hook's.
         for d in pending.daemons:
             until(lambda: d.proc.poll() is not None or d.unsealed() or d.answers(), 20, 0.1)
+        pending.enter()
     yield
 
 

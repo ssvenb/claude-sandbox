@@ -1,4 +1,4 @@
-"""What root's programs mount of the user's (SEC-109), of the home and of the stack's volume: a path opened component by component, no symbolic
+"""What root's programs mount of the user's (SEC-109), in the stack's volume: a path opened component by component, no symbolic
 link on the way, its owner looked at, and that very open file bind-mounted, so that nothing the user renames or swaps in meanwhile is what a
 container gets. The Docker broker's (broker.py) and the services' stack's (stack.py). Standard library only: root runs its own
 copy with `python3 -I`."""
@@ -22,13 +22,8 @@ def normalized(path):
     return norm
 
 
-class Missing(Refused):
-    """Nothing is there."""
-
-
-def open_nofollow(path, said=None, on_the_way=lambda st, path: None):
-    """`path` opened O_PATH, component by component, refusing a symlink anywhere on the way, and what `on_the_way(its stat, its path)`
-    refuses of the directories there. The caller's renames after this do not matter: the descriptor is the file that was found. `said`: what its
+def open_nofollow(path, said=None):
+    """`path` opened O_PATH, component by component, refusing a symlink anywhere on the way. The caller's renames after this do not matter: the descriptor is the file that was found. `said`: what its
     caller calls it."""
     said = said or path
     fd = os.open("/", os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
@@ -40,13 +35,11 @@ def open_nofollow(path, said=None, on_the_way=lambda st, path: None):
                 nfd = os.open(part, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC | (0 if last else os.O_DIRECTORY),
                               dir_fd=fd)
             except OSError as e:
-                raise (Missing if e.errno == errno.ENOENT else Refused)(
+                raise Refused(
                     f"mount source {said!r}: {os.strerror(e.errno)}"
                     + (" (a symlink on the way)" if e.errno in (errno.ELOOP, errno.ENOTDIR) else "")) from None
             os.close(fd)
             fd = nfd
-            if not last:
-                on_the_way(os.fstat(fd), "/" + "/".join(parts[:n + 1]))
         if stat.S_ISLNK(os.fstat(fd).st_mode):
             raise Refused(f"mount source {said!r}: a symlink")
     except BaseException:
@@ -81,22 +74,6 @@ def make(top, place, uid, gid):
 
 def within(path, root):
     return path == root or path.startswith(root.rstrip("/") + "/")
-
-
-def open_users(path, uid, write):
-    """The descriptor of a directory or file that the user `uid` may have mounted beside what is the sandbox's own (SEC-109): theirs, or root's, and
-    that not to write to. Each directory on the way is theirs, or root's and open to everybody, so that nothing is mounted that they could not reach."""
-    def on_the_way(st, at):
-        if st.st_uid != uid and not (st.st_uid == 0 and st.st_mode & stat.S_IXOTH):
-            raise Refused(f"mount source {path!r}: {at} on the way is neither yours nor root's and open to everybody")
-    fd = open_nofollow(normalized(path), on_the_way=on_the_way)
-    st = os.fstat(fd)
-    why = "not a directory or file" if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)) else \
-        "not yours" if st.st_uid not in (uid, 0) else "root's: it can be mounted to read alone" if write and st.st_uid != uid else None
-    if why:
-        os.close(fd)
-        raise Refused(f"mount source {path!r}: {why}")
-    return fd
 
 
 class Sources:

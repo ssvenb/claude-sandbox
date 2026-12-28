@@ -31,14 +31,14 @@ def test_VIRT_03_docker_without_sysbox_or_an_answer_stops_the_run(sb, runtimes, 
     """VIRT-03: docker on, the host's Docker lists no sysbox-runc, or does not answer: the run stops,
     saying Docker needs the Sysbox runtime."""
     sb.docker(runtimes=runtimes, info_fails=fails)
-    sb.config({"plugins": {"virtualization": {"enabled": True, "docker": True}}})
+    sb.config({"plugins": {"virtualization": {"docker": True}}})
     sb.plugin("virtualization").dies("Docker needs the Sysbox runtime")
 
 
 def test_VIRT_03_docker_with_sysbox_goes_on(sb):
     """VIRT-03: the host's Docker lists sysbox-runc: the run goes on, the sandbox under Sysbox."""
     sb.docker(runtimes="runc sysbox-runc")
-    sb.config({"plugins": {"virtualization": {"enabled": True, "docker": True}}})
+    sb.config({"plugins": {"virtualization": {"docker": True}}})
     assert "sysbox" in sb.plugin("virtualization").ok().features
 
 
@@ -48,7 +48,7 @@ def test_VIRT_06_kvm_without_the_device_by_the_runtimes_answer_stops_the_run_nam
     """VIRT-06: kvm on, and the runtime port answers that the host has no character device /dev/kvm (RTM-05): the run stops, naming
     /dev/kvm, also where the machine its hooks run on has one."""
     broker(kvm=False)
-    sb.config({"plugins": {"virtualization": {"enabled": True, "kvm": True}}})
+    sb.config({"plugins": {"virtualization": {"kvm": True}}})
     sb.plugin("virtualization").dies("/dev/kvm")
 
 
@@ -57,7 +57,7 @@ def test_VIRT_06_VIRT_09_kvm_with_the_device_by_the_runtimes_answer_passes_it_wi
     """VIRT-06, VIRT-09 (VIRT-05): the runtime port answers that the host has /dev/kvm, of the group 4242 (or 0, which is no `false`): passed through,
     with that group ID, also where the machine the hooks run on has no such device, or one of another group."""
     asked = broker(kvm=group)
-    sb.config({"plugins": {"virtualization": {"enabled": True, "kvm": True}}})
+    sb.config({"plugins": {"virtualization": {"kvm": True}}})
     run = sb.plugin("virtualization").ok()
     assert "kvm" in run.features and run.env["KVM_DEVICE_GID"] == str(group), run.env
     assert "host.info" in asked.asked, "RTM-05: the runtime port was not asked"
@@ -66,7 +66,7 @@ def test_VIRT_06_VIRT_09_kvm_with_the_device_by_the_runtimes_answer_passes_it_wi
 def test_VIRT_06_a_runtime_that_does_not_answer_stops_a_run_with_kvm(sb):
     """VIRT-06 (its other side): kvm on, and the runtime port cannot say what its host has: the run does not go on as if there were a device."""
     sb.docker(info_fails=True)
-    sb.config({"plugins": {"virtualization": {"enabled": True, "kvm": True}}})
+    sb.config({"plugins": {"virtualization": {"kvm": True}}})
     assert sb.plugin("virtualization").code != 0
 
 

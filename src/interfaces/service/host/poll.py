@@ -1,11 +1,9 @@
 """Layer 4, the polling service's client: how the driver interface (layer 5) reaches the projects' views,
 whichever driver asks, on the service interface's client half (client.py), the standard library alone.
-Every connection says hello, by which the service proves itself, and then again with the client's settings
-and projects directories, which must be the service's (POLL-22); daemon.py says what goes over it. It never
+daemon.py says what goes over it. It never
 starts a service: the one of its container answers (POLL-01, SVC-08).
 
-    c = Client(hello={settings_dir, projects_dir}, env=…)
-                                     the polling service at its address in `env` (SVC-71), as the driver
+    c = Client(env=…)                the polling service at its address in `env` (SVC-71), as the driver
     c.get(P)                         the view as last composed (POLL-14)
     c.refresh(P, plugin=, source=)   the view, once those sources' calls ended (POLL-17)
     c.action(P, plugin, name, arg)   {done, message, result} (POLL-18)
@@ -152,26 +150,17 @@ def list_after_first(stream):
 
 
 class Client(interface.Client):
-    """The polling service as the driver, at its address in `env`, greeted with `hello` ({settings_dir,
-    projects_dir}: POLL-22)."""
+    """The polling service as the driver, at its address in `env`."""
 
-    def __init__(self, hello=None, env=None):
+    def __init__(self, env=None):
         super().__init__(SERVICE, None, env)
-        self.greeting = dict(hello or {})
 
     def connect(self):
-        """A connection the service has proved itself on, and taken this client's directories (POLL-22)."""
+        """A connection the service has proved itself on."""
         try:
-            conn = super().connect()
+            return super().connect()
         except Error as e:
             raise Failed(e.message) from None
-        try:
-            conn.send("hello", self.greeting)
-            conn.answer("hello")
-            return conn
-        except BaseException as e:
-            conn.close()
-            raise error(e) if isinstance(e, Error) else e from None
 
     def call(self, op, /, **args):
         """Op `op` on a connection of its own: its result."""

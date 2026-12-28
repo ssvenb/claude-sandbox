@@ -39,7 +39,7 @@ def test_ORC_83_ORC_222_the_roles_choice_lists_only_the_roles_the_orchestrator_m
     """Neither the role being edited nor a role that orchestrates that group (its
     `orchestrates`, whatever its plugins' switches); a role with that plugin
     switched on but not orchestrating the group is offered; every box ticked while `roles` is not set."""
-    home = settings.roles_file.parent
+    home = settings.kept
     (home / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
     (home / "groups/home.json").write_text("{}")
     settings.roles_file.write_text(json.dumps(ROLES))

@@ -424,20 +424,21 @@ def test_a_second_run_succeeds_and_leaves_what_the_first_set_up(host):
         return {p: (os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None)
                 for p in root.rglob("*")}
 
-    first = host.install()
+    install = lambda: host.run(REPO / "install.sh", "--yes", "--skip", PAGES)  # noqa: E731  with the launchers, which lie in the home
+    first = install()
     assert first.returncode == 0, first.stdout + first.stderr
     before = home()
     assert before  # not vacuous: the first run left something in $HOME
-    again = host.install()
+    again = install()
     assert again.returncode == 0, again.stdout + again.stderr
     assert home() == before
 
 
 def test_INST_93_the_environment_file_goes_to_roots_program_and_not_into_the_home(host):
     """INST-88, INST-140: with what `--env` names, each character as it is; and a line break in a value stops it."""
-    done = host.run(REPO / "install.sh", "--yes", "--skip", PAGES, "--no-launchers", "--env", "MINE", env={"SANDBOX_SETTINGS_DIR": str(host.tmp / "a b $HOME 'q'"), "MINE": "x=y z", "NOT_NAMED": "1"})
+    done = host.run(REPO / "install.sh", "--yes", "--skip", PAGES, "--no-launchers", "--env", "MINE", env={"MINE": "x=y z", "NOT_NAMED": "1"})
     assert done.returncode == 0, done.stdout + done.stderr
-    assert host.stack.options["environment"].splitlines() == [f"SANDBOX_HOST_NAME={socket.gethostname()}", f"SANDBOX_SETTINGS_DIR={host.tmp}/a b $HOME 'q'", "MINE=x=y z"]
+    assert host.stack.options["environment"].splitlines() == [f"SANDBOX_HOST_NAME={socket.gethostname()}", "MINE=x=y z"]
     assert not list(host.home.rglob("environment"))
     host.stack.options = None
     done = host.run(REPO / "install.sh", "--yes", "--skip", PAGES, "--no-launchers", "--env", "MINE", env={"MINE": "/x\nPATH=/evil"})
@@ -506,53 +507,10 @@ def test_install_sh_never_runs_install_host_even_with_yes_and_sudo_that_does_not
 def test_help_changes_nothing(host):
     """INST-103: with every argument that would change something besides."""
     host.cache("2GB")
-    (checkout := host.tmp / "app").mkdir()
     theirs = next(f for d in installer.load(REPO) for f in d.get("flags") if f["value"])  # a driver's
-    done = host.run(REPO / "install.sh", "--help", "--yes", "--dev", theirs["name"], "h", "--group", "g", "--project", checkout)
+    done = host.run(REPO / "install.sh", "--help", "--yes", "--dev", theirs["name"], "h", "--env", "NOT_SET")
     assert done.returncode == 0 and "--skip DRIVER" in done.stdout and f"{theirs['name']} {theirs['value']}" in done.stdout
     assert done.log == [] and not (host.tmp / "home").exists() and done.keep == "2GB"
-
-
-# --- install.sh --project, --group (INST-28, INST-45, INST-50, INST-51) -------------------------
-
-def test_a_project_is_configured_in_its_group_which_is_added_once(host):
-    host.stub("jq", 'exec /usr/bin/jq "$@"\n')
-    host.stub("git", 'echo https://github.com/o/app.git\n')  # `remote get-url origin`
-    (checkout := host.tmp / "app").mkdir()
-    config = host.tmp / "home/.config/claude-sandbox"
-    config.mkdir(parents=True)
-    (config / "settings.json").write_text(json.dumps({"groups": ["home"], "agents": {}}))
-    done = host.install("--group", "work", "--project", checkout)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert json.loads((config / "projects/app.json").read_text()) == {"group": "work", "repo": "https://github.com/o/app.git"}  # CFG-04
-    assert json.loads((config / "settings.json").read_text()) == {"groups": ["home", "work"], "agents": {}}
-    (config / "projects/app.json").write_text('{"group": "work"}')  # yours since: kept (INST-45)
-    assert host.install("--group", "work", "--project", checkout).returncode == 0
-    assert json.loads((config / "settings.json").read_text())["groups"] == ["home", "work"]  # once
-    assert (config / "projects/app.json").read_text() == '{"group": "work"}'
-
-
-def test_a_project_and_its_group_go_into_the_settings_directory_SANDBOX_SETTINGS_DIR_names(host):
-    """SET-31, CFG-01 (INST-28): with SANDBOX_SETTINGS_DIR naming another directory, --project's file
-    and --group's entry in settings.json are written there; under ~/.config/claude-sandbox none
-    but the empty directories that a run of the sandbox makes."""
-    host.stub("jq", 'exec /usr/bin/jq "$@"\n')
-    host.stub("git", 'echo https://github.com/o/app.git\n')  # `remote get-url origin`
-    (checkout := host.tmp / "app").mkdir()
-    settings = host.tmp / "settings-dir"
-    done = host.run(REPO / "install.sh", "--yes", "--skip", PAGES, "--no-launchers", "--group", "work", "--project", checkout,
-                    env={"SANDBOX_SETTINGS_DIR": str(settings)})
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert json.loads((settings / "projects/app.json").read_text()) == {"group": "work", "repo": "https://github.com/o/app.git"}
-    assert json.loads((settings / "settings.json").read_text())["groups"] == ["work"]
-    assert not (host.tmp / "home/.config/claude-sandbox").exists()
-
-
-def test_a_project_without_a_group_stops_before_anything_changes(host):
-    (checkout := host.tmp / "app").mkdir()
-    done = host.install("--project", checkout)
-    assert done.returncode == 1 and "--project needs --group NAME" in done.stderr
-    assert done.log == [] and not (host.tmp / "home").exists()
 
 
 # --- the drivers: what each declares in its driver.json, installed in one place (INST-53..83) ----------
@@ -648,6 +606,7 @@ def test_a_flag_of_a_skipped_driver_is_ignored_and_said(host):
 @pytest.mark.parametrize("args, says", [
     (["--skip", "zzz"], "--skip zzz: no such driver; the drivers under drivers/ are: a, b, c"),  # INST-53
     (["--zzz"], "Unknown argument: --zzz"),  # INST-61
+    (["--group", "g", "--project", "/x"], "Unknown argument: --group"), (["--mount", "/x"], "Unknown argument: --mount"),
     (["--a-opt"], "--a-opt needs V."),  # INST-61
 ])
 def test_what_install_sh_does_not_take_stops_it_before_anything_changes(host, args, says):

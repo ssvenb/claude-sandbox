@@ -1,5 +1,5 @@
 """token-auth's host side: every short-lived token the sandbox holds, minted on this machine from what
-never enters the container (a GitHub App's private key, your Google login).
+never enters the container (a GitHub App's private key, the credential of a service account).
 
 A run's tokens are its role's (`tokens`, per project group: TOK-04), the project's view's its
 group's (`hostTokens`: TOK-54), never the one for the other (TOK-55): run.sh fills each kind's
@@ -103,13 +103,12 @@ def gcp_start(run):
         project = m[1]
     if not project:
         run.die(f"cannot tell the project from '{account}'; give authentication '{name}' a project.")
-    # Workload identity federation: the host's own credential (e.g. an X.509 cert) instead of a login.
     credential = run.env.get("GCP_CREDENTIAL_FILE") or ""
     if credential and not os.access(credential, os.R_OK):
         run.die(f"the credentialFile of authentication '{name}' is not readable: upload it in the sandbox settings again.")
     run.pass_value("GCP_SERVICE_ACCOUNT", account)
     run.pass_value("GCP_PROJECT", project)
-    say(f"☁️  token-auth: {account} (project {project})" + (f" via {credential}" if credential else ""))
+    say(f"☁️  token-auth: {account} (project {project})")
 
 
 def _user() -> str:

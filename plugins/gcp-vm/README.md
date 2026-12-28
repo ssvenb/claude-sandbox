@@ -14,7 +14,7 @@ Its account, project, region and network are the project group's (the group's fi
 
 | Setting | What it is |
 |---|---|
-| `auth` | required: the `gcp-service-account` authentication that creates and deletes the VMs. It needs `roles/compute.instanceAdmin.v1` on the project, or the permissions that this plugin's requirements list |
+| `auth` | required: the `gcp-service-account` authentication that creates and deletes the VMs, on the sandbox's own identity at Google (the menu General says how to register it) or with an uploaded credential file. Its account needs `roles/compute.instanceAdmin.v1` on the project, or the permissions that this plugin's requirements list |
 | `region` | required: where the VMs run; the zones that are up are tried in turn |
 | `project` | whose quota they count against; the service account's by default |
 | `network`, `subnetwork` | the VPC network (`default`). A firewall rule has to let this host's address in on TCP 22 to the network tag `claude-sandbox-vm` |

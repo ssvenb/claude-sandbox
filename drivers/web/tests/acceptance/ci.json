@@ -2,6 +2,7 @@
   "needs": "pages",
   "parts": [
     {"part": "integration tests", "take": ["integration"]},
+    {"part": "demos, access and the plugins' pages", "take": ["acceptance/test_demos.py", "acceptance/test_access.py", "acceptance/test_page_commands.py", "acceptance/test_deferred_forget.py"]},
     {"part": "acceptance tests"}
   ]
 }

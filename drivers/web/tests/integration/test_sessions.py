@@ -181,16 +181,15 @@ def test_a_project_groups_session_runs_as_a_projects_does(chat):
 @pytest.fixture
 def demos(chat, monkeypatch):
     """Project app (group work), whose plugin with-demo has a demo port; roles coder (`demo` on) and reviewer."""
-    tmp = chat.tmp
-    demo_plugin(tmp / "plugins", monkeypatch)
-    (tmp / "projects").mkdir()
+    demo_plugin(chat.tmp / "plugins", monkeypatch)
+    tmp = Path(os.environ["HOME"], ".config/claude-sandbox")  # in the place of the services that keep it (support/entered.py)
+    (tmp / "projects").mkdir(parents=True)
     (tmp / "projects/app.json").write_text(json.dumps({"group": "work", "plugins": {
         "with-demo": {"enabled": True, "command": "npm run dev -- --host 0.0.0.0", "port": 5173}}}))
     (tmp / "groups").mkdir()
     (tmp / "groups/work.json").write_text(json.dumps({"agent": AN_AGENT}))
     (tmp / "settings.json").write_text(json.dumps({"groups": ["work"]}))
     (tmp / "roles.json").write_text(json.dumps({"coder": {"label": "Coder", "demo": True}, "reviewer": {"label": "Reviewer"}}))
-    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp))  # projects/, settings.json, roles.json, groups/ (SET-31)
     monkeypatch.setattr(runs, "plan_of", chat.plans.real)  # it is a project there is
     return chat
 

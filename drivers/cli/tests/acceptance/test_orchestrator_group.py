@@ -6,8 +6,8 @@ import pytest
 from acceptance.services import settings_of
 
 
-def orchestrator_role(sb, role="lead", group="test", plugins=None):
-    """Project app in `group`; `role` orchestrates that group (`groupSettings.<group>.orchestrates`),
+def orchestrator_role(cli, sb, role="lead", group="test", plugins=None):
+    """Entered: project app in `group`; `role` orchestrates that group (`groupSettings.<group>.orchestrates`),
     with `plugins` for it; coder does not orchestrate it, though it has them for it too."""
     more = {"plugins": plugins} if plugins else {}
     (settings_of(sb) / "projects").mkdir(exist_ok=True)
@@ -16,6 +16,7 @@ def orchestrator_role(sb, role="lead", group="test", plugins=None):
     roles[role] = {"groupSettings": {group: {"orchestrates": True, **more}}}
     roles["coder"] = {"groupSettings": {group: more}}
     (settings_of(sb) / "roles.json").write_text(json.dumps(roles))
+    cli.enter()
 
 
 @pytest.fixture
@@ -28,7 +29,7 @@ def test_ORC_157_a_projects_run_as_an_orchestrator_role_of_its_group_stops_namin
     `orchestrates`): an error naming
     `--group test --role lead` and the group's run on app's repo,
     `--group test --role lead --project app`, exit status 1, and no container started."""
-    orchestrator_role(sb, plugins=plugins)
+    orchestrator_role(cli, sb, plugins=plugins)
     t = cli.terminal("--project", "app", "--role", "lead")
     assert t.ended(60) == 1, t.shown
     shown = " ".join(t.shown.split())
@@ -39,7 +40,7 @@ def test_ORC_157_a_projects_run_as_an_orchestrator_role_of_its_group_stops_namin
 def test_ORC_157_a_projects_run_as_another_role_of_the_group_is_no_orchestrator_and_starts(cli, sb, plugins):
     """coder does not orchestrate the group (whatever plugins it has for
     it): its project run starts as any."""
-    orchestrator_role(sb, plugins=plugins)
+    orchestrator_role(cli, sb, plugins=plugins)
     t = cli.terminal("--project", "app", "--role", "coder")
     t.until("agent up", within=60)
     assert "--group test --role" not in t.shown
@@ -49,7 +50,7 @@ def test_INST_143_list_prints_the_project_a_groups_run_was_started_on(cli, sb):
     """INST-143: `run.sh --group test --role lead --project app`, lead orchestrating
     group test: the group's run starts on app, and `run.sh --list` prints app as its session's project
     (not the group's `@test`)."""
-    orchestrator_role(sb)
+    orchestrator_role(cli, sb)
     t = cli.terminal("--group", "test", "--role", "lead", "--project", "app", "--run-id", "0a1b2c")
     try:
         t.until("agent up", within=60)

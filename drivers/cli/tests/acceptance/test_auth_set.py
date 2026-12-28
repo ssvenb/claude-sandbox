@@ -6,16 +6,15 @@ settings, through the command line driver: `run.sh --set` of an authentication s
 run.sh runs from a copy of this checkout, with a plugin of the test's own beside the stand-in ones
 (the sandbox runs plugin code only from the checkout it runs from: SEC-28), from a script: as its
 own session's process (`--chat`), its stdin closed. The plugin records the environment of its host
-stage; the settings directory (`SANDBOX_SETTINGS_DIR`) is the test's own, `~/.config/claude-sandbox`
-a link to it."""
+stage; the settings are entered (acceptance/entered.py)."""
 import json
-import shutil
 import subprocess
 
 import pytest
 from support.harness import FakeDocker
 
 from acceptance.checkout import BASE, stood_in
+from acceptance.entered import of_the_project
 from acceptance.planning import Opened
 from acceptance.services import agents_creates, settings_of
 
@@ -51,8 +50,6 @@ def runsh(sb, short_tmp, credentials_service):
         credentials_service.root = root
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
-    (sb.home / ".config").mkdir()
-    (sb.home / ".config/claude-sandbox").symlink_to(settings_of(sb))
     settings_of(sb)
     auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps(ENTRIES))
@@ -63,7 +60,7 @@ def runsh(sb, short_tmp, credentials_service):
     def run(*args, **env):
         log.unlink(missing_ok=True)
         (sb.tmp / "fake-docker/calls.jsonl").unlink(missing_ok=True)
-        done = subprocess.run([str(root / "run.sh"), "--chat", *args], cwd=sb.cwd, env=sb._env({"LOG": str(log), **env}),
+        done = subprocess.run([str(root / "run.sh"), "--chat", *of_the_project(args)], cwd=sb.cwd, env=sb._env({"LOG": str(log), **env}),
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         seen = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         created = bool(agents_creates(FakeDocker(sb.tmp / "fake-docker").calls()))
@@ -106,32 +103,21 @@ def test_AUTH_26_set_of_a_variable_an_authentication_fills_stops_the_run_with_st
 
 def test_AUTH_24_USR_03_run_sh_hands_every_host_stage_a_settings_directory_with_the_runs_entries(sb, runsh):
     """AUTH-24, USR-03: a run run.sh starts hands its host stages SANDBOX_SETTINGS_DIR, the absolute path of a settings directory whose auth.json holds
-    the entries the run names, and no other: whether the user's own is the default one or another. It is the plan's: not the user's."""
-    for more in ({"SANDBOX_SETTINGS_DIR": None}, {}):
+    the entries the run names, and no other, whatever directory that variable names in the starter's environment (SET-31): it is the plan's."""
+    for more in ({"SANDBOX_SETTINGS_DIR": None}, {"SANDBOX_SETTINGS_DIR": str(sb.tmp / "nowhere")}):
         done, env, _ = runsh(**more)
         assert done.returncode == 0, done.stdout + done.stderr
         handed = env.get("SANDBOX_SETTINGS_DIR") or ""
         assert handed.startswith("/") and "tok" in (env["ENTRIES"] or []) and "w1" in env["ENTRIES"], f"AUTH-24: {handed}: {env['ENTRIES']}"
         assert env["ENTRIES"] == ["tok", "w1"], f"USR-03: entries the run does not name: {env['ENTRIES']}"
-        assert handed not in (str(settings_of(sb)), str(sb.home / ".config/claude-sandbox")), f"USR-03: the user's own directory: {handed}"
+        assert handed not in (str(settings_of(sb)), str(sb.tmp / "nowhere")), f"SET-31: the directory of the starter's variable: {handed}"
 
 
 def test_USR_01_USR_02_run_sh_opens_none_of_the_users_files_for_a_run_it_starts(sb, runsh):
-    """USR-01, USR-02: a run that run.sh starts, with a project's file and authentications, goes on as ever, and run.sh's process has opened and listed nothing in the settings directory, nor
-    the project's file, which its environment names: the user's executor works the plan out."""
+    """USR-01, USR-02: a run that run.sh starts, with a project's file and authentications, goes on as ever, and run.sh's process has opened and listed nothing in the settings directory, nor a project's file:
+    the stack's executor works the plan out."""
     opened = Opened(sb.tmp / "heard")
     done, env, created = runsh(**opened.env)
     assert done.returncode == 0 and created and env.get("WIDGET_KEY") == "k1", done.stdout + done.stderr
     found = opened.below(settings_of(sb), sb.home / ".config/claude-sandbox", runsh.project)
     assert not found, f"USR-01: run.sh, or the run's process, opened the user's own files: {found}"
-
-
-def test_USR_24_run_sh_of_another_settings_directory_stops_naming_both_and_starts_nothing(sb, runsh):
-    """USR-24: run.sh from a shell whose SANDBOX_SETTINGS_DIR names another directory than the sandbox's: exit status 1 and an error message that names both and ./install.sh; no host stage ran, nothing was started."""
-    other = sb.tmp / "other-settings"
-    shutil.copytree(settings_of(sb), other)
-    done, env, created = runsh(SANDBOX_SETTINGS_DIR=str(other))
-    said = done.stdout + done.stderr
-    assert done.returncode == 1, f"USR-24: exit {done.returncode}:\n{said}"
-    assert str(other) in said and (str(settings_of(sb)) in said or str(sb.home / ".config/claude-sandbox") in said) and "./install.sh" in said, f"USR-24: {said}"
-    assert env is None and not created, "USR-24: a run of another settings directory was started"

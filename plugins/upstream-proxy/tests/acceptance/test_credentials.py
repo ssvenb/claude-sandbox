@@ -5,15 +5,13 @@ import json
 import os
 import time
 
+import jwt
 import pytest
-from acceptance.services import settings_of
+from support.harness import REPO
+from acceptance import entered
+from acceptance.google_stub import PROVIDER
 
 SA = "reader@p.iam.gserviceaccount.com"
-
-
-def auth_file(sb) -> str:
-    """The run's authentication file: auth.json in its settings directory (SET-31)."""
-    return os.path.join(sb.env["SANDBOX_SETTINGS_DIR"], "auth.json")
 
 
 def authorization(seen):
@@ -131,32 +129,26 @@ def test_upx_36_the_requests_own_credentials_and_host_are_not_relayed(proxy_sb, 
 
 # --- the authentication file (UPX-08, UPX-29, UPX-34, UPX-07) ----------------------------------
 
-@pytest.mark.parametrize("entries, mode, credential", [
-    ({}, 0o600, "nobody"),                                                          # the file lacks it
-    ({"gh": {"type": "github-app", "appId": "1"}}, 0o600, "gh"),                    # another type
-    ({"tok": {"type": "an-agent-token", "token": "t"}}, 0o600, "tok"),
-    ({"k": {"type": "api-key"}}, 0o600, "k"),                                       # a required field missing
-    ({"k": {"type": "api-key", "key": ""}}, 0o600, "k"),
-    ({"o": {"type": "oauth2-client", "tokenUrl": "http://oauth.test/token", "clientId": "c"}}, 0o600, "o"),
-    ({"o": {"type": "oauth2-client", "clientId": "c", "clientSecret": "s"}}, 0o600, "o"),
-    ({"k": {"type": "api-key", "key": "x"}}, 0o640, "k"),                           # others may read it
-    ({"k": {"type": "api-key", "key": "x"}}, 0o604, "k"),
-    ({"k": {"type": "api-key", "key": "x"}}, 0o610, "k"),
-    ({"k": {"type": "api-key", "key": "x"}}, 0o602, "k"),
-    (None, None, "k"),                                                              # no file at all
-], ids=["missing-entry", "github-app", "an-agent-token", "no-key", "empty-key", "no-clientSecret", "no-tokenUrl",
-        "group-read", "other-read", "group-exec", "other-write", "no-file"])
-def test_upx_08_a_credential_the_run_cannot_use_stops_it(proxy_sb, upx, entries, mode, credential):
-    """UPX-08: a route's auth.credential naming an entry the file lacks, of another type, without a
-    field its type requires, or a file missing or open to its group or others: the run stops with
-    an error message before its container starts (the host stage fails)."""
-    if entries is None:
-        os.unlink(auth_file(proxy_sb))
-    else:
-        proxy_sb.auth(entries, mode)
+@pytest.mark.parametrize("entries, credential", [
+    ({}, "nobody"),                                                          # the file lacks it
+    ({"gh": {"type": "github-app", "appId": "1"}}, "gh"),                    # another type
+    ({"tok": {"type": "an-agent-token", "token": "t"}}, "tok"),
+    ({"k": {"type": "api-key"}}, "k"),                                       # a required field missing
+    ({"k": {"type": "api-key", "key": ""}}, "k"),
+    ({"o": {"type": "oauth2-client", "tokenUrl": "http://oauth.test/token", "clientId": "c"}}, "o"),
+    ({"o": {"type": "oauth2-client", "clientId": "c", "clientSecret": "s"}}, "o"),
+    ({"g": {"type": "gcp-service-account", "project": "p"}}, "g"),
+], ids=["missing-entry", "github-app", "an-agent-token", "no-key", "empty-key", "no-clientSecret", "no-tokenUrl", "no-serviceAccount"])
+def test_upx_08_a_credential_the_run_cannot_use_stops_it(proxy_sb, upx, google, entries, credential):
+    """UPX-08: a route's auth.credential naming an entry the authentication file lacks, of another type, or without a
+    field its type requires, a gcp-service-account's serviceAccount among them: the run stops with
+    an error message naming the entry before its container starts (the host stage fails)."""
+    proxy_sb.lay(entries)
     proxy_sb.config(upx.config(upx.route(auth={"credential": credential})))
     run = proxy_sb.plugin("upstream-proxy")
-    assert run.code != 0 and "❌" in run.err, run.out
+    assert run.code != 0 and "❌" in run.err and credential in run.err, f"UPX-08: the run went on, or does not say which: {run.out}{run.err}"
+    if credential == "g":
+        assert "serviceAccount" in run.err, f"UPX-08: {run.err}"
 
 
 def serves_first(upx, seen: list):
@@ -173,18 +165,14 @@ def unserved(first) -> None:
     assert said.get("error", {}).get("kind") in ("refused", "not_found"), f"UPX-08, UPX-23: the credential proxy serves routes of the run it stopped: {said}"
 
 
-@pytest.mark.parametrize("breaks", ["chmod", "entry"])
-def test_upx_08_a_later_run_with_the_same_routes_checks_the_credential_too(proxy_sb, upx, breaks):
+def test_upx_08_a_later_run_with_the_same_routes_checks_the_credential_too(proxy_sb, upx):
     """UPX-08 (CPX-01, UPX-24): a run with the same routes as one served before checks the credential
     for itself: one it cannot use stops it, before the credential proxy serves its routes."""
     proxy_sb.auth({"k": {"type": "api-key", "key": "x"}})
     first = upx.route(auth={"credential": "k"})
     seen = []
     upx.serve(proxy_sb, first, during=serves_first(upx, seen))[0].ok()
-    if breaks == "chmod":
-        os.chmod(auth_file(proxy_sb), 0o644)
-    else:
-        proxy_sb.auth({})
+    proxy_sb.auth({})
     proxy_sb.config(upx.config(first))
     run = proxy_sb.plugin("upstream-proxy")
     assert run.code != 0 and "❌" in run.err, f"the later run went on:\n{run.out}"
@@ -202,7 +190,7 @@ def test_upx_29_a_changed_api_key_takes_effect_with_the_next_request(proxy_sb, u
     assert [authorization(s) for s in net.to("upstream.test")] == ["Bearer old", "Bearer new"]
 
 
-@pytest.mark.parametrize("breaks", ["chmod", "entry", "file", "token-url"])
+@pytest.mark.parametrize("breaks", ["entry", "token-url"])
 def test_upx_34_a_credential_the_proxy_cannot_get_is_a_502_and_nothing_relayed(proxy_sb, upx, net, breaks):
     """UPX-34: a credential the proxy cannot read, or a token it cannot obtain, for a request it would
     relay: 502, and the request goes nowhere."""
@@ -211,12 +199,8 @@ def test_upx_34_a_credential_the_proxy_cannot_get_is_a_502_and_nothing_relayed(p
     answers = []
 
     def broken(stage):
-        if breaks == "chmod":
-            os.chmod(auth_file(proxy_sb), 0o644)
-        elif breaks == "entry":
+        if breaks == "entry":
             proxy_sb.auth({"o": oauth_entry()})
-        elif breaks == "file":
-            os.unlink(auth_file(proxy_sb))
         else:
             token_url.status = 500
         name = "oauth" if breaks == "token-url" else "api"
@@ -237,6 +221,7 @@ def test_upx_07_no_credential_or_token_enters_the_container_or_the_runs_environm
     TokenUrl(net)
     proxy_sb.auth({"k": {"type": "api-key", "key": key}, "o": {**oauth_entry(), "clientSecret": client},
                    "g": {"type": "gcp-service-account", "serviceAccount": SA}})
+    proxy_sb.credential("g", login())
     seen_env = {}
     with Processes() as seen:
         run, answers = upx.serve(proxy_sb, upx.route(auth={"credential": "k"}),
@@ -255,35 +240,60 @@ def test_upx_07_no_credential_or_token_enters_the_container_or_the_runs_environm
 
 # --- gcp-service-account (UPX-13, UPX-14, UPX-15, UPX-23) --------------------------------------
 
-def wif_file(sb, name: str, subject: str = "wif-subject"):
-    """The entry's credentialFile, in place: a workload identity federation config (a file-sourced
-    subject token, exchanged at sts.googleapis.com), where the authentication file keeps its
-    entries' files (auth-files/<entry>/credential)."""
-    directory = settings_of(sb) / "auth-files" / name
-    directory.mkdir(parents=True)
-    (sb.tmp / "subject-token").write_text(subject)
-    (directory / "credential").write_text(json.dumps({
-        "type": "external_account", "audience": "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/x",
-        "subject_token_type": "urn:ietf:params:oauth:token-type:jwt", "token_url": "https://sts.googleapis.com/v1/token",
-        "credential_source": {"file": str(sb.tmp / "subject-token")}}))
-    (directory / "credential").chmod(0o600)
+def key_of(account: str) -> dict:
+    """A key file of the service account `account`."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return {"type": "service_account", "project_id": "p", "private_key_id": "1", "client_email": account, "token_uri": "https://oauth2.googleapis.com/token",
+            "private_key": key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()}
 
 
-@pytest.mark.parametrize("entry, credential_file, token", [
-    ({}, False, "ya29.user-adc"),                                  # your own account, your login
-    ({"serviceAccount": SA}, False, f"ya29.sa-{SA}-by-ya29.user-adc"),
-    ({}, True, "ya29.wif-wif-subject"),                            # the entry's credentialFile instead
-    ({"serviceAccount": SA}, True, f"ya29.sa-{SA}-by-ya29.wif-wif-subject"),
-], ids=["adc", "adc-impersonating", "credential-file", "credential-file-impersonating"])
-def test_upx_13_a_gcp_route_sends_a_token_minted_on_the_host(proxy_sb, upx, net, google, entry, credential_file, token):
-    """UPX-13: the host proxy mints the token itself, with the entry's credentialFile where it is in
-    place and the application default credentials otherwise, impersonating the entry's
-    serviceAccount where it names one, and sends it as Authorization: Bearer."""
-    proxy_sb.auth({"gcs": {"type": "gcp-service-account", **entry}})
-    if credential_file:
-        wif_file(proxy_sb, "gcs")
+def login() -> dict:
+    return {"type": "authorized_user", "client_id": "c", "client_secret": "s", "refresh_token": "uploaded"}
+
+
+def with_login(sb, **entry) -> None:
+    """The entry `gcs`, of the service account SA, with an uploaded login file."""
+    sb.auth({"gcs": {"type": "gcp-service-account", "serviceAccount": SA, **entry}})
+    sb.credential("gcs", login())
+
+
+BY_LOGIN = f"ya29.sa-{SA}-by-ya29.user-uploaded"
+
+
+@pytest.mark.parametrize("credential, token", [(login(), BY_LOGIN), (key_of("another@p.iam.gserviceaccount.com"), f"ya29.sa-{SA}-by-ya29.key-another@p.iam.gserviceaccount.com"),
+                                               (key_of(SA), f"ya29.key-{SA}")], ids=["a login", "another account's key", "the account's own key"])
+def test_upx_13_a_gcp_route_sends_a_token_minted_with_the_entrys_credential_file(proxy_sb, upx, net, google, credential, token):
+    """UPX-13: the host proxy mints the token itself, with the entry's credentialFile, by having it act as the entry's serviceAccount, or directly where it is that account's own, and sends it as
+    Authorization: Bearer. The login of this machine's user is not used."""
+    proxy_sb.auth({"gcs": {"type": "gcp-service-account", "serviceAccount": SA}})
+    proxy_sb.credential("gcs", credential)
     upx.serve(proxy_sb, upx.route(auth={"credential": "gcs"}), asks=[{"target": "/storage/v1/b"}])[0].ok()
     assert [authorization(s) for s in net.to("upstream.test")] == [f"Bearer {token}"]
+    if token == f"ya29.key-{SA}":
+        assert not google.calls("iamcredentials.googleapis.com"), "UPX-13: the account was made to act as itself"
+
+
+def registered(sb) -> dict:
+    """The sandbox is registered with Google: what it shows of its own identity."""
+    return entered.ok(entered.google(sb.home, provider=PROVIDER), "AUTH-38")
+
+
+def test_upx_13_a_gcp_route_on_the_sandboxs_own_identity_exchanges_the_entrys_signed_token(proxy_sb, upx, net, google):
+    """UPX-13, USR-04, USR-12: an entry without a credentialFile, once a provider is registered: the proxy exchanges the token signed for that entry for one that then acts as the entry's service account."""
+    proxy_sb.auth({"gcs": {"type": "gcp-service-account", "serviceAccount": SA}, "nobodys": {"type": "gcp-service-account", "serviceAccount": SA}})
+    state = registered(proxy_sb)
+    upx.serve(proxy_sb, upx.route(auth={"credential": "gcs"}), asks=[{"target": "/storage/v1/b"}])[0].ok()
+    exchanged = google.calls("sts.googleapis.com")
+    signed = {s.form["subject_token"] for s in exchanged}
+    assert signed, "UPX-13: no signed token was exchanged"
+    for token in signed:
+        got = jwt.decode(token, options={"verify_signature": False})
+        assert (got["sub"], got["iss"]) == ("gcs", state["issuer"]), f"USR-12: {got}"
+    assert {s.form["audience"] for s in exchanged} == {f"//iam.googleapis.com/{PROVIDER}"}
+    [sent] = [authorization(s) for s in net.to("upstream.test")]
+    assert sent in {f"Bearer ya29.sa-{SA}-by-ya29.wif-{t}" for t in signed}, f"UPX-13: {sent}"
 
 
 def _mints(google):
@@ -292,7 +302,7 @@ def _mints(google):
 
 def test_upx_13_a_gcp_token_is_kept_while_more_than_10_minutes_are_left(proxy_sb, upx, net, google):
     """UPX-13: a token of an hour serves every request: none mints another."""
-    proxy_sb.auth({"gcs": {"type": "gcp-service-account"}})
+    with_login(proxy_sb)
     counts = []
     upx.serve(proxy_sb, upx.route(auth={"credential": "gcs"}), asks=[{"target": "/b"}],
               during=lambda stage: (counts.append(_mints(google)),
@@ -306,7 +316,7 @@ def test_upx_13_a_gcp_token_is_renewed_10_minutes_before_it_expires(proxy_sb, up
     """UPX-13: a token of 602 seconds is renewed 10 minutes before it expires: a request 3 seconds
     later goes with a new one."""
     google.lifetime = 602
-    proxy_sb.auth({"gcs": {"type": "gcp-service-account"}})
+    with_login(proxy_sb)
     counts = []
 
     def later(stage):
@@ -318,69 +328,69 @@ def test_upx_13_a_gcp_token_is_renewed_10_minutes_before_it_expires(proxy_sb, up
     assert counts[1] > counts[0], "the request 3 s later rode the token that had 2 s before its renewal"
 
 
-@pytest.mark.parametrize("credential_file", [False, True], ids=["adc", "credential-file"])
-def test_upx_14_the_service_account_is_impersonated_by_the_identity_the_proxy_mints_with(
-        proxy_sb, upx, net, google, credential_file):
-    """UPX-14: the identity that needs roles/iam.serviceAccountTokenCreator on the serviceAccount is
-    the one the host proxy mints with: it is the one asking IAM for the account's token."""
-    proxy_sb.auth({"gcs": {"type": "gcp-service-account", "serviceAccount": SA}})
-    if credential_file:
-        wif_file(proxy_sb, "gcs")
+def test_upx_14_the_service_account_is_acted_as_by_the_identity_the_proxy_mints_with(proxy_sb, upx, net, google):
+    """UPX-14: the identity that needs a role on the serviceAccount is the one the host proxy mints with: it is the one asking IAM for the account's token."""
+    with_login(proxy_sb)
     upx.serve(proxy_sb, upx.route(auth={"credential": "gcs"}), asks=[{"target": "/b"}])[0].ok()
     asked = [s for s in google.calls("iamcredentials.googleapis.com") if s.path.endswith(":generateAccessToken")]
     assert asked and {s.path for s in asked} == {f"/v1/projects/-/serviceAccounts/{SA}:generateAccessToken"}
-    caller = "ya29.wif-wif-subject" if credential_file else "ya29.user-adc"
-    assert {authorization(s) for s in asked} == {f"Bearer {caller}"}
+    assert {authorization(s) for s in asked} == {"Bearer ya29.user-uploaded"}
 
 
 BOUNDARY = {"accessBoundaryRules": [{"availableResource": "//storage.googleapis.com/projects/_/buckets/b",
                                      "availablePermissions": ["inRole:roles/storage.objectViewer"]}]}
 
 
-@pytest.mark.parametrize("entry", [{}, {"serviceAccount": SA}], ids=["own-account", "impersonating"])
-def test_upx_15_an_access_boundary_downscopes_each_token_at_sts(proxy_sb, upx, net, google, entry):
+def test_upx_15_an_access_boundary_downscopes_each_token_at_sts(proxy_sb, upx, net, google):
     """UPX-15: auth.accessBoundary: each token minted is exchanged at sts.googleapis.com for one
     downscoped by that boundary, which is the one sent."""
-    proxy_sb.auth({"gcs": {"type": "gcp-service-account", **entry}})
+    with_login(proxy_sb)
     upx.serve(proxy_sb, upx.route(auth={"credential": "gcs", "accessBoundary": BOUNDARY}), asks=[{"target": "/b"}])[0].ok()
-    minted = f"ya29.sa-{SA}-by-ya29.user-adc" if entry else "ya29.user-adc"
+    minted = BY_LOGIN
     exchanges = google.calls("sts.googleapis.com")
     assert exchanges and {s.form["subject_token"] for s in exchanges} == {minted}
     assert all(json.loads(s.form["options"]) == {"accessBoundary": BOUNDARY} for s in exchanges)
     assert [authorization(s) for s in net.to("upstream.test")] == [f"Bearer ya29.down-{minted}"]
 
 
-@pytest.mark.parametrize("refused, route_auth, entry", [
-    ("oauth2.googleapis.com", {}, {}),                                      # the login expired
-    ("no-login", {}, {}),                                                   # no login at all
-    ("iamcredentials.googleapis.com", {}, {"serviceAccount": SA}),          # no tokenCreator grant
-    ("sts.googleapis.com", {"accessBoundary": BOUNDARY}, {}),               # the boundary refused
-], ids=["login-expired", "no-login", "no-grant", "boundary-refused"])
-def test_upx_23_a_gcp_token_that_cannot_be_minted_stops_the_run(proxy_sb, upx, net, google, refused, route_auth, entry):
-    """UPX-23: a missing or expired login, a missing tokenCreator grant, a refused access-boundary
+REFUSED = [("oauth2.googleapis.com", {}), ("iamcredentials.googleapis.com", {}), ("sts.googleapis.com", {"accessBoundary": BOUNDARY})]
+
+
+@pytest.mark.parametrize("refused, route_auth", REFUSED, ids=["the credential has ended", "no grant", "boundary refused"])
+def test_upx_23_a_gcp_token_that_cannot_be_minted_stops_the_run(proxy_sb, upx, net, google, refused, route_auth):
+    """UPX-23: a credential that is refused or has ended, a missing grant of UPX-14, a refused access-boundary
     exchange: the run stops with an error message before its container starts."""
-    env = {}
-    if refused == "no-login":
-        env = {"GOOGLE_APPLICATION_CREDENTIALS": str(proxy_sb.tmp / "absent.json"), "GCE_METADATA_HOST": "127.0.0.1:9",
-               "GCE_METADATA_IP": "127.0.0.1:9", "NO_GCE_CHECK": "True"}
-    else:
-        google.refuse[refused] = 400 if refused != "iamcredentials.googleapis.com" else 403
-    proxy_sb.auth({"gcs": {"type": "gcp-service-account", **entry}})
+    google.refuse[refused] = 400 if refused != "iamcredentials.googleapis.com" else 403
+    with_login(proxy_sb)
     proxy_sb.config(upx.config(upx.route(auth={"credential": "gcs", **route_auth})))
-    run = proxy_sb.plugin("upstream-proxy", **env)
+    run = proxy_sb.plugin("upstream-proxy")
     assert run.code != 0 and "❌" in run.err, run.out
 
 
-@pytest.mark.parametrize("refused, route_auth, entry", [
-    ("oauth2.googleapis.com", {}, {}),
-    ("iamcredentials.googleapis.com", {}, {"serviceAccount": SA}),
-    ("sts.googleapis.com", {"accessBoundary": BOUNDARY}, {}),
-], ids=["login-expired", "no-grant", "boundary-refused"])
-def test_upx_23_a_later_run_with_the_same_routes_checks_the_gcp_login_too(
-        proxy_sb, upx, net, google, refused, route_auth, entry):
+def test_upx_23_a_route_on_an_identity_that_google_refuses_stops_the_run(proxy_sb, upx, net, google):
+    """UPX-23: the exchange of the sandbox's own signed token refused: the run stops, and not for want of the user's own login."""
+    proxy_sb.auth({"gcs": {"type": "gcp-service-account", "serviceAccount": SA}})
+    registered(proxy_sb)
+    google.refuse["sts.googleapis.com"] = 400
+    proxy_sb.config(upx.config(upx.route(auth={"credential": "gcs"})))
+    run = proxy_sb.plugin("upstream-proxy")
+    assert run.code != 0 and "❌" in run.err and not google.calls("oauth2.googleapis.com"), run.out
+
+
+def test_upx_23_usr_14_an_entry_with_no_credential_at_all_stops_the_run_and_the_users_login_is_not_used(proxy_sb, upx, net, google):
+    """UPX-23, USR-14: nothing is uploaded and no provider registered: the run stops; the Google login of this machine's user, which the run's environment names, is not looked at."""
+    proxy_sb.auth({"gcs": {"type": "gcp-service-account", "serviceAccount": SA}})
+    proxy_sb.config(upx.config(upx.route(auth={"credential": "gcs"})))
+    run = proxy_sb.plugin("upstream-proxy")
+    assert run.code != 0 and "gcs" in run.err, f"USR-14: the run went on:\n{run.out}"
+    assert not google.calls("oauth2.googleapis.com") and not google.calls("iamcredentials.googleapis.com"), "USR-14: the user's own login was used"
+
+
+@pytest.mark.parametrize("refused, route_auth", REFUSED, ids=["the credential has ended", "no grant", "boundary refused"])
+def test_upx_23_a_later_run_with_the_same_routes_checks_the_gcp_credential_too(proxy_sb, upx, net, google, refused, route_auth):
     """UPX-23 (CPX-01, UPX-24): a run with the same routes as one served before mints for itself: a
     token that cannot be minted stops it, before the credential proxy serves its routes."""
-    proxy_sb.auth({"gcs": {"type": "gcp-service-account", **entry}})
+    with_login(proxy_sb)
     first = upx.route(auth={"credential": "gcs", **route_auth})
     seen = []
     upx.serve(proxy_sb, first, during=serves_first(upx, seen))[0].ok()
@@ -391,10 +401,16 @@ def test_upx_23_a_later_run_with_the_same_routes_checks_the_gcp_login_too(
     unserved(seen[0])
 
 
+def test_upx_42_AUTH_16_a_google_authentication_names_its_service_account():
+    """UPX-42, AUTH-16: the type gcp-service-account requires `serviceAccount`; `project` and `credentialFile` are optional."""
+    declared = json.loads((REPO / "plugins/upstream-proxy/plugin.json").read_text())["authTypes"]["gcp-service-account"]
+    assert declared["required"] == ["serviceAccount"] and set(declared["optional"]) == {"project", "credentialFile"} and declared["secrets"] == [], f"UPX-42: {declared}"
+
+
 def test_upx_13_no_gcp_credential_is_needed_by_the_container(proxy_sb, upx, net, google):
     """UPX-13 with UPX-07: the container is handed no Google credential of any kind for a gcp route,
     only the file that says which route is at which port (and what the route's own containerEnv says)."""
-    proxy_sb.auth({"gcs": {"type": "gcp-service-account", "serviceAccount": SA}})
+    with_login(proxy_sb)
     run, _ = upx.serve(proxy_sb, upx.route(auth={"credential": "gcs"}))
     run.ok()
     assert run.env == {}

@@ -19,7 +19,7 @@ def test_LOG_02_LOG_05_a_skipped_certificate_is_a_warning_naming_ca_certs_first(
     d.mkdir()
     certificate(d / "a.crt", "A CA", sb)
     (d / "notes.txt").write_text("not a certificate\n")
-    run = sb.plugin("ca-certs", CA_CERTS_DIR=d).ok()
+    run = sb.plugin("ca-certs", SANDBOX_HOST_CERTIFICATES=d).ok()
     warned = [line for line in run.err.splitlines() if "⚠️" in line]
     assert warned and all(line.startswith("⚠️  ca-certs: ") for line in warned), f"LOG-02: {warned}\n{run.err}"
     assert any("notes.txt" in line for line in warned), run.err
@@ -35,7 +35,7 @@ def test_LOG_27_several_skipped_certificates_are_one_line_naming_how_many_of_how
     certificate(d / "b.crt", "B CA", sb)
     (d / "notes.txt").write_text("not a certificate\n")
     (d / "readme.md").write_text("neither\n")
-    run = sb.plugin("ca-certs", CA_CERTS_DIR=d).ok()
+    run = sb.plugin("ca-certs", SANDBOX_HOST_CERTIFICATES=d).ok()
     naming = [line for line in run.err.splitlines() if "notes.txt" in line or "readme.md" in line]
     warned = [line for line in naming if "⚠️" in line]
     assert len(warned) == 1, f"LOG-27: not one warning for the certificates skipped:\n{run.err}"

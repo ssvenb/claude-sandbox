@@ -1,7 +1,7 @@
 """The delegation contract, for the driver that does what it asks: the delegation
 service, which hands the driver the orchestrator runs' requests (ORC-295); and what of the settings
 the driver needs to answer them: the group's projects, the roles there are, asked of the sandbox service (settings.py: USR-19; a Die
-where it, or the user's executor, does not answer). The sessions themselves a
+where it, or the stack's executor, does not answer). The sessions themselves a
 driver asks the driver interface's `sessions` for.
 
     service = connect(env)  the delegation service (interfaces/service/host/delegation.py's Delegation):

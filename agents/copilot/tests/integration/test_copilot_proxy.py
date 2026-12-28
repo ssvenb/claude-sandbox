@@ -7,7 +7,9 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from interfaces.service.host import provider
 from support import routes as routes_of
+from support.agents import kept_login  # noqa: F401
 from support.harness import load
 
 routes = load("agents/copilot/host/routes.py")
@@ -55,14 +57,13 @@ def upstream():
     up.shutdown()
 
 
-def test_copilots_requests_get_your_login_on_the_host(tmp_path, upstream, monkeypatch):
-    config = tmp_path / "config.json"
-    config.write_text(json.dumps({"lastLoggedInUser": {"host": "https://github.com", "login": "me"},
-                                  "copilotTokens": {"https://github.com:me": "gho_real"}}))
+def test_copilots_requests_get_the_login_that_is_kept_on_the_host(upstream, monkeypatch, kept_login):  # noqa: F811  the fixture, by name
+    kept_login.text = json.dumps({"lastLoggedInUser": {"host": "https://github.com", "login": "me"}, "copilotTokens": {"https://github.com:me": "gho_real"}})
     monkeypatch.setattr(routes, "copilot_api", lambda token: "https://api.githubcopilot.com")
-    planned = routes.plan(47930, {"source": "login", "config": str(config)}, "gho_real")
+    planned = routes.plan(47930, {"source": "login"}, "gho_real")
     assert [(r["port"], r["name"], r["brief"]) for r in planned] == [(47930, "github-api", False), (47931, "copilot-api", False)]
-    parsed = {r["name"]: proxy._Route({**r, "upstream": upstream.url}) for r in planned}
+    loaded = lambda path, options: proxy.load_provider(path, options, provider)  # noqa: E731
+    parsed = {r["name"]: proxy._Route({**r, "upstream": upstream.url}, provider=loaded) for r in planned}
 
     def request(name, method, path):
         return routes_of.ask(proxy, parsed[name], method, path, b"{}" if method == "POST" else None, {"Authorization": "Bearer proxied-on-the-host"})[0].status

@@ -1,67 +1,94 @@
-"""Layer 3, the sandbox service, host side: the user's settings as a driver reads and saves them (USR-19, SEC-126), through the worker `settings` of the
-user's executor (the driver interface's settings_job.py). The service passes on what it was asked and what the worker answers, and opens no file.
+"""Layer 3, the sandbox service, host side: this machine's settings, the roles', the project groups' and the projects', which the service keeps (CFG-29), each
+a record of the collection `settings`: `system`, `roles`, `group/<name>`, `project/<name>`.
 
-    settings = Settings(jobs)
-    settings.ask(what)      the worker's answer to `what`; Error with its kind and message where it refused, `failed` where no executor is there
-                            (JOB-06) or it went meanwhile (JOB-07)
+    settings = Settings(service)
+    settings.ask(what)      a driver's request (USR-19), answered by the worker `settings` of the stack's executor (the driver interface's settings_job.py), which is
+                            handed what there is and says what is to be kept from then on; Error with its kind and message where it refused, `failed` where no
+                            executor is there (JOB-06) or it went meanwhile (JOB-07)
+    settings.held()         {name: what it holds}, a name being `system`, `roles`, `group:<name>` or `project:<name>`
+    settings.exported()     the same in the form of an export (CFG-31)
 
-One worker does all that is asked, started at the first need and again once it has ended. Each request has an id of its own, by which its answer is
-known: whoever asks waits for no other's, and is never given one."""
+It interprets nothing of what it keeps."""
 from __future__ import annotations
 
-import itertools
-import json
-import queue
-import threading
+import base64
+import re
 
-from services.interface.server.jobs import CONNECT, Jobs, Talking
+from services.interface.server import STACK_EXECUTOR
+from services.interface.server.changes import Changes
+from services.interface.server.checking import Checking
 from services.interface.wire import Error
+from services.sandbox.host import contract
 
-ANSWER = 30.0  # seconds the worker has for an answer
+COLLECTION = {"settings": ("record", 1)}
+PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")  # a name that is part of a key as it is
+ENCODED = "-b64"  # after the sort of one that is not: its key has it in base64
+
+
+def key_of(name: str) -> str:
+    """The record of what is named so. A project's name may hold what no key of the storage port may (CFG-21)."""
+    sort, colon, own = name.partition(":")
+    if not colon:
+        return sort
+    if PART.fullmatch(own) and ".." not in own and len(own) <= 150:
+        return f"{sort}/{own}"
+    encoded = base64.urlsafe_b64encode(own.encode("utf-8", "surrogatepass")).decode().rstrip("=")
+    if len(encoded) > 180:
+        raise Error("bad_request", f"the name of a {sort} is too long")
+    return f"{sort}{ENCODED}/{encoded}"
+
+
+def name_of(key: str) -> str:
+    sort, slash, own = key.partition("/")
+    if sort.endswith(ENCODED):
+        return f"{sort.removesuffix(ENCODED)}:{base64.urlsafe_b64decode(own + '=' * (-len(own) % 4)).decode('utf-8', 'surrogatepass')}"
+    return f"{sort}:{own}" if slash else sort
+
+
+def exported(held: dict) -> dict:
+    """CFG-31: what `held` has, in the form of an export."""
+    named = lambda sort: {name.removeprefix(f"{sort}:"): value for name, value in held.items() if name.startswith(f"{sort}:")}  # noqa: E731
+    return {"settings": held.get("system", {}), "roles": held.get("roles", {}), "groups": named("group"), "projects": named("project")}
+
+
+def held(store) -> dict:
+    """{name: what it holds} of the namespace `store`; one that cannot be read is an Error."""
+    found = {}
+    for record in store.ask("record.list", {"collection": "settings"}):
+        if "error" in record:
+            raise Error("failed", record["error"]["message"])
+        found[name_of(record["key"][0])] = record["value"]
+    return found
 
 
 class Settings:
-    def __init__(self, jobs: Jobs):
-        self.jobs = jobs
-        self.lock = threading.Lock()  # over which worker there is, and who waits for it
-        self.worker: Talking | None = None
-        self.waiting: dict[str, queue.Queue] = {}  # by id: where the answer goes
-        self.ids = itertools.count(1)
+    def __init__(self, service):
+        self.service = service
+        self.checking = Checking(service.jobs, "settings")
+        self.changes = Changes(service, self._version)
+        service.op("entered", callers=(STACK_EXECUTOR,))(lambda call: self.entered())
+        service.op("changes", args=contract.declared("changes"), callers=(STACK_EXECUTOR,), stream=True)(self.changes.stream)
+
+    def held(self) -> dict:
+        return held(self.service.store)
+
+    def _version(self, name: str):
+        found = self.service.kept("record.get", collection="settings", key=[key_of(name)])
+        return found and found["version"]
+
+    def entered(self) -> dict:
+        """What there is, and the version of each as it was before it was read (USR-09)."""
+        records = self.service.kept("record.list", collection="settings")
+        versions = {name: self.changes.version(name) for name in (name_of(r["key"][0]) for r in records)}
+        return {"held": self.held(), "versions": versions}
 
     def ask(self, what: dict):
-        answer: queue.Queue = queue.Queue()
-        with self.lock:
-            if self.worker is None or not self.worker.alive:
-                self.worker, self.waiting = Talking(self.jobs, "settings", [], None), {}
-                threading.Thread(target=self._read, args=(self.worker, self.waiting), daemon=True, name="settings").start()
-            worker, asked = self.worker, str(next(self.ids))
-            self.waiting[asked] = answer
-            worker.say(json.dumps({"id": asked, **what}))
-        try:
-            said = answer.get(timeout=CONNECT + ANSWER)
-        except queue.Empty:
-            worker.stop()
-            raise Error("timeout", f"the user's executor did not answer settings within {ANSWER:g} s: it may have been carried out") from None
-        if isinstance(said, Error):
-            raise Error(said.kind, said.message)
-        if "ok" in said:
-            return said["ok"]
-        error = said.get("error")
-        error = error if isinstance(error, dict) else {}
-        raise Error(str(error.get("kind")), str(error.get("message") or "the user's executor did not say what it came to"))
+        return self.checking.ask(what, self.held, self._keep)
 
-    def _read(self, worker: Talking, waiting: dict) -> None:
-        """What the worker answers, until it ends: each to whoever asked, and its end to all who still wait."""
-        while True:
-            try:
-                said = worker.line(float("inf"), "answer")
-            except Error as e:
-                why = e
-                break
-            if isinstance(said, dict) and (answer := waiting.pop(str(said.get("id")), None)) is not None:
-                answer.put(said)
-        with self.lock:
-            left = list(waiting.values())
-            waiting.clear()
-        for answer in left:
-            answer.put(why)
+    def _keep(self, keep: dict) -> None:
+        for name, value in keep.items():
+            if value is None:
+                self.service.kept("record.remove", collection="settings", key=[key_of(name)])
+            else:
+                self.service.kept("record.put", collection="settings", key=[key_of(name)], value=value)
+        self.changes.saved(*keep)

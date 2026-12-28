@@ -106,7 +106,7 @@ def test_SVC_27_the_job_executors_and_the_holders_ops_are_theirs_alone(home):
         ops = ops_of(d.start())
         for name in ("jobs", "job"):
             assert name in ops, f"JOB-05: no op {name}"
-            assert ops[name]["callers"] == ["executor"], (name, ops[name]["callers"])
+            assert ops[name]["callers"] == ["executor", "stack-executor"], (name, ops[name]["callers"])
         assert ops["jobs"]["stream"] is True
         holders = [n for n, op in ops.items() if "holder" in op["callers"] and n not in ("hello", "ping")]
         assert holders and all(ops[n]["callers"] == ["holder"] for n in holders), f"SBX-27: {holders}"

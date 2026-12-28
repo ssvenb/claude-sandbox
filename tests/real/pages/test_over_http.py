@@ -7,7 +7,8 @@ from pathlib import Path
 
 import docker_beside  # tests/stubs
 from acceptance import real_docker
-from acceptance.services import AGENT, close_run, service_daemon, until
+from acceptance import entered
+from acceptance.services import AGENT, SANDBOX, close_run, service_daemon, until
 from support.harness import load
 from support.records import put_beside
 from support.web import FAKE_DOCKER, api_server, vscode_engine
@@ -87,10 +88,10 @@ def test_a_groups_models_are_listed_with_its_credential_which_never_reaches_the_
     threading.Thread(target=server.serve_forever, daemon=True).start()
     config = ui.tmp / ".config/claude-sandbox"
     (config / "auth.json").write_text(json.dumps({"ds": {"type": "api-key", "key": "sk-ds-secret"}}))
-    (config / "auth.json").chmod(0o600)
     (config / "settings.json").write_text(json.dumps({"groups": ["work", "ds"], "agents": {"deepseek": {"profiles": [
         {"name": "p", "auth": "ds", "apiUrl": f"http://127.0.0.1:{server.server_port}/gw"}]}}}))
     (config / "groups/ds.json").write_text(json.dumps({"agent": "deepseek", "agentProfile": "p"}))
+    entered.enter(ui.tmp, config)
     try:
         got = ui("/api/groups/ds/models").read().decode()
     finally:
@@ -99,23 +100,18 @@ def test_a_groups_models_are_listed_with_its_credential_which_never_reaches_the_
                                                                {"id": "deepseek-v4-flash", "name": "deepseek-v4-flash"}]}
     assert asked == [("/gw/models", "sk-ds-secret", "Bearer sk-ds-secret")] and "sk-ds-secret" not in got
     claude = json.load(ui("/api/groups/work/models"))  # this HOME has no Claude login
-    assert claude["agent"] == "claude" and "there is no Claude login" in claude["error"] and "models" not in claude
+    assert claude["agent"] == "claude" and "sign in to Claude on the dashboard" in claude["error"] and "models" not in claude
     assert ui("/api/groups/gone/models").status == 404
 
 
-def test_claudes_suggestions_over_http_are_your_configs_servers_and_why_no_connectors(tmp_path, monkeypatch, request):
-    """The claude agent's own `suggest` (host/routes.py --suggest), which the agent service has run with its
-    system settings: the Claude config directory one names, which holds no login here."""
+def test_claudes_suggestions_over_http_are_why_there_are_no_connectors(tmp_path, monkeypatch, request):
+    """The claude agent's own `suggest` (host/routes.py --suggest), which the agent service has run with the login that it keeps: none here."""
     call = api_server(tmp_path, monkeypatch)
-    request.addfinalizer(service_daemon(os.environ["HOME"], AGENT).stop)
-    claude_dir = tmp_path / "claude-config"
-    claude_dir.mkdir()
-    (claude_dir / ".claude.json").write_text(json.dumps({"mcpServers": {"linear": {"type": "http", "url": "https://x"}, "fs": {"command": "x"}}}))
-    (tmp_path / "settings.json").write_text(json.dumps({"agents": {"claude": {"homeDir": str(claude_dir)}}}))
+    for which in (("credentials", "credentials"), SANDBOX, AGENT):  # the first two keep what is entered
+        request.addfinalizer(service_daemon(os.environ["HOME"], which).stop)
     try:
         status, got, _ = call("GET", "/api/agents/claude/suggestions")
-        assert status == 200 and got["servers"] == ["fs", "linear"]
-        assert got["connectors"].startswith(f"no Claude login in {claude_dir}/.credentials.json to list your connectors with")
+        assert status == 200 and set(got) == {"connectors"} and got["connectors"].startswith("no Claude login"), got
         assert call("GET", "/api/agents/nope/suggestions")[:2] == (400, {"error": "agent 'nope' has no suggestions"})
     finally:
         call.server.shutdown()

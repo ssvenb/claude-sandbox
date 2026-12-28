@@ -4,8 +4,7 @@ Jobs: SVC-41; SECURITY.md: SEC-30, SEC-81, SVC-43 for a source's job worker).
 
 The polling service started as its container starts it (src/services/poll/service.json's
 command, acceptance/services.py's Daemon), in a checkout of the test's own (acceptance/checkout.py)
-with plugin.py plugins of the test's own, its settings directory named in HOME's environment file
-(INST-88, INST-90), and the user's job executor beside it (JOB-01, JOB-03), of the same checkout, which runs its jobs;
+with plugin.py plugins of the test's own, and the stack's job executor beside it (JOB-01, JOB-03), of the same checkout, which runs its jobs;
 spoken to at its address as the driver over the service interface's wire, hello first. What a plugin's code did (its module loaded, a register, a call, an action, each with
 its process id) it writes to a folder of the test's (`marks`).
 
@@ -19,9 +18,10 @@ from pathlib import Path
 
 import pytest
 
+from acceptance import entered
 from acceptance.checkout import stood_in
-from acceptance.services import (ADDRESSES, ENVIRONMENT, EXECUTOR, POLL, Daemon, UsersExecutor, Wire, alive, greeted,
-                                 has_executor, manifest, manifest_file, token, until)
+from acceptance.services import (ADDRESSES, ENVIRONMENT, EXECUTOR, POLL, SANDBOX, Daemon, UsersExecutor, Wire, alive, greeted,
+                                 has_executor, manifest, manifest_file, stand_in_docker, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -85,8 +85,8 @@ def register(api):
 
 
 class Poll:
-    """The polling service of `home` in a checkout of the test's own (`.copy`), and the project
-    "project" of the settings directory `.settings`, in which `.enable(...)` switches plugins on."""
+    """The polling service of `home` in a checkout of the test's own (`.copy`), the services that keep what it asks for beside it, and the project
+    "project", in whose group `.enable(...)` switches plugins on; what is entered is staged in `.settings` (entered.py), and entered by `.enter()`."""
 
     def __init__(self, home: Path, tmp: Path):
         self.home, self.tmp = home, tmp
@@ -103,13 +103,20 @@ class Poll:
         auth.chmod(0o600)
         # HOME's environment file as install.sh writes it (INST-88): the daemon's settings directory.
         env = home / ENVIRONMENT
-        env.write_text(f"PATH={os.environ['PATH']}\nSANDBOX_SETTINGS_DIR={self.settings}\n{ADDRESSES}={os.environ[ADDRESSES]}\n")
+        env.write_text(f"PATH={os.environ['PATH']}\nSANDBOX_SETTINGS_DIR={self.settings}\n{ADDRESSES}={os.environ[ADDRESSES]}\n")  # the second for a version before step 6.2
         env.chmod(0o600)
         self.env = {"PATH": os.environ["PATH"], "HOME": str(home), "LANG": "C.UTF-8",
                     "SANDBOX_SETTINGS_DIR": str(self.settings), "TMPDIR": str(tmp)}
         self.daemon = Daemon(home, self.env, name=POLL[1], root=self.copy.root, folder=POLL[0])
         self.executor = UsersExecutor(home, self.env, root=self.copy.root)
+        self.docker = stand_in_docker()
+        self.beside = [Daemon(home, {**self.env, **self.docker.__enter__()}, name=SANDBOX[1], root=self.copy.root, folder=SANDBOX[0]),
+                       Daemon(home, self.env, root=self.copy.root)]
         self.held: list[Wire] = []
+
+    def enter(self) -> None:
+        if self.executor.proc is not None:
+            entered.enter(self.home, self.settings)
 
     @property
     def project_file(self) -> Path:
@@ -122,6 +129,7 @@ class Poll:
 
     def enable(self, *names):
         (self.settings / "groups/test.json").write_text(json.dumps({"plugins": {n: {"enabled": True} for n in names}}))
+        self.enter()
 
     def start(self) -> "Poll":
         assert manifest(POLL[0], self.copy.root) is not None, \
@@ -129,6 +137,9 @@ class Poll:
         self.daemon.start()
         assert has_executor(self.copy.root), f"JOB-01, POLL-31: no job executor ({EXECUTOR}) to run the service's jobs"
         self.executor.start()
+        for one in self.beside:
+            one.start()
+        self.enter()
         return self
 
     def wire(self, tok=None, timeout: float = 60) -> Wire:
@@ -175,6 +186,9 @@ class Poll:
             w.close()
         self.daemon.stop()
         self.executor.stop()
+        for one in self.beside:
+            one.stop()
+        self.docker.__exit__(None, None, None)
         for m in self.log():  # whatever a plugin's code left (its workers, their children), gone with the test
             try:
                 pid = int(m[-1])
@@ -439,16 +453,14 @@ def test_SVC_43_POLL_35_a_worker_writing_over_64_MiB_in_one_call_is_killed_and_t
 # --- POLL-34: a catalog made anew -----------------------------------------------------------------
 
 def test_POLL_34_a_catalog_made_anew_sends_later_calls_to_a_new_worker_and_ends_the_old(poll):
-    """POLL-34 (POLL-05): once the project's file changes and its catalog is made anew, the source's
+    """POLL-34 (POLL-05): once the project is saved and its catalog is made anew, the source's
     calls go to a new job worker made from it, and the old one ends."""
     poll.plugin("a")
     poll.enable("a")
     poll.start()
     old = lasting(poll, "a")
     catalogs = len(poll.catalogs("a"))
-    later = time.time() + 5  # the file written anew, a later change
-    poll.project_file.write_text(poll.project_file.read_text() + "\n")
-    os.utime(poll.project_file, (later, later))
+    poll.enter()  # saved again as it is, which counts as a change (USR-05)
     until(lambda: len(poll.catalogs("a")) > catalogs, 20, 0.5)
     assert len(poll.catalogs("a")) > catalogs, "POLL-05: the catalog was not made anew"
     poll.refresh(plugin="a")
@@ -510,6 +522,7 @@ def test_POLL_38_a_projects_file_gone_ends_its_sources_workers(poll):
     poll.refresh(plugin="a")
     [child] = poll.pids("child", "a")
     poll.project_file.unlink()
+    poll.enter()
     until(lambda: gone(worker) and gone(child), 15)
     assert gone(worker), f"POLL-38: the job worker {worker} of a project whose file is gone lasts"
     assert gone(child), f"POLL-38: the process {child} the worker started lasts"

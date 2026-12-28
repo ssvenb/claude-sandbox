@@ -345,7 +345,7 @@ def test_a_provider_answering_no_reuse_runs_for_each_request(svc, upstream):
 
 
 def test_a_providers_credential_is_reused_until_its_time_is_up_or_a_file_it_names_changes(svc, upstream, play):
-    """CPX-03, USR-05: reused for the time its answer gives, but not once the user's executor told that its login file changed."""
+    """CPX-03, USR-05: reused for the time its answer gives, but not once the stack's executor told that its login file changed."""
     files = play("credproxy", None).executor.files
     svc.answer = {"headers": {"Authorization": "Bearer p"}, "reuse": 600, "files": {"/login.json": files.other}}
     ask = provided(svc, upstream)
@@ -364,7 +364,7 @@ def test_a_providers_credential_is_reused_until_its_time_is_up_or_a_file_it_name
 
 
 def changed(svc, files, path, version):
-    """The user's executor has told the service that the file is another."""
+    """The stack's executor has told the service that the file is another."""
     before = svc.service.files.mark()
     until(lambda: files.watched == {path})
     files.changed(path, version)
@@ -372,7 +372,7 @@ def changed(svc, files, path, version):
 
 
 def test_UPX_29_a_providers_authentication_is_handed_it_with_each_request_and_another_ends_the_reuse(svc, upstream, play):
-    """USR-05 too: the entry its options name is the user's executor's to read, as it is now; its job has it on its input alone."""
+    """USR-05 too: the entry its options name is the stack's executor's to read, as it is now; its job has it on its input alone."""
     files, key = play("credproxy", None).executor.files, ["one"]
     files.gives = lambda name: {"get": name, "entry": {"type": "an-agent-token", "token": key[0]}, "files": {}, "host_files": {}}
     svc.answer = {"headers": {"Authorization": "Bearer p"}, "reuse": 600}

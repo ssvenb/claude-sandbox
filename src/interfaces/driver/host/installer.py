@@ -21,7 +21,6 @@ import json
 import os
 import posixpath
 import re
-import shlex
 import shutil
 import socket
 import subprocess
@@ -36,7 +35,7 @@ from common.host import Die, ok, say, step  # noqa: E402
 from interfaces.driver.host.proxies import check_proxies  # noqa: E402
 
 # install.sh's own flags: a driver may not declare one (INST-60).
-OWN_FLAGS = {"-y", "--yes", "--dev", "--no-launchers", "--group", "--project", "--skip", "--env", "--mount", "-h", "--help"}
+OWN_FLAGS = {"-y", "--yes", "--dev", "--no-launchers", "--skip", "--env", "-h", "--help"}
 MANIFEST = "driver.json"
 HOOK = "setup.sh"
 
@@ -194,13 +193,10 @@ class Args:
     def __init__(self):
         self.yes = self.dev = self.help = False
         self.launchers = True
-        self.group = ""
-        self.projects: list[str] = []
         self.skip: list[str] = []
         self.env: list[str] = []  # the variables of install.sh's own environment that the environment file is to have (INST-88)
-        self.mounts: list[str] = []  # the directories the user's executor is to have mounted besides (USR-20)
         self.flags: dict[str, dict[str, list[str]]] = {}  # driver → flag → its values, the last alone where it may not be repeated ("1" for a switch)
-        self.holds: list[list[str]] = []  # [flag, value], as given, of those that hold for as long as they are given (INST-161): the drivers' with an option, --skip, --env, --mount
+        self.holds: list[list[str]] = []  # [flag, value], as given, of those that hold for as long as they are given (INST-161): the drivers' with an option, --skip, --env
         self.ignored: list[str] = []  # what a skipped driver's flags said (INST-55)
 
 
@@ -213,7 +209,7 @@ def parse(drivers: list[Driver], argv: list[str]) -> Args:
             by_flag[f["name"]] = (d, f)
     given: list[tuple[Driver, dict, str]] = []
     # `--env=NAME` is `--env NAME`, for each flag that takes a value.
-    valued = {"--group", "--project", "--skip", "--env", "--mount", *(name for name, (_, f) in by_flag.items() if f["value"] is not None)}
+    valued = {"--skip", "--env", *(name for name, (_, f) in by_flag.items() if f["value"] is not None)}
     argv = [word for arg in argv for word in (arg.split("=", 1) if "=" in arg and arg.split("=", 1)[0] in valued else [arg])]
     i = 0
     while i < len(argv):
@@ -231,12 +227,6 @@ def parse(drivers: list[Driver], argv: list[str]) -> Args:
             a.launchers = False
         elif arg in ("-h", "--help"):
             a.help = True
-        elif arg == "--group":
-            a.group = value("a project group's name")
-            i += 1
-        elif arg == "--project":
-            a.projects.append(value("a directory"))
-            i += 1
         elif arg == "--skip":
             a.skip.append(value("a driver's name"))
             a.holds.append([arg, a.skip[-1]])
@@ -244,10 +234,6 @@ def parse(drivers: list[Driver], argv: list[str]) -> Args:
         elif arg == "--env":
             a.env.append(value("a variable's name"))
             a.holds.append([arg, a.env[-1]])
-            i += 1
-        elif arg == "--mount":
-            a.mounts.append(value("a directory"))
-            a.holds.append([arg, a.mounts[-1]])
             i += 1
         elif arg in by_flag:
             d, f = by_flag[arg]
@@ -288,11 +274,9 @@ def left_out(before: list, now: list, repeated: set[str]) -> list[list[str]]:
 
 
 def environment_text(names: list[str], environ) -> str:
-    """INST-88: the environment file: the host's name, the settings directory and the log level as install.sh's environment has them, and each variable that
+    """INST-88: the environment file: the host's name, the log level as install.sh's environment has them, and each variable that
     `--env` names. Refused for one that is not set (INST-61), one with a line break (INST-140) and a proxy that no container reaches (USR-25)."""
     values = {"SANDBOX_HOST_NAME": socket.gethostname()}
-    if environ.get("SANDBOX_SETTINGS_DIR"):
-        values["SANDBOX_SETTINGS_DIR"] = environ["SANDBOX_SETTINGS_DIR"]
     if environ.get("CLAUDE_SANDBOX_LOG") == "debug":  # LOG-12: `debug` alone turns them on
         values["CLAUDE_SANDBOX_LOG"] = "debug"
     for name in names:
@@ -313,10 +297,7 @@ def environment_text(names: list[str], environ) -> str:
 
 def assignments(a: Args) -> str:
     """What install.sh takes of its arguments, as shell assignments it evaluates."""
-    q = shlex.quote
-    lines = [f"YES={int(a.yes)} DEV={int(a.dev)} LAUNCHERS={int(a.launchers)} HELP={int(a.help)} GROUP={q(a.group)}",
-             "PROJECTS=(" + " ".join(q(p) for p in a.projects) + ")"]
-    return "\n".join(lines) + "\n"
+    return f"YES={int(a.yes)} DEV={int(a.dev)} LAUNCHERS={int(a.launchers)} HELP={int(a.help)}\n"
 
 
 def flags_help(drivers: list[Driver]) -> str:
@@ -352,7 +333,6 @@ def link(target: str, at: Path):
 
 
 STACK = "src/orchestration/host/stack.py"  # the runtime's part of the stack: its images, its options, and root's broker asked
-MOUNTED = "src/interfaces/driver/host/mounted.py"  # what the user's executor is to have mounted, by the settings (USR-20)
 
 
 def flag_env(flag: str) -> str:
@@ -361,10 +341,9 @@ def flag_env(flag: str) -> str:
 
 class Install:
     def __init__(self, root: Path, drivers: list[Driver], a: Args):
-        self.root, self.args, self.repeated = root, a, {"--skip", "--env", "--mount", *(f["name"] for d in drivers for f in d.get("flags") if f["repeat"])}
+        self.root, self.args, self.repeated = root, a, {"--skip", "--env", *(f["name"] for d in drivers for f in d.get("flags") if f["repeat"])}
         self.drivers = [d for d in drivers if d.manifest and d.name not in a.skip]
         self.bin = Path(os.environ["HOME"]) / ".local/bin"
-        self.python = root / ".venv/bin/python"  # the checkout's own, which the driver interface runs on
         self.has_systemctl = shutil.which("systemctl") is not None
         self.systemd_runs = Path(os.environ.get("SYSTEMD_RUNTIME_DIR") or "/run/systemd/system").is_dir()
 
@@ -377,7 +356,7 @@ class Install:
         if systemd:
             self.program(STACK, "check")  # before anything is changed that needs root's part (STK-09, STK-15)
             told = json.loads(self.program(STACK, "options", input=json.dumps({"without": self.args.skip, "given": self.given(), "flags": self.args.holds}), answers=True))
-            options = {**told["options"], "environment": environment, "mounts": self.mounted(environment)}
+            options = {**told["options"], "environment": environment}
         self.hooks()
         if self.args.launchers:
             self.launchers()
@@ -403,24 +382,12 @@ class Install:
         """Whether systemd runs here (SVC-05: a container, WSL without it, does not)."""
         return self.has_systemctl and self.systemd_runs
 
-    def mounted(self, environment: str) -> list[dict]:
-        """USR-20: what the user's executor is to have mounted: worked out by the driver interface from the settings, in the environment that the executor will have,
-        and looked at by the runtime's part, which says a line for each and leaves out what root would refuse."""
-        step("What the sandbox sees of your home (the user's executor)")
-        env = {k: v for k, v in os.environ.items() if k in ("HOME", "PATH", "LANG", "LC_ALL")}
-        env.update(line.split("=", 1) for line in environment.removesuffix("\n").split("\n"))
-        env.update({k: os.environ[k] for k in ("HOME", "PATH") if k in os.environ})  # INST-90
-        found = json.loads(self.program(STACK, "fit", input=self.program(MOUNTED, *map(os.path.abspath, self.args.mounts), python=self.python, env=env, root=False), answers=True))
-        for m in (m for m in found if not m["inside"]):
-            ok(f"{m['path']} ({'read and written' if m['write'] else 'read alone'}{'' if m['source'] == m['path'] else ', a link to ' + m['source']})")
-        return found
-
-    def program(self, path: str, *args, python=sys.executable, input: str | None = None, env: dict | None = None, root=True, answers: bool = False) -> str:
-        """A program of this checkout run to its end, `input` on its input: what it printed, where it is the driver interface's or `answers`, else on this process's own
-        output; one that fails has said why, and ends this."""
+    def program(self, path: str, *args, input: str | None = None, answers: bool = False) -> str:
+        """A program of this checkout run to its end, `input` on its input: what it printed, where it `answers`, else on this process's own output; one that fails has said why, and
+        ends this."""
         sys.stdout.flush()
-        done = subprocess.run([str(python), "-I", str(self.root / path), *args, *([str(self.root)] if root else [])], env=env, encoding="utf-8", errors="surrogateescape",
-                              stdout=subprocess.PIPE if answers or not root else None, **({"stdin": subprocess.DEVNULL} if input is None else {"input": input}))
+        done = subprocess.run([sys.executable, "-I", str(self.root / path), *args, str(self.root)], encoding="utf-8", errors="surrogateescape",
+                              stdout=subprocess.PIPE if answers else None, **({"stdin": subprocess.DEVNULL} if input is None else {"input": input}))
         if done.returncode:
             raise Stopped(done.returncode)
         return done.stdout or ""

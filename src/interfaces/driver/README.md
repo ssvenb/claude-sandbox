@@ -5,25 +5,27 @@ A driver uses this and nothing beneath it: it reads no manifest and runs no plug
 
 ## The settings
 
-They lie in `~/.config/claude-sandbox` (another directory: `SANDBOX_SETTINGS_DIR`, handed to `./install.sh`), JSON each. A setting belongs in the file of its scope alone: in another it is refused, with the file it belongs in.
+The sandbox and the credentials service keep them; they are entered in the web UI, whose sheets show each as JSON too, or imported (`run.sh --import FILE`). A setting belongs in the one of its scope alone: in another it is refused, with the one it belongs in. A message calls each by these names:
 
-| File | Scope | What it holds |
+| Name | Scope | What it holds |
 |---|---|---|
 | `settings.json` | system | the project groups there are (`groups`); what concerns every sandbox; under `agents.<agent>.profiles` what an agent runs with, a profile each: its token, `agentVersion` |
 | `groups/<group>.json` | group | what the group's projects share: which agent runs (`agent`), with which profile (`agentProfile`; none without one), the leading part of each run's branch (`branchPrefix`) |
 | `roles.json` | role | a role by its name: `label`, `description`, `briefing`, `demo`, `triggers`, and under `groupSettings.<group>` what it sets for a group: `model`, `effort`, `targetBranch`, `orchestrates` |
 | `projects/<name>.json` | project | its `group` (required), its `repo` (a git URL), `roleTargetBranch`, and everything else |
-| `auth.json`, `auth-files/` | | the authentications, by a name of yours, which a setting then names; read by you alone (mode 600) |
+| `auth.json` | | the authentications, by a name of yours, which a setting then names; a file of one (a private key) is uploaded beside it |
 
 A plugin's settings stand under `plugins.<plugin>` and an agent's under `agents.<agent>`, each in the file of the scope that its manifest gives it; `plugins.<plugin>.enabled` switches a plugin on, but
-one that runs by its settings. A run takes its project's file, its group's, its role's part for that group and the system's. Nothing of your shell or an `.env` file sets one; `run.sh --set NAME=VALUE` does, for one run.
+one that runs by its settings. A run takes its project's, its group's, its role's part for that group and the system's. Nothing of your shell or an `.env` file sets one; `run.sh --set NAME=VALUE` does, for one run.
 
-```bash
-cd ~/.config/claude-sandbox && mkdir -p groups projects
-echo '{"groups": ["work"], "agents": {"<agent>": {"profiles": [{"name": "team", "auth": "team-token"}]}}}' > settings.json
-echo '{"agent": "<agent>", "agentProfile": "team", "branchPrefix": "work"}' > groups/work.json
-echo '{"coder": {"briefing": "Open a pull request.", "groupSettings": {"work": {"effort": "high"}}}}' > roles.json
-echo '{"group": "work", "repo": "https://github.com/me/my-repo", "plugins": {"<plugin>": {"enabled": true}}}' > projects/my-repo.json
+All of it as one object, as an export has it and an import takes it (each part may be left out, and what it does not name stays):
+
+```json
+{"settings": {"groups": ["work"], "agents": {"<agent>": {"profiles": [{"name": "team", "auth": "team-token"}]}}},
+ "groups": {"work": {"agent": "<agent>", "agentProfile": "team", "branchPrefix": "work"}},
+ "roles": {"coder": {"briefing": "Open a pull request.", "groupSettings": {"work": {"effort": "high"}}}},
+ "projects": {"my-repo": {"group": "work", "repo": "https://github.com/me/my-repo", "plugins": {"<plugin>": {"enabled": true}}}},
+ "authentications": {"team-token": {"type": "<type>", "token": "<the token>"}}}
 ```
 
 The sandbox's own settings are declared in [host/kernel.json](host/kernel.json), each with its description. A resumed run keeps the agent, the profile, the model and the effort it started with.

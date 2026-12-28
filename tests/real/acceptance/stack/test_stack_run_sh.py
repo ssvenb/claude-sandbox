@@ -249,11 +249,24 @@ def test_SEC_125_run_sh_shows_the_token_nowhere_while_it_is_attached(stack, term
     assert not (said := [named_in(text, its) for text in (*stack.printed, t.shown) if named_in(text, its)]), f"SEC-125: run.sh printed {said}"
 
 
+def test_INST_162_CFG_31_CFG_30_an_export_and_an_import_of_it_go_over_the_stacks_socket_alone(stack):
+    """INST-162, CFG-30, CFG-31, SEC-136: `run.sh --export FILE`, then `--import` of it: each ends with status 0, having connected to the stack's socket and to nothing else, the sandbox service's port least of all, and opened no file of the sandbox's but FILE."""
+    folder = f"{HOME}/kept"
+    stack.sh(f"mkdir -m 700 -p {folder} && rm -f {folder}/all.json", user=NAME)
+    for option in ("--export", "--import"):
+        done = script(stack, option, f"{folder}/all.json")
+        assert done.status == 0, f"{option}: exit status {done.status}: {done.said[-1500:]}"
+        to, opened = asked_of_the_kernel(stack, stack.traces[-1][1])
+        others = {at for at in to if at != STACKS and (not at.startswith("/") or "claude-sandbox" in at or "docker" in at)}
+        assert STACKS in to and not others, f"INST-162: {option} connects to {to}"
+        assert f"{folder}/all.json" in opened and not [at for at in opened if at.startswith(tuple(f"{one}/" for one in NOT_ITS))], f"INST-162: {option} opens {sorted(at for at in opened if at.startswith(HOME))}"
+
+
 def test_INST_162_run_sh_connects_to_the_sandbox_services_port_and_the_stacks_socket_and_to_nothing_else(stack):
     """INST-162, SEC-125, STK-10: of every run.sh of this file so far (a start in a terminal, --attach, --chat, --list, --stop, --sweep-runs), by what each process of it asked of the kernel: it connected to 127.0.0.1 at the sandbox service's port, to the socket on which the Docker broker gives the token, each time, and to no other address and no other socket of the sandbox's or Docker's."""
     assert {what for what, _ in stack.traces} >= {"--project", "--attach", "--list", "--stop", "--sweep-runs"}, f"the check itself: {[what for what, _ in stack.traces]}"
     wrong, asks_not = {}, []
-    for what, trace in stack.traces:
+    for what, trace in [(what, trace) for what, trace in stack.traces if what not in ("--export", "--import")]:
         to, _ = asked_of_the_kernel(stack, trace)
         others = {at for at in to if at != f"127.0.0.1:{PORTS['sandbox']}" and at != STACKS and (not at.startswith("/") or "claude-sandbox" in at or "docker" in at)}
         wrong |= {what: others} if others else {}

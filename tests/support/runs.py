@@ -9,6 +9,7 @@ from support.harness import FakeDocker
 from support.plugins import view_env, view_of
 from support.standins import A_PLUGIN, AGENTS, AN_AGENT, ANOTHER_PLUGIN, PLUGINS, beside
 
+from acceptance.entered import of_the_project
 from acceptance.services import agents_creates
 
 # A plugin is off until a project switches it on. The agent runs on a token: an authentication of the fixture's auth.json the project only names.
@@ -16,9 +17,9 @@ BASE = {"agent": AN_AGENT, "agentVersion": "1.2.3", "agents": {AN_AGENT: {"auth"
 
 
 @pytest.fixture
-def run_sh(sb, short_tmp, standins):
+def run_sh(sb, short_tmp, standins, request):
     """run_sh(*args, config=BASE, **env): a run of a checkout of the test's own, whose plugins and agents are the stand-ins and, of a plugin's or an agent's own tests, itself: the
-    sandbox runs plugin and agent code only from the checkout it runs from (SEC-28). `.own(plugins_dir, agents_dir)`: those instead; `.command()`: its argv; `.auth` the auth.json."""
+    sandbox runs plugin and agent code only from the checkout it runs from (SEC-28). `.own(plugins_dir, agents_dir)`: those instead; HOME's services run from it too, whose jobs check what is entered and work out a run's plan; `.root` that checkout's directory, `.command()`: its argv; `.auth` the auth.json."""
     sb.docker()
     sb.env.update(TMPDIR=str(short_tmp), AGENT=AN_AGENT)
     settings = sb.tmp / "settings"  # the settings directory (SET-31), beside HOME: auth.json, and where sb.config writes
@@ -30,8 +31,14 @@ def run_sh(sb, short_tmp, standins):
     roots, made = beside(standins) if standins else (PLUGINS, AGENTS), []
     sb.roots(*roots)  # by which sb.config() knows what belongs where, before the checkout is made
 
+    services = request.getfixturevalue("credentials_service") if "credentials_service" in request.fixturenames else None
+
     def own(plugins_dir=roots[0], agents_dir=roots[1]):
-        made[:] = [sb.own_checkout(plugins_dir, agents_dir).command]
+        its = sb.own_checkout(plugins_dir, agents_dir)
+        made[:] = [its.command]
+        run.root = its.root
+        if services is not None:
+            run_from(services, its.root)
 
     def command():
         if not made:
@@ -42,11 +49,26 @@ def run_sh(sb, short_tmp, standins):
         its = command()
         if config is not None:
             sb.config(config)
-        done = subprocess.run([*its, *args], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True, timeout=timeout, check=False)
+        done = subprocess.run([*its, *of_the_project(args)], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True, timeout=timeout, check=False)
         done.calls = FakeDocker(sb.tmp / "fake-docker").calls()
         return done
     run.own, run.command, run.auth = own, command, auth
+    own()
+    (settings / "groups").mkdir()  # entered as the services start: a role's model is checked against its group's agent, which is there then
+    (settings / "groups/test.json").write_text(json.dumps({"agent": AN_AGENT}))
+    (settings / "settings.json").write_text(json.dumps({"groups": ["test"]}))
     return run
+
+
+def run_from(services, root) -> None:
+    """The services of the test's HOME (the fixture credentials_service) run from the checkout `root`: started again where they ran already."""
+    services.root = root
+    if services.daemon is not None:
+        for one in services.processes:
+            one.stop()
+        for its in ("daemon", "data", "sandbox", "agent", "poll", "credproxy", "executor"):
+            setattr(services, its, None)
+        services.start(wait=True)
 
 
 def calls(done, command):

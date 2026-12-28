@@ -104,7 +104,7 @@ WRONG = {
     **{f"another driver that declares the network {n} alone": (declares(n), n) for n in (INNER, SIGNED)},
     **{f"a network of the name {n}": (declares(n), n) for n in ("services", "uid", "gid", "home")},  # the last three: what root's program puts in for the user stands in the template by these names
     **{f"another driver's container of the name {n}": (named(n), n) for n in (A_PUBLISHED_DRIVER, "a-server", "sign-in")},
-    **{f"a container of the name {n}, the stack's own": (named(n), n) for n in ("sandbox", "credentials", "user-executor", "sweep")},
+    **{f"a container of the name {n}, the stack's own": (named(n), n) for n in ("sandbox", "credentials", "jobs", "sweep")},
     # the networks that a container is on
     "a container on another driver's network that its own does not declare": (on(A_DRIVER, A_DRIVER, "services", INNER), "networks"),
     "a container of the driver's own image on the services' network": (another(A_DRIVER, image=IMAGE, networks=["services"]), "more"),

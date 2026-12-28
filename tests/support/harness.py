@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fcntl
 import importlib.util
+import itertools
 import json
 import os
 import shutil
@@ -135,6 +136,21 @@ def checkout(dest: Path, plugins_dir=None, agents_dir=None):
     return made
 
 
+def standing_in(job: list) -> list:
+    """The job command `job`, which is a process of its own, with a directory in the place of the services that keep what the user has entered (support/entered.py)."""
+    return [sys.executable, "-I", str(REPO / "tests/stubs/entered_job.py"), job[-2], job[-1]]
+
+
+def settings_folder(env) -> Path:
+    from support.entered import folder  # which has this module's paths to find the driver interface
+    return folder(env)
+
+
+def planned_settings(env, into: Path) -> Path:
+    from support.entered import planned
+    return planned(env, into)
+
+
 class Sandbox:
     """A throwaway project checkout, home directory and stub bin dir for one test."""
 
@@ -179,9 +195,12 @@ class Sandbox:
                     parts["group"].setdefault("agentProfile", "test")
         if (agent := self.env.get("AGENT")) and agent != default_agent():  # of a run that says no other: its group's
             parts["group"].setdefault("agent", agent)
-        path = self.tmp / "project.json"
-        settings = scopes.settings_dir(self.env)
-        settings.mkdir(parents=True, exist_ok=True)
+        settings = settings_folder(self.env)
+        path, there = self.tmp / "project.json", settings / "projects/project.json"  # a test reads and changes the first; there is one project, the second
+        there.parent.mkdir(parents=True, exist_ok=True)
+        if not there.is_symlink():
+            there.unlink(missing_ok=True)
+            there.symlink_to(path)
         roles, system = settings / "roles.json", settings / "settings.json"
         group = parts["project"].setdefault("group", "test")
         parts["system"]["groups"] = sorted({*parts["system"].get("groups", []), group})
@@ -211,10 +230,11 @@ class Sandbox:
         process's interfaces (roots()), the polling service's jobs (views.JOB) and a run as a process
         of its own (runs.command()) run from."""
         from interfaces.driver.host import runs, views
-        made = checkout(self.tmp / "test-checkout", *(given if given is not None else interface.ROOT if interface.ROOT != REPO / name else None  # what the test has so far
+        its = next(folder for n in itertools.count(1) if not (folder := self.tmp / f"test-checkout{f'-{n}' if n > 1 else ''}").exists())
+        made = checkout(its, *(given if given is not None else interface.ROOT if interface.ROOT != REPO / name else None  # what the test has so far
                                                       for given, interface, name in ((plugins_dir, plugins, "plugins"), (agents_dir, agent_interface, "agents"))))
         self.roots(made.plugins, made.agents)
-        self._monkeypatch.setattr(views, "JOB", made.job)
+        self._monkeypatch.setattr(views, "JOB", standing_in(made.job))
         self._monkeypatch.setattr(runs, "command", lambda: list(made.command))
         return made
 
@@ -265,8 +285,8 @@ class Sandbox:
         if self.stands_in and "DOCKER_HOST" not in self.env:  # a test that took the stand-in's away: this machine's Docker, but for the runs' own containers
             self.real = self.real or host_engine.serve(lambda: {**where, **self.env})
             where["DOCKER_HOST"] = self.real
-        merged = {**where, **self.env, **env}
-        return {k: str(v) for k, v in merged.items() if v is not None}
+        merged = {k: str(v) for k, v in {**where, **self.env, **env}.items() if v is not None}
+        return {**merged, "ENTERED_HERE": str(settings_folder(merged))}  # support/entered.py
 
     def stage(self, during=None, *, plugins="", home=False, host=False, **env) -> Run:
         """A run's host stage, in this process, with the sandbox's environment and `env`: the agent's
@@ -286,7 +306,7 @@ class Sandbox:
         try:
             project = host_config.load_project(merged, group=group)
             host_config.apply_settings(merged, project)
-            merged["SANDBOX_SETTINGS_DIR"] = str(scopes.settings_dir(merged))  # as run.sh hands every stage (AUTH-24)
+            merged["SANDBOX_SETTINGS_DIR"] = str(planned_settings(merged, self.tmp / "planned-settings"))  # as run.sh hands every stage (AUTH-24)
         except driver.Die as e:
             return Run(1, "", f"❌ {e}\n")
         config = json.dumps(project.config) if project.config is not None else ""

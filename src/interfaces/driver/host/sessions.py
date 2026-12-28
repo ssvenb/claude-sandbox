@@ -28,7 +28,7 @@ start another that would hold it (Conflict, naming the holder), whichever driver
 asks, before anything of it starts.
 
 A driver hands over a run's arguments and the environment it is started with, and nothing of the user's files, which it does not open (USR-01): the sandbox
-service has the user's executor work the run out from them (USR-02; plan_job.py). A run that cannot be (a setting that is wrong, a login that is not there) is
+service has the stack's executor work the run out from them (USR-02; plan_job.py). A run that cannot be (a setting that is wrong, a login that is not there) is
 refused with a ValueError before there is a session.
 """
 from __future__ import annotations

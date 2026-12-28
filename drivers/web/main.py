@@ -20,8 +20,8 @@ There is no login: it listens on loopback only, unless --insecure-no-login. The 
 ./install.sh --sign-in, which puts a Google sign-in in front of it. In the stack (--behind, the block of addresses of the network it shares with the web server) --bind and --port
 say where the web server is published, for the names it accepts and the links it makes; it listens on that network's interface alone, at PORT (SEC-127).
 
-The settings (the projects, the project groups, the roles, the authentications) are asked for on every request of the sandbox service, which has
-the user's executor read and save them: this server opens none of these files (USR-01, USR-19). The projects' views come from the polling
+The settings (the projects, the project groups, the roles, the authentications) are asked for on every request of the sandbox and the credentials service,
+which keep them (USR-19). The projects' views come from the polling
 service. Sessions outlive this process: they are
 the session daemon's, each under a holder of its own, and a server that starts takes up what the
 daemon holds, running or ended, whoever started it — a restart cuts nothing off.
@@ -44,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))  # the driv
 from api.app import app
 from api.common import Conf
 from domain import demos, plugins, sessions, system
-from interfaces.driver.host import environment, get_logger, say, scopes
+from interfaces.driver.host import environment, get_logger, say
 from front import Front
 
 log = get_logger("web UI server")
@@ -112,15 +112,14 @@ class Server:
     sandboxes as you (main refuses anything else without --insecure-no-login). --bind 0.0.0.0 opens it to your network; the Host allowlist still names only
     this machine's own addresses (plus any --allow-host), so DNS rebinding stays blocked."""
 
-    def __init__(self, port, projects_file, bind="127.0.0.1", allow_hosts=(), device=None):
+    def __init__(self, port, bind="127.0.0.1", allow_hosts=(), device=None):
         self.sock = listener(web_bind(bind), PORT if device else port, device)
         self.server_address = self.sock.getsockname()[:2]
         self.hosts = local_names(bind) | set(allow_hosts)
-        self.projects_file = projects_file
         # Where this server is a run's demo itself, <RUN_ID>-<port>, its own names behind another's relay, which passes the Host on (WEB-25).
         demo = os.environ.get("SANDBOX_DEMO_NAME")
         own = {f"{demo}.{h}" for h in self.hosts if not h.startswith(".")} if demo else set()
-        c = Conf(self.hosts | own, bool(os.environ.get("SANDBOX_WEB_SUBDOMAINS")), projects_file, pages=not device)  # set behind the sign-in (SET-34)
+        c = Conf(self.hosts | own, bool(os.environ.get("SANDBOX_WEB_SUBDOMAINS")), pages=not device)  # set behind the sign-in (SET-34)
         # A page's open event stream holds a shutdown up no longer than this.
         self.uvicorn = uvicorn.Server(uvicorn.Config(Front(app, c), log_level="warning", lifespan="off",
                                                      timeout_graceful_shutdown=1, ws="websockets-sansio"))
@@ -176,10 +175,9 @@ if __name__ == "__main__":
     sessions.restore()
     threading.Thread(target=plugins.watch, daemon=True).start()
     threading.Thread(target=plugins.status_watcher, daemon=True).start()
-    projects = scopes.settings_dir(os.environ) / "projects"  # named to the page alone
     try:
         device = interface(args.behind) if args.behind else None
-        server = serve(args.port, projects, args.bind, args.allow_host, device)
+        server = serve(args.port, args.bind, args.allow_host, device)
     except OSError as e:
         log.error(f"cannot start: it cannot listen: {e}")  # LOG-17
         sys.exit(1)
@@ -189,8 +187,7 @@ if __name__ == "__main__":
         environment.keep_ready(SERVICES)
         log.info(f"serves the web server ({args.behind}, {device}, port {PORT})")
     else:
-        say(f"Sandboxes: http://{'[::1]' if args.bind == '::1' else '127.0.0.1'}:{server.server_address[1]}"
-              f"  (projects: {projects})")
+        say(f"Sandboxes: http://{'[::1]' if args.bind == '::1' else '127.0.0.1'}:{server.server_address[1]}")
         if args.bind not in LOOPBACK:
             say("  also on: " + ", ".join(sorted(f"{h}:{server.server_address[1]}" for h in server.hosts
                                                    if not h.startswith(("127.", "localhost", "[::1]")))),

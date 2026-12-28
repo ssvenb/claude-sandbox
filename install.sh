@@ -2,25 +2,21 @@
 # Sets this checkout up to run sandboxes, for you and without root: checks what the host needs,
 # creates the Python environment (uv), and installs every driver under drivers/ (but those skipped)
 # as its driver.json declares: its install hook (setup.sh), its commands in ~/.local/bin, its flags;
-# has the images fetched that belong to this archive (a clone of the repository builds them itself), says what of your home
-# its containers will see, brings them up (install-host.sh set them up), and waits until each is ready. What the host needs machine-wide
+# has the images fetched that belong to this archive (a clone of the repository builds them itself), brings
+# its containers up (install-host.sh set them up), handing them the certificates you added to this machine
+# (/usr/local/share/ca-certificates), and waits until each is ready. What the host needs machine-wide
 # (packages, Docker, Sysbox, Docker's build cache) is install-host.sh's, run as root: this names what
 # is missing and the command, and never runs it nor calls sudo.
 #
-#   ./install.sh [--yes] [--dev] [--skip DRIVER]... [--no-launchers] [--group NAME [--project DIR]...]
-#                [--env NAME]... [--mount DIR]... [DRIVER FLAGS]
+#   ./install.sh [--yes] [--dev] [--skip DRIVER]... [--no-launchers] [--env NAME]... [DRIVER FLAGS]
 #
 #   --yes           install what is missing without asking: uv, into your home
 #   --dev           also what the tests need: pytest, Playwright and its Chromium
 #   --skip DRIVER   install nothing of the driver drivers/DRIVER (repeatable): no container of its;
 #                   a command that an earlier run linked stays as it is
 #   --no-launchers  link no command into ~/.local/bin
-#   --group NAME    the project group the --project ones are of, added to this machine's groups if new
-#   --project DIR   configure DIR's git repo (its origin) as a project of that group
-#                   (~/.config/claude-sandbox/projects/<its name>.json); repeatable, needs --group
 #   --env NAME      hand the sandbox the variable NAME as this environment has it (a proxy, what a route or a
 #                   credential names); repeatable. Runs you start in a terminal take that terminal's environment
-#   --mount DIR     have the sandbox see the directory DIR too, to read alone, beside those your settings name; repeatable
 #
 # None is remembered: give them again with each ./install.sh, which names those the last one had.
 #
@@ -33,7 +29,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 installer="$here/src/interfaces/driver/host/installer.py"
 
 usage() {
-  sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   local flags
   flags=$(python3 -I "$installer" help "$here" 2>/dev/null) && [ -n "$flags" ] && printf '\n%s\n' "$flags"
   exit "${1:-0}"
@@ -63,12 +59,6 @@ if [ -e "$old_unit" ] || [ -L "$old_unit" ]; then
     "$old_unit" "$here" "$(id -un)" "$here" "$(id -un)" >&2
   exit 1
 fi
-# A project is of a group (CFG-19): said before anything changes.
-if [ ${#PROJECTS[@]} -gt 0 ] && [ -z "$GROUP" ]; then
-  echo "❌ install.sh: --project needs --group NAME: the project group the projects are of." >&2; exit 1
-fi
-[ -z "$GROUP" ] || [[ "$GROUP" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] ||
-  { echo "❌ install.sh: --group $GROUP: a group's name is letters, digits, '_', '-' and '.'." >&2; exit 1; }
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n▸ %s\n' "$*"; }
@@ -158,33 +148,10 @@ else
 fi
 ok "environment: $here/.venv"
 
-if [ -n "$GROUP" ]; then
-  step "Projects"
-  config="${SANDBOX_SETTINGS_DIR:-$HOME/.config/claude-sandbox}"  # the settings directory (SET-31)
-  listing="$config/projects"
-  mkdir -p "$listing"
-  # The group, among this machine's (its settings' "groups"), once.
-  settings="$config/settings.json"
-  [ -s "$settings" ] || echo '{}' >"$settings"
-  jq --arg g "$GROUP" 'if (.groups // []) | index($g) then . else .groups = ((.groups // []) + [$g]) end' "$settings" >"$settings.tmp" &&
-    mv -f "$settings.tmp" "$settings"
-  for project in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
-    [ -d "$project" ] || die "--project $project: no such directory."
-    project=$(cd "$project" && pwd)
-    file="$listing/$(basename "$project").json"
-    [ -e "$file" ] && continue
-    # A project's repo is a git URL, cloned in the container alone: the checkout's origin.
-    url=$(git -C "$project" remote get-url origin 2>/dev/null) || die "--project $project: no git checkout with an 'origin' remote."
-    jq -n --arg group "$GROUP" --arg repo "$url" '{group: $group, repo: $repo}' >"$file"
-  done
-  ok "group $GROUP; $listing ($(find "$listing" -maxdepth 1 -name '[!.]*.json' | wc -l) configured)"
-fi
-
 # Every driver but those skipped, as its manifest declares: its install hook, its commands, in one place for all of
 # them; then the stack, with what their flags say of it.
 python3 -I "$installer" install "$here" "$@" || exit 1
 
 step "Done"
-say "  A project is a file in ~/.config/claude-sandbox/projects, its name the file's, of a project group of ~/.config/claude-sandbox/settings.json:"
-say "    see $here/examples/projects for one: its \"repo\", a git URL, and the plugins it switches on, of which one clones that repo;"
-say "    then start a run of it with --project and that name (the commands above)"
+say "  What a run is to go by is entered in the web UI: the authentications, a project group and a project of it, with a git URL as its repo;"
+say "    then start a run of it with --project and that name (the commands above). ./run.sh --export and --import carry all of it to another machine."

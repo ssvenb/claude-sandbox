@@ -1,5 +1,5 @@
-"""The job `plan` (USR-02, USR-04; jobs.py): a run worked out from what its driver handed the sandbox service, in the user's executor's process, the one that opens
-the user's own files for it. Core code alone, like user_jobs.py's: it loads no plugin's or agent's, is handed no token, and asks no service for anything.
+"""The job `plan` (USR-02, USR-04; jobs.py): a run worked out from what its driver handed the sandbox service and from what the services keep of what the user has entered,
+of which it asks them as the stack's executor (entered.py). Core code alone: it loads no plugin's or agent's, and is handed no token.
 
 Its input, one JSON object, is the service's:
 
@@ -8,7 +8,6 @@ Its input, one JSON object, is the service's:
     directory   the one it is started in, by which a run without a project or a project group is known; left out where the driver names none
     effort      the reasoning effort its starter asks for, if any
     record      the run's record, null for none
-    files       the projects' files that the runs' records name (INST-138)
 
 Its answer, what the service starts the session with:
 
@@ -27,11 +26,10 @@ import json
 import os
 import re
 import sys
-from pathlib import Path
 
 from common.host import Die
 
-from . import config, runs, scopes
+from . import config, entered, runs
 from .sessions import key
 
 # A run's own branch (the sandbox's, SET-78: <prefix>/<yyyymmdd>-<RUN_ID>) carries its run's id.
@@ -54,16 +52,7 @@ def demo_locks(project, run_id, branch=""):
     return locks
 
 
-def settings_dir(env: dict) -> str:
-    """The sandbox's settings directory, this process's, which every run goes by. USR-24: refused where the run's starter names another."""
-    own, named = scopes.settings_dir(dict(os.environ)), env.get("SANDBOX_SETTINGS_DIR")
-    if named and Path(named).resolve() != own.resolve():
-        raise Die(f"SANDBOX_SETTINGS_DIR names {named}, which is not the sandbox's settings directory, {own}: start the run without that variable, or run "
-                  "./install.sh with it set to have the sandbox take that directory.")
-    return str(own)
-
-
-def worked_out(args: list, env: dict, directory: str = "", effort: str = "", record: dict | None = None, files=()) -> dict:
+def worked_out(args: list, env: dict, directory: str = "", effort: str = "", record: dict | None = None) -> dict:
     if directory:
         with contextlib.suppress(OSError):  # a relative path in the environment is meant from there
             os.chdir(directory)
@@ -71,13 +60,12 @@ def worked_out(args: list, env: dict, directory: str = "", effort: str = "", rec
         opts = runs.parse(args)
     except runs.Usage as e:
         raise Die(str(e)) from None
-    # Named in what the sessions that this run's agent starts are started with, too: they go by the same.
-    # And the user's home is this process's: its starter's may be that of a container's image, which has nothing of the user's.
-    plan = runs.plan_of(opts, {**env, "HOME": os.environ["HOME"], "SANDBOX_SETTINGS_DIR": settings_dir(env)}, directory, record, files)
+    entered.of(dict(os.environ))  # asked first, and so for all of it, as this job knows the services: a terminal's `env` names neither their addresses nor the HOME where the token is (USR-16)
+    plan = runs.plan_of(opts, env, directory, record)
     ran, run_id, chat, resumed = plan["run"]["env"], plan["run"]["env"]["RUN_ID"], opts["chat"], record if opts["resume"] and record else {}
     project, group, demo = opts["project"] or "", opts["group"] or "", ran["SANDBOX_DEMO"] == "1"
     # The demo's project and branch as the run goes by them, not as it was asked for: a resumed project group's are its record's. A run on no project has no project's file.
-    name, branch = Path(ran.get("PROJECT_CONFIG_FILE") or "").stem, ran["RUN_BRANCH"]
+    name, branch = config.project_name(ran.get("PROJECT_CONFIG_FILE") or ""), ran["RUN_BRANCH"]
     if (own := PER_RUN.fullmatch(branch)) and own[1] == run_id:  # on a branch of its own
         branch = ""
     # run.sh's says the role it takes where it was given none; any other driver's session with none has none (ORC-269).

@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from acceptance.entered import Kept
 from support.browser import choices, choose
 
 KINDS = ["github-app", "gcp-service-account"]
@@ -40,7 +41,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     """Every setting made in a project's file gets a control of its type; what the form has none
     for is kept; a role's authentication methods and this machine's are not there. Its group is
     picked from those there are."""
-    file = board.project.parent / ".config/claude-sandbox/projects/proj.json"
+    file = Kept(board.project.parent) / "projects/proj.json"
     file.write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git",
                                 "plugins": {"cloner": {"enabled": True, "from": "dev", "extra": 1},
                                             "retired": {"x": 1}}}))
@@ -128,8 +129,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
 def test_a_roles_form_offers_the_effort_and_the_listed_models_where_the_groups_agent_takes_them(board):
     """WEB-186..WEB-189, SET-64: work runs an agent that takes both, home one that takes neither; there is no
     token of the first's, so its models cannot be listed: the form says why and keeps the saved one."""
-    home = board.project.parent / ".config/claude-sandbox"
-    (home / "groups").mkdir(exist_ok=True)
+    home = Kept(board.project.parent)
     (home / "groups/home.json").write_text(json.dumps({"agent": "another-agent"}))
     roles = home / "roles.json"
     roles.write_text(json.dumps({"coder": {"groupSettings": {"work": {"model": "large-1"}}}}))
@@ -153,9 +153,8 @@ def test_a_roles_form_offers_the_effort_and_the_listed_models_where_the_groups_a
 def test_saving_a_role_whose_model_is_no_longer_listed_removes_it_from_roles_json(board):
     """WEB-190, WEB-191: group home runs an agent whose models, listed with its profile's token,
     no longer have the role's; the form shows none picked, and saving it removes the model."""
-    home = board.project.parent / ".config/claude-sandbox"
+    home = Kept(board.project.parent)
     (home / "auth.json").write_text(json.dumps({"mine": {"type": "an-agent-token", "token": "s3cret"}}))
-    (home / "auth.json").chmod(0o600)
     (home / "settings.json").write_text(json.dumps({"groups": ["work", "home"], "agents": {"an-agent": {"profiles": [{"name": "p", "auth": "mine"}]}}}))
     (home / "groups/home.json").write_text(json.dumps({"agent": "an-agent", "agentProfile": "p"}))
     roles = home / "roles.json"
@@ -177,10 +176,9 @@ def test_saving_a_role_whose_model_is_no_longer_listed_removes_it_from_roles_jso
 def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     """A role is a briefing and, for each project group, its settings there: its authentication
     methods, picked from those of their type by name; every project can be started as every role."""
-    home = board.project.parent / ".config/claude-sandbox"
-    (home / "auth.json").write_text(json.dumps({"coder": {"type": "github-app"}, "reviewer": {"type": "github-app"},
+    home = Kept(board.project.parent)
+    (home / "auth.json").write_text(json.dumps({"coder": {"type": "github-app", "appId": "1"}, "reviewer": {"type": "github-app", "appId": "2"},
                                                 "openai": {"type": "api-key", "key": "never-shown"}, "gcs": {"type": "gcp-service-account"}}))
-    (home / "auth.json").chmod(0o600)
     roles = home / "roles.json"
     tokens = lambda name: {"keys": {"tokens": [{"kind": "github-app", "auth": name}]}}  # noqa: E731
     roles.write_text(json.dumps({"coder": {"label": "Coder", "description": "Writes code.", "groupSettings": {"work": {"plugins": tokens("coder")}}}}))
@@ -265,12 +263,12 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
 
 
 def test_the_menus_settings_and_agents_hold_this_machines_own(board):
-    file = board.project.parent / ".config/claude-sandbox/settings.json"
+    file = Kept(board.project.parent) / "settings.json"
     file.write_text(json.dumps({"groups": ["work", "home"]}))  # without the board's own profile
     board.click("button[aria-label='General settings']")
     board.wait_for_selector("dialog[open] form h2:text-is('General')")
     assert board.eval_on_selector_all("dialog[open] .nav button .name", "bs => bs.map(b => b.textContent)") == [
-        "General", "Authentications", "A Plugin", "Certificates", "Forge", "Server"]
+        "General", "Authentications", "Google", "A Plugin", "Certificates", "Forge", "Server"]
     # A plugin's setting that names a role, this machine's: unset, its placeholder.
     board.click("[data-nav='plugin-forge']")
     assert board.eval_on_selector("[data-card='plugin-forge'] select", "s => s.options[s.selectedIndex].textContent") == "Ask each time"
@@ -285,26 +283,25 @@ def test_the_menus_settings_and_agents_hold_this_machines_own(board):
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(file.read_text()) == {"groups": ["work", "home"], "plugins": {"certs": {"enabled": True}}}
 
-    # The agents: one block, each one's directory, mount and token; the rest of the file kept.
+    # The agents: one block, each one's own settings; the rest of the file kept.
     board.click("button[aria-label='Agents']")
     board.wait_for_selector("dialog[open] form h2:text-is('Agents')")
     assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == [
         "agents-an-agent", "agents-another-agent"]  # a section per agent
     assert board.eval_on_selector_all("dialog[open] .nav .name", "hs => hs.map(h => h.textContent)") == ["An Agent", "Another Agent"]
-    for agent, names in (("an-agent", ("dir", "mount")), ("another-agent", ("dir",))):
-        for name in names:
-            assert board.query_selector(f"[name='agents.{agent}.{name}']"), (agent, name)
+    assert board.query_selector("[name='agents.an-agent.greeting']")
+    for agent in ("an-agent", "another-agent"):
         assert not board.query_selector(f"[name='agents.{agent}.auth']")  # a profile's (SET-46)
     # Its profiles: added, named, given a version (WEB-159); no model or effort, a role's now (SET-46).
     board.click("[data-card='agents-an-agent'] .field:has(label:text-is('Profiles')) button.add")
     board.fill("input[name='agents.an-agent.profiles.0.name']", "team")
     assert not board.query_selector("[name='agents.an-agent.profiles.0.model']") and not board.query_selector("[name='agents.an-agent.profiles.0.effort']")
     board.fill("input[name='agents.an-agent.profiles.0.agentVersion']", "2.1.0")
-    board.fill("input[name='agents.an-agent.dir']", "/h")
+    board.fill("input[name='agents.an-agent.greeting']", "hi")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(file.read_text()) == {"groups": ["work", "home"], "plugins": {"certs": {"enabled": True}},
-                                            "agents": {"an-agent": {"dir": "/h", "profiles": [{"name": "team", "agentVersion": "2.1.0"}]}}}
+                                            "agents": {"an-agent": {"greeting": "hi", "profiles": [{"name": "team", "agentVersion": "2.1.0"}]}}}
 
 
 
@@ -334,7 +331,7 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     board.wait_for_selector("dialog[open] form h2:text-is('Projects')")
 
     # Groups, each listing its projects; a project is added under its group. All at once.
-    settings = board.project.parent / ".config/claude-sandbox/settings.json"
+    settings = Kept(board.project.parent) / "settings.json"
     groups = lambda: board.eval_on_selector_all("dialog[open] section .head b", "bs => bs.map(b => b.textContent)")  # noqa: E731
     assert groups() == ["work", "home"] and board.text_content("[aria-label='Group work'] .project-row .mono") == "proj"
     board.fill("input[name='new-group']", "play")
@@ -345,12 +342,12 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     board.fill("input[name='new-project.play.repo']", "https://github.com/o/other.git")
     board.click("[aria-label='Group play'] button.add")
     board.wait_for_selector("[aria-label='Group play'] button[aria-label='Delete project other']")
-    assert json.loads((board.project.parent / ".config/claude-sandbox/projects/other.json").read_text()) == {"group": "play", "repo": "https://github.com/o/other.git"}  # WEB-293
+    assert json.loads((Kept(board.project.parent) / "projects/other.json").read_text()) == {"group": "play", "repo": "https://github.com/o/other.git"}  # WEB-293
     board.click("button[aria-label='Delete group play']")
     board.wait_for_selector("dialog .error:has-text('still used by project other')")  # a group with a project stays
     board.click("button[aria-label='Delete project other']")
     board.wait_for_selector("button[aria-label='Delete project other']", state="detached")
-    assert not (board.project.parent / ".config/claude-sandbox/projects/other.json").exists()
+    assert not (Kept(board.project.parent) / "projects/other.json").exists()
     board.click("button[aria-label='Delete group play']")
     board.wait_for_selector("[aria-label='Group play']", state="detached")
     assert json.loads(settings.read_text())["groups"] == ["work", "home"]
@@ -369,7 +366,7 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     board.fill("input[name='branchPrefix']", "bot")  # the sandbox's own, the group's (SET-23)
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
-    group = board.project.parent / ".config/claude-sandbox/groups/work.json"
+    group = Kept(board.project.parent) / "groups/work.json"
     assert json.loads(group.read_text()) == {"agent": "an-agent", "branchPrefix": "bot"}
 
     # A project's settings, behind its gear.
@@ -387,10 +384,8 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
 
 
 def test_the_menus_settings_edit_your_authentications(board):
-    auth = board.project.parent / ".config/claude-sandbox/auth.json"
-    auth.parent.mkdir(parents=True, exist_ok=True)
-    auth.write_text(json.dumps({"coder": {"type": "github-app", "appId": "1", "privateKeyFile": "~/k.pem", "extra": 1}}))
-    auth.chmod(0o600)  # AUTH-05: a file its group or others may read is refused
+    auth = Kept(board.project.parent) / "auth.json"
+    auth.write_text(json.dumps({"coder": {"type": "github-app", "appId": "1", "extra": 1}}))
     board.click("button[aria-label='General settings']")
     board.wait_for_selector("dialog[open] form h2:text-is('General')")
     board.click("[data-nav='auth']")  # the sandbox's General card leads (WEB-309)
@@ -400,7 +395,7 @@ def test_the_menus_settings_edit_your_authentications(board):
     assert board.text_content("[data-card=auth] .kind h5") == "github-app"  # grouped by type
 
     # A file is no path to type: it has its place under the entry's name, uploaded there at once.
-    key = auth.parent / "auth-files/coder/privateKey"
+    key = Kept(board.project.parent) / "auth-files/coder/privateKey"
     board.click("[data-card=auth] .item .toggle:has-text('coder')")
     field = ".field:has(label:text-is('privateKeyFile'))"
     assert "auth-files" not in board.text_content(field)  # its place is not shown
@@ -410,7 +405,7 @@ def test_the_menus_settings_edit_your_authentications(board):
         board.click(f"{field} button.dropzone")
     chooser.value.set_files([{"name": "coder.pem", "mimeType": "application/x-pem-file", "buffer": b"PEM"}])
     board.wait_for_selector(f"{field} .filecard .tile[aria-label^='Not a PEM key · 3 B']")  # what it is, on hover
-    assert key.read_bytes() == b"PEM" and key.stat().st_mode & 0o777 == 0o600
+    assert key.read_bytes() == b"PEM"
     board.click(".field:has(label:text-is('Entries')) > .control > .entries > button.add")
     board.fill("input[name='auth.1.name']", "openai")
     board.select_option("select[name='auth.1.type']", "api-key")
@@ -422,7 +417,6 @@ def test_the_menus_settings_edit_your_authentications(board):
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(auth.read_text()) == {"coder": {"type": "github-app", "appId": "1", "extra": 1},  # no path any more
                                             "openai": {"type": "api-key", "key": "sk"}}
-    assert auth.stat().st_mode & 0o777 == 0o600
 
     # The JSON view edits both files, each under its key.
     board.click("button[aria-label='General settings']")
@@ -432,4 +426,4 @@ def test_the_menus_settings_edit_your_authentications(board):
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(auth.read_text()) == {"openai": {"type": "api-key", "key": "sk2"}}
-    assert json.loads((auth.parent / "settings.json").read_text()) == {"groups": ["work"], "plugins": {"certs": {"enabled": True}}}
+    assert json.loads((Kept(board.project.parent) / "settings.json").read_text()) == {"groups": ["work"], "plugins": {"certs": {"enabled": True}}}

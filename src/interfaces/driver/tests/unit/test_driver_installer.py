@@ -82,7 +82,7 @@ def test_what_two_drivers_declare_both_is_refused_naming_both(tmp_path, a, b, sa
         drivers(tmp_path, a=a, b=b)
 
 
-@pytest.mark.parametrize("flag", ["--yes", "--skip", "--project", "--no-launchers", "--help"])
+@pytest.mark.parametrize("flag", ["--yes", "--skip", "--env", "--no-launchers", "--help"])
 def test_a_driver_may_not_declare_one_of_install_sh_s_own_flags(tmp_path, flag):
     """INST-60."""
     with pytest.raises(installer.Refused, match=f"drivers/a/driver.json declares the flag {flag}, which is install.sh's own"):
@@ -97,12 +97,10 @@ def two(tmp_path):
 
 
 def test_install_sh_s_own_arguments_and_the_drivers_flags(two):
-    a = installer.parse(two, ["--yes", "--group", "g", "--project", "p1", "--project", "p2", "--listen", "h",
-                              "--fast", "--other", "o", "--no-launchers", "--dev"])
-    assert (a.yes, a.dev, a.launchers, a.group, a.projects, a.skip) == (True, True, False, "g", ["p1", "p2"], [])
+    a = installer.parse(two, ["--yes", "--listen", "h", "--fast", "--other", "o", "--no-launchers", "--dev"])
+    assert (a.yes, a.dev, a.launchers, a.skip) == (True, True, False, [])
     assert a.flags == {"w": {"--listen": ["h"], "--fast": ["1"]}, "o": {"--other": ["o"]}}
-    plan = installer.assignments(a)
-    assert "YES=1 DEV=1 LAUNCHERS=0 HELP=0 GROUP=g" in plan and "PROJECTS=(p1 p2)" in plan
+    assert installer.assignments(a) == "YES=1 DEV=1 LAUNCHERS=0 HELP=0\n"
 
 
 def test_skip_names_a_driver(two):
@@ -127,7 +125,7 @@ def test_a_skipped_drivers_flag_is_ignored_and_said(two):
     (["--nope"], "Unknown argument: --nope"),
     (["--listen"], "--listen needs HOST."),
     (["--skip"], "--skip needs a driver's name."),
-    (["--group"], "--group needs a project group's name."),
+    (["--project", "/x"], "Unknown argument: --project"), (["--group", "g"], "Unknown argument: --group"), (["--mount", "/x"], "Unknown argument: --mount"),
 ])
 def test_an_argument_that_is_nobodys_is_a_usage_error(two, argv, says):
     """INST-61."""
@@ -144,8 +142,8 @@ def test_INST_61_flags_that_exclude_each_other_are_refused_naming_both(two, argv
 
 
 def test_INST_161_the_flags_that_hold_are_kept_as_they_were_given(two):
-    a = installer.parse(two, ["--listen", "old", "--name=a", "--yes", "--env", "MINE", "--mount=/a b", "--fast", "--name", "b", "--skip", "o", "--other", "x", "--listen", "h"])
-    assert sorted(a.holds) == [["--env", "MINE"], ["--listen", "h"], ["--mount", "/a b"], ["--name", "a"], ["--name", "b"], ["--skip", "o"]]
+    a = installer.parse(two, ["--listen", "old", "--name=a", "--yes", "--env", "MINE", "--fast", "--name", "b", "--skip", "o", "--other", "x", "--listen", "h"])
+    assert sorted(a.holds) == [["--env", "MINE"], ["--listen", "h"], ["--name", "a"], ["--name", "b"], ["--skip", "o"]]
 
 
 def test_INST_161_what_the_last_run_had_and_this_one_has_not_is_told():
@@ -202,13 +200,13 @@ def test_INST_88_the_environment_file_has_the_hosts_name_and_what_was_named_each
     monkeypatch.setattr(installer.socket, "gethostname", lambda: "box")
     odd = "a=b $HOME 'q' \udcff"
     env = {"SANDBOX_SETTINGS_DIR": "/s", "CLAUDE_SANDBOX_LOG": "debug", "ODD": odd, "EMPTY": "", "PATH": "/x"}
-    assert installer.environment_text(["ODD", "EMPTY"], env) == f"SANDBOX_HOST_NAME=box\nSANDBOX_SETTINGS_DIR=/s\nCLAUDE_SANDBOX_LOG=debug\nODD={odd}\nEMPTY=\n"
+    assert installer.environment_text(["ODD", "EMPTY"], env) == f"SANDBOX_HOST_NAME=box\nCLAUDE_SANDBOX_LOG=debug\nODD={odd}\nEMPTY=\n"
     assert installer.environment_text([], {"CLAUDE_SANDBOX_LOG": "info", "HTTPS_PROXY": "http://localhost:1"}) == "SANDBOX_HOST_NAME=box\n"
 
 
 @pytest.mark.parametrize("names, env, says", [
     (["NOPE"], {}, "--env NOPE: .* does not set it"), (["a b"], {"a b": "x"}, "--env a b: a variable's name"), (["X"], {"X": "1\nPATH=/evil"}, "X contains a line break"),
-    ([], {"SANDBOX_SETTINGS_DIR": "/s\r"}, "SANDBOX_SETTINGS_DIR contains a line break"), (["http_proxy"], {"http_proxy": "http://u:pw@127.0.0.1:1"}, "http_proxy names a proxy at 127.0.0.1:1")])
+    (["Y"], {"Y": "/s\r"}, "Y contains a line break"), (["http_proxy"], {"http_proxy": "http://u:pw@127.0.0.1:1"}, "http_proxy names a proxy at 127.0.0.1:1")])
 def test_what_no_environment_file_may_have_stops_the_install_naming_it(names, env, says):
     with pytest.raises(installer.Refused, match=says) as e:
         installer.environment_text(names, env)
@@ -216,62 +214,52 @@ def test_what_no_environment_file_may_have_stops_the_install_naming_it(names, en
 
 
 def test_INST_61_a_flag_takes_its_value_after_an_equals_sign_too(two):
-    a = installer.parse(two, ["--env=A", "--env", "B", "--mount=/x=y", "--listen=h"])
-    assert (a.env, a.mounts, a.flags) == (["A", "B"], ["/x=y"], {"w": {"--listen": ["h"]}})
+    a = installer.parse(two, ["--env=A", "--env", "B", "--name=x=y", "--listen=h"])
+    assert (a.env, a.flags) == (["A", "B"], {"w": {"--name": ["x=y"], "--listen": ["h"]}})
     with pytest.raises(installer.Usage, match="Unknown argument: --yes=1"):
         installer.parse(two, ["--yes=1"])
 
 
 # --- the stack (STK-06, STK-09, STK-28) ------------------------------------------------------------------
 
-MOUNTS = [{"path": "/s", "source": "/s", "write": True, "named": False, "inside": False}, {"path": "/r", "source": "/else", "write": False, "named": True, "inside": False},
-          {"path": "/s/sub", "source": "/s/sub", "write": False, "named": False, "inside": True}]
-
-
 @pytest.fixture
 def stack(monkeypatch, tmp_path):
     """An install with its own programs stood in for, each a call of `.calls`: the last part of its path, its arguments and its input; `.fails` those that fail."""
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    i = install_of(tmp_path, monkeypatch, "--mount", "/r")
-    i.calls, i.fails, i.runs, i.told, i.last, i.options = [], set(), True, {}, [], {"without": [], "a-driver": {"port": 1}, "flags": [["--mount", "/r"]], "images": {}, "authorities": "x"}
+    i = install_of(tmp_path, monkeypatch, "--env", "MINE")
+    monkeypatch.setenv("MINE", "x")
+    i.calls, i.fails, i.runs, i.told, i.last, i.options = [], set(), True, {}, [], {"without": [], "a-driver": {"port": 1}, "flags": [["--env", "MINE"]], "images": {}, "authorities": "x"}
 
     def run(argv, **how):
         name, args = Path(argv[2]).name, argv[3:]
-        assert argv[1] == "-I" and Path(argv[0]) == (tmp_path / ".venv/bin/python" if name == "mounted.py" else Path(sys.executable))
-        if name != "mounted.py":
-            assert args.pop() == str(i.root)
+        assert argv[1] == "-I" and argv[0] == sys.executable and args.pop() == str(i.root)
         i.calls.append(("program", name, *args))
         i.told[(name, *args)] = how
-        return Completed("candidates" if name == "mounted.py" else json.dumps(MOUNTS) if args == ["fit"] else json.dumps({"options": i.options, "flags": i.last}) if args == ["options"] else "", 1 if i.calls[-1][1:] in i.fails else 0)
+        return Completed(json.dumps({"options": i.options, "flags": i.last}) if args == ["options"] else "", 1 if i.calls[-1][1:] in i.fails else 0)
     monkeypatch.setattr(installer.subprocess, "run", run)
     monkeypatch.setattr(installer.Install, "systemd", lambda self: i.runs)
     return i
 
 
-ALL = [("stack.py", "check"), ("stack.py", "options"), ("mounted.py", "/r"), ("stack.py", "fit"), ("stack.py", "build"), ("stack.py", "up"), ("stack.py", "ready")]
-OPTIONS, MOUNTED, FIT, BUILD, UP = ALL[1:6]
+ALL = [("stack.py", "check"), ("stack.py", "options"), ("stack.py", "build"), ("stack.py", "up"), ("stack.py", "ready")]
+OPTIONS, BUILD, UP = ALL[1:4]
 
 
-def test_STK_06_STK_28_the_stack_is_brought_up_by_the_options_worked_out_before_anything_changed(stack, capsys, monkeypatch):
-    monkeypatch.setenv("NOT_NAMED", "1")
+def test_STK_06_STK_28_the_stack_is_brought_up_by_the_options_worked_out_before_anything_changed(stack):
     stack.run()
     assert [c[1:] for c in stack.calls] == ALL
-    env = stack.told[MOUNTED]["env"]
-    assert "NOT_NAMED" not in env and env["SANDBOX_HOST_NAME"] and stack.told[FIT]["input"] == "candidates"
-    assert json.loads(stack.told[OPTIONS]["input"]) == {"without": [], "given": {}, "flags": [["--mount", "/r"]]}
+    assert json.loads(stack.told[OPTIONS]["input"]) == {"without": [], "given": {}, "flags": [["--env", "MINE"]]}
     options = json.loads(stack.told[UP]["input"])
-    assert {name: options[name] for name in stack.options} == stack.options and set(options) == {*stack.options, "mounts", "environment"}
-    assert options["mounts"] == MOUNTS and options["environment"].startswith("SANDBOX_HOST_NAME=")
-    said = capsys.readouterr().out
-    assert "/s (read and written)" in said and "/r (read alone, a link to /else)" in said and "/s/sub" not in said
+    assert {name: options[name] for name in stack.options} == stack.options and set(options) == {*stack.options, "environment"}
+    assert options["environment"].startswith("SANDBOX_HOST_NAME=") and options["environment"].endswith("\nMINE=x\n")
 
 
-def test_a_value_with_what_python_alone_takes_for_a_line_break_reaches_the_executors_environment_whole(stack, monkeypatch):
+def test_a_value_with_what_python_alone_takes_for_a_line_break_is_handed_over_whole(stack, monkeypatch):
     """Regression: only a line feed ends a line of the environment file; the install ended with a traceback at a form feed or a line separator in a value."""
     monkeypatch.setenv("ODD", odd := "a\x0cb\u2028c\x85d\x1ce")
     stack.args.env = ["ODD"]
     stack.run()
-    assert stack.told[MOUNTED]["env"]["ODD"] == odd and f"ODD={odd}\n" in json.loads(stack.told[UP]["input"])["environment"]
+    assert f"ODD={odd}\n" in json.loads(stack.told[UP]["input"])["environment"]
 
 
 @pytest.mark.parametrize("failing", ALL)
@@ -301,7 +289,7 @@ def test_the_drivers_flags_are_handed_over_by_the_option_each_becomes(stack, two
 
 
 def test_INST_161_a_line_for_each_flag_left_out_once_the_stack_is_up(stack, capsys):
-    stack.last = [["--mount", "/r"], ["--mount", "/gone"], ["--listen", "h"]]
+    stack.last = [["--env", "MINE"], ["--env", "GONE"], ["--listen", "h"]]
     stack.fails = {UP}
     with pytest.raises(installer.Stopped):
         stack.run()
@@ -309,7 +297,7 @@ def test_INST_161_a_line_for_each_flag_left_out_once_the_stack_is_up(stack, caps
     stack.fails = set()
     stack.run()
     said = [ln for ln in capsys.readouterr().out.splitlines() if "again" in ln]
-    assert len(said) == 2 and "--mount /gone" in said[0] and "--listen h" in said[1]
+    assert len(said) == 2 and "--env GONE" in said[0] and "--listen h" in said[1]
 
 
 def test_SVC_05_without_systemd_none_of_the_installs_programs_for_the_stack_runs(stack, capsys):

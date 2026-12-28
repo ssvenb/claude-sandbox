@@ -578,7 +578,7 @@ STARTS = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from interfaces.driver.host import sessions
-print(json.dumps(sessions.connect().chat(["--run-id", sys.argv[2], "--chat"], run_id=sys.argv[2])["session"]))
+print(json.dumps(sessions.connect().chat(["--project", "project", "--run-id", sys.argv[2], "--chat"], run_id=sys.argv[2])["session"]))
 """
 
 

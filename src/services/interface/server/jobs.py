@@ -1,7 +1,7 @@
 """The jobs a service has for the job executors (REQUIREMENTS.md › Services › Jobs): plugin or agent code run
 for it, each call a process of its own, which neither the service nor a driver starts (SVC-41, SEC-81). A
 service names a job by its kind and arguments; the executor connected to it, the run's (`executor@<run>`) or
-the user's (`executor`), is handed it on its stream, starts it, and sends back what it printed and how it
+the stack's (`executor`), is handed it on its stream, starts it, and sends back what it printed and how it
 ended (JOB-05).
 
     jobs = Jobs(service)                      declares the ops `jobs` (the executor's stream) and `job`
@@ -12,10 +12,10 @@ ended (JOB-05).
     job = jobs.begin(…, kept=True); jobs.expect(id, kind, run)
                                               one that outlives the executor's connection (JOB-08): the run's
                                               job, a page server; and one from before the daemon started again
-    files = UserFiles(jobs, told)             the user's own files, looked at by the user's executor (USR-04, USR-05)
+    watching = Watching(jobs, told)           what other services keep of what the user has entered, asked of by the stack's executor (USR-04, USR-05)
 
 A job of a run (`run`) goes to that run's executor with the run's environment (SVC-44), any other to the
-user's, whose own environment it has; `caller` is who it runs as, whose token goes with it (SVC-45). One that
+stack's, whose own environment it has; `caller` is who it runs as, whose token goes with it (SVC-45). One that
 exits with another status than 0, or prints no JSON, fails the call with the first line of its standard error
 (SVC-46); one the executor killed, or did not start, with the kind it says (SVC-42, SVC-43, JOB-09). An
 executor that is not there within 10 s fails it too (JOB-06), and one that goes meanwhile, for the job may have
@@ -33,15 +33,16 @@ import time
 
 from ..wire import Error
 
-AGAIN = 1.0  # seconds after which a worker user-files that ended by itself is started again
+AGAIN = 1.0  # seconds after which a worker watch that ended by itself is started again
 CONNECT = 10.0  # seconds an executor has to be connected to the service (JOB-06), and may be away with a kept job (JOB-12)
 RESTARTED = 30.0  # seconds it may be away after the service's daemon started (JOB-12)
 LATE = 30.0  # seconds past its timeout after which a job its executor says nothing of is given up
 LOOK = 0.2  # seconds between two looks of an executor's stream at whether it is still there
 FIRST_LINE = 2000  # characters of a failed job's first line of standard error kept for its message
 SAID = 1 << 16  # bytes of a job's standard error kept
-USERS = "executor"  # the user's executor's identity
-LINES = "sudo journalctl -t claude-sandbox-user-executor"  # what says more of it (JOB-06)
+STACKS = "executor"  # the stack's executor's identity
+STACK_EXECUTOR = "stack-executor"  # its kind of caller, which alone is handed what the user has entered (SEC-141, USR-03): a run's executor is of the kind `executor`
+LINES = "sudo journalctl -t claude-sandbox-jobs"  # what says more of it (JOB-06)
 
 
 class Failed(Error):
@@ -83,9 +84,9 @@ class Jobs:
         self.jobs: dict[str, Job] = {}
         self.executors: dict[str, Connected] = {}
         self.away: dict[str, float] = {}  # an executor with kept jobs that is not connected: when they count as ended (inf: not yet to be said)
-        service.op("jobs", args={"running": ("array", False)}, callers=("executor",), stream=True)(self._stream)
+        service.op("jobs", args={"running": ("array", False)}, callers=("executor", STACK_EXECUTOR), stream=True)(self._stream)
         service.op("job", args={"id": "string", "out": ("string", False), "err": ("string", False), "exit": ("integer", False),
-                                "error": ("object", False), "last": ("boolean", False)}, callers=("executor",))(self._told)
+                                "error": ("object", False), "last": ("boolean", False)}, callers=("executor", STACK_EXECUTOR))(self._told)
 
     # --- for the service ---------------------------------------------------------------------------------
 
@@ -96,7 +97,7 @@ class Jobs:
                  "tokens": {who: self.service.sign(who) for who in callers},
                  **({"input": input} if input is not None else {}), **({"timeout": timeout} if timeout is not None else {}),
                  **({"env": dict(run.args["env"])} if run is not None else {})}
-        job = Job(USERS if run is None else f"{USERS}@{run.id}", start, kept, sink)
+        job = Job(STACKS if run is None else f"{STACKS}@{run.id}", start, kept, sink)
         with self.changed:
             self.jobs[job.id] = job
             if job.identity in self.executors:
@@ -108,7 +109,7 @@ class Jobs:
     def expect(self, job_id: str, kind: str, run, sink=None) -> Job:
         """A kept job of the run handed out before the daemon started again: its executor says whether it still runs, within RESTARTED s from
         awaited() on."""
-        job = Job(f"{USERS}@{run.id}", {"id": job_id, "kind": kind}, True, sink)
+        job = Job(f"{STACKS}@{run.id}", {"id": job_id, "kind": kind}, True, sink)
         job.handed = True
         with self.changed:
             self.jobs[job.id] = job
@@ -175,7 +176,7 @@ class Jobs:
 
     def close(self, run, but: Job | None = None) -> None:
         """SVC-35: the run closed: its jobs ended, its executor let go of; `but` the one it is still to finish."""
-        identity = f"{USERS}@{run.id}"
+        identity = f"{STACKS}@{run.id}"
         with self.changed:
             for job in [j for j in self.jobs.values() if j.identity == identity and j is not but]:
                 self._tell(job, {"end": job.id})
@@ -194,8 +195,8 @@ class Jobs:
 
     def absent(self, identity: str) -> Error:
         """JOB-06."""
-        who = f"the user's job executor is not connected to the {self.service.name} service: see {LINES}" \
-            if identity == USERS else f"the run's job executor {identity} is not connected to the {self.service.name} service"
+        who = f"the stack's job executor is not connected to the {self.service.name} service: see {LINES}" \
+            if identity == STACKS else f"the run's job executor {identity} is not connected to the {self.service.name} service"
         return Error("failed", who)
 
     # --- the executors (called with `changed` held) -----------------------------------------------------------
@@ -437,26 +438,26 @@ class Worker(Talking):
             raise Error("failed", "the job worker answered no verdict")
 
 
-class UserFiles:
-    """The user's own files, as a service may know of them (USR-04): the worker `user-files` of the user's executor looks at them, one
-    for the service, started once there is something to ask, and again as an executor connects or where it ended by itself. A file's version is the executor's to make and to
-    compare; None: there is no such file.
+class Watching:
+    """What the other services keep of what the user has entered, as a service may know of it (USR-04): the worker `watch` of the stack's executor asks them, one
+    for the service, started once there is something to ask, and again as an executor connects or where it ended by itself. A name is `system`, `roles`, `group:<name>`,
+    `project:<name>`, `auth:<entry>` or `login:<agent>`; its version is a value of whoever keeps it, None: there is none.
 
-        mark = files.mark()         asked before what reads files for the service (a job) begins; its answer gives the version of each as it
-        files.watch({path: version})    was read: they are watched from then on, a change since that read told too (USR-09)
-        files.fresh(paths, mark)    whether none of them is known to have changed since then: what was derived from them may be used again
-        files.look(path)            its version now (POLL-48)
-        files.get(name, …)          an entry of the authentication file as it is now, what its files hold, and the host files it needs
-                                    (USR-11): the worker's answer; Error where it cannot be had
+        mark = watching.mark()          asked before what reads for the service (a job) begins; its answer gives the version of each as it
+        watching.watch({name: version}) was read: they are watched from then on, a change since that read told too (USR-09)
+        watching.fresh(names, mark)     whether none of them is known to have changed since then: what was derived from them may be used again
+        watching.look(name)             its version now (POLL-48)
+        watching.get(entry)             an authentication as it is now, to mint with: {entry, files, google?}; Error where it cannot be had
+        watching.token(entry)           the token signed for it now, base64 (USR-13)
 
-    `told(path, version)` is called, no lock held, as the worker says that a file changed (USR-05). Without an executor nothing is told: the
+    `told(name, version)` is called, no lock held, as the worker says that one changed (USR-05). Without an executor nothing is told: the
     service goes on with what it has, and hears of what changed meanwhile once one connects."""
 
-    def __init__(self, jobs: Jobs, told=lambda path, version: None):
+    def __init__(self, jobs: Jobs, told=lambda name, version: None):
         self.jobs, self.told = jobs, told
         self.lock = threading.RLock()  # over what follows; taken before jobs.changed, never after
-        self.paths: dict = {}  # each path watched: its version as last heard of; UNHEARD where it was not said
-        self.changes, self.changed = 0, {}  # how many changes were told; by path: which of them was its last
+        self.names: dict = {}  # each name watched: its version as last heard of; UNHEARD where it was not said
+        self.changes, self.changed = 0, {}  # how many changes were told; by name: which of them was its last
         self.worker: Talking | None = None
         self.asking = threading.Lock()  # one question at a time
         self.answers: queue.Queue = queue.Queue()
@@ -464,23 +465,25 @@ class UserFiles:
     # --- the worker ----------------------------------------------------------------------------------------
 
     def connected(self) -> None:
-        """The user's executor is connected: what is watched is watched again."""
+        """The stack's executor is connected: what is watched is watched again."""
         with self.lock:
-            if self.paths:
+            if self.names:
                 self._started()
 
     def _started(self) -> Talking:
         """The worker, started where none runs, and told of all that is watched. Called with `lock` held."""
         if self.worker is None or not self.worker.alive:
-            self.worker = worker = Talking(self.jobs, "user-files", [], None)
+            self.worker = worker = Talking(self.jobs, "watch", [], None)
             self.answers = answers = queue.Queue()
-            if self.paths:
-                self._watched(self.paths)
-            threading.Thread(target=self._read, args=(worker, answers), daemon=True, name="user-files").start()
+            if self.names:
+                self._watched(self.names)
+            threading.Thread(target=self._read, args=(worker, answers), daemon=True, name="watch").start()
         return self.worker
 
-    def _watched(self, paths) -> None:
-        self.worker.say(json.dumps({"watch": list(paths), "seen": {p: v for p in paths if (v := self.paths[p]) is not UNHEARD}}))
+    def _watched(self, names) -> None:
+        """An agent's login is its own code's alone to ask of (AGS-08), and so is what version it is."""
+        whose = {n: self.jobs.service.sign(f"agent:{n.removeprefix('login:')}") for n in names if n.startswith("login:")}
+        self.worker.say(json.dumps({"watch": list(names), "seen": {n: v for n in names if (v := self.names[n]) is not UNHEARD}, **({"as": whose} if whose else {})}))
 
     def _read(self, worker: Talking, answers: queue.Queue) -> None:
         """What the worker says, until it ends."""
@@ -491,13 +494,13 @@ class UserFiles:
                 why = e
                 break
             if isinstance(said, dict) and isinstance(said.get("changed"), str):
-                path, version = said["changed"], said.get("version", UNHEARD)
+                name, version = said["changed"], said.get("version", UNHEARD)
                 with self.lock:
-                    if path not in self.paths:
+                    if name not in self.names:
                         continue
                     self.changes += 1
-                    self.paths[path], self.changed[path] = version, self.changes
-                self.told(path, version)
+                    self.names[name], self.changed[name] = version, self.changes
+                self.told(name, version)
             elif said != {"ready": True}:
                 answers.put(said)
         with self.lock:
@@ -507,7 +510,7 @@ class UserFiles:
         answers.put(why)
         if mine and not self.jobs.service.stopping.wait(AGAIN):  # it ended by itself, or was given up: what changes meanwhile the next is told (`seen`)
             with self.lock:
-                if self.worker is None and self.paths and USERS in self.jobs.executors:  # else connected() starts it
+                if self.worker is None and self.names and STACKS in self.jobs.executors:  # else connected() starts it
                     self._started()
 
     # --- for the service --------------------------------------------------------------------------------------
@@ -516,21 +519,21 @@ class UserFiles:
         with self.lock:
             return self.changes
 
-    def watch(self, files: dict) -> bool:
+    def watch(self, versions: dict) -> bool:
         """Whether one of them was watched already: of its changes before now nothing is told any more."""
         with self.lock:
-            new = {path: version for path, version in files.items() if path not in self.paths}
-            self.paths.update(new)
+            new = {name: version for name, version in versions.items() if name not in self.names}
+            self.names.update(new)
             if self.worker is not None and self.worker.alive:
                 if new:
                     self._watched(new)
-            elif self.paths and USERS in self.jobs.executors:  # else connected() starts it
+            elif self.names and STACKS in self.jobs.executors:  # else connected() starts it
                 self._started()
-            return len(new) < len(files)
+            return len(new) < len(versions)
 
-    def fresh(self, paths, mark: int) -> bool:
+    def fresh(self, names, mark: int) -> bool:
         with self.lock:
-            return all(p in self.paths and self.changed.get(p, 0) <= mark for p in paths)
+            return all(n in self.names and self.changed.get(n, 0) <= mark for n in names)
 
     def _asked(self, what: dict, timeout: float) -> dict:
         """The worker's answer to `what`, in its turn."""
@@ -543,37 +546,27 @@ class UserFiles:
                 said = answers.get(timeout=timeout + CONNECT)
             except queue.Empty:
                 worker.stop()  # its answer may come yet: it is to be nobody else's
-                raise Error("timeout", f"the user's executor did not answer about {value} within {timeout:g} s") from None
+                raise Error("timeout", f"the stack's executor did not answer about {value} within {timeout:g} s") from None
         if isinstance(said, Error):
             raise said
         if not isinstance(said, dict) or said.get(key) != value:
             worker.stop()
-            raise Error("failed", f"the user's executor did not answer about {value}")
+            raise Error("failed", f"the stack's executor did not answer about {value}")
         if "error" in said:
             raise Failed("failed", str(said["error"]))
         return said
 
-    def look(self, path: str, timeout: float = 10.0):
-        return self._asked({"look": path}, timeout).get("version")
+    def look(self, name: str, timeout: float = 10.0):
+        return self._asked({"look": name}, timeout).get("version")
 
-    def get(self, name: str, settings_dir: str | None = None, host_files: dict | None = None, timeout: float = 20.0) -> dict:
-        """{entry, files: {field: base64}, host_files: {variable: base64}, more: {path: base64}, the further files a federated Google credential among these
-        names (USR-12)}; `settings_dir`, `host_files`: where the run it is for has them."""
-        said = self._get(name, settings_dir, host_files, timeout)
+    def get(self, entry: str, timeout: float = 20.0) -> dict:
+        said = self._asked({"get": entry}, timeout)
         if not isinstance(said.get("entry"), dict):
-            raise Error("failed", f"the user's executor gave no authentication '{name}'")
-        return {"entry": said["entry"], "files": said.get("files") or {}, "host_files": said.get("host_files") or {}, "more": said.get("more") or {}}
+            raise Error("failed", f"the stack's executor gave no authentication '{entry}'")
+        return {"entry": said["entry"], "files": said.get("files") or {}, **({"google": said["google"]} if said.get("google") else {})}
 
-    def planned(self, name: str, settings_dir: str | None = None, host_files: dict | None = None, timeout: float = 20.0) -> dict:
-        """{path in a run's plan: base64}: the entry's credential and its further files as a plan made now would have them (USR-13)."""
-        found = self._get(name, settings_dir, host_files, timeout, plan=True).get("plan_files")
-        if not isinstance(found, dict):
-            raise Error("failed", f"the user's executor gave no files of the authentication '{name}'")
-        return found
-
-    def _get(self, name: str, settings_dir, host_files, timeout: float, **more) -> dict:
-        return self._asked({"get": name, **({"settings_dir": settings_dir} if settings_dir else {}),
-                            **({"host_files": host_files} if host_files else {}), **more}, timeout)
+    def token(self, entry: str, timeout: float = 20.0) -> str:
+        return self._asked({"get": entry, "token": True}, timeout)["token"]
 
 
-UNHEARD = object()  # the version of a file whose change was told without one
+UNHEARD = object()  # the version of one whose change was told without one

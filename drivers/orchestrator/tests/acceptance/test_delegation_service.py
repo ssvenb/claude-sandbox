@@ -17,11 +17,12 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from support.harness import REPO
 
-from acceptance.delegation_service import DELEGATION, Container, Delegating, reaching, run_env
+from acceptance.delegation_service import DELEGATION, Container, Delegating, entering, reaching, run_env
 from acceptance.planning import Planner
 from acceptance.polling import Served
 from acceptance.services import (POLL, SANDBOX, Hold, host_environment, let_go, needs_services, open_run, prepare,
@@ -118,20 +119,21 @@ def world(tmp_path, short_tmp, monkeypatch, request, docker_env):
     home = short_tmp / "home"
     for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
         monkeypatch.setenv(name, value)
-    monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:/usr/bin:/bin")
+    monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:{Path(sys.executable).parent}:/usr/bin:/bin")
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # the sandbox's, by its environment file, as the runs' (USR-24)
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     monkeypatch.delenv("SANDBOX_DELEGATION_DIR", raising=False)
     host_environment(home, os.environ)
     prepare(home, dict(os.environ))  # the service key (SVC-29)
     # HOME's session daemon (INST-141): the sandbox service's, started as its unit would (INST-142: no
     # process of the sandbox starts one) where the checkout declares it.
-    # The user's executor for the runs' plans (USR-02) is the test's own: beside the polling service there is another, a real one or a stand-in (test_kept_runs.py).
+    # The stack's executor for the runs' plans (USR-02) is the test's own: beside the polling service there is another, a real one or a stand-in (test_kept_runs.py).
     request.addfinalizer(Planner(home).stop)
     daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}, executor=False)  # what the stand-in run goes by is in its container's environment
     if daemon is not None:
         request.addfinalizer(daemon.stop)
+    enter = entering(home, tmp_path, request)
     # HOME's polling service, which a wait reads its projects' views from (ORC-97), as its unit has it
     # answer (POLL-01: no client starts it) where the checkout declares it.
     polling = service_daemon(home, POLL, dict(os.environ))
@@ -144,7 +146,7 @@ def world(tmp_path, short_tmp, monkeypatch, request, docker_env):
     class World:
         pass
     w = World()
-    w.held, w.tmp, w.env, w.polling = held, tmp_path, env, polling
+    w.held, w.tmp, w.env, w.polling, w.enter = held, tmp_path, env, polling, enter
 
     def cleanup():
         for a in agents:
@@ -298,6 +300,7 @@ def test_ORC_65_ORC_73_resume_session_refuses_a_session_whose_role_now_orchestra
     agent.until(started["id"], done)
     ended(agent, started["id"])
     (world.tmp / "roles.json").write_text(json.dumps({**ROLES, "coder": orchestrating("work")}))
+    world.enter()
     refusal, failed = agent.tool("resume_session", id=started["run_id"])
     assert failed, refusal
     assert all(s["exit"] is not None for s in world.held.list())

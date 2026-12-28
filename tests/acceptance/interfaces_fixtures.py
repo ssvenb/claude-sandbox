@@ -4,8 +4,7 @@
                 stand-in docker, and the project's view as the polling service composes it, with
                 plugins of the test's own beside the repo's: in a checkout of the test's own, since the
                 sandbox runs plugin code only from the checkout it runs from (SEC-28)
-    configured  this machine's settings directory, its files written where each belongs (settings.json,
-                roles.json, auth.json, groups/<name>.json, projects/<name>.json: SET-31), and a run on
+    configured  this machine's settings, each project group's, the roles, the authentications and each project's file, entered (entered.py), and a run on
                 them: .run(*args, **env)
 """
 import json
@@ -18,6 +17,7 @@ from support.plugins import view_env, view_of
 from support.standins import AN_AGENT
 
 from acceptance.checkout import BASE, TOK, stood_in
+from acceptance.entered import of_the_project
 from interfaces.driver.host import views
 from acceptance.services import agents_creates, needs_services, settings_of
 
@@ -70,7 +70,7 @@ def own_run(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the
         @staticmethod
         def run(config, **env):
             sb.config({**BASE, **config})
-            done = subprocess.run(copy.command, cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
+            done = subprocess.run([*copy.command, *of_the_project([])], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
                                   timeout=120, check=False)
             done.calls = FakeDocker(sb.tmp / "fake-docker").calls()
             return done
@@ -108,17 +108,16 @@ class Done:
 
 
 class Configured:
-    """This machine's settings, in the sandbox's settings directory (`dir`: ~/.config/claude-sandbox,
-    the default, unless the test names another): its own (`system`), each project group's (`groups`),
+    """This machine's settings, written into a directory of the test's (`dir`) and entered from there before a run (entered.py): its own (`system`), each project group's (`groups`),
     the roles (`roles`), the authentications (`auth`) and each project's file (`projects`). A run of
     project "p" of group "g" as role "r", the stand-in agent on profile "p" with auth.json's "tok", by default, from a checkout with the
     stand-in plugins and agents (`checkout`), which a test may add to."""
 
-    def __init__(self, sb, short_tmp, checkout):
-        self.sb, self.tmp, self.checkout = sb, short_tmp, checkout
+    def __init__(self, sb, short_tmp, checkout, services=None):
+        self.sb, self.tmp, self.checkout, self.services = sb, short_tmp, checkout, services
         self.dir = sb.home / ".config/claude-sandbox"
         self.system = {"groups": ["g"], "agents": {AN_AGENT: {
-            "mount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}
+            "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}
         self.groups = {"g": {"agent": AN_AGENT, "agentProfile": "p"}}
         self.roles = {"r": {}}
         self.projects = {"p": {"group": "g"}}
@@ -142,11 +141,15 @@ class Configured:
             (where / f"projects/{name}.json").write_text(json.dumps(data))
         return where
 
-    def run(self, *args, command=None, cwd=None, write=True, **env) -> Done:
+    def run(self, *args, command=None, cwd=None, write=True, enter=True, after=None, **env) -> Done:
         """A run (`args`: run.sh's), as a session starts it: the driver interface's run of `checkout`
-        (or `command`'s), against a Docker of no images, so that it builds."""
+        (or `command`'s), against a Docker of no images, so that it builds. `enter` false: on what was entered before. `after()`: done once all is entered, before the run starts."""
         if write:
             self.write()
+        if self.services is not None and enter:
+            self.services.enter()  # what no save takes is laid beside the services (MIG-19 may leave it): the run is to say so itself
+        if after is not None:
+            after()
         self.sb.docker()
         merged = self.sb._env(env)
         proc = subprocess.run([*(command or self.checkout.command), *args], cwd=cwd or self.sb.cwd, env=merged,
@@ -154,9 +157,14 @@ class Configured:
         return Done(proc, FakeDocker(self.sb.tmp / "fake-docker").calls())
 
 
+def refusal(configured, *args, **how) -> str:
+    """What the sandbox says as it refuses what `configured` has: the save of it (USR-19), or the run on it."""
+    return configured.run(*args, **how).refused().stderr
+
+
 @pytest.fixture
-def configured(sb, short_tmp, own_checkout):
-    return Configured(sb, short_tmp, own_checkout)
+def configured(sb, short_tmp, own_checkout, credentials_service):  # noqa: F811  the fixture, by name
+    return Configured(sb, short_tmp, own_checkout, credentials_service)
 
 
 @pytest.fixture

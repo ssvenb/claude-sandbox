@@ -5,6 +5,7 @@ checkout of the test's own whose plugins do and log what each test needs, HOME's
 import contextlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import threading
@@ -14,6 +15,8 @@ from pathlib import Path
 import pytest
 
 from support.harness import FakeDocker
+from acceptance.entered import PROJECT, of_the_project
+from acceptance.services import settings_of
 from acceptance.checkout import BASE
 
 from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, StandIn, agents_container, alive, hand_docker, kill_each, needs_services, token, until
@@ -473,7 +476,7 @@ def test_SBX_26_a_run_started_again_waits_for_the_job_of_before_to_have_ended(cr
         [start] = entries(cred, "start")
         os.killpg(first.pid, signal.SIGKILL)
         assert until(lambda: entries(cred, "exit"), 40), "SBX-04: the on_exit hook never ran"
-        argv = [*cred.copy.command, "--run-id", cred.sb.env["RUN_ID"]]
+        argv = [*cred.copy.command, *of_the_project(["--run-id", cred.sb.env["RUN_ID"]])]
         its = {"LOG": str(log), "UP": str(cred.sb.tmp / "up2"), "SEEN": str(cred.sb.tmp / "seen2.json")}
         hand_docker(cred.sb, its)  # its container is not held
         env = cred.sb._env(its)
@@ -510,18 +513,19 @@ def tidy(run):
 
 
 class Two:
-    """Two runs with one run id, each from a directory of its own, so of two identities on the services: `.go(whose, **env)` one started, whose hooks log for `whose`; `.logged(what, whose)`."""
+    """Two runs with one run id, each of a project of its own, so of two identities on the services: `.go(whose, **env)` one started, whose hooks log for `whose`; `.logged(what, whose)`."""
 
     def __init__(self, cred):
         self.cred, self.procs = cred, []
         cred.plugin("waits", WAITS)
-        cred.sb.config({**BASE, "plugins": {"waits": {"enabled": True}}})
-        self.dirs = {"first": cred.sb.cwd, "second": cred.sb.tmp / "elsewhere"}
-        self.dirs["second"].mkdir()
+        made = cred.sb.config({**BASE, "plugins": {"waits": {"enabled": True}}})
+        self.projects = {"first": PROJECT, "second": "elsewhere"}
+        shutil.copy(made, settings_of(cred.sb) / "projects/elsewhere.json")
+        cred.sb.enter()
 
     def go(self, whose: str, **env):
         extra = {"WHOSE": whose, "UP": str(self.cred.sb.tmp / f"up-{whose}"), "SEEN": str(self.cred.sb.tmp / f"seen-{whose}.json"), **env}
-        proc = subprocess.Popen([*self.cred.copy.command, "--run-id", self.cred.sb.env["RUN_ID"]], cwd=self.dirs[whose], env=self.cred.sb._env(extra), stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen([*self.cred.copy.command, "--project", self.projects[whose], "--run-id", self.cred.sb.env["RUN_ID"]], cwd=self.cred.sb.cwd, env=self.cred.sb._env(extra), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         self.procs.append(proc)
         return proc
@@ -673,7 +677,9 @@ def test_SEC_101_a_run_and_its_jobs_need_no_service_key(cred):
     needs_services()
     cred.plugin("data", DATA)
     cred.service.start(wait=True)
+    cred.ok(cred("data"))  # entered, which takes a driver's token, and run once, while the key is there
     (cred.sb.home / KEY).unlink()
-    done = cred("data")
+    cred.sb.enter = lambda *_, **__: None  # and not entered again
+    done = cred("data", entered=False)
     assert done.returncode == 0, f"SEC-101: exit {done.returncode}\n{done.said}"
     assert [e.get("got") for e in done.log if e["what"] == "exit"] == ["kept"], done.log

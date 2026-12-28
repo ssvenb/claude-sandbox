@@ -28,9 +28,9 @@ def merges(f):
 
 # --- GH-26: the github plugin provides both, as the App's bot, through the polling service ----------
 
-def test_GH_26_PLG_58_JOB_01_the_github_calls_are_made_by_a_job_of_the_users_executor(forge):
+def test_GH_26_PLG_58_JOB_01_the_github_calls_are_made_by_a_job_of_the_stacks_executor(forge):
     """GH-26, PLG-58, JOB-01: every call GitHub gets for a forge operation comes from a job the polling service has the
-    user's job executor run (the executor among the caller's ancestors), none from the driver's own process, and has the
+    stack's job executor run (the executor among the caller's ancestors), none from the driver's own process, and has the
     groupTokens github-token and no other."""
     f = forge
     f.github.pull(PR)

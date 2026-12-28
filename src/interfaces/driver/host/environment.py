@@ -1,11 +1,12 @@
 """The environment file (INST-88..INST-95): ~/.config/claude-sandbox/environment, one NAME=VALUE line each, the value as it is. install.sh hands it to root's
-program, from which the user's executor, the sweep and the drivers each have it in their container; each reads it itself at its start.
+program, from which the stack's executor, the sweep and the drivers each have it in their container; each reads it itself at its start.
 
     environment.load()               this process's environment from the file, over what it inherited (INST-90): Refused
                                      where the file is missing or unsafe (INST-91, INST-94)
     environment.start(log)           the same for a program's start: a refusal ends the process,
                                      the file named
     environment.host_name()          the host's name, as the file has it (USR-10)
+    environment.certificates()       the directory with the certificates that install.sh handed over (STK-37), there where there are any
     environment.ready(connected)     what such a program's container is known to be ready by (STK-06); environment.keep_ready(services, also)   kept so, in a thread of its own, by
                                      whether each of these services answers, and what else the program waits for
 """
@@ -24,13 +25,14 @@ from pathlib import Path
 from interfaces.service.host.client import ADDRESSES, Client, Error
 
 FILE = ".config/claude-sandbox/environment"
-ELSEWHERE = Path("/run/stack/environment")  # where the user's executor has it: it has the settings directory itself mounted, in which Docker would make a missing mount point, a file of root's
+ELSEWHERE = Path("/run/stack/environment")  # where the stack's executor has it
+CERTIFICATES = "CLAUDE_SANDBOX_CERTIFICATES"  # names the directory where that one has the host's certificates (STK-37), else beside it
 READY = Path("/tmp/claude-sandbox-ready")  # as src/broker/compose.yml looks for it
 LOOK, SOON = 10.0, 1.0  # seconds between two looks at whether the services answer: while they do, and while one does not
 ANSWERS = 5.0  # seconds one has to
 # What stays as the container has it, whatever the file says: where programs, the services and the certificate authorities are.
-OWN = ("PATH", "HOME", ADDRESSES, "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE")
-UNSET = ("SANDBOX_SETTINGS_DIR", "CLAUDE_SANDBOX_LOG")  # what the file lacks of these is unset
+OWN = ("PATH", "HOME", ADDRESSES, "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", CERTIFICATES)
+UNSET = ("CLAUDE_SANDBOX_LOG",)  # what the file lacks of these is unset
 
 
 class Refused(Exception):
@@ -91,6 +93,10 @@ def host_name() -> str:
         return read().get("SANDBOX_HOST_NAME") or socket.gethostname()
     except Refused:
         return socket.gethostname()
+
+
+def certificates() -> Path:
+    return Path(os.environ.get(CERTIFICATES) or ELSEWHERE.with_name("certificates"))
 
 
 def ready(connected: bool) -> bool:

@@ -1,6 +1,7 @@
 """What run.sh finds of the Docker broker in a test that runs it outside the stack (acceptance/services.py): the socket of the stack's operations, which gives the driver's token (SECURITY.md: SEC-125; the operation as stack_host.py's real one has it: `stack.token` {} → {"result": <the token>}).
 
     TokenBroker(home)     started: `.env` what the environment of a run.sh that is to find it has (CLAUDE_SANDBOX_STACK, as stack_stub.py pins it), `.asked` each request it had, in their order,
+                          `.kept` what a `stack.export` is answered with, `.takes` what a `stack.import` is, once either is set: {"result": …} or {"error": …} (entered.py: an export's FILE);
                           `.says` what it answers in place of the token of HOME's service key, where a test sets it: a dict, or None: it hangs up; `.deaf()`, `.close()`"""
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ HOMES = object()
 
 class TokenBroker:
     def __init__(self, home):
-        self.home, self.asked, self.says = home, [], HOMES
+        self.home, self.asked, self.says, self.kept, self.takes = home, [], HOMES, None, None
         self.folder = Path(tempfile.mkdtemp(prefix="tkb-", dir="/tmp"))
         self.path = self.folder / "stack.sock"
         self.env = {"CLAUDE_SANDBOX_STACK": str(self.path)}
@@ -40,8 +41,10 @@ class TokenBroker:
             try:
                 asked = json.loads(f.readline() or b"null")
                 self.asked.append(asked)
-                said = self.says
-                if said is HOMES:
+                said, op = self.says, asked.get("op") if isinstance(asked, dict) else None
+                if said is HOMES and op in ("stack.export", "stack.import") and (its := self.kept if op == "stack.export" else self.takes) is not None:
+                    said = its
+                elif said is HOMES:
                     given = asked == {"v": 1, "op": "stack.token", "args": {}}
                     said = {"result": driver_token(self.home)} if given else {"error": f"refused: {asked}", "refused": True}
                 if said is not None:

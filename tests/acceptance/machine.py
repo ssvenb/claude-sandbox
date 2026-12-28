@@ -10,7 +10,6 @@ import shutil
 import socket
 import subprocess
 import threading
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -18,20 +17,13 @@ from support.harness import FakeDocker
 from support.standins import AN_AGENT
 
 from interfaces.driver.host import runs
+from acceptance import entered
 from acceptance.checkout import checkout, stood_in
+from acceptance.entered import PROJECT, of_the_project
 from acceptance.services import agents_creates, reachable, settings_of
 
 NOWHERE = f"http://{reachable()}:9"  # a proxy nobody listens on, and not on loopback, at which no run is started (USR-15): the registry, GitHub's API, unreachable
 TOKENS = {"tok": {"type": "an-agent-token", "token": "secret-one"}, "tok2": {"type": "an-agent-token", "token": "secret-two"}}
-
-
-@dataclass
-class Login:
-    """An agent's login: its config directory under HOME, what lies in it ({file: its JSON}), and the agent's settings that mount it and say where it is."""
-    folder: str
-    files: dict = field(default_factory=dict)
-    mount: str = "mount"
-    directory: str = "dir"
 
 
 class Done:
@@ -97,10 +89,10 @@ class Done:
 
 class Machine:
     """This machine's settings for the sandbox, written where each belongs before every run: the
-    sandbox's (settings.json: its project groups, each agent's login and profiles), each project
+    sandbox's (settings.json: its project groups, each agent's profiles), each project
     group's (groups/<name>.json), the roles' (roles.json), the project's file; and its auth.json (`entries`). Its runs are of `agent`: the stand-in, from a checkout with the
-    stand-ins (`own()`), or one of this checkout's, which `logins` ({agent: Login}) has the login of. `services`: the
-    fixture credentials_service, whose services are the checkout's then."""
+    stand-ins (`own()`), or one of this checkout's; `logins` {agent: the JSON of a login file of its} is what `login()` has the agent service keep. `services`: the
+    fixture credentials_service, which has the test's services: the checkout's then."""
 
     def __init__(self, sb, short_tmp, agent=AN_AGENT, entries=None, logins=None, services=None):
         self.sb, self.services = sb, services
@@ -113,8 +105,7 @@ class Machine:
         self.checkout = None  # a checkout of the test's own, once it adds a plugin or an agent (own())
         if self.made:
             self.own()
-        off = {self.logins[agent].mount: False} if agent in self.logins else {}
-        self.settings = {"groups": ["work"], "agents": {agent: {**off, "profiles": [{"name": "main", "auth": "tok", "agentVersion": "1.2.3"}]}}}
+        self.settings = {"groups": ["work"], "agents": {agent: {"profiles": [{"name": "main", "auth": "tok", "agentVersion": "1.2.3"}]}}}
         self.groups = {"work": {"agent": agent, "agentProfile": "main"}}
         self.roles = {}
         self.project = {"group": "work"}
@@ -129,18 +120,10 @@ class Machine:
     def profiles(self, agent: str, *profiles) -> None:
         self.agent(agent)["profiles"] = list(profiles)
 
-    def login(self, agent: str, directory: Path = None) -> Path:
-        """Agent's login on this machine (its Login): its config directory (`directory`, else the default) mounted, holding a login and some settings."""
-        its = self.logins[agent]
-        home = directory or self.sb.home / its.folder
-        home.mkdir(parents=True, exist_ok=True)
-        for name, content in its.files.items():
-            (home / name).write_text(json.dumps(content))
-        (home / "marker").write_text(str(home))
-        self.agent(agent)[its.mount] = True
-        if directory:
-            self.agent(agent)[its.directory] = str(directory)
-        return home
+    def login(self, agent: str, content: dict | str | None = None) -> None:
+        """The agent service keeps a login of the agent (AGS-08), as a sign-in on the dashboard left it: `content`, else the one of `logins`."""
+        content = self.logins[agent] if content is None else content
+        self.services.keep_login(agent, content if isinstance(content, str) else json.dumps(content))
 
     def write(self) -> None:
         sb = self.sb
@@ -152,8 +135,10 @@ class Machine:
             (groups / f"{name}.json").write_text(json.dumps(data))
         for name, data in {"settings": self.settings, "roles": self.roles}.items():
             (settings_of(sb) / f"{name}.json").write_text(json.dumps(data))
-        (sb.tmp / "project.json").write_text(json.dumps(self.project))
-        sb.env.update(PROJECT_CONFIG_FILE=str(sb.tmp / "project.json"))
+        (settings_of(sb) / "projects").mkdir(exist_ok=True)
+        (settings_of(sb) / f"projects/{PROJECT}.json").write_text(json.dumps(self.project))
+        if self.services is not None:
+            self.services.enter()
 
     def own(self):
         """The checkout runs start from, made the test's own (acceptance/checkout.py): the sandbox runs
@@ -182,7 +167,7 @@ class Machine:
         (fake.dir / "on-start").write_text(
             f'cp -a "{self.sb.home}/.local/state/claude-sandbox" "{seen}/state" 2>/dev/null\ntrue\n')
         command = self.checkout.command if self.checkout else runs.command()
-        proc = subprocess.run([*command, *args], cwd=self.sb.cwd, env=self.sb._env(env),
+        proc = subprocess.run([*command, *of_the_project(args)], cwd=self.sb.cwd, env=self.sb._env(env),
                               capture_output=True, text=True, timeout=timeout, check=False)
         routes = {}
         # What the credential proxy kept of the open run as the container ran (ARCHITECTURE.md, the services' collections: `runs`): its route sets, wherever in the record they are.
@@ -192,6 +177,14 @@ class Machine:
         done = Done(proc, fake.calls(), routes)
         done.state = (self.sb.home / ".local/state/claude-sandbox", seen / "state")
         return done
+
+    def refuses(self, *words, args=()) -> str:
+        """These settings are taken by no run: their save is refused (USR-19), or, once they are saved, the run; what is said names each of `words`."""
+        try:
+            return self.run(*args).refused(*words).refusal
+        except entered.Refused as e:
+            assert not [w for w in words if w not in e.error["message"]], f"the save is refused, not naming {words}: {e.error}"
+            return e.error["message"]
 
 
 def routes_in(value) -> list:

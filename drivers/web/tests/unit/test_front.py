@@ -36,13 +36,13 @@ HOSTS = {"127.0.0.1", "localhost", "[::1]", "box.vpn.example"}
 def test_only_our_own_page_gets_past_the_guard(monkeypatch, host, origin, through):
     monkeypatch.setattr(state, "page_origin", None)
     headers = {"host": host, **({"origin": origin} if origin else {})}
-    assert front.guard(Conf(HOSTS, False, None), headers) is through
+    assert front.guard(Conf(HOSTS, False), headers) is through
     assert state.page_origin == ((origin or f"http://{host}") if through else None)
 
 
 def test_the_page_is_remembered_where_a_tls_proxy_put_it(monkeypatch):
     monkeypatch.setattr(state, "page_origin", None)
-    front.guard(Conf(HOSTS, False, None), {"host": "127.0.0.1", "x-forwarded-proto": "https"})
+    front.guard(Conf(HOSTS, False), {"host": "127.0.0.1", "x-forwarded-proto": "https"})
     assert state.page_origin == "https://127.0.0.1"
 
 
@@ -98,7 +98,7 @@ def through(monkeypatch, dist):
     async def app(scope, receive, send):
         assert scope["sandbox"] is conf
         await PlainTextResponse("app")(scope, receive, send)
-    conf = Conf({"testserver", "box.example.com"}, False, None)
+    conf = Conf({"testserver", "box.example.com"}, False)
     client = TestClient(front.Front(app, conf))
     client.conf, client.relayed = conf, relayed
     return client
@@ -223,5 +223,5 @@ def test_what_is_not_a_request_goes_straight_to_the_app():
 
     async def app(scope, receive, send):
         seen.append(scope)
-    asyncio.run(front.Front(app, Conf(set(), False, None))({"type": "lifespan"}, None, None))
+    asyncio.run(front.Front(app, Conf(set(), False))({"type": "lifespan"}, None, None))
     assert seen == [{"type": "lifespan"}]

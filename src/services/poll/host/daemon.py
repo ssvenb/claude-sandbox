@@ -3,18 +3,15 @@
 on the service interface (src/services/interface), which runs the sources of the enabled plugins of
 every project its clients ask about, and keeps each project's view, in its memory alone (POLL-20).
 It knows no plugin and runs nothing of one itself (SEC-30, SEC-81): every catalog, source call,
-action, status command and suggestion is a job it names by its kind, which the user's job executor runs
+action, status command and suggestion is a job it names by its kind, which the stack's job executor runs
 (POLL-31, SVC-41) with its own environment less the sandbox's settings (POLL-21), and a plugin's as that
 plugin (`plugin:<name>`, POLL-32):
 
-    paths                      {projects_dir, settings_dir}: this service's, resolved, asked as it starts; it serves
-                               meanwhile, and holds the requests that need them (POLL-46, POLL-47). A client's
-                               settings directory must be its (POLL-22)
     catalog P                  a job of its own (POLL-10): {agent, repo, notes, plugins: [{name,
                                declarations, filters, notes, actions}], sources: [{plugin, name, seconds,
-                               timeout}], files: {path: version}}: the user's files it was read from, which the user's
-                               executor then watches for this service (USR-05, USR-09), which opens none of them (USR-01); the
-                               versions are the executor's, null for one that is not there: the project's own is gone (POLL-27)
+                               timeout}], files: {name: version}}: what it was read from (`system`, `project:P`, …), which the stack's
+                               executor then watches for this service (USR-05, USR-09); null for one that
+                               is not there: the project's own is gone (POLL-27)
     worker P PLUGIN SOURCE     the source's job worker (POLL-10, POLL-33): one long-lived process that
                                loaded the plugin once and runs its calls one at a time, each a line on
                                its input answered by a line (jobs.Worker); killed with what it started
@@ -28,9 +25,6 @@ plugin (`plugin:<name>`, POLL-32):
 
 Its ops, each the driver's alone (POLL-01; the service interface's wire, hello first):
 
-    hello {settings_dir?, projects_dir?}  the service's hello; a client of another settings directory
-                                        than this service's is refused, both paths named, and its
-                                        connection ended (POLL-22)
     get {project}                       the view as last composed, without waiting (POLL-14)
     subscribe {project}                 (a stream) the view; then an event {project, view} each time it
                                         changes (POLL-16), {project, gone: true} once its file is gone,
@@ -60,7 +54,6 @@ and `sources`: how each source's last call went (POLL-39), [{plugin, source, las
 from __future__ import annotations
 
 import json
-import os
 import queue
 import re
 import sys
@@ -72,8 +65,8 @@ if __name__ == "__main__":  # as its container runs it: the core's packages, fro
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import Repeated, failed_command, get_logger  # noqa: E402
-from services.interface.server import CALLERS, Ending, Error, Service  # noqa: E402
-from services.interface.server.jobs import UNHEARD, USERS, UserFiles, Worker  # noqa: E402
+from services.interface.server import Error, Service  # noqa: E402
+from services.interface.server.jobs import STACKS, UNHEARD, Watching, Worker  # noqa: E402
 from services.poll.host import compose  # noqa: E402
 from services.poll.host import contract  # noqa: E402
 from services.poll.host.contract import STILL_COMPOSING  # noqa: E402
@@ -162,9 +155,8 @@ class Project:
         self.generation = 0                # how many catalogs it took: a worker of an older one is ended (POLL-34)
         self.error: str | None = None      # why its last catalog failed
         self.failing = Repeated(LOG, f"project {name}: its catalog")  # a repeated operation (POLL-26, LOG-34..LOG-36)
-        self.file = ""                     # its file's path
         self.files: list = []              # the paths of what the catalog was read from
-        self.mark = 0                      # UserFiles.mark() before it was
+        self.mark = 0                      # Watching.mark() before it was
         self.cataloging = False
         self.retry = 0.0                   # when a failed catalog runs again
         self.sources: dict[tuple, Source] = {}
@@ -196,18 +188,13 @@ class Poll(Service):
 
     def __init__(self):
         super().__init__("poll", log=LOG, has_jobs=True)
-        self.projects_dir = self.settings_dir = ""
-        self.asking, self.unknown = False, None  # whether they are being asked for; why the last try failed
-        self.learning = Repeated(LOG, "learning its projects and settings directories")
         self.runner = compose.Runner()  # its composers' jq
-        self.files = UserFiles(self.jobs, self._told)
+        self.files = Watching(self.jobs, self._told)
         self.plock = threading.RLock()
         self.changed = threading.Condition(self.plock)  # a project's state changed: whoever waits looks again
         self.projects: dict[str, Project] = {}
         self.workers: set = set()  # every job worker it started that runs
         self.closing = threading.Event()
-        optional = ("string", False)
-        self.op("hello", args={"settings_dir": optional, "projects_dir": optional}, callers=CALLERS)(self._hello)
         self.op("get", args=contract.declared("get"))(bad(self.get))
         self.op("subscribe", args=contract.declared("subscribe"), stream=True)(self.subscribe)
         self.op("want", args=contract.declared("want"))(bad(self.want))
@@ -220,86 +207,23 @@ class Poll(Service):
 
     def serve(self) -> None:
         threading.Thread(target=self._schedule, daemon=True, name="schedule").start()
-        self._ask_paths()
         super().serve()
 
-    def _ask_paths(self) -> None:
-        """Its directories asked for (POLL-46), unless they are known, or being asked for."""
-        with self.plock:
-            if self.settings_dir or self.asking:
-                return
-            self.asking, self.unknown = True, None
-
-        def ask():
-            why = None
-            try:
-                paths = self._job("paths", [], None)
-                found = str(paths["projects_dir"]), str(paths["settings_dir"])
-                self.learning.succeeded("they are known")
-            except (Error, KeyError, TypeError) as e:
-                why = e if isinstance(e, Error) else Error("failed", f"the job answered no paths: {e}")
-                self.learning.failed(why.message, "it asks again with the next request that needs them, or once an executor connects")
-            with self.plock:
-                self.asking, self.unknown = False, why
-                if why is None:
-                    self.projects_dir, self.settings_dir = found
-                self.changed.notify_all()
-        threading.Thread(target=ask, daemon=True, name="paths").start()
-
     def connected(self, identity: str) -> None:
-        self._ask_paths()  # POLL-47
-        if identity == USERS:
+        if identity == STACKS:
             self.files.connected()
 
-    def _told(self, path: str, version) -> None:
-        """One of the files the catalogs were read from changed (POLL-05), or is there no more: a project's own is the project's end (POLL-27)."""
+    def _told(self, name: str, version) -> None:
+        """One of what the catalogs were read from changed (POLL-05), or is there no more: a project's own is the project's end (POLL-27)."""
         with self.plock:
             for p in list(self.projects.values()):
-                if version is None and p.file == path:
+                if version is None and name == f"project:{p.name}":
                     self._drop(p)
             self.changed.notify_all()
 
     def stale(self, p: "Project") -> bool:
         """Whether a file the project's catalog was read from changed since (POLL-05)."""
         return not self.files.fresh(p.files, p.mark)
-
-    def held(self, call) -> None:
-        """A request that needs the service's directories, held until it knows them (POLL-46), or failed with why it does
-        not (POLL-47); refused, and its connection ended, where its client's settings directory is another (POLL-22)."""
-        self._ask_paths()
-        with self.plock:
-            self.changed.wait_for(lambda: self.settings_dir or not self.asking or self.closing.is_set())
-            if not self.settings_dir:
-                raise Error("failed", "the polling service does not know its projects and settings directories: "
-                                      f"{self.unknown.message if self.unknown else 'it is leaving'}")
-        self.same_settings(call.client.get("settings_dir"))
-
-    def same_settings(self, theirs) -> None:
-        if theirs is not None and theirs != self.settings_dir:
-            raise Ending("refused", f"Refused: this client's settings directory is {theirs}, the polling "
-                                    f"service's {self.settings_dir} (SANDBOX_SETTINGS_DIR)")
-
-    def op(self, name, args=None, callers=("driver",), stream=False):
-        """As the service interface's, but that a request which names a project, or whose client named a settings
-        directory, is held for the service's own."""
-        def register(fn):
-            if name in ("hello", "ping", "jobs", "job"):
-                return declare(fn)
-
-            def hold(call, given):
-                if "project" in given or "settings_dir" in call.client:
-                    self.held(call)
-
-            def streamed(call, **given):
-                hold(call, given)
-                yield from fn(call, **given)
-
-            def asked(call, **given):
-                hold(call, given)
-                return fn(call, **given)
-            return declare(streamed if stream else asked)
-        declare = super().op(name, args, callers, stream)
-        return register
 
     def stop(self, why: str = "asked to") -> None:
         """No more requests; every job worker ended with what it started (POLL-38), every stream
@@ -320,7 +244,7 @@ class Poll(Service):
     # --- jobs ------------------------------------------------------------------------------------
 
     def _job(self, kind: str, args: list[str], plugin: str | None):
-        """A job of its own (a catalog, an action, the paths), held to TIMEOUT and run as the plugin `plugin`
+        """A job of its own (a catalog, an action), held to TIMEOUT and run as the plugin `plugin`
         (POLL-32, SVC-45): what it answered; Error where it failed."""
         said = self.jobs.run(kind, args, caller=plugin and f"plugin:{plugin}", timeout=TIMEOUT)
         if not isinstance(said, dict) or not ("ok" in said or "error" in said):
@@ -358,29 +282,20 @@ class Poll(Service):
 
     # --- the ops -----------------------------------------------------------------------------------
 
-    def _hello(self, call, settings_dir=None, projects_dir=None):
-        if settings_dir is not None:
-            call.client["settings_dir"] = settings_dir
-            if self.settings_dir:
-                self.same_settings(settings_dir)
-        return self.hello()
-
     def ask(self, name) -> Project:
-        """Project `name` of the projects directory, polled from now on (POLL-03). ValueError for
-        a name that is none of its files (POLL-25): the user's executor says whether it is there, of one not polled yet (POLL-48)."""
+        """Project `name`, polled from now on (POLL-03). ValueError for a name that is no project's
+        (POLL-25): the stack's executor says whether it is there, of one not polled yet (POLL-48)."""
         if not isinstance(name, str) or not name or "/" in name or "\0" in name or name.startswith(".") or len(name) > 200:
             raise ValueError(f"not a project's name: {name!r}")
         with self.plock:
             if name in self.projects:
                 return self.projects[name]
-        file = os.path.join(self.projects_dir, f"{name}.json")
-        if self.files.look(file) is None:
-            raise ValueError(f"no project '{name}' in {self.projects_dir}")
+        if self.files.look(f"project:{name}") is None:
+            raise ValueError(f"there is no project '{name}'")
         with self.plock:
             p = self.projects.get(name)
             if p is None:
                 p = self.projects[name] = Project(name)
-                p.file = file
                 self._compose(p)
                 self.changed.notify_all()
             return p
@@ -593,7 +508,7 @@ class Poll(Service):
         threading.Thread(target=fn, args=args, daemon=True).start()
 
     def _drop(self, p: Project):
-        """The project's file is gone, as the user's executor says: its view dropped, its subscribers told (POLL-27), its sources'
+        """The project's file is gone, as the stack's executor says: its view dropped, its subscribers told (POLL-27), its sources'
         job workers ended (POLL-38)."""
         p.gone = True
         del self.projects[p.name]
@@ -618,12 +533,12 @@ class Poll(Service):
         if isinstance(files, dict):
             files = {str(f): version for f, version in files.items()}
         else:
-            files = {f: UNHEARD for f in p.files or [p.file]}
+            files = {f: UNHEARD for f in p.files or [f"project:{p.name}"]}
         self.files.watch(files)
         with self.plock:
             p.cataloging = False
             p.files, p.mark = list(files), mark
-            if files.get(p.file, UNHEARD) is None and self.projects.get(p.name) is p:
+            if files.get(f"project:{p.name}", UNHEARD) is None and self.projects.get(p.name) is p:
                 self._drop(p)
             if ok:
                 try:

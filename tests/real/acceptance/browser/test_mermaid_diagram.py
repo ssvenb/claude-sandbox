@@ -18,6 +18,8 @@ from support.browser import opens_tab
 from support.harness import REPO
 from support.poll import write_whole
 
+from acceptance.entered import Kept
+
 FLOW = "graph LR\n  Alpha --> Beta\n"
 NEWER = "graph TD\n  Gamma --> Delta\n"
 
@@ -390,8 +392,7 @@ def run_started_with(mm, plugins, role=""):
     assert n, "the stand-in run.sh changed: teach it again"
     stub.write_text(code)
     if role:
-        roles = home / ".config/claude-sandbox/roles.json"
-        roles.write_text(json.dumps({role: {"groupSettings": {"work": {"plugins": {"mermaid": {"enabled": True}}}}}}))
+        (Kept(home) / "roles.json").write_text(json.dumps({role: {"groupSettings": {"work": {"plugins": {"mermaid": {"enabled": True}}}}}}))
 
 
 def project_view(mm, plugins):

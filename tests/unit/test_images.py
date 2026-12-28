@@ -11,6 +11,7 @@ import sys
 import tomllib
 
 import pytest
+import yaml
 from support.harness import REPO
 
 from orchestration.host import contents, image as images, stack
@@ -31,6 +32,8 @@ def programs(image: str, files: set[str]) -> set[str]:
     found = {f for p in DESCRIBED[image]["starts"] for f in files if contents.fits(p).fullmatch(f)}
     for f in REPO.glob("drivers/*/driver.json"):
         found |= {f"drivers/{f.parent.name}/{c['command'][0]}" for c in json.loads(f.read_text()).get("containers", {}).values() if "image" not in c and DESCRIBED[image].get("drivers")}
+    file = yaml.safe_load(template)  # and what root's program starts in a container beside its own program (CFG-30, CFG-31)
+    found |= {program for which in ("exports", "imports") for container, program in file[f"x-claude-sandbox-{which}"].items() if file["services"][container]["image"] == image}
     assert found and found <= files, f"STK-41: {image} lacks its own programs {sorted(found - files)}"
     named = set(re.findall(r"/opt/claude-sandbox/([\w/.-]+)", template))
     assert found & named, f"the check itself: the template starts nothing of {image}"

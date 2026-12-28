@@ -46,6 +46,8 @@ def host():
             h.sh(f"umask 077; echo printed >{STATE}/sessions/{sid}/out; mkdir -p {STATE}/runs", user=NAME)
         h.home, h.key = at_home(h), h.sh(f"python3 -I -c \"print(open('{KEY}', 'rb').read().hex())\"").strip()
         h.took = occupied(h)
+        lay_out(h)  # what NAME had entered in the version before, which the stack has from the script alone (MIG-17: test_migration_settings.py)
+        project(h, "kept", {"data-mounts": {"enabled": True}})
         try:
             h.done = migrate(h, timeout=900)
         except AssertionError as e:
@@ -57,8 +59,6 @@ def host():
         h.found = json.loads(h.python(SEARCH, KEPT, h.key, SECRET.encode().hex(), user="root"))
         h.written = [int(t) for t in h.python(WRITTEN, *(kept(at) for at in HELD), user="root").split()]
         h.records = {what: {name: h.run(f"cat {kept(STATE)}/sessions/{sid}/{name}").said for name in ("meta.json", "state.json", "out")} for what, (sid, _, _) in RECORDS.items()}
-        lay_out(h)
-        project(h, "kept", {"data-mounts": {"enabled": True}})
         h.prepared, h.installed = h.install_host(), h.install()
         yield h
     finally:

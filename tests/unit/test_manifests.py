@@ -131,86 +131,32 @@ def test_every_scope_is_one_of_the_files(owner, path):
         assert scope in ("system", "group", "role", "project", "profile"), owner
 
 
-def host_file_faults(manifests: dict) -> list[str]:
-    """USR-08: what is wrong with the `hostFiles` of {path: manifest}: each entry names a variable, none that another manifest declares (in its own, or as a
-    setting's or what an authentication fills), and is a file or a directory; the manifest and the entry named."""
-    def variables(m):
-        fills = [v for s in config.expand_kinds(m.get("settings") or []) for v in (s.get("fills") or {}).values()]
-        return {*setting_vars(m.get("settings") or []), *fills}
-    declared: dict = {}
-    for path, m in manifests.items():
-        for var in {*variables(m), *(f.get("env") for f in m.get("hostFiles") or [] if isinstance(f, dict))}:
-            declared.setdefault(var, set()).add(path)
-    wrong = []
-    for path, m in manifests.items():
-        for entry in m.get("hostFiles") or []:
-            var = entry.get("env")
-            why = "names no variable" if not isinstance(var, str) or not var else \
-                f"is of the kind {entry.get('kind')!r}, neither file nor directory" if entry.get("kind") not in ("file", "directory") else \
-                f"names {var}, which {', '.join(sorted(declared[var] - {path}))} declares too" if declared[var] != {path} else None
-            if why:
-                wrong.append(f"{path}: hostFiles: the entry {json.dumps(entry)} {why}")
-    return wrong
+def sign_in_faults(path: str, m: dict) -> list[str]:
+    """AGT-92, USR-01: what is wrong with a manifest's sign-in, and what it would have of the user's files."""
+    login, wrong = m.get("login"), []
+    if "signIn" in m and not (isinstance(login, str) and login):
+        wrong.append("login: it has a signIn, which leaves its login at a place below its container's home")
+    if isinstance(login, str) and (login.startswith("/") or ".." in login.split("/")):
+        wrong.append(f"login: {json.dumps(login)} is no path below a container's home")
+    if m.get("signInCode", "asked") not in ("asked", "shown"):
+        wrong.append(f"signInCode: {json.dumps(m['signInCode'])}, neither asked nor shown")
+    wrong += [f"{key}: a manifest names no file of the user's" for key in ("userFiles", "hostFiles") if key in m]
+    return [f"{path}: {w}" for w in wrong]
 
 
-def test_USR_08_every_host_file_is_declared_once_by_its_variable_and_its_kind():
-    wrong = host_file_faults({str(path.relative_to(REPO)): json.loads(path.read_text()) for _, path in OWNERS})
+def test_AGT_92_a_sign_in_says_where_it_leaves_its_login_and_no_manifest_names_a_file_of_the_users():
+    wrong = [w for _, path in OWNERS for w in sign_in_faults(str(path.relative_to(REPO)), json.loads(path.read_text()))]
     assert not wrong, "\n".join(wrong)
 
 
-def test_USR_08_the_core_s_own_go_with_an_authentication_type_there_is():
-    """USR-11: a run gets one by an entry of that type."""
-    for entry in KERNEL["hostFiles"]:
-        assert entry["authType"] in AUTH_TYPES, entry
-    assert not [f for path in OWNERS[1:] for f in json.loads(path[1].read_text()).get("hostFiles") or [] if "authType" in f]
-
-
-@pytest.mark.parametrize("entry, said", [
-    ({"env": "A_FILE", "default": "~/a", "kind": "file"}, None), ({"default": "~/a", "kind": "file"}, "no variable"), ({"env": "", "kind": "file"}, "no variable"),
-    ({"env": "A_FILE", "kind": "socket"}, "neither file nor directory"), ({"env": "A_FILE"}, "neither file nor directory"),
-    ({"env": "B_DIR", "kind": "directory"}, "plugins/b/plugin.json declares too"), ({"env": "OWN_DIR", "kind": "directory"}, None),
+@pytest.mark.parametrize("manifest, said", [
+    ({}, None), ({"signIn": ["x"], "login": ".x/login..json"}, None), ({"signIn": ["x"], "login": ".x", "signInCode": "shown"}, None), ({"signInCode": "asked"}, None),
+    ({"signIn": ["x"]}, "login"), ({"signIn": ["x"], "login": ""}, "login"), ({"signIn": ["x"], "login": "/x"}, "login"), ({"login": ".x/../../y"}, "login"),
+    ({"signIn": ["x"], "login": ".x", "signInCode": "told"}, "signInCode"), ({"userFiles": []}, "userFiles"), ({"hostFiles": []}, "hostFiles"),
 ])
-def test_USR_08_a_host_file_that_is_none_is_named_with_its_manifest(entry, said):
-    a = {"settings": [{"key": "dir", "env": "OWN_DIR", "type": "path"}], "hostFiles": [entry]}
-    wrong = host_file_faults({"plugins/a/plugin.json": a, "plugins/b/plugin.json": {"settings": [{"key": "d", "env": "B_DIR", "type": "path"}]}})
-    assert (wrong == []) if said is None else (len(wrong) == 1 and wrong[0].startswith("plugins/a/plugin.json: hostFiles") and said in wrong[0]), wrong
-
-
-def user_file_faults(manifests: dict) -> list[str]:
-    """USR-08, USR-17: what is wrong with the `userFiles` of {path: manifest}: each entry says by a variable, a default place or both where it is, by
-    none that some manifest's `hostFiles` declare (whose files are in the plan, as these never are), is a file or a directory, and what may be written is in it."""
-    planned = {f.get("env"): path for path, m in manifests.items() for f in m.get("hostFiles") or [] if isinstance(f, dict)}
-    wrong = []
-    for path, m in manifests.items():
-        for entry in m.get("userFiles") or []:
-            var, writes = entry.get("env"), entry.get("writes", [])
-            out = [w for w in writes if not isinstance(w, str) or not w or w.startswith("/") or ".." in w.split("/")] if isinstance(writes, list) else [writes]
-            why = "names neither a variable nor a default place" if not (var or entry.get("default")) else \
-                f"is of the kind {entry.get('kind')!r}, neither file nor directory" if entry.get("kind") not in ("file", "directory") else \
-                f"names {var}, which the hostFiles of {planned[var]} declare" if var in planned else \
-                f"writes {json.dumps(out[0])}, which is no path within it" if out else \
-                f"has {', '.join(sorted(set(entry) - {'env', 'default', 'kind', 'writes'}))}" if set(entry) - {"env", "default", "kind", "writes"} else None
-            if why:
-                wrong.append(f"{path}: userFiles: the entry {json.dumps(entry)} {why}")
-    return wrong
-
-
-def test_USR_08_what_an_agents_code_may_have_of_the_users_is_declared_by_its_place_and_kind():
-    wrong = user_file_faults({str(path.relative_to(REPO)): json.loads(path.read_text()) for _, path in OWNERS})
-    assert not wrong, "\n".join(wrong)
-    assert not [p for _, p in OWNERS if not str(p.relative_to(REPO)).startswith("agents/") and "userFiles" in json.loads(p.read_text())], "an agent's alone"
-
-
-@pytest.mark.parametrize("entry, said", [
-    ({"env": "A_DIR", "kind": "directory"}, None), ({"default": "~/.a.json", "kind": "file"}, None),
-    ({"env": "A_DIR", "default": "~/.a", "kind": "directory", "writes": ["a..b.json", "c/d"]}, None), ({"kind": "file"}, "neither a variable nor a default"),
-    ({"default": "~/a", "kind": "socket"}, "neither file nor directory"), ({"env": "PLANNED", "kind": "file"}, "hostFiles of plugins/p/plugin.json"),
-    ({"default": "~/.a", "kind": "directory", "writes": ["ok", "/etc/passwd"]}, '"/etc/passwd"'), ({"default": "~/.a", "kind": "directory", "writes": ["a/../../b"]}, "no path within"),
-    ({"default": "~/.a", "kind": "directory", "write": ["b"]}, "has write"),
-])
-def test_USR_08_a_users_file_that_is_none_is_named_with_its_manifest(entry, said):
-    wrong = user_file_faults({"agents/a/agent.json": {"userFiles": [entry]}, "plugins/p/plugin.json": {"hostFiles": [{"env": "PLANNED", "kind": "file"}]}})
-    assert (wrong == []) if said is None else (len(wrong) == 1 and wrong[0].startswith("agents/a/agent.json: userFiles") and said in wrong[0]), wrong
+def test_AGT_92_what_is_wrong_with_one_is_named_with_its_manifest_and_its_key(manifest, said):
+    wrong = sign_in_faults("agents/a/agent.json", manifest)
+    assert wrong == [] if said is None else len(wrong) == 1 and wrong[0].startswith(f"agents/a/agent.json: {said}: "), wrong
 
 
 def test_STK_05_host_packages_are_names_of_debian_packages():

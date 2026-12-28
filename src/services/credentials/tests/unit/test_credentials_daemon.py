@@ -300,7 +300,7 @@ def test_a_polling_jobs_token_is_its_projects_from_its_catalog_reused_apart_from
     assert [e["argv"][0] for e in svc.log()] == ["catalog", "view-provide", "provide", "catalog"]  # reused: its catalog alone
     catalog, provide = svc.log()[:2]
     assert catalog["tokens"] == {} and provide["tokens"] == {"plugin:a": token(svc.home, "plugin:a")}
-    assert "env" not in catalog and "env" not in provide  # SVC-44: the user's executor's own
+    assert "env" not in catalog and "env" not in provide  # SVC-44: the stack's executor's own
     with pytest.raises(Error, match="names its project") as e:
         view.token("x")
     assert e.value.kind == "bad_request"

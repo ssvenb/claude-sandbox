@@ -6,7 +6,7 @@ agent asks it for a container, a volume or an image, and gets what belongs to it
 
 - **A run's containers** are the agent's, the executor's, in which the code of the plugins and of the agent runs, and one for each process that a plugin starts. They carry
   the run's id in their names; what they print is in Docker's own log of each, and once they are gone the end of it is here, with the session, for a driver to show; not in this service's log.
-- **What it keeps** is in the stack's volume: the sessions with their conversations, the runs' records, the copies of `/workspace` and the projects' data. A restart of the service
+- **What it keeps** is in the stack's volume: what the user has entered (the settings, the roles, the project groups and the projects), the sessions with their conversations, the runs' records, the copies of `/workspace` and the projects' data. A restart of the service
   takes all of it up again: sessions go on, and prompts that were on their way arrive once.
 - **A session's image** is built when something that it is made of has changed. The first start of a project therefore takes minutes, later ones seconds.
 

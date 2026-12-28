@@ -51,7 +51,7 @@ def test_ORC_275_malformed_entries_are_skipped_with_a_warning_naming_the_role_an
         {"event": PASSED, "message": "Gannet bad", "extra": True},   # 4: not exactly the two
         {"event": PASSED, "message": 5},                             # 5: a message that is no string
         trig(PASSED, "Gannet last"),                                 # 6: taken
-    ]}})
+    ]}}, lays=True)
     s = hub.start("c4c4c4")
     assert hub.fire([event()], lambda: len(has(hub.sent(s["id"]), "Gannet")) >= 2), hub.sent(s["id"])
     hub.fire([event(head="4444dd")], lambda: len(has(hub.sent(s["id"]), "Gannet")) >= 4, within=20)
@@ -67,7 +67,7 @@ def test_ORC_275_malformed_entries_are_skipped_with_a_warning_naming_the_role_an
 def test_ORC_275_triggers_that_are_not_a_list_give_none_and_a_warning(hub):
     """ORC-275: a role's `triggers` that is not a list gives no trigger, and the log warns that the
     role's `triggers` is not a list."""
-    hub.roles({"coder": {"triggers": [trig(PASSED, "Grebe")]}, "reviewer": {"triggers": trig(PASSED, "Puffin")}})
+    hub.roles({"coder": {"triggers": [trig(PASSED, "Grebe")]}, "reviewer": {"triggers": trig(PASSED, "Puffin")}}, lays=True)
     s = hub.start("c5c5c5")
     r = hub.start("c6c6c6", role="reviewer")
     assert hub.fire([event()], lambda: has(hub.sent(s["id"]), "Grebe")), hub.sent(s["id"])

@@ -15,6 +15,7 @@ from support.poll import write_whole
 from interfaces.driver.host import runs
 from acceptance import on_its_own
 from acceptance.checkout import BASE, TOK, by_default
+from acceptance.entered import of_the_project
 from acceptance.services import agents_creates, needs_services, settings_of
 
 
@@ -34,7 +35,7 @@ json.dump(seen, open(os.environ["SEEN"], "w"))
 
 @pytest.fixture
 def github(github, sb):  # noqa: F811  support.plugins', by name
-    """support.plugins' `github`, its settings directory one beside HOME (settings_of())."""
+    """support.plugins' `github`, what the user is to have entered in a directory beside HOME (settings_of())."""
     by_default(github.checkout.root)
     github.key = settings_of(sb) / "auth-files/coder/privateKey"
     return github
@@ -55,7 +56,7 @@ def run(sb, short_tmp, github):
         needs_services()
         sb.config({**BASE, **config})
         (sb.tmp / "seen.json").unlink(missing_ok=True)
-        done = subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
+        done = subprocess.run([*runs.command(), *of_the_project(args)], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
                               timeout=120, check=False)
         calls = FakeDocker(sb.tmp / "fake-docker").calls()
         creates = [c[2] for c in agents_creates(calls)]
@@ -350,7 +351,7 @@ def forge(sb, github, short_tmp, monkeypatch, request):
     from interfaces.driver.host import views
     gh = RestGitHub()
     github.mint.write_text(f"#!/bin/sh\necho {HOST_TOKEN}\n")
-    settings = settings_of(sb)  # the settings directory (SET-31), auth.json's "coder" there (the github fixture's)
+    settings = settings_of(sb)  # what is entered (entered.py), the authentication "coder" there (the github fixture's)
     home = short_tmp / "forge-home"
     home.mkdir()
     for name, value in (("HOME", str(home)), ("SANDBOX_SETTINGS_DIR", str(settings)), ("GITHUB_API_URL", gh.url),
@@ -374,13 +375,15 @@ def forge(sb, github, short_tmp, monkeypatch, request):
     def write():
         (settings / "projects").mkdir(exist_ok=True)
         (settings / "groups").mkdir(exist_ok=True)
-        # Each in one step: the polling service, which runs already when they are written again, may read them at any moment
+        # Each in one step: the services run already when they are written again
         write_whole(settings / "projects/app.json", json.dumps(w.project))
         write_whole(settings / "groups/work.json", json.dumps(w.group))
         write_whole(settings / "roles.json", "{}")
         system = settings / "settings.json"
         known = json.loads(system.read_text()) if system.exists() else {}
         write_whole(system, json.dumps({**known, "groups": ["work"]}))
+        if daemon is not None:
+            daemon.enter()
     w.write = write
     write()
 

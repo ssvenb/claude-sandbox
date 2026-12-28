@@ -27,7 +27,7 @@ import pytest
 from acceptance import architecture as arch
 from acceptance.services import PORTS, data_folder
 
-HARMLESS = "target.exists()"
+HARMLESS = "str(target)"  # a place named, and nothing of the home looked at (USR-01)
 CLIENT = 'from interfaces.service.host.client import Client; Client("agent").call('
 SERVICE = "from services.interface.server import Service; "
 FILE = 'open(os.path.expanduser("~/.local/state/claude-sandbox/agent/homes/claude/0a1b2c/owner"), "w").write(%s)'
@@ -102,7 +102,7 @@ STAND_INS = {
     "SVC-84-a-port-of-a-plugin": ("plugin", 'import socket; socket.create_connection(("127.0.0.1", 17810))',
                                   'import socket; socket.create_connection(("127.0.0.1", 8787))'),
     "SVC-84-the-variable": ("src/interfaces/driver/host/stand_in_d.py", 'os.environ.get("CLAUDE_SANDBOX_SERVICES")',
-                            'os.environ.get("SANDBOX_SETTINGS_DIR")'),
+                            'os.environ.get("SANDBOX_WEB_NAME")'),
     "SVC-84-a-daemon-sock": ("drivers/orchestrator/stand_in_b.py", 'print("daemon.sock")', 'print("daemon")'),
     "SVC-84-a-daemon-sock-of-a-service": ("src/services/agent/host/stand_in_c.py", 'print("daemon.sock")', 'print("daemon")'),
     # SEC-101: the service key

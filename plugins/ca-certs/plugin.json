@@ -7,15 +7,6 @@
   "hostPackages": ["openssl"],
   "sibling": true,
   "requiredEnv": [],
-  "hostFiles": [{"env": "CA_CERTS_DIR", "default": "/usr/local/share/ca-certificates", "kind": "directory"}],
-  "settings": [
-    {
-      "key": "dir",
-      "env": "CA_CERTS_DIR",
-      "type": "path",
-      "label": "Certificates directory",
-      "description": "Host directory holding the extra certificates, PEM or DER. Default: the system store.",
-      "placeholder": "/usr/local/share/ca-certificates"
-    }
-  ]
+  "hostCertificates": true,
+  "settings": []
 }

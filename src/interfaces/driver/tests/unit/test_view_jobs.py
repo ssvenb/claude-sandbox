@@ -1,12 +1,11 @@
 """src/interfaces/driver/host/view_jobs.py: the polling service's jobs (its catalog of a project, one source, one
 action, a status command, a view's token: POLL-04, POLL-10..POLL-12, POLL-21, POLL-25, POLL-44, CRED-11, SEC-30)."""
 import json
-import os
 import subprocess
 
 import pytest
 
-from interfaces.driver.host import versions, view_jobs, views
+from interfaces.driver.host import view_jobs, views
 from support.plugins import worker_call
 from support.standins import AN_AGENT
 from interfaces.plugin.host import plugins
@@ -25,19 +24,6 @@ def call(sb, project, plugin, source, **env):
     return worker_call(sb._env(env), project, plugin, source)
 
 
-def test_paths_are_the_processs_settings_and_projects_directories_resolved(sb, polled):
-    """POLL-22, SET-31: what a client's settings directory is held to (SANDBOX_SETTINGS_DIR, by default
-    ~/.config/claude-sandbox), and its projects/, as this environment resolves them; SANDBOX_PROJECTS_DIR
-    names nothing."""
-    link = sb.tmp / "link"
-    link.symlink_to(sb.tmp)
-    said = job(sb, "paths", SANDBOX_SETTINGS_DIR=str(link), SANDBOX_PROJECTS_DIR="/not/this")
-    assert said == {"ok": {"settings_dir": str(sb.tmp.resolve()), "projects_dir": str(sb.tmp.resolve() / "projects")}}
-    assert views.identity({"HOME": str(sb.home), "SANDBOX_PROJECTS_DIR": str(link)}) == {
-        "settings_dir": str((sb.home / ".config/claude-sandbox").resolve()),
-        "projects_dir": str((sb.home / ".config/claude-sandbox/projects").resolve())}
-
-
 def test_the_catalog_lists_the_plugins_in_priority_order_with_their_sources_actions_and_files(sb, polled):
     """POLL-04, POLL-13, PLG-17: each plugin.py's registrations; a register that raises is a note,
     the others listed."""
@@ -51,20 +37,9 @@ def test_the_catalog_lists_the_plugins_in_priority_order_with_their_sources_acti
     assert broken["notes"] == ["Plugin 'broken': register(api) failed: no App key"]
     assert said["sources"] == [{"plugin": "lister", "name": "pulls", "seconds": 60, "timeout": 30},
                                {"plugin": "tier", "name": "listed", "seconds": 120, "timeout": 30}]
-    # The files the configuration was read from (POLL-05), each as it was then.
-    assert set(said["files"]) == {str(polled.file), str(sb.tmp / "settings/settings.json"), str(sb.tmp / "settings/groups/test.json")}
-    assert said["files"] == {f: versions.version(f) for f in said["files"]}
+    # What the configuration was made of (POLL-05), the version of each as it was then.
+    assert set(said["files"]) == {"project:project", "system", "group:test"} and all(said["files"].values())
     assert said["agent"] == AN_AGENT and str(sb.home) not in json.dumps({k: v for k, v in said.items() if k != "files"})  # no place of the home is another's to look in
-
-
-def test_POLL_27_the_files_of_a_settings_directory_behind_a_link_are_named_as_the_service_names_them(sb, polled):
-    """Regression: they were named by the link, the project's file by what it leads to: that the file was gone was told of another."""
-    link = sb.tmp / "linked"
-    link.symlink_to(polled.file.parent.parent)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(link)
-    said = job(sb, "catalog", "project")["ok"]
-    assert f"{job(sb, 'paths')['ok']['projects_dir']}/project.json" in said["files"]
-    assert all(os.path.dirname(os.path.realpath(f)) == os.path.dirname(f) or f.endswith("/project.json") for f in said["files"])
 
 
 def test_a_project_not_of_the_projects_directory_has_no_catalog(sb, polled):
@@ -248,7 +223,7 @@ def test_an_authentication_that_cannot_be_applied_is_a_note_of_the_project(sb, p
     def refuse(env, owners):
         raise Die("No authentication 'lead' in auth.json")
     with monkeypatch.context() as refusing:
-        refusing.setattr(view_jobs, "apply_auth", refuse)
+        refusing.setattr(view_jobs.auth, "apply_auth", refuse)
         said = view_jobs.catalog("project", sb._env({}))
     assert said["notes"] == ["Its authentications: No authentication 'lead' in auth.json"]
     assert [p["name"] for p in said["plugins"]] == ["lister", "tier", "broken"]
@@ -305,7 +280,7 @@ def test_a_plugin_with_a_bash_host_side_is_refused_and_none_of_it_runs(sb, polle
     said = job(sb, "catalog", "project")
     assert said["error"] == (f"Plugin 'tier' has a {bash} (plugins/tier/{bash}), which the sandbox does not run: "
                              "a plugin's host side is its plugin.py.")
-    assert str(polled.file) in said["files"]  # a change to them is what may mend it (USR-09)
+    assert "project:project" in said["files"]  # a change to them is what may mend it (USR-09)
     assert not ran.exists()
 
 

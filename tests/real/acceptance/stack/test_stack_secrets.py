@@ -18,7 +18,7 @@ OTTO = "otto"
 SECRET = "of-the-environment-file-alone"
 ENVIRONMENT = "the environment file"
 # SEC-124: which container has which, by its name in the compose file.
-HAS = {**dict.fromkeys(PORTS, {KEY}), **dict.fromkeys(("web", "orchestrator", "sweep"), {DRIVER, ENVIRONMENT}), "user-executor": {EXECUTOR, ENVIRONMENT}, "web-server": set(), "sign-in": set()}
+HAS = {**dict.fromkeys(PORTS, {KEY}), **dict.fromkeys(("web", "orchestrator", "sweep"), {DRIVER, ENVIRONMENT}), "jobs": {EXECUTOR, ENVIRONMENT}, "web-server": set(), "sign-in": set()}
 FILES = {"service.key": KEY, "driver.token": DRIVER, "executor.token": EXECUTOR}
 
 
@@ -96,7 +96,7 @@ def test_SVC_29_STK_29_the_key_and_the_tokens_stay_through_an_install_a_restart_
 
 @pytest.mark.parametrize("how", ["is gone", "is another's"])
 def test_SEC_99_a_token_that_is_missing_or_wrong_is_made_from_the_key_that_is_there(stack, how):
-    """SEC-99: the driver's token, and the user's executor's, is gone from root's directory, or is one of another key: with the next `stack.up` both are the tokens of the key again, the key is as it was, and the broker gives the right one."""
+    """SEC-99: the driver's token, and the stack's executor's, is gone from root's directory, or is one of another key: with the next `stack.up` both are the tokens of the key again, the key is as it was, and the broker gives the right one."""
     key = service_key(stack)
     for name in ("driver.token", "executor.token"):
         stack.sh(f"rm {KEYS[name]}" if how == "is gone" else f"printf '%s.%064d' {name.partition('.')[0]} 0 >{KEYS[name]}")
@@ -110,7 +110,7 @@ def test_SEC_99_a_token_that_is_missing_or_wrong_is_made_from_the_key_that_is_th
 # --- SEC-124: who has which ------------------------------------------------------------------------------------------------------------------------------------------------------
 
 def test_SEC_124_each_container_has_its_own_secret_and_no_other(stack):
-    """SEC-124, SVC-33, SEC-116: in the files of each container of the stack are: of a service's the service key; of the drivers' and the sweep's the driver's token and the environment file; of the user's executor's its own token and the environment file; of the web server's, the web UI's entry, none of these. (The sign-in's own: test_stack_web_sign_in.py.)"""
+    """SEC-124, SVC-33, SEC-116: in the files of each container of the stack are: of a service's the service key; of the drivers' and the sweep's the driver's token and the environment file; of the stack's executor's its own token and the environment file; of the web server's, the web UI's entry, none of these. (The sign-in's own: test_stack_web_sign_in.py.)"""
     secrets = every(stack)
     has = {name: {what for its in in_container(stack, stack.service(name)["Id"], secrets).values() for what in its} for name in stack.ids()}
     wrong = {name: sorted(its) for name, its in has.items() if its != HAS.get(name)}
@@ -130,14 +130,12 @@ def test_SEC_124_each_secret_is_a_file_mounted_read_only_that_NAMEs_uid_alone_re
     assert not wrong, f"SEC-124: {wrong}"
 
 
-def test_SEC_129_STK_29_no_file_or_directory_of_the_home_is_mounted_but_in_the_users_executors_container(stack):
-    """SEC-129, STK-29, STK-14: by the kernel's own word on each container's mounts (where in its file system each begins), none of any container of the stack but the user's executor's begins in NAME's home, by whatever way it was mounted; of the user's executor's, neither its token nor the environment file does."""
+def test_USR_01_SEC_129_STK_29_no_file_or_directory_of_the_home_is_mounted_in_any_container(stack):
+    """USR-01, SEC-129, STK-29, STK-14: by the kernel's own word on each container's mounts (where in its file system each begins), none of any container of the stack, the stack's executor's among them, begins in NAME's home, by whatever way it was mounted."""
     begins = {name: {(words := line.split())[4]: words[3] for line in stack.sh(f"docker exec {cid} cat /proc/self/mountinfo").splitlines()} for name, cid in stack.ids().items()}
     assert any(root.endswith("/service.key") for root in begins["sandbox"].values()), f"the check itself: the service key is no mount of the sandbox service: {begins['sandbox']}"
     of_home = {name: its for name, mounts in begins.items() if (its := {at: root for at, root in mounts.items() if root == HOME or root.startswith(f"{HOME}/")})}
-    executors = of_home.pop("user-executor", {})
-    assert not of_home, f"SEC-129: mounted from the home are {of_home}"
-    assert not [at for at in executors if at.endswith((".token", "/environment"))], f"STK-29: mounted from the home are {executors}"
+    assert not of_home and "jobs" in begins, f"USR-01: mounted from the home are {of_home} of {sorted(begins)}"
 
 
 def test_SEC_124_no_secret_is_in_a_containers_definition_environment_or_diagnostics(stack):

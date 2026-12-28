@@ -30,13 +30,10 @@ def test_LOG_39_install_sh_warns_with_its_name_first_and_goes_on(host):
     assert not marked(done.stdout, "⚠️"), f"LOG-39: a warning on standard output:\n{done.stdout}"
 
 
-@pytest.mark.parametrize("args", [["--project", "app"], ["--group", "a b"]], ids=["--project without --group", "a bad --group"])
-def test_LOG_39_install_sh_dies_with_its_name_first_and_exit_status_1(host, args):
-    """LOG-39: install.sh refuses (INST-51: --project without --group; a group's name that is not
-    letters, digits, '_', '-' and '.'): `❌ install.sh: MESSAGE` on its standard error, exit status 1."""
+def test_LOG_39_install_sh_dies_with_its_name_first_and_exit_status_1(host):
+    """LOG-39: install.sh refuses (INST-61: `--env` of a variable that is not set): `❌ install.sh: MESSAGE` on its standard error, exit status 1."""
     ready(host)
-    (host.tmp / "app").mkdir(exist_ok=True)
-    done = host.install(*[str(host.tmp / a) if a == "app" else a for a in args])
+    done = host.install("--env", "NOT_THERE")
     assert done.returncode == 1, f"exit {done.returncode}\n{done.stderr}"
     died = marked(done.stderr, "❌")
     assert died and all(line.startswith("❌ install.sh: ") for line in died), f"LOG-39: {died}\n{done.stderr}"

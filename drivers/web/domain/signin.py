@@ -16,17 +16,23 @@ def _answer(hook, *args):
         raise ValueError(str(e)) from None
 
 
+def sign_ins():
+    """The agents that have a sign-in: {name, code, used} each (interfaces/driver/host/agents.py)."""
+    return agents.sign_ins()
+
+
 def signed_in(agent):
     return _answer(agents.signed_in, agent)
 
 
 def sign_in(agent):
-    """{"building": text} as the agent's image is built first, where there is none, last {"link": the page to sign in at, which ends on a code}."""
+    """{"building": text} as the agent's image is built first, where there is none, last {"link": the page to sign in at, which ends on a code}; where the sign-in shows
+    a code itself {"link", "code"} and, once it is through, {"signed_in": what failed of the agent's follow-up} (WEB-344)."""
     steps = agents.sign_in(agent)
     while True:
         step = _answer(next, steps)
         yield step
-        if "link" in step:
+        if "signed_in" in step or "link" in step and "code" not in step:
             return
 
 

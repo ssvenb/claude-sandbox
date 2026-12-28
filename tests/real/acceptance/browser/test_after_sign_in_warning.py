@@ -7,6 +7,7 @@ and claude's sign-in runs in a container that is played (acceptance/sign_ins.py)
 import json
 import urllib.request
 
+from acceptance.entered import keep_login, login_of
 from acceptance.sign_ins import CODE, signing
 
 ASK = "dialog:has-text('Signed out')"
@@ -59,7 +60,8 @@ def test_WEB_277_a_failing_after_sign_in_hook_is_warned_of_on_the_dashboard_and_
     assert "def register(api):" in agent_py.read_text()
     agent_py.write_text(agent_py.read_text() + FAILING_HOOK)
     page = board.base + "/?claude-signin"  # where the container's claude sends you to sign in: a page that loads
-    (tmp_path / ".claude/.credentials.json").unlink()  # signed out (AGS-17)
+    keep_login(tmp_path, "claude", None)  # signed out (AGS-17)
+    (tmp_path / ".claude/.credentials.json").unlink(missing_ok=True)  # where the version before had it
     with signing(tmp_path, page) as container:
         board.reload()
         ask = board.locator(ASK)
@@ -79,7 +81,7 @@ def test_WEB_277_a_failing_after_sign_in_hook_is_warned_of_on_the_dashboard_and_
             board.wait_for_timeout(100)
         assert shown, f"no warning naming claude and {BROKE!r} on the dashboard, showing: {board.inner_text('body')[:1500]}"
 
-        assert "of-the-new-login" in (tmp_path / ".claude/.credentials.json").read_text(), "the server's claude was signed out"
+        assert b"of-the-new-login" in (login_of(tmp_path, "claude") or b""), "AGS-08, WEB-277: the login that the sign-in left is not kept"
         assert not [a for a in container.asked if "logout" in a["args"]["command"]], container.asked
         with urllib.request.urlopen(board.base + "/api/agents/claude/sign-in-status", timeout=30) as r:
             assert json.load(r)["signedIn"] is True

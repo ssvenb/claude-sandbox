@@ -22,6 +22,7 @@ import stat
 
 import pytest
 
+from acceptance import services
 from acceptance.checkout import BASE
 from acceptance.services import (DATA, STATE, ask, close_run, data_folder, let_go, manifest_file, open_run, pairs, run_entries, until)
 
@@ -437,11 +438,7 @@ def logged(done, what):
 
 
 def service_run(sb):
-    """The run's id on the services: its RUN_ID, `-` and the first 8 hex digits of the SHA-256 of the
-    directory it was started in (as test_credentials.py has it)."""
-    import hashlib
-    key = os.path.realpath(sb.cwd)
-    return f"{sb.env['RUN_ID']}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"
+    return services.service_run(sb.env["RUN_ID"])
 
 
 def test_PLG_53_DATA_08_a_runs_hooks_keep_entries_through_run_data_each_plugin_its_own(cred):

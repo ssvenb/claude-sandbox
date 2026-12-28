@@ -1,7 +1,6 @@
 """install.sh, through its command line (REQUIREMENTS.md › Installation and running › install.sh;
 SECURITY.md › Installation and running › install.sh): run as the user, over a host of stand-ins
 (conftest.py), with this repository's drivers."""
-import json
 import os
 import re
 import stat
@@ -55,7 +54,7 @@ def test_inst_20_install_sh_installs_nothing_machine_wide(host):
     host.cache("2GB")
     host.without("sysbox-runc")
     before = file_hosts(host)
-    done = host.install("--dev", "--group", "work", "--project", host.tmp)
+    done = host.install("--dev")
     assert done.returncode == 0, done.stdout + done.stderr
     assert [c for c in changes(done) if not c.startswith("systemctl --user")] == []
     assert calls(done, "sudo", "apt-get", "dpkg", "curl") == []
@@ -98,17 +97,16 @@ def test_inst_21_a_missing_host_tool_stops_install_sh_naming_it_and_install_host
 # --- INST-25, INST-107 -----------------------------------------------------------------------------
 
 def test_inst_25_inst_107_a_second_run_changes_nothing_the_first_set_up_and_exits_0(host):
-    """INST-25, INST-107: every driver, --dev, a project and its group, --bind: run again with the
+    """INST-25, INST-107: every driver, --dev, --bind: run again with the
     same arguments and environment, nothing in HOME differs, no image is built, the stack is handed the
     same options, and the run exits 0."""
     ready(host)
-    (app := host.tmp / "app").mkdir()
-    args = ("--dev", "--group", "work", "--project", app, "--bind", ADDRESS)
+    args = ("--dev", "--bind", ADDRESS)
     first = host.install(*args)
     assert first.returncode == 0, first.stdout + first.stderr
     before = home_state(host)
     options = host.stack.options
-    assert options and any(p.endswith("app.json") for p in before)
+    assert options and before
     host.stack.asked.clear()
     again = host.install(*args)
     assert again.returncode == 0, again.stdout + again.stderr
@@ -172,44 +170,3 @@ def test_inst_27_dev_also_installs_the_test_tools(host):
     assert dev.returncode == 0, dev.stdout + dev.stderr
     assert calls(dev, "uv sync") and all("--no-dev" not in c for c in calls(dev, "uv sync"))
     assert [c for c in dev.log if "playwright install chromium" in c]
-
-
-# --- INST-28, INST-50, INST-51, INST-45 ------------------------------------------------------------
-
-def test_inst_28_inst_50_a_project_is_configured_in_its_group_which_is_added_to_the_groups(host):
-    """INST-28: DIR's origin as a project of group NAME, in <its name>.json; INST-50: NAME added to
-    the system's groups, once, the others kept."""
-    ready(host)
-    (app := host.tmp / "app").mkdir()
-    config = host.home / ".config/claude-sandbox"
-    config.mkdir(parents=True)
-    (config / "settings.json").write_text(json.dumps({"groups": ["home"], "agents": {}}))
-    done = host.install("--skip", "web", "--group", "work", "--project", app)
-    assert done.returncode == 0, done.stdout + done.stderr
-    project = json.loads((config / "projects/app.json").read_text())
-    # CFG-04: the repo is the project file's own `repo`, no plugin's setting
-    assert project["group"] == "work" and project.get("repo") == "https://github.com/o/app.git", project
-    assert json.loads((config / "settings.json").read_text()) == {"groups": ["home", "work"], "agents": {}}
-    assert host.install("--skip", "web", "--group", "work").returncode == 0
-    assert json.loads((config / "settings.json").read_text())["groups"] == ["home", "work"]
-
-
-def test_inst_45_an_existing_project_file_is_left_unchanged(host):
-    """INST-45."""
-    ready(host)
-    (app := host.tmp / "app").mkdir()
-    projects = host.home / ".config/claude-sandbox/projects"
-    projects.mkdir(parents=True)
-    (projects / "app.json").write_text(mine := '{"group": "mine", "note": "edited"}')
-    done = host.install("--skip", "web", "--group", "work", "--project", app)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert (projects / "app.json").read_text() == mine
-
-
-def test_inst_51_a_project_without_a_group_stops_before_changing_anything(host):
-    """INST-51."""
-    ready(host)
-    (app := host.tmp / "app").mkdir()
-    done = host.install("--project", app)
-    assert done.returncode != 0 and "--group" in done.stderr
-    assert done.log == [] and not host.home.exists()

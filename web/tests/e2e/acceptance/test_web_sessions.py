@@ -12,6 +12,7 @@ import subprocess
 import urllib.request
 
 from support.browser import RUN, choices, choose, opens_tab, state
+from acceptance.entered import Kept
 from acceptance.services import started_in
 from support.poll import write_whole
 
@@ -19,13 +20,12 @@ from support.poll import write_whole
 # --- helpers --------------------------------------------------------------------------------------
 
 def home(board):
-    return board.project.parent / ".config/claude-sandbox"
+    return Kept(board.project.parent)
 
 
 def project(board, name, group):
-    """A project file of the settings directory: `name` in `group` (None: no group named)."""
-    (home(board) / f"projects/{name}.json").write_text(json.dumps({**({"group": group} if group else {}),
-                                                                    "repo": f"https://github.com/o/{name}.git"}))
+    """A project's file that is kept: `name` in `group` (None: no group named), one that no save would take (CFG-19) among them."""
+    (home(board) / f"projects/{name}.json").lay({**({"group": group} if group else {}), "repo": f"https://github.com/o/{name}.git"})
 
 
 def said(board, **changes):

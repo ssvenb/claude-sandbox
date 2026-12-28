@@ -19,8 +19,8 @@ def program(monkeypatch):
 
     def run(argv, **how):
         p.asked.append(argv)
-        assert how["stdin"] == subprocess.DEVNULL and how.get("env") is None and "stderr" not in how  # why it gives none, it says itself
-        return types.SimpleNamespace(returncode=p.answer[0], stdout=p.answer[1])
+        assert how == {"input": b"", "stdout": subprocess.PIPE}  # this process's environment, and why it gives none it says itself
+        return types.SimpleNamespace(returncode=p.answer[0], stdout=p.answer[1].encode())
     monkeypatch.setattr(main.subprocess, "run", run)
     monkeypatch.setattr(main.sessions, "go_by", p.known.append)
     return p

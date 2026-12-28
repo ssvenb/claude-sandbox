@@ -35,9 +35,24 @@ from pathlib import Path
 from support.harness import REPO
 
 from acceptance.services import (ADDRESSES, Daemon, Wire, address_of, close_run, driver_token, greeted, manifest, manifest_file,
-                                 open_run, prepare, shown, token)
+                                 open_run, prepare, service_daemon, shown, token)
 from acceptance.services import until as waiting
-from acceptance.planning import runs_as
+from acceptance import entered
+from acceptance.planning import Planner, runs_as
+
+
+def entering(home, folder, request):
+    """What `folder` holds of the settings entered (entered.py) in HOME, whose sandbox service runs with the test's own executor (Planner) beside it: the credentials service and an executor of its own are started for it, stopped with
+    the test. Answers how to enter it again, once the test has written something else there (`lays`: entered.enter()'s)."""
+    service = service_daemon(home, (entered.CREDENTIALS, entered.CREDENTIALS), dict(os.environ))
+    if service is not None:
+        request.addfinalizer(service.stop)
+        request.addfinalizer(Planner(home, name=entered.CREDENTIALS).stop)
+
+    def enter(lays: bool = False) -> None:
+        entered.enter(home, folder, lays)
+    enter()
+    return enter
 
 
 class Driver:

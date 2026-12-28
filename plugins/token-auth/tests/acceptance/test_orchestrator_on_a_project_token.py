@@ -7,7 +7,6 @@ hold for a project group's run.
 The project "project" (group "test", its repo acme/widgets, owned by installation 7) is the group's;
 role "test" orchestrates the group; the App's first installation is 9 (other/thing's)."""
 import json
-import os
 
 import pytest
 from acceptance.services import settings_of
@@ -24,10 +23,6 @@ def on_the_project(run, entry):
     sb = run.sb
 
     def project_file():
-        projects = settings_of(sb) / "projects"
-        projects.mkdir(exist_ok=True)
-        (projects / "project.json").unlink(missing_ok=True)
-        os.symlink(sb.tmp / "project.json", projects / "project.json")
         roles = json.loads((settings_of(sb) / "roles.json").read_text() or "{}")
         roles.setdefault("test", {}).setdefault("groupSettings", {}).setdefault("test", {})["orchestrates"] = True
         (settings_of(sb) / "roles.json").write_text(json.dumps(roles))

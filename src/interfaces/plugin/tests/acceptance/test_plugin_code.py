@@ -74,7 +74,8 @@ def test_SEC_28_the_projects_view_runs_no_plugin_code_from_where_PLUGIN_ROOT_nam
     configured.write()
     env = sb._env({"PLUGIN_ROOT": str(plugins), "MARK": str(mark)})
     env.pop("PROJECT_CONFIG_FILE", None)
-    subprocess.run([*views.JOB, "catalog", "p"], env=env, capture_output=True, text=True, timeout=120)
+    (sb.tmp / "empty").mkdir()  # a job starts where no checkout is, in which Python would find packages of the same names
+    subprocess.run([*views.JOB, "catalog", "p"], env=env, cwd=sb.tmp / "empty", capture_output=True, text=True, timeout=120)
     assert not mark.exists(), mark.read_text()
 
 

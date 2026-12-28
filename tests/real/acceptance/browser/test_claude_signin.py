@@ -1,10 +1,11 @@
-"""Acceptance: REQUIREMENTS.md › Web UI › Claude sign-in state (WEB-47, WEB-48, WEB-49, WEB-250) and a sign-in that waits for its image (WEB-339), in a
-real browser on the dashboard (`board`, web/tests/e2e/conftest.py's, as it is). Claude's program runs in a container that the
+"""Acceptance: REQUIREMENTS.md › Web UI › Claude sign-in state (WEB-47, WEB-48, WEB-49, WEB-73, WEB-250), a sign-in that waits for its image (WEB-339) and what is kept of one (USR-23, AGS-08), in a
+real browser on the dashboard (`board`, conftest.py's). Claude's program runs in a container that the
 sandbox service is asked for (AGS-16), which is played here (acceptance/sign_ins.py): its `claude auth status` exits 0 (signed in) or 1 (signed out)."""
 import json
 
 import pytest
 
+from acceptance.entered import Kept, keep_login, login_of
 from acceptance.sign_ins import CODE, LOGIN, signing
 
 STATUS = "/api/agents/claude/sign-in-status"
@@ -22,10 +23,7 @@ def container(board, tmp_path):
 
 
 def claude(container, tmp_path, status):
-    """Whether the server's Claude is signed in: a login file whose check exits `status`; None: a check that cannot tell, for there is no image to run it in (SBX-59)."""
-    file = tmp_path / ".claude/.credentials.json"
-    file.write_text('{"claudeAiOauth": {"accessToken": "t"}}')
-    file.chmod(0o600)
+    """Whether the server's Claude is signed in: its check of the login that is kept (conftest.py) exits `status`; None: a check that cannot tell, for there is no image to run it in (SBX-59)."""
     container.signed = lambda data: status == 0
     container.build = ["no image"] if status is None else None
 
@@ -143,6 +141,25 @@ def test_WEB_48_WEB_49_not_now_holds_in_that_browser_only(board, browser, contai
         other.close()
 
 
+def test_WEB_47_an_agent_is_checked_only_while_a_project_group_runs_it_with_no_auth_in_its_profile(board, container, tmp_path):
+    """WEB-47: every project group that runs Claude does so on a profile that names a claude-token: signed out or not, no session would use the login: nothing is checked and nothing asked. One group's profile without `auth`: Claude is
+    checked, and asked about."""
+    claude(container, tmp_path, 1)
+    kept = Kept(tmp_path)
+    (kept / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    (kept / "settings.json").write_text(json.dumps({"groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "p"}, {"name": "own", "auth": "tok"}]}}}))
+    for group in ("work", "home"):
+        (kept / f"groups/{group}.json").write_text(json.dumps({"agent": "claude", "agentProfile": "own"}))
+    seen = checks(board)
+    board.reload()
+    board.wait_for_selector("a .num")
+    assert not asked(board, 3000) and seen == [], f"WEB-47: no project group runs Claude on its login, yet it is checked: {seen}"
+    (kept / "groups/home.json").write_text(json.dumps({"agent": "claude", "agentProfile": "p"}))
+    board.reload()
+    board.locator(ASK).wait_for(timeout=30000)
+    assert seen, "WEB-47: a project group runs Claude with no auth in its profile, and it is not checked"
+
+
 def test_WEB_250_a_check_that_cannot_tell_does_not_ask(board, container, tmp_path):
     """WEB-250, SBX-59: `claude auth status` cannot be run (there is a login, and no image of the agent's to check it in): the
     check cannot tell, and the dashboard does not ask."""
@@ -157,11 +174,24 @@ def test_WEB_250_a_check_that_cannot_tell_does_not_ask(board, container, tmp_pat
 
 # --- WEB-339 ------------------------------------------------------------------------------------------
 
+def signed_out(tmp_path):
+    keep_login(tmp_path, "claude", None)
+    (tmp_path / ".claude/.credentials.json").unlink(missing_ok=True)  # where the version before had it
+
+
 def sign_in(board, tmp_path):
-    """The dashboard, on a machine without a login, asks whether to sign in; answered with Sign in to Claude."""
-    (tmp_path / ".claude/.credentials.json").unlink()
+    """The dashboard, while the agent service keeps no login of Claude (AGS-17), asks whether to sign in; answered with Sign in to Claude."""
+    signed_out(tmp_path)
     board.reload()
     board.locator(ASK).get_by_role("button", name="Sign in to Claude").click()
+
+
+def closes(dialog, what: str) -> None:
+    """The code given, the sign-in's dialog goes within 30 s."""
+    try:
+        dialog.wait_for(state="hidden", timeout=30000)
+    except Exception:
+        raise AssertionError(f"{what}: the code was given, and the dialog did not close as signed in: {dialog.inner_text()[:800]}") from None
 
 
 def only_the_board(board) -> bool:
@@ -196,9 +226,10 @@ def test_WEB_339_a_first_sign_in_shows_the_build_in_its_dialog_and_offers_the_li
     assert board.url == before, "WEB-339: the link took the dashboard's place"
     dialog.get_by_role("textbox", name="Code").fill(CODE)
     dialog.locator("button[type=submit]").click()
-    dialog.wait_for(state="hidden", timeout=30000)
-    left = json.loads((tmp_path / ".claude/.credentials.json").read_text())
-    assert left.get("claudeAiOauth") == json.loads(LOGIN)["claudeAiOauth"], f"USR-23: {left}"
+    closes(dialog, "WEB-339")
+    kept = login_of(tmp_path, "claude")
+    assert kept is not None, "USR-23, AGS-08: the agent service keeps no login of Claude after a sign-in that succeeded"
+    assert json.loads(kept).get("claudeAiOauth") == json.loads(LOGIN)["claudeAiOauth"], "USR-23: the login that is kept is not the one the sign-in left"
 
 
 def test_WEB_339_a_build_that_fails_is_said_in_the_dialog_with_its_last_lines(board, container, tmp_path):
@@ -216,3 +247,39 @@ def test_WEB_339_a_build_that_fails_is_said_in_the_dialog_with_its_last_lines(bo
         board.wait_for_timeout(50)
     assert alert.inner_text().strip(), f"WEB-339: the dialog does not say that the build failed: {dialog.inner_text()}"
     assert only_the_board(board) and dialog.locator(f"a[href='{container.link}']").count() == 0
+
+
+# --- WEB-73, USR-23 ------------------------------------------------------------------------------------
+
+def test_WEB_73_USR_23_the_code_pasted_into_the_dialog_signs_in_and_the_login_is_kept(board, container, tmp_path):
+    """WEB-73, USR-23, AGS-08: signed out, Sign in to Claude, the code pasted into the dialog on the dashboard: the dialog closes, the login that the sign-in left is what the agent service keeps from then on, the user's own directory on
+    the host has none of it, and the server says that Claude is signed in."""
+    sign_in(board, tmp_path)
+    dialog = board.locator(DIALOG)
+    dialog.get_by_role("textbox", name="Code").fill(CODE)
+    dialog.locator("button[type=submit]").click()
+    closes(dialog, "WEB-73, USR-23")
+    kept = login_of(tmp_path, "claude")
+    assert kept is not None and json.loads(kept)["claudeAiOauth"] == json.loads(LOGIN)["claudeAiOauth"], "USR-23, AGS-08: the login that the sign-in left is not what the agent service keeps"
+    assert not (tmp_path / ".claude/.credentials.json").exists(), "USR-01: a login is written into the user's own directory"
+    said = board.request.get(board.base.rstrip("/") + STATUS).json()
+    assert said["signedIn"] is True, said
+
+
+def test_USR_23_a_sign_in_that_leaves_no_login_has_failed_and_the_one_before_stays(board, container, tmp_path):
+    """USR-23: the login that is kept is taken no more; the sign-in's program ends with status 0 and leaves no login file: the dialog says that it failed and stays, and the login of before is kept."""
+    claude(container, tmp_path, 1)
+    container.login = None
+    before = login_of(tmp_path, "claude")
+    board.reload()
+    board.locator(ASK).get_by_role("button", name="Sign in to Claude").click()
+    dialog = board.locator(DIALOG)
+    dialog.get_by_role("textbox", name="Code").fill(CODE)
+    dialog.locator("button[type=submit]").click()
+    alert = dialog.get_by_role("alert")
+    for _ in range(300):
+        if alert.inner_text().strip():
+            break
+        board.wait_for_timeout(100)
+    assert alert.inner_text().strip(), f"USR-23: the dialog does not say that the sign-in failed: {dialog.inner_text()}"
+    assert before is not None and login_of(tmp_path, "claude") == before, "USR-23: the login that was kept is another after a sign-in that failed"

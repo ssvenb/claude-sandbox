@@ -9,7 +9,9 @@ import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from interfaces.service.host import provider
 from support import routes as routes_of
+from support.agents import kept_login  # noqa: F401
 from support.harness import load
 
 routes = load("agents/claude/host/routes.py")
@@ -56,23 +58,15 @@ def upstream():
 
 
 @pytest.fixture
-def host(tmp_path):
-    """Your ~/.claude with a login, and ~/.claude.json with a remote MCP server that has a token."""
-    claude_dir = tmp_path / ".claude"
-    claude_dir.mkdir()
-    later = int((time.time() + 3600) * 1000)
-    (claude_dir / ".credentials.json").write_text(json.dumps({
-        "claudeAiOauth": {"accessToken": "sk-ant-oat-real", "refreshToken": "r", "expiresAt": later},
-        "mcpOAuth": {"linear|1": {"serverName": "linear", "serverUrl": "https://mcp.linear.app/mcp",
-                                  "accessToken": "mcp-real", "expiresAt": later}}}))
-    (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {
-        "linear": {"type": "http", "url": "https://mcp.linear.app/mcp", "headers": {"X-Team": "core"}}}}))
-    return claude_dir
+def host(kept_login):  # noqa: F811  the fixture, by name
+    """The agent service keeps a login of Claude."""
+    kept_login.text = json.dumps({"claudeAiOauth": {"accessToken": "sk-ant-oat-real", "refreshToken": "r", "expiresAt": int((time.time() + 3600) * 1000)}})
 
 
 def started(planned, upstream):
     """The planned routes, each sent to the fake upstream instead: connect(name), a connection of a client's to one."""
-    parsed = {r["name"]: proxy._Route({**r, "upstream": upstream.url}) for r in planned}
+    loaded = lambda path, options: proxy.load_provider(path, options, provider)  # noqa: E731
+    parsed = {r["name"]: proxy._Route({**r, "upstream": upstream.url}, provider=loaded) for r in planned}
 
     def connect(name):
         conn = http.client.HTTPConnection("localhost")
@@ -81,14 +75,12 @@ def started(planned, upstream):
     return connect
 
 
-def plan(host, **mcp):
-    args = types.SimpleNamespace(port=47920, dir=str(host), home=str(host.parent), token=None, login=True,
-                                 mcp=json.dumps(mcp))
-    return routes.plan(args, core=proxy)
+def plan(**mcp):
+    return routes.plan(types.SimpleNamespace(port=47920, token=None, provided=False, mcp=json.dumps(mcp)), core=provider)
 
 
 def test_claudes_requests_get_your_login_on_the_host_and_stream_back(host, upstream):
-    planned = plan(host)
+    planned = plan()
     connect = started(planned["routes"], upstream)
     conn = connect("anthropic")
     conn.request("POST", "/v1/messages?beta=true", body=b'{"model": "x"}',
@@ -113,25 +105,11 @@ def test_claudes_requests_get_your_login_on_the_host_and_stream_back(host, upstr
     assert len(upstream.seen) == 1
 
 
-def test_an_allowed_mcp_server_gets_its_headers_and_token_on_the_host(host, upstream):
-    planned = plan(host, servers=["linear"])
-    assert planned["mcpServers"] == {"linear": {"type": "http", "url": "http://127.0.0.1:47922/mcp"}}
-    connect = started(planned["routes"], upstream)
-    conn = connect("mcp-linear")
-    conn.request("POST", "/mcp", body=b'{"jsonrpc": "2.0"}', headers={"Content-Type": "application/json"})
-    assert conn.getresponse().read().count(b"event:") == 3
-    [seen] = upstream.seen
-    assert (seen["headers"]["authorization"], seen["headers"]["x-team"]) == ("Bearer mcp-real", "core")
-    conn = connect("mcp-linear")
-    conn.request("POST", "/other", body=b"{}")
-    assert conn.getresponse().status == 403
-
-
 def test_a_connector_reaches_claude_ais_mcp_proxy_with_your_login_and_its_session(host, upstream, monkeypatch):
     """What the run's Claude Code sends a connector (its config entry's URL and headers) reaches the
     proxy with your login and the session headers claude.ai's MCP proxy wants (issue #190)."""
     monkeypatch.setattr(routes, "list_connectors", lambda token: [{"id": "mcpsrv_02Notion", "display_name": "Notion"}])
-    planned = plan(host, connectors=["Notion"])
+    planned = plan(connectors=["Notion"])
     entry = planned["mcpServers"]["claude_ai_Notion"]
     assert entry["url"] == "http://127.0.0.1:47921/v1/mcp/mcpsrv_02Notion"
     connect = started(planned["routes"], upstream)

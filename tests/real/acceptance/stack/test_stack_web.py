@@ -388,7 +388,7 @@ def test_SEC_127_the_web_driver_takes_connections_over_the_web_servers_network_a
         assert opens(stack, [(its[shared], p) for p in ports], inside=at) == [(its[shared], p) for p in ports], "the check itself: the web server does not reach it"
     for user in (NAME, "root", "otto"):
         assert opens(stack, at_all, user=user) == [], f"SEC-127: a process of the host's, {user}'s, reaches the web driver"
-    for name in ("claude-sandbox-agent-1", "claude-sandbox-user-executor-1", DRIVER, run.demo, run.vscode):
+    for name in ("claude-sandbox-agent-1", "claude-sandbox-jobs-1", DRIVER, run.demo, run.vscode):
         found = opens(stack, at_all, inside=name)
         assert found == [], f"SEC-127: {name} reaches the web driver at {found}"
     with beside(stack, "--network", beside_demo, "--cap-add", "NET_ADMIN", "--user", "0", image=container(stack, run.agent)["Image"]) as at:

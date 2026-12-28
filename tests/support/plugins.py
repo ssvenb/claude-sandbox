@@ -5,6 +5,7 @@ import selectors
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -42,7 +43,8 @@ def job(env: dict, *argv: str) -> dict:
     that source's job worker (POLL-10: worker_call)."""
     if argv[:1] == ("source",) and len(argv) == 5:
         return worker_call(env, *argv[1:4], float(argv[4]))
-    done = subprocess.run([*views.JOB, *argv], env=as_plugin(env, argv[2]) if argv[0] == "action" else env, capture_output=True, text=True, timeout=180)
+    with tempfile.TemporaryDirectory(prefix="sandbox-job-", dir="/tmp") as own:  # an empty directory of its own, as the executor gives it one (AUTH-24)
+        done = subprocess.run([*views.JOB, *argv], env=as_plugin(env, argv[2]) if argv[0] == "action" else env, cwd=own, capture_output=True, text=True, timeout=180)
     assert done.returncode == 0, done.stderr
     [line] = done.stdout.splitlines()
     return json.loads(line)
@@ -53,7 +55,8 @@ def worker_call(env: dict, project: str, plugin: str, source: str, timeout: floa
     service sends it: its answer, {"ok": its part of the view} or {"error": why}; the worker's own
     error where it could not load the plugin or its source; {"error": "timed out after N s"} where
     the call took longer than `timeout`, the worker and what it started killed then (POLL-11)."""
-    proc = subprocess.Popen([*views.JOB, "worker", project, plugin, source], env=as_plugin(env, plugin), stdin=subprocess.PIPE,
+    own = tempfile.TemporaryDirectory(prefix="sandbox-job-", dir="/tmp")  # as job()'s
+    proc = subprocess.Popen([*views.JOB, "worker", project, plugin, source], env=as_plugin(env, plugin), cwd=own.name, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     lines = selectors.DefaultSelector()
     lines.register(proc.stdout, selectors.EVENT_READ)
@@ -90,6 +93,7 @@ def worker_call(env: dict, project: str, plugin: str, source: str, timeout: floa
         proc.wait(30)
         proc.stdin.close()
         proc.stdout.close()
+        own.cleanup()
 
 
 def view_of(env: dict, project: str = "project") -> dict:
@@ -113,12 +117,8 @@ def view_of(env: dict, project: str = "project") -> dict:
 
 def view_env(sb, env: dict) -> dict:
     """sb's environment as the polling service's jobs have it for sb's project ("project" of the
-    settings directory's projects/: the project file sb.config wrote), with `env`."""
+    settings directory's projects/, which sb.config wrote), with `env`."""
     merged = sb._env(env)
-    projects = host_config.projects_dir(merged)
-    if "PROJECT_CONFIG_FILE" in merged and not (projects / "project.json").exists():
-        projects.mkdir(parents=True, exist_ok=True)
-        (projects / "project.json").symlink_to(merged["PROJECT_CONFIG_FILE"])
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         merged.pop(name, None)
     return merged
@@ -131,7 +131,7 @@ def viewed(sb, standins):
     `viewed.act(plugin, action, arg)`: its action job, {"ok": {}} or {"error": what failed}."""
 
     def ready(env) -> dict:
-        if standins and views.JOB is JOB:  # a job is a process of its own: it finds the test's plugins and agents in a checkout of the test's own
+        if standins and views.JOB[-2:] == JOB[-2:]:  # a job is a process of its own: it finds the test's plugins and agents in a checkout of the test's own
             sb.own_checkout(plugin_interface.ROOT, agents.ROOT)
         return view_env(sb, env)
 
@@ -272,8 +272,6 @@ def polled(sb, request):
     settings = settings_of(sb)  # where sb.config writes the sandbox's files (SET-31)
     sb.config({"plugins": {name: {"enabled": True} for name in POLLED} | {"lister": {"enabled": True, "greeting": "hello"}}})
     sb.env.update(LOG=str(sb.tmp / "log"))
-    (settings / "projects").mkdir(exist_ok=True)
-    (settings / "projects/project.json").symlink_to(sb.tmp / "project.json")  # the project "project"
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     made = sb.own_checkout(plugins_dir=root)

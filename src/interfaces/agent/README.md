@@ -4,7 +4,7 @@ What an agent is written against. An agent is a directory under `agents/` that p
 
 | File | What it is |
 |---|---|
-| `agent.json` | the manifest: its `npmPackage`, its settings and authentication types, the identity its commits have (`git`: `name`, `email`, `branchPrefix`), whether it takes a model or an effort (`takes`) and the command that lists its models (`models`), its sign-in (`signIn`, `signedIn`), what of your files its code may have read (`userFiles`) |
+| `agent.json` | the manifest: its `npmPackage`, its settings and authentication types, the identity its commits have (`git`: `name`, `email`, `branchPrefix`), whether it takes a model or an effort (`takes`) and the command that lists its models (`models`), its sign-in: the command (`signIn`), where that leaves the login below the container's home (`login`), how it is checked (`signedIn`) and whether it shows a code (`signInCode`: `shown`) or asks for one (`asked`, the default) |
 | `agent.py` | its host side, in the run's own executor: `register(api)` names its hooks (`on_home`, `on_start`, …) |
 | `install.sh` | in the image's build, as root, with `AGENT_VERSION` |
 | `agent-init.sh`, `launch.sh` | sourced in the container as the agent's user: what it needs set up, then its start |

@@ -16,6 +16,7 @@ import pytest
 from support.harness import REPO, checkout, load
 
 from acceptance import demos
+from acceptance.entered import served
 from acceptance.services import (BLOCKS, POLL, PORTS, SANDBOX, Block, drop_block, free,
                                  host_environment, needs_services, new_block, service_daemon)
 
@@ -42,8 +43,7 @@ def polling_from(home: Path, root: Path) -> None:
 
 @pytest.fixture
 def home():
-    """A HOME with a short path (the services' sockets are under it): one project, "proj", in the
-    default settings directory, and the host services' environment file. The services the server
+    """A HOME with a short path (the services' sockets are under it): one project, "proj", entered (acceptance/entered.py), and the host services' environment file. The services the server
     started are stopped at the end."""
     needs_services()
     block = new_block()
@@ -61,8 +61,9 @@ def home():
     sandbox = service_daemon(path, SANDBOX, {**os.environ, **its})
     # And its polling service's, where the checkout has its unit (POLL-01: no client starts one).
     POLLING[path] = service_daemon(path, POLL, {**os.environ, "HOME": str(path)})
+    credentials = served(path, {**os.environ, **its}, REPO)
     yield path
-    for d in (sandbox, POLLING.pop(path, None)):
+    for d in (sandbox, POLLING.pop(path, None), credentials):
         if d is not None:
             d.stop()
     drop_block(block)

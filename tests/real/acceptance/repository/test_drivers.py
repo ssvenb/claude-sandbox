@@ -143,9 +143,8 @@ def test_inst_103_help_changes_nothing(host):
     host.session()
     host.cache("2GB")
     root = drivers(host)
-    (app := host.tmp / "app").mkdir()
     before = file_hosts(host)
-    done = host.run(root / "install.sh", "--help", "--yes", "--dev", "--a-opt", "v", "--group", "g", "--project", app)
+    done = host.run(root / "install.sh", "--help", "--yes", "--dev", "--a-opt", "v", "--env", "HOME")
     assert done.returncode == 0 and "--a-opt" in done.stdout
     assert done.log == [] and not host.home.exists() and file_hosts(host) == before
 

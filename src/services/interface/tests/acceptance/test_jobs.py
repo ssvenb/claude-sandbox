@@ -1,6 +1,6 @@
 """Acceptance tests of the jobs a service has for a job executor (REQUIREMENTS.md › Services › Jobs: SVC-41 to SVC-46 as
-the service has them, JOB-05 to JOB-07, JOB-10, JOB-14; › The sandbox service: SBX-04; › Polling service: POLL-31, POLL-44
-to POLL-47; SECURITY.md: SVC-31 of a run that has closed), the executor played by the
+the service has them, JOB-05 to JOB-07, JOB-10, JOB-14; › The sandbox service: SBX-04; › Polling service: POLL-31, POLL-44,
+POLL-45; SECURITY.md: SVC-31 of a run that has closed), the executor played by the
 test: acceptance/services.py's Executor, connected as `executor@<run>` or `executor`, which starts nothing and answers
 as the test says. What an executor itself does with a job is in test_job_executor.py.
 
@@ -45,7 +45,7 @@ def test_JOB_05_each_service_that_has_jobs_lists_the_executors_stream_and_its_an
         assert {"jobs", "job"} <= set(ops), f"JOB-05: the {which[0]} service has no {sorted({'jobs', 'job'} - set(ops))}"
         assert ops["jobs"]["stream"] is True and ops["job"]["stream"] is False
         for op in ("jobs", "job"):
-            assert ops[op]["callers"] == ["executor"], (op, ops[op])
+            assert ops[op]["callers"] == ["executor", "stack-executor"], (op, ops[op])
         kinds = {n: a["type"] for n, a in ops["job"]["args"].items()}
         assert kinds == {"id": "string", "out": "string", "err": "string", "exit": "integer", "error": "object", "last": "boolean"}, kinds
         assert [n for n, a in ops["job"]["args"].items() if a["required"]] == ["id"], ops["job"]
@@ -376,13 +376,10 @@ CHANGE = {"project": PROJECT, "run_id": "0a1b2c", "session": "0a1b2c3d", "url": 
 
 
 @pytest.fixture
-def polled(home, tmp_path):
-    """The polling service with an executor of the test's that has answered its first jobs: `paths`, then (once project
-    `proj` is asked for) its catalog, whose plugins `bell` and `lamp` each declare a status command, `mute` none. `.executor`,
+def polled(home):
+    """The polling service with an executor of the test's that has answered its first job, once project
+    `proj` is asked for: its catalog, whose plugins `bell` and `lamp` each declare a status command, `mute` none. `.executor`,
     `.ask(op, args)` a request under way."""
-    projects = tmp_path / "projects"
-    projects.mkdir()
-    (projects / f"{PROJECT}.json").write_text("{}")
     d = Daemon(home, name=POLL[1], folder=POLL[0])
     d.start()
     executor = Executor(home, POLL[1]).ok()
@@ -390,21 +387,23 @@ def polled(home, tmp_path):
     def plugin(name, status):
         return {"name": name, "declarations": {"on_status": [f"/plugins/{name}/status"]} if status else {}, "filters": [],
                 "notes": [], "actions": [], "provides": [], "operations": {}}
-    first = executor.job()
-    assert (first["kind"], first["args"]) == ("paths", []), f"POLL-22: the polling service's first job: {first}"
-    executor.answer(first, {"ok": {"projects_dir": str(projects), "settings_dir": str(tmp_path)}})
 
     class Polled:
+        begun = False
+
         def ask(self, op, args):
+            """A request under way, once the project's catalog is in."""
+            if not self.begun:
+                self.begun = True
+                viewing = Asked(home, "refresh", {"project": PROJECT}, None, POLL[1])
+                first = executor.job()
+                assert (first["kind"], first["args"]) == ("catalog", [PROJECT]) and set(first["tokens"]) <= {"executor"}, f"USR-04, POLL-31: the polling service's first job is not the project's catalog: {first}"
+                executor.answer(first, {"ok": {"agent": "an-agent", "repo": "", "checkout": "/m/*-{run_id}", "sources": [], "files": {}, "notes": [],
+                                               "providers": [], "plugins": [plugin("bell", True), plugin("mute", False), plugin("lamp", True)]}})
+                assert "ok" in viewing.answer(), viewing.said
             return Asked(home, op, args, None, POLL[1])
     p = Polled()
     p.daemon, p.executor, p.home = d, executor, home
-    viewing = p.ask("refresh", {"project": PROJECT})
-    second = executor.job()
-    assert (second["kind"], second["args"], second["tokens"]) == ("catalog", [PROJECT], {}), second
-    executor.answer(second, {"ok": {"agent": "an-agent", "repo": "", "checkout": "/m/*-{run_id}", "sources": [], "files": {}, "notes": [],
-                                    "providers": [], "plugins": [plugin("bell", True), plugin("mute", False), plugin("lamp", True)]}})
-    assert "ok" in viewing.answer(), viewing.said
     yield p
     executor.close()
     d.stop()
@@ -455,126 +454,3 @@ def test_POLL_45_a_plugins_suggestion_is_the_json_its_job_prints_or_why_there_is
         asking = polled.ask("suggest", {"plugin": "a-plugin", "group": "work", "value": value})
         polled.executor.answer(polled.executor.job(), printed, exit=exit_, err=err)
         failed(asking.answer(), "failed", words)
-
-
-# --- POLL-46, POLL-47: before the polling service knows its directories ----------------------------------------------
-
-NO_CATALOG = {"agent": "an-agent", "repo": "", "checkout": "/m/*-{run_id}", "sources": [], "files": {}, "notes": [], "providers": [], "plugins": []}
-
-
-class Unasked:
-    """The polling service, not started yet, no executor connected; `.paths` what the job `paths` is to answer: a settings
-    directory (`.settings`) and its projects, `proj` among them. `.get(args)` a `get` of it under way."""
-
-    def __init__(self, home, tmp_path):
-        self.home, self.settings, self.other = home, tmp_path / "settings", tmp_path / "other-settings"
-        for folder in (self.settings / "projects", self.other):
-            folder.mkdir(parents=True)
-        (self.settings / f"projects/{PROJECT}.json").write_text("{}")
-        self.paths = {"ok": {"projects_dir": str(self.settings / "projects"), "settings_dir": str(self.settings)}}
-        self.daemon = Daemon(home, name=POLL[1], folder=POLL[0])
-
-    def get(self) -> Asked:
-        return Asked(self.home, "get", {"project": PROJECT}, None, POLL[1])
-
-    def executor(self) -> Executor:
-        return Executor(self.home, POLL[1]).ok()
-
-    def answered(self, executor, asked, within: float = 30):
-        """What `asked` is answered, the executor giving each catalog it is sent meanwhile."""
-        end = time.monotonic() + within
-        while asked.is_alive() and time.monotonic() < end:
-            said = executor.said(0.1)
-            if isinstance(said, dict) and "start" in said:
-                assert said["start"]["kind"] == "catalog", f"POLL-46: another job than the catalog's: {said}"
-                executor.answer(said["start"], {"ok": NO_CATALOG})
-        return asked.answer(1)
-
-    def serves(self) -> None:
-        """POLL-46: `hello` and `ping` are answered."""
-        with self.daemon.wire() as w:
-            assert "ok" in w.call("hello") and w.call("ping") == {"ok": "pong"}, "POLL-46"
-
-
-def paths_job(executor) -> dict:
-    job = executor.job()
-    assert (job["kind"], job["args"], job["tokens"]) == ("paths", [], {}), f"POLL-46: not the job `paths`: {job}"
-    return job
-
-
-@pytest.fixture
-def unasked(home, tmp_path):
-    u = Unasked(home, tmp_path.resolve())
-    yield u
-    u.daemon.stop()
-
-
-def test_POLL_46_a_get_that_comes_before_the_executor_is_held_and_answered_once_the_paths_are_known(unasked):
-    """POLL-46: started with no executor connected, the polling service answers hello and ping and holds a `get`; the user's
-    executor connects, is sent `paths` (as nobody: no token) and answers it: the `get` is answered with the project's view."""
-    unasked.daemon.start()
-    asking = unasked.get()
-    unasked.serves()
-    asking.join(1)
-    assert asking.said is None, f"POLL-46: answered before the service knows its projects: {asking.said}"
-    with unasked.executor() as executor:
-        executor.answer(paths_job(executor), unasked.paths)
-        said = unasked.answered(executor, asking)
-    assert isinstance(said.get("ok"), dict), f"POLL-46: {said}"
-
-
-def test_POLL_47_with_no_executor_a_get_fails_after_10_s_and_one_that_connects_later_is_asked_at_once(unasked):
-    """POLL-47, JOB-06: no executor for 10 s: the `get` held is answered `failed`, naming the executor's unit, and the
-    service goes on; the executor connected then is sent `paths` though nothing is asked meanwhile, and the next `get` is
-    answered with the view."""
-    began = time.monotonic()  # before the service can have asked for its paths
-    unasked.daemon.start()
-    failed(unasked.get().answer(60), "failed", EXECUTORS_LINES)
-    assert time.monotonic() - began >= 9.9, f"JOB-06: no executor waited for: failed after {time.monotonic() - began:.1f} s"
-    unasked.serves()
-    with unasked.executor() as executor:
-        executor.answer(paths_job(executor), unasked.paths)
-        said = unasked.answered(executor, unasked.get())
-    assert isinstance(said.get("ok"), dict), f"POLL-47: {said}"
-
-
-def test_POLL_47_a_paths_job_that_fails_fails_what_was_held_and_is_run_again_with_the_next_request(unasked):
-    """POLL-47: the executor connected, `paths` fails: the `get` held is answered `failed` with why, the service goes on and asks
-    for nothing by itself; the next `get` has `paths` run again, and is answered with the view."""
-    unasked.daemon.start()
-    asking = unasked.get()
-    with unasked.executor() as executor:
-        while asking.is_alive():  # once, or again where the `get` came only after the first had failed
-            said = executor.said(0.2)
-            if isinstance(said, dict) and "start" in said:
-                assert said["start"]["kind"] == "paths", said
-                executor.answer(said["start"], "", exit=1, err="the settings directory is torn\n")
-            assert time.monotonic() - asking.began < 40, "POLL-47: the get held is not answered though `paths` failed"
-        failed(asking.said, "failed", "the settings directory is torn")
-        unasked.serves()
-        assert executor.said(1) is None, "POLL-47: `paths` run again with nobody asking"
-        asking = unasked.get()
-        executor.answer(paths_job(executor), unasked.paths)
-        said = unasked.answered(executor, asking)
-    assert isinstance(said.get("ok"), dict), f"POLL-47: {said}"
-
-
-def test_POLL_46_POLL_22_a_client_of_another_settings_directory_is_refused_once_the_service_knows_its_own(unasked):
-    """POLL-46, POLL-22: two clients say hello before the service knows its settings directory, one naming that directory and one
-    another: both hellos are answered; once it knows, the `get` of the first is answered and that of the other refused,
-    naming both directories, and its connection ended."""
-    unasked.daemon.start()
-    with unasked.daemon.wire() as mine, unasked.daemon.wire() as theirs:
-        for w, settings in ((mine, unasked.settings), (theirs, unasked.other)):
-            said = w.call("hello", {"settings_dir": str(settings), "projects_dir": str(settings / "projects")})
-            assert "ok" in said, f"POLL-46: hello, before the service knows its directories: {said}"
-            w.send(w.request("get", {"project": PROJECT}))
-        with unasked.executor() as executor:
-            executor.answer(paths_job(executor), unasked.paths)
-            failed(theirs.recv(), "refused", str(unasked.settings), str(unasked.other))
-            try:
-                assert theirs.recv_raw() == b"", "POLL-22: the connection goes on"
-            except ConnectionResetError:
-                pass
-            said = mine.recv()
-    assert isinstance(said.get("ok"), dict), f"POLL-22: a client of the service's own settings directory: {said}"

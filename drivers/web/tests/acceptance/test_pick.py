@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 
 import pytest
+from acceptance import entered
 from acceptance.services import SANDBOX, ask, until
 from support.web import configured
 
@@ -18,10 +19,11 @@ from domain import state
 
 @pytest.fixture
 def base(chat, tmp_path, monkeypatch, executing):
-    listing = configured(tmp_path, monkeypatch)
+    configured(tmp_path, monkeypatch)
+    entered.lay(chat.daemon.home, tmp_path)
     monkeypatch.setenv("HOME", str(chat.daemon.home))
     executing()
-    server = main.serve(0, listing)
+    server = main.serve(0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_address[1]}"
     server.shutdown()
@@ -41,7 +43,8 @@ def asked(base, path, body, method="PUT"):
 
 def ready(chat, base) -> tuple[str, dict]:
     """A chat whose agent is ready, as the service has it: its id, and what the service has of what its agent offers."""
-    _, s = asked(base, "/api/sessions", {"project": "proj", "kind": "run"}, "POST")
+    status, s = asked(base, "/api/sessions", {"project": "proj", "kind": "run"}, "POST")
+    assert status < 300, f"no chat is started: {status} {s}"
     has = {}
 
     def there():

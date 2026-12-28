@@ -1,4 +1,4 @@
-"""Acceptance tests of `agent_command`, the sandbox service's op by which a job of the user's executor has an agent's sign-in or sign-in check run in a container (REQUIREMENTS.md › Services › The sandbox service: SBX-57 to SBX-59, SVC-25,
+"""Acceptance tests of `agent_command`, the sandbox service's op by which a job of the stack's executor has an agent's sign-in or sign-in check run in a container (REQUIREMENTS.md › Services › The sandbox service: SBX-57 to SBX-59, SVC-25,
 SVC-27; › Image build: INST-32, INST-133): who may ask for one, from which image it is made, and what is built where there is none, over a stand-in docker that says what it was asked for (support.harness). The container itself, what it has and
 how the login goes in and out, needs an engine: tests/real/acceptance/stack/test_stack_sign_in.py. The op as it is asked and answered: acceptance/sign_ins.py's docstring."""
 import base64
@@ -120,7 +120,7 @@ def sign_in_tag(agent: str) -> str:
 
 @pytest.mark.parametrize("who", ["driver", "plugin:p", f"plugin:p@{RUN}", f"agent:mine@{RUN}", f"container@{RUN}", f"sibling@{RUN}", "executor", f"executor@{RUN}", "holder@0a1b2c3d"])
 def test_SBX_57_SVC_27_no_other_caller_than_an_agents_code_without_a_run_is_served(service, who):
-    """SBX-57, SVC-27, SEC-129: the driver, a plugin's code, a run's plugin, agent, container and executor, the user's executor itself and a session's holder: refused, naming the caller and the op; nothing is built or started, though there is an image."""
+    """SBX-57, SVC-27, SEC-129: the driver, a plugin's code, a run's plugin, agent, container and executor, the stack's executor itself and a session's holder: refused, naming the caller and the op; nothing is built or started, though there is an image."""
     service.images(a_sessions(1, "p"))
     run = {"PATH": os.environ["PATH"], "HOME": str(service.home), "RUN_ID": RUN[:6], "RUN_DATE": "20261226", "REPO_URL": "https://github.com/o/widget.git", "AGENT": "mine"}
     assert "ok" in open_run(service.home, RUN, run, SANDBOX[1], agent="mine", plugins=[{"name": "p", "sibling": False}])

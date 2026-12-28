@@ -1,5 +1,5 @@
 """Layer 3, the sandbox service, host side: an agent's command in a container of its own, made from that agent's image (SBX-57 to SBX-59; ARCHITECTURE.md › An
-agent's sign-in): its sign-in and its sign-in check, which a job of the user's executor asks for, since the agent's program is in no other image (STK-33).
+agent's sign-in): its sign-in and its sign-in check, which a job of the stack's executor asks for, since the agent's program is in no other image (STK-33).
 
     signing = Signing(service)                 the daemon (daemon.py): its `_ask` is the port's
     signing.events(agent, asked, gone)         a Command, whose events() the op `agent_command` streams

@@ -17,7 +17,7 @@ PORT = "from orchestration.host import storage"
 HOME = 'os.path.expanduser("~/.local/state/claude-sandbox/%s")'
 PLACE = 'Path.home() / ".local/state/claude-sandbox/%s"'
 WIRE = 'from services.interface import wire; '  # a service's way to its own directory, wire.directory(<service>)
-HARMLESS = "target.exists()"
+HARMLESS = "str(target)"  # a place named, and nothing of the home looked at (USR-01)
 
 # {id: (the stand-in's file, its breaking line, the line in its place that may)}
 STAND_INS = {
@@ -44,6 +44,11 @@ STAND_INS = {
                                    f"open({HOME % 'agent/homes/claude/0a1b2c/settings.json'}).read()"),
     "service-reads-text": ("src/services/sandbox/host/stand_in_a.py", f"({PLACE % 'sessions/0a1b2c3d/state.json'}).read_text()",
                            f"({PLACE % 'sessions/0a1b2c3d/log'}).read_text()"),
+    # what the user has entered (CFG-29, AUTH-37, AGS-08): kept through the port alone, by the service that keeps it alone
+    "service-reads-the-settings-past-the-port": ("src/services/sandbox/host/stand_in_e.py", f"open({HOME % 'sessions/settings/system.json'}).read()", f"open({HOME % 'sessions/0a1b2c3d/log'}).read()"),
+    "service-opens-the-signing-keys-namespace": ("src/services/sandbox/host/stand_in_f.py", PORT + '; storage.Storage("credentials", {"signing": ("record", 1)})',
+                                                 PORT + '; storage.Storage("sandbox", {"settings": ("record", 1)})'),
+    "driver-interface-opens-the-logins": ("src/interfaces/driver/host/stand_in_f.py", PORT + '; storage.Storage("agent", {"logins": ("blob", 1)})', HARMLESS),
     "service-lists": ("src/services/plugin_data/host/stand_in_a.py", f"os.listdir({HOME % 'plugin-data/plugins/keeper'})",
                       f"os.listdir({HOME % 'plugin-data/files/keeper'})"),
     "service-globs": ("src/services/sandbox/host/stand_in_b.py", f'sorted(({PLACE % "runs"}).glob("*.json"))',
@@ -130,7 +135,7 @@ def test_STO_14_host_code_that_reaches_state_past_the_port_fails_the_check_namin
     """STO-14: host code outside layer 3 that uses the port, outside the port that uses its backend; a service that
     opens another's namespace, or reads, lists, writes, renames or removes a file under claude-sandbox that is no
     working file of its own; a driver, the driver interface, a plugin or an agent that names a place there, the
-    service key and the driver's and the user's executor's tokens among them: the check fails, naming the file and the line."""
+    service key and the driver's and the stack's executor's tokens among them: the check fails, naming the file and the line."""
     placed, verdict = breaking
     where, line = placed[key], STAND_INS[key][1]
     assert verdict.code != 0, f"STO-14: the check passes, though {where.path}:{where.line} has `{line}`"

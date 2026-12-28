@@ -15,7 +15,6 @@ import datetime
 import http.server
 import ipaddress
 import json
-import os
 import re
 import ssl
 import subprocess
@@ -32,6 +31,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from support.harness import FakeDocker
 from acceptance import on_its_own
+from acceptance.entered import of_the_project
+from acceptance.moved_clock import faketime  # noqa: F401  the fixture, by name
 from acceptance.services import agents_creates
 
 from acceptance.checkout import BASE, TOK
@@ -256,7 +257,7 @@ json.dump(seen, open(os.environ["SEEN"], "w"))
 
 
 @pytest.fixture
-def run(sb, short_tmp, own_checkout, github_api):
+def run(sb, short_tmp, own_checkout, github_api, credentials_service):  # noqa: F811  the fixture, by name
     """run(*args, config=…, **env): a run of the project ("project", group "test", role "test") with
     `config` (written where each key belongs: sb.config) and auth.json's "tok" for the agent."""
     (sb.tmp / "seen.py").write_text(SEEN)
@@ -268,13 +269,19 @@ def run(sb, short_tmp, own_checkout, github_api):
     settings_of(sb)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
     sb.env["PROBE_LOG"] = str(sb.tmp / "probe.jsonl")
 
-    def go(*args, config=None, timeout=120, popen=False, edit=None, **env):
-        probe_to_group(sb, sb.config(merge(BASE, config or {})))
+    def entered(config, edit=None):
+        path = sb.write_config(merge(BASE, config or {}))
+        probe_to_group(sb, path)
+        credentials_service.project(path)
         if edit:
-            edit()  # the files as sb.config wrote them, changed
+            edit()  # the files as they were written, changed
+        sb.enter()
+
+    def go(*args, config=None, timeout=120, popen=False, edit=None, **env):
+        entered(config, edit)
         for name in ("probe.jsonl", "seen.json", "built"):
             (sb.tmp / name).unlink(missing_ok=True)
-        argv = [*own_checkout.command, *args]
+        argv = [*own_checkout.command, *of_the_project(args)]
         if popen:
             return subprocess.Popen(argv, cwd=sb.cwd, env=sb._env(env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         done = subprocess.run(argv, cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True, timeout=timeout, check=False)
@@ -284,7 +291,7 @@ def run(sb, short_tmp, own_checkout, github_api):
         and the probe's answers there: (view, [answer…]); without `write` on the files as they are, untouched."""
         from support.plugins import view_env, view_of
         if write:
-            probe_to_group(sb, sb.config(merge(BASE, config or {})))
+            entered(config)
         said = view_of(view_env(sb, env))
         answers = [json.loads(n[n.index("{"):]) for n in said["notes"] if n.endswith("}") and "\"which\"" in n]
         return said, answers
@@ -360,27 +367,5 @@ def ok(done):
     assert done.returncode == 0, f"exit {done.returncode}\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
     return done
 
-
-@pytest.fixture
-def faketime(sb):
-    """The environment that has a process run under libfaketime (multi-threaded: FAKETIME_LIB, else
-    where Debian and Ubuntu put it), its clock offset by what `faketime.set("+41m")` last wrote, read
-    again at most once a second (not on every clock call: a multi-threaded run's minters would contend
-    for libfaketime's lock on the file). The clock alone moves: files keep the times they have
-    (NO_FAKE_STAT), as on a host whose time passes. Without it, uv's Python (CI's) is told
-    every file's times moved with the clock, and takes each settings file as changed (USR-05). CI
-    installs it, and there it is a failure to lack it; elsewhere the test is skipped."""
-    lib = next((p for p in (os.environ.get("FAKETIME_LIB"), "/usr/lib/x86_64-linux-gnu/faketime/libfaketimeMT.so.1",
-                            "/usr/lib/aarch64-linux-gnu/faketime/libfaketimeMT.so.1") if p and os.path.exists(p)), None)
-    if lib is None:
-        if os.environ.get("CI"):
-            pytest.fail("libfaketime is missing: CI installs it (apt-get install faketime)")
-        pytest.skip("no libfaketime: apt-get install faketime, or name it in FAKETIME_LIB")
-    file = sb.tmp / "faketime"
-    file.write_text("+0\n")
-    env = types.SimpleNamespace(env={"LD_PRELOAD": lib, "FAKETIME_TIMESTAMP_FILE": str(file), "FAKETIME_CACHE_DURATION": "1",
-                                     "NO_FAKE_STAT": "1"})
-    env.set = lambda offset: file.write_text(offset + "\n")
-    return env
 
 standins = on_its_own.standins("plugins/token-auth")

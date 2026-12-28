@@ -3,7 +3,7 @@ of › Plugins › The plugin interface (PLG-14, PLG-17, PLG-24, PLG-26, PLG-31,
 PLG-67: no tie filter), POLL-39 (each source's last call said),
 › The plugin interface › The provider interface (PLG-55..PLG-62; the operations a provider's manifest
 declares, PLG-68)
-and SECURITY.md › Polling service (POLL-22, SEC-44..SEC-46). Part 4's POLL-01, POLL-10, POLL-23 and
+and SECURITY.md › Polling service (SEC-44..SEC-46). Part 4's POLL-01, POLL-10, POLL-23 and
 POLL-31..POLL-38: src/services/poll/tests/acceptance/test_poll_service.py.
 
 Through the polling service as a driver reaches it: the driver interface's client (views.connect()),
@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 from support.standins import AGENTS, AN_AGENT, PLUGINS
+from acceptance import entered
 from acceptance.services import Wire, address_of, host_environment, needs_services, token, settings_of
 
 from interfaces.driver.host import views
@@ -148,11 +149,19 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
             if credentials_service is not None:
                 # HOME's polling daemon and the user's job executor started again now: with
                 # the environment the test made by now and the environment file just written, whose settings directory
-                # they go by (INST-90, POLL-22), and with whose, the executor's, the jobs run (POLL-21).
+                # they go by (INST-90), and with whose, the executor's, the jobs run (POLL-21).
                 credentials_service.polling_again(dict(os.environ))
             c = views.connect()
             started.append(c)
             return c
+
+        @staticmethod
+        def saved(what, change):
+            """`change(its content)`, None for gone, of the staged file `what`, entered from now on."""
+            file = Poll.settings() / what
+            new = change(json.loads(file.read_text()))
+            file.unlink() if new is None else file.write_text(json.dumps(new))
+            sb.enter()
 
         @staticmethod
         def answer(plugin, part):
@@ -221,7 +230,7 @@ def test_POLL_03_its_sources_are_called_again_at_their_interval_until_its_file_i
     c = poll.start(["a"])
     c.get(poll.project)
     until(lambda: len(poll.calls("a")) >= 3, timeout=12)
-    poll.project_file().unlink()
+    poll.saved("projects/project.json", lambda _: None)
 
     def refused():
         try:
@@ -242,7 +251,7 @@ def test_POLL_27_a_subscriber_is_told_once_the_projects_file_is_gone(poll):
     c = poll.start(["a"])
     held = c.hold()
     held.subscribe(poll.project)
-    poll.project_file().unlink()
+    poll.saved("projects/project.json", lambda _: None)
     gone_push = None
     for push in held:
         if push.get("project") == poll.project and push.get("gone"):
@@ -264,12 +273,9 @@ def test_POLL_05_a_change_to_the_projects_group_or_machine_settings_makes_the_ca
     poll.lister("b", scope={"project": "project", "group": "group", "machine": "system"}[which])
     c = poll.start(["a"])
     assert "a-0" in titles(c.refresh(poll.project))
-    settings = poll.settings()
-    file = {"project": poll.project_file(), "group": settings / "groups/test.json", "machine": settings / "settings.json"}[which]
-    data = json.loads(file.read_text())
-    data.setdefault("plugins", {})["b"] = {"enabled": True}
-    file.write_text(json.dumps(data))
-    # Told of the file up to 2 s later (USR-05): a refresh asked for before that is of a's source alone, and may answer
+    poll.saved({"project": "projects/project.json", "group": "groups/test.json", "machine": "settings.json"}[which],
+               lambda data: {**data, "plugins": {**data.get("plugins", {}), "b": {"enabled": True}}})
+    # Told of it up to 2 s later (USR-05): a refresh asked for before that is of a's source alone, and may answer
     # with the new catalog's view before b's has answered.
     until(lambda: "b" in c.get(poll.project).get("plugins", []), timeout=20)
     assert "b-0" in titles(c.refresh(poll.project))
@@ -574,49 +580,6 @@ def register(api, _register=register):
     assert not wrong, f"run with a client's variable, or a sandbox setting's (POLL_KEY) from the service's environment: {wrong}"
 
 
-# --- POLL-22: one settings directory -------------------------------------------------------------------
-
-def test_POLL_22_a_client_of_another_settings_directory_is_refused_naming_both_and_its_connection_ends(poll, monkeypatch):
-    """POLL-22: the service started by a client of settings directory A (SANDBOX_SETTINGS_DIR); a
-    client of B, its projects directory and authentications file the same as the first's, is
-    refused, both paths named, and the connection is ended."""
-    sb = poll.sb
-    mine, theirs = sb.tmp / "settings-a", sb.tmp / "settings-b"
-    for d in (mine, theirs):
-        d.mkdir()
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(mine)
-    poll.lister("a")
-    c = poll.start(["a"])
-    c.get(poll.project)
-    other_env = {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(theirs)}
-    with pytest.raises(views.Refused) as refused:
-        views.connect(env=other_env).get(poll.project)
-    assert str(mine) in str(refused.value) and str(theirs) in str(refused.value), str(refused.value)
-    # The connection ends with the refusal: a request after it is answered by no one.
-    with Wire(address_of(sb.home, "poll"), token(poll.sb.home, "driver"), timeout=10) as w:
-        assert "Refused" in json.dumps(w.call("hello", views.identity(other_env)))
-        try:
-            w.send(w.request("get", {"project": poll.project}))
-        except OSError:
-            pass
-        assert ended(w.file)
-
-
-def test_POLL_22_a_client_of_the_same_settings_directory_by_another_path_is_served(poll):
-    """POLL-22 (its other side): a client whose SANDBOX_SETTINGS_DIR is a link to the service's is served."""
-    sb = poll.sb
-    mine = sb.tmp / "settings-a"
-    mine.mkdir()
-    (sb.tmp / "settings-link").symlink_to(mine)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(mine)
-    poll.lister("a")
-    c = poll.start(["a"])
-    c.get(poll.project)
-    other_env = {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(sb.tmp / "settings-link")}
-    view = views.connect(env=other_env).get(poll.project)
-    assert isinstance(view, dict)
-
-
 def test_POLL_16_SEC_102_a_hold_with_a_subscription_alone_gets_views_15_s_later(poll):
     """POLL-16, SEC-102: a hold that only subscribes, never wants: 15 s on, past the 10 s a connection has for its handshake, it
     is still open and gets the view as it changes."""
@@ -641,19 +604,78 @@ def test_POLL_16_SEC_102_a_hold_with_a_subscription_alone_gets_views_15_s_later(
 
 # --- POLL-30, PLG-50: a catalog that fails -------------------------------------------------------------
 
-def test_POLL_30_a_failed_catalog_keeps_the_view_with_a_note_and_is_made_again_once_its_file_changes(poll):
-    """POLL-30: the project's file broken after a first view: the view keeps a's item, with a note
-    naming the project and why; mended, the catalog is made again at once (well within 60 s)."""
+def test_POLL_30_a_failed_catalog_keeps_the_view_with_a_note_and_is_made_again_once_its_project_is_saved(poll):
+    """POLL-30, USR-05: a's host side is broken (PLG-50) and the project saved again as it is, which counts as a change: the view keeps a's item, with a note
+    naming the file; mended and saved again, the catalog is made again at once (well within 60 s)."""
     poll.lister("a")
     c = poll.start(["a"])
     assert "a-0" in titles(c.refresh(poll.project))
-    file = poll.project_file()
-    good = file.read_text()
-    file.write_text("{ not json")
-    view = until(lambda: (v := c.get(poll.project)) and any("'project'" in n for n in v["notes"]) and v, timeout=15)
+    (poll.root / "a/host.sh").write_text("#!/bin/sh\n")
+    poll.saved("projects/project.json", lambda same: same)
+    view = until(lambda: (v := c.get(poll.project)) and any("host.sh" in n for n in v["notes"]) and v, timeout=15)
     assert "a-0" in titles(view), view
-    file.write_text(good)
-    until(lambda: not any("'project'" in n for n in c.get(poll.project)["notes"]), timeout=15)
+    (poll.root / "a/host.sh").unlink()
+    poll.saved("projects/project.json", lambda same: same)
+    until(lambda: not any("host.sh" in n for n in c.get(poll.project)["notes"]), timeout=15)
+
+
+def test_POLL_05_USR_04_a_catalog_is_used_again_until_something_it_was_made_from_is_saved(poll):
+    """POLL-05, USR-04, USR-05: three refreshes make one catalog; another project, a role and an authentication saved make no other; the project itself saved anew, as it is, does, within 2 s and before its sources are next called."""
+    poll.plugin("a", LISTER.format(name="a", seconds=3600) + '''
+def register(api, _register=register):
+    if b"\\0catalog\\0" in open("/proc/self/cmdline", "rb").read():
+        mark("catalog made")
+    _register(api)
+''')
+    c = poll.start(["a"])
+    made = lambda: poll.log().count("catalog made")  # noqa: E731
+    for _ in range(3):
+        c.refresh(poll.project)
+    first = made()
+    assert first >= 1, poll.log()
+    (poll.settings() / "projects/another.json").write_text(json.dumps({"group": "test"}))
+    poll.sb.enter()
+    first = until(lambda: made())  # the others were saved again with it: from here on it is settled
+    time.sleep(3)
+    first = made()
+    for _ in range(3):
+        c.refresh(poll.project)
+    assert made() == first, "POLL-05: a catalog was made though nothing it was made from was saved"
+    poll.saved("projects/project.json", lambda same: same)
+    until(lambda: made() > first, timeout=5)
+
+
+def test_USR_09_POLL_05_what_was_saved_while_the_stacks_executor_was_away_is_told_once_it_is_back(poll, credentials_service):
+    """USR-09, POLL-05: with the stack's executor stopped and the sandbox service away, the project is another once they are back: the polling service, which was never stopped, answers from a catalog made anew."""
+    poll.lister("a")
+    poll.lister("b", scope="project")
+    c = poll.start(["a"])
+    assert "a-0" in titles(c.refresh(poll.project))
+    port = entered.store(poll.sb.home, "sandbox")
+    kept = port.ask("record.get", {"collection": "settings", "key": ["project/project"]})
+    assert kept, "CFG-29: the sandbox service keeps no project in its collection `settings`"
+    credentials_service.executor.stop()
+    credentials_service.sandbox.stop()
+    port.ask("record.put", {"collection": "settings", "key": ["project/project"], "value": {**kept["value"], "plugins": {**kept["value"].get("plugins", {}), "b": {"enabled": True}}}})
+    credentials_service.sandbox.start()
+    credentials_service.executor.start()
+    until(lambda: "b" in c.get(poll.project).get("plugins", []), timeout=30)
+
+
+@pytest.mark.parametrize("op", ["get", "want", "refresh"])
+def test_POLL_48_POLL_25_a_project_there_is_not_is_refused_and_taken_once_it_was_saved(poll, op):
+    """POLL-48, POLL-25: a request that names a project there is not is refused, naming it; once it was saved in the web UI the same request takes it."""
+    poll.lister("a")
+    c = poll.start(["a"])
+    ask = {"get": lambda: c.get("later"), "want": lambda: c.hold().want("later"), "refresh": lambda: c.refresh("later")}[op]
+    with pytest.raises(ValueError) as refused:
+        ask()
+        c.get("later")  # a want is answered with the next request
+    assert "later" in str(refused.value)
+    (poll.settings() / "projects/later.json").write_text(json.dumps({"group": "test"}))
+    poll.sb.enter()
+    ask()
+    until(lambda: "a" in c.get("later").get("plugins", []))
 
 
 def test_POLL_30_a_failed_catalog_is_made_again_60_s_later(poll):
@@ -799,7 +821,7 @@ def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(po
     c = poll.start(["a"])
     c.get(poll.project)
     with Wire(address_of(poll.sb.home, "poll"), token(poll.sb.home, "driver"), timeout=20) as w:
-        assert "ok" in w.call("hello", views.identity())
+        assert "ok" in w.call("hello")
         try:
             w.send(w.request("get", {"project": poll.project, "pad": "x" * (1 << 20)}))
         except OSError:

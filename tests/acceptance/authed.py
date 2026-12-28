@@ -9,6 +9,7 @@ from support.harness import FakeDocker
 from support.plugins import view_env, view_of
 
 from acceptance.checkout import BASE, TOK, stood_in
+from acceptance.entered import of_the_project
 from acceptance.services import agents_creates, settings_of
 from interfaces.driver.host import views
 
@@ -79,7 +80,7 @@ class Done:
 @pytest.fixture
 def authed(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the fixture, by name
     """A checkout of the test's own and its settings directory (settings_of()): `.plugin(name, manifest)`
-    adds a recording plugin to it, `.auth(entries)` writes auth.json (the agent's "tok" in it too),
+    adds a recording plugin to it, `.auth(entries)` writes the authentications (the agent's "tok" in it too),
     `.file(entry, field, data)` an entry's file at its place, `.run(config, *args, **env)` a run and
     `.view(config, **env)` the project's view. HOME's services and the user's job executor are that checkout's."""
     copy = stood_in(sb.tmp / "checkout")
@@ -97,6 +98,7 @@ def authed(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the 
     class Authed:
         dir = settings
         checkout = root
+        lay = credentials_service.lay_authentications
 
         @staticmethod
         def plugin(name, settings=(), auth_types=None, **manifest):
@@ -131,11 +133,14 @@ def authed(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the 
             return path
 
         @staticmethod
-        def run(config, *args, **env):
+        def run(config, *args, after=None, **env):
+            """`after()`: done once all is entered, before the run starts."""
             log.unlink(missing_ok=True)
             sb.config({**BASE, **config})
             (sb.tmp / "fake-docker/calls.jsonl").unlink(missing_ok=True)
-            done = subprocess.run([sys.executable, str(root / "src/interfaces/driver/host/__main__.py"), *args],
+            if after is not None:
+                after()
+            done = subprocess.run([sys.executable, str(root / "src/interfaces/driver/host/__main__.py"), *of_the_project(args)],
                                   cwd=sb.cwd, env=sb._env({"LOG": str(log), **env}), capture_output=True, text=True,
                                   timeout=120, check=False)
             return Done(done, FakeDocker(sb.tmp / "fake-docker").calls(), log)

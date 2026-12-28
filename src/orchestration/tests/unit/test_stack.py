@@ -1,5 +1,6 @@
 """src/orchestration/host/stack.py: install.sh's and run.sh's part of the services' stack over the runtime port, the broker stood in for: what the images are made
 of (STK-38, STK-39), when each is built and which go (STK-13), and what stops it (STK-09, STK-15)."""
+import base64
 import io
 import json
 import os
@@ -196,31 +197,24 @@ def test_STK_13_INST_135_the_users_earlier_images_of_the_stacks_go_and_no_other(
 
 @pytest.fixture
 def broker(monkeypatch):
-    """The broker: `.said` what `stack.status` or `stack.token` answers, or raises (of a list, the next); `.ops` what it was asked, `.options` what each `stack.up` was handed; `.refuses` {a mount's path: why}."""
-    b = types.SimpleNamespace(said=None, ops=[], there="/run/x.sock", options=[], refuses={})
+    """The broker: `.said` what `stack.status` or `stack.token` answers, or raises (of a list, the next); `.ops` what it was asked, `.options` what each `stack.up` was handed."""
+    b = types.SimpleNamespace(said=None, ops=[], there="/run/x.sock", options=[])
 
     def ask(op, args=None, env=None):
         b.ops.append(op)
         if op == "up":
             b.options.append(args)
-            for m in args["mounts"]:
-                if m["path"] in b.refuses:
-                    raise Refused(f"refused: the option mounts: {m['path']!r}: {b.refuses[m['path']]}")
         said = b.said.pop(0) if isinstance(b.said, list) else b.said
         if isinstance(said, Exception):
             raise said
-        return said if op in ("status", "token") else None
+        return said if op != "up" else None
     monkeypatch.setattr(stack.docker_stack, "stack", ask)
     monkeypatch.setattr(stack.docker, "broker_socket", lambda env=None: b.there)
     return b
 
 
-def handed_over(monkeypatch, *mounts, environment="A=1\n"):
-    monkeypatch.setattr(stack.sys, "stdin", io.StringIO(json.dumps({"mounts": list(mounts), "environment": environment})))
-
-
-def mount(path, named=False, write=False, **more):
-    return {"path": str(path), "source": str(path), "write": write, "named": named, **more}
+def handed_over(monkeypatch, what=None):
+    monkeypatch.setattr(stack.sys, "stdin", io.StringIO(json.dumps({"environment": "A=1\n"} if what is None else what)))
 
 
 VERSION = int(stack.VERSION.search((REPO / "src/broker/compose.yml").read_text())[1])
@@ -255,7 +249,7 @@ def test_STK_21_the_stack_is_brought_up_and_nothing_is_made_in_the_home(root, br
     port.fails = Failed("Docker is busy")
     handed_over(monkeypatch)
     stack.up(root)
-    assert broker.ops == ["up"] and not list(home.iterdir())
+    assert broker.ops == ["up"] and broker.options == [{"environment": "A=1\n"}] and not list(home.iterdir())
     assert "earlier images not removed: Docker is busy" in capsys.readouterr().err
 
 
@@ -269,7 +263,7 @@ def test_the_adapter_asks_the_broker_and_without_one_says_there_is_no_stack(monk
     from orchestration.host import docker, docker_stack
     with pytest.raises(Refused, match="Docker broker"):
         docker_stack.stack("up", env={"CLAUDE_SANDBOX_STACK": "", "PATH": ""})
-    assert json.dumps(sorted(docker.api.OPS)).count('"stack.') == 4
+    assert json.dumps(sorted(docker.api.OPS)).count('"stack.') == 6
 
 
 # --- run.sh's token (SEC-125) ------------------------------------------------------------------------------------------
@@ -290,81 +284,48 @@ def test_SEC_125_an_answer_that_is_no_token_is_refused_naming_install_sh_by_the_
     assert out == "" and err.startswith("❌ claude-sandbox: ") and why in err and "run ./install.sh" in err and "0a0a" not in err
 
 
-# --- what the user's executor has mounted (USR-20), and whether all are ready (STK-06) ---------------------------------
+# --- run.sh's export and import (CFG-30, CFG-31) -----------------------------------------------------------------------
 
-def fitted(root, monkeypatch, capsys, *mounts):
-    monkeypatch.setattr(stack.sys, "stdin", io.StringIO(json.dumps(list(mounts))))
-    stack.fit(root)
+def test_CFG_31_an_export_is_printed_as_the_broker_gives_it_and_nothing_else(broker, capsys):
+    broker.said = {"roles": {"r": {"label": "é\ud800"}}}
+    assert stack.main(["export", "run.sh"]) == 0 and broker.ops == ["export"]
     said = capsys.readouterr()
-    return json.loads(said.out), said.err
+    assert json.loads(said.out) == broker.said and said.out.isascii() and said.err == ""
 
 
-def test_USR_20_what_cannot_be_mounted_is_left_out_with_a_warning_or_stops_it_where_mount_names_it(root, monkeypatch, capsys, tmp_path):
-    home = tmp_path / "home"
-    (home / "a").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
-    good = mount(home / "a", write=True)
-    for bad, why in ((mount(home), "the home directory"), (mount(tmp_path), "above the home directory"), (mount("/etc"), "the sandbox's image has"), (mount("/opt/claude-sandbox/src"), "the sandbox's image has"),
-                     (mount(home / "none"), "No such file"), (mount("/usr/share/doc", write=True), "read alone"), (mount(home / "b", why="it could not be made: x"), "it could not be made: x")):
-        found, said = fitted(root, monkeypatch, capsys, good, bad)
-        assert found == [{**good, "inside": False}] and bad["path"] in said and why in said, said
-        with pytest.raises(Die) as e:
-            fitted(root, monkeypatch, capsys, good, {**bad, "named": True})
-        assert f"--mount {bad['path']}: " in str(e.value) and why in str(e.value)
+def test_CFG_30_an_import_is_handed_to_the_broker_and_what_was_put_there_is_printed(broker, monkeypatch, capsys):
+    broker.said = ["settings", "project p"]
+    asked = []
+    monkeypatch.setattr(stack.docker_stack, "stack", lambda op, args=None: asked.append((op, args)) or broker.said)
+    handed_over(monkeypatch, {"settings": {}})
+    assert stack.main(["import", "run.sh"]) == 0 and asked == [("import", {"what": {"settings": {}}})] and json.loads(capsys.readouterr().out) == broker.said
 
 
-def test_SEC_122_a_home_that_is_a_link_is_known_by_where_it_really_is(root, monkeypatch, capsys, tmp_path):
-    """Regression: `--mount` with the home's real path had all of it mounted."""
-    home, real = tmp_path / "home", tmp_path / "data/alice"
-    (real / ".local/state/claude-sandbox").mkdir(parents=True)
-    home.symlink_to(real)
-    monkeypatch.setenv("HOME", str(home))
-    for path, why in ((real, "the home directory"), (real.parent, "above the home directory"), (real / ".local/state/claude-sandbox", "the sandbox's own state")):
-        found, said = fitted(root, monkeypatch, capsys, mount(path))
-        assert found == [] and why in said, said
+@pytest.mark.parametrize("op", ["export", "import"])
+@pytest.mark.parametrize("said, why", [(Refused("refused: project q: no; project r: no"), ": project q: no; project r: no\n"), (Failed("nobody answers"), ": nobody answers\n"), (None, "is no ")])
+def test_CFG_32_why_not_is_said_by_the_name_run_sh_has(broker, monkeypatch, capsys, op, said, why):
+    broker.said = said
+    handed_over(monkeypatch, {})
+    assert stack.main([op, "claude-sandbox"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and err.startswith("❌ claude-sandbox: ") and why in err
 
 
-def test_USR_20_what_lies_in_one_that_is_left_out_is_mounted_and_in_one_that_is_mounted_not_twice(root, monkeypatch, capsys, tmp_path):
-    """Regression: what lay in one that was then left out was lost with it, and no warning named it."""
-    home = tmp_path / "home"
-    (home / ".settings/sub").mkdir(parents=True)
-    (home / ".settings.json").write_text("{}")
-    monkeypatch.setenv("HOME", str(home))
-    written, file, sub = mount(home / ".settings", write=True), mount(home / ".settings.json"), mount(home / ".settings/sub")
-    found, said = fitted(root, monkeypatch, capsys, mount(home), written, file, sub, {**sub, "path": str(home / ".settings/elsewhere")})
-    assert {m["path"].removeprefix(str(home)): m["inside"] for m in found} == {"/.settings": False, "/.settings.json": False, "/.settings/sub": True, "/.settings/elsewhere": False}
-    assert f"{home}, which your settings name, is not mounted" in said and ".settings" not in said
-    assert [m["inside"] for m in fitted(root, monkeypatch, capsys, written, {**sub, "named": True})[0]] == [False, False], "`--mount` names it"
+# --- the certificates added to the host (STK-37), and whether all are ready (STK-06) ---------------------------------------------
+
+def test_STK_37_each_file_added_to_the_host_is_read_with_its_path(tmp_path):
+    (tmp_path / "a folder/b").mkdir(parents=True)
+    (tmp_path / "ours.crt").write_bytes(b"\xff1"), (tmp_path / "a folder/b/$x.crt").write_text("2"), (tmp_path / "link.crt").symlink_to("ours.crt"), (tmp_path / "gone.crt").symlink_to("none")
+    of = lambda data: base64.b64encode(data).decode()  # noqa: E731
+    assert stack.added(tmp_path) == {"a folder/b/$x.crt": of(b"2"), "ours.crt": of(b"\xff1"), "link.crt": of(b"\xff1")} and stack.added(tmp_path / "none") == {}
 
 
-def test_USR_20_what_lies_in_one_that_root_leaves_out_is_mounted(root, broker, port, monkeypatch, tmp_path, capsys):
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    handed_over(monkeypatch, mount("/b"), mount("/b/c"), mount("/a"))
-    stack.up(root)
-    handed = lambda: [[m["path"] for m in o["mounts"]] for o in broker.options]  # noqa: E731
-    assert handed() == [["/b", "/a"]] and "/b/c" not in capsys.readouterr().out
-    broker.options.clear()
-    broker.refuses = {"/b": "the image has something of its own there"}
-    handed_over(monkeypatch, mount("/b"), mount("/b/c"), mount("/a"))
-    stack.up(root)
-    said = capsys.readouterr()
-    assert handed() == [["/b", "/a"], ["/b/c", "/a"]] and "/b, which your settings name, is not mounted" in said.err and "/b/c (read alone)" in said.out
-
-
-def test_SEC_122_what_only_root_can_tell_is_left_out_with_a_warning_or_stops_it(root, broker, port, monkeypatch, tmp_path, capsys):
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    broker.refuses = {"/b": "the image has something of its own there"}
-    handed_over(monkeypatch, mount("/a"), mount("/b"))
-    stack.up(root)
-    assert broker.options[-1] == {"environment": "A=1\n", "mounts": [{"path": "/a", "source": "/a", "write": False}]} and broker.ops == ["up", "up"]
-    assert "/b, which your settings name, is not mounted" in capsys.readouterr().err
-    handed_over(monkeypatch, mount("/b", named=True))
-    with pytest.raises(Die, match="--mount /b: .*of its own"):
-        stack.up(root)
-    broker.said = Refused("refused: something else")
-    handed_over(monkeypatch, mount("/a"))
-    with pytest.raises(Refused, match="something else"):
-        stack.up(root)
+def test_STK_37_more_than_640_kib_of_them_stop_it_naming_the_size_and_the_limit(tmp_path):
+    (tmp_path / "a.crt").write_bytes(b"x" * (400 << 10)), (tmp_path / "b.crt").write_bytes(b"x" * (240 << 10))
+    assert len(stack.added(tmp_path)) == 2
+    (tmp_path / "b.crt").write_bytes(b"x" * (300 << 10))
+    with pytest.raises(Die, match="hold 700.0 KiB together, and the sandbox takes 640 KiB at most"):
+        stack.added(tmp_path)
 
 
 def test_STK_06_it_is_waited_for_until_every_container_is_ready_and_those_that_are_not_are_named(root, broker, monkeypatch, capsys):
@@ -386,12 +347,15 @@ CLIENT = {"OAUTH2_PROXY_CLIENT_ID": "id", "OAUTH2_PROXY_CLIENT_SECRET": "secret"
 
 
 @pytest.fixture
-def asked(root, broker, monkeypatch, capsys):
+def asked(root, broker, monkeypatch, capsys, tmp_path):
     """What stack.py answers for `given`, {option: value or values}, each flag called after its option."""
     for name in [n for n in os.environ if n.startswith("OAUTH2_PROXY_")]:
         monkeypatch.delenv(name)
     broker.said = {"options": {"flags": [["--at-port", "1"]]}}
     monkeypatch.setattr(stack, "authorities", lambda: "the host's\n")
+    (tmp_path / "added").mkdir()
+    (tmp_path / "added/a.crt").write_text("x")
+    monkeypatch.setattr(stack, "CERTIFICATES", tmp_path / "added")
 
     def ask(without=(), **given):
         given = {option.replace("__", "."): {"flag": f"--{option}", "values": values if isinstance(values, list) else [values]} for option, values in given.items()}
@@ -409,7 +373,7 @@ def test_SEC_146_a_manifest_that_roots_program_refuses_ends_it_with_what_that_sa
         stack.options(root)
 
 
-ALWAYS = {"flags": [["--at", "h"]], "images": {}, "authorities": "the host's\n"}  # in a clone
+ALWAYS = {"flags": [["--at", "h"]], "certificates": {"a.crt": "eA=="}, "images": {}, "authorities": "the host's\n"}  # in a clone
 
 
 def test_STK_05_STK_28_out_of_the_archive_the_digests_of_its_list_are_among_the_options(asked, root):

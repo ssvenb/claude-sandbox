@@ -9,7 +9,7 @@ import { serve } from '@testing/fixtures';
 const plugin = (over: Partial<PluginManifest>): PluginManifest => ({ name: 'p', settings: [], ...over });
 const sections = [{ key: 'general', title: 'General' }, { key: 'agent', title: 'Agent' }, { key: 'agents', title: 'Agents' }];
 const declared: ProjectConfig = {
-  file: '', exists: true, config: {},
+  exists: true, config: {},
   kernel: { sections, settings: [{ key: 'agent', label: 'Agent', section: 'agent' }, { key: 'memory', label: 'Memory' }] },
   agents: [{ name: 'an-agent', title: 'An Agent', section: 'agents', settings: [{ key: 'model', label: 'Model', section: 'agent' }, { key: 'home', label: 'Home' }] }],
   plugins: [
@@ -159,7 +159,7 @@ describe('SettingsCards', () => {
 
   describe('in a scope', () => {
     const scoped: ProjectConfig = {
-      file: '', exists: true, config: {},
+      exists: true, config: {},
       kernel: { sections, settings: [{ key: 'agent', label: 'Agent', scope: 'project', section: 'agent', type: 'enum', choices: ['an-agent', 'another-agent'], default: 'an-agent' },
         { key: 'memory', label: 'Memory', scope: 'project' }, { key: 'target', label: 'Target', scope: 'role' }] },
       agents: [

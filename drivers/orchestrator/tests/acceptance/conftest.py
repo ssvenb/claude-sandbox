@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from support.harness import load
+from support.harness import REPO, load
 from support.standins import AGENTS, PLUGINS
 
 from acceptance.services import (SANDBOX, Daemon, drop_block, drop_holds, needs_services, new_block,
@@ -21,6 +21,7 @@ integrating = load("drivers/orchestrator/tests/acceptance/integrating.py").integ
 def orchestrator(sb, short_tmp, monkeypatch, request):
     """An orchestrator's integration branch, the whole way (integrating.py), its forge a stand-in provider's (`.provider("forger")`)."""
     shutil.copytree(PLUGINS, sb.tmp / "plugins")
+    shutil.copytree(REPO / "plugins/orchestrator", sb.tmp / "plugins/orchestrator", ignore=shutil.ignore_patterns("tests", "__pycache__"))  # whose switch the role that leads has on
     copy = sb.own_checkout(plugins_dir=sb.tmp / "plugins", agents_dir=AGENTS)
     with integrating(sb, short_tmp, monkeypatch, request, copy) as world:
         yield world

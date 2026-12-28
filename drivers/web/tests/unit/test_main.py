@@ -1,5 +1,4 @@
 """drivers/web/main.py: the names the server answers to, the address runs are told, the server on its port."""
-import os
 import socket
 from types import SimpleNamespace as NS
 
@@ -47,12 +46,11 @@ def uvicorn(monkeypatch):
 def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path, monkeypatch):
     for name in ("SANDBOX_WEB_SUBDOMAINS", "SANDBOX_DEMO_NAME"):
         monkeypatch.delenv(name, raising=False)
-    server = main.serve(0, tmp_path / "projects", "127.0.0.1", ["box.vpn.example"])
+    server = main.serve(0, "127.0.0.1", ["box.vpn.example"])
     try:
-        assert "SANDBOX_PROJECTS_DIR" not in os.environ  # every run.sh it starts finds them in SANDBOX_SETTINGS_DIR (SET-31)
         app = server.uvicorn.config.app
         assert isinstance(app, front.Front) and app.app is main.app and app.c.hosts == server.hosts == {"127.0.0.1", "localhost", "[::1]", "box.vpn.example"}
-        assert (app.c.subdomains, app.c.projects_file) == (False, tmp_path / "projects")
+        assert app.c.subdomains is False
         assert server.uvicorn.config.lifespan == "off" and server.server_address[1] > 0
         server.serve_forever()
         assert server.uvicorn.ran == [[server.sock]] and server.done.is_set()
@@ -61,7 +59,7 @@ def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path,
     finally:
         server.server_close()
     monkeypatch.setenv("SANDBOX_WEB_SUBDOMAINS", "1")  # as the stack starts it behind the sign-in: it takes that one's cookies out
-    server = main.serve(0, tmp_path / "projects")
+    server = main.serve(0)
     server.server_close()
     assert server.uvicorn.config.app.c.subdomains is True
 
@@ -69,7 +67,7 @@ def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path,
 def test_a_server_that_is_a_runs_demo_itself_answers_to_its_own_names_too(uvicorn, tmp_path, monkeypatch):
     """WEB-25: for each name of WEB-242 and WEB-05, none for one under a .domain (WEB-122)."""
     monkeypatch.setenv("SANDBOX_DEMO_NAME", "0a1b2c-5173")
-    server = main.serve(0, tmp_path / "projects", "127.0.0.1", ["a.test", ".example.com"])
+    server = main.serve(0, "127.0.0.1", ["a.test", ".example.com"])
     server.server_close()
     names = {"127.0.0.1", "localhost", "[::1]", "a.test"}
     assert server.uvicorn.config.app.c.hosts == names | {".example.com"} | {f"0a1b2c-5173.{n}" for n in names}
@@ -81,7 +79,7 @@ def test_the_server_listens_on_ipv6_loopback(uvicorn, tmp_path):
         socket.create_server(("::1", 0), family=socket.AF_INET6).close()
     except OSError:
         pytest.skip("this machine has no IPv6 loopback")
-    server = main.serve(0, tmp_path / "projects", "::1")
+    server = main.serve(0, "::1")
     try:
         assert server.sock.family == socket.AF_INET6 and server.server_address[0] == "::1"
         assert server.hosts == {"127.0.0.1", "localhost", "[::1]"}
@@ -118,13 +116,13 @@ def test_a_bind_off_loopback_is_refused_without_insecure_no_login(capsys):
 def test_SEC_127_in_the_stack_it_listens_on_the_interface_it_shares_with_the_web_server_alone(uvicorn, tmp_path, monkeypatch):
     """Whatever --bind and --port say, which are the web server's; and it hands out no page (WEB-343). Here the loopback interface stands for that one."""
     monkeypatch.setattr(main, "PORT", 0)
-    server = main.serve(80, tmp_path / "projects", "192.0.2.1", ["vpn.box"], "lo")
+    server = main.serve(80, "192.0.2.1", ["vpn.box"], "lo")
     try:
         assert server.sock.getsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, 16).rstrip(b"\0") == b"lo" and server.server_address[0] == "0.0.0.0"
         assert {"192.0.2.1", "vpn.box"} <= server.hosts and server.uvicorn.config.app.c.pages is False
     finally:
         server.server_close()
-    server = main.serve(0, tmp_path / "projects")
+    server = main.serve(0)
     server.server_close()
     assert server.uvicorn.config.app.c.pages is True
 

@@ -4,7 +4,7 @@ on this machine. It connects to the services that have jobs for it, takes the jo
 process of its own (the driver interface's job command: `views.py job KIND ARG…`) under a supervisor that ends it with
 everything it started, and sends back what it prints and how it ended (JOB-05). It listens nowhere.
 
-    executor.py          the user's, the container `user-executor` of the stack (JOB-03): its environment is the environment
+    executor.py          the stack's, its container `jobs` (JOB-03): its environment is the environment
                          file's over its image's (JOB-04), its token its own file's (SEC-99): the jobs without a run. It says that it is
                          ready (STK-06) by a file, there while it is connected to each service
     executor.py          a run's, the program of a container of the run's own (JOB-02, SBX-32), handed the token of `executor@<run>` and the run's plan,
@@ -218,13 +218,11 @@ log = get_logger("job executor")
 
 class Kind(NamedTuple):
     """What the executor knows of a kind of job: which services may send it (JOB-09), how many arguments it takes, whether it outlives its
-    service's connection (JOB-08), whether it reads lines from its service (`say`), how many bytes it may write (SVC-43; none: LIMIT), and
-    whether it runs in an empty directory of its own, gone with it."""
+    service's connection (JOB-08), whether it reads lines from its service (`say`), and whether it runs in an empty directory of its own, gone with it."""
     of: tuple
-    args: tuple | range
+    args: tuple
     kept: bool = False
     lines: bool = False
-    limit: int | None = None
     apart: bool = False
 
 
@@ -233,18 +231,17 @@ OF_A_RUN = {  # a run's executor's
     "mint": Kind(("credentials",), (3,)), "provide": Kind(("credentials",), (3,)), "gives": Kind(("credentials",), (2,)),
     "credential-provider": Kind(("credproxy",), (2,)),
 }
-OF_THE_USER = {  # the user's
-    "paths": Kind(("poll",), (0,)), "catalog": Kind(("poll", "credentials"), (1,)), "action": Kind(("poll",), (4,)),
-    "worker": Kind(("poll",), (3,), lines=True), "status": Kind(("poll",), (2,)), "suggest": Kind(("poll",), (2,)),
-    "view-provide": Kind(("credentials",), (4,)),
+OF_THE_STACK = {  # the stack's
+    "catalog": Kind(("poll", "credentials"), (1,), apart=True), "action": Kind(("poll",), (4,), apart=True),
+    "worker": Kind(("poll",), (3,), lines=True, apart=True), "status": Kind(("poll",), (2,), apart=True), "suggest": Kind(("poll",), (2,), apart=True),
+    "view-provide": Kind(("credentials",), (4,), apart=True),
     "agents": Kind(("agent",), (0,)), "agent-signed-in": Kind(("agent",), (1,)), "agent-sign-in": Kind(("agent",), (1,), lines=True),
-    "agent-suggest": Kind(("agent",), (1,)), "agent-models": Kind(("agent",), (2,)), "agent-forget": Kind(("agent",), (2,)),
-    "user-files": Kind(("poll", "credentials", "credproxy", "sandbox"), (0,), lines=True),
-    "user-tree": Kind(("agent",), range(1, 1001), limit=4 << 30), "user-login": Kind(("agent",), (1,), lines=True),
-    "plan": Kind(("sandbox",), (0,)), "settings": Kind(("sandbox",), (0,), lines=True),
+    "agent-suggest": Kind(("agent",), (1,)), "agent-models": Kind(("agent",), (2,), apart=True), "agent-forget": Kind(("agent",), (2,)),
+    "watch": Kind(("poll", "credentials", "credproxy", "sandbox"), (0,), lines=True), "google-check": Kind(("credentials",), (1,)),
+    "plan": Kind(("sandbox",), (0,)), "settings": Kind(("sandbox", "credentials"), (0,), lines=True),
 }
-KINDS = {**OF_A_RUN, **OF_THE_USER}
-USERS = ("poll", "credentials", "credproxy", "agent", "sandbox")  # the services with jobs for the user's executor
+KINDS = {**OF_A_RUN, **OF_THE_STACK}
+STACKS = ("poll", "credentials", "credproxy", "agent", "sandbox")  # the services with jobs for the stack's executor
 RUNS = ("sandbox", "credentials", "credproxy")  # and for a run's
 
 
@@ -396,7 +393,7 @@ class Job:
             if self.over is not None or self.why is not None:  # it is being killed: what it still answers is no answer (SVC-43)
                 return
             self.wrote[which] += len(data)
-            if self.wrote[which] > (limit := self.how.limit or LIMIT):
+            if self.wrote[which] > LIMIT:
                 over = True
             else:
                 over = False
@@ -407,8 +404,7 @@ class Job:
             self.changed.notify_all()
         if over:
             what = "answered" if which == "out" else "wrote to its standard error"
-            most = f"{limit >> 30} GiB" if limit >= 1 << 30 else f"{limit >> 20} MiB"
-            self.kill(Error("too_large", f"the job {what} more than {most}, and was killed"))
+            self.kill(Error("too_large", f"the job {what} more than {LIMIT >> 20} MiB, and was killed"))
 
     def _over(self, status: int | None) -> None:
         with self.changed:
@@ -524,13 +520,13 @@ class Link(threading.Thread):
 
     def start_job(self, start: dict) -> None:
         kind, args = start.get("kind"), start.get("args")
-        how = (OF_A_RUN if self.executor.run else OF_THE_USER).get(kind) if isinstance(kind, str) else None
+        how = (OF_A_RUN if self.executor.run else OF_THE_STACK).get(kind) if isinstance(kind, str) else None
         why = None
         if how is None or self.name not in how.of:  # JOB-09
             why = Error("bad_request", f"there is no job of the kind {kind!r}" if not isinstance(kind, str) or kind not in KINDS else
-                        f"the {self.name} service has no job of the kind {kind} for {'a run' if self.executor.run else 'the user'}'s executor")
+                        f"the {self.name} service has no job of the kind {kind} for {'a run' if self.executor.run else 'the stack'}'s executor")
         elif not isinstance(args, list) or len(args) not in how.args or not all(isinstance(a, str) and "\0" not in a for a in args):
-            takes = f"{how.args[0]} or more" if isinstance(how.args, range) else " or ".join(map(str, how.args))
+            takes = " or ".join(map(str, how.args))
             why = Error("bad_request", f"a job of the kind {kind} takes {takes} arguments, not {args!r}"[:1000])
         elif kind == "stage" and self.executor.stage is not None:  # SBX-26
             why = Error("failed", "a job of the run is still ending")
@@ -556,7 +552,7 @@ class Link(threading.Thread):
 
 
 class Executor:
-    """The user's job executor, or, with the token of `executor@<run>`, that run's."""
+    """The stack's job executor, or, with the token of `executor@<run>`, that run's."""
 
     def __init__(self, token: str, environ: dict):
         self.token, self.environ = token, environ
@@ -565,7 +561,7 @@ class Executor:
         self.status = 0
         self.how = b"kill\n"  # what ends the jobs left as this process ends: `drop` once it is refused (JOB-13)
         self.stage: Job | None = None  # the run's job
-        self.links = [Link(self, name) for name in (RUNS if self.run else USERS)]
+        self.links = [Link(self, name) for name in (RUNS if self.run else STACKS)]
 
     def done(self) -> bool:
         """Whether the run's job has ended, and its service knows: nothing more is asked of any."""
@@ -586,7 +582,7 @@ class Executor:
         """Until it is told to end; a run's, until the run's job has ended, with everything it left (JOB-02)."""
         for link in self.links:
             link.start()
-        log.info(f"takes the jobs of {f'the run {self.run}' if self.run else 'the user'}")
+        log.info(f"takes the jobs of {f'the run {self.run}' if self.run else 'the stack'}")
         ready = False
         while not self.ending.wait(0.1):
             if self.run is None and ready is not (now := all(link.connected.is_set() for link in self.links)):
@@ -620,7 +616,7 @@ def main() -> int:
             log.error(f"cannot start: {e.message}")
             return 1
     else:
-        from interfaces.driver.host import plan  # a run's alone: the user's executor needs none of it
+        from interfaces.driver.host import plan  # a run's alone: the stack's executor needs none of it
         if (planned := plan.handed()) is not None:
             plan.laid_out(planned)
     executor = Executor(own, dict(os.environ))

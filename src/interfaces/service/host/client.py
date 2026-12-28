@@ -28,7 +28,7 @@ from services.interface.wire import ADDRESSES, RUN_ID, SERVICES, TOKEN_VARIABLE,
 # caller checks a run's id with, and what it finds its token in
 
 TIMEOUT = 600.0  # seconds a call's answer may take, at most (SVC-81)
-ELSEWHERE = Path("/run/stack")  # where the user's executor has its token: its home is the user's own (USR-20), and no other container's
+ELSEWHERE = Path("/run/stack")  # where the stack's executor has its token, beside its environment file, and no other container
 _held: dict[str, str] = {}  # the tokens this process was handed, by their identities (hold)
 
 
@@ -39,7 +39,7 @@ def own_token(env=None) -> str | None:
 
 
 def file_token(identity: str, env=None) -> str:
-    """The token of the driver or of the user's executor: the one this process holds (hold), a run's process's, from its container's secret (SEC-116), or
+    """The token of the driver or of the stack's executor: the one this process holds (hold), a run's process's, from its container's secret (SEC-116), or
     from the file that its container has of it (SEC-124): Error where that is not sound (SEC-100)."""
     try:
         its = wire.TOKENS[identity]

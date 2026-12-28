@@ -8,7 +8,7 @@ agent can *use* an upstream API without ever holding the key that authenticates 
 
 Usage: proxy.py [--auth-file FILE] --check <routes.json>   (the routes taken as a start would, then exit)
 
---auth-file is your authentications (~/.config/claude-sandbox/auth.json), where a route's
+--auth-file is the authentications of a run's plan (AUTH-24), where a route's
 `auth.credential` is looked up. It is read by THIS process alone, so a key never enters run.sh's
 environment, where a later plugin's pass_env could forward it into the container; again on every
 request (a new key takes effect at once); and refused unless only its owner can read it.
@@ -87,7 +87,7 @@ STRIP_RESPONSE_HEADERS = {
 
 if os.path.join(SANDBOX, "src") not in sys.path:  # run as a script (--check): the core's packages, from this checkout
     sys.path.insert(0, os.path.join(SANDBOX, "src"))
-from common.host import Repeated, bare_url, get_logger, on_loopback  # noqa: E402, F401
+from common.host import Repeated, bare_url, get_logger, google_account, on_loopback  # noqa: E402, F401
 
 LOG = get_logger("credential proxy")  # its diagnostics (LOG-08): the daemon's, or a --check's
 log = LOG.info  # what a provider (`core`) logs with: a line of its own, at info
@@ -127,7 +127,7 @@ def usable_entry(name: str, entry, usable: tuple = USABLE, required: dict | None
         raise ValueError(f"auth.credential '{name}': {auth_file} has no authentication of that name")
     if entry.get("type") not in usable:
         raise ValueError(f"auth.credential '{name}' is a {entry.get('type')}; a route takes an {', '.join(usable)}")
-    needed = {"api-key": ["key"], "oauth2-client": ["tokenUrl", "clientId", "clientSecret"]} if required is None else required
+    needed = {"api-key": ["key"], "oauth2-client": ["tokenUrl", "clientId", "clientSecret"], "gcp-service-account": ["serviceAccount"]} if required is None else required
     for key in needed.get(entry["type"], []):
         if not entry.get(key):
             raise ValueError(f"auth.credential '{name}' lacks {key}")
@@ -234,7 +234,7 @@ class _Injector:
     the credential it names says how — an api-key as it is (in `header`, else as a bearer token),
     an oauth2-client's or a gcp-service-account's minted token as a bearer token. Or, instead of a
     credential, a `provider` (with its `options`): an agent's or a plugin's code that says itself.
-    `given(name)`: the entry as it is now, {entry, files: {field: base64}, host_files: {variable: base64}} (the daemon's: the user's
+    `given(name)`: the entry as it is now, {entry, files: {field: base64}, google?: {provider, token}} (the daemon's: the stack's
     executor's to say), in place of a file of this process's."""
 
     def __init__(self, spec: dict, provider=None, opener=None, env=None, given=None):
@@ -315,46 +315,27 @@ class _Injector:
 
 
     def _gcp_token(self, entry: dict, found: dict | None = None) -> str:
-        """A Google access token for the entry's `serviceAccount` (none: the host's own account),
-        minted with the entry's credentialFile where it is in place, else the host's application default
-        credentials (`gcloud auth application-default login`). `found`: what came with the entry, these two among it (USR-11); with
-        neither, the host's metadata server is asked alone, and no file looked for.
+        """A Google access token for the entry's `serviceAccount`, minted by having the entry's credential act as it: its uploaded `credentialFile`, or on the
+        sandbox's own identity the credential of USR-12. `found`: what came with the entry, the two among it; without it (a check of the run's) the plan's file.
 
-        The host identity needs roles/iam.serviceAccountTokenCreator on the service account, which
-        in turn holds only the roles the sandbox should have (e.g. storage.objectViewer on one
-        bucket). An optional `accessBoundary` (a Credential Access Boundary, Cloud Storage only)
+        An optional `accessBoundary` (a Credential Access Boundary, Cloud Storage only)
         downscopes the token further via Google's STS, so even a broadly-granted account yields a
-        token good for just the listed buckets/prefixes. Nothing here ever leaves the host.
+        token good for just the listed buckets/prefixes. The credential reaches no container that runs the agent.
         """
         with self._lock:
             if self._token and time.time() < self._expires:
                 return self._token
             # Imported here: only GCP routes need it (tests/e2e runs this file on the image's own python).
-            import google.auth
             import google.auth.exceptions
             import google.auth.transport.requests
-            from google.auth import impersonated_credentials
-            account = entry.get("serviceAccount", "")
-            scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-            file = "" if found else credential_file(self.name)
-            own = tempfile.TemporaryDirectory(prefix="credproxy-", ignore_cleanup_errors=True)  # of the length of this mint (USR-12)
-            try:
-                if found:
-                    held = (found.get("files") or {}).get("credential") or next(iter((found.get("host_files") or {}).values()), None)
-                    creds = _google(held, scopes, found.get("more") or {}, own.name)
-                elif os.path.isfile(file):  # the entry's credentialFile, in place: instead of your login
-                    creds, _ = google.auth.load_credentials_from_file(file, scopes=scopes)
-                else:
-                    creds, _ = google.auth.default(scopes=scopes)
-                if account:
-                    creds = impersonated_credentials.Credentials(source_credentials=creds, target_principal=account,
-                                                                 target_scopes=scopes)
-                creds.refresh(google.auth.transport.requests.Request(session=_session(self.env)))
-            except google.auth.exceptions.GoogleAuthError as e:
-                raise RuntimeError(f"no Google token{' for ' + account if account else ''} "
-                                   f"(gcloud auth application-default login?): {e}") from e
-            finally:
-                own.cleanup()
+            account = entry["serviceAccount"]
+            with tempfile.TemporaryDirectory(prefix="credproxy-", ignore_cleanup_errors=True) as folder:  # of the length of this mint (USR-12)
+                try:
+                    request = google.auth.transport.requests.Request(session=_session(self.env))
+                    creds = google_account.acting_as(account, _held(found, folder) if found else credential_file(self.name), request)
+                    creds.refresh(request)
+                except google.auth.exceptions.GoogleAuthError as e:
+                    raise RuntimeError(f"no Google token for {account} (the check in the web UI's menu General says at which step it ends): {e}") from e
             token = creds.token
             lifetime = int(creds.expiry.replace(tzinfo=datetime.timezone.utc).timestamp() - time.time()) if creds.expiry else 3600
             boundary = self.spec.get("accessBoundary")
@@ -377,50 +358,26 @@ class _Injector:
             self._token = token
             # Renewed 10 minutes before it expires; one of less is minted for each request.
             self._expires = time.time() + lifetime - 600
-            who = account or "the host's Google account"
-            log(f"minted GCP token for {who}{' (downscoped)' if boundary else ''}")
+            log(f"minted GCP token for {account}{' (downscoped)' if boundary else ''}")
             return self._token
 
 
-def _google(held: str | None, scopes: list, more: dict, folder: str):
-    """The credentials a file's content (base64) is, else those of the machine this runs on. `more`: what the further files hold that a federated
-    one names, by those names (USR-12): put in `folder`, a directory for this mint alone, and named there in their place, since
-    Google's library takes paths alone. One that names a file which did not come with it is not minted by: that is the user's, not this service's (USR-01)."""
-    import google.auth
-    import google.auth.compute_engine
-    if held is None:
-        return google.auth.compute_engine.Credentials(scopes=scopes)
-    try:
-        info = json.loads(base64.b64decode(held))
-    except ValueError:
-        raise RuntimeError("no Google token: the credentials file is not JSON") from None  # it says no more: it holds a secret
-    if isinstance(info, dict) and isinstance(source := info.get("credential_source"), dict):
-        there = {path: os.path.join(folder, f"{n}") for n, path in enumerate(more)}
+def _held(found: dict, folder: str) -> str:
+    """Google's library takes paths alone: the credential that came with an entry, put into `folder`, a directory for one mint; on the sandbox's own identity (USR-12) with its signed token."""
+    file, token, google = f"{folder}/credential", f"{folder}/token", found.get("google") or {}
+    data = base64.b64decode((found.get("files") or {}).get("credential") or "")
+    if not data and google.get("token"):
+        data = google_account.federated(google["provider"], token)
+        _write(token, google["token"].encode())
+    if not data:
+        raise RuntimeError("no Google token: the authentication has no credential")
+    _write(file, data)
+    return file
 
-        def named(path):
-            if path not in there:
-                raise RuntimeError(f"no Google token: the credential names the file {path}, which did not come with it")
-            return there[path]
-        texts = {path: base64.b64decode(data) for path, data in more.items()}
-        if "executable" in source:
-            raise RuntimeError("no Google token: the credential takes its token from a program, which is not here")
-        if source.get("file"):
-            source["file"] = named(source["file"])
-        if isinstance(certificate := source.get("certificate"), dict):
-            # The default configuration's place is the user's: it is the one that came which names a certificate.
-            pairs = certificate.get("certificate_config_location") or next((p for p, text in texts.items() if b'"cert_configs"' in text), None)
-            certificate.pop("use_default_certificate_config", None)
-            certificate["certificate_config_location"] = named(pairs)
-            if certificate.get("trust_chain_path"):
-                certificate["trust_chain_path"] = named(certificate["trust_chain_path"])
-            found = json.loads(texts[pairs])
-            workload = found["cert_configs"]["workload"]
-            workload.update({k: named(workload[k]) for k in ("cert_path", "key_path")})
-            texts[pairs] = json.dumps(found).encode()
-        for path, data in texts.items():
-            with open(os.open(there[path], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
-                f.write(data)
-    return google.auth.load_credentials_from_dict(info, scopes=scopes)[0]
+
+def _write(file: str, data: bytes) -> None:
+    with open(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+        f.write(data)
 
 
 def _session(env):

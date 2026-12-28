@@ -7,6 +7,6 @@ export COPILOT_HOME="$HOME/.copilot"
 mkdir -p "$COPILOT_HOME"
 
 # Blanket folder trust, matching launch.sh's --allow-all — otherwise the CLI opens with a "do you
-# trust the files in this folder?" prompt that stalls an unattended run. An env var rather than
-# $COPILOT_HOME/config.json, which agent.py may have bind-mounted from the host.
+# trust the files in this folder?" prompt that stalls an unattended run. An env var, so that
+# $COPILOT_HOME/config.json is the agent's alone.
 export COPILOT_ALLOW_ALL=true

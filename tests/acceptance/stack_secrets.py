@@ -1,6 +1,6 @@
 """Where the keys and tokens of the services' stack are to be found, on a host of the test's own (stack_host.py), for test_stack_secrets.py and test_stack_run_sh.py (REQUIREMENTS.md › Services › The services' containers: STK-29; SECURITY.md: SEC-99, SEC-124, SEC-125).
 
-    secrets_of(host, **more)       {"the service key" | "the driver's token" | "the user's executor's token": the forms in which a text or a file may hold it}, and `more` (what: a text)
+    secrets_of(host, **more)       {"the service key" | "the driver's token" | "the stack's executor's token": the forms in which a text or a file may hold it}, and `more` (what: a text)
     on_the_host(host, secrets)     {file of the host: which of them it holds}, each file looked at by itself; not what lies in Docker's own directory, and of what is mounted nowhere else than where it lies
     of_processes(host, secrets)    {"<pid> <file>": which of them} of the environments and command lines of all processes of the host that are in no container
     in_container(host, name, secrets)   {file: which of them} of what a container has mounted and of its /run, /tmp and home
@@ -12,7 +12,7 @@ import json
 
 from acceptance.stack_host import service_key, token
 
-KEY, DRIVER, EXECUTOR = "the service key", "the driver's token", "the user's executor's token"
+KEY, DRIVER, EXECUTOR = "the service key", "the driver's token", "the stack's executor's token"
 
 SEARCH = r"""
 import json, os, stat, sys

@@ -50,7 +50,7 @@ PROJECT = "claude-sandbox"
 OF_PROJECT = "com.docker.compose.project"
 KIND = "claude-sandbox.kind"  # what a container of the sandbox's own is
 SERVICES = ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "delegation", "poll")
-BESIDE = "web|web-server|sign-in|orchestrator|sweep|user-executor"  # the stack's containers that are no service's (STK-30)
+BESIDE = "web|web-server|sign-in|orchestrator|sweep|jobs"  # the stack's containers that are no service's (STK-30)
 SERVICES_NAME = re.compile(rf"([0-9a-f]{{12}}_)?{PROJECT}-({'|'.join(SERVICES)}|{BESIDE})-[0-9]+\Z")
 
 # The home directory of whoever a container from the sandbox's own images runs as (STK-40).
@@ -305,12 +305,14 @@ OPS = {
     "host.info": {},
     # The stack (SEC-108): root's own compose file, and nothing of the caller's but the name of a container in it and the stack's options (STK-28), of
     # which stack.py says what each may be (SEC-122). The broker answers these on a socket of their own alone (STACK, SEC-123).
-    "stack.up": {"mounts": (_option("mounts", list), None), "environment": (_option("environment", str), None),
+    "stack.up": {"certificates": (_option("certificates", dict), None), "environment": (_option("environment", str), None),
                  "without": (_option("without", list), None), "flags": (_option("flags", list), None),
                  "images": (_option("images", dict), None), "authorities": (_option("authorities", str), None)},  # and the published driver's, called after it: check()
     "stack.restart": {"container": (_str(NAME, "container"), REQUIRED)},
     "stack.status": {},
     "stack.token": {},
+    "stack.export": {},
+    "stack.import": {"what": (_option("what", dict), REQUIRED)},  # data alone, handed on to the services that keep it (SEC-108)
 }
 STACK = tuple(op for op in OPS if op.startswith("stack."))
 # The ops that stream: the caller's input in, the output out, then an exit status.

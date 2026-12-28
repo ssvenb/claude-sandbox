@@ -12,7 +12,7 @@ import threading
 import time
 
 from common.host import SANDBOX, Repeated, warning
-from orchestration.host.image import (AGENT_LABEL, FILE_LABEL, HOST_LABEL, KIND_LABEL, LABEL as INPUTS_LABEL, NAME_LABEL,
+from orchestration.host.image import (AGENT_LABEL, HOST_LABEL, KIND_LABEL, LABEL as INPUTS_LABEL, NAME_LABEL,
                                       OWNER, inputs as image_inputs, sign_in_tag, tag as image_tag)
 from orchestration.host.runtime import NotFound, PortError
 from services.interface.wire import Error
@@ -69,27 +69,20 @@ def kept(build_args: list[str], keep, images: list) -> list[str]:
     return out
 
 
-def owner_of(env: dict) -> tuple[str, str, str, str]:
-    """Whose image a run of this environment has (INST-33): (its agent, "project" or "group", that one's name, the project's file or ""). One image per
-    agent and project, a group's run its own; a group's run on a project has the project's. The file is a text here: it says which project of
-    that name it is."""
+def owner_of(env: dict) -> tuple[str, str, str]:
+    """Whose image a run of this environment has (INST-33): (its agent, "project" or "group", that one's name). One image per
+    agent and project, a group's run its own; a group's run on a project has the project's."""
     file = env.get("PROJECT_CONFIG_FILE") or ""
     if not file:
-        return env.get("AGENT", ""), "group", env.get("SANDBOX_GROUP", ""), ""
-    return env.get("AGENT", ""), "project", os.path.basename(file).removesuffix(".json"), os.path.normpath(file)
+        return env.get("AGENT", ""), "group", env.get("SANDBOX_GROUP", "")
+    return env.get("AGENT", ""), "project", os.path.basename(file).removesuffix(".json")
 
 
-def still_there(known: dict, kind: str, name: str, file: str = "") -> bool:
+def still_there(known: dict, kind: str, name: str) -> bool:
     """Whether the project or project group an image was built for is still there, by what the driver of the last run said of them (`known`,
-    INST-136): {projects, groups: their names, null where they cannot be read; projects_dir?: where the projects' files are; files?: {a project's file
-    elsewhere: whether it is there}}. One it can say nothing of is taken to be there."""
+    INST-136): {projects, groups: their names, null where they cannot be read}. One it can say nothing of is taken to be there."""
     names = known.get("projects" if kind == "project" else "groups")
-    if names is None:
-        return True
-    where = known.get("projects_dir")
-    if kind == "project" and file and where and os.path.dirname(file) != where:
-        return (known.get("files") or {}).get(file, True)
-    return name in names
+    return names is None or name in names
 
 
 class Gone(Exception):
@@ -100,7 +93,7 @@ def image(ask, env: dict, build: list[str], known: dict, tell, gone) -> int:
     """The image of a run of the environment `env`, built with BUILD of it and `build`, the run's hooks' (`--build-arg NAME=VALUE` pairs), unless nothing
     it is built from changed: 0, or the exit status of a build that failed. `ask(op, args, …)`: the runtime port; `known`: still_there()'s;
     `tell(data)`: what the run's user is told; Gone once `gone()`."""
-    agent, kind, name, file = owner_of(env)
+    agent, kind, name = owner_of(env)
     tag = image_tag(agent, kind, name)
 
     def line_told(line: str) -> None:
@@ -128,7 +121,7 @@ def image(ask, env: dict, build: list[str], known: dict, tell, gone) -> int:
             building = time.monotonic()
             built = ask("image.build", {
                 "name": tag, "context": str(SANDBOX), "newest_bases": True,
-                "labels": {INPUTS_LABEL: digest, AGENT_LABEL: agent, KIND_LABEL: kind, NAME_LABEL: name, **({FILE_LABEL: file} if file else {}),
+                "labels": {INPUTS_LABEL: digest, AGENT_LABEL: agent, KIND_LABEL: kind, NAME_LABEL: name,
                            **{arg_label(k): v for k, v in pairs(build_args) if k in KEPT}},
                 "args": dict(pairs(build_args))}, said=lambda _, data: tell(data), gone=gone)["exit"]
             if gone():
@@ -208,7 +201,7 @@ def remove_old(ask, env: dict, known: dict, tell) -> None:
                 continue
             owner = (labels.get(AGENT_LABEL), labels.get(KIND_LABEL), labels.get(NAME_LABEL))
             if None in owner or image_tag(*owner) not in i["names"] \
-                    or owner[1:] != owner_of(env)[1:3] and not still_there(known, *owner[1:], labels.get(FILE_LABEL, "")):
+                    or owner[1:] != owner_of(env)[1:] and not still_there(known, *owner[1:]):
                 old.append(i["id"])
         if old:
             ask("image.remove", {"ids": old})
@@ -367,7 +360,7 @@ class Carried:
                 **{name: env[name] for name in CORE if env.get(name)}, "ENABLED_PLUGINS": env.get("ENABLED_PLUGINS", "")}
         self._kept("starting")
         self.service.start_agents(self.run, {
-            **handed, "name": self.name, "image": image_tag(*owner_of(env)[:3]), "env": {**core, **handed["env"], **own["env"]},
+            **handed, "name": self.name, "image": image_tag(*owner_of(env)), "env": {**core, **handed["env"], **own["env"]},
             "mounts": [*handed["mounts"], own["mount"], {"source": {"secret": f"credentials/{self.run.id}"}, "target": CREDENTIALS, "readonly": True}],
             "networks": [own["network"], {"name": way_out}], "input": True, "terminal": self.tty, "host_services": True,
             "reaper": True})  # an init process as its PID 1 reaps orphans (AGT-89)

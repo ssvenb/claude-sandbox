@@ -144,6 +144,8 @@ def integrating(sb, short_tmp, monkeypatch, request, copy, group=None, **environ
         system = settings / "settings.json"
         known = json.loads(system.read_text()) if system.exists() else {}
         system.write_text(json.dumps({**known, "groups": ["work"]}))
+        if daemon is not None:
+            daemon.enter()
     w.write = write
     write()
 
@@ -180,6 +182,7 @@ def integrating(sb, short_tmp, monkeypatch, request, copy, group=None, **environ
         on = started_on["project"]
         # A second project of the group, shop, to see the integration branch on any other project.
         (settings / "projects/shop.json").write_text(json.dumps({"group": "work", "repo": f"https://github.com/{OWNER}/shop"}))
+        write()
         kept = home / ".local/state/claude-sandbox/runs" / f"{RUN_ID}.json"
         kept.parent.mkdir(parents=True, exist_ok=True)
         kept.write_text(json.dumps({"agent": AN_AGENT, "profile": "", "created": RUN_DATE, "branch": INTEGRATION}))

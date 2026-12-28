@@ -1,12 +1,15 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › ca-certs (CA-02..CA-05): the host stage (plugin.py)
-on its certificates directory (CA_CERTS_DIR), what it hands the sandbox (its certificates as
+on the certificates that install.sh handed over from the host (STK-37: the plan's, USR-03, in the directory that HANDED names), what it hands the sandbox (its certificates as
 files at /opt/ca-certs, PLG-70) and the image build (the EXTRA_CA_CERTS build arg, which the Dockerfile folds into the
 build's trust store), and its root stage (root-init.sh) as the boot sources it, the container's paths
 swapped for the test's own and update-ca-certificates a stand-in that records it ran."""
+import json
 import subprocess
 
 import pytest
 from support.harness import REPO
+
+HANDED = "SANDBOX_HOST_CERTIFICATES"  # the variable by which a run whose plugin asks for the host's certificates has the directory of its plan with them, each at its name (USR-03)
 
 BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 CONTAINER_DIR = "/opt/ca-certs"
@@ -81,14 +84,14 @@ def test_CA_02_certificates_whose_files_differ_in_their_extension_or_have_odd_na
     pass_files takes none such (PLG-70, CRED-04: a space, a letter that is not ASCII)."""
     certificate(certs / "pem.pem", "Same Stem CA", sb)
     certificate(certs / "Büro Root CA.crt", "Odd Name CA", sb)
-    run = sb.plugin("ca-certs", CA_CERTS_DIR=certs).ok()
+    run = sb.plugin("ca-certs", **{HANDED: certs}).ok()
     assert handed(sb, run) == ["DER CA", "Odd Name CA", "PEM CA", "Same Stem CA"]
 
 
 def test_CA_02_the_image_build_gets_every_certificate_pem_and_der(sb, certs):
     """CA-02: the image build's trust store gets every certificate of the directory, the PEM one and
     the DER one alike, as one PEM bundle (EXTRA_CA_CERTS)."""
-    run = sb.plugin("ca-certs", CA_CERTS_DIR=certs).ok()
+    run = sb.plugin("ca-certs", **{HANDED: certs}).ok()
     assert sorted(subjects(run.builds["EXTRA_CA_CERTS"])) == ["DER CA", "PEM CA"]
 
 
@@ -100,16 +103,20 @@ def test_CA_02_the_image_build_folds_the_bundle_into_its_trust_store():
     assert "update-ca-certificates" in dockerfile[arg:dockerfile.index("\n\n", arg)]
 
 
-def test_CA_02_unset_the_directory_is_the_hosts_store(sb):
-    """CA-02: with no CA_CERTS_DIR the directory is /usr/local/share/ca-certificates: its certificates are
-    handed over, or, where it holds none, it is named in the refusal (CA-04)."""
-    run = sb.plugin("ca-certs", CA_CERTS_DIR=None)
-    if run.code == 0:
-        named = subprocess.run(["sh", "-c", f'for f in {STORE}/*; do [ -f "$f" ] || continue; openssl x509 -in "$f" 2>/dev/null || '
-                                'openssl x509 -inform DER -in "$f" 2>/dev/null; done; true'], capture_output=True, text=True, check=True).stdout
-        assert handed(sb, run) == sorted(subjects(named))
-    else:
-        assert STORE in run.err, run.err
+def test_CA_02_a_certificate_in_a_directory_of_the_hosts_is_handed_too(sb, certs):
+    """CA-02, STK-37: a certificate that lies in a directory of the host's directory was handed over with its name there, `sub/pem.crt`: it is installed like the others, also where it is another of the same name."""
+    (certs / "sub/deeper").mkdir(parents=True)
+    certificate(certs / "sub/pem.crt", "Sub CA", sb)
+    certificate(certs / "sub/deeper/pem.crt", "Deeper CA", sb)
+    run = sb.plugin("ca-certs", **{HANDED: certs}).ok()
+    assert handed(sb, run) == sorted(subjects(run.builds["EXTRA_CA_CERTS"])) == ["DER CA", "Deeper CA", "PEM CA", "Sub CA"]
+
+
+def test_CA_02_USR_03_the_manifest_asks_for_the_hosts_certificates_and_has_no_directory_to_set():
+    """CA-02, USR-03: `"hostCertificates": true`, by which a run's plan has them; no setting names a directory of the host's, nor does `hostFiles`."""
+    manifest = json.loads((REPO / "plugins/ca-certs/plugin.json").read_text())
+    assert manifest.get("hostCertificates") is True, f"USR-03: the manifest does not ask for the host's certificates: {sorted(manifest)}"
+    assert "hostFiles" not in manifest and not [f["key"] for f in manifest.get("settings", []) if f.get("type") == "path"], f"CA-02: it names a directory of the host's: {manifest}"
 
 
 def test_CA_02_the_root_stage_installs_every_certificate_pem_and_der_into_the_trust_store(sb, certs):
@@ -138,46 +145,27 @@ def test_CA_03_the_container_points_node_python_and_openssl_at_the_trust_stores_
 
 # --- CA-04 -----------------------------------------------------------------------------------------
 
-def test_CA_04_a_certificates_directory_that_is_not_there_stops_the_run_naming_it(sb):
-    """CA-04: CA_CERTS_DIR names nothing: the run stops, the error naming the directory."""
-    missing = sb.tmp / "no-such-dir"
-    run = sb.plugin("ca-certs", CA_CERTS_DIR=missing)
-    assert run.code != 0
-    assert str(missing) in run.err, run.err
-
-
-def test_CA_04_a_certificates_directory_that_is_a_file_stops_the_run_naming_it(sb, certs):
-    """CA-04: CA_CERTS_DIR names a file (a certificate even), not a directory: the run stops, naming it."""
-    run = sb.plugin("ca-certs", CA_CERTS_DIR=certs / "pem.crt")
-    assert run.code != 0
-    assert str(certs / "pem.crt") in run.err, run.err
-
-
-@pytest.mark.parametrize("contents", ["empty", "not certificates", "a subdirectory only"])
-def test_CA_04_a_directory_without_a_certificate_stops_the_run_naming_it(sb, certs, contents):
-    """CA-04: a directory holding no file openssl reads as a certificate (nothing, files that are no
-    certificate, a certificate only in a subdirectory): the run stops, the error naming the directory."""
-    d = sb.tmp / "nothing"
-    d.mkdir()
-    if contents == "not certificates":
-        (d / "README").write_text("not a certificate\n")
-        (d / "key.pem").write_bytes((sb.tmp / "PEM CA.key").read_bytes())
-    elif contents == "a subdirectory only":
-        (d / "sub").mkdir()
-        (d / "sub/pem.crt").write_bytes((certs / "pem.crt").read_bytes())
-    run = sb.plugin("ca-certs", CA_CERTS_DIR=d)
-    assert run.code != 0, run.out
-    assert str(d) in run.err, run.err
+@pytest.mark.parametrize("contents", ["nothing", "an empty directory", "files that are none"])
+def test_CA_04_without_a_certificate_handed_over_the_run_stops_naming_where_they_go_and_install_sh(sb, certs, contents):
+    """CA-04: install.sh handed over nothing (the run is handed no directory), or no file openssl reads as a certificate: the run stops with a message that names the host's directory and `./install.sh`, whatever that directory holds where the code runs."""
+    there = sb.tmp / "nothing"
+    there.mkdir()
+    if contents == "files that are none":
+        (there / "README").write_text("not a certificate\n")
+        (there / "key.pem").write_bytes((sb.tmp / "PEM CA.key").read_bytes())
+    run = sb.plugin("ca-certs", **({} if contents == "nothing" else {HANDED: there}))
+    assert run.code != 0, f"CA-04: the run goes on: {run.out}"
+    assert STORE in run.err and "./install.sh" in run.err, f"CA-04: it does not name {STORE} and ./install.sh: {run.err}"
 
 
 # --- CA-05 -----------------------------------------------------------------------------------------
 
 def test_CA_05_the_host_stage_skips_a_file_that_is_no_certificate_with_a_warning_naming_it(sb, certs):
-    """CA-05: a file of the directory that is no certificate: a warning naming the file, the run goes
+    """CA-05: a file that install.sh handed over that is no certificate: a warning naming the file, the run goes
     on, and the image build and the container get the others."""
     (certs / "notes.txt").write_text("not a certificate\n")
-    run = sb.plugin("ca-certs", CA_CERTS_DIR=certs).ok()
-    assert str(certs / "notes.txt") in run.err, run.err
+    run = sb.plugin("ca-certs", **{HANDED: certs}).ok()
+    assert "notes.txt" in run.err, run.err
     assert handed(sb, run) == ["DER CA", "PEM CA"]
     assert sorted(subjects(run.builds["EXTRA_CA_CERTS"])) == ["DER CA", "PEM CA"]
 

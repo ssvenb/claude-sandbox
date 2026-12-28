@@ -89,7 +89,7 @@ def test_VM_58_SBX_39_it_starts_the_runs_broker_as_a_process_of_its_own_that_ser
     [(name, command, files, serves)] = run.asked
     assert (name, command[0], serves) == ("broker", "host/broker.py", plugin.PORT) and option(run, "--port") == str(plugin.PORT)
     assert (REPO / "plugins/gcp-vm" / command[0]).stat().st_mode & 0o111
-    assert files == ("GCP_VM_CREDENTIAL_FILE", "GOOGLE_APPLICATION_CREDENTIALS")  # VM-59
+    assert files == ("GCP_VM_CREDENTIAL_FILE",)  # VM-59
     assert (option(run, "--run-id"), option(run, "--project"), option(run, "--region"), option(run, "--service-account")) == ("abc123", "p", fake.REGION, SA)
     assert run.passed == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}  # VM-101: nothing of the broker
     assert "one n2-standard-4 VM on demand in p/europe-west4" in capfd.readouterr().out
@@ -224,7 +224,8 @@ def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(sb, started):
     env = {"SANDBOX_SETTINGS_DIR": str(sb.tmp), "GCP_VM_AUTH": "vms", "GCP_VM_VM_AUTH": "reader"}
     host_auth.apply_auth(env, [("gcp-vm", json.loads((REPO / "plugins/gcp-vm/plugin.json").read_text())["settings"])])
     assert env["GCP_VM_SERVICE_ACCOUNT"] == SA and env["GCP_VM_SERVICE_ACCOUNT_VM"] == reader
-    run = started(**env)
+    assert env["GCP_VM_CREDENTIAL_FILE"] == f"{sb.tmp}/auth-files/vms/credential"  # USR-12: the plan has it there
+    run = started(**{**env, "GCP_VM_CREDENTIAL_FILE": __file__})
     assert option(run, "--service-account") == SA and option(run, "--vm-service-account") == reader
 
 

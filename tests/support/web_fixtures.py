@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-from support import plans
+from support import daemons, plans
 from support.harness import REPO, checkout, fake_engine
 from support.standins import AN_AGENT, beside, pages_driver
 
@@ -141,6 +141,7 @@ def session_daemon(monkeypatch, request):
     for name, value in docker.named.items():  # its own environment's say (RTM-02), which is this process's
         monkeypatch.setenv(name, value)
     served = session_daemon_.Sandbox()
+    let_go = daemons.following(served)
     env = {"HOME": str(home), "PATH": os.environ["PATH"], ADDRESSES: os.environ[ADDRESSES]}
     served.address = wire.address("sandbox", env)  # the test's own port, not its manifest's (SVC-71)
     served.start(env)
@@ -156,6 +157,7 @@ def session_daemon(monkeypatch, request):
     yield served
     sessions.following.set()  # a server that followed it (restore()) stops
     served.stop()
+    let_go()
     standing.__exit__(None, None, None)
     shutil.rmtree(home, ignore_errors=True)
     if block is not None:

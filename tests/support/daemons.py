@@ -115,6 +115,35 @@ def serve(env, monkeypatch):
     assert until(ended, 20, 0.01), "a service of the test's goes on after it"
 
 
+def followers(service) -> list:
+    """The threads in which the sandbox service `service` follows the containers there are, and connects them."""
+    return [t for t in threading.enumerate() if getattr(getattr(t, "_target", None), "__self__", None) is service.contained]
+
+
+def following(service):
+    """For a sandbox service of this process on a stand-in Docker, before it starts: what lets go of that Docker, called once the service is stopped and before the
+    Docker is; one that follows it still says that it is gone, in the middle of another test. Its `.streams`: what the service follows."""
+    streams, real = [], service._ask
+
+    def ask(op, args, **how):
+        answer = real(op, args, **how)
+        if op == "workload.watch":
+            streams.append(answer)
+        return answer
+    service._ask = ask
+
+    def ended() -> bool:
+        service.contained.reached.set()
+        for stream in list(streams):
+            stream.close()
+        return not followers(service)
+
+    def let_go():
+        assert until(ended, 20, 0.01), "the service follows its containers still"
+    let_go.streams = streams
+    return let_go
+
+
 class Played:
     """A job executor (acceptance/services.py's) that answers each job by calling `answer(start)`, `start` being what it
     was handed: the value the job prints, or a pair of it and what the job writes to its standard error; SystemExit(why) as a job that fails so; an Error as one the executor killed or

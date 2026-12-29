@@ -4,7 +4,7 @@
 running sessions and projects, › Dashboard: plugin-provided project content, › Session chat, › Session
 start-up, › Side chats, › Layout and appearance and › Session lifecycle (SPEC-41). A situation is one
 event of the web UI: the start box used, an issue's **Resolve**, a pull request placed on the
-dashboard, a file's diff opened in a tab of its own, a panel laid out, a model picked in the composer, or a session opened, stopped,
+dashboard, a file's diff opened in a tab of its own, a panel laid out, a model picked in the composer, the WebSocket of a session's events closed, or a session opened, stopped,
 deleted, resumed or found when the server starts.
 
 Each transition is labelled with its trigger and the requirements whose clauses give it.
@@ -143,6 +143,31 @@ stateDiagram-v2
     PanelTab --> [*]
     Beside --> [*]
     NoSession --> [*]
+```
+
+## A session's events in its tab
+
+```mermaid
+stateDiagram-v2
+    state "WebSocket open, snapshot then events" as Open
+    state "WebSocket lost" as Lost
+    state "No further WebSocket, Session ended shown" as Over
+    state "No such session said, or the tab closed" as Gone
+    state "Tab goes on to the resumed session" as Next
+
+    [*] --> Open : the tab opened, the server has the session (WEB-345)
+    [*] --> Gone : the server does not have it, code 4404 (WEB-348, WEB-351)
+    Open --> Open : an event, or a keepalive every 15 s (WEB-345, WEB-346)
+    Open --> Lost : closed with another code than 4404 (WEB-350)
+    Lost --> Lost : a try fails, the next within 5 s (WEB-350)
+    Lost --> Open : opened anew, drawn from its snapshot (WEB-350, WEB-345)
+    Lost --> Gone : opened anew, code 4404 (WEB-348, WEB-351)
+    Lost --> Next : opened anew, code 4404, the tab has just resumed the session (WEB-351)
+    Open --> Over : the session has ended (WEB-139, WEB-350)
+    Open --> [*] : the tab closed, the server lets go of the events within 15 s (WEB-347)
+    Over --> [*]
+    Gone --> [*]
+    Next --> [*]
 ```
 
 ## A session's lifecycle

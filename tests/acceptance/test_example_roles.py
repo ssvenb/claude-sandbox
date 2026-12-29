@@ -37,6 +37,11 @@ def close(text, anchor, *patterns, span=400) -> list:
     return min(lacks, key=len) if lacks else [anchor]
 
 
+def sentences(name, *patterns) -> list:
+    """The sentences of the role's briefing, each within its bullet, that have all of the patterns."""
+    return [x for p in _paragraphs(name) for x in re.split(r"(?<=[.;])\s", p) if all(re.search(w, x) for w in patterns)]
+
+
 # "You will be messaged that …": what a role's triggers send it (ORC-269, ORC-272).
 MESSAGED = r"\b(you are|you're|you will be|you'll be|it is|it will be|until|once|when) (messaged|sent a message)\b|\bmessaged (that|with|when)\b"
 
@@ -99,6 +104,8 @@ def test_orc_121_the_example_lead_starts_the_reviewer_only_once_the_tests_are_va
     missing = close(_briefing("lead"), r"\bstart a `?reviewer`? session on (the|that) draft pull request", r"\bquality[- ]engineer",
                     r"\bvalidat|\bmiss(es|ing|ed)?\b", r"\bhead commit\b", r"\bresults?\b", r"\btask\b", span=700)
     assert not missing, f"ORC-121: {missing}"
+    assert sentences("lead", r"\bstart a `?reviewer`? session\b", r"\bquality[- ]engineer\b", r"\b(no|not|none|nothing)\b[^.;]*\bmiss"), \
+        "ORC-121: the reviewer does not wait for the quality engineer to report no requirement that the code misses"
 
 
 def test_orc_139_the_example_lead_hands_the_first_draft_of_the_acceptance_tests_to_the_coder():
@@ -107,8 +114,10 @@ def test_orc_139_the_example_lead_hands_the_first_draft_of_the_acceptance_tests_
     b = _briefing("lead")
     missing = close(b, r"`quality-engineer` session", r"\brequirements engineer's branch\b", r"\bacceptance tests\b")
     assert not missing, f"ORC-139: {missing}"
-    missing = close(b, r"\bfirst draft\b", r"\bhead commit\b", r"\bacceptance tests\b", r"\bcoder\b")
-    assert not missing, f"ORC-139: {missing}"
+    assert sentences("lead", r"\b(tasks?|hand|pass|give|tell)\b", r"\bfirst draft\b", r"\bhead commit\b", r"\bacceptance tests\b"), \
+        "ORC-139: the head commit and the acceptance tests, as a first draft, are not handed on"
+    assert [p for p in _paragraphs("lead") if re.search(r"\bcoder\b", p) and re.search(r"\bfirst draft\b", p) and re.search(r"\bhead commit\b", p)], \
+        "ORC-139: they are not handed to the coder"
 
 
 def test_orc_308_the_example_lead_has_the_quality_engineer_validate_its_tests_before_the_reviewer():
@@ -118,6 +127,8 @@ def test_orc_308_the_example_lead_has_the_quality_engineer_validate_its_tests_be
                     r"\bgreen ci\b", r"\breviewer\b", r"\bbefore\b|\bonly (then|once|after)\b", r"\brunning\b",
                     r"`resume_session`", r"\bended\b", span=700)
     assert not missing, f"ORC-308: {missing}"
+    assert sentences("lead", r"\bvalidat", r"\b(once|when|after)\b[^.;]*\bcoder\b[^.;]*\bgreen ci\b", r"\breviewer\b"), \
+        "ORC-308: not once the coder has reported green CI, and before the reviewer"
 
 
 def test_orc_308_the_example_lead_hands_a_missed_requirement_to_the_coder_and_has_the_tests_validated_again():
@@ -126,6 +137,7 @@ def test_orc_308_the_example_lead_hands_a_missed_requirement_to_the_coder_and_ha
     missing = close(_briefing("lead"), r"\bmiss(es|ing|ed)?\b[^.;]{0,40}\brequirement|\brequirement[^.;]{0,40}\bmiss(es|ing|ed)?\b",
                     r"\bcoder\b", r"\bvalidat", r"\bagain\b", r"\bfix", r"\bgreen ci\b", r"\buntil\b", span=600)
     assert not missing, f"ORC-308: {missing}"
+    assert sentences("lead", r"\bmiss", r"\b(hand|pass|give|send|tell|forward)\b[^.;]*\bcoder\b"), "ORC-308: the miss is not handed to the coder session"
 
 
 def test_orc_140_the_example_lead_passes_the_quality_engineers_new_head_commit_to_the_coder_and_a_started_reviewer():
@@ -360,7 +372,9 @@ def test_orc_134_the_example_quality_engineers_tests_cause_no_import_error_and_n
     """ORC-134 (changed): no import or collection error, on the code without the requirement either; whether
     they fail on that code is not to be checked."""
     b = _briefing("quality-engineer")
-    assert re.search(r"\b(import or collection|collection or import) error", b), "ORC-134: no import or collection error"
+    assert sentences("quality-engineer", r"\b(no|not|none|never)\b[^.;]*\b(import or collection|collection or import) error",
+                     r"\bwithout the requirement\b|\bbefore the code\b|\bcode as it is\b"), \
+        "ORC-134: no import or collection error, on the code without the requirement either"
     assert re.search(r"\b(not|never|without|no need to)\b[^.;:]{0,60}\b(check|prove|verify|confirm|show|test)(ing)?\b[^.;:]{0,20}\b(whether|that|if)\b[^.;:]{0,40}\bfail", b), \
         "ORC-134: it is not told to leave unchecked whether they fail on the code without the requirement"
 
@@ -395,6 +409,9 @@ def test_orc_136_the_example_quality_engineers_final_message_names_its_tests_and
     for what in ("head commit", r"\bci run\b", "acceptance test", r"\bvalidat", r"\bpass(ed|es)?\b", r"\blocal(ly)?\b",
                  r"\bmiss(es|ing|ed)?\b", r"\bwhy\b|\breason\b|\bwhat else\b"):
         assert re.search(what, final), (what, final)
+    assert [p for p in _paragraphs("quality-engineer") if re.search(r"\bfinal message\b", p) and re.search(r"\bvalidat", p)
+            and re.search(r"\bmiss(es|ing|ed)?\b[^.;]*\brequirement", p) and re.search(r"\bwhat else\b|\bother reason\b|\banother reason\b|\bor why\b", p)], \
+        "ORC-136: not, for a test that did not pass, whether the code misses the requirement or what else is the reason"
 
 
 NOT_RUN = r"\b(could not|couldn't|cannot|can't) run\b"
@@ -443,6 +460,7 @@ def test_orc_142_the_example_reviewer_compares_with_the_quality_engineers_local_
     said = _paragraphs("reviewer")
     assert any(re.search(r"\btask names\b", p) and re.search(r"\bresults?\b", p) and re.search(r"\blocal(ly)?\b", p) and "acceptance test" in p for p in said), \
         "ORC-142: not that its task names the results of the quality engineer's local run"
+    assert any(re.search(r"\bcompar[^.;]*\bci\b", p) and re.search(r"\bresults?\b", p) for p in said), "ORC-142: it does not compare them with the pull request's CI"
     assert any(re.search(r"\bneither passed in [^.;]*\blocal run\b", p) and "reason" in p and "ready for review" in p for p in said), "ORC-142: what counts as a blocking finding"
 
 

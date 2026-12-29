@@ -87,4 +87,16 @@ describe('ChatHeader', () => {
     const { container: child } = header({ startedBy: 'Started by orchestrator ffffff (Split it up)' });
     expect(child.querySelector('.who .parent')!.textContent).toBe('Started by orchestrator ffffff (Split it up)');
   });
+
+  it("names beside its group the project a project group's run was started on, and the branch it works on once known (WEB-345)", () => {
+    const names = (over: Parameters<typeof session>[0]) => {
+      const { container, unmount } = header({ session: session({ project: '/code/proj', group: 'work', run_id: 'ffffff', ...over }) });
+      const said = container.querySelector('.who span')!.textContent;
+      unmount();
+      return said;
+    };
+    expect(names({ branch: 'lead/x' })).toBe('work (project group) · proj · lead/x / ffffff / an-agent, opus');
+    expect(names({ branch: '' })).toBe('work (project group) · proj / ffffff / an-agent, opus');
+    expect(names({ project: '', branch: 'lead/x' })).toBe('work (project group) / ffffff / an-agent, opus');
+  });
 });

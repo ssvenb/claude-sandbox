@@ -326,6 +326,8 @@
 (not-modelled ORC-305@d1b24cfc6b09 "into how many parts the lead splits a task: the situation's split")
 (not-modelled ORC-303@dbb3156f555e "where the requirements engineer writes a requirement: a standalone fact of its briefing, cannot conflict")
 (not-modelled ORC-166@b221b554bb71 "how the requirements engineer treats ARCHITECTURE.md: a standalone fact, cannot conflict")
+(not-modelled ORC-312@051c9ef7de46 "what the requirements engineer keeps ARCHITECTURE.md to: a standalone fact, cannot conflict")
+(not-modelled ORC-313@16e4ce10f7fb "where the requirements engineer writes a rule or a decision: a standalone fact, cannot conflict")
 (not-modelled ORC-167@173d54f7010c "the form of a requirement: a standalone fact, cannot conflict")
 (not-modelled ORC-168@98e065235737 "what makes a requirement testable: a standalone fact, cannot conflict")
 (not-modelled ORC-169@37f3da9972ac "how the requirements engineer confirms a requirement: a standalone fact, cannot conflict")

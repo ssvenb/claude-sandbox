@@ -382,6 +382,95 @@ def test_the_status_is_starting_until_ready_then_what_the_bridge_says():
     assert s.status() is s.shown() is None
 
 
+def asking(*ids):
+    """A chat whose agent works and has asked these questions."""
+    s = ready(start())
+    say(s, {"type": "status", "state": "working"},
+        *(e for i in ids for e in ({"type": "ask", "id": i, "questions": []}, {"type": "status", "state": "question"})))
+    return s
+
+
+def test_SBX_61_a_chat_with_an_open_question_stays_at_question_whatever_it_is_sent_or_its_bridge_reports():
+    s = asking("q1")
+    told = heard(s)
+    s.prompt("one more thing")
+    assert s.status() == s.shown() == s.snapshot()["status"] == "question"
+    say(s, {"type": "status", "state": "working"}, {"type": "status", "state": "idle"})
+    assert s.status() == s.shown() == "question"
+    assert [e["state"] for e in told() if e["type"] == "status"] == ["question"] * 3
+
+
+@pytest.mark.parametrize("command", [{"answers": {"Which?": "SQLite"}}, {"cancel": True}])
+def test_SBX_61_a_question_answered_or_dismissed_is_open_no_more_and_the_page_is_told(command):
+    s = asking("q1")
+    s.prompt("one more thing")
+    told = heard(s)
+    s.tell({"type": "answer", "id": "q1", **command})
+    assert s.status() == "working" and told() == [{"type": "status", "state": "working"}]
+
+
+def test_SBX_61_a_question_the_agent_waits_on_no_more_is_open_no_more():
+    s = asking("q1")
+    s.prompt("one more thing")
+    told = heard(s)
+    say(s, {"type": "asked", "id": "q1"})
+    assert s.status() == "working" and told() == [{"type": "asked", "id": "q1"}, {"type": "status", "state": "working"}]
+
+
+def test_SBX_61_a_question_is_open_though_its_bridge_reports_no_status_with_it():
+    s = ready(start())
+    told = heard(s)
+    say(s, {"type": "ask", "id": "q1", "questions": []})
+    assert s.status() == "question" and told()[-1] == {"type": "status", "state": "question"}
+
+
+def test_SBX_61_of_two_open_questions_the_one_left_keeps_the_status():
+    s = asking("q1", "q2")
+    s.tell({"type": "answer", "id": "q1", "answers": {}})
+    say(s, {"type": "asked", "id": "q1"}, {"type": "status", "state": "working"})
+    assert s.status() == "question"
+    s.tell({"type": "answer", "id": "q2", "cancel": True})
+    assert s.status() == "working"
+
+
+def test_SBX_61_a_side_chats_question_is_not_the_sessions():
+    s = ready(start())
+    say(s, {"type": "ask", "id": "q1", "questions": [], "side": "1"}, {"type": "status", "state": "working"})
+    assert s.status() == "working"
+
+
+def test_SBX_61_an_open_question_is_kept_however_much_comes_after_it_also_for_the_next_daemon(monkeypatch):
+    monkeypatch.setattr(sessions, "EVENTS", 3)
+    s = asking("q1", "q2")
+    say(s, *({"type": "notice", "text": str(i)} for i in range(5)), {"type": "asked", "id": "q1"}, {"type": "status", "state": "working"})
+    s.prompt("one more thing")
+    assert [e.get("text", e["id"] if "id" in e else None) for e in s.events] == ["q2", "3", "4", "one more thing"]  # the latest, and what is open
+    ALL.save()
+    again = taken_back().get(s.id)
+    assert again.status() == "question"
+    say(again, {"type": "asked", "id": "q2"}, {"type": "notice", "text": "5"})
+    assert again.status() == "working" and [e["text"] for e in again.events] == ["4", "one more thing", "5"]
+
+
+def test_SBX_61_the_next_daemon_knows_which_questions_are_open():
+    s = asking("q1", "q2", "q3", "q4")
+    s.tell({"type": "answer", "id": "q1", "answers": {"Which?": "SQLite"}})
+    s.tell({"type": "answer", "id": "q2", "cancel": True})
+    say(s, {"type": "asked", "id": "q3"}, {"type": "status", "state": "working"})
+    ALL.save()
+    again = taken_back().get(s.id)
+    assert again.status() == "question"
+    say(again, {"type": "asked", "id": "q4"})
+    assert again.status() == "working"
+
+
+def test_SBX_61_a_chat_stopped_with_a_question_open_and_a_prompt_sent_asks_it_again_when_resumed():
+    s = asking("q1")
+    s.prompt("one more thing")
+    s.stop()
+    assert s.stopped_in == "question"
+
+
 def test_the_conversation_is_kept_folded_for_a_page_opened_later():
     s = ready(start())
     say(s, {"type": "user", "id": "u1", "text": "change it"},

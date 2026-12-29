@@ -1,4 +1,4 @@
-"""Acceptance tests of the weekly build of CI's images, which brings Debian's updates to them (REQUIREMENTS.md, "Tests in CI": CI-47, CI-48, and by them CI-33, CI-43 and CI-44; SECURITY.md: CI-38): the workflow's `schedule`, and the jobs of a run that it starts, as GitHub
+"""Acceptance tests of the weekly build of CI's images, which brings Debian's updates to them (REQUIREMENTS.md, "Tests in CI": CI-47, CI-48, and by them CI-33 and CI-43; SECURITY.md: CI-38): the workflow's `schedule`, and the jobs of a run that it starts, as GitHub
 runs them, with ci_registry.py's stand-ins: what an image's packages are, and in which versions, the stand-in says. The last test is on a real Docker: whether an image that is built today has every package in the newest version that Debian has."""
 import json
 import re
@@ -9,8 +9,7 @@ import pytest
 from acceptance import real_docker
 from acceptance.test_ci_auto_merge import code, section, triggers
 from acceptance.test_ci_pull_request import mapping, scalar
-from real.acceptance.repository.ci_registry import CLEAN, EVERY, IMAGE, LABEL, OWNER, RUNS, WORKFLOWS, Real, event, pushing_job, registry, starts, template
-from real.acceptance.repository.test_ci_images import every_unit_folder, units_of_a_push
+from real.acceptance.repository.ci_registry import CLEAN, EVERY, IMAGE, LABEL, OWNER, RUNS, WORKFLOWS, Real, event, every_unit_folder, pushing_job, registry, starts, template, whole_run
 
 __all__ = ["registry", "template"]  # ci_registry.py's fixtures
 NEWER = {"versions": {"libc6": "2.0-1"}}  # one package of the image's in another version than the stand-in's first
@@ -22,26 +21,30 @@ def anew(registry) -> str:
 
 
 def test_CI_47_CI_36_it_starts_once_a_week_and_pushes(registry):
-    """CI-47: tests.yml has one schedule, on one day of the week at one time; a run that it starts gets as far as the job that pushes, for each image, and for no failed job (CI-34)."""
+    """CI-47: tests.yml has one schedule, on one day of the week at one time; a run that it starts gets as far as the job that pushes, for each image, and for no failed job."""
     its = "\n".join(section(code((WORKFLOWS / "tests.yml").read_text()).splitlines(), "on"))
     crons = re.findall(r"cron:\s*[\"']([^\"']+)[\"']", its)
     assert "schedule" in triggers(code((WORKFLOWS / "tests.yml").read_text())) and len(crons) == 1, f"CI-47: {its}"
     assert re.fullmatch(r"\d+ \d+ \* \* [0-7]", crons[0]), f"CI-47: `{crons[0]}` is not once a week"
     assert starts(event("schedule")) and not starts(event("schedule"), results={"unit": "failure"}), "CI-47: once the unit tests have succeeded"
-    assert json.loads(units_of_a_push(registry, event("schedule", sha=registry.commit)).context["steps"]["image"]["outputs"]["images"]) == list(EVERY), "CI-47"
+    assert json.loads(whole_run(registry, event("schedule", sha=registry.commit)).changes.outputs["images"]) == list(EVERY), "CI-47"
 
 
-def test_CI_47_CI_44_every_unit_test_runs_first_whatever_has_changed(registry):
-    """CI-47: the unit tests of every component and those across them, though no image is built from anything new."""
+def test_CI_47_every_unit_test_runs_first_whatever_has_changed(registry):
+    """CI-47: the unit tests of every component and those across them, though no image is built from anything new; the images only once they have succeeded; the checks run as ever."""
     def tests(root):
         (root / "tests/unit").mkdir(parents=True)
         (root / "tests/unit/test_architecture.py").write_text("def test_it():\n    pass\n")
     registry.push(tests)
     for image in EVERY:
         registry.runs(image)
-    done = units_of_a_push(registry, event("schedule", sha=registry.commit), pushed="")
-    assert not done.failed and (done.unit, done.vitest) == every_unit_folder(registry), f"CI-47: {done.unit}, {done.vitest}\n{done.said}"
-    assert "unit" in pushing_job().needs
+    weekly = event("schedule", sha=registry.commit)
+    done = whole_run(registry, weekly)
+    (units, vitest), its = every_unit_folder(registry), done.changes
+    assert {"tests/unit", "src/broker/tests/unit"} <= set(units) and vitest, f"the check itself: {units}, {vitest}"
+    assert not its.failed and (its.outputs["unit"].split(), its.outputs["vitest"].split()) == (units, vitest), f"CI-47: {its.outputs}\n{its.said}"
+    assert done.ran == {"changes", "lint", "trace", "architecture", "unit", "images", "archive"}, f"CI-47: {done.results}"
+    assert not {"images", "archive"} & whole_run(registry, weekly, ends={"unit": "failure"}).ran, "CI-47: the images are pushed though a unit test has failed"
 
 
 @pytest.mark.parametrize("image", EVERY)

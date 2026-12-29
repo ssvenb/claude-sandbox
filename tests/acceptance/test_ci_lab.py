@@ -84,7 +84,7 @@ def test_ci_22_a_push_changing_lab_runs_no_test_kept_there(tmp_path):
 
 
 def test_ci_22_every_unit_test_is_none_under_lab(tmp_path):
-    """CI-22: the unit tests of every component and across them (`.github/ci.py units`, CI-44) hold no folder under
+    """CI-22: the unit tests of every component and across them (`.github/ci.py units`, CI-47) hold no folder under
     `lab/`, in a repository that keeps test folders there."""
     root = tmp_path / "repo"
     for f in ["src/broker/x.py", "src/broker/tests/unit/test_a.py", "tests/unit/test_t.py", *LAB_FILES]:

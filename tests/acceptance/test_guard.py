@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.guard import Guard
+from acceptance import real_docker
+from acceptance.guard import PLACE, Guard
 from acceptance.services import ADDRESSES, alive, new_block, drop_block, until
 from support.harness import REPO
 
@@ -89,6 +90,54 @@ def test_what_a_worker_leaves_goes_when_the_first_process_of_its_run_is_killed(t
         proc.wait(10)
 
 
+def test_a_killed_runs_lock_goes_and_another_runs_stays(tmp_path):
+    """pytest leaves a directory that has one alone for three days: a machine's disk fills with those of killed runs."""
+    runs = tmp_path / "pytest-of-somebody"
+    path = os.pathsep.join(map(str, (REPO / "tests", REPO / "src", REPO / "tests/stubs")))
+    program = "import sys; from acceptance.guard import Guard; g = Guard(); print(flush=True); sys.stdin.read()"
+    proc = subprocess.Popen([sys.executable, "-c", program], env={**os.environ, "PYTHONPATH": path, "PYTEST_DEBUG_TEMPROOT": str(tmp_path)},
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    with proc:
+        proc.stdout.readline()
+        for name, pid in (("pytest-0", proc.pid), ("pytest-1", os.getpid())):
+            (runs / name).mkdir(parents=True)
+            (runs / name / ".lock").write_text(str(pid))
+        proc.kill()
+    until(lambda: not (runs / "pytest-0/.lock").exists(), 20)
+    assert not (runs / "pytest-0/.lock").exists() and (runs / "pytest-1/.lock").exists()
+
+
+def test_a_killed_runs_containers_and_networks_go_and_another_tests_stay():
+    """Of this machine's own Docker: no process of the run's, so found by their label and the address range held."""
+    real_docker.needed()
+    image, mine = real_docker.image(), f"claude-sandbox-guard-{os.getpid()}"
+    path = os.pathsep.join(map(str, (REPO / "tests", REPO / "src", REPO / "tests/stubs")))
+    program = """
+import subprocess, sys
+from acceptance import real_docker
+image, mine, held = *sys.argv[1:], real_docker.Range()
+serve = ("--entrypoint", "python3", image, "/peer.py", "serve", "x", "8000")
+real_docker.docker("run", "--detach", "--name", mine + "-labelled", *serve)
+subprocess.run(["docker", "network", "create", "--subnet", held.first(28), mine + "-net"], check=True, capture_output=True)
+subprocess.run(["docker", "run", "--detach", "--name", mine + "-on-it", "--network", mine + "-net", *serve], check=True, capture_output=True)
+print(flush=True)
+sys.stdin.read()
+"""
+    real_docker.docker("run", "--detach", "--name", f"{mine}-other", "--entrypoint", "python3", image, "/peer.py", "serve", "x", "8000")
+    there = lambda: {n for n in (*real_docker.docker("ps", "--all", "--format", "{{.Names}}").split(), *real_docker.networks()) if n.startswith(mine)}  # noqa: E731
+    try:
+        proc = subprocess.Popen([sys.executable, "-c", program, image, mine], env={**os.environ, "PYTHONPATH": path}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        with proc:
+            proc.stdout.readline()
+            assert there() == {f"{mine}-{w}" for w in ("labelled", "on-it", "net", "other")}
+            proc.kill()
+        until(lambda: there() == {f"{mine}-other"}, 60, 0.5)
+        assert there() == {f"{mine}-other"}
+    finally:
+        real_docker.docker("rm", "--force", *(f"{mine}-{w}" for w in ("labelled", "on-it", "other")), check=False)
+        real_docker.docker("network", "rm", f"{mine}-net", check=False)
+
+
 def test_a_block_given_back_is_not_the_processes_any_more(run):
     """Another run may have it by then, and processes with it in their environment."""
     proc, said = run
@@ -96,6 +145,19 @@ def test_a_block_given_back_is_not_the_processes_any_more(run):
     proc.wait(10)
     until(lambda: not any(map(alive, said["left"])) and not Path(said["tree"]).exists(), 20)
     assert alive(said["other"]), "a process of a block given back was killed"
+
+
+def test_a_process_started_by_another_run_has_not_that_ones_mark(run):
+    """What it inherited names the process that started it: this one, whose other processes go on."""
+    proc, said = run
+    ours = subprocess.Popen(["sleep", "300"], env={PLACE: os.environ[PLACE]})
+    try:
+        proc.kill()
+        until(lambda: not any(map(alive, said["left"])) and not Path(said["tree"]).exists(), 20)
+        assert ours.poll() is None, "a process of the run that started the killed one was killed with it"
+    finally:
+        ours.kill()
+        ours.wait(10)
 
 
 def test_this_process_has_a_guard_that_leaves_what_runs_alone():

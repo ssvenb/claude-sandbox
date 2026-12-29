@@ -24,6 +24,7 @@ import importlib
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -33,6 +34,8 @@ import time
 from pathlib import Path
 
 from acceptance import real_docker
+from acceptance.guard import LABEL
+from acceptance.services import GUARD
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 KINDS = {"refused", "not_found", "failed"}  # RTM-04
@@ -90,6 +93,7 @@ class DockerThroughItsBroker(Docker):
     def __init__(self, home: Path, cidr: str):
         super().__init__(home, cidr)
         self.folder = Path(tempfile.mkdtemp(prefix="brk-", dir="/tmp"))
+        GUARD.removes(self.folder)  # killed, no test closes it
         self.path = self.folder / "broker.sock"
         self.env = {k: v for k, v in self.env.items() if k != RANGE} | {"CLAUDE_SANDBOX_BROKER": str(self.path)}
         self.cidr, self.said = cidr, open(self.folder / "said", "w+")
@@ -123,6 +127,7 @@ class DockerThroughItsBroker(Docker):
     def close(self) -> None:
         self.cut()
         self.said.close()
+        shutil.rmtree(self.folder, ignore_errors=True)
 
 
 def user() -> str:
@@ -140,6 +145,7 @@ class Port:
     def __init__(self, backend: str, home: Path, cidr: str):
         self.home, self.mark, self.how = Path(home), secrets.token_hex(3), (backend, cidr)
         self.labels = {"claude-sandbox.contract": self.mark}
+        GUARD.holds(LABEL, f"claude-sandbox.contract={self.mark}")
         self.made: list[tuple[str, str]] = []
         self.streams: list = []
 

@@ -32,6 +32,8 @@ from support.harness import REPO, fake_engine
 from support.standins import AGENTS, AN_AGENT, default_agent
 
 from acceptance import real_docker, vscode_code
+from acceptance.guard import LABEL as BY_LABEL
+from acceptance.services import GUARD
 from acceptance.checkout import checkout
 from acceptance.services import started_in, AGENT, SANDBOX, STATE, ask, close_run, executor_command, let_go, open_run, service_daemon, until
 from interfaces.driver.host import records, sessions
@@ -144,6 +146,7 @@ def cleared() -> None:
 
 if shutil.which("docker"):
     atexit.register(cleared)
+    GUARD.holds(BY_LABEL, f"{LABEL}={os.getpid()}")  # and at once where it is killed
 
 
 def code_got(docker) -> list[dict]:

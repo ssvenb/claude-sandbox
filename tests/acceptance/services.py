@@ -72,7 +72,7 @@ from pathlib import Path
 import pytest
 
 from acceptance import entered, sealed
-from acceptance.guard import Guard
+from acceptance.guard import BLOCK, Guard
 from support.harness import REPO, host_environment as harness_environment
 
 STATE = ".local/state/claude-sandbox"  # SVC-10: under $HOME, whatever XDG_STATE_HOME says
@@ -129,7 +129,7 @@ class Block:
             raise AssertionError(f"no {len(PORTS)} free ports in a row from {self.FIRST} to {self.LAST}")
         self.ports = {name: first + i for i, name in enumerate(PORTS)}
         self.value = value_of(self.ports)
-        GUARD.holds(self.value, self.lock)
+        GUARD.holds(BLOCK, self.value, self.lock)
         self.trees: dict = {}
 
     def tree(self) -> Path:
@@ -140,7 +140,7 @@ class Block:
         return self.trees[REPO]
 
     def release(self) -> None:
-        GUARD.drops(self.value)
+        GUARD.drops(BLOCK, self.value)
         self.lock.close()
         for tree in self.trees.values():
             shutil.rmtree(tree.parent, ignore_errors=True)

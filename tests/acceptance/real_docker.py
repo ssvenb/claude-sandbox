@@ -8,7 +8,7 @@ port, › Networks; SEC-105, SEC-106): what containers can reach is what an engi
     Range()         an address range nobody else has while it is held (a /20 of 10.224.0.0/12), for the networks of one test
     reach(…)        whether a process of this machine opens a connection to an address and port, and what it is told there
     Outside()       a listener on this machine, for containers to reach or not: at `.addresses`, each of its own but loopback's
-    docker(…)       the engine asked straight, for what a test reads back of it
+    docker(…)       the engine asked straight, for what a test reads back of it; what it makes has OURS, by which it goes with these tests where they are killed (guard.py)
 
 PEER, in a container: `python3 /peer.py serve NAME PORT…` listens on each and says NAME to whoever connects; `connect HOST PORT`
 prints `reached <what it was told>` or `failed <why>`; `talk` prints a numbered line for each it reads, its terminal's size and the signals it gets."""
@@ -20,6 +20,7 @@ import ipaddress
 import json
 import os
 import random
+import secrets
 import shutil
 import socket
 import subprocess
@@ -29,9 +30,13 @@ from pathlib import Path
 
 import pytest
 
+from acceptance.guard import LABEL, RANGE
+from acceptance.services import GUARD
+
 NEEDED = (28, 0)  # INST-08, INST-146
 IMAGE = "claude-sandbox-contract:1"
 LABELS = {"claude-sandbox.inputs": "contract"}
+OURS = f"claude-sandbox-test-run={os.getpid()}-{secrets.token_hex(4)}"
 POOL = ipaddress.ip_network("10.224.0.0/12")
 PLACE = Path(tempfile.gettempdir()) / f"claude-sandbox-test-docker-{os.getuid()}"
 
@@ -90,6 +95,10 @@ else:
 
 
 def docker(*args: str, check: bool = True, input: str | None = None, timeout: int = 300) -> str:
+    makes = next((n for n, how in ((1, ("run",)), (1, ("create",)), (2, ("network", "create"))) if args[:n] == how), 0)
+    if makes:
+        GUARD.holds(LABEL, OURS)
+        args = (*args[:makes], "--label", OURS, *args[makes:])
     done = subprocess.run(["docker", *args], capture_output=True, text=True, input=input, timeout=timeout,
                           # The engine's own builder, whatever one CI's image job made: what it builds is there to run.
                           env={**{k: v for k, v in os.environ.items() if k not in ("DOCKER_HOST", "DOCKER_CONTEXT")}, "BUILDX_BUILDER": "default"})
@@ -168,6 +177,7 @@ class Range:
                 lock.close()
                 continue
             self.lock, self.network, self.cidr = lock, block, str(block)
+            GUARD.holds(RANGE, self.cidr, lock)
             return
         raise AssertionError(f"no free address range in {POOL}")
 
@@ -176,6 +186,7 @@ class Range:
         return str(next(self.network.subnets(new_prefix=prefix)))
 
     def release(self) -> None:
+        GUARD.drops(RANGE, self.cidr)
         self.lock.close()
 
 

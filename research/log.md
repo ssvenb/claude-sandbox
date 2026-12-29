@@ -150,3 +150,9 @@ Four findings, all taken. A service account key now comes before the sign-in whe
 key creation. Providers can be limited by custom constraints too. One subject for each authentication is recommended, with the trade-off
 (one subject would let any run mint for every registered service account), so token-auth's and gcp-vm's loading changes. Claims without a source
 were sourced, marked as inference or removed. ASM-40 also tests that another subject is refused.
+
+## [2026-12-29] ingest | existing-projects
+
+Read the specs at e11ef753, OpenShell v0.1.14 (documentation, source, issues, advisories) with its Docker driver, and nine other candidates, iron-proxy
+among them, which was not in the task's leads. Nothing was run. Wrote existing-projects/ with four options; recommended keeping our architecture with an egress
+proxy for each run, and an address of its own for VS Code. Added ASM-45..ASM-53.

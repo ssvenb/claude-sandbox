@@ -155,16 +155,16 @@ stateDiagram-v2
     state "No such session said, or the tab closed" as Gone
     state "Tab goes on to the resumed session" as Next
 
-    [*] --> Open : the tab opened, the server has the session (WEB-345)
-    [*] --> Gone : the server does not have it, code 4404 (WEB-348, WEB-351)
-    Open --> Open : an event, or a keepalive every 15 s (WEB-345, WEB-346)
-    Open --> Lost : closed with another code than 4404 (WEB-350)
-    Lost --> Lost : a try fails, the next within 5 s (WEB-350)
-    Lost --> Open : opened anew, drawn from its snapshot (WEB-350, WEB-345)
-    Lost --> Gone : opened anew, code 4404 (WEB-348, WEB-351)
-    Lost --> Next : opened anew, code 4404, the tab has just resumed the session (WEB-351)
-    Open --> Over : the session has ended (WEB-139, WEB-350)
-    Open --> [*] : the tab closed, the server lets go of the events within 15 s (WEB-347)
+    [*] --> Open : the tab opened, the server has the session (WEB-346)
+    [*] --> Gone : the server does not have it, code 4404 (WEB-349, WEB-352)
+    Open --> Open : an event, or a keepalive every 15 s (WEB-346, WEB-347)
+    Open --> Lost : closed with another code than 4404 (WEB-351)
+    Lost --> Lost : a try fails, the next within 5 s (WEB-351)
+    Lost --> Open : opened anew, drawn from its snapshot (WEB-351, WEB-346)
+    Lost --> Gone : opened anew, code 4404 (WEB-349, WEB-352)
+    Lost --> Next : opened anew, code 4404, the tab has just resumed the session (WEB-352)
+    Open --> Over : the session has ended (WEB-139, WEB-351)
+    Open --> [*] : the tab closed, the server lets go of the events within 15 s (WEB-348)
     Over --> [*]
     Gone --> [*]
     Next --> [*]

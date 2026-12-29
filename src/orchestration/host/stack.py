@@ -31,6 +31,7 @@ import re
 import shlex
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -128,9 +129,25 @@ def lay_out(root: Path, into: Path, image: str) -> None:
 
 
 def authorities() -> str:
-    """What the host's system store of certificate authorities holds (STK-16); nothing where it has none."""
+    """What the host's system store of certificate authorities holds, as text (STK-16); nothing where it has none."""
     store = next((s for s in STORES if os.path.isfile(s)), None)
-    return Path(store).read_bytes().decode(errors="replace") if store else ""
+    return in_pem(Path(store).read_bytes()).decode(errors="replace") if store else ""
+
+
+def in_pem(bundle: bytes) -> bytes:
+    """The bundle with each certificate that it holds in DER as PEM: update-ca-certificates joins the files that were added to the host as they are, whatever their form (STK-45)."""
+    at = 0
+    while (at := bundle.find(b"0\x82", at)) >= 0:  # how a certificate in DER begins, its length in the two bytes after; no text has it
+        der = bundle[at:at + 4 + int.from_bytes(bundle[at + 2:at + 4], "big")]
+        try:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=der)
+        except ssl.SSLError:  # it is none
+            at += 1
+            continue
+        pem = ssl.DER_cert_to_PEM_cert(der).encode()
+        bundle = bundle[:at] + pem + bundle[at + len(der):]
+        at += len(pem)
+    return bundle
 
 
 def certificates(into: Path) -> None:

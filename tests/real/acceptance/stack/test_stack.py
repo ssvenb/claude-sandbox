@@ -474,6 +474,24 @@ def test_STK_16_STK_28_another_authority_of_the_hosts_counts_from_the_next_insta
     assert done.status == 0 and more not in trusted(stack, "credproxy") and AUTHORITY in trusted(stack, "credproxy"), f"STK-16: {done.said[-1500:]}"
 
 
+def test_STK_45_an_authority_that_was_added_to_the_host_in_der_is_trusted_like_the_others(stack):
+    """STK-45, STK-16: root added two in DER, which update-ca-certificates puts into the store as they are, between those in PEM: install.sh ends well, and each container trusts both and those that were there."""
+    added = ["an authority in DER", "one more in DER"]
+    for n, name in enumerate(added):
+        stack.sh(f"openssl req -x509 -newkey rsa:2048 -nodes -keyout /root/der.key -outform DER -out /usr/local/share/ca-certificates/der-{n}.crt -days 3 -subj '/CN={name}' 2>/dev/null")
+    stack.sh("update-ca-certificates >/dev/null 2>&1")
+    try:
+        assert stack.sh("tr -dc '\\000' </etc/ssl/certs/ca-certificates.crt | wc -c").strip() != "0", "the check itself: this host's store holds none in DER"
+        done = stack.install()
+        assert done.status == 0, f"STK-45: {done.said[-3000:]}"
+        lacking = {name: gone for name in HERE if (gone := {*added, AUTHORITY} - {*trusted(stack, name)})}
+        assert not lacking, f"STK-45: not trusted: {lacking}"
+    finally:
+        stack.sh("rm -f /usr/local/share/ca-certificates/der-*.crt; update-ca-certificates --fresh >/dev/null 2>&1")
+        done = stack.install()
+    assert done.status == 0 and not {*added} & {*trusted(stack, "credproxy")}, f"STK-16: {done.said[-1500:]}"
+
+
 # --- SEC-110, SEC-107, SEC-111, SVC-33: what a service's container is and has -----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name", IN_THE_STACK)

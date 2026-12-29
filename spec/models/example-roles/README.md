@@ -38,6 +38,7 @@ stateDiagram-v2
     state "PoC engineer: draft pull request of lab/" as PDraft
     state "Lead: wait_sessions reports the coder's status changed" as CiOk
     state "Coder reports draft, CI green" as Report
+    state "Quality engineer validates its acceptance tests against the code, corrects wrong ones" as Validate
     state "Reviewer reviews the head commit" as Verdict
     state "Coder fixes the requested changes" as Fix
     state "Coder marks ready (integration stage)" as Ready
@@ -62,7 +63,7 @@ stateDiagram-v2
     PDraft --> Draft : the PoC engineer takes its pull request through the coder's states (ORC-250)
     Plan --> Draft : no requirement changes, or no spec/REQUIREMENTS.md: a branch of its own (ORC-149)
     RE --> QE : on the requirements engineer's branch (ORC-139)
-    QE --> Draft : on that branch, with its head commit, CI run and failing tests (ORC-139)
+    QE --> Draft : on that branch, with its head commit and the first draft of its acceptance tests, not run yet (ORC-133, ORC-139)
     Draft --> Draft : messaged CI red: fix, push, end its turn (ORC-175, ORC-277)
     state "Coder reports it cannot get CI green, ends its turn" as CiStuck
     Draft --> CiStuck : CI red, the coder cannot fix it itself (ORC-230, a researcher's and a PoC engineer's too: ORC-207, ORC-250)
@@ -73,7 +74,10 @@ stateDiagram-v2
     Waiting --> Renumber : the same after a review, the reviewer ends its turn without a review or a round (ORC-292, ORC-294)
     Draft --> Report : messaged CI green on the head commit (ORC-162, ORC-277), a researcher's or PoC engineer's head commit no check started on counts as green (ORC-208, ORC-281)
     Report --> CiOk : the coder ends its turn (ORC-162, ORC-218): its status changes (ORC-97)
-    CiOk --> Verdict : lead reads the session (read_session, ORC-105), finds the report, starts the reviewer, without checking CI itself (ORC-121, ORC-213, ORC-254, ORC-104)
+    CiOk --> Verdict : no acceptance tests of a quality engineer's on the branch: lead reads the session (read_session, ORC-105), finds the report, starts the reviewer, without checking CI itself (ORC-121, ORC-213, ORC-254, ORC-104)
+    CiOk --> Validate : a quality engineer wrote acceptance tests on the branch: lead reads the report, tells or resumes that session (ORC-308, ORC-306)
+    Validate --> Draft : the code misses a requirement: lead hands it to the coder (ORC-308)
+    Validate --> Verdict : no such miss: lead starts the reviewer, with the quality engineer's head commit and the tests' results (ORC-121)
     Verdict --> Fix : blocking finding or red CI, draft too: request changes, a round (ORC-116, ORC-153), in rounds 1 and 2 (ORC-151, ORC-152)
     Verdict --> Stopped : the third request of changes (ORC-153)
     Verdict --> Ready : draft, no blocking finding, CI green: a comment (ORC-119), coder marks ready (ORC-145)

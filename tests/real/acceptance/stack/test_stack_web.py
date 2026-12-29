@@ -364,12 +364,13 @@ def test_WEB_341_WEB_300_an_answer_that_begins_late_and_connections_on_which_not
 
 
 def test_WEB_341_the_events_of_a_session_come_through(stack, run):
-    """WEB-341: the session's own event stream, by which its page lives: its first events are there while the stream goes on, before anything ends it."""
-    first = stack.python("""import http.client, sys
-c = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]), timeout=60)
-c.request("GET", sys.argv[2]); r = c.getresponse()
-print(r.status, r.getheader("Content-Type"), r.fp.readline() and r.fp.readline()[:20])""", PORT, f"/api/sessions/{run.id}/events")
-    assert first.startswith("200 text/event-stream"), f"WEB-341: {first}"
+    """WEB-341, WEB-346: the session's own events, by which its page lives: over a WebSocket through the web server, its first message, the conversation's snapshot, there while the WebSocket goes on."""
+    first = websocket_client(stack, """import json, sys
+from websockets.sync.client import connect
+url, origin = json.loads(sys.argv[1])
+with connect(url, origin=origin, open_timeout=60, max_size=None) as ws:
+    print(json.dumps(json.loads(ws.recv(timeout=60))["type"]))""", [f"ws://127.0.0.1:{PORT}/api/sessions/{run.id}/events", f"http://127.0.0.1:{PORT}"])
+    assert first == "snapshot", f"WEB-341: {first}"
 
 
 # --- where the web driver can be reached from (SEC-127) ---------------------------------------------------------------------------------------------------------------------

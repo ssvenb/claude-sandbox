@@ -161,11 +161,6 @@
 (clause DEV-100@ad154db9c912 (and on (= port p-unset)) (demo-container none))
 (clause DEV-76@818b0fe37bbf (and (= role-demo rd-bad) (not refused)) (startup stops))
 (not-modelled DEV-77@5f0dc29bf238 "which settings decide: the situation's settings are those at the resume, and DEV-74, DEV-75, DEV-100 decide by them")
-(not-modelled DEV-78@2e50edb360a6 "a fact of the example coding role's file")
-(not-modelled DEV-79@a9cd724b399b "a fact of the example roles' files")
-(not-modelled DEV-96@d33b44bb2696 "a fact of the example quality-engineer role's file")
-(not-modelled DEV-102@f53e934a6edb "a fact of the example researcher role's file")
-(not-modelled DEV-104@2b80190daa66 "a fact of the example PoC-engineer role's file")
 
 ; --- One demo per branch ----------------------------------------------------------------------------------------
 

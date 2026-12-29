@@ -7,8 +7,8 @@ How `drivers/web` is built. How the components stand together, and the rules, ar
 <a id="the-web-servers-image"></a>
 ### The web server's image
 
-`claude-sandbox-web-server` (STK-34), built in a clone by install.sh as the sandbox's own images are (STK-39), and by CI by the same rules, each of the four when its own inputs change (CI-46). Two stages, both from official images pinned by digest: Node, which builds the pages from `web/` and the plugins' and agents' `web/` parts (WEB-10) and stays behind;
-and nginx, with the pages and one configuration file. No user's name, no certificate and no option is in it, so CI's is the one install.sh builds.
+`claude-sandbox-web-server` (STK-34), built in a clone by install.sh as the sandbox's own images are (STK-39), and for the registry by the same rules, each of the four when its own inputs change. Two stages, both from official images pinned by digest: Node, which builds the pages from `web/` and the plugins' and agents' `web/` parts (WEB-10) and stays behind;
+and nginx, with the pages and one configuration file. No user's name, no certificate and no option is in it, so the registry's is the one install.sh builds.
 The page build fetches its packages from where the host does, which may be behind a proxy that opens TLS: so install.sh lays the host's certificates (STK-16) into the build's context, and the recipe mounts them into the page build's stage alone, for the one step. No layer has them, nor the finished image, and they are left out of the digest of its inputs, so that a renewed certificate builds nothing anew. nginx is under a BSD licence and its image may be passed on.
 
 ## The service interface

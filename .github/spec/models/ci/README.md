@@ -1,12 +1,12 @@
 # The CI model
 
-`ci.smt2` models REQUIREMENTS.md's Tests in CI (SPEC-47): one CI run, a push's or a pull request
+`ci.smt2` models REQUIREMENTS.md's Tests in CI: one CI run, a push's or a pull request
 event's, or the weekly build's, which tests and checks it runs and whether it pushes an image. Each of the four images goes by the same rules, by itself (CI-32, CI-46): what is drawn for one holds for each. What the run changes is taken as CI-06 and CI-07 say for the
-tests and as CI-15 says for the Mermaid check. The tests' layout (CI-01, CI-02) is not drawn.
+tests and as CI-15 says for the Mermaid check.
 
 The diagram shows one run, and beside it the auto-merge of one pull request. Each transition is labelled with its condition and the requirements whose
-clauses give it. The model check itself (SPEC-10, SPEC-11) belongs to "The requirements' formal model"
-and is not drawn.
+clauses give it. The model check itself, where a `spec/`
+folder changes, is one of the checks beside the tests (SPEC-10, SPEC-11).
 
 ```mermaid
 stateDiagram-v2
@@ -40,8 +40,14 @@ stateDiagram-v2
     Unit --> Acc : also where acceptance folders changed (CI-10)
     NoUnit --> Acc : (CI-10)
     Cross --> Acc : (CI-10)
-    Ready --> Integ : of each changed component and each built on one (CI-05, CI-53, CI-55), of every component on shared files (CI-12)
-    Ready --> Integ : a core component that another is built on, or a file of the root's, changed, also the tests across components and the image's (CI-54), else none of these
+    Ready --> Integ : of each changed component and each but .github/ and examples/ built on one (CI-05, CI-53, CI-55), of every component on shared files (CI-12)
+    state "Unit, integration and acceptance tests of .github/ or examples/ alone" as CiOnly
+    Ready --> CiOnly : files under .github/ or examples/ alone changed, no tests of others or across components, no check of the containers' programs (CI-05, CI-54, CI-60)
+    CiOnly --> Checks
+    Ready --> Integ : an image's recipe or the code that builds the images changed, .github/'s own tests too (CI-59)
+    Ready --> Integ : a plugin's or an agent's manifest or the driver interface changed, the tests of examples/ too (CI-61)
+    Ready --> Integ : a file outside .github/ and examples/ changed, the check of the containers' programs too (CI-60)
+    Ready --> Integ : a core component that another than .github/ and examples/ is built on, or a file of the root's, changed, also the tests across components and the image's (CI-54), else none of these
     Draft --> Nothing : (CI-11)
     state "Lint, trace and architecture checks only" as Lint
     Acc --> Checks
@@ -49,8 +55,9 @@ stateDiagram-v2
     Nothing --> Lint : a draft, no Mermaid check (CI-14)
     Lint --> Failed : a lint finding (CI-13), or a broken trace between research/, lab/ and the requirements (CI-23)
     Lint --> Passed : no lint finding, no broken trace (CI-13, CI-23)
+    Checks --> Failed : the model check or its tests fail, where a spec/ folder, the check or the solver's version changed (SPEC-10, SPEC-11)
     Checks --> Failed : a lint finding (CI-13), a broken trace (CI-23), a finding of the architecture's checks (CI-52), or a changed Markdown file's Mermaid block that does not parse or has a semicolon in a transition label (CI-14, CI-16)
-    Checks --> Passed : no lint finding, no broken trace, every checked Mermaid block parses (CI-13, CI-23, CI-14, CI-16)
+    Checks --> Passed : no lint finding, no broken trace, every checked Mermaid block parses, the model check passes where it runs (CI-13, CI-23, CI-14, CI-16, SPEC-11)
     state "Image built and pushed under its commit" as Pushed
     state "Tag main on the pushed image" as Moved
     state "Tag main left where it was" as Stays
@@ -92,8 +99,7 @@ runs on a push and on a pull request event that is not a draft, on no draft (CI-
 blocks of each Markdown file the run changes, taken as CI-06 and CI-07 take it (CI-15), and of every
 model's README when the run changes the Mermaid check's workflow (CI-16).
 
-A push that changes a file of no component outside the shared test harness (`examples/`,
-`.github/`, `install.sh`, `README.md`, `pyproject.toml`, …) runs the unit tests across
+A push that changes a file of no component outside the shared test harness (`install.sh`, `README.md`, `pyproject.toml`, …) runs the unit tests across
 components (CI-18) and no component's unit tests but those of the components it changes (CI-08). One that
 changes the shared test harness runs every component's unit tests (CI-17). A push that changes nothing
 counts as changing only acceptance folders (CI-09). No push runs an integration or acceptance test, whatever it changes (CI-10):
@@ -105,6 +111,10 @@ before it was cancelled (CI-19), or failed before it had chosen its tests, does.
 ancestor of the pushed commit (a force-push), it is every file changed by the push's commits: those
 reachable from the pushed commit, but neither from the head another branch had before the push nor from
 that last commit, each against its first parent (a root commit: all its files).
+
+`.github/` and `examples/` are components as any other; of `.github/`: a push that changes it runs its unit tests (CI-03), a pull request that changes it alone its own tests of every kind and no others (CI-05, CI-54, CI-60).
+It is built on every other component, but a change of another runs its tests only where the images are built from or by what changed (CI-59), or where all share it (CI-12, CI-17).
+`examples/` goes by the same rules, its tests also run where a plugin's or an agent's manifest or the driver interface changed, to which its files are held (CI-61).
 
 What is built on what CI reads from the architecture's rules (CI-53). A plugin, an agent, the pages or the command line's driver has nothing built on it, so a pull
 request that changes one of these alone runs its own tests and nothing across components (CI-54). A change of a service counts for the others only where it is one

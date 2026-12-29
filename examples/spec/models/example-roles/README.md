@@ -1,6 +1,6 @@
 # The example roles' model
 
-`example-roles.smt2` models REQUIREMENTS.md's Plugins › orchestrator › Example roles (SPEC-37): what
+`example-roles.smt2` models REQUIREMENTS.md's Example roles: what
 the example roles in `examples/roles/` brief their agents to do where they meet. These are the lead's
 plan for one repository and the review cycle of one pull request between its author (a coder, a
 researcher or a PoC engineer), the reviewer and the lead.
@@ -15,7 +15,7 @@ PoC engineer experiments in `lab/`, what the reviewer checks on its pull request
 hands its verdicts (ORC-240..249, ORC-251, ORC-252, ORC-256..259), nor the trace from research
 assumptions to experiments to requirements (ORC-260..266): the researcher, or the requirements
 engineer, takes a PoC engineer's results on the integration branch, once its pull request is merged there (ORC-256, ORC-265), and
-CI checks the trace (CI-23). A researcher and a PoC engineer take
+CI checks the trace. A researcher and a PoC engineer take
 their pull requests through the same states as a coder (ORC-207, ORC-250): "Coder" in the diagram
 stands for any of them, and the lead uses a researcher's or a PoC engineer's results only once its pull
 request is approved (ORC-214, ORC-255). Between the steps an agent waits for, watches and polls
@@ -60,9 +60,10 @@ stateDiagram-v2
     RDraft --> Draft : the researcher takes its pull request through the coder's states (ORC-207)
     Plan --> PDraft : optional, assumptions or concepts to test, the integration branch as target and base, once any work it builds on, such as a researcher's, is merged there (ORC-253)
     PDraft --> Draft : the PoC engineer takes its pull request through the coder's states (ORC-250)
-    Plan --> Draft : no requirement changes, or no spec/REQUIREMENTS.md: a branch of its own (ORC-149)
+    Plan --> Draft : no requirement changes, or no spec/REQUIREMENTS.md, and nothing under .github/: a branch of its own (ORC-149)
+    Plan --> QE : the same, but a file under .github/ outside .github/spec/ changes: a branch of its own (ORC-149, ORC-310)
     RE --> QE : on the requirements engineer's branch (ORC-139)
-    QE --> Draft : on that branch, with its head commit, CI run and failing tests (ORC-139)
+    QE --> Draft : on that branch, with its head commit, CI run and failing tests (ORC-139), what changes under .github/ made already (ORC-308, ORC-310), the coder only opens the pull request where nothing else changes (ORC-309)
     Draft --> Draft : messaged CI red: fix, push, end its turn (ORC-175, ORC-277)
     state "Coder reports it cannot get CI green, ends its turn" as CiStuck
     Draft --> CiStuck : CI red, the coder cannot fix it itself (ORC-230, a researcher's and a PoC engineer's too: ORC-207, ORC-250)
@@ -107,6 +108,8 @@ stateDiagram-v2
     state "PoC engineer pushes the lab/ files as they are to be after the merge" as LabFirst
     state "Coder merges the base branch, resolves the files outside lab/" as ByCoder
     state "Lead asks the user which role" as AskRole
+    state "Requirements engineer brings it up to date" as ByRe
+    state "Requirements engineer pushes the .github/spec/ files as they are to be after the merge" as SpecFirst
 
     [*] --> LeadCi
     LeadCi --> LeadFix : failed on the default branch (ORC-287)
@@ -117,13 +120,17 @@ stateDiagram-v2
     TargetEvent --> TargetAct : CI failed there, from its own branch's changes (ORC-289)
     TargetEvent --> NoMore : no failure, or one not from its own changes (ORC-289)
     [*] --> Conflict
-    Conflict --> ByQe : all under acceptance/ folders and .github/ (ORC-107)
+    Conflict --> ByQe : all under acceptance/ folders and .github/ but .github/spec/ (ORC-107)
     Conflict --> ByPoc : all under lab/ (ORC-107, ORC-291)
     Conflict --> LabFirst : some under lab/, the others under neither (ORC-107, ORC-291)
     LabFirst --> ByCoder : pushed, the coder keeps the branch's lab/ files unchanged (ORC-107, ORC-258)
     Conflict --> ByCoder : none under any of them (ORC-107)
     Conflict --> AskRole : some under acceptance/ folders or .github/, others not (ORC-107)
+    Conflict --> ByRe : all under .github/spec/ (ORC-107)
+    Conflict --> SpecFirst : some under .github/spec/, others not (ORC-107)
+    SpecFirst --> Conflict : pushed, the others go on as if they alone conflicted (ORC-107)
     ByQe --> [*]
+    ByRe --> [*]
     ByPoc --> [*]
     ByCoder --> [*]
     AskRole --> [*]

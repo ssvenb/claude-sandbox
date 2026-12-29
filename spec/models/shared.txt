@@ -35,8 +35,6 @@
   "a rule on the code of every layer: who may use the port and its files")
 (shared "REQUIREMENTS.md: Plugins › Enabling plugins"
   "which plugins are switched on in which way")
-(shared "REQUIREMENTS.md: Plugins › orchestrator › Example roles"
-  "the example roles set up plugins, agents and roles together (examples/)")
 (shared "REQUIREMENTS.md: Logging › User output"
   "every program of the sandbox's keeps to it")
 (shared "REQUIREMENTS.md: Logging › Diagnostics"
@@ -57,8 +55,6 @@
   "the model check reads every component's models")
 (shared "REQUIREMENTS.md: The requirements' formal model › What the model check finds"
   "the model check reads every component's models")
-(shared "REQUIREMENTS.md: Tests in CI"
-  "what CI runs and pushes, for every component")
 (shared "SECURITY.md: Security model"
   "the boundary that every component is held to")
 (shared "SECURITY.md: Installation and running › The host services' environment"
@@ -81,5 +77,3 @@
   "who can reach what an agent, a demo or an editor listens on")
 (shared "SECURITY.md: Logging"
   "what no program of the sandbox's writes into its diagnostics")
-(shared "SECURITY.md: Tests in CI"
-  "what CI may do and merge, for every component")

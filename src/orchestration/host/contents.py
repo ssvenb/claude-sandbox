@@ -5,7 +5,7 @@
                           (`if __name__ == "__main__":`) counts for a program alone
         drivers           and those of each driver's containers that have no image of their own, by the drivers' manifests (CMP-14)
         paths             folders in which its code finds modules by their bare names, beside src and the program's own
-        holds             data, by patterns; of a Python file among it what it imports is there too
+        holds             data, by patterns; of a Python file among it what it imports is there too, and of a manifest the files that its settings name in `keysFrom`
         builds            a recipe, with .dockerignore and all it copies: what the sandbox service builds the agents' images from (INST-134)
     A file that is no code (a manifest, a list) goes with the code that has its name in a text.
 
@@ -103,10 +103,23 @@ def used(root: Path, programs, paths, there: set[str]) -> set[str]:
     return found
 
 
+def keys_from(manifest: Path) -> set[str]:
+    """The files, from the manifest's folder, whose keys its settings take (`keysFrom`): without them nobody can read it whole."""
+    found, looking = set(), [json.loads(manifest.read_text())]
+    while looking:
+        its = looking.pop()
+        if isinstance(its, dict) and isinstance(its.get("keysFrom"), list):
+            found.add(str(its["keysFrom"][0]))
+        looking += its.values() if isinstance(its, dict) else its if isinstance(its, list) else ()
+    return found
+
+
 def files(root: Path, image: str) -> list[str]:
     its, there = described()[image], set(tree(root))
     of = lambda patterns: {f for p in patterns for f in there if fits(p).fullmatch(f)}  # noqa: E731
     programs, holds = of(its["starts"]), of(its.get("holds", ()))
+    for file in [f for f in holds if fits("*/*/*.json").fullmatch(f) and f.endswith(("/plugin.json", "/agent.json"))]:
+        holds |= {f"{file.rpartition('/')[0]}/{one}" for one in keys_from(root / file)} & there
     if its.get("drivers"):
         for file in of(["drivers/*/driver.json"]):
             own = [c["command"][0] for c in json.loads((root / file).read_text()).get("containers", {}).values() if "image" not in c]

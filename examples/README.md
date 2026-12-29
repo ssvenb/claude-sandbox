@@ -30,33 +30,41 @@ and exactly one final pull request goes from it into the default branch. The rol
    v
  2. ACCEPTANCE TESTS  (on the requirements engineer's branch)
 +------------------+   one test per added or changed requirement, through the interface it
-| quality-engineer |   names; only **/acceptance/** and .github/**
+| quality-engineer |   names, as a first draft; only **/acceptance/** and .github/**
 +------------------+
    |
-   |  runs them locally, then pushes: each test must fail, on an assertion
-   |  hands on its head commit, its CI run and the failing tests
+   |  pushes, hands on its head commit and the tests it wrote
    v
  3. CODE  (same branch)
-+-------+   implements the branch's document changes, then the task; makes the failing
++-------+   implements the branch's document changes, then the task; makes the
 | coder |   acceptance tests pass; unit tests, integration tests only where unit tests
 +-------+   cannot check it; never **/acceptance/** or .github/**
    |
    |  opens a DRAFT pull request; CI: unit tests (+ model check)
    |  waits until it is green
    v
- 4. REVIEW  (on the draft; the lead starts the reviewer once the draft's CI is green)
+ 4. VALIDATION  (only where a quality engineer wrote acceptance tests in step 2)
++------------------+   runs its acceptance tests locally against the code; corrects those
+| quality-engineer |   that are wrong, weakens none where the code misses the requirement
++------------------+
+   |
+   +-- the code misses a requirement --> coder fixes, pushes, CI green --> back to 4.
+   |
+   |  no miss: hands on its head commit and the tests' results
+   v
+ 5. REVIEW  (on the draft; the lead starts the reviewer once the draft's CI is green and no miss is left)
 +----------+   reads, never runs; holds the code to spec/; posts only blocking findings;
 | reviewer |   stays with the pull request until it approves it
 +----------+
    |
    +-- blocking findings --> request changes --> coder fixes, pushes, CI green
-   |                                             --> the same reviewer reviews again (4.)
+   |                                             --> the same reviewer reviews again (5.)
    |
    +-- none ---------------> comments "no blocking finding" (a draft is not approved)
    |                         hands non-blocking findings and architectural proposals
    |                         to the lead, which files them as issues
    v
- 5. READY
+ 6. READY
    coder sees that comment and runs `gh pr ready`
    |
    v
@@ -64,15 +72,15 @@ and exactly one final pull request goes from it into the default branch. The rol
 | CI, integration stage: integration and acceptance tests     |
 +------------------------------------------------------------+
    |
-   +-- red ---> coder: `gh pr ready --undo`, fixes, pushes --> back to 4.
+   +-- red ---> coder: `gh pr ready --undo`, fixes, pushes --> back to 5.
    |            (counts as a round of requested changes)
    |
-   +-- green -> 6. APPROVAL: the reviewer approves the ready pull request
+   +-- green -> 7. APPROVAL: the reviewer approves the ready pull request
    v
    after 2 rounds of requested changes, coder and reviewer stop:
    the lead asks the user how to go on (it steps in only where the cycle is stuck)
    v
- 7. DONE
+ 8. DONE
    with an integration branch: the lead merges the pull request into it; once nothing more is to
    come, a coder opens the one final pull request from it into the default branch, reviewed too
    lead: summary to the user, deletes its sessions
@@ -87,7 +95,7 @@ and exactly one final pull request goes from it into the default branch. The rol
 | researcher |   LLM wiki under research/ (its assumptions with ASM IDs in
 +------------+   research/assumptions.md); nothing outside research/
    |
-   |  opens a DRAFT pull request --> the same review (4. to 6.), by a reviewer of its own
+   |  opens a DRAFT pull request --> the same review (5. to 7.), by a reviewer of its own
    v
    approved, CI green: the lead merges it into the integration branch and uses its results
    |
@@ -97,7 +105,7 @@ and exactly one final pull request goes from it into the default branch. The rol
 | poc-engineer |   per assumption under lab/<NNN>-<slug>/, gives each a verdict:
 +--------------+   confirmed, refuted or inconclusive; nothing outside lab/
    |
-   |  opens a DRAFT pull request --> the same review (4. to 6.), by a reviewer of its own
+   |  opens a DRAFT pull request --> the same review (5. to 7.), by a reviewer of its own
    v
    approved, CI green: the lead merges it into the integration branch and hands on its verdicts
    |
@@ -115,6 +123,7 @@ and exactly one final pull request goes from it into the default branch. The rol
 coder ---- question about an acceptance test or .github/ ------> lead ----> quality-engineer
   ^                                                                               |
   +-------------- answer (and its new head commit, if it changed them) -----------+
+                (that commit to the reviewer too, once there is one)
 
 any session ---- other question ----> lead: answers from the task and the documents,
                                       or asks the user and passes the answer on unchanged

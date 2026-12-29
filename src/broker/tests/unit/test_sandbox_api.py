@@ -496,3 +496,30 @@ def test_containers_that_go_while_they_are_looked_at_fail_no_list():
                 raise api.NoSuchContainer("No such container: b")
             return json.dumps([{"Id": "a", "Name": "/a"}])
     assert [c["name"] for c in Going().execute("sandbox.list", {})] == ["a"]
+
+
+NO_IMAGE = "Error response from daemon: No such image: sha256:b"
+
+
+@pytest.mark.parametrize("ids, there", [("a b c", ["a", "c"]), ("b", [])])
+def test_images_that_go_while_they_are_looked_at_fail_no_list(ids, there):
+    """Regression: a run whose container ended warned that old images were not removed (INST-137), as another session's had gone between the two looks."""
+    class Going(api.Executor):
+        def run(self, argv):
+            if argv[0] == "images":
+                return ids
+            if "b" in argv:
+                raise api.failed(argv, NO_IMAGE)
+            return json.dumps([{"Id": i} for i in argv[2:]])
+    assert [i["id"] for i in Going().execute("image.list", {"built": True})] == there
+
+
+def test_images_that_docker_cannot_look_at_fail_the_list():
+    """Only one that is gone is left out: what else Docker says is told."""
+    class Failing(api.Executor):
+        def run(self, argv):
+            if argv[0] == "images":
+                return "a b"
+            raise api.failed(argv, NO_IMAGE if len(argv) > 3 else "Cannot connect to the Docker daemon")
+    with pytest.raises(api.DockerFailed, match="Cannot connect"):
+        Failing().execute("image.list", {"built": True})

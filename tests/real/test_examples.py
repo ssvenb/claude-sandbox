@@ -1,12 +1,18 @@
 """The example configuration and roles (examples/), as the files they are copied into hold them: each passes the checks of its scope, with the plugins, the
 agents and their settings that it names, and the roles' briefings say what is asked of them. What the requirements say of them, bullet by bullet: tests/acceptance/test_example_*.py."""
+import contextlib
 import json
 import os
 import shutil
+import signal
+import socket
 import subprocess
+import urllib.request
 
 import pytest
 from support.harness import REPO, settings_folder
+
+from acceptance.services import Block
 
 from interfaces.driver.host import catalog, checks, scopes
 
@@ -208,8 +214,8 @@ def test_the_example_reviewer_hands_the_rest_over_in_its_final_message():
 def test_the_example_orchestrator_reviews_on_its_coders_report_and_lists_what_the_reviewer_hands_over():
     """ORC-121, ORC-122, ORC-123, ORC-128, ORC-163."""
     briefing = " ".join(_briefing("lead").split())
-    assert ("once its coder session reports the draft pull request with green CI, without checking that CI yourself"
-            in briefing)  # ORC-121, first review
+    assert ("once its coder session reports the draft pull request with green CI and, where step 4 applies, the quality engineer "
+            "reports no requirement that the code misses, without checking that CI yourself") in briefing  # ORC-121, first review
     assert "decide for each whether it is worth doing, and ask the user where you cannot tell" in briefing  # ORC-122
     assert "## Issues" not in briefing and "Write nothing to any repository" in briefing  # ORC-163
     summary = " ".join(_section(_briefing("lead"), "## Finishing").split())
@@ -355,6 +361,39 @@ def test_this_projects_demo_setup_enters_a_demo_of_its_own_layers(checked, tmp_p
     checked(demo, "project")
 
 
+def test_this_projects_demo_starts_and_takes_what_its_setup_enters(tmp_path):
+    """The command and the setup as they are, but for the pages' build and the environment's: the services, the job executor and the web UI come up, and the group, the project and the session are entered.
+    With ports, a home and programs of its own, no `docker` among them and no broker: nothing of it reaches a sandbox that this machine really has."""
+    server = json.loads((EXAMPLES / "projects/claude-sandbox.json").read_text())["plugins"]["dev-server"]
+    [setup], (builds, starts, command) = server["demoSetup"], server["command"].partition("P=$PWD/.venv/bin/python")
+    assert builds == "npm run build --prefix web && uv sync --frozen --no-dev --group drivers --inexact && "
+    block = Block()
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = str(s.getsockname()[1])
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for tool in ("sh", "env", "curl", "sleep", "mkdir", "dirname", "readlink", "git", "jq", "nohup"):
+        (tools / tool).symlink_to(shutil.which(tool))
+    env = {"HOME": str(tmp_path / "home"), "PATH": str(tools), "LANG": "C.UTF-8", "CLAUDE_SANDBOX_SERVICES": block.value, "CLAUDE_SANDBOX_BROKER": "", "CLAUDE_SANDBOX_STACK": ""}
+    ours = lambda text: text.replace("8790", port).replace("/tmp/demo-session.log", str(tmp_path / "asked"))  # noqa: E731
+    with open(tmp_path / "said", "wb") as said:
+        demo = subprocess.Popen(["sh", "-c", ours(starts + command)], cwd=block.tree(), env=env, stdin=subprocess.DEVNULL, stdout=said, stderr=said, start_new_session=True)
+    try:
+        asking = ["sh", "-c", ours(setup).removesuffix(" &")]
+        done = subprocess.run(asking, env=env, stdin=subprocess.DEVNULL, timeout=60, check=False)
+        why = (tmp_path / "said").read_text()[-3000:] + (tmp_path / "asked").read_text()[-1500:]
+        assert done.returncode == 0, why
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=20) as answer:
+            state = json.load(answer)
+        assert state["project_groups"] == {"demo": "demo"} and [s["project"] for s in state["sessions"]] == ["demo"], why
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(demo.pid, signal.SIGKILL)
+        demo.wait()
+        block.release()
+
+
 def test_the_example_orchestrator_starts_every_session_at_low_effort():
     """ORC-150: it always names an effort, low unless the task is complex, higher only with the user's word."""
     briefing = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["briefing"]
@@ -393,14 +432,15 @@ def test_the_example_roles_follow_the_briefing_rules():
         assert briefing.rstrip().endswith("This is informational context, not a task: wait for the user's."), name
 
 
-def test_the_example_quality_engineer_writes_failing_acceptance_tests_through_the_requirements_interface():
+def test_the_example_quality_engineer_writes_a_first_draft_of_acceptance_tests_through_the_requirements_interface():
     """ORC-133, ORC-134, ORC-137."""
     flat = " ".join(_briefing("quality-engineer").split())
     assert "`git diff origin/HEAD...HEAD -- ':(glob)**/spec/REQUIREMENTS.md' ':(glob)**/spec/SECURITY.md'`" in flat  # ORC-133: its branch's
     assert "through the interface the requirement names" in flat  # ORC-133
     assert "In the `acceptance/` folder of the component the requirement concerns" in flat  # ORC-133, CI-01
-    assert "fail on the code as it is, on an assertion" in flat  # ORC-134
-    assert "Never on an import or collection error" in flat  # ORC-134
+    assert "a first draft of acceptance tests before the code exists" in flat  # ORC-133
+    assert "Do not check whether the tests of your first draft fail on the code as it is." in flat  # ORC-134
+    assert "None may cause an import or collection error, on the code without the requirement either" in flat  # ORC-134
     assert "question tool" in flat and "never guess" in flat  # ORC-137
 
 
@@ -413,13 +453,22 @@ def test_the_example_quality_engineer_pushes_only_acceptance_tests_and_reports_i
     assert token["permissions"]["actions"] == "read"  # it reads its CI run
     flat = " ".join(_briefing("quality-engineer").split())
     assert "The only files you change lie in `acceptance/` folders outside `lab/` and under `.github/`." in flat  # ORC-135, ORC-259
-    assert "CI runs none of your acceptance tests on that push" in flat  # ORC-136, CI-10
-    assert "Before each push, run locally the acceptance tests that are new or that you changed: CI runs none on a push." in flat  # ORC-306
+    assert "CI runs none of your acceptance tests on a push" in flat  # ORC-136, CI-10
+    assert "After each push, end your turn until you are messaged that CI has finished on its head commit." in flat  # ORC-136
     assert "Name in your final message each acceptance test you could not run locally (such as one that needs a built image) and why." in flat  # ORC-306
     assert "Open no pull request." in flat
     final = flat[flat.index("In your final message"):]
-    for part in ("your head commit", "the CI run", "whether it failed in your local run and why"):
+    for part in ("your head commit", "the CI run", "whether each passed in your local run", "whether the code misses the requirement or what else is the reason"):
         assert part in final, part  # ORC-136
+
+
+def test_the_example_quality_engineer_validates_its_tests_once_the_code_is_there():
+    """ORC-306."""
+    flat = " ".join(_briefing("quality-engineer").split())
+    assert "Once your user tells you that the coder has implemented the changes, validate the acceptance tests that are new or that you changed" in flat
+    assert "run those tests locally on your branch's head commit, since CI runs none on a push." in flat
+    assert "Correct each test that is wrong, but weaken none where the code misses the requirement: report that instead." in flat
+    assert "From then on, run them again before each push." in flat
 
 
 def test_the_example_coder_changes_no_acceptance_test_and_asks_instead():
@@ -434,7 +483,7 @@ def test_the_example_coder_changes_no_acceptance_test_and_asks_instead():
 def test_the_example_coder_runs_the_acceptance_tests_of_its_change_before_each_push():
     """ORC-307."""
     tests = " ".join(_section(_briefing("coder"), "## Tests", "## Bugs").split())
-    assert "the acceptance tests that failed in its local run: make those tests pass." in tests
+    assert "the acceptance tests it wrote, as a first draft: make those tests pass." in tests
     assert "Before each push, run locally the acceptance tests of what your change touches, those your task names among them: CI runs none on a push." in tests
     assert "Name in your message each you could not run locally (such as one that needs a built image) and why." in tests
 
@@ -489,18 +538,31 @@ def test_the_example_orchestrator_runs_the_quality_engineer_before_the_coder_and
     flat = " ".join(_briefing("lead").split())
     step = flat[flat.index("**Acceptance tests.**"):flat.index("**Code.**")]
     assert "A `quality-engineer` session" in step and "the requirements engineer's branch" in step  # ORC-139
-    assert "head commit, its CI run and the tests that failed in its local run" in flat  # ORC-139: handed on
+    assert "Name in its task the quality engineer's head commit and the acceptance tests it wrote, as a first draft" in flat  # ORC-139: handed on
     assert "A coder's question about an acceptance test or a file under `.github/` goes to the quality engineer" in flat  # ORC-140
-    assert "its new head commit" in flat  # ORC-140
+    assert ("with its new head commit where it changed them, and name that commit to the reviewer session too where you have "
+            "started one on that pull request already.") in flat  # ORC-140
+
+
+def test_the_example_orchestrator_has_the_acceptance_tests_validated_before_it_starts_the_reviewer():
+    """ORC-308, ORC-121."""
+    flat = " ".join(_briefing("lead").split())
+    step = flat[flat.index("**Validation.**"):flat.index("**Review.**")]
+    assert "once the coder session reports its draft pull request with green CI, before you start the reviewer" in step
+    assert "tell it where it is running, resume it (`resume_session`) where it has ended" in step
+    assert ("Where it reports that the code misses a requirement, hand that to the coder session and have the tests validated again "
+            "once the coder reports green CI on its fix, until the quality engineer reports no such miss.") in step
+    review = flat[flat.index("**Review.**"):]
+    assert "Name in its task the quality engineer's head commit and its tests' results as of that report." in review  # ORC-121
 
 
 def test_the_example_reviewer_holds_the_acceptance_tests_to_the_quality_engineers_commit_and_run():
     """ORC-141, ORC-142, ORC-116."""
     tests = " ".join(_section(_briefing("reviewer"), "## Tests", "## Real coding issues").split())
-    assert "an acceptance test changed after the quality engineer's head commit" in tests  # ORC-141
-    assert ("an acceptance test of the quality engineer that neither failed in its local run nor has a reason it gave"
+    assert "an acceptance test changed after the quality engineer's head commit that your task names, or after the latest one that your user has named to you since" in tests  # ORC-141
+    assert ("an acceptance test of the quality engineer that neither passed in its local run nor has a reason it gave"
             in tests)  # ORC-142
-    assert "your task names its head commit and the tests that failed in its local run where it wrote any" in " ".join(tests.split())  # ORC-142
+    assert "your task names its head commit and their results in its local run against the implementation. Compare these with the pull request's CI." in tests  # ORC-142
 
 
 def test_the_example_quality_engineer_owns_ci_and_its_stages_in_any_repository():

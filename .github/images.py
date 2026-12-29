@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """The sandbox's images, one for each trust boundary and each of a driver's own that has a recipe, built and pushed to GitHub's container registry (REQUIREMENTS.md, "Tests in CI": CI-32,
-CI-33, CI-35, CI-37, CI-40 to CI-44, CI-46 to CI-48; SECURITY.md: CI-38, CI-39). Run by tests.yml on a push to the default branch and once a week alone, in a checkout of that branch's commit.
+CI-33, CI-35, CI-37, CI-40 to CI-43, CI-46 to CI-48; SECURITY.md: CI-38, CI-39). Run by tests.yml on a push to the default branch and once a week alone, in a checkout of that branch's commit.
 
     images.py names          every image's name, a JSON list: the matrix of the job `images`
-    images.py changed        prints `true` where one of them is to be built, or where nobody can say, else `false`: before them, for the unit tests they then run (CI-44); once a week always (CI-47)
-    images.py push IMAGE     builds IMAGE, looks at what is in it and pushes it, where what it is built from has changed, once the other jobs have succeeded (CI-34, CI-36)
-    images.py weekly IMAGE   the same whatever has changed, without a build cache, and where a package of it is of another version than in the one that the tag `main` names (CI-47)
+    images.py push IMAGE     builds IMAGE, looks at what is in it and pushes it, where what it is built from has changed (CI-41), waiting for no test (CI-57)
+    images.py weekly IMAGE   the same whatever has changed, once every unit test has succeeded, without a build cache, and where a package of it is of another version than in the one that the tag `main` names (CI-47)
 
     images.py unpushed       every image whose tag `main` is not of what this commit has it built from, or of which nobody without a login can say that, a JSON list: for archive.py, which makes no archive then (CI-56)
 
@@ -112,7 +111,7 @@ def asked_to_build(name: str, **how) -> Registry:
 
 
 def changed(name: str, **how) -> bool:
-    """Whether there is something to build; also where that cannot be said: more tests, never fewer, and the other images wait for none of it (CI-46)."""
+    """Whether there is something to build; also where that cannot be said: then no archive is made (CI-56)."""
     try:
         return asked_to_build(name, asked=True, **how).built
     except (Die, OSError, ValueError) as e:
@@ -228,10 +227,6 @@ def push(name: str, weekly: bool = False) -> None:
 def main(argv: list[str]) -> None:
     if argv == ["names"]:
         print(json.dumps(names()))
-    elif argv == ["changed"]:
-        with contextlib.redirect_stdout(sys.stderr):
-            found = os.environ.get("GITHUB_EVENT_NAME") == "schedule" or any([changed(name) for name in names()])
-        print(json.dumps(found))
     elif argv == ["unpushed"]:
         with contextlib.redirect_stdout(sys.stderr):
             found = [name for name in names() if changed(name, by=without_a_login)]
@@ -239,7 +234,7 @@ def main(argv: list[str]) -> None:
     elif len(argv) == 2 and argv[0] in ("push", "weekly") and argv[1] in names():
         push(argv[1], weekly=argv[0] == "weekly")
     else:
-        raise Die(f"{' '.join(argv) or 'nothing'} is not what it does: names, changed, unpushed, or push or weekly with one of {', '.join(names())}")
+        raise Die(f"{' '.join(argv) or 'nothing'} is not what it does: names, unpushed, or push or weekly with one of {', '.join(names())}")
 
 
 if __name__ == "__main__":

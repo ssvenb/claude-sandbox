@@ -1,12 +1,13 @@
 name: tests
 
-# Two stages (REQUIREMENTS.md, "Tests in CI"). Every push, pull request or not: the unit tests of each
+# Two stages (REQUIREMENTS.md, "Tests in CI"). Every push to another branch than the default one, pull request or not: the unit tests of each
 # component it changes (CI-03), and no integration or acceptance test (CI-10), what it changes taken
 # against the branch's last commit whose run finished (CI-06), so that nothing of a cancelled run's is left out. A pull request that is not a draft, this repository's
 # integration stage: the unit, integration and acceptance tests of the components it changes and of those
 # built on them (CI-05, CI-53), and the tests across components and the image's where it changes the core or
-# the root (CI-54); a draft runs none of them until it is marked ready for review (CI-11). On every event:
-# the lint, the traces and the architecture's checks. What runs is .github/ci.py's to say. Once a week, on the default branch's head:
+# the root (CI-54); a draft runs none of them until it is marked ready for review (CI-11). On each of these events:
+# the lint, the traces and the architecture's checks. What runs is .github/ci.py's to say. A push to the default branch runs none of all this,
+# only the images and then the archive (CI-57). Once a week, on the default branch's head:
 # every unit test, then every image built anew for Debian's updates (CI-47).
 on:
   pull_request:
@@ -34,13 +35,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: read  # the images' labels in the registry (CI-44)
       actions: read  # which runs finished (CI-06)
     outputs:
       # Of a push or of a pull request that is not a draft (.github/ci.py says what each holds): of a push the unit tests and the model
-      # check alone (CI-10); a draft's are empty: it runs none of these jobs (CI-11, SPEC-10). And every unit folder on a push that an image is to be pushed for (CI-44), and once a week (CI-47).
-      unit: ${{ steps.image.outputs.unit || steps.push.outputs.unit || steps.pull.outputs.unit }}
-      vitest: ${{ steps.image.outputs.vitest || steps.push.outputs.vitest || steps.pull.outputs.vitest }}
+      # check alone (CI-10); a draft's are empty: it runs none of these jobs (CI-11, SPEC-10), and so are those of a push to the default branch (CI-57). And every unit folder once a week (CI-47).
+      unit: ${{ steps.weekly.outputs.unit || steps.push.outputs.unit || steps.pull.outputs.unit }}
+      vitest: ${{ steps.weekly.outputs.vitest || steps.push.outputs.vitest || steps.pull.outputs.vitest }}
       tests: ${{ steps.pull.outputs.tests || '[]' }}
       pages: ${{ steps.pull.outputs.pages || '[]' }}
       image: ${{ steps.pull.outputs.image }}
@@ -54,12 +54,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}  # every branch's history: the heads before the push; a pull request's merge and its base
-      # CI-06, on every branch: what the push changes against the branch's last commit whose run of this workflow finished,
+      # CI-06, on every branch but the default one, whose push runs no test and looks up no finished run (CI-57): what the push changes against the branch's last commit whose run of this workflow finished,
       # so that what a cancelled run (CI-19) was to test is tested now; a new branch or a force-push past them all: every file its
       # commits change against their first parent, its commits those that no other branch has and no finished run had.
       - name: The tests this push runs
         id: push
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && !(github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -74,21 +74,23 @@ jobs:
           changed=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)
           printf 'changed:\n%s\n' "$changed"
           printf '%s\n' "$changed" | python3 -I .github/ci.py pull | tee -a "$GITHUB_OUTPUT"
-      # CI-44: no image is pushed of code whose unit tests failed on an earlier push and were not run again on this one. A schedule runs on the default branch alone (CI-47).
-      - name: The images, and every unit test (a push one of whose images is another than the registry's, or the weekly run)
+      # Which of them have changed each one's own run of the job `images` finds out (CI-41). A schedule runs on the default branch alone (CI-47).
+      - name: The images (a push to the default branch, or the weekly run)
         id: image
         if: github.event_name == 'schedule' || github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           images=$(python3 -I .github/images.py names)
           echo "images=$images" | tee -a "$GITHUB_OUTPUT"
-          differs=$(python3 -I .github/images.py changed)
-          echo "one of the images is to be built: $differs"
-          if [ "$differs" != false ]; then python3 -I .github/ci.py units | tee -a "$GITHUB_OUTPUT"; fi
+      - name: Every unit test (the weekly run, CI-47)
+        id: weekly
+        if: github.event_name == 'schedule'
+        run: |
+          units=$(python3 -I .github/ci.py units)  # by itself, so that its failure fails the step
+          printf '%s\n' "$units" | tee -a "$GITHUB_OUTPUT"
 
   lint:
     name: Lint (ruff)
+    if: github.event_name != 'push' || github.ref_type != 'branch' || github.ref_name != github.event.repository.default_branch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -98,11 +100,12 @@ jobs:
       # repository's own, not a lab/ directory elsewhere.
       - run: uv run --frozen --only-group dev ruff check --output-format github --extend-exclude ./lab .
 
-  # CI-23, on every push and pull request, a draft's included: the traces between research/ (the
+  # CI-23, on every push but the default branch's (CI-57) and every pull request, a draft's included: the traces between research/ (the
   # assumptions table), lab/ (each experiment's front matter) and the requirements' (PoC: lab/…)
   # citations hold. It reads lab/'s README.md files and runs nothing there (CI-22).
   trace:
     name: Traces between research/, lab/ and the requirements (CI-23)
+    if: github.event_name != 'push' || github.ref_type != 'branch' || github.ref_name != github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -123,9 +126,10 @@ jobs:
       - run: uv sync --frozen
       - run: uv run pytest -q tests/acceptance/test_unit_commands.py
 
-  # CI-52, on every push and pull request, a draft's included: the checks that read the whole repository and start nothing of it.
+  # CI-52, on every push but the default branch's (CI-57) and every pull request, a draft's included: the checks that read the whole repository and start nothing of it.
   architecture:
     name: The architecture, the names and the links (CI-52)
+    if: github.event_name != 'push' || github.ref_type != 'branch' || github.ref_name != github.event.repository.default_branch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -138,7 +142,7 @@ jobs:
           uv run pytest -q -rs -n 4 $(ls "$@" 2>/dev/null)
           ls "$@"  # fails where one is missing, which pytest was not asked for
 
-  # On a push: the unit tests of each component it changes (CI-03); on a pull request that is not a
+  # On a push to another branch than the default one: the unit tests of each component it changes (CI-03); once a week every one (CI-47); on a pull request that is not a
   # draft, also of those built on them (CI-05); pytest's and the page test runner's (the page's, the plugins' and agents'
   # page code), with the page's type check.
   unit:
@@ -341,7 +345,7 @@ jobs:
           SANDBOX_E2E_AGENT: ${{ matrix.agent }}
 
   # The requirements' model check (REQUIREMENTS.md, "The requirements' formal model"; FORMAL_MODEL.md), with the Z3 that the spec group
-  # pins (pyproject.toml, its checksum in uv.lock), on a push and a pull request that is not a draft (SPEC-10): of the components
+  # pins (pyproject.toml, its checksum in uv.lock), on a push to another branch than the default one and a pull request that is not a draft (SPEC-10): of the components
   # whose spec/ the event changes, with the root's models that name what it changes of them; of every one where it changes the root's; and
   # where it changes the check itself, the check's own tests too, on a push but those of its acceptance/ folder (CI-10). A failure in any shard fails the event's check (SPEC-11).
   spec:
@@ -400,8 +404,8 @@ jobs:
           echo "$RESULTS"
           case " $RESULTS " in *" failure "* | *" cancelled "*) exit 1 ;; esac
 
-  # On a push to the default branch and once a week alone (CI-36), once every other job of the run has succeeded or had nothing to do (CI-34: a new
-  # job goes into `needs`): the sandbox's images and the drivers' own, each built and pushed to GitHub's container registry where what it is built from has changed, and once a
+  # On a push to the default branch and once a week alone (CI-36), once every other job of the run has succeeded or was skipped: on a push every
+  # one but `changes` is (CI-57), once a week the unit tests and the checks run first (CI-47: a new job goes into `needs`): the sandbox's images and the drivers' own, each built and pushed to GitHub's container registry where what it is built from has changed, and once a
   # week where a package of it has a newer version (.github/images.py: CI-32 to CI-48), by itself, so that none waits for another or falls with it. The only job that may write packages (CI-38).
   images:
     name: ${{ matrix.image }} to the registry
@@ -427,7 +431,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   # After them, whatever became of each: the host's part as this commit has it, with the digests that the images' tags name now, on the release `main` (its tag: `archive`), where it is another than the one
-  # there and each image is of this commit's inputs: not where one of them has changed and was not pushed (.github/archive.py: CI-49, CI-50, CI-56). Not where a test has failed: then the job above was skipped (CI-34). The only job beside the auto-merge's that may write the repository's contents (CI-51).
+  # there and each image is of this commit's inputs: not where one of them has changed and was not pushed (.github/archive.py: CI-49, CI-50, CI-56). Not where the job above was skipped, as once a week where a unit test has failed (CI-47). The only job beside the auto-merge's that may write the repository's contents (CI-51).
   archive:
     name: The host's part to the release
     needs: [images]

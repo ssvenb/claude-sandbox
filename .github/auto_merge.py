@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The auto-merge (REQUIREMENTS.md, "Tests in CI": CI-24 to CI-27; SECURITY.md: CI-28 to CI-30): of the open
-pull requests whose head is the commit HEAD_SHA (of every one, where it is empty), those that meet every
+pull requests whose head is the commit HEAD_SHA, those that meet every
 condition; the log names, for each other one, the conditions it does not meet. Run by
 .github/workflows/auto-merge.yml, always the default branch's copy.
 
@@ -193,9 +193,9 @@ def merge(number, sha, token):
 
 
 def main() -> int:
-    head, token = os.environ.get("HEAD_SHA"), os.environ.get("MERGE_TOKEN")
-    numbers = [p["number"] for p in listed("/pulls?state=open") if not head or p["head"]["sha"] == head]
-    print(f"open pull requests with the head {head or '(any)'}: {numbers or 'none'}")
+    head, token = os.environ["HEAD_SHA"], os.environ.get("MERGE_TOKEN")
+    numbers = [p["number"] for p in listed("/pulls?state=open") if p["head"]["sha"] == head]
+    print(f"open pull requests with the head {head}: {numbers or 'none'}")
     failed = False
     for number in numbers:
         try:

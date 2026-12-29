@@ -114,7 +114,7 @@ def test_the_script_writes_github_outputs(tmp_path):
 
 
 def test_units_prints_every_components_unit_folders(tmp_path, monkeypatch, capsys):
-    """CI-44."""
+    """CI-47."""
     monkeypatch.chdir(tree(tmp_path, "src/broker/tests/unit/test_a.py", "plugins/x/tests/unit/test_b.py", "tests/unit/test_c.py", "src/common/tests/integration/test_d.py"))
     assert ci.main(["units"]) == 0
     out = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())

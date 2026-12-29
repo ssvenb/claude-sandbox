@@ -6,7 +6,7 @@ FastAPI checks a request against them and an answer too, and publishes them as O
 
 An answer carries only the fields a shape names, and of those only the ones the server set (every
 route answers with exclude_unset), so a field that is optional here is absent rather than null.
-What a chat's event stream sends is not in here: server-sent events are not OpenAPI's (see
+What a chat's events' WebSocket sends is not in here: WebSockets are not OpenAPI's (see
 web/src/api/events.ts).
 """
 from typing import Any, Dict, List, Literal, Optional, Union

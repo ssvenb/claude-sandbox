@@ -13,7 +13,6 @@ from pathlib import Path
 
 import main
 import pytest
-from api import chat as chat_api
 from domain import (
     plugins,
     sessions,
@@ -29,6 +28,7 @@ from support import plans
 from support.harness import REPO, checkout
 from support.standins import A_PLUGIN, A_PROVIDER, AN_AGENT, ANOTHER_PLUGIN, default_agent
 from support.web import UI, api_server, configured
+from websockets.sync.client import connect
 
 # Authentication types that a plugin of a test's declares: one with a file, one with nothing that must be, one with a secret.
 TYPES = {"github-app": {"required": ["appId", "privateKeyFile"], "optional": [], "secrets": []}, "gcp-service-account": {"required": [], "optional": [], "secrets": []},
@@ -281,11 +281,36 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
     assert key() is None and json.load(ui("/api/auth"))["files"] == {}
 
 
+def events_at(base, sid):
+    """Where a page opens the WebSocket of a session's events."""
+    return f"{base.replace('http', 'ws', 1)}/api/sessions/{sid}/events"
+
+
+def test_WEB_347_an_open_websocket_is_pinged_while_nothing_happens_though_none_is_answered(chat, tmp_path, monkeypatch):
+    """The page's answers may wait behind a long snapshot on a slow line: the WebSocket goes on, and so do the pings."""
+    configured(tmp_path, monkeypatch)
+    monkeypatch.setenv("HOME", str(chat.daemon.home))
+    monkeypatch.setattr(main, "PING", 0.2)
+    server = main.serve(0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host, port = server.server_address
+    try:
+        with socket.create_connection((host, port), 5) as page:
+            page.sendall(f"GET /api/sessions/{chat().id}/events HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                         "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n".encode())
+            heard = b""
+            while heard.count(b"\x89\x04") < 4:  # a ping, with four bytes of its own
+                got = page.recv(1 << 16)
+                assert got, "it was closed"
+                heard += got
+    finally:
+        server.shutdown()
+
+
 def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypatch, session_daemon):
     (tmp_path / "run").write_text("exec sleep 30\n")
     monkeypatch.setattr(runs, "command", lambda: ["/bin/sh", str(tmp_path / "run")])  # what a session's process is, whatever it is handed
     plans.stand_in(monkeypatch)  # of no project there is
-    monkeypatch.setattr(chat_api, "KEEPALIVE", 0.2)
     configured(tmp_path, monkeypatch)
     monkeypatch.setenv("HOME", str(session_daemon.home))  # whose sandbox service keeps the runs' records
     agents = service_daemon(session_daemon.home, AGENT)  # which a run deleted for good is forgotten by (AGS-12)
@@ -299,8 +324,9 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
     deleted = session_daemon.of(sessions.start(str(tmp_path), "resume", "3d4e5f"))
     try:
         assert until(lambda: stopped.held and deleted.held, 20)  # both run: one deleted before is forgotten at once, its end heard of by nobody
-        urllib.request.urlopen(f"{base}/api/sessions/{stopped.id}/events", timeout=5).close()
-        assert until(lambda: not stopped.listeners, 20)  # the closed tab is let go, a keepalive or two later
+        with connect(events_at(base, stopped.id), origin=base) as events:
+            assert json.loads(events.recv(timeout=5))["type"] == "snapshot" and stopped.listeners
+        assert until(lambda: not stopped.listeners, 15)  # the closed tab is let go
         assert stopped.exit is None  # the session runs on
 
         post(f"/api/sessions/{stopped.id}/stop")
@@ -317,7 +343,7 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
         state.sessions.clear()
 
 
-def test_a_chat_streams_its_events_and_takes_answers_interrupts_and_picks(chat, tmp_path, monkeypatch):
+def test_a_chat_streams_its_events_and_takes_answers_interrupts_and_picks(chat, tmp_path, monkeypatch, request):
     configured(tmp_path, monkeypatch)
     monkeypatch.setenv("HOME", str(chat.daemon.home))  # whose sandbox service keeps the runs' records
     server = main.serve(0)
@@ -338,14 +364,14 @@ def test_a_chat_streams_its_events_and_takes_answers_interrupts_and_picks(chat, 
         assert json.load(urllib.request.urlopen(f"{base}/api/sessions/{s['id']}"))["id"] == s["id"]
         assert [x["id"] for x in json.load(urllib.request.urlopen(f"{base}/api/sessions"))["sessions"]] == [s["id"]]
         live = state.sessions[s["id"]]
-        events = urllib.request.urlopen(f"{base}/api/sessions/{s['id']}/events", timeout=10)
+        page = connect(events_at(base, s["id"]), origin=base, max_size=None)
+        events = page.__enter__()
+        request.addfinalizer(lambda: page.__exit__(None, None, None))
 
         def read(until):
-            for line in events:
-                if line.startswith(b"data: "):
-                    event = json.loads(line[6:])
-                    if until(event):
-                        return event
+            while not until(event := json.loads(events.recv(timeout=10))):
+                pass
+            return event
         assert read(lambda e: True)["type"] == "snapshot"  # the page starts from the whole session
         assert read(lambda e: e["type"] == "ready")["effort"] == "medium"
         assert post(f"/api/sessions/{s['id']}/messages", {"text": "ask me"}) == 200

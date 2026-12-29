@@ -131,6 +131,15 @@ def test_a_resumed_run_takes_the_ended_sessions_place_and_what_never_reached_its
     assert sent(real) == [{"type": "prompt", "text": "first"}, {"type": "prompt", "text": "second"}]
 
 
+def test_a_run_resumed_before_the_server_heard_of_its_end_is_started_again(holds):
+    """WEB-103: a page hears of the end from the session's events, which may be before the server does from the daemon's list."""
+    s = start()
+    holds.real(s)._end(-1)
+    assert s.exit is None  # not heard yet
+    again = start("resume", s.run_id)
+    assert again.id != s.id and again.exit is None and list(state.sessions) == [again.id]
+
+
 # ---- roles and branches ----------------------------------------------------------------------------
 
 @pytest.fixture

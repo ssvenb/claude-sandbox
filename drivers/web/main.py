@@ -9,7 +9,7 @@ Runs as you, in a container of the stack, `web`, behind the web server, which ha
 it stands alone and hands them out itself (WEB-343). A session is `run.sh --project <name> --chat`: the agent behind its chat bridge (agents/<name>/chat.mjs). It is not this server's process: the sandbox's session daemon
 holds it and keeps its conversation (the driver interface's `sessions`), so it outlives this server
 and whatever else starts runs for you sees it too. Its events (src/services/sandbox/container/chat-wire.mjs)
-go to the page as server-sent events, while prompts come back as
+go to the page over a WebSocket, while prompts come back as
 POSTs. The page is there from the first moment: what is typed while the sandbox still builds and
 boots waits with the daemon and is handed to the agent the moment it is ready. There is no shell on this
 machine: every session is a sandbox, and every session is a chat.
@@ -48,6 +48,7 @@ from interfaces.driver.host import environment, get_logger, say
 from front import Front
 
 log = get_logger("web UI server")
+PING = 10  # seconds between the pings on an open WebSocket, which no proxy may take for idle: less than WEB-347's 15
 PORT = 8787  # where the web server looks for it (server/nginx.conf)
 SERVICES = ("sandbox", "poll")  # what it asks all the time, and is ready once connected to (STK-06)
 LOOPBACK = ("127.0.0.1", "::1", "localhost")  # a --bind on loopback (WEB-242)
@@ -120,9 +121,11 @@ class Server:
         demo = os.environ.get("SANDBOX_DEMO_NAME")
         own = {f"{demo}.{h}" for h in self.hosts if not h.startswith(".")} if demo else set()
         c = Conf(self.hosts | own, bool(os.environ.get("SANDBOX_WEB_SUBDOMAINS")), pages=not device)  # set behind the sign-in (SET-34)
-        # A page's open event stream holds a shutdown up no longer than this.
+        # A page's open WebSocket holds a shutdown up no longer than the timeout. A ping that stays unanswered ends none: its
+        # answer waits behind a long snapshot on a slow line, and the page would begin anew with that for ever.
         self.uvicorn = uvicorn.Server(uvicorn.Config(Front(app, c), log_level="warning", lifespan="off",
-                                                     timeout_graceful_shutdown=1, ws="websockets-sansio"))
+                                                     timeout_graceful_shutdown=1, ws="websockets-sansio",
+                                                     ws_ping_interval=PING, ws_ping_timeout=None))
         self.done = threading.Event()
 
     def serve_forever(self):

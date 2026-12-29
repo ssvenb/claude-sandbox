@@ -1,10 +1,10 @@
 // A chat session, live: its conversation as its events left it (lib/transcript.ts), fed from the
-// server's stream; the session itself as the server lists it; and everything its page can do to it.
+// server's WebSocket; the session itself as the server lists it; and everything its page can do to it.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { message } from '../api/client';
 import type { Answers, StreamMessage } from '../api/events';
 import * as server from '../api/sessions';
-import type { AppState, Item, Picture, RoleInfo, Upload } from '../api/types';
+import type { Item, Picture, RoleInfo, Upload } from '../api/types';
 import { resumeOf, startedBy } from '../lib/session';
 import { runItems } from '../lib/items';
 import { notify } from '../lib/notices';
@@ -75,22 +75,26 @@ export function useChatSession(id: string): ChatSession {
     window.close();
   }, []);
 
+  // The server has no such session: it is gone and so is this tab, unless it goes on to the resumed one.
+  const notThere = useCallback(() => {
+    if (resuming.current) return;
+    setGone(true);
+    leave();
+  }, [leave]);
+
   // The session as the server lists it now; no longer listed, it is gone and so is this tab.
   const poll = useCallback(async () => {
-    const known: Pick<AppState, 'sessions'> & Partial<AppState> = { sessions: transcript.session ? [transcript.session] : [] };
-    const state = await server.getState().catch(() => known);
-    if (state.roles) setRoles(state.roles);
+    const state = await server.getState().catch(() => null);
+    if (!state) return;  // it cannot be asked: that says nothing of the session
+    setRoles(state.roles);
     const s = state.sessions.find(s => s.id === id);
     if (s) {
       transcript.session = s;
       setBy(startedBy(s, state.sessions));
     }
-    else if (!resuming.current) {
-      setGone(true);
-      leave();
-    }
+    else notThere();
     update();
-  }, [id, transcript, leave]);
+  }, [id, transcript, notThere]);
 
   const describe = useCallback(async () => {
     const session = transcript.session;
@@ -109,10 +113,10 @@ export function useChatSession(id: string): ChatSession {
         if (!described.current) void describe();
       } else transcript.handle(e);
       update();
-      // Nothing more will come.
-      if (e.type === 'exit' || (e.type === 'snapshot' && e.session.exit !== null)) closeStream();
+      // Nothing more will come: the tab says that the session has ended, or the server does.
+      if (transcript.over !== null || (e.type === 'snapshot' && e.session.exit !== null)) closeStream();
     },
-    onError: closed => { if (closed) void poll(); },
+    onNotThere: notThere,
   });
   useEffect(() => { if (gone) closeStream(); }, [gone, closeStream]);
   // The roles at once, not only at the first poll: the header names the session's from the start,

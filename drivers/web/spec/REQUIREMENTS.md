@@ -89,6 +89,10 @@ export OAUTH2_PROXY_CLIENT_ID=... OAUTH2_PROXY_CLIENT_SECRET=... \
 ### Session chat
 
 - **WEB-218** If a model or effort pick names one the session's agent does not list, as the sandbox service has the session when the pick comes and not only as the web UI server last heard of it, then the web UI server shall refuse it with answer 400 and leave the session's model and effort unchanged.
+- **WEB-346** When a page opens a WebSocket at `/api/sessions/<id>/events`, which SEC-75 does not refuse, for a session that the web UI server has, the web UI server shall send on it as the first message a snapshot of the session's conversation so far (up to its last 20,000 events, WEB-138), and then each later event of the session as one message as it comes, in order, none left out and none sent twice.
+- **WEB-347** While a WebSocket of WEB-346 is open, the web UI server shall send a message or a ping on it at least every 15 s, so that no proxy on the way takes it for idle and ends it.
+- **WEB-348** When a WebSocket of WEB-346 closes (its tab was closed, say), the web UI server shall within 15 s stop following the session's events for it, and leave the session as it is (WEB-101).
+- **WEB-349** If a page opens a WebSocket at `/api/sessions/<id>/events`, which SEC-75 does not refuse, for a session that the web UI server does not have, then the web UI server shall accept the handshake, send no message and close the WebSocket with the code 4404, since a browser does not tell a page why a handshake was refused.
 
 ### Session start-up
 
